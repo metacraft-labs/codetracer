@@ -129,12 +129,14 @@
   font-size: 0.875rem
   font-family: FONT_UI
 
-  // The menu scrollbar, matching every dropdown that calls
-  // `dropdown-surface()`.  This menu still paints its own surface — it is a
-  // panel-sized filter grid rather than a list of rows, so it carries a shadow
-  // and its own background — and therefore has to take the scrollbar, and the
-  // radius above, on its own.
+  // This menu paints its own surface (panel-sized filter grid, not a row list)
+  // so it cannot use `dropdown-surface()` directly.  Take the scrollbar and
+  // the reveal animation individually so it matches every other dropdown.
   dropdown-scrollbar()
+  animation: ct-dropdown-reveal 120ms ease-out
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
 
   // The list is a section of this menu, under the tab row, not a menu of its
   // own: the container's radius and `overflow: hidden` round the menu's outer
