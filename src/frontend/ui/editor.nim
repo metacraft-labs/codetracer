@@ -3977,7 +3977,15 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     if tabInfo.reloadChange:
       tabInfo.reloadChange = false
     else:
-      tabInfo.changed = true
+      # First real edit after a save: flip the dirty flag and add a `*` to
+      # the tab title so the user can see the file has unsaved changes.
+      # Subsequent keystrokes skip the setTitle call (changed is already true).
+      if not tabInfo.changed:
+        tabInfo.changed = true
+        if not self.contentItem.isNil:
+          let parts = ($self.name).split('/')
+          let baseName = if parts.len > 0: parts[^1] else: $self.name
+          self.contentItem.setTitle(cstring(baseName & " *"))
       # THE SOURCES MOVED ON, and this is the event that says so. It is placed
       # beside `changed = true` because it is the same fact: everything that
       # makes this tab dirty makes a constraint count taken before it obsolete,
@@ -3985,7 +3993,7 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
       # excluded from the other. Two separate subscriptions could drift; this
       # cannot.
       if not editorSourceChangedHook.isNil:
-        editorSourceChangedHook(self.name))
+        editorSourceChangedHook(self.name)
 
   # THE CURSOR IS THE SUBJECT OF THE GENERATED-CODE OPERATION, and this is
   # where it is read. `Generated-Code-Listing.md` §2 (GCL-D10): the operation
