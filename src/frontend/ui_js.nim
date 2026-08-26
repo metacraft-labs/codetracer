@@ -5080,14 +5080,15 @@ proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
       if not data.services.search.paths.hasKey(response.name):
         data.services.search.pathsPrepared.add(fuzzysort.prepare(response.name))
         data.services.search.paths[response.name] = true
-      var tokens = rsplit($response.name, {'/'}, maxsplit=1)
-      var label = $response.name
-      if tokens.len >= 2:
-        label = tokens[1]
-      # An editor the layout does not hold as a GoldenLayout item (one an
-      # IsoNim pane mounted) has no `contentItem` and no title to refresh.
+      # editor.contentItem (GoldenTab) is never assigned and is always nil;
+      # the real tab is at editor.layoutItem.tab.  Reset the title directly via
+      # titleElement.innerHTML using the same two-component path format that
+      # layout.nim sets during tab initialisation.
+      let nameParts = ($response.name).split('/')
+      let displayLabel = if nameParts.len >= 2: nameParts[^2] & "/" & nameParts[^1] else: $response.name
+      if not editor.layoutItem.isNil and not editor.layoutItem.tab.isNil:
+        editor.layoutItem.tab.titleElement.innerHTML = cstring(displayLabel)
       if not editor.contentItem.isNil:
-        editor.contentItem.setTitle(cstring(label))
         editor.contentItem.config.componentState.label = response.name
         editor.contentItem.config.componentState.fullPath = response.name
   except:
