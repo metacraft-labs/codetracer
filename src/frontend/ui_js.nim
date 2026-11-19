@@ -6706,6 +6706,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
     dbg.formattedSourceView = t.on
     dbg.setActiveSourceView(cstring(t.viewPath))
     data.viewsApi.infoMessage(cstring(t.notice)),
+  aVcs: proc(actionData: JsObject) = data.openLayoutTab(Content.VCS),
   aToggleWordWrap: proc(actionData: JsObject) = # aToggleWordWrap
     ## View > Word Wrap: the active editor's file (`ui/word_wrap`), the
     ## operation `Alt+Z` and the palette run (`key_router`).

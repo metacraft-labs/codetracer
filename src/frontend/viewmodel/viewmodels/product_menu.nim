@@ -93,6 +93,7 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Expand All", "aExpandAll"),
       item("Collapse All", "aCollapseAll")]),
     folder("View", mnemonic = 'w', children = @[
+      # Panels — components that open in the layout
       item("Filesystem", "aFilesystem"),
       item("Calltrace", "aFullCalltrace"),
       item("Variables", "aState"),
@@ -100,19 +101,23 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Terminal Output", "aTerminal"),
       item("Scratchpad", "aScratchpad"),
       item("Breakpoints & Tracepoints", "aPointList"),
-      item("Agent Activity", "aAgentActivity"),
+      item("VCS", "aVcs"),
       item("Verification", "aVerification"),
       item("Constraints", "aConstraints"),
-      item("Start Agent Worktree Session", "aStartAgenticWorktreeSession"),
       item("Notifications", "aNotifications"),
+      sep(item("Agent Activity", "aAgentActivity")),
+      # Layout — reset and appearance
       item("Reset Layout", "aResetLayout"),
+      sep(folder("Theme", @[
+        item("Default Dark Theme", "aTheme3"),
+        item("Default White Theme", "aTheme1")])),
+      # Tools
       sep(item("Shell", "aShell")),
       # A toggle: the active file's soft wrap (`word_wrap_setting`), ticked
       # by each front end from that state.
-      sep(toggleItem("Word Wrap", "aToggleWordWrap")),
-      folder("Theme", @[
-        item("Default Dark Theme", "aTheme3"),
-        item("Default White Theme", "aTheme1")])]),
+      toggleItem("Word Wrap", "aToggleWordWrap"),
+      # Agent
+      item("Start Agent Worktree Session", "aStartAgenticWorktreeSession")]),
     folder("Build", mnemonic = 'b', children = @[
       item("Rebuild/Re-record file", "aReRecord"),
       item("Rebuild/Re-record project", "aReRecordProject"),
