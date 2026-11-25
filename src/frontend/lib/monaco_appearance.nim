@@ -91,42 +91,47 @@ when defined(js):
     {.emit: "monaco.editor.defineTheme('" & CodeTracerWhiteTheme & "', " & whiteThemeDef & ")\n".}
     {.emit: "monaco.editor.defineTheme('" & CodeTracerDarkTheme & "', " & darkThemeDef & ")\n".}
 
+func gutterSlot(class: string; guarded = false): string =
+  ## One slot of the gutter. A press on the pointer lane or the number reaches
+  ## Monaco, which selects the line (Editor-Pane.md MC.5); the VCS lane stops
+  ## `mousedown`, because Monaco resolves a press there to its folding band.
+  "<div class='" & class & "'" &
+    (if guarded: " onmousedown='event.stopPropagation()'" else: "") &
+    "></div>"
+
+func editorGutterLineMarkup*(lineText: string; lineClass = "";
+                             runTestHtml = ""; executionLine = false): string =
+  ## The custom gutter of one editor line: the HTML CodeTracer hands to
+  ## Monaco's `lineNumbers` option, which Monaco puts in the line-number
+  ## cell (https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor.IEditorOptions.html#lineNumbers).
+  ## The stylesheet (`styles/components/text_editor.styl`, `.gutter` and
+  ## its lanes) lays the slots out left to right: the run-test slot, the
+  ## execution-pointer arrow (`gutter-highlight-active` on the line the
+  ## replay is stopped on), the line number and the VCS band, clear of
+  ## Monaco's folding lane. The breakpoint and tracepoint marks are not here:
+  ## they are Monaco's glyph margin, left of this cell (`ui/trace.updateGlyphMarks`).
+  ##
+  ## The app's editors (`EditorViewComponent.editorLineNumber`) and the
+  ## StoryBook editor build their gutter here, so both draw the same one; the
+  ## native story hosts draw the same markup through
+  ## `view_vocabulary/editor_frame_view`.
+  let highlight =
+    if executionLine: gutterSlot("gutter-highlight-active")
+    else: gutterSlot("gutter-no-highlight")
+  let lineHtml = "<div class='gutter-line'>" & lineText & "</div>"
+  # The run slot goes in FIRST, before the highlight, so its `z-index`
+  # contest with the current-line arrow is decided by the stylesheet rather
+  # than by document order, and the markup reads in the lane order the
+  # stylesheet's header describes.
+  "<div class='gutter " & lineClass & "' data-line=" & lineText &
+    ">" & runTestHtml & highlight & lineHtml &
+    gutterSlot("diff-line", guarded = true) & "</div>"
+
 when defined(js):
-  func `&`(a, b: cstring): cstring {.importjs: "(# + #)".}
-    ## JavaScript string concatenation (this leaf module imports no helper
-    ## library that defines it).
-
-  func gutterSlot(class: cstring; guarded = false): cstring =
-    ## One slot of the gutter. A press on the pointer lane or the number reaches
-    ## Monaco, which selects the line (Editor-Pane.md MC.5); the VCS lane stops
-    ## `mousedown`, because Monaco resolves a press there to its folding band.
-    cstring"<div class='" & class & cstring"'" &
-      (if guarded: cstring" onmousedown='event.stopPropagation()'" else: cstring"") &
-      cstring"></div>"
-
   func editorGutterLineHtml*(lineText: cstring; lineClass: cstring = "";
                              runTestHtml: cstring = "";
                              executionLine = false): cstring =
-    ## The custom gutter of one editor line: the HTML CodeTracer hands to
-    ## Monaco's `lineNumbers` option, which Monaco puts in the line-number
-    ## cell (https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor.IEditorOptions.html#lineNumbers).
-    ## The stylesheet (`styles/components/text_editor.styl`, `.gutter` and
-    ## its lanes) lays the slots out left to right: the run-test slot, the
-    ## execution-pointer arrow (`gutter-highlight-active` on the line the
-    ## replay is stopped on), the line number and the VCS band, clear of
-    ## Monaco's folding lane. The breakpoint and tracepoint marks are not here:
-    ## they are Monaco's glyph margin, left of this cell (`ui/trace.updateGlyphMarks`).
-    ##
-    ## The app's editors (`EditorViewComponent.editorLineNumber`) and the
-    ## StoryBook editor build their gutter here, so both draw the same one.
-    let highlight =
-      if executionLine: gutterSlot(cstring"gutter-highlight-active")
-      else: gutterSlot(cstring"gutter-no-highlight")
-    let lineHtml = cstring"<div class='gutter-line'>" & lineText & cstring"</div>"
-    # The run slot goes in FIRST, before the highlight, so its `z-index`
-    # contest with the current-line arrow is decided by the stylesheet rather
-    # than by document order, and the markup reads in the lane order the
-    # stylesheet's header describes.
-    cstring"<div class='gutter " & lineClass & cstring"' data-line=" & lineText &
-      cstring">" & runTestHtml & highlight & lineHtml &
-      gutterSlot(cstring"diff-line", guarded = true) & cstring"</div>"
+    ## `editorGutterLineMarkup` as the JavaScript string Monaco's
+    ## `lineNumbers` answers.
+    cstring(editorGutterLineMarkup($lineText, $lineClass, $runTestHtml,
+                                   executionLine))
