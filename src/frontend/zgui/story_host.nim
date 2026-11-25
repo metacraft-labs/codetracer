@@ -29,6 +29,7 @@ import std/[json, os, strutils, tables]
 import isonim_zgui/[renderer, png, testing]
 
 import ../stories/[story_frames, story_mount]
+import ../view_vocabulary/editor_frame_view
 import ./zgui_view_support
 import ./story_options
 import ../viewmodel/views/debug_control_marks
@@ -162,6 +163,12 @@ proc dumpBoxes(path: string) =
   walk(gSurface, 0)
   writeFile(path, "[\n" & lines.join(",\n") & "\n]\n")
 
+proc measureBox(node: ZguiNode): tuple[w, h: float] =
+  ## A laid-out node's border box, in CSS pixels: what a story that draws for
+  ## its size reads (`story_mount.panelStoryRelayout`).
+  let b = borderBox(node)
+  (float(b.w) / gOpts.scale, float(b.h) / gOpts.scale)
+
 proc buildStory(root: ZguiNode) =
   # The page's sheets before the first frame, in the page's order (installed
   # sheets cascade in installation order), then the story's own sheet last.
@@ -173,6 +180,9 @@ proc buildStory(root: ZguiNode) =
     let root = if sheet.dir.startsWith(gReadRoot & DirSep): gReadRoot else: ""
     installStylesheet(sheet.name, sheet.css, dir = sheet.dir, root = root)
   installStylesheet("story", storySurfaceCss & "\n" & PreviewSizing & "\n")
+  # The shared editor's own sheet, which the desktop's editor installs in
+  # the page when it is first made (`ui/shared_editor`).
+  installStylesheet("shared-editor", editorFrameStylesheet())
   let r = ZguiRenderer()
   let html = r.createElement("html")
   r.setAttribute(html, "data-codetracer-theme", gOpts.theme)
@@ -191,13 +201,14 @@ proc buildStory(root: ZguiNode) =
   let frame = createAppShell(r, surface, gOpts.kind, gOpts.surface, gOpts.title)
   case gOpts.kind
   of "panel":
-    gDispose = mountPanelStory(r, frame, gOpts.surface, gOpts.fixture)
+    gDispose = mountPanelStory(r, frame, gOpts.surface, gOpts.fixture,
+                               measureBox, dark = gOpts.theme != "light")
   else:
     raise newException(ValueError, "no native mount for " & gOpts.kind & " stories yet")
 
 proc finishDefaultDebugLayout() =
   ## The default layout's geometry from `#ROOT`'s laid-out size, then its
-  ## panels. A tab whose panel has no native mount yet (the editor) stays
+  ## panels. A tab whose panel has no native mount yet stays
   ## empty, and says so on stderr.
   let r = ZguiRenderer()
   let box = borderBox(gLayout.root)
@@ -214,7 +225,8 @@ proc finishDefaultDebugLayout() =
   for m in gLayout.mounts:
     if m.name in nativePanelSurfaces:
       disposers.add mountPanelStory(r, m.mount, m.name,
-        if m.fixture.len > 0: m.fixture else: "populated")
+        if m.fixture.len > 0: m.fixture else: "populated", measureBox,
+        dark = gOpts.theme != "light")
     else:
       stderr.writeLine "codetracer-zgui-story: no native mount for the `", m.name,
         "` panel of the default layout"
@@ -247,6 +259,10 @@ proc main() =
     for _ in 0 ..< 8: discard settle(512)
     if not gLayout.root.isNil:
       finishDefaultDebugLayout()
+      for _ in 0 ..< 8: discard settle(512)
+    if panelStoryRelayout != nil:
+      # A story that draws for its laid-out size (the editor) draws again.
+      panelStoryRelayout()
       for _ in 0 ..< 8: discard settle(512)
     # The views' post-layout passes (the Call Trace's fit and row advance),
     # as the browser runs them after layout: twice, since what the first

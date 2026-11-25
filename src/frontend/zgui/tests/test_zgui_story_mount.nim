@@ -14,7 +14,14 @@
 ##     instantiated with a renderer that is not `MockRenderer`. The Calltrace
 ##     view's rows used to bind `insertBefore` to `MockRenderer`'s at the
 ##     view's definition, so no other native renderer could instantiate the
-##     panel at all.
+##     panel at all;
+##   * the Editor story: the shared editor's DOM (`view_vocabulary
+##     /editor_frame_view`) in the IsoNim editor container, instantiated with
+##     `ZguiRenderer` — Monaco's layers, a `.view-line` per drawn line with a
+##     span per token, the app's gutter markup with the execution arrow on
+##     the stopped line, the stopped line's decoration and current-line box —
+##     and drawn again for its laid-out size and its font's measured width,
+##     as the desktop's shared editor draws for its host.
 ##
 ## The text the views show is read back out of zgui's document, and what the
 ## views' post-layout passes wrote (the Call Trace's fit, its row advance and
@@ -27,18 +34,19 @@
 ## stand-in the ViewModel testing architecture names for stories, which the
 ## StoryBook render of the same stories uses.
 
-import std/[options, strutils, unittest]
+import std/[math, options, strutils, unittest]
 
 import isonim_zgui/[bindings, renderer, testing]
 
 import ../../stories/[story_fixtures, story_frames, story_mount]
 import ../../viewmodel/viewmodels/calltrace_vm
+import ../../view_vocabulary/editor_frame_view
 import ../zgui_view_support
 import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 51
+const ExpectedAssertions = 65
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -63,6 +71,13 @@ const CallRowsDoNotWrap = ".calltrace-call-line{white-space:nowrap}"
   ## the surface sheet alone a row wraps at the pane's edge, so its height
   ## depends on the widths the fit has just written, and the advance moves
   ## with every pass.
+
+proc withClass(node: ZguiNode; class: string): seq[ZguiNode] =
+  allWithClass(node, class, result)
+
+proc measured(node: ZguiNode): tuple[w, h: float] =
+  let b = borderBox(node)
+  (float(b.w), float(b.h))
 
 proc mountStory(surface, title: string; css = storySurfaceCss;
                 width = 1600.0'f32):
@@ -371,6 +386,60 @@ suite "a panel story mounted through ZguiRenderer":
     finally:
       dispose()
       closeHeadless()
+
+  test "the Editor story draws the shared editor's DOM through ZguiRenderer":
+    var host: ZguiNode
+    var dispose: StoryDispose
+    openHeadless(1600, 1000, storySurfaceCss & "\n" & editorFrameStylesheet(),
+                 zrNowhere, proc(root: ZguiNode) =
+      let r = ZguiRenderer()
+      let surfaceEl = createSurface(r, root, "panel", "editor")
+      host = createAppShell(r, surfaceEl, "panel", "editor", "shield.nr")
+      dispose = mountPanelStory(r, host, "editor", "populated", measured))
+    try:
+      discard settle()
+      ck not panelStoryRelayout.isNil
+      let editor = firstWithClass(host, "monaco-editor")
+      ck not editor.isNil
+      ck editor.getAttribute(SharedEditorAttribute) == "1"
+      let firstLines = withClass(editor, "view-line")
+      # Before the layout pass the editor draws every line of the file.
+      ck firstLines.len == storyProgramSource(StoryStopPath).split('\n').len
+      panelStoryRelayout()
+      discard settle()
+      let lines = withClass(editor, "view-line")
+      # Drawn again for the container's laid-out height: the lines whose
+      # top is inside it (every line when the container is as tall as the
+      # text, as it is under this suite's sheet alone).
+      let boxH = measured(firstWithClass(host, "code-editor")).h
+      let lineH = defaultLineHeight(16, mac = defined(macosx))
+      let inView = if boxH <= 0: firstLines.len
+                   else: min(firstLines.len, int(ceil(boxH / float(lineH))))
+      ck lines.len == inView and lines.len > StoryStopLine
+      var stopped: ZguiNode
+      for l in lines:
+        if l.getAttribute("data-line") == $StoryStopLine: stopped = l
+      ck not stopped.isNil
+      ck stopped.textContent == "        remaining_shield -= damage;"
+      # A span per token, coloured by Monaco's token classes.
+      let spans = withClass(stopped, "mtk1")
+      ck spans.len >= 1
+      let outer = stopped.nthChild(0)
+      ck outer.childCount > 1 and
+         outer.nthChild(0).getAttribute("data-kind") == "skText"
+      # The app's gutter, from its markup: the arrow on the stopped line only.
+      let arrows = withClass(editor, "gutter-highlight-active")
+      ck arrows.len == 1
+      ck ZguiRenderer().parentNode(arrows[0]).getAttribute("data-line") == $StoryStopLine
+      ck withClass(editor, "gutter-line").len == lines.len
+      # The stopped line's whole-line decoration and the caret line's box.
+      let on = withClass(editor, "on-" & $StoryStopLine)
+      ck on.len == 1 and "cdr" in on[0].getAttribute("class")
+      ck withClass(editor, "current-line").len == 2
+    finally:
+      dispose()
+      closeHeadless()
+
 
   test "the frame's one tab is active and names the panel":
     var root: ZguiNode
