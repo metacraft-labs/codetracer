@@ -792,20 +792,30 @@ const composerChecks = {
 // panel's own ground, and no shadow -- except the focused line's one inset
 // bar (`.ah-activity-focused`, `box-shadow: inset`), which is a bar, not a
 // fill.
+//
+// A message's links (CTF-P4) bring controls into a line: a trace's button
+// and what follows it (`.ah-trace-actions`), and a file link's menu of
+// targets (`.ah-file-menu-host`). Those are the design system's controls,
+// drawn with grounds of their own by design, as P3's buttons are, so they
+// are not read; nor is the focus ring of a link the keyboard is on. Every
+// part of the line around them still is.
 const TRANSPARENT = new Set(["rgba(0, 0, 0, 0)", "transparent"]);
+const LINE_CONTROLS = ".ah-trace-actions, .ah-file-menu-host";
 function cardlessProblems(panel) {
   const ground = getComputedStyle(panel).backgroundColor;
   const problems = [];
   for (const line of panel.querySelectorAll("[data-ah-line]")) {
     const id = line.getAttribute("data-ah-line");
     for (const e of [line, ...line.querySelectorAll("*")]) {
+      if (e !== line && e.closest(LINE_CONTROLS)) continue;
       const cs = getComputedStyle(e);
       for (const side of ["Top", "Right", "Bottom", "Left"]) {
         if (parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== "none") {
           problems.push(`${id}: a ${side.toLowerCase()} border on ${e.className}`);
         }
       }
-      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) {
+      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 &&
+          !e.matches(".ah-link:focus-visible")) {
         problems.push(`${id}: an outline on ${e.className}`);
       }
       if (!TRANSPARENT.has(cs.backgroundColor) && cs.backgroundColor !== ground) {
@@ -2546,6 +2556,185 @@ function sessionsBarSweepSummary(fixture, problems) {
   return `${fixture}, widths ${from}..${to} step ${step}: ${parts.join("; ")}. ${first.join(" | ")}`;
 }
 
+// --- The Tests panel and the trace links (CTF-P4) -----------------------
+// The Tests panel's rows are cardless (`agent_harbor_tests.styl`): a test's
+// line, its cells, an opened row's sub-rows and what they say draw no
+// border, outline, shadow or fill of their own. The marks a row may carry
+// are its state's: the selected test the selection's raised fill and one
+// inset bar on its line; an opened test one inset bar on its line and, under
+// it, its sub-rows on the recessed ground with the same bar; the keyboard's
+// line, cell or sub-row a focus ring. The controls inside a row (the open
+// control, the Run and Record icons and buttons, the chips) are the design
+// system's, drawn with grounds of their own, and are not read.
+const testsPanel = ".agent-harbor-tests";
+const P4_ROWS = ".ah-tests-row";
+const P4_ROW_PARTS = [
+  ":scope > .ah-tests-line",
+  ":scope > .ah-tests-line > .ah-tests-cells > .ah-tests-cell",
+  ":scope > .ah-tests-subs",
+  ":scope > .ah-tests-subs > .ah-tests-sub",
+  ":scope > .ah-tests-subs > .ah-tests-subs-say",
+].join(", ");
+function testsRowProblems(panel) {
+  const ground = getComputedStyle(panel).backgroundColor;
+  const problems = [];
+  for (const row of panel.querySelectorAll(P4_ROWS)) {
+    const id = row.getAttribute("data-ah-test") || row.getAttribute("data-ah-unmatched") || row.className;
+    const selected = row.classList.contains("ah-tests-row-selected");
+    const open = row.classList.contains("ah-tests-row-open");
+    const subs = row.querySelector(":scope > .ah-tests-subs");
+    const recessed = subs ? getComputedStyle(subs).backgroundColor : ground;
+    for (const e of [row, ...row.querySelectorAll(P4_ROW_PARTS)]) {
+      const cs = getComputedStyle(e);
+      const isLine = e.classList.contains("ah-tests-line") && e.parentElement === row;
+      const isSubs = e === subs;
+      const isSub = e.classList.contains("ah-tests-sub") || e.classList.contains("ah-tests-subs-say");
+      for (const side of ["Top", "Right", "Bottom", "Left"]) {
+        if (parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== "none") {
+          problems.push(`${id}: a ${side.toLowerCase()} border on ${e.className}`);
+        }
+      }
+      const ring = (isLine && row.classList.contains("ah-tests-row-keyboard")) ||
+        e.classList.contains("ah-tests-cell-keyboard") || e.classList.contains("ah-tests-sub-keyboard");
+      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 && !ring) {
+        problems.push(`${id}: an outline on ${e.className}`);
+      }
+      const bg = cs.backgroundColor;
+      const filled = !TRANSPARENT.has(bg) && bg !== ground && !(isSub && bg === recessed);
+      if (filled && !(isLine && selected) && !(isSubs && open)) {
+        problems.push(`${id}: the background ${bg} on ${e.className}`);
+      }
+      if (cs.boxShadow !== "none" &&
+          !((isLine && (selected || open) || isSubs && open) && oneInsetBar(cs.boxShadow))) {
+        problems.push(`${id}: the shadow ${cs.boxShadow} on ${e.className}`);
+      }
+    }
+  }
+  return problems;
+}
+
+// The check can fail: each of the five planted boxes (`PLANTED_BOXES`) on a
+// copy of a drawn test's line is reported for it, and a border on an opened
+// copy's first sub-row is reported too; a copy marked selected, one opened
+// and one under the keyboard are not. Every copy is removed at once, so the
+// story is left as it stood.
+function testsRowControl(panel, row) {
+  const copies = [];
+  const plant = (id) => {
+    const copy = row.cloneNode(true);
+    copy.classList.remove("ah-tests-row-selected", "ah-tests-row-open", "ah-tests-row-keyboard");
+    copy.querySelector(":scope > .ah-tests-line")?.classList.remove("selected");
+    copy.querySelector(":scope > .ah-tests-subs")?.remove();
+    copy.setAttribute("data-ah-test", id);
+    copies.push(copy);
+    return copy;
+  };
+  for (const [kind, style] of PLANTED_BOXES) {
+    Object.assign(plant(`planted-${kind}`).querySelector(":scope > .ah-tests-line").style, style);
+  }
+  const selected = plant("planted-selected");
+  selected.classList.add("ah-tests-row-selected");
+  selected.querySelector(":scope > .ah-tests-line").classList.add("selected");
+  plant("planted-open").classList.add("ah-tests-row-open");
+  plant("planted-keyboard").classList.add("ah-tests-row-keyboard");
+  const opened = panel.querySelector(".ah-tests-row-open");
+  let subBorder = null;
+  if (opened) {
+    subBorder = opened.cloneNode(true);
+    subBorder.setAttribute("data-ah-test", "planted-sub-border");
+    subBorder.querySelector(".ah-tests-sub").style.border = "1px solid red";
+    copies.push(subBorder);
+  }
+  row.parentElement.append(...copies);
+  try {
+    const found = testsRowProblems(panel);
+    const missed = PLANTED_BOXES.filter(([kind, , says]) =>
+      !found.some((p) => p.startsWith(`planted-${kind}:`) && says.test(p))).map(([kind]) => kind);
+    expect(missed).toEqual([]);
+    if (subBorder) expect(found.some((p) => p.startsWith("planted-sub-border:") && /border on/.test(p))).toBe(true);
+    for (const mark of ["selected", "open", "keyboard"]) {
+      expect(found.filter((p) => p.startsWith(`planted-${mark}:`))).toEqual([]);
+    }
+  } finally {
+    for (const c of copies) c.remove();
+  }
+}
+
+// A Tests story: its panel drawn in its declared state, the pane it is
+// (`data-ct-pane`), its rows cardless (with the control, wherever a test is
+// drawn), its form controls the design system's with no native input of
+// that kind at all (its Switch and Checkbox carry no input), and each
+// cell's drawn mark the one the adapter gave it. With `rows`, the story is
+// for its rows: the panel is ready and draws at least one test.
+async function testsChecks(canvasElement, { rows = false } = {}) {
+  const panel = await waitFor(canvasElement, `${testsPanel}[data-ah-state]`);
+  await tick();
+  expect(panel.getAttribute("data-ct-pane")).toBe("tests");
+  if (rows) {
+    expect(panel.getAttribute("data-ah-state")).toBe("ready");
+    expect(panel.querySelectorAll(".ah-tests-row[data-ah-test]").length).toBeGreaterThan(0);
+  }
+  expect(testsRowProblems(panel)).toEqual([]);
+  const row = panel.querySelector(".ah-tests-row[data-ah-test]");
+  if (row) testsRowControl(panel, row);
+  expect(controlProblems(panel)).toEqual([]);
+  expect(panel.querySelectorAll("select, input[type=checkbox], input[type=radio]").length).toBe(0);
+  for (const cell of panel.querySelectorAll(".ah-tests-cell[data-ah-mark]")) {
+    expect(cell.querySelector(".ah-tests-cell-mark")?.textContent).toBe(cell.getAttribute("data-ah-mark"));
+  }
+  return panel;
+}
+
+const testsControl = (panel, label) =>
+  panel.querySelector(`.ah-tests-controls [data-ah-control="${label}"]`);
+const testsSay = (panel, kind) => panel.querySelector(`.ah-tests-says [data-ah-say="${kind}"]`);
+
+// The trace links: the session's timeline, cardless with its control (the
+// links' controls aside, above); every trace link a focus stop named by its
+// target, its URL as written in its tooltip and `data-ah-url`, a short label
+// drawn in its place; every trace's actions a button with a tooltip.
+async function traceLinksChecks(canvasElement) {
+  const panel = await waitFor(canvasElement, ".agent-harbor-trace-links");
+  await waitFor(panel, ".ah-activity-lines [data-ah-line]");
+  await tick();
+  expect(panel.getAttribute("data-ct-pane")).toBe("sessionActivity");
+  expect(cardlessProblems(panel)).toEqual([]);
+  cardlessControl(panel);
+  for (const link of panel.querySelectorAll(".ah-trace-link")) traceLinkIsNamed(link);
+  for (const actions of panel.querySelectorAll(".ah-trace-actions")) {
+    const button = actions.querySelector(":scope > .ah-trace-button");
+    expect(button?.getAttribute("data-ah-control")?.length).toBeGreaterThan(0);
+    expect(button.getAttribute("title")?.length).toBeGreaterThan(0);
+  }
+  return panel;
+}
+
+// A trace link is a focus stop named by its target (`Trace <id>`,
+// `Recording <test>`), its URL as the message writes it in `data-ah-url`
+// and first in its tooltip, and a label that is not that URL.
+function traceLinkIsNamed(link) {
+  const url = link.getAttribute("data-ah-url") ?? "";
+  expect(link.getAttribute("role")).toBe("link");
+  expect(link.getAttribute("tabindex")).toBe("0");
+  expect(url.length).toBeGreaterThan(0);
+  expect(link.getAttribute("title")?.split("\n")[0]).toBe(url);
+  const kind = link.getAttribute("data-ah-link");
+  const name = link.getAttribute("aria-label") ?? "";
+  if (kind === "agent-harbor") expect(name).toMatch(/^Trace \S+$/);
+  else expect(name).toMatch(/^Recording \S+$/);
+  expect(url).toContain(name.split(" ")[1]);
+  expect(link.textContent).not.toBe(url);
+}
+
+// The state a trace's actions show: the replay's phase, the button's word.
+const traceActions = (panel) => panel.querySelector(".ah-trace-actions");
+function traceStateIs(panel, phase, { enabled = true } = {}) {
+  const actions = traceActions(panel);
+  expect(actions?.getAttribute("data-ah-replay")).toBe(phase);
+  expect(actions.querySelector(":scope > .ah-trace-button").disabled).toBe(!enabled);
+  return actions;
+}
+
 export const plays = {
   "sessions-bar-frame": sessionsBarFrame,
   // A whole-window layout whose only check is its sessions bar's.
@@ -2959,6 +3148,168 @@ export const plays = {
     const tag = [...panel.querySelectorAll('[data-ah-item-kind="ui-action"] .ah-activity-role-quiet')].map((e) => e.textContent);
     expect(tag).toEqual(["auto-approved"]);
   }),
+  // The Tests panel (CTF-P4): every story's rows cardless (with planted
+  // controls), its controls the design system's; a story for its rows
+  // draws at least one test.
+  "agent-harbor-tests": async ({ canvasElement }) => {
+    await testsChecks(canvasElement);
+  },
+  "agent-harbor-tests-rows": async ({ canvasElement }) => {
+    await testsChecks(canvasElement, { rows: true });
+  },
+  // A failure opened to each platform: its message, where it is (a link to
+  // the location) and its last output; the errored test's diagnostic.
+  "agent-harbor-tests-row-open": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const open = [...panel.querySelectorAll(".ah-tests-row-open")];
+    expect(open.length).toBe(2);
+    for (const row of open) expect(row.querySelectorAll(".ah-tests-sub").length).toBeGreaterThan(0);
+    const failure = panel.querySelector(".ah-tests-row-open .ah-tests-failure");
+    expect(failure?.querySelector(".ah-tests-failure-message")?.textContent.length).toBeGreaterThan(0);
+    expect(failure.querySelector(".ah-tests-where")?.getAttribute("role")).toBe("link");
+    expect(panel.querySelector(".ah-tests-row-open .ah-tests-output-line")).toBeTruthy();
+    expect(panel.querySelector('.ah-tests-row-open .ah-tests-sub[data-ah-status="errored"] [data-ah-say="diagnostic"]'))
+      .toBeTruthy();
+  },
+  // Cancel asks first: the question in place of the controls, with
+  // Cancel run and Keep running, and no Run or Record while it asks.
+  "agent-harbor-tests-cancel-confirm": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const question = panel.querySelector('.ah-tests-controls [data-ah-confirm="cancel"]');
+    expect(question?.textContent).toMatch(/^Cancel the run on \d+ platforms?\?$/);
+    expect(testsControl(panel, "Cancel run")?.disabled).toBe(false);
+    expect(testsControl(panel, "Keep running")?.disabled).toBe(false);
+    expect(testsControl(panel, "Run")).toBeNull();
+    expect(testsControl(panel, "Record")).toBeNull();
+  },
+  // A start the source refused says why, in the run band, in its role.
+  "agent-harbor-tests-refused": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const refusal = testsSay(panel, "refusal");
+    expect(refusal?.textContent.length).toBeGreaterThan(0);
+    expect(refusal.className).toMatch(/ah-role-(error|warning)/);
+  },
+  // A platform with no recorder says so in the strip, and its opened
+  // sub-row's Record is disabled with that reason in its tooltip.
+  "agent-harbor-tests-record-disabled": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const head = panel.querySelector('.ah-tests-platform[data-ah-record="no"]');
+    expect(head).toBeTruthy();
+    const platform = head.getAttribute("data-ah-platform");
+    const sub = panel.querySelector(`.ah-tests-row-open .ah-tests-sub[data-ah-platform="${platform}"]`);
+    const record = sub?.querySelector('.ah-tests-sub-actions [data-ah-control="Record"]');
+    expect(record?.disabled).toBe(true);
+    expect(record.getAttribute("title")).toMatch(/^No recorder for /);
+  },
+  // The plan's entries no catalog test matches, under their
+  // milestone, `not in the catalog`, with no Run or Record.
+  "agent-harbor-tests-not-in-catalog": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const rows = [...panel.querySelectorAll(".ah-tests-row-unmatched")];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.querySelector(".ah-tests-unmatched-word")?.textContent).toBe("not in the catalog");
+      expect(row.querySelector(".ah-tests-milestone")?.textContent.length).toBeGreaterThan(0);
+      expect(row.querySelector("button, [data-ct-operation]")).toBeNull();
+    }
+  },
+  // The keyboard far down the long catalog, on one cell, and the
+  // list scrolled so that cell is in its window.
+  "agent-harbor-tests-keyboard": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const cells = panel.querySelectorAll(".ah-tests-cell-keyboard");
+    expect(cells.length).toBe(1);
+    const list = panel.querySelector(".ah-tests-list");
+    await waitUntil(() => list.scrollTop > 0 && inRegionView(cells[0]), "the keyboard's cell scrolled into view");
+  },
+  // The Tests panel's playback: the playback bar's check, then the panel's.
+  "agent-harbor-tests-playback": async (context) => {
+    await plays["agent-harbor-playback"](context);
+    await plays["agent-harbor-tests-rows"](context);
+  },
+  // The trace links (CTF-P4): the timeline cardless, every link named by
+  // its target, every trace's button with its tooltip.
+  "agent-harbor-trace-links": async ({ canvasElement }) => {
+    const panel = await traceLinksChecks(canvasElement);
+    expect(panel.querySelectorAll("[data-ah-line]").length).toBeGreaterThan(0);
+  },
+  // Text that looks like a trace link and is not one is plain text,
+  // each with its reason, and no link is drawn.
+  "agent-harbor-trace-links-malformed": async ({ canvasElement }) => {
+    const panel = await traceLinksChecks(canvasElement);
+    expect(panel.querySelector(".ah-trace-link")).toBeNull();
+    const refused = [...panel.querySelectorAll('[data-ah-link="refused"]')];
+    expect(refused.length).toBeGreaterThan(1);
+    for (const r of refused) expect(r.getAttribute("title")).toMatch(/^Not a trace link: /);
+  },
+  // The opener's states, as each trace's actions show them.
+  "agent-harbor-trace-links-connecting": async ({ canvasElement }) => {
+    traceStateIs(await traceLinksChecks(canvasElement), "connecting", { enabled: false });
+  },
+  "agent-harbor-trace-links-replaying": async ({ canvasElement }) => {
+    traceStateIs(await traceLinksChecks(canvasElement), "replaying");
+  },
+  "agent-harbor-trace-links-unavailable": async ({ canvasElement }) => {
+    // The trace can still be loaded: its button stays pressable beside Retry.
+    const actions = traceStateIs(await traceLinksChecks(canvasElement), "unavailable");
+    expect(actions.querySelector(".ah-trace-error")?.textContent).toMatch(/^Replay unavailable: /);
+    expect(actions.querySelector(".ah-trace-retry")).toBeTruthy();
+  },
+  "agent-harbor-trace-links-gone": async ({ canvasElement }) => {
+    const actions = traceStateIs(await traceLinksChecks(canvasElement), "unavailable", { enabled: false });
+    expect(actions.querySelector(".ah-trace-error")?.textContent.length).toBeGreaterThan(0);
+    expect(actions.querySelector(".ah-trace-retry")).toBeNull();
+  },
+  "agent-harbor-trace-links-download": async ({ canvasElement }) => {
+    const actions = traceActions(await traceLinksChecks(canvasElement));
+    expect(actions.querySelector('[data-ah-download="saved"]')?.textContent).toMatch(/\.ct$/);
+    expect(actions.querySelector(".ah-trace-download")).toBeNull();
+  },
+  "agent-harbor-trace-links-download-failed": async ({ canvasElement }) => {
+    const actions = traceActions(await traceLinksChecks(canvasElement));
+    expect(actions.querySelector('[data-ah-download="failed"]')?.textContent.length).toBeGreaterThan(0);
+    expect(actions.querySelector(".ah-trace-download")).toBeTruthy();
+  },
+  // A local recording and a fleet trace in one message, labelled
+  // differently, the recording with no Download (nothing to fetch).
+  "agent-harbor-trace-links-local": async ({ canvasElement }) => {
+    const panel = await traceLinksChecks(canvasElement);
+    const local = panel.querySelector('.ah-trace-link[data-ah-link="local-recording"]');
+    const fleet = panel.querySelector('.ah-trace-link[data-ah-link="agent-harbor"]');
+    expect(local?.textContent).toMatch(/^recording /);
+    expect(fleet?.textContent).toMatch(/^trace /);
+    expect(local.closest(".ah-trace").querySelector(".ah-trace-download")).toBeNull();
+    expect(fleet.closest(".ah-trace").querySelector(".ah-trace-download")).toBeTruthy();
+  },
+  // Inside the P2b timeline: the timeline's own checks; the trace link
+  // and the file link are focus stops named by their targets; the line's
+  // text, with each trace link's URL in place of its label and without the
+  // links' controls, is the line's own text (`data-ah-text`), and what its
+  // copy action copies, when it has one (`data-ah-copy`, the copy button's
+  // `data-ah-target`), is that text too, never a label; and the keyboard is
+  // left on the trace link.
+  "agent-harbor-timeline-link": async ({ canvasElement }) => {
+    const panel = await activityChecks(canvasElement);
+    const link = panel.querySelector(".ah-trace-link");
+    expect(link).toBeTruthy();
+    traceLinkIsNamed(link);
+    const file = panel.querySelector(".ah-file-link-target");
+    expect(file?.getAttribute("role")).toBe("link");
+    expect(file.getAttribute("tabindex")).toBe("0");
+    expect(file.getAttribute("aria-label")).toBe(`File ${file.textContent}`);
+    const line = link.closest("[data-ah-line]");
+    const text = line.querySelector(":scope > .ah-activity-text").cloneNode(true);
+    for (const a of text.querySelectorAll(".ah-trace-actions")) a.remove();
+    for (const l of text.querySelectorAll(".ah-trace-link")) l.textContent = l.getAttribute("data-ah-url");
+    expect(text.textContent).toBe(line.getAttribute("data-ah-text"));
+    const lineText = line.getAttribute("data-ah-text");
+    for (const copy of [line.getAttribute("data-ah-copy"),
+      line.querySelector(":scope > .ah-activity-copy")?.getAttribute("data-ah-target")]) {
+      if (copy != null) expect(copy).toBe(lineText);
+    }
+    link.focus();
+    expect(document.activeElement).toBe(link);
+  },
   // The session activity timeline (CTF-P2b): every story of it.
   "agent-harbor-session-activity": async ({ canvasElement }) => {
     const panel = await activityChecks(canvasElement);

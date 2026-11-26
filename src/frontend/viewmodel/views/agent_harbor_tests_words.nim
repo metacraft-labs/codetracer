@@ -270,7 +270,9 @@ const
   RecordWaitsOnEveryPlatformText* =
     "Waiting for the Run on every platform, which is being sent"
     ## An opened row's Record on every platform waits behind that platform's
-    ## Run (study D31), said once for the row rather than once per sub-row.
+    ## Run being sent. A waiting control says why in words rather than
+    ## sitting silently inert; this is said once for the row rather than
+    ## once per sub-row.
 
 proc rowRecordWaitingText*(row: TestRowView): string =
   ## What an opened row says once, above its sub-rows, when the Record of
@@ -390,8 +392,8 @@ const
                          TestsOpenOperation, TestsOpenRedirectedOperation,
                          TestsCancelOperation, TestsPageDownOperation,
                          TestsPageUpOperation]
-    ## The panel's key operations (the study's catalogue table `pane:tests`;
-    ## bound in the base rows with the terminal's keys).
+    ## The panel's key operations (the operation catalogue's `pane:tests`
+    ## rows; bound in the base rows with the terminal's keys).
   TestsScrollOperations* = [TestsPageDownOperation, TestsPageUpOperation]
     ## The operations a host runs on its own drawing.
 
@@ -492,7 +494,10 @@ proc hostOf(url: string): string =
 
 proc traceLinkLabel*(link: LinkPart): string =
   ## What a trace or recording link in an agent's message draws in place of
-  ## its URL (study L1, L2, L13): `trace 3f9b2c1e` for a trace Agent Harbor
+  ## its URL. A raw URL is long and says little to a reader, so the label
+  ## names what the link opens, by its kind and a short identity, and the
+  ## URL stays available as the tooltip and in the copied text:
+  ## `trace 3f9b2c1e` for a trace Agent Harbor
   ## holds, `trace 8d7e6f5a on harbor.example.invalid` for its https form,
   ## `recording test_queue_bound_holds` for a recording on this machine. The
   ## two kinds keep labels of their own, as their buttons do (`Load trace`,

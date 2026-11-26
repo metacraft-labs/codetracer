@@ -50,6 +50,7 @@ import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
 
 import ../../stories/codetracer_stories
+import ../../stories/agent_harbor_pending_views
 import ../../../../tools/stories/emit_storybook_stories
 import ../agent_harbor/ah_stories
 import ../agent_harbor/ah_suggested_actions
@@ -1534,32 +1535,55 @@ suite "CTF-P1b: the stories come from their one declaration":
     ck "codetracer-agent-harbor--initiative-tabs-popup" in ids
     ck "codetracer-agent-harbor--session-list-sidebar-tree-folded" in ids
 
+proc coverProblems(pendingViews: openArray[PendingView]; surface = ""):
+    tuple[missing, failures, stale: seq[string]; rendered, pending: int] =
+  ## Every story of the section rendered at every size and mode: the
+  ## stories with no GPUI rendering, the renderings that differ from their
+  ## viewmodel, and the pending stories (`pendingViews`) that pass. A
+  ## pending story is rendered too; only its failures are not counted
+  ## against the views, and its passing everywhere is a failure of its own.
+  ## `surface`, when given, renders that surface's stories only.
+  for story in section.stories:
+    if surface.len > 0 and story.surface != surface: continue
+    let id = storybookId(section, story)
+    let pending = pendingViews.isPending(story)
+    if not pending and not hasGpuiRendering(story.surface):
+      result.missing.add id & " (surface " & story.surface & ")"
+    var passed = 0
+    let sizes = sizesOf(story.surface)
+    for (sizeName, w, h) in sizes:
+      for mode in Modes:
+        let (problems, _) = renderStory(story, w, h, mode)
+        if problems.len == 0: inc passed
+        elif not pending:
+          result.failures.add id & " @ " & sizeName & "/" & $mode & ": " & problems.join("; ")
+    if pending:
+      inc result.pending
+      if passed == sizes.len * Modes.len:
+        result.stale.add stalePending(id, pendingViews.pendingStep(story))
+    else:
+      result.rendered += passed
+
 suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
   test "test_ctf_p1b_gpui_views_cover_web_states":
-    var missing: seq[string]
-    for story in section.stories:
-      if not hasGpuiRendering(story.surface):
-        missing.add storybookId(section, story) & " (surface " & story.surface & ")"
-    if missing.len > 0:
-      echo "Stories with no GPUI rendering:\n  " & missing.join("\n  ")
-    ck missing.len == 0
-    var failures: seq[string]
-    var rendered = 0
-    for story in section.stories:
-      let id = storybookId(section, story)
-      for (sizeName, w, h) in sizesOf(story.surface):
-        for mode in Modes:
-          let (problems, _) = renderStory(story, w, h, mode)
-          if problems.len == 0: inc rendered
-          else:
-            failures.add id & " @ " & sizeName & "/" & $mode & ": " & problems.join("; ")
-    if failures.len > 0:
-      echo "GPUI renderings that differ from the viewmodel (" & $failures.len & "):\n  " &
-        failures.join("\n  ")
-    ck failures.len == 0
+    # The stories whose GPUI view a later step adds (`GpuiPendingViews`)
+    # are rendered and reported, not counted; every other story as ever.
+    ck unmatchedPending(GpuiPendingViews, section).len == 0
+    let found = coverProblems(GpuiPendingViews)
+    if found.missing.len > 0:
+      echo "Stories with no GPUI rendering:\n  " & found.missing.join("\n  ")
+    ck found.missing.len == 0
+    if found.failures.len > 0:
+      echo "GPUI renderings that differ from the viewmodel (" & $found.failures.len & "):\n  " &
+        found.failures.join("\n  ")
+    ck found.failures.len == 0
+    if found.stale.len > 0: echo "  STALE ", found.stale.join("\n  STALE ")
+    ck found.stale.len == 0
     var wanted = 0
-    for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
-    ck rendered == wanted
+    for story in section.stories:
+      if not GpuiPendingViews.isPending(story):
+        wanted += sizesOf(story.surface).len * Modes.len
+    ck found.rendered == wanted
     # `+N` chips were compared with a pie and without one.
     echo "  +N chips compared: ", chipPies, " with a pie, ", chipsBare, " without"
     ck chipPies > 0 and chipsBare > 0
@@ -1589,8 +1613,20 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
          listPies.nodes, " initiative nodes"
     ck listPies.rowPanel > 0 and listPies.rowSelected > 0 and listPies.railPanel > 0 and
        listPies.railSelected > 0 and listPies.nodes > 0
-    echo "  rendered ", rendered, " story renderings (", section.stories.len,
-      " stories at their sizes × ", Modes.len, " modes)"
+    echo "  rendered ", found.rendered, " story renderings (", section.stories.len - found.pending,
+      " stories at their sizes × ", Modes.len, " modes); ", found.pending,
+      " stories pending their GPUI view (", GpuiPendingViews.len, " entries)"
+
+  test "a pending story that passes is reported as stale":
+    # The list cannot outlive its view: a covered surface planted in it (the
+    # progress pie's, which GPUI draws) passes, and each of its stories is
+    # reported, saying to remove it from the list.
+    let planted = @GpuiPendingViews & @[PendingView(surface: "agent-harbor-pie",
+                                                     step: "a planted control")]
+    let found = coverProblems(planted, "agent-harbor-pie")
+    ck found.pending > 0
+    ck found.stale.len == found.pending
+    ck found.stale.allIt("remove it from the pending list" in it)
 
 suite "CTF-P1b: the comparison can fail":
   # Positive controls: a drawn tree that disagrees with its viewmodel must be
@@ -2048,4 +2084,4 @@ suite "CTF-P1b: the +N chip is the web's":
     ck problems.len == 0
 
 whenEveryTestRan "every assertion ran":
-  check countedAssertions == 114
+  check countedAssertions == 119  # 114, then 5 for the pending views (CTF-P4 step 3c)

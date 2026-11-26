@@ -76,6 +76,7 @@
 import std/[json, os, sets, strutils, tables, unittest]
 
 import ./ctf_layout_judge
+import ../../../frontend/stories/agent_harbor_pending_views
 from ../../../frontend/stories/agent_harbor_playback import isPlaybackFixture,
   storyMomentNames
 
@@ -131,6 +132,13 @@ proc momentCaptureCount(section: CodeTracerStorySection): int =
 let section = agentHarborSection()
 let runs = momentCaptures(section)
 
+proc pendingOf(storyId: string): string =
+  ## The step that adds the GPUI view of the story `storyId`
+  ## (`GpuiLayoutPendingViews`); "" when GPUI draws it.
+  for story in section.stories:
+    if storybookId(section, story) == storyId:
+      return GpuiLayoutPendingViews.pendingStep(story)
+
 suite "CTF-P1c: at each named moment the GPUI captures lay the stories out as the web does":
   test "test_ctf_p1c_gpui_capture_matches_web_layout_at_moments":
     check playbackStoryCount(section) >= MinimumPlaybackStories
@@ -140,24 +148,37 @@ suite "CTF-P1c: at each named moment the GPUI captures lay the stories out as th
     let web = loadWebRecord(webRecordPath)
     var judgements: seq[CaptureJudgement]
     var expectedIds: HashSet[string]
+    var failing, pendingStale: seq[string]
+    # A playback story whose GPUI view a later step adds
+    # (`GpuiLayoutPendingViews`) is judged and reported, not failed; once
+    # every capture of it passes it is stale on the list.
+    var pendingPassed, pendingTotal: Table[string, int]
     for run in runs:
       for c in run:
         expectedIds.incl c.expected.id
-        judgements.add judgeCapture(c.expected.id, gpuiDir, web{c.expected.id},
-                                    c.expected.width, c.expected.height)
+        let j = judgeCapture(c.expected.id, gpuiDir, web{c.expected.id},
+                             c.expected.width, c.expected.height)
+        judgements.add j
+        if pendingOf(c.storyId).len > 0:
+          pendingTotal.mgetOrPut(c.storyId, 0).inc
+          if j.verdict == vPass: pendingPassed.mgetOrPut(c.storyId, 0).inc
+        elif j.verdict != vPass:
+          failing.add j.id & " [" & $j.verdict & "]: " & j.problems.join("; ")
+    for id, total in pendingTotal.pairs:
+      if pendingPassed.getOrDefault(id) == total:
+        pendingStale.add stalePending(id, pendingOf(id))
     writeReport(judgements, "CTF-P1c: GPUI captures against the web layout at each " &
                 "named moment of the playback stories", reportDir, gpuiDir, webRecordPath)
-    var failing: seq[string]
-    for j in judgements:
-      if j.verdict != vPass:
-        failing.add j.id & " [" & $j.verdict & "]: " & j.problems.join("; ")
+    echo "  ", pendingTotal.len, " playback stories pending their GPUI view"
+    for s in pendingStale: echo "  STALE ", s
+    check pendingStale.len == 0
     # The record holds no capture the declaration does not expect: a story
     # or moment renamed or removed must be re-taken, not left behind.
     var stale: seq[string]
     for id, _ in web.pairs:
       if id notin expectedIds: stale.add id
     echo "CTF-P1c layout at moments: ", judgements.len - failing.len, " of ", judgements.len,
-         " captures within the tolerance; report in ", reportDir / "report.md"
+         " captures within the tolerance or pending; report in ", reportDir / "report.md"
     for f in failing: echo "  FAIL ", f
     for s in stale: echo "  STALE web record entry ", s, " (no playback story at that moment)"
     check judgements.len == momentCaptureCount(section)

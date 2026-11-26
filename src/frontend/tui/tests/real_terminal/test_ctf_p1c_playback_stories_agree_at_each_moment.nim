@@ -128,6 +128,7 @@ import term_assert
 
 import ../../testing/dual_snap
 import ../../agent_harbor/ah_tui_stories
+import ../../../stories/agent_harbor_pending_views
 import ../../../stories/agent_harbor_control_center_stories
 import ../../agent_harbor/[ah_tui_playback_bar, ah_tui_canvas]
 import ../../../gpui/agent_harbor/ah_stories
@@ -1017,8 +1018,13 @@ proc agreement(h: Hosts; moment, how: string): seq[string] =
       result.add at & ": " & $host & ": " & p
 
 proc playbackStories(): seq[CodeTracerStory] =
+  ## The playback stories all three hosts draw: a story whose GPUI or
+  ## terminal view is pending (`GpuiPendingViews`, `TuiPendingViews`; the
+  ## cover tests hold each list to its step) is agreed on once both land.
   for story in section.stories:
-    if isPlaybackStory(story.surface, story.fixture): result.add story
+    if isPlaybackStory(story.surface, story.fixture) and
+        not GpuiPendingViews.isPending(story) and not TuiPendingViews.isPending(story):
+      result.add story
 
 # ---------------------------------------------------------------------------
 # The real terminal
@@ -1098,9 +1104,16 @@ suite "CTF-P1c: the playback stories are declared once, in every host":
     # none (`surfacesWithoutPlayback`, each with its reason): both hosts
     # draw every playback surface, and every surface they draw is one or
     # declared.
+    # A surface whose views a later step adds (the pending lists) counts as
+    # drawn here; its stories are left out above.
     var gpuiSurfaces, tuiSurfaces, without: HashSet[string]
     for s in GpuiAgentHarborSurfaces: gpuiSurfaces.incl s
     for s in TuiAgentHarborSurfaces: tuiSurfaces.incl s
+    for s in GpuiPendingViews.pendingSurfaces: gpuiSurfaces.incl s
+    for s in TuiPendingViews.pendingSurfaces: tuiSurfaces.incl s
+    for story in section.stories:
+      if isPlaybackStory(story.surface, story.fixture) and story notin stories:
+        surfaces.incl story.surface
     for s in surfacesWithoutPlayback: without.incl s
     ck (surfaces * without).len == 0
     ck without <= gpuiSurfaces and without <= tuiSurfaces

@@ -99,6 +99,7 @@ import term_assert
 
 import ../../testing/dual_snap
 import ../../agent_harbor/ah_tui_stories
+import ../../../stories/agent_harbor_pending_views
 import ../../agent_harbor/ah_tui_session_views
 import ../../agent_harbor/ah_tui_initiative_tab_bar
 import ../../agent_harbor/ah_tui_fleet_panel
@@ -119,7 +120,8 @@ from ../../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie, groupTooltip, initiativeTooltip
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 194
+const ExpectedAssertions = 200
+  ## 194, then 6 for the pending views (CTF-P4 step 3c).
 
 const CountsLeast = 8
   ## The least room a tree node's counts give up to before its title is
@@ -2141,7 +2143,10 @@ proc renderOnTerminal(story: CodeTracerStory; sizeName: string; cols, rows: int;
   result.add screenProblems(sess, m)
   result.add styleProblems(m, terminalLook(addr sess))
   let capture = captureIdOf(id, sizeName, themeOf(mode))
-  if synthetic:
+  # An interim drawing (`TuiPendingViews`' interim entries) is not the
+  # story's view, so its snapshot is neither compared nor recorded: the
+  # step that draws the view takes it.
+  if synthetic and not TuiPendingViews.isInterim(story):
     for d in styledSnapshotDiffs(sess.screen, snapshotDir("ctf-p1b" / capture, snapshotRoot)):
       result.add "snapshot " & capture & ": " & d
   if captureOut.len > 0:
@@ -2169,36 +2174,72 @@ suite "CTF-P1b: the stories come from their one declaration":
       if story.surface in TuiChangesInboxSurfaces: inc changesInbox
     ck changesInbox >= MinimumChangesInboxStories
 
+proc coverProblems(pendingViews: openArray[PendingView]; surface = ""):
+    tuple[missing, failures, stale: seq[string]; rendered, wanted, pending: int] =
+  ## Every story of the section on a terminal at its sizes and modes: the
+  ## stories with no terminal rendering, the renderings that differ, and
+  ## the pending stories (`pendingViews`) that pass. A pending story is
+  ## rendered too; only its failures are not counted against the views,
+  ## and its passing everywhere is a failure of its own. `surface`, when
+  ## given, renders that surface's stories only.
+  for story in section.stories:
+    if surface.len > 0 and story.surface != surface: continue
+    let id = storybookId(section, story)
+    let pending = pendingViews.isPending(story)
+    if not pending and not hasTuiRendering(story.surface):
+      result.missing.add id & " (surface " & story.surface & ")"
+    var passed = 0
+    for (sizeName, cols, rows) in sizesOf(story.surface):
+      for mode in Modes:
+        let problems = renderOnTerminal(story, sizeName, cols, rows, mode)
+        if problems.len == 0: inc passed
+        elif not pending:
+          result.failures.add id & " @ " & sizeName & "/" & themeOf(mode) & ": " &
+                              problems.join("; ")
+    if pending:
+      inc result.pending
+      if passed == sizesOf(story.surface).len * Modes.len:
+        result.stale.add stalePending(id, pendingViews.pendingStep(story))
+    else:
+      result.rendered += passed
+      result.wanted += sizesOf(story.surface).len * Modes.len
+
 suite "CTF-P1b: every Agent Harbor story has a terminal rendering":
   test "test_ctf_p1b_tui_views_cover_web_states":
-    var missing: seq[string]
-    for story in section.stories:
-      if not hasTuiRendering(story.surface):
-        missing.add storybookId(section, story) & " (surface " & story.surface & ")"
-    if missing.len > 0:
-      echo "Stories with no terminal rendering:\n  " & missing.join("\n  ")
-    ck missing.len == 0
+    # The stories whose terminal view a later step adds (`TuiPendingViews`)
+    # are rendered and reported, not counted; every other story as ever.
+    ck unmatchedPending(TuiPendingViews, section).len == 0
     if not synthetic:
       echo "  the committed snapshots were not compared: this build embeds the '",
         AgentHarborFixtureSet, "' fixture set, and they are recorded from 'synthetic'"
-    var failures: seq[string]
-    var rendered = 0
+    let found = coverProblems(TuiPendingViews)
+    if found.missing.len > 0:
+      echo "Stories with no terminal rendering:\n  " & found.missing.join("\n  ")
+    ck found.missing.len == 0
+    if found.failures.len > 0:
+      echo "Terminal renderings that differ (" & $found.failures.len & "):\n  " &
+        found.failures.join("\n  ")
+    ck found.failures.len == 0
+    if found.stale.len > 0: echo "  STALE ", found.stale.join("\n  STALE ")
+    ck found.stale.len == 0
+    ck found.rendered == found.wanted
+    # An interim story's snapshot waits for its view: a committed one would
+    # be a snapshot of the interim drawing, kept as if it were the view's.
+    var interim: seq[string]
+    var interimSnapshots: seq[string]
     for story in section.stories:
+      if not TuiPendingViews.isInterim(story): continue
       let id = storybookId(section, story)
+      interim.add id
       for (sizeName, cols, rows) in sizesOf(story.surface):
         for mode in Modes:
-          let problems = renderOnTerminal(story, sizeName, cols, rows, mode)
-          if problems.len == 0: inc rendered
-          else:
-            failures.add id & " @ " & sizeName & "/" & themeOf(mode) & ": " &
-                         problems.join("; ")
-    if failures.len > 0:
-      echo "Terminal renderings that differ (" & $failures.len & "):\n  " &
-        failures.join("\n  ")
-    ck failures.len == 0
-    var wanted = 0
-    for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
-    ck rendered == wanted
+          let dir = snapshotDir("ctf-p1b" / captureIdOf(id, sizeName, themeOf(mode)),
+                                snapshotRoot)
+          if dirExists(dir): interimSnapshots.add dir
+    if interimSnapshots.len > 0:
+      echo "Snapshots committed for an interim drawing (remove them; the step ",
+        "that draws the view takes them):\n  " & interimSnapshots.join("\n  ")
+    ck interimSnapshots.len == 0
     # `+N` chips were compared with a pie and without one.
     echo "  +N chips compared: ", chipPies, " with a pie, ", chipsBare, " without"
     ck chipPies > 0 and chipsBare > 0
@@ -2243,8 +2284,24 @@ suite "CTF-P1b: every Agent Harbor story has a terminal rendering":
         if want notin listPieFills: missingFills.add want
     if missingFills.len > 0: echo "  no session list pie measured on: ", missingFills.join(", ")
     ck missingFills.len == 0
-    echo "  rendered ", rendered, " story renderings on a terminal (",
-      section.stories.len, " stories at their sizes × ", Modes.len, " modes)"
+    echo "  rendered ", found.rendered, " story renderings on a terminal (",
+      section.stories.len - found.pending, " stories at their sizes × ", Modes.len,
+      " modes); ", found.pending, " stories pending their terminal view (",
+      TuiPendingViews.len, " entries); ", interim.len,
+      " drawn in an interim form, their snapshots not taken: ", interim.join(", ")
+
+  test "a pending story that passes is reported as stale":
+    # The list cannot outlive its view: a covered surface planted in it (the
+    # multi-process recording's tab, which the terminal draws) passes, and
+    # each of its stories is reported, saying to remove it from the list.
+    # The tab is a caption bar with no panel head band, so its stories do
+    # not depend on how a wrapped head band's summary is drawn.
+    let planted = @TuiPendingViews & @[PendingView(surface: ProcessSwitcherSurface,
+                                                    step: "a planted control")]
+    let found = coverProblems(planted, ProcessSwitcherSurface)
+    ck found.pending > 0
+    ck found.stale.len == found.pending
+    ck found.stale.allIt("remove it from the pending list" in it)
 
 proc storyOf(surface, fixture: string): CodeTracerStory =
   for s in section.stories:

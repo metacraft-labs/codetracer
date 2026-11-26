@@ -681,16 +681,17 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
 .ah-tests-waiting-word
   font-size: ah-rem(type-ui-size-caption-md)
 
-// D31, said once for an opened row whose every platform's Record waits: a
-// caption line above the sub-rows, starting where their platform names do
+// A Record that waits behind a Run being sent says so in words. Said once
+// for an opened row whose every platform's Record waits: a caption line
+// above the sub-rows, starting where their platform names do
 // (the sub-rows' own left padding, here and at `sidebar`).
 .ah-tests-subs-say
   padding: 0.125rem PANEL_INSET 0.125rem AH_TESTS_SUB_INSET
   font-size: ah-rem(type-ui-size-caption-md)
   white-space: normal
 
-// D31's waiting Record says so beside it, and wraps rather than pushing the
-// sub-row's controls out of a narrow panel.
+// A waiting Record says so beside it, and the words wrap rather than push
+// the sub-row's controls out of a narrow panel.
 .ah-tests-waiting-word
   min-width: 0
   white-space: normal

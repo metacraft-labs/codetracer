@@ -195,13 +195,29 @@
     "which `test_sessions_bar_fit_agrees_across_hosts.nim` holds",
     "GPUI's and the terminal's fits to. The tabs and the chip are the session",
     "strip's regions above (`active-tab`, `inactive-tab-first` / `-last`,",
-    "`overflow`, `strip-overflow`): the line and each row are session strips."
+    "`overflow`, `strip-overflow`): the line and each row are session strips.",
+    "",
+    "The Tests panel and the trace links (CTF-P4): the Tests panel's `surface`",
+    "is its panel (`.agent-harbor-tests`); the trace links' is the timeline's",
+    "(`.agent-harbor-activity`). `tests-run-band` and `tests-platform-band` are",
+    "the control deck's two bands, each on its own ground (`fill`), the run",
+    "band compared in pixels on its height; `tests-headline` is the Test",
+    "Results headline (`elision`: cut on both sides or neither). The matrix's",
+    "regions count only inside its list (`within`): its first file group's",
+    "head, its first and last test line, and an opened row's first platform",
+    "sub-row, each `fill` (the rows sit on the panel's ground, a sub-row on",
+    "the opened row's recessed one), the head and the first line compared in",
+    "pixels on their place and height. The trace links add the first trace",
+    "link, the first trace button (in pixels on its size) and the first",
+    "test-run summary item of a timeline (`fill`: a cardless line). Each is",
+    "drawn only by CTF-P4's stories (`TimelineLink`'s among them), so no other",
+    "story's regions change."
   ],
   "schemaVersion": 1,
   "regions": [
     {
       "name": "surface",
-      "web": ".ah-tab-caption, .ah-session-list, .agent-harbor-initiatives, .agent-harbor-progress, .agent-harbor-fleet, .agent-harbor-activity, .ah-composer-story, .agent-harbor-changes, .agent-harbor-inbox, .agent-harbor-inbox-item, .ah-control-center, .ah-gaze-story, .ah-pie-story, .ah-ps-story, .ah-sb-frame",
+      "web": ".ah-tab-caption, .ah-session-list, .agent-harbor-initiatives, .agent-harbor-progress, .agent-harbor-fleet, .agent-harbor-activity, .ah-composer-story, .agent-harbor-changes, .agent-harbor-inbox, .agent-harbor-inbox-item, .ah-control-center, .ah-gaze-story, .ah-pie-story, .ah-ps-story, .ah-sb-frame, .agent-harbor-tests",
       "gpui": {
         "data-ah-surface": ""
       }
@@ -1278,6 +1294,131 @@
         "data-ah-sb-band": "bottom-rows"
       },
       "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "tests-run-band",
+      "web": ".agent-harbor-tests .ah-tests-run-band",
+      "gpui": {
+        "data-ah-tests-band": "run"
+      },
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-platform-band",
+      "web": ".agent-harbor-tests .ah-tests-platform-band",
+      "gpui": {
+        "data-ah-tests-band": "platforms"
+      },
+      "fill": true
+    },
+    {
+      "name": "tests-headline",
+      "web": ".agent-harbor-tests .ah-tests-headline",
+      "gpui": {
+        "data-ah-headline": ""
+      },
+      "elision": "same"
+    },
+    {
+      "name": "tests-group-head-first",
+      "web": ".ah-tests-group-head",
+      "gpui": {
+        "data-ah-tests-group-head": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-line-first",
+      "web": ".ah-tests-row[data-ah-test] > .ah-tests-line",
+      "gpui": {
+        "data-ah-test-line": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-line-last",
+      "web": ".ah-tests-row[data-ah-test] > .ah-tests-line",
+      "gpui": {
+        "data-ah-test-line": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "last-whole",
+      "fill": true
+    },
+    {
+      "name": "tests-sub-first",
+      "web": ".ah-tests-sub",
+      "gpui": {
+        "data-ah-test-sub": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true
+    },
+    {
+      "name": "trace-link-first",
+      "web": ".ah-trace-link",
+      "gpui": {
+        "data-ah-trace-link": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "trace-button-first",
+      "web": ".ah-trace-button",
+      "gpui": {
+        "data-ah-trace-button": ""
+      },
+      "pick": "first",
+      "px": [
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "test-run-item-first",
+      "web": ".ah-tr-item",
+      "gpui": {
+        "data-ah-test-run": ""
+      },
+      "pick": "first",
+      "fill": true
     }
   ]
 }

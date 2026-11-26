@@ -40,7 +40,8 @@ const playbackFixtures* = [
   ("agent-harbor-session-activity", "playback-session-run"),
   ("agent-harbor-session-activity", "playback-session-run+expanded"),
   ("agent-harbor-inbox", "playback-inbox-run"),
-  ("agent-harbor-control-center", "playback-front-ends")]
+  ("agent-harbor-control-center", "playback-front-ends"),
+  ("agent-harbor-tests", "playback-test-run")]
   ## Every playback story's surface and fixture.
 
 const surfacesWithoutPlayback* = ["agent-harbor-composer", "agent-harbor-results",
@@ -48,7 +49,8 @@ const surfacesWithoutPlayback* = ["agent-harbor-composer", "agent-harbor-results
                                   "agent-harbor-status-gaze", "agent-harbor-pie",
                                   "agent-harbor-changes", "agent-harbor-inbox-item",
                                   "agent-harbor-process-switcher",
-                                  "agent-harbor-sessions-bar"]
+                                  "agent-harbor-sessions-bar",
+                                  "agent-harbor-trace-links"]
   ## The surfaces the story hosts draw that have no playback story, each
   ## with its reason. A playback replays what a server feeds a surface over
   ## time; the omnibox composer changes only with what the operator types
@@ -74,6 +76,10 @@ const surfacesWithoutPlayback* = ["agent-harbor-composer", "agent-harbor-results
   ## rule is for the views of sessions and their events. An inbox item's
   ## page standing alone (CTF-P3) is played inside the Inbox's own playback,
   ## `InboxPlayback`, which shows the item on screen's page under its rows.
+  ## A trace link (CTF-P4) changes only when the operator presses it, and
+  ## the static trace-link stories show each press's outcome; the test runs
+  ## a timeline summarises are played by the Tests panel's own playback,
+  ## `TestsPlayback`.
   ## Every other surface a host draws must have a playback story
   ## (`test_ctf_p1c_playback_stories_agree_at_each_moment`).
 
@@ -509,8 +515,9 @@ proc createInitiativeTabsStoryVM*(fixture: string; playback: AhPlayback = nil): 
 
 import isonim/core/[computation, batch]
 import nim_agents_isonim_viewmodels/agent_harbor/[synthetic_timelines, playback_scenario]
+from ./agent_harbor_tests_stories import TimelineLinkFixture, createTraceLinksStory
 
-export synthetic_timelines
+export synthetic_timelines, TimelineLinkFixture
 
 const
   SessionActivitySurface* = "agent-harbor-session-activity"
@@ -538,6 +545,22 @@ func connectionOf*(fixture: string): string =
   of "reading-back": "Reconnecting"
   of "failed": "Disconnected"
   else: "Connected"
+
+func timelineNameOf(fixture: string): string =
+  ## The invented timeline a static story's fixture shows.
+  if fixture == FilterFixture: "populated" else: fixture
+
+proc sessionActivityStorySource*(fixture: string;
+                                 playback: AhPlayback = nil): AgentHarborDataSource =
+  ## A source of the session a static or playback session activity story
+  ## shows, for what acts on that session beside its timeline (the pane's
+  ## trace opener): the playback's own source, or a source of the same
+  ## invented timeline. Raises `ValueError` for any other fixture.
+  if isPlaybackStory(SessionActivitySurface, fixture):
+    return playbackSourceOf(SessionActivitySurface, fixture, playback)
+  if fixture notin sessionActivityFixtures:
+    raise newException(ValueError, "no session activity story fixture named " & fixture)
+  syntheticTimelineSource(syntheticTimeline(timelineNameOf(fixture)))
 
 proc shellGroupId(vm: SessionTimelineVM): string =
   ## The first shell group's line, "" while none has formed.
@@ -569,9 +592,13 @@ proc createSessionActivityStoryVM*(fixture: string;
           opened = true
           vm.expand(id)
     return vm
+  if fixture == TimelineLinkFixture:
+    # CTF-P4's story in this timeline: a message with links, over the
+    # trace links' invented session (`agent_harbor_tests_stories`).
+    return createTraceLinksStory(fixture).timeline
   if fixture notin sessionActivityFixtures:
     raise newException(ValueError, "no session activity story fixture named " & fixture)
-  let timeline = if fixture == FilterFixture: "populated" else: fixture
+  let timeline = timelineNameOf(fixture)
   result = newSyntheticTimelineVM(timeline)
   result.connection.val = connectionOf(fixture)
   if fixture == FilterFixture: result.setFilter(FilterQuery)

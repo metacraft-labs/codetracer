@@ -143,6 +143,9 @@ import stories/dom_activity_presses
 import stories/agent_harbor_changes_inbox_stories
 import stories/agent_harbor_sessions_bar_stories
 import viewmodel/views/isonim_agent_harbor_sessions_bar_view
+import stories/agent_harbor_tests_stories
+import viewmodel/views/[isonim_agent_harbor_tests_view, agent_harbor_trace_links_view]
+from viewmodel/input/dom_pane_presses import installBaseElementRouting
 import viewmodel/views/[isonim_agent_harbor_changes_view, isonim_agent_harbor_inbox_view]
 import ../ct_test/contracts as ct_test_contracts
 
@@ -1229,18 +1232,29 @@ var shownSuggestion: SuggestedActionsVM
   ## act on it.
 
 proc mountTimelineIn(host: isonim_dom.Element; vm: SessionTimelineVM;
-                     tail: SuggestedActionsVM = nil) =
+                     tail: SuggestedActionsVM = nil;
+                     linkPart: proc(part: LinePart): isonim_dom.Element = nil) =
   ## The timeline's view in `host`, with the suggested-actions block `tail`
-  ## gives, if any; its presses and keys routed to the timeline and the
-  ## block on the page (`stories/dom_activity_presses`,
+  ## gives, if any, and an agent's message with links drawn by `linkPart`,
+  ## if given; its presses and keys routed to the timeline and the block on
+  ## the page (`stories/dom_activity_presses`,
   ## `stories/dom_suggested_actions_presses`).
   shownTimeline = vm
   routeActivityPresses(proc(): SessionTimelineVM = shownTimeline)
   if tail != nil:
     shownSuggestion = tail
     routeSuggestedActionsPresses(proc(): SuggestedActionsVM = shownSuggestion)
-  mountAgentHarborSessionActivityPanel(host, vm, tail)
+  mountAgentHarborSessionActivityPanel(host, vm, tail, linkPart)
   routeActivityKeys(toJs(host), proc(): SessionTimelineVM = shownTimeline)
+
+proc traceLinkPart(ctx: AgentHarborTraceLinksContext):
+    proc(part: LinePart): isonim_dom.Element =
+  ## The trace-link view's renderer of a line part with links, over the
+  ## pane's opener and host records `ctx`: what the session activity view
+  ## draws an agent's message with links through (its `linkPart`).
+  let c = ctx
+  result = proc(part: LinePart): isonim_dom.Element =
+    renderLinkedPart[WebRenderer, isonim_dom.Element](WebRenderer(), part, c)
 
 proc heldEvents(source: AgentHarborDataSource; sessionId: string): int =
   ## How many of `sessionId`'s events `source` holds (-1 when it answers none).
@@ -1300,11 +1314,22 @@ proc mountAgentHarborSessionActivity(container: isonim_dom.Element;
   ## The session activity timeline over the viewmodel
   ## `createSessionActivityStoryVM` builds for the story's fixture; the
   ## comparison story draws it beside today's cards.
+  ## Every story of it draws an agent's message with links through the
+  ## trace-link view (`TimelineLink` shows one; CTF-P4), over the pane's
+  ## opener: `TimelineLink`'s own, else one over the story's session.
   if fixture == "against-cards": return mountActivityAgainstCards(container, fixture)
   let pb = hostPlayback(SessionActivitySurface, fixture)
+  var ctx: AgentHarborTraceLinksContext
   let dispose = mountAgentHarborVM(container,
-    proc(): SessionTimelineVM = createSessionActivityStoryVM(fixture, pb),
-    proc(host: isonim_dom.Element; vm: SessionTimelineVM) = mountTimelineIn(host, vm),
+    proc(): SessionTimelineVM =
+      if fixture == TimelineLinkFixture:
+        let story = createTraceLinksStory(fixture)
+        ctx = story.context
+        return story.timeline
+      result = createSessionActivityStoryVM(fixture, pb)
+      ctx = timelineLinkContext(sessionActivityStorySource(fixture, pb), result.sessionId),
+    proc(host: isonim_dom.Element; vm: SessionTimelineVM) =
+      mountTimelineIn(host, vm, linkPart = traceLinkPart(ctx)),
     pb, options)
   return proc() =
     shownTimeline = nil
@@ -1385,6 +1410,35 @@ proc mountAgentHarborChanges(container: isonim_dom.Element;
   # The first frame shows what the keyboard is on, as GPUI's and the
   # terminal's do.
   keepInViewWhenLaidOut(cast[JsObject](container))
+
+proc mountAgentHarborTests(container: isonim_dom.Element;
+                           fixture: string; options = ""): DisposeProc =
+  ## The Tests panel over the viewmodel `createTestsStoryVM` builds for the
+  ## story's fixture (`stories/agent_harbor_tests_stories.nim`); its playback
+  ## story gets the host's playback chrome. Its controls carry their
+  ## operations, performed through the base keymap's pointer rows.
+  installBaseElementRouting()
+  let pb = hostPlayback("agent-harbor-tests", fixture)
+  mountAgentHarborVM(container,
+    proc(): TestRunsVM = createTestsStoryVM(fixture, pb),
+    proc(host: isonim_dom.Element; vm: TestRunsVM) =
+      mountAgentHarborTestsPanel(host, vm, testsStoryContext(fixture)),
+    pb, options)
+
+proc mountAgentHarborTraceLinks(container: isonim_dom.Element;
+                                fixture: string; options = ""): DisposeProc =
+  ## A session's timeline framed as the Agent Activity panel, its links and
+  ## its test-run items drawn by the trace-link view, over the viewmodels
+  ## `createTraceLinksStory` builds for the story's fixture.
+  installBaseElementRouting()
+  var ctx: AgentHarborTraceLinksContext
+  mountAgentHarborVM(container,
+    proc(): SessionTimelineVM =
+      let story = createTraceLinksStory(fixture)
+      ctx = story.context
+      story.timeline,
+    proc(host: isonim_dom.Element; vm: SessionTimelineVM) =
+      mountAgentHarborTraceLinksPanel(host, vm, ctx))
 
 proc mountAgentHarborInbox(container: isonim_dom.Element;
                            fixture: string; options = ""): DisposeProc =
@@ -2496,6 +2550,8 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "agent-harbor-suggested-actions": mountAgentHarborSuggestedActions(container, f)
     of "agent-harbor-changes": mountAgentHarborChanges(container, f, o)
     of "agent-harbor-inbox": mountAgentHarborInbox(container, f, o)
+    of "agent-harbor-tests": mountAgentHarborTests(container, f, o)
+    of "agent-harbor-trace-links": mountAgentHarborTraceLinks(container, f, o)
     of "agent-harbor-inbox-item": mountAgentHarborInboxItem(container, f, o)
     of "test-results": mountTestResults(container, f)
     of "build": mountBuild(container, f)

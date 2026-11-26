@@ -323,12 +323,67 @@ const sessionActivityExports = [
   "SessionActivityLoading",
   "SessionActivityError",
   "SessionActivityUnresolvable",
+  // CTF-P4: a message with a trace link and a file link in the timeline.
+  "TimelineLink",
 ];
 const sessionActivityPlaybackExports = ["SessionActivityPlayback", "SessionActivityPlaybackExpanded"];
 for (const name of [...sessionActivityExports, ...sessionActivityPlaybackExports]) {
   agentHarborViews[`agent-harbor-${kebab(name)}`] = `codetracer-agent-harbor--${kebab(name)}`;
 }
 const playbackViews = new Set(sessionActivityPlaybackExports.map((name) => `agent-harbor-${kebab(name)}`));
+// The Tests panel and the trace links (CTF-P4): one family for both
+// surfaces, `agent-harbor-tests` (every Tests-panel and trace-link view),
+// each story at its first frame (`TestsPlayback` at its moments with
+// `--moments`, as one of the `agent-harbor-playback` family).
+const testsExports = [
+  "Tests",
+  "TestsRunning",
+  "TestsRecordWaiting",
+  "TestsFinished",
+  "TestsSplitResult",
+  "TestsReused",
+  "TestsRecording",
+  "TestsRecorded",
+  "TestsRecordedShift",
+  "TestsRowOpen",
+  "TestsCancelConfirm",
+  "TestsCancelling",
+  "TestsCancelled",
+  "TestsRefused",
+  "TestsStreamLost",
+  "TestsPlatforms",
+  "TestsRecordDisabled",
+  "TestsUnservable",
+  "TestsOnePlatform",
+  "TestsNoPlatform",
+  "TestsDiscovering",
+  "TestsDiscoveryFailed",
+  "TestsNotInCatalog",
+  "TestsFiltered",
+  "TestsLong",
+  "TestsLongKeyboard",
+  "TestsSelected",
+  "TestsEmpty",
+  "TestsLoading",
+  "TestsError",
+  "TestsPlayback",
+  "TraceLink",
+  "TraceLinkMany",
+  "TraceLinkMalformed",
+  "TraceLinkConnecting",
+  "TraceLinkReplaying",
+  "TraceLinkUnavailable",
+  "TraceLinkGone",
+  "TraceLinkDownload",
+  "TraceLinkDownloadFailed",
+  "TraceLinkTestRun",
+  "TraceLinkTestRunOpen",
+  "TraceLinkFiles",
+  "TraceLinkLocalRecording",
+];
+for (const name of testsExports) {
+  agentHarborViews[`agent-harbor-${kebab(name)}`] = `codetracer-agent-harbor--${kebab(name)}`;
+}
 // The suggested UI actions (CTF-P2c step 3): the drained-field session's
 // timeline with the block at its end, in the family
 // `agent-harbor-suggested-actions`. Captured at `panel` too, as the
@@ -444,6 +499,9 @@ const viewFamilies = {
   // item's page; `--moments` with `agent-harbor-playback` for its playback).
   "agent-harbor-changes": changesInboxExports.filter((name) => name.startsWith("Changes")).map((name) => `agent-harbor-${kebab(name)}`),
   "agent-harbor-inbox": changesInboxExports.filter((name) => name.startsWith("Inbox")).map((name) => `agent-harbor-${kebab(name)}`),
+  // CTF-P4: the Tests panel's stories and the trace links' (one family for
+  // both surfaces; `--moments` with `agent-harbor-playback` for its playback).
+  "agent-harbor-tests": testsExports.map((name) => `agent-harbor-${kebab(name)}`),
   "agent-harbor-layouts": agentHarborLayoutViews,
 };
 

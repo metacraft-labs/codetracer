@@ -31024,6 +31024,2046 @@
           "cut": false
         }
       }
+    },
+    "agent-harbor-tests-playback-at-cancelled-laptop-dark": {
+      "moment": "cancelled",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 56.453125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-cancelled-laptop-light": {
+      "moment": "cancelled",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 56.453125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-cancelled-sidebar-dark": {
+      "moment": "cancelled",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 56.453125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-cancelled-sidebar-light": {
+      "moment": "cancelled",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 56.453125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-first-results-laptop-dark": {
+      "moment": "first-results",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 69.203125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-first-results-laptop-light": {
+      "moment": "first-results",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 69.203125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-first-results-sidebar-dark": {
+      "moment": "first-results",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 69.203125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-first-results-sidebar-light": {
+      "moment": "first-results",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 69.203125,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recorded-laptop-dark": {
+      "moment": "recorded",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 52.890625,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recorded-laptop-light": {
+      "moment": "recorded",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 52.890625,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recorded-sidebar-dark": {
+      "moment": "recorded",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 52.890625,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recorded-sidebar-light": {
+      "moment": "recorded",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 52.890625,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recording-laptop-dark": {
+      "moment": "recording",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 56.046875,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recording-laptop-light": {
+      "moment": "recording",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 56.046875,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recording-sidebar-dark": {
+      "moment": "recording",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 56.046875,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-recording-sidebar-light": {
+      "moment": "recording",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 56.046875,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-reused-laptop-dark": {
+      "moment": "reused",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 39.9375,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-reused-laptop-light": {
+      "moment": "reused",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 39.9375,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-reused-sidebar-dark": {
+      "moment": "reused",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 39.9375,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-reused-sidebar-light": {
+      "moment": "reused",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 39.9375,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-started-laptop-dark": {
+      "moment": "started",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 43.25,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-started-laptop-light": {
+      "moment": "started",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "playback-readout": {
+          "x": 332.515625,
+          "y": 877.5,
+          "w": 1099.484375,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 340.515625,
+          "y": 877.5,
+          "w": 43.25,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 56,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 129,
+          "w": 1432,
+          "h": 79,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 79,
+          "w": 943.78125,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 270,
+          "w": 1432,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 296,
+          "w": 1432,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 708,
+          "w": 1432,
+          "h": 28,
+          "index": 11,
+          "fill": "#e6e2db"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-started-sidebar-dark": {
+      "moment": "started",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 43.25,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#262626"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#262626"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#262626"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#282828"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#282828"
+        }
+      }
+    },
+    "agent-harbor-tests-playback-at-started-sidebar-light": {
+      "moment": "started",
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 832
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "playback-readout": {
+          "x": 140.671875,
+          "y": 877.5,
+          "w": 211.328125,
+          "h": 18
+        },
+        "playback-moment": {
+          "x": 148.671875,
+          "y": 877.5,
+          "w": 43.25,
+          "h": 18,
+          "cut": false
+        },
+        "tests-run-band": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 132,
+          "fill": "#dbd6cc"
+        },
+        "tests-platform-band": {
+          "x": 4,
+          "y": 231,
+          "w": 352,
+          "h": 169,
+          "fill": "#dbd6cc"
+        },
+        "tests-headline": {
+          "x": 12,
+          "y": 105,
+          "w": 336,
+          "h": 24,
+          "cut": false
+        },
+        "tests-group-head-first": {
+          "x": 4,
+          "y": 438,
+          "w": 352,
+          "h": 26,
+          "index": 0,
+          "fill": "#dbd6cc"
+        },
+        "tests-line-first": {
+          "x": 4,
+          "y": 464,
+          "w": 352,
+          "h": 28,
+          "index": 0,
+          "fill": "#e6e2db"
+        },
+        "tests-line-last": {
+          "x": 4,
+          "y": 822,
+          "w": 352,
+          "h": 28,
+          "index": 10,
+          "fill": "#e6e2db"
+        }
+      }
     }
   }
 }

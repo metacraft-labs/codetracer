@@ -27,8 +27,8 @@
 ##   row's cell after its word, is one grouped button named `Record and open
 ##   on <platform>`.
 ##
-## And one the step 3b stories could not keep (codetracer-pm issue
-## 2026-11-23, the Tests viewmodel's rows):
+## And one the first Tests stories could not keep, because the Tests
+## viewmodel rebuilt its rows on every key press:
 ##
 ## * **The keyboard reaches the foot of a long catalog by its keys**: the
 ##   `long-keyboard` story presses `Down` from the top to the last of its 320

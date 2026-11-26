@@ -44,9 +44,11 @@ import ../../../common/assertion_tally
 from std/unicode import runes, Rune, `$`
 
 import ../agent_harbor/ah_tui_stories
+import ../../stories/agent_harbor_pending_views
 import ../../styles/generated/design_tokens
 
-const ExpectedAssertions = 17
+const ExpectedAssertions = 18
+  ## 17, then 1 for the pending views (CTF-P4 step 3c).
 
 const Modes = [dmDark, dmLight]
 
@@ -182,9 +184,17 @@ suite "CTF-P1b: no box borders between the terminal's Agent Harbor areas":
   test "test_ctf_p1b_tui_no_box_borders_between_areas":
     ck section.stories.len >= 59
     var failures: seq[string]
-    var checked = 0
+    var checked, skipped = 0
     for story in section.stories:
       let id = storybookId(section, story)
+      if TuiPendingViews.isPending(story):
+        # Its terminal view comes with a later step (`TuiPendingViews`,
+        # which the terminal cover test holds to it): skipped, said, and
+        # every story after it still checked.
+        echo "  skipped ", id, ": its terminal view is pending until ",
+          TuiPendingViews.pendingStep(story)
+        inc skipped
+        continue
       for (sizeName, cols, rows) in sizesOf(story.surface):
         for mode in Modes:
           let problems = storyProblems(story, cols, rows, mode)
@@ -197,9 +207,11 @@ suite "CTF-P1b: no box borders between the terminal's Agent Harbor areas":
         "):\n  " & failures.join("\n  ")
     ck failures.len == 0
     var wanted = 0
-    for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
+    for story in section.stories:
+      if not TuiPendingViews.isPending(story): wanted += sizesOf(story.surface).len * Modes.len
     ck checked == wanted
-    echo "  checked ", checked, " story renderings"
+    ck skipped < section.stories.len
+    echo "  checked ", checked, " story renderings; ", skipped, " stories pending"
 
   test "the committed snapshots hold no box-drawing glyph":
     let dir = currentSourcePath().parentDir / "snapshots" / "ctf-p1b"
@@ -211,9 +223,15 @@ suite "CTF-P1b: no box borders between the terminal's Agent Harbor areas":
       if not fileExists(plain): continue
       inc found
       if isBoxDrawing(readFile(plain)): bordered.add path.extractFilename
-    # Every story, size and mode has one (the coverage suite records them).
+    # Every story, size and mode has one (the coverage suite records them),
+    # but for the stories whose terminal view is pending (`TuiPendingViews`)
+    # and those it draws in an interim form: an interim drawing is not the
+    # story's view, so the coverage suite neither records its snapshot nor
+    # lets one be committed; the step that draws the view takes it.
     var wanted = 0
-    for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
+    for story in section.stories:
+      if not TuiPendingViews.isPending(story) and not TuiPendingViews.isInterim(story):
+        wanted += sizesOf(story.surface).len * Modes.len
     ck found == wanted
     if bordered.len > 0: echo "  bordered snapshots: " & bordered.join(", ")
     ck bordered.len == 0

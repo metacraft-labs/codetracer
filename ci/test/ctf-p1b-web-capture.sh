@@ -71,7 +71,7 @@ else
 	views=(--view agent-harbor-session-tabs --view agent-harbor-fleet --view agent-harbor-session-activity --view agent-harbor-composer
 		--view agent-harbor-results --view agent-harbor-changes --view agent-harbor-inbox --view agent-harbor-suggested-actions --view agent-harbor-pie
 		--view agent-harbor-control-center --view agent-harbor-status-gaze
-		--view agent-harbor-process-switcher)
+		--view agent-harbor-process-switcher --view agent-harbor-tests)
 	panelViews=(--view agent-harbor-session-activity --view agent-harbor-suggested-actions
 		--view agent-harbor-control-center --view agent-harbor-process-switcher)
 	milestone=CTF-P1b

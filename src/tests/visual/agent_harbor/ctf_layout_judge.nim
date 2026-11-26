@@ -1790,19 +1790,23 @@ proc sizesOf*(story: CodeTracerStory): seq[(string, int, int)] =
   if story.surface in ["agent-harbor-session-activity", "agent-harbor-suggested-actions"]:
     result.add PanelSize
 
+proc expectedCapturesOf*(section: CodeTracerStorySection;
+                         story: CodeTracerStory): seq[Expected] =
+  ## One story's captures: at each of its sizes, in each theme.
+  let sid = storybookId(section, story)
+  doAssert sid.startsWith(StoryIdPrefix), sid
+  let name = sid[StoryIdPrefix.len .. ^1]
+  var webName = name
+  for (gpui, web) in GpuiDrawsAs:
+    if name == gpui: webName = web
+  for (size, w, h) in sizesOf(story):
+    for theme in Themes:
+      let suffix = "-" & size & "-" & theme
+      result.add Expected(id: ViewPrefix & name & suffix, width: w, height: h,
+                          webId: ViewPrefix & webName & suffix)
+
 proc expectedCaptures*(section: CodeTracerStorySection): seq[Expected] =
-  for story in section.stories:
-    let sid = storybookId(section, story)
-    doAssert sid.startsWith(StoryIdPrefix), sid
-    let name = sid[StoryIdPrefix.len .. ^1]
-    var webName = name
-    for (gpui, web) in GpuiDrawsAs:
-      if name == gpui: webName = web
-    for (size, w, h) in sizesOf(story):
-      for theme in Themes:
-        let suffix = "-" & size & "-" & theme
-        result.add Expected(id: ViewPrefix & name & suffix, width: w, height: h,
-                            webId: ViewPrefix & webName & suffix)
+  for story in section.stories: result.add expectedCapturesOf(section, story)
 
 proc loadWebRecord*(webRecordPath: string): JsonNode =
   ## The `captures` of a web record (`ci/test/ctf-p1b-web-capture.sh`); an

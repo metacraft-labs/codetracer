@@ -158,8 +158,8 @@ proc createTestsStoryVM*(fixture: string; playback: AhPlayback = nil): TestRunsV
     result.select(relayTestId(SelectedTestName))
   of "record-waiting":
     # Run pressed, its start still being sent: the header's Run says
-    # `Sending…`, its Record and every cell's Record wait behind it, in
-    # words (the study's D31). The depth metric's row is open to show a
+    # `Sending…`, its Record and every cell's Record wait behind it, and
+    # say so in words. The depth metric's row is open to show a
     # cell's waiting Record beside its control.
     discard result.run()
     result.toggleRow(depth)
@@ -176,6 +176,10 @@ const
     "summary-open", "file-links", "local-recording", "link"]
     ## Every fixture an `agent-harbor-trace-links` story may name (`link`
     ## is the timeline's own fixture, for the session timeline's story).
+  TimelineLinkFixture* = "link"
+    ## The session activity timeline's own story with links (`TimelineLink`,
+    ## surface `agent-harbor-session-activity`): an agent's message with a
+    ## trace link and a file link, built by `createTraceLinksStory`.
   FileMenuOpenAt* = "src/relay/flow.py"
     ## The ambiguous file link whose menu `file-links` shows open.
 
@@ -234,3 +238,13 @@ proc createTraceLinksStory*(fixture: string): TraceLinksStory =
                                     TestRunsServer).reference
     opener.load(local)
   else: discard
+
+proc timelineLinkContext*(source: AgentHarborDataSource;
+                          sessionId: string): AgentHarborTraceLinksContext =
+  ## The trace-link view's context for a session timeline story that is not
+  ## a trace-link story: the pane's opener over `source` (the story's
+  ## session) and the host's request record. The session activity view
+  ## draws an agent's message through the trace-link view only when one of
+  ## its parts holds a link, so a timeline without links never reads it.
+  AgentHarborTraceLinksContext(opener: newTraceOpenerVM(source, sessionId, newActionTracker()),
+                               requests: TraceLinkHostRequests())
