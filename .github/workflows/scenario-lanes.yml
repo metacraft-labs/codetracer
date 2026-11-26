@@ -101,7 +101,7 @@ jobs:
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
             codetracer-visual-replay=360a8131ec9fc81d0ebd1cdbd1743238218346af
-            codetracer-native-backend=292506e0aef0524a64a3de432098fe4028e6c533
+            codetracer-native-backend=7411b00bc0dff57b359e60bce9d71e03df83d815
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their
@@ -121,7 +121,7 @@ jobs:
             codetracer-snapshot-codecs=3e503da83b73e805f30096d4baa45c18d138f6d3
             codetracer-image-diff=982e669585a150ede87973db281df63188459328
             reprobuild=cae68bb54963962d85d3a07c75e6579b68f5540b
-            runquota=83d89e581d01c96eadb157bee48cecab6aba1866
+            runquota=b07b355d4fee99a2cf260fb98da94f88e124c06d
 
       - name: Stage codetracer-trace-format into libs/
         # The nix flake build below overrides the codetracer-trace-format input
