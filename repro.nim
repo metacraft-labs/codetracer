@@ -2844,6 +2844,7 @@ package codeTracer:
         actionIdValue = "docs-book-assets",
         commandValue = "CODETRACER_BOOK_SCREENSHOT_DIR=$PWD/" & bookDir &
           "/static/img/visual_recordings " &
+          "CODETRACER_REAL_VISUAL_TRACE=$PWD/examples/recordings/mcr/linux-x86_64/visual-gl-scene/trace.ct " &
           "bash scripts/docs/capture-visual-recording-screenshots.sh",
         extraInputsValue =
           @["scripts/docs/capture-visual-recording-screenshots.sh"],
