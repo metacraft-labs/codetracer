@@ -113,7 +113,7 @@
 when defined(js):
   {.error: "stdio_backend.nim is native-only (requires std/osproc)".}
 
-import std/[json, monotimes, osproc, streams, strutils, os, times,
+import std/[json, monotimes, osproc, streams, strutils, os, tables, times,
             asyncdispatch]
 when defined(posix):
   import std/posix
@@ -165,6 +165,12 @@ type
       ## server took 32.6 s once on a loaded host, its worker logging all the
       ## while, and was refused at the 30 s budget; the same open took 5.9 s
       ## and 9.9 s on the next runs.
+    onWait*: proc() {.closure.}
+      ## Called while a bounded read waits with nothing arriving, about every
+      ## ``InterruptPollMs``: the waiting host's chance to keep its screen
+      ## alive — a resize, an elapsed-time note — while the engine works. It
+      ## must not read the engine's channel (this read owns it) and must not
+      ## consume the interrupt fd (``onInterrupt`` does). Nil: none.
     untimedOperations*: bool
       ## Whether a read that waits for an engine OPERATION is exempt from
       ## ``timeoutMs``.  ``false`` (the default, and every caller before the
@@ -332,6 +338,40 @@ type
       ## is declared dead instead, and every later read fails at once.  Only a
       ## run with the clock on these reads (``untimedOperations`` false: one
       ## nobody watches) can reach it, and such a run ends on the stall.
+    deferMoves*: bool
+      ## Whether a MOVE sent through the `BackendService` adapter
+      ## (`DeferredMoveCommands`) is sent and LEFT IN FLIGHT instead of read to
+      ## its answer: `send` returns a pending future at once and the host
+      ## completes it when the answer arrives (`pollMove`, `takeLandedMove`).
+      ## False (the default, and every host but the terminal's input loop)
+      ## keeps every send synchronous.
+      ##
+      ## A move is silent until it lands — over a long recording for seconds —
+      ## and a host whose input loop is single-threaded is frozen for all of
+      ## it when the read blocks: no key, no repaint, no plugin. The terminal
+      ## sets this only around the calls that start a move from its loop
+      ## (`TuiSession.startingMoves`), and processes the landing as an event.
+    deferredRequests*: seq[string]
+      ## Requests that are ALWAYS left in flight on this channel (not only
+      ## while `deferMoves` is set): sent, their future returned pending and
+      ## completed when their answer is read — by `pollMove`, or by any
+      ## synchronous read that meets it first. For answers a ViewModel already
+      ## takes asynchronously and that the engine may take seconds to compute
+      ## — the terminal defers `ct/load-flow` (`FlowVM.requestWindow` reads an
+      ## acknowledgement-then-event answer, and a newer request supersedes an
+      ## older one in the engine). Empty: none (every host but the terminal).
+    pendingAnswers: Table[int, Future[JsonNode]]
+      ## The deferred requests in flight, by `seq`.
+    answeredDeferred: int
+      ## How many deferred requests have been answered — the host's cue to
+      ## draw what their answers changed (`takeAnsweredDeferred`).
+    moveSeq: int
+      ## The `seq` of the move in flight; 0 for none.
+    moveCmd: string
+    moveFuture: Future[JsonNode]
+    moveResponse: JsonNode
+      ## The move's answer once read (by `pollMove` or by any synchronous read
+      ## that met it first); nil while it is still in flight.
     readBuf: string
     readPos: int
       ## THE ONLY PLACE A BYTE FROM THE CHILD CAN BE HIDING.  See this module's
@@ -403,7 +443,8 @@ proc awaitReadable(backend: DapStdioBackend; deadline: ReadDeadline) =
   ## stream read it always did. The same holds for an untimed operation read
   ## with no interrupt fd: there is nothing for `select` to wait on but the
   ## pipe itself.
-  if deadline.budgetMs <= 0 and not backend.bound.watchesInterrupt:
+  if deadline.budgetMs <= 0 and not backend.bound.watchesInterrupt and
+     backend.bound.onWait.isNil:
     return
   when not defined(posix):
     # No `select` here. The bound is accepted and not honoured rather than
@@ -469,6 +510,8 @@ proc awaitReadable(backend: DapStdioBackend; deadline: ReadDeadline) =
         if backend.bound.onInterrupt():
           raise newException(DapInterruptedError,
             "DapStdioBackend: the read was interrupted by the user")
+      if ready == 0 and not backend.bound.onWait.isNil:
+        backend.bound.onWait()
       # Nothing to read yet. The next turn re-examines the deadline, and an
       # unbounded-but-watched read simply goes round again.
 
@@ -707,6 +750,42 @@ const SilentOperationCommands* = [
   ## takes silence there for "no step reaches that line", under its own
   ## ``LineJumpQuietMs``.
 
+const DeferredMoveCommands* = @SilentOperationCommands & @[
+    "ct/timeline-seek", "ct/goto-ticks"]
+  ## The requests `deferMoves` leaves in flight: the steps, and the seeks the
+  ## timeline sends. Every one is answered in the same shape — the move, then
+  ## ``stopped`` and ``ct/complete-move``, then the response
+  ## (``Handler::goto_ticks`` in ``src/db-backend/src/dap_handler.rs`` calls
+  ## ``complete_move`` before ``respond_dap``) — so the response is the
+  ## moment the move has landed and its events are already read.
+
+proc noteMoveAnswer(backend: DapStdioBackend; msg: JsonNode): bool
+
+proc noteAnswer(backend: DapStdioBackend; msg: JsonNode): bool =
+  ## Keep `msg` when it answers the move in flight or a deferred request.
+  if msg.getOrDefault("type").getStr("") != "response":
+    return false
+  let requestSeq = msg.getOrDefault("request_seq").getInt(-1)
+  if backend.pendingAnswers.hasKey(requestSeq):
+    let fut = backend.pendingAnswers[requestSeq]
+    backend.pendingAnswers.del(requestSeq)
+    inc backend.answeredDeferred
+    if not fut.finished:
+      fut.complete(msg)
+    return true
+  backend.noteMoveAnswer(msg)
+
+proc noteMoveAnswer(backend: DapStdioBackend; msg: JsonNode): bool =
+  ## Keep `msg` when it answers the move in flight. Any read may meet it — a
+  ## synchronous request sent while the move was in flight reads past it to
+  ## its own answer — so every read loop offers responses here first.
+  if backend.moveSeq > 0 and backend.moveResponse.isNil and
+     msg.getOrDefault("type").getStr("") == "response" and
+     msg.getOrDefault("request_seq").getInt(-1) == backend.moveSeq:
+    backend.moveResponse = msg
+    return true
+  false
+
 proc sendDapRequest*(backend: DapStdioBackend; command: string;
                      args: JsonNode = newJObject()): JsonNode =
   ## Send a DAP request and block until the matching response arrives.
@@ -741,6 +820,8 @@ proc sendDapRequest*(backend: DapStdioBackend; command: string;
     elif msgType == "event":
       backend.eventQueue.add(msg)
       backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
     # Ignore other messages (e.g. reverse requests from the server).
 
 proc sendDapRequestNoResponse*(backend: DapStdioBackend; command: string;
@@ -878,6 +959,8 @@ proc waitForEvent*(backend: DapStdioBackend; eventName: string;
           msg.getOrDefault("command").getStr("") & "' without the '" &
           eventName & "' event it sends before that answer")
       raise newException(DapRequestRefusedError, requestRefusalText(msg))
+    else:
+      discard backend.noteAnswer(msg)
     # Every other response is ignored: another request's, left in the stream
     # by a caller that synchronised on events (`sendDapRequestNoResponse`).
 
@@ -1001,6 +1084,148 @@ proc deliverPendingEvents*(backend: DapStdioBackend) =
       raise
 
 # ---------------------------------------------------------------------------
+# A move left in flight (`deferMoves`)
+# ---------------------------------------------------------------------------
+
+proc deferredInFlight*(backend: DapStdioBackend): int =
+  ## How many deferred requests (`deferredRequests`) await their answer.
+  backend.pendingAnswers.len
+
+proc takeAnsweredDeferred*(backend: DapStdioBackend): int =
+  ## How many deferred requests were answered since the last call; their
+  ## events are delivered to the subscribers first.
+  backend.deliverPendingEvents()
+  result = backend.answeredDeferred
+  backend.answeredDeferred = 0
+
+proc awaitDeferred*(backend: DapStdioBackend) =
+  ## Block until every deferred request is answered (a replayed journal at
+  ## its end, which owes the final frame every answer).
+  while backend.pendingAnswers.len > 0 and not backend.closed:
+    let msg = backend.readDapMessage(operation = true)
+    if msg.getOrDefault("type").getStr("") == "event":
+      backend.eventQueue.add(msg)
+      backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
+
+proc moveInFlight*(backend: DapStdioBackend): bool =
+  ## A deferred move was sent and its answer has not been taken yet
+  ## (`takeLandedMove`) — whether or not it has arrived.
+  backend.moveSeq > 0
+
+proc moveLanded*(backend: DapStdioBackend): bool =
+  ## The move in flight has been answered: its events are queued and its
+  ## response is waiting for `takeLandedMove`.
+  backend.moveSeq > 0 and not backend.moveResponse.isNil
+
+proc moveCommand*(backend: DapStdioBackend): string =
+  ## The command of the move in flight; "" for none.
+  if backend.moveSeq > 0: backend.moveCmd else: ""
+
+proc outputFd*(backend: DapStdioBackend): cint =
+  ## The child's stdout, for a host that selects on it beside its own input
+  ## (readable: `pollMove` has something to read). -1 once closed.
+  if backend.closed or backend.refusal.len > 0: -1
+  else: cint(backend.process.outputHandle)
+
+proc readable(backend: DapStdioBackend): bool =
+  ## Whether a read would not wait: a byte is in `readBuf`, or on the pipe.
+  if backend.readPos < backend.readBuf.len:
+    return true
+  when defined(posix):
+    let fd = backend.process.outputHandle
+    var rs: TFdSet
+    FD_ZERO(rs)
+    FD_SET(fd, rs)
+    var tv: Timeval
+    posix.select(fd + 1, addr rs, nil, nil, addr tv) > 0
+  else:
+    false
+
+proc pollMove*(backend: DapStdioBackend): bool =
+  ## Read whatever the engine has already sent, WITHOUT WAITING for more, and
+  ## say whether the move in flight has landed.
+  ##
+  ## Never waits for a message to START: it reads only while the pipe (or the
+  ## buffer) has bytes. A message that has started is read to its end, as
+  ## every read here is — the engine writes each message whole, so that wait
+  ## is the length of one write, and `bound.timeoutMs` still ends it if the
+  ## engine dies half way. Events are queued and owed to the subscribers
+  ## exactly as a synchronous read queues them.
+  ##
+  ## Raises what `readDapMessage` raises: the engine exited (`IOError`) or the
+  ## channel was declared dead.
+  if backend.moveSeq == 0 and backend.pendingAnswers.len == 0:
+    return false
+  while (backend.moveSeq > 0 and backend.moveResponse.isNil or
+         backend.pendingAnswers.len > 0) and not backend.closed and
+        backend.readable():
+    let msg = backend.readDapMessage(operation = true)
+    if msg.getOrDefault("type").getStr("") == "event":
+      backend.eventQueue.add(msg)
+      backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
+  backend.moveSeq > 0 and not backend.moveResponse.isNil
+
+proc awaitMove*(backend: DapStdioBackend): JsonNode =
+  ## Block until the move in flight lands, and return its response (not yet
+  ## taken). The synchronous fallback: a teardown, or a second move asked for
+  ## while one is in flight by a caller that cannot wait for the loop.
+  while backend.moveSeq > 0 and backend.moveResponse.isNil:
+    let msg = backend.readDapMessage(operation = true)
+    if msg.getOrDefault("type").getStr("") == "event":
+      backend.eventQueue.add(msg)
+      backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
+  backend.moveResponse
+
+proc takeLandedMove*(backend: DapStdioBackend): JsonNode =
+  ## The landed move's response, its future completed with it and its events
+  ## delivered to the subscribers; the backend has no move in flight after
+  ## this. Nil when nothing has landed.
+  if backend.moveSeq == 0 or backend.moveResponse.isNil:
+    return nil
+  result = backend.moveResponse
+  let fut = backend.moveFuture
+  backend.moveSeq = 0
+  backend.moveCmd = ""
+  backend.moveResponse = nil
+  backend.moveFuture = nil
+  backend.deliverPendingEvents()
+  if not fut.isNil and not fut.finished:
+    fut.complete(result)
+
+proc abandonMove*(backend: DapStdioBackend) =
+  ## Give up on the move in flight (the channel failed under it). Its answer
+  ## may still arrive, and would be taken for a later operation's, so the
+  ## channel is declared dead (`abandonedOperation`); the future is completed
+  ## with a failed response so nothing waits on it.
+  if backend.moveSeq == 0:
+    return
+  let fut = backend.moveFuture
+  let command = backend.moveCmd
+  backend.moveSeq = 0
+  backend.moveCmd = ""
+  backend.moveResponse = nil
+  backend.moveFuture = nil
+  backend.abandonedOperation = true
+  if not fut.isNil and not fut.finished:
+    fut.complete(%*{"type": "response", "command": command,
+                    "success": false,
+                    "message": "the move was abandoned: the channel failed"})
+
+proc hasQueuedEvent*(backend: DapStdioBackend; eventName: string): bool =
+  ## Whether `eventName` is waiting in `eventQueue` (a `waitForEvent` for it
+  ## would return without reading).
+  for event in backend.eventQueue:
+    if event.getOrDefault("event").getStr("") == eventName:
+      return true
+  false
+
+# ---------------------------------------------------------------------------
 # Lifecycle
 # ---------------------------------------------------------------------------
 
@@ -1118,6 +1343,27 @@ proc toBackendService*(backend: DapStdioBackend): BackendService =
       refused.complete(%*{"type": "response", "command": command,
                           "success": false, "message": b.refusal})
       return refused
+    # A MOVE WHILE ANOTHER IS IN FLIGHT waits for the first to land: the
+    # engine answers in order, and two moves in flight would leave two sets
+    # of `stopped`/`ct/complete-move` for one landing to consume. The loop
+    # that defers moves holds its input while one is in flight, so this is
+    # the fallback for a caller that cannot wait for the loop.
+    if b.moveSeq > 0 and command in DeferredMoveCommands:
+      discard b.awaitMove()
+      discard b.takeLandedMove()
+    if command in b.deferredRequests:
+      # LEFT IN FLIGHT, always: answered later (`noteAnswer`).
+      let fut = newFuture[JsonNode]("DapStdioBackend.send(" & command & ")")
+      b.pendingAnswers[b.sendDapRequestNoResponse(command, args)] = fut
+      return fut
+    if b.deferMoves and command in DeferredMoveCommands:
+      # LEFT IN FLIGHT: sent, and answered later by `takeLandedMove`.
+      let fut = newFuture[JsonNode]("DapStdioBackend.send(" & command & ")")
+      b.moveSeq = b.sendDapRequestNoResponse(command, args)
+      b.moveCmd = command
+      b.moveFuture = fut
+      b.moveResponse = nil
+      return fut
     # The BackendService interface uses CT-prefixed command names.
     # We forward them as-is; replay-server recognises both DAP standard
     # commands and ct/* custom commands.
@@ -1139,10 +1385,16 @@ proc toBackendService*(backend: DapStdioBackend): BackendService =
       b.eventHandlers.add(handler)
 
   let disconnectProc = proc() =
-    try:
-      discard b.sendDapRequest("disconnect")
-    except:
-      discard
+    # A MOVE IN FLIGHT IS NOT WAITED FOR: the engine answers in order, so a
+    # `disconnect` sent behind a long `continue` would hold the teardown until
+    # the move landed. The child is ended instead (`close`, `stalled`).
+    if b.moveSeq > 0 and b.moveResponse.isNil or b.pendingAnswers.len > 0:
+      b.stalled = true
+    else:
+      try:
+        discard b.sendDapRequest("disconnect")
+      except:
+        discard
     b.close()
 
   BackendService(
