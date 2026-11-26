@@ -350,7 +350,12 @@ done
 # 61 -> 62: scenario-lanes.yml's `scenario-lanes`, the scenario lanes in a job
 # of their own (42fc5a9450a). It landed beside 60 -> 61 without its own bump,
 # so the scanner had found 62 against 61 since.
-readonly EXPECTED_NIX_JOBS=62
+#
+# 62 -> 63: gpui-shell.yml's `gpui-shell`, the `gpui-shell` lane and PLAT-35's
+# headless capture, called from codetracer.yml and gpui-shell-agents.yml. It
+# provisions Nix through setup-db-backend-siblings, env-flavor nix, as the
+# GPUI window shards do.
+readonly EXPECTED_NIX_JOBS=63
 
 if [ "${#nix_jobs[@]}" -eq "$EXPECTED_NIX_JOBS" ]; then
 	ok "the scanner still classifies the nix-using jobs (${#nix_jobs[@]})"

@@ -1454,6 +1454,21 @@ jobs:
     with:
       exclude: ${{ inputs.jobs && needs.select.outputs.gpui-exclude || '[]' }}
 
+  gpui-shell:
+    # The job is in gpui-shell.yml: the `gpui-shell` lane over the featureless
+    # isonim-gpui shim. It takes ct and replay-server from ct-build, and
+    # ct_gfx_player and the shim from visual-replay-tools' artifact, which it
+    # waits for itself as the GPUI window shards do. On `agents` pushes,
+    # gpui-shell-agents.yml runs it.
+    needs: [ct-build]
+    if: ${{ !cancelled() && needs.ct-build.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    uses: ./.github/workflows/gpui-shell.yml
+    secrets: inherit
+
   push-gpg-public-key:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-gpg-public-key']) }}
     needs: select
