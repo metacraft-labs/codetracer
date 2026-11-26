@@ -33,8 +33,7 @@ from ../viewmodel/viewmodels/event_log_vm import EventLogVM,
   EventLogColumn, setColumnWidth, resizeColumn, columnWidthEntries,
   withColumnWidths, EventLogTableName, columnResizeTarget, parseEventLogColumn,
   placeColumn, placeColumnLower,
-  encodeEventLogColumns, decodeEventLogColumns, onColumnsLayoutChanged,
-  `onColumnsLayoutChanged=`
+  encodeEventLogColumns, decodeEventLogColumns
 from ../viewmodel/viewmodels/omnibar_sources import parseColumnWidthLine
 from ../viewmodel/session_vm import SessionViewModel
 from isonim/core/signals import val, `val=`
