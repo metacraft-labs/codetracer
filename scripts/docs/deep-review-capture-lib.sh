@@ -225,6 +225,13 @@ ctdr_require_artefact_not_stale() {
 #     statement of what its sources are.
 ctdr_require_sibling_binary_not_stale() {
 	local label="$1" binary="$2" repo_root="$3" remedy="$4"
+	shift 4
+	# Remaining args are optional git pathspecs forwarded to
+	# ctdr_require_tracked_sources_not_newer — typically ':(exclude)...' entries
+	# for files that are tracked in the sibling repo but are genuinely not
+	# compiled into the binary (e.g. agent-instruction files such as AGENTS.md
+	# and .agents/, or CLAUDE.md).  Callers that need no exclusions omit them;
+	# the behaviour is identical to before.
 	[[ -x ${binary} ]] || ctdr_die \
 		"missing executable ${label}: '${binary}'. ${remedy}"
 
@@ -237,7 +244,7 @@ ctdr_require_sibling_binary_not_stale() {
 
 	ctdr_require_tracked_sources_not_newer "sibling build" "${label}" "${binary}" \
 		"This capture publishes what these binaries produce, so the book would get images made by an out-of-date binary. Rebuild it in '${repo_abs}', then run this again." \
-		"${repo_root}"
+		"${repo_root}" "$@"
 }
 
 # ctdr_require_tracked_sources_not_newer <kind> <label> <artefact> <consequence> <repo-root> [pathspec...]
