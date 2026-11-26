@@ -8765,3 +8765,41 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   another one keeps `isonim-tui/build/grammars/libisonim_tui_grammars.a` as a
   symlink into the SOURCE mirror's archive, which turns
   test_tui_build_prerequisites red after a grammar is added; repoint it.
+
+- **The TUI leaves a move in flight instead of reading it to its answer**
+  (`DapStdioBackend.deferMoves`, set by `main.nim` only around `handleToken`,
+  `applyOutcome` and a plugin's relayed move via `TuiSession.startingMoves`).
+  `DeferredMoveCommands` = the step commands + `ct/timeline-seek` +
+  `ct/goto-ticks`: every one is answered move → `stopped` → `ct/complete-move`
+  → response, so the RESPONSE is the landing and its events are already queued.
+  The loop selects on the engine's stdout only while a move is in flight
+  (`moveWakeFds`; outside a move an unsolicited event would make the wait spin),
+  lands it at the top of every turn (`landIfDone` → `TuiSession.landMove`), and
+  HOLDS every key typed meanwhile (replayed in order after the stop is drawn,
+  with its original read stamp). Exceptions: `Esc` is counted for the recovery
+  chord when pressed (`rt.escapeCounted` stops the replay counting it again),
+  `Ctrl+c` drops the held keys (twice: quits without waiting), non-key events
+  run. Any synchronous request sent while a move is in flight reads past the
+  move's answer, and `noteMoveAnswer` keeps it, so a landing is never lost; a
+  `refresh` during a move would wait for it, which is why the loop guards its
+  refreshes with `session.moving`. `stepByInstruction`, `gotoTick` and the
+  startup seek use the RAW channel and stay synchronous by design.
+- **The TUI also leaves `ct/load-flow` in flight on every interactive session**
+  (`DapStdioBackend.deferredRequests`, `TuiSession.deferSlowAnswers`): measured
+  2026-11-26 it was 1.6–8 s of every step's 2–8 s on a mid-size Python
+  recording at load ~150. `FlowVM.requestWindow` already takes the async
+  shape (event, then acknowledgement; a newer request supersedes), and the loop
+  redraws the editor when the answer lands (`drawDeferredAnswers` →
+  `buildSourceModel`, no requests). A replayed journal waits for every deferred
+  answer before its last frame (`finishDeferred`), so `--replay-keys` screens
+  are unchanged. Two things keep scripts that wait for a drawn stop right:
+  the FIRST stop of a session still waits for its flow (deferral is switched on
+  after the opening refresh — `test_real_source_pane`'s wheel case compares a
+  frame taken right after the open with one taken later, and went red when the
+  flow arrived between them), and the top bar's badge reads PAUSED only once no
+  answer is owed (`answersOwed`), which is what the scenario bindings'
+  `replay-idle` waits for.
+- **`DapReadBound.onWait`** runs about every 50 ms while a bounded read sees
+  nothing: the TUI uses it during the open's handshake to reflow on SIGWINCH
+  and count seconds on the status line. It must not read the DAP channel or the
+  interrupt fd.

@@ -43,11 +43,17 @@ when defined(js):
   {.error: "src/frontend/tui/host is native-only: it spawns replay-server.".}
 
 import std/[algorithm, json, os, sets, strutils, tables]
+when defined(posix):
+  from std/posix import TFdSet, FD_ZERO, FD_SET, Timeval, select, Time,
+    Suseconds
 
 import codetracer_embed
 import headless_session
 from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
-  waitForEvent, isClosed
+  waitForEvent, isClosed, moveInFlight, moveLanded, moveCommand, outputFd,
+  pollMove, takeLandedMove, awaitMove, hasQueuedEvent, requestRefusalText,
+  abandonMove, deferredInFlight, takeAnsweredDeferred, awaitDeferred
+import backend/backend_service as backend_service_module
 
 # QUALIFIED, and the qualification is load-bearing: `EventLogRow` is declared
 # TWICE in this module's scope — `viewmodel/store/types.EventLogRow` is the
@@ -185,6 +191,9 @@ type
       ## set; the tab it was shown in survives as an edit tab.
     closed: bool
       ## `close` has run; a second call is a no-op.
+    seekLanding: bool
+      ## The move in flight is a seek (a timeline click): its landing says
+      ## where it landed (`noteWhere`), as the synchronous click did.
     agent*: NativeAgentHost
     definitions*: SessionDefinitions
       ## The open checkout's project definitions (Project-Definitions.md),
@@ -230,6 +239,10 @@ proc ended*(s: TuiSession): bool =
   ## closed channel is read here so no entry point writes to it afterwards.
   not s.isNil and (s.stopped or s.session.isNil or s.session.backend.isNil or
                    s.session.backend.isClosed)
+
+proc moving*(s: TuiSession): bool
+  ## A move this session's loop sent is in flight (defined below, with the
+  ## rest of the move's life cycle).
 
 proc openTuiSession*(traceFolder: string; viewportHeight: int;
                      bound: DapReadBound = DapReadBound(interruptFd: -1)
@@ -2474,6 +2487,12 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
   of pcSeek:
     # K30: the timeline's click (`TimelineVM.seek` → `ct/timeline-seek`,
     # the handler `ct/goto-ticks` reaches).
+    if session.backend.deferMoves and not s.timeline.isNil:
+      # LEFT IN FLIGHT, as a step is: the loop lands it (`landMove`).
+      s.timeline.seek(c.tick)
+      if s.moving:
+        s.seekLanding = true
+        return
     try:
       session.gotoTick(c.tick)
     except CatchableError as e:
@@ -2547,6 +2566,10 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
     let again = rt.retryOrigin(outcome.originRetry)
     if not again.awaitsOrigin:
       s.applyOutcome(rt, again)
+  elif outcome.awaitsMove and s.moving:
+    # THE MOVE IS IN FLIGHT (`startingMoves`): the loop draws its stop when
+    # it lands (`landMove`), and goes back to the keyboard meanwhile.
+    discard
   elif outcome.awaitsMove:
     s.pumpMove()
     let held = testStopDelayMs()
@@ -2562,6 +2585,156 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
   # the layout — a tab switch that reveals it, a resize, a maximise. A no-op
   # while the window it shows is held (Viewport-Driven-Loading Q3).
   rt.app.terminalOutput.ensureShown(rt.terminalOutputRows())
+
+# ---------------------------------------------------------------------------
+# A move in flight: sent from the loop, landed as an event
+# ---------------------------------------------------------------------------
+
+proc moving*(s: TuiSession): bool =
+  ## A move this session's loop sent is in flight: answered or not, its stop
+  ## has not been drawn yet (`landMove`).
+  not s.isNil and not s.ended and s.session.backend.moveInFlight
+
+proc movingCommand*(s: TuiSession): string =
+  ## The DAP command of the move in flight ("" for none).
+  if s.moving: s.session.backend.moveCommand else: ""
+
+proc startingMoves*(s: TuiSession; on: bool) =
+  ## Whether a move sent from now on is LEFT IN FLIGHT (`on`) or read to its
+  ## answer before `send` returns. The loop turns it on only around the calls
+  ## that start a move from its input — a key, a plugin's relayed move, a
+  ## timeline click — so nothing that waits for a move's events itself (a
+  ## startup seek, a step by instruction) ever meets one in flight.
+  if s.isNil or s.ended:
+    return
+  s.session.backend.deferMoves = on
+
+proc answersOwed*(s: TuiSession): bool =
+  ## A move or a deferred request (`DeferredAnswerCommands`) is in flight.
+  not s.isNil and not s.ended and
+    (s.session.backend.moveInFlight or s.session.backend.deferredInFlight > 0)
+
+proc moveWakeFds*(s: TuiSession): seq[cint] =
+  ## The engine's output while a move is in flight, for the loop's wait: its
+  ## answer wakes the loop at once. Empty otherwise, so an unsolicited event
+  ## between moves cannot make the wait spin on an fd nobody reads.
+  if s.answersOwed:
+    let fd = s.session.backend.outputFd
+    if fd >= 0:
+      result.add fd
+
+proc waitMove*(s: TuiSession; timeoutMs: int): bool =
+  ## Wait up to `timeoutMs` for the engine to say something about the move in
+  ## flight (true: its output is readable). For a loop that reads no keyboard
+  ## meanwhile — a replayed journal — so it does not spin.
+  let fds = s.moveWakeFds()
+  if fds.len == 0:
+    return false
+  when defined(posix):
+    var rs: TFdSet
+    FD_ZERO(rs)
+    FD_SET(fds[0], rs)
+    var tv: Timeval
+    tv.tv_sec = posix.Time(timeoutMs div 1000)
+    tv.tv_usec = Suseconds((timeoutMs mod 1000) * 1000)
+    posix.select(fds[0] + 1, addr rs, nil, nil, addr tv) > 0
+  else:
+    os.sleep(timeoutMs)
+    true
+
+proc moveLandedNow*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Read what the engine has sent, without waiting, and say whether the move
+  ## in flight has landed. TOTAL: an engine that died or broke the channel
+  ## mid-move ends the move here, with the reason on the status line, rather
+  ## than leaving the loop waiting for an answer that cannot come.
+  if not s.answersOwed:
+    return false
+  try:
+    s.session.backend.pollMove()
+  except CatchableError as e:
+    s.session.backend.abandonMove()
+    rt.app.notification = "the replay engine stopped answering the " &
+      "move: " & e.msg.splitLines()[0]
+    false
+
+proc drawDeferredAnswers*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Apply the deferred answers read since the last call (the stop's flow
+  ## window) and rebuild what reads them — the editor's flow overlay and its
+  ## values — without asking the engine for anything. True when something
+  ## arrived, so the loop paints. Not while a move is in flight: its landing
+  ## rebuilds everything.
+  if s.isNil or s.ended or s.session.backend.takeAnsweredDeferred() == 0:
+    return false
+  pumpCallbacks()
+  if s.moving:
+    return false
+  if rt.app.viewedFile.len == 0:
+    s.buildSourceModel(rt, s.session.getCurrentRRTicks())
+  true
+
+proc finishDeferred*(s: TuiSession; rt: TuiRuntime) =
+  ## Wait for every deferred answer and draw them: the synchronous fallback
+  ## for a replayed journal at its end.
+  if s.isNil or s.ended or s.session.backend.deferredInFlight == 0:
+    return
+  try:
+    s.session.backend.awaitDeferred()
+  except CatchableError:
+    return
+  discard s.drawDeferredAnswers(rt)
+
+proc deferSlowAnswers*(s: TuiSession) =
+  ## Leave the stop's flow window in flight (`DapStdioBackend.deferredRequests`):
+  ## the engine can take seconds to compute it on a large recording, and the
+  ## loop draws it when it arrives (`drawDeferredAnswers`), as the desktop
+  ## draws a flow that arrives after its stop. Interactive sessions only.
+  if s.isNil or s.ended:
+    return
+  s.session.backend.deferredRequests = @["ct/load-flow"]
+
+proc landMove*(s: TuiSession; rt: TuiRuntime) =
+  ## Draw the landed move's stop: its events (already read, queued in order
+  ## before its answer) settle the position, and every pane is rebuilt — what
+  ## `applyOutcome` did synchronously for a move it waited for.
+  ##
+  ## A REFUSED move (`success: false`) sends no `stopped`, so nothing is
+  ## waited for: the engine's sentence goes on the status line and the stop
+  ## is the one already drawn.
+  let backend = s.session.backend
+  if not backend.moveLanded:
+    return
+  let response = backend.takeLandedMove()
+  pumpCallbacks()
+  let seek = s.seekLanding
+  s.seekLanding = false
+  if not responseSucceeded(response):
+    rt.app.notification = requestRefusalText(response)
+    s.refresh(rt)
+    return
+  if backend.hasQueuedEvent("ct/complete-move"):
+    s.pumpMove()
+  let held = testStopDelayMs()
+  if held > 0:
+    os.sleep(held)
+  rt.app.viewedFile = ""
+  s.refresh(rt)
+  if seek:
+    s.noteWhere(rt)
+
+proc finishMove*(s: TuiSession; rt: TuiRuntime) =
+  ## Wait for the move in flight and draw it: the synchronous fallback, for a
+  ## caller that cannot return to the loop (a teardown, a replayed journal at
+  ## its end).
+  if not s.moving:
+    return
+  try:
+    discard s.session.backend.awaitMove()
+  except CatchableError as e:
+    s.session.backend.abandonMove()
+    rt.app.notification = "the replay engine stopped answering the " &
+      "move: " & e.msg.splitLines()[0]
+    return
+  s.landMove(rt)
 
 proc disarmHandshakeInterrupt*(s: TuiSession) =
   ## Take the ESCAPE HATCH off the DAP channel now that the session is open,

@@ -568,6 +568,11 @@ type
   TerminalAction = OperationAction[ContextTarget, RuntimeOutcome]
 
   TuiRuntime* = ref object
+    escapeCounted*: bool
+      ## The `Esc` being handled was already counted towards the recovery
+      ## chord when it was pressed: the loop held it behind a move in flight
+      ## and counted it then (`observeEscapePress`), so replaying it through
+      ## `handleToken` must not count it a second time.
     keyArrivedMs*: int64
       ## When the token being handled was READ from the terminal
       ## (`terminal_driver.TerminalDriver.lastByteMs`), set by the loop around
@@ -10595,7 +10600,7 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
   var recovery = false
   if not rt.plugins.isNil and name.len > 0:
     let lower = name.toLowerAscii
-    if lower in ["escape", "esc"]:
+    if lower in ["escape", "esc"] and not rt.escapeCounted:
       recovery = rt.plugins.observeEscape(
         if rt.keyArrivedMs > 0: rt.keyArrivedMs else: -1'i64)
     if not recovery and not rt.prompt.open and not rt.app.omnibar.isOpen and
