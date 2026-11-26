@@ -668,8 +668,11 @@ ARMS += [
         "    line @[StyledSpan(text: \" \", style: DefaultCellStyle),\n           StyledSpan(text: \" \", style: statusStyle(f.status)),",
         C_VCS_PTY,
         "the terminal's VCS rows lose their state letters"),
+    # Both read paths: since 5ecb1dfd2e6 the system git's reads go through
+    # the worker, so the facade call alone is a branch the suite never takes.
     Arm("Q5", VCSSOURCE,
-        "  s.vm.refreshFromFacade(s.facade, s.directory)\n",
+        "  if s.worker.isNil:\n    s.vm.refreshFromFacade(s.facade, s.directory)\n"
+        "  else:\n    s.worker.request(s.directory, s.vm.wantedCommitCount())\n",
         "  discard s.directory\n",
         C_VCS_PTY,
         "the terminal never reads the repository: the pane stays empty"),
