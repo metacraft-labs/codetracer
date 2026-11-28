@@ -16,7 +16,7 @@ import ../app/[agent_harbor_hooks, runtime, tui_app]
 import std/times
 import ../app/views/[agent_session_view, styled_row, top_bar]
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity, ah_tui_changes_inbox_parts,
-                        ah_tui_inbox_panel]
+                        ah_tui_inbox_popover]
 import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette,
                               agent_harbor_changes_inbox_words]
 import ../app/theme/capabilities
@@ -114,13 +114,14 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       if id.len == 0: "" else: openTab(id),
     canStep: proc(next: bool): bool = source.canStepInbox(next),
     inboxPanel: proc(width, height: int): StyledGrid =
-      # CTF-P3's Inbox panel with no band of its own: the bar's group is the
-      # one Previous / Next (CTF-P1d step 8 D34).
+      # The popover (CTF-P1d step 8 D34): its header (the position and the
+      # auto-switch toggle), then CTF-P3's Inbox panel with no band of its
+      # own, since the bar's group is the one Previous / Next.
       var c = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
       if not source.isClosed:
-        c.drawInboxPanel(source.inbox, 0, 0, width, height,
-                         AgentHarborInboxContext(nowMs: int64(epochTime() * 1000)),
-                         panelState, stepper = false)
+        c.drawInboxPopover(source.inbox, 0, 0, width, height,
+                           AgentHarborInboxContext(nowMs: int64(epochTime() * 1000)),
+                           panelState)
       lastPanel = c
       c.grid,
     inboxPress: proc(row, col: int): InboxPress =
