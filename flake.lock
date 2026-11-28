@@ -1602,12 +1602,15 @@
           "codetracer-toolchains",
           "nixpkgs"
         ],
-        "pre-commit-hooks": "pre-commit-hooks_16"
+        "pre-commit-hooks": "pre-commit-hooks_16",
+        "standard-hooks-src": "standard-hooks-src_2"
       },
       "locked": {
+        "lastModified": 1795870100,
+        "narHash": "sha256-Omt+RBjr8d3tVWgMzuViRi6P+T6rqkt/80VGjwWEwvQ=",
         "owner": "metacraft-labs",
         "repo": "codetracer-trace-format-nim",
-        "rev": "808ffdb4507634c3aba0661d96cbc353420ed856",
+        "rev": "4fc50473f0482579959bc60232e8dfbae0b59f86",
         "type": "github"
       },
       "original": {
@@ -7787,7 +7790,10 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "spectrum": "spectrum_5"
+        "spectrum": [
+          "wazero",
+          "codetracer-trace-format-nim"
+        ]
       },
       "locked": {
         "lastModified": 1773018425,
@@ -14688,22 +14694,6 @@
         "url": "https://spectrum-os.org/git/spectrum"
       }
     },
-    "spectrum_5": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1772189877,
-        "narHash": "sha256-i1p90Rgssb//aNiTDFq46ZG/fk3LmyRLChtp/9lddyA=",
-        "ref": "refs/heads/main",
-        "rev": "fe39e122d898f66e89ffa17d4f4209989ccb5358",
-        "revCount": 1255,
-        "type": "git",
-        "url": "https://spectrum-os.org/git/spectrum"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://spectrum-os.org/git/spectrum"
-      }
-    },
     "stackable-hooks-macos-tools": {
       "inputs": {
         "flake-utils": "flake-utils_22",
@@ -14725,6 +14715,23 @@
       }
     },
     "standard-hooks-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791010525,
+        "narHash": "sha256-wTBTyTJwShLWCUShUsFS35ck5VygVJbVvJtRoyV+hIc=",
+        "owner": "metacraft-labs",
+        "repo": "devops-modules",
+        "rev": "c8ef41d446e211892fe9775182b43d5d517554ac",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "repo": "devops-modules",
+        "rev": "c8ef41d446e211892fe9775182b43d5d517554ac",
+        "type": "github"
+      }
+    },
+    "standard-hooks-src_2": {
       "flake": false,
       "locked": {
         "lastModified": 1791010525,
@@ -15923,11 +15930,11 @@
         "pre-commit-hooks": "pre-commit-hooks_17"
       },
       "locked": {
-        "lastModified": 1794195842,
-        "narHash": "sha256-4vBFbdq7m2OMRe2tYP6ARyeiMgtid87EiOc4PpSWIxs=",
+        "lastModified": 1795870157,
+        "narHash": "sha256-4APxPaq4eNBYAhVnMaeYRgUDghmz3U+vUkFqTrH8KwA=",
         "owner": "metacraft-labs",
         "repo": "codetracer-wasm-recorder",
-        "rev": "9f3e6e22722e4474fdb0e565561b72b96215a781",
+        "rev": "833657712cf10ec38df896204ef19728402e5e7f",
         "type": "github"
       },
       "original": {
