@@ -125,7 +125,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=211
+EXPECTED_ASSERTIONS=215
 
 ASSERTIONS=0
 FAILURES=0
@@ -1049,6 +1049,91 @@ if [[ ! ${bundle} -nt ${compiled_stamp} && ! ${compiled_stamp} -nt ${bundle} ]];
 else
 	bad "a bundle nim rewrote is dated at the compile's start, like the stamp" \
 		"bundle and stamp mtimes differ"
+fi
+
+# ---------------------------------------------------------------------------
+section "storybook-build builds every directory the StoryBook it builds mounts"
+# ---------------------------------------------------------------------------
+#
+# `storybook/.storybook/main.ts` mounts `src/build-debug-repro/public`
+# (`staticDirs`), and `storybook build` refuses a missing static directory with
+# exit 7. Only `just build-once` built that tree (`frontend-public-resources`
+# in repro.nim), so `just storybook-build` failed on every tree that had never
+# run a full build. This runs the real `just storybook-build`, with its
+# dependencies, over a tree that has never been built. The heavy tools under
+# the recipes are stubbed, not the recipes: `nim` (no compile; it writes the
+# dependency list the input record needs), `scripts/build-once.sh` (it writes
+# the one output of each target it is asked for, as the real build would), and
+# `npm` (an install, and a `build-storybook` that refuses a missing
+# `src/build-debug-repro/public` with exit 7, as `storybook build` does, and
+# records whether it was there).
+PB="${TEST_ROOT}/public-ws/ct"
+PB_BIN="${TEST_ROOT}/public-bin"
+PB_SEEN="${TEST_ROOT}/public-seen.log"
+mkdir -p "${PB}/storybook/.storybook" "${PB}/storybook/stories" "${PB}/storybook/scripts" \
+	"${PB}/src/frontend" "${PB}/src/public" "${PB}/scripts" "${PB}/tools/visual-review" "${PB_BIN}"
+cp "${SUITE_ROOT}/justfile" "${PB}/justfile"
+for script in build-storybook-components.sh build-storybook-styles.sh build-storybook-public.sh storybook-deps.sh; do
+	[[ ! -f "${SUITE_ROOT}/scripts/${script}" ]] || cp "${SUITE_ROOT}/scripts/${script}" "${PB}/scripts/"
+done
+cp "${SUITE_ROOT}"/tools/visual-review/record-storybook-*.mjs "${STORYBOOK_FRESHNESS}" "${PB}/tools/visual-review/"
+printf 'x\n' >"${PB}/src/frontend/storybook_components.nim"
+printf 'x\n' >"${PB}/src/public/favicon.svg"
+printf '{}\n' >"${PB}/storybook/package.json"
+printf '{}\n' >"${PB}/storybook/package-lock.json"
+cat >"${PB_BIN}/nim" <<STUB
+#!/usr/bin/env bash
+for arg in "\$@"; do
+	case "\${arg}" in
+	--nimcache:*) printf '%s\n' "${PB}/src/frontend/storybook_components.nim" >"\${arg#--nimcache:}/storybook_components.deps" ;;
+	-d:storybookFixtureInputsOut=*) printf 'null\n' >"\${arg#*=}" ;;
+	esac
+done
+STUB
+cat >"${PB}/scripts/build-once.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${CODETRACER_REPROBUILD_TARGET}" in
+.#frontend-styles) mkdir -p src/build-debug-repro/frontend/styles && printf 'x\n' >src/build-debug-repro/frontend/styles/a.css ;;
+.#frontend-public-resources) mkdir -p src/build-debug-repro/public && cp src/public/favicon.svg src/build-debug-repro/public/ ;;
+*) echo "build-once stub: unexpected target ${CODETRACER_REPROBUILD_TARGET}" >&2; exit 1 ;;
+esac
+STUB
+cat >"${PB_BIN}/npm" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+ci) mkdir -p node_modules/.bin && printf '#!/bin/sh\n' >node_modules/.bin/storybook && chmod +x node_modules/.bin/storybook ;;
+run)
+	[[ \$2 == build-storybook ]] || exit 0
+	if [[ ! -d ../src/build-debug-repro/public ]]; then
+		echo "Error: Failed to load static files, no such directory: src/build-debug-repro/public" >&2
+		exit 7
+	fi
+	printf 'public present\n' >>"${PB_SEEN}"
+	mkdir -p storybook-static && printf 'x\n' >storybook-static/index.html ;;
+esac
+STUB
+chmod +x "${PB_BIN}/nim" "${PB_BIN}/npm"
+
+pb_out="$(cd "${PB}" && PATH="${PB_BIN}:${PATH}" just storybook-build 2>&1)"
+pb_status=$?
+if [[ ${pb_status} -eq 0 ]]; then
+	ok "on a tree that never ran build-once, just storybook-build succeeds"
+else
+	bad "on a tree that never ran build-once, just storybook-build succeeds" \
+		"status ${pb_status}" "output: ${pb_out:0:600}"
+fi
+assert_contains "$(cat "${PB_SEEN}" 2>&1)" "public present" \
+	"...because src/build-debug-repro/public exists before storybook build runs"
+assert_file_exists "${PB}/src/build-debug-repro/public/favicon.svg" \
+	"...built by the frontend-public-resources target, from src/public"
+# The dev server mounts the same directories, so `just storybook` builds them
+# too. `--dry-run` lists the recipe bodies in the order they would run.
+pb_dev="$(cd "${PB}" && just --dry-run storybook 2>&1)"
+if [[ ${pb_dev} == *"bash scripts/build-storybook-public.sh"*"npm run storybook"* ]]; then
+	ok "just storybook builds the public resources before it starts the dev server"
+else
+	bad "just storybook builds the public resources before it starts the dev server" "dry run: ${pb_dev:0:600}"
 fi
 
 # ---------------------------------------------------------------------------

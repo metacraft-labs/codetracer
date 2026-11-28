@@ -1043,10 +1043,21 @@ storybook-deps:
 storybook-styles:
   bash scripts/build-storybook-styles.sh
 
-storybook: build-storybook-components storybook-styles storybook-deps
+# Build the public resources StoryBook mounts (`src/build-debug-repro/public`,
+# a `staticDirs` entry in storybook/.storybook/main.ts) through repro.nim's
+# `frontend-public-resources` target. `storybook build` refuses a missing static
+# directory (exit 7), and nothing but `just build-once` built this one. Its own
+# recipe, not a step of `storybook-styles`: the two build different targets
+# for different mounts, and `storybook-styles` stamps the stylesheets it
+# compiles, a stamp the public tree has no part in. See
+# scripts/build-storybook-public.sh.
+storybook-public:
+  bash scripts/build-storybook-public.sh
+
+storybook: build-storybook-components storybook-styles storybook-public storybook-deps
   cd storybook && npm run storybook
 
-storybook-build: build-storybook-components storybook-styles storybook-deps
+storybook-build: build-storybook-components storybook-styles storybook-public storybook-deps
   chmod -R u+w storybook/storybook-static 2>/dev/null || true
   rm -rf storybook/storybook-static
   cd storybook && npm run build-storybook
