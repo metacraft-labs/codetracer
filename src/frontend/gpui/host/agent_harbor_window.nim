@@ -91,6 +91,14 @@ proc shownView*(w: AgentHarborWindow; tabs: WelcomeTabs): AgentSessionView =
     return
   w.source.viewOf(tabs.shownTab.agentSessionId)
 
+proc shownTimeline*(w: AgentHarborWindow; tabs: WelcomeTabs): SessionTimelineVM =
+  ## The shown Agent Harbor session's activity (its timeline), nil while no
+  ## session's tab is shown or before its first tick.
+  if w.isNil or w.source.isNil or not tabs.welcomeShown or
+      tabs.shownTab.kind != wtkAgentSession:
+    return nil
+  w.source.timelineOf(tabs.shownTab.agentSessionId)
+
 proc tick*(w: AgentHarborWindow; tabs: var WelcomeTabs): bool =
   ## One turn of the window's loop: delivers what the live source read and
   ## keeps the Agent Harbor tabs in step with the strip (a session removed

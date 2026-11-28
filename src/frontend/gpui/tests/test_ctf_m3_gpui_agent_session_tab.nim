@@ -14,15 +14,21 @@
 ##   changed something), never adds to it.
 ## * **Cuts follow the views' one rule** (CTF-P1c D6): the title and every
 ##   value are one line that isonim-gpui may cut, handed `CutSeparators`.
+## * **The session's activity is drawn below the facts**: given the session's
+##   timeline and the body's size, the tab draws the timeline (GPUI's activity
+##   renderer) after the note, every line of it.
 ##
 ## No test doubles: the view is a plain value, the renderer isonim-gpui's own.
 ##
 ## Trap 13 / §29 (`Verification-Harness-Traps.md`): the helpers only
 ## collect; every `check` is in a test body.
 
-import std/[sequtils, strutils, unittest]
+import std/[json, sequtils, strutils, unittest]
 
+import isonim/core/owner
 import isonim_gpui/renderer
+import nim_agents_isonim_viewmodels/agent_harbor/[data_source, session_events,
+                                                  session_timeline_vm]
 from isonim_gpui/bindings import gpui_reset_tree
 
 import ../../headless_app/agent_session_model
@@ -112,3 +118,46 @@ suite "CTF-M3: an Agent Harbor session's tab in the window":
       if f.value.len > 0: check f.value in texts
     for e in cuttable:
       check getAttribute(e, EllipsisTrimAttribute) == cut
+
+suite "CTF-M3: an opened session's activity in its tab":
+  test "the timeline is drawn below the note, every line of it":
+    var activities, lines: seq[GpuiElement]
+    var surfaces: seq[string]
+    var expected: seq[string]
+    var notesBefore = false
+    createRoot proc(disposeRoot: proc()) =
+      let v = session()
+      let events = @[statusEvent("running"),
+                     userInput("Add jitter to the upload client."),
+                     fileRead("src/upload/retry/client.py")]
+      var stamped: seq[JsonNode]
+      for i, e in events:
+        var copy = e.copy
+        copy["timestamp"] = %(int64(i + 1) * 1_000_000)
+        stamped.add copy
+      let source = newTimelineDataSource(@[(v.facts[4].value, stamped)])
+      let vm = newSessionTimelineVM(source, v.facts[4].value)
+      vm.load()
+      expected = vm.lines.mapIt(it.id)
+      gpui_reset_tree()
+      let host = r.createElement("div")
+      r.drawAgentSessionTab(host, v, ahPalette(dmDark), timeline = vm,
+                            bodyWidthPx = 1200, bodyHeightPx = 800)
+      activities = host.all("session-activity")
+      if activities.len > 0:
+        lines = activities[0].all("line")
+        surfaces = activities[0].all("surface").mapIt(it.attr("surface"))
+      # The note comes before the activity among the tab's children.
+      let root = host.all("surface")[0]
+      var sawNote = false
+      for i in 0 ..< childCount(root):
+        let child = nthChild(root, i)
+        if child.attr("session-note").len > 0: sawNote = true
+        if child.attr("session-activity").len > 0: notesBefore = sawNote
+      vm.dispose()
+      disposeRoot()
+    check activities.len == 1
+    check "agent-harbor-session-activity" in surfaces
+    check expected.len > 0
+    check lines.mapIt(it.attr("line")) == expected
+    check notesBefore

@@ -84,6 +84,17 @@ suite "CTF-M3: an opened session's tab":
     check view.facts.anyIt(it.label == "Session" and it.value == "a")
     check view.note.startsWith("Server: http://h:1 (configuration).")
 
+  test "a host that draws the activity does not say it is not shown":
+    var drawn, notDrawn: AgentSessionView
+    withStrip(newSnapshotDataSource(fleet("a")), proc(s: SessionTabStripVM) =
+      discard s.openSession("a")
+      drawn = sessionViewOf(s, "a", serverNote = "Server: http://h:1 (configuration).",
+                            activityShown = true)
+      notDrawn = sessionViewOf(s, "a", serverNote = "Server: http://h:1 (configuration)."))
+    check drawn.note == "Server: http://h:1 (configuration)."
+    check "not shown" notin drawn.note
+    check "not shown here yet" in notDrawn.note
+
   test "a session with no tab shows its id, and no facts":
     var view: AgentSessionView
     withStrip(newSnapshotDataSource(fleet("a")), proc(s: SessionTabStripVM) =

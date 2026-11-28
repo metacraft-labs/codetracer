@@ -203,7 +203,8 @@ proc viewOf*(source: AgentHarborSource; id: string): AgentSessionView =
   if source.isNil or source.closed:
     return AgentSessionView(shown: true, title: id)
   sessionViewOf(source.strip, id, serverNote = agentHarborServerNote(
-    agentHarborServerLabel(source.choice.baseUrl, $source.choice.origin)))
+    agentHarborServerLabel(source.choice.baseUrl, $source.choice.origin)),
+    activityShown = true)   # the native hosts draw the activity below it
 
 proc close*(source: AgentHarborSource) =
   ## Stops the live source and disposes the strip.

@@ -56,11 +56,12 @@ proc sessionsMenuOf*(strip: SessionTabStripVM): ContextMenuModel =
       enabled: false, reason: "the server lists more sessions than one page")
 
 proc sessionViewOf*(strip: SessionTabStripVM; id: string;
-                    serverNote: string): AgentSessionView =
+                    serverNote: string; activityShown = false): AgentSessionView =
   ## What session `id`'s tab shows: the facts the session strip knows, and
-  ## `serverNote` (which server it came from, said by the host that knows)
-  ## before the note that the activity is not shown yet. A session with no
-  ## tab shows its id alone.
+  ## `serverNote` (which server it came from, said by the host that knows),
+  ## followed, for a host that does not draw the session's activity
+  ## (`activityShown` false), by the note that it is not shown yet. A session
+  ## with no tab shows its id alone.
   result = AgentSessionView(shown: true, title: id)
   if strip.isNil: return
   for tab in strip.tabs:
@@ -72,6 +73,8 @@ proc sessionViewOf*(strip: SessionTabStripVM; id: string;
       AgentSessionFact(label: "Started in", value: tab.originLabel),
       AgentSessionFact(label: "Initiative", value: tab.initiativeTitle),
       AgentSessionFact(label: "Session", value: tab.id)]
-    result.note = (if serverNote.len > 0: serverNote & " " else: "") &
-      "The session's activity is not shown here yet."
+    result.note =
+      if activityShown: serverNote
+      elif serverNote.len > 0: serverNote & " The session's activity is not shown here yet."
+      else: "The session's activity is not shown here yet."
     return

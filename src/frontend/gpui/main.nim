@@ -168,6 +168,7 @@ import ./host/pixel_capture             # PLAT-35: `--pixels-out`'s capture
 # (`openSession`, `close`, ...) this window must not take wholesale.
 from ./host/agent_harbor_window import AgentHarborWindow,
   newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
+  shownTimeline,
   closeSessionTab, tick, close
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
@@ -7257,14 +7258,16 @@ proc agentHarborTabShown(): bool =
 
 proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
   ## The shown Agent Harbor session's tab over the layout area: its title,
-  ## the facts the session list knows and the server
-  ## (`agent_harbor/ah_agent_session_tab`).
+  ## the facts the session list knows and the server, then the session's
+  ## activity (`agent_harbor/ah_agent_session_tab`).
   result = absBox(r, gGeom.area, chromeOf(crPaneBackground))
   r.setAttribute(result, "data-ct-agent-harbor-tab",
                  gWelcomeTabs.shownTab.agentSessionId)
   r.setStyle(result, "rounded", "4px")
   r.drawAgentSessionTab(result, gAgentHarbor.shownView(gWelcomeTabs),
-                        ahPalette(dmDark))
+                        ahPalette(dmDark),
+                        timeline = gAgentHarbor.shownTimeline(gWelcomeTabs),
+                        bodyWidthPx = gGeom.area.w, bodyHeightPx = gGeom.area.h)
 
 proc openAgentHarborSession(r: GpuiRenderer; id: string) =
   ## An entry of the session list, chosen: the session's tab, added and

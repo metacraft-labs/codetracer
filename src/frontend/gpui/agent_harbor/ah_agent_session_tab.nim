@@ -8,14 +8,17 @@
 ## muted note. The host fills `AgentSessionView`
 ## (`headless_app/agent_harbor_host.viewOf`); the terminal draws the same
 ## value (`tui/app/views/agent_session_view`), so the two say the same
-## things. The session's activity is not drawn here yet.
+## things. Below them, given the session's timeline, the session's activity,
+## live (`ah_session_activity`), in the rows the facts leave.
 ##
 ## Every element a test or a capture reads carries a `data-ah-*` fact:
 ## `surface` and `mode` on the root, `session-title`, `session-fact` (the
 ## label) with `session-value`, and `session-note`.
 
+import std/math
 import ../../headless_app/agent_session_model
-import ./ah_theme
+import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
+import ./[ah_theme, ah_session_activity]
 
 export agent_session_model, ah_theme
 
@@ -25,11 +28,34 @@ const
     ## ("Initiative", "Started in") at the caption size.
   FactGapPx = 6       ## between two facts' lines
   SectionGapPx = 16   ## between the title, the facts and the note
+  LineRatio = 1.5
+    ## A text line's height for its size, rounded up: an estimate on the
+    ## generous side, so the activity is never given rows the facts take.
+  MinActivityPx = 60
+    ## Below this the activity is not drawn.
+
+proc lineHeightPx(sizePx: int): int = int(ceil(sizePx.float * LineRatio))
+
+proc headerHeightPx*(v: AgentSessionView): int =
+  ## The height the title, the facts and the note take, with the gaps and the
+  ## padding above them and the gap below: where the activity starts.
+  var facts = 0
+  for f in v.facts:
+    if f.value.len > 0: inc facts
+  result = SectionGapPx + lineHeightPx(BodyLargePx) + SectionGapPx
+  if facts > 0:
+    result += facts * lineHeightPx(BodyPx) + (facts - 1) * FactGapPx +
+              SectionGapPx
+  if v.note.len > 0:
+    result += lineHeightPx(CaptionPx) + SectionGapPx
 
 proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
-                          v: AgentSessionView; p: AhPalette) =
-  ## Draws `v` into `host`, replacing whatever `host` held. Draws nothing
-  ## when `v` is not shown.
+                          v: AgentSessionView; p: AhPalette;
+                          timeline: SessionTimelineVM = nil;
+                          bodyWidthPx = 0; bodyHeightPx = 0) =
+  ## Draws `v` into `host`, replacing whatever `host` held, and below it
+  ## `timeline` (the session's activity) in the body's `bodyWidthPx` x
+  ## `bodyHeightPx` the facts leave. Draws nothing when `v` is not shown.
   r.clearChildren(host)
   if not v.shown: return
   let root = r.box(column = true, [
@@ -68,3 +94,13 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
     r.setStyle(note, "font-style", "italic")
     r.tag(note, "session-note", "true")
     r.appendChild(root, note)
+
+  if not timeline.isNil:
+    let widthPx = bodyWidthPx - 4 * SectionGapPx
+    let heightPx = bodyHeightPx - v.headerHeightPx - SectionGapPx
+    if widthPx > 0 and heightPx >= MinActivityPx:
+      let activity = r.box(column = true, [("flex-grow", "1"), ("min-height", "0"),
+                                           ("overflow", "hidden")])
+      r.tag(activity, "session-activity", "true")
+      r.appendChild(root, activity)
+      r.drawSessionActivity(activity, timeline, p, widthPx, heightPx)
