@@ -2700,6 +2700,21 @@ proc moveLandedNow*(s: TuiSession; rt: TuiRuntime): bool =
       "move: " & e.msg.splitLines()[0]
     false
 
+proc cancelMove*(s: TuiSession): bool =
+  ## Ask the engine to stop the move in flight where it has got to (DAP
+  ## `pause`, which the engine answers at once rather than queue behind the
+  ## move); the move then lands as moves do, at the position it reached.
+  ## False when no move is in flight (its stop's panes may still be loading:
+  ## those are answered quickly and are not cancelled).
+  if s.isNil or s.ended or not s.session.backend.moveInFlight or
+     s.session.backend.moveLanded:
+    return false
+  try:
+    discard s.session.backend.sendDapRequestNoResponse("pause")
+    true
+  except CatchableError:
+    false
+
 proc redrawCallTrace(s: TuiSession; rt: TuiRuntime) =
   ## The call-trace pane over the section the store now holds, the reader's
   ## position kept — `pageCallTrace`'s rule for a section that arrived.

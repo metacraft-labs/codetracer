@@ -165,7 +165,7 @@ if existsEnv(SlowEngineRealEnv):
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 32
+const ExpectedAssertions = 35
 
 var countedAssertions = 0
 
@@ -183,6 +183,7 @@ const
     ## milliseconds of keys); every assertion races against the stop itself,
     ## not against this number.
   OpenDelayMs = 8000
+  ContinueStepDelayMs = 60
   StepCommands = "next,stepIn,stepOut,continue,stepBack,reverseContinue"
 
 var tracePath = ""
@@ -207,7 +208,8 @@ proc tickShown(screen: string): int =
   -1
 
 proc slowSession(delayMs: int; commands: string; cols = Cols,
-                 rows = Rows; armLater = false): TuiTestSession =
+                 rows = Rows; armLater = false;
+                 extraEnv: seq[(string, string)] = @[]): TuiTestSession =
   ## The TUI on the fixture, with this binary as its engine's relay.
   inc sessionSerial
   releasedMark = getTempDir() / ("ct-slow-engine-" & $getCurrentProcessId() &
@@ -228,6 +230,8 @@ proc slowSession(delayMs: int; commands: string; cols = Cols,
     .envSet(SlowEngineReleasedEnv, releasedMark)
     .envSet(SlowEngineArmedEnv, (if armLater: armedMark else: ""))
     .carryRunMark()
+  for (k, v) in extraEnv:
+    builder = builder.envSet(k, v)
   builder.spawn()
 
 proc screenNow(sess: var TuiTestSession): string =
@@ -247,6 +251,19 @@ type Race = enum
   rcFirst    ## what the case waited for came first
   rcLanded   ## the move's stop came first
   rcNeither  ## neither, within the ceiling
+
+proc ticksTotal(screen: string): int =
+  ## The `M` of the title bar's `tick: N / M`; -1 for none.
+  let at = screen.find("tick: ")
+  if at < 0: return -1
+  let slash = screen.find(" / ", at)
+  if slash < 0: return -1
+  var digits = ""
+  var i = slash + 3
+  while i < screen.len and screen[i] in Digits:
+    digits.add screen[i]
+    inc i
+  if digits.len > 0: parseInt(digits) else: -1
 
 proc arm() =
   ## From now on the relay holds the slow commands.
@@ -368,6 +385,40 @@ suite "a slow replay engine does not freeze the terminal":
     let screen = sess.screenNow()
     checkpoint(screen)
     ck "RECOVER INPUT" notin screen
+    quitSession(sess)
+
+  test "Ctrl+c stops a long continue where it has got to":
+    # The engine's own test hook makes `continue` walk every step of the
+    # recording, CONTINUE_STEP_DELAY_MS a step, so over calc it runs for
+    # seconds. `Ctrl+c` asks the engine to stop (DAP `pause`): the move lands
+    # where the walk had got to — past the start, short of the end — long
+    # before the walk would have finished.
+    var sess = slowSession(0, StepCommands, extraEnv = @[
+      ("CODETRACER_IN_UI_TEST", "1"),
+      ("CODETRACER_TEST_CONTINUE_STEP_DELAY_MS", $ContinueStepDelayMs)])
+    settleOnDebugger(sess, Cols, Rows)
+    let start = tickShown(sess.screenNow())
+    let total = ticksTotal(sess.screenNow())
+    checkpoint("start tick " & $start & " of " & $total)
+    ck total > start
+    sess.send(":continue\r")
+    sleep(1500)
+    let pressed = getMonoTime()
+    sess.send("\x03")
+    var landed = -1
+    let deadline = getMonoTime() + initDuration(seconds = 120)
+    while getMonoTime() < deadline:
+      let screen = sess.screenNow()
+      if "[PAUSED]" in screen and tickShown(screen) != start:
+        landed = tickShown(screen)
+        break
+      sleep(50)
+    let took = (getMonoTime() - pressed).inMilliseconds
+    checkpoint("landed at tick " & $landed & ", " & $took & " ms after Ctrl+c")
+    ck landed > start and landed < total
+    # The whole walk takes `total` steps at the delay; the stop came far
+    # sooner than its remainder.
+    ck took < (total * ContinueStepDelayMs) div 2
     quitSession(sess)
 
   test "a second step key is held behind the first, and taken in order":

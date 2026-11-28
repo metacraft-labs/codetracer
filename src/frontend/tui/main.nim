@@ -1984,10 +1984,15 @@ proc interactive(command: TuiCommand): int =
             # engine rather than queueing a `disconnect` behind the move).
             running = false
             continue
+          # The engine is asked to stop the move where it has got to (DAP
+          # `pause`); it lands there, as moves do.
+          let stopping = session.cancelMove()
           app.notification =
             (if heldKeys.len > 0: "dropped " & $heldKeys.len &
                " key(s) typed during the move; " else: "") &
-            "the move in flight still lands — Ctrl+c again to quit"
+            (if stopping: "stopping the move where it has got to"
+             else: "the move in flight still lands") &
+            " — Ctrl+c again to quit"
           heldKeys.setLen(0)
           cancelArmed = true
           paint(driver, rt)

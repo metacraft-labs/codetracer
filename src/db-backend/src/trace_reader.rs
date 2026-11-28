@@ -1034,6 +1034,11 @@ pub trait TraceReader: std::fmt::Debug + Send {
         self.scan_steps_from(start_step_id, forward, &mut |new_step| {
             let new_call_key = new_step.call_key;
             current_step_id = new_step.step_id;
+            // A DAP `pause`: a step-over or step-out walking a long call stops
+            // where it has got to, inside it (`move_cancel`).
+            if crate::move_cancel::requested() {
+                return false;
+            }
             let Some(new_call) = self.call(new_call_key) else {
                 warn!(
                     "step_over_depths_step_id: call_key {:?} for step {:?} is out of bounds (calls len {})",
@@ -1124,7 +1129,7 @@ pub trait TraceReader: std::fmt::Debug + Send {
             }
             last_step_id = current_step_id;
             count += 1;
-            if count >= NEXT_INTERNAL_STEP_OVERS_LIMIT {
+            if count >= NEXT_INTERNAL_STEP_OVERS_LIMIT || crate::move_cancel::requested() {
                 break;
             }
             if !step_to_different_line && !step_to_different_column {
