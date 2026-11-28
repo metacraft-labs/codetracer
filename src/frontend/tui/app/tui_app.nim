@@ -705,6 +705,17 @@ proc agentSessionViewOf*(app: TuiApp): AgentSessionView =
   result = app.agentHarbor.view(w.shownTab.agentSessionId)
   result.shown = true
 
+proc agentSessionActivityOf*(app: TuiApp): proc(width, height: int): StyledGrid =
+  ## CTF-M3: the shown Agent Harbor session's activity, as the host draws it;
+  ## nil when the shown tab is not a session's or the host draws none.
+  let w = app.welcomeTabs
+  if not w.welcomeShown or w.shownTab.kind != wtkAgentSession or
+     app.agentHarbor.activity.isNil:
+    return nil
+  let id = w.shownTab.agentSessionId
+  let draw = app.agentHarbor.activity
+  result = proc(width, height: int): StyledGrid = draw(id, width, height)
+
 proc welcomeViewOf*(app: TuiApp): WelcomeView =
   let w = app.shownWelcome()
   if w.isNil:
@@ -866,6 +877,7 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
     profile: selected,
     welcome: app.welcomeViewOf(),
     agentSession: app.agentSessionViewOf(),
+    agentActivity: app.agentSessionActivityOf(),
     source: app.sourceWithCaret(),
     highlighting: app.highlighting,
     callStack: app.callStack,

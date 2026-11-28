@@ -9,7 +9,7 @@
 ## server the hooks stay nil and the app draws nothing of Agent Harbor.
 
 import ../../headless_app/pane_clicks
-import ./views/agent_session_view
+import ./views/[agent_session_view, styled_row]
 
 type
   AgentHarborHooks* = object
@@ -22,5 +22,8 @@ type
       ## Closes `id`'s tab; the session goes back to the list.
     view*: proc(id: string): AgentSessionView {.closure.}
       ## What session `id`'s tab shows.
+    activity*: proc(id: string; width, height: int): StyledGrid {.closure.}
+      ## Session `id`'s activity, drawn `width` x `height` cells, for its
+      ## tab's body below the facts (nil: the host draws none).
 
 func installed*(h: AgentHarborHooks): bool = not h.menu.isNil

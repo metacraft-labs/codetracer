@@ -345,6 +345,9 @@ type
     agentSession*: AgentSessionView
       ## CTF-M3: an Agent Harbor session's tab, painted over the whole body
       ## in place of the panes when `shown`, as a Welcome Screen is.
+    agentActivity*: proc(width, height: int): StyledGrid {.closure.}
+      ## CTF-M3: the shown session's activity, drawn below its facts (nil:
+      ## none).
     tabPlaceholder*: tuple[found: bool; stackPath: string; index: int;
                            cells: int]
       ## PLAT-51: during a drag, GoldenLayout's tab-drop placeholder
@@ -1470,7 +1473,7 @@ proc shellScreen*(model: ShellModel; width, height: int;
   if model.welcome.shown:
     result.welcomeLayout = paintWelcome(g, model.welcome, body)
   elif model.agentSession.shown:
-    paintAgentSessionView(g, model.agentSession, body)
+    paintAgentSessionView(g, model.agentSession, body, model.agentActivity)
 
   # THE TRACEPOINT DIALOG IS AN OVERLAY, painted AFTER every pane and over
   # whichever ones it covers. It is deliberately not one of `projectLayout`'s

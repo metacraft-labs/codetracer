@@ -4,12 +4,16 @@
 ## `headless_app/agent_harbor_host` (the server, its live source, the session
 ## strip, the session list, what a session's tab shows). This module is the
 ## terminal's: how its top bar's item is worded (`itemLabel`,
-## `itemShortLabel`), the hooks it installs on the app (`wireAgentHarbor`) and
-## the turn of its loop (`tickAgentHarbor`).
+## `itemShortLabel`), the hooks it installs on the app (`wireAgentHarbor`),
+## among them how an opened session's activity is drawn (the session's
+## timeline, `timelineOf`, through the terminal's activity renderer
+## `ah_tui_session_activity`), and the turn of its loop (`tickAgentHarbor`).
 
 import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
 import ../app/[agent_harbor_hooks, runtime, tui_app]
-import ../app/views/agent_session_view
+import ../app/views/[agent_session_view, styled_row]
+import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity]
+import ../../viewmodel/views/agent_harbor_palette
 import isonim/core/signals
 import nim_agents_isonim_viewmodels
 
@@ -50,7 +54,16 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       "the Agent Harbor session " & id & " is not listed",
     close: proc(id: string): bool =
       not source.isClosed and source.strip.close(id),
-    view: proc(id: string): AgentSessionView = source.viewOf(id))
+    view: proc(id: string): AgentSessionView = source.viewOf(id),
+    activity: proc(id: string; width, height: int): StyledGrid =
+      # The session's timeline, drawn by the terminal's activity renderer in
+      # the app's colour mode; an empty grid until its first tick made it.
+      let timeline = source.timelineOf(id)
+      if timeline.isNil or width <= 0 or height <= 0:
+        return newStyledGrid(0, 0)
+      var canvas = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
+      canvas.drawSessionActivity(timeline, 0, 0, width, height)
+      canvas.grid)
 
 proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   ## One turn of the terminal's loop: delivers what the live source read,

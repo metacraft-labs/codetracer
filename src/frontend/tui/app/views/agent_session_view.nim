@@ -5,7 +5,9 @@
 ## recording behind it, so its tab takes the whole body, as a new tab's
 ## Welcome Screen does: the session's title, then one line per fact the
 ## session list knows about it (its state, where it was started, its handle,
-## why it waits, its id). The session's activity is not drawn here yet.
+## why it waits, its id), then the session's activity in the rows below, as
+## the host draws it (`activity`: the terminal's activity renderer over the
+## session's timeline, live).
 ##
 ## Pure: the host fills `AgentSessionView` from the session strip's item;
 ## painting reads nothing else.
@@ -39,9 +41,21 @@ proc agentSessionRows*(v: AgentSessionView): seq[string] =
     result.add ""
     result.add v.note
 
+proc copyGrid(g: var StyledGrid; drawn: StyledGrid; row, col: int) =
+  ## Paints every row of `drawn` at (`row`, `col`), span by span with its
+  ## styles.
+  for r in 0 ..< drawn.height:
+    var c = col
+    for span in drawn.rowSpans(r):
+      g.paint(row + r, c, span.text, span.style)
+      c += cellWidthOf(span.text)
+
 proc paintAgentSessionView*(g: var StyledGrid; v: AgentSessionView;
-                            body: CellArea) =
-  ## The view, over the whole body, two cells in from its left edge.
+                            body: CellArea;
+                            activity: proc(width, height: int): StyledGrid = nil) =
+  ## The view, over the whole body, two cells in from its left edge: the
+  ## title and the facts, the note, then `activity` in the rows left (at
+  ## least three, else it is not drawn).
   g.fillSurface(body.row, body.col, body.width, body.height, srSurfacePanel)
   # Every row blanked too, as the Welcome Screen does: a surface fill sets
   # the background only, and the panes' text would show through.
@@ -68,3 +82,9 @@ proc paintAgentSessionView*(g: var StyledGrid; v: AgentSessionView;
     inc row
   if v.note.len > 0 and row + 1 <= last:
     g.paint(row + 1, col, fitCells(v.note, width), AgentSessionNoteStyle)
+    row += 2
+  if activity.isNil: return
+  let top = row + 1
+  let height = last - top + 1
+  if height < 3: return
+  g.copyGrid(activity(width, height), top, col)
