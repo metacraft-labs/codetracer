@@ -123,11 +123,21 @@ writeFileSync(join(appDir, "package.json"), JSON.stringify({ name: "story-parity
 writeFileSync(join(appDir, "main.js"), `
 const { app, BrowserWindow } = require("electron");
 app.whenReady().then(() => {
-  const win = new BrowserWindow({ width: ${width}, height: ${height}, useContentSize: true,
+  const win = new BrowserWindow({ x: 0, y: 0, width: ${width}, height: ${height}, useContentSize: true,
     frame: false, resizable: false, backgroundColor: "#000000", show: true });
   win.loadURL(${JSON.stringify(url)});
 });
 `);
+
+function parkPointer() {
+  if (!process.env.DISPLAY) return;
+  try {
+    const geometry = execFileSync("xdotool", ["getdisplaygeometry"]).toString().trim().split(/\s+/).map(Number);
+    execFileSync("xdotool", ["mousemove", "--sync", String(geometry[0] - 1), String(geometry[1] - 1)]);
+  } catch (e) {
+    console.error(`could not park the pointer outside the window (${e.message}); :hover rules may show`);
+  }
+}
 
 const args = [appDir, "--no-sandbox", "--disable-gpu", "--disable-gpu-compositing",
   "--disable-dev-shm-usage", `--force-device-scale-factor=${scale}`, "--hide-scrollbars=false"];
@@ -142,6 +152,12 @@ try {
     return host && host.children.length > 0;
   }, null, { timeout: 30000 });
   await page.evaluate(() => document.fonts.ready);
+  // No hover in a capture: the window sits at the screen's origin and the
+  // pointer is parked at the screen's far corner, outside it. Xvfb starts the
+  // pointer at the screen's centre, which put it inside a centred window and
+  // drew whatever lay under (800,500) in its :hover state (the default
+  // layout's Event Log splitter, indigo). zgui's arm has no pointer.
+  parkPointer();
   await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
   const size = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
   if (size[0] !== width || size[1] !== height || size[2] !== scale) {
