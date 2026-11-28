@@ -169,7 +169,7 @@ const
     ## The Inbox's playback story: the `inbox-run` scenario.
   inboxStoryFixtures* = [
     "populated", "long", "fleet", "empty", "emptied", "prev-next", "prev-next-first",
-    "prev-next-end", "manager-held", "loading", "error", InboxPlaybackFixture,
+    "prev-next-end", "prev-wrap", "manager-held", "loading", "error", InboxPlaybackFixture,
     "long-keyboard"]
     ## Every fixture an `agent-harbor-inbox` story may name.
   LongKeyboardAt* = 31
@@ -202,9 +202,12 @@ proc createInboxStoryVM*(fixture: string; playback: AhPlayback = nil): InboxVM =
   ## once, so the item on screen is the third (`3 of 5`, Previous enabled,
   ## the explanation strip shown); its page is under the rows.
   ## `prev-next-first` is the walk's first step: Next from no item lands on
-  ## the top of the order (`1 of 5`, Previous disabled). `prev-next-end` is
-  ## on the last item of the order, reached by stepping back (`5 of 5`): Next
-  ## stays enabled while the inbox holds items. `emptied` is the inbox
+  ## the top of the order (`1 of 5`); Previous is enabled, because Previous
+  ## with nothing visited wraps to the last item. `prev-wrap` is that press:
+  ## from `prev-next-first`, Previous lands on the last item of the order
+  ## (`5 of 5`). `prev-next-end` is on the last item of the order, reached by
+  ## stepping back through what was visited (`5 of 5`). In all three, Previous
+  ## and Next stay enabled while the inbox holds items. `emptied` is the inbox
   ## emptied under a walk: Next put the top item on screen, then every item
   ## was answered on another front-end, so the inbox reads empty with
   ## Previous and Next disabled while the gone item's page stays beside it
@@ -235,6 +238,13 @@ proc createInboxStoryVM*(fixture: string; playback: AhPlayback = nil): InboxVM =
     result = newInboxVM(inboxFixture("populated"), showPages = true)
     result.load()
     discard result.next()
+  of "prev-wrap":
+    # Next onto the top of the order visits nothing (no item was on screen),
+    # so Previous has nothing to go back to and wraps to the last item.
+    result = newInboxVM(inboxFixture("populated"), showPages = true)
+    result.load()
+    discard result.next()
+    discard result.prev()
   of "emptied":
     let source = ScriptedActionSource(inboxFixture("populated"))
     result = newInboxVM(source, showPages = true)

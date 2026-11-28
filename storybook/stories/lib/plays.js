@@ -2204,13 +2204,20 @@ export const plays = {
     expect(await pressKey(field, "1", "Digit1")).toBe(false);
     stepperIs(panel, "3 of 5", { prev: true, next: true });
   },
+  // Previous is enabled whenever the inbox holds an item: with nothing
+  // visited it wraps to the last item.
   "agent-harbor-inbox-prev-next-first": async ({ canvasElement }) => {
     const panel = await changesInboxChecks(canvasElement, inboxPanel, { rows: true });
-    stepperIs(panel, "1 of 5", { prev: false, next: true });
+    stepperIs(panel, "1 of 5", { prev: true, next: true });
+  },
+  // Previous from the first item, with nothing visited: the last item.
+  "agent-harbor-inbox-prev-wrap": async ({ canvasElement }) => {
+    const panel = await changesInboxChecks(canvasElement, inboxPanel, { rows: true });
+    stepperIs(panel, "5 of 5", { prev: true, next: true });
   },
   "agent-harbor-inbox-prev-next-end": async ({ canvasElement }) => {
     const panel = await changesInboxChecks(canvasElement, inboxPanel, { rows: true });
-    stepperIs(panel, "5 of 5", { prev: false, next: true });
+    stepperIs(panel, "5 of 5", { prev: true, next: true });
     // Its page holds a manager's draft: `Send draft` compact, as `Submit`.
     expect(itemPageProblems(panel)).toEqual([]);
   },

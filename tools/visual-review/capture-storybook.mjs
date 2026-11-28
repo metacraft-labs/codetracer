@@ -262,6 +262,7 @@ const changesInboxExports = [
   "InboxFleet",
   "InboxPrevNext",
   "InboxPrevNextFirst",
+  "InboxPrevWrap",
   "InboxPrevNextEnd",
   "InboxManagerHeld",
   "InboxEmpty",
