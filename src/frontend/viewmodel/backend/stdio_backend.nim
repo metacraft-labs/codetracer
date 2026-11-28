@@ -248,6 +248,14 @@ type
     ## refusal is neither — it will say the same thing every time, and what it
     ## says is what the user needs.
 
+  PendingAnswer = object
+    ## A deferred request in flight: its future (nil for a synchronous
+    ## caller that was answered `prefetched` at once), and, when it was sent
+    ## while prefetching, the key its answer is kept under.
+    future: Future[JsonNode]
+    key: string
+    forStop: bool
+
   DapStdioBackend* = ref object
     ## Manages a replay-server child process and provides synchronous
     ## DAP request/response communication over pipes.
@@ -360,8 +368,21 @@ type
       ## — the terminal defers `ct/load-flow` (`FlowVM.requestWindow` reads an
       ## acknowledgement-then-event answer, and a newer request supersedes an
       ## older one in the engine). Empty: none (every host but the terminal).
-    pendingAnswers: Table[int, Future[JsonNode]]
+    pendingAnswers: Table[int, PendingAnswer]
       ## The deferred requests in flight, by `seq`.
+    prefetching*: bool
+      ## While set, EVERY request but a move is left in flight — sent through
+      ## the `BackendService` adapter or through `sendDapRequest` alike — and
+      ## its answer is kept for the stop (`stopAnswers`). A host sets it while
+      ## it asks for a landed stop's panes, then builds the panes once the
+      ## answers are in, from the kept answers (`stopAnswersOwed`), so the
+      ## loop never waits for them. A synchronous caller gets a failed
+      ## response with `prefetched: true` at once; a ViewModel's future is
+      ## completed with the real answer when it arrives.
+    stopAnswers: Table[string, JsonNode]
+      ## The answers kept for the current stop, by command and arguments
+      ## (`answerKey`): a request whose answer is kept is answered from here,
+      ## with no round trip, until the host drops them (`dropStopAnswers`).
     answeredDeferred: int
       ## How many deferred requests have been answered — the host's cue to
       ## draw what their answers changed (`takeAnsweredDeferred`).
@@ -767,11 +788,13 @@ proc noteAnswer(backend: DapStdioBackend; msg: JsonNode): bool =
     return false
   let requestSeq = msg.getOrDefault("request_seq").getInt(-1)
   if backend.pendingAnswers.hasKey(requestSeq):
-    let fut = backend.pendingAnswers[requestSeq]
+    let pending = backend.pendingAnswers[requestSeq]
     backend.pendingAnswers.del(requestSeq)
     inc backend.answeredDeferred
-    if not fut.finished:
-      fut.complete(msg)
+    if pending.forStop:
+      backend.stopAnswers[pending.key] = msg
+    if not pending.future.isNil and not pending.future.finished:
+      pending.future.complete(msg)
     return true
   backend.noteMoveAnswer(msg)
 
@@ -786,6 +809,20 @@ proc noteMoveAnswer(backend: DapStdioBackend; msg: JsonNode): bool =
     return true
   false
 
+const LateAnswers* = ["ct/load-flow"]
+  ## Answers a stop is drawn without: asked for with the stop's panes, but
+  ## not waited for by them (`stopAnswersOwed`) — the flow window can take
+  ## seconds, and the editor draws it when it arrives.
+
+func answerKey(command: string; args: JsonNode): string =
+  ## What a kept answer is found by: the command and its arguments, exactly.
+  command & "\x00" & (if args.isNil: "" else: $args)
+
+proc keptAnswer*(backend: DapStdioBackend; command: string;
+                 args: JsonNode): JsonNode =
+  ## The answer kept for this stop for exactly this request, or nil.
+  backend.stopAnswers.getOrDefault(answerKey(command, args), nil)
+
 proc sendDapRequest*(backend: DapStdioBackend; command: string;
                      args: JsonNode = newJObject()): JsonNode =
   ## Send a DAP request and block until the matching response arrives.
@@ -799,6 +836,10 @@ proc sendDapRequest*(backend: DapStdioBackend; command: string;
   ## The wait for a ``SilentOperationCommands`` request's response is an
   ## operation read: untimed when ``bound.untimedOperations`` says so.
   let operation = command in SilentOperationCommands
+  # A KEPT ANSWER is this stop's answer to this very request.
+  let kept = backend.keptAnswer(command, args)
+  if not kept.isNil:
+    return kept
   inc backend.seqCounter
   let seqId = backend.seqCounter
 
@@ -809,6 +850,14 @@ proc sendDapRequest*(backend: DapStdioBackend; command: string;
     "arguments": args,
   }
   backend.writeDapMessage(request)
+  if backend.prefetching and command notin DeferredMoveCommands:
+    # Asked while the host prefetches a stop: left in flight, its answer
+    # kept, and this caller told so at once (what it builds is not drawn).
+    backend.pendingAnswers[seqId] =
+      PendingAnswer(key: answerKey(command, args), forStop: true)
+    return %*{"type": "response", "command": command, "request_seq": seqId,
+              "success": false, "prefetched": true,
+              "message": "asked ahead; answered when it arrives"}
 
   # Read messages until we find the response matching our sequence number.
   while true:
@@ -1091,6 +1140,16 @@ proc deferredInFlight*(backend: DapStdioBackend): int =
   ## How many deferred requests (`deferredRequests`) await their answer.
   backend.pendingAnswers.len
 
+proc stopAnswersOwed*(backend: DapStdioBackend): int =
+  ## How many of the requests sent while prefetching are still unanswered.
+  for pending in backend.pendingAnswers.values:
+    if pending.forStop: inc result
+
+proc dropStopAnswers*(backend: DapStdioBackend) =
+  ## Forget the kept answers: the stop they answered has been drawn (or the
+  ## debugger has left it).
+  backend.stopAnswers.clear()
+
 proc takeAnsweredDeferred*(backend: DapStdioBackend): int =
   ## How many deferred requests were answered since the last call; their
   ## events are delivered to the subscribers first.
@@ -1351,10 +1410,20 @@ proc toBackendService*(backend: DapStdioBackend): BackendService =
     if b.moveSeq > 0 and command in DeferredMoveCommands:
       discard b.awaitMove()
       discard b.takeLandedMove()
-    if command in b.deferredRequests:
-      # LEFT IN FLIGHT, always: answered later (`noteAnswer`).
+    let kept = b.keptAnswer(command, args)
+    if not kept.isNil and command notin DeferredMoveCommands:
+      # This stop's answer to this very request, kept from the prefetch.
+      var answered = newFuture[JsonNode]("DapStdioBackend.send(" & command & ")")
+      answered.complete(kept)
+      return answered
+    if command in b.deferredRequests or
+       (b.prefetching and command notin DeferredMoveCommands):
+      # LEFT IN FLIGHT: answered later (`noteAnswer`), and, while
+      # prefetching, its answer kept for the stop.
       let fut = newFuture[JsonNode]("DapStdioBackend.send(" & command & ")")
-      b.pendingAnswers[b.sendDapRequestNoResponse(command, args)] = fut
+      b.pendingAnswers[b.sendDapRequestNoResponse(command, args)] =
+        PendingAnswer(future: fut, key: answerKey(command, args),
+                      forStop: b.prefetching and command notin LateAnswers)
       return fut
     if b.deferMoves and command in DeferredMoveCommands:
       # LEFT IN FLIGHT: sent, and answered later by `takeLandedMove`.

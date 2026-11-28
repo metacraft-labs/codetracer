@@ -57,6 +57,10 @@ const
   SlowEngineReleasedEnv = "CT_TEST_SLOW_ENGINE_RELEASED"
     ## A file the relay appends a line to whenever it releases a held request
     ## to the engine.
+  SlowEngineArmedEnv = "CT_TEST_SLOW_ENGINE_ARMED"
+    ## When set, a file: the relay holds the slow commands only once it
+    ## exists, so a case can let the open run at full speed and slow only
+    ## the requests a step makes.
 
 proc writeAll(fd: cint; data: string) =
   var off = 0
@@ -72,6 +76,7 @@ proc runSlowEngineRelay() =
   let delayMs = parseInt(getEnv(SlowEngineDelayEnv, "0"))
   let slow = getEnv(SlowEngineCommandsEnv).split(',')
   let released = getEnv(SlowEngineReleasedEnv)
+  let armed = getEnv(SlowEngineArmedEnv)
   let child = startProcess(real, args = commandLineParams(), options = {})
   let toChild = cint(child.inputHandle)
   let fromChild = cint(child.outputHandle)
@@ -132,12 +137,13 @@ proc runSlowEngineRelay() =
           try: command = parseJson(body){"command"}.getStr("")
           except CatchableError: discard
           var at = getMonoTime()
-          if command in slow:
+          let isSlow = command in slow and
+                       (armed.len == 0 or fileExists(armed))
+          if isSlow:
             at = at + initDuration(milliseconds = delayMs)
           if at < lastRelease: at = lastRelease
           lastRelease = at
-          held.add (at: at, bytes: pending[0 ..< total],
-                    slow: command in slow)
+          held.add (at: at, bytes: pending[0 ..< total], slow: isSlow)
           pending = pending[total .. ^1]
     if FD_ISSET(fromChild, rs) != 0:
       let n = posix.read(fromChild, addr buf[0], buf.len)
@@ -159,7 +165,7 @@ if existsEnv(SlowEngineRealEnv):
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 23
+const ExpectedAssertions = 28
 
 var countedAssertions = 0
 
@@ -183,6 +189,7 @@ var tracePath = ""
 var realEngine = ""
 var ticksAfter: seq[int]   ## the stop's tick after 0, 1 and 2 steps, unslowed
 var releasedMark = ""      ## this session's relay release file
+var armedMark = ""         ## this session's relay arming file
 var sessionSerial = 0
 
 proc tickShown(screen: string): int =
@@ -200,12 +207,14 @@ proc tickShown(screen: string): int =
   -1
 
 proc slowSession(delayMs: int; commands: string; cols = Cols,
-                 rows = Rows): TuiTestSession =
+                 rows = Rows; armLater = false): TuiTestSession =
   ## The TUI on the fixture, with this binary as its engine's relay.
   inc sessionSerial
   releasedMark = getTempDir() / ("ct-slow-engine-" & $getCurrentProcessId() &
                                  "-" & $sessionSerial & ".released")
   removeFile(releasedMark)
+  armedMark = releasedMark & ".armed"
+  removeFile(armedMark)
   var builder = newTuiTest(tuiBinary(), @[tracePath])
     .width(cols).height(rows)
     .envRemove("COLORTERM", "TERM_PROGRAM", "NO_COLOR", "LC_ALL", "LC_CTYPE",
@@ -217,6 +226,7 @@ proc slowSession(delayMs: int; commands: string; cols = Cols,
     .envSet(SlowEngineDelayEnv, $delayMs)
     .envSet(SlowEngineCommandsEnv, commands)
     .envSet(SlowEngineReleasedEnv, releasedMark)
+    .envSet(SlowEngineArmedEnv, (if armLater: armedMark else: ""))
     .carryRunMark()
   builder.spawn()
 
@@ -237,6 +247,10 @@ type Race = enum
   rcFirst    ## what the case waited for came first
   rcLanded   ## the move's stop came first
   rcNeither  ## neither, within the ceiling
+
+proc arm() =
+  ## From now on the relay holds the slow commands.
+  writeFile(armedMark, "armed")
 
 proc engineAsked(): bool =
   ## The relay has released a held request to the engine.
@@ -392,6 +406,46 @@ suite "a slow replay engine does not freeze the terminal":
     # The dropped step never runs: the stop stays at the first.
     sleep(StepDelayMs + 2000)
     ck tickShown(sess.screenNow()) == ticksAfter[1]
+    quitSession(sess)
+
+  test "the call trace asked for as a step starts: the screen follows a resize meanwhile":
+    # The store asks for the call-trace section as it marks the debugger
+    # stepping, BEFORE the step is sent; a loop that waited for that answer
+    # was held before the step had even started. The relay holds it (and,
+    # keeping the order, the step behind it).
+    var sess = slowSession(StepDelayMs, "ct/load-calltrace-section",
+                           armLater = true)
+    settleOnDebugger(sess, Cols, Rows)
+    arm()
+    sess.send("n")
+    sleep(300)
+    discard sess.drainOutput(500)
+    sess.setWindowSize(Cols - 30, Rows - 5)
+    let race = sess.beforeLanding(ticksAfter[0],
+      proc(screen: string; bytes: int): bool = bytes > 0)
+    checkpoint("call-trace race: " & $race)
+    ck race == rcFirst
+    ck sess.waitTick(ticksAfter[1])
+    quitSession(sess)
+
+  test "a landed stop's stack and locals: the screen follows a resize meanwhile":
+    # The move lands at full speed; the panes its stop asks for do not. The
+    # stop is drawn once they are all in, and the loop answers meanwhile.
+    var sess = slowSession(StepDelayMs, "stackTrace,ct/load-locals",
+                           armLater = true)
+    settleOnDebugger(sess, Cols, Rows)
+    arm()
+    sess.send("n")
+    ck sess.beforeLanding(ticksAfter[0],
+      proc(screen: string; bytes: int): bool = "STEPPING" in screen) == rcFirst
+    sleep(300)
+    discard sess.drainOutput(500)
+    sess.setWindowSize(Cols - 30, Rows - 5)
+    let race = sess.beforeLanding(ticksAfter[0],
+      proc(screen: string; bytes: int): bool = bytes > 0)
+    checkpoint("stop panes race: " & $race)
+    ck race == rcFirst
+    ck sess.waitTick(ticksAfter[1])
     quitSession(sess)
 
   test "opening a slow recording: the screen stays live (resize, seconds counted)":

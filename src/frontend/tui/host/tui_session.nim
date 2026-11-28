@@ -52,7 +52,8 @@ import headless_session
 from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
   waitForEvent, isClosed, moveInFlight, moveLanded, moveCommand, outputFd,
   pollMove, takeLandedMove, awaitMove, hasQueuedEvent, requestRefusalText,
-  abandonMove, deferredInFlight, takeAnsweredDeferred, awaitDeferred
+  abandonMove, deferredInFlight, takeAnsweredDeferred, awaitDeferred,
+  stopAnswersOwed, dropStopAnswers
 import backend/backend_service as backend_service_module
 
 # QUALIFIED, and the qualification is load-bearing: `EventLogRow` is declared
@@ -194,6 +195,10 @@ type
     seekLanding: bool
       ## The move in flight is a seek (a timeline click): its landing says
       ## where it landed (`noteWhere`), as the synchronous click did.
+    landing: bool
+      ## A move has landed and its stop's panes were asked for
+      ## (`askForStop`); the stop is drawn once they are all answered
+      ## (`finishLanding`).
     agent*: NativeAgentHost
     definitions*: SessionDefinitions
       ## The open checkout's project definitions (Project-Definitions.md),
@@ -2591,9 +2596,11 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
 # ---------------------------------------------------------------------------
 
 proc moving*(s: TuiSession): bool =
-  ## A move this session's loop sent is in flight: answered or not, its stop
-  ## has not been drawn yet (`landMove`).
-  not s.isNil and not s.ended and s.session.backend.moveInFlight
+  ## A move this session's loop sent is in flight, or has landed and its
+  ## stop's panes are still being answered (`landMove`): its stop has not
+  ## been drawn yet, and the loop holds keys until it is.
+  not s.isNil and not s.ended and
+    (s.session.backend.moveInFlight or s.landing)
 
 proc movingCommand*(s: TuiSession): string =
   ## The DAP command of the move in flight ("" for none).
@@ -2610,12 +2617,12 @@ proc startingMoves*(s: TuiSession; on: bool) =
   s.session.backend.deferMoves = on
 
 proc answersOwed*(s: TuiSession): bool =
-  ## A move or a deferred request (`DeferredAnswerCommands`) is in flight.
+  ## A move, a landed stop's panes or a deferred request is in flight.
   not s.isNil and not s.ended and
-    (s.session.backend.moveInFlight or s.session.backend.deferredInFlight > 0)
+    (s.moving or s.session.backend.deferredInFlight > 0)
 
 proc moveWakeFds*(s: TuiSession): seq[cint] =
-  ## The engine's output while a move is in flight, for the loop's wait: its
+  ## The engine's output while an answer is owed, for the loop's wait: its
   ## answer wakes the loop at once. Empty otherwise, so an unsolicited event
   ## between moves cannot make the wait spin on an fd nobody reads.
   if s.answersOwed:
@@ -2653,16 +2660,32 @@ proc moveLandedNow*(s: TuiSession; rt: TuiRuntime): bool =
     s.session.backend.pollMove()
   except CatchableError as e:
     s.session.backend.abandonMove()
+    s.landing = false
+    s.session.backend.dropStopAnswers()
     rt.app.notification = "the replay engine stopped answering the " &
       "move: " & e.msg.splitLines()[0]
     false
 
+proc redrawCallTrace(s: TuiSession; rt: TuiRuntime) =
+  ## The call-trace pane over the section the store now holds, the reader's
+  ## position kept — `pageCallTrace`'s rule for a section that arrived.
+  let before = rt.app.callTrace
+  rt.app.callTrace = s.callTraceModelOf(rt)
+  if not rt.app.callTraceScrolled:
+    return
+  let body = rt.paneBodyRows(paneCalltrace)
+  rt.app.callTrace.scrollTop =
+    if rt.app.callTraceAtEnd: max(0, rt.app.callTrace.total - body)
+    else: before.scrollTop
+
 proc drawDeferredAnswers*(s: TuiSession; rt: TuiRuntime): bool =
   ## Apply the deferred answers read since the last call (the stop's flow
-  ## window) and rebuild what reads them — the editor's flow overlay and its
-  ## values — without asking the engine for anything. True when something
-  ## arrived, so the loop paints. Not while a move is in flight: its landing
-  ## rebuilds everything.
+  ## window, a call-trace section the pane asked for) and rebuild what reads
+  ## them — the editor's flow overlay and values, the call-trace pane with the
+  ## reader's position kept — without asking the engine for anything. True
+  ## when something arrived, so the loop paints. Not while a move is in
+  ## flight or its stop is being answered: drawing that stop rebuilds
+  ## everything.
   if s.isNil or s.ended or s.session.backend.takeAnsweredDeferred() == 0:
     return false
   pumpCallbacks()
@@ -2670,6 +2693,7 @@ proc drawDeferredAnswers*(s: TuiSession; rt: TuiRuntime): bool =
     return false
   if rt.app.viewedFile.len == 0:
     s.buildSourceModel(rt, s.session.getCurrentRRTicks())
+  s.redrawCallTrace(rt)
   true
 
 proc finishDeferred*(s: TuiSession; rt: TuiRuntime) =
@@ -2684,18 +2708,42 @@ proc finishDeferred*(s: TuiSession; rt: TuiRuntime) =
   discard s.drawDeferredAnswers(rt)
 
 proc deferSlowAnswers*(s: TuiSession) =
-  ## Leave the stop's flow window in flight (`DapStdioBackend.deferredRequests`):
-  ## the engine can take seconds to compute it on a large recording, and the
-  ## loop draws it when it arrives (`drawDeferredAnswers`), as the desktop
-  ## draws a flow that arrives after its stop. Interactive sessions only.
+  ## Leave the stop's flow window and the call-trace sections in flight
+  ## (`DapStdioBackend.deferredRequests`): the engine can take seconds to
+  ## compute either on a large recording — the section is asked for before
+  ## every step, too, as the store marks the debugger stepping — and the loop
+  ## draws each when it arrives (`drawDeferredAnswers`), as the desktop draws
+  ## a flow that arrives after its stop. Interactive sessions only.
   if s.isNil or s.ended:
     return
-  s.session.backend.deferredRequests = @["ct/load-flow"]
+  s.session.backend.deferredRequests = @["ct/load-flow",
+                                         "ct/load-calltrace-section"]
+
+proc askForStop(s: TuiSession; rt: TuiRuntime) =
+  ## Everything a landed stop's panes ask the engine for, ASKED AHEAD and
+  ## not waited for (`DapStdioBackend.prefetching`): the move's events
+  ## settled (their handlers ask for the call-trace section and the event-log
+  ## window), the stack, and the stop loader's locals (and flow). `refresh`
+  ## then finds every answer kept (`finishLanding`).
+  let backend = s.session.backend
+  backend.dropStopAnswers()
+  backend.prefetching = true
+  try:
+    if backend.hasQueuedEvent("ct/complete-move"):
+      s.pumpMove()
+    discard s.stackBody()
+    let lowLevel = s.session.session.lowLevelCodeVM
+    if not lowLevel.isNil:
+      lowLevel.setShown(rt.lowLevelPaneShown())
+    discard s.session.loadStopPanes()
+  finally:
+    backend.prefetching = false
 
 proc landMove*(s: TuiSession; rt: TuiRuntime) =
-  ## Draw the landed move's stop: its events (already read, queued in order
-  ## before its answer) settle the position, and every pane is rebuilt — what
-  ## `applyOutcome` did synchronously for a move it waited for.
+  ## The move has landed: ask for its stop's panes (`askForStop`) and draw
+  ## them once every answer is in (`finishLanding`), with the loop free
+  ## meanwhile. Its events (already read, queued in order before its answer)
+  ## settle the position first.
   ##
   ## A REFUSED move (`success: false`) sends no `stopped`, so nothing is
   ## waited for: the engine's sentence goes on the status line and the stop
@@ -2705,21 +2753,32 @@ proc landMove*(s: TuiSession; rt: TuiRuntime) =
     return
   let response = backend.takeLandedMove()
   pumpCallbacks()
-  let seek = s.seekLanding
-  s.seekLanding = false
   if not responseSucceeded(response):
+    s.seekLanding = false
     rt.app.notification = requestRefusalText(response)
     s.refresh(rt)
     return
-  if backend.hasQueuedEvent("ct/complete-move"):
-    s.pumpMove()
+  s.landing = true
+  s.askForStop(rt)
+
+proc finishLanding*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Draw the landed stop once every answer its panes asked for is in: every
+  ## pane rebuilt by `refresh`, which finds those answers kept and asks the
+  ## engine for nothing it already answered. True when the stop was drawn.
+  if s.isNil or not s.landing or s.session.backend.stopAnswersOwed > 0:
+    return false
+  pumpCallbacks()
   let held = testStopDelayMs()
   if held > 0:
     os.sleep(held)
   rt.app.viewedFile = ""
   s.refresh(rt)
-  if seek:
+  s.session.backend.dropStopAnswers()
+  s.landing = false
+  if s.seekLanding:
+    s.seekLanding = false
     s.noteWhere(rt)
+  true
 
 proc finishMove*(s: TuiSession; rt: TuiRuntime) =
   ## Wait for the move in flight and draw it: the synchronous fallback, for a
@@ -2728,13 +2787,17 @@ proc finishMove*(s: TuiSession; rt: TuiRuntime) =
   if not s.moving:
     return
   try:
-    discard s.session.backend.awaitMove()
+    if s.session.backend.moveInFlight:
+      discard s.session.backend.awaitMove()
+      s.landMove(rt)
+    s.session.backend.awaitDeferred()
   except CatchableError as e:
     s.session.backend.abandonMove()
+    s.landing = false
     rt.app.notification = "the replay engine stopped answering the " &
       "move: " & e.msg.splitLines()[0]
     return
-  s.landMove(rt)
+  discard s.finishLanding(rt)
 
 proc disarmHandshakeInterrupt*(s: TuiSession) =
   ## Take the ESCAPE HATCH off the DAP channel now that the session is open,

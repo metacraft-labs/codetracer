@@ -71,6 +71,30 @@ proc movePeer() =
                "body": {"viewUpdates": []}})
       write(%*{"type": "response", "request_seq": request["seq"],
                "command": command, "success": true, "body": {}})
+    of "stackTrace":
+      sleep(MoveDelayMs)
+      write(%*{"type": "response", "request_seq": request["seq"],
+               "command": command, "success": true,
+               "body": {"stackFrames": [{"name": "main", "tick": tick}]}})
+    of "initialize":
+      write(%*{"type": "response", "request_seq": request["seq"],
+               "command": command, "success": true, "body": {}})
+      write(%*{"type": "event", "event": "initialized", "body": {}})
+    of "launch":
+      write(%*{"type": "response", "request_seq": request["seq"],
+               "command": command, "success": true})
+      case getEnv("CT_TEST_PEER_LAUNCH")
+      of "refuse":
+        write(%*{"type": "event", "event": "ct/launch-failed",
+                 "body": {"message": "this recording cannot be read"}})
+      of "silent":
+        discard
+      else:
+        sleep(MoveDelayMs)
+        write(%*{"type": "event", "event": "stopped", "body": {"reason": "entry"}})
+        write(%*{"type": "event", "event": "ct/complete-move",
+                 "body": {"location": {"path": "/p/main.c", "line": 1,
+                                       "rrTicks": 1}}})
     of "stepBack":
       write(%*{"type": "response", "request_seq": request["seq"],
                "command": command, "success": false,
@@ -88,7 +112,7 @@ if paramCount() >= 1 and paramStr(1) == "dap-server":
   quit(0)
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 34
+const ExpectedAssertions = 43
 
 var countedAssertions = 0
 
@@ -216,6 +240,39 @@ suite "a move left in flight on the stdio transport":
     let reply = b.sendDapRequest("threads")
     ck responseSucceeded(reply)
     ck fut.finished and b.deferredInFlight == 0
+    b.close()
+
+  test "prefetching: every request is left in flight and its answer kept for the stop":
+    let b = peer()
+    let service = b.toBackendService()
+    b.prefetching = true
+    let start = getMonoTime()
+    # A synchronous caller is answered at once, and told the answer comes later.
+    let raw = b.sendDapRequest("stackTrace", %*{"threadId": 1})
+    ck raw{"prefetched"}.getBool(false) and not responseSucceeded(raw)
+    # A ViewModel's request is a pending future.
+    let fut = service.send("ct/load-locals", %*{"count": 10})
+    ck not fut.finished
+    # The flow is asked for with the stop but not waited for by it.
+    discard service.send("ct/load-flow", %*{"flowMode": "call"})
+    b.prefetching = false
+    ck start.elapsedMs < MoveDelayMs div 2
+    ck b.stopAnswersOwed == 2 and b.deferredInFlight == 3
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while b.stopAnswersOwed > 0 and getMonoTime() < deadline:
+      discard b.pollMove()
+      sleep(10)
+    ck b.stopAnswersOwed == 0 and fut.finished
+    # Asked again with the very same arguments: answered from what was kept,
+    # with no round trip.
+    let again = getMonoTime()
+    let kept = b.sendDapRequest("stackTrace", %*{"threadId": 1})
+    ck responseSucceeded(kept) and again.elapsedMs < MoveDelayMs div 2
+    ck service.send("ct/load-locals", %*{"count": 10}).finished
+    # Other arguments are another request.
+    ck b.keptAnswer("stackTrace", %*{"threadId": 2}).isNil
+    b.dropStopAnswers()
+    ck b.keptAnswer("stackTrace", %*{"threadId": 1}).isNil
     b.close()
 
   test "a bounded read calls onWait while the engine is silent":

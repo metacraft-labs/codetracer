@@ -1675,17 +1675,14 @@ proc interactive(command: TuiCommand): int =
   var heldKeys: seq[HeldKey] = @[]
   var cancelArmed = false
   proc landIfDone() =
-    let landed = session.moveLandedNow(rt)
-    # A deferred answer (the stop's flow) that arrived is drawn now, and the
-    # badge says PAUSED only once the stop has been drawn WHOLE — what a
-    # script waiting for the replay to be idle reads as "this stop is on
-    # screen".
-    if session.drawDeferredAnswers(rt) and not landed:
-      if not session.answersOwed:
-        app.replayStatus = esPaused
-      paint(driver, rt)
-    if landed:
+    # A landed move asks for its stop's panes (`landMove`); the stop is drawn
+    # once every one is answered (`finishLanding`). The badge says PAUSED
+    # only once the stop has been drawn WHOLE — what a script waiting for the
+    # replay to be idle reads as "this stop is on screen".
+    if session.moveLandedNow(rt):
       session.landMove(rt)
+      discard session.moveLandedNow(rt)   # answers already sent, if any
+    if session.finishLanding(rt):
       if not session.answersOwed:
         app.replayStatus = esPaused
       cancelArmed = false
@@ -1697,6 +1694,11 @@ proc interactive(command: TuiCommand): int =
         paint(driver, rt)
         lastPaintMs = nowMs()
         frameOwed = false
+    elif session.drawDeferredAnswers(rt):
+      # A deferred answer (the stop's flow, a call-trace section) is drawn.
+      if not session.answersOwed:
+        app.replayStatus = esPaused
+      paint(driver, rt)
   while running:
     landIfDone()
     # §6.2's `--replay-keys`: "replay input events from file and exit". The
