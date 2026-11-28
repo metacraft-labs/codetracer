@@ -173,15 +173,30 @@ proc initiativeTabWidth*(vm: InitiativeTabStripVM; tab: StripTab; barPx = 0): fl
   let lo = tabMinPx(vm, tab)
   clamp(w, lo, if tab.active: max(lo, float(activeMax)) else: float(InactiveTabMaxPx))
 
-proc initiativeTabMinWidth(vm: InitiativeTabStripVM; tab: StripTab): float =
-  ## The narrowest a tab shrinks to when the bar is full: its name at its
-  ## minimum (`titleMinPx`) beside everything else it holds, and never under
-  ## its `min-width` (`tabMinPx`).
-  if vm.stacked and tab.active and tab.kind == stkInitiative: return tabMinPx(vm, tab)
-  result = float(2 * TabPadPx + PieTabPx + TabInnerGapPx + titleMinPx(vm))
-  if tab.kind == stkInitiative:
-    if tab.active: result += recordingsWidth(vm, vm.recordingButtonsOf(tab.id))
-  result = max(result, float(TabMinPx))
+proc barTabPlaces*(vm: InitiativeTabStripVM; tabs: seq[StripTab]; visible: seq[int];
+                   widthPx: int; budgetPx: float): seq[tuple[x, w: int; lostPx: float]] =
+  ## Where the bar draws each visible tab, in whole pixels from the bar's
+  ## left edge, given `budgetPx` for the tabs and their gaps: the one place
+  ## the drawn tabs, the progress popup and the `+N` menu all read.
+  ##
+  ## The row is resolved as the web bar's `flex: 0 1 auto` tabs are (CSS
+  ## Flexbox §9.7, `fitExactWidths`), in fractions of a pixel: each tab's
+  ## flex base size its content (`initiativeTabContent`), held between its
+  ## `min-width` (`tabMinPx`: an explicit minimum, so the browser does not
+  ## take the content's) and its `max-width` (`initiativeTabWidth`). Its
+  ## edges are then snapped from the running total (`snapRow`), so the
+  ## bar does not lose a tab's fraction per tab. `lostPx` is how much
+  ## narrower than its exact width the snap draws a tab (under half a pixel
+  ## either way; negative when it is drawn wider), which `drawBarTab` gives
+  ## back to its title.
+  var bases, lo, hi: seq[float]
+  for i in visible:
+    bases.add initiativeTabContent(vm, tabs[i])
+    lo.add tabMinPx(vm, tabs[i])
+    hi.add initiativeTabWidth(vm, tabs[i], widthPx - 8)
+  let exact = fitExactWidths(bases, lo, hi, budgetPx, float(BarGapPx))
+  for k, place in snapRow(exact, BarGapPx):
+    result.add (x: place.x, w: place.w, lostPx: exact[k] - float(place.w))
 
 const RingMarginPx* = 4
   ## A ringed button's margin either side: with the buttons' 2px gap its
@@ -310,25 +325,29 @@ proc drawRecordingsMore*(r: GpuiRenderer; p: AhPalette; buttons: RecordingButton
     r.tag(result, "recording-ringed", "true")
     r.appendChild(result, r.recordingRing(p))
 
+proc rightPadPx(vm: InitiativeTabStripVM; tab: StripTab; lostPx: float): int =
+  ## A bar tab's right padding: its 10px less GPUI's whole-pixel text boxes'
+  ## overhead (`tabSetOverhead`) and less what snapping its edges took off
+  ## its exact width (`barTabPlaces`' `lostPx`), so the title keeps the room
+  ## GPUI sets its words in. Rounded DOWN: gpui rounds a fractional padding
+  ## to the nearest pixel itself, which could take the title's last fraction
+  ## back (a title whole on the web was cut, `auto-switch` at laptop size).
+  int(floor(max(0.0, float(TabPadPx) - tabSetOverhead(vm, tab) - max(0.0, lostPx)) + 1e-9))
+
 proc drawBarTab(r: GpuiRenderer; p: AhPalette; vm: InitiativeTabStripVM;
-                tab: StripTab; widthPx, minPx, basisPx: float): GpuiElement =
+                tab: StripTab; widthPx: int; lostPx = 0.0): GpuiElement =
   let key = if tab.kind == stkInitiative: initiativeKey(tab.id) else: sessionKey(tab.id)
   let id = tab.id
-  # `flex: 0 1 auto` over the tab's natural width, down to `min-width:
-  # 8rem`: the bar's own flex layout shrinks a full bar's tabs (in
-  # proportion to their widths, CSS Flexbox §9.7), as the web bar does; the
-  # name keeps 5rem of itself (2.5rem when compact; its own `min-width`).
-  # The flex basis is the content's whole width, the cap its `max-width`.
-  result = r.box(pairs = [("flex-basis", pxOf(basisPx)), ("max-width", pxOf(widthPx)),
-                          ("min-width", pxOf(minPx)),
+  # Exactly `widthPx`, which `barTabPlaces` resolved as the web bar's
+  # `flex: 0 1 auto` does and snapped from the row's running total; GPUI's
+  # own flex is not left to shrink it, because gpui rounds a fractional
+  # basis or cap per tab before it lays the row out (`snapRow`).
+  result = r.box(pairs = [("width", $widthPx & "px"), ("flex-shrink", "0"),
                           ("height", $StripTabPx & "px"), ("items", "center"),
                           ("gap", $TabInnerGapPx & "px"),
                           ("padding-left", $TabPadPx & "px"),
-                          # Less GPUI's whole-pixel text boxes' overhead,
-                          # so the title keeps its words (`tabSetOverhead`).
-                          ("padding-right",
-                           pxOf(max(0.0, float(TabPadPx) - tabSetOverhead(vm, tab)))),
-                          ("rounded", $ControlRadiusPx & "px"), ("flex-shrink", "1"),
+                          ("padding-right", $rightPadPx(vm, tab, lostPx) & "px"),
+                          ("rounded", $ControlRadiusPx & "px"),
                           ("overflow", "hidden"), ("cursor", cursorOf(hkControl))])
   if tab.active: r.setStyle(result, "background", p.activeTab)
   r.tag(result, "tab", key)
@@ -439,29 +458,45 @@ proc autoLabel(vm: InitiativeTabStripVM): string =
 proc inboxPositionText(vm: InitiativeTabStripVM): string =
   if vm.inboxPosition.len == 0: "inbox empty" else: vm.inboxPosition
 
-proc inboxSlotWidth(vm: InitiativeTabStripVM): int =
+proc wordsPx(text: string; sizePx: int; tabular = false; exact = false): float =
+  ## A run of words' width: to the nearest pixel (`textPx`), or `exact`, as
+  ## the browser sets it (`textWidth`: kerned and unrounded).
+  if exact: textWidth(text, sizePx, tabular = tabular)
+  else: float(textPx(text, sizePx, tabular = tabular))
+
+proc inboxSlotWidth(vm: InitiativeTabStripVM; exact = false): float =
   ## The position's slot as the browser sizes `.ah-inbox-position` (a
   ## border box): at least 4.5rem, padding included, and wider when its
   ## words and their 0.25rem padding on either side need more (measured:
   ## 72px for `4 waiting`, 81px for `inbox empty`).
-  max(InboxPositionPx,
-      textPx(inboxPositionText(vm), CaptionPx, tabular = true) + 2 * InboxPositionPadPx)
+  max(float(InboxPositionPx),
+      wordsPx(inboxPositionText(vm), CaptionPx, tabular = true, exact) +
+        float(2 * InboxPositionPadPx))
 
-proc inboxWidth(vm: InitiativeTabStripVM): int =
+proc inboxWidth(vm: InitiativeTabStripVM; exact = false): float =
   ## How wide `drawInbox` draws (no margins: `.ah-bar-controls .ah-inbox`
   ## zeroes them): the two steps, the position's slot (`inboxSlotWidth`), the
   ## toggle 4px further off (6px in, no border, and when on the action mark
-  ## 6px before its words), all 2px apart.
-  result = 2 * InboxStepPx + 2 * 2 + 4 + 12 + textPx(autoLabel(vm), CaptionPx)
-  if vm.autoSwitch.val: result += MarkPx + 6
-  if not vm.compact: result += 2 + inboxSlotWidth(vm)
+  ## 6px before its words), all 2px apart. `exact`: as the browser sizes it,
+  ## in fractions of a pixel (`wordsPx`); else in whole pixels.
+  result = float(2 * InboxStepPx + 2 * 2 + 4 + 12) + wordsPx(autoLabel(vm), CaptionPx, exact = exact)
+  if vm.autoSwitch.val: result += float(MarkPx + 6)
+  if not vm.compact: result += 2.0 + inboxSlotWidth(vm, exact)
 
-proc elsewhereWidth(vm: InitiativeTabStripVM): int =
+proc elsewhereWidth(vm: InitiativeTabStripVM; exact = false): float =
   ## How wide `drawElsewhere` draws, its 4px right margin included: 6px in,
-  ## its count badge, and (unless compact) its label 6px after it.
-  result = ElsewhereMarginPx + 12 +
-           max(18, 8 + textPx($vm.elsewhereCount, CaptionPx - 1, tabular = true))
-  if not vm.compact: result += 6 + textPx(vm.elsewhereLabel, CaptionPx)
+  ## its count badge, and (unless compact) its label 6px after it. `exact`
+  ## as `inboxWidth`'s.
+  # The count badge, at least 18px. GPUI draws its count at 11px 4px in
+  # (`drawElsewhere`); the browser sets it at the caption size 5px in
+  # (`.ah-elsewhere-count`: `padding: 0 0.3125rem`, semibold tabular
+  # figures), which is what the browser's row is laid out from: a two-digit
+  # count is 3px wider there. (Measured in the web layout record: `26` is
+  # 24.89px, 10px and two of the regular face's 7.44px tabular figures.)
+  let badge = if exact: 10.0 + wordsPx($vm.elsewhereCount, CaptionPx, tabular = true, exact)
+              else: 8.0 + wordsPx($vm.elsewhereCount, CaptionPx - 1, tabular = true)
+  result = float(ElsewhereMarginPx + 12) + max(18.0, badge)
+  if not vm.compact: result += 6.0 + wordsPx(vm.elsewhereLabel, CaptionPx, exact = exact)
 
 proc inboxStep(r: GpuiRenderer; p: AhPalette; arrow: string; onClick: proc();
                disabled = false): GpuiElement =
@@ -688,12 +723,6 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
       r.appendChild(line, n)
     let layout = vm.singleLine
     overflow = layout.overflow
-    # The tabs shrink toward their narrowest to leave the controls their room
-    # (`flex: 0 1 auto`), as the viewmodel's capacity rule assumes.
-    var widths, mins: seq[float]
-    for i in layout.visible:
-      widths.add initiativeTabWidth(vm, tabs[i], widthPx - 8)
-      mins.add initiativeTabMinWidth(vm, tabs[i])
     # The bar's controls at its end never shrink (`.ah-bar-controls`), so
     # the tabs get what they leave.
     # What the rest of the line takes, as drawn here: "+", the chip with its
@@ -702,28 +731,34 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     # "+" with its margin and the gap before it; after a chip, the chip and
     # the gap before it, and the chip's distance to "+" (`BarChipGapPx`,
     # which already holds "+"'s own margin).
-    var controlsPx = 26 + AddMarginPx + BarGapPx
+    #
+    # Counted as the BROWSER sizes them, in fractions of a pixel (`exact`),
+    # not as GPUI draws them: on a full bar the tabs end where these begin,
+    # so a control GPUI draws a pixel wider (its words' boxes rounded up)
+    # would otherwise move every tab's share, and the bar's end, off the
+    # web's. The chip is counted with its mark only when what it hides waits
+    # or failed (`hidden`): counted as always marked it was 12px wider than
+    # drawn, and the tabs shrank that much more than the web's.
+    let hidden = hiddenBarTabs(tabs, overflow)
+    var controlsPx = float(26 + AddMarginPx + BarGapPx)
     if overflow.len > 0:
-      controlsPx += overflowChipWidth(overflow.len, true) + BarChipGapPx - AddMarginPx
+      controlsPx += overflowChipExactWidth(hidden) + float(BarChipGapPx - AddMarginPx)
     if not vm.stacked:
-      controlsPx += inboxWidth(vm)
-      if vm.elsewhereCount > 0: controlsPx += ControlsGapPx + elsewhereWidth(vm)
-    # Where each tab will end up (the popup and the overflow menu hang from
-    # them): the same proportional shrink the layout applies.
-    # (In whole pixels: a menu's or the popup's place, not a tab's width.)
-    var whole, wholeMins: seq[int]
-    for w in widths: whole.add int(round(w))
-    for w in mins: wholeMins.add int(round(w))
-    let fitted = fitWidths(whole, widthPx - 8 - controlsPx, TabMinPx, BarGapPx,
-                           mins = wholeMins)
+      controlsPx += inboxWidth(vm, exact = true)
+      if vm.elsewhereCount > 0:
+        controlsPx += float(ControlsGapPx) + elsewhereWidth(vm, exact = true)
+    # The tabs shrink to leave the controls their room (`flex: 0 1 auto`).
+    # Each is drawn where `barTabPlaces` puts it, and the popup and the
+    # overflow menu hang from those same places, so neither can disagree
+    # with the tab it drops from.
+    let places = barTabPlaces(vm, tabs, layout.visible, widthPx,
+                              float(widthPx - 8) - controlsPx)
     for k, i in layout.visible:
-      if tabs[i].kind == stkInitiative and vm.popupId.val == tabs[i].id: popupLeft = x
-      r.appendChild(line, r.drawBarTab(p, vm, tabs[i], widths[k],
-                                       min(float(TabMinPx), widths[k]),
-                                       initiativeTabContent(vm, tabs[i])))
-      x += fitted[k] + BarGapPx
+      if tabs[i].kind == stkInitiative and vm.popupId.val == tabs[i].id:
+        popupLeft = places[k].x
+      r.appendChild(line, r.drawBarTab(p, vm, tabs[i], places[k].w, places[k].lostPx))
+      x = places[k].x + places[k].w + BarGapPx
     if overflow.len > 0:
-      let hidden = hiddenBarTabs(tabs, overflow)
       let target = vm
       # 8px from "+"; filled only while its menu is open.
       let chip = r.drawOverflowChip(p, hidden, proc() =
@@ -739,7 +774,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
       # margin, the controls' gap before the inbox): its menu hangs
       # right-aligned under it (`right: 0`), unless the bar is stacked.
       elsewhereRight = widthPx - 8 -
-        (if vm.state.val in {asReady, asError}: inboxWidth(vm) + ControlsGapPx else: 0)
+        (if vm.state.val in {asReady, asError}: int(inboxWidth(vm)) + ControlsGapPx else: 0)
   # "+" right after the last tab, `AddMarginPx` beyond the bar's gap: drawn
   # without it, "+" sat 2px left of the web's after a tab (the chip's margin
   # had absorbed it after a `+N` chip, so only a bar with no overflow showed it).
