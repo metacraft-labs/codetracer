@@ -690,9 +690,12 @@ proc renderDegraded[R](r: R; line: string): auto =
       text line
 
 proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
-    ctx = AgentHarborInboxContext()): N =
+    ctx = AgentHarborInboxContext(); stepper = true): N =
   ## The Inbox panel over `vm`; with the viewmodel's pages on, the item on
-  ## screen's page under the rows.
+  ## screen's page under the rows. `stepper` off leaves out the Previous /
+  ## Next group, for a host whose own controls step the same cursor (the
+  ## sessions bar's inbox popover, CTF-P1d step 8 D34); the rows then follow
+  ## the header. On, the default, the panel is drawn exactly as it always was.
   mixin clearChildren, setAttribute
   var body: N
   let panel = ui(r):
@@ -726,7 +729,8 @@ proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
                                          proc() = target.restart()))
       return
     of asReady: discard
-    r.appendRendered(body, renderStepper[R, N](r, vm))
+    if stepper:
+      r.appendRendered(body, renderStepper[R, N](r, vm))
     if vm.cursorError.val.len > 0:
       let e = ui(r):
         tdiv(class = "ah-inbox-degraded " & roleClass("error")):
@@ -780,11 +784,14 @@ proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
 
 when defined(js):
   proc mountAgentHarborInboxPanel*(container: isonim_dom.Element; vm: InboxVM;
-                                   ctx = AgentHarborInboxContext()) =
+                                   ctx = AgentHarborInboxContext();
+                                   stepper = true) =
     ## Mounts the Inbox panel; its item pages are visible while it is
-    ## mounted (their viewing heartbeat runs).
+    ## mounted (their viewing heartbeat runs). `stepper` as for
+    ## `renderAgentHarborInboxPanel`.
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
-      renderAgentHarborInboxPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm, ctx)))
+      renderAgentHarborInboxPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm, ctx,
+                                                                   stepper)))
     if vm.showPages: vm.setPagesVisible(true)
 
   proc mountAgentHarborInboxItemPage*(container: isonim_dom.Element; page: InboxItemVM;
