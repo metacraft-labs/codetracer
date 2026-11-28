@@ -151,7 +151,11 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       await expect(ctPage.locator(sessionView)).toBeVisible();
       await expect(ctPage.locator(`${sessionView} [data-ah-session-title]`)).toContainText("Add jitter");
       await expect(ctPage.locator(`${sessionView} [data-ah-session-fact="Session"]`)).toHaveCount(1);
-      await expect(ctPage.locator(`${sessionView} [data-ah-session-note]`)).toContainText(server.url);
+      // The note names the server once, with where CodeTracer found it (the
+      // address comes from CodeTracer's own settings here).
+      const note = ctPage.locator(`${sessionView} [data-ah-session-note]`);
+      await expect(note).toContainText(`Server: ${server.url} (configuration).`);
+      await expect(note).not.toContainText("live:");
       await expect(ctPage.locator(item)).toHaveText("1 Agent Harbor session");
       await ctPage.screenshot({ path: testInfo.outputPath("3-tab.png") });
 

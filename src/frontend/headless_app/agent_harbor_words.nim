@@ -37,3 +37,14 @@ proc terminalItemWords*(listed: int; unavailable: bool): tuple[full, short: stri
   let words = agentHarborItemWords(listed, unavailable)
   if words.full.len == 0: return ("", "")
   ("[" & words.full & "]", "[" & words.short & "]")
+
+proc agentHarborServerLabel*(baseUrl, origin: string): string =
+  ## Which server a host follows, as its views name it: the address, and
+  ## where CodeTracer found it (`origin`: "configuration", "environment",
+  ## "local daemon"). The desktop's main process sends this to its windows.
+  baseUrl & " (" & origin & ")"
+
+proc agentHarborServerNote*(label: string): string =
+  ## The opened session's view's note on its server, from the host's
+  ## `agentHarborServerLabel`; "" when there is none.
+  if label.len == 0: "" else: "Server: " & label & "."

@@ -6,7 +6,7 @@
 ## product's name, capitalized, with a short form for a bar with no room.
 ## The terminal brackets the same words. Pure; no mocks.
 
-import std/unittest
+import std/[strutils, unittest]
 import ../../../headless_app/agent_harbor_words
 
 suite "CTF-M3: the Agent Harbor item's words":
@@ -39,3 +39,19 @@ suite "CTF-M3: the session list's words when it cannot list":
   test "anything else could not be read":
     check agentHarborErrorWords("connection refused") ==
       "Agent Harbor could not be read"
+
+suite "CTF-M3: which server an opened session's view names":
+  test "the server's address, with where CodeTracer found it":
+    check agentHarborServerLabel("http://127.0.0.1:4111", "configuration") ==
+      "http://127.0.0.1:4111 (configuration)"
+    check agentHarborServerNote(agentHarborServerLabel(
+      "http://127.0.0.1:4111", "local daemon")) ==
+      "Server: http://127.0.0.1:4111 (local daemon)."
+  test "the note says Server once, whatever the label holds":
+    # The desktop's note once read "Server: live: http://…": the main
+    # process's label carried a word of its own and the note added another.
+    let note = agentHarborServerNote(agentHarborServerLabel("http://h:1", "configuration"))
+    check note.count("Server") == 1
+    check "live:" notin note
+  test "no server: no note":
+    check agentHarborServerNote("") == ""

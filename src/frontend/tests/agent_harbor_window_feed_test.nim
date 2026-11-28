@@ -144,7 +144,7 @@ proc run() {.async.} =
       endRoot = disposeRoot
       vm = newSessionTabStripVM(source, tabs = tsOpenedOnly)
       vm.load())
-  ck feed.found and feed.label == "live: " & server.baseUrl,
+  ck feed.found and feed.label == server.baseUrl & " (configuration)",
      "the feed says which server it follows"
   ck await waitFor(proc(): bool = not vm.isNil and vm.state.val == asReady),
      "the strip loads"

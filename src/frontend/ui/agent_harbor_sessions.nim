@@ -27,7 +27,8 @@ import nim_agents_isonim_viewmodels
 import ../context_menu_item
 from ../viewmodel/views/context_menu_bridge import showContextMenu
 import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
-import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records]
+import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records,
+                        agent_harbor_words]
 
 export agent_harbor_tab_records
 
@@ -89,7 +90,7 @@ proc drawSessionView() =
     return
   isonim_dom.removeAttribute(host, cstring"hidden")
   let view = sessionViewOf(strip, shown,
-    serverNote = (if feed.isNil: "" else: "Server: " & feed.label & "."))
+    serverNote = (if feed.isNil: "" else: agentHarborServerNote(feed.label)))
   host.fact("surface", "agent-harbor-session-tab")
   let title = el("div")
   isonim_dom.setAttribute(title, cstring"class", cstring"agent-harbor-session-title")

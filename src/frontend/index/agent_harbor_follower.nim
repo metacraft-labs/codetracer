@@ -34,6 +34,7 @@ import nim_agent_harbor
 import nim_agents_isonim_viewmodels/agent_harbor/node_follower
 import ../types
 import ../viewmodel/host/[agent_harbor_hub, main_process_wire]
+import ../headless_app/agent_harbor_words
 import electron_vars, window_routing
 
 type
@@ -138,7 +139,8 @@ proc onAgentHarborSubscribe*(sender: JsObject; request: JsObject) {.async.} =
       startFollower()
   sendToWindow(window, cstring(AgentHarborServerChannel), JsObject{
     found: choice.found,
-    label: cstring(if choice.found: "live: " & choice.baseUrl else: ""),
+    label: cstring(if choice.found: agentHarborServerLabel(choice.baseUrl, choice.origin)
+                   else: ""),
     reason: cstring(choice.reason)})
   deliver(told)
 

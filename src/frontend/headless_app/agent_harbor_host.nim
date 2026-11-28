@@ -24,7 +24,8 @@ import std/[os, strutils]
 
 import isonim/core/[owner, signals]
 import nim_agent_harbor
-import ./[agent_harbor_strip_views, agent_session_model, pane_clicks, welcome_tabs]
+import ./[agent_harbor_strip_views, agent_harbor_words, agent_session_model,
+         pane_clicks, welcome_tabs]
 import ../../common/config
 import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/live_source
@@ -143,8 +144,8 @@ proc viewOf*(source: AgentHarborSource; id: string): AgentSessionView =
   ## server this host follows.
   if source.isNil or source.closed:
     return AgentSessionView(shown: true, title: id)
-  sessionViewOf(source.strip, id, serverNote = "Server: " &
-    source.choice.baseUrl & " (" & $source.choice.origin & ").")
+  sessionViewOf(source.strip, id, serverNote = agentHarborServerNote(
+    agentHarborServerLabel(source.choice.baseUrl, $source.choice.origin)))
 
 proc close*(source: AgentHarborSource) =
   ## Stops the live source and disposes the strip.

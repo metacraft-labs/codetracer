@@ -162,7 +162,7 @@ proc run() {.async.} =
   await asWindow(wa, proc(): Future[void] =
     onAgentHarborSubscribe(nil, JsObject{}))
   ck a.server.len == 1 and a.server[0][cstring"found"].to(bool) and
-     $a.server[0][cstring"label"].to(cstring) == "live: " & server.baseUrl,
+     $a.server[0][cstring"label"].to(cstring) == server.baseUrl & " (configuration)",
      "a window that subscribes is told the server"
   ck agentHarborFollowing(), "the follower started"
   ck await waitFor(proc(): bool =
