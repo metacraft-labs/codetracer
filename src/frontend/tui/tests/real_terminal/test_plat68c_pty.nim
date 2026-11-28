@@ -40,7 +40,7 @@ import ./lifecycle_support
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 37
+const ExpectedAssertions = 39
 
 var countedAssertions = 0
 
@@ -376,6 +376,39 @@ suite "PLAT-68 on a real terminal: the layer stack through input (§5.3, §5.4)"
     sess.waitUntil("find closed", proc(s: Snapshot): bool =
       not s.text(StatusRow).startsWith("/"))
     ck "CUA [DEBUG]" in sess.snap().status
+    sess.quit()
+
+  test "find is its owner's: with the call trace focused the reference does not list find's layer":
+    # The path itself, not which scope answers Escape: the call trace is a
+    # list, and §5.1's outer-first order gives it Escape (list.clear-selection)
+    # before an inner find layer could answer, so the Escape case above passes
+    # even with find on the path wherever the focus is (plat68 C9). The
+    # reference lists the path's layers innermost first; with the focus in the
+    # call trace, find (owned by the editor) must not be among them.
+    var sess = open()
+    sess.clickCode()
+    sess.send(CtrlF)
+    sess.waitUntil("the find field", proc(s: Snapshot): bool =
+      s.text(StatusRow).startsWith("/"))
+    let (cr, cc) = sess.snap().tabAt("Call Trace")
+    ck cr >= 0
+    sess.press(cr + 2, cc + 8)
+    discard sess.drainOutput(300)
+    sess.send(CtrlK)
+    sess.send(CtrlS)
+    sess.waitUntil("the reference", proc(s: Snapshot): bool =
+      s.findRow("Keyboard shortcuts — CUA at ")[0] >= 0)
+    let s = sess.snap()
+    let (title, _) = s.findRow("Keyboard shortcuts — CUA at ")
+    var first = ""
+    for r in title + 1 ..< StatusRow:
+      let t = s.text(r)
+      let at = t.find("[")
+      if at >= 0 and "]" in t[at .. ^1]:
+        first = t[at .. t.find("]", at)]
+        break
+    checkpoint(s.screenText)
+    ck first.len > 0 and first != "[base:find]"
     sess.quit()
 
   test "with find open the reference lists its layer first":

@@ -24,7 +24,12 @@ proc newDapBackendService*(
       # Translate the BackendService string command to a CtEventKind and
       # forward it through the existing DapApi IPC channel.
       let kind = dapCommandToEventKind(cstring(command))
-      dapRef.asyncSendCtRequest(kind, argsJs),
+      # A request nothing answered within `DAP_RESPONSE_TIMEOUT_MS` resolves
+      # with `{"timedOut": true}`, not the empty body a refusal leaves: the
+      # backend may still be working on it (a flow walk on a loaded host
+      # takes minutes), and a reader that retries a refusal must not cut
+      # that work short (`FlowVM.lastCallFlowTimedOut`).
+      dapRef.asyncSendCtRequestMarkingTimeouts(kind, argsJs),
     onBackendEvent = proc(handler: proc(kind: string, raw: JsObject)) =
       # Subscribe to every event kind that has a DAP mapping so the
       # ViewModel store receives the same events as the legacy UI.

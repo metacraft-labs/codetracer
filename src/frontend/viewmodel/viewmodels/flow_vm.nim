@@ -215,6 +215,12 @@ type
       ## synchronous transport (the native hosts' stdio adapter, the VS Code
       ## debug-adapter tracker) the event is delivered before the reply.
     answeredDiffFlows*: int
+    lastCallFlowTimedOut*: bool
+      ## Whether the last call-flow request that failed got no answer at all
+      ## within the transport's timeout (`{"timedOut": true}`, the desktop's
+      ## `dap_backend`), rather than a refusal. The engine may still be
+      ## walking it and deliver the window on the event later, so the stop
+      ## loader does not retry it at the same stop (`StopLoader.loadStop`).
       ## The same, for the `diff` query (`requestDiffFlow`).
     awaitingWindow: seq[proc(applied: bool) {.closure.}]
       ## Call-flow requests whose reply (the acknowledgement) arrived before
@@ -984,6 +990,9 @@ proc requestWindow*(vm: FlowVM;
       # A refusal, or a reply that is neither the window nor the
       # acknowledgement — which is how a body-only transport presents a
       # refusal or a timeout. No event will follow it.
+      vmRef.lastCallFlowTimedOut =
+        not response.isNil and response.kind == JObject and
+        response{"timedOut"}.getBool(false)
       if vmRef.sentCallFlows != sentAs:
         # A newer request is in flight, and the panel shows its state. This
         # is how the engine answers a request a newer one superseded, before

@@ -392,6 +392,13 @@ runs:
           siblings_root="$(cd .. && pwd)"
           nix develop .#ci --command \
             repro develop --all --only="${build_inputs}" --reset --into="${siblings_root}"
+          # Every sibling the pinned reprobuild compiles against must show,
+          # in its own history, that it is at or ahead of reprobuild's pin for
+          # it. A persistent runner keeps the depth-1 checkouts an earlier
+          # job made, in which that test fails even for a sibling that is
+          # ahead (zgui.yml run 46139386810). This fetches what the test needs
+          # and fails, naming both revisions, for a sibling really behind.
+          bash ci/reprobuild-pinned-siblings-reachable.sh "${siblings_root}"
           # The test siblings come from the test project's own lock. `repro
           # develop` reads the lock of the project it runs in, so it runs in
           # ci/test/siblings; --into puts them beside codetracer all the same.

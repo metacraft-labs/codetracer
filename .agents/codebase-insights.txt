@@ -7464,8 +7464,10 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   session. The seeks of the walk's first move (`seek_to_first_step`:
   `location_jump`, then `jump_to_call` to widen or as the fallback) wait on a
   busy worker (`set_waits_on_busy_motions`, progress-based up to
-  `CODETRACER_REPLAY_QUERY_MAX_SECS`); the per-step queries keep the plain
-  timeout. A call flow whose first move still fails is a `FlowUpdate::error`
+  `CODETRACER_REPLAY_QUERY_MAX_SECS`), and so does each `next` of the walk (a
+  step over a long call, such as the Pascal sudoku solver's `SolveSudoku`, cut
+  every walk of `main` short at the same step); a stalled worker (no CPU
+  growth) is still replaced at the timeout. A call flow whose first move still fails is a `FlowUpdate::error`
   ("could not reach its first step"), never an empty window. On a loaded host
   (Pascal sudoku, load 72-160) both seeks timed out and `main`'s flow came back
   as an empty, successful window.
@@ -7474,6 +7476,12 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   `updateDebuggerPosition`'s same-stop branch), at most once per pane and stop
   (`retriedFor`): a click on the current call in the call trace is such a
   move, and leaves `debugger` unchanged.
+- The desktop's DapApi releases a request after 30 s (`DAP_RESPONSE_TIMEOUT_MS`).
+  The ViewModel store's transport (`dap_backend`) resolves such a request with
+  `{"timedOut": true}` (`asyncSendCtRequestMarkingTimeouts`), not the empty body
+  of a refusal; FlowVM records it as `lastCallFlowTimedOut` and the stop loader
+  does not retry that flow at the same stop, because the walk is usually still
+  running and a retry supersedes it.
 - The db-backend test harness's `set_breakpoint` helpers require the breakpoint
   to come back `verified: true`. A fixture anchor that resolves to no code then
   fails as "breakpoint at X:N was not verified" instead of as an empty flow at
@@ -8694,3 +8702,4 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - The shared editor's widget nodes must carry Monaco's `widgetid` attribute (= `getId()`): the scenario binding finds flow value chips as `.contentWidgets [widgetid^='ct-flow-']`; without it every `flow-value` locator resolves to nothing on the shared editor.
 - Electron desktop certificate facts (2026-11-26): the renderer's `vcs.contentId`/`declaredScopes` are answered by the MAIN process over `CODETRACER::content-id`/`declared-scopes` (`-received`, `{id, outcome}` JSON text), computed in a node worker_thread (`index/content_id_service.nim` + `index/content_id_worker.nim`, bundle `content_id_worker.js` shipped beside index.js/server_index.js in both `<prefix>/` and `<prefix>/src/`). A resumable driver that re-ran the recipe per asynchronous git answer was quadratic in git calls over the ls-files listing, so no host drives the recipe over an asynchronous git (it, `AsyncContentIdHost`, `contentIdOverAsync` and `nodeAsyncContentIdHost` were removed 2026-11-28): `ct host`'s facade endpoint (`vcs.contentId`/`declaredScopes`) goes through the same service, passing its temp root in the request. A main-process suite that needs the worker points `processWorkerScript`/`newContentIdService(path)` at its own `__filename` and guards its top level with `isMainThread()` (the worker shares process.env via SHARE_ENV). The renderer's `fs.watch` is relayed through main (`index/renderer_fs_watch.nim`, `CODETRACER::fs-watch`/`fs-unwatch`/`fs-watch-event`), so the Electron profile grants `capFilesystemWatch`. Suites replace the renderer's IPC at `desktop_electron.rendererIpc`.
 - On the JS backend `parseJson` of bad text throws a JS SyntaxError, which `except CatchableError` re-throws; use a bare `except:`.
+- `src/tests/cli` is two lanes (2026-11-28): `cli-record` (WASM ViewModel job, `just test-cli-record`) and `cli-record-native` (rr job `test-ui-tests-rr`, `just test-cli-record-native`). A CLI suite that requires the native backend -- `findExe("ct-native-replay").len > 0` or the `"CT_CODETRACER_NATIVE_BACKEND_SIBLING"` checkout -- is routed to `cli-record-native` by that text (`_TLF_NATIVE_BACKEND_CLI_RE`); the WASM job has no native backend, ct-native-replay or rr. CLI suites find `ct` at `$CODETRACER_E2E_CT_PATH`, else `$CODETRACER_BUILD_DIR/bin/ct`, else `src/build-debug-repro/bin/ct`; `src/build-debug` is no longer built.

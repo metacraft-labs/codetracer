@@ -36,6 +36,11 @@ test-tui-real-terminal # TUI Tier-2 suites (same issue)
 # ct-native-replay. Run by the `test-ui-tests-rr` job.
 test-tui-native # TUI Tier-1 rr-recording suites (codetracer-pm issues/2026-11-09-tui-job-runs-plat60-and-plat65-without-their-prerequisites.md)
 
+# The only route to the `cli-record-native` Nim lane: the `ct record` CLI suites
+# that need the native backend checkout, ct-native-replay and rr, split out of
+# `cli-record`. Run by the `test-ui-tests-rr` job.
+test-cli-record-native # ct record CLI native-backend suites (codetracer-pm issues/2026-11-28-cli-record-lane-runs-native-backend-suites-in-a-job-without-the-native-backend.md)
+
 # The only route to e2e_codetracer_instance_layouts_fit_and_100
 # (tools/isonim-editor/layouts-fit-and-100.mjs): the layout stories fit the
 # IsoNim Editor's page preview and show at 100% with scrollbars, in both themes.

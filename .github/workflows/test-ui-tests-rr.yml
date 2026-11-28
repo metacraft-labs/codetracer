@@ -316,6 +316,19 @@ jobs:
         # in an earlier step.
         run: nix develop .#devShells.x86_64-linux.default --command just test-tui-native
 
+      - name: ct record's CLI suites that need the native backend (the `cli-record-native` lane)
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The `src/tests/cli` suites that need the native backend: the
+        # `../codetracer-native-backend` checkout `Setup rr-backend` made,
+        # `ct-native-replay` on PATH, rr, and `ct` and `db-backend-record`
+        # from `build-once`. They were in the `cli-record` lane, which the
+        # WASM ViewModel job runs without any of these, and failed there on
+        # the missing prerequisites in every run that reached the step
+        # (46036475105; codetracer-pm issues/2026-11-28-cli-record-lane-runs-
+        # native-backend-suites-in-a-job-without-the-native-backend.md).
+        # Four Nim compiles and one small rr recording.
+        run: nix develop .#devShells.x86_64-linux.default --command just test-cli-record-native
+
       - name: The GPUI window over a native rr recording (the `gpui-native` lane)
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
         # The GPUI suites that open an rr recording of a native program --

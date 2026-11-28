@@ -201,10 +201,12 @@
     # unless the pair is recorded in ci/runquota-catalog-known-mismatch.txt.
     #
     # Return to the follows edge once a reprobuild pin carries a runquota on
-    # this repo's catalog. reprobuild 37a109c4 (0.2.36) is the first such pin:
-    # its `runquota-src` is 83d89e58, the revision this input is locked at,
-    # so the known-mismatch file is empty. Restoring the edge is a separate
-    # change, not part of that bump.
+    # this repo's catalog. None does yet: this input is locked at b07b355d
+    # (catalog 7559a1c9), and the `runquota-src` of reprobuild 37a109c4
+    # (83d89e58) and of 0dfd6a0f (b9b280b1) are both on catalog 92100803, an
+    # ancestor of 7559a1c9. `scripts/test-flake-pin-alignment.sh` reports the
+    # pair until reprobuild's `runquota-src` reaches b07b355d or later, or
+    # the pair is recorded in the known-mismatch file.
     runquota = {
       url = "github:metacraft-labs/runquota/agents";
       inputs.nixos-modules.follows = "nix-blockchain-development/nixos-modules";
@@ -309,7 +311,11 @@
       # test lane, `just build-storybook-components`, and the `repro.nim`
       # interface extraction that `just build-once` starts with. A reprobuild
       # bump therefore carries a compiler bump; re-run `just test-vm-native`,
-      # `just test-vm-js` and `just build-once` after one. (Deliberately a
+      # `just test-vm-js` and `just build-once` after one. It is a floor here
+      # too: reprobuild 0dfd6a0f is the first pin whose fork (4fda9ccd) makes
+      # a plain `std/unittest` binary answer the tests entry, which `ct test`
+      # needs to run this repo's own tests one by one
+      # (src/ct_test/frameworks/nim_tests_entry.nim). (Deliberately a
       # single pin: a second `nim-fork-src` pin here would be two pins for one
       # thing with nothing keeping them equal — the failure mode
       # `scripts/test-flake-pin-alignment.sh` exists to catch for `runquota`.)
@@ -484,14 +490,14 @@
     # io-mon's build. `ct`'s own command line is built against the
     # `libs/nim-cli-spec` submodule (config.nims), not this input. Pinned, like
     # the two libraries above, at the revision repro.lock pins (the push gate
-    # requires the two locks to agree). The `io-mon` input locked today
-    # (5839ebac) predates efe6dc5 and reads none of it, and this pin is OLDER
-    # than a clispec io-mon builds against: io-mon needs the revision its own
-    # flake.nix and .github/sibling-repos pin (f6065a9c at efe6dc5, fcd5b309
-    # from 8b8faa8). Move this input and repro.lock's nim-cli-spec
-    # (`repro lock update`) in the change that moves `io-mon` past efe6dc5.
+    # requires the two locks to agree). It may not be behind the clispec the
+    # locked `io-mon` builds against (its own flake.nix pins
+    # `nim-cli-spec-src`: 5380e20c at io-mon 1c1aa678), nor behind the one
+    # the pinned reprobuild locks (dc7c08aa at reprobuild 0dfd6a0f;
+    # scripts/test-reprobuild-dependency-pins.sh checks that). Move it with
+    # `repro lock update nim-cli-spec`, which moves this URL and both locks.
     nim-cli-spec = {
-      url = "github:metacraft-labs/nim-cli-spec/6e0b4e78d96c4118103f2be571e1edd6ff0c938d";
+      url = "github:metacraft-labs/nim-cli-spec/dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c";
       flake = false;
     };
 

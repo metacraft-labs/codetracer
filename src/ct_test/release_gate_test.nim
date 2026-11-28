@@ -72,12 +72,18 @@ template checkCliLaneCovers(gateTests: untyped) =
   ##   2. the lane, actually executed, lists every gate file by path. This is
   ##      immune to how the lane spells its glob (quoting style, `find` vs a
   ##      helper, one pattern or three), which a third pinned literal was not.
+  ##
+  ## `src/tests/cli` is two lanes: `cli-record`, and `cli-record-native` for
+  ## the suites that need the native backend (run in the rr CI job, the only
+  ## one that provides it). A gate file must be in one of them.
   check fileExists("justfile")
   let justfileText = readExisting("justfile")
   check justfileText.contains("test-cli-record:")
-  check justfileText.contains("run-nim-test-lane.sh cli-record")
+  check justfileText.contains("run-nim-test-lane.sh cli-record\n")
+  check justfileText.contains("test-cli-record-native:")
+  check justfileText.contains("run-nim-test-lane.sh cli-record-native\n")
 
-  let laneSet = laneFilesFor("cli-record")
+  let laneSet = laneFilesFor("cli-record") & laneFilesFor("cli-record-native")
   # A lane that resolves to nothing would make every membership check below
   # vacuously... false, actually — but say it out loud anyway, because an empty
   # lane is a different bug from a missing file and deserves its own message.

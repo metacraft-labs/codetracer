@@ -108,6 +108,10 @@ type
       ## reported again (`loadStop`'s `sameStopReport`): one such retry per
       ## pane and stop, so a pane that keeps failing cannot be re-sent on
       ## every report of a stop the debugger never left.
+    timedOutAt: array[StopPane, string]
+      ## The key a load failed at by getting no answer within the transport's
+      ## timeout (`FlowVM.lastCallFlowTimedOut`): the backend may still be
+      ## working on it, so a report of the same stop does not retry it.
     followedStop: string
     followedReports: int
       ## The stop identity and `ReplayDataStore.stopReported` the following
@@ -294,7 +298,11 @@ proc loadCallStackFallback(l: StopLoader; key: string) =
 proc loadFlow(l: StopLoader; key: string) =
   ## The stop's flow window (`FlowVM.requestWindow`).
   let loader = l
+  let flow = l.session.flowVM
   l.session.flowVM.requestWindow(proc(applied: bool) =
+    if not applied and flow.lastCallFlowTimedOut and
+        loader.sentFor[spFlow] == key:
+      loader.timedOutAt[spFlow] = key
     loader.settle(spFlow, key, if applied: plsApplied else: plsFailed))
 
 proc loadDiffFlow(l: StopLoader; key: string) =
@@ -349,7 +357,7 @@ proc loadStop*(l: StopLoader; sameStopReport = false) =
     if l.sentFor[pane] == key:
       continue
     if sameStopReport and l.status[pane].val == plsFailed:
-      if l.retriedFor[pane] == key:
+      if l.retriedFor[pane] == key or l.timedOutAt[pane] == key:
         continue
       l.retriedFor[pane] = key
     l.sentFor[pane] = key
