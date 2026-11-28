@@ -541,7 +541,10 @@ suite "a slow replay engine does not freeze the terminal":
                sess.screenContents())
     ck repainted
     settleOnDebugger(sess, Cols - 20, Rows - 4)
-    ck tickShown(sess.screenNow()) >= 0
+    # The debugger arrived; at full width again its top bar names the stop
+    # (a narrower one may clip the tick off the end).
+    sess.setWindowSize(Cols, Rows)
+    ck sess.waitTick(ticksAfter[0])
     quitSession(sess)
 
   test "no engine outlives the cases":
