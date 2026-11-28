@@ -99,6 +99,8 @@ const
   WindowButtonEdgePx* = 5
     ## Between the outermost window button and the band's end (`.window-menu`
     ## `right: 0.3125em`).
+  InboxAutoText* = "auto"
+    ## The group's auto-switch mark (`AutoSwitchIndicatorText`).
   WindowButtonTopPx* = 7
     ## A window button's top (`.window-menu` on the content row, its 24 px
     ## circles one pixel down).
@@ -119,6 +121,15 @@ type
     gtAgentHarbor = "agent-harbor"
       ## CTF-M3: the Agent Harbor item (`GAgentHarborItem`), after the strip's
       ## "+": how many sessions are listed; a press opens the session list.
+    gtInboxBell = "inbox-bell"
+      ## CTF-M7 4b: the inbox group's bell, the inbox's count a badge on it;
+      ## a press opens the inbox popover.
+    gtInboxPrev = "inbox-prev"
+      ## Previous (`inbox.previous`, the window's `Alt+[`).
+    gtInboxNext = "inbox-next"
+      ## Next (`inbox.next`, the window's `Alt+]`).
+    gtInboxAuto = "inbox-auto"
+      ## The mark shown while auto-switch is on.
     gtWindowButton = "window-button"
       ## PLAT-69: a window button — minimize, maximize / restore, close —
       ## in a window whose title bar the application draws. `index` is the
@@ -150,6 +161,15 @@ type
     ## room: the item is the way to the session list, so it gives up words
     ## before it gives up its place.
     full*, short*: string
+
+  GInboxGroup* = object
+    ## CTF-M7 4b: the inbox group as GPUI's caption bar draws it (CTF-P1d
+    ## step 8, D32), from `agent_harbor_sessions_bar_words.inboxGroupStateOf`.
+    ## Not `shown` draws no group (no Agent Harbor server).
+    shown*: bool
+    badge*: string
+      ## The inbox's count, "" when nothing waits (the bell stays, muted).
+    prevEnabled*, nextEnabled*, autoOn*: bool
 
   GTopSeg* = object
     part*: GTopPart
@@ -259,7 +279,8 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                        tabs: seq[SessionTabView]; width: int;
                        canAddTab = false;
                        windowButtons: GWindowButtons = (@[], @[]);
-                       agentHarbor = GAgentHarborItem()): GTopLayout =
+                       agentHarbor = GAgentHarborItem();
+                       inboxGroup = GInboxGroup()): GTopLayout =
   ## Where each part goes in a `width`-pixel window — THE DESKTOP'S CAPTION
   ## BAR, measured on the Electron front-end (2026-10-17): the menu button,
   ## the button groups each after a separator, the omnibox centred between
@@ -304,6 +325,21 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
   var after = OmnibarTabGapPx
   for w in tabW: after += w + SessionTabGapPx
   if canAddTab: after += SessionTabAddPx
+  # CTF-M7 4b: the inbox group, right-aligned at the strip's end (D32). Its
+  # width is held before anything else gives way, so the tools, the
+  # controls, the Agent Harbor item and the tabs go first and the group is
+  # drawn whole; where even the menu button, the omnibox's icon and the
+  # group cannot share the row, it is not drawn at all.
+  var groupW = 0
+  if inboxGroup.shown:
+    let want = ControlPx * 3 + ControlGapPx * 2 +
+               (if inboxGroup.autoOn: ControlGapPx + titlePx(InboxAutoText) else: 0)
+    if x0 + MenuButtonPx + MenuPartGapPx + OmnibarIconPx + OmnibarTabGapPx +
+        SessionTabGapPx + want <= x1:
+      groupW = want
+      after += SessionTabGapPx + groupW
+  let stripEnd = if groupW > 0: x1 - groupW - SessionTabGapPx else: x1
+    ## Where the tabs, the "+" and the item must end.
   # The groups that fit, dropping tools then controls by priority.
   var groups = barGroups()
   let controlsStart = x0 + MenuButtonPx + MenuPartGapPx
@@ -371,7 +407,7 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                                          w: slotW - inset, h: ControlPx))
   x = slotX + slotW + OmnibarTabGapPx
   for i, w in tabW:
-    if x + w > x1:
+    if x + w > stripEnd:
       break
     let r = PxRect(x: x, y: rowY, w: w, h: BarContentPx)
     # The close control FIRST, so a press on it is not the tab's
@@ -385,18 +421,30 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
     x += w + SessionTabGapPx
   # PLAT-49 part B: the "+", after the tabs (with one session, on its own):
   # the desktop's add control is there either way.
-  if canAddTab and x + SessionTabAddPx <= x1:
+  if canAddTab and x + SessionTabAddPx <= stripEnd:
     result.segs.add GTopSeg(part: gtTabAdd,
                             rect: PxRect(x: x, y: rowY,
                                          w: SessionTabAddPx, h: BarContentPx))
     x += SessionTabAddPx + SessionTabGapPx
   if itemW > 0:
-    if x + itemW <= x1:
+    if x + itemW <= stripEnd:
       result.segs.add GTopSeg(part: gtAgentHarbor,
                               rect: PxRect(x: x, y: rowY, w: itemW,
                                            h: BarContentPx))
     else:
       result.agentHarborText = ""
+  if groupW > 0:
+    var gx = x1 - groupW
+    for part in [gtInboxBell, gtInboxPrev, gtInboxNext]:
+      result.segs.add GTopSeg(part: part,
+                              rect: PxRect(x: gx, y: rowY - 1, w: ControlPx,
+                                           h: ControlPx))
+      gx += ControlPx + ControlGapPx
+    if inboxGroup.autoOn:
+      result.segs.add GTopSeg(part: gtInboxAuto,
+                              rect: PxRect(x: gx, y: rowY,
+                                           w: titlePx(InboxAutoText),
+                                           h: BarContentPx))
   result.segs.add rightSegs
 
 proc segOf*(lay: GTopLayout; part: GTopPart; index = 0): GTopSeg =

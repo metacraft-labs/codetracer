@@ -6331,6 +6331,11 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(item, "color", chromeOf(crTabInactiveForeground))
       r.appendChild(item, r.createTextNode(gTopLayout.agentHarborText))
       gTopEls.add item
+    of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
+      # CTF-M7 4b: the window does not pass an inbox group to the layout yet
+      # (the next step, once the bell's icon is settled), so these parts are
+      # never laid out here.
+      discard
     of gtWindowButton:
       # PLAT-69 (C3): THE DESKTOP'S `.window-menu` BUTTON — a 24 px circle
       # with the desktop's icon centred, at half opacity under the pointer.
@@ -8756,6 +8761,9 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
     # CTF-M3: the session list, dropped from the item.
     let (ax, ay) = gTopLayout.agentHarborMenuAnchor
     openContextMenuAt(r, gAgentHarbor.sessionsMenu, ax, ay)
+    return true
+  of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
+    # CTF-M7 4b: not laid out by this window yet (see `drawTopBar`).
     return true
   of gtWindowButton:
     # PLAT-69: the renderer acts on a window button's press itself (its
