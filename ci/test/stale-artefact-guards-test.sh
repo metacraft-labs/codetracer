@@ -126,7 +126,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=232
+EXPECTED_ASSERTIONS=234
 
 ASSERTIONS=0
 FAILURES=0
@@ -1268,6 +1268,19 @@ run_expect_failure "a recorded file that something else rewrites after the chain
 ro_just storybook-styles >/dev/null
 assert_contains "$(check_ro)" "FRESH" \
 	"...and the styles recipe rewriting it with the compile's bytes again records it again"
+
+# A rewrite that keeps the recorded mtime and size but not the bytes is
+# refused: the record's mtime and size only say where to look, and the digest
+# is what vouches for the content. `cp -p` keeps the recorded copy and its
+# mtime; `touch -r` puts that mtime back on the changed file.
+cp -p "${RO_GEN}/build/map.json" "${TEST_ROOT}/ro-map.recorded"
+printf '{"flex":3}\n' >"${RO_GEN}/build/map.json"
+touch -r "${TEST_ROOT}/ro-map.recorded" "${RO_GEN}/build/map.json"
+run_expect_failure "a recorded file rewritten with other bytes under its recorded mtime and size is refused" \
+	"is older than ${RO_GEN}/build/map.json" -- check_ro
+cp -p "${TEST_ROOT}/ro-map.recorded" "${RO_GEN}/build/map.json"
+assert_contains "$(check_ro)" "FRESH" \
+	"...and putting the recorded bytes back under that mtime makes it fresh again"
 
 # A styles run that CHANGES a file the compile read (its source changed): the
 # bundle embedded the old map, so it is stale, and the recorder says which file
