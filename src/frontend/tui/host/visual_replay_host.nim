@@ -16,7 +16,7 @@
 ## The player's own output never reaches the process's stdout: that stream is
 ## the editor's protocol.
 
-import std/[httpclient, json, net, os, osproc, strutils, times]
+import std/[httpclient, json, net, os, osproc, strtabs, strutils, times]
 
 import ../../../common/png
 import ../../../ct/gfx_replay
@@ -35,6 +35,10 @@ type
       ## How a position is asked for: `frame` (a split stream, what the
       ## desktop's extractor writes) or `draw` (a legacy stream, which the
       ## player can only seek by draw call).
+    logPath*: string
+      ## The player's stdout and stderr. A failed start's `error` ends with
+      ## its tail: run 46151097891's shards said only that the player "did
+      ## not answer", because both streams went to /dev/null.
     process: Process
 
   RgbaFrame* = object
@@ -88,6 +92,25 @@ proc playerArgs*(streamDir: string; port: int;
     result.add "--backend"
     result.add backend
 
+proc playerEnv(logPath: string): StringTableRef =
+  ## The caller's environment, plus `LOG` for the `sh` redirection.
+  result = newStringTable(modeCaseSensitive)
+  for k, v in envPairs():
+    result[k] = v
+  result["LOG"] = logPath
+
+proc logTail(logPath: string; lines = 20): string =
+  ## `; player log <path>:` and its last `lines` lines, or "" without one.
+  var text = ""
+  try:
+    text = readFile(logPath).strip()
+  except IOError, OSError:
+    return ""
+  if text.len == 0:
+    return "; player log " & logPath & " is empty"
+  let all = text.splitLines()
+  "; player log " & logPath & ":\n" & all[max(0, all.len - lines) .. ^1].join("\n")
+
 proc startGraphics*(folder: string; readinessMs = 30_000): GraphicsHost =
   ## The player for the recording in `folder`, ready, or nil when the
   ## recording has no gfx stream. A recording that has one but cannot be
@@ -104,17 +127,20 @@ proc startGraphics*(folder: string; readinessMs = 30_000): GraphicsHost =
     return
   let port = freePort()
   result.url = "http://127.0.0.1:" & $port
-  # Through `sh` so the player's stdout and stderr go to /dev/null: the
-  # pane server's stdout is the editor's protocol, and an undrained pipe
-  # would stall the player.
+  # Through `sh` so the player's stdout and stderr go to a file: the pane
+  # server's stdout is the editor's protocol, and an undrained pipe would
+  # stall the player.
+  result.logPath = getTempDir() / ("ct-gfx-player-" & $port & ".log")
   result.process = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" >/dev/null 2>&1", player] &
+    args = @["-c", "exec \"$0\" \"$@\" >\"$LOG\" 2>&1", player] &
            playerArgs(dir, port),
+    env = playerEnv(result.logPath),
     options = {})
   let deadline = epochTime() + readinessMs.float / 1000.0
   while true:
     if not result.process.running:
-      result.error = "the visual replay player exited before it answered"
+      result.error = "the visual replay player exited before it answered" &
+        logTail(result.logPath)
       return
     var info: JsonNode = nil
     try:
@@ -140,7 +166,8 @@ proc startGraphics*(folder: string; readinessMs = 30_000): GraphicsHost =
         result.error = "the visual replay player did not answer a frame: " & e.msg
       return
     if epochTime() > deadline:
-      result.error = "the visual replay player did not answer at " & result.url
+      result.error = "the visual replay player did not answer at " &
+        result.url & logTail(result.logPath)
       return
     os.sleep(100)
 
