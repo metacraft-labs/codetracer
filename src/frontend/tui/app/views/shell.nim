@@ -356,6 +356,10 @@ type
     contextMenu*: ContextMenuState
       ## PLAT-50: the open right-click menu (`headless_app/pane_clicks`),
       ## painted over everything at the cell it was opened at.
+    inboxPopoverArea*: CellArea
+      ## CTF-M7 4b: where the inbox popover is open (zero area: closed).
+    inboxPopoverGrid*: StyledGrid
+      ## Its drawing, the host's (CTF-P3's Inbox panel), `area`'s size.
     content*: ContentOverlay
       ## PLAT-50: an event's full content (a right-click on an event-log
       ## row), over the body.
@@ -1529,6 +1533,11 @@ proc shellScreen*(model: ShellModel; width, height: int;
   result.menuDropdowns = menuDropdowns(bar, barLayout, width, height)
   paintMenuDropdowns(g, result.menuDropdowns)
   paintOmnibarDropdown(g, bar, barLayout, width, height)
+  # CTF-M7 4b: the inbox popover under the bell, over the panes and the
+  # menus, under the right-click menu.
+  if model.inboxPopoverArea.width > 0 and model.inboxPopoverArea.height > 0:
+    g.blit(model.inboxPopoverGrid, model.inboxPopoverArea.row,
+           model.inboxPopoverArea.col)
   # PLAT-50: the event-content overlay over the body, and the right-click
   # menu over everything.
   result.contentArea = contentOverlayArea(model.content, body)

@@ -13,9 +13,12 @@ import std/tables
 
 import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
 import ../app/[agent_harbor_hooks, runtime, tui_app]
+import std/times
 import ../app/views/[agent_session_view, styled_row, top_bar]
-import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity]
-import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette]
+import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity, ah_tui_changes_inbox_parts,
+                        ah_tui_inbox_panel]
+import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette,
+                              agent_harbor_changes_inbox_words]
 import ../app/theme/capabilities
 import ../../viewmodel/views/agent_harbor_sessions_bar_words
 import isonim/core/signals
@@ -60,6 +63,10 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
   let rtRef = rt
   var drawnSizes = newTable[string, tuple[width, height: int]]()
     ## The size each session's activity was last drawn at, for the wheel.
+  var lastPanel = newAhCanvas(0, 0, ahPalette(rt.caps.mode))
+    ## The popover's last drawing, whose targets a press reaches.
+  let panelState = AhP3State()
+    ## What the panel keeps between draws (a dropped menu, its scroll).
   let openTab = proc(id: string): string =
     if source.isClosed: return "the Agent Harbor source is closed"
     discard source.strip.openSession(id)
@@ -101,7 +108,28 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       if why.len > 0: return why
       let id = source.takeInboxRequest()
       if id.len == 0: "" else: openTab(id),
-    canStep: proc(next: bool): bool = source.canStepInbox(next))
+    canStep: proc(next: bool): bool = source.canStepInbox(next),
+    inboxPanel: proc(width, height: int): StyledGrid =
+      # CTF-P3's Inbox panel with no band of its own: the bar's group is the
+      # one Previous / Next (CTF-P1d step 8 D34).
+      var c = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
+      if not source.isClosed:
+        c.drawInboxPanel(source.inbox, 0, 0, width, height,
+                         AgentHarborInboxContext(nowMs: int64(epochTime() * 1000)),
+                         panelState, stepper = false)
+      lastPanel = c
+      c.grid,
+    inboxPress: proc(row, col: int): InboxPress =
+      let at = lastPanel.targetAt(row, col)
+      if source.isClosed or at < 0 or lastPanel.targets[at].click.isNil:
+        return ipMissed
+      lastPanel.targets[at].click()
+      # A row asks for its item's session: it opens now, and the popover
+      # closes; any other control (a toggle, a menu) leaves it open.
+      let id = source.takeInboxRequest()
+      if id.len == 0: return ipTaken
+      discard openTab(id)
+      ipOpened)
 
 proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   ## One turn of the terminal's loop: delivers what the live source read,

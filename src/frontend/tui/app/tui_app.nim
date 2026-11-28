@@ -539,6 +539,9 @@ type
     agentHarborInbox*: TopBarInboxGroup
       ## CTF-M7 4b: the top bar's inbox group, published by the host on every
       ## tick; not `shown` while no Agent Harbor server is followed.
+    inboxPopover*: tuple[open: bool, area: CellArea]
+      ## CTF-M7 4b: the bell's popover (CTF-P1d step 8 D34), open under the
+      ## bell at `area`.
     hoveredTooltip*: string
       ## PLAT-49: the hovered control's tooltip, from
       ## `debug_controls_vm.transportTooltip`.
@@ -812,6 +815,12 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
     tabPlaceholder: (if bound: app.layoutBinding.placeholderOf()
                      else: (false, "", -1, 0)),
     contextMenu: app.contextMenu,
+    inboxPopoverArea: (if app.inboxPopover.open and not app.agentHarbor.inboxPanel.isNil:
+                         app.inboxPopover.area else: CellArea()),
+    inboxPopoverGrid: (if app.inboxPopover.open and not app.agentHarbor.inboxPanel.isNil:
+                         app.agentHarbor.inboxPanel(app.inboxPopover.area.width,
+                                                    app.inboxPopover.area.height)
+                       else: StyledGrid()),
     content: app.content,
     cellTooltip: app.cellTooltip,
     topBar: TopBarModel(menu: app.menu, omnibar: app.omnibar,

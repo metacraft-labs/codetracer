@@ -587,6 +587,7 @@ const
     op("agent-activity.start-worktree-session", GlobalTable,
        "Start Agentic Worktree Session"),
     op("agent-harbor.sessions", GlobalTable, "Agent Harbor: Sessions"),
+    op("agent-harbor.inbox", GlobalTable, "Agent Harbor: Inbox"),
     op("agent-harbor.open-session", GlobalTable, "Agent Harbor: Open Session",
        oaTarget),
     op("requests.go-to-handler", PaneTablePrefix & "requests", "Go to Handler",

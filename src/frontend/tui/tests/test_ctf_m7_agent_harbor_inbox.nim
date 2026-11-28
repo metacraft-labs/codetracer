@@ -321,6 +321,56 @@ suite "CTF-M7: the inbox in the terminal, over the live source":
     check next.width == 1
     check shown == sessionOf("item-a")
 
+  test "the bell opens the inbox popover; a row opens its session and closes it; Esc closes it":
+    let fake = startFake()
+    defer: fake.stop()
+    let rt = newRuntime()
+    let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+      baseUrl: "http://127.0.0.1:" & $fake.port.int, origin: soConfiguration))
+    defer: source.close()
+    rt.wireAgentHarbor(source)
+    let isReady = rt.ready(source)
+    discard rt.tickAgentHarbor(source)
+    let bell = rt.shellScreenOf().topBarLayout.segmentOf(tpInboxBell)
+    proc click(row, col: int) =
+      discard rt.handleToken("\e[<0;" & $(col + 1) & ";" & $(row + 1) & "M", 0)
+      discard rt.handleToken("\e[<0;" & $(col + 1) & ";" & $(row + 1) & "m", 0)
+    click(0, bell.col)
+    let opened = rt.app.inboxPopover.open
+    let area = rt.app.inboxPopover.area
+    let screen = rt.shellScreenOf().visibleRows().join("\n")
+    # Esc closes it, and the bell opens it again.
+    discard rt.handleToken("\e", 0)
+    let closedByEsc = not rt.app.inboxPopover.open
+    click(0, bell.col)
+    let reopened = rt.app.inboxPopover.open
+    # A press on item-b's row (its label is on the screen).
+    var rowAt = -1
+    let rows = rt.shellScreenOf().visibleRows()
+    for r in area.row ..< min(rows.len, area.row + area.height):
+      if "Session item-b" in rows[r]: rowAt = r
+    if rowAt >= 0: click(rowAt, area.col + 4)
+    discard rt.tickAgentHarbor(source)
+    let shown = rt.shownSession()
+    let closedByRow = not rt.app.inboxPopover.open
+    check isReady
+    check opened
+    check area.row == 1
+    check area.width > 0 and area.height > 0
+    check "Session item-a" in screen and "Session item-c" in screen
+    check closedByEsc
+    check reopened
+    check rowAt >= 0
+    check shown == sessionOf("item-b")
+    check closedByRow
+
+  test "with no Agent Harbor server, the bell's operation says why and opens nothing":
+    let rt = newRuntime()
+    var outcome = RuntimeOutcome()
+    rt.openInboxPopover(outcome)
+    check not rt.app.inboxPopover.open
+    check "no Agent Harbor server is followed" in rt.app.notification
+
   test "a step another front-end takes on the same cursor opens its tab here":
     let fake = startFake()
     defer: fake.stop()

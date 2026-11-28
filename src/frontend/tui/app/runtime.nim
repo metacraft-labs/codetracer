@@ -8727,9 +8727,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
   of thInboxNext:
     press(ekButton, "inbox.next")
   of thInboxBell:
-    # CTF-M7 4b: the bell's popover comes with its own operation; until then
-    # the bell is drawn and its press does nothing.
-    discard
+    press(ekButton, "agent-harbor.inbox")
   of thTabMore:
     rt.app.tabScroll = max(0, rt.app.tabScroll + hit.index)
   of thNone:
@@ -9778,6 +9776,33 @@ func resolutionOf(c: TerminalCall): EditingResolution =
   EditingResolution(kind: erOperation, operation: c.name, argument: c.argument,
                     args: c.args)
 
+const
+  InboxPopoverCols* = 45
+    ## The inbox popover's width: CTF-P3's `sidebar` size of the Inbox panel
+    ## (45 cells, 360 px at 8 px a cell), as CTF-P1d step 8 D34 asks.
+  InboxPopoverRows* = 24
+    ## Its height where the screen has it: the panel's head and the first
+    ## rows of the inbox; the panel scrolls the rest.
+
+proc openInboxPopover*(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  ## CTF-M7 4b: opens the inbox popover under the top bar's bell (CTF-P1d
+  ## step 8 D34), at the Inbox panel's sidebar width where the screen has it,
+  ## its right edge at the bell's. With no Agent Harbor server it says why.
+  outcome.repaint = true
+  if rt.app.agentHarbor.inboxPanel.isNil:
+    rt.note("no Agent Harbor server is followed")
+    outcome.refused = rt.app.notification
+    return
+  var bell = TopBarSegment()
+  for seg in shellScreenOf(rt).topBarLayout.segments:
+    if seg.part == tpInboxBell: bell = seg
+  let width = min(InboxPopoverCols, rt.width)
+  let height = max(1, min(InboxPopoverRows, rt.height - 2))
+  let right = if bell.width > 0: bell.col + bell.width else: rt.width
+  let col = clamp(right - width, 0, max(0, rt.width - width))
+  rt.app.inboxPopover = (open: true, area: CellArea(row: 1, col: col,
+                                                     width: width, height: height))
+
 proc buildOperationTables(rt: TuiRuntime) =
   ## **THE TERMINAL'S OPERATION TABLES** (Input-Routing §3), innermost first:
   ## the overlays and their fields, the focused pane, the command line, the
@@ -10275,6 +10300,14 @@ proc buildOperationTables(rt: TuiRuntime) =
       for seg in shellScreenOf(rt).topBarLayout.segments:
         if seg.part == tpAgentHarbor: col = seg.col
       rt.openContextMenu(rt.app.agentHarbor.menu(), 1, col, outcome)
+  onTarget("agent-harbor.inbox"):
+    # CTF-M7 4b: the top bar's bell (and the palette's "Agent Harbor: Inbox")
+    # opens the inbox popover under the bell, or closes it.
+    if rt.app.inboxPopover.open:
+      rt.app.inboxPopover.open = false
+      outcome.repaint = true
+    else:
+      rt.openInboxPopover(outcome)
   onTarget("agent-harbor.open-session"):
     # CTF-M3: a session list entry opens that session as a tab.
     let why = if rt.app.agentHarbor.open.isNil: "no Agent Harbor server is followed"
@@ -10947,11 +10980,39 @@ proc observeEscapePress*(rt: TuiRuntime; arrivedMs = -1'i64): RuntimeOutcome =
     rt.showContent(title, body, false, result)
     result.repaint = true
 
+proc inboxPopoverTakes(rt: TuiRuntime; token: string;
+                       outcome: var RuntimeOutcome): bool =
+  ## CTF-M7 4b: while the inbox popover is open it takes Esc (it closes) and
+  ## every mouse press: one inside it reaches the panel (a row opens its
+  ## session and closes the popover), one outside closes it. Everything else
+  ## goes on as usual, so the window's keys, Alt+] and Alt+[ among them,
+  ## still work.
+  if not rt.app.inboxPopover.open: return false
+  if token == "\e":
+    rt.app.inboxPopover.open = false
+    outcome.repaint = true
+    return true
+  let (isMouse, event) = decodeMouse(token)
+  if not isMouse: return false
+  if event.kind != mekPress: return true
+  let a = rt.app.inboxPopover.area
+  outcome.repaint = true
+  if event.row >= a.row and event.row < a.row + a.height and
+     event.col >= a.col and event.col < a.col + a.width and
+     not rt.app.agentHarbor.inboxPress.isNil:
+    if rt.app.agentHarbor.inboxPress(event.row - a.row, event.col - a.col) == ipOpened:
+      rt.app.inboxPopover.open = false
+  else:
+    rt.app.inboxPopover.open = false
+  true
+
 proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
   ## ONE input token, end to end (`handleTokenUnwatched`), noting whether it
   ## wrote a status-line message of its own: in the screen-reader mode that
   ## message is what the keystroke had to say, and the focus announcement
   ## does not replace it (Terminal-Adaptation §9.4 SR-D7).
+  if rt.inboxPopoverTakes(token, result):
+    return
   let before = rt.app.notification
   result = rt.handleTokenUnwatched(token, nowMs)
   if rt.app.notification != before and rt.app.notification.len > 0:

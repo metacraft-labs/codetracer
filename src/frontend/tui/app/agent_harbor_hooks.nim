@@ -12,6 +12,11 @@ import ../../headless_app/pane_clicks
 import ./views/[agent_session_view, styled_row]
 
 type
+  InboxPress* = enum
+    ipMissed   ## on nothing of the panel's
+    ipTaken    ## a control of the panel (a toggle, a menu)
+    ipOpened   ## a row: its session was asked for, and the popover closes
+
   AgentHarborHooks* = object
     menu*: proc(): ContextMenuModel {.closure.}
       ## The session list, as the menu the top bar's item opens.
@@ -36,5 +41,11 @@ type
       ## not.
     canStep*: proc(next: bool): bool {.closure.}
       ## The inbox can step that way: it holds an item.
+    inboxPanel*: proc(width, height: int): StyledGrid {.closure.}
+      ## CTF-M7 4b: the inbox popover's drawing, `width` × `height` cells:
+      ## CTF-P3's Inbox panel with no Previous / Next band of its own (the
+      ## bar's group is the only one), as the host draws it.
+    inboxPress*: proc(row, col: int): InboxPress {.closure.}
+      ## A press at (`row`, `col`) of the last drawing.
 
 func installed*(h: AgentHarborHooks): bool = not h.menu.isNil

@@ -192,6 +192,18 @@ proc paint*(g: var StyledGrid; row, col: int; text: string;
         g.cells[i + 1] = StyledCell(rune: "", style: s2)
     c += max(1, w)
 
+proc blit*(g: var StyledGrid; src: StyledGrid; row, col: int) =
+  ## Copies every cell of `src` onto `g` with its top-left at (`row`, `col`),
+  ## clipped to `g`: a drawing made on its own grid (an embedded panel)
+  ## placed over the screen.
+  for r in 0 ..< src.height:
+    let gr = row + r
+    if gr < 0 or gr >= g.height: continue
+    for c in 0 ..< src.width:
+      let gc = col + c
+      if gc < 0 or gc >= g.width: continue
+      g.cells[gr * g.width + gc] = src.cells[r * src.width + c]
+
 proc newStyledGridLike*(g: StyledGrid; width, height: int): StyledGrid =
   ## A scratch grid that draws as `g` does: the same glyph profile and width
   ## policy (PLAT-71), for a pane that composes a table off-screen first.
