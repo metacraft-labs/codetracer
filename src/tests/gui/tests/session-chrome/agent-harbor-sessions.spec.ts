@@ -54,25 +54,38 @@ async function startRealServer(apiKey: string): Promise<RealServer> {
   });
   const lines = readline.createInterface({ input: child.stdout! });
   // Only the protocol's lines; the server's own log shares the stream.
-  // Each request waits for the launcher's next protocol line; an ERROR line
-  // fails the request it answers.
+  // Each request takes the launcher's next protocol line; an ERROR line
+  // fails the request it answers. A line that arrives before its request is
+  // asked for (the KEY line comes with the URL line, before the caller
+  // awaits it) is kept until it is: dropping it would leave that request,
+  // and every one after it, waiting forever.
+  const ProtocolWords = ["URL ", "KEY ", "SESSION ", "ERROR "];
+  const arrived: string[] = [];
   const waiting: Array<{
     word: string;
     resolve: (rest: string) => void;
     reject: (error: Error) => void;
   }> = [];
+  const answer = (
+    line: string,
+    request: { word: string; resolve: (rest: string) => void; reject: (error: Error) => void },
+  ) => {
+    if (line.startsWith(request.word)) request.resolve(line.slice(request.word.length));
+    else request.reject(new Error(`real-server launcher: ${line}`));
+  };
   lines.on("line", (line) => {
-    for (const word of ["URL ", "KEY ", "SESSION ", "ERROR "]) {
-      if (!line.startsWith(word)) continue;
-      const next = waiting.shift();
-      if (!next) return;
-      if (word !== next.word) next.reject(new Error(`real-server launcher: ${line}`));
-      else next.resolve(line.slice(word.length));
-      return;
-    }
+    if (!ProtocolWords.some((word) => line.startsWith(word))) return;
+    const next = waiting.shift();
+    if (next) answer(line, next);
+    else arrived.push(line);
   });
   const expectLine = (word: string) =>
-    new Promise<string>((resolve, reject) => waiting.push({ word, resolve, reject }));
+    new Promise<string>((resolve, reject) => {
+      const request = { word, resolve, reject };
+      const line = arrived.shift();
+      if (line !== undefined) answer(line, request);
+      else waiting.push(request);
+    });
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const url = await Promise.race([
     expectLine("URL "),
