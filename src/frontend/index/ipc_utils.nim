@@ -540,6 +540,8 @@ proc configureIpcMain* =
     # (D92, `index/agent_harbor_follower`).
     "agent-harbor-subscribe"
     "agent-harbor-load"
+    "agent-harbor-session-follow"
+    "agent-harbor-session-unfollow"
     "agent-harbor-unsubscribe"
 
     # H6 — launching a target UNDER hot code reload, which is the half of the

@@ -6,8 +6,10 @@
 ## (`CODETRACER::agent-harbor-subscribe`); when the main process answers
 ## which server it follows (`CODETRACER::agent-harbor-server`), the feed makes
 ## the window's data source, a `HostFedDataSource` that asks for listings over
-## IPC (`CODETRACER::agent-harbor-load`), and hands it to the caller, which
-## puts the session strip over it. Every message the main process forwards
+## IPC (`CODETRACER::agent-harbor-load`) and follows an opened tab's session
+## over IPC (`CODETRACER::agent-harbor-session-follow` and `-unfollow`), and
+## hands it to the caller, which puts the session strip, and each opened
+## tab's activity, over it. Every message the main process forwards
 ## (`CODETRACER::agent-harbor-message`) is delivered to that source. The
 ## window never connects to the server and never holds its key.
 ##
@@ -65,11 +67,19 @@ proc start*(feed: AgentHarborWindowFeed;
                     else: $payload[cstring"reason"].to(cstring)
     if target.found and target.source.isNil:
       let ipc = target.ipc
+      proc follow(sessionId: string; follow, alreadyRead: int) =
+        ipc.send(cstring(AgentHarborFollowChannel), JsObject{
+          sessionId: cstring(sessionId), follow: follow,
+          alreadyRead: alreadyRead})
+      proc unfollow(sessionId: string; follow: int) =
+        ipc.send(cstring(AgentHarborUnfollowChannel), JsObject{
+          sessionId: cstring(sessionId), follow: follow})
       target.source = newHostFedDataSource(
         proc(loadId, pageSize: int) =
           ipc.send(cstring(AgentHarborLoadChannel),
                    JsObject{loadId: loadId, pageSize: pageSize}),
-        label = target.label)
+        label = target.label,
+        sessions = SessionRequests(follow: follow, unfollow: unfollow))
       onSource(target.source))
   feed.ipc.listen(cstring(AgentHarborMessageChannel), proc(payload: JsObject) =
     if target.closed or target.source.isNil: return
@@ -80,6 +90,11 @@ proc start*(feed: AgentHarborWindowFeed;
       return   # not a message this window can read; the main process wrote it
     discard target.source.deliver(message))
   feed.ipc.send(cstring(AgentHarborSubscribeChannel), JsObject{})
+
+proc unfollowSession*(feed: AgentHarborWindowFeed; sessionId: string) =
+  ## Stops following session `sessionId` (its tab closed); nothing more of
+  ## it is delivered.
+  if not feed.source.isNil: feed.source.unfollowSession(sessionId)
 
 proc errorWords*(feed: AgentHarborWindowFeed; error: string): string =
   ## The session list's words for the strip's `error`.

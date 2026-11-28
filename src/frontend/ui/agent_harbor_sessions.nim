@@ -2,7 +2,11 @@
 ## sessions: the session strip over the feed its main process serves
 ## (manager decision D92), the caption bar's item and the opened sessions'
 ## tabs (D88), the session list the item opens, and the view an opened
-## session's tab shows in place of the panes.
+## session's tab shows in place of the panes: the session's facts and,
+## beneath them, its activity, live (CTF-M3), one timeline per opened tab
+## as the native hosts keep them (`headless_app/agent_harbor_timelines`),
+## drawn by the Agent Activity view
+## (`viewmodel/views/isonim_agent_harbor_session_activity_view`).
 ##
 ## What the bar holds, what a press names and what everything says are pure
 ## (`headless_app/agent_harbor_tab_records`, `agent_harbor_strip_views`);
@@ -14,7 +18,8 @@
 ##
 ## The session view carries `data-ah-*` facts (`surface`, `session-title`,
 ## `session-fact` with `session-value`, `session-note`), as the GPUI
-## window's does, so a test reads what it shows.
+## window's does, and the activity its lines' facts (`data-ah-line`, ...),
+## so a test reads what it shows.
 
 when not defined(js) or defined(ctWeb):
   {.error: "ui/agent_harbor_sessions is the desktop renderer's".}
@@ -28,13 +33,18 @@ import ../context_menu_item
 from ../viewmodel/views/context_menu_bridge import showContextMenu
 import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
 import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records,
-                        agent_harbor_words]
+                        agent_harbor_timelines, agent_harbor_words]
+import ../viewmodel/views/isonim_agent_harbor_session_activity_view
 
 export agent_harbor_tab_records
 
 const
   AgentHarborSessionViewId* = "agent-harbor-session-view"
     ## The element an opened session's tab shows, over the panes.
+  AgentHarborSessionInfoId = "agent-harbor-session-info"
+    ## Its facts, drawn again whenever the strip changes.
+  AgentHarborSessionActivityId* = "agent-harbor-session-activity"
+    ## Its activity, mounted once per shown timeline.
 
 var
   feed: AgentHarborWindowFeed = nil
@@ -42,6 +52,12 @@ var
   shown = ""
     ## The opened session whose tab is shown ("" while a recording's is).
   redraw: proc() = nil
+  timelines: OpenedTimelines = nil
+    ## One activity timeline per opened tab.
+  mounted: SessionTimelineVM = nil
+    ## The timeline the activity element shows (nil for none).
+  unmount: proc() = nil
+    ## Disposes the mounted activity view's root.
 
 proc agentHarborStrip*(): SessionTabStripVM =
   ## The window's session strip; nil until the main process names a server.
@@ -81,22 +97,53 @@ proc clear(e: isonim_dom.Element) =
   while not isonim_dom.isNodeNil(node.firstChild):
     discard isonim_dom.removeChild(node, node.firstChild)
 
+proc childOf(host: isonim_dom.Element; id, class: string): isonim_dom.Element =
+  ## `host`'s child `id`, created (with `class`) on first use.
+  result = isonim_dom.getElementById(isonim_dom.document, cstring id)
+  if not isonim_dom.isNodeNil(isonim_dom.Node(result)): return
+  result = el("div")
+  isonim_dom.setAttribute(result, cstring"id", cstring id)
+  isonim_dom.setAttribute(result, cstring"class", cstring class)
+  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(result))
+
+proc drawActivity(host: isonim_dom.Element) =
+  ## Mounts the shown session's timeline in the activity element, once per
+  ## timeline: the view keeps itself up to date, and its scroll place, while
+  ## it stays mounted. A session whose timeline is not made yet shows none.
+  let activity = host.childOf(AgentHarborSessionActivityId,
+                              "agent-harbor-session-activity")
+  let timeline = if shown.len == 0: nil else: timelines.timelineOf(shown)
+  if timeline == mounted: return
+  if not unmount.isNil:
+    unmount()
+    unmount = nil
+  activity.clear()
+  mounted = timeline
+  if timeline.isNil: return
+  createDetachedRoot proc(disposeRoot: proc()) =
+    unmount = disposeRoot
+    mountAgentHarborSessionActivityPanel(activity, timeline)
+
 proc drawSessionView() =
   ## Draws the shown session's view, or hides it when none is shown.
   let host = viewHost()
-  host.clear()
+  let info = host.childOf(AgentHarborSessionInfoId, "agent-harbor-session-info")
+  info.clear()
+  host.drawActivity()
   if shown.len == 0 or strip.isNil:
     isonim_dom.setAttribute(host, cstring"hidden", cstring"")
     return
   isonim_dom.removeAttribute(host, cstring"hidden")
+  # The desktop window draws the session's activity beneath its facts.
   let view = sessionViewOf(strip, shown,
-    serverNote = (if feed.isNil: "" else: agentHarborServerNote(feed.label)))
+    serverNote = (if feed.isNil: "" else: agentHarborServerNote(feed.label)),
+    activityShown = true)
   host.fact("surface", "agent-harbor-session-tab")
   let title = el("div")
   isonim_dom.setAttribute(title, cstring"class", cstring"agent-harbor-session-title")
   title.fact("session-title", "true")
   title.setText(view.title)
-  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(title))
+  discard isonim_dom.appendChild(isonim_dom.Node(info), isonim_dom.Node(title))
   for f in view.facts:
     if f.value.len == 0: continue
     let line = el("div")
@@ -110,13 +157,13 @@ proc drawSessionView() =
     value.setText(f.value)
     discard isonim_dom.appendChild(isonim_dom.Node(line), isonim_dom.Node(label))
     discard isonim_dom.appendChild(isonim_dom.Node(line), isonim_dom.Node(value))
-    discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(line))
+    discard isonim_dom.appendChild(isonim_dom.Node(info), isonim_dom.Node(line))
   if view.note.len > 0:
     let note = el("div")
     isonim_dom.setAttribute(note, cstring"class", cstring"agent-harbor-session-note")
     note.fact("session-note", "true")
     note.setText(view.note)
-    discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(note))
+    discard isonim_dom.appendChild(isonim_dom.Node(info), isonim_dom.Node(note))
 
 proc changed() =
   ## The strip or the shown tab changed: the shown session may have lost its
@@ -135,11 +182,16 @@ proc startAgentHarborSessions*(onChange: proc()) =
   redraw = onChange
   feed = newAgentHarborWindowFeed(mainProcessIpc())
   feed.start(proc(source: AgentHarborDataSource) =
+    let window = feed
+    timelines = newOpenedTimelines(source,
+      proc(sessionId: string) = window.unfollowSession(sessionId))
     createRoot proc(disposeRoot: proc()) =
       strip = newSessionTabStripVM(source, tabs = tsOpenedOnly)
       createEffect proc() =
         discard strip.revision.val
         discard strip.state.val
+        # Every opened tab has its timeline before the view is drawn.
+        discard timelines.sync(strip)
         changed()
       strip.load())
   if not feed.found and feed.reason.len > 0:

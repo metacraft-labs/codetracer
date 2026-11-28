@@ -11,6 +11,9 @@
  *   - the item opens the session list; choosing a session opens its tab,
  *     which shows the session (its title, its facts, a note) in place of
  *     the panes, and the item counts one fewer;
+ *   - beneath the facts, the tab shows the session's activity, followed by
+ *     the main process for that window: the Agent Activity view's lines,
+ *     each with its facts (`data-ah-line`, `data-ah-text`);
  *   - a session created on the server while the window is open joins the
  *     list from its lifecycle frame;
  *   - choosing the recording's tab shows the recording again, the session's
@@ -123,6 +126,7 @@ const item = ".session-tab-agent-harbor";
 const sessionTab = ".session-tab.agent-harbor-session";
 const sessionView = "#agent-harbor-session-view";
 const menuItem = "#context-menu-container .context-menu-item";
+const activity = "#agent-harbor-session-activity";
 
 test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => {
   test.use({ sourcePath: "py_console_logs/main.py", launchMode: "trace", deploymentMode: "electron" });
@@ -156,7 +160,25 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       const note = ctPage.locator(`${sessionView} [data-ah-session-note]`);
       await expect(note).toContainText(`Server: ${server.url} (configuration).`);
       await expect(note).not.toContainText("live:");
+      await expect(note).not.toContainText("not shown");
       await expect(ctPage.locator(item)).toHaveText("1 Agent Harbor session");
+
+      // The session's activity, beneath its facts: the Agent Activity view
+      // over the window's timeline of the session, loaded and drawn.
+      const panel = ctPage.locator(`${activity} .agent-harbor-activity`);
+      await expect(panel).toHaveAttribute("data-ah-state", "ready", { timeout: 60_000 });
+      const lines = ctPage.locator(`${activity} [data-ah-line]`);
+      await expect(lines.first()).toBeVisible();
+      expect(await lines.count()).toBeGreaterThan(0);
+      for (const text of await lines.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("data-ah-text") ?? ""))) {
+        expect(text.trim().length).toBeGreaterThan(0);
+      }
+      const facts = await ctPage.locator(`${sessionView} [data-ah-session-fact="Session"]`).boundingBox();
+      const firstLine = await lines.first().boundingBox();
+      expect(facts).not.toBeNull();
+      expect(firstLine).not.toBeNull();
+      expect(firstLine!.y).toBeGreaterThan(facts!.y);
       await ctPage.screenshot({ path: testInfo.outputPath("3-tab.png") });
 
       await server.create("Migrate the CI runners to the ephemeral fleet");
@@ -171,6 +193,7 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       // Closing the session's tab sends the session back to the list.
       await ctPage.locator(`${sessionTab} .session-tab-close`).click();
       await expect(ctPage.locator(sessionTab)).toHaveCount(0);
+      await expect(ctPage.locator(`${activity} [data-ah-line]`)).toHaveCount(0);
       await expect(ctPage.locator(item)).toHaveText("3 Agent Harbor sessions");
       await ctPage.screenshot({ path: testInfo.outputPath("5-closed.png") });
     });

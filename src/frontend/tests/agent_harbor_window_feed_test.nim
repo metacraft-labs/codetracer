@@ -22,6 +22,11 @@
 ##      for this client (operator direction 2026-11-27), never an empty list.
 ##   4. Closing the feed unsubscribes: the main process's follower stops with
 ##      the last window.
+##   5. An opened session's tab follows the session's activity through the
+##      main process, for that window: its timeline (kept by the module the
+##      native hosts use, `headless_app/agent_harbor_timelines`) loads the
+##      session's events; a second window that opens the same session gets
+##      them too; closing the tab stops that window's follow.
 ##
 ## ## What is real, and the stand-in
 ##
@@ -47,6 +52,8 @@ import nim_agents_isonim_viewmodels
 import ../types
 import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed, main_process_wire]
 import ../index/[window_routing, agent_harbor_follower]
+import ../headless_app/agent_harbor_timelines
+import nim_agents_isonim_viewmodels/agent_harbor/host_fed_source
 
 proc exitProcess(code: int) {.importjs: "process.exit(#)".}
 proc sleepMs(ms: int): Future[void] {.importjs:
@@ -101,6 +108,10 @@ proc loopback(windowId: int): RendererIpc =
           discard onAgentHarborSubscribe(nil, payload)
         of AgentHarborLoadChannel:
           discard onAgentHarborLoad(nil, payload)
+        of AgentHarborFollowChannel:
+          discard onAgentHarborSessionFollow(nil, payload)
+        of AgentHarborUnfollowChannel:
+          discard onAgentHarborSessionUnfollow(nil, payload)
         of AgentHarborUnsubscribeChannel:
           discard onAgentHarborUnsubscribe(nil, payload)
         else: discard),
@@ -153,6 +164,47 @@ proc run() {.async.} =
   let later = await server.createSession(repo)
   ck await waitFor(proc(): bool = vm.listedSessions.anyIt(it.id == later)),
      "a session created on the server joins the list from its frame"
+
+  echo "[Suite] an opened session's activity, followed by the main process"
+  # A second window, open on the same server.
+  let second = newAgentHarborWindowFeed(loopback(4))
+  var vm2: SessionTabStripVM = nil
+  var endRoot2: proc() = nil
+  second.start(proc(source: AgentHarborDataSource) =
+    createRoot proc(disposeRoot: proc()) =
+      endRoot2 = disposeRoot
+      vm2 = newSessionTabStripVM(source, tabs = tsOpenedOnly)
+      vm2.load())
+  ck await waitFor(proc(): bool = not vm2.isNil and vm2.state.val == asReady),
+     "a second window's strip loads"
+  let first = feed
+  let timelines = newOpenedTimelines(feed.source,
+    proc(id: string) = first.unfollowSession(id))
+  let timelines2 = newOpenedTimelines(second.source,
+    proc(id: string) = second.unfollowSession(id))
+  ck vm.openSession(before) and timelines.sync(vm),
+     "the first window opens the session's tab"
+  ck await waitFor(proc(): bool =
+       let t = timelines.timelineOf(before)
+       not t.isNil and t.state.val == asReady and t.lines.len > 0),
+     "its timeline loads the session's events, through the main process"
+  ck vm2.openSession(before) and timelines2.sync(vm2),
+     "the second window opens the same session"
+  ck await waitFor(proc(): bool =
+       let t = timelines2.timelineOf(before)
+       not t.isNil and t.state.val == asReady and
+         t.lines.len == timelines.timelineOf(before).lines.len),
+     "and its timeline draws the same lines"
+  ck vm.close(before) and timelines.sync(vm), "the first window closes the tab"
+  ck not HostFedDataSource(feed.source).following(before),
+     "and stops following the session"
+  ck HostFedDataSource(second.source).following(before),
+     "while the second window still follows it"
+  timelines2.clear()
+  vm2.dispose()
+  endRoot2()
+  second.close()
+
   vm.dispose()
   endRoot()
   feed.close()

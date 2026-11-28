@@ -17,23 +17,21 @@
 ## of it.
 ##
 ## Each opened session's tab shows the session's activity, live: the host
-## keeps one `SessionTimelineVM` per opened tab (`timelineOf`), made and
-## loaded when the tab opens and disposed when it closes, at which the live
-## source stops following the session (`unfollowSession`). The timelines are
-## kept in step with the strip's tabs on every `tick`, so a tab opened from
-## the session list, closed by the operator or dropped by the server is
-## handled the same way.
+## keeps one `SessionTimelineVM` per opened tab (`timelineOf`), as the
+## desktop window does (`agent_harbor_timelines`), kept in step with the
+## strip's tabs on every `tick`; a closed tab's live source stops following
+## its session (`unfollowSession`).
 ##
 ## The live source's workers do the network; the front-end's loop calls
 ## `tick`, which delivers what they read on the loop's own thread and never
 ## blocks. Native only: the live source is.
 
-import std/[os, strutils, tables]
+import std/[os, strutils]
 
 import isonim/core/[owner, signals]
 import nim_agent_harbor
-import ./[agent_harbor_strip_views, agent_harbor_words, agent_session_model,
-         pane_clicks, welcome_tabs]
+import ./[agent_harbor_strip_views, agent_harbor_timelines, agent_harbor_words,
+         agent_session_model, pane_clicks, welcome_tabs]
 import ../../common/config
 import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/live_source
@@ -56,18 +54,12 @@ type
     origin*: ServerOrigin
     reason*: string     ## why none was found, "" when found
 
-  OpenedTimeline = object
-    ## An opened session's activity: its timeline and the reactive root it
-    ## lives in.
-    vm: SessionTimelineVM
-    disposeRoot: proc()
-
   AgentHarborSource* = ref object
     choice*: AgentHarborServerChoice
     live*: LiveDataSource
     strip*: SessionTabStripVM
-    timelines: Table[string, OpenedTimeline]
-      ## One per opened session's tab, by session id.
+    timelines: OpenedTimelines
+      ## One per opened session's tab.
     disposeRoot: proc()
     closed: bool
 
@@ -120,6 +112,9 @@ proc newAgentHarborSource*(choice: AgentHarborServerChoice): AgentHarborSource =
              else: HarborAuth(kind: akNone)
   let source = AgentHarborSource(choice: choice,
     live: newLiveDataSource(choice.baseUrl, auth))
+  let live = source.live
+  source.timelines = newOpenedTimelines(live,
+    proc(sessionId: string) = live.unfollowSession(sessionId))
   createRoot proc(disposeRoot: proc()) =
     source.disposeRoot = disposeRoot
     source.strip = newSessionTabStripVM(source.live, tabs = tsOpenedOnly)
@@ -130,51 +125,20 @@ proc isClosed*(source: AgentHarborSource): bool =
   ## Nil, or closed: nothing is read or delivered any more.
   source.isNil or source.closed
 
-proc dropTimeline(source: AgentHarborSource; id: string) =
-  ## Disposes session `id`'s timeline and stops following the session.
-  var opened: OpenedTimeline
-  if not source.timelines.pop(id, opened): return
-  opened.vm.dispose()
-  opened.disposeRoot()
-  source.live.unfollowSession(id)
-
-proc syncTimelines(source: AgentHarborSource): bool =
-  ## Keeps one timeline per opened tab: a new tab's is made and loads, a
-  ## closed tab's is dropped. True when it changed anything.
-  var opened: seq[string]
-  for tab in source.strip.tabs: opened.add tab.id
-  var gone: seq[string]
-  for id in source.timelines.keys:
-    if id notin opened: gone.add id
-  for id in gone:
-    source.dropTimeline(id)
-    result = true
-  for id in opened:
-    if source.timelines.hasKey(id): continue
-    var entry = OpenedTimeline()
-    let live = source.live
-    let sessionId = id   # a copy: the loop's `id` is borrowed
-    createRoot proc(disposeRoot: proc()) =
-      entry.disposeRoot = disposeRoot
-      entry.vm = newSessionTimelineVM(live, sessionId)
-      entry.vm.load()
-    source.timelines[sessionId] = entry
-    result = true
-
 proc tick*(source: AgentHarborSource): bool =
   ## Keeps the opened tabs' timelines in step with the strip, and delivers
   ## what the live source read since the last tick; true when either changed
   ## anything (the front-end redraws).
   if source.isNil or source.closed: return false
-  result = source.syncTimelines()
+  result = source.timelines.sync(source.strip)
   if source.live.pump() > 0: result = true
-  if source.syncTimelines(): result = true
+  if source.timelines.sync(source.strip): result = true
 
 proc timelineOf*(source: AgentHarborSource; id: string): SessionTimelineVM =
   ## The activity of opened session `id`, nil when it has no tab (or the
   ## source is closed). Made at the first `tick` after its tab opened.
   if source.isNil or source.closed: return nil
-  source.timelines.getOrDefault(id).vm
+  source.timelines.timelineOf(id)
 
 proc listedCount*(source: AgentHarborSource): int =
   ## The sessions waiting in the session list (listed, no tab).
@@ -209,9 +173,7 @@ proc viewOf*(source: AgentHarborSource; id: string): AgentSessionView =
 proc close*(source: AgentHarborSource) =
   ## Stops the live source and disposes the strip.
   if source.isNil or source.closed: return
-  var ids: seq[string]
-  for id in source.timelines.keys: ids.add id
-  for id in ids: source.dropTimeline(id)
+  source.timelines.clear()
   source.closed = true
   source.strip.dispose()
   source.disposeRoot()

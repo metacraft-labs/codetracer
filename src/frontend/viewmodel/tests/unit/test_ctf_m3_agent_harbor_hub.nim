@@ -146,3 +146,100 @@ suite "CTF-M3: the main process's Agent Harbor hub (D92)":
     hub.followerStopped()
     check hub.subscribe(7).len == 0
     check hub.needsFollower
+
+# ---------------------------------------------------------------------------
+# One session's activity (an opened Agent Harbor tab)
+# ---------------------------------------------------------------------------
+
+proc sessionFrame(session: string; follow: int; data = "{}"): HostMessage =
+  HostMessage(kind: hmFrame, stream: hsSession, session: session,
+              follow: follow, event: "session", data: data)
+
+suite "CTF-M3: the hub routes each window's session follows (D92)":
+  # Each window numbers its own follows of sessions, as it numbers its loads;
+  # a session's messages go to the window that follows it, under its own
+  # follow id, and to no other.
+
+  test "a session's messages reach only the window that follows it, under its own id":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    discard hub.subscribe(2)
+    let first = hub.requestFollow(1, "s-a", follow = 1)
+    let second = hub.requestFollow(2, "s-a", follow = 1)
+    let toFirst = hub.route(sessionFrame("s-a", first, "{\"n\":1}"))
+    let toSecond = hub.route(sessionFrame("s-a", second, "{\"n\":2}"))
+    check first > 0
+    check second > 0
+    check first != second
+    check toFirst.windowsOf == @[1]
+    check toFirst.messagesOf == @[sessionFrame("s-a", 1, "{\"n\":1}")]
+    check toSecond.windowsOf == @[2]
+    check toSecond.messagesOf == @[sessionFrame("s-a", 1, "{\"n\":2}")]
+
+  test "a session's connection state is not the feed's, and is told to no one else":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    let follow = hub.requestFollow(1, "s-a", follow = 4)
+    let got = hub.route(HostMessage(kind: hmConnecting, stream: hsSession,
+                                    session: "s-a", follow: follow))
+    let late = hub.subscribe(2)
+    check got.windowsOf == @[1]
+    check got.messagesOf[0].follow == 4
+    check late.len == 0
+
+  test "a follow the hub did not give is delivered to no one":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    discard hub.requestFollow(1, "s-a", follow = 1)
+    check hub.route(sessionFrame("s-a", 999)).len == 0
+    check hub.route(HostMessage(kind: hmSessionCount, stream: hsSession,
+      session: "s-b", follow: 1, ok: true, text: "3")).len == 0
+
+  test "a window that has not subscribed cannot follow a session":
+    let hub = newAgentHarborHub()
+    check hub.requestFollow(5, "s-a", follow = 1) < 0
+
+  test "unfollowing gives the follower's id once, and nothing more is delivered":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    let follow = hub.requestFollow(1, "s-a", follow = 2)
+    let stopped = hub.requestUnfollow(1, "s-a", follow = 2)
+    let again = hub.requestUnfollow(1, "s-a", follow = 2)
+    check stopped == follow
+    check again < 0
+    check hub.route(sessionFrame("s-a", follow)).len == 0
+
+  test "a session followed again by the same window is a new follow of the follower":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    let resumed = hub.requestFollow(1, "s-a", follow = 3)
+    # Read once in a final state that left it: the window asks again under
+    # the same follow, and the old one is stopped first.
+    let renewed = hub.requestFollow(1, "s-a", follow = 3, alreadyRead = 5)
+    check renewed != resumed
+    check hub.takeStoppedFollows() == @[("s-a", resumed)]
+    check hub.route(sessionFrame("s-a", resumed)).len == 0
+    check hub.route(sessionFrame("s-a", renewed)).windowsOf == @[1]
+
+  test "a window that leaves, or reloads, has its follows stopped":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    discard hub.subscribe(2)
+    let a = hub.requestFollow(1, "s-a", follow = 1)
+    let b = hub.requestFollow(2, "s-b", follow = 1)
+    hub.unsubscribe(1)
+    let afterLeave = hub.takeStoppedFollows()
+    discard hub.subscribe(2)   # its page reloaded
+    let afterReload = hub.takeStoppedFollows()
+    check afterLeave == @[("s-a", a)]
+    check afterReload == @[("s-b", b)]
+    check hub.takeStoppedFollows().len == 0
+    check hub.route(sessionFrame("s-b", b)).len == 0
+
+  test "a stopped follower's follows are forgotten":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    let follow = hub.requestFollow(1, "s-a", follow = 1)
+    hub.followerStopped()
+    check hub.route(sessionFrame("s-a", follow)).len == 0
+    check hub.takeStoppedFollows().len == 0

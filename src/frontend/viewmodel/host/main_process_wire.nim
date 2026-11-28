@@ -68,6 +68,13 @@ const
   AgentHarborMessageChannel* = "CODETRACER::agent-harbor-message"
     ## Main -> each subscribed window: `{text}`, one `HostMessage` as
     ## `encodeHostMessage` writes it.
+  AgentHarborFollowChannel* = "CODETRACER::agent-harbor-session-follow"
+    ## Renderer -> main: `{sessionId, follow, alreadyRead}`. The window
+    ## follows one session's activity (an opened Agent Harbor tab), under
+    ## its own follow id; the session's messages come to it alone, on
+    ## `AgentHarborMessageChannel`.
+  AgentHarborUnfollowChannel* = "CODETRACER::agent-harbor-session-unfollow"
+    ## Renderer -> main: `{sessionId, follow}`. The window stops that follow.
 
   OpContentId* = "content-id"
   OpDeclaredScopes* = "declared-scopes"

@@ -280,7 +280,9 @@
 
 // What an opened Agent Harbor session's tab shows, over the panes (the
 // session has no recording, so its tab takes the whole body, as in the
-// terminal and the GPUI window): its title, its facts, a muted note.
+// terminal and the GPUI window): its title, its facts, a muted note, and
+// beneath them the session's activity, which takes the rest of the height
+// and scrolls on its own (`agent_harbor_activity.styl`).
 .agent-harbor-session-view
   position absolute
   inset 0
@@ -289,11 +291,23 @@
   flex-direction column
   gap 1em
   padding 1em 2em
-  overflow auto
+  overflow hidden
   box-sizing border-box
   background-color colors-ui-surface-primary-default
   color colors-ui-text-primary-body
   &[hidden]
+    display none
+
+.agent-harbor-session-info
+  display flex
+  flex-direction column
+  gap 1em
+  flex 0 0 auto
+
+.agent-harbor-session-activity
+  flex 1 1 auto
+  min-height 0
+  &:empty
     display none
 
 .agent-harbor-session-title

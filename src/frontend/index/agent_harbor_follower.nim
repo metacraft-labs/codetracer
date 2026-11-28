@@ -8,7 +8,9 @@
 ## (`viewmodel/host/agent_harbor_hub.nim`, where the routing rules are and
 ## are tested) to the windows that should receive it, on
 ## `CODETRACER::agent-harbor-message`. A window asks for listings with its
-## own load ids (`CODETRACER::agent-harbor-load`) and leaves with
+## own load ids (`CODETRACER::agent-harbor-load`), follows an opened Agent
+## Harbor tab's session with its own follow ids
+## (`CODETRACER::agent-harbor-session-follow` and `-unfollow`), and leaves with
 ## `CODETRACER::agent-harbor-unsubscribe` or by closing
 ## (`agentHarborWindowClosed`). When the last window leaves the follower
 ## stops, and the next subscriber starts a new one, choosing the server
@@ -104,6 +106,12 @@ proc deliver(deliveries: seq[HubDelivery]) =
     let text = cstring(deliveries[i].text)
     sendToWindow(window, cstring(AgentHarborMessageChannel), JsObject{text: text})
 
+proc stopReplacedFollows() =
+  ## Stops in the follower the follows the hub let go of (a window that
+  ## left, reloaded, or followed a session again).
+  for (session, follow) in hub.takeStoppedFollows():
+    if not follower.isNil: follower.unfollowSession(session, follow)
+
 proc stopFollower() =
   if not follower.isNil:
     follower.close()
@@ -118,6 +126,7 @@ proc startFollower() =
 
 proc leave(window: int) =
   hub.unsubscribe(window)
+  stopReplacedFollows()
   if not hub.needsFollower:
     stopFollower()
 
@@ -135,6 +144,7 @@ proc onAgentHarborSubscribe*(sender: JsObject; request: JsObject) {.async.} =
   var told: seq[HubDelivery]
   if choice.found:
     told = hub.subscribe(window)
+    stopReplacedFollows()
     if follower.isNil:
       startFollower()
   sendToWindow(window, cstring(AgentHarborServerChannel), JsObject{
@@ -154,6 +164,30 @@ proc onAgentHarborLoad*(sender: JsObject; request: JsObject) {.async.} =
   let pageSize = if request[cstring"pageSize"].isUndefined: 200
                  else: request[cstring"pageSize"].to(int)
   follower.load(id, pageSize)
+
+proc onAgentHarborSessionFollow*(sender: JsObject; request: JsObject) {.async.} =
+  ## `CODETRACER::agent-harbor-session-follow` {sessionId, follow,
+  ## alreadyRead}: the asking window follows one session's activity, under
+  ## its own follow id; the session's messages go to it alone.
+  let window = currentWindowKey()
+  if follower.isNil: return
+  let session = $request[cstring"sessionId"].to(cstring)
+  let alreadyRead = if request[cstring"alreadyRead"].isUndefined: 0
+                    else: request[cstring"alreadyRead"].to(int)
+  let id = hub.requestFollow(window, session, request[cstring"follow"].to(int),
+                             alreadyRead)
+  stopReplacedFollows()
+  if id < 0: return
+  follower.followSession(session, id, alreadyRead)
+
+proc onAgentHarborSessionUnfollow*(sender: JsObject; request: JsObject) {.async.} =
+  ## `CODETRACER::agent-harbor-session-unfollow` {sessionId, follow}: the
+  ## asking window stops that follow.
+  let window = currentWindowKey()
+  if follower.isNil: return
+  let session = $request[cstring"sessionId"].to(cstring)
+  let id = hub.requestUnfollow(window, session, request[cstring"follow"].to(int))
+  if id >= 0: follower.unfollowSession(session, id)
 
 proc onAgentHarborUnsubscribe*(sender: JsObject; request: JsObject) {.async.} =
   ## `CODETRACER::agent-harbor-unsubscribe` {}: the asking window stops
