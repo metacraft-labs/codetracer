@@ -836,6 +836,9 @@ description Replay an extracted graphics stream
 command doctor
 description Check recorder readiness (per-language probes)
 
+command plugins
+description Show installed plugins, their grants and faults
+
 --- stderr
 --- end
 
@@ -877,6 +880,7 @@ Commands:
   trace                 Post-process a recorded trace (extract-gfx, export)
   gfx-replay            Replay an extracted graphics stream
   doctor                Check recorder readiness (per-language probes)
+  plugins               Show installed plugins, their grants and faults
 
 Installed:
   codetracer-desktop    <VERSION>   (self)
@@ -1011,6 +1015,7 @@ index-diff
 install
 list
 login
+plugins
 print
 record
 record-test
@@ -1258,6 +1263,7 @@ index-diff
 install
 list
 login
+plugins
 print
 record
 record-test
