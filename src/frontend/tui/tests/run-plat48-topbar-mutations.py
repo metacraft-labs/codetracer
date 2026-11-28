@@ -477,9 +477,9 @@ ARMS = [
     # token collected by a helper that silently loops through idle events.
     Arm("DR1", DRIVER,
         "  while not complete and d.framer.pending.len > 0:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         "  while false:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         E_QUEUED,
         "a fully queued mouse report returns idle and needs another event-loop "
         "turn instead of being delivered immediately"),

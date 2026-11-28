@@ -751,6 +751,28 @@ suite "§11.7.4, §11.7.5: input deadlines and the breaker":
     check r.sup.report().contains("ack p50")
     r.sup.shutdown()
 
+  test "a key acknowledged in time but read late, because the host was late, is no strike":
+    # The host's loop stalls right after routing the key (a repaint, a
+    # replay load): nothing polls for three times the deadline. The plugin
+    # acknowledged at once, so the acknowledgement is waiting in the pipe;
+    # a deadline judged by the clock alone would strike it. It expires only
+    # after a read made past the deadline finds nothing
+    # (`ProcessLink.readUpToMs`), and the key must be WRITTEN when it is
+    # routed, not at the next poll, or the plugin never had it in time.
+    var r = newRig("slow-ack", manifest = inputManifest())
+    r.sup.configure("acme-tools.flame", true, %*{"mode": "slow-ack", "ackDelayMs": 0})
+    r.both()
+    check r.layerUp()
+    r.sup.inputDeadlineMs = 500   # the spec's: the subject
+    check r.press("j").found
+    os.sleep(1_500)
+    check r.sup.waitUntil("acked", proc(): bool =
+      r.sup.slot("acme-tools.flame").ackSamples.len == 1)
+    let s = r.sup.slot("acme-tools.flame")
+    check s.strikes.len == 0
+    check not s.suspect
+    r.sup.shutdown()
+
   test "a plugin killed while holding a layer: the layer goes at once, the next key falls through":
     var r = newRig("swallow-input", manifest = inputManifest())
     r.both()
@@ -1459,3 +1481,75 @@ suite "the test-only thresholds (Extensibility-Model §11.7.7)":
       check p.problems.anyIt(it.startsWith(TestThresholdsEnv & " ignored: ") and said in it)
       p.close()
       removeDir(dir)
+
+suite "§11.4.2: the start deadline is judged by what was read":
+
+  test "a host that is late to poll after starting a plugin does not fail its start":
+    # The front-end starts the plugin and then does not poll for twice the
+    # start deadline. The host's `hello` must leave when the process starts,
+    # and the process's answer, waiting unread, must count as in time.
+    var r = newRig(tune = proc(s: Supervisor) = s.helloDeadlineMs = 1_000)
+    r.sup.activate("acme-tools.metrics")
+    os.sleep(2_000)
+    check r.sup.waitUntil("running", proc(): bool = r.active("acme-tools.metrics"))
+    check r.sup.slot("acme-tools.metrics").strikes.len == 0
+    check not r.sup.events.anyIt("no hello within" in it)
+    r.sup.shutdown()
+
+  test "a process that never answers `hello` still fails its start at the deadline":
+    # The control for the case above: a silent process is struck once a read
+    # past the deadline finds nothing, and not much later.
+    var r = newRig(tune = proc(s: Supervisor) = s.helloDeadlineMs = 1_000)
+    let exe = r.dir / "bin" / "acme-tools-plugins"
+    writeFile(exe, "#!/bin/sh\nexec sleep 60\n")
+    setFilePermissions(exe, {fpUserRead, fpUserWrite, fpUserExec})
+    let t0 = monotonicMs()
+    r.sup.activate("acme-tools.metrics")
+    check r.sup.waitUntil("start failed", proc(): bool =
+      r.sup.events.anyIt("no hello within 1000 ms" in it))
+    let took = monotonicMs() - t0
+    checkpoint "struck after " & $took & " ms"
+    check took >= 1_000
+    check took < 6_000
+    check r.sup.slot("acme-tools.metrics").strikes.len >= 1
+    r.sup.shutdown()
+
+var FIONREADValue {.importc: "FIONREAD", header: "<sys/ioctl.h>".}: culong
+proc ioctlFionread(fd: cint; req: culong; n: ptr cint): cint {.
+  importc: "ioctl", header: "<sys/ioctl.h>", varargs.}
+
+proc readableEmpty(fd: cint): bool =
+  ## Readable with nothing to read: at end-of-file. A loop waiting on such a
+  ## descriptor wakes at once, every time, and spins.
+  var rs: TFdSet
+  FD_ZERO(rs)
+  FD_SET(fd, rs)
+  var tv: Timeval
+  if posix.select(fd + 1, addr rs, nil, nil, addr tv) <= 0:
+    return false
+  var n: cint
+  discard ioctlFionread(fd, FIONREADValue, addr n)
+  n == 0
+
+suite "§11.4: the descriptors a front-end's loop waits on (`wakeFds`)":
+
+  test "after a poll, none is at end-of-file, a dead process's included":
+    # The terminal's loop wakes on these (`TerminalDriver.extraWakeFds`). One
+    # left at end-of-file is readable forever: the loop would wake at once on
+    # every turn and spin. `poll` drains and closes what a process left.
+    var r = newRig()
+    r.both()
+    check r.sup.waitUntil("both active", proc(): bool =
+      r.active("acme-tools.metrics") and r.active("acme-tools.flame"))
+    r.sup.poll()
+    check r.sup.wakeFds().len >= 3
+    check not r.sup.wakeFds().anyIt(readableEmpty(it))
+    let pid = r.sup.pidOf("acme-tools.metrics")
+    discard kill(Pid(pid), SIGKILL)
+    check r.sup.waitUntil("crash seen", proc(): bool =
+      r.sup.events.anyIt("crash" in it or "signal" in it))
+    r.sup.poll()
+    let fds = r.sup.wakeFds()
+    checkpoint "descriptors: " & $fds
+    check not fds.anyIt(readableEmpty(it))
+    r.sup.shutdown()

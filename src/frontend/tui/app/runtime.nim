@@ -506,9 +506,10 @@ type
     takeNote*: proc(): string {.closure.}
       ## A sentence for the status line the host has not shown yet (a key a
       ## plugin dropped, a refusal, a fault), or "".
-    observeEscape*: proc(): bool {.closure.}
-      ## §11.7.6: called for EVERY `Escape` before resolution; true on the
-      ## third within a second (the recovery chord).
+    observeEscape*: proc(arrivedMs: int64): bool {.closure.}
+      ## §11.7.6: called for EVERY `Escape` before resolution, with when it
+      ## arrived (-1: now); true on the third within a second (the recovery
+      ## chord).
     routeLayerKey*: proc(key: string): PluginRoute {.closure.}
       ## §11.7.3: the plugin layers' answer, top first.
     routeStaticKey*: proc(key: string): PluginRoute {.closure.}
@@ -567,6 +568,13 @@ type
   TerminalAction = OperationAction[ContextTarget, RuntimeOutcome]
 
   TuiRuntime* = ref object
+    keyArrivedMs*: int64
+      ## When the token being handled was READ from the terminal
+      ## (`terminal_driver.TerminalDriver.lastByteMs`), set by the loop around
+      ## `handleToken`; 0 for a token that did not come from the terminal
+      ## (a replayed journal, a test). The recovery chord is timed on it
+      ## (Extensibility-Model §11.7.6), so three Escapes the user pressed
+      ## together are the chord however slowly the loop handles them.
     ## The running front-end's state, minus the terminal and minus the process.
     app*: TuiApp
     moveStarting*: proc(action: KeyAction) {.closure.}
@@ -10588,7 +10596,8 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
   if not rt.plugins.isNil and name.len > 0:
     let lower = name.toLowerAscii
     if lower in ["escape", "esc"]:
-      recovery = rt.plugins.observeEscape()
+      recovery = rt.plugins.observeEscape(
+        if rt.keyArrivedMs > 0: rt.keyArrivedMs else: -1'i64)
     if not recovery and not rt.prompt.open and not rt.app.omnibar.isOpen and
        not rt.app.content.open:
       # THE CANONICAL NAME, NOT ITS LOWER CASE: `J` and `j` are two keys
@@ -10636,7 +10645,7 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
     rt.showContent(title, body, false, result)
     result.repaint = true
 
-proc observeEscapePress*(rt: TuiRuntime): RuntimeOutcome =
+proc observeEscapePress*(rt: TuiRuntime; arrivedMs = -1'i64): RuntimeOutcome =
   ## An `Escape` press that is not a key (`terminal_driver.dekEscapePress`):
   ## the second `ESC` of a pair read in one burst, which the keymap reads as
   ## one `Esc`. Counted towards the plugins' recovery chord, as every `Esc`
@@ -10644,7 +10653,7 @@ proc observeEscapePress*(rt: TuiRuntime): RuntimeOutcome =
   ## while the loop was busy are still the chord.
   if rt.plugins.isNil or rt.plugins.observeEscape.isNil:
     return
-  if rt.plugins.observeEscape():
+  if rt.plugins.observeEscape(arrivedMs):
     let (title, body) = rt.plugins.control(@["recovery-dialog"])
     rt.showContent(title, body, false, result)
     result.repaint = true

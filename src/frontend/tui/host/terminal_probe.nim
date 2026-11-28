@@ -600,7 +600,7 @@ proc runStartupProbe*(d: TerminalDriver; env: TerminalEnv;
     let left = (deadline - getMonoTime()).inMilliseconds
     if left <= 0:
       break
-    let b = readByteWithTimeout(int(left), d.inFd)
+    let b = d.takeByte(int(left))
     if b < 0:
       if b == ReadEof:
         break
@@ -629,7 +629,7 @@ proc runStartupProbe*(d: TerminalDriver; env: TerminalEnv;
   # so `EscDelayMs` measures bytes that have not arrived — as it does in the
   # loop (`nextEvent`).
   while d.framer.pending.len > 0 and d.inputPending():
-    let b = readByteWithTimeout(0, d.inFd)
+    let b = d.takeByte(0)
     if b < 0:
       break
     let (complete, token) = d.framer.feed(char(b))

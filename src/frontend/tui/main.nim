@@ -910,7 +910,7 @@ proc interactive(command: TuiCommand): int =
   # trace opens is lost.
   let bound = DapReadBound(
     timeoutMs: handshakeBudgetMs(),
-    interruptFd: driver.inFd,
+    interruptFd: driver.inputFd,
     onInterrupt: proc(): bool = driver.absorbInterruptByte())
 
   var session: TuiSession = nil
@@ -1043,6 +1043,10 @@ proc interactive(command: TuiCommand): int =
                                startDir = folder)
   defer: plugins.close()
   plugins.attach(session.session.session, "tui-" & $getCurrentProcessId())
+  # A plugin's frame wakes the loop's wait (`Supervisor.wakeFds`): its
+  # `hello` or acknowledgement is read when it arrives, not on the next turn.
+  driver.extraWakeFds = proc(): seq[cint] = plugins.sup.wakeFds()
+  defer: driver.extraWakeFds = nil
   rt.plugins = plugins.service()
   var pluginMoves = new(seq[PluginMove])
   plugins.routeMoves(pluginMoves, rt)
@@ -1762,7 +1766,7 @@ proc interactive(command: TuiCommand): int =
     of dekEscapePress:
       # A press the framer read as the second `ESC` of a pair: not a key, but
       # one of the recovery chord's three (`TuiRuntime.observeEscapePress`).
-      if rt.observeEscapePress().repaint:
+      if rt.observeEscapePress(driver.lastByteMs).repaint:
         paint(driver, rt)
     of dekFocus:
       driver.pointerFocusChanged(ev.focused)
@@ -1824,7 +1828,11 @@ proc interactive(command: TuiCommand): int =
       # decided to stop would be a journal that replays to a different screen
       # than the one it recorded.
       journal.note(ev.token)
+      # When the token was READ (`TerminalDriver.lastByteMs`): the recovery
+      # chord is timed on it, not on when this loop got round to it.
+      rt.keyArrivedMs = driver.lastByteMs
       let outcome = rt.handleToken(ev.token, nowMs())
+      rt.keyArrivedMs = 0
       driver.projectPointer(rt, ev.token)
       if outcome.quit:
         running = false
@@ -2208,7 +2216,7 @@ proc editInteractive(command: TuiCommand): int =
     of dekEscapePress:
       # A press the framer read as the second `ESC` of a pair: not a key, but
       # one of the recovery chord's three (`TuiRuntime.observeEscapePress`).
-      if rt.observeEscapePress().repaint:
+      if rt.observeEscapePress(driver.lastByteMs).repaint:
         paint(driver, rt)
     of dekFocus:
       # The terminal window regained focus: the project's VCS pane re-reads
@@ -2231,7 +2239,11 @@ proc editInteractive(command: TuiCommand): int =
         continue
       if isStringToken(ev.token):
         continue   # §4.3: a late or unsolicited answer, never a key
+      # When the token was READ (`TerminalDriver.lastByteMs`): the recovery
+      # chord is timed on it, not on when this loop got round to it.
+      rt.keyArrivedMs = driver.lastByteMs
       let outcome = rt.handleToken(ev.token, nowMs())
+      rt.keyArrivedMs = 0
       driver.projectPointer(rt, ev.token)
       if outcome.quit:
         loop = false
