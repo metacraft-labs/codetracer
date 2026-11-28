@@ -14,7 +14,7 @@
     },
     {
       "question": "editor-row-count",
-      "value": "rows=38;first=7;last=44",
+      "value": "rows=38;first=25;last=62",
       "tier": "captured"
     },
     {
@@ -44,8 +44,8 @@
     }
   ],
   "provenance": {
-    "capturedAt": "2026-11-21T00:10:24.748Z",
-    "uiBundleBytes": 43656873,
-    "uiBundleMtime": "2026-11-20T21:20:42.399Z"
+    "capturedAt": "2026-11-27T07:23:38.354Z",
+    "uiBundleBytes": 46396695,
+    "uiBundleMtime": "2026-11-26T11:29:53.744Z"
   }
 }

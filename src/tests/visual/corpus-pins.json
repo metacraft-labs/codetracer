@@ -153,11 +153,9 @@
         "rows=34;first=83;last=116"
       ],
       "electronEditorRows": [
-        "rows=36;first=82;last=117",
         "rows=35;first=83;last=117"
       ],
-      "electronEditorRowsDefect": "PLAT35-PD4",
-      "_whyEditorRowsIsASet": "THE EDITOR IS BOTTOM-ANCHORED HERE, which is the only place `PLAT35-PD4` can act. Measured 2026-09-21 at the 798px editor height: the resting scroll is 1788 (= 2574 + 12 - 798, the bound before the flow overlay's 21px view zone is counted) in 9 of 9 captures taken after the per-move frame settle landed, and was 1809 (= 2607 - 798, the bound with it) in 3 of 7 taken before. BOTH ARE PINNED rather than only the current one: PD4 is unfixed, the settle reduces its probability rather than removing it, and a pin that depends on a probability is a pin that flakes on a slower machine — in a lane shared with eleven other milestones. Tighten this to one member on the day PD4 is closed."
+      "_whyEditorRowsIsASet": "ONE value since 2026-11-26 (PLAT35-PD4 closed). Bottom-anchored like `continued-event-log`, and its two members were the bottoms of two content-height stages, the jump clamped against whichever the content had reached. A jump clamped to the bottom now stays at the bottom while the content settles (`ui/execution_line_reveal`), and the capture waits for this stop's flow window: Monaco rested at rows=35;first=83 in 5 of 5 runs at codetracer agents ed7395cc8b8 plus that change (the shared editor at rows=36;first=82, 5 of 5: its bottom omits Monaco's horizontal-scrollbar height, fixed separately; this pin is the Monaco arm's)."
     },
     "continued-event-log": {
       "_why": "Run forward to completion: line 113, tick 171, the last statement of `main`.",
@@ -175,12 +173,9 @@
         "rows=41;first=76;last=116"
       ],
       "electronEditorRows": [
-        "rows=45;first=73;last=117",
-        "rows=44;first=74;last=117",
         "rows=43;first=75;last=117"
       ],
-      "electronEditorRowsDefect": "PLAT35-PD4",
-      "_whyEditorRowsIsASet": "THE EDITOR IS BOTTOM-ANCHORED HERE TOO, and this is the scenario `PLAT35-PD4` was measured on: ONE operation, so a settle between operations has nothing to work with. At the 978px editor height the three bounds are 1596 (= 2574 - 978), 1608 (= 2586 - 978, the horizontal scrollbar counted) and 1629 (= 2607 - 978, the 21px view zone counted too), which put the first rendered line at 73, 74 and 75. ALL THREE WERE OBSERVED, in ten captures. They are not a list somebody collected: each is the arithmetic consequence of one content-height stage, so a corpus that moves — a different line, a different file, a different viewport — leaves the set entirely."
+      "_whyEditorRowsIsASet": "ONE value since 2026-11-26 (PLAT35-PD4 closed). The editor is bottom-anchored here (the stop, line 113, is near the end of a 117-line file), and the three members were the bottoms of three content-height stages (2574, +12 horizontal scrollbar, +21 flow view zone): the jump was clamped against whichever stage the content had reached, and nothing moved it after the content grew. A jump clamped to the bottom now stays at the bottom while the content settles (`ui/execution_line_reveal`), and the capture waits for this stop's flow window (`StopLoader.paneSettled`) before it settles: Monaco rested at first=75 in every run (5 of 5, and the full capture), at codetracer agents ed7395cc8b8 plus that change. The shared editor rests one row higher (first=74, 5 of 5): its bottom omits Monaco's horizontal-scrollbar height, the shared-editor parity gap being fixed separately; this pin is the Monaco arm's."
     },
     "breakpoint-editor": {
       "_why": "Five step-ins, then a gutter mark. The mark does NOT move the program, which the capture asserts: the stop stays at line 44, tick 6, exactly `stepped-editor`'s, and the two scenarios are told apart by the breakpoint and by the viewport.",
@@ -198,11 +193,9 @@
         "rows=34;first=28;last=61"
       ],
       "electronEditorRows": [
-        "rows=38;first=25;last=62",
-        "rows=38;first=7;last=44"
+        "rows=38;first=25;last=62"
       ],
-      "electronEditorRowsDefect": "PLAT35-PD4",
-      "_whyEditorRowsIsASet": "Measured 2026-11-21 at codetracer agents 78b86c90681 (two captures, the same answer): the editor revealed line 44 as its LAST row (`revealLineInCenterIfOutsideViewport` leaves a line already inside the viewport where it is) and the content then grew, so it rests at first=7 last=44 with the execution line under the pane's bottom edge — `PLAT35-PD4`, quarantined in `tier4-review.json` for this scenario. The centred window (first=25 last=62) is what the capture took before. Tighten this to one member on the day PD4 is closed."
+      "_whyEditorRowsIsASet": "ONE value since 2026-11-26 (PLAT35-PD4 closed). The second member, first=7 last=44, was not the product: the capture's own glyph press (`lib/glyph-column.glyphCentre`) revealed the second drawn row with Monaco's five-line padding and re-centred the editor on it, pushing the stop under the bottom edge. The press now touches the view only for a row that is not wholly on screen (`lib/editor-reveal`), and the window stays centred on the stop: first=25 last=62, on both editors, every run at codetracer agents ed7395cc8b8 plus that change."
     }
   }
 }
