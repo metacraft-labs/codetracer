@@ -31,6 +31,7 @@
 
 import std/[asyncdispatch, asynchttpserver, asyncnet, atomics, json, locks,
             monotimes, net, os, strutils, times, unittest]
+import isonim_tui
 
 import nim_agent_harbor/testing/real_server
 import nim_agents/agent_harbor/[inbox, inbox_cursor]
@@ -422,6 +423,47 @@ suite "CTF-M7: the inbox in the terminal, over the live source":
       here.shownSession() == sessionOf("item-a"))
     check isReady
     check followed
+
+  test "the screens, for review, when CTF_M7_SCREENS_OUT names a directory":
+    # Not an assertion of its own: the cases above are. With the variable
+    # set, the frames of the walk are written there through the real
+    # compositor (`renderShellTree` into a `ScreenBuffer`), as SVG in the
+    # screen's colours and as plain text, for the review screenshots.
+    let dir = getEnv("CTF_M7_SCREENS_OUT")
+    if dir.len == 0:
+      skip()
+    else:
+      createDir(dir)
+      let fake = startFake()
+      defer: fake.stop()
+      let rt = newRuntime()
+      let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+        baseUrl: "http://127.0.0.1:" & $fake.port.int, origin: soConfiguration))
+      defer: source.close()
+      rt.wireAgentHarbor(source)
+      let isReady = rt.ready(source)
+      proc shot(name: string) =
+        discard rt.tickAgentHarbor(source)
+        let model = rt.app.shellModel(200, 40)
+        let h = newTerminalTestHarness(200, 40)
+        defer: h.dispose()
+        h.mount(proc(r: TerminalRenderer): TerminalNode =
+          renderShellTree(model, r, 200, 40))
+        let buf = h.screenBuffer()
+        writeFile(dir / name & ".svg", encodeSvg(buf))
+        writeFile(dir / name & ".txt", encodePlaintext(buf))
+      shot("ctf-m7-tui-1-group")
+      discard rt.handleToken(NextChord, 0)
+      discard rt.tickUntil(source, proc(): bool = source.inbox.inFlight == 0)
+      shot("ctf-m7-tui-2-next")
+      discard rt.handleToken(PreviousChord, 0)
+      discard rt.tickUntil(source, proc(): bool = source.inbox.inFlight == 0)
+      shot("ctf-m7-tui-3-prev-wraps")
+      var outcome = RuntimeOutcome()
+      rt.openInboxPopover(outcome)
+      shot("ctf-m7-tui-4-popover")
+      check isReady
+      check fileExists(dir / "ctf-m7-tui-4-popover.svg")
 
   test "with no Agent Harbor server, Alt+] is inert and says why":
     let rt = newRuntime()
