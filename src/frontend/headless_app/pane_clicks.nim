@@ -653,7 +653,7 @@ func k(id, target: string; gestures: set[ClickGesture];
                  desktop: desktop, sharedOp: sharedOp, terminal: terminal,
                  gpui: gpui, note: note)
 
-const ClickInventory*: array[76, ClickBehaviour] = [
+const ClickInventory*: array[77, ClickBehaviour] = [
   k("K1", "Top bar: menu button / item", {cgClick},
     "open the menu; run the item / enter the folder", "MenuVM",
     nsExisting, nsExisting, "PLAT-48/49"),
@@ -931,7 +931,14 @@ const ClickInventory*: array[76, ClickBehaviour] = [
       "that draw wrote came from, or the refusal by name when the " &
       "recording maps no CPU-side value to it",
     "PixelHistoryVM.valueOriginOf", nsDone, nsDone,
-    "the desktop's menu, the terminal's and GPUI's alike")]
+    "the desktop's menu, the terminal's and GPUI's alike"),
+  k("K77", "Top bar: Agent Harbor item", {cgClick},
+    "open the Agent Harbor session list (the sessions waiting without a tab); " &
+      "choosing one opens its tab",
+    "SessionTabStripVM (agent_harbor_strip_views.sessionsMenuOf)",
+    nsExisting, nsExisting,
+    "CTF-M3 slice 3b: drawn by the desktop's caption bar, the terminal's and " &
+      "GPUI's top bar; test_ctf_m3_agent_harbor_tui presses it")]
 
 const
   GestureMachine* = "gesture"
@@ -977,7 +984,8 @@ const
     ("K69", "video-player.toggle-play"), ("K70", "video-player.seek-frame"),
     ("K71", "video-player.seek-draw"), ("K72", "video-player.select-pixel"),
     ("K73", "pixel-history.activate"), ("K74", "shader-debug.step"),
-    ("K75", "editor.select-line-at"), ("K76", "context-menu.open")]
+    ("K75", "editor.select-line-at"), ("K76", "context-menu.open"),
+    ("K77", "agent-harbor.sessions")]
 
 func clickOperationOf*(id: string): string =
   ## The operation inventory row `id` declares, or "".
