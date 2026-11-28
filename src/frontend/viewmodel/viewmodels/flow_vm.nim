@@ -48,6 +48,7 @@ import isonim/core/[signals, computation, owner, async_compat]
 import isonim/viewmodel
 
 import ../backend/backend_service
+import ../json_ints
 import ../store/[replay_data_store, types]
 
 # The iteration arithmetic is shared verbatim with the legacy Karax loop
@@ -414,7 +415,7 @@ proc jsonInt(node: JsonNode; fallback: int = 0): int =
   if node.isNil:
     return fallback
   case node.kind
-  of JInt: int(node.getBiggestInt)
+  of JInt: wholeInt(node.getBiggestInt)
   of JFloat: int(node.getFloat)
   of JString:
     try: parseInt(node.getStr) except ValueError: fallback

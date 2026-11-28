@@ -74,6 +74,7 @@ import isonim/core/[signals, computation, owner, batch, async_compat]
 import isonim/viewmodel
 
 import ../backend/backend_service
+import ../json_ints
 import ../store/[replay_data_store, types]
 import ../viewport
 export viewport
@@ -119,7 +120,7 @@ proc isCurrentRow*(line: StepLine; loc: StepLineLocation): bool =
     line.location.path == loc.path and
     line.location.line == loc.line
 
-proc stepLinesOf(body: JsonNode): seq[StepLine] =
+proc stepLinesOf*(body: JsonNode): seq[StepLine] =
   ## The rows of a ``ct/load-step-lines`` answer — the engine's
   ## ``LoadStepLinesUpdate`` (``db-backend/src/task.rs``): ``results`` is a
   ## list of ``LineStep``, whose ``kind`` is ``LineStepKind``'s ordinal
@@ -147,7 +148,7 @@ proc stepLinesOf(body: JsonNode): seq[StepLine] =
         path: loc.getOrDefault("path").getStr(""),
         line: loc.getOrDefault("line").getInt(0),
         functionName: loc.getOrDefault("functionName").getStr(""),
-        rrTicks: loc.getOrDefault("rrTicks").getInt(0))
+        rrTicks: jsonWholeInt(loc.getOrDefault("rrTicks")))
     let values = r.getOrDefault("values")
     if not values.isNil and values.kind == JArray:
       for v in values:

@@ -159,6 +159,28 @@ suite "the inline values the terminal and GPUI draw":
 
 suite "FlowVM adopts every view of a window":
 
+  test "an rr tick past 2^31 is read whole, and the window is adopted":
+    # The ticks of a long rr recording pass 2^31: main's flow in the Pascal
+    # sudoku solver ends at 9,276,738,568. On the JS backend reading one as
+    # an `int` raised RangeDefect, the window was dropped, and the editor
+    # drew no flow (codetracer-pm issue
+    # `2026-11-26-pascal-sudoku-flow-of-main-makes-the-renderer-unresponsive-on-both-renderers`).
+    # The tick is JSON text here because a literal past 2^31 does not
+    # compile on the JS backend.
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
+      var view = fixtureView().copy
+      view["loops"][1]["rrTicksForIterations"].add parseJson("9276738568")
+      vm.applyFlowUpdate(%*{"finished": true,
+        "location": fixtureView()["location"],
+        "viewUpdates": [view]})
+      check vm.layoutWindows.val.len == 1
+      let ticks = vm.layoutWindow.val.loops[1].rrTicksForIterations
+      check ticks.len == 10
+      check float(ticks[^1]) == 9276738568.0
+      dispose()
+
   test "each view is decoded, and the source view is layoutWindow":
     createRoot proc(dispose: proc()) =
       let mock = newMockBackendService(autoRespond = true)
