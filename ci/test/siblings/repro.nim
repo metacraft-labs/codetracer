@@ -4,7 +4,8 @@
 ## `repro.lock`. It pins the scenario runner and its backends
 ## (DemoVideoScript, DemoVideoScript-TermAssert, DemoVideoScript-GuiAssert,
 ## DemoVideoScript-Playwright) and what they bring: TermAssert,
-## TermAssertClient, nim-libvterm, nim-pty and GuiAssert.
+## TermAssertClient, nim-libvterm, nim-pty and GuiAssert; and the editor
+## plugins the nvim and emacs flavours load (codetracer.nvim, codetracer.el).
 ##
 ## They are kept out of codetracer's own `repro.lock` on purpose. That lock is
 ## refreshed on every push from `repro.nim`, which names only what the product
@@ -51,6 +52,10 @@ package codetracer_test_siblings:
     "codetracer-pm"
     "test-certificates-spec"
     "codetracer-example-recordings"
+    # The editor flavours' plugins, loaded into Neovim and Emacs, not built:
+    # `scenarios.sh run|lane nvim|emacs` refuses a checkout off these pins.
+    "codetracer.el"
+    "codetracer.nvim"
   build:
     # Nothing is built here: the siblings are consumed as source by the test
     # lanes. A package with no `build:` block is not solved, so the lock would

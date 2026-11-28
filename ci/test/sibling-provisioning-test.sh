@@ -835,11 +835,11 @@ fi
 readonly TEST_LOCK="$REPO_ROOT/ci/test/siblings/repro.lock"
 # The scenario siblings, and the repositories a workflow clones at an explicit
 # ref that repro.nim does not declare (2026-11-17).
-readonly TEST_LOCK_DECLARED_DEPS='DemoVideoScript,DemoVideoScript-TermAssert,DemoVideoScript-GuiAssert,DemoVideoScript-Playwright,GuiAssert,TermAssert,TermAssertClient,nim-libvterm,nim-pty,codetracer-cairo-recorder,codetracer-cardano-recorder,codetracer-circom-recorder,codetracer-flow-recorder,codetracer-fuel-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-move-recorder,codetracer-php-recorder,codetracer-polkavm-recorder,codetracer-solana-recorder,codetracer-ton-recorder,codetracer-flame-demo,codetracer-pm,test-certificates-spec,codetracer-example-recordings'
+readonly TEST_LOCK_DECLARED_DEPS='DemoVideoScript,DemoVideoScript-TermAssert,DemoVideoScript-GuiAssert,DemoVideoScript-Playwright,GuiAssert,TermAssert,TermAssertClient,nim-libvterm,nim-pty,codetracer-cairo-recorder,codetracer-cardano-recorder,codetracer-circom-recorder,codetracer-flow-recorder,codetracer-fuel-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-move-recorder,codetracer-php-recorder,codetracer-polkavm-recorder,codetracer-solana-recorder,codetracer-ton-recorder,codetracer-flame-demo,codetracer-pm,test-certificates-spec,codetracer-example-recordings,codetracer.el,codetracer.nvim'
 # The members that are ONLY test siblings. They must not come back into
 # repro.lock: two locks pinning one repository is two answers to "which
 # revision?", and the product lock's answer is the one a refresh deletes.
-readonly TEST_ONLY_SIBLINGS='DemoVideoScript,DemoVideoScript-TermAssert,DemoVideoScript-GuiAssert,DemoVideoScript-Playwright,GuiAssert'
+readonly TEST_ONLY_SIBLINGS='DemoVideoScript,DemoVideoScript-TermAssert,DemoVideoScript-GuiAssert,DemoVideoScript-Playwright,GuiAssert,codetracer.el,codetracer.nvim'
 
 # lock_rev <lock> <name> -> the revision the lock's deps entry records, or ''.
 lock_rev() {

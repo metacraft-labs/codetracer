@@ -30,9 +30,21 @@
 #        with the lane file's settle and stage limits (a stage given dvs's
 #        default 120 s instead of the lane's 300 s failed a first recording);
 #     6. CONTROL: an argument after the scenario overrides the lane's limit.
+#   And for the editor flavours, whose plugin is loaded, not built (a scratch
+#   codetracer.el and codetracer.nvim, two commits each, the lock pinning the
+#   first; a stand-in terminal runner that records the plugin it was given):
+#     7. at the pin, `run emacs` and `run nvim` run, handed the checked plugin;
+#     8. one commit off the pin, `run emacs` exits 3 naming codetracer.el and
+#        its pin, and the runner does not run;
+#     9. a plugin named by CODETRACER_EL_PLUGIN off the pin is refused too;
+#    10. CONTROL: with CT_SCENARIOS_ALLOW_OFF_PIN=1 it runs, with a loud
+#        warning (so 8 is the check refusing, not the run failing);
+#    11. `lane emacs` refuses the off-pin plugin before it runs anything;
+#    12. a test lock that pins no codetracer.el refuses `run emacs`.
 #   SCENARIOS_SH=<path> runs the same checks against another copy of the
 #   script: against the `scenarios.sh` before this check, the off-pin build
-#   of 2 compiles, and nothing records what a build used.
+#   of 2 compiles, and nothing records what a build used; against the one
+#   before the editor-plugin check, every one of 7 to 12 fails.
 # =============================================================================
 set -euo pipefail
 
@@ -46,6 +58,7 @@ root="${ws}/ct"
 mkdir -p "${root}/ci/test/siblings" "${root}/node_modules/playwright-core" \
 	"${root}/src/tests/scenarios/pack" "${root}/src/tests/scenarios/lanes" "${scratch}/tools"
 cp "${script}" "${root}/ci/test/scenarios.sh"
+chmod +x "${root}/ci/test/scenarios.sh"
 printf 'lane: 1\nname: electron\nsettle-timeout: 15000\nstage-timeout: 300000\n' \
 	>"${root}/src/tests/scenarios/lanes/electron.lane.yaml"
 
@@ -73,9 +86,40 @@ git_in "${arm_repo}" add -A
 git_in "${arm_repo}" commit -q -m arm
 arm_pinned="$(git -C "${arm_repo}" rev-parse HEAD)"
 
-cat >"${root}/ci/test/siblings/repro.lock" <<EOF
-deps = [{ name = "DemoVideoScript", coord_kind = "vcs", url = "https://example.invalid/DemoVideoScript", revision = "${pinned}", integrity = "git-sha1:${pinned}" }, { name = "DemoVideoScript-Playwright", coord_kind = "vcs", url = "https://example.invalid/DemoVideoScript-Playwright", revision = "${arm_pinned}", integrity = "git-sha1:${arm_pinned}" }]
-EOF
+# The editor plugins: two commits each; the lock pins the first.
+plugin_repo() {
+	local repo="${ws}/$1"
+	mkdir -p "${repo}"
+	git init -q "${repo}"
+	echo ";; $1" >"${repo}/plugin"
+	git_in "${repo}" add -A
+	git_in "${repo}" commit -q -m pinned
+	git -C "${repo}" rev-parse HEAD >"${scratch}/$1.pinned"
+	echo ";; later" >>"${repo}/plugin"
+	git_in "${repo}" commit -q -am later
+	git -C "${repo}" rev-parse HEAD >"${scratch}/$1.later"
+	git_in "${repo}" checkout -q --detach "$(cat "${scratch}/$1.pinned")"
+}
+plugin_repo codetracer.el
+plugin_repo codetracer.nvim
+el_repo="${ws}/codetracer.el"
+el_pinned="$(cat "${scratch}/codetracer.el.pinned")"
+el_later="$(cat "${scratch}/codetracer.el.later")"
+nvim_pinned="$(cat "${scratch}/codetracer.nvim.pinned")"
+
+lock_entry() {
+	printf '{ name = "%s", coord_kind = "vcs", url = "https://example.invalid/%s", revision = "%s", integrity = "git-sha1:%s" }' \
+		"$1" "$1" "$2" "$2"
+}
+# write_lock [no-el]: the test lock; `no-el` leaves codetracer.el unpinned.
+write_lock() {
+	local entries=("$(lock_entry DemoVideoScript "${pinned}")" "$(lock_entry DemoVideoScript-Playwright "${arm_pinned}")")
+	[ "${1:-}" = no-el ] || entries+=("$(lock_entry codetracer.el "${el_pinned}")")
+	entries+=("$(lock_entry codetracer.nvim "${nvim_pinned}")")
+	local IFS=,
+	printf 'deps = [%s]\n' "${entries[*]}" >"${root}/ci/test/siblings/repro.lock"
+}
+write_lock
 
 # `nim c ... -o:<out> <src>`: a stand-in program at <out>, built from the
 # source revision; it records each run.
@@ -92,7 +136,8 @@ chmod +x "\$out"
 EOF
 chmod +x "${scratch}/tools/nim"
 export PATH="${scratch}/tools:${PATH}"
-unset CT_SCENARIOS_ALLOW_OFF_PIN DVS_SRC DVS_PLAYWRIGHT_ROOT CT_SCENARIO_BUILD
+unset CT_SCENARIOS_ALLOW_OFF_PIN DVS_SRC DVS_PLAYWRIGHT_ROOT CT_SCENARIO_BUILD \
+	CODETRACER_EL_PLUGIN CODETRACER_NVIM_PLUGIN
 
 failures=0
 fail() {
@@ -160,6 +205,90 @@ if sh_ run electron some.yaml --stage-timeout 1000 >"${scratch}/6.log" 2>&1; the
 else
 	fail "6: run with a limit failed: $(cat "${scratch}/6.log")"
 fi
+
+# The editor flavours run the terminal runner. Its stamp here names no
+# sibling the lock pins, so `run` uses it as it is; it records the plugin
+# each run was handed.
+editor_runs="${scratch}/editor-runs.log"
+mkdir -p "${root}/build/bin"
+# shellcheck disable=SC2016 # the stand-in expands them when it runs
+printf '#!/usr/bin/env bash\necho "$1 el=${CODETRACER_EL_PLUGIN:-} nvim=${CODETRACER_NVIM_PLUGIN:-}" >>%q\n' \
+	"${editor_runs}" >"${root}/build/bin/dvs-termassert-codetracer"
+chmod +x "${root}/build/bin/dvs-termassert-codetracer"
+echo "TermAssert unpinned" >"${root}/build/bin/.siblings-terminal"
+for ed in emacs nvim; do
+	printf 'lane: 1\nname: %s\napplicable:\n  - some.yaml\n' "${ed}" >"${root}/src/tests/scenarios/lanes/${ed}.lane.yaml"
+done
+
+# 7. At the pins, both editors run, handed the checkout that was checked.
+before="$(count "${editor_runs}")"
+if sh_ run emacs some.yaml >"${scratch}/7e.log" 2>&1 && sh_ run nvim some.yaml >"${scratch}/7n.log" 2>&1; then
+	[ "$(count "${editor_runs}")" = "$((before + 2))" ] || fail "7: the editor runs did not run the runner"
+	grep -q "^run el=${el_repo} " "${editor_runs}" ||
+		fail "7: run emacs was not handed ${el_repo}: $(cat "${editor_runs}")"
+	grep -q "nvim=${ws}/codetracer.nvim$" "${editor_runs}" ||
+		fail "7: run nvim was not handed ${ws}/codetracer.nvim: $(cat "${editor_runs}")"
+else
+	fail "7: a run at the plugins' pins failed: $(cat "${scratch}/7e.log" "${scratch}/7n.log" 2>/dev/null)"
+fi
+
+# 8. The plugin one commit off its pin.
+git_in "${el_repo}" checkout -q --detach "${el_later}"
+before="$(count "${editor_runs}")"
+set +e
+sh_ run emacs some.yaml >"${scratch}/8.log" 2>&1
+rc=$?
+set -e
+[ "${rc}" -eq 3 ] || fail "8: run emacs with an off-pin codetracer.el exited ${rc}, not 3"
+grep -q "pins codetracer.el at ${el_pinned:0:11}" "${scratch}/8.log" ||
+	fail "8: the refusal does not name codetracer.el and its pin: $(cat "${scratch}/8.log")"
+[ "$(count "${editor_runs}")" = "${before}" ] || fail "8: the runner ran with the off-pin plugin"
+
+# 9. An off-pin plugin named by the variable, with the sibling at the pin.
+other="${scratch}/other-el"
+git clone -q "${el_repo}" "${other}"
+git_in "${el_repo}" checkout -q --detach "${el_pinned}"
+before="$(count "${editor_runs}")"
+set +e
+CODETRACER_EL_PLUGIN="${other}" sh_ run emacs some.yaml >"${scratch}/9.log" 2>&1
+rc=$?
+set -e
+[ "${rc}" -eq 3 ] || fail "9: an off-pin CODETRACER_EL_PLUGIN exited ${rc}, not 3"
+[ "$(count "${editor_runs}")" = "${before}" ] || fail "9: the runner ran with the off-pin plugin the variable named"
+
+# 10. CONTROL: the opt-out runs the same off-pin plugin, and says so loudly.
+if CT_SCENARIOS_ALLOW_OFF_PIN=1 CODETRACER_EL_PLUGIN="${other}" sh_ run emacs some.yaml >"${scratch}/10.log" 2>&1; then
+	grep -q "WARNING: the emacs flavour runs codetracer.el OFF ITS PIN" "${scratch}/10.log" ||
+		fail "10: the opt-out run did not warn: $(cat "${scratch}/10.log")"
+	grep -q "^run el=${other} " <<<"$(tail -n 1 "${editor_runs}")" ||
+		fail "10: the opt-out run was not handed ${other}: $(tail -n 1 "${editor_runs}")"
+else
+	fail "10: the opt-out run failed: $(cat "${scratch}/10.log")"
+fi
+
+# 11. The lane refuses the off-pin plugin before it runs anything.
+git_in "${el_repo}" checkout -q --detach "${el_later}"
+before="$(count "${editor_runs}")"
+set +e
+sh_ lane emacs >"${scratch}/11.log" 2>&1
+rc=$?
+set -e
+[ "${rc}" -eq 3 ] || fail "11: lane emacs with an off-pin codetracer.el exited ${rc}, not 3: $(cat "${scratch}/11.log")"
+[ "$(count "${editor_runs}")" = "${before}" ] || fail "11: the lane ran with the off-pin plugin"
+git_in "${el_repo}" checkout -q --detach "${el_pinned}"
+
+# 12. A lock that pins no codetracer.el.
+write_lock no-el
+before="$(count "${editor_runs}")"
+set +e
+sh_ run emacs some.yaml >"${scratch}/12.log" 2>&1
+rc=$?
+set -e
+[ "${rc}" -eq 3 ] || fail "12: run emacs under a lock that pins no codetracer.el exited ${rc}, not 3"
+grep -q "pins no codetracer.el" "${scratch}/12.log" ||
+	fail "12: the refusal does not say the lock pins no codetracer.el: $(cat "${scratch}/12.log")"
+[ "$(count "${editor_runs}")" = "${before}" ] || fail "12: the runner ran with an unpinned plugin"
+write_lock
 
 if [ "${failures}" -ne 0 ]; then
 	echo "scenarios-sibling-pin-test: ${failures} check(s) failed" >&2
