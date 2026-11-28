@@ -354,6 +354,28 @@ suite "2026-11-04: the flow window is delivered once, on the event":
     session.store.moveTo(481, 97)
     check mock.sent("ct/load-flow") == 4
 
+  test "a flow the transport timed out is not retried at the same stop":
+    # The desktop's DAP transport gives up on a reply after 30 s, but a flow
+    # walk on a loaded host takes minutes and is still running: a retry would
+    # supersede it and start the walk again. The window it delivers later, on
+    # the event, is adopted.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(481, 97)
+    mock.clearReceivedCommands()
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spFlow})
+    loader.follow()
+    mock.settleDeferred(%*{"timedOut": true})  # `dap_backend`'s timeout
+    check loader.status[spFlow].val == plsFailed
+    session.store.moveTo(481, 97)              # the same stop, moved to again
+    check mock.sent("ct/load-flow") == 1
+    mock.emitEvent(flowEvent(flowWindowAnswer(481, 97)))
+    check session.flowVM.layoutWindows.val.len == 1
+    # A new stop loads as ever.
+    session.store.moveTo(500, 99)
+    check mock.sent("ct/load-flow") == 2
+
   test "the diff flow: the acknowledgement first, then the event":
     let mock = newMockBackendService(autoRespond = true)
     let session = newLoaderSession(mock)

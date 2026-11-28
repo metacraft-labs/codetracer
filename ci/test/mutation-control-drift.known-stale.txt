@@ -314,7 +314,7 @@ src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/u
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat51b_pty.nim	76cf4b642edb03f7e49a64a6be915d8118fd62cb1c2165920c94edfb5baf3ff0	aa262206e487de87f53b45be7499c15abb3285b2f544434c32b2a846fe1f6205
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	9eaf8754a0eade9bc628c1532aa3f4045c1d21e1021313d5bd9378c5e8816281	a61d87c74a222b2ee626aa2e190a4f71781ea8dc0b0a313ddd630666688fb40a
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	scripts/plat61-capture-electron.sh	ddf8eb29ee05d8338a6ae75d6b760fd8e97e93b9d305e91b23edec85ebc78f31	29ffb9b9c2b989f03e4c56fdcc77ede40448ee3c85ed688dcab66897d59a93c6
-src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	7f086dab1c39ed2e1e50ab8a8c91adedd491891eff5fc9ec59ae05927c2a6f4d
+src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	9994d9adf205da2eb609108695085eca0c28e50b25af6892927861e047269f99
 # The Agent Harbor session timeline's story hosts (`feat(agent-harbor): the session activity timeline in every story host`)
 # moved test_plat64_reachability.nim: the timeline's four press operations count as offered.
 # Re-grade the plat64 arms whose needles sit in it.
@@ -921,9 +921,9 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/fronten
 # 186829bac7e (ci: run the image-diff consumers against a library change) moved the justfile; plat17-wasm owes a re-grade.
 # The stop loader retries a failed flow when a move is reported at the stop it is already at
 # (stop_loader.nim, replay_data_store.nim stopReported, test_stop_loader.nim), unledgered.
-src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	df815fc62c63992153687b124a64b0db4a76da78a48f1a4444917aad8cb7b44a
+src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	5ae3b32a7f7e2e0d7ebe7de7ff9a4e02f1cc5a8a9b44440fdd321fa6a47ea2db	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	df815fc62c63992153687b124a64b0db4a76da78a48f1a4444917aad8cb7b44a
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
 src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	f87ba53fdb97a68ab6b0b98d07619c4633ccc66b2b0caba71eff82610e29663f	94a6d3e896729171098ec58fd26fff84f780a3fee1ac2d2463f5717844856ec3
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/views/list_scrubber_dom.nim	586759be9758b374ae9cd35e26cf90484f399fef18d5816aee1bead2bd489413	60af71d936d4487f76b3ffa4e1f702db0dcb87fb0ddd9b2caf3bb2f8eaf88533
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	2ee0d4b9eb4252dcd36fda3576877473337cceeef7859de978e8941298caeb6e
@@ -957,3 +957,11 @@ src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	13635a87198d724b9dc57d78bce0e36946c0b72d9164ebab877043de384aac35
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	13635a87198d724b9dc57d78bce0e36946c0b72d9164ebab877043de384aac35
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/event_log_vm.nim	a19a17e584c8c0d3eb05e17ee76f0a3fd25bc5fa33f0ed87bfd6cd5b59b3c853	1194512885ee06a3bbb0e6a23e12ad47d87b4517787459c9c5b376b0ea7d3ab2
+# A flow the transport timed out is not retried at the same stop (flow_vm.nim, dap.nim,
+# dap_backend.nim, stop_loader.nim, test_stop_loader.nim), unledgered.
+src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	32de153acb3979afe1b72f85835434f87730a0b0c065aaaa74b6569145f37867	de995c8d010614ed396c50b42fc87e401dc0eaf9f808c4e9ce99fdbca0ce7c4e
+src/frontend/tui/tests/plat42-surface-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	32de153acb3979afe1b72f85835434f87730a0b0c065aaaa74b6569145f37867	de995c8d010614ed396c50b42fc87e401dc0eaf9f808c4e9ce99fdbca0ce7c4e
+src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	df815fc62c63992153687b124a64b0db4a76da78a48f1a4444917aad8cb7b44a	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
+src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	32de153acb3979afe1b72f85835434f87730a0b0c065aaaa74b6569145f37867	de995c8d010614ed396c50b42fc87e401dc0eaf9f808c4e9ce99fdbca0ce7c4e
+src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_stop_loader.nim	9c08ee088cd9ef63cb4e3dab0cbab4c3ccf180052a061ca5e781ef0a770bca00	6981677664494c0031fa40c0286a4e9724a1ba9658fd8a5cbdd0f4d499a30d2e
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/dap.nim	04c62b2afc836d3cd871970f23f169119f6fdf53216469d8a9a7aebb44ab31c8	46dcf9297ac8962871b95b4463c0f92a97fcdaf95bd2f86b5ed0c358b46ce657
