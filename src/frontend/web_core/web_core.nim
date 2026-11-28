@@ -192,6 +192,13 @@ proc mountPanes() =
   if not s.eventLogVM.isNil:
     s.eventLogVM.followStop()
     watchEventLogColumns(s.eventLogVM)
+    # A marker's boundary chip whose counterpart is in another recording
+    # makes that recording the active one (`EventLogVM.jumpToCounterpart`).
+    # The process tree and its routing are the page's, so the switch goes to
+    # the page, which rotates the tab's session and its routing at once,
+    # before the chip's `ct/goto-ticks` leaves (`ui/panel_host.shellAction`).
+    s.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
+      hostActionRaw(cstring($(%*{"switchProcess": recordingId})))
   for m in pendingMirror:
     applyShellMirror(m)
   pendingMirror = @[]

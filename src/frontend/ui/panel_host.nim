@@ -484,7 +484,10 @@ when defined(ctWasmPanes):
     ##     tab's StateVM bridge (`ui/state.createSessionOriginChainVM`);
     ##   `scratchpad` — a value for the Scratchpad, as the shell's own panes
     ##     send one (`addToScratchpadHook`);
-    ##   `eventLogColumns` — the columns the core's Event Log pane changed.
+    ##   `eventLogColumns` — the columns the core's Event Log pane changed;
+    ##   `switchProcess` — a recording to make the tab's active one, from a
+    ##     marker chip whose counterpart is there (`EventLogVM.jumpToCounterpart`),
+    ##     as a click in the process tree does.
     let j = try: parseJson($json) except CatchableError: newJObject()
     let session =
       if sessionObj.isNil or sessionObj.isUndefined: shownSession
@@ -496,6 +499,8 @@ when defined(ctWasmPanes):
       session.stateVM.onShowOriginProc(o{"expression"}.getStr,
         vm_types.Location(file: o{"file"}.getStr, line: o{"line"}.getInt,
                           column: o{"column"}.getInt))
+    if j.hasKey("switchProcess") and not session.isNil:
+      session.onSwitchProcess(j["switchProcess"].getStr)
     if j.hasKey("scratchpad"):
       let v = j["scratchpad"]
       addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr)
