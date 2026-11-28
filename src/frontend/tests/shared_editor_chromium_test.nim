@@ -140,7 +140,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 184
+  ExpectedChecks = 188
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1193,6 +1193,56 @@ proc caseHorizontalRangeAsMonaco() {.async.} =
     "a 100 px wheel notch moves Monaco's " & $monacoStep & " px (" & $ed.scrollLeft & ")"
   endCase("the horizontal range is Monaco's, scrollBeyondLastColumn included")
 
+
+proc spyLayoutReads(log: JsObject; ed: JsObject) {.importjs: """((log, ed) => {
+    log.restore = [];
+    for (const [proto, name] of [[Element.prototype, 'getBoundingClientRect'],
+                                 [Element.prototype, 'getClientRects'],
+                                 [Range.prototype, 'getBoundingClientRect'],
+                                 [Range.prototype, 'getClientRects']]) {
+      const orig = proto[name];
+      proto[name] = function(...a) { log.phases.push(String(ed.renderPhase)); return orig.apply(this, a); };
+      log.restore.push(() => { proto[name] = orig; });
+    }
+  })(#, #)""".}
+proc unspyLayoutReads(log: JsObject) {.importjs: "#.restore.forEach((f) => f())".}
+proc phasesWith(log: JsObject; phase: cstring): int {.importjs:
+  "#.phases.filter((p) => p === #).length".}
+
+proc caseJumpLaysOutOnce() {.async.} =
+  beginCase()
+  # A jump's frame lays the view out once: `render` writes the lines, reads
+  # every x it needs (the caret's, for the text area, among them) and then
+  # writes what it measured. A layout read after that last write (the text
+  # area's x, read in `updateTextarea`, did this) makes the browser lay the
+  # whole new viewport out again inside the frame: ~200 ms of a jump's
+  # mount on a loaded host. Counted, not timed: every layout read in the
+  # frame is logged with the render phase it happened in.
+  var lines: seq[string] = @[]
+  for i in 1 .. 400: lines.add "  value_" & $i & " = compute(" & $i & ")"
+  let ed = fresh(lines.join("\n"))
+  let f = facadeOf(ed)
+  await settle()
+  discard f.setPosition(js{lineNumber: 1, column: 1})
+  await settle()
+  let log = js{phases: newJsArray()}
+  spyLayoutReads(log, toJs(ed))
+  discard f.setPosition(js{lineNumber: 300, column: 9})
+  discard f.revealLineInCenter(300)
+  ed.render()
+  unspyLayoutReads(log)
+  echo "    jump: layout reads by phase: read " & $phasesWith(log, "read") &
+    ", write-measured " & $phasesWith(log, "write-measured") &
+    ", write " & $phasesWith(log, "write")
+  ck phasesWith(log, "read") >= 1, "the read phase measured the caret's line"
+  ck phasesWith(log, "write-measured") == 0,
+    "no layout read after the frame's last write"
+  ck phasesWith(log, "write") == 0, "no layout read while the lines are written"
+  ck ed.textarea.style.top.to(cstring) != cstring"" and
+     ed.textarea.style.left.to(cstring) != cstring"",
+    "the text area still sits at the caret"
+  endCase("a jump's frame reads the layout once, between its writes")
+
 proc caseRevealsAsMonaco() {.async.} =
   beginCase()
   # The editor API's reveals put the view where Monaco 0.54's
@@ -1403,6 +1453,7 @@ proc main() {.async.} =
   await guarded(caseRevealsAsMonaco, "caseRevealsAsMonaco")
   await guarded(caseContentHeightAsMonaco, "caseContentHeightAsMonaco")
   await guarded(caseHorizontalRangeAsMonaco, "caseHorizontalRangeAsMonaco")
+  await guarded(caseJumpLaysOutOnce, "caseJumpLaysOutOnce")
   await guarded(caseHugeFile, "caseHugeFile")
   beginCase()
   inc checks

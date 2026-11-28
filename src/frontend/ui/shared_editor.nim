@@ -244,6 +244,10 @@ type
     lastCaretLine: int
     hoverDeco: string
     renders*: int
+    renderPhase*: cstring
+      ## The phase of `render` running: "write", "read", "write-measured",
+      ## or "" between frames (a JS string, so a page can read it). A layout read outside "read" is a forced
+      ## layout; the browser suite counts them.
       ## How many frames were drawn (a suite reads it).
     find*: FindVM
       ## The editor's find session — the shared one the terminal and GPUI
@@ -844,7 +848,7 @@ proc overlayRect(parent: JsObject; cls: string; left, width: float) =
   el.setStyle("height", "100%")
   parent.appendChild(el)
 
-proc updateTextarea(ed: SharedEditor)
+proc updateTextarea(ed: SharedEditor; measuredX = NaN)
 
 proc render*(ed: SharedEditor) =
   ## Draw the viewport. Everything is rebuilt from the core's state; the
@@ -856,6 +860,7 @@ proc render*(ed: SharedEditor) =
   ## measurement.
   if ed.disposed or ed.root.isNil: return
   inc ed.renders
+  ed.renderPhase = cstring"write"
   ed.tokenDeadline = nowMs() + TokenBudgetMs
   ed.tokensBehind = false
   ed.ensureIndex()
@@ -979,6 +984,15 @@ proc render*(ed: SharedEditor) =
     ed.overlays.appendChild(ov)
     overlayRows[line1] = ov
   # ---- read: every x this frame needs, measured after one layout --------
+  ed.renderPhase = cstring"read"
+  # The text area's x, at the caret, read here rather than after the last
+  # write, where reading it laid the whole viewport out a second time.
+  var textareaX = NaN
+  block:
+    let head = ed.primaryOffset
+    let l0 = ed.index.lineOfOffset(head)
+    if (l0 + 1) in lines:
+      textareaX = ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
   type Rect = tuple[line1: int; cls, title, marker: string; x0, x1: float]
   var rects: seq[Rect] = @[]
   for r in ed.doc.state.selection.ranges:
@@ -1074,6 +1088,7 @@ proc render*(ed: SharedEditor) =
       rects.add (l0 + 1, cls, "", "", ed.xOfByteCol(l0 + 1, m.a - ls),
                  ed.xOfByteCol(l0 + 1, min(m.b, le) - ls))
   # ---- write: the measured rectangles -----------------------------------
+  ed.renderPhase = cstring"write-measured"
   for r in rects:
     if not overlayRows.hasKey(r.line1): continue
     let ov = overlayRows[r.line1]
@@ -1158,7 +1173,7 @@ proc render*(ed: SharedEditor) =
   else:
     ed.vbar.setStyle("display", "none")
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
-  ed.updateTextarea()
+  ed.updateTextarea(textareaX)
   ed.root.setAttr("data-ct-caret", cstring($(caretLine0 + 1)))
   ed.root.setAttr("data-ct-lines", cstring($ed.index.lineCount))
   ed.root.setAttr("data-ct-scroll-top", cstring($ed.scrollTop))
@@ -1177,17 +1192,19 @@ proc render*(ed: SharedEditor) =
     queueRender(proc() =
       if not ed.disposed: ed.fire("contentSize", ev))
   if ed.tokensBehind: ed.tokenizeInBackground()
+  ed.renderPhase = cstring""
   ed.fire("render", jsNew())
 
 # ---------------------------------------------------------------------------
 # The text area: input, composition and the screen reader's view
 # ---------------------------------------------------------------------------
 
-proc updateTextarea(ed: SharedEditor) =
+proc updateTextarea(ed: SharedEditor; measuredX = NaN) =
   ## The hidden text area holds the caret's line — what a screen reader reads
   ## for the line and the caret, as Monaco's does — with its own caret at the
   ## caret's column, and sits at the caret so the IME's candidate window
-  ## opens there.
+  ## opens there. `render` passes the caret's x from its read phase; called
+  ## between frames, it measures.
   if ed.textarea.isNil or ed.composing: return
   let head = ed.primaryOffset
   let l0 = ed.index.lineOfOffset(head)
@@ -1211,7 +1228,8 @@ proc updateTextarea(ed: SharedEditor) =
     " of " & $ed.index.lineCount & ", column " & $(col16 + 1)))
   ed.textarea.setAttr("aria-readonly", cstring(if ed.readOnly: "true" else: "false"))
   if (l0 + 1) in ed.visible:
-    let x = ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
+    let x = if measuredX.isNaN: ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
+            else: measuredX
     let top = ed.topForLine(l0 + 1) - ed.scrollTop
     ed.textarea.setStyle("top", cstring($top & "px"))
     ed.textarea.setStyle("left", cstring($(ed.gutterPx.float + x - ed.scrollLeft.float) & "px"))
