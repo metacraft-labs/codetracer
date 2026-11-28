@@ -165,9 +165,19 @@ proc closeAgentSessionTab*(id: string) =
   discard strip.close(id)
   changed()
 
+proc afterThisEvent(action: proc()) {.importjs: "setTimeout(#, 0)".}
+  ## Runs `action` once the event being dispatched has finished propagating.
+
 proc openAgentHarborSessionList*(x, y: int) =
   ## The session list, as a menu at (`x`, `y`): choosing a session opens its
   ## tab and shows it.
+  ##
+  ## The item opens it on a left click, unlike the right-click menus that
+  ## share `showContextMenu`, and `showContextMenu` closes its menu on the
+  ## next `click` anywhere in the document. Shown from inside the item's own
+  ## click, the menu was closed by that same click as it bubbled to the
+  ## document, before it was ever drawn; so it is shown once the press has
+  ## finished propagating.
   if strip.isNil: return
   var items: seq[ContextMenuItem]
   for entry in sessionsMenuOf(strip).entries:
@@ -177,4 +187,4 @@ proc openAgentHarborSessionList*(x, y: int) =
       handler: proc(ev: kdom.Event) =
         if id.len > 0 and strip.openSession(id):
           showAgentSession(id))
-  showContextMenu(items, x, y)
+  afterThisEvent(proc() = showContextMenu(items, x, y))
