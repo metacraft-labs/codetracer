@@ -11,9 +11,9 @@
 ##     input's value, read and cleared on submit;
 ##   * `attachNativeListScrubber` (`views/list_scrubber_native`): the list
 ##     panes' scrubbers, placed by `refreshScrubbers` once laid out;
-##   * `attachNativeLayoutPass`, `layoutBoxOf` and `charPxOf`
-##     (`views/table_fit_native`): the table panes' fit, run by
-##     `runLayoutPasses` once laid out, from zgui's layout.
+##   * `attachNativeLayoutPass`, `layoutBoxOf`, `charPxOf` and `textOfNode`
+##     (`views/table_fit_native`): the table panes' fit and their cut cells,
+##     run by `runLayoutPasses` once laid out, from zgui's layout.
 ##
 ## The host runs both post-layout hooks after a frame is laid out:
 ## `runLayoutPasses` first (it changes the layout, so settle again), then
@@ -103,33 +103,89 @@ proc layoutBoxOf*(r: ZguiRenderer; n: ZguiNode): Box =
   (float(b.x) / layoutScale, float(b.y) / layoutScale,
    float(b.w) / layoutScale, float(b.h) / layoutScale)
 
+var advanceOfClass: seq[tuple[class: string, px: float]]
+  ## This pass's character advance per text block class (`charPxOf`).
+
+proc textBlockOf(n: ZguiNode): (bool, int) =
+  ## Whether `n` is an element holding exactly one text node, and that
+  ## node's characters.
+  if n.childCount != 1: return (false, 0)
+  let child = n.nthChild(0)
+  if child.childCount != 0: return (false, 0)
+  let runes = child.textContent.runeLen
+  (runes > 0 and n.getAttribute("class").len > 0, runes)
+
+proc firstTextBlock(n: ZguiNode): ZguiNode =
+  ## The first element at or under `n` (document order) holding exactly one
+  ## text node and laid out with a width.
+  let (isBlock, _) = textBlockOf(n)
+  if isBlock and borderBox(n).ok and borderBox(n).w > 0: return n
+  for i in 0 ..< n.childCount:
+    let found = firstTextBlock(n.nthChild(i))
+    if not found.isNil: return found
+
+proc collectTextBlocks(n: ZguiNode; class: string;
+                       found: var seq[tuple[runes: int, w: float]]) =
+  if n.getAttribute("class") == class:
+    let (isBlock, runes) = textBlockOf(n)
+    let b = borderBox(n)
+    if isBlock and b.ok and b.w > 0:
+      found.add (runes, float(b.w) / layoutScale)
+  for i in 0 ..< n.childCount:
+    collectTextBlocks(n.nthChild(i), class, found)
+
 proc charPxOf*(r: ZguiRenderer; n: ZguiNode): float =
-  ## One character of `n`'s font in CSS pixels: the width of the first laid
-  ## out text run in `n` over its characters (the browser measures ten `0`s;
-  ## the panes' fonts are monospace, so any run gives the advance).
-  var stack = @[n]
-  while stack.len > 0:
-    let node = stack.pop()
-    var child = r.firstChild(node)
-    var children: seq[ZguiNode]
-    while not child.isNil:
-      children.add child
-      child = r.nextSibling(child)
-    for i in countdown(children.high, 0):
-      stack.add children[i]
-    if node != n and node.childCount == 0:
-      let text = node.textContent
-      let runes = text.runeLen
-      let b = borderBox(node)
-      if runes > 0 and b.ok and b.w > 0:
-        return float(b.w) / layoutScale / float(runes)
-  8.0
+  ## One character of `n`'s font in CSS pixels, as the browser measures ten
+  ## `0`s in it. zgui lays out no box for a text node, and has no text
+  ## metrics to ask, so it is read off the text BLOCKS of the pane: the
+  ## first element under `n` that holds only text, and the others of its
+  ## class around it. Two of them with different lengths give the advance
+  ## exactly for the panes' monospace code font, whatever padding the class
+  ## adds: `(w₂ − w₁) / (n₂ − n₁)`. The two shortest are taken (the least
+  ## likely to be cut). With no second length, the block's width over its
+  ## characters; with no block, the browser's 8 px fallback.
+  let blk = firstTextBlock(n)
+  if blk.isNil: return 8.0
+  let class = blk.getAttribute("class")
+  for (c, px) in advanceOfClass:
+    if c == class: return px
+  # The pane: the nearest ancestor holding another block of the class.
+  var scope = blk
+  var found: seq[tuple[runes: int, w: float]]
+  while true:
+    let up = r.parentNode(scope)
+    if up.isNil: break
+    scope = up
+    found.setLen(0)
+    collectTextBlocks(scope, class, found)
+    var varied = false
+    for f in found:
+      if f.runes != found[0].runes: varied = true
+    if varied: break
+  var a, b = -1
+  for i, f in found:
+    if a < 0 or f.runes < found[a].runes: a = i
+  for i, f in found:
+    if f.runes != found[a].runes and (b < 0 or f.runes < found[b].runes): b = i
+  result =
+    if a >= 0 and b >= 0:
+      (found[b].w - found[a].w) / float(found[b].runes - found[a].runes)
+    else:
+      let (_, runes) = textBlockOf(blk)
+      float(borderBox(blk).w) / layoutScale / float(max(1, runes))
+  if result <= 0.0: result = 8.0
+  advanceOfClass.add (class, result)
+
+proc textOfNode*(r: ZguiRenderer; n: ZguiNode): string =
+  ## The node's text content, as the DOM's `textContent`.
+  n.textContent
 
 proc runLayoutPasses*(scale: float) =
   ## Runs every attached pass over the laid-out boxes (`scale` device pixels
   ## per CSS pixel). A pass changes the layout, so the host settles after
   ## it, and runs the passes again until they write what they read.
   layoutScale = scale
+  advanceOfClass.setLen(0)
   var live: seq[tuple[owner: ZguiNode, pass: proc()]]
   for p in layoutPasses:
     if p.owner.isLive: live.add p

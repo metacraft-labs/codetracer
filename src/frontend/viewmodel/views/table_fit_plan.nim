@@ -15,13 +15,17 @@
 ##   * the State pane: each value row's fixed parts, value and character
 ##     width (`StateRowGeometry`) give its fit (`planStateFit`);
 ##   * either pane's scroller: the mode it carries (`data-ct-fit`) and how
-##     wide its rows are laid out (`CallTraceFitPlan.layoutPx`).
+##     wide its rows are laid out (`CallTraceFitPlan.layoutPx`);
+##   * a table cell (Part B, §5.1): whether its drawn text is cut at its
+##     width, so it is marked `data-ct-cut` and drawn with its `…`
+##     (`cellIsCut`, the decision `views/table_overflow_dom.fitPass` makes).
 ##
 ## Pure; C and JavaScript backends.
 
 import std/math
 
 import ../viewmodels/table_fit
+from ../viewmodels/table_overflow import fitCell
 
 export table_fit
 
@@ -37,6 +41,12 @@ const
     ## PANEL_SCROLLBAR_SIZE): not room for text.
   FallbackCharPx* = 8.0
     ## A character's width when none was measured (the browser's fallback).
+  TableCellAttribute* = "data-ct-cell"
+    ## `<pane>|<key>|<column>` on a table cell (`views/table_overflow_dom`).
+  TableTextAttribute* = "data-ct-text"
+    ## The text a cell draws, when it is not its own text content.
+  TableCutAttribute* = "data-ct-cut"
+    ## On a cell drawn cut: its column (HO-8); the stylesheet draws its `…`.
 
 type
   CallRowGeometry* = object
@@ -118,3 +128,25 @@ func rowAdvancePx*(tops: openArray[float]; firstHeight: float): float =
   of 0: 0.0
   of 1: firstHeight
   else: (tops[^1] - tops[0]) / float(tops.len - 1)
+
+func cellsIn*(widthPx, charPx: float): int =
+  ## How many characters of its font a cell `widthPx` wide holds: its
+  ## FRACTIONAL width over one character's (a text that exactly fits is not
+  ## cut by a rounded pixel), as `table_overflow_dom.cellsOf` counts them.
+  max(0, int(floor((widthPx + 0.5) / max(1.0, charPx))))
+
+func cellColumn*(cellKey: string): string =
+  ## The column of a `<pane>|<key>|<column>` cell key — its third
+  ## `|`-separated part, as the browser splits it — or "" when malformed.
+  var bars = 0
+  for c in cellKey:
+    if c == '|':
+      inc bars
+      if bars == 3: break
+    elif bars == 2:
+      result.add c
+
+proc cellIsCut*(drawn: string; widthPx, charPx: float): bool =
+  ## §5.1: whether a cell drawing `drawn` in `widthPx` is cut — the shared
+  ## fit's verdict (`table_overflow.fitCell`), cut at its end.
+  fitCell(drawn, cellsIn(widthPx, charPx)).truncated

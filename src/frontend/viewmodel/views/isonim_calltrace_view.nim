@@ -1021,8 +1021,10 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
         proc(): float = vm.rowHeightPx.val, "calltrace")
     # A native renderer whose host runs a pass after each layout and answers
     # for its layout (`views/table_fit_native`, e.g. `zgui_view_support`):
-    # the browser's fit (`table_fit_dom.attachCallTraceFit`) and its row
-    # advance (`remeasureCallRows`), from the laid-out rows.
+    # the browser's fit (`table_fit_dom.attachCallTraceFit`), its cut call
+    # boxes (`table_overflow_dom.attachTableOverflow`'s marks, whose `…` the
+    # stylesheet draws) and its row advance (`remeasureCallRows`), from the
+    # laid-out rows.
     mixin attachNativeLayoutPass
     when compiles(attachNativeLayoutPass(r, panel, proc() = discard)) and
         compiles(fitNativeCallTrace(r, scrollContainer, linesContainer)):
@@ -1030,6 +1032,7 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
       let lines = linesContainer
       attachNativeLayoutPass(r, panel, proc() =
         discard fitNativeCallTrace(r, scroller, lines)
+        discard markNativeCutCells(r, lines)
         let pitch = measureNativeRowAdvance(r, lines)
         if pitch > 0.0:
           vm.setRowHeightPx(pitch))

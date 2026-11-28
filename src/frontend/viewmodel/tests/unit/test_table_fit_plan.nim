@@ -12,7 +12,10 @@
 ##   * the State pane: the same three modes over `name: value` rows;
 ##   * the units: a character rounds to whole pixels and never below 1, the
 ##     viewport is the client width less the scrubber and never negative;
-##   * the rows' advance, averaged over the drawn rows.
+##   * the rows' advance, averaged over the drawn rows;
+##   * a cut cell (§5.1): the characters a width holds (fractional, so a text
+##     that exactly fits is not cut), the shared fit's verdict on its drawn
+##     text, and the column its key names.
 ##
 ## No mocks: pure values. Runs on the C and the JS backends.
 
@@ -27,7 +30,7 @@ template ck(cond: untyped) =
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 33
+const ExpectedAssertions = 44
 
 proc callRows(): seq[CallRowGeometry] =
   ## Two rows of the same call text, the second three levels deeper (8 px
@@ -112,6 +115,27 @@ suite "the units a front-end measures in":
     ck rowAdvancePx([40.0], 25.0) == 25.0
     ck rowAdvancePx([0.0, 25.0, 50.0], 25.0) == 25.0
     ck rowAdvancePx([0.0, 25.5, 51.0, 76.5], 25.0) == 25.5
+
+suite "a cut cell (§5.1), from its measured width":
+
+  test "the characters a width holds":
+    ck cellsIn(100.0, 10.0) == 10
+    ck cellsIn(99.6, 10.0) == 10
+    ck cellsIn(99.4, 10.0) == 9
+    ck cellsIn(-5.0, 10.0) == 0
+
+  test "cut when the drawn text does not fit, whole when it does":
+    ck not cellIsCut("0123456789", 100.0, 10.0)
+    ck cellIsCut("0123456789A", 100.0, 10.0)
+    ck cellIsCut("x", 0.0, 10.0)
+    ck not cellIsCut("", 0.0, 10.0)
+
+  test "the column of a cell key":
+    ck cellColumn("call-trace|12|call") == "call"
+    ck cellColumn("variables|a.b|value") == "value"
+    ck cellColumn("malformed") == ""
+
+suite "the end":
 
   test "the suite ran every assertion":
     check CHECKS == ExpectedAssertions

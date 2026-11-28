@@ -36,7 +36,7 @@ import ../../viewmodel/viewmodels/calltrace_vm
 import ../zgui_view_support
 
 var countedAssertions = 0
-const ExpectedAssertions = 34
+const ExpectedAssertions = 40
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -62,11 +62,12 @@ const CallRowsDoNotWrap = ".calltrace-call-line{white-space:nowrap}"
   ## depends on the widths the fit has just written, and the advance moves
   ## with every pass.
 
-proc mountStory(surface, title: string; css = storySurfaceCss):
+proc mountStory(surface, title: string; css = storySurfaceCss;
+                width = 1600.0'f32):
     tuple[host: ZguiNode, dispose: StoryDispose] =
   var host: ZguiNode
   var dispose: StoryDispose
-  openHeadless(1600, 1000, css, zrNowhere, proc(root: ZguiNode) =
+  openHeadless(width, 1000, css, zrNowhere, proc(root: ZguiNode) =
     let r = ZguiRenderer()
     let surfaceEl = createSurface(r, root, "panel", surface)
     host = createAppShell(r, surfaceEl, "panel", surface, title)
@@ -212,6 +213,60 @@ suite "a panel story mounted through ZguiRenderer":
       ck track.getAttribute("data-ct-scrub-current") == $current.get
       let mark = borderBox(firstWithClass(track, "ct-list-scrubber-mark"))
       ck mark.ok and mark.h > 0.0
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "a Calltrace call box cut at the pane is marked for its `…`":
+    # The browser marks a call box whose text does not fit `data-ct-cut`
+    # (`table_overflow_dom`), and the stylesheet draws its `…`; a native host
+    # marks it from its layout (`table_fit_native.markNativeCutCells`). A
+    # narrow pane cuts more rows than a wide one.
+    proc cutBoxes(width: float32): int =
+      let (host, dispose) = mountStory("calltrace", "Calltrace", width = width)
+      try:
+        for _ in 0 ..< 2:
+          runLayoutPasses(1.0)
+          discard settle()
+        var boxes: seq[ZguiNode]
+        allWithClass(host, "call-child-box", boxes)
+        for box in boxes:
+          if box.getAttribute("data-ct-cut") == "call": inc result
+      finally:
+        dispose()
+        closeHeadless()
+    let narrow = cutBoxes(420)
+    let wide = cutBoxes(1600)
+    ck narrow > 0
+    ck wide < narrow
+
+  test "the State pane's rows fit a wide pane":
+    let (host, dispose) = mountStory("state", "State")
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      let container = firstWithClass(host, "value-components-container")
+      let rows = container.nthChild(container.childCount - 1)
+      ck container.getAttribute("data-ct-fit") in ["fit", "shrink"]
+      ck borderBox(rows).w <= borderBox(container).w
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the State pane's rows SCROLL when a row's floor does not fit":
+    # §5.5.3: a row keeps its fixed parts and its value's first cells; a pane
+    # narrower than that scrolls sideways, its rows as wide as the floor.
+    let (host, dispose) = mountStory("state", "State", width = 60)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      let container = firstWithClass(host, "value-components-container")
+      let rows = container.nthChild(container.childCount - 1)
+      ck container.getAttribute("data-ct-fit") == "scroll"
+      checkpoint "rows " & $borderBox(rows).w & " in " & $borderBox(container).w
+      ck borderBox(rows).w > borderBox(container).w
     finally:
       dispose()
       closeHeadless()
