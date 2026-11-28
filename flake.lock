@@ -15917,7 +15917,7 @@
       },
       "locked": {
         "lastModified": 1795870157,
-        "narHash": "sha256-4APxPaq4eNBYAhVnMaeYRgUDghmz3U+vUkFqTrH8KwA=",
+        "narHash": "sha256-3SqLkwTRSFgPUTpd3Eml2Ac2pAE+8ihBf4sgwL+96MY=",
         "owner": "metacraft-labs",
         "repo": "codetracer-wasm-recorder",
         "rev": "833657712cf10ec38df896204ef19728402e5e7f",
