@@ -53,6 +53,7 @@ import ./layout/persistence
 import ./layout/project
 import ./theme/degradation
 import ./tui_app
+import ./agent_harbor_hooks   # CTF-M3: the host's Agent Harbor source
 import ./views/command_line
 import ./views/shell
 import ./views/focus_locator
@@ -6476,6 +6477,13 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
     # name) on the status line.
     discard rt.actOnVisual(VisualAct(kind: vaHistoryValueOrigin,
                                      index: int(target.index)), outcome)
+  of caOpenAgentHarborSession:
+    # CTF-M3: an entry of the Agent Harbor session list; the session's id is
+    # the entry's value, carried in `target.text`.
+    let why = if rt.app.agentHarbor.open.isNil: "no Agent Harbor server is followed"
+              else: rt.app.agentHarbor.open(target.text)
+    if why.len > 0: rt.note(why)
+    outcome.repaint = true
 
 proc routeOverlayMouse(rt: TuiRuntime; event: MouseEvent;
                        outcome: var RuntimeOutcome): bool =
@@ -7717,6 +7725,11 @@ proc closeWelcomeTabAt*(rt: TuiRuntime; index: int;
                         outcome: var RuntimeOutcome) =
   if index < 0 or index >= rt.app.welcomeTabs.tabs.len:
     return
+  let closing = rt.app.welcomeTabs.tabs[index]
+  if closing.kind == wtkAgentSession and not rt.app.agentHarbor.close.isNil:
+    # CTF-M3: the session goes back to the Agent Harbor session list; it is
+    # not stopped (only its tab closes).
+    discard rt.app.agentHarbor.close(closing.agentSessionId)
   let wasShownFolder = rt.app.welcomeTabs.active == index and
                        rt.app.welcomeTabs.tabs[index].kind == wtkFolder
   rt.app.welcomeTabs.closeWelcomeTab(index)
@@ -7725,6 +7738,52 @@ proc closeWelcomeTabAt*(rt: TuiRuntime; index: int;
   if wasShownFolder:
     rt.setProductMode(pmDebug, outcome)
   outcome.repaint = true
+
+proc openAgentSessionTab*(rt: TuiRuntime; id, title, tooltip: string;
+                          outcome: var RuntimeOutcome) =
+  ## CTF-M3 (manager decision D88): shows Agent Harbor session `id`'s tab,
+  ## adding it at the end of the strip when it has none. Kept with the
+  ## welcome tabs, each of which has its `welcomes` entry (an agent tab's is
+  ## never shown: `shownWelcome` answers only for a welcome tab).
+  let wasFolder = rt.app.welcomeTabs.welcomeShown and
+                  rt.app.welcomeTabs.shownTab.kind == wtkFolder
+  let before = rt.app.welcomeTabs.tabs.len
+  discard rt.app.welcomeTabs.openAgentSessionTab(id, title, tooltip)
+  if rt.app.welcomeTabs.tabs.len > before:
+    rt.app.welcomes.add newNativeWelcome(@[], @[])
+  if wasFolder:
+    rt.setProductMode(pmDebug, outcome)
+  outcome.repaint = true
+
+proc syncAgentSessionTabs*(rt: TuiRuntime; opened: openArray[AgentTabInfo];
+                           outcome: var RuntimeOutcome) =
+  ## CTF-M3: keeps the Agent Harbor tabs in step with the opened sessions
+  ## (the Agent Harbor strip is the one authority): a tab whose session is
+  ## not among them closes, through `closeWelcomeTabAt` so the welcome
+  ## entries stay aligned, and the others take their current title and
+  ## tooltip.
+  var i = 0
+  while i < rt.app.welcomeTabs.tabs.len:
+    let tab = rt.app.welcomeTabs.tabs[i]
+    if tab.kind != wtkAgentSession:
+      inc i
+      continue
+    var found = -1
+    for j, info in opened:
+      if info.id == tab.agentSessionId: found = j
+    if found < 0:
+      # Not through the close hook: the session already left the strip.
+      let hooks = rt.app.agentHarbor
+      rt.app.agentHarbor.close = nil
+      rt.closeWelcomeTabAt(i, outcome)
+      rt.app.agentHarbor = hooks
+      continue
+    if tab.agentTitle != opened[found].title or
+       tab.agentTooltip != opened[found].tooltip:
+      rt.app.welcomeTabs.tabs[i].agentTitle = opened[found].title
+      rt.app.welcomeTabs.tabs[i].agentTooltip = opened[found].tooltip
+      outcome.repaint = true
+    inc i
 
 proc routeWelcomeKey(rt: TuiRuntime; token: string;
                      outcome: var RuntimeOutcome): bool =
@@ -8484,7 +8543,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
   rt.topBarPressConsumed = true
   outcome.repaint = true
   let hit = lay.topBarHitAt(event.col, rt.app.shell.stripTabsOf(
-    rt.app.welcomeTabs))
+    rt.app.welcomeTabs, rt.app.editorTabTitle))
   # Each element of the bar is pressed through the router (Input-Routing §5.1):
   # a pointer row for the press decides first (a user's `keybindings.json`, the
   # base's session-tab row), else the element's own operation runs by name.
@@ -8522,6 +8581,8 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
     press(ekButton, "session-tabs.close-tab", hit.index)
   of thTabAdd:
     press(ekButton, "session-tabs.new")
+  of thAgentHarbor:
+    press(ekButton, "agent-harbor.sessions")
   of thTabMore:
     rt.app.tabScroll = max(0, rt.app.tabScroll + hit.index)
   of thNone:
@@ -10007,16 +10068,24 @@ proc buildOperationTables(rt: TuiRuntime) =
     # A click on a session tab switches to it; the switch is on the screen,
     # so nothing is echoed (PLAT-49 part B). PLAT-51: a welcome tab (or a
     # folder it became) is shown the same way.
-    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, int(c.target.index))
-    if at.isWelcome: rt.showWelcomeTab(at.welcomeIndex, outcome)
+    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, int(c.target.index),
+                                     rt.app.editorTabTitle)
+    if at.isEditor:
+      # D91: back to the editor; the Agent Harbor tabs stay open.
+      rt.app.welcomeTabs.active = -1
+      outcome.repaint = true
+    elif at.isWelcome: rt.showWelcomeTab(at.welcomeIndex, outcome)
     else: rt.showSessionTab(at.sessionIndex, outcome)
   onTarget("session-tabs.close-tab"):
     # PLAT-49 part B: the tab's close control — the desktop's
     # `.session-tab-close` (Multi-Window-Tab-Management.md, rule 4: "Closing
     # a tab stops its backend and removes it"). The HOST closes a session it
     # opened — its engine with it (`sessionCloser`).
-    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, int(c.target.index))
-    if at.isWelcome:
+    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, int(c.target.index),
+                                     rt.app.editorTabTitle)
+    if at.isEditor:
+      discard   # D91: the editor's tab is never closed
+    elif at.isWelcome:
       rt.closeWelcomeTabAt(at.welcomeIndex, outcome)
       rt.app.hoveredTab = -1
     else:
@@ -10025,6 +10094,22 @@ proc buildOperationTables(rt: TuiRuntime) =
         else: rt.app.shell.closeTab(at.sessionIndex)
       if closed:
         rt.app.hoveredTab = -1
+  onTarget("agent-harbor.sessions"):
+    # CTF-M3: the top bar's Agent Harbor item (and the palette's "Agent
+    # Harbor: Sessions") opens the session list under the item.
+    if not rt.app.agentHarbor.installed:
+      rt.note("no Agent Harbor server is followed")
+    else:
+      var col = 0
+      for seg in shellScreenOf(rt).topBarLayout.segments:
+        if seg.part == tpAgentHarbor: col = seg.col
+      rt.openContextMenu(rt.app.agentHarbor.menu(), 1, col, outcome)
+  onTarget("agent-harbor.open-session"):
+    # CTF-M3: a session list entry opens that session as a tab.
+    let why = if rt.app.agentHarbor.open.isNil: "no Agent Harbor server is followed"
+              else: rt.app.agentHarbor.open(c.target.text)
+    if why.len > 0: rt.note(why)
+    outcome.repaint = true
   onTarget("session-tabs.new"):
     # PLAT-51 deliverable 8 (Multi-Window-Tab-Management.md rule 3): the
     # strip's "+" opens a new tab showing the WELCOME SCREEN, as the
@@ -11681,7 +11766,8 @@ proc pointerTargetAt(rt: TuiRuntime; event: MouseEvent): HitTarget =
     let model = rt.app.shellModel(rt.width, rt.height).topBar
     let hit = shellScreenOf(rt).topBarLayout.topBarHitAt(c, model.tabs)
     return case hit.kind
-           of thMenuButton, thTabClose, thTabAdd, thTabMore: paneTarget(hkControl)
+           of thMenuButton, thTabClose, thTabAdd, thTabMore, thAgentHarbor:
+             paneTarget(hkControl)
            of thControl:
              HitTarget(kind: hkControl,
                        disabled: not (hit.index < model.controlsEnabled.len and

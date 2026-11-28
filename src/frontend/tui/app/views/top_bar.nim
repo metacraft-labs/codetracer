@@ -79,6 +79,8 @@ type
     tpTabMore = "tab-more"
     tpTabAdd = "tab-add"
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
+    tpAgentHarbor = "agent-harbor"
+      ## CTF-M3: `[N Agent Harbor sessions]`, which opens the session list.
     tpHeader = "header"
     tpBadge = "badge"
 
@@ -145,6 +147,12 @@ type
       ## The pointer is on the "+": its tooltip (`NewSessionTabTitle`).
     tabs*: seq[SessionTabView]
     tabScroll*: int
+    agentHarborItem*: string
+      ## CTF-M3: the Agent Harbor item's text, drawn after the strip's "+";
+      ## "" draws nothing.
+    agentHarborItemShort*: string
+      ## Its short form, drawn when the full text has no room; the item is
+      ## the way to the session list, so it gives up words, not its place.
     header*: HeaderModel
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour DECSCUSR
@@ -160,6 +168,9 @@ type
     effectiveIcons*: IconsMode
     shownControls*: seq[int]
     tabFirst*: int
+    agentHarborText*: string
+      ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
+      ## short form), "" when it has none.
 
   DropdownRow* = object
     ## One row of a dropdown: an item (its index in the level's folder), or a
@@ -174,7 +185,7 @@ type
 
   TopBarHitKind* = enum
     thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
-    thTabAdd, thStop, thEditCommand
+    thTabAdd, thStop, thEditCommand, thAgentHarbor
 
   TopBarHit* = object
     kind*: TopBarHitKind
@@ -455,7 +466,12 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   # 6. The session tabs, only when there are several.
   var tabSegs: seq[TopBarSegment] = @[]
   var tabsW = 0
-  if m.tabs.len >= 2:
+  var holdsAgentTab = false
+  for t in m.tabs:
+    if t.agentSession: holdsAgentTab = true
+  # CTF-M3: an opened Agent Harbor session's tab is drawn even alone, so its
+  # title and its close control are on screen.
+  if m.tabs.len >= 2 or holdsAgentTab:
     var widths: seq[int] = @[]
     var active = 0
     for i, t in m.tabs:
@@ -491,6 +507,17 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   var addW = 0
   if m.canAddTab and take(NewSessionTabCells + 1):
     addW = NewSessionTabCells
+  # 6c. CTF-M3: the Agent Harbor item, after the "+", when there is room for
+  # all of it (a clipped count would misstate it).
+  var ahW = 0
+  var ahText = ""
+  for text in [m.agentHarborItem, m.agentHarborItemShort]:
+    let cells = textCells(text)
+    if cells > 0 and take(cells + 1):
+      ahW = cells
+      ahText = text
+      break
+  result.agentHarborText = ahText
   # 7. The header's fuller detail, with what is left.
   if headerW > 0:
     let room = headerW + (avail - used)
@@ -546,6 +573,8 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       after += tabsW + 1
     if addW > 0:
       after += addW + 1
+    if ahW > 0:
+      after += ahW + 1
     let rightLimit =
       (if headerW > 0: width - badgeW - 1 - headerW else: width - badgeW) - 1
     let latest = rightLimit - after - omniW
@@ -564,6 +593,9 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   if addW > 0:
     result.segments.add TopBarSegment(part: tpTabAdd, col: col, width: addW)
     col += addW + 1
+  if ahW > 0:
+    result.segments.add TopBarSegment(part: tpAgentHarbor, col: col, width: ahW)
+    col += ahW + 1
   if headerW > 0:
     let hcol = width - badgeW - 1 - headerW
     result.segments.add TopBarSegment(part: tpHeader, col: max(col, hcol),
@@ -811,6 +843,9 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
               CellStyle(role: (if m.hoveredTabAdd: srTabActive
                                else: srChromeText),
                         bold: m.hoveredTabAdd))
+    of tpAgentHarbor:
+      g.paint(0, s.col, fitCells(lay.agentHarborText, s.width),
+              CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
     of tpHeader:
       g.paint(0, s.col, fitCells(m.headerTextOf(lay), s.width))
     of tpBadge:
@@ -1105,6 +1140,7 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
         return TopBarHit(kind: thTab, index: s.index)
       of tpTabMore: return TopBarHit(kind: thTabMore, index: s.index)
       of tpTabAdd: return TopBarHit(kind: thTabAdd)
+      of tpAgentHarbor: return TopBarHit(kind: thAgentHarbor)
       else: return TopBarHit(kind: thNone)
   TopBarHit(kind: thNone)
 

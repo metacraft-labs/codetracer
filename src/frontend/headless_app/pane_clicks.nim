@@ -175,6 +175,10 @@ type
       ## source, or closed. Offered only by a front-end that draws the Macro
       ## Expansion pane (`editorTextContextMenu`'s `macroExpansion`).
     caPixelShowValueOrigin = "pixel-show-value-origin"
+    caOpenAgentHarborSession = "open-agent-harbor-session"
+      ## CTF-M3: an entry of the Agent Harbor session list (the top bar's
+      ## `[N Agent Harbor sessions]` menu): opens that session as a tab; the
+      ## entry carries the session's id as its value.
       ## A Pixel History entry's "Show value origin" (K76): the origin chain
       ## of the recorded value the colour that draw wrote came from, or the
       ## refusal by name (`pixel_history_vm.valueOriginOf`); the entry is
@@ -210,6 +214,9 @@ type
       ## PLAT-62: a row of the Constraints pane (K68).
     cmkPixelHistoryEntry = "pixel-history-entry"
       ## A Pixel History entry, one draw call that wrote the pixel (K76).
+    cmkAgentHarborSessions = "agent-harbor-sessions"
+      ## CTF-M3: the Agent Harbor session list, opened from the top bar's
+      ## item: every listed session without a tab.
 
   ContextMenuEntry* = object
     label*: string
@@ -330,7 +337,8 @@ const ContextActionOperations*: array[ContextAction, string] = [
     caTraceConstant: "editor.trace-constant-at-cursor",
     caTraceEval: "editor.trace-eval",
     caToggleMacroExpansion: "editor.toggle-macro-expansion",
-    caPixelShowValueOrigin: "pixel-history.show-value-origin"]
+    caPixelShowValueOrigin: "pixel-history.show-value-origin",
+    caOpenAgentHarborSession: "agent-harbor.open-session"]
   ## The operation each context menu action runs (Input-Routing §3.2): the
   ## array's index type makes it total, and `test_plat64_operation_mapping`
   ## asserts every name is catalogued and none is listed twice.
