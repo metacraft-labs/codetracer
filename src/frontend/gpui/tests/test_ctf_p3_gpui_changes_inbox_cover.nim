@@ -488,4 +488,4 @@ suite "CTF-P3: the presses (the panels' changes.* and inbox.* press operations) 
 
 suite "CTF-P3: assertion count":
   test "every assertion ran":
-    check countedAssertions == 39 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4
+    check countedAssertions == 40 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4
