@@ -213,3 +213,60 @@ suite "CTF-M3: an Agent Harbor tab shows the session's activity":
       check followingOpen
       check source.timelineOf(id).isNil
       check not source.live.following(id)
+
+suite "CTF-M3: an Agent Harbor tab's activity takes the keys and the wheel":
+  test "a key resolves in the activity while its tab is shown":
+    needsServer:
+      let server = startServer(binary, apiKey)
+      defer: server.stop()
+      let id = server.createSession("keys probe")
+      server.waitForEnd(id)
+      let rt = newRuntime(200, 50)
+      let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+        baseUrl: server.baseUrl, apiKey: apiKey, origin: soConfiguration))
+      defer: source.close()
+      rt.wireAgentHarbor(source)
+      discard rt.tickUntil(source, proc(): bool = source.listedCount == 1)
+      let opened = rt.openFirstListed(source)
+      let ready = rt.tickUntil(source, proc(): bool =
+        let t = source.timelineOf(opened)
+        not t.isNil and t.state.val == asReady and t.lines.len > 1)
+      discard rt.shellScreenOf()
+      let timeline = source.timelineOf(opened)
+      let path = $rt.scopePath
+      let focusBefore = timeline.focus.val
+      discard rt.handleToken(Down, 0)
+      discard rt.tickAgentHarbor(source)
+      let focusAfter = timeline.focus.val
+      check ready
+      check "sessionActivity" in path
+      check focusAfter.len > 0
+      check focusAfter != focusBefore
+
+  test "the wheel over the tab scrolls the activity":
+    needsServer:
+      let server = startServer(binary, apiKey)
+      defer: server.stop()
+      let id = server.createSession("wheel probe")
+      server.waitForEnd(id)
+      let rt = newRuntime(200, 50)
+      let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+        baseUrl: server.baseUrl, apiKey: apiKey, origin: soConfiguration))
+      defer: source.close()
+      rt.wireAgentHarbor(source)
+      discard rt.tickUntil(source, proc(): bool = source.listedCount == 1)
+      let opened = rt.openFirstListed(source)
+      discard rt.tickUntil(source, proc(): bool =
+        let t = source.timelineOf(opened)
+        not t.isNil and t.state.val == asReady and t.lines.len > 0)
+      # Drawn once, so the host knows the activity's size.
+      let rows = rt.shellScreenOf().visibleRows()
+      let timeline = source.timelineOf(opened)
+      let followingBefore = timeline.follow.val
+      let row = rows.rowOf(timeline.lines[0].probeOf)
+      # One notch of the wheel up (SGR 64) over the activity.
+      discard rt.handleToken("\x1b[<64;20;" & $(row + 1) & "M", 0)
+      discard rt.tickAgentHarbor(source)
+      check row >= 0
+      check followingBefore
+      check not timeline.follow.val

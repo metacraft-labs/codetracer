@@ -9,11 +9,13 @@
 ## timeline, `timelineOf`, through the terminal's activity renderer
 ## `ah_tui_session_activity`), and the turn of its loop (`tickAgentHarbor`).
 
+import std/tables
+
 import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
 import ../app/[agent_harbor_hooks, runtime, tui_app]
 import ../app/views/[agent_session_view, styled_row]
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity]
-import ../../viewmodel/views/agent_harbor_palette
+import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette]
 import isonim/core/signals
 import nim_agents_isonim_viewmodels
 
@@ -41,6 +43,8 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
   ## hooks stay nil and the terminal draws nothing of Agent Harbor.
   if source.isNil: return
   let rtRef = rt
+  var drawnSizes = newTable[string, tuple[width, height: int]]()
+    ## The size each session's activity was last drawn at, for the wheel.
   rt.app.agentHarbor = AgentHarborHooks(
     menu: proc(): ContextMenuModel = source.sessionsMenu(),
     open: proc(id: string): string =
@@ -61,9 +65,19 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       let timeline = source.timelineOf(id)
       if timeline.isNil or width <= 0 or height <= 0:
         return newStyledGrid(0, 0)
+      drawnSizes[id] = (width, height)
       var canvas = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
       canvas.drawSessionActivity(timeline, 0, 0, width, height)
-      canvas.grid)
+      canvas.grid,
+    activityOperation: proc(id, operation: string): bool =
+      let timeline = source.timelineOf(id)
+      not timeline.isNil and timeline.runActivityOperation(operation),
+    activityScroll: proc(id: string; delta: int) =
+      # At the size the activity was last drawn, as the reader sees it.
+      let timeline = source.timelineOf(id)
+      let size = drawnSizes.getOrDefault(id)
+      if timeline.isNil or size.width <= 0 or size.height <= 0: return
+      timeline.scrollActivity(size.width, size.height, delta))
 
 proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   ## One turn of the terminal's loop: delivers what the live source read,

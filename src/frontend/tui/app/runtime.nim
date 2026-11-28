@@ -39,6 +39,7 @@
 import std/[math, monotimes, options, os, strutils, tables]
 
 import codetracer_embed   # PLAT-43: `BaseKeymap`, `selectKeymap`
+from ../../viewmodel/keymap/scope_path import SessionActivityScope  # CTF-M3
 import headless_app/auto_hide_hover
 import headless_app/file_tree_menu   # K19: the Files pane's menu
 
@@ -868,6 +869,7 @@ proc revealFind(rt: TuiRuntime; buf: EditBuffer; reveal: FindReveal;
   ## Forward-declared for `runPromptLine`'s committed find field.
 proc syncCaretFrom(rt: TuiRuntime; buf: EditBuffer)
 proc scopePath*(rt: TuiRuntime): ScopePath
+proc shownAgentSession(rt: TuiRuntime): string
 proc navMode(rt: TuiRuntime): NavigationMode
 proc unmountGoneOwners(rt: TuiRuntime)
 proc showShortcutReference(rt: TuiRuntime; outcome: var RuntimeOutcome)
@@ -6516,6 +6518,16 @@ proc routeOverlayMouse(rt: TuiRuntime; event: MouseEvent;
         return true
       rt.app.contextMenu.close()
       return true
+  # CTF-M3: the wheel over an Agent Harbor session's tab (below the top bar)
+  # scrolls its activity, as it scrolls the content overlay below.
+  let session = rt.shownAgentSession
+  if session.len > 0 and event.kind == mekPress and
+     event.button in {mbWheelUp, mbWheelDown} and event.row > 0 and
+     not rt.app.content.open and not rt.app.agentHarbor.activityScroll.isNil:
+    rt.app.agentHarbor.activityScroll(session,
+      if event.button == mbWheelDown: 3 else: -3)
+    outcome.repaint = true
+    return true
   if rt.app.content.open:
     if event.kind == mekPress:
       if event.button in {mbWheelUp, mbWheelDown}:
@@ -8754,6 +8766,14 @@ proc editorElementId(rt: TuiRuntime): string =
   let path = if not buf.isNil: buf.path else: rt.app.source.path
   "editor:" & path
 
+proc shownAgentSession(rt: TuiRuntime): string =
+  ## CTF-M3: the Agent Harbor session whose tab is shown ("" when the shown
+  ## tab is not a session's).
+  let w = rt.app.welcomeTabs
+  if w.welcomeShown and w.shownTab.kind == wtkAgentSession:
+    w.shownTab.agentSessionId
+  else: ""
+
 proc scopePath*(rt: TuiRuntime): ScopePath =
   ## **THE TERMINAL'S SCOPE PATH**: window, session tab and focused pane
   ## from the focus tree, then what holds the focus inside — the editor and
@@ -8770,6 +8790,11 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
   if rt.prompt.open and rt.prompt.kind == pkCommand:
     return rt.focus.scopePathOf([element(ekOverlay, "command-line"),
                                  element(ekInput, "prompt")],
+                                atWindow = true)
+  # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
+  # takes the keys (the `sessionActivity` table), the window's after it.
+  if rt.shownAgentSession.len > 0 and not rt.prompt.open:
+    return rt.focus.scopePathOf([element(ekPane, SessionActivityScope)],
                                 atWindow = true)
   # PLAT-55: a docked Problems pane a press gave the keys (`dockKeys`) is the
   # scope the keys resolve in — a list pane, so the shared list table.
@@ -10415,6 +10440,12 @@ proc runResolution(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
       if not buf.isNil and rt.editorFocused:
         rt.runEditorOperation(buf, res, nowMs, outcome)
   of erOperation:
+    # CTF-M3: an operation of the shown session's activity runs on it.
+    let session = rt.shownAgentSession
+    if session.len > 0 and not rt.app.agentHarbor.activityOperation.isNil and
+       rt.app.agentHarbor.activityOperation(session, res.operation):
+      outcome.repaint = true
+      return
     rt.runOperation(res, nowMs, outcome)
 
 proc runPromptKey(rt: TuiRuntime; key: string;

@@ -25,5 +25,10 @@ type
     activity*: proc(id: string; width, height: int): StyledGrid {.closure.}
       ## Session `id`'s activity, drawn `width` x `height` cells, for its
       ## tab's body below the facts (nil: the host draws none).
+    activityOperation*: proc(id, operation: string): bool {.closure.}
+      ## Runs `operation` (a key resolved in the `sessionActivity` scope)
+      ## on session `id`'s activity; false when it is not the activity's.
+    activityScroll*: proc(id: string; delta: int) {.closure.}
+      ## Scrolls session `id`'s activity by `delta` lines (negative: up).
 
 func installed*(h: AgentHarborHooks): bool = not h.menu.isNil
