@@ -8722,6 +8722,14 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
     press(ekButton, "session-tabs.new")
   of thAgentHarbor:
     press(ekButton, "agent-harbor.sessions")
+  of thInboxPrev:
+    press(ekButton, "inbox.previous")
+  of thInboxNext:
+    press(ekButton, "inbox.next")
+  of thInboxBell:
+    # CTF-M7 4b: the bell's popover comes with its own operation; until then
+    # the bell is drawn and its press does nothing.
+    discard
   of thTabMore:
     rt.app.tabScroll = max(0, rt.app.tabScroll + hit.index)
   of thNone:
@@ -11957,7 +11965,8 @@ proc pointerTargetAt(rt: TuiRuntime; event: MouseEvent): HitTarget =
     let model = rt.app.shellModel(rt.width, rt.height).topBar
     let hit = shellScreenOf(rt).topBarLayout.topBarHitAt(c, model.tabs)
     return case hit.kind
-           of thMenuButton, thTabClose, thTabAdd, thTabMore, thAgentHarbor:
+           of thMenuButton, thTabClose, thTabAdd, thTabMore, thAgentHarbor,
+              thInboxBell, thInboxPrev, thInboxNext:
              paneTarget(hkControl)
            of thControl:
              HitTarget(kind: hkControl,

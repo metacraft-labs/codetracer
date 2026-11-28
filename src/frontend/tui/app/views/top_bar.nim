@@ -78,6 +78,29 @@ type
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
     tpAgentHarbor = "agent-harbor"
       ## CTF-M3: `[N Agent Harbor sessions]`, which opens the session list.
+    tpInboxBell = "inbox-bell"
+      ## CTF-M7 4b: the inbox group's bell and the inbox's count; it opens
+      ## the inbox popover.
+    tpInboxPrev = "inbox-prev"
+      ## Previous (`inbox.previous`, the window's `Alt+[`).
+    tpInboxNext = "inbox-next"
+      ## Next (`inbox.next`, the window's `Alt+]`).
+    tpInboxAuto = "inbox-auto"
+      ## The mark shown while auto-switch is on.
+
+  TopBarInboxGroup* = object
+    ## CTF-M7 4b: the inbox group as the terminal's top bar draws it (CTF-P1d
+    ## step 8, D32), read from the inbox viewmodel through
+    ## `agent_harbor_sessions_bar_words.inboxGroupStateOf` by the host.
+    shown*: bool
+      ## An Agent Harbor source is followed; false draws no group.
+    bell*: string
+      ## The bell's glyph for this terminal's tier (`BellGlyph`, `!` on the
+      ## basic and ASCII tiers).
+    badge*: string
+      ## The inbox's count, "" when nothing waits (the bell stays, muted).
+    prevEnabled*, nextEnabled*: bool
+    autoOn*: bool
 
   TopBarSegment* = object
     part*: TopBarPart
@@ -148,6 +171,10 @@ type
     agentHarborItemShort*: string
       ## Its short form, drawn when the full text has no room; the item is
       ## the way to the session list, so it gives up words, not its place.
+    inboxGroup*: TopBarInboxGroup
+      ## CTF-M7 4b: the inbox group, right-aligned at the end of the strip's
+      ## area; its width is taken before the tabs are fitted, so it is drawn
+      ## whole or not at all.
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour DECSCUSR
       ## (`isonim_tui.caretSupportFor`), so the open omnibar's caret is
@@ -183,7 +210,8 @@ type
 
   TopBarHitKind* = enum
     thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
-    thTabAdd, thStop, thEditCommand, thAgentHarbor
+    thTabAdd, thStop, thEditCommand, thAgentHarbor, thInboxBell, thInboxPrev,
+    thInboxNext
 
   TopBarHit* = object
     kind*: TopBarHitKind
@@ -193,6 +221,9 @@ const
   MenuButtonGlyph* = canonical(grMenuButton)
   OmnibarGlyph = canonical(grOmnibar)
   FolderMarker = canonical(grOverflowRight)
+  AutoSwitchMarkText* = "auto"
+    ## The inbox group's auto-switch mark: the words module's
+    ## `AutoSwitchIndicatorText`, which a test holds equal.
   OmnibarOpenMinCells* = 16
   OmnibarFieldMinCells* = 14
   OmnibarResultRows* = 10
@@ -410,6 +441,15 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     result.omnibarField = omniW > 0
   elif take(4):
     omniW = 3
+  # 2b. CTF-M7 4b: the inbox group, whole or not at all, before the controls
+  # and the tabs take the row (D32: the tabs give way first).
+  let ig = m.inboxGroup
+  let bellW = if ig.shown: textCells(ig.bell & ig.badge) else: 0
+  let autoW = if ig.shown and ig.autoOn: textCells(AutoSwitchMarkText) else: 0
+  var groupW = 0
+  if ig.shown:
+    let want = bellW + 1 + 1 + 1 + 1 + (if autoW > 0: autoW + 1 else: 0)
+    if take(want + 1): groupW = want
   # 2. The controls — in Edit mode, its buttons instead, each whole or not
   # at all, in order.
   let controlBudget = avail - used - 1
@@ -565,6 +605,8 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       after += addW + 1
     if ahW > 0:
       after += ahW + 1
+    if groupW > 0:
+      after += groupW + 1
     let rightLimit = width - 1
     let latest = rightLimit - after - omniW
     let centred = (width - omniW) div 2
@@ -585,6 +627,19 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   if ahW > 0:
     result.segments.add TopBarSegment(part: tpAgentHarbor, col: col, width: ahW)
     col += ahW + 1
+  if groupW > 0:
+    # Right-aligned: it ends one cell before the row's end.
+    var at = max(col, width - 1 - groupW)
+    result.segments.add TopBarSegment(part: tpInboxBell, col: at, width: bellW)
+    at += bellW + 1
+    result.segments.add TopBarSegment(part: tpInboxPrev, col: at, width: 1)
+    at += 2
+    result.segments.add TopBarSegment(part: tpInboxNext, col: at, width: 1)
+    at += 2
+    if autoW > 0:
+      result.segments.add TopBarSegment(part: tpInboxAuto, col: at, width: autoW)
+      at += autoW + 1
+    col = at
 
 proc segmentOf*(lay: TopBarLayout; part: TopBarPart; index = 0): TopBarSegment =
   for s in lay.segments:
@@ -825,6 +880,22 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
                         bold: m.hoveredTabAdd))
     of tpAgentHarbor:
       g.paint(0, s.col, fitCells(lay.agentHarborText, s.width),
+              CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
+    of tpInboxBell:
+      # The bell muted, with no count, when nothing waits (D32, default 1).
+      let ig = m.inboxGroup
+      g.paint(0, s.col, fitCells(ig.bell & ig.badge, s.width),
+              CellStyle(role: (if ig.badge.len > 0: srChromeInfo else: srChromeMuted),
+                        surface: srSurfaceTopBar))
+    of tpInboxPrev, tpInboxNext:
+      let enabled = if s.part == tpInboxPrev: m.inboxGroup.prevEnabled
+                    else: m.inboxGroup.nextEnabled
+      g.paint(0, s.col, (if s.part == tpInboxPrev: g.glyphText(grOverflowLeft)
+                         else: g.glyphText(grOverflowRight)),
+              CellStyle(role: (if enabled: srChromeText else: srChromeMuted),
+                        surface: srSurfaceTopBar))
+    of tpInboxAuto:
+      g.paint(0, s.col, fitCells(AutoSwitchMarkText, s.width),
               CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
 
 proc tooltipText*(m: TopBarModel): string =
@@ -1137,6 +1208,9 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
       of tpTabMore: return TopBarHit(kind: thTabMore, index: s.index)
       of tpTabAdd: return TopBarHit(kind: thTabAdd)
       of tpAgentHarbor: return TopBarHit(kind: thAgentHarbor)
+      of tpInboxBell: return TopBarHit(kind: thInboxBell)
+      of tpInboxPrev: return TopBarHit(kind: thInboxPrev)
+      of tpInboxNext: return TopBarHit(kind: thInboxNext)
   TopBarHit(kind: thNone)
 
 proc rowText*(m: TopBarModel; width: int): string =

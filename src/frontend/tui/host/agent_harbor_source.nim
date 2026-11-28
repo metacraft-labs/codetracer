@@ -13,10 +13,9 @@ import std/tables
 
 import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
 import ../app/[agent_harbor_hooks, runtime, tui_app]
-import ../app/views/[agent_session_view, styled_row]
+import ../app/views/[agent_session_view, styled_row, top_bar]
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity]
 import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette]
-import ../app/views/agent_session_view
 import ../app/theme/capabilities
 import ../../viewmodel/views/agent_harbor_sessions_bar_words
 import isonim/core/signals
@@ -28,16 +27,18 @@ proc itemWords(source: AgentHarborSource): tuple[full, short: string] =
   if source.isClosed: return ("", "")
   terminalItemWords(source.listedCount, source.unavailable)
 
-proc inboxWords*(source: AgentHarborSource; ascii = false): tuple[full, short: string] =
-  ## CTF-M7: the inbox group the top bar says after the session item: the
-  ## bell, the count and, once stepped, the position (`⍾ 3 · 2 of 3`), from
-  ## every front-end's words (`agent_harbor_sessions_bar_words`); "" while
-  ## the inbox is not read yet or the source is closed.
-  if source.isClosed or source.inbox.state.val != asReady: return ("", "")
-  terminalInboxWords(source.inbox, ascii)
-
-proc joined(a, b: string): string =
-  if a.len == 0: b elif b.len == 0: a else: a & " " & b
+proc inboxGroup*(source: AgentHarborSource; tier: ChromeTier): TopBarInboxGroup =
+  ## CTF-M7 4b: the top bar's inbox group (CTF-P1d step 8, D32), from every
+  ## front-end's state of it (`agent_harbor_sessions_bar_words`): the bell
+  ## (`⍾`, `!` on the basic and ASCII tiers), the count, Previous and Next
+  ## and the auto-switch mark. Not shown while the inbox is not read yet or
+  ## the source is closed.
+  if source.isClosed or source.inbox.state.val != asReady: return
+  let s = inboxGroupStateOf(source.inbox)
+  TopBarInboxGroup(shown: s.bellShown,
+    bell: (if tier in {tierBasic, tierAscii}: BellGlyphBasic else: BellGlyph),
+    badge: s.badge, prevEnabled: s.prevEnabled, nextEnabled: s.nextEnabled,
+    autoOn: s.autoSwitchOn)
 
 proc itemLabel*(source: AgentHarborSource): string =
   ## What the top bar's Agent Harbor item says: `[N Agent Harbor sessions]`
@@ -114,9 +115,12 @@ proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   if followed.len > 0 and not rt.app.agentHarbor.open.isNil:
     discard rt.app.agentHarbor.open(followed)
     result = true
-  let inbox = source.inboxWords(ascii = rt.caps.tier == tierAscii)
-  let item = joined(source.itemLabel, inbox.full)
-  let short = joined(source.itemShortLabel, inbox.short)
+  let group = source.inboxGroup(rt.caps.tier)
+  if group != rt.app.agentHarborInbox:
+    rt.app.agentHarborInbox = group
+    result = true
+  let item = source.itemLabel
+  let short = source.itemShortLabel
   if item != rt.app.agentHarborItem or short != rt.app.agentHarborItemShort:
     rt.app.agentHarborItem = item
     rt.app.agentHarborItemShort = short

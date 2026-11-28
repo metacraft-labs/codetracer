@@ -536,6 +536,9 @@ type
       ## published by the host on every tick; "" draws nothing.
     agentHarborItemShort*: string
       ## Its short form (`[N AH]`), drawn when the full one has no room.
+    agentHarborInbox*: TopBarInboxGroup
+      ## CTF-M7 4b: the top bar's inbox group, published by the host on every
+      ## tick; not `shown` while no Agent Harbor server is followed.
     hoveredTooltip*: string
       ## PLAT-49: the hovered control's tooltip, from
       ## `debug_controls_vm.transportTooltip`.
@@ -833,6 +836,7 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         tabScroll: app.tabScroll,
                         agentHarborItem: app.agentHarborItem,
                         agentHarborItemShort: app.agentHarborItemShort,
+                        inboxGroup: app.agentHarborInbox,
                         caretDrawn: app.caretDrawn),
     status: initStatusBarModel(mode = umNormal, profile = selected,
                                notification = app.notification,

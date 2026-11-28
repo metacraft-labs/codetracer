@@ -2,8 +2,8 @@
 ## with the window's `Alt+]` (Next) and `Alt+[` (Previous) over the live
 ## source the terminal builds at start-up (CTF-M3's `agent_harbor_source`).
 ## A step switches at once, opens the item's session as a tab through the
-## session strip's `openSession` and shows it, and the top bar's item says
-## the inbox's count and where the reader is. Previous from the first item,
+## session strip's `openSession` and shows it, and the top bar's inbox group
+## (4b) shows the bell with the inbox's count. Previous from the first item,
 ## with nothing visited, wraps to the last.
 ##
 ## Through the product's own entry points: `TuiRuntime.handleToken` with the
@@ -40,7 +40,7 @@ import ../app/runtime
 import ../app/edit_binding
 import codetracer_embed
 import ../app/tui_app
-import ../app/views/shell
+import ../app/views/[shell, top_bar]
 import ../app/theme/capabilities
 import ../../viewmodel/keymap/[editing_keymap, keymap_router]
 import ../host/agent_harbor_source
@@ -267,15 +267,17 @@ suite "CTF-M7: the inbox in the terminal, over the live source":
     let inFlight = source.inbox.inFlight
     discard rt.tickAgentHarbor(source)
     let rowAfter = rt.row0()
+    let position = source.inbox.positionText
     holdPosts.store(false)
     let settled = rt.tickUntil(source, proc(): bool = source.inbox.inFlight == 0)
     check isReady
-    check "\xE2\x8D\xBE 3" in rowBefore
-    check " of 3" notin rowBefore
+    check "\xE2\x8D\xBE3" in rowBefore
+    check rt.app.agentHarborInbox.shown
     check shown == sessionOf("item-a")
     check tabs == 1
     check inFlight == 1
-    check "\xE2\x8D\xBE 3 \xC2\xB7 1 of 3" in rowAfter
+    check "\xE2\x8D\xBE3" in rowAfter
+    check position == "1 of 3"
     check settled
     check posted() == 1
 
@@ -294,12 +296,30 @@ suite "CTF-M7: the inbox in the terminal, over the live source":
     discard rt.handleToken(PreviousChord, 0)
     let wrapped = rt.shownSession()
     discard rt.tickUntil(source, proc(): bool = source.inbox.inFlight == 0)
-    let row = rt.row0()
     check isReady
     check first == sessionOf("item-a")
     check wrapped == sessionOf("item-c")
-    check "3 of 3" in row
+    check source.inbox.positionText == "3 of 3"
     check source.strip.tabs.len == 2
+
+  test "a click on the top bar's Next steps and opens the item's tab":
+    let fake = startFake()
+    defer: fake.stop()
+    let rt = newRuntime()
+    let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+      baseUrl: "http://127.0.0.1:" & $fake.port.int, origin: soConfiguration))
+    defer: source.close()
+    rt.wireAgentHarbor(source)
+    let isReady = rt.ready(source)
+    discard rt.tickAgentHarbor(source)
+    let next = rt.shellScreenOf().topBarLayout.segmentOf(tpInboxNext)
+    # A left press and release on Next (SGR mouse, 1-based).
+    discard rt.handleToken("\e[<0;" & $(next.col + 1) & ";1M", 0)
+    discard rt.handleToken("\e[<0;" & $(next.col + 1) & ";1m", 0)
+    let shown = rt.shownSession()
+    check isReady
+    check next.width == 1
+    check shown == sessionOf("item-a")
 
   test "a step another front-end takes on the same cursor opens its tab here":
     let fake = startFake()

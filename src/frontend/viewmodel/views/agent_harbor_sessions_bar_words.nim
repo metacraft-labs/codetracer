@@ -22,7 +22,6 @@
 ##   reader is in the walk (`2 of 5`) and the keys that step through it, or
 ##   that those keys cannot be typed in this terminal.
 
-import std/strutils
 import nim_agents_isonim_viewmodels/agent_harbor/inbox_vm
 import ../keymap/context_keys
 
@@ -109,20 +108,6 @@ func chordLine(available: bool): string =
     InboxNextChord & " next" & GroupDot & InboxPreviousChord & " previous"
   else:
     InboxChordsUnavailableText
-
-proc terminalInboxWords*(vm: InboxVM; ascii: bool): tuple[full, short: string] =
-  ## The group as the terminal's top bar says it, after the Agent Harbor
-  ## item: the bell and the inbox's count, then where the reader is once the
-  ## item on screen is in the inbox (`⍾ 3 · 2 of 3`). The short form is the
-  ## bell and the count alone (`⍾3`). `ascii` is a terminal that cannot draw
-  ## the bell (`BellGlyphAscii`).
-  let s = inboxGroupStateOf(vm)
-  let bell = if ascii: BellGlyphAscii else: BellGlyph
-  let count = if s.badge.len > 0: s.badge else: "0"
-  result.short = bell & count
-  result.full = bell & " " & count
-  if vm.current.val.id.len > 0 and " of " in vm.positionText:
-    result.full.add " \xC2\xB7 " & vm.positionText
 
 proc bellTitle*(vm: InboxVM; chordsAvailable: bool): string =
   ## Tracked: the bell's tooltip and accessible name: how much waits
