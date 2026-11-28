@@ -165,6 +165,16 @@ proc closeAgentSessionTab*(id: string) =
   discard strip.close(id)
   changed()
 
+proc sessionChosenHandler(id: string): proc(ev: kdom.Event) =
+  ## What choosing session `id` in the session list does: opens its tab and
+  ## shows it ("" is a row that names no session, which does nothing). Made
+  ## by a proc of its own so each row's handler keeps its own `id`: a closure
+  ## built in the menu's loop shares the loop's variable, and every row
+  ## opened the last session listed.
+  result = proc(ev: kdom.Event) =
+    if id.len > 0 and strip.openSession(id):
+      showAgentSession(id)
+
 proc afterThisEvent(action: proc()) {.importjs: "setTimeout(#, 0)".}
   ## Runs `action` once the event being dispatched has finished propagating.
 
@@ -181,10 +191,6 @@ proc openAgentHarborSessionList*(x, y: int) =
   if strip.isNil: return
   var items: seq[ContextMenuItem]
   for entry in sessionsMenuOf(strip).entries:
-    let id = entry.value
     items.add ContextMenuItem(name: cstring entry.label, hint: cstring entry.hint,
-      disabled: not entry.enabled,
-      handler: proc(ev: kdom.Event) =
-        if id.len > 0 and strip.openSession(id):
-          showAgentSession(id))
+      disabled: not entry.enabled, handler: sessionChosenHandler(entry.value))
   afterThisEvent(proc() = showContextMenu(items, x, y))
