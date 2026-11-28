@@ -251,6 +251,14 @@ _tlf_vm_unit_candidates() {
 # directory by construction. See the `tui-native` lane for why.
 _TLF_NATIVE_RECORDING_IMPORT_RE='^[[:space:]]*import[[:space:]]+.*fixtures/native_recording([[:space:],]|$)'
 
+# _TLF_NATIVE_BACKEND_CLI_RE — a `src/tests/cli` suite that REQUIRES the native
+# backend: one that checks `findExe("ct-native-replay").len > 0` (a missing
+# binary fails it, it never skips), or that reads the
+# `"CT_CODETRACER_NATIVE_BACKEND_SIBLING"` checkout. `cli-record` rejects them
+# and `cli-record-native` keeps them, so the two lanes partition the directory
+# by construction. See the `cli-record-native` lane for why.
+_TLF_NATIVE_BACKEND_CLI_RE='findExe\("ct-native-replay"\)\.len > 0|"CT_CODETRACER_NATIVE_BACKEND_SIBLING"'
+
 # _tlf_tui_tier1_candidates — every Tier-1 TUI suite, before the rr split: the
 # directories the `tui` lane discovers over. `tui` and `tui-native` both start
 # here, so a directory added to one is added to the other.
@@ -340,6 +348,7 @@ vm-js
 vm-gui-headless
 no-sidecar-manifests
 cli-record
+cli-record-native
 ct-test-incremental
 ct-test-incremental-e2e
 ct-test-certificates
@@ -397,6 +406,7 @@ test_lane_description() {
 	vm-gui-headless) echo "GUI suites needing headless_session / stdio_backend" ;;
 	no-sidecar-manifests) echo "RS-M12 sidecar retirement, real recording per language" ;;
 	cli-record) echo "ct record CLI dispatch suites" ;;
+	cli-record-native) echo "ct record CLI suites that need the native backend (the codetracer-native-backend checkout, ct-native-replay, rr; run by the rr CI job)" ;;
 	ct-test-incremental) echo "ct-test incremental engine suites" ;;
 	ct-test-incremental-e2e) echo "ct-test --incremental live-recorder e2e" ;;
 	ct-test-certificates) echo "ct-test test-certificate issuance, verification and conformance vectors" ;;
@@ -2387,7 +2397,28 @@ test_lane_files() {
 		;;
 
 	cli-record)
-		_tlf_find src/tests/cli '*_test.nim'
+		# MINUS the suites that need the native backend: those are the
+		# `cli-record-native` lane below.
+		_tlf_find src/tests/cli '*_test.nim' |
+			_tlf_reject_matching_file "${_TLF_NATIVE_BACKEND_CLI_RE}"
+		;;
+
+	cli-record-native)
+		# The `ct record` CLI suites that need the native backend: the
+		# `../codetracer-native-backend` checkout (recognize_vocabulary_pin
+		# compares ct's recognition vocabulary with the backend's), a built
+		# `ct-native-replay` on PATH (record_child_argv, recorder_env_e2e:
+		# the real `ct` -> `db-backend-record` -> `ct-native-replay` chain with
+		# only the recorder stubbed) and rr (record_portable_rr_e2e). A lane
+		# of its own because of WHERE it can run: `cli-record` runs in the
+		# WASM ViewModel job, which provisions none of these, so these suites
+		# failed there on their missing prerequisites in every run that
+		# reached the step (46036475105). `just test-cli-record-native` runs
+		# this lane in `test-ui-tests-rr`, after that job's rr setup
+		# (`ci/setup-rr-backend.sh`), `just test-gui` (which builds
+		# `ct-native-replay`) and `just build-once` (`ct`).
+		_tlf_find src/tests/cli '*_test.nim' |
+			_tlf_keep_matching_file "${_TLF_NATIVE_BACKEND_CLI_RE}"
 		;;
 
 	ct-test-incremental)

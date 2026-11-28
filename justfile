@@ -2510,6 +2510,24 @@ test-cli-record: vm-test-prereqs
   source scripts/detect-siblings.sh
   bash ci/lib/run-nim-test-lane.sh cli-record
 
+# The `ct record` CLI suites that need the native backend (the
+# `cli-record-native` lane; `ci/lib/test-lane-files.sh` says which and why):
+# the `../codetracer-native-backend` checkout, `ct-native-replay` on PATH
+# (`just ensure-ct-native-replay`, `just test-gui`, or `ci/setup-rr-backend.sh`
+# in CI), rr, and `ct` and `db-backend-record` from `just build-once`. A
+# missing one fails the suite by name; none of them skips.
+#
+# rr works only on some hosts, and the WASM ViewModel job that runs
+# `test-cli-record` provisions none of these, so CI runs this in
+# `test-ui-tests-rr` after its rr setup, `just test-gui` and `just build-once`.
+test-cli-record-native: vm-test-prereqs
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-cli-record-native.log) 2>&1
+  source scripts/detect-siblings.sh
+  bash ci/lib/run-nim-test-lane.sh cli-record-native
+
 # Run CLI record smoke tests for all supported languages.
 # Exercises the full `ct record` code path (language detection → recorder
 # dispatch → trace import) to catch PATH, format, and dispatch regressions.
