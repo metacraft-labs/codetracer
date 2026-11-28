@@ -15,9 +15,9 @@
 ## - the group is drawn whether or not anything waits: with nothing waiting
 ##   the bell is muted and Next is disabled, but the bell stays, so the
 ##   control never appears or disappears under the reader's pointer;
-## - Previous is enabled only once there is somewhere to go back to, which
-##   the inbox's server says (`InboxVM.canPrev`), so the group keeps no
-##   state of its own;
+## - Previous is enabled whenever the inbox holds an item: with nothing
+##   visited it wraps to the last item, by the server's cursor rules
+##   (`InboxVM.canPrev`), so the group keeps no state of its own;
 ## - the bell's tooltip and accessible name say how much waits, where the
 ##   reader is in the walk (`2 of 5`) and the keys that step through it, or
 ##   that those keys cannot be typed in this terminal.
@@ -108,6 +108,20 @@ func chordLine(available: bool): string =
     InboxNextChord & " next" & GroupDot & InboxPreviousChord & " previous"
   else:
     InboxChordsUnavailableText
+
+proc terminalInboxWords*(vm: InboxVM; ascii: bool): tuple[full, short: string] =
+  ## The group as the terminal's top bar says it, after the Agent Harbor
+  ## item: the bell and the inbox's count, then where the reader is once the
+  ## item on screen is in the inbox (`⍾ 3 · 2 of 3`). The short form is the
+  ## bell and the count alone (`⍾3`). `ascii` is a terminal that cannot draw
+  ## the bell (`BellGlyphAscii`).
+  let s = inboxGroupStateOf(vm)
+  let bell = if ascii: BellGlyphAscii else: BellGlyph
+  let count = if s.badge.len > 0: s.badge else: "0"
+  result.short = bell & count
+  result.full = bell & " " & count
+  if vm.current.val.id.len > 0 and " of " in vm.positionText:
+    result.full.add " Â· " & vm.positionText
 
 proc bellTitle*(vm: InboxVM; chordsAvailable: bool): string =
   ## Tracked: the bell's tooltip and accessible name: how much waits

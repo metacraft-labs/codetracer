@@ -30,5 +30,11 @@ type
       ## on session `id`'s activity; false when it is not the activity's.
     activityScroll*: proc(id: string; delta: int) {.closure.}
       ## Scrolls session `id`'s activity by `delta` lines (negative: up).
+    step*: proc(next: bool): string {.closure.}
+      ## CTF-M7: Next (or Previous) on the operator's inbox, and the tab of
+      ## the item's session opened and shown; "" when it stepped, else why
+      ## not.
+    canStep*: proc(next: bool): bool {.closure.}
+      ## The inbox can step that way: it holds an item.
 
 func installed*(h: AgentHarborHooks): bool = not h.menu.isNil

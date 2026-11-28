@@ -16,6 +16,9 @@ import ../app/[agent_harbor_hooks, runtime, tui_app]
 import ../app/views/[agent_session_view, styled_row]
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity]
 import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette]
+import ../app/views/agent_session_view
+import ../app/theme/capabilities
+import ../../viewmodel/views/agent_harbor_sessions_bar_words
 import isonim/core/signals
 import nim_agents_isonim_viewmodels
 
@@ -24,6 +27,17 @@ export agent_harbor_host
 proc itemWords(source: AgentHarborSource): tuple[full, short: string] =
   if source.isClosed: return ("", "")
   terminalItemWords(source.listedCount, source.unavailable)
+
+proc inboxWords*(source: AgentHarborSource; ascii = false): tuple[full, short: string] =
+  ## CTF-M7: the inbox group the top bar says after the session item: the
+  ## bell, the count and, once stepped, the position (`⍾ 3 · 2 of 3`), from
+  ## every front-end's words (`agent_harbor_sessions_bar_words`); "" while
+  ## the inbox is not read yet or the source is closed.
+  if source.isClosed or source.inbox.state.val != asReady: return ("", "")
+  terminalInboxWords(source.inbox, ascii)
+
+proc joined(a, b: string): string =
+  if a.len == 0: b elif b.len == 0: a else: a & " " & b
 
 proc itemLabel*(source: AgentHarborSource): string =
   ## What the top bar's Agent Harbor item says: `[N Agent Harbor sessions]`
@@ -45,17 +59,18 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
   let rtRef = rt
   var drawnSizes = newTable[string, tuple[width, height: int]]()
     ## The size each session's activity was last drawn at, for the wheel.
+  let openTab = proc(id: string): string =
+    if source.isClosed: return "the Agent Harbor source is closed"
+    discard source.strip.openSession(id)
+    for tab in source.strip.tabs:
+      if tab.id == id:
+        var outcome = RuntimeOutcome()
+        rtRef.openAgentSessionTab(id, tab.title, tab.tooltip, outcome)
+        return ""
+    "the Agent Harbor session " & id & " is not listed"
   rt.app.agentHarbor = AgentHarborHooks(
     menu: proc(): ContextMenuModel = source.sessionsMenu(),
-    open: proc(id: string): string =
-      if source.isClosed: return "the Agent Harbor source is closed"
-      discard source.strip.openSession(id)
-      for tab in source.strip.tabs:
-        if tab.id == id:
-          var outcome = RuntimeOutcome()
-          rtRef.openAgentSessionTab(id, tab.title, tab.tooltip, outcome)
-          return ""
-      "the Agent Harbor session " & id & " is not listed",
+    open: openTab,
     close: proc(id: string): bool =
       not source.isClosed and source.strip.close(id),
     view: proc(id: string): AgentSessionView = source.viewOf(id),
@@ -77,7 +92,15 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       let timeline = source.timelineOf(id)
       let size = drawnSizes.getOrDefault(id)
       if timeline.isNil or size.width <= 0 or size.height <= 0: return
-      timeline.scrollActivity(size.width, size.height, delta))
+      timeline.scrollActivity(size.width, size.height, delta),
+    step: proc(next: bool): string =
+      # The press switches at once; the session it lands on opens now, not
+      # when the server answers.
+      let why = source.stepInbox(next)
+      if why.len > 0: return why
+      let id = source.takeInboxRequest()
+      if id.len == 0: "" else: openTab(id),
+    canStep: proc(next: bool): bool = source.canStepInbox(next))
 
 proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   ## One turn of the terminal's loop: delivers what the live source read,
@@ -85,8 +108,15 @@ proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   ## with the strip. True when the screen changed.
   if source.isNil: return false
   result = source.tick()
-  let item = source.itemLabel
-  let short = source.itemShortLabel
+  # A step another front-end took on the same cursor, followed here, opens
+  # its session's tab as a step taken here does.
+  let followed = source.takeInboxRequest()
+  if followed.len > 0 and not rt.app.agentHarbor.open.isNil:
+    discard rt.app.agentHarbor.open(followed)
+    result = true
+  let inbox = source.inboxWords(ascii = rt.caps.tier == tierAscii)
+  let item = joined(source.itemLabel, inbox.full)
+  let short = joined(source.itemShortLabel, inbox.short)
   if item != rt.app.agentHarborItem or short != rt.app.agentHarborItemShort:
     rt.app.agentHarborItem = item
     rt.app.agentHarborItemShort = short

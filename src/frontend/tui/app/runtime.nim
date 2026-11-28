@@ -10327,6 +10327,26 @@ proc buildOperationTables(rt: TuiRuntime) =
   session.bindOp("debugger.run-to-entry", act(rt.performAction(kaJumpToStart, outcome)))
   # Soft word wrap: `Alt+Z` under CUA, View > Word Wrap, the palette.
   session.bindOp(ToggleWordWrapOperation, act(rt.toggleWordWrap(outcome)))
+  # CTF-M7: the Agent Harbor inbox from anywhere in the window (the keymap's
+  # global `Alt+]` / `Alt+[` rows), over the host's live inbox: the press
+  # switches at once and opens the item's session tab; the server is told
+  # behind it. With no Agent Harbor server, or nothing waiting, it is inert
+  # and says why.
+  for (name, next) in [("inbox.next", true), ("inbox.previous", false)]:
+    closureScope:
+      let forward = next
+      session.bindOp(name, act do:
+          let why = rt.app.agentHarbor.step(forward)
+          if why.len > 0:
+            rt.note(why)
+            outcome.refused = why
+          outcome.repaint = true,
+        proc(): Enablement =
+          if rt.app.agentHarbor.step.isNil:
+            operationDisabled("no Agent Harbor server is followed")
+          elif not rt.app.agentHarbor.canStep(forward):
+            operationDisabled("nothing waits in the Agent Harbor inbox")
+          else: AlwaysEnabled)
   session.bindOp("editor.toggle-tab-moves-focus", act do:
     rt.tabMovesFocus = not rt.tabMovesFocus
     rt.note(if rt.tabMovesFocus: "Tab moves the focus (Ctrl+M again to indent)"

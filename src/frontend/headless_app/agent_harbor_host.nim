@@ -9,6 +9,12 @@
 ## bar's item opens. What a session's tab shows is `viewOf`. How the item is
 ## worded, and how a press reaches `openSession`, is each front-end's.
 ##
+## The same source feeds the operator's inbox (`inbox`, CTF-M7): Next and
+## Previous walk the server's `default` cursor, switching at once from the
+## targets the server handed ahead (`stepInbox`), and the session of the item
+## they land on, or of one another front-end stepped to, is what
+## `takeInboxRequest` hands the front-end to open as a tab.
+##
 ## The server is, in order: `CODETRACER_AGENT_HARBOR_URL`, the configuration's
 ## `agentHarbor.baseUrl`, and the local Agent Harbor daemon's published
 ## endpoint. The first two are the server CodeTracer also starts agent
@@ -60,6 +66,11 @@ type
     strip*: SessionTabStripVM
     timelines: OpenedTimelines
       ## One per opened session's tab.
+    inbox*: InboxVM
+      ## The operator's inbox over the same live source, on the `default`
+      ## cursor every front-end and device walks.
+    inboxRequests: int
+      ## `inbox.requests` when a front-end last took a request.
     disposeRoot: proc()
     closed: bool
 
@@ -119,6 +130,8 @@ proc newAgentHarborSource*(choice: AgentHarborServerChoice): AgentHarborSource =
     source.disposeRoot = disposeRoot
     source.strip = newSessionTabStripVM(source.live, tabs = tsOpenedOnly)
     source.strip.load()
+    source.inbox = newInboxVM(source.live, cursorName = "default")
+    source.inbox.load()
   source
 
 proc isClosed*(source: AgentHarborSource): bool =
@@ -139,6 +152,30 @@ proc timelineOf*(source: AgentHarborSource; id: string): SessionTimelineVM =
   ## source is closed). Made at the first `tick` after its tab opened.
   if source.isNil or source.closed: return nil
   source.timelines.timelineOf(id)
+
+proc canStepInbox*(source: AgentHarborSource; next: bool): bool =
+  ## Next (or Previous) can step: the inbox holds an item. Previous with
+  ## nothing visited wraps to the last item.
+  if source.isClosed: return false
+  if next: source.inbox.canNext else: source.inbox.canPrev
+
+proc stepInbox*(source: AgentHarborSource; next: bool): string =
+  ## Next or Previous on the inbox, switching at once (the server is told
+  ## behind it); "" when it stepped, else why not.
+  if source.isClosed: return "the Agent Harbor source is closed"
+  if not source.canStepInbox(next): return "nothing waits in the Agent Harbor inbox"
+  discard (if next: source.inbox.next() else: source.inbox.prev())
+  ""
+
+proc takeInboxRequest*(source: AgentHarborSource): string =
+  ## The session whose tab the inbox asked for since the last call, "" for
+  ## none: a step taken here, or one taken on another front-end on the same
+  ## cursor and followed here.
+  if source.isClosed: return ""
+  let requests = source.inbox.requests.val
+  if requests == source.inboxRequests: return ""
+  source.inboxRequests = requests
+  source.inbox.requestedSession.val
 
 proc listedCount*(source: AgentHarborSource): int =
   ## The sessions waiting in the session list (listed, no tab).
@@ -175,6 +212,7 @@ proc close*(source: AgentHarborSource) =
   if source.isNil or source.closed: return
   source.timelines.clear()
   source.closed = true
+  source.inbox.dispose()
   source.strip.dispose()
   source.disposeRoot()
   source.live.close()
