@@ -101,6 +101,10 @@ type
       ## The inbox's count, "" when nothing waits (the bell stays, muted).
     prevEnabled*, nextEnabled*: bool
     autoOn*: bool
+    bellTitle*, prevTitle*, nextTitle*: string
+      ## The tooltips (D32, D35): the bell's names how much waits, where the
+      ## reader is (`2 of 5`) and the keys; Previous's and Next's name their
+      ## key, or say the terminal cannot send it.
 
   TopBarSegment* = object
     part*: TopBarPart
@@ -175,6 +179,9 @@ type
       ## CTF-M7 4b: the inbox group, right-aligned at the end of the strip's
       ## area; its width is taken before the tabs are fitted, so it is drawn
       ## whole or not at all.
+    hoveredInbox*: int
+      ## The group's part under the pointer: 0 none, 1 the bell, 2 Previous,
+      ## 3 Next; its tooltip is drawn under it.
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour DECSCUSR
       ## (`isonim_tui.caretSupportFor`), so the open omnibar's caret is
@@ -904,6 +911,11 @@ proc tooltipText*(m: TopBarModel): string =
   ## progress while one works in that session).
   if (m.hoveredControl >= 0 or m.hoveredStop) and m.hoverTooltip.len > 0:
     m.hoverTooltip
+  elif m.hoveredInbox in 1 .. 3 and m.inboxGroup.shown:
+    case m.hoveredInbox
+    of 1: m.inboxGroup.bellTitle
+    of 2: m.inboxGroup.prevTitle
+    else: m.inboxGroup.nextTitle
   elif m.hoveredTab >= 0 and m.hoveredTab < m.tabs.len:
     m.tabs[m.hoveredTab].tooltip
   elif m.hoveredTabAdd and m.canAddTab:
@@ -922,6 +934,8 @@ proc controlTooltipArea*(m: TopBarModel; lay: TopBarLayout;
             lay.segmentOf(tpStop)
           elif m.hoveredControl >= 0 and m.hoverTooltip.len > 0:
             lay.segmentOf(tpControl, m.hoveredControl)
+          elif m.hoveredInbox in 1 .. 3:
+            lay.segmentOf([tpInboxBell, tpInboxPrev, tpInboxNext][m.hoveredInbox - 1])
           elif m.hoveredTab >= 0: lay.segmentOf(tpTab, m.hoveredTab)
           else: lay.segmentOf(tpTabAdd)
   if s.col < 0:

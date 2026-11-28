@@ -539,6 +539,8 @@ type
     agentHarborInbox*: TopBarInboxGroup
       ## CTF-M7 4b: the top bar's inbox group, published by the host on every
       ## tick; not `shown` while no Agent Harbor server is followed.
+    hoveredInbox*: int
+      ## CTF-M7 4b: the inbox group's part under the pointer (`TopBarModel`).
     inboxPopover*: tuple[open: bool, area: CellArea]
       ## CTF-M7 4b: the bell's popover (CTF-P1d step 8 D34), open under the
       ## bell at `area`.
@@ -846,6 +848,7 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         agentHarborItem: app.agentHarborItem,
                         agentHarborItemShort: app.agentHarborItemShort,
                         inboxGroup: app.agentHarborInbox,
+                        hoveredInbox: app.hoveredInbox,
                         caretDrawn: app.caretDrawn),
     status: initStatusBarModel(mode = umNormal, profile = selected,
                                notification = app.notification,

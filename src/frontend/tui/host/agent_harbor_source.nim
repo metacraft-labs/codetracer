@@ -30,7 +30,8 @@ proc itemWords(source: AgentHarborSource): tuple[full, short: string] =
   if source.isClosed: return ("", "")
   terminalItemWords(source.listedCount, source.unavailable)
 
-proc inboxGroup*(source: AgentHarborSource; tier: ChromeTier): TopBarInboxGroup =
+proc inboxGroup*(source: AgentHarborSource; tier: ChromeTier;
+                 chordsAvailable = true): TopBarInboxGroup =
   ## CTF-M7 4b: the top bar's inbox group (CTF-P1d step 8, D32), from every
   ## front-end's state of it (`agent_harbor_sessions_bar_words`): the bell
   ## (`⍾`, `!` on the basic and ASCII tiers), the count, Previous and Next
@@ -41,7 +42,10 @@ proc inboxGroup*(source: AgentHarborSource; tier: ChromeTier): TopBarInboxGroup 
   TopBarInboxGroup(shown: s.bellShown,
     bell: (if tier in {tierBasic, tierAscii}: BellGlyphBasic else: BellGlyph),
     badge: s.badge, prevEnabled: s.prevEnabled, nextEnabled: s.nextEnabled,
-    autoOn: s.autoSwitchOn)
+    autoOn: s.autoSwitchOn,
+    bellTitle: bellTitle(source.inbox, chordsAvailable),
+    prevTitle: prevTitle(InboxPreviousChord, chordsAvailable),
+    nextTitle: nextTitle(InboxNextChord, chordsAvailable))
 
 proc itemLabel*(source: AgentHarborSource): string =
   ## What the top bar's Agent Harbor item says: `[N Agent Harbor sessions]`
@@ -143,7 +147,8 @@ proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   if followed.len > 0 and not rt.app.agentHarbor.open.isNil:
     discard rt.app.agentHarbor.open(followed)
     result = true
-  let group = source.inboxGroup(rt.caps.tier)
+  let group = source.inboxGroup(rt.caps.tier,
+    chordsAvailable = inboxChordsAvailable(rt.keyDelivery))
   if group != rt.app.agentHarborInbox:
     rt.app.agentHarborInbox = group
     result = true

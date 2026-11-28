@@ -8586,6 +8586,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
     var hoveredTab = -1
     var hoveredStop = false
     var hoveredAdd = false
+    var hoveredInbox = 0
     # The screen-reader mode (Terminal-Adaptation §9.4 SR-D4): no hover
     # speaks — a pointer crossing the top bar leaves the status line alone.
     if event.row == 0 and not rt.caps.screenReader:
@@ -8598,6 +8599,19 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         hoveredTab = hit.index
       elif hit.kind == thTabAdd:
         hoveredAdd = true
+      elif hit.kind in {thInboxBell, thInboxPrev, thInboxNext}:
+        hoveredInbox = ord(hit.kind) - ord(thInboxBell) + 1
+    # CTF-M7 4b: the inbox group's tooltips (the bell's, Previous's, Next's)
+    # under the part while hovered, and said on the status line.
+    if hoveredInbox != rt.app.hoveredInbox:
+      rt.app.hoveredInbox = hoveredInbox
+      if hoveredInbox > 0:
+        let g = rt.app.agentHarborInbox
+        rt.note(case hoveredInbox
+                of 1: g.bellTitle
+                of 2: g.prevTitle
+                else: g.nextTitle)
+      outcome.repaint = true
     # PLAT-49 part B: a session tab's tooltip (its title; with an agent in
     # the session, the task, its state and progress) under it while hovered;
     # the "+"'s ("New tab") under it.

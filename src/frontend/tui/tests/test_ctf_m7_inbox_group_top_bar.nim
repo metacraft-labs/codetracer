@@ -104,6 +104,24 @@ suite "CTF-M7 4b: the inbox group in the top bar":
     check lay.segmentOf(tpInboxBell).width == 1
     check lay.segmentOf(tpInboxPrev).width == 1
 
+  test "a hovered part's tooltip is its own, drawn under it":
+    var g = group()
+    g.bellTitle = "3 tasks need input"
+    g.prevTitle = "Previous item (Alt+[)"
+    g.nextTitle = "Next item (Alt+])"
+    var m = model(g)
+    for (part, seg, title) in [(1, tpInboxBell, g.bellTitle),
+                               (2, tpInboxPrev, g.prevTitle),
+                               (3, tpInboxNext, g.nextTitle)]:
+      m.hoveredInbox = part
+      let lay = topBarLayout(m, 160)
+      check m.tooltipText == title
+      let a = controlTooltipArea(m, lay, 160)
+      check a.row == 1
+      check a.col <= lay.segmentOf(seg).col
+    m.hoveredInbox = 0
+    check m.tooltipText == ""
+
   test "each part answers its own hit":
     let lay = topBarLayout(model(group()), 160)
     check topBarHitAt(lay, lay.segmentOf(tpInboxBell).col).kind == thInboxBell

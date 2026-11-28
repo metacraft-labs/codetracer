@@ -44,6 +44,7 @@ import ../app/views/[shell, top_bar]
 import ../app/theme/capabilities
 import ../../viewmodel/keymap/[editing_keymap, keymap_router]
 import ../host/agent_harbor_source
+import ../../viewmodel/views/agent_harbor_sessions_bar_words
 import headless_app/welcome_tabs
 
 const
@@ -280,6 +281,35 @@ suite "CTF-M7: the inbox in the terminal, over the live source":
     check position == "1 of 3"
     check settled
     check posted() == 1
+
+  test "the group's tooltips: the bell's count and place, the keys or why they cannot be typed":
+    let fake = startFake()
+    defer: fake.stop()
+    let rt = newRuntime()
+    let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+      baseUrl: "http://127.0.0.1:" & $fake.port.int, origin: soConfiguration))
+    defer: source.close()
+    rt.wireAgentHarbor(source)
+    let isReady = rt.ready(source)
+    discard rt.tickAgentHarbor(source)
+    let before = rt.app.agentHarborInbox
+    discard rt.handleToken(NextChord, 0)
+    discard rt.tickAgentHarbor(source)
+    let after = rt.app.agentHarborInbox
+    # This test's terminal (xterm, no keyboard protocol negotiated) cannot
+    # send Alt+[ / Alt+] as one key, so the steps say so.
+    let classic = not inboxChordsAvailable(rt.keyDelivery)
+    check isReady
+    check "3" in before.bellTitle
+    check " of 3" notin before.bellTitle
+    check "1 of 3" in after.bellTitle
+    if classic:
+      check InboxChordsUnavailableText in after.bellTitle
+      check (InboxPreviousChord & " is unavailable") in after.prevTitle
+      check (InboxNextChord & " is unavailable") in after.nextTitle
+    else:
+      check InboxPreviousChord in after.prevTitle
+      check InboxNextChord in after.nextTitle
 
   test "Alt+[ from the first item, with nothing visited, wraps to the last":
     let fake = startFake()
