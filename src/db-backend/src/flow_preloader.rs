@@ -979,7 +979,19 @@ impl<'a> CallFlowPreloader<'a> {
         match self.mode {
             FlowMode::Call => {
                 // let step_to_different_line = true; // for flow for now makes sense to try to always reach a new line
-                if let Err(e) = replay.step(Action::Next, true) {
+                //
+                // A `next` over a call that computes for a while (the Pascal
+                // sudoku solver's `SolveSudoku`) outlives the read timeout on
+                // any host, and cut off there, every walk of that call ended
+                // at the same step: its flow was always truncated. The step
+                // is waited for while the worker is still working
+                // (`WorkerProgress`, up to `CODETRACER_REPLAY_QUERY_MAX_SECS`);
+                // a worker that stalls (uses no CPU) is still replaced at the
+                // timeout.
+                replay.set_waits_on_busy_motions(true);
+                let stepped = replay.step(Action::Next, true);
+                replay.set_waits_on_busy_motions(false);
+                if let Err(e) = stepped {
                     // this might not really be a problem: we just need to stop the flow after this:
                     warn!("    `next` error: {e:}");
                     return (from_step_id, false, true); // assume we will break the flow loop if `progressing` is false
@@ -2089,6 +2101,9 @@ mod tests {
         waits_on_busy: bool,
         /// The seeks made while the session waited on a busy worker.
         waited_seeks: Vec<String>,
+        /// A `next` slower than the read timeout: it fails as a timed-out
+        /// query does, unless the session waits on a busy worker.
+        slow_steps: bool,
     }
 
     impl MockReplay {
@@ -2106,6 +2121,7 @@ mod tests {
                 unreachable: false,
                 waits_on_busy: false,
                 waited_seeks: vec![],
+                slow_steps: false,
             }
         }
 
@@ -2157,6 +2173,13 @@ mod tests {
                 "only a scripted double walks, and only forward with `next`: {action:?} forward={forward}"
             );
             self.calls.push("next".to_string());
+            if self.slow_steps && !self.waits_on_busy {
+                return Err(
+                    "dispatch_replay_query timed out (configured timeout Some(10s); elapsed 10.1s) \
+                            waiting for worker flow[1] pid Some(4242) response to: Step"
+                        .into(),
+                );
+            }
             if self.script_index + 1 >= self.script.len() {
                 return Err("the scripted walk has no further position".into());
             }
@@ -2682,6 +2705,45 @@ mod tests {
             vec![97, 98, 99],
             "the walk draws the call's lines"
         );
+    }
+
+    /// A `next` that computes for longer than the read timeout (a step over
+    /// a long call) is waited for, and the walk goes on past it.
+    ///
+    /// Cut off at the timeout, the walk of `main` in the Pascal sudoku solver
+    /// ended at the step over `SolveSudoku` on every run, so its flow was
+    /// always truncated. (That a stalled worker is still replaced at the
+    /// timeout is `replay_worker_busy_query_test`'s.)
+    #[test]
+    fn a_walk_waits_for_a_long_step_and_goes_on_past_it() {
+        let walk = pascal_main_walk();
+        let request = walk[0].clone();
+        let flow_preloader = FlowPreloader::new();
+        let mut replay = MockReplay::scripted(walk);
+        replay.slow_steps = true;
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+
+        let update = preloader.load_flow(request, &mut replay);
+
+        assert!(!update.error, "the walk must succeed: {}", update.error_message);
+        assert_eq!(
+            update.view_updates[0]
+                .steps
+                .iter()
+                .map(|step| step.position.0)
+                .collect::<Vec<_>>(),
+            vec![97, 98, 99],
+            "every line of the call is walked, past the slow steps: {:?}",
+            replay.calls
+        );
+        assert!(!replay.waits_on_busy, "the wait must end with each step");
     }
 
     /// A replayed call flow reads each walked position from the worker once.
