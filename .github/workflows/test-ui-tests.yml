@@ -112,7 +112,7 @@ jobs:
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
             codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
-            codetracer-native-backend=367e7164f43453513681807eeadb8797b6d5bcde
+            codetracer-native-backend=292506e0aef0524a64a3de432098fe4028e6c533
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their
