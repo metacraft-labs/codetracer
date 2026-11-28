@@ -8803,3 +8803,23 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   nothing: the TUI uses it during the open's handshake to reflow on SIGWINCH
   and count seconds on the status line. It must not read the DAP channel or the
   interrupt fd.
+- **A landed stop's panes are prefetched, then drawn from kept answers**
+  (`DapStdioBackend.prefetching` / `stopAnswers`, `TuiSession.askForStop` →
+  `finishLanding`). While prefetching, EVERY non-move request is left in
+  flight — a raw `sendDapRequest` caller gets `{"success": false, "prefetched":
+  true}` at once (what it builds is thrown away), a ViewModel gets a pending
+  future — and each answer is kept by `command & "\0" & $args`. `refresh` then
+  runs normally and every request with the same arguments is answered from the
+  kept table with no round trip; one with other arguments is a real request.
+  `LateAnswers` (`ct/load-flow`) is asked with the stop but not waited for.
+  The kept table is dropped after the stop is drawn, so it can never answer a
+  later stop. `askForStop` must ask exactly what `refresh` asks: today that is
+  `pumpMove` (its event handlers ask for the call-trace section and the event
+  log window), `stackBody`, and the stop loader (`loadStopPanes`).
+- **The open is a state machine** (`headless_session.OpeningDebugSession`,
+  `native_host.beginOpenLocalTrace`, `tui_session.beginOpenTuiSession`): the
+  TUI drives it from a loop over `driver.nextEvent(50)`, with the engine's fd in
+  `extraWakeFds`; the blocking `newHeadlessDebugSession` and it share
+  `adoptHandshake`, the session builder. Its stall clock is
+  `bound.timeoutMs` of silence measured by the loop (`stalledError` builds
+  the same exception a timed-out read raises).
