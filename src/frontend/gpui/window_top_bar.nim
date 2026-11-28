@@ -461,6 +461,24 @@ proc agentHarborMenuAnchor*(lay: GTopLayout): tuple[x, y: int] =
   let s = lay.segOf(gtAgentHarbor)
   (s.rect.x, s.rect.y + s.rect.h)
 
+const
+  InboxPopoverPx* = 352
+    ## CTF-M7 4b: the inbox popover's width, CTF-P3's `sidebar` size of the
+    ## Inbox panel (CTF-P1d step 8 D34).
+  InboxPopoverMaxHeightPx* = 480
+    ## Its height where the window has it; the panel scrolls the rest.
+
+proc inboxPopoverRect*(lay: GTopLayout; viewportW, viewportH: int): PxRect =
+  ## Where the bell's popover opens: under the band, its right edge at the
+  ## bell's, moved left where it would leave the window, as tall as
+  ## `InboxPopoverMaxHeightPx` where the window has it. Zero with no bell.
+  let bell = lay.segOf(gtInboxBell).rect
+  if bell.w <= 0: return
+  let w = min(InboxPopoverPx, max(0, viewportW))
+  let x = clamp(bell.x + bell.w - w, 0, max(0, viewportW - w))
+  let y = lay.band.y + lay.band.h
+  PxRect(x: x, y: y, w: w, h: max(0, min(InboxPopoverMaxHeightPx, viewportH - y - 8)))
+
 proc topBarHitAt*(lay: GTopLayout; x, y: int): GTopSeg =
   ## The part under a pixel; `index = -1` and an empty rect for none.
   for s in lay.segs:

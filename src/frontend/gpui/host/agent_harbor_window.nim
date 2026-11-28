@@ -101,6 +101,13 @@ proc stepInbox*(w: AgentHarborWindow; tabs: var WelcomeTabs;
   let id = w.source.takeInboxRequest()
   if id.len == 0: "" else: w.openSession(tabs, id)
 
+proc openRequested*(w: AgentHarborWindow; tabs: var WelcomeTabs): bool =
+  ## Opens the session the inbox asked for since it last opened one (a row
+  ## pressed in the bell's popover) as a tab and shows it; true when it did.
+  if w.isNil or w.source.isNil: return false
+  let id = w.source.takeInboxRequest()
+  id.len > 0 and w.openSession(tabs, id) == ""
+
 proc closeSessionTab*(w: AgentHarborWindow; tabs: var WelcomeTabs;
                       index: int): bool =
   ## Closes the Agent Harbor tab at welcome-tab `index`; its session goes

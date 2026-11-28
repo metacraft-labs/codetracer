@@ -98,3 +98,21 @@ suite "CTF-M7 4b GPUI: the inbox group in the caption bar":
     for part in [gtInboxBell, gtInboxPrev, gtInboxNext]:
       let r = lay.segOf(part).rect
       check lay.topBarHitAt(r.x + 2, r.y + 2).part == part
+
+suite "CTF-M7 4b GPUI: where the bell's popover opens":
+  test "under the band, its right edge at the bell's, inside the window":
+    let lay = layout(1920, group())
+    let bell = lay.segOf(gtInboxBell).rect
+    let pop = inboxPopoverRect(lay, 1920, 1080)
+    check pop.w == InboxPopoverPx
+    check pop.x + pop.w == bell.x + bell.w
+    check pop.y == lay.band.y + lay.band.h
+    check pop.h == InboxPopoverMaxHeightPx
+
+  test "a short or narrow window keeps it inside; no bell, no popover":
+    let narrow = layout(400, group())
+    if narrow.segOf(gtInboxBell).rect.w > 0:
+      let pop = inboxPopoverRect(narrow, 400, 300)
+      check pop.x >= 0 and pop.x + pop.w <= 400
+      check pop.y + pop.h <= 300
+    check inboxPopoverRect(layout(1920), 1920, 1080).w == 0

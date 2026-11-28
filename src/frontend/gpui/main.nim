@@ -172,7 +172,8 @@ from ./host/agent_harbor_window import AgentHarborWindow,
   newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
   shownTimeline, activityScopePath, runActivityKey, wheelActivity,
   pressActivity,
-  closeSessionTab, tick, close, inboxGroup, stepInbox
+  closeSessionTab, tick, close, inboxGroup, stepInbox, openRequested
+from ./agent_harbor/ah_inbox_popover import drawInboxPopover
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab
@@ -1668,6 +1669,9 @@ var
   gAgentHarbor: AgentHarborWindow = nil
   gTopInbox: GInboxGroup
     ## CTF-M7 4b: the caption bar's inbox group as last laid out.
+  gInboxPopoverOpen = false
+    ## CTF-M7 4b: the bell's popover (CTF-P1d step 8 D34) is open, at
+    ## `inboxPopoverRect` under the bell.
     ## CTF-M3: the Agent Harbor server this window follows, its sessions in
     ## the caption bar's item and the tabs opened from it; nil when none was
     ## found (nothing of Agent Harbor is drawn then).
@@ -5237,6 +5241,11 @@ proc windowKey(key: string; mods: seq[string]; arrivedMs = -1'i64) =
     gAltTap.interrupted()
   # PLAT-70 Part B (§5.3): a key hides a shown table-cell tooltip.
   dismissCellHover(r)
+  # CTF-M7 4b: Escape closes the inbox popover.
+  if gInboxPopoverOpen and canonicalKeyOfGpui(key, mods) == "Esc":
+    gInboxPopoverOpen = false
+    drawTopBar(r)
+    return
   if handleTopKey(r, key, mods):
     return
   # PLAT-51: a new tab's Welcome Screen, and a folder tab's editor.
@@ -5929,7 +5938,29 @@ proc menuRefusalLabel(): tuple[text: string, lines: seq[string], at: PxRect] =
       return (text, place.lines, place.at)
 
 proc drawPopovers(r: GpuiRenderer) =
-  ## The right-click menu and an event's content, over the window.
+  ## The right-click menu and an event's content, over the window, and the
+  ## inbox bell's popover.
+  # CTF-M7 4b: the bell's popover, CTF-P3's Inbox panel under its header.
+  # Its parts take their own presses (their listeners); a row opens its
+  # session's tab and closes the popover. UNTESTED in a window until
+  # isonim-gpui's shim is built here; `test_ctf_m7_gpui_inbox_popover`
+  # presses the same drawing in the shadow tree.
+  if gInboxPopoverOpen and not gAgentHarbor.isNil and
+      not gAgentHarbor.source.isNil and gTopInbox.shown:
+    let rect = gTopLayout.inboxPopoverRect(pendingViewportWidth,
+                                           pendingViewportHeight)
+    if rect.w > 0 and rect.h > 0:
+      let box = absBox(r, rect)
+      r.setAttribute(box, "data-ct-inbox-popover", "open")
+      r.setStyle(box, "rounded", "6px")
+      r.setStyle(box, "border-width", "1px")
+      r.setStyle(box, "border-color", chromeOf(crMenuBorder))
+      drawInboxPopover(r, box, gAgentHarbor.source.inbox, ahPalette(dmDark),
+                       rect.w, rect.h, onOpened = proc() =
+        discard gAgentHarbor.openRequested(gWelcomeTabs)
+        gInboxPopoverOpen = false
+        drawTopBar(r))
+      gTopEls.add box
   # PLAT-50: THE RIGHT-CLICK MENU, on the desktop's dropdown surface, and an
   # event's CONTENT.
   if gCtxMenu.open:
@@ -8820,9 +8851,10 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
     # switches at once and the item's session tab opens and shows.
     let why = gAgentHarbor.stepInbox(gWelcomeTabs, next = hit.part == gtInboxNext)
     if why.len > 0: sayStatus(why)
-  of gtInboxBell, gtInboxAuto:
-    # The bell's popover (the Inbox panel) is the next step of 4b; until
-    # then the bell is drawn and takes its press.
+  of gtInboxBell:
+    # CTF-M7 4b: the bell opens its popover (the Inbox panel), or closes it.
+    gInboxPopoverOpen = not gInboxPopoverOpen and gTopInbox.shown
+  of gtInboxAuto:
     return true
   of gtWindowButton:
     # PLAT-69: the renderer acts on a window button's press itself (its
@@ -14994,6 +15026,17 @@ proc handlePopoverPress(r: GpuiRenderer; kind: GpuiEventKind;
   ## PLAT-50: an open right-click menu or event content owns a press: on an
   ## enabled entry (left button) it runs it; anywhere else in the menu,
   ## nothing; outside, the menu closes. The content closes on any press.
+  ## CTF-M7 4b: the inbox popover leaves a press inside it to its parts and
+  ## closes on one outside it (the bell's own press toggles it).
+  if gInboxPopoverOpen:
+    let rect = gTopLayout.inboxPopoverRect(pendingViewportWidth,
+                                           pendingViewportHeight)
+    if x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h:
+      return false
+    if gTopLayout.topBarHitAt(x, y).part != gtInboxBell:
+      gInboxPopoverOpen = false
+      drawTopBar(r)
+      return true
   if gCtxMenu.open:
     let rect = contextMenuRect(gCtxMenu, pendingViewportWidth,
                                pendingViewportHeight)
