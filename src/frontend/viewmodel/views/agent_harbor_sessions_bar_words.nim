@@ -22,6 +22,7 @@
 ##   reader is in the walk (`2 of 5`) and the keys that step through it, or
 ##   that those keys cannot be typed in this terminal.
 
+import std/strutils
 import nim_agents_isonim_viewmodels/agent_harbor/inbox_vm
 import ../keymap/context_keys
 
