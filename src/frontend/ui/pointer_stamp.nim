@@ -217,6 +217,7 @@ const
     (cstring".session-tab-add", hkControl, false),
     (cstring".session-tab-overflow", hkControl, false),
     (cstring".session-tab-overflow-item", hkControl, false),
+    (cstring".session-tab-agent-harbor", hkControl, false),
     (cstring".shader-debug-component .shader-debug-toolbar button", hkControl, false),
     (cstring".sidebar-menu-items", hkControl, false),
     (cstring".dropdown-list-item", hkControl, false),
