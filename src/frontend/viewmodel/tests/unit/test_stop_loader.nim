@@ -178,6 +178,21 @@ suite "HSF-D5: the stop loader loads the flow window":
     check windows[0].rrTicks == 40
     check windows[0].steps[0].beforeValues[0].expression == "x"
 
+  test "the flow pane is settled only once this stop's window is applied":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.expect("ct/load-flow", flowWindowAnswer(40, 3))
+    let loader = createStopLoader(session, {spFlow})
+    check not loader.paneSettled(spFlow)        # not issued for this stop
+    loader.loadStop()
+    check not loader.paneSettled(spFlow)        # issued, not answered
+    drainPlatformCallbacks()
+    check loader.paneSettled(spFlow)            # applied at this stop
+    session.store.moveTo(41, 4)
+    check not loader.paneSettled(spFlow)        # a new stop: not issued yet
+    check loader.paneSettled(spLocals)          # a closed pane never waits
+
   test "a new stop and a new view granularity ask again":
     let mock = newMockBackendService(autoRespond = true)
     let session = newLoaderSession(mock)
