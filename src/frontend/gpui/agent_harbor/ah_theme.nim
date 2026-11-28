@@ -78,9 +78,27 @@ proc styles*(r: GpuiRenderer; el: GpuiElement;
              pairs: openArray[(string, string)]) =
   for (k, v) in pairs: r.setStyle(el, k, v)
 
+const TooltipFact* = "tooltip"
+  ## The fact an element's tooltip is tagged under (`data-ah-tooltip`): the
+  ## words the web draws as its `title`, and GPUI's hover label shows
+  ## (`ah_hover_label`).
+
+var tooltipPointer*: proc(el: GpuiElement; ev: GpuiEvent)
+  ## Where a pointer move over an element with a tooltip goes: the window's
+  ## hover label (`ah_hover_label.wireAgentHarborHover` sets it; nil, as in a
+  ## view drawn with no window, ignores the move). A process hosts one story
+  ## window (`ah_story_window`, behind `gpui_launch`'s C callback), so one
+  ## hook is the window's; the views stay free of the label's state.
+
 proc tag*(r: GpuiRenderer; el: GpuiElement; name, value: string) =
-  ## A `data-ah-<name>` fact for the render plan's reader.
+  ## A `data-ah-<name>` fact for the render plan's reader. A tooltip also
+  ## listens for the pointer moving over its element: GPUI reports a move to
+  ## every element under the pointer, innermost first, and the hover label
+  ## shows the innermost tooltip (`tooltipPointer`).
   r.setAttribute(el, "data-ah-" & name, value)
+  if name == TooltipFact and value.len > 0:
+    r.addEventListener(el, "mousemove", proc(ev: GpuiEvent) =
+      if not tooltipPointer.isNil: tooltipPointer(el, ev))
 
 proc box*(r: GpuiRenderer; column = false;
           pairs: openArray[(string, string)] = []): GpuiElement =

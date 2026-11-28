@@ -49,8 +49,10 @@ import ../../viewmodel/keymap/[base_keymaps, context_keys, editing_keymap,
                                keymap_router,
                                scope_path, user_keymap]
 import ../../../common/key_names
+import ./ah_hover_label
+from ../chrome import WindowFontFamily
 
-export agent_harbor_stories, ah_theme, ah_playback_bar, user_keymap, ah_composer,
+export agent_harbor_stories, ah_theme, ah_hover_label, ah_playback_bar, user_keymap, ah_composer,
   ah_control_center, ah_gaze_mark, ah_process_switcher,
   ah_results, ah_changes_inbox_stories, ah_pie
 
@@ -667,3 +669,30 @@ proc mountAgentHarborStoryGpui*(r: GpuiRenderer; surface, fixture: string;
     changesInbox.dispose()
     if rootDisposer != nil: rootDisposer()
   m
+
+proc mountAgentHarborStoryWindow*(r: GpuiRenderer; window: GpuiElement;
+                                  surface, fixture: string; widthPx, heightPx: int;
+                                  mode = dmDark; frameTitle = "";
+                                  clock: ClockBase = nil; moment = "";
+                                  nowMs: proc(): int64 = nil):
+                                    tuple[mount: AhStoryMount, hover: AhHoverLabel] =
+  ## THE STORY WINDOW'S CONTENT, for the story host's root builder
+  ## (`ah_story_window.buildStory`) and the tests alike: `window`, the
+  ## window's root, given the story's ground, ink and face; the story mounted
+  ## into it (`mountAgentHarborStoryGpui`, the other arguments as there); and
+  ## the window's hover label over the views' tooltips (`ah_hover_label`, on
+  ## `nowMs`, the wall clock when nil). The host ticks the label's clock
+  ## (`tick`) from its window tick.
+  let p = ahPalette(mode)
+  r.setStyle(window, "display", "flex")
+  r.setStyle(window, "flex-direction", "column")
+  r.setStyle(window, "width", "100%")
+  r.setStyle(window, "height", "100%")
+  r.setStyle(window, "background-color", p.ground)
+  r.setStyle(window, "color", p.textBody)
+  r.setStyle(window, "font-family", WindowFontFamily)
+  result.mount = r.mountAgentHarborStoryGpui(surface, fixture, widthPx, heightPx,
+                                             mode, frameTitle, clock = clock,
+                                             moment = moment)
+  r.appendChild(window, result.mount.root)
+  result.hover = r.wireAgentHarborHover(window, widthPx, heightPx, mode, nowMs)
