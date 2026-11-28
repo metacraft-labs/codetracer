@@ -328,3 +328,98 @@
   font-style italic
   color colors-ui-text-primary-caption
   font-size 0.875em
+
+// The inbox group (CTF-M7 4b; CTF-P1d step 8, D32): the bell with the
+// inbox's count, Previous and Next, and the auto-switch mark, right-aligned
+// in the tab strip's slot after the Agent Harbor item. The bell is the
+// interim `alert_alarm_bell1.svg` (no design-system export of the catalogue
+// entry exists yet), masked so it takes the text's ink as the "+" does.
+.session-tab-inbox-group
+  display flex
+  align-items center
+  flex 0 0 auto
+  gap 0.125em
+  margin-left auto
+  padding-right 0.25em
+  -webkit-app-region no-drag
+  button
+    display flex
+    align-items center
+    justify-content center
+    height 1.625em
+    min-width 1.625em
+    padding 0 0.375em
+    border none
+    background none
+    color colors-ui-text-primary-caption
+    border-radius unit(border-border-radius-control / 16, 'rem')
+    cursor pointer
+    &:hover:not([disabled])
+      color colors-ui-text-primary-body
+      background-color colors-ui-surface-primary-secondary-hover
+    &[disabled]
+      opacity 0.4
+      cursor default
+
+.session-tab-inbox-bell
+  gap 0.25em
+  &::before
+    content ""
+    width 0.875em
+    height 0.875em
+    background-color currentColor
+    -webkit-mask-image url('../../public/resources/shared/alert_alarm_bell1.svg')
+    mask-image url('../../public/resources/shared/alert_alarm_bell1.svg')
+    -webkit-mask-repeat no-repeat
+    mask-repeat no-repeat
+    -webkit-mask-position center
+    mask-position center
+    -webkit-mask-size contain
+    mask-size contain
+  &.muted::before
+    opacity 0.6
+
+.session-tab-inbox-badge
+  font-size 0.8125em
+  font-variant-numeric tabular-nums
+  &.warning
+    color colors-ui-text-warning-primary
+  &.info
+    color colors-ui-text-information-primary
+
+.session-tab-inbox-auto
+  font-size 0.75em
+  color colors-ui-text-primary-caption
+  padding 0 0.25em
+
+// The popover the bell opens: the header (where the reader is, and the
+// auto-switch toggle), then the web Inbox panel with no Previous / Next
+// group of its own.
+.agent-harbor-inbox-popover
+  position fixed
+  z-index 50
+  display flex
+  flex-direction column
+  max-height 70vh
+  overflow hidden
+  box-sizing border-box
+  background-color colors-ui-surface-primary-default
+  color colors-ui-text-primary-body
+  border 1px solid colors-ui-border-primary
+  border-radius unit(border-border-radius-control / 16, 'rem')
+  box-shadow 0 0.25em 1em rgba(0, 0, 0, 0.25)
+
+.agent-harbor-inbox-popover-head
+  display flex
+  align-items center
+  gap 1em
+  flex 0 0 auto
+  padding 0.25em 0.75em
+  border-bottom 1px solid colors-ui-border-secondary
+  font-size 0.875em
+  color colors-ui-text-primary-caption
+
+.agent-harbor-inbox-popover-body
+  flex 1 1 auto
+  min-height 0
+  overflow auto

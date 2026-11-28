@@ -26,6 +26,16 @@
 ## session's tab gives its activity the focus. The wheel is the browser's
 ## own scrolling of the list.
 ##
+## The window's inbox (CTF-M7 4b) is an `InboxVM` on the `default` cursor
+## over the same source: the bar's inbox group reads it
+## (`agent_harbor_tab_records.inboxGroupRecord`), Previous and Next step it
+## (`stepAgentHarborInbox`, also the window's `Alt+[` / `Alt+]`), and the
+## bell opens a popover with the web Inbox panel under a header that holds
+## where the reader is and the auto-switch toggle (the panel's own Previous
+## / Next group is left out: the bar's is the only one). A step, taken here
+## or in another window on the same cursor, opens the item's session as a
+## tab and shows it.
+##
 ## The session view carries `data-ah-*` facts (`surface`, `session-title`,
 ## `session-fact` with `session-value`, `session-note`), as the GPUI
 ## window's does, and the activity its lines' facts (`data-ah-line`, ...),
@@ -35,13 +45,14 @@ when not defined(js) or defined(ctWeb):
   {.error: "ui/agent_harbor_sessions is the desktop renderer's".}
 
 import std/[jsffi, jsconsole]
-import isonim/core/[owner, signals, computation]
+import isonim/core/[owner, signals, computation, batch]
 import isonim/web/dom_api as isonim_dom
 import kdom except Location
 import nim_agents_isonim_viewmodels
 import ../context_menu_item
 from ../viewmodel/views/context_menu_bridge import showContextMenu
 import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
+import ../viewmodel/views/isonim_agent_harbor_inbox_view
 import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records,
                         agent_harbor_timelines, agent_harbor_words]
 import ../viewmodel/views/isonim_agent_harbor_session_activity_view
@@ -61,6 +72,10 @@ const
     ## Its facts, drawn again whenever the strip changes.
   AgentHarborSessionActivityId* = "agent-harbor-session-activity"
     ## Its activity, mounted once per shown timeline.
+  AgentHarborInboxPopoverId* = "agent-harbor-inbox-popover"
+    ## The popover the inbox group's bell opens.
+  InboxPopoverWidthPx* = 352
+    ## The popover's width, the GPUI window's (`InboxPopoverPx`).
 
 var
   feed: AgentHarborWindowFeed = nil
@@ -76,10 +91,21 @@ var
     ## Disposes the mounted activity view's root.
   focusPending = false
     ## A session's tab was shown: its activity takes the focus once drawn.
+  inbox: InboxVM = nil
+    ## The window's inbox on the `default` cursor; nil until the main
+    ## process names a server.
+  inboxRequests = 0
+    ## The inbox's `requests` already opened as tabs.
+  popoverRoot: proc() = nil
+    ## Disposes the open popover's reactive root; nil while it is closed.
 
 proc agentHarborStrip*(): SessionTabStripVM =
   ## The window's session strip; nil until the main process names a server.
   strip
+
+proc agentHarborInbox*(): InboxVM =
+  ## The window's inbox; nil until the main process names a server.
+  inbox
 
 proc shownAgentSession*(): string =
   ## The opened session whose tab is shown, "" while a recording's is.
@@ -235,6 +261,40 @@ proc routeActivityInput() =
         shownTimeline().runActivityPressOf(op,
           readerOf(p.element)(PressTargetAttribute), copyToClipboard))
 
+proc agentHarborInboxOpen*(): bool =
+  ## Whether the inbox's popover is open.
+  not popoverRoot.isNil
+
+proc closeAgentHarborInbox*() =
+  ## Closes the inbox's popover, if open.
+  if popoverRoot.isNil: return
+  let dispose = popoverRoot
+  popoverRoot = nil
+  if not inbox.isNil and inbox.showPages: inbox.setPagesVisible(false)
+  let host = isonim_dom.getElementById(isonim_dom.document,
+                                       cstring AgentHarborInboxPopoverId)
+  if not isonim_dom.isNodeNil(isonim_dom.Node(host)):
+    let parent = isonim_dom.Node(host).parentNode
+    if not isonim_dom.isNodeNil(parent):
+      discard isonim_dom.removeChild(parent, isonim_dom.Node(host))
+  dispose()
+  if not redraw.isNil: redraw()
+
+proc showAgentSession*(id: string)
+
+proc openFromInbox(id: string) =
+  ## The inbox asked for session `id` (a step, here or in another window on
+  ## the same cursor, or a row pressed in the popover): its tab is opened
+  ## and shown, and the popover closes.
+  if id.len == 0 or strip.isNil: return
+  discard strip.openSession(id)
+  for tab in strip.tabs:
+    if tab.id == id:
+      closeAgentHarborInbox()
+      showAgentSession(id)
+      return
+  console.log cstring"agent harbor: the inbox's session is not listed: ", cstring id
+
 proc startAgentHarborSessions*(onChange: proc()) =
   ## Starts the window's feed once; `onChange` redraws the caption bar.
   if not feed.isNil: return
@@ -253,9 +313,111 @@ proc startAgentHarborSessions*(onChange: proc()) =
         # Every opened tab has its timeline before the view is drawn.
         discard timelines.sync(strip)
         changed()
-      strip.load())
+      inbox = newInboxVM(source)
+      createEffect proc() =
+        # The bar's group follows the inbox.
+        discard inbox.revision.val
+        discard inbox.state.val
+        if not redraw.isNil: untrack(proc() = redraw())
+      createEffect proc() =
+        let requests = inbox.requests.val
+        let id = inbox.requestedSession.val
+        if requests == inboxRequests: return
+        inboxRequests = requests
+        untrack(proc() = openFromInbox(id))
+      strip.load()
+      inbox.load())
   if not feed.found and feed.reason.len > 0:
     console.log cstring"agent harbor: no server: ", cstring feed.reason
+
+proc stepAgentHarborInbox*(next: bool): string =
+  ## Next (or Previous) on the inbox: the screen switches at once (the
+  ## server is told behind it) and the item's session opens as a tab; ""
+  ## when it stepped, else why not. Previous with nothing visited wraps to
+  ## the last item.
+  if inbox.isNil: return "no Agent Harbor server"
+  let can = if next: inbox.canNext else: inbox.canPrev
+  if not can: return "nothing waits in the Agent Harbor inbox"
+  discard (if next: inbox.next() else: inbox.prev())
+  ""
+
+proc drawPopoverHeader(host: isonim_dom.Element) =
+  ## `2 of 5   Auto-switch: on`: where the reader is, and the auto-switch
+  ## toggle, which the panel's left-out group carried.
+  host.clear()
+  let position = inbox.positionText
+  if position.len > 0:
+    let p = el("span")
+    isonim_dom.setAttribute(p, cstring"class", cstring"ah-step-position")
+    p.fact("position", position)
+    p.setText(position)
+    discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(p))
+  let on = inbox.autoSwitch.val
+  let toggle = el("button")
+  isonim_dom.setAttribute(toggle, cstring"class",
+    cstring("ah-auto-switch" & (if on: " ah-auto-switch-on" else: "")))
+  isonim_dom.setAttribute(toggle, cstring"title", cstring AutoSwitchTitle)
+  toggle.fact("auto-switch", if on: "on" else: "off")
+  toggle.setText(autoSwitchText(on, compact = false))
+  let target = inbox
+  isonim_dom.addEventListener(isonim_dom.Node(toggle), cstring"click",
+    proc(ev: isonim_dom.Event) = target.setAutoSwitch(not on))
+  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(toggle))
+
+proc insidePopoverOrBell(target: kdom.Node): bool {.importjs:
+  "((t) => !!(t && t.closest && t.closest('#agent-harbor-inbox-popover, .session-tab-inbox-bell')))(#)".}
+  ## Whether a press landed in the popover or on the bell (which toggles it).
+
+proc installPopoverDismissal() =
+  ## Escape, or a press outside the popover and the bell, closes it. Once
+  ## for the window; the listeners do nothing while it is closed.
+  var installed {.global.} = false
+  if installed: return
+  installed = true
+  let onKey = proc(ev: kdom.Event) =
+    if agentHarborInboxOpen() and $ev.KeyboardEvent.key == "Escape":
+      closeAgentHarborInbox()
+      ev.stopPropagation()
+      ev.preventDefault()
+  let onDown = proc(ev: kdom.Event) =
+    if not agentHarborInboxOpen(): return
+    if not insidePopoverOrBell(ev.target): closeAgentHarborInbox()
+  {.emit: ["window.addEventListener('keydown', ", onKey, ", true);",
+           "window.addEventListener('mousedown', ", onDown, ", true);"].}
+
+proc openAgentHarborInbox*(right, top: int) =
+  ## The inbox's popover, its right edge at `right` and its top at `top`
+  ## (under the bell); a second press on the bell closes it.
+  if inbox.isNil: return
+  if agentHarborInboxOpen():
+    closeAgentHarborInbox()
+    return
+  installPopoverDismissal()
+  let host = el("div")
+  isonim_dom.setAttribute(host, cstring"id", cstring AgentHarborInboxPopoverId)
+  isonim_dom.setAttribute(host, cstring"class", cstring"agent-harbor-inbox-popover")
+  host.fact("surface", "agent-harbor-inbox-popover")
+  isonim_dom.setAttribute(host, cstring"style", cstring(
+    "left: " & $max(8, right - InboxPopoverWidthPx) & "px; top: " & $top &
+    "px; width: " & $InboxPopoverWidthPx & "px"))
+  let head = el("div")
+  isonim_dom.setAttribute(head, cstring"class", cstring"agent-harbor-inbox-popover-head")
+  head.fact("inbox-popover-header", "inbox")
+  let body = el("div")
+  isonim_dom.setAttribute(body, cstring"class", cstring"agent-harbor-inbox-popover-body")
+  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(head))
+  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(body))
+  discard isonim_dom.appendChild(documentBody(), isonim_dom.Node(host))
+  let scope = if feed.isNil: "" else: feed.label
+  createRoot proc(disposeRoot: proc()) =
+    popoverRoot = disposeRoot
+    createRenderEffect proc() =
+      discard inbox.revision.val
+      discard inbox.autoSwitch.val
+      drawPopoverHeader(head)
+    mountAgentHarborInboxPanel(body, inbox,
+      AgentHarborInboxContext(scope: scope), stepper = false)
+  if not redraw.isNil: redraw()
 
 proc showAgentSession*(id: string) =
   ## Shows opened session `id`'s tab in place of the panes.

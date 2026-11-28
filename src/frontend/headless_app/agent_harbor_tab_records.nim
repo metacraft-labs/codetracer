@@ -8,10 +8,12 @@
 ## active and what the item says are here, pure, so they are tested without
 ## a window (`viewmodel/tests/unit/test_ctf_m3_agent_harbor_tab_records.nim`).
 ## The view is `viewmodel/views/isonim_session_tabs_view`'s; the words are
-## `agent_harbor_strip_views`'. Native and JavaScript.
+## `agent_harbor_strip_views`'. The inbox group after the item (CTF-M7 4b)
+## is built here from the window's `InboxVM`, with every front-end's state
+## and words (`agent_harbor_sessions_bar_words`). Native and JavaScript.
 
 import nim_agents_isonim_viewmodels
-import ../viewmodel/views/isonim_session_tabs_view
+import ../viewmodel/views/[isonim_session_tabs_view, agent_harbor_sessions_bar_words]
 import ./agent_harbor_strip_views
 
 type
@@ -73,3 +75,16 @@ proc itemRecord*(strip: SessionTabStripVM; roomy: bool): AgentHarborItemRecord =
   AgentHarborItemRecord(text: (if roomy: words.full else: words.short),
     tooltip: (if strip.unavailable: agentHarborErrorWords(strip.error.val)
               else: "Agent Harbor sessions without a tab: open one"))
+
+proc inboxGroupRecord*(inbox: InboxVM): InboxGroupRecord =
+  ## The bar's inbox group (CTF-P1d step 8, D32), tracked: not shown without
+  ## an inbox or while it is not read yet, as in the GPUI window. A window
+  ## receives keys, so the chords are always named.
+  if inbox.isNil or inbox.state.val != asReady: return
+  let s = inboxGroupStateOf(inbox)
+  InboxGroupRecord(shown: s.bellShown, muted: s.muted, badge: s.badge,
+    badgeRole: s.badgeRole, prevEnabled: s.prevEnabled,
+    nextEnabled: s.nextEnabled, autoOn: s.autoSwitchOn,
+    bellTitle: bellTitle(inbox, chordsAvailable = true),
+    prevTitle: prevTitle(InboxPreviousChord, available = true),
+    nextTitle: nextTitle(InboxNextChord, available = true))

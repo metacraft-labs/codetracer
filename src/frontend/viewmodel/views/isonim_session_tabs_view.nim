@@ -9,6 +9,8 @@ import isonim/dsl/ui
 import isonim/core/[signals, computation]
 import isonim/dsl/components
 import isonim/testing/mock_dom
+from ./agent_harbor_sessions_bar_words import AutoSwitchIndicatorText,
+  AutoSwitchIndicatorTitle
 
 # The generic procs expand the DSL at their caller.
 export signals, computation, components
@@ -37,6 +39,21 @@ type
     text*: string
     tooltip*: string
 
+  InboxGroupRecord* = object
+    ## The bar's inbox group (CTF-M7 4b; CTF-P1d step 8, D32): the bell with
+    ## the inbox's count, Previous and Next, and the auto-switch mark,
+    ## right-aligned after the Agent Harbor item. Not drawn unless `shown`.
+    ## Every front-end reads the same state and words
+    ## (`agent_harbor_sessions_bar_words`); `headless_app/agent_harbor_tab_records`
+    ## builds this from the window's `InboxVM`.
+    shown*: bool
+    muted*: bool          ## nothing waits: the bell in the quiet ink, no count
+    badge*: string        ## the count beside the bell; "" for none
+    badgeRole*: string    ## the count's ink: `warning`, `info` or `quiet`
+    prevEnabled*, nextEnabled*: bool
+    autoOn*: bool         ## auto-switch is on: the mark beside the bell
+    bellTitle*, prevTitle*, nextTitle*: string
+
   SessionTabsCallbacks* = object
     onSelect*: proc(index: int)
     onClose*: proc(index: int)
@@ -44,6 +61,12 @@ type
     onToggleOverflow*: proc()
     onAgentHarbor*: proc()
       ## A press on the Agent Harbor item: open the session list.
+    onInboxBell*: proc()
+      ## A press on the inbox group's bell: open the inbox's popover.
+    onInboxPrevious*: proc()
+      ## Previous (`inbox.previous`, the window's `Alt+[`).
+    onInboxNext*: proc()
+      ## Next (`inbox.next`, the window's `Alt+]`).
 
 const
   SessionTabBarId* = "session-tab-bar"
@@ -78,6 +101,17 @@ const
     ## width at 16rem, its title elided, as in the GPUI window).
   SessionTabAgentHarborClass* = "session-tab-agent-harbor"
     ## The bar's Agent Harbor item, after the "+".
+  SessionTabInboxGroupClass* = "session-tab-inbox-group"
+    ## The bar's inbox group, right-aligned in the tab strip's slot.
+  SessionTabInboxBellClass* = "session-tab-inbox-bell"
+    ## The bell: the interim `alert_alarm_bell1.svg` as its background
+    ## (`session_tabs.styl`), so the button carries no glyph.
+  SessionTabInboxBadgeClass* = "session-tab-inbox-badge"
+  SessionTabInboxPrevClass* = "session-tab-inbox-prev"
+  SessionTabInboxNextClass* = "session-tab-inbox-next"
+  SessionTabInboxAutoClass* = "session-tab-inbox-auto"
+  InboxPreviousGlyph* = "\u2039"   ## ‹
+  InboxNextGlyph* = "\u203A"       ## ›
 
 proc normalizedVisibleTabCount*(tabCount, visibleTabCount: int): int =
   if tabCount <= 0:
@@ -215,6 +249,48 @@ proc renderAgentHarborItem[R, N](
          onclick = proc() = callbacks.invokeAgentHarbor()):
       text item.text
 
+proc pressHandler(enabled: bool; callback: proc()): proc() =
+  ## A press that runs `callback` when `enabled` (and it is set).
+  result = proc() =
+    if enabled and not callback.isNil: callback()
+
+proc renderInboxGroup[R, N](
+    r: R;
+    group: InboxGroupRecord;
+    callbacks: SessionTabsCallbacks): N =
+  ## The bell (with the count while something waits), Previous, Next, and
+  ## the auto-switch mark while it is on. A disabled step is drawn disabled
+  ## and its press does nothing.
+  mixin setAttribute
+  var bell, prev, next: N
+  result = ui(r):
+    tdiv(class = SessionTabInboxGroupClass, role = "group"):
+      button(ref = bell,
+             class = SessionTabInboxBellClass & (if group.muted: " muted" else: ""),
+             title = group.bellTitle, `aria-label` = group.bellTitle,
+             onclick = pressHandler(true, callbacks.onInboxBell)):
+        discard
+      button(ref = prev, class = SessionTabInboxPrevClass, title = group.prevTitle,
+             `aria-label` = group.prevTitle,
+             onclick = pressHandler(group.prevEnabled, callbacks.onInboxPrevious)):
+        text InboxPreviousGlyph
+      button(ref = next, class = SessionTabInboxNextClass, title = group.nextTitle,
+             `aria-label` = group.nextTitle,
+             onclick = pressHandler(group.nextEnabled, callbacks.onInboxNext)):
+        text InboxNextGlyph
+  if group.badge.len > 0:
+    let badge = ui(r):
+      span(class = SessionTabInboxBadgeClass & " " & group.badgeRole):
+        text group.badge
+    r.appendChild(bell, badge)
+  if not group.prevEnabled: r.setAttribute(prev, "disabled", "disabled")
+  if not group.nextEnabled: r.setAttribute(next, "disabled", "disabled")
+  if group.autoOn:
+    let mark = ui(r):
+      span(class = SessionTabInboxAutoClass, title = AutoSwitchIndicatorTitle):
+        text AutoSwitchIndicatorText
+    r.appendChild(result, mark)
+
 proc renderOverflowMenu[R, N](
     r: R;
     tabs: seq[SessionTabRecord];
@@ -246,12 +322,14 @@ proc renderSessionTabsPanel*[R, N](
     activeIndex: int;
     visibleTabCount: int = -1;
     callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
-    agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()): N =
+    agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord();
+    inboxGroup: InboxGroupRecord = InboxGroupRecord()): N =
   ## The session tab bar, for every renderer. `tabs` is a value the caller
   ## re-derives and redraws (`renderSessionTabsInto`). Each handler is built
   ## by a factory (`tabSelectHandler`), so every row's closure owns its index.
   ## `agentHarbor` is the Agent Harbor item after the "+" (none when its
-  ## text is empty).
+  ## text is empty); `inboxGroup` the inbox group after it (none unless
+  ## shown).
   let multiSession = tabs.len > 1
   let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
   let visibleIndexes = visibleTabIndexes(tabs.len, activeIndex, visibleCount)
@@ -265,6 +343,8 @@ proc renderSessionTabsPanel*[R, N](
   r.appendChild(result, renderAddButton[R, N](r, callbacks))
   if agentHarbor.text.len > 0:
     r.appendChild(result, renderAgentHarborItem[R, N](r, agentHarbor, callbacks))
+  if inboxGroup.shown:
+    r.appendChild(result, renderInboxGroup[R, N](r, inboxGroup, callbacks))
   r.appendChild(result, renderOverflowMenu[R, N](r, tabs, activeIndex, callbacks))
 
 when defined(js):
@@ -275,7 +355,8 @@ when defined(js):
       activeIndex: int;
       visibleTabCount: int = -1;
       callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
-      agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()) =
+      agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord();
+      inboxGroup: InboxGroupRecord = InboxGroupRecord()) =
     let containerNode = isonim_dom.Node(container)
     while not isonim_dom.isNodeNil(containerNode.firstChild):
       discard isonim_dom.removeChild(containerNode, containerNode.firstChild)
@@ -283,7 +364,7 @@ when defined(js):
     let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
     r.setAttribute(container, "class", tabBarClass(tabs, visibleCount))
     let panel = renderSessionTabsPanel[WebRenderer, isonim_dom.Element](
-      r, tabs, activeIndex, visibleCount, callbacks, agentHarbor)
+      r, tabs, activeIndex, visibleCount, callbacks, agentHarbor, inboxGroup)
     let panelNode = isonim_dom.Node(panel)
     while not isonim_dom.isNodeNil(panelNode.firstChild):
       discard isonim_dom.appendChild(containerNode, panelNode.firstChild)

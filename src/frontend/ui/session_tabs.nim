@@ -48,6 +48,10 @@ when defined(js):
     "((s) => { const e = document.querySelector(s); if (!e) return {left: 0, bottom: 0}; " &
     "const r = e.getBoundingClientRect(); return {left: Math.round(r.left), bottom: Math.round(r.bottom)}; })(#)".}
     ## Where the menu the Agent Harbor item opens goes: under the item.
+  proc itemRight(selector: cstring): int {.importjs:
+    "((s) => { const e = document.querySelector(s); if (!e) return 0; " &
+    "return Math.round(e.getBoundingClientRect().right); })(#)".}
+    ## Where the inbox's popover ends: at the inbox group's right edge.
   proc appendToDocumentBody(node: isonim_dom.Element) {.importjs: "document.body.appendChild(#)".}
   proc insertBeforeNode(parent, node, reference: isonim_dom.Element) {.importjs: "#.insertBefore(#, #)".}
   proc parentElement(node: isonim_dom.Element): isonim_dom.Element {.importjs: "#.parentNode".}
@@ -257,6 +261,7 @@ when defined(js):
     let visibleCount = visibleTabCapacity(container, records.len)
     when not defined(ctWeb):
       let item = itemRecord(strip, roomy = visibleCount >= records.len)
+      let group = inboxGroupRecord(agentHarborInbox())
     # The strip as drawn: its tabs, the active one and how many fit.
     #
     # Every redraw asks for the strip again (`ui/menu.nim`), and drawing it
@@ -265,12 +270,15 @@ when defined(js):
     # browser sent no click and the press did nothing: on a busy window the
     # first click on "+" often opened no tab. The strip is only drawn again
     # when what it shows has changed (on the desktop, the Agent Harbor item's
-    # words too).
+    # words, the inbox group's state and whether its popover is open, too).
     var signature = $active & "/" & $visibleCount
     for record in records:
       signature.add "/" & record.label
     when not defined(ctWeb):
       signature.add "/" & item.text & "/" & item.tooltip
+      signature.add "/" & $group.shown & "/" & group.badge & "/" & group.badgeRole &
+        "/" & $group.muted & "/" & $group.prevEnabled & "/" & $group.nextEnabled &
+        "/" & $group.autoOn & "/" & group.bellTitle & "/" & $agentHarborInboxOpen()
     if container == lastDrawnBar and signature == lastDrawnSignature and
         not isonim_dom.isNodeNil(isonim_dom.Node(container).firstChild):
       return
@@ -307,6 +315,14 @@ when defined(js):
       callbacks.onAgentHarbor = proc() =
         let rect = itemRect(cstring("." & SessionTabAgentHarborClass))
         openAgentHarborSessionList(rect.left, rect.bottom)
+      # The inbox group (CTF-M7 4b): the bell opens the inbox's popover
+      # under the group; Previous and Next are the window's Alt+[ / Alt+].
+      callbacks.onInboxBell = proc() =
+        let rect = itemRect(cstring("." & SessionTabInboxBellClass))
+        openAgentHarborInbox(itemRight(cstring("." & SessionTabInboxGroupClass)),
+                             rect.bottom + 2)
+      callbacks.onInboxPrevious = proc() = discard stepAgentHarborInbox(false)
+      callbacks.onInboxNext = proc() = discard stepAgentHarborInbox(true)
       renderSessionTabsInto(
         r,
         container,
@@ -314,7 +330,8 @@ when defined(js):
         active,
         visibleCount,
         callbacks,
-        item)
+        item,
+        group)
     if overflowWasOpen:
       container.addClass(cstring"overflow-open")
     when not defined(ctWeb):
