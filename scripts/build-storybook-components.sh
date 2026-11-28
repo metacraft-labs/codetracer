@@ -44,7 +44,11 @@
 # refuses a bundle whose recorded inputs have changed, or that has no record.
 # See `INPUTS_RECORD` in `tools/visual-review/storybook-freshness.mjs`. The
 # record is written before the stamp, so a recording that fails leaves the
-# compile unstamped.
+# compile unstamped. It is given the start stamp because it also snapshots the
+# content of every file in the checkouts the guard walks whole that was not
+# written after the compile started (`dirFiles`): what the compile could have
+# read. `scripts/build-storybook-styles.sh` uses that snapshot to record the
+# files it rewrites there with the same bytes (`RECIPE_OUTPUTS`).
 #
 # A FAILED COMPILE IS NOT STAMPED. With `set -e` the script stops before the
 # `touch`, so the stamp keeps its old mtime and the guard still refuses it.
@@ -79,7 +83,8 @@ node tools/visual-review/record-storybook-inputs.mjs \
 	"${repo_root}/src/frontend/storybook_components.nim" \
 	"${inputs_dir}/nimcache/storybook_components.deps" \
 	"${inputs_dir}/fixture-inputs.json" \
-	"${inputs_record}"
+	"${inputs_record}" \
+	"${start_stamp}"
 
 # `touch -r` copies a reference file's mtime. It is the portable spelling: BSD
 # touch has no GNU `-d @epoch`. Only a bundle nim rewrote is newer than the

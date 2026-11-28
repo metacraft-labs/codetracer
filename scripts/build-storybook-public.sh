@@ -34,3 +34,9 @@ CODETRACER_CONFIG=debug \
 # The build succeeding is not the directory existing: assert what `storybook
 # build` needs, so a target that stops writing it fails here, by name.
 test -d src/build-debug-repro/public
+
+# `build-once.sh` also regenerates isonim's Tailwind files, which the
+# components freshness check walks. Recorded as `scripts/build-storybook-styles.sh`
+# records them, for a run of this after the components compile; see
+# `RECIPE_OUTPUTS` in `tools/visual-review/storybook-freshness.mjs`.
+node tools/visual-review/record-storybook-outputs.mjs "${repo_root}"

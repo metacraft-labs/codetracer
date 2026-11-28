@@ -1054,10 +1054,23 @@ storybook-styles:
 storybook-public:
   bash scripts/build-storybook-public.sh
 
-storybook: build-storybook-components storybook-styles storybook-public storybook-deps
+# THE STYLES AND THE PUBLIC RESOURCES COME FIRST because the components compile
+# reads one of their outputs. Both recipes run `scripts/build-once.sh`, which
+# regenerates isonim's Tailwind map (`scripts/build-tailwind.sh` -> isonim's
+# `build/tailwind-styles.json`) on every run, and
+# `src/frontend/storybook_components.nim` embeds that map at compile time
+# through isonim's `dsl/tailwind.nim` (`staticRead`, or `{}` when the file is
+# missing). Compiled first, the bundle embedded the map from before this
+# build, or none at all on a tree that never had one, and the freshness check
+# then refused it, rightly, for a map written after its compile. Nothing flows
+# the other way: the extract scans isonim's `src` and this repo's
+# `src/frontend`, which the compile does not write (it writes
+# `storybook/dist`). See tools/visual-review/storybook-freshness.mjs
+# (`RECIPE_OUTPUTS`) for a styles run after the compile.
+storybook: storybook-styles storybook-public build-storybook-components storybook-deps
   cd storybook && npm run storybook
 
-storybook-build: build-storybook-components storybook-styles storybook-public storybook-deps
+storybook-build: storybook-styles storybook-public build-storybook-components storybook-deps
   chmod -R u+w storybook/storybook-static 2>/dev/null || true
   rm -rf storybook/storybook-static
   cd storybook && npm run build-storybook
