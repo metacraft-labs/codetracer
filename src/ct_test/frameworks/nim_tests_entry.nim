@@ -19,20 +19,27 @@
 ## ``std/unittest`` shim) answers the same entry without nim-entrypoints, and
 ## names its tests ``<suite>::<test>``, or ``<test>`` outside a suite
 ## (https://github.com/metacraft-labs/reprobuild,
-## ``libs/ct_test_unittest_parallel``).
+## ``libs/ct_test_unittest_parallel``). So does a plain ``std/unittest``
+## binary built with the codetracer Nim fork from 4fda9ccd on
+## (https://github.com/metacraft-labs/nim, branch ``codetracer``,
+## ``lib/pure/unittest.nim``, "Tests entry"), with the same names: the fork's
+## ``std/unittest`` reads the selector itself.
 ##
 ## WHY THE LIST OF ENTRIES IS ASKED FIRST
 ## --------------------------------------
-## ``--entrypoint=tests --list`` alone cannot be trusted. A plain
-## ``std/unittest`` binary built with the codetracer Nim fork reads that
-## ``--list`` as its own protocol flag and prints its tests' names, exit 0.
-## It then reads ``--entrypoint=tests`` and ``--run-exact=<name>`` as test
-## filters that match nothing, runs nothing and exits 0, even when the named
-## test fails. Trusting the list would turn every one of its tests into a
-## vacuous pass. So a binary is listed per test only when
-## ``--entrypoint=list`` prints an ``entrypoints/1`` document naming a
-## ``tests`` entry selectable at run time. A binary that prints no such
-## document has no entries; its tests are not listed through it, and
+## ``--entrypoint=tests --list`` alone cannot be trusted. A ``std/unittest``
+## binary that does not know the selector -- one built with upstream Nim, or
+## with the codetracer fork before 4fda9ccd -- reads that ``--list`` as its
+## own protocol flag (the fork) or as a test filter (upstream). The fork's
+## older builds print the tests' names, exit 0, and then read
+## ``--entrypoint=tests`` and ``--run-exact=<name>`` as test filters that
+## match nothing, run nothing and exit 0, even when the named test fails.
+## Trusting the list would turn every one of its tests into a vacuous pass.
+## The same source can produce either binary, depending only on the ``nim``
+## that builds it, so the import alone cannot decide. A binary is listed per
+## test only when ``--entrypoint=list`` prints an ``entrypoints/1`` document
+## naming a ``tests`` entry selectable at run time. A binary that prints no
+## such document has no entries; its tests are not listed through it, and
 ## ``ct test`` does not run them (the lexical scan still discovers them, and
 ## the run refuses them, as it always has). A document that names entries
 ## but no run-time ``tests`` entry, or a probe that exits non-zero, is
@@ -43,13 +50,17 @@
 ## WHICH SOURCES ARE BUILT
 ## -----------------------
 ## Building is the expensive step, so a source is built only when it imports
-## something that can answer the tests entry: ``entrypoints`` (or a module
-## under ``entrypoints/``) or ``ct_test_unittest_parallel``. A plain
-## ``std/unittest`` file cannot be run per test whatever its binary says
-## (above), so building it would only produce a binary that is then refused.
-## A file that reaches the entry only through a module of its own is not
-## seen by this lexical check; importing one of those modules in the test
-## file itself is what makes it collected through the entry.
+## something that may answer the tests entry: ``entrypoints`` (or a module
+## under ``entrypoints/``), ``ct_test_unittest_parallel``, or ``unittest``
+## (``std/unittest``), whose fork build answers it. The probe above is what
+## decides; this check only saves the builds that cannot answer. A file
+## that reaches ``unittest`` or the entry only through a module of its own
+## (a project module that re-exports ``unittest``) is not seen by this
+## lexical check and is not built. The lexical scan finds no tests in such a
+## file either (it recognises a test file by the same imports), so nothing
+## it would list is lost; importing ``std/unittest`` in the test file itself
+## is what makes it collected through the entry. ``unittest2`` and other
+## frameworks are not built: they do not answer the entry.
 ##
 ## HOW A SOURCE IS BUILT
 ## ---------------------
@@ -67,7 +78,7 @@
 ## serialises the builds of one source, across threads and processes, so two
 ## compiles never write one nimcache.
 
-import std/[json, os, sets, sha1, strutils]
+import std/[json, os, sets, sha1, strutils, tempfiles]
 
 when not defined(windows):
   import std/posix
@@ -133,12 +144,19 @@ proc entryListArgv*(binary: string): seq[string] =
 
 proc importsTestsEntry*(modules: openArray[string]): bool =
   ## Does a source that imports ``modules`` (as ``nim_unittest``'s import
-  ## scan reads them) import something that answers the tests entry? See
-  ## "WHICH SOURCES ARE BUILT" in the module header.
+  ## scan reads them, ``std/[a, b]`` already split into ``std/a``,
+  ## ``std/b``) import something that may answer the tests entry? See
+  ## "WHICH SOURCES ARE BUILT" in the module header. ``unittest`` counts
+  ## whether or not it is spelled with ``std/``: the codetracer Nim fork's
+  ## ``std/unittest`` answers the entry itself, and the probe decides for a
+  ## ``std/unittest`` that does not.
   for raw in modules:
-    let module = raw.strip(chars = {' ', '\t', '\r', '\n', '"', '`', ','})
+    var module = raw.strip(chars = {' ', '\t', '\r', '\n', '"', '\'', '`',
+      ','})
+    if module.startsWith("std/"):
+      module = module["std/".len .. ^1]
     if module == "entrypoints" or module.startsWith("entrypoints/") or
-        module == "ct_test_unittest_parallel":
+        module == "ct_test_unittest_parallel" or module == "unittest":
       return true
   false
 
@@ -328,8 +346,9 @@ proc buildAndAskLocked(projectRoot, file, dir: string): EntryCollection =
         entries.refusal
       else: "its binary has no tests entry (" & EntryListArg & " prints no " &
         EntryListSchema & " document), so its tests are not listed or run " &
-        "through it: a std/unittest binary without the entry would list " &
-        "them and then run none under --run-exact"
+        "through it: a std/unittest binary without the entry (one built " &
+        "with a Nim whose std/unittest predates it) would list them and " &
+        "then run none under --run-exact"
     return
   let listing = execCaptured(listArgv(binary), cwd = projectRoot,
     timeoutMs = ListTimeoutMs)
@@ -370,6 +389,94 @@ proc collectThroughEntry*(projectRoot, file: string): EntryCollection =
 # Running one test by name
 # ---------------------------------------------------------------------------
 
+const
+  ResultFileEnv* = "NIMTEST_RESULT_FILE"
+    ## Names the file the codetracer Nim fork's ``std/unittest`` writes the
+    ## result of a test to, under ``--entrypoint=tests --run-exact=<name>``
+    ## with exactly one name (and under its older ``--run``).
+  ResultFileName = "result.json"
+
+type
+  EntryResultKind* = enum
+    erkAbsent     ## no result file: the binary does not write one
+    erkPass       ## ``"PASS"``
+    erkFail       ## ``"FAIL"``
+    erkSkip       ## ``"SKIP"``
+    erkMalformed  ## a file that is not a result this module can read
+
+  EntryResult* = object
+    ## What the result file of one ``--run-exact`` launch says.
+    kind*: EntryResultKind
+    skipReason*: string
+      ## The reason ``skip`` was given, when the file names one.
+    problem*: string
+      ## Why the file was not read (``erkMalformed``).
+
+proc parseEntryResult*(content: string): EntryResult =
+  ## Read the result file the fork's ``std/unittest`` writes: one JSON object
+  ## whose ``"status"`` is ``"PASS"``, ``"FAIL"`` or ``"SKIP"``, with
+  ## ``"skipReason"`` beside a skip that gave one (the fork's
+  ## ``lib/pure/unittest.nim``, ``writeProtocolResult``). Anything else is
+  ## ``erkMalformed``, with the reason.
+  var document: JsonNode
+  try:
+    document = parseJson(content)
+  except CatchableError as error:
+    return EntryResult(kind: erkMalformed,
+      problem: "it is not JSON (" & error.msg & ")")
+  if document.kind != JObject:
+    return EntryResult(kind: erkMalformed, problem: "it is not a JSON object")
+  let status = document{"status"}
+  if status.isNil or status.kind != JString:
+    return EntryResult(kind: erkMalformed,
+      problem: "it has no string \"status\"")
+  case status.getStr()
+  of "PASS": EntryResult(kind: erkPass)
+  of "FAIL": EntryResult(kind: erkFail)
+  of "SKIP": EntryResult(kind: erkSkip,
+    skipReason: document{"skipReason"}.getStr())
+  else: EntryResult(kind: erkMalformed,
+    problem: "its \"status\" is " & $status & ", not PASS, FAIL or SKIP")
+
+proc entryOutcome*(exitCode: int; reported: EntryResult):
+    tuple[status: TestResultStatus; note: string] =
+  ## The status of one test run by ``--run-exact``, from the exit code and
+  ## the result file. The exit code decides pass and fail: it is the tests
+  ## entry's own answer, and every binary that has the entry gives it. The
+  ## result file adds the one thing the exit code cannot say, that a test
+  ## which exited 0 was skipped. When the file contradicts the exit code, or
+  ## cannot be read, the exit code stands and ``note`` says what the file
+  ## said, for a diagnostic.
+  let byExit = statusForExitCode(exitCode)
+  case reported.kind
+  of erkAbsent:
+    (byExit, "")
+  of erkMalformed:
+    (byExit, "the result file (" & ResultFileEnv & ") was not read: " &
+      reported.problem & "; the exit code " & $exitCode & " decides")
+  of erkSkip:
+    if byExit == tsPassed: (tsSkipped, "")
+    else: (byExit, "the result file says SKIP but the test exited " &
+      $exitCode & "; the exit code decides")
+  of erkPass:
+    if byExit == tsPassed: (tsPassed, "")
+    else: (byExit, "the result file says PASS but the test exited " &
+      $exitCode & "; the exit code decides")
+  of erkFail:
+    if byExit != tsPassed: (byExit, "")
+    else: (byExit, "the result file says FAIL but the test exited 0; " &
+      "the exit code decides")
+
+proc readEntryResult(path: string): EntryResult =
+  ## The result file at ``path``, ``erkAbsent`` when the binary wrote none.
+  if not fileExists(path):
+    return EntryResult(kind: erkAbsent)
+  try:
+    parseEntryResult(readFile(path))
+  except CatchableError as error:
+    EntryResult(kind: erkMalformed, problem: "it could not be read (" &
+      error.msg & ")")
+
 proc runThroughEntry*(providerId: string; scope: TestScope):
     ProviderResult[seq[TestEvent]] {.gcsafe.} =
   ## Run the one test ``scope.selector`` names, as its binary's tests entry
@@ -380,9 +487,16 @@ proc runThroughEntry*(providerId: string; scope: TestScope):
   ## finishes it ``tsErrored``: it was asked for and did not run.
   ##
   ## The outcome is the exit code: 0 passed, anything else failed. The tests
-  ## entry has no status of its own for a skip (the shim and
-  ## ``std/unittest`` exit 0 for a test that called ``skip``), so a skipped
-  ## test reads as passed here.
+  ## entry has no status of its own for a skip: every binary that answers it
+  ## exits 0 for a test that called ``skip``. So the launch also sets
+  ## ``NIMTEST_RESULT_FILE`` to a fresh path, and a binary built with the
+  ## codetracer Nim fork's ``std/unittest`` (from 4fda9ccd on) writes the
+  ## test's result there; a test that exited 0 and whose file says ``SKIP``
+  ## finishes ``tsSkipped`` (``entryOutcome``). A binary that writes no file
+  ## -- one built with nim-entrypoints' ``testCase``, one linking reprobuild's
+  ## ``ct_test_unittest_parallel`` shim, which answers the entry itself, or
+  ## an older ``std/unittest`` -- still has only its exit code, so a skipped
+  ## test of such a binary reads as passed.
   let
     runId = providerId & ":single:" & scope.selector
     testId = if scope.testId.len > 0: scope.testId else: scope.selector
@@ -410,19 +524,43 @@ proc runThroughEntry*(providerId: string; scope: TestScope):
 
   events.add event(tekTestStarted, providerId, runId, testId,
     message = scope.selector)
+  var
+    outcome: CapturedRun
+    reported: EntryResult
   {.cast(gcsafe).}:
-    let outcome = execCaptured(runExactArgv(collected.binary, scope.selector),
-      cwd = scope.projectRoot)
+    # A directory of its own, so the path is fresh (no file left by an
+    # earlier run can be read as this one's result) and nobody else's.
+    let resultDir = try: createTempDir("ct-nim-test-result-", "")
+                    except CatchableError as error:
+                      return refuse("test '" & scope.selector & "' was not " &
+                        "run: ct test could not create a directory for its " &
+                        "result file: " & error.msg)
+    try:
+      let resultFile = resultDir / ResultFileName
+      outcome = execCaptured(runExactArgv(collected.binary, scope.selector),
+        cwd = scope.projectRoot, env = [ResultFileEnv & "=" & resultFile])
+      reported = readEntryResult(resultFile)
+    finally:
+      try: removeDir(resultDir)
+      except CatchableError: discard
+  let (status, note) = entryOutcome(outcome.exitCode, reported)
   if outcome.output.len > 0:
     events.add event(tekOutput, providerId, runId, testId,
       output = outcome.output, durationMs = outcome.durationMs)
-  events.add unitOutcomeEvents(providerId, runId, testId, outcome.exitCode,
-    "test '" & scope.selector & "' exited with " & $outcome.exitCode,
+  let message =
+    case status
+    of tsSkipped:
+      "test '" & scope.selector & "' was skipped" &
+        (if reported.skipReason.len > 0: ": " & reported.skipReason else: "")
+    else:
+      "test '" & scope.selector & "' exited with " & $outcome.exitCode
+  events.add unitOutcomeEvents(providerId, runId, testId, status, message,
     outcome.output, outcome.durationMs)
-  if outcome.exitCode == 0:
-    ProviderResult[seq[TestEvent]](diagnostics: @[], value: events)
-  else:
-    ProviderResult[seq[TestEvent]](
-      diagnostics: @[diagnostic(dsError, "test '" & scope.selector &
-        "' failed with exit code " & $outcome.exitCode, scope.file)],
-      value: events)
+  var diagnostics: seq[TestDiagnostic] = @[]
+  if note.len > 0:
+    diagnostics.add diagnostic(dsWarning, "test '" & scope.selector & "': " &
+      note, scope.file)
+  if status in {tsFailed, tsErrored}:
+    diagnostics.add diagnostic(dsError, "test '" & scope.selector &
+      "' failed with exit code " & $outcome.exitCode, scope.file)
+  ProviderResult[seq[TestEvent]](diagnostics: diagnostics, value: events)

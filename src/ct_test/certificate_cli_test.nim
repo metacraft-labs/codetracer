@@ -6,12 +6,15 @@
 ## is covered end to end rather than only at the seam.
 ##
 ## NO MOCKS. The workspaces are real directories with real git repositories,
-## and the run really runs. The workspace deliberately contains a Nim
-## ``std/unittest`` file, whose provider discovers but cannot *run* tests
-## (``canRunProject: false``), so the run produces no finished-test events on
-## any machine, with no toolchain or language runtime involved. That makes the
-## withheld path — the one an operator meets most often, and the one whose
-## message has to be actionable — deterministic in CI.
+## and the run really runs. The workspace deliberately contains a Nim test
+## file whose provider discovers but cannot *run* its test
+## (``UnrunnableNimSuite``: the import scan reads ``std/unittest``, which the
+## file names only under ``when false:``, so the build ``ct test`` attempts
+## fails and the test stays a lexical, not-runnable item), so the run produces
+## no finished-test events on any machine, whether or not ``nim`` is on
+## ``PATH``. That makes the withheld path — the one an operator meets most
+## often, and the one whose message has to be actionable — deterministic in
+## CI.
 ##
 ## The summary is read back from ``--summary <path>`` rather than from stdout,
 ## which is also the documented way a machine consumer reads a run.
@@ -108,6 +111,20 @@ proc scratchDir(name: string): string =
   removeDir(result)
   createDir(result)
 
+const UnrunnableNimSuite = """
+when false:
+  # Read by the Nim provider's import scan, never compiled: without
+  # std/unittest the file does not build, so ct test discovers its test from
+  # the source and cannot run it. A file that really imports std/unittest is
+  # built, and the codetracer Nim fork's std/unittest makes the binary answer
+  # the tests entry, so its test would run.
+  import std/unittest
+
+suite "calc":
+  test "adds":
+    check 1 + 1 == 2
+"""
+
 proc git(dir: string; args: openArray[string]) =
   var p = startProcess("git", workingDir = dir, args = @args,
                        options = {poUsePath, poStdErrToStdOut})
@@ -119,13 +136,7 @@ proc committedWorkspace(name: string): string =
   ## A real repository holding one discoverable-but-unrunnable Nim suite.
   result = scratchDir(name)
   createDir(result / "tests")
-  writeFile(result / "tests" / "calc_test.nim", """
-import std/unittest
-
-suite "calc":
-  test "adds":
-    check 1 + 1 == 2
-""")
+  writeFile(result / "tests" / "calc_test.nim", UnrunnableNimSuite)
   git(result, ["init", "--initial-branch=main", "."])
   git(result, ["config", "user.email", "ct-test@example.invalid"])
   git(result, ["config", "user.name", "ct test suite"])
@@ -508,8 +519,9 @@ suite "ct test run certificate CLI":
 
   test "a run that executed no test does not exit 0":
     ## **The exit code and the attestation must not contradict each other.**
-    ## This workspace's only suite is a Nim ``std/unittest`` file whose
-    ## provider declares ``canRun* = false``, so nothing executes. The
+    ## This workspace's only suite is a Nim test file whose provider can
+    ## discover its test but not run it (``UnrunnableNimSuite``), so nothing
+    ## executes. The
     ## certificate path has always refused to attest such a run
     ## (``wrNoTestsExecuted``) — while the exit code said 0, which is the whole
     ## defect: one half of the same binary called the run fine and the other
@@ -560,13 +572,7 @@ suite "ct test run certificate CLI":
     ## is "undetermined" with a reason, rather than "not-probed".
     let workspace = scratchDir("undeterminable-cli")
     createDir(workspace / "tests")
-    writeFile(workspace / "tests" / "calc_test.nim", """
-import std/unittest
-
-suite "calc":
-  test "adds":
-    check 1 + 1 == 2
-""")
+    writeFile(workspace / "tests" / "calc_test.nim", UnrunnableNimSuite)
     let probe = probeVcs(workspace)
     check probe.probed
     check not probe.determined
@@ -578,13 +584,7 @@ suite "calc":
     ## cleanliness MUST NOT issue at all (Standard.md §3.2).
     let workspace = scratchDir("no-repo")
     createDir(workspace / "tests")
-    writeFile(workspace / "tests" / "calc_test.nim", """
-import std/unittest
-
-suite "calc":
-  test "adds":
-    check 1 + 1 == 2
-""")
+    writeFile(workspace / "tests" / "calc_test.nim", UnrunnableNimSuite)
     let probe = probeVcs(workspace)
     check not probe.determined
     check "not inside a git repository" in probe.undeterminedReason

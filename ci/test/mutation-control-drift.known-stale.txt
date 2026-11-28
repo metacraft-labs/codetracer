@@ -926,9 +926,11 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
 src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	f87ba53fdb97a68ab6b0b98d07619c4633ccc66b2b0caba71eff82610e29663f	94a6d3e896729171098ec58fd26fff84f780a3fee1ac2d2463f5717844856ec3
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/views/list_scrubber_dom.nim	586759be9758b374ae9cd35e26cf90484f399fef18d5816aee1bead2bd489413	60af71d936d4487f76b3ffa4e1f702db0dcb87fb0ddd9b2caf3bb2f8eaf88533
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	79ad1f86fa94af658724450a4a20c500f3790c8ebc9d142b4acf36d83538d083
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	79ad1f86fa94af658724450a4a20c500f3790c8ebc9d142b4acf36d83538d083
-src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	79ad1f86fa94af658724450a4a20c500f3790c8ebc9d142b4acf36d83538d083
+# ci/lib/test-lane-files.sh moved again: the ct-providers lane lists
+# src/ct_test/ct_test_collects_own_unittest_test.nim; these three re-grades stay owed.
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	06d3f3ba62dd1862d5217aa837c3a3ccc6aa7dbe7dd046712d0dc697a15ce178
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	06d3f3ba62dd1862d5217aa837c3a3ccc6aa7dbe7dd046712d0dc697a15ce178
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	06d3f3ba62dd1862d5217aa837c3a3ccc6aa7dbe7dd046712d0dc697a15ce178
 
 # The terminal counts an Escape press the input framer drops as the second
 # `ESC` of a pair before a key or a late `ESC` (`droppedPresses`): it moved

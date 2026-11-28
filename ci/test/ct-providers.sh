@@ -142,6 +142,9 @@ run_nim_test src/ct_test/ruby_providers_test.nim
 # $CT_TEST_UNITTEST_PARALLEL_SRC); a missing or too old one fails the suite
 # with the remedy, it never skips.
 run_nim_test src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim
+# The same path over one of this repository's own `std/unittest` test files,
+# which the dev shell's fork `std/unittest` makes answer the tests entry.
+run_nim_test src/ct_test/ct_test_collects_own_unittest_test.nim
 
 echo "ct-providers: running framework gate suites"
 run_nim_test src/ct_test/contracts_test.nim
