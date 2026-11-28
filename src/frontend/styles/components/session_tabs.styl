@@ -256,3 +256,62 @@
   // The dropdown hover (DROPDOWN_HOVER_BG, button.styl): background only, square.
   &:hover
     background-color DROPDOWN_HOVER_BG
+
+// CTF-M3 (D88, D92): the caption bar's Agent Harbor item, after the "+": how
+// many Agent Harbor sessions wait in the session list, which it opens. Caption
+// text like the trace tabs', no drag (it is a control in the drag region).
+// An opened session's tab is an ordinary `.session-tab` (bounded at 10em, its
+// title elided), marked `.agent-harbor-session`.
+.session-tab-agent-harbor
+  display flex
+  align-items center
+  flex 0 0 auto
+  height 1.625em
+  padding 0 0.625em
+  margin-left 0.25em
+  white-space nowrap
+  user-select none
+  cursor pointer
+  color colors-ui-text-primary-caption
+  border-radius unit(border-border-radius-control / 16, 'rem')
+  -webkit-app-region no-drag
+  &:hover
+    color colors-ui-text-primary-body
+    background-color colors-ui-surface-primary-secondary-hover
+
+// What an opened Agent Harbor session's tab shows, over the panes (the
+// session has no recording, so its tab takes the whole body, as in the
+// terminal and the GPUI window): its title, its facts, a muted note.
+.agent-harbor-session-view
+  position absolute
+  inset 0
+  z-index 5
+  display flex
+  flex-direction column
+  gap 1em
+  padding 1em 2em
+  overflow auto
+  box-sizing border-box
+  background-color colors-ui-surface-primary-default
+  color colors-ui-text-primary-body
+  &[hidden]
+    display none
+
+.agent-harbor-session-title
+  font-weight 600
+  font-size 1.125em
+
+.agent-harbor-session-fact
+  display flex
+  gap 0.75em
+  align-items baseline
+
+.agent-harbor-session-label
+  flex 0 0 7.5em
+  color colors-ui-text-primary-caption
+  font-size 0.875em
+
+.agent-harbor-session-note
+  font-style italic
+  color colors-ui-text-primary-caption
+  font-size 0.875em

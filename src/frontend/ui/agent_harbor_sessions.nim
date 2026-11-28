@@ -1,0 +1,181 @@
+## ui/agent_harbor_sessions.nim — the desktop window's Agent Harbor
+## sessions: the session strip over the feed its main process serves
+## (manager decision D92), the caption bar's item and the opened sessions'
+## tabs (D88), the session list the item opens, and the view an opened
+## session's tab shows in place of the panes.
+##
+## What the bar holds, what a press names and what everything says are pure
+## (`headless_app/agent_harbor_tab_records`, `agent_harbor_strip_views`);
+## this module owns the window's half: the feed over Electron's IPC
+## (`viewmodel/host/agent_harbor_window_feed`), redrawing the bar when the
+## strip changes, the menu, and the session view's DOM. `ui/session_tabs`
+## draws the bar. Desktop only: the web front-end has no main process to
+## follow a server for it.
+##
+## The session view carries `data-ah-*` facts (`surface`, `session-title`,
+## `session-fact` with `session-value`, `session-note`), as the GPUI
+## window's does, so a test reads what it shows.
+
+when not defined(js) or defined(ctWeb):
+  {.error: "ui/agent_harbor_sessions is the desktop renderer's".}
+
+import std/[jsffi, jsconsole]
+import isonim/core/[owner, signals, computation]
+import isonim/web/dom_api as isonim_dom
+import kdom except Location
+import nim_agents_isonim_viewmodels
+import ../context_menu_item
+from ../viewmodel/views/context_menu_bridge import showContextMenu
+import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
+import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records,
+                        pane_clicks]
+
+export agent_harbor_tab_records
+
+const
+  AgentHarborSessionViewId* = "agent-harbor-session-view"
+    ## The element an opened session's tab shows, over the panes.
+
+var
+  feed: AgentHarborWindowFeed = nil
+  strip: SessionTabStripVM = nil
+  shown = ""
+    ## The opened session whose tab is shown ("" while a recording's is).
+  redraw: proc() = nil
+
+proc agentHarborStrip*(): SessionTabStripVM =
+  ## The window's session strip; nil until the main process names a server.
+  strip
+
+proc shownAgentSession*(): string =
+  ## The opened session whose tab is shown, "" while a recording's is.
+  shown
+
+proc documentBody(): isonim_dom.Node {.importjs: "document.body@".}
+
+proc el(tag: string): isonim_dom.Element =
+  isonim_dom.createElement(isonim_dom.document, cstring tag)
+
+proc setText(e: isonim_dom.Element; text: string) =
+  discard isonim_dom.appendChild(isonim_dom.Node(e),
+    isonim_dom.Node(isonim_dom.createTextNode(isonim_dom.document, cstring text)))
+
+proc fact(e: isonim_dom.Element; name, value: string) =
+  isonim_dom.setAttribute(e, cstring("data-ah-" & name), cstring value)
+
+proc viewHost(): isonim_dom.Element =
+  ## The session view's element, created over `#root-container` on first use.
+  result = isonim_dom.getElementById(isonim_dom.document,
+                                     cstring AgentHarborSessionViewId)
+  if not isonim_dom.isNodeNil(isonim_dom.Node(result)): return
+  result = el("div")
+  isonim_dom.setAttribute(result, cstring"id", cstring AgentHarborSessionViewId)
+  isonim_dom.setAttribute(result, cstring"class", cstring"agent-harbor-session-view")
+  let root = isonim_dom.getElementById(isonim_dom.document, cstring"root-container")
+  let parent = if isonim_dom.isNodeNil(isonim_dom.Node(root)): documentBody()
+               else: isonim_dom.Node(root)
+  discard isonim_dom.appendChild(parent, isonim_dom.Node(result))
+
+proc clear(e: isonim_dom.Element) =
+  let node = isonim_dom.Node(e)
+  while not isonim_dom.isNodeNil(node.firstChild):
+    discard isonim_dom.removeChild(node, node.firstChild)
+
+proc drawSessionView() =
+  ## Draws the shown session's view, or hides it when none is shown.
+  let host = viewHost()
+  host.clear()
+  if shown.len == 0 or strip.isNil:
+    isonim_dom.setAttribute(host, cstring"hidden", cstring"")
+    return
+  isonim_dom.removeAttribute(host, cstring"hidden")
+  let view = sessionViewOf(strip, shown,
+    serverNote = (if feed.isNil: "" else: "Server: " & feed.label & "."))
+  host.fact("surface", "agent-harbor-session-tab")
+  let title = el("div")
+  isonim_dom.setAttribute(title, cstring"class", cstring"agent-harbor-session-title")
+  title.fact("session-title", "true")
+  title.setText(view.title)
+  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(title))
+  for f in view.facts:
+    if f.value.len == 0: continue
+    let line = el("div")
+    isonim_dom.setAttribute(line, cstring"class", cstring"agent-harbor-session-fact")
+    line.fact("session-fact", f.label)
+    line.fact("session-value", f.value)
+    let label = el("span")
+    isonim_dom.setAttribute(label, cstring"class", cstring"agent-harbor-session-label")
+    label.setText(f.label)
+    let value = el("span")
+    value.setText(f.value)
+    discard isonim_dom.appendChild(isonim_dom.Node(line), isonim_dom.Node(label))
+    discard isonim_dom.appendChild(isonim_dom.Node(line), isonim_dom.Node(value))
+    discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(line))
+  if view.note.len > 0:
+    let note = el("div")
+    isonim_dom.setAttribute(note, cstring"class", cstring"agent-harbor-session-note")
+    note.fact("session-note", "true")
+    note.setText(view.note)
+    discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(note))
+
+proc changed() =
+  ## The strip or the shown tab changed: the shown session may have lost its
+  ## tab (the server removed it), and the bar and the view are drawn again.
+  if shown.len > 0 and not strip.isNil:
+    var still = false
+    for tab in strip.tabs:
+      if tab.id == shown: still = true
+    if not still: shown = ""
+  drawSessionView()
+  if not redraw.isNil: redraw()
+
+proc startAgentHarborSessions*(onChange: proc()) =
+  ## Starts the window's feed once; `onChange` redraws the caption bar.
+  if not feed.isNil: return
+  redraw = onChange
+  feed = newAgentHarborWindowFeed(mainProcessIpc())
+  feed.start(proc(source: AgentHarborDataSource) =
+    createRoot proc(disposeRoot: proc()) =
+      strip = newSessionTabStripVM(source, tabs = tsOpenedOnly)
+      createEffect proc() =
+        discard strip.revision.val
+        discard strip.state.val
+        changed()
+      strip.load())
+  if not feed.found and feed.reason.len > 0:
+    console.log cstring"agent harbor: no server: ", cstring feed.reason
+
+proc showAgentSession*(id: string) =
+  ## Shows opened session `id`'s tab in place of the panes.
+  if strip.isNil: return
+  shown = id
+  discard strip.activate(id)
+  changed()
+
+proc showRecordings*() =
+  ## A recording's tab was chosen: the session view is hidden.
+  if shown.len == 0: return
+  shown = ""
+  changed()
+
+proc closeAgentSessionTab*(id: string) =
+  ## Closes session `id`'s tab: the session goes back to the list and is
+  ## not stopped.
+  if strip.isNil: return
+  if shown == id: shown = ""
+  discard strip.close(id)
+  changed()
+
+proc openAgentHarborSessionList*(x, y: int) =
+  ## The session list, as a menu at (`x`, `y`): choosing a session opens its
+  ## tab and shows it.
+  if strip.isNil: return
+  var items: seq[ContextMenuItem]
+  for entry in sessionsMenuOf(strip).entries:
+    let id = entry.value
+    items.add ContextMenuItem(name: cstring entry.label, hint: cstring entry.hint,
+      disabled: not entry.enabled,
+      handler: proc(ev: kdom.Event) =
+        if id.len > 0 and strip.openSession(id):
+          showAgentSession(id))
+  showContextMenu(items, x, y)

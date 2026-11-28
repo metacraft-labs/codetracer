@@ -1,0 +1,148 @@
+## test_ctf_m3_agent_harbor_hub.nim — CTF-M3, the desktop app's session
+## list (manager decision D92): the main process follows the Agent Harbor
+## server once for the whole app, and the hub decides which window receives
+## each message it reads.
+##
+## The rules pinned here:
+##   * a window receives the feed only after it subscribes, and stops
+##     receiving it when it unsubscribes (or closes);
+##   * every subscribed window receives every stream message (the frames
+##     and the connection's state);
+##   * a listing answers only the window that asked, under the load id that
+##     window used, even when two windows used the same id;
+##   * a window that subscribes late is told the connection's current state
+##     at once, so its source does not wait for the next change to learn it;
+##   * a window that subscribes again is a reloaded page: it starts afresh,
+##     told the state again, and nothing its old page asked for reaches it;
+##   * the follower is needed while one window is subscribed, and not after
+##     the last one leaves.
+##
+## No mocks: the hub is pure, and the messages are the real
+## `host_messages` values, compared as the IPC text a window decodes.
+
+import std/[sequtils, unittest]
+import nim_agents_isonim_viewmodels/agent_harbor/host_messages
+import ../../host/agent_harbor_hub
+
+proc frame(cursor: string): HostMessage =
+  HostMessage(kind: hmFrame, stream: hsLifecycle, event: "lifecycle",
+    id: cursor, data: """{"kind":"session_created","sessionId":"s-""" &
+      cursor & """","status":"queued"}""")
+
+proc windowsOf(deliveries: seq[HubDelivery]): seq[int] =
+  deliveries.mapIt(it.window)
+
+proc messagesOf(deliveries: seq[HubDelivery]): seq[HostMessage] =
+  deliveries.mapIt(decodeHostMessage(it.text))
+
+suite "CTF-M3: the main process's Agent Harbor hub (D92)":
+
+  test "no window has subscribed: nothing is delivered and no follower is needed":
+    let hub = newAgentHarborHub()
+    check not hub.needsFollower
+    check hub.route(frame("e-1")).len == 0
+
+  test "every subscribed window receives every frame, in order of subscribing":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(3)
+    discard hub.subscribe(1)
+    check hub.needsFollower
+    let got = hub.route(frame("e-1"))
+    check got.windowsOf == @[3, 1]
+    check got.messagesOf == @[frame("e-1"), frame("e-1")]
+
+  test "a window that subscribes again (its page reloaded) starts afresh, once":
+    # A page subscribes once per load, so a second subscription from the
+    # same window is a reloaded page: it numbers its loads from 1 again, and
+    # what the old page asked for must not reach it.
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(2)
+    let old = hub.requestLoad(2, loadId = 1)
+    discard hub.subscribe(2)
+    check hub.route(frame("e-1")).windowsOf == @[2]
+    check hub.route(HostMessage(kind: hmFleet, loadId: old, ok: true,
+                                text: "{}")).len == 0
+
+  test "a listing answers only the window that asked, under its own load id":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    discard hub.subscribe(2)
+    # Both windows number their loads from 1.
+    let a = hub.requestLoad(1, loadId = 1)
+    let b = hub.requestLoad(2, loadId = 1)
+    check a > 0 and b > 0 and a != b
+    let toB = hub.route(HostMessage(kind: hmFleet, loadId: b, ok: true,
+                                    text: """{"items":[],"total":0}"""))
+    check toB.windowsOf == @[2]
+    check toB.messagesOf[0].loadId == 1
+    check toB.messagesOf[0].ok
+    let toA = hub.route(HostMessage(kind: hmFleet, loadId: a, ok: false,
+                                    text: "Harbor session list failed (HTTP 401)"))
+    check toA.windowsOf == @[1]
+    check toA.messagesOf[0].loadId == 1
+    check not toA.messagesOf[0].ok
+    # Each listing is answered once.
+    check hub.route(HostMessage(kind: hmFleet, loadId: a, ok: true,
+                                text: "{}")).len == 0
+
+  test "a window that has not subscribed cannot ask for a listing":
+    let hub = newAgentHarborHub()
+    check hub.requestLoad(5, loadId = 1) == -1
+
+  test "a window that leaves receives nothing more, and its listings are dropped":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    discard hub.subscribe(2)
+    let pending = hub.requestLoad(2, loadId = 4)
+    hub.unsubscribe(2)
+    check hub.route(frame("e-2")).windowsOf == @[1]
+    check hub.route(HostMessage(kind: hmFleet, loadId: pending, ok: true,
+                                text: "{}")).len == 0
+    hub.unsubscribe(1)
+    check not hub.needsFollower
+
+  test "a window that leaves and comes back is not answered for what it asked before":
+    # A reloaded window subscribes again and numbers its loads from 1 again,
+    # so an answer to its old load would land on a load it never made.
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(2)
+    let old = hub.requestLoad(2, loadId = 1)
+    hub.unsubscribe(2)
+    discard hub.subscribe(2)
+    let fresh = hub.requestLoad(2, loadId = 1)
+    check hub.route(HostMessage(kind: hmFleet, loadId: old, ok: true,
+                                text: "{}")).len == 0
+    check hub.route(HostMessage(kind: hmFleet, loadId: fresh, ok: true,
+                                text: "{}")).windowsOf == @[2]
+
+  test "a window that subscribes late is told the connection's state at once":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    # Before any state, a new window is told nothing.
+    check hub.subscribe(9).len == 0
+    hub.unsubscribe(9)
+    discard hub.route(HostMessage(kind: hmConnecting, stream: hsLifecycle))
+    discard hub.route(HostMessage(kind: hmConnected, stream: hsLifecycle))
+    discard hub.route(frame("e-1"))
+    let told = hub.subscribe(2)
+    check told.windowsOf == @[2]
+    check told.messagesOf == @[HostMessage(kind: hmConnected, stream: hsLifecycle)]
+    discard hub.route(HostMessage(kind: hmDisconnected, stream: hsLifecycle,
+                                  text: "the feed stalled"))
+    let later = hub.subscribe(4)
+    check later.messagesOf == @[HostMessage(kind: hmDisconnected,
+      stream: hsLifecycle, text: "the feed stalled")]
+    # A reloaded page is told it again.
+    check hub.subscribe(4).messagesOf == later.messagesOf
+
+  test "the follower is started again for a window after the last one left":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    discard hub.route(HostMessage(kind: hmConnected, stream: hsLifecycle))
+    hub.unsubscribe(1)
+    check not hub.needsFollower
+    # A new follower starts from nothing: the old connection's state is not
+    # told to the next window.
+    hub.followerStopped()
+    check hub.subscribe(7).len == 0
+    check hub.needsFollower

@@ -2,7 +2,7 @@ import
   std / [ async, jsffi, strutils, sequtils, jsconsole, sugar, json, os, strformat ],
   electron_vars, traces, files, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
   review_dataset, keybindings, table_columns, replay_open_in,
-  content_id_service, renderer_fs_watch,
+  content_id_service, renderer_fs_watch, agent_harbor_follower,
   ns9_panes,
   shell_sessions,
   hcr_launch,
@@ -18,6 +18,11 @@ import
   ../[ types, config, trace_metadata ],
   ../../common/[ ct_logging, paths ],
   ../viewmodel/host/find_in_files
+
+# The Agent Harbor follower reads the app's configuration when it starts
+# (D92): the server and key `loadConfig` left in `data.config`, read then,
+# so a configuration loaded later is the one used.
+setAgentHarborConfigSource(proc(): Config = data.config)
 
 var Object {.importc, nodecl.}: JsObject
 
@@ -530,6 +535,12 @@ proc configureIpcMain* =
     "declared-scopes"
     "fs-watch"
     "fs-unwatch"
+
+    # The session list's Agent Harbor feed, followed once for every window
+    # (D92, `index/agent_harbor_follower`).
+    "agent-harbor-subscribe"
+    "agent-harbor-load"
+    "agent-harbor-unsubscribe"
 
     # H6 — launching a target UNDER hot code reload, which is the half of the
     # Scene-1 loop the product did not have: the session coordinator, the target

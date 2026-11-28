@@ -1,0 +1,95 @@
+## viewmodel/host/agent_harbor_window_feed.nim — a desktop window's Agent
+## Harbor feed, served by the main process (manager decision D92).
+##
+## The main process follows the Agent Harbor server once for every window
+## (`index/agent_harbor_follower.nim`). A window's feed subscribes over IPC
+## (`CODETRACER::agent-harbor-subscribe`); when the main process answers
+## which server it follows (`CODETRACER::agent-harbor-server`), the feed makes
+## the window's data source, a `HostFedDataSource` that asks for listings over
+## IPC (`CODETRACER::agent-harbor-load`), and hands it to the caller, which
+## puts the session strip over it. Every message the main process forwards
+## (`CODETRACER::agent-harbor-message`) is delivered to that source. The
+## window never connects to the server and never holds its key.
+##
+## With no server, the feed says why (`reason`) and makes no source. `close`
+## unsubscribes; the main process stops its follower with the last window.
+##
+## The IPC is `desktop_electron`'s `RendererIpc` (Electron's `ipcRenderer`
+## in the app; a loopback to the main process's modules in
+## `src/frontend/tests/agent_harbor_window_feed_test.nim`). JavaScript only.
+
+when not defined(js):
+  {.error: "agent_harbor_window_feed is the desktop renderer's (JS).".}
+
+import std/jsffi
+
+import nim_agents_isonim_viewmodels/agent_harbor/[data_source, host_fed_source]
+import ../../headless_app/agent_harbor_words
+import ./desktop_electron
+import ./main_process_wire
+
+export agent_harbor_words
+
+type
+  AgentHarborWindowFeed* = ref object
+    ipc: RendererIpc
+    source: HostFedDataSource
+    found*: bool        ## the main process follows a server
+    label*: string      ## "live: <server>", when found
+    reason*: string     ## why there is no server, when not found
+    started, closed: bool
+
+proc newAgentHarborWindowFeed*(ipc: RendererIpc): AgentHarborWindowFeed =
+  AgentHarborWindowFeed(ipc: ipc)
+
+proc source*(feed: AgentHarborWindowFeed): AgentHarborDataSource =
+  ## The window's source, nil until the main process named a server.
+  AgentHarborDataSource(feed.source)
+
+proc isUndefinedOrNull(value: JsObject): bool {.importjs: "((#) == null)".}
+
+proc start*(feed: AgentHarborWindowFeed;
+            onSource: proc(source: AgentHarborDataSource)) =
+  ## Subscribes. `onSource` is called once, with the window's source, when
+  ## the main process names the server it follows; never when there is none.
+  if feed.started or feed.closed: return
+  feed.started = true
+  let target = feed
+  feed.ipc.listen(cstring(AgentHarborServerChannel), proc(payload: JsObject) =
+    if target.closed: return
+    target.found = not payload[cstring"found"].isUndefinedOrNull and
+                   payload[cstring"found"].to(bool)
+    target.label = if payload[cstring"label"].isUndefinedOrNull: ""
+                   else: $payload[cstring"label"].to(cstring)
+    target.reason = if payload[cstring"reason"].isUndefinedOrNull: ""
+                    else: $payload[cstring"reason"].to(cstring)
+    if target.found and target.source.isNil:
+      let ipc = target.ipc
+      target.source = newHostFedDataSource(
+        proc(loadId, pageSize: int) =
+          ipc.send(cstring(AgentHarborLoadChannel),
+                   JsObject{loadId: loadId, pageSize: pageSize}),
+        label = target.label)
+      onSource(target.source))
+  feed.ipc.listen(cstring(AgentHarborMessageChannel), proc(payload: JsObject) =
+    if target.closed or target.source.isNil: return
+    var message: HostMessage
+    try:
+      message = decodeHostMessage($payload[cstring"text"].to(cstring))
+    except ValueError:
+      return   # not a message this window can read; the main process wrote it
+    discard target.source.deliver(message))
+  feed.ipc.send(cstring(AgentHarborSubscribeChannel), JsObject{})
+
+proc errorWords*(feed: AgentHarborWindowFeed; error: string): string =
+  ## The session list's words for the strip's `error`.
+  agentHarborErrorWords(error)
+
+proc close*(feed: AgentHarborWindowFeed) =
+  ## Unsubscribes; nothing more is delivered to the source.
+  if feed.closed: return
+  feed.closed = true
+  if feed.started:
+    feed.ipc.send(cstring(AgentHarborUnsubscribeChannel), JsObject{})
+  if not feed.source.isNil:
+    feed.source.close()
