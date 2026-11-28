@@ -725,6 +725,27 @@ proc readDapMessage*(backend: DapStdioBackend;
       error.msg.add("\nreplay-server stderr:\n" & diagnostic)
     raise
 
+proc stderrBytes*(backend: DapStdioBackend): int =
+  ## How many bytes the engine has written to stderr so far: its workers log
+  ## as they go, so a count that moves is an engine that is working
+  ## (`DapReadBound.progressCapMs`).
+  if backend.closed: 0 else: backend.stderrCapture.bytesReceived()
+
+proc stalledError*(backend: DapStdioBackend; budgetMs: int): ref DapStalledError =
+  ## The stall a caller that watches the clock itself declares (a host that
+  ## reads only what is readable, and so never blocks in `readDapMessage`):
+  ## the same message, the same engine diagnostics and the same `stalled`
+  ## mark (the teardown kills rather than waits) as a timed-out read.
+  result = newException(DapStalledError,
+    "DapStdioBackend: the debug adapter sent nothing for " & $budgetMs & " ms")
+  backend.stalled = true
+  let diagnostic = backend.diagnosticTail()
+  if diagnostic.len > 0:
+    result.msg.add("\nreplay-server stderr:\n" & diagnostic)
+  let dump = dumpEngineState(backend.process.processID, result.msg)
+  if dump.len > 0:
+    result.msg.add("\nengine state: " & dump)
+
 proc writeDapMessage*(backend: DapStdioBackend; msg: JsonNode) =
   ## Write a DAP message to the child's stdin using the wire format.
   ##
@@ -1188,7 +1209,7 @@ proc outputFd*(backend: DapStdioBackend): cint =
   if backend.closed or backend.refusal.len > 0: -1
   else: cint(backend.process.outputHandle)
 
-proc readable(backend: DapStdioBackend): bool =
+proc readable*(backend: DapStdioBackend): bool =
   ## Whether a read would not wait: a byte is in `readBuf`, or on the pipe.
   if backend.readPos < backend.readBuf.len:
     return true

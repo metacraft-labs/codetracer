@@ -53,7 +53,7 @@ from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
   waitForEvent, isClosed, moveInFlight, moveLanded, moveCommand, outputFd,
   pollMove, takeLandedMove, awaitMove, hasQueuedEvent, requestRefusalText,
   abandonMove, deferredInFlight, takeAnsweredDeferred, awaitDeferred,
-  stopAnswersOwed, dropStopAnswers
+  stopAnswersOwed, dropStopAnswers, DapLaunchRefusedError
 import backend/backend_service as backend_service_module
 
 # QUALIFIED, and the qualification is load-bearing: `EventLogRow` is declared
@@ -249,6 +249,9 @@ proc moving*(s: TuiSession): bool
   ## A move this session's loop sent is in flight (defined below, with the
   ## rest of the move's life cycle).
 
+proc tuiSessionOver(sess: HeadlessDebugSession; traceFolder: string;
+                    viewportHeight: int): TuiSession
+
 proc openTuiSession*(traceFolder: string; viewportHeight: int;
                      bound: DapReadBound = DapReadBound(interruptFd: -1)
                     ): TuiSession =
@@ -269,7 +272,13 @@ proc openTuiSession*(traceFolder: string; viewportHeight: int;
   ## Raises `EngineStalledAfterOpenError` (a `DapStalledError`) when the engine
   ## completes the handshake and then goes quiet on the session's first
   ## request; a stall in the handshake itself is a plain `DapStalledError`.
-  let sess = openLocalTrace(traceFolder, bound)
+  tuiSessionOver(openLocalTrace(traceFolder, bound), traceFolder,
+                 viewportHeight)
+
+proc tuiSessionOver(sess: HeadlessDebugSession; traceFolder: string;
+                    viewportHeight: int): TuiSession =
+  ## The panes' ViewModels over an opened session (`openTuiSession`, and the
+  ## open a loop drives, `finishOpenTuiSession`).
   # A STALL FROM HERE ON IS A STALL AFTER THE OPEN. `openLocalTrace` reached
   # the first stop (and raises `EngineStalledAfterOpenError` itself for the
   # requests it sends after it), so the engine read the recording; an engine
@@ -316,6 +325,31 @@ proc openTuiSession*(traceFolder: string; viewportHeight: int;
   except DapStalledError as e:
     sess.close()
     raise newException(EngineStalledAfterOpenError, e.msg, e)
+
+proc beginOpenTuiSession*(traceFolder: string;
+                          bound: DapReadBound = DapReadBound(interruptFd: -1)
+                         ): OpeningLocalTrace =
+  ## `openTuiSession`'s handshake, driven by the caller's loop
+  ## (`native_host.advanceOpenLocalTrace`), so the terminal keeps answering
+  ## while the engine reads the recording.
+  beginOpenLocalTrace(traceFolder, bound)
+
+proc finishOpenTuiSession*(o: OpeningLocalTrace; traceFolder: string;
+                           viewportHeight: int;
+                           refusal = ""): TuiSession =
+  ## The session `openTuiSession` returns, once the handshake reached the
+  ## first stop — or, given the engine's `refusal`, the refused recording's
+  ## session for its graphics (raises `DapLaunchRefusedError` again when it
+  ## has none).
+  let sess =
+    if refusal.len > 0:
+      let refused = o.refusedLocalTrace(refusal)
+      if refused.isNil:
+        raise newException(DapLaunchRefusedError, refusal)
+      refused
+    else:
+      o.finishOpenLocalTrace()
+  tuiSessionOver(sess, traceFolder, viewportHeight)
 
 proc close*(s: TuiSession) =
   ## Tear the session down. The source window is this host's; the panel

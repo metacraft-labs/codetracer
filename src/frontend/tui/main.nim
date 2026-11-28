@@ -124,7 +124,7 @@ import ../viewmodel/host/native_agent_host   # PLAT-54: Agent Activity's host
 import ../viewmodel/viewmodels/trace_open   # PLAT-54: a test recording the agent pane opens
 import ../viewmodel/host/native_state
 from ../viewmodel/viewmodels/omnibar_vm import OmnibarEntry, OmnibarMode
-from backend/stdio_backend import toBackendService
+from backend/stdio_backend import toBackendService, outputFd
 from ./app/views/file_tree import FileTreeModel
 import ./host/control_icons
 import ./host/image_probe
@@ -904,43 +904,81 @@ proc interactive(command: TuiCommand): int =
   # the loop below had not started — so `Ctrl+c` reached nothing and the user's
   # only recovery was a kill from another terminal.
   #
-  # Both halves are installed here rather than one, because they answer
-  # different users: the clock is for a session nobody is watching, and the
-  # keyboard is for one somebody is. The fd is the DRIVER's, and
-  # `absorbInterruptByte` queues whatever it takes, so nothing typed while the
-  # trace opens is lost.
+  # Both halves are here, because they answer different users: the clock is
+  # for a session nobody is watching, and the keyboard is for one somebody
+  # is.
   #
-  # AND THE SCREEN STAYS ALIVE WHILE IT WAITS (`DapReadBound.onWait`). The
-  # engine can take seconds to read a large recording, more on a loaded host,
-  # and the input loop has not started: a resize is reflowed and repainted,
-  # and the status line counts the seconds, so a slow open looks like work in
-  # progress rather than a hung terminal.
+  # THE HANDSHAKE RUNS FROM A LOOP, NOT INSIDE A READ. The engine can take
+  # seconds to read a large recording — more on a loaded host — and the
+  # session's input loop cannot start before the session exists. So the open
+  # is driven one step at a time (`beginOpenTuiSession`, then
+  # `advanceOpenLocalTrace` on every turn, the engine's output among the fds
+  # that wake the wait): a resize is reflowed and repainted, the status line
+  # counts the seconds, `Ctrl+c` / `q` cancel the open, and every other key is
+  # kept, in order, for the session (`driver.buffered`). The clock is the
+  # handshake's budget of silence, as a blocking read's was.
   let openStartedMs = nowMs()
   var openSecondsShown = 0
-  let bound = DapReadBound(
-    timeoutMs: handshakeBudgetMs(),
-    interruptFd: driver.inputFd,
-    onInterrupt: proc(): bool = driver.absorbInterruptByte(),
-    onWait: proc() =
-      var repaint = false
-      if not driver.watcher.isNil and driver.watcher.pump():
-        size = driver.watcher.currentSize()
-        rt.resize(size.cols, size.rows)
-        repaint = true
-      let seconds = int((nowMs() - openStartedMs) div 1000)
-      if seconds >= 1 and seconds != openSecondsShown:
-        openSecondsShown = seconds
-        app.notification = noteSlot.startupNote(
-          capabilityNote(negotiation.caps, hintsOn),
-          " | opening " & folder & " … " & $seconds & " s")
-        repaint = true
-      if repaint:
-        paint(driver, rt))
+  proc keepScreenAlive() =
+    ## A resize reflowed and the seconds counted, while the open works.
+    var repaint = false
+    if not driver.watcher.isNil and driver.watcher.pump():
+      size = driver.watcher.currentSize()
+      rt.resize(size.cols, size.rows)
+      repaint = true
+    let seconds = int((nowMs() - openStartedMs) div 1000)
+    if seconds >= 1 and seconds != openSecondsShown:
+      openSecondsShown = seconds
+      app.notification = noteSlot.startupNote(
+        capabilityNote(negotiation.caps, hintsOn),
+        " | opening " & folder & " … " & $seconds & " s")
+      repaint = true
+    if repaint:
+      paint(driver, rt)
+  let bound = DapReadBound(timeoutMs: handshakeBudgetMs(), interruptFd: -1)
 
   var session: TuiSession = nil
   try:
-    session = openTuiSession(folder, viewportHeight = max(1, size.rows - 6),
-                             bound = bound)
+    let opening = beginOpenTuiSession(folder, bound = bound)
+    var refusal = ""
+    driver.extraWakeFds = proc(): seq[cint] =
+      let fd = opening.opening.backend.outputFd
+      if fd >= 0: @[fd] else: @[]
+    var keptKeys: seq[string] = @[]
+    try:
+      while true:
+        try:
+          if opening.advanceOpenLocalTrace():
+            break
+        except DapLaunchRefusedError as e:
+          refusal = e.msg   # a recording with graphics still opens for them
+          break
+        let ev = driver.nextEvent(50)   # the clock is checked every turn
+        case ev.kind
+        of dekEof:
+          opening.opening.abortOpening()
+          raise newException(DapInterruptedError, "the terminal closed")
+        of dekToken:
+          if keyName(ev.token, driver.eraseByte) in InterruptKeys:
+            opening.opening.abortOpening()
+            raise newException(DapInterruptedError,
+              "the open was cancelled by the user")
+          keptKeys.add ev.token
+        of dekFocus:
+          keptKeys.add ev.token
+        else:
+          discard
+        keepScreenAlive()
+    finally:
+      driver.extraWakeFds = nil
+      driver.buffered = keptKeys & driver.buffered
+    session = finishOpenTuiSession(opening, folder,
+                                   viewportHeight = max(1, size.rows - 6),
+                                   refusal = refusal)
+    # The first stop's panes are asked for below; the screen stays alive
+    # while they load too (`DapReadBound.onWait`, until the loop starts).
+    if not session.session.isNil and not session.session.backend.isNil:
+      session.session.backend.bound.onWait = keepScreenAlive
   except DapInterruptedError:
     # THE USER ENDED IT, so this is not a failure. `driver.stop()` gives the
     # terminal back on the ordinary screen and the status is the one `q` and
@@ -1004,9 +1042,6 @@ proc interactive(command: TuiCommand): int =
   # abandoned mid-message cannot be resynchronised, which is the right trade
   # while the session is still being built and the wrong one afterwards.
   session.disarmHandshakeInterrupt()
-  # The open's screen keeper ends with it (the input loop takes over).
-  if not session.session.isNil and not session.session.backend.isNil:
-    session.session.backend.bound.onWait = nil
   # Somebody is watching from here on: a sweep or a `continue` that is silent
   # for longer than the clock is a slow engine, not a stopped one (§8b).
   session.allowSlowOperations()
@@ -1040,6 +1075,9 @@ proc interactive(command: TuiCommand): int =
                                   negotiation.probe.cellHeightPx))
     session.attachVisualReplay(rt, folder, highlights.wakeWriteFd)
     session.syncVisualLayout(rt)
+    # The open's screen keeper ends with it (the input loop takes over).
+    if not session.session.isNil and not session.session.backend.isNil:
+      session.session.backend.bound.onWait = nil
     # FROM THE SECOND STOP ON, the stop's flow window arrives when the engine
     # has computed it, drawn by the loop (`deferSlowAnswers`), instead of
     # holding every stop for it. The first stop's is waited for: the opening

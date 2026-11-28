@@ -36,7 +36,7 @@
 ## reaches it — which is what a slow engine looks like from the TUI's side of
 ## the pipe.
 
-import std/[json, monotimes, os, osproc, posix, strutils, times, unittest]
+import std/[json, monotimes, options, os, osproc, posix, strutils, times, unittest]
 
 import term_assert
 
@@ -165,7 +165,7 @@ if existsEnv(SlowEngineRealEnv):
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 28
+const ExpectedAssertions = 32
 
 var countedAssertions = 0
 
@@ -447,6 +447,27 @@ suite "a slow replay engine does not freeze the terminal":
     ck race == rcFirst
     ck sess.waitTick(ticksAfter[1])
     quitSession(sess)
+
+  test "keys typed while a recording opens are kept, and run once it has":
+    var sess = slowSession(OpenDelayMs, "launch")
+    waitForOpeningFrame(sess, Cols, Rows)
+    sess.send("n")
+    ck not engineAsked()   # typed while the relay still held `launch`
+    settleOnDebugger(sess, Cols, Rows)
+    ck sess.waitTick(ticksAfter[1])
+    quitSession(sess)
+
+  test "Ctrl+c while a recording opens cancels the open at once":
+    var sess = slowSession(OpenDelayMs * 4, "launch")
+    waitForOpeningFrame(sess, Cols, Rows)
+    let started = getMonoTime()
+    sess.send("\x03")
+    discard sess.waitExit(initDuration(seconds = 60))
+    let took = (getMonoTime() - started).inMilliseconds
+    checkpoint("cancelled after " & $took & " ms, exit " & $sess.exitCode())
+    ck not engineAsked()
+    ck sess.exitCode() == some(0)
+    sess.close()
 
   test "opening a slow recording: the screen stays live (resize, seconds counted)":
     var sess = slowSession(OpenDelayMs, "launch")

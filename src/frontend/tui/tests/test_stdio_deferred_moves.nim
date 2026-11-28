@@ -21,6 +21,8 @@
 import std/[asyncdispatch, json, monotimes, os, strutils, times, unittest]
 import ../../viewmodel/backend/stdio_backend
 import ../../viewmodel/backend/backend_service
+from ../../viewmodel/headless_session import beginOpening, advanceOpening,
+  abortOpening, reachedFirstStop
 
 const MoveDelayMs = 1500
 
@@ -112,7 +114,7 @@ if paramCount() >= 1 and paramStr(1) == "dap-server":
   quit(0)
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 43
+const ExpectedAssertions = 50
 
 var countedAssertions = 0
 
@@ -274,6 +276,51 @@ suite "a move left in flight on the stdio transport":
     b.dropStopAnswers()
     ck b.keptAnswer("stackTrace", %*{"threadId": 1}).isNil
     b.close()
+
+  test "the open driven from a loop: never waits, reaches the first stop":
+    putEnv("CT_TEST_PEER_LAUNCH", "")
+    let o = beginOpening("/p", getAppFilename(),
+                         DapReadBound(timeoutMs: 30_000, interruptFd: -1))
+    var turns = 0
+    var longest = 0'i64
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    var done = false
+    while not done and getMonoTime() < deadline:
+      let t = getMonoTime()
+      done = o.advanceOpening()
+      longest = max(longest, t.elapsedMs)
+      inc turns
+      sleep(10)
+    checkpoint("turns " & $turns & ", longest turn " & $longest & " ms")
+    ck done and o.reachedFirstStop
+    ck longest < MoveDelayMs div 2   # no turn waited for the slow launch
+    ck turns > 5
+    o.abortOpening()
+
+  test "the open driven from a loop: a refusal and a stall raise as the blocking open's":
+    putEnv("CT_TEST_PEER_LAUNCH", "refuse")
+    let refused = beginOpening("/p", getAppFilename(),
+                               DapReadBound(timeoutMs: 30_000, interruptFd: -1))
+    var why = ""
+    try:
+      while not refused.advanceOpening(): sleep(10)
+    except DapLaunchRefusedError as e:
+      why = e.msg
+    ck why == "this recording cannot be read"
+    ck refused.backend.isClosed
+    putEnv("CT_TEST_PEER_LAUNCH", "silent")
+    let silent = beginOpening("/p", getAppFilename(),
+                              DapReadBound(timeoutMs: 600, interruptFd: -1))
+    var stalled = ""
+    let start = getMonoTime()
+    try:
+      while not silent.advanceOpening(): sleep(10)
+    except DapStalledError as e:
+      stalled = e.msg
+    checkpoint("stalled after " & $start.elapsedMs & " ms: " & stalled.splitLines()[0])
+    ck stalled.startsWith("DapStdioBackend: the debug adapter sent nothing for 600 ms")
+    ck silent.backend.isClosed
+    putEnv("CT_TEST_PEER_LAUNCH", "")
 
   test "a bounded read calls onWait while the engine is silent":
     let b = peer()
