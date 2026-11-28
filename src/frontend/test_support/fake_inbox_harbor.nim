@@ -10,8 +10,8 @@
 ## in the REST contract's shapes, keeping the cursor by nim-agents' rules
 ## (`walkNext`, `walkPrev`, `aheadOf`). It can hold a post back
 ## (`holdPosts`), the only way to show a step that does not wait for the
-## server. Its cursor block and `ahead` shapes are the same guesses
-## nim-agents' readers make. The tests move to a real `ah server` when one
+## server. Its cursor and `ahead` shapes are the published
+## contract's. The tests move to a real `ah server` when one
 ## serves the routes (CTF-M7 slice 5).
 
 import std/[asyncdispatch, asynchttpserver, asyncnet, atomics, json, locks,
@@ -74,8 +74,8 @@ proc readJson(): JsonNode =
   for id in Ids: items.add itemJson(id)
   %*{"items": items, "generatedAt": "2026-11-28T08:05:00Z",
      "cursor": {"name": "default", "itemId": itemIdJson(),
-                "visitedDepth": cursor.visited.len, "cursorVersion": version},
-     "ahead": aheadJson()}
+                "visitedDepth": cursor.visited.len, "cursorVersion": version,
+                "ahead": aheadJson()}}
 
 proc sseChunk(frame: string): string =
   toHex(frame.len).strip(chars = {'0'}, trailing = false) & "\r\n" & frame & "\r\n"
@@ -139,7 +139,8 @@ proc handle(req: Request) {.async, gcsafe.} =
                     "ahead": aheadJson()}
         if moved:
           let data = %*{"reasons": ["cursor"], "cursors": [{"name": "default",
-            "itemId": itemIdJson(), "cursorVersion": version, "ahead": aheadJson()}]}
+            "itemId": itemIdJson(), "visitedDepth": cursor.visited.len,
+            "cursorVersion": version, "ahead": aheadJson()}]}
           frames.add "event: changed\nid: " & Epoch & ":" & $(frames.len + 1) &
             "\ndata: " & $data & "\n\n"
       await req.respond(Http200, $answer, json)

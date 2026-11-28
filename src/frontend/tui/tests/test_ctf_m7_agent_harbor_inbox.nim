@@ -20,8 +20,8 @@
 ##   `aheadOf`). No Agent Harbor build serves the inbox stream or the cursor
 ##   routes yet (`ah` 0.6.17 answers both 404), so nothing real can answer a
 ##   step. It can hold a post back, the only way to show a step that does not
-##   wait for the server. Its cursor block and `ahead` shapes are the same
-##   guesses nim-agents' readers make. These cases move to a real
+##   wait for the server. Its cursor and `ahead` shapes are the published
+##   contract's. These cases move to a real
 ##   `ah server` when one serves the routes (CTF-M7 slice 5).
 ## - The case with no server uses no double: the hooks are simply not
 ##   installed, as when the terminal finds no server.
