@@ -122,7 +122,7 @@ proc terminalInboxWords*(vm: InboxVM; ascii: bool): tuple[full, short: string] =
   result.short = bell & count
   result.full = bell & " " & count
   if vm.current.val.id.len > 0 and " of " in vm.positionText:
-    result.full.add " Â· " & vm.positionText
+    result.full.add " \xC2\xB7 " & vm.positionText
 
 proc bellTitle*(vm: InboxVM; chordsAvailable: bool): string =
   ## Tracked: the bell's tooltip and accessible name: how much waits
