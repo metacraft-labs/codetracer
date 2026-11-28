@@ -13,5 +13,19 @@
     "zgui panel/event-log/populated 1600x1000": 48284,
     "zgui panel/event-log/populated 1600x1000@2": 134632,
     "zgui panel/event-log/populated 1920x1080": 56198
+  },
+  "captures": {
+    "zgui layout/default-debug/populated 1100x760": "cda307c004cb2da62d09bc2c397712ce03ef504104288ef12f76f286e74a3d42",
+    "zgui layout/default-debug/populated 1600x1000": "dc92c516adf6a3ba4087755ec5eeeab53eadb2f24e022f29f9f6c47f28c43914",
+    "zgui layout/default-debug/populated 1600x1000@2": "4e1022994660e86194e822f80fbba2f9a97785c362992ab0a50bbfda226e9a5f",
+    "zgui layout/default-debug/populated 1920x1080": "a459bd886bca1c81e658d67f683134ae490e9cae9a04b0cd8a27a9360e37d8bd",
+    "zgui panel/calltrace/populated 1100x760": "d5196322ba31a90f2b939d4d5720fbd2de9c26d5e8b953fe034d91ab7bd7b2e4",
+    "zgui panel/calltrace/populated 1600x1000": "e36197e712cbfb85d84197bff895b2d5a769f379b71609584eaf8f96dc8ed6b2",
+    "zgui panel/calltrace/populated 1600x1000@2": "066f8acdfdf0b7b45c70813d97f15c5a851cdcb05279e3cc089575976cafb33d",
+    "zgui panel/calltrace/populated 1920x1080": "ad21e935d367dc298c0c269dd2f99b1ec66802040313bed625826523e091a22b",
+    "zgui panel/event-log/populated 1100x760": "0f62a3d1728a635a7f6dee55b03f73cb9a747f9f69fe37491cd114bfdc557056",
+    "zgui panel/event-log/populated 1600x1000": "5d837cc420800d49845786ffa6fd8902fe96a8d487b9bd6ba29bb393aba347f2",
+    "zgui panel/event-log/populated 1600x1000@2": "fde929044c3866147d474256c5ad7333df9891b979732252207c5885fb32e461",
+    "zgui panel/event-log/populated 1920x1080": "9935250ae5d212c4e5e15f41eee38eb9aa7a4fb1470d0bd3d572d178ee32faa3"
   }
 }

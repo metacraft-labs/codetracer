@@ -290,6 +290,11 @@ jobs:
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1
 
+      # The floor gate's contract suite first: if it cannot refuse a raised
+      # floor, the harness's verdict below means nothing. Node only, seconds.
+      - name: The story-parity floor gate refuses what it must
+        run: nix develop . --command just test-story-parity-report
+
       # The story-parity harness (scripts/story-parity.sh): every story in
       # tools/story-parity/stories.txt drawn by the DOM arm (CodeTracer's
       # Electron, on its own Xvfb) and by zgui, compared pixel by pixel. It

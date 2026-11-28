@@ -5,6 +5,7 @@
 #
 #   just story-parity [--arms dom,zgui] [--sizes 1600x1000,1100x760,1920x1080,1600x1000@2]
 #                     [--stories <file>] [--out <dir>] [--check] [--update-floors]
+#                     [--rebaseline-reference <sha>]
 #
 # A story is `<kind>/<surface>/<fixture>[|<title>]`, one per line of the
 # stories file (default tools/story-parity/stories.txt); `#` starts a comment.
@@ -25,6 +26,12 @@
 # (and refuses to raise one). Exit 0 when every comparison is within its
 # floor, 1 otherwise, 2 when the harness itself could not run.
 #
+# --rebaseline-reference <sha> (implies --update-floors) is the one way a
+# floor rises: when commit <sha> changed what the DOM arm draws. A floor is
+# raised only where the arm's capture is byte-identical (SHA-256) to the one
+# that set the floor, which proves the arm did not change; any other rise is
+# refused and nothing is written. The sha is recorded in the floors file.
+#
 # Needs the dev shell and isonim-zgui beside this checkout. It builds the
 # app's stylesheets and public resources into src/build-debug-repro itself
 # (STORY_PARITY_BUILD_TREE names a tree built elsewhere instead).
@@ -43,6 +50,7 @@ out="$repo/build/story-parity"
 floors="$repo/src/tests/visual/story-parity-floors.json"
 check=0
 update=0
+rebaseline=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--arms)
@@ -63,6 +71,11 @@ while [ $# -gt 0 ]; do
 		;;
 	--check) check=1 ;;
 	--update-floors) update=1 ;;
+	--rebaseline-reference)
+		update=1
+		rebaseline="$2"
+		shift
+		;;
 	*)
 		echo "story-parity: unknown argument $1" >&2
 		exit 2
@@ -210,10 +223,12 @@ while IFS= read -r line || [ -n "$line" ]; do
 			"$out/bin/story_diff" "$dir/dom.png" "$dir/$arm.png" --regions="$dir/regions.json" \
 				--json="$dir/$arm.diff.json" --heat="$dir/$arm.heat.png" | sed 's/^/   /' || true
 			node -e '
-				const [file, arm, story, size] = process.argv.slice(1);
-				const d = JSON.parse(require("fs").readFileSync(file, "utf8"));
-				console.log(JSON.stringify({ arm, story, size, ...d }));
-			' "$dir/$arm.diff.json" "$arm" "$story" "$size" >>"$results"
+				const [file, png, arm, story, size] = process.argv.slice(1);
+				const fs = require("fs");
+				const d = JSON.parse(fs.readFileSync(file, "utf8"));
+				const armSha256 = require("crypto").createHash("sha256").update(fs.readFileSync(png)).digest("hex");
+				console.log(JSON.stringify({ arm, story, size, armSha256, ...d }));
+			' "$dir/$arm.diff.json" "$dir/$arm.png" "$arm" "$story" "$size" >>"$results"
 		done
 	done
 done <"$stories"
@@ -222,6 +237,7 @@ done <"$stories"
 report_flags=()
 [ "$check" = 1 ] && report_flags+=(--check)
 [ "$update" = 1 ] && report_flags+=(--update)
+[ -n "$rebaseline" ] && report_flags+=(--rebaseline-reference "$rebaseline")
 node "$repo/tools/story-parity/report.mjs" --results "$results" --out "$out" \
 	--floors "$floors" "${report_flags[@]}" || failed=1
 exit "$failed"

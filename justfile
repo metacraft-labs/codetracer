@@ -6023,6 +6023,12 @@ test-gpui-shell:
 story-parity *args:
   bash scripts/story-parity.sh "$@"
 
+# The floor gate behind it (tools/story-parity/report.mjs), shown working:
+# floors only fall, and --rebaseline-reference raises one only when the arm's
+# capture is byte-identical to the one that set it. Needs node; no captures.
+test-story-parity-report:
+  bash ci/test/story-parity-report-test.sh
+
 # The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
 # concept of the debugger on zgui's retained document, through isonim-zgui.
 #
