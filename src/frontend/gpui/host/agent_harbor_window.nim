@@ -24,6 +24,12 @@
 ## its elements is resolved in the same scope, a user's row first, and runs
 ## on the element's target (`pressActivity`).
 ##
+## The same source feeds the operator's inbox (CTF-M7 slice 4b): the caption
+## bar's inbox group (`inboxGroup`), Next and Previous (`stepInbox`: the step
+## switches at once and opens the item's session tab), and a step another
+## front-end takes on the same cursor, which `tick` follows by opening that
+## session's tab too.
+##
 ## The item is worded for a window: `2 Agent Harbor sessions`, short
 ## `2 AH`; `Agent Harbor unavailable`, short `AH off`, when the server
 ## refused or could not be read; nothing while no session waits in the list.
@@ -34,6 +40,7 @@ import ../../viewmodel/keymap/editing_keymap
 import ../../viewmodel/input/element_press
 import ../agent_harbor/[ah_agent_session_tab, ah_session_activity]
 import ../window_top_bar
+import ../../viewmodel/views/agent_harbor_sessions_bar_words
 import nim_agents_isonim_viewmodels
 
 export agent_harbor_host
@@ -71,6 +78,28 @@ proc openSession*(w: AgentHarborWindow; tabs: var WelcomeTabs;
       discard tabs.openAgentSessionTab(id, tab.title, tab.tooltip)
       return ""
   "the Agent Harbor session " & id & " is not listed"
+
+proc inboxGroup*(w: AgentHarborWindow): GInboxGroup =
+  ## The caption bar's inbox group (CTF-P1d step 8, D32): not shown with no
+  ## server or while the inbox is not read yet. The state is every
+  ## front-end's (`inboxGroupStateOf`).
+  if w.isNil or w.source.isNil or w.source.isClosed or
+      w.source.inbox.state.val != asReady:
+    return
+  let s = inboxGroupStateOf(w.source.inbox)
+  GInboxGroup(shown: s.bellShown, badge: s.badge, prevEnabled: s.prevEnabled,
+              nextEnabled: s.nextEnabled, autoOn: s.autoSwitchOn)
+
+proc stepInbox*(w: AgentHarborWindow; tabs: var WelcomeTabs;
+                next: bool): string =
+  ## Next (or Previous) on the inbox: the step switches at once (the server is
+  ## told behind it) and the item's session opens as a tab and is shown; ""
+  ## when it stepped, else why not.
+  if w.isNil or w.source.isNil: return "no Agent Harbor server"
+  let why = w.source.stepInbox(next)
+  if why.len > 0: return why
+  let id = w.source.takeInboxRequest()
+  if id.len == 0: "" else: w.openSession(tabs, id)
 
 proc closeSessionTab*(w: AgentHarborWindow; tabs: var WelcomeTabs;
                       index: int): bool =
@@ -151,6 +180,12 @@ proc tick*(w: AgentHarborWindow; tabs: var WelcomeTabs): bool =
   ## on the server, or retitled). True when the window must redraw.
   if w.isNil or w.source.isNil: return false
   result = w.source.tick()
+  # A step another front-end took on the same cursor, followed here, opens
+  # its session's tab as a step taken here does.
+  let followed = w.source.takeInboxRequest()
+  if followed.len > 0:
+    discard w.openSession(tabs, followed)
+    result = true
   let before = tabs
   tabs.syncAgentSessionTabs(w.source.tabInfos)
   if tabs != before: result = true

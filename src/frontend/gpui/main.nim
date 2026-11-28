@@ -172,7 +172,7 @@ from ./host/agent_harbor_window import AgentHarborWindow,
   newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
   shownTimeline, activityScopePath, runActivityKey, wheelActivity,
   pressActivity,
-  closeSessionTab, tick, close
+  closeSessionTab, tick, close, inboxGroup, stepInbox
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab
@@ -1666,6 +1666,8 @@ var
     ## `gWelcomeTabs.tabs`; nil for an Agent Harbor session's tab, which has
     ## none (`alignWelcomes`).
   gAgentHarbor: AgentHarborWindow = nil
+  gTopInbox: GInboxGroup
+    ## CTF-M7 4b: the caption bar's inbox group as last laid out.
     ## CTF-M3: the Agent Harbor server this window follows, its sessions in
     ## the caption bar's item and the tabs opened from it; nil when none was
     ## found (nothing of Agent Harbor is drawn then).
@@ -5516,6 +5518,10 @@ const
     "../../public/resources/shared/session_tab_add.svg").replace(
       "#DDDDDD", "#f3f3f3")
     ## `.session-tab-add`'s plus, in its `color: #b0b0b0`.
+  InboxBellSvg = staticRead("../../public/resources/shared/alert_alarm_bell1.svg")
+    ## CTF-M7 4b: the inbox group's bell (CTF-P1d step 8 D32). INTERIM
+    ## (Manager Note 562): an outlined bell drawn until the design system
+    ## exports its `alert-alarm-bell1` icon, which replaces the file.
   StopIcon = staticRead("../../public/resources/debug/stop_16_dark.svg")
     ## `#stop-image` (`ct-images-stop`).
   RunTestsIcon = staticRead("../../public/resources/shared/run_test_img.svg")
@@ -6077,10 +6083,12 @@ proc drawTopBar(r: GpuiRenderer) =
     return
   let tabs = if gShell.isNil: @[]
              else: mainShell().app.stripTabsOf(gWelcomeTabs)
+  gTopInbox = gAgentHarbor.inboxGroup
   gTopLayout = gpuiTopBarLayout(gMenu, gOmnibar, tabs, pendingViewportWidth,
                                 canAddTab = gSessionsOpened.len > 0,
                                 windowButtons = gChrome.shownButtons,
-                                agentHarbor = gAgentHarbor.topBarItem)
+                                agentHarbor = gAgentHarbor.topBarItem,
+                                inboxGroup = gTopInbox)
   # PLAT-69 (C2): WHERE THE APPLICATION DRAWS THE WINDOW'S FRAME, THE BAR IS
   # ITS TITLE BAR. A transparent strip the width of the window, from its top
   # edge to the band's bottom, is a drag region: a press on any of it that
@@ -6331,11 +6339,56 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(item, "color", chromeOf(crTabInactiveForeground))
       r.appendChild(item, r.createTextNode(gTopLayout.agentHarborText))
       gTopEls.add item
-    of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
-      # CTF-M7 4b: the window does not pass an inbox group to the layout yet
-      # (the next step, once the bell's icon is settled), so these parts are
-      # never laid out here.
-      discard
+    of gtInboxBell:
+      # CTF-M7 4b: the inbox group's bell (CTF-P1d step 8 D32), a control
+      # with no ground of its own; the inbox's count is a badge on its top
+      # right. With nothing waiting it stays, in the disabled ink, with no
+      # badge.
+      let waiting = gTopInbox.badge.len > 0
+      let ink = if waiting: ControlInk else: chromeOf(crTabInactiveForeground)
+      let b = absBox(r, sg.rect)
+      r.setAttribute(b, "data-ct-inbox-bell", gTopInbox.badge)
+      r.setStyle(b, "justify", "center")
+      let icon = r.createElement("img")
+      r.setAttribute(icon, "src", topBarSvgPath(
+        "inbox-bell-" & (if waiting: "on" else: "off"),
+        InboxBellSvg.replace("#DDDDDD", ink)))
+      r.setStyle(icon, "width", "14px")
+      r.setStyle(icon, "height", "14px")
+      r.appendChild(b, icon)
+      gTopEls.add b
+      if waiting:
+        let badge = absBox(r, PxRect(x: sg.rect.x + sg.rect.w - 12, y: sg.rect.y,
+                                     w: 12, h: 12),
+                           chromeOf(crTabActiveBackground))
+        r.setAttribute(badge, "data-ct-inbox-badge", gTopInbox.badge)
+        r.setStyle(badge, "justify", "center")
+        r.setStyle(badge, "rounded", "6px")
+        r.setStyle(badge, "font-size", "9px")
+        r.setStyle(badge, "color", ControlInk)
+        r.appendChild(badge, r.createTextNode(gTopInbox.badge))
+        gTopEls.add badge
+    of gtInboxPrev, gtInboxNext:
+      # Previous and Next: the controls' ink, the disabled tier's when there
+      # is nowhere to step.
+      let enabled = if sg.part == gtInboxPrev: gTopInbox.prevEnabled
+                    else: gTopInbox.nextEnabled
+      let b = absBox(r, sg.rect)
+      r.setAttribute(b, "data-ct-inbox-step", $sg.part)
+      r.setAttribute(b, "data-ct-enabled", $enabled)
+      r.setStyle(b, "justify", "center")
+      r.setStyle(b, "color", if enabled: ControlInk
+                             else: chromeOf(crTabInactiveForeground))
+      r.appendChild(b, r.createTextNode(
+        if sg.part == gtInboxPrev: "\u2039" else: "\u203A"))
+      gTopEls.add b
+    of gtInboxAuto:
+      let b = absBox(r, sg.rect)
+      r.setAttribute(b, "data-ct-inbox-auto", "on")
+      r.setStyle(b, "justify", "center")
+      r.setStyle(b, "color", chromeOf(crTabInactiveForeground))
+      r.appendChild(b, r.createTextNode(InboxAutoText))
+      gTopEls.add b
     of gtWindowButton:
       # PLAT-69 (C3): THE DESKTOP'S `.window-menu` BUTTON — a 24 px circle
       # with the desktop's icon centred, at half opacity under the pointer.
@@ -8762,8 +8815,14 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
     let (ax, ay) = gTopLayout.agentHarborMenuAnchor
     openContextMenuAt(r, gAgentHarbor.sessionsMenu, ax, ay)
     return true
-  of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
-    # CTF-M7 4b: not laid out by this window yet (see `drawTopBar`).
+  of gtInboxPrev, gtInboxNext:
+    # CTF-M7 4b: Previous and Next, as Alt+[ and Alt+] run them: the step
+    # switches at once and the item's session tab opens and shows.
+    let why = gAgentHarbor.stepInbox(gWelcomeTabs, next = hit.part == gtInboxNext)
+    if why.len > 0: sayStatus(why)
+  of gtInboxBell, gtInboxAuto:
+    # The bell's popover (the Inbox panel) is the next step of 4b; until
+    # then the bell is drawn and takes its press.
     return true
   of gtWindowButton:
     # PLAT-69: the renderer acts on a window button's press itself (its
