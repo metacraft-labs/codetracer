@@ -1238,6 +1238,10 @@ test_lane_files() {
 		# by a pane built after it, to reaching that pane only, and an editor
 		# to building its flow once for one jump that opens it.
 		echo src/frontend/tests/complete_move_redelivery_test.nim
+		# `session_tab_strip_redraw_test.nim` holds the session strip to
+		# keeping its nodes across a redraw that changes nothing, so a press
+		# on "+" whose release comes after a redraw still clicks it.
+		echo src/frontend/tests/session_tab_strip_redraw_test.nim
 		# `debug_toolbar_follows_active_tab_test.nim` holds the window's one
 		# debugger toolbar to driving the tab on screen: its step, Run to
 		# Entry and history jump reach the active tab's views mediator, not
@@ -1408,6 +1412,9 @@ test_lane_files() {
 		# late that is: a ResizeObserver and a real layout, which only a
 		# browser has.
 		echo src/frontend/tests/flow_loop_slider_chromium_test.nim
+		# An output pane's Right / Left step is six columns of its lines, in
+		# the face they are drawn in: text measured by a layout engine.
+		echo src/frontend/tests/horizontal_view_step_chromium_test.nim
 		# The desktop's shared editor (the `sharedEditor` developer setting):
 		# trusted clicks, an input method's composition, the accessibility
 		# tree a screen reader reads, a forced-colours theme — what only a
