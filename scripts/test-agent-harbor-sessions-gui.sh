@@ -28,4 +28,6 @@ nim c --hints:off --warnings:off \
 	"$launcher_src"
 just build-once
 export AGENT_HARBOR_REAL_SERVER_CLI="$out_dir/real_server_cli"
-just test-e2e tests/session-chrome/agent-harbor-sessions.spec.ts
+# `test-gui-prebuilt` runs the spec against the build above, under Xvfb on
+# Linux (with the Electron flags CI uses); `test-e2e` alone needs a display.
+just test-gui-prebuilt tests/session-chrome/agent-harbor-sessions.spec.ts
