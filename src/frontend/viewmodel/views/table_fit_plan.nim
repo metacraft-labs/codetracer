@@ -1,0 +1,120 @@
+## views/table_fit_plan.nim — the table panes' fit, from a front-end's
+## measurements to what it writes on its elements (Horizontal-Overflow.md
+## §5.5), for every renderer that lays the panes out as the browser does.
+##
+## The decision is the shared solver's (`viewmodels/table_fit`). What a
+## front-end measures differs — the browser asks the DOM
+## (`views/table_fit_dom`), a native renderer asks its own layout
+## (`views/table_fit_native`) — but once measured, every front-end turns the
+## measurements into the same decision and the same projection here:
+##
+##   * the Call Trace: each drawn row's text left, call box left, callee
+##     name, whole text and character width (`CallRowGeometry`) give the
+##     composite column's fit, and every call box's `max-width`
+##     (`planCallTraceFit`);
+##   * the State pane: each value row's fixed parts, value and character
+##     width (`StateRowGeometry`) give its fit (`planStateFit`);
+##   * either pane's scroller: the mode it carries (`data-ct-fit`) and how
+##     wide its rows are laid out (`CallTraceFitPlan.layoutPx`).
+##
+## Pure; C and JavaScript backends.
+
+import std/math
+
+import ../viewmodels/table_fit
+
+export table_fit
+
+const
+  TableFitAttribute* = "data-ct-fit"
+    ## The solver's mode, on the element that scrolls.
+  CalleeAttribute* = "data-ct-callee"
+    ## On a call row's box: its callee's name (the floor keeps it whole).
+  CallFullTextAttribute* = "data-ct-full"
+    ## On a call row's box: the row's whole text.
+  ScrubberPx* = 8
+    ## The list scrubber over a scroller's right edge (`list_scrubber.styl`,
+    ## PANEL_SCROLLBAR_SIZE): not room for text.
+  FallbackCharPx* = 8.0
+    ## A character's width when none was measured (the browser's fallback).
+
+type
+  CallRowGeometry* = object
+    ## One drawn Call Trace row, measured in CSS pixels from the row's left.
+    textLeftPx*: float
+      ## Where the call's text (`.call-text`) starts: the indent and toggle.
+    boxLeftPx*: float
+      ## Where the call box (`.call-child-box`) starts.
+    charPx*: float
+      ## One character of the call text's font.
+    calleeRunes*: int
+      ## The callee's name, in characters (`data-ct-callee`).
+    wholeRunes*: int
+      ## The row's whole text, in characters (`data-ct-full`).
+
+  CallTraceFitPlan* = object
+    ## What a front-end writes on the Call Trace after measuring it.
+    fit*: TableFit
+    layoutPx*: int
+      ## The width the rows are laid out to: the pane in FIT and SHRINK,
+      ## the widest floor in SCROLL.
+    boxMaxWidthPx*: seq[int]
+      ## Each measured row's call box `max-width`, in row order: it ends at
+      ## the column's edge, past which its text is cut.
+
+  StateRowGeometry* = object
+    ## One State value row, measured in CSS pixels.
+    fixedPx*: float
+      ## Everything in the row that is not its value (indent, name, type,
+      ## controls).
+    charPx*: float
+      ## One character of the value's font.
+    valueRunes*: int
+      ## The value's text, in characters.
+
+func cellUnit*(charPx: float): int =
+  ## The pixels a cell counts for: one character, rounded, at least 1.
+  max(1, int(round(max(1.0, charPx))))
+
+func tableViewportPx*(clientWidthPx: float): int =
+  ## What a scroller gives its rows: its client width less the scrubber
+  ## drawn over its right edge.
+  max(0, int(clientWidthPx) - ScrubberPx)
+
+proc planCallTraceFit*(rows: openArray[CallRowGeometry];
+                       clientWidthPx: float): CallTraceFitPlan =
+  ## §5.5.3 / §5.5.5 over the drawn rows: decided by the shared solver, and
+  ## each call box cut at the column's edge. No rows: nothing to decide
+  ## (an empty plan, which a front-end does not project).
+  if rows.len == 0:
+    return
+  var composite = newSeqOfCap[CompositeRow](rows.len)
+  for row in rows:
+    composite.add callFitRow(int(round(row.textLeftPx)), row.calleeRunes,
+                             row.wholeRunes, cellUnit(row.charPx))
+  let viewport = tableViewportPx(clientWidthPx)
+  result.fit = compositeFit(composite, viewport, "call")
+  result.layoutPx =
+    if result.fit.overflows: result.fit.compositeWidth else: viewport
+  result.boxMaxWidthPx = newSeqOfCap[int](rows.len)
+  for row in rows:
+    result.boxMaxWidthPx.add max(0, result.layoutPx - int(round(row.boxLeftPx)))
+
+proc planStateFit*(rows: openArray[StateRowGeometry];
+                   clientWidthPx: float): TableFit =
+  ## §5.5.3: each value row's floor is what is not its value and the
+  ## value's first cells.
+  var composite = newSeqOfCap[CompositeRow](rows.len)
+  for row in rows:
+    composite.add variableFitRow(int(round(row.fixedPx)), row.valueRunes,
+                                 cellUnit(row.charPx))
+  compositeFit(composite, tableViewportPx(clientWidthPx), "row")
+
+func rowAdvancePx*(tops: openArray[float]; firstHeight: float): float =
+  ## The rows' ADVANCE — one row's top to the next — averaged over the drawn
+  ## rows, so a sub-pixel advance is recovered exactly rather than rounded
+  ## per row. With one row its height is all there is; with none, 0.
+  case tops.len
+  of 0: 0.0
+  of 1: firstHeight
+  else: (tops[^1] - tops[0]) / float(tops.len - 1)

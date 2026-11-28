@@ -247,6 +247,13 @@ proc main() =
     if not gLayout.root.isNil:
       finishDefaultDebugLayout()
       for _ in 0 ..< 8: discard settle(512)
+    # The views' post-layout passes (the Call Trace's fit and row advance),
+    # as the browser runs them after layout: twice, since what the first
+    # writes (the rows' widths, the list's height) is laid out before the
+    # second reads it.
+    for _ in 0 ..< 2:
+      runLayoutPasses(gOpts.scale)
+      for _ in 0 ..< 4: discard settle(512)
     # The scrubbers the views attached, placed from the laid-out boxes.
     refreshScrubbers(gOpts.scale)
     for _ in 0 ..< 4: discard settle(512)

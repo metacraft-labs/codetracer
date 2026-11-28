@@ -16,7 +16,9 @@
 ##     view's definition, so no other native renderer could instantiate the
 ##     panel at all.
 ##
-## The text the views show is read back out of zgui's document.
+## The text the views show is read back out of zgui's document, and what the
+## views' post-layout passes wrote (the Call Trace's fit, its row advance and
+## its scrubber's "now" mark) is read back off zgui's layout.
 ##
 ## ## NO MOCKS
 ##
@@ -25,15 +27,16 @@
 ## stand-in the ViewModel testing architecture names for stories, which the
 ## StoryBook render of the same stories uses.
 
-import std/[strutils, unittest]
+import std/[options, strutils, unittest]
 
 import isonim_zgui/[renderer, testing]
 
-import ../../stories/[story_frames, story_mount]
+import ../../stories/[story_fixtures, story_frames, story_mount]
+import ../../viewmodel/viewmodels/calltrace_vm
 import ../zgui_view_support
 
 var countedAssertions = 0
-const ExpectedAssertions = 26
+const ExpectedAssertions = 34
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -46,10 +49,24 @@ proc firstWithClass(node: ZguiNode; class: string): ZguiNode =
     let found = firstWithClass(node.nthChild(i), class)
     if not found.isNil: return found
 
-proc mountStory(surface, title: string): tuple[host: ZguiNode, dispose: StoryDispose] =
+proc allWithClass(node: ZguiNode; class: string; found: var seq[ZguiNode]) =
+  if (" " & node.getAttribute("class") & " ").contains(" " & class & " "):
+    found.add node
+  for i in 0 ..< node.childCount:
+    allWithClass(node.nthChild(i), class, found)
+
+const CallRowsDoNotWrap = ".calltrace-call-line{white-space:nowrap}"
+  ## The one rule of the app's stylesheet (`calltrace.styl`) the row-advance
+  ## case needs beside the surface sheet: the app's call rows never wrap. Under
+  ## the surface sheet alone a row wraps at the pane's edge, so its height
+  ## depends on the widths the fit has just written, and the advance moves
+  ## with every pass.
+
+proc mountStory(surface, title: string; css = storySurfaceCss):
+    tuple[host: ZguiNode, dispose: StoryDispose] =
   var host: ZguiNode
   var dispose: StoryDispose
-  openHeadless(1600, 1000, storySurfaceCss, zrNowhere, proc(root: ZguiNode) =
+  openHeadless(1600, 1000, css, zrNowhere, proc(root: ZguiNode) =
     let r = ZguiRenderer()
     let surfaceEl = createSurface(r, root, "panel", surface)
     host = createAppShell(r, surfaceEl, "panel", surface, title)
@@ -127,6 +144,74 @@ suite "a panel story mounted through ZguiRenderer":
       ck track.getAttribute("data-ct-scrub-total") == "70"
       let thumb = firstWithClass(track, "ct-list-scrubber-thumb")
       ck parseInt(thumb.getAttribute("data-ct-thumb-px")) > 0
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Calltrace's rows are fitted to the pane once laid out":
+    # The browser fits the rows after layout (`table_fit_dom.fitCallTrace`):
+    # each call box ends at the pane less its scrubber, the scroller carries
+    # the mode. A native host runs the same pass after its layout
+    # (`table_fit_native`, `runLayoutPasses`); without it a call box was as
+    # wide as its row, past the scrubber, and a deep row past the pane.
+    let (host, dispose) = mountStory("calltrace", "Calltrace")
+    try:
+      runLayoutPasses(1.0)
+      discard settle()
+      let scroller = firstWithClass(host, "local-calltrace-view")
+      ck scroller.getAttribute("data-ct-fit") in ["fit", "shrink"]
+      let edge = borderBox(scroller).x + borderBox(scroller).w - 8.0
+      var boxes: seq[ZguiNode]
+      allWithClass(host, "call-child-box", boxes)
+      ck boxes.len == storyCalltraceLines().len
+      var withinPane = true
+      for box in boxes:
+        let b = borderBox(box)
+        if not b.ok or b.x + b.w > edge + 0.5: withinPane = false
+      ck withinPane
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Calltrace's list is as tall as its rows advance, once laid out":
+    # The browser measures the rows' advance (`remeasureCallRows`) and the
+    # list is `total × advance` tall; a native view kept the 24 px default.
+    let (host, dispose) = mountStory("calltrace", "Calltrace",
+                                     storySurfaceCss & CallRowsDoNotWrap)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      refreshScrubbers(1.0)
+      discard settle()
+      var rows: seq[ZguiNode]
+      allWithClass(host, "calltrace-call-line", rows)
+      let advance = (borderBox(rows[^1]).y - borderBox(rows[0]).y) /
+                    float32(rows.len - 1)
+      let total = parseInt(firstWithClass(host, "ct-list-scrubber")
+                             .getAttribute("data-ct-scrub-total"))
+      let list = borderBox(firstWithClass(host, "local-calltrace"))
+      ck total > 0
+      checkpoint "list " & $list.h & ", " & $total & " rows advancing " & $advance
+      ck abs(list.h - float32(total) * advance) < 1.0
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Calltrace's scrubber marks the call the debugger is in":
+    # The story is stopped at tick 180, in `calculate_shield_regeneration` of
+    # the second pass; the browser's mark is at that row of the trace
+    # (`currentCallTracker`). A native view drew no mark.
+    let (host, dispose) = mountStory("calltrace", "Calltrace")
+    try:
+      refreshScrubbers(1.0)
+      discard settle()
+      let track = firstWithClass(host, "ct-list-scrubber")
+      let current = currentCallOf(storyCalltraceLines(), 180'u64, @[])
+      ck current.isSome
+      ck track.getAttribute("data-ct-scrub-current") == $current.get
+      let mark = borderBox(firstWithClass(track, "ct-list-scrubber-mark"))
+      ck mark.ok and mark.h > 0.0
     finally:
       dispose()
       closeHeadless()

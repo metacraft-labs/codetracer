@@ -913,7 +913,6 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/fronten
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	5ae3b32a7f7e2e0d7ebe7de7ff9a4e02f1cc5a8a9b44440fdd321fa6a47ea2db	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
-src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	f87ba53fdb97a68ab6b0b98d07619c4633ccc66b2b0caba71eff82610e29663f	94a6d3e896729171098ec58fd26fff84f780a3fee1ac2d2463f5717844856ec3
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/views/list_scrubber_dom.nim	586759be9758b374ae9cd35e26cf90484f399fef18d5816aee1bead2bd489413	60af71d936d4487f76b3ffa4e1f702db0dcb87fb0ddd9b2caf3bb2f8eaf88533
 # ci/lib/test-lane-files.sh moved again: the ct-providers lane lists
 # src/ct_test/ct_test_collects_own_unittest_test.nim; these three re-grades stay owed.
@@ -963,3 +962,5 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	9f83fb7de38f9265bce6a92a5ee5735b3ae242304e7d59a17f1545c918d4a19a	7157040130df567dec62ba04e3ecdcd6bcc0cd12000135f76e2d2678a9ca54ac
 # f8e4e7d830a adds the path-based find-owner case C9 needed (its single-arm check killed C9 with a green baseline); plat68 owes a re-grade.
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat68c_pty.nim	82b320c14bc9b60163dc9f96c12778f3b3835179d5e9105e5dd7d5bf8562effc	8ecb5267c09858a58ff325e71285acc0301572e3f34eb70c62dfb70643fa911b
+src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	f87ba53fdb97a68ab6b0b98d07619c4633ccc66b2b0caba71eff82610e29663f	fc3ff94847d3cae7b13c265b6ab41a812cded34eee8585bc9bc2a9acfe60a008
+ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/views/table_fit_dom.nim	0fd53ce9c61d8543685d191d913182151814cd62a41c8315ece7615a1ca4d8c0	deb78b18254dac38dbe2fbddc642d5782ef8ff3a423655b232739b583a5e3e0f

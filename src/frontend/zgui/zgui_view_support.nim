@@ -8,7 +8,18 @@
 ##     pane's origin badge handler takes — `ZguiDomEvent`, isonim-zgui's
 ##     DOM-shaped event (`preventDefault`, `stopPropagation`);
 ##   * `fieldValueOf` / `setFieldValue` (`views/isonim_repl_view`): an
-##     input's value, read and cleared on submit.
+##     input's value, read and cleared on submit;
+##   * `attachNativeListScrubber` (`views/list_scrubber_native`): the list
+##     panes' scrubbers, placed by `refreshScrubbers` once laid out;
+##   * `attachNativeLayoutPass`, `layoutBoxOf` and `charPxOf`
+##     (`views/table_fit_native`): the table panes' fit, run by
+##     `runLayoutPasses` once laid out, from zgui's layout.
+##
+## The host runs both post-layout hooks after a frame is laid out:
+## `runLayoutPasses` first (it changes the layout, so settle again), then
+## `refreshScrubbers`.
+
+from std/unicode import runeLen
 
 import isonim_zgui/renderer
 
@@ -68,3 +79,60 @@ proc refreshScrubbers*(scale: float) =
     for i in 0 ..< s.container.childCount:
       content += measure(s.container.nthChild(i)).h
     refresh(r, s, measure, content)
+
+# ---------------------------------------------------------------------------
+# Post-layout passes (`views/table_fit_native`)
+# ---------------------------------------------------------------------------
+
+var
+  layoutPasses: seq[tuple[owner: ZguiNode, pass: proc()]]
+    ## Every pass a view attached, run by `runLayoutPasses` once laid out.
+  layoutScale = 1.0
+    ## Device pixels per CSS pixel of the layout the passes read.
+
+proc attachNativeLayoutPass*(r: ZguiRenderer; owner: ZguiNode; pass: proc()) =
+  ## A pass that reads the laid-out boxes and writes styles from them (the
+  ## Call Trace's fit), run after every layout while `owner` lives.
+  layoutPasses.add (owner, pass)
+
+proc layoutBoxOf*(r: ZguiRenderer; n: ZguiNode): Box =
+  ## The node's border box in CSS pixels as of the last completed frame
+  ## (zgui's boxes are device pixels); all zero before it has one.
+  let b = borderBox(n)
+  if not b.ok: return (0.0, 0.0, 0.0, 0.0)
+  (float(b.x) / layoutScale, float(b.y) / layoutScale,
+   float(b.w) / layoutScale, float(b.h) / layoutScale)
+
+proc charPxOf*(r: ZguiRenderer; n: ZguiNode): float =
+  ## One character of `n`'s font in CSS pixels: the width of the first laid
+  ## out text run in `n` over its characters (the browser measures ten `0`s;
+  ## the panes' fonts are monospace, so any run gives the advance).
+  var stack = @[n]
+  while stack.len > 0:
+    let node = stack.pop()
+    var child = r.firstChild(node)
+    var children: seq[ZguiNode]
+    while not child.isNil:
+      children.add child
+      child = r.nextSibling(child)
+    for i in countdown(children.high, 0):
+      stack.add children[i]
+    if node != n and node.childCount == 0:
+      let text = node.textContent
+      let runes = text.runeLen
+      let b = borderBox(node)
+      if runes > 0 and b.ok and b.w > 0:
+        return float(b.w) / layoutScale / float(runes)
+  8.0
+
+proc runLayoutPasses*(scale: float) =
+  ## Runs every attached pass over the laid-out boxes (`scale` device pixels
+  ## per CSS pixel). A pass changes the layout, so the host settles after
+  ## it, and runs the passes again until they write what they read.
+  layoutScale = scale
+  var live: seq[tuple[owner: ZguiNode, pass: proc()]]
+  for p in layoutPasses:
+    if p.owner.isLive: live.add p
+  layoutPasses = live
+  for p in layoutPasses:
+    p.pass()
