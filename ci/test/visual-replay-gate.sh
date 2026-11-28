@@ -154,10 +154,12 @@ if [[ -z ${CODETRACER_NATIVE_REPLAY:-} ]]; then
 		fi
 		(
 			cd "$NATIVE_BACKEND_REPO"
+			# `--target-dir target`: the binary is read from target/debug above,
+			# whatever CARGO_TARGET_DIR the caller exports.
 			if command -v nix >/dev/null 2>&1; then
-				nix develop '.?submodules=1' --command cargo build --bin ct-native-replay
+				nix develop '.?submodules=1' --command cargo build --bin ct-native-replay --target-dir target
 			else
-				cargo build --bin ct-native-replay
+				cargo build --bin ct-native-replay --target-dir target
 			fi
 		)
 	fi
