@@ -507,6 +507,13 @@ test_lane_recipe() {
 		# to a row of the published gate report.
 		echo "test-visual-replay-gate"
 		;;
+	plugin-host-wasm)
+		# Builds `ct-plugin-host` first (`build-plugin-host`, a Rust engine)
+		# and hands it to the suite as `$CT_PLUGIN_HOST_BIN`, which the generic
+		# loop has no step for. The CI workflow `plugin-host-wasm.yml` runs
+		# the same compile with the host it built.
+		echo "test-plugin-host-wasm"
+		;;
 	agentic-headless)
 		# `scripts/test-codetracer-agentic-headless.sh matrix` interleaves
 		# these with Agent Harbor's own contract E2E tests.
