@@ -961,3 +961,5 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 # run by the rr job) moves ci/lib/test-lane-files.sh and the justfile; plat17-wasm,
 # plat33-collab and plat34-front-end owe re-grades.
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	9f83fb7de38f9265bce6a92a5ee5735b3ae242304e7d59a17f1545c918d4a19a	7157040130df567dec62ba04e3ecdcd6bcc0cd12000135f76e2d2678a9ca54ac
+# f8e4e7d830a adds the path-based find-owner case C9 needed (its single-arm check killed C9 with a green baseline); plat68 owes a re-grade.
+src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat68c_pty.nim	82b320c14bc9b60163dc9f96c12778f3b3835179d5e9105e5dd7d5bf8562effc	8ecb5267c09858a58ff325e71285acc0301572e3f34eb70c62dfb70643fa911b
