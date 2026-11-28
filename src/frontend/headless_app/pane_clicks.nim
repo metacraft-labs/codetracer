@@ -653,7 +653,7 @@ func k(id, target: string; gestures: set[ClickGesture];
                  desktop: desktop, sharedOp: sharedOp, terminal: terminal,
                  gpui: gpui, note: note)
 
-const ClickInventory*: array[77, ClickBehaviour] = [
+const ClickInventory*: array[78, ClickBehaviour] = [
   k("K1", "Top bar: menu button / item", {cgClick},
     "open the menu; run the item / enter the folder", "MenuVM",
     nsExisting, nsExisting, "PLAT-48/49"),
@@ -938,7 +938,16 @@ const ClickInventory*: array[77, ClickBehaviour] = [
     "SessionTabStripVM (agent_harbor_strip_views.sessionsMenuOf)",
     nsExisting, nsExisting,
     "CTF-M3 slice 3b: drawn by the desktop's caption bar, the terminal's and " &
-      "GPUI's top bar; test_ctf_m3_agent_harbor_tui presses it")]
+      "GPUI's top bar; test_ctf_m3_agent_harbor_tui presses it"),
+  k("K78", "Top bar: inbox group (bell / Previous / Next)", {cgClick},
+    "the bell opens the inbox popover (the Inbox panel, no band of its own); " &
+      "Previous and Next step the Agent Harbor inbox, as Alt+[ and Alt+] do",
+    "InboxVM (agent_harbor_sessions_bar_words.inboxGroupStateOf)",
+    nsExisting, nsNotApplicable,
+    "CTF-M7 slice 4b, terminal first: the terminal's top bar draws the group " &
+      "and test_ctf_m7_agent_harbor_inbox presses it; GPUI's top bar does not " &
+      "draw it yet (CTF-P1d step 8 D32, the next front-end on the same " &
+      "viewmodel)")]
 
 const
   GestureMachine* = "gesture"
@@ -985,7 +994,8 @@ const
     ("K71", "video-player.seek-draw"), ("K72", "video-player.select-pixel"),
     ("K73", "pixel-history.activate"), ("K74", "shader-debug.step"),
     ("K75", "editor.select-line-at"), ("K76", "context-menu.open"),
-    ("K77", "agent-harbor.sessions")]
+    ("K77", "agent-harbor.sessions"), ("K78", "agent-harbor.inbox"),
+    ("K78", "inbox.previous"), ("K78", "inbox.next")]
 
 func clickOperationOf*(id: string): string =
   ## The operation inventory row `id` declares, or "".

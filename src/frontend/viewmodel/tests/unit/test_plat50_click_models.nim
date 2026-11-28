@@ -45,7 +45,8 @@ import viewmodels/event_log_vm
 # 268 -> 273: K75, the line numbers; the inline menu entry's action and hints.
 # 273 -> 283: K76, a Pixel History entry's menu (+10).
 # 283 -> 284 (CTF-M3): K77, the top bar's Agent Harbor item (+1, its row).
-const ExpectedAssertions = 284
+# 284 -> 285 (CTF-M7): K78, the top bar's inbox group (+1, its row).
+const ExpectedAssertions = 285
 
 var countedAssertions = 0
 
@@ -61,13 +62,13 @@ func rowsWith(state: NativeState; gpui = false): seq[string] =
 
 suite "PLAT-50: the click inventory":
 
-  test "every row K1..K77, once, complete":
+  test "every row K1..K78, once, complete":
     var ids = initHashSet[string]()
     for i, b in ClickInventory:
       ck b.id == "K" & $(i + 1)
       ids.incl b.id
     ck ids.len == ClickInventory.len
-    ck ClickInventory.len == 77
+    ck ClickInventory.len == 78
     for b in ClickInventory:
       if b.target.len == 0 or b.gestures.card == 0 or b.desktop.len == 0:
         checkpoint("incomplete row " & b.id)
