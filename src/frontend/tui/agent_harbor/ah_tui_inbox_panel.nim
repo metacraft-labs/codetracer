@@ -837,10 +837,14 @@ proc pageBody(page: InboxItemVM; pageCtx: AgentHarborInboxItemContext; strip: st
     sub.drawInboxPage(page, pageCtx, strip, state, g, parent, row, pageCol, w, height)
 
 proc drawInboxPanel*(c: var AhCanvas; vm: InboxVM; row, col, width, height: int;
-                     ctx = AgentHarborInboxContext(); state: AhP3State = nil) =
+                     ctx = AgentHarborInboxContext(); state: AhP3State = nil;
+                     stepper = true) =
   ## The Inbox panel over `vm` at (`row`, `col`), `width` × `height` cells;
   ## with the viewmodel's pages on, the item on screen's page under (or
-  ## beside) the rows.
+  ## beside) the rows. `stepper` off leaves out the Previous / Next band, for
+  ## a host whose own controls step the same cursor (the sessions bar's inbox
+  ## popover, CTF-P1d step 8 D34); the rows then start where the band was.
+  ## On, the default, the panel is drawn exactly as it always was.
   state.beginDraw()
   let g = c.p3Grounds
   let root = c.node(nil, row, col, width, height,
@@ -864,8 +868,9 @@ proc drawInboxPanel*(c: var AhCanvas; vm: InboxVM; row, col, width, height: int;
                  proc() = target.restart())
     return
   of asReady: discard
-  c.drawStepper(vm, root, r, col, width, g)
-  inc r
+  if stepper:
+    c.drawStepper(vm, root, r, col, width, g)
+    inc r
   var notes: seq[(string, string)]
   if vm.cursorError.val.len > 0: notes.add (vm.cursorError.val, "error")
   for line in vm.degradedText: notes.add (line, "warning")
