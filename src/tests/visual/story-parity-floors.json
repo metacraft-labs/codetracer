@@ -1,0 +1,17 @@
+{
+  "//": "Story-parity floors: per arm, story and size, the most differing pixels allowed against the DOM arm. Only ever lowered (scripts/story-parity.sh --update-floors). The target is 0.",
+  "floors": {
+    "zgui layout/default-debug/populated 1100x760": 100875,
+    "zgui layout/default-debug/populated 1600x1000": 159619,
+    "zgui layout/default-debug/populated 1600x1000@2": 481746,
+    "zgui layout/default-debug/populated 1920x1080": 182427,
+    "zgui panel/calltrace/populated 1100x760": 174908,
+    "zgui panel/calltrace/populated 1600x1000": 257620,
+    "zgui panel/calltrace/populated 1600x1000@2": 820510,
+    "zgui panel/calltrace/populated 1920x1080": 285771,
+    "zgui panel/event-log/populated 1100x760": 36929,
+    "zgui panel/event-log/populated 1600x1000": 48284,
+    "zgui panel/event-log/populated 1600x1000@2": 134632,
+    "zgui panel/event-log/populated 1920x1080": 56198
+  }
+}
