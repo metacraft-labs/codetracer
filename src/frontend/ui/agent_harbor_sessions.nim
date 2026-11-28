@@ -27,8 +27,7 @@ import nim_agents_isonim_viewmodels
 import ../context_menu_item
 from ../viewmodel/views/context_menu_bridge import showContextMenu
 import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
-import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records,
-                        pane_clicks]
+import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records]
 
 export agent_harbor_tab_records
 

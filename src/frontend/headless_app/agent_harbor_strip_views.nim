@@ -13,7 +13,7 @@
 
 import isonim/core/signals
 import nim_agents_isonim_viewmodels
-import ./[agent_harbor_words, agent_session_model, pane_clicks]
+import ./[agent_harbor_words, agent_session_model, context_menu_model]
 
 export agent_harbor_words, agent_session_model
 
