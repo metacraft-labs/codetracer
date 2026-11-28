@@ -987,7 +987,7 @@ proc sectionHeaderPx(source, counts: string; widthPx: int): int =
 
 proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhPalette;
                          widthPx: int; ctx: AgentHarborInboxContext; heightPx: int;
-                         scroll: P3Scroll) =
+                         scroll: P3Scroll; stepper = true) =
   ## The Inbox panel over `vm`, `widthPx` wide; with the viewmodel's pages
   ## on, the item on screen's page under (or beside) the rows, or, while
   ## items wait and none is on screen, the hint in the page's place.
@@ -997,6 +997,9 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
   ## `InboxPageRegionKey`); the item on screen is brought to its region's
   ## top when it changes and is out of view, so its page under the rows
   ## shows with it. Without a height they are clipped at the panel's foot.
+  ## `stepper` off leaves out the Previous / Next band, for a host whose own
+  ## controls step the same cursor (the caption bar's inbox popover, CTF-P1d
+  ## step 8 D34); on, the default, the panel is drawn exactly as before.
   scroll.beginDraw()
   r.clearChildren(host)
   r.styles(host, [("display", "flex"), ("flex-direction", "column"),
@@ -1022,8 +1025,10 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
                                            InboxRetryOperation, proc() = target.restart()))
     return
   of asReady: discard
-  r.appendChild(host, r.drawStepper(p, ink, vm, widthPx))
-  var used = sectionHeaderPx(ctx.scope, counts, widthPx) + StepperPx
+  if stepper:
+    r.appendChild(host, r.drawStepper(p, ink, vm, widthPx))
+  var used = sectionHeaderPx(ctx.scope, counts, widthPx) +
+             (if stepper: StepperPx else: 0)
   let notes = if vm.cursorError.val.len > 0: @[(vm.cursorError.val, "error")] else: @[]
   var lines = notes
   for line in vm.degradedText: lines.add (line, "warning")
@@ -1130,11 +1135,13 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
 
 proc drawInboxPanel*(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhPalette;
                      widthPx: int; ctx = AgentHarborInboxContext(); heightPx = 0;
-                     scroll: P3Scroll = nil; press: PanelPress = nil) =
+                     scroll: P3Scroll = nil; press: PanelPress = nil;
+                     stepper = true) =
   ## `drawInboxPanelParts`, its presses through `press` (the base keymap's
-  ## `inboxPresses` when nil).
+  ## `inboxPresses` when nil); `stepper` off leaves out the Previous / Next
+  ## band (see `drawInboxPanelParts`).
   drawingWith(if press.isNil: inboxPresses(vm, nil) else: press):
-    drawInboxPanelParts(r, host, vm, p, widthPx, ctx, heightPx, scroll)
+    drawInboxPanelParts(r, host, vm, p, widthPx, ctx, heightPx, scroll, stepper)
 
 proc mountInboxPanel*(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhPalette;
                       widthPx: int; ctx = AgentHarborInboxContext(); heightPx = 0;
