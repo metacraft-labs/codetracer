@@ -13,6 +13,14 @@
 ## (`CODETRACER::agent-harbor-message`) is delivered to that source. The
 ## window never connects to the server and never holds its key.
 ##
+## The source's inbox (CTF-M7) is served the same way: it asks the main
+## process to follow the inbox stream (`CODETRACER::agent-harbor-inbox-follow`),
+## reads the inbox with a cursor (`-inbox-read`) and sends presses
+## (`-inbox-post`) under its own ids; the answers and the stream's frames
+## arrive with every other message. Every window's presses walk the user's
+## one cursor, so a step taken in another window reaches this one as the
+## stream's notice.
+##
 ## With no server, the feed says why (`reason`) and makes no source. `close`
 ## unsubscribes; the main process stops its follower with the last window.
 ##
@@ -25,6 +33,7 @@ when not defined(js):
 
 import std/jsffi
 
+import nim_agents/agent_harbor/inbox_cursor
 import nim_agents_isonim_viewmodels/agent_harbor/[data_source, host_fed_source]
 import ../../headless_app/agent_harbor_words
 import ./desktop_electron
@@ -49,6 +58,21 @@ proc source*(feed: AgentHarborWindowFeed): AgentHarborDataSource =
   AgentHarborDataSource(feed.source)
 
 proc isUndefinedOrNull(value: JsObject): bool {.importjs: "((#) == null)".}
+
+proc inboxRequests(ipc: RendererIpc): InboxRequests =
+  ## The source's inbox, asked of the main process over IPC.
+  proc read(loadId: int; cursorName: string) =
+    ipc.send(cstring(AgentHarborInboxReadChannel),
+             JsObject{loadId: loadId, cursorName: cstring(cursorName)})
+  proc post(postId: int; cursorName: string; post: CursorPost) =
+    ipc.send(cstring(AgentHarborInboxPostChannel), JsObject{
+      postId: postId, cursorName: cstring(cursorName),
+      direction: cstring($post.direction),
+      expectedVersion: post.expectedVersion.float,
+      landedOn: cstring(post.landedOn)})
+  proc follow() =
+    ipc.send(cstring(AgentHarborInboxFollowChannel), JsObject{})
+  InboxRequests(read: read, post: post, follow: follow)
 
 proc start*(feed: AgentHarborWindowFeed;
             onSource: proc(source: AgentHarborDataSource)) =
@@ -79,7 +103,8 @@ proc start*(feed: AgentHarborWindowFeed;
           ipc.send(cstring(AgentHarborLoadChannel),
                    JsObject{loadId: loadId, pageSize: pageSize}),
         label = target.label,
-        sessions = SessionRequests(follow: follow, unfollow: unfollow))
+        sessions = SessionRequests(follow: follow, unfollow: unfollow),
+        inbox = inboxRequests(ipc))
       onSource(target.source))
   feed.ipc.listen(cstring(AgentHarborMessageChannel), proc(payload: JsObject) =
     if target.closed or target.source.isNil: return

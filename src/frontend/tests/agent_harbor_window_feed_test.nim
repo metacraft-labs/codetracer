@@ -27,6 +27,13 @@
 ##      native hosts use, `headless_app/agent_harbor_timelines`) loads the
 ##      session's events; a second window that opens the same session gets
 ##      them too; closing the tab stops that window's follow.
+##   6. The window's Inbox (CTF-M7) reads through the main process: its
+##      `InboxVM` over the feed's source asks for the read and the inbox
+##      stream over IPC and gets the server's answers: ready with the
+##      server's inbox, or in error with the server's words, never left
+##      loading. The `ah` this suite starts walks no cursor yet, so a cursor
+##      walk through the same source is held by nim-agents-isonim-viewmodels'
+##      `test_node_follower_inbox` against a server that walks one.
 ##
 ## ## What is real, and the stand-in
 ##
@@ -114,6 +121,12 @@ proc loopback(windowId: int): RendererIpc =
           discard onAgentHarborSessionUnfollow(nil, payload)
         of AgentHarborUnsubscribeChannel:
           discard onAgentHarborUnsubscribe(nil, payload)
+        of AgentHarborInboxFollowChannel:
+          discard onAgentHarborInboxFollow(nil, payload)
+        of AgentHarborInboxReadChannel:
+          discard onAgentHarborInboxRead(nil, payload)
+        of AgentHarborInboxPostChannel:
+          discard onAgentHarborInboxPost(nil, payload)
         else: discard),
     listen: proc(channel: cstring; handler: proc(payload: JsObject)) =
       listeners.mgetOrPut($channel, @[]).add handler)
@@ -204,6 +217,23 @@ proc run() {.async.} =
   vm2.dispose()
   endRoot2()
   second.close()
+
+
+  echo "[Suite] the window's Inbox, through the main process"
+  var inbox: InboxVM = nil
+  var endInbox: proc() = nil
+  createRoot proc(disposeRoot: proc()) =
+    endInbox = disposeRoot
+    inbox = newInboxVM(feed.source)
+    inbox.load()
+  ck await waitFor(proc(): bool = inbox.state.val != asLoading),
+     "the Inbox's read is answered through the main process"
+  echo "    the Inbox: ", inbox.state.val, " ", inbox.error.val
+  ck (inbox.state.val == asReady and inbox.error.val.len == 0) or
+     (inbox.state.val == asError and inbox.error.val.len > 0),
+     "as the server's inbox, or its words for why not"
+  inbox.dispose()
+  endInbox()
 
   vm.dispose()
   endRoot()

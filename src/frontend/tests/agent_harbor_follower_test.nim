@@ -26,6 +26,14 @@
 ##   5. A refused key is the listing's error, never an empty fleet.
 ##   6. With no server, a window is told so with the reason, and no follower
 ##      starts.
+##   7. The inbox (CTF-M7) rides the same follower: the inbox stream's state
+##      reaches every window (a server without the stream is said to each,
+##      once), and an inbox read or a cursor press is answered to the window
+##      that asked alone, under its own id. The step a window sees from
+##      another window's press is held by nim-agents-isonim-viewmodels'
+##      `test_node_follower_inbox` against a server that walks a cursor;
+##      the `ah` this suite starts serves no inbox routes yet, so here the
+##      answers are its refusals, which are still routed.
 ##
 ## ## What is real, and the stand-ins
 ##
@@ -201,6 +209,41 @@ proc run() {.async.} =
   ck await waitFor(proc(): bool = framed(a) and framed(b)),
      "a session created on the server reaches both windows as its frame"
   ck agentHarborConnections() == 1, "over one connection"
+
+  echo "[Suite] the inbox, over the same follower"
+  await asWindow(wa, proc(): Future[void] =
+    onAgentHarborInboxFollow(nil, JsObject{}))
+  await asWindow(wb, proc(): Future[void] =
+    onAgentHarborInboxFollow(nil, JsObject{}))
+  proc inboxState(r: Received): seq[HostMessage] =
+    r.messages.filterIt(it.stream == hsInbox and
+      it.kind in {hmConnected, hmStreamGone})
+  ck await waitFor(proc(): bool = inboxState(a).len > 0 and inboxState(b).len > 0),
+     "the inbox stream's state reaches both windows"
+  ck inboxState(a).filterIt(it.kind == hmStreamGone).len <= 1 and
+     inboxState(b).filterIt(it.kind == hmStreamGone).len <= 1,
+     "a server without the stream is said to each window once"
+  await asWindow(wb, proc(): Future[void] =
+    onAgentHarborInboxRead(nil, JsObject{loadId: 1, cursorName: cstring"default"}))
+  ck await waitFor(proc(): bool = b.messages.anyIt(it.kind == hmInboxRead)),
+     "an inbox read is answered"
+  var read: HostMessage
+  for m in b.messages:
+    if m.kind == hmInboxRead: read = m
+  ck read.loadId == 1 and not a.messages.anyIt(it.kind == hmInboxRead),
+     "to the window that asked alone, under its own id"
+  await asWindow(wa, proc(): Future[void] =
+    onAgentHarborInboxPost(nil, JsObject{postId: 4, cursorName: cstring"default",
+      direction: cstring"next", expectedVersion: 0, landedOn: cstring"item-a"}))
+  ck await waitFor(proc(): bool = a.messages.anyIt(it.kind == hmCursorAnswer)),
+     "a press is answered"
+  var answer: HostMessage
+  for m in a.messages:
+    if m.kind == hmCursorAnswer: answer = m
+  ck answer.loadId == 4 and not b.messages.anyIt(it.kind == hmCursorAnswer),
+     "to the window that pressed alone, under its own id"
+  ck agentHarborConnections() == 1,
+     "and the session feed is still the one connection"
 
   echo "[Suite] windows that leave"
   agentHarborWindowClosed(1)

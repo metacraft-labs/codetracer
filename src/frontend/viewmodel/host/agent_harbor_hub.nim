@@ -18,9 +18,16 @@
 ##   * a listing answers only the window that asked, under the load id that
 ##     window used: each window numbers its own loads, so the hub gives the
 ##     follower an id of its own (`requestLoad`) and maps the answer back;
-##   * a window that subscribes after the connection changed state is told
-##     the current state at once (`subscribe`'s answer), so its source knows
-##     whether the feed is up without waiting for the next change;
+##   * the inbox (CTF-M7) is routed the same way: its stream's messages go
+##     to every window, so a step taken in one window is followed by every
+##     other (one walk per user), and an inbox read's or a cursor press's
+##     answer goes only to the window that asked, under its own id
+##     (`requestInboxRead`, `requestCursorPost`);
+##   * a window that subscribes after a stream's connection changed state is
+##     told each stream's current state at once (`subscribe`'s answer), so
+##     its source knows whether each feed is up without waiting for the next
+##     change; a server without the inbox stream (`hmStreamGone`) is such a
+##     state, so a late window does not ask for it in vain;
 ##   * a window that subscribes again is a reloaded page: it starts afresh,
 ##     told the state again, and nothing its old page asked for reaches it;
 ##   * a session's messages (an opened Agent Harbor tab's activity) go to
@@ -53,7 +60,8 @@ type
 
   PendingLoad = object
     window: int
-    loadId: int   ## the window's own id
+    loadId: int              ## the window's own id
+    answer: HostMessageKind  ## the kind that answers it
 
   WindowFollow = object
     window: int
@@ -62,10 +70,10 @@ type
 
   AgentHarborHub* = ref object
     windows: seq[int]                ## subscribed, in order of subscribing
-    loads: Table[int, PendingLoad]   ## the hub's load id -> who asked
+    loads: Table[int, PendingLoad]   ## the hub's id -> who asked
     nextLoad: int
-    state: HostMessage               ## the connection's last state message
-    hasState: bool
+    state: array[HostStream, HostMessage]  ## each stream's last state message
+    hasState: array[HostStream, bool]
     follows: Table[int, WindowFollow]  ## the hub's follow id -> who follows
     nextFollow: int
     stoppedFollows: seq[(string, int)]
@@ -106,8 +114,10 @@ proc subscribe*(hub: AgentHarborHub; window: int): seq[HubDelivery] =
     hub.stopFollowsOf(window)
   else:
     hub.windows.add window
-  if hub.hasState:
-    result.add HubDelivery(window: window, text: encodeHostMessage(hub.state))
+  for stream in HostStream:
+    if hub.hasState[stream]:
+      result.add HubDelivery(window: window,
+                             text: encodeHostMessage(hub.state[stream]))
 
 proc unsubscribe*(hub: AgentHarborHub; window: int) =
   ## `window` receives nothing more; the listings it waits for are dropped.
@@ -119,19 +129,35 @@ proc unsubscribe*(hub: AgentHarborHub; window: int) =
 proc followerStopped*(hub: AgentHarborHub) =
   ## The glue stopped the follower: its connection's state is void, and
   ## every listing it was asked for will not be answered.
-  hub.hasState = false
-  hub.state = HostMessage()
+  for stream in HostStream:
+    hub.hasState[stream] = false
+    hub.state[stream] = HostMessage()
   hub.loads.clear()
   hub.follows.clear()
   hub.stoppedFollows = @[]
 
+proc request(hub: AgentHarborHub; window, own: int;
+             answer: HostMessageKind): int =
+  if window notin hub.windows: return -1
+  inc hub.nextLoad
+  hub.loads[hub.nextLoad] = PendingLoad(window: window, loadId: own,
+                                        answer: answer)
+  hub.nextLoad
+
 proc requestLoad*(hub: AgentHarborHub; window, loadId: int): int =
   ## The id to pass to the follower's `load` for `window`'s load `loadId`;
   ## -1 when `window` has not subscribed (it is then not answered).
-  if window notin hub.windows: return -1
-  inc hub.nextLoad
-  hub.loads[hub.nextLoad] = PendingLoad(window: window, loadId: loadId)
-  hub.nextLoad
+  hub.request(window, loadId, hmFleet)
+
+proc requestInboxRead*(hub: AgentHarborHub; window, loadId: int): int =
+  ## The id to pass to the follower's `readInbox` for `window`'s read
+  ## `loadId`; -1 when `window` has not subscribed.
+  hub.request(window, loadId, hmInboxRead)
+
+proc requestCursorPost*(hub: AgentHarborHub; window, postId: int): int =
+  ## The id to pass to the follower's `postCursor` for `window`'s press
+  ## `postId`; -1 when `window` has not subscribed.
+  hub.request(window, postId, hmCursorAnswer)
 
 proc findFollow(hub: AgentHarborHub; window: int; session: string;
                 follow: int): int =
@@ -183,18 +209,19 @@ proc route*(hub: AgentHarborHub; message: HostMessage): seq[HubDelivery] =
     mapped.follow = follow.follow
     return @[HubDelivery(window: follow.window, text: encodeHostMessage(mapped))]
   case message.kind
-  of hmFleet:
+  of hmFleet, hmInboxRead, hmCursorAnswer:
     var pending: PendingLoad
     if not hub.loads.pop(message.loadId, pending): return
-    if pending.window notin hub.windows: return
+    if pending.answer != message.kind or pending.window notin hub.windows:
+      return
     var answer = message
     answer.loadId = pending.loadId
     result.add HubDelivery(window: pending.window,
                            text: encodeHostMessage(answer))
-  of hmConnecting, hmConnected, hmDisconnected, hmFrame:
+  of hmConnecting, hmConnected, hmDisconnected, hmFrame, hmStreamGone:
     if message.kind != hmFrame:
-      hub.state = message
-      hub.hasState = true
+      hub.state[message.stream] = message
+      hub.hasState[message.stream] = true
     let text = encodeHostMessage(message)
     for window in hub.windows:
       result.add HubDelivery(window: window, text: text)

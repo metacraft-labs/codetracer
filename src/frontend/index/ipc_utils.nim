@@ -548,6 +548,10 @@ proc configureIpcMain* =
     "agent-harbor-session-follow"
     "agent-harbor-session-unfollow"
     "agent-harbor-unsubscribe"
+    # Its inbox (CTF-M7): reads, presses and the inbox stream.
+    "agent-harbor-inbox-follow"
+    "agent-harbor-inbox-read"
+    "agent-harbor-inbox-post"
 
     # H6 — launching a target UNDER hot code reload, which is the half of the
     # Scene-1 loop the product did not have: the session coordinator, the target

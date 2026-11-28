@@ -75,6 +75,19 @@ const
     ## `AgentHarborMessageChannel`.
   AgentHarborUnfollowChannel* = "CODETRACER::agent-harbor-session-unfollow"
     ## Renderer -> main: `{sessionId, follow}`. The window stops that follow.
+  # The inbox (CTF-M7) over the same follower: one walk per user, so a
+  # step taken in one window is followed by every other through the inbox
+  # stream; reads and presses are answered on `AgentHarborMessageChannel`
+  # to the window that asked, under its own id.
+  AgentHarborInboxFollowChannel* = "CODETRACER::agent-harbor-inbox-follow"
+    ## Renderer -> main: `{}`. The follower follows the inbox stream (once
+    ## for the app); its messages reach every subscribed window.
+  AgentHarborInboxReadChannel* = "CODETRACER::agent-harbor-inbox-read"
+    ## Renderer -> main: `{loadId, cursorName}`, the window's own read id.
+  AgentHarborInboxPostChannel* = "CODETRACER::agent-harbor-inbox-post"
+    ## Renderer -> main: `{postId, cursorName, direction, expectedVersion,
+    ## landedOn}`: one press, `direction` "next" or "prev", `landedOn` ""
+    ## when the press waits for its answer.
 
   OpContentId* = "content-id"
   OpDeclaredScopes* = "declared-scopes"

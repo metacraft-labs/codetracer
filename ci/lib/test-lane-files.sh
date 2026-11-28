@@ -1526,7 +1526,9 @@ test_lane_files() {
 		# `testing/real_server_node`): the server it chooses, one connection
 		# for every window, each window's listing answered to it alone, a
 		# closed window dropped and the follower stopped with the last one, a
-		# refused key reported as the listing's error. Needs `ah` (or
+		# refused key reported as the listing's error; the inbox (CTF-M7) on
+		# the same follower, its stream's state to both windows and a read's
+		# or a press's answer to the asking window alone. Needs `ah` (or
 		# `AH_SERVER_BIN`) and `git` on PATH, and fails without a server
 		# binary; writes only under one `mkdtemp` directory and the server's
 		# own `/tmp/ahk*` directory, both removed.
@@ -1537,8 +1539,10 @@ test_lane_files() {
 		# against a private, real `ah server`, with the session strip over
 		# the feed's source: the strip lists the server's sessions and a new
 		# one from its frame, a refused key is the strip's error with the
-		# words "Agent Harbor must be configured for this client", and with
-		# no server the feed says why. Needs what the suite above needs.
+		# words "Agent Harbor must be configured for this client", the
+		# window's Inbox reads through the main process and settles on the
+		# server's answer (CTF-M7), and with no server the feed says why.
+		# Needs what the suite above needs.
 		echo src/frontend/tests/agent_harbor_window_feed_test.nim
 		# `electron_vcs_refresh_async_test.nim` drives the same facade's
 		# `status` and `log` — the two reads the VCS pane's auto-refresh makes

@@ -16,6 +16,14 @@
 ## stops, and the next subscriber starts a new one, choosing the server
 ## again (a changed configuration takes effect then).
 ##
+## The inbox (CTF-M7) rides the same follower: a window asks it to follow
+## the inbox stream (`CODETRACER::agent-harbor-inbox-follow`), reads the
+## inbox with a cursor (`-inbox-read`) and sends presses (`-inbox-post`),
+## each with its own ids. The stream's messages reach every window, so the
+## user's one walk is shown alike in all of them; answers reach only the
+## window that asked. Presses from every window go out one at a time, in
+## the order asked, through the follower's one queue.
+##
 ## The server (`chooseAgentHarborServer`) is the configuration's
 ## `agentHarbor.baseUrl` with its `apiKey` (`index/config` has already
 ## applied `CODETRACER_AGENT_HARBOR_URL` and `_API_KEY` over it), else the
@@ -33,6 +41,7 @@ when not defined(js):
 import std/[asyncjs, jsffi]
 
 import nim_agent_harbor
+import nim_agents/agent_harbor/inbox_cursor
 import nim_agents_isonim_viewmodels/agent_harbor/node_follower
 import ../types
 import ../viewmodel/host/[agent_harbor_hub, main_process_wire]
@@ -188,6 +197,44 @@ proc onAgentHarborSessionUnfollow*(sender: JsObject; request: JsObject) {.async.
   let session = $request[cstring"sessionId"].to(cstring)
   let id = hub.requestUnfollow(window, session, request[cstring"follow"].to(int))
   if id >= 0: follower.unfollowSession(session, id)
+
+proc stringField(request: JsObject; name: cstring): string =
+  if request[name].isUndefined or request[name].isNull: ""
+  else: $request[name].to(cstring)
+
+proc onAgentHarborInboxFollow*(sender: JsObject; request: JsObject) {.async.} =
+  ## `CODETRACER::agent-harbor-inbox-follow` {}: the follower follows the
+  ## inbox stream, once for the app; every subscribed window receives its
+  ## messages, so a step taken in one window is followed by the others.
+  if follower.isNil or not hub.subscribed(currentWindowKey()): return
+  follower.followInbox()
+
+proc onAgentHarborInboxRead*(sender: JsObject; request: JsObject) {.async.} =
+  ## `CODETRACER::agent-harbor-inbox-read` {loadId, cursorName}: the inbox
+  ## with the cursor, answered to the asking window alone under its own id.
+  let window = currentWindowKey()
+  if follower.isNil: return
+  let id = hub.requestInboxRead(window, request[cstring"loadId"].to(int))
+  if id < 0: return
+  follower.readInbox(id, request.stringField(cstring"cursorName"))
+
+proc onAgentHarborInboxPost*(sender: JsObject; request: JsObject) {.async.} =
+  ## `CODETRACER::agent-harbor-inbox-post` {postId, cursorName, direction,
+  ## expectedVersion, landedOn}: one press, sent after every press asked for
+  ## before it (from any window: one walk), answered to the pressing window
+  ## alone under its own id.
+  let window = currentWindowKey()
+  if follower.isNil: return
+  let id = hub.requestCursorPost(window, request[cstring"postId"].to(int))
+  if id < 0: return
+  let direction = if request.stringField(cstring"direction") == "prev": pdPrev
+                  else: pdNext
+  follower.postCursor(id, request.stringField(cstring"cursorName"),
+    CursorPost(direction: direction,
+               expectedVersion:
+                 if request[cstring"expectedVersion"].isUndefined: -1'i64
+                 else: request[cstring"expectedVersion"].to(float).int64,
+               landedOn: request.stringField(cstring"landedOn")))
 
 proc onAgentHarborUnsubscribe*(sender: JsObject; request: JsObject) {.async.} =
   ## `CODETRACER::agent-harbor-unsubscribe` {}: the asking window stops
