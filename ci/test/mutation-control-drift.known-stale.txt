@@ -966,3 +966,7 @@ src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmo
 src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	f87ba53fdb97a68ab6b0b98d07619c4633ccc66b2b0caba71eff82610e29663f	631e9eda860181b65df60e5edca732a95662ec3858aaf495fc17c99b65acad15
 src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/viewmodel/views/isonim_state_view.nim	06380e7b2269a990f491704e429bcb6ce32f627c6d5f9df6327765f9ff58a5a4	3d3634f6364639f869d1fabef182ae7e96bb0d8e33d599ac00b598421e0893bd
 src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_state_view.nim	06380e7b2269a990f491704e429bcb6ce32f627c6d5f9df6327765f9ff58a5a4	3d3634f6364639f869d1fabef182ae7e96bb0d8e33d599ac00b598421e0893bd
+# The plugin host narrows the owner's newest entry to the computation it made (IsoNim's
+# owner list holds nested roots now); plat7-boundary and plat9-surface owe re-grades.
+src/frontend/viewmodel/tests/unit/plat7-boundary-mutation-control.sha256	src/frontend/viewmodel/plugin_host/plugin_api.nim	836b57735f8a12fae37d7b6fe24a6e8dff76f8f90066d25d5ea12afe688bf2a9	aab9ad1aa88a547e606d2b9cea94e85c22cabbe1aba7937a0b5d118ff37394c3
+src/frontend/viewmodel/tests/unit/plat9-surface-mutation-control.sha256	src/frontend/viewmodel/plugin_host/plugin_api.nim	836b57735f8a12fae37d7b6fe24a6e8dff76f8f90066d25d5ea12afe688bf2a9	aab9ad1aa88a547e606d2b9cea94e85c22cabbe1aba7937a0b5d118ff37394c3

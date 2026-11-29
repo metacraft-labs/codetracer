@@ -546,7 +546,9 @@ proc recordCreated(ctx: PluginContext; owner: OwnerBase; before: int;
       "cannot say which computation it just created. `cleanNode(scope)` still " &
       "releases it, but `deactivate`'s csClean sweep would silently skip it " &
       "and a run already queued inside a batch would survive the release.")
-  ctx.state.effects.add owner.owned[^1]
+  # `owned` holds every owner (nested roots too); the one just appended is
+  # the computation `createEffect` / `createMemo` made, so it narrows safely.
+  ctx.state.effects.add ComputationBase(owner.owned[^1])
 
 proc pluginEffect*(ctx: PluginContext; name: string; body: proc()) =
   ## Create an effect owned by the plugin's activation scope, whose body runs
