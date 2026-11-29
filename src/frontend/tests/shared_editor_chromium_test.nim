@@ -140,7 +140,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 188
+  ExpectedChecks = 193
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1016,6 +1016,53 @@ proc caseEditorSurfaces() {.async.} =
      "a string `lineNumbers` numbers the lines"
   endCase("every other editor surface is the shared editor under the setting")
 
+proc caseNestedEditorKeepsItsPress() {.async.} =
+  ## A shared editor placed in a zone of another (the tracepoint editor's
+  ## expression field under its source line) takes a click on it, and keeps
+  ## the focus: the press bubbles on to the outer editor, which used to
+  ## hit-test it as its own text and take the focus back, so the field could
+  ## not be clicked into and what was typed next went to the source editor.
+  beginCase()
+  let outer = fresh()
+  let zone = newDivEl()
+  zone.style.height = cstring"60px"
+  let field = newDivEl()
+  field.style.width = cstring"300px"
+  field.style.height = cstring"40px"
+  field.style.position = cstring"relative"
+  discard zone.appendChild(field)
+  discard facadeOf(outer).changeViewZones(proc(acc: JsObject) =
+    discard acc.addZone(js{afterLineNumber: 2, heightInPx: 60, domNode: zone}))
+  await settle()
+  let config = cast[Config](js{sharedEditor: true})
+  discard createEditorSurface(field, js{value: cstring"log(x)",
+    language: cstring"python", readOnly: false, theme: cstring"codetracerDark",
+    lineNumbers: cstring"on"}, config, "", 14, "monospace", true,
+    embeddedField = true)
+  await settle()
+  let inner = sharedEditors[^1]
+  ck inner != outer and field.contains(inner.root).to(bool),
+    "the field is a second shared editor inside the zone"
+  # The click a user makes into the field: on its text, then past it.
+  let r = rectOf(inner.root.querySelector(cstring".lines-content"))
+  let y = num(r.top) + float(inner.lineHeight) / 2
+  await ctMouse("click", num(r.left) + inner.xOfByteCol(1, 2), y, "left", 1)
+  await settle()
+  ck inner.hasTextFocus, "a click on the field's text focuses the field"
+  ck not outer.hasTextFocus, "and leaves the source editor unfocused"
+  await ctMouse("click", num(r.left) + inner.xOfByteCol(1, 6) + 40.0, y, "left", 1)
+  await settle()
+  ck inner.hasTextFocus and not outer.hasTextFocus,
+    "a click past the field's text keeps the focus in the field"
+  # A click on the outer editor's own text still focuses it (line 4: the
+  # field has a line 1 of its own, which `pointOf` would find first).
+  let p = outer.pointOf(4, 2)
+  await ctMouse("click", p.x, p.y, "left", 1)
+  await settle()
+  ck outer.hasTextFocus and not inner.hasTextFocus,
+    "a click on the source editor's text focuses the source editor"
+  endCase("a click into an editor nested in another's zone is the nested editor's")
+
 proc caseBracketsAndWheel() {.async.} =
   beginCase()
   var lines: seq[string] = @[]
@@ -1448,6 +1495,7 @@ proc main() {.async.} =
   await guarded(caseUnifiedDiffBandPresses, "caseUnifiedDiffBandPresses")
   await guarded(caseNimColours, "caseNimColours")
   await guarded(caseEditorSurfaces, "caseEditorSurfaces")
+  await guarded(caseNestedEditorKeepsItsPress, "caseNestedEditorKeepsItsPress")
   await guarded(caseBracketsAndWheel, "caseBracketsAndWheel")
   await guarded(caseScrollRangeAndViewState, "caseScrollRangeAndViewState")
   await guarded(caseRevealsAsMonaco, "caseRevealsAsMonaco")

@@ -1660,6 +1660,19 @@ proc focusEditor*(ed: SharedEditor) =
 proc hasTextFocus*(ed: SharedEditor): bool =
   not ed.textarea.isNil and docActive() == ed.textarea
 
+proc nearestSharedEditorRoot(ev: JsObject): JsObject {.importjs:
+  "((e) => { const p = e.composedPath ? e.composedPath() : []; for (const n of p) { if (n && n.hasAttribute && n.hasAttribute('data-ct-shared-editor')) return n; } return null; })(#)".}
+  ## The innermost shared editor the event passed through, read off the
+  ## path the browser fixed when it dispatched it: a nested editor's own
+  ## press handler redraws its lines, which detaches the pressed span, so the
+  ## target's ancestors no longer lead to it by the time the event bubbles on.
+
+proc ownsPointer(ed: SharedEditor; ev: JsObject): bool =
+  ## Whether a pointer event on this editor's root is this editor's: not one
+  ## from inside another shared editor nested in a zone or widget of it.
+  let nearest = nearestSharedEditorRoot(ev)
+  isNilOrUndef(nearest) or nearest == ed.root
+
 proc onMouseDown(ed: SharedEditor; ev: JsObject) =
   # The press is counted, and a double or triple press selects the word or
   # line, at the character under the pointer; a single press that places
@@ -2340,10 +2353,19 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ed.buildFindWidget()
   ed.measureFont()
   # Listeners.
-  root.addListener("mousedown", proc(ev: JsObject) = ed.onMouseDown(ev))  # ir1-gate: hit test (onMouseDown: editor_pointer)
-  root.addListener("mousemove", proc(ev: JsObject) = ed.onMouseMove(ev))
-  root.addListener("mouseup", proc(ev: JsObject) = ed.onMouseUp(ev))
-  root.addListener("contextmenu", proc(ev: JsObject) = ed.onContextMenu(ev))
+  # A press inside another shared editor placed in one of this editor's
+  # zones (a tracepoint's expression field) is that editor's alone. It
+  # bubbles on to this one, which hit-tested it as its own text and took the
+  # focus back: the field could not be clicked into, and what was typed next
+  # went to the source editor's keys.
+  root.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: hit test (onMouseDown: editor_pointer)
+    if ed.ownsPointer(ev): ed.onMouseDown(ev))
+  root.addListener("mousemove", proc(ev: JsObject) =
+    if ed.ownsPointer(ev): ed.onMouseMove(ev))
+  root.addListener("mouseup", proc(ev: JsObject) =
+    if ed.ownsPointer(ev): ed.onMouseUp(ev))
+  root.addListener("contextmenu", proc(ev: JsObject) =
+    if ed.ownsPointer(ev): ed.onContextMenu(ev))
   root.addListener("wheel", proc(ev: JsObject) = ed.onWheel(ev))
   root.addListener("mouseleave", proc(ev: JsObject) =
     let e = jsNew()
