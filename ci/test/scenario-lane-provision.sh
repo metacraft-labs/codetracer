@@ -142,6 +142,32 @@ hcr() {
 	test -d "$ws/codetracer-flame-demo/.godot"
 }
 
+# sibling_from_recorder_lock <recorder repo> <sibling>: check the sibling out
+# beside the recorder at the revision the RECORDER's own repro.lock pins. The
+# Cardano recorder builds against ../aiken by path (its Cargo.toml), which the
+# lane never cloned ("failed to read .../aiken/crates/aiken-lang/Cargo.toml",
+# run 46242607127); its lock is the one home of that revision.
+sibling_from_recorder_lock() {
+	local recorder="$1" sibling="$2" lock rev url dir
+	lock="$ws/$recorder/repro.lock"
+	rev="$(grep -o "{ name = \"$sibling\", coord_kind[^}]*" "$lock" 2>/dev/null |
+		sed -n 's/.*revision = "\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)"
+	url="$(grep -o "{ name = \"$sibling\", coord_kind[^}]*" "$lock" 2>/dev/null |
+		sed -n 's/.*url = "\([^"]*\)".*/\1/p' | head -n 1)"
+	if [ -z "$rev" ] || [ -z "$url" ]; then
+		echo "scenario-lane-provision: $recorder's repro.lock pins no $sibling" >&2
+		return 1
+	fi
+	dir="$ws/$sibling"
+	if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" != "$rev" ]; then
+		mkdir -p "$dir"
+		git -C "$dir" init -q
+		git -C "$dir" fetch -q --depth 1 "$url" "$rev"
+		git -C "$dir" checkout -q --force FETCH_HEAD
+	fi
+	echo "$sibling at $rev (from $recorder's repro.lock)"
+}
+
 recorders() {
 	local repos=() name repo bin
 	IFS=, read -r -a names <<<"${SCENARIO_LANE_RECORDERS-solana,polkavm,evm}"
@@ -152,6 +178,10 @@ recorders() {
 	local failed=()
 	for repo in "${repos[@]}"; do
 		echo "=== $repo"
+		if [ "$repo" = codetracer-cardano-recorder ] && ! sibling_from_recorder_lock "$repo" aiken; then
+			failed+=("$repo (its aiken sibling)")
+			continue
+		fi
 		# CARGO_TARGET_DIR cleared, so the binary lands in the repo's target/.
 		# The shell is entered by its flake's path from codetracer's checkout,
 		# not from the recorder's root: a recorder's shellHook installs its git
