@@ -13,9 +13,16 @@
 ## window reads them (`stripTabsOf`). No mocks.
 ##
 ## When no `ah` binary is available the cases are skipped with the reason
-## printed.
+## printed; the keys and the wheel's cases fail instead.
+##
+## The keys and the wheel (the terminal's rule, `headless_app/
+## agent_harbor_activity_input`): while a session's tab is shown, a key
+## resolves in its activity's scope through the window's router (the CUA
+## base, GPUI's delivery), so Down moves the activity's focused line and F1
+## still opens the window's palette; the wheel over the tab scrolls the
+## activity (one notch up and the reader stops following).
 
-import std/[monotimes, os, sequtils, strutils, times, unittest]
+import std/[json, monotimes, os, sequtils, strutils, times, unittest]
 
 import nim_agent_harbor
 import nim_agent_harbor/testing/real_server
@@ -27,6 +34,10 @@ import headless_app/pane_clicks
 import headless_app/agent_harbor_host
 import ../host/agent_harbor_window
 import ../window_top_bar
+import ../app/edit_arm   # `GpuiDelivery`: the window's router's delivery
+import viewmodel/keymap/[base_keymaps, context_keys, keymap_router,
+                         editing_keymap]
+import headless_app/agent_harbor_activity_input
 
 const apiKey = "codetracer-gpui-strip-key"
 
@@ -161,3 +172,77 @@ suite "CTF-M3 GPUI: Agent Harbor sessions in the window":
     check tabs.tabs.len == 0
     check not w.shownView(tabs).shown
     w.close()
+
+proc waitForEnd(server: RealServer; id: string) =
+  ## Until the session's history stops growing (a probe session ends within
+  ## seconds, and may add a last `status` after its lifecycle completes).
+  let reader = newHarborClient(server.baseUrl, nativeTransport(),
+    apiKeyAuth(apiKey))
+  var last = -1
+  var still = 0
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while getMonoTime() < deadline and still < 4:
+    sleep(500)
+    let now = reader.readEventHistoryJson(id, limit = 1)["total_count"].getInt()
+    if now == last and now > 0: inc still else: still = 0
+    last = now
+
+template withShownActivity(body: untyped) =
+  ## A real server with one ended probe session, its tab opened and shown,
+  ## its activity loaded with more than one line: `w`, `tabs`, `timeline`.
+  doAssert binary.len > 0, "no Agent Harbor server binary: `ah` is not on " &
+    "PATH and AH_SERVER_BIN is unset"
+  let server = startServer(binary, apiKey)
+  defer: server.stop()
+  let id = server.createSessions(["activity keys probe"])[0]
+  server.waitForEnd(id)
+  let w {.inject.} = server.windowOver()
+  defer: w.close()
+  var tabs {.inject.} = initWelcomeTabs()
+  doAssert w.tickUntil(tabs, proc(): bool = w.source.listedCount == 1)
+  doAssert w.openSession(tabs, id) == ""
+  doAssert w.tickUntil(tabs, proc(): bool =
+    let t = w.shownTimeline(tabs)
+    not t.isNil and t.state.val == asReady and t.lines.len > 1)
+  let timeline {.inject.} = w.shownTimeline(tabs)
+  body
+
+proc windowRouter(): KeymapRouter =
+  initKeymapRouter(bkCua, GpuiDelivery)
+
+suite "CTF-M3 GPUI: the shown session's activity takes the keys and the wheel":
+  test "while a session's tab is shown the keys resolve in its activity":
+    withShownActivity:
+      let path = w.activityScopePath(tabs)
+      w.activateStripTab(tabs, StripTabRef(isEditor: true))
+      let editorPath = w.activityScopePath(tabs)
+      check path == activityScopePath()
+      check editorPath.len == 0
+
+  test "Down moves the activity's focused line":
+    withShownActivity:
+      var router = windowRouter()
+      let before = timeline.focus.val
+      let res = router.route(SessionFacts(), w.activityScopePath(tabs),
+                             nmNormal, "Down", 0)
+      let ran = w.runActivityKey(tabs, res)
+      check res.operation == "session-activity.focus-next"
+      check ran
+      check timeline.focus.val.len > 0
+      check timeline.focus.val != before
+
+  test "the window's palette key is left to the window":
+    withShownActivity:
+      var router = windowRouter()
+      let res = router.route(SessionFacts(), w.activityScopePath(tabs),
+                             nmNormal, "F1", 0)
+      check res.operation == "palette.open-commands"
+      check not w.runActivityKey(tabs, res)
+
+  test "the wheel over the tab scrolls the activity":
+    withShownActivity:
+      let followingBefore = timeline.follow.val
+      let scrolled = w.wheelActivity(tabs, 1200, 800, -1)
+      check followingBefore
+      check scrolled
+      check not timeline.follow.val

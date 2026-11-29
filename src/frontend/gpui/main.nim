@@ -168,7 +168,7 @@ import ./host/pixel_capture             # PLAT-35: `--pixels-out`'s capture
 # (`openSession`, `close`, ...) this window must not take wholesale.
 from ./host/agent_harbor_window import AgentHarborWindow,
   newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
-  shownTimeline,
+  shownTimeline, activityScopePath, runActivityKey, wheelActivity,
   closeSessionTab, tick, close
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
@@ -4868,6 +4868,17 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       gContent.top = max(0, gContent.top +
                             (if dy < 0.0: 3 elif dy > 0.0: -3 else: 0))
       drawTopBar(r)
+      return
+    # CTF-M3: the wheel over a shown Agent Harbor session's tab scrolls its
+    # activity. GPUI's delta is the content's motion: a turn toward the user
+    # (down) is a negative `dy`.
+    if agentHarborTabShown() and gGeom.area.contains(x, y) and dy != 0.0:
+      let rows = int(round(-dy / float(GpuiWheelLinePx)))
+      if gAgentHarbor.wheelActivity(gWelcomeTabs, gGeom.area.w, gGeom.area.h,
+                                    (if rows != 0: rows
+                                     elif dy < 0.0: 1 else: -1)):
+        traceGesture("agent harbor activity wheel " & $rows)
+        discard drawArrangement(r)
       return
     # PLAT-57: the wheel scrolls Find in Files' rows (revealed or docked
     # open included), before the tree's pane under it.
@@ -13011,6 +13022,13 @@ proc windowScopePath(): ScopePath =
              paletteFieldOf(gOmnibar.query)]
   if gCtxMenu.open:
     return @[window, element(ekOverlay, "context-menu")]
+  # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
+  # takes the keys (the `sessionActivity` table), the window's after it, as
+  # in the terminal.
+  if not gAgentHarbor.isNil:
+    let activity = gAgentHarbor.activityScopePath(gWelcomeTabs)
+    if activity.len > 0:
+      return activity
   if chain.len == 0:
     result = @[window]
   else:
@@ -14400,6 +14418,12 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
     elif editorFocused():
       runDebugEditorOperation(r, res, nowMs)
   of erOperation:
+    # CTF-M3: an operation of the shown session's activity runs on it.
+    if not gAgentHarbor.isNil and
+       gAgentHarbor.runActivityKey(gWelcomeTabs, res):
+      traceGesture("agent harbor activity " & res.operation)
+      discard drawArrangement(r)
+      return
     runWindowOperation(r, res, nowMs)
 
 proc refreshStateOrigins() =

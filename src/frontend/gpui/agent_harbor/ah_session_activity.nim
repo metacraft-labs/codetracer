@@ -165,6 +165,26 @@ proc firstShown*(lines: openArray[TimelineLine]; vm: SessionTimelineVM;
     dec at
   at
 
+proc scrollSessionActivity*(vm: SessionTimelineVM; widthPx, heightPx,
+                            delta: int) =
+  ## The reader scrolls the activity drawn at `widthPx` x `heightPx` by
+  ## `delta` lines (negative: up), as the terminal's does
+  ## (`ah_tui_session_activity.scrollActivity`): the viewmodel stops
+  ## following and reads at the new first line; reaching the end follows
+  ## again.
+  let lines = vm.lines
+  if lines.len == 0 or widthPx <= 0: return
+  let listH = max(0, heightPx - HeadPx)
+  var at = firstShown(lines, vm, widthPx, listH)
+  at = max(0, min(lines.high, at + delta))
+  var below = 0
+  for i in at ..< lines.len: below += heightOf(lines[i], widthPx, i == at)
+  if delta > 0 and below <= listH:
+    vm.setFollow(true)
+    return
+  vm.setFollow(false)
+  vm.readAt(lines[at].id)
+
 proc tagged(el: GpuiElement; fact: string; into: var seq[GpuiElement]) =
   ## Every element under `el` (itself included) carrying `data-ah-<fact>`.
   if getAttribute(el, "data-ah-" & fact).len > 0: into.add el

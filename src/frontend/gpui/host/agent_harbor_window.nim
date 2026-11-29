@@ -15,11 +15,21 @@
 ## the turn of the window's loop (`tick`). The window (`main.nim`) draws what
 ## these answer and routes its presses to them.
 ##
+## The shown session's activity takes the keys and the wheel by the
+## terminal's rule (`headless_app/agent_harbor_activity_input`): while its
+## tab is shown, a key resolves in the `sessionActivity` scope
+## (`activityScopePath`), the activity's own table first and the window's
+## after it, and an operation of the timeline runs on it (`runActivityKey`);
+## the wheel over the tab scrolls it (`wheelActivity`).
+##
 ## The item is worded for a window: `2 Agent Harbor sessions`, short
 ## `2 AH`; `Agent Harbor unavailable`, short `AH off`, when the server
 ## refused or could not be read; nothing while no session waits in the list.
 
-import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
+import ../../headless_app/[agent_harbor_activity_input, agent_harbor_host,
+                           pane_clicks, welcome_tabs]
+import ../../viewmodel/keymap/editing_keymap
+import ../agent_harbor/[ah_agent_session_tab, ah_session_activity]
 import ../window_top_bar
 import nim_agents_isonim_viewmodels
 
@@ -98,6 +108,29 @@ proc shownTimeline*(w: AgentHarborWindow; tabs: WelcomeTabs): SessionTimelineVM 
       tabs.shownTab.kind != wtkAgentSession:
     return nil
   w.source.timelineOf(tabs.shownTab.agentSessionId)
+
+proc activityScopePath*(w: AgentHarborWindow; tabs: WelcomeTabs): ScopePath =
+  ## Where the window's keys resolve while an Agent Harbor session's tab is
+  ## shown (its activity's scope); empty while none is.
+  if w.shownView(tabs).shown: activityScopePath() else: @[]
+
+proc runActivityKey*(w: AgentHarborWindow; tabs: WelcomeTabs;
+                     res: EditingResolution): bool =
+  ## Runs a key's resolution on the shown session's activity when it is one
+  ## of the timeline's operations; false otherwise, and the window runs it.
+  w.shownTimeline(tabs).runActivityKey(res)
+
+proc wheelActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
+                    bodyWidthPx, bodyHeightPx, lines: int): bool =
+  ## The wheel over the shown session's tab, `bodyWidthPx` x `bodyHeightPx`
+  ## (the window's body, as the tab is drawn in it), `lines` lines (negative:
+  ## up): the activity scrolls. False while no session's activity is shown.
+  let timeline = w.shownTimeline(tabs)
+  if timeline.isNil or lines == 0: return false
+  let size = w.shownView(tabs).activitySizeOf(bodyWidthPx, bodyHeightPx)
+  if size.widthPx <= 0: return false
+  timeline.scrollSessionActivity(size.widthPx, size.heightPx, lines)
+  true
 
 proc tick*(w: AgentHarborWindow; tabs: var WelcomeTabs): bool =
   ## One turn of the window's loop: delivers what the live source read and

@@ -49,6 +49,16 @@ proc headerHeightPx*(v: AgentSessionView): int =
   if v.note.len > 0:
     result += lineHeightPx(CaptionPx) + SectionGapPx
 
+proc activitySizeOf*(v: AgentSessionView; bodyWidthPx, bodyHeightPx: int):
+    tuple[widthPx, heightPx: int] =
+  ## The size the session's activity is drawn at in a body of
+  ## `bodyWidthPx` x `bodyHeightPx`: the width inside the padding, the height
+  ## the facts leave. (0, 0) when that is too small to draw it.
+  let widthPx = bodyWidthPx - 4 * SectionGapPx
+  let heightPx = bodyHeightPx - v.headerHeightPx - SectionGapPx
+  if widthPx > 0 and heightPx >= MinActivityPx: (widthPx, heightPx)
+  else: (0, 0)
+
 proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
                           v: AgentSessionView; p: AhPalette;
                           timeline: SessionTimelineVM = nil;
@@ -96,9 +106,8 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
     r.appendChild(root, note)
 
   if not timeline.isNil:
-    let widthPx = bodyWidthPx - 4 * SectionGapPx
-    let heightPx = bodyHeightPx - v.headerHeightPx - SectionGapPx
-    if widthPx > 0 and heightPx >= MinActivityPx:
+    let (widthPx, heightPx) = v.activitySizeOf(bodyWidthPx, bodyHeightPx)
+    if widthPx > 0:
       let activity = r.box(column = true, [("flex-grow", "1"), ("min-height", "0"),
                                            ("overflow", "hidden")])
       r.tag(activity, "session-activity", "true")
