@@ -5009,6 +5009,18 @@ test-menu-and-context-menu:
   exec > >(tee test-logs/test-menu-and-context-menu.log) 2>&1
   bash ci/test/menu-and-context-menu-in-browser.sh
 
+# Soft word wrap in the browser build (codetracer-pm GUI/Editor-Word-Wrap.md):
+# the configured default, Alt+Z, View > Word Wrap and its checkmark, the
+# palette's View: Toggle Word Wrap, and a reload that forgets the toggle, in a
+# real tab. Builds its own `ui.js` (`-d:ctWeb`) into a copy of the bundle, like
+# the menu gate above; reuses CT_WEB_BUNDLE_DIR when it is set.
+test-word-wrap-in-browser:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-word-wrap-in-browser.log) 2>&1
+  bash ci/test/word-wrap-in-browser.sh
+
 # THE EDITOR'S CONTEXT MENU IS THE MODE'S — the CONTENT, entry by entry.
 #
 # Beside the recipe above deliberately, and reading the same assembled bundle.
