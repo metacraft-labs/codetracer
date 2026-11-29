@@ -8712,3 +8712,19 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   `jsffi` readers always were), and an `int64`/`uint64` one with
   `getBiggestInt` directly (FlowVM, the step list, the value origin chain).
 - The story-parity reference frame (`layout/default-debug` in `storybook/stories/lib/surfaces.js`, mirrored for native arms by `stories/story_frames.nim`) must be built from the app's own views wherever the app has one. Its caption bar used to be a hand transcription of the pre-IsoNim `#debug.ct-header` markup. Because `menu_bar.styl` scopes the bar's rules to `#menu > #isonim-debug-controls` / `.isonim-debug-controls`, that copy drew outlined squares and a logo overlapping the first button, and every arm was graded against a window no user sees. The DOM arm now fills `#menu` with `ctMountDebugCaptionBar` (the same views `view/debug-shell` mounts), and `capture-dom.mjs --assert app-chrome` (`tools/story-parity/app-chrome.mjs`) fails the harness if the frame drifts again. Neither those views nor `view/debug-shell` ever let the page reach `load`, because the document stays `interactive`. So the capture waits for DOMContentLoaded plus the mount, not for `load`.
+
+- isonim's reactive API reaches every plugin through `codetracer_embed`
+  (`export signals, computation, owner`), and `codetracer_plugin.nim` filters
+  it with a hand-written `export ... except` list. A proc isonim ADDS to
+  `computation` or `owner` is therefore in plugins' scope until someone names
+  it there and in `plugin_api.PluginDeniedPrimitives`. isonim 86ef4f0 added
+  `createDetachedRoot`, `createEffectWithErrorArm` and `runTop`, and changed
+  `OwnerBase.owned` to `seq[OwnerBase]` (nested roots are now children of
+  their owner, so a plain `createRoot` under a plugin scope is released with
+  it). When an isonim pin moves, diff the exported procs of
+  `isonim/core/{computation,owner}.nim` between the two revisions.
+- The push-triggered workflows on `agents` are Cache push, WebAssembly panes
+  build and zgui; codetracer.yml (vm-unit, the TUI lanes) does not run on
+  `agents` pushes. A compile break against a moved sibling pin shows up first
+  as a red Cache push / WebAssembly panes run, which are often red for other
+  reasons: read their failed log before dismissing them.

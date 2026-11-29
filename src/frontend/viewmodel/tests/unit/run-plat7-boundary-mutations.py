@@ -175,12 +175,13 @@ def acquire_lock():
 # silently unkillable arm.
 
 C_SURFACE = "a plugin cannot NAME createEffect, and can name ctx.pluginEffect"
-C_ROOT_ESCAPE = "a raw createRoot detaches the root — the escape, measured"
+C_ROOT_ESCAPE = "a raw createDetachedRoot detaches the root — the escape, measured"
 C_ROOT_FIX = "ctx.pluginRoot releases with the scope, over the same plugin"
 C_ROOT_BUDGET = "the body inside a plugin root is budgeted like any other"
 C_MEMO_BUDGET = "the body inside a plugin MEMO is budgeted like any other"
 C_REENTRANT = "a checkpoint still fires in an OUTER run after a nested one returns"
 C_RECORDED = "pluginComputed, pluginRenderEffect and pluginOnMount are recorded"
+C_ROOT_LAST = "a root left last on the scope is refused as the computation just created"
 C_ENTERED = "every wrapped body enters through the budget wrapper"
 # RETIRED 2026-11-24: arm N5b (the N5 mutation, `discard owner.owned[^1]`, named against the
 # batch case). isonim 0cbf25e made `cleanNode(node, dispose = true)` set `csClean` and clear the
@@ -271,28 +272,28 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N1", SURFACE,
         "export codetracer_embed except\n"
-        "  createEffect, createRenderEffect, createComputed, createMemo, onMount,\n"
-        "  createRoot, onCleanup, runWithOwner, getOwner, updateComputation",
+        "  createEffect, createEffectWithErrorArm, createRenderEffect, createComputed,\n"
+        "  createMemo, onMount, createRoot, createDetachedRoot, onCleanup, runWithOwner,\n"
+        "  getOwner, updateComputation, runTop",
         "export codetracer_embed",
         C_SURFACE, NIM_LIFECYCLE,
         "the surface stops filtering: every raw primitive is back in a plugin's scope",
         control_name="the except list is reordered, which is the same set",
-        control_find="  createEffect, createRenderEffect, createComputed, createMemo, onMount,\n"
-                     "  createRoot, onCleanup, runWithOwner, getOwner, updateComputation",
-        control_replace="  createRoot, onCleanup, runWithOwner, getOwner, updateComputation,\n"
-                        "  createEffect, createRenderEffect, createComputed, createMemo, onMount",
+        control_find="  createEffect, createEffectWithErrorArm, createRenderEffect, createComputed,\n"
+                     "  createMemo, onMount, createRoot, createDetachedRoot, onCleanup, runWithOwner,\n"
+                     "  getOwner, updateComputation, runTop",
+        control_replace="  createRoot, createDetachedRoot, onCleanup, runWithOwner, getOwner,\n"
+                        "  updateComputation, runTop, createEffect, createEffectWithErrorArm,\n"
+                        "  createRenderEffect, createComputed, createMemo, onMount",
     ),
-    # -- the createRoot escape --------------------------------------------
-    Mutation(
-        "N2", API,
-        "    scope.cleanups.add dispose\n",
-        "    (if false: scope.cleanups.add dispose)\n",
-        C_ROOT_FIX, NIM_LIFECYCLE,
-        "pluginRoot stops registering the root's dispose: the escape reopens",
-        control_name="the dispose is hoisted into a named binding first",
-        control_find="    scope.cleanups.add dispose\n",
-        control_replace="    let rootDispose = dispose\n    scope.cleanups.add rootDispose\n",
-    ),
+    # RETIRED: arm N2 (`pluginRoot` stops registering the root's dispose on the
+    # scope's cleanups). isonim 86ef4f0 made a root created under an owner one of
+    # that owner's children, so `cleanNode(scope)` releases a plugin root without
+    # that registration, and the registration was removed from `pluginRoot`.
+    # There is no line left for the arm to mutate. The release is still graded:
+    # "ctx.pluginRoot releases with the scope, over the same plugin" reddens if the
+    # root stops being owned, and the remaining escape, `createDetachedRoot`, is
+    # graded by N1 through the surface case.
     Mutation(
         "N3", API,
         "    runBudgeted(c, name, proc() = body(dispose)))",
@@ -301,11 +302,9 @@ MUTATIONS: list[Mutation] = [
         "the root's body stops being budgeted",
         control_name="the effect name is hoisted into a named binding",
         control_find="  isonim_owner.createRoot(proc(dispose: proc()) =\n"
-                     "    scope.cleanups.add dispose\n"
                      "    runBudgeted(c, name, proc() = body(dispose)))",
         control_replace="  let rootName = name\n"
                         "  isonim_owner.createRoot(proc(dispose: proc()) =\n"
-                        "    scope.cleanups.add dispose\n"
                         "    runBudgeted(c, rootName, proc() = body(dispose)))",
     ),
     Mutation(
@@ -353,14 +352,27 @@ MUTATIONS: list[Mutation] = [
     # -- the accounting guard (the silent skip) ----------------------------
     Mutation(
         "N5", API,
-        "  ctx.state.effects.add owner.owned[^1]\n",
-        "  discard owner.owned[^1]\n",
+        "  ctx.state.effects.add ComputationBase(created)\n",
+        "  discard ComputationBase(created)\n",
         C_RECORDED, NIM_LIFECYCLE,
         "the record is dropped entirely — this is what the pre-fix `if` did "
         "SILENTLY whenever its condition was false",
         control_name="the recorded computation is hoisted into a named binding",
-        control_find="  ctx.state.effects.add owner.owned[^1]\n",
-        control_replace="  let created = owner.owned[^1]\n  ctx.state.effects.add created\n",
+        control_find="  ctx.state.effects.add ComputationBase(created)\n",
+        control_replace="  let computation = ComputationBase(created)\n"
+                        "  ctx.state.effects.add computation\n",
+    ),
+    Mutation(
+        "N5c", API,
+        "  if not (created of ComputationBase):\n",
+        "  if false:\n",
+        C_ROOT_LAST, NIM_LIFECYCLE,
+        "the type check on the entry read back is dropped: a root left last on "
+        "the scope reaches the conversion, which raises an ObjectConversionDefect "
+        "instead of the PluginAccountingError that names the plugin and the effect",
+        control_name="the type test is negated the other way round, which is the same test",
+        control_find="  if not (created of ComputationBase):\n",
+        control_replace="  if (created of ComputationBase) == false:\n",
     ),
     Mutation(
         "N7", API,

@@ -235,10 +235,21 @@ type
     ## deactivation that is one already-queued run less complete than it
     ## reports, for a plugin nobody would think to look at.
     ##
-    ## It is unreachable as the code stands: `createComputation` and
-    ## `createMemo` both append exactly one node to `Owner.owned` when `Owner`
-    ## is non-nil, and `requireScope` has already established that the ambient
-    ## owner is inside the plugin's scope and therefore not nil. An invariant
+    ## `owned` is a `seq[OwnerBase]`: it holds the computations created under
+    ## an owner AND the nested roots `createRoot` made under it, so the entry
+    ## read back is checked to be a `ComputationBase` before it is recorded.
+    ## Both checks raise this error, the count and the type: one more entry
+    ## that is a root is as unidentifiable as two more entries.
+    ##
+    ## Neither fires as the code stands for a plugin: `createComputation` and
+    ## `createMemo` both append exactly one computation to `Owner.owned` when
+    ## `Owner` is non-nil, `requireScope` has already established that the
+    ## ambient owner is inside the plugin's scope and therefore not nil, and a
+    ## plugin cannot make the scope ambient again from inside the first run
+    ## (`runWithOwner` and `getOwner` are denied), so nothing else can land on
+    ## that owner in between. Code that can, such as a trusted host disposing
+    ## a sibling root and creating another under the scope inside the effect's
+    ## first run, gets this error rather than a wrong record. An invariant
     ## that cannot currently fail is precisely the kind that stops holding
     ## when somebody changes `isonim`, which is why it raises rather than
     ## shrugs.
@@ -343,7 +354,7 @@ type
     activate*: proc(ctx: PluginContext) {.closure.}
 
 const
-  PluginDeniedPrimitives*: array[10, tuple[primitive, replacement: string]] = [
+  PluginDeniedPrimitives*: array[13, tuple[primitive, replacement: string]] = [
     ## THE LIST BOTH HALVES OF THE DENIAL READ, in one place so they cannot
     ## drift apart — the same reason `CodeTracerEmbedFacadeModule` lives in the
     ## facade rather than in the lint that enforces it.
@@ -364,15 +375,18 @@ const
     ## wording says what a raw read does cost, which is the checkpoint and not
     ## the budget.
     ("createEffect",       "ctx.pluginEffect"),
+    ("createEffectWithErrorArm", "ctx.pluginEffect"),
     ("createRenderEffect", "ctx.pluginRenderEffect"),
     ("createComputed",     "ctx.pluginComputed"),
     ("createMemo",         "ctx.pluginMemo"),
     ("onMount",            "ctx.pluginOnMount"),
     ("createRoot",         "ctx.pluginRoot"),
+    ("createDetachedRoot", "ctx.pluginRoot (released with the scope)"),
     ("onCleanup",          "ctx.onPluginCleanup"),
     ("runWithOwner",       "ctx.pluginEffect (the host owns the scope)"),
     ("getOwner",           "ctx.scope"),
     ("updateComputation",  "ctx.observe (a read is what re-runs a memo)"),
+    ("runTop",             "ctx.observe (a read is what re-runs a memo)"),
   ]
 
   DefaultEffectBudget* = initDuration(milliseconds = 8)
@@ -538,17 +552,23 @@ proc recordCreated(ctx: PluginContext; owner: OwnerBase; before: int;
   ##
   ## THE `else` IS THE POINT. See `PluginAccountingError` for what a dropped
   ## record costs and why it is raised rather than skipped.
+  const consequence = "`cleanNode(scope)` still releases it, but " &
+    "`deactivate`'s csClean sweep would silently skip it and a run already " &
+    "queued inside a batch would survive the release."
   if owner.owned.len != before + 1:
     raise newException(PluginAccountingError,
       "plugin '" & ctx.state.id & "': creating " & what & " '" & name &
       "' left the activation owner holding " & $owner.owned.len &
-      " computation(s) where " & $(before + 1) & " was expected, so the host " &
-      "cannot say which computation it just created. `cleanNode(scope)` still " &
-      "releases it, but `deactivate`'s csClean sweep would silently skip it " &
-      "and a run already queued inside a batch would survive the release.")
-  # `owned` holds every owner (nested roots too); the one just appended is
-  # the computation `createEffect` / `createMemo` made, so it narrows safely.
-  ctx.state.effects.add ComputationBase(owner.owned[^1])
+      " owned node(s) where " & $(before + 1) & " was expected, so the host " &
+      "cannot say which computation it just created. " & consequence)
+  let created = owner.owned[^1]
+  if not (created of ComputationBase):
+    raise newException(PluginAccountingError,
+      "plugin '" & ctx.state.id & "': creating " & what & " '" & name &
+      "' left a reactive root, not a computation, last on the activation " &
+      "owner, so the host cannot say which computation it just created. " &
+      consequence)
+  ctx.state.effects.add ComputationBase(created)
 
 proc pluginEffect*(ctx: PluginContext; name: string; body: proc()) =
   ## Create an effect owned by the plugin's activation scope, whose body runs
@@ -632,30 +652,29 @@ proc pluginMemo*[T](ctx: PluginContext; name: string;
 
 proc pluginRoot*(ctx: PluginContext; name: string;
                  body: proc(disposeRoot: proc())) =
-  ## `isonim.createRoot`, and THE ESCAPE PLAT-7 LEFT OPEN.
+  ## `isonim.createRoot`, owned by the plugin's activation scope.
   ##
-  ## `createRoot` builds an `OwnerBase`, sets `root.owner` to the ambient owner
-  ## and never adds the root to that owner's `owned` — it cannot, because
-  ## `owned` is a `seq[ComputationBase]` and a root is a plain `OwnerBase`. So
-  ## `cleanNode(scope)` walks straight past it and every computation created
-  ## inside outlives the plugin. `requireScope` does not catch it: the root is
-  ## created INSIDE the scope, which is exactly what that guard asks for.
+  ## A root created under an owner is one of that owner's children (`owned`
+  ## holds roots as well as computations), so `cleanNode(scope)` disposes it,
+  ## and everything created inside it, by the same single call that releases
+  ## everything else. A root made inside a plugin effect belongs to that
+  ## effect and ends when the effect re-runs. The plugin still gets
+  ## `disposeRoot` to call earlier if it wants; a second dispose, or one after
+  ## the scope disposed the root, does nothing.
   ##
-  ## The fix is one line and it is the `cleanups` list rather than `owned`:
-  ## `cleanNode` runs every cleanup registered on the scope, so registering the
-  ## root's own `dispose` there makes deactivation release the root by the same
-  ## single call that releases everything else. The plugin still gets
-  ## `disposeRoot` to call earlier if it wants; disposing twice is
-  ## `cleanNode(root)` over an already-emptied node, which is a no-op.
+  ## This used to register the root's `dispose` on the scope's `cleanups`,
+  ## because `createRoot` did not add the root to its owner and
+  ## `cleanNode(scope)` walked straight past it. Ownership made that line
+  ## redundant, and inside an effect it added one stale closure per re-run.
+  ## The root that does outlive its owner, `createDetachedRoot`, is denied to
+  ## plugins (`PluginDeniedPrimitives`): that is now the escape.
   ##
   ## The body is budgeted, because `createRoot` runs it synchronously and a
   ## plugin burning a second in there freezes the same screen as one burning it
   ## in an effect.
   requireScope(ctx, "a reactive root")
-  let scope = ctx.scope
   let c = ctx
   isonim_owner.createRoot(proc(dispose: proc()) =
-    scope.cleanups.add dispose
     runBudgeted(c, name, proc() = body(dispose)))
 
 # ---------------------------------------------------------------------------
