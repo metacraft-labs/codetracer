@@ -304,6 +304,14 @@ proc renderCommandPalettePanel*[R, N](r: R; vm: CommandPaletteVM): N =
 
   panel
 
+proc mountIsoNimCommandPalettePanel*[R, N](r: R; container: N;
+                                           vm: CommandPaletteVM) =
+  ## Mount the panel as a child of `container` through `r`, as the browser's
+  ## overload below does through `WebRenderer`: the debug shell's palette
+  ## host, for a native renderer drawing the caption bar.
+  mixin appendChild
+  r.appendChild(container, renderCommandPalettePanel[R, N](r, vm))
+
 when defined(js):
   proc mountIsoNimCommandPalettePanel*(container: isonim_dom.Element;
                                        vm: CommandPaletteVM) =

@@ -16,15 +16,17 @@ import isonim/dsl/[ui, components]
 
 import ../viewmodel/store/[replay_data_store, types]
 import ../viewmodel/viewmodels/[agent_activity_vm, build_vm, calltrace_vm,
-  command_palette_vm, editor_vm, errors_vm, event_log_vm, filesystem_vm, low_level_code_vm,
-  repl_vm, scratchpad_vm, search_results_vm, state_vm, terminal_output_vm,
-  trace_log_vm]
+  command_palette_vm, debug_controls_vm, editor_vm, errors_vm, event_log_vm,
+  filesystem_vm, low_level_code_vm, repl_vm, scratchpad_vm, search_results_vm, state_vm,
+  terminal_output_vm, trace_log_vm]
 import ../viewmodel/views/[isonim_agent_activity_view, isonim_build_view,
   isonim_calltrace_view, isonim_command_palette_view, isonim_editor_view,
   isonim_errors_view,
   isonim_event_log_view, isonim_filesystem_view, isonim_low_level_code_view,
   isonim_repl_view, isonim_scratchpad_view, isonim_search_results_view,
-  isonim_state_view, isonim_terminal_output_view, isonim_trace_log_view]
+  isonim_state_view, isonim_terminal_output_view, isonim_trace_log_view,
+  isonim_menu_shell_view, isonim_debug_controls_view, isonim_debug_shell_view,
+  isonim_session_tabs_view, debug_control_marks]
 import ../lib/monaco_appearance
 import ../view_vocabulary/editor_frame_view
 from ../viewmodel/editor/document_version import DocumentVersion
@@ -253,3 +255,31 @@ proc mountPanelStory*[R, N](r: R; container: N; surface, fixture: string;
       mountEditorStory[R, N](r, container, store, measure, dark))
   else:
     raise newException(ValueError, "no native mount for the panel story " & surface)
+
+# ---------------------------------------------------------------------------
+# The debugger window's caption bar
+# ---------------------------------------------------------------------------
+
+proc mountDebugCaptionBar*[R, N](r: R; menu: N;
+                                 sessions: seq[SessionTabRecord]): StoryDispose =
+  ## The debugger window's caption bar, `#menu`, filled by the app's views
+  ## in the app's order, as `storybook_components.fillDebugCaptionBar` fills
+  ## the DOM arm's: the menu shell (`renderMenuShellInto`, closed), then, on
+  ## one story store, the debugger toolbar in the shell's toolbar host
+  ## (`renderTopbar`), the debug shell's chrome in `#debug`
+  ## (`renderDebugChromeInto`) and the command palette, closed, in the host
+  ## that made; then the session tabs (`renderSessionTabsInto`).
+  const paletteId = 3
+    ## The DOM arm's palette component id, so the host's id matches.
+  renderMenuShellInto[R, N](r, menu, storyMenuShellModel(active = false))
+  result = withStore(proc(store: ReplayDataStore): StoryDispose =
+    let toolbarVm = createDebugControlsVM(store)
+    renderTopbar[R, N](r, findDescendantById(r, menu, DebugControlsHostId), toolbarVm)
+    renderDebugChromeInto[R, N](r, findDescendantById(r, menu, DebugShellId), paletteId)
+    let paletteVm = createCommandPaletteVM(store)
+    mountIsoNimCommandPalettePanel[R, N](r,
+      findDescendantById(r, menu, commandPaletteHostId(paletteId)), paletteVm)
+    result = proc() =
+      paletteVm.dispose()
+      toolbarVm.dispose())
+  renderSessionTabsInto[R, N](r, findDescendantById(r, menu, SessionTabBarId), sessions, 0)

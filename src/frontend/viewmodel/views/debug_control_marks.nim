@@ -335,6 +335,36 @@ proc renderControlMark*[R, N](r: R; m: ControlMark): N =
       r.setAttribute(p, "fill", "currentColor")
     r.appendChild(result, p)
 
+proc findDescendantById*[R, N](r: R; root: N; id: string): N =
+  ## The first element under `root` (depth first, `root` excluded) whose id
+  ## is `id`, or nil: `querySelector("#" & id)` through any renderer that
+  ## walks elements (`firstElementChild` / `nextElementSibling`).
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute
+  var child = r.firstElementChild(root)
+  while not r.isNilNode(child):
+    if r.getAttribute(child, "id") == id: return child
+    let found = findDescendantById(r, child, id)
+    if not r.isNilNode(found): return found
+    child = r.nextElementSibling(child)
+  child
+
+proc attachControlMarksTo*[R, N](r: R; panel: N): int {.discardable.} =
+  ## Put every mark in `ControlMarks` on its button under `panel`, through
+  ## any IsoNim renderer, and answer how many were placed: the browser's
+  ## `attachControlMarks` below, for a native renderer that draws inline SVG
+  ## (the toolbar asks `drawsInlineSvg`). Each mark is its button's first
+  ## element, before `.custom-tooltip`, as the browser places it. Scoped to
+  ## `panel` for the reason the browser's lookup is.
+  mixin firstElementChild, isNilNode, appendChild, insertBefore
+  for m in ControlMarks:
+    let button = findDescendantById(r, panel, m.buttonId)
+    if r.isNilNode(button): continue
+    let mark = renderControlMark[R, N](r, m)
+    let existing = r.firstElementChild(button)
+    if r.isNilNode(existing): r.appendChild(button, mark)
+    else: r.insertBefore(button, mark, existing)
+    inc result
+
 # ---------------------------------------------------------------------------
 # Attaching the marks to a rendered toolbar
 # ---------------------------------------------------------------------------

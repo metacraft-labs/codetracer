@@ -1649,22 +1649,6 @@ proc mountAgentHarborProcessSwitcherStory(container: isonim_dom.Element;
     dispose()
     container.innerHTML = ""
 
-proc storyMenuShellModel(active: bool): MenuShellModel =
-  ## The caption bar's menu: "Open File" and a Debug menu, open (`active`)
-  ## or closed, with the window controls.
-  let fileNode = MenuNodeRecord(kind: MenuRecordElement, name: "Open File",
-                                shortcut: "Ctrl+P", enabled: true,
-                                nodeClass: "", path: @[0], nameWidth: 16)
-  let debugNode = MenuNodeRecord(kind: MenuRecordFolder, name: "Debug",
-                                 enabled: true, nodeClass: "", path: @[1],
-                                 nameWidth: 16, children: @[
-    MenuNodeRecord(kind: MenuRecordElement, name: "Start Debugging",
-                   shortcut: "F5", enabled: true, path: @[1, 0],
-                   nameWidth: 18),
-  ])
-  MenuShellModel(showNavigation: true, active: active, searchQuery: "",
-                 rootNodes: @[fileNode, debugNode], showWindowMenu: true)
-
 proc fillDebugCaptionBar(r: WebRenderer; menuHost: isonim_dom.Element;
                          sessions: seq[SessionTabRecord]): DisposeProc =
   ## The debugger window's caption bar, `#menu`, filled as the app fills it
