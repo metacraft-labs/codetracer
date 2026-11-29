@@ -24,10 +24,11 @@
 # developer's own checkout with work in it. Only a missing directory is
 # cloned, and the clone is left detached at the flake.lock revision.
 #
-# Credentials are git's own: the clone runs with the caller's HOME and git
-# configuration, so whatever lets `git clone` reach a private metacraft-labs
-# repository (a credential helper, `gh auth setup-git`, an SSH insteadOf)
-# applies unchanged.
+# Credentials are the caller's own, tried in order: gh's login when `gh auth
+# status` says it is logged in (gh as the credential helper for that one
+# command; no git config is written), then the org's ssh URL, then a plain
+# https clone through git's configured credential helper. Nothing prompts:
+# GIT_TERMINAL_PROMPT=0, and ssh runs in batch mode.
 #
 #   CODETRACER_SIBLING_REMOTE_ORG  clone base (default https://github.com/metacraft-labs),
 #                                  the variable require-siblings.sh's remedy uses
@@ -52,6 +53,39 @@ pins="$("${BASH:-bash}" "$repo_root/scripts/sibling-pins.sh" --all)" || {
 	exit 1
 }
 
+# The org as an ssh URL base: https://HOST/PATH -> git@HOST:PATH. Empty when the
+# remote is not an https URL (a local directory in the contract test), where
+# ssh does not apply.
+ssh_org=""
+case "$remote_org" in
+https://*/*)
+	_hp="${remote_org#https://}"
+	ssh_org="git@${_hp%%/*}:${_hp#*/}"
+	;;
+esac
+gh_logged_in=0
+command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 && gh_logged_in=1
+
+# try_clone <label> <url> <git -c args...>: clone into $tmp and check the pinned
+# revision out detached, using the same credentials for the follow-up fetch.
+# Leaves nothing behind on failure, and appends what happened to $tried.
+try_clone() {
+	local label="$1" url="$2" err
+	shift 2
+	rm -rf "$tmp"
+	if err="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" \
+		git "$@" clone --quiet --no-checkout "$url" "$tmp" 2>&1)" &&
+		{ git -C "$tmp" cat-file -e "$rev^{commit}" 2>/dev/null ||
+			err="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" \
+				git "$@" -C "$tmp" fetch --quiet origin "$rev" 2>&1)"; } &&
+		err="$(git -C "$tmp" checkout --quiet --detach "$rev" 2>&1)"; then
+		return 0
+	fi
+	rm -rf "$tmp"
+	tried+="    $label ($url): $(printf '%s' "$err" | tail -n 1)"$'\n'
+	return 1
+}
+
 while IFS='=' read -r name rev; do
 	[ -n "$name" ] || continue
 	grep -q "name = \"$name\"," "$repo_root/repro.lock" 2>/dev/null && continue
@@ -59,15 +93,24 @@ while IFS='=' read -r name rev; do
 	[ -e "$dest" ] && continue
 	printf 'provision-flake-only-siblings: cloning %s at %s (flake.lock)\n' "$name" "$rev" >&2
 	tmp="$dest.provisioning.$$"
-	rm -rf "$tmp"
-	if ! git clone --quiet --no-checkout "$remote_org/$name" "$tmp" ||
-		! { git -C "$tmp" cat-file -e "$rev^{commit}" 2>/dev/null ||
-			git -C "$tmp" fetch --quiet origin "$rev"; } ||
-		! git -C "$tmp" checkout --quiet --detach "$rev"; then
-		rm -rf "$tmp"
-		printf 'provision-flake-only-siblings: could not clone %s/%s at %s.\n' "$remote_org" "$name" "$rev" >&2
-		printf '  It is private: git needs credentials for it (gh auth setup-git, or an SSH insteadOf).\n' >&2
-		exit 1
+	tried=""
+	# In the order the caller's environment most likely authenticates: gh's own
+	# login (as the credential helper for this command only; no git config is
+	# changed), then an ssh key, then whatever credential helper git already has.
+	if { [ "$gh_logged_in" = 1 ] &&
+		try_clone "https with gh's credentials" "$remote_org/$name" \
+			-c credential.helper= -c "credential.https://github.com.helper=!gh auth git-credential"; } ||
+		{ [ -n "$ssh_org" ] && try_clone ssh "$ssh_org/$name.git"; } ||
+		try_clone "https with git's own credential helper" "$remote_org/$name"; then
+		mv "$tmp" "$dest"
+		continue
 	fi
-	mv "$tmp" "$dest"
+	[ "$gh_logged_in" = 1 ] || tried="    https with gh's credentials: skipped, gh is not logged in"$'\n'"$tried"
+	{
+		printf 'provision-flake-only-siblings: could not clone %s at %s (the revision flake.lock locks).\n' "$name" "$rev"
+		printf '  It is a private repository, so the clone needs credentials. Tried:\n%s' "$tried"
+		printf '  Fix: run `gh auth login`, or add an ssh key for github.com, then re-run the build.\n'
+		printf '  Or clone it yourself: git clone %s/%s %s && git -C %s checkout --detach %s\n' "$remote_org" "$name" "$dest" "$dest" "$rev"
+	} >&2
+	exit 1
 done <<<"$pins"
