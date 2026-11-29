@@ -3,7 +3,7 @@
 ## `src/frontend/tui/tests/test_tui_facade_boundary.nim` for the walk that
 ## enforces it.
 ##
-## app/views/shell.nim — CTUI-3. The root view: header, multi-pane body,
+## app/views/shell.nim — CTUI-3. The root view: top bar, multi-pane body,
 ## status bar.
 ##
 ## ## The screen is composed ROW BY ROW, and that is a measured decision
@@ -137,7 +137,6 @@ type
     cellTooltip*: CellTooltip
       ## PLAT-70 Part B: a truncated table cell's full text, shown after the
       ## pointer rested on it (Horizontal-Overflow.md §5.3); no lines, none.
-    header*: HeaderModel
     scrollbars*: ScrollbarFrame
       ## PLAT-70 Part H: how this frame's scrollbars are drawn — the
       ## options, the bar the pointer is on, each pane's fade (handed to the
@@ -153,8 +152,7 @@ type
       ## as the desktop draws it; the bottom labels follow it.
     topBar*: TopBarModel
       ## PLAT-48. Row 0: the program menu, the debugger controls, the
-      ## omnibar, the session tabs, then `header`'s trace and tick and the
-      ## badge (`views/top_bar`). Its menu and omnibar are the shared
+      ## omnibar and the session tabs (`views/top_bar`). Its menu and omnibar are the shared
       ## ViewModels the runtime holds; a shell built with none (a Tier-1
       ## suite's) draws the row with a closed menu button and omnibar icon.
     status*: StatusBarModel
@@ -425,8 +423,8 @@ type
       ## PLAT-48. Where row 0's parts are, so a click is hit-tested against
       ## the cells the paint used (`top_bar.topBarHitAt`).
     topBar*: TopBarModel
-      ## PLAT-49: the top bar's model as painted (the header folded in), so
-      ## the host can place the omnibar's caret without rebuilding it.
+      ## PLAT-49: the top bar's model as painted, so the host can place the
+      ## omnibar's caret without rebuilding it.
     menuDropdowns*: seq[MenuDropdown]
     welcomeLayout*: WelcomeLayout
       ## PLAT-51: where the Welcome Screen's rows were painted, when shown —
@@ -480,8 +478,7 @@ const TerminalCaps = terminalCapability()
   ## placed pane outside it is painted as a REPORT (`paintReport`), never as an
   ## empty rectangle.
 
-proc newShellModel*(width, height: int; hdr = initHeaderModel();
-                    mode = umNormal; notification = "";
+proc newShellModel*(width, height: int; mode = umNormal; notification = "";
                     product = pmDebug): ShellModel =
   ## A shell sized for this terminal, with a fresh layout for the profile that
   ## size selects and the product mode it was asked for.
@@ -490,7 +487,6 @@ proc newShellModel*(width, height: int; hdr = initHeaderModel();
   ## before PLAT-16 builds exactly the shell it built.
   let selected = selectProfile(width, height)
   result = ShellModel(
-    header: hdr,
     status: initStatusBarModel(mode = mode, profile = selected,
                                notification = notification,
                                product = product,
@@ -1395,16 +1391,14 @@ proc shellScreen*(model: ShellModel; width, height: int;
   g.glyphs = model.glyphs
   g.ambiguous = model.ambiguous
   # PLAT-46 deliverable 8: EVERY CELL HAS A SURFACE. The canvas under all of
-  # it, the header on a card; each pane fills its own rectangle in `paintPane`
+  # it, the top bar on a card; each pane fills its own rectangle in `paintPane`
   # and the status line its row below.
   g.fillSurface(0, 0, width, height, srSurfaceCanvas)
   g.fillSurface(0, 0, width, HeaderRows, srSurfaceTopBar)
   # PLAT-48: ROW 0 IS THE TOP BAR — the menu, the debugger controls, the
-  # omnibar and the session tabs, with the header's trace, tick and badge
-  # where the row leaves room (`views/top_bar`). The session tabs used to be
-  # the header's own strip; they are the top bar's now.
-  var bar = model.topBar
-  bar.header = model.header
+  # omnibar and the session tabs (`views/top_bar`). It carries no session
+  # header (removed 2026-11-29: `views/header`'s note).
+  let bar = model.topBar
   let barLayout = topBarLayout(bar, width)
   result.topBarLayout = barLayout
   result.topBar = bar

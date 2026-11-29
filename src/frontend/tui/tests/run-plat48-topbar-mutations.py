@@ -180,7 +180,7 @@ C_PRIORITY = "text mode keeps exactly a priority prefix, in toolbar order"
 C_FOOTER = "the desktop's four footer panels, docked at the bottom, in order"
 C_TABS = "activate, step, reorder and close"
 C_SQUARE = "a filled square covers exactly its area"
-T_NARROW = ("at 80 columns: the menu collapses to ≡, the omnibar to ⌕, "
+T_NARROW = ("at 30 columns: the menu collapses to ≡, the omnibar to ⌕, "
             "controls by priority")
 T_GLYPHS = "each icons mode draws its own glyph set"
 T_F12 = ("F12 opens it; keys walk the first level and into a folder; the "

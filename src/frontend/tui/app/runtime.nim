@@ -584,7 +584,7 @@ type
     app*: TuiApp
     moveStarting*: proc(action: KeyAction) {.closure.}
       ## Called just before a move is sent to the replay (the host paints the
-      ## move in flight: `TuiApp.replayStatus`); nil for none.
+      ## move in flight: `TuiApp.busyOperation`); nil for none.
     imageCapability*: ImageCapability
       ## PLAT-59: the image decision for this terminal
       ## (`image_capability.resolveImageCapability`), resolved by the host —
@@ -1408,19 +1408,24 @@ proc movesTheDebugger*(action: KeyAction): bool =
      kaValueOrigin, kaReverseOrigin: true
   else: false
 
-proc statusWhileMoving*(action: KeyAction): ExecutionStatus =
-  ## The top bar's badge while the move `action` sent is in flight
-  ## (§3.3.1's statuses): a step backwards is REVERSING, a jump to a tick, a
-  ## call or a history entry is SEEKING, any other move STEPPING.
+proc operationWhileMoving*(action: KeyAction): string =
+  ## The operation the status line names while the move `action` sent is in
+  ## flight (`stable: <operation>`), in the desktop's words: the toolbar's
+  ## step ids (`transport_icons.TransportControls`, which the desktop's
+  ## `dapStep` puts in `NewOperation.name`), `history-jump` for a history
+  ## move (`event_helpers.HISTORY_JUMP_VALUE`), and the action's own name for
+  ## the moves the desktop's toolbar does not have.
   case action
-  of kaReverseStepOver, kaReverseStepInto, kaReverseStepOut, kaReverseContinue,
-     kaReverseOrigin:
-    esReversing
-  of kaPrevCall, kaNextCall, kaPrevMutation, kaNextMutation, kaJumpToStart,
-     kaJumpToEnd, kaSeekToTick, kaHistoryBack, kaHistoryForward, kaValueOrigin:
-    esSeeking
-  else:
-    esStepping
+  of kaStepOver: "next"
+  of kaReverseStepOver: "reverse-next"
+  of kaStepInto: "step-in"
+  of kaReverseStepInto: "reverse-step-in"
+  of kaStepOut: "step-out"
+  of kaReverseStepOut: "reverse-step-out"
+  of kaContinue: "continue"
+  of kaReverseContinue: "reverse-continue"
+  of kaHistoryBack, kaHistoryForward: "history-jump"
+  else: $action
 
 proc refreshMenuForKeymap*(rt: TuiRuntime)
   ## FORWARD-DECLARED for `:keys`; defined with the top bar below.
@@ -7576,8 +7581,7 @@ proc performAction(rt: TuiRuntime; action: KeyAction;
 
 proc omnibarHit(rt: TuiRuntime; screen: ShellScreen;
                 event: MouseEvent): (bool, int) =
-  var bar = rt.app.shellModel(rt.width, rt.height).topBar
-  bar.header = rt.app.shellModel(rt.width, rt.height).header
+  let bar = rt.app.shellModel(rt.width, rt.height).topBar
   omnibarHitAt(bar, screen.topBarLayout, rt.width, rt.height, event.row,
                event.col)
 

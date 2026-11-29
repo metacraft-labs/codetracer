@@ -42,6 +42,7 @@ import term_assert
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # ---------------------------------------------------------------------------
 # The relay (runs when the TUI starts this binary as its engine)
@@ -165,7 +166,7 @@ if existsEnv(SlowEngineRealEnv):
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 35
+const ExpectedAssertions = 36
 
 var countedAssertions = 0
 
@@ -189,23 +190,15 @@ const
 var tracePath = ""
 var realEngine = ""
 var ticksAfter: seq[int]   ## the stop's tick after 0, 1 and 2 steps, unslowed
+var recordingEnd = -1      ## the recording's last tick, measured unslowed
 var releasedMark = ""      ## this session's relay release file
 var armedMark = ""         ## this session's relay arming file
 var sessionSerial = 0
 
 proc tickShown(screen: string): int =
-  ## The stop's tick as the title bar reads it (`tick: N / M`); -1 for none.
-  for marker in ["tick: ", "tick "]:
-    var at = screen.find(marker)
-    while at >= 0:
-      var digits = ""
-      var i = at + marker.len
-      while i < screen.len and screen[i] in Digits:
-        digits.add screen[i]
-        inc i
-      if digits.len > 0: return parseInt(digits)
-      at = screen.find(marker, at + marker.len)
-  -1
+  ## The stop's tick as the status line's location reads it
+  ## (`…:<line>#<ticks>`, `screen_tick`); -1 for none.
+  locationTick(screen)
 
 proc slowSession(delayMs: int; commands: string; cols = Cols,
                  rows = Rows; armLater = false;
@@ -251,19 +244,6 @@ type Race = enum
   rcFirst    ## what the case waited for came first
   rcLanded   ## the move's stop came first
   rcNeither  ## neither, within the ceiling
-
-proc ticksTotal(screen: string): int =
-  ## The `M` of the title bar's `tick: N / M`; -1 for none.
-  let at = screen.find("tick: ")
-  if at < 0: return -1
-  let slash = screen.find(" / ", at)
-  if slash < 0: return -1
-  var digits = ""
-  var i = slash + 3
-  while i < screen.len and screen[i] in Digits:
-    digits.add screen[i]
-    inc i
-  if digits.len > 0: parseInt(digits) else: -1
 
 proc arm() =
   ## From now on the relay holds the slow commands.
@@ -332,6 +312,19 @@ suite "a slow replay engine does not freeze the terminal":
     ck ticksAfter[0] >= 0
     ck ticksAfter[1] != ticksAfter[0]
     ck ticksAfter[2] != ticksAfter[1]
+    # The recording's last tick, which the screen no longer draws (the top
+    # bar's `tick: N / M` went with the session header, 2026-11-29): a seek
+    # past the end clamps to it, and the location then shows it.
+    sess.send(":goto 999999999\r")
+    let deadline = getMonoTime() + initDuration(seconds = 120)
+    var t = ticksAfter[^1]
+    while (t == ticksAfter[^1] or "stable: " in sess.screenNow()) and
+          getMonoTime() < deadline:
+      sleep(50)
+      t = tickShown(sess.screenNow())
+    recordingEnd = t
+    checkpoint("the recording ends at tick " & $recordingEnd)
+    ck recordingEnd > ticksAfter[2]
     quitSession(sess)
 
   test "a step in flight: the screen follows a resize before the stop lands":
@@ -339,11 +332,11 @@ suite "a slow replay engine does not freeze the terminal":
     settleOnDebugger(sess, Cols, Rows)
     ck tickShown(sess.screenNow()) == ticksAfter[0]
     sess.send("n")
-    # The frame the move starts with (its STEPPING badge) is drawn BEFORE
+    # The frame the move starts with (its busy state, `stable: next`) is drawn BEFORE
     # the move is sent, on every build; it is waited for and drained, so the
     # bytes counted below can only be the resize's.
     ck sess.beforeLanding(ticksAfter[0],
-      proc(screen: string; bytes: int): bool = "STEPPING" in screen) == rcFirst
+      proc(screen: string; bytes: int): bool = "stable: next" in screen) == rcFirst
     discard sess.drainOutput(500)
     sess.setWindowSize(Cols - 30, Rows - 5)
     let race = sess.beforeLanding(ticksAfter[0],
@@ -398,7 +391,7 @@ suite "a slow replay engine does not freeze the terminal":
       ("CODETRACER_TEST_CONTINUE_STEP_DELAY_MS", $ContinueStepDelayMs)])
     settleOnDebugger(sess, Cols, Rows)
     let start = tickShown(sess.screenNow())
-    let total = ticksTotal(sess.screenNow())
+    let total = recordingEnd
     checkpoint("start tick " & $start & " of " & $total)
     ck total > start
     sess.send(":continue\r")
@@ -409,7 +402,7 @@ suite "a slow replay engine does not freeze the terminal":
     let deadline = getMonoTime() + initDuration(seconds = 120)
     while getMonoTime() < deadline:
       let screen = sess.screenNow()
-      if "[PAUSED]" in screen and tickShown(screen) != start:
+      if "stable: " notin screen and tickShown(screen) != start:
         landed = tickShown(screen)
         break
       sleep(50)
@@ -488,7 +481,7 @@ suite "a slow replay engine does not freeze the terminal":
     arm()
     sess.send("n")
     ck sess.beforeLanding(ticksAfter[0],
-      proc(screen: string; bytes: int): bool = "STEPPING" in screen) == rcFirst
+      proc(screen: string; bytes: int): bool = "stable: next" in screen) == rcFirst
     sleep(300)
     discard sess.drainOutput(500)
     sess.setWindowSize(Cols - 30, Rows - 5)

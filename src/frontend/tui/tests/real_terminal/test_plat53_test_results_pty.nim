@@ -326,9 +326,9 @@ suite "PLAT-53: the Test Results pane on a real terminal":
     let recording = note[idAt + "opened the recording ".len .. ^1].split(' ')[0]
     ck recording.len > 8
     discard noteCol
-    # THE NEW TAB IS THAT RECORDING'S SESSION: the top bar names it, and the
-    # Call Trace is the Noir test's own (`test_fails`, then `main`).
-    discard sess.waitFor("trace: " & recording, 60_000)
+    # THE NEW TAB IS THAT RECORDING'S SESSION: its session tab names it, and
+    # the Call Trace is the Noir test's own (`test_fails`, then `main`).
+    discard sess.waitFor(recording & " ×", 60_000)
     discard sess.waitFor("test_fails #1", 60_000)
     s = sess.snap()
     # The pane — the window's — keeps the recording: the failing test's ⏵

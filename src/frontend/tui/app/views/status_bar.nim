@@ -6,8 +6,21 @@
 ## app/views/status_bar.nim — CTUI-3. The command line and status bar of
 ## CodeTracer-TUI.md §3.3.6.
 ##
-## Two fields: the mode indicator (input mode, then product mode) and the
-## notification area — plus the open prompt's text while one is open.
+## The mode indicator (input mode, then product mode), the notification
+## area and the location — plus the open prompt's text while one is open.
+##
+## ## The desktop's busy state and location (2026-11-29)
+##
+## Two of the desktop status bar's items (`isonim_status_view`), drawn as it
+## draws them, since the session header that used to carry the same facts on
+## the top bar was removed (the user, 2026-11-29; `views/header`'s note):
+##
+## * `#operation-status` — `stable: <operation>` while a move is in flight
+##   (`ui/status.statusBaseModel`'s `processText` while `stableBusy`), and
+##   nothing otherwise. Drawn after the mode indicators, never dropped.
+## * `#location-status` — `<path>:<line>#<ticks>`, at the row's right end.
+##   Its directories give way to the note (`fitNoteCells`); its file name,
+##   line and tick stay (`locationCells`).
 ##
 ## ## No key-hint strip (PLAT-49)
 ##
@@ -99,6 +112,21 @@ type
       ## first. Drawn after the mode indicators, in its verdict's colour;
       ## empty draws nothing.
     buildState*: BuildStatus
+    busy*: string
+      ## The operation in flight — the desktop's `currentOperation`
+      ## (`next`, `reverse-next`, …) — drawn as `stable: <operation>`; empty
+      ## when the replay is idle, and then nothing is drawn, as the desktop
+      ## draws nothing in `#operation-status` while it is not busy.
+    location*: string
+      ## The desktop's `.location-path`, `<path>:<line>#<ticks>`; empty with
+      ## no replay position (no session, Edit mode).
+
+const BusyPrefix* = "stable: "
+  ## The desktop's words before the operation (`ui/status.nim`).
+
+proc busyText*(operation: string): string =
+  ## What the status line says while `operation` is in flight.
+  if operation.len == 0: "" else: BusyPrefix & operation
 
 proc initStatusBarModel*(mode = umNormal;
                          profile = selectProfile(80, 24);
@@ -252,6 +280,20 @@ func modeText*(m: StatusBarModel): string =
   ## The mode indicator as drawn: the router's label, else the input mode.
   if m.label.len > 0: m.label else: $m.mode
 
+proc modeGroup*(m: StatusBarModel): string =
+  ## The never-dropped lead of the row: the two mode indicators, the fold
+  ## note, the build indicator and the busy state.
+  m.modeText & " " & productIndicator(m.product) &
+    (if m.fold.len > 0: " " & m.fold else: "") &
+    (if m.build.len > 0: "  " & m.build else: "") &
+    (if m.busy.len > 0: "  " & busyText(m.busy) else: "")
+
+proc busyColumn*(m: StatusBarModel): int =
+  ## Where the busy state starts, in cells from the row's start, or -1.
+  if m.busy.len == 0:
+    return -1
+  textCells(m.modeGroup) - textCells(busyText(m.busy))
+
 proc buildColumn*(m: StatusBarModel): int =
   ## PLAT-56: where the build indicator starts, in cells from the row's
   ## start, or -1 when there is none.
@@ -260,9 +302,9 @@ proc buildColumn*(m: StatusBarModel): int =
   textCells(m.modeText & " " & productIndicator(m.product) &
             (if m.fold.len > 0: " " & m.fold else: "") & "  ")
 
-proc statusBarText*(m: StatusBarModel; width: int;
-                    glyphs = DefaultGlyphs): string =
-  ## The bottom row, exactly `width` cells wide.
+proc statusBarLead(m: StatusBarModel; width: int;
+                   glyphs = DefaultGlyphs): string =
+  ## The row without the location, exactly `width` cells wide.
   ##
   ## The mode indicator is never dropped, and the notification is
   ## right-aligned. On a terminal too narrow for both, the prompt text is cut
@@ -276,9 +318,7 @@ proc statusBarText*(m: StatusBarModel; width: int;
   # below — "the mode indicator is never dropped" — covers the pair rather than
   # just the input half. A product mode that vanished at 14 columns would leave
   # a user editing a file on a screen that says NORMAL and nothing else.
-  let mode = m.modeText & " " & productIndicator(m.product) &
-             (if m.fold.len > 0: " " & m.fold else: "") &
-             (if m.build.len > 0: "  " & m.build else: "")
+  let mode = m.modeGroup
   # PLAT-49: the prompt's text when one is open, and nothing otherwise — no
   # key-hint strip.
   let middle =
@@ -313,3 +353,41 @@ proc statusBarText*(m: StatusBarModel; width: int;
     return fitCells(line, width - noteRoom) & "  " &
            fitNoteCells(note, noteRoom - 2, glyphs)
   fitCells(line, width)
+
+proc locationCells*(m: StatusBarModel; width: int;
+                    glyphs = DefaultGlyphs): int =
+  ## The cells the location gets on a row `width` cells wide: whole when the
+  ## row has room after the mode group, an open prompt and the whole note;
+  ## else its directories give way (`fitNoteCells`) down to its FLOOR — the
+  ## file name, line and tick (`noteMinCells`), which the desktop's and GPUI's
+  ## footers keep too. The floor is kept even over the note's last words, as
+  ## where the replay is is the row's one standing fact; only a row too narrow
+  ## for the mode group and the floor draws no location.
+  if m.location.len == 0:
+    return 0
+  let note = if glyphs.tier == tierAscii: asciiProse(m.notification)
+             else: m.notification
+  # An open prompt's text is what the user is typing: it keeps its cells too.
+  let middle = promptSigil(m.mode) & m.prompt
+  let lead = textCells(m.modeGroup) +
+             (if middle.len > 0: 3 + textCells(middle) else: 0)
+  let floor = noteMinCells(m.location)
+  let room = width - lead - ModeNoteGap -
+             (if note.len > 0: 2 + textCells(note) else: 0) - 2
+  if room >= floor:
+    return min(room, textCells(m.location))
+  if width - lead - ModeNoteGap - 2 >= floor:
+    return floor
+  0
+
+proc statusBarText*(m: StatusBarModel; width: int;
+                    glyphs = DefaultGlyphs): string =
+  ## The bottom row, exactly `width` cells wide: `statusBarLead`'s row, and
+  ## the location at its right end where the row has room for it.
+  if width <= 0:
+    return ""
+  let locW = locationCells(m, width, glyphs)
+  if locW == 0:
+    return statusBarLead(m, width, glyphs)
+  statusBarLead(m, width - locW - 2, glyphs) & "  " &
+    fitNoteCells(m.location, locW, glyphs)

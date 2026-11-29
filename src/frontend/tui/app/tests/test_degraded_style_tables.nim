@@ -198,9 +198,9 @@ proc sampleScreen(width, height: int;
   var model = newShellModel(width, height,
                             notification = "capability negotiation")
   # (PLAT-51: the Timeline bar filled here was removed with the pane; the
-  # header's tick counters are the second painted model.)
-  model.header.tick = 120
-  model.header.totalTicks = 400
+  # status line's location is the second painted model since the session
+  # header went, 2026-11-29.)
+  model.status.location = "/tmp/main.py:12#120"
   model.callStack = initCallStackModel(
     frames = @[StackFrame(name: "main", path: "/tmp/main.py", line: 12),
                StackFrame(name: "evaluate", path: "/tmp/main.py", line: 40)],
@@ -669,7 +669,11 @@ suite "CTUI-11 Tier 1: degraded style tables":
     ck not text.contains("▏")
     ck not text.contains("▕")
     ck not text.contains("●")
-    ck text.contains("-")
+    # (This was `text.contains("-")` until 2026-11-29, and the only `-` on
+    # the screen was the removed session header's `trace: -`: no rule row has
+    # been drawn since PLAT-50. The status line's location, the screen's
+    # second painted model now, is what is read off the ASCII rows instead.)
+    ck text.contains("/tmp/main.py:12#120")
     ck text.contains("|")
 
     # EVERY ROW KEEPS ITS CELL COUNT. A substitution of a different width would

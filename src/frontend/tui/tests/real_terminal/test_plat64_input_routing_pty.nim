@@ -15,9 +15,10 @@ import nim_libvterm
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 const
-  ExpectedAssertions = 9
+  ExpectedAssertions = 10
   Cols = 200
   Rows = 50
   UserRows = """[
@@ -84,17 +85,29 @@ proc callRow(sess: var TuiTestSession; head: string; args = ""): (int, int) =
     if h >= 0 and (args.len == 0 or t.find(args) > h): return (r, t[0 ..< h].runeLen)
   (-1, -1)
 
-proc atRecordingEnd(sess: var TuiTestSession): bool =
-  ## The top bar reads `tick: N / N`: the debugger is at the recording's end.
+var recordingEnd = -1
+  ## The recording's last tick, read from the opening note's `extent <a>..<b>`
+  ## (`tui_session.describe`). The top bar's `tick: N / N` this file read
+  ## before 2026-11-29 went with the session header.
+
+proc extentEnd(sess: var TuiTestSession): int =
   discard sess.drainOutput(200)
-  for r in 0 ..< 2:
-    let t = sess.text(r)
-    let at = t.find("tick: ")
-    if at >= 0:
-      let parts = t[at + 6 .. ^1].split(' ')
-      if parts.len >= 3 and parts[1] == "/" and parts[0] == parts[2]:
-        return true
-  false
+  let t = sess.text(Rows - 1)
+  let at = t.find("extent ")
+  let dots = if at < 0: -1 else: t.find("..", at)
+  if dots < 0: return -1
+  var digits = ""
+  var i = dots + 2
+  while i < t.len and t[i] in Digits:
+    digits.add t[i]
+    inc i
+  if digits.len == 0: -1 else: parseInt(digits)
+
+proc atRecordingEnd(sess: var TuiTestSession): bool =
+  ## The status line's location is at the recording's last tick: the
+  ## debugger is at the recording's end.
+  discard sess.drainOutput(200)
+  recordingEnd > 0 and locationTick(sess.text(Rows - 1)) == recordingEnd
 
 proc screenHas(sess: var TuiTestSession; needle: string): bool =
   ## Whether `needle` is drawn, waiting up to ten seconds for the frame.
@@ -122,6 +135,9 @@ suite "PLAT-64 on a real terminal":
       .envSet("CODETRACER_KEYBINDINGS", state / "keybindings.json")
       .spawn()
     settleOnDebugger(sess, Cols, Rows)
+    recordingEnd = sess.extentEnd()
+    checkpoint("recording ends at tick " & $recordingEnd)
+    ck recordingEnd > 0
     let start = sess.settled
     ck start > 0
     sess.send(CtrlAltJ)

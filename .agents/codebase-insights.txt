@@ -8853,9 +8853,6 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - `CT_SCENARIO_APP_LOG=<file>` makes the Playwright binding append the main
   process's output and the renderer's console to a file; it is the quickest
   way to see why a desktop scenario's press did nothing.
-||||||| parent of f6df0c7ca (feat(vscode): the Low Level Code panel and Nim compile-time tracing)
-||||||| parent of 651ca907b (feat(vscode): the Low Level Code panel and Nim compile-time tracing)
-||||||| parent of b900c2395 (wip)
 
 
 ## VS Code: Low Level Code panel and Nim tracing (2026-11-29)
@@ -8863,3 +8860,9 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - The generated-C follower (GCL-D28: the listing re-shown at each Nim stop) lives per front-end: desktop `ui/generated_code.followStopWithGeneratedC`, VS Code `vscode_host.followStopWithGeneratedC`. The VS Code host reads recording files through Node's fs (the path, else `<trace>/files/<path>`), not the DAP `source` request.
 - VS Code steps by instruction only through the extension's own commands (`ct-vscode.stepOverInstruction` …, bound to F10/F11/Shift+F10 when `activeWebviewPanelId == 'codetracer.lowLevelCode'`): `workbench.action.debug.stepOver` sends DAP `next` with a granularity only while VS Code's own Disassembly view is focused. The replay's `capabilities` event (sent before every stop) reaches the host's store through the adapter tracker, so `supportsSteppingGranularity` is known without the initialize response.
 - The extension traces Nim compile-time code itself (`src/nimTrace.ts`: nimsuggest `--v3 --stdin`), with the query and the reading of its answer from the shared `NimTracingVM` through `ctHostNimTraceBegin/Settle`.
+
+## The TUI has no session header (2026-11-29)
+- The user removed the `[ct] | trace: … | tick: … [PAUSED]` strip from the top bar's right end (no other front-end has it; CodeTracer-TUI §3.3.1 now records the removal). `views/header.nim` keeps only the cell-width rule (`textCells` / `fitCells`) because ~45 views import it; `HeaderModel`, `ExecutionStatus`, `TuiApp.replayStatus` and `runtime.statusWhileMoving` are gone. Older insights above that mention the badge, `[PAUSED]` or the header tick describe the removed strip.
+- What the desktop shows is drawn where it draws it, on the status line (`views/status_bar`): `stable: <operation>` while a move is in flight (`TuiApp.busyOperation`, set by `main.nim`'s `moveStarting` from `runtime.operationWhileMoving`, cleared when the stop is drawn) and the location `<path>:<line>#<tick>` at the row's right end (`app.location & "#" & $app.tick`, Debug mode only). Its directories yield to the note; its floor (file:line#tick) is kept even over the note's last words (`locationCells`).
+- Pty suites read the tick through `tests/real_terminal/screen_tick.locationTick` (last `:<line>#<tick>` on a row or screen). The recording's last tick is no longer on screen: read the opening note's `extent <a>..<b>` (`tui_session.describe`) instead.
+- The terminal scenario binding's `replay-idle` = a status-line location, no `stable: ` and `screenQuiet` — the desktop binding's `!busy && .location-path`. `ct_tui_screen.readTopBar` reads the session tabs to the row's end and the active one by its bold cells; one session draws no tab (count 1 from the `+`, `active` unreadable).
