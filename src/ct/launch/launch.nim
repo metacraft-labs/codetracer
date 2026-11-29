@@ -10,6 +10,7 @@ import
              replay_backend_env ],
   ../ci/[ ci_commands ],
   ../codetracerconf,
+  ../cli/ct_completion,
   ../review_cli,
   ../review_session,
   ../globals,
@@ -715,3 +716,18 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
       # users source into their shell. The script calls back into
       # ``codetracer ct-complete`` at runtime. See spec §2.7.
       runCtCompletions(conf.ctCompletionsShell)
+    of StartupCommand.completion:
+      # `ct completion <shell>`: clispec's thin completion script, which
+      # asks `ct __complete` for the candidates.  The description's closed
+      # value set has already refused any other shell name; reaching the
+      # refusal below means the description and `ctCompletionScript` are out
+      # of step.
+      let (ok, script) = ctCompletionScript(conf.completionShell, "ct")
+      if not ok:
+        stderr.writeLine("ct completion: unsupported shell '" &
+          conf.completionShell & "' (expected one of: " &
+          CtCompletionShells.join(", ") & ")")
+        quit(2)
+      stdout.write(script)
+      stdout.flushFile()
+      quit(QuitSuccess)

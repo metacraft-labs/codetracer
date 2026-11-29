@@ -89,6 +89,19 @@ try:
   when not defined(js):
     let args = commandLineParams()
 
+    # A shell completion script's request, `ct __complete <shell> <words...>`
+    # (the scripts `ct completion <shell>` prints run it on every Tab), is
+    # answered by clispec's engine from ct's command-line description and
+    # ends here, BEFORE the `--ui` prologue and every hand-written dispatch
+    # below.  Those read the words of the line as a command to run: the
+    # prologue would refuse `--ui=bogus` (exit 2) or hand the line to
+    # another front-end, `review`/`agent`/`test`/`shell-session` would run
+    # their own CLIs, and the `record ... --` split would probe the line.
+    # The words of a completion request are a half-typed command line and
+    # must never run anything, so nothing may look at them first.
+    if ctAnswerCompletionRequest(args):
+      quit(QuitSuccess)
+
     # THE `--ui` PROLOGUE, AND IT IS FIRST ON PURPOSE.
     #
     # ui-selection.md §3.1: "the `--ui` decision is taken in the

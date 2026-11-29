@@ -55,6 +55,7 @@ import
   ../codetracerconf,
   ../ui_selection,
   ../version,
+  ../cli/ct_file_types,
   ./path_completion,
   confutils/[ defs, runtime_surface, clispec_config ]
 
@@ -64,7 +65,7 @@ import
 from ./plugin_components import selectedVersionsAt, loadCtrcPins
 from ../../common/plugin_model import CtrcPin
 
-export defs, runtime_surface
+export defs, runtime_surface, ct_file_types
 
 const
   helpDelegateComponentName* = "codetracer-desktop"
@@ -95,35 +96,9 @@ const
 # surface bridge from M6 does the heavy lifting).
 # ---------------------------------------------------------------------------
 
-const
-  recordFileTypes* = [
-      ".py", ".rb", ".js", ".mjs", ".ts", ".php", ".ex", ".exs", ".erl",
-      ".hrl", ".sh", ".bash", ".zsh", ".nim", ".nims", ".nr", ".wasm",
-      ".sol", ".masm", ".sw", ".move", ".cairo", ".circom", ".leo",
-      ".tolk", ".ak", ".cdc"
-    ]
-    ## The extensions `ct record` (and `ct run`, which records first --
-    ## src/ct/trace/run.nim `runWithRestart`) actually dispatches to a
-    ## recorder for.  This is the *same* list as the `record` / `run`
-    ## lines of `resources/codetracer-desktop-capabilities`, and both are
-    ## checked against the core's own tables
-    ## (`src/ct/utilities/language_detection.nim`'s `LANGS` +
-    ## `src/ct/trace/recorder_dispatch.nim`) by
-    ## `just test-desktop-capabilities`.  Keeping the two in sync matters
-    ## because the capability file drives the launcher's *routing* while
-    ## this list drives the launcher's *help screen and completion*
-    ## (spec §2.6 `ct-describe-commands` / `ct-complete`): a file type
-    ## that routes but never completes is just as wrong as one that
-    ## completes but never routes.
-
-  recordTestFileTypes* = [".py"]
-    ## `ct record-test` is narrower than `ct record`: for a
-    ## materialized-trace language only the Python arm exists
-    ## (src/ct/trace/record.nim, `recordTest`), every other one falls
-    ## through to "currently `ct record-test` not supported for this
-    ## db-based language" and exits 1.  Non-materialized languages are
-    ## handled by the separate commercial rr-backend component, which
-    ## declares its own `record-test` file types.
+# The file types of `record`, `run`, `record-test` and `review` live in
+# `cli/ct_file_types.nim` (imported and re-exported above), which the
+# completers of ct's command-line description share with this module.
 
 func uiSelectionFlag(): RuntimeFlag =
   ## PLAT-1's `--ui`, as a flag of the help surface.
@@ -223,7 +198,7 @@ func augmentSelfCommand(cmd: var RuntimeCommand) =
       cmd.description =
         "Review a diff with its recorded executions (collect, inspect, open)"
     if cmd.fileTypes.len == 0:
-      cmd.fileTypes = @[".json"]
+      cmd.fileTypes = @reviewFileTypes
   of "import":
     if cmd.description.len == 0:
       cmd.description = "Import a previously exported trace archive"
@@ -290,6 +265,13 @@ const describeIgnoredCommands* = [
     "ct-help",
     "ct-complete",
     "ct-completions",
+    # The desktop's own `completion <shell>` (clispec's completion scripts,
+    # which call back into `ct __complete`).  The launcher answers `ct
+    # completion` itself, routing it to `ct-completions`, so advertising the
+    # desktop's command through this protocol would list a command the
+    # launcher never routes here.  It is reached by running the desktop
+    # binary directly, and listed by that binary's own `--help`.
+    "completion",
     # Implementation-detail subcommands: useful for the desktop app
     # internals or tests, not user-facing.
     "electron",

@@ -4,6 +4,7 @@ import
   confutils/clispec_config,
   confutils/shell_completion,
   cli/logging,
+  cli/ct_completion,
   globals
 
 # TODO check if the values with special characters
@@ -156,6 +157,11 @@ type
     # sources or installs into their shell. The generated script calls
     # back into ``codetracer ct-complete`` at runtime (see spec §2.7).
     `ct-completions`,
+
+    # ``ct completion <shell>``: clispec's thin completion script for the
+    # shell, which calls back into ``ct __complete`` (answered by clispec's
+    # engine over ct's description; see ``ctAnswerCompletionRequest``).
+    completion,
 
 type
   # the following TODOs are for changes in confutils
@@ -667,6 +673,10 @@ type
     of StartUpCommand.`ct-completions`:
       ctCompletionsShell*: string
 
+    # ``completion <shell>``: one of ``CtCompletionShells``.
+    of StartUpCommand.completion:
+      completionShell*: string
+
 
 # ─── ct's command line as a clispec description (CS-M10) ────────────────────
 #
@@ -993,6 +1003,9 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
   of CtCliCommand.`ctCompletions`:
     result = CodetracerConf(cmd: StartUpCommand.`ct-completions`)
     result.ctCompletionsShell = c.`ctCompletions`.ctCompletionsShell
+  of CtCliCommand.`completion`:
+    result = CodetracerConf(cmd: StartUpCommand.completion)
+    result.completionShell = c.`completion`.completionShell
   result.cwd = c.cwd
   result.envFiles = c.envFiles
   result.env0Files = c.env0Files
@@ -1656,8 +1669,45 @@ func ctCliOptions*(version: string): CliOptions =
   ## The options ct parses its command line with (`version` is the text
   ## `--version` prints).  Exported for the CS-M10 surface test, which asks
   ## the description in-process which help a line requests.
-  CliOptions(program: CtProgram, versionText: version, usageExitCode: 1,
-             disableCompletionEntry: true)
+  ##
+  ## clispec's completion entry is on: `ct __complete <shell> <words...>`,
+  ## the request every script `ct completion <shell>` prints makes, is
+  ## answered by clispec's engine from this description (see
+  ## `ctAnswerCompletionRequest`, which `codetracer.nim` calls before any of
+  ## its own dispatch).
+  CliOptions(program: CtProgram, versionText: version, usageExitCode: 1)
+
+proc ctAnswerCompletionRequest*(argv: openArray[string]): bool {.
+    raises: [].} =
+  ## Answers a shell completion script's request, `ct __complete <shell>
+  ## <words...>` (`argv` without the program name; clispec's protocol, see
+  ## its `clispec/completion` module): writes clispec's answer for ct's
+  ## description to stdout and returns true.  False, with nothing written,
+  ## when `argv` is not such a request.
+  ##
+  ## The answer is the one `CtCli.load` gives through `CliCompletionRequest`
+  ## before it reads anything else, so the request reads no environment
+  ## variable, no configuration and no other word of the line.  The caller
+  ## exits 0 after a true return and must run nothing else: the request
+  ## asks only what could come next, never for a command to run.  An
+  ## unknown shell or a malformed request gets an empty answer, as
+  ## clispec's engine gives it.
+  let options = ctCliOptions("")
+  if not cliIsCompletionRequest(argv, options):
+    return false
+  try:
+    discard CtCli.load(argv, CliSources(), options)
+  except CliCompletionRequest as e:
+    try:
+      stdout.write e.text
+      stdout.flushFile()
+    except IOError:
+      discard
+  except CatchableError:
+    # `load` answers a completion request before anything else and raises
+    # nothing but the request then; anything else is still no command run.
+    discard
+  true
 
 func ctHelpGrammar(): CliGrammar =
   ## The grammar ct's help screens are rendered from: the description's,
@@ -1731,6 +1781,17 @@ proc load*(T: typedesc[CodetracerConf]; cmdLine = commandLineParams();
   try:
     result = toCodetracerConf(CtCli.load(cmdLine, sources, options))
     restError = ctApplyConfutilsRest(result, cmdLine)
+  except CliCompletionRequest as e:
+    # `ct __complete ...` reaching the loader (`codetracer.nim` answers it
+    # first, through `ctAnswerCompletionRequest`; this keeps the loader's
+    # own answer the same for any other caller): the answer as clispec
+    # wrote it, and nothing else runs.
+    try:
+      stdout.write e.text
+      stdout.flushFile()
+    except IOError:
+      discard
+    quit QuitSuccess
   except CliVersionRequest as e:
     try:
       stdout.write e.text & "\n" & CtReset
