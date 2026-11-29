@@ -2767,8 +2767,10 @@ proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
     sessionVM = vms.mirror.session
     sessionVM.store.claimLocalsLoading()
     # The panes that run on the page jump through the page's connection,
-    # as its toolbar does (`ReplayDataStore.navigationBackend`).
-    sessionVM.store.navigationBackend = realBackend
+    # as its toolbar does (`ReplayDataStore.navigationBackend`), and the
+    # low-level code the page shows is loaded over it at each stop
+    # (`MirrorSession.useDirectBackend`).
+    vms.mirror.useDirectBackend(realBackend)
   else:
     vms.debuggerSession = newDebuggerSession(realBackend)
     sessionVM = vms.debuggerSession.session

@@ -24,11 +24,14 @@
 import std/json
 
 import isonim/core/[async_compat, owner]
+import isonim/viewmodel  # `StopLoader.dispose`
 
 import ../backend/backend_service
 import ../collab/runtime_role
 import ../collab/[codec, session_core, types as collab_types]
 import ../session_vm
+from ../sdk/stop_loader import StopLoader, createStopLoader, follow,
+  MirrorLoadedPanes
 import ../viewmodels/[debug_controls_vm, action_sink, calltrace_vm, state_vm,
                       event_log_vm, terminal_output_vm, scratchpad_vm,
                       trace_log_vm, flow_vm, point_list_vm,
@@ -67,6 +70,9 @@ type
       ## gutter click, before the replay's first stop creates the server's
       ## session. Sent to the first session it follows (`switchTo`), after its
       ## subscription, whose snapshot would otherwise replace them.
+    directLoads*: StopLoader
+      ## The loader of the panes this mirror keeps itself, over its own
+      ## connection (`useDirectBackend`); nil until a host gives it one.
     disposeRoot: proc()
 
 proc inertBackend*(): BackendService =
@@ -272,7 +278,7 @@ proc hostedPageRelays*(vm, action: string): bool =
     (vm == "state" and action in ["toggleHistory", "loadMore"]) or
     (vm == "requestPanel" and action != "jumpToHandler")
 
-const HostedPageOwnedSignals = ["fileTree."]
+const HostedPageOwnedSignals = ["fileTree.", "lowLevelCode."]
   ## The ViewModels whose state a `ct host` page produces itself, and which
   ## the server's session therefore must not overwrite in the page's mirror.
   ##
@@ -288,6 +294,13 @@ const HostedPageOwnedSignals = ["fileTree."]
   ## extension host loads the tree into the primary
   ## (`vscode_host.setSourceFiles`) and its webviews take it from there —
   ## which is why the exception is this page's, not the subscriber's.
+  ##
+  ## THE LOW-LEVEL CODE IS THE PAGE'S. The page shows the pane, paints the
+  ## generated C listing into it (`ui/generated_code`) and loads the stop's
+  ## machine code over its own connection (`useDirectBackend`); the server's
+  ## session never sees the pane shown and holds an empty listing, which a
+  ## snapshot would otherwise paint over the page's. The VS Code host is the
+  ## other way round again: its webviews draw the host's listing.
   ##
   ## A ViewModel joins this list when the page produces its state and the
   ## server's session does not, and leaves it when the server's session is
@@ -330,6 +343,28 @@ proc createHostedPageMirror*(
                       relays = hostedPageRelays,
                       localOwners = HostedPageOwnedSignals)
 
+proc useDirectBackend*(m: MirrorSession; backend: BackendService) =
+  ## Give this mirror its side's own connection to the replay — a `ct host`
+  ## page's — for what runs on this side and the answers only it keeps
+  ## (`ReplayDataStore.navigationBackend`).
+  ##
+  ## THE LOW-LEVEL CODE IS LOADED HERE. A `ct host` page owns its ViewModel
+  ## (`HostedPageOwnedSignals`): the pane is shown, and given a generated-code
+  ## listing, on this side only. The
+  ## server's session never sees the pane shown, so its stop loader never
+  ## asked for the stop's machine code, and View Disassembly in the browser
+  ## read "No low-level code at this position." while the desktop showed it.
+  ## A loader of this mirror's own (`stop_loader.MirrorLoadedPanes`) asks at
+  ## each stop the primary's batches bring, over `backend`, exactly as a
+  ## page-owned session's loader does.
+  if m.isNil or m.session.isNil or backend.isNil:
+    return
+  m.session.store.navigationBackend = backend
+  if m.directLoads.isNil:
+    m.directLoads = createStopLoader(m.session, MirrorLoadedPanes,
+                                     direct = true)
+    m.directLoads.follow()
+
 proc rememberViewport(m: MirrorSession; args: JsonNode) =
   ## Keep `args` as the pane's last report, for the next primary `switchTo`
   ## follows. A report that names no pane is not one the primary can apply.
@@ -364,6 +399,9 @@ proc dispose*(m: MirrorSession) =
   if m.isNil:
     return
   m.channel.close()
+  if not m.directLoads.isNil:
+    m.directLoads.dispose()
+    m.directLoads = nil
   if not m.disposeRoot.isNil:
     m.disposeRoot()
     m.disposeRoot = nil

@@ -342,10 +342,10 @@ src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/
 # harness that digests those bytes owes a re-grade.
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	d1a2a215a9f74c50d465925aaa14ad2fbc674db88c4dfa5e4a2e24ea222ef97e	56cdbd4c9464bfaca1ae50c4d121048090e46d9579bb8f87e5827c9aa234bd30
 src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d13be1dd89481b28b8f77215445c36d1d26c3095a7783a06622fd9b41ee779eb	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
-src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui_js.nim	57bbd403705a30bfd9e8d84a7d435613b5288467e35e2177a487e6d951062c3a	e363ec7f79ab6b0a315b5b9b37b0a0a3f3ddcd04dcd9284d1b1ee97fd851bb31
-src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/ui_js.nim	82eac79b5d82ff1bb597d0d89a9a36c59ae8a577079145dc5dde3100e46d0800	e363ec7f79ab6b0a315b5b9b37b0a0a3f3ddcd04dcd9284d1b1ee97fd851bb31
-src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/ui_js.nim	4528ed56f9567b4736e575bd0ed2725773aead94c7cf743a51fb775a9b82e4b7	e363ec7f79ab6b0a315b5b9b37b0a0a3f3ddcd04dcd9284d1b1ee97fd851bb31
-src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/ui_js.nim	51863fbcf9e53876058a64172292ea68bd99af4127bf07ecbdeebb1a68e40658	e363ec7f79ab6b0a315b5b9b37b0a0a3f3ddcd04dcd9284d1b1ee97fd851bb31
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui_js.nim	57bbd403705a30bfd9e8d84a7d435613b5288467e35e2177a487e6d951062c3a	e96c7b07f48087e7a728c0638c8af0146d010fc48fbb2111782630fa5a0aaece
+src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/ui_js.nim	82eac79b5d82ff1bb597d0d89a9a36c59ae8a577079145dc5dde3100e46d0800	e96c7b07f48087e7a728c0638c8af0146d010fc48fbb2111782630fa5a0aaece
+src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/ui_js.nim	4528ed56f9567b4736e575bd0ed2725773aead94c7cf743a51fb775a9b82e4b7	e96c7b07f48087e7a728c0638c8af0146d010fc48fbb2111782630fa5a0aaece
+src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/ui_js.nim	51863fbcf9e53876058a64172292ea68bd99af4127bf07ecbdeebb1a68e40658	e96c7b07f48087e7a728c0638c8af0146d010fc48fbb2111782630fa5a0aaece
 # The pointer suite waits for the state it reads (`test(tui,gpui): the pointer suite and the plat47
 # capture wait for the state they read`); the Agent Harbor worktree session fix (a7cf578ecb6), the
 # flow walk's worker report (382a437dfb0) and the scenario lanes' stage limit (66ba50a203e) moved
@@ -844,9 +844,9 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/fronten
 # 186829bac7e (ci: run the image-diff consumers against a library change) moved the justfile; plat17-wasm owes a re-grade.
 # The stop loader retries a failed flow when a move is reported at the stop it is already at
 # (stop_loader.nim, replay_data_store.nim stopReported, test_stop_loader.nim), unledgered.
-src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
+src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	b2232a3726b21a6b0792b8aa3535bbc5aa683c8fdd365744d68e67f29cb0cc8d
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	5ae3b32a7f7e2e0d7ebe7de7ff9a4e02f1cc5a8a9b44440fdd321fa6a47ea2db	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	b2232a3726b21a6b0792b8aa3535bbc5aa683c8fdd365744d68e67f29cb0cc8d
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/views/list_scrubber_dom.nim	586759be9758b374ae9cd35e26cf90484f399fef18d5816aee1bead2bd489413	60af71d936d4487f76b3ffa4e1f702db0dcb87fb0ddd9b2caf3bb2f8eaf88533
 # ci/lib/test-lane-files.sh moved again: the ct-providers lane lists
 # src/ct_test/ct_test_collects_own_unittest_test.nim; these three re-grades stay owed.
@@ -882,7 +882,7 @@ src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/v
 # dap_backend.nim, stop_loader.nim, test_stop_loader.nim), unledgered.
 src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	32de153acb3979afe1b72f85835434f87730a0b0c065aaaa74b6569145f37867	0720264b91fafb84a68ba5858bbd551b7ed443ed6c1e945c9604129d8893314f
 src/frontend/tui/tests/plat42-surface-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	32de153acb3979afe1b72f85835434f87730a0b0c065aaaa74b6569145f37867	0720264b91fafb84a68ba5858bbd551b7ed443ed6c1e945c9604129d8893314f
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	df815fc62c63992153687b124a64b0db4a76da78a48f1a4444917aad8cb7b44a	7de63828dd2a1b4f69593d327c45a3d3022bd5d59b7377dc88f55dd2897b0847
+src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	df815fc62c63992153687b124a64b0db4a76da78a48f1a4444917aad8cb7b44a	b2232a3726b21a6b0792b8aa3535bbc5aa683c8fdd365744d68e67f29cb0cc8d
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	32de153acb3979afe1b72f85835434f87730a0b0c065aaaa74b6569145f37867	0720264b91fafb84a68ba5858bbd551b7ed443ed6c1e945c9604129d8893314f
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_stop_loader.nim	9c08ee088cd9ef63cb4e3dab0cbab4c3ccf180052a061ca5e781ef0a770bca00	6981677664494c0031fa40c0286a4e9724a1ba9658fd8a5cbdd0f4d499a30d2e
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/dap.nim	04c62b2afc836d3cd871970f23f169119f6fdf53216469d8a9a7aebb44ab31c8	46dcf9297ac8962871b95b4463c0f92a97fcdaf95bd2f86b5ed0c358b46ce657
@@ -1082,3 +1082,4 @@ src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/t
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat72_screen_reader_pty.nim	438b8efea78634feab40d8976fd9b73f1185d5b484db20757c9020e7f059ee82	55bae92e0aef0aceb3962d3f301c3a45906a45c83925b733a2998c46d38429d6
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat68b_pty.nim	0796e4064699d72f4844da74a9072c8429a2773430e0cf64a8bfed6eca1cad0b	e7b2f927329011bd8d00aa65608f39a511ec0616dd659df80b33f0fcb488b7d9
 src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/tests/replay-idle-means-the-stop-is-shown.yaml	34b4c6156310f25cbdbdff07f16c84563259095e55695564cf1657500df645f4	50b6ae3a2e041a627b0845aafa018416f7c6f5b308d6465247a52990005bf210
+src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/viewmodels/low_level_code_vm.nim	b9e6b19b88d08c4bf0c471ea1509ea4fd3e2d0c742f647371cd8057db317ff62	ef260bb4c66eef5d2dc76668890ccdcf7b2547042d4e8cce11f97d57ad3a1edd
