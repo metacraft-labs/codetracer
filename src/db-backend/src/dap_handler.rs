@@ -7672,6 +7672,45 @@ impl Handler {
         })
     }
 
+    /// The one frame of a stop that no recorded call encloses: the current
+    /// step's location (`stack_trace`'s fallback).
+    fn frame_at_current_step(&mut self) -> Result<dap_types::StackFrame, Box<dyn Error>> {
+        let location = self.replay.load_location(&mut self.expr_loader)?;
+        let recorded_column = self
+            .reader
+            .step(self.step_id)
+            .and_then(|step| step.column.map(|c| c.0))
+            .unwrap_or(1);
+        let (frame_path, frame_line, frame_column) =
+            self.apply_sourcemap_translation(&location.path, location.line, recorded_column);
+        Ok(dap_types::StackFrame {
+            id: 0,
+            name: if location.function_name.is_empty() || location.function_name == "<unknown>" {
+                "<top level>".to_string()
+            } else {
+                location.function_name
+            },
+            source: Some(dap_types::Source {
+                name: Some("".to_string()),
+                path: Some(frame_path),
+                source_reference: None,
+                adapter_data: None,
+                checksums: None,
+                origin: None,
+                presentation_hint: None,
+                sources: None,
+            }),
+            line: if frame_line >= 0 { frame_line } else { 0 },
+            column: frame_column,
+            end_line: None,
+            end_column: None,
+            instruction_pointer_reference: None,
+            module_id: None,
+            presentation_hint: None,
+            can_restart: None,
+        })
+    }
+
     /// Apply Source Map V3 translation to a recorded `(path, line, column)`.
     ///
     /// Returns the original-source coordinates when a sourcemap is
@@ -7854,14 +7893,24 @@ impl Handler {
 
                 stack_frames
             } else {
-                self.calltrace
+                let frames = self
+                    .calltrace
                     .load_callstack(self.step_id, &*self.reader)
                     .iter()
                     .map(|call_record| {
                         // expanded children count not relevant in raw callstack
                         self.produce_stack_frame(call_record)
                     })
-                    .collect::<Result<Vec<_>, _>>()?
+                    .collect::<Result<Vec<_>, _>>()?;
+                if frames.is_empty() && self.reader.step(self.step_id).is_some() {
+                    // A step outside every recorded call (a Nim `static:`
+                    // block's trace, code before a trace's first call): one
+                    // frame at the step, so a DAP client still draws the
+                    // stop (VS Code shows none for an empty stack).
+                    vec![self.frame_at_current_step()?]
+                } else {
+                    frames
+                }
             }
         } else {
             vec![]
