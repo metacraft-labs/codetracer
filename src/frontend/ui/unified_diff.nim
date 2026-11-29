@@ -53,6 +53,7 @@ import
   ui_imports, session_viewmodels
 
 import std/strformat
+import ../viewmodel/page_lifetime
 import isonim/core/signals
 import git_cli
 import flow_line_styles
@@ -130,7 +131,7 @@ proc ensureUnifiedDiffVM*(self: UnifiedDiffComponent): VCSVM =
     return nil
   if unifiedDiffVMInstances.hasKey(self.scopedKey()):
     return unifiedDiffVMInstances[self.scopedKey()]
-  result = createVCSVM()
+  result = createPageLived(proc(): VCSVM = createVCSVM())
   unifiedDiffVMInstances[self.scopedKey()] = result
 
 proc ensureSourceCache(self: UnifiedDiffComponent): SourceTextCache =

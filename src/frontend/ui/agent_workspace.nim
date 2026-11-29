@@ -25,6 +25,7 @@ import
   std/[strformat, jsconsole]
 
 import std/json
+import ../viewmodel/page_lifetime
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
 import ../viewmodel/store/replay_data_store
 from ../viewmodel/store/types as vmtypes import
@@ -177,7 +178,7 @@ proc ensureAgentWorkspaceVM(self: AgentWorkspaceComponent): AgentWorkspaceVM =
     else: nil
   if store.isNil:
     return nil
-  result = createAgentWorkspaceVM(store)
+  result = createPageLived(proc(): AgentWorkspaceVM = createAgentWorkspaceVM(store))
   agentWorkspaceVMInstances[key] = result
 
 proc initAgentWorkspaceVMWithStore*(store: ReplayDataStore) =
