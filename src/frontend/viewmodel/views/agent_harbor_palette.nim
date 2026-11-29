@@ -369,12 +369,20 @@ const
 type
   PieGround* = enum
     ## The grounds a pie sits on: the window (the caption bar, a tab
-    ## strip), a panel, the active tab, a selected row, and a menu.
+    ## strip), a panel, the active tab, a selected row, a menu, and a
+    ## band.
     pgWindow = "window"
     pgPanel = "panel"
     pgActiveTab = "active-tab"
     pgSelectedRow = "selected-row"
     pgMenu = "menu"
+    pgBand = "band"
+      ## The Initiatives panel's banded rows (`.ah-initiative-row` on an
+      ## even row, `agent_harbor.styl`): `by-mode(surface/primary/
+      ## secondary-hover, surface/base/card)`. In Dark that is the hover
+      ## surface, a band lighter than the panel (the card is darker and
+      ## reads as a hole); in Light the band is the card, the menu's ground,
+      ## so the pie story's menu band stands for it there (`Menu / Band`).
 
   PieInks* = object
     ## The inks of one pie on one ground, as `#rrggbb`: the wedge and the
@@ -391,6 +399,7 @@ proc pieGroundColour*(p: AhPalette; ground: PieGround): string =
   of pgActiveTab: p.activeTab
   of pgSelectedRow: p.activeRow
   of pgMenu: p.menu
+  of pgBand: (if p.mode == dmDark: p.hover else: p.menu)
 
 proc tabPieGround*(active: bool): PieGround =
   ## The ground a tab's pie sits on in every host: the active tab's fill,

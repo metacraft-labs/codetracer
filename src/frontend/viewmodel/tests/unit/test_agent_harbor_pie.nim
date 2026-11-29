@@ -109,6 +109,43 @@ suite "the pie's inks hold the floors":
     check inks.wedge != p.iconWarning
     check ratio(inks.wedge, p.activeTab) >= 3.3
 
+  test "the band ground: Dark's hover surface, Light's card":
+    # The Initiatives panel's banded rows (`agent_harbor.styl`,
+    # `.ah-initiative-row:nth-child(even)`): `by-mode(surface/primary/
+    # secondary-hover, surface/base/card)`, from the design tokens.
+    let d = ahPalette(dmDark)
+    let l = ahPalette(dmLight)
+    check d.pieGroundColour(pgBand) ==
+      DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][dmDark]
+    check d.pieGroundColour(pgBand) == "#333333"
+    check d.pieGroundColour(pgBand) == d.hover
+    check l.pieGroundColour(pgBand) ==
+      DesignTokenHex[dtColorsUiSurfaceBaseCard][dmLight]
+    check l.pieGroundColour(pgBand) == l.pieGroundColour(pgMenu)
+    # In Dark it is a ground no other has; in Light it is the menu's, so it
+    # takes the menu's inks.
+    for other in PieGround:
+      if other != pgBand:
+        check d.pieGroundColour(other) != d.pieGroundColour(pgBand)
+    for role in PieRole:
+      check l.pieInks(role, pgBand).wedge == l.pieInks(role, pgMenu).wedge
+    # The inks on it, both modes (the every-ground tests hold them to the
+    # floors; these lines say what they are).
+    for p in [d, l]:
+      let g = p.pieGroundColour(pgBand)
+      var line = ""
+      for role in PieRole:
+        let ink = p.pieInks(role, pgBand).wedge
+        line.add " " & $role & " " & ink & " " & formatFloat(ratio(ink, g), ffDecimal, 2) & ":1"
+      echo "    ", p.mode, " band ", g, ":", line
+    # The story shows it: a band of its own in Dark, the menu's band in
+    # Light, titled with both, as Dark's active tab and selected row are.
+    check bandShown(pgBand, dmDark)
+    check not bandShown(pgBand, dmLight)
+    check bandOf(pgBand, dmDark).grounds == @[pgBand]
+    check bandOf(pgBand, dmLight).grounds == @[pgMenu, pgBand]
+    check bandOf(pgBand, dmLight).bandTitle == "Menu / Band"
+
   test "a mix is per sRGB channel, rounded":
     check mixInk("#000000", "#ffffff", 50) == "#808080"
     check mixInk("#102030", "#102030", 55) == "#102030"
@@ -268,9 +305,11 @@ suite "the pie's shapes":
         if "ah-pie-title-dark" in cls: dark = c.children[0].text
         if "ah-pie-title-light" in cls: light = c.children[0].text
       titles.add (band.attributes["data-ah-pie-ground"], dark, light)
-    check titles.len == 5
+    check titles.len == 6
     check ("active-tab", "Active tab / Selected row", "Active tab") in titles
     check ("selected-row", "Active tab / Selected row", "Selected row") in titles
+    check ("menu", "Menu", "Menu / Band") in titles
+    check ("band", "Band", "Menu / Band") in titles
     # The selected row's band is shown in Light only; Dark's active-tab band
     # stands for it.
     check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #c8c2b5)\n" in PieInksSheet
@@ -377,12 +416,15 @@ suite "the wedge's spelling":
 suite "the story's data":
   test "each distinct ground once per theme, named by every ground it is":
     let dark = pieStoryBands("every-state", dmDark)
-    check dark.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgMenu]
+    check dark.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgMenu, pgBand]
     check dark[2].grounds == @[pgActiveTab, pgSelectedRow]
     check dark[2].bandTitle == "Active tab / Selected row"
+    check dark[4].bandTitle == "Band"
     let light = pieStoryBands("every-state", dmLight)
-    check light.len == ord(high(PieGround)) + 1
+    check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgSelectedRow, pgMenu]
     check light[3].bandTitle == "Selected row"
+    check light[4].grounds == @[pgMenu, pgBand]
+    check light[4].bandTitle == "Menu / Band"
     for mode in [dmDark, dmLight]:
       var colours: seq[string]
       for band in pieStoryBands("every-state", mode):
@@ -396,22 +438,28 @@ suite "the story's data":
                                             "failed/blocked", "idle", "ended/done"]
 
   test "every role at each share and unknown, on every ground":
-    let bands = pieStoryBands("every-state", dmLight)
-    check bands.len == ord(high(PieGround)) + 1
-    for i, band in bands:
-      check band.ground == PieGround(i)
-      var roles: seq[PieRole]
-      for row in band.rows:
-        roles.add row.role
-        check row.pies.len == PieStoryColumns.len
-        for k, share in [0, 16, 50, 84, 100]:
-          check row.pies[k].known
-          check row.pies[k].percent == share
-          check row.pies[k].role == row.role
-        check not row.pies[^1].known
-        check row.pies[^1].label ==
-          attentionWord(PieStoryStates[roles.len - 1]) & ", progress unknown"
-      for role in PieRole: check role in roles
+    # Every ground is in a band in both modes: its own, or the band of an
+    # earlier ground of its colour (Dark's selected row, Light's band).
+    for mode in [dmDark, dmLight]:
+      let bands = pieStoryBands("every-state", mode)
+      var covered: seq[PieGround]
+      for band in bands: covered.add band.grounds
+      var every: seq[PieGround]
+      for ground in PieGround: every.add ground
+      check covered == every
+      for band in bands:
+        var roles: seq[PieRole]
+        for row in band.rows:
+          roles.add row.role
+          check row.pies.len == PieStoryColumns.len
+          for k, share in [0, 16, 50, 84, 100]:
+            check row.pies[k].known
+            check row.pies[k].percent == share
+            check row.pies[k].role == row.role
+          check not row.pies[^1].known
+          check row.pies[^1].label ==
+            attentionWord(PieStoryStates[roles.len - 1]) & ", progress unknown"
+        for role in PieRole: check role in roles
 
   test "the web's grid is the one GPUI and the terminal draw":
     # The stylesheet states the story's columns in rem (px / 16); a width

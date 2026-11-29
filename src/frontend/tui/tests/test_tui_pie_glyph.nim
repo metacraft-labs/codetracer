@@ -134,10 +134,14 @@ suite "a drawn pie":
       check n.attr("pie-fraction") == "50%"
       check n.attr("pie-label") == "failed, 25 of 50 steps, 50%"
 
-  test "Light draws all five grounds, each its own band":
+  test "Light draws five bands, the menu's standing for the band ground":
     var c = newAhCanvas(45, 56, ahPalette(dmLight))
     c.drawPieStory("every-state", 0, 0, 45, 56)
-    check c.root.all("pie-ground").filterIt(it.attr("pie").len == 0).len == 5
+    let bands = c.root.all("pie-ground").filterIt(it.attr("pie").len == 0)
+    check bands.len == 5
+    # Light's band ground is the card, the menu's: one band, titled with both.
+    check bands[4].attr("pie-ground") == "menu"
+    check cellsText(c.grid, bands[4].row, 1, 11) == "Menu / Band"
     # The rows name D2's words, cut nowhere in 45 cells.
     let rows = c.root.all("pie-row")
     check cellsText(c.grid, rows[1].row, 1, 15) == "running/working"
@@ -146,11 +150,14 @@ suite "a drawn pie":
     var c = newAhCanvas(45, 56, ahPalette(dmDark))
     c.drawPieStory("every-state", 0, 0, 45, 56)
     let bands = c.root.all("pie-ground").filterIt(it.attr("pie").len == 0)
-    # Dark: the active tab and the selected row share a ground, one band.
-    check bands.len == 4
-    check bands.mapIt(it.attr("pie-ground")) == @["window", "panel", "active-tab", "menu"]
+    # Dark: the active tab and the selected row share a ground, one band;
+    # the band ground (#333333) has its own.
+    check bands.len == 5
+    check bands.mapIt(it.attr("pie-ground")) ==
+      @["window", "panel", "active-tab", "menu", "band"]
     check cellsText(c.grid, bands[2].row, 1, 25) == "Active tab / Selected row"
-    check c.root.all("pie").len == 4 * 6 * 6 + 3 * 6
+    check cellsText(c.grid, bands[4].row, 1, 4) == "Band"
+    check c.root.all("pie").len == 5 * 6 * 6 + 3 * 6
     # The 84 % column of the first band's first row: ◕ in the warning ink.
     let row = bands[0].all("pie-row")[0]
     let pies = row.all("pie")

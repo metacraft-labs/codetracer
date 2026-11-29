@@ -32,7 +32,7 @@
  idle            ○  ◔   ◑   ◕     ●      ◌
  ended/done      ○  ◔   ◑   ◕     ●      ◌
                                              
- Menu
+ Menu / Band
  needs input     ○  ◔   ◑   ◕     ●      ◌
  running/working ○  ◔   ◑   ◕     ●      ◌
  queued          ○  ◔   ◑   ◕     ●      ◌
