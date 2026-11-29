@@ -77,6 +77,20 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Clone codetracer-pm sibling
+        # The vm-unit lane runner refuses to start without the specification
+        # checkout when its lane holds suites that read it, even under
+        # `--file` for one that does not (run 46217297492). Not a build input
+        # and not in `repro.lock`, so cloned at its mainline `latest`, as
+        # viewmodel-tests.yml does.
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-pm
+          ref: latest
+          path: ${{ github.workspace }}/../codetracer-pm
+          gh-token: ${{ steps.ci_token.outputs.token }}
+          submodules: 'false'
+
       - name: Install Nix
         uses: ./.github/actions/setup-nix
         with:
