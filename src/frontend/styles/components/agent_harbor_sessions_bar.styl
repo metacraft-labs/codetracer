@@ -1,0 +1,121 @@
+// The Agent Harbor sessions bar (isonim_agent_harbor_sessions_bar_view.nim):
+// the session tabs on the bar's line -- in the caption bar beside the omnibox,
+// or in the status line after its own words -- and, when they wrap, on extra
+// rows above the caption bar's controls or below the status line.
+//
+// The tabs are the caption strip's (`.ah-tab-strip .session-tab.ah-tab`,
+// agent_harbor.styl): the line and each row are tab strips. Their widths are
+// what the view's fit assumes: a tab on the line between its narrowest and
+// its widest (10rem to 12rem), a tab on a row at most its widest, the `+N`
+// chip 3rem, and 0.25rem between neighbours (the tab's own margin).
+
+// The `+N` chip in the bar: a fixed width, so the room the fit keeps for it
+// is the room it takes whatever its count.
+.ah-tab-strip .ah-tab-overflow-count.ah-sb-chip
+  flex: 0 0 3rem
+  width: 3rem
+  padding: 0
+  justify-content: center
+
+// The extra rows: a band of tab strips, one per row, each the band's width
+// less its inset. Empty, the band takes no height but keeps its width, which
+// is what the rows are fitted to.
+.ah-sb-rows
+  display: block
+
+  &:not([data-ah-sb-rows="0"])
+    padding: 0.25rem 0
+
+  > .ah-sb-row
+    order: 0
+    flex: none
+    height: 1.75rem
+    margin-left: 0
+    padding: 0 0.25rem
+    align-items: center
+    z-index: auto
+    -webkit-app-region: no-drag
+
+// At the bottom the `+N` menu opens upward, into the window, rather than
+// below the bar, past the window's edge.
+.ah-sb-menu-up > .session-tab-overflow-menu
+  top: auto
+  bottom: calc(100% + 0.375rem)
+
+// ---------------------------------------------------------------------------
+// The frame stories (`mountAgentHarborSessionsBar`): a whole window with an
+// empty body. The caption bar is fixed at the window's top and the status
+// line at its bottom, as in the app; the rows band sits beyond each, so the
+// caption bar moves down by the top rows' height and the status line up by
+// the bottom rows' height. The frame measures both bands
+// (`--ah-sb-top-rows`, `--ah-sb-bottom-rows`) and the bars' extents
+// (`--ah-sb-top-height`, `--status-bar-height`), and the body keeps the room
+// between them.
+// ---------------------------------------------------------------------------
+
+.ah-sb-frame
+  height: 100vh
+  display: flex
+  flex-direction: column
+  overflow: hidden
+
+  #menu
+    top: unquote("var(--ah-sb-top-rows, 0px)")
+
+  // The status line's own words keep their width; the bar's line takes what
+  // they leave (the bottom strip, empty here, takes none of it).
+  #status #status-base
+    bottom: unquote("var(--ah-sb-bottom-rows, 0px)")
+
+    > #auto-hide-bottom-strip
+      flex: 0 0 auto
+
+    > .ah-sb-line
+      order: 0
+      flex: 1 1 0
+      min-width: 0
+      height: auto
+      // A tab's height (1.625rem) even when its tabs are on the rows and it
+      // holds nothing: the line keeps its place in the status line, as the
+      // top bar's line does in its row.
+      min-height: 1.625rem
+      margin-left: 0
+      align-self: center
+      z-index: auto
+      -webkit-app-region: no-drag
+
+.ah-sb-top > .ah-sb-rows
+  position: fixed
+  top: 0
+  left: 0
+  right: 0
+  z-index: 20
+  background-color: colors-ui-surface-primary-default
+
+.ah-sb-frame > footer > .ah-sb-rows
+  position: fixed
+  bottom: 0
+  left: 0
+  right: 0
+  z-index: 100
+  background-color: colors-ui-surface-primary-default
+
+.ah-sb-body
+  flex: 1 1 0
+  min-height: 0
+  display: flex
+  margin-top: unquote("var(--ah-sb-top-height, var(--caption-bar-height))")
+  margin-bottom: unquote("var(--status-bar-height, 2rem)")
+  background: colors-ui-surface-base-canvas
+
+// Under `panel`: the docked session list on the window's left.
+.ah-sb-dock
+  flex: 0 0 18rem
+  min-width: 0
+  display: flex
+  flex-direction: column
+  background: colors-ui-surface-base-panel
+
+  > *
+    flex: 1 1 auto
+    min-height: 0
