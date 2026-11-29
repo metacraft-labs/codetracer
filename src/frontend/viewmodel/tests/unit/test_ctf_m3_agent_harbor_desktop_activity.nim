@@ -19,6 +19,22 @@
 ## drawn as a new line; another window's follow of the same session never
 ## reaches this one; closing the tab stops the follow in the main process.
 ##
+## The keys and presses (the terminal's rule, `headless_app/
+## agent_harbor_activity_input`): the element the window mounts the activity
+## in carries the `sessionActivity` scope, so a key pressed with the focus on
+## one of its lines resolves in the activity's own table first and the
+## window's after it, as the desktop's one key listener resolves it (the
+## desktop's router: the CUA base, the desktop's delivery); an activity key
+## runs on the timeline, a window key is left to the window; a press on a
+## line that opens, routed as the page's pointer listener routes it, opens
+## it.
+##
+## A second stand-in, justified: the scope path is read off the mock DOM by
+## `scopeChainOf` below, which walks the ancestors' `data-scope-kind` /
+## `data-scope-id` exactly as the desktop's reader does
+## (`viewmodel/input/dom_pointer.scopeChainOf`, JavaScript only: it reads a
+## browser node). The Playwright spec presses the keys in the real window.
+##
 ## One stand-in, justified: the follower's messages are written by this test
 ## in the shapes `node_follower` posts (`host_messages`), because the
 ## follower runs only on Node against a server. The follower itself is
@@ -36,7 +52,11 @@ import nim_agents_isonim_viewmodels/agent_harbor/host_fed_source
 
 import ../../host/agent_harbor_hub
 import ../../views/isonim_agent_harbor_session_activity_view
-import ../../../headless_app/agent_harbor_timelines
+import ../../keymap/[base_keymaps, context_keys, keymap_router, scope_path,
+                     editing_keymap]
+import ../../input/element_press
+import ../../../../common/key_names
+import ../../../headless_app/[agent_harbor_timelines, agent_harbor_activity_input]
 
 const
   Session = "5e551011-0000-4000-8000-0000000000d1"
@@ -231,3 +251,126 @@ suite "CTF-M3: the desktop tab's activity, through the window's IPC-fed source":
     check desktop.followerUnfollows.len == 1
     check desktop.followerUnfollows.len == 1 and
       desktop.followerUnfollows[0] == desktop.followerFollows[0]
+
+# --- The keys and presses ------------------------------------------------
+
+let
+  deskRouter = initKeymapRouter(bkCua, KeyDelivery(frontEnd: feDesktop,
+    platform: hostPlatform(), keyProtocol: kpNative))
+  ## The desktop's router, as `ui/key_router` makes it (no user rows).
+  replayFacts = SessionFacts(product: pmDebug, replayLoaded: true,
+                             editor: EditorFacts(readOnly: true, mode: emInsert))
+    ## A window with a recording loaded.
+
+proc reads(): seq[string] =
+  ## A history whose reads fold into a group, a line that opens.
+  @[event(1, %*{"type": "status", "status": "running"}),
+    event(2, %*{"type": "user_input", "content": "Add jitter to the upload client."}),
+    event(3, %*{"type": "file_read", "path": "src/upload/client.py"}),
+    event(4, %*{"type": "file_read", "path": "src/upload/retry.py"}),
+    event(5, %*{"type": "file_read", "path": "src/upload/backoff.py"}),
+    event(6, %*{"type": "user_input", "content": "Then run the retry tests."})]
+
+proc scopeChainOf(node: MockNode): ScopePath =
+  ## The scope path the desktop reads with the focus on `node`: the window,
+  ## then each ancestor's `data-scope-kind` / `data-scope-id`, outermost
+  ## first (`dom_pointer.scopeChainOf`'s walk, over the mock DOM).
+  var reversed: seq[ScopeElement]
+  var n = node
+  while not n.isNil:
+    let kind = n.attributes.getOrDefault(ScopeKindAttribute, "")
+    if kind.len > 0:
+      reversed.add elementOfAttributes(kind,
+        n.attributes.getOrDefault(ScopeIdAttribute, ""))
+    n = n.parent
+  result = @[element(ekWindow, "window")]
+  for i in countdown(reversed.high, 0): result.add reversed[i]
+
+proc withShownActivity(body: proc(vm: SessionTimelineVM; host: MockNode)) =
+  ## An opened tab's timeline with its history delivered, mounted in an
+  ## element the window stamped, as `ui/agent_harbor_sessions` mounts it.
+  let desktop = newDesktop()
+  createRoot proc(disposeRoot: proc()) =
+    let strip = newSessionTabStripVM(desktop.source, tabs = tsOpenedOnly)
+    let timelines = newOpenedTimelines(desktop.source,
+      proc(id: string) = desktop.source.unfollowSession(id))
+    strip.load()
+    discard strip.openSession(Session)
+    discard timelines.sync(strip)
+    let follow = desktop.followerFollows[0].follow
+    desktop.post(sessionMessage(hmSessionCount, follow, text = $reads().len))
+    for data in reads():
+      desktop.post(sessionMessage(hmFrame, follow, data = data))
+    let vm = timelines.timelineOf(Session)
+    let r = MockRenderer()
+    let host = r.createElement("div")
+    r.stampActivityKeyScope(host)
+    r.appendChild(host, vm.render)
+    body(vm, host)
+    timelines.clear()
+    strip.dispose()
+    disposeRoot()
+
+proc carrying(n: MockNode; operation: string): seq[MockNode] =
+  ## Every element under `n` that carries `operation` for a press.
+  if n.attributes.getOrDefault(OperationAttribute, "") == operation: result.add n
+  for child in n.children: result.add child.carrying(operation)
+
+suite "CTF-M3: the desktop tab's activity takes the keys and presses":
+  test "the focus on a line is the activity's scope":
+    var path: ScopePath
+    withShownActivity proc(vm: SessionTimelineVM; host: MockNode) =
+      path = scopeChainOf(host.lines[0])
+    check path == activityScopePath()
+    check path == @[element(ekWindow, "window"), pane(SessionActivityScope)]
+
+  test "an activity key resolves in its table and runs on the timeline":
+    var operation = ""
+    var ran = false
+    var before, after = ""
+    withShownActivity proc(vm: SessionTimelineVM; host: MockNode) =
+      var router = deskRouter
+      let path = scopeChainOf(host.lines[0])
+      before = vm.focus.val
+      let res = router.route(SessionFacts(), path, nmNormal, "Down", 0)
+      operation = res.operation
+      ran = vm.runActivityKey(res)
+      after = vm.focus.val
+    check operation == "session-activity.focus-next"
+    check ran
+    check after.len > 0
+    check after != before
+
+  test "a window key is left to the window":
+    var operation = ""
+    var ran = true
+    withShownActivity proc(vm: SessionTimelineVM; host: MockNode) =
+      var router = deskRouter
+      let res = router.route(replayFacts, scopeChainOf(host.lines[0]),
+                             nmNormal, normalizeChord("Ctrl+Shift+P"), 0)
+      checkpoint describeResolution(res)
+      operation = res.operation
+      ran = vm.runActivityKey(res)
+    check operation == "palette.open-commands"
+    check not ran
+
+  test "a press on a line that opens opens it":
+    var carried = 0
+    var operation = ""
+    var ran = false
+    var opened = false
+    withShownActivity proc(vm: SessionTimelineVM; host: MockNode) =
+      let toggles = host.carrying(ActivityToggleOperation)
+      carried = toggles.len
+      if toggles.len == 0: return
+      let line = toggles[0]
+      let target = line.attributes.getOrDefault(PressTargetAttribute, "")
+      let outcome = resolveElementPress(routerResolver(deskRouter, SessionFacts()),
+        scopeChainOf(line), ButtonElementKind, ActivityToggleOperation, {}, "Click")
+      operation = outcome.operation
+      ran = vm.runActivityPressOf(outcome.operation, target)
+      opened = vm.lines.anyIt(it.id == target and it.expanded)
+    check carried > 0
+    check operation == ActivityToggleOperation
+    check ran
+    check opened

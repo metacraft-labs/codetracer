@@ -16,6 +16,16 @@
 ## draws the bar. Desktop only: the web front-end has no main process to
 ## follow a server for it.
 ##
+## The activity takes the keys and presses by the terminal's rule
+## (`headless_app/agent_harbor_activity_input`): its element is the
+## `sessionActivity` scope, so a key pressed with the focus in it resolves
+## in the window's one key listener (`ui/key_router`) through the activity's
+## own table first and the window's after it, and the activity's operations
+## run on the shown timeline; a press on one of its elements is resolved by
+## the page's pointer listener and runs on the element's target. Showing a
+## session's tab gives its activity the focus. The wheel is the browser's
+## own scrolling of the list.
+##
 ## The session view carries `data-ah-*` facts (`surface`, `session-title`,
 ## `session-fact` with `session-value`, `session-note`), as the GPUI
 ## window's does, and the activity its lines' facts (`data-ah-line`, ...),
@@ -35,6 +45,12 @@ import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
 import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records,
                         agent_harbor_timelines, agent_harbor_words]
 import ../viewmodel/views/isonim_agent_harbor_session_activity_view
+import ../viewmodel/keymap/editing_keymap
+import ../viewmodel/input/[dom_pointer, dom_pane_presses]
+import ../headless_app/agent_harbor_activity_input
+import isonim/web/web_renderer
+from ./key_router import registerHostOperation
+from ../stories/dom_activity_presses import copyToClipboard
 
 export agent_harbor_tab_records
 
@@ -58,6 +74,8 @@ var
     ## The timeline the activity element shows (nil for none).
   unmount: proc() = nil
     ## Disposes the mounted activity view's root.
+  focusPending = false
+    ## A session's tab was shown: its activity takes the focus once drawn.
 
 proc agentHarborStrip*(): SessionTabStripVM =
   ## The window's session strip; nil until the main process names a server.
@@ -106,13 +124,32 @@ proc childOf(host: isonim_dom.Element; id, class: string): isonim_dom.Element =
   isonim_dom.setAttribute(result, cstring"class", cstring class)
   discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(result))
 
+proc shownTimeline(): SessionTimelineVM =
+  ## The shown session's timeline; nil while none is shown or made.
+  if shown.len == 0 or timelines.isNil: nil else: timelines.timelineOf(shown)
+
+proc focusElement(e: isonim_dom.Element) {.importjs: "#.focus({preventScroll: true})".}
+
+proc focusActivity(activity: isonim_dom.Element) =
+  ## Gives the shown activity the focus, once, after its tab was shown: the
+  ## keys then resolve in the activity's scope. The activity's own element
+  ## takes it (its lines are drawn only once the timeline has loaded, and a
+  ## focus given then would come too late).
+  if not focusPending: return
+  focusPending = false
+  focusElement(activity)
+
 proc drawActivity(host: isonim_dom.Element) =
   ## Mounts the shown session's timeline in the activity element, once per
   ## timeline: the view keeps itself up to date, and its scroll place, while
   ## it stays mounted. A session whose timeline is not made yet shows none.
   let activity = host.childOf(AgentHarborSessionActivityId,
                               "agent-harbor-session-activity")
-  let timeline = if shown.len == 0: nil else: timelines.timelineOf(shown)
+  # The focus inside it is the activity's key scope, and it can take the
+  # focus itself (not in the Tab order).
+  WebRenderer().stampActivityKeyScope(activity)
+  isonim_dom.setAttribute(activity, cstring"tabindex", cstring"-1")
+  let timeline = shownTimeline()
   if timeline == mounted: return
   if not unmount.isNil:
     unmount()
@@ -134,6 +171,9 @@ proc drawSessionView() =
     isonim_dom.setAttribute(host, cstring"hidden", cstring"")
     return
   isonim_dom.removeAttribute(host, cstring"hidden")
+  # Only now: the browser gives no focus inside a hidden element.
+  host.childOf(AgentHarborSessionActivityId,
+               "agent-harbor-session-activity").focusActivity()
   # The desktop window draws the session's activity beneath its facts.
   let view = sessionViewOf(strip, shown,
     serverNote = (if feed.isNil: "" else: agentHarborServerNote(feed.label)),
@@ -176,9 +216,29 @@ proc changed() =
   drawSessionView()
   if not redraw.isNil: redraw()
 
+proc routeActivityInput() =
+  ## The activity's operations, run on the shown timeline: a key's, which
+  ## the window's key listener resolves in the activity's scope
+  ## (`registerHostOperation`), and a press's, which the page's pointer
+  ## listener resolves (`registerElementOperation`), on the pressed
+  ## element's target.
+  for operation in ActivityOperations:
+    closureScope:
+      let op = operation
+      registerHostOperation(op, proc() =
+        discard shownTimeline().runActivityKey(
+          EditingResolution(kind: erOperation, operation: op)))
+  for operation in ActivityPressOperations:
+    closureScope:
+      let op = operation
+      registerElementOperation(op, proc(p: ElementPress): bool =
+        shownTimeline().runActivityPressOf(op,
+          readerOf(p.element)(PressTargetAttribute), copyToClipboard))
+
 proc startAgentHarborSessions*(onChange: proc()) =
   ## Starts the window's feed once; `onChange` redraws the caption bar.
   if not feed.isNil: return
+  routeActivityInput()
   redraw = onChange
   feed = newAgentHarborWindowFeed(mainProcessIpc())
   feed.start(proc(source: AgentHarborDataSource) =
@@ -201,6 +261,7 @@ proc showAgentSession*(id: string) =
   ## Shows opened session `id`'s tab in place of the panes.
   if strip.isNil: return
   shown = id
+  focusPending = true
   discard strip.activate(id)
   changed()
 

@@ -14,6 +14,8 @@
  *   - beneath the facts, the tab shows the session's activity, followed by
  *     the main process for that window: the Agent Activity view's lines,
  *     each with its facts (`data-ah-line`, `data-ah-text`);
+ *   - the activity takes the keys while its tab is shown, its own table
+ *     first and the window's after it (Down moves the focused line);
  *   - a session created on the server while the window is open joins the
  *     list from its lifecycle frame;
  *   - choosing the recording's tab shows the recording again, the session's
@@ -180,6 +182,32 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       expect(firstLine).not.toBeNull();
       expect(firstLine!.y).toBeGreaterThan(facts!.y);
       await ctPage.screenshot({ path: testInfo.outputPath("3-tab.png") });
+
+      // The keys, by the terminal's rule: the shown tab's activity has the
+      // focus, so a key resolves in the activity's own table first and the
+      // window's after it. Down moves the focused line; the window's palette
+      // key still reaches the window from there (asked of the live router
+      // where the focus is, user rows included).
+      // Where the focus is, said if the keys miss.
+      const focusIsIn = await ctPage.evaluate(() => {
+        const e = document.activeElement;
+        return e ? `${e.tagName}#${e.id}.${e.className}` : "none";
+      });
+      expect(focusIsIn, "the activity has the focus").toContain("agent-harbor-session-activity");
+      const focused = ctPage.locator(`${activity} [data-ah-line][data-ah-focused="true"]`);
+      const before = (await focused.count()) > 0 ? await focused.first().getAttribute("data-ah-line") : null;
+      await ctPage.keyboard.press("ArrowDown");
+      await expect(focused).toHaveCount(1);
+      expect(await focused.getAttribute("data-ah-line")).not.toBe(before);
+      const chordHere = (operation: string) =>
+        ctPage.evaluate((op) => (window as any).__CODETRACER_TEST__.chordForOperation(op) as string, operation);
+      expect(await chordHere("session-activity.focus-next")).toBe("Down");
+      expect(await chordHere("palette.open-commands")).not.toBe("");
+
+      // A press is not checked here: the server's probe sessions fail at
+      // start and draw no line that opens, no Copy and no chip. The press is
+      // covered by the desktop's unit test over invented events
+      // (test_ctf_m3_agent_harbor_desktop_activity).
 
       await server.create("Migrate the CI runners to the ephemeral fleet");
       await expect(ctPage.locator(item)).toHaveText("2 Agent Harbor sessions", { timeout: 30_000 });
