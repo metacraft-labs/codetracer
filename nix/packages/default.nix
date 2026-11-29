@@ -215,6 +215,50 @@
           echo '{}' > "$ISONIM_STAGE/isonim/build/tailwind-styles.json"
       '';
 
+      # Shell completion for `ct` in Bash, Zsh and Fish, installed under
+      # `$out/share` where Nix-managed shells find a profile's completions
+      # with no setup: bash-completion and fish through `XDG_DATA_DIRS`
+      # (`<dir>/bash-completion/completions/ct`,
+      # `<dir>/fish/vendor_completions.d/ct.fish`), zsh through `fpath`
+      # (`share/zsh/site-functions/_ct`, which NixOS's
+      # `programs.zsh.enableCompletion` and Home Manager put on it). nixpkgs'
+      # documented pattern: https://nixos.org/manual/nixpkgs/stable/#installshellfiles
+      #
+      # The scripts are printed by the `ct` just installed (`ct completion
+      # <shell>`), so they always match it. They are thin: each asks
+      # `ct __complete` for the candidates on every Tab and holds no knowledge
+      # of the command line itself, so they never go stale when the commands
+      # change. `ct completion` only prints; it reads no configuration and
+      # writes nothing, so it runs in the build sandbox (HOME is
+      # /homeless-shelter).
+      #
+      # This runs after `fixupPhase` (the package's `postPhases`), so it runs
+      # the wrapper `postFixup` wrote: the unwrapped binary loads openssl and
+      # the other libraries the wrapper puts on `LD_LIBRARY_PATH` at start-up
+      # and cannot start without them. Each script is written to a file and
+      # checked before it is installed, so a failing or empty
+      # `ct completion` fails the build instead of installing an empty
+      # script. `--name ct` for Bash: `--cmd ct` alone
+      # names the file `ct.bash`, and the unsuffixed name is the one
+      # bash-completion's on-demand loader looks for first. A cross build
+      # cannot run the host's `ct` and installs no completion.
+      #
+      # `codetracer-host` copies this package's tree, so it carries the same
+      # files. Requires `installShellFiles` in `nativeBuildInputs`.
+      ctShellCompletionInstall = pkgs.lib.optionalString (stdenv.buildPlatform.canExecute stdenv.hostPlatform) ''
+        for shell in bash zsh fish; do
+          "$out/bin/ct" completion "$shell" > "$TMPDIR/ct-completion.$shell"
+          grep -q __complete "$TMPDIR/ct-completion.$shell" || {
+            echo "ct completion $shell printed no script that calls ct __complete" >&2
+            exit 1
+          }
+        done
+        installShellCompletion --cmd ct \
+          --bash --name ct "$TMPDIR/ct-completion.bash" \
+          --zsh "$TMPDIR/ct-completion.zsh" \
+          --fish "$TMPDIR/ct-completion.fish"
+      '';
+
       # The ``--path:`` flags that make those staged sources importable, as one
       # space-separated string a call site can drop in front of its own flags.
       #
@@ -2207,6 +2251,7 @@
             runtimeDeps
             node-modules-derivation
             makeWrapper
+            installShellFiles
           ];
           buildInputs = [
             cargo-stylus
@@ -2402,6 +2447,13 @@
               } \
               --set CODETRACER_PREFIX ${runtimeDeps.outPath}
           '';
+
+          # After `fixupPhase`, so it runs the wrapper `postFixup` wrote. A
+          # phase of its own rather than more of `postFixup`:
+          # `ci/test/packaged-nim-tracing.nix` replays `postFixup` over a
+          # stub `ct` and must get the wrapper and nothing else.
+          postPhases = [ "installCtShellCompletionPhase" ];
+          installCtShellCompletionPhase = ctShellCompletionInstall;
 
         };
 
