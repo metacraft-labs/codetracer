@@ -2519,11 +2519,11 @@
             # fails here and not at link time.
             export CT_TREE_SITTER_LIB_DIR=${pkgs.tree-sitter}/lib
 
-            # The grammar archive.  `libs/` carries ten tree-sitter grammars as
+            # The grammar archive.  `libs/` carries eleven tree-sitter grammars as
             # submodules, so this needs `?submodules=1` on the flake ref -- the
             # same requirement `nix build '.?submodules=1#codetracer'` already
             # has.  The script fails by name on a missing one rather than
-            # archiving nine of ten.
+            # archiving ten of eleven.
             bash scripts/build-tui-grammars.sh
 
             # Read the resolved flags rather than recomputing them, exactly as

@@ -8756,3 +8756,14 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - `Ctrl+K G C` / `Ctrl+K G D` are View Generated C Source / View Disassembly in the shared CUA keymap (CUA-Keymap.md §3.7).
 - The compile-time (VM) traces nimsuggest writes (`traceExpand`, `tracestatic`) record a value only on the step that assigns it, no call arguments and no call for the macro itself; StepValues must carry every visible value (trace-events.md §"The rule"). The variables and call-trace beats of `tour/nim-compile-time-debugging` wait on that codetracer-nim fix. Pass `--nimcache:<dir>` to a hand-run nimsuggest: its default `~/.cache/nim/main_d` is shared by every `main.nim` on the machine.
 - The Electron renderer runs with Node integration, so `process.versions.node` is defined there: `ci/lib/web-core-build.sh` hands the WebAssembly core an undefined `process` (Emscripten 4.0.21's ASSERTIONS-time check refused the renderer and left the desktop's Variables, Call Trace and Event Log empty). `build-once`'s hermetic PATH links the core with the `emcc` `uses:` provisions (4.0.21), not the dev shell's.
+- 2026-11-29 (TUI TOML highlighting): tree-sitter-toml lexes a string's body
+  and a key's dots inside HIDDEN rules, so a `string` node's only visible
+  children are its quotes; the generic `leafFacts` walk colours `"` and `"`
+  and leaves the text plain. `highlighter.tomlByteSpans` walks TOML by node
+  (cursor declared locally, since isonim-tui keeps its cursor API private).
+  Lock files are picked by NAME (`lexical.GrammarFileNames` /
+  `LexerFileNames`): `.lock` is TOML for Cargo/Poetry/uv/PDM, JSON for
+  flake/Composer/Pipfile, and neither for Yarn/Bundler. A mirror copied from
+  another one keeps `isonim-tui/build/grammars/libisonim_tui_grammars.a` as a
+  symlink into the SOURCE mirror's archive, which turns
+  test_tui_build_prerequisites red after a grammar is added; repoint it.

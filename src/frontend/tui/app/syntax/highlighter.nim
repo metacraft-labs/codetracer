@@ -6,7 +6,7 @@
 ## `SourceVM` through `app/views/source_pane.nim`.
 ##
 ## app/syntax/highlighter.nim — CTUI-5. Token spans for one revision of one
-## file, over the ten tree-sitter grammars this repository vendors, with a
+## file, over the eleven tree-sitter grammars this repository vendors, with a
 ## lexical fallback and a do-nothing floor.
 ##
 ## ## THREE TIERS, AND CTUI-5's SENTENCE DESCRIBES TWO OF THEM
@@ -19,11 +19,14 @@
 ## two:
 ##
 ##   1. **A vendored tree-sitter grammar** — `.nim`, `.ak`, `.cairo`, `.cdc`,
-##      `.circom`, `.leo`, `.masm`, `.move`, `.sw`, `.tolk`. Parsed, and the
-##      leaves' node types mapped onto `TokenClass`.
+##      `.circom`, `.leo`, `.masm`, `.move`, `.sw`, `.tolk`, and `.toml` (with
+##      `Cargo.lock` and the other TOML lock files, by name). Parsed, and the
+##      leaves' node types mapped onto `TokenClass` — TOML by its own walk
+##      (`tomlByteSpans`), because its strings and keys are not leaves.
 ##   2. **No grammar, but a tokenizer of the desktop's** — `.py`, `.rs`,
 ##      `.nr`, `.c`, `.h`, `.cpp`, `.go`, `.js`, `.ts`, `.java`, `.rb`, `.sh`,
-##      `.json`, `.yaml`. This is the "lexical fallback", and since PLAT-47 it
+##      `.json`, `.yaml`, `.md`, `.ini` (`lexical.LexerExtensions` has the
+##      whole list). This is the "lexical fallback", and since PLAT-47 it
 ##      is not an approximation: each language is lexed by the Monaco
 ##      tokenizer the desktop colours it with (Tier 2 below). It matters
 ##      because **neither fixture in this campaign's corpus has a grammar** —
@@ -157,10 +160,9 @@ type
 #
 # `isonim_tui/syntax/treesitter_ffi` declares `tree_sitter_nim` and
 # `tree_sitter_aiken` privately and exposes only `nimLanguage()` /
-# `aikenLanguage()`. The other eight symbols are in the SAME archive —
-# `scripts/build-tui-grammars.sh` says so in its own header: "Building the
-# archive from `libs/` ... gives the CTUI-5 highlighter eight more languages
-# than isonim-tui has" — so they are declared here rather than upstream.
+# `aikenLanguage()`. The other nine symbols are in the SAME archive —
+# `scripts/build-tui-grammars.sh` builds it from every `libs/tree-sitter-*`
+# submodule — so they are declared here rather than upstream.
 # ---------------------------------------------------------------------------
 
 proc tree_sitter_cairo(): ptr TSLanguage {.importc.}
@@ -171,6 +173,7 @@ proc tree_sitter_masm(): ptr TSLanguage {.importc.}
 proc tree_sitter_move_on_aptos(): ptr TSLanguage {.importc.}
 proc tree_sitter_sway(): ptr TSLanguage {.importc.}
 proc tree_sitter_tolk(): ptr TSLanguage {.importc.}
+proc tree_sitter_toml(): ptr TSLanguage {.importc.}
 
 proc languageFor*(grammar: GrammarId): Language =
   ## The `TSLanguage*` handle for a grammar. `giNone` never reaches here — the
@@ -191,6 +194,7 @@ proc languageFor*(grammar: GrammarId): Language =
   of giMoveOnAptos: Language(raw: tree_sitter_move_on_aptos())
   of giSway: Language(raw: tree_sitter_sway())
   of giTolk: Language(raw: tree_sitter_tolk())
+  of giToml: Language(raw: tree_sitter_toml())
 
 proc modeForPath*(path: string): HighlightMode =
   ## Which of the three tiers in this module's header `path` lands in.
@@ -327,6 +331,172 @@ func mergeSpans(spans: seq[SyntaxSpan]): seq[SyntaxSpan] =
 # Tier 1: tree-sitter
 # ---------------------------------------------------------------------------
 
+type
+  ByteSpan = object
+    ## One classified run of the parsed text, in bytes of the joined window.
+    startByte, endByte: int
+    class: TokenClass
+
+# The cursor half of the tree-sitter API, which `isonim_tui`'s FFI keeps
+# private (it exposes only the whole-tree `leafFacts` walk). The TOML walk
+# below needs a walk that can STOP descending, so it declares what it uses.
+type
+  TomlCursor {.importc: "TSTreeCursor", header: "<tree_sitter/api.h>",
+               bycopy.} = object
+
+proc ts_tree_cursor_new(node: TSNode): TomlCursor
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_tree_cursor_delete(self: ptr TomlCursor)
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_tree_cursor_current_node(self: ptr TomlCursor): TSNode
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_tree_cursor_goto_first_child(self: ptr TomlCursor): bool
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_tree_cursor_goto_next_sibling(self: ptr TomlCursor): bool
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_tree_cursor_goto_parent(self: ptr TomlCursor): bool
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_node_type(node: TSNode): cstring
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_node_start_byte(node: TSNode): uint32
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_node_end_byte(node: TSNode): uint32
+  {.importc, header: "<tree_sitter/api.h>".}
+
+proc leafByteSpans(tree: Tree): seq[ByteSpan] =
+  ## The generic walk: every leaf, classified by its node type alone.
+  # `leafFacts` and not `walkLeaves`: the second yields a `Node`, which
+  # carries a copy of the source, so a whole-file walk copied the file once
+  # per leaf — the other half of the sixty-five seconds (isonim-tui's
+  # `leafFacts` header).
+  for leaf in tree.rootNode.leafFacts:
+    let cls = classForNodeType(leaf.nodeType, leaf.isNamed)
+    if cls == tcPlain:
+      continue
+    if leaf.endByte <= leaf.startByte:
+      continue
+    result.add ByteSpan(startByte: leaf.startByte, endByte: leaf.endByte,
+                        class: cls)
+
+# ---------------------------------------------------------------------------
+# TOML
+#
+# The generic leaf walk does not work for TOML, and not as a matter of taste:
+# tree-sitter-toml lexes a string's body and a key's dots inside HIDDEN rules,
+# so a `string` node's only visible children are its two quotes (and any
+# `escape_sequence`), and a leaf walk colours `"` and `"` and leaves the text
+# between them plain. So TOML is classified by NODE, from the top down:
+#
+#   * a table header — `[package]`, `[[package]]`, `[a."b".c]` — is one
+#     `tcMetatag` run, brackets included, as the desktop's Monaco INI
+#     tokenizer scopes a `[section]` (`metatag`; the desktop's diff view opens
+#     `.toml` as INI);
+#   * a key is `tcType`, as the desktop's Monaco YAML tokenizer scopes a
+#     mapping key (`type`) — the INI tokenizer gives keys the default colour,
+#     which on a Cargo manifest is most of the file;
+#   * a string is `tcString` over its whole extent, quotes included, with each
+#     `escape_sequence` `tcStringEscape` (INI's `string` / `string.escape`);
+#   * integers, floats and the four date/time forms are `tcNumber`, `true` and
+#     `false` `tcKeyword` (Monaco's YAML and JSON scope both so);
+#   * `=`, `,`, `.`, `{`, `}` are `tcPunctuation` (`delimiter`), and an
+#     array's `[` / `]` `tcBracket` (`delimiter.bracket`);
+#   * a comment is `tcComment`.
+# ---------------------------------------------------------------------------
+
+type
+  TomlContext = enum
+    tcxValue    ## inside a pair, an array, an inline table, or the document
+    tcxHeader   ## inside a table header, up to its closing bracket
+
+proc nodeTypeOf(n: TSNode): string = $ts_node_type(n)
+
+proc addSpan(spans: var seq[ByteSpan]; s, e: int; cls: TokenClass) =
+  if e > s and cls != tcPlain:
+    spans.add ByteSpan(startByte: s, endByte: e, class: cls)
+
+proc tomlString(c: ptr TomlCursor; cls: TokenClass; spans: var seq[ByteSpan]) =
+  ## The node under `c` (a `string` or `quoted_key`) as `cls`, except its
+  ## escape sequences. Leaves `c` where it found it.
+  let n = ts_tree_cursor_current_node(c)
+  var at = int(ts_node_start_byte(n))
+  let stop = int(ts_node_end_byte(n))
+  if ts_tree_cursor_goto_first_child(c):
+    while true:
+      let child = ts_tree_cursor_current_node(c)
+      if nodeTypeOf(child) == "escape_sequence":
+        let s = int(ts_node_start_byte(child))
+        let e = int(ts_node_end_byte(child))
+        spans.addSpan(at, s, cls)
+        spans.addSpan(s, e, tcStringEscape)
+        at = e
+      if not ts_tree_cursor_goto_next_sibling(c):
+        break
+    discard ts_tree_cursor_goto_parent(c)
+  spans.addSpan(at, stop, cls)
+
+proc tomlVisit(c: ptr TomlCursor; ctx: TomlContext; spans: var seq[ByteSpan])
+
+proc tomlChildren(c: ptr TomlCursor; ctx: TomlContext;
+                  spans: var seq[ByteSpan]) =
+  if ts_tree_cursor_goto_first_child(c):
+    while true:
+      tomlVisit(c, ctx, spans)
+      if not ts_tree_cursor_goto_next_sibling(c):
+        break
+    discard ts_tree_cursor_goto_parent(c)
+
+proc tomlVisit(c: ptr TomlCursor; ctx: TomlContext; spans: var seq[ByteSpan]) =
+  ## Classify the node under `c` and, where it is not one run, its children.
+  ## Leaves `c` where it found it.
+  let n = ts_tree_cursor_current_node(c)
+  let t = nodeTypeOf(n)
+  let s = int(ts_node_start_byte(n))
+  let e = int(ts_node_end_byte(n))
+  let keyClass = if ctx == tcxHeader: tcMetatag else: tcType
+  case t
+  of "comment":
+    spans.addSpan(s, e, tcComment)
+  of "string":
+    tomlString(c, if ctx == tcxHeader: tcMetatag else: tcString, spans)
+  of "quoted_key":
+    tomlString(c, keyClass, spans)
+  of "bare_key":
+    spans.addSpan(s, e, keyClass)
+  of "integer", "float", "local_date", "local_time", "local_date_time",
+     "offset_date_time":
+    spans.addSpan(s, e, tcNumber)
+  of "boolean":
+    spans.addSpan(s, e, tcKeyword)
+  of "table", "table_array_element":
+    # The header is every child up to and including the closing bracket;
+    # the pairs and comments after it are the table's body.
+    if ts_tree_cursor_goto_first_child(c):
+      var inHeader = true
+      while true:
+        let child = ts_tree_cursor_current_node(c)
+        let ct = nodeTypeOf(child)
+        tomlVisit(c, if inHeader: tcxHeader else: tcxValue, spans)
+        if inHeader and (ct == "]" or ct == "]]"):
+          inHeader = false
+        if not ts_tree_cursor_goto_next_sibling(c):
+          break
+      discard ts_tree_cursor_goto_parent(c)
+  of "[", "]", "[[", "]]":
+    spans.addSpan(s, e, if ctx == tcxHeader: tcMetatag else: tcBracket)
+  of "=", ",", ".", "{", "}":
+    spans.addSpan(s, e, if ctx == tcxHeader: tcMetatag else: tcPunctuation)
+  else:
+    # `document`, `pair`, `dotted_key`, `array`, `inline_table`, `ERROR`:
+    # containers, classified by what they hold.
+    tomlChildren(c, ctx, spans)
+
+proc tomlByteSpans(tree: Tree): seq[ByteSpan] =
+  var c = ts_tree_cursor_new(tree.rootNode.raw)
+  try:
+    tomlVisit(addr c, tcxValue, result)
+  finally:
+    ts_tree_cursor_delete(addr c)
+
 proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
     seq[seq[SyntaxSpan]] =
   ## Parse the whole window at once and project each leaf onto its line.
@@ -361,19 +531,14 @@ proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
   var perLine = newSeq[seq[SyntaxSpan]](lines.len)
   for i in 0 ..< lines.len:
     perLine[i] = @[]
-  # `leafFacts` and not `walkLeaves`: the second yields a `Node`, which
-  # carries a copy of the source, so a whole-file walk copied the file once
-  # per leaf — the other half of the sixty-five seconds (isonim-tui's
-  # `leafFacts` header).
-  for leaf in tree.rootNode.leafFacts:
-    let cls = classForNodeType(leaf.nodeType, leaf.isNamed)
-    if cls == tcPlain:
-      continue
-    let s = leaf.startByte
-    let e = leaf.endByte
-    if e <= s:
-      continue
-    # THE LINES THIS LEAF TOUCHES, AND ONLY THEM: a binary search to the line
+  let spans =
+    if grammar == giToml: tomlByteSpans(tree)
+    else: leafByteSpans(tree)
+  for span in spans:
+    let s = span.startByte
+    let e = span.endByte
+    let cls = span.class
+    # THE LINES THIS SPAN TOUCHES, AND ONLY THEM: a binary search to the line
     # holding its first byte, then forward while lines still overlap it. The
     # first spelling walked every line for every leaf — O(leaves x lines),
     # invisible on a forty-line window and sixty-five seconds on a 24,000-line

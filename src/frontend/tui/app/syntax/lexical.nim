@@ -31,8 +31,8 @@ func textChecksum*(lines: seq[string]): uint32
 
 type
   GrammarId* = enum
-    ## Which of the ten vendored grammars a path selects, or neither of the two
-    ## fallbacks.
+    ## Which of the eleven vendored grammars a path selects, or neither of the
+    ## two fallbacks.
     giNone
     giNim
     giAiken
@@ -44,6 +44,7 @@ type
     giMoveOnAptos
     giSway
     giTolk
+    giToml         ## TOML: `.toml`, and the lock files written in it
 
   LexerId* = enum
     ## Which of the desktop's Monaco tokenizers a path selects when no grammar
@@ -62,6 +63,8 @@ type
     lxShell
     lxJson
     lxYaml
+    lxMarkdown
+    lxIni
     lxNim          ## CodeTracer's own Monarch definition, the desktop's Nim
                    ## colouring (the desktop's shared editor; no extension
                    ## selects it here — the terminal has the Nim grammar)
@@ -76,12 +79,22 @@ const GrammarExtensions*: seq[(string, GrammarId)] = @[
   (".masm", giMasm),
   (".move", giMoveOnAptos),
   (".sw", giSway),
-  (".tolk", giTolk)]
-  ## The ten vendored grammars, by the extension each language uses. A `seq` of
-  ## pairs rather than a `case`, so `test_syntax_highlighting_ansi.nim` can
-  ## assert the COUNT of grammars reached — ten, which is the number
+  (".tolk", giTolk),
+  (".toml", giToml)]
+  ## The eleven vendored grammars, by the extension each language uses. A `seq`
+  ## of pairs rather than a `case`, so `test_syntax_highlighting_ansi.nim` can
+  ## assert the COUNT of grammars reached — eleven, which is the number
   ## `scripts/build-tui-grammars.sh` archives — instead of testing whichever
   ## ones somebody remembered.
+
+const GrammarFileNames*: seq[(string, GrammarId)] = @[
+  ("cargo.lock", giToml), ("poetry.lock", giToml), ("uv.lock", giToml),
+  ("pdm.lock", giToml), ("pipfile", giToml)]
+  ## Files a grammar claims by NAME (lowercased), because their extension says
+  ## nothing or says the wrong thing: `.lock` is TOML for Cargo, Poetry, uv
+  ## and PDM, JSON for Nix flakes and Composer (`LexerFileNames`), and
+  ## neither for Yarn or Bundler, so the extension alone cannot pick a
+  ## tokenizer. Consulted before the extension.
 
 const LexerExtensions*: seq[(string, LexerId)] = @[
   (".py", lxPython), (".pyi", lxPython),
@@ -90,14 +103,35 @@ const LexerExtensions*: seq[(string, LexerId)] = @[
   (".cpp", lxCpp), (".cc", lxCpp), (".hpp", lxCpp),
   (".go", lxGo),
   (".js", lxJavaScript), (".mjs", lxJavaScript), (".cjs", lxJavaScript),
-  (".ts", lxTypeScript),
+  (".jsx", lxJavaScript),
+  (".ts", lxTypeScript), (".tsx", lxTypeScript), (".mts", lxTypeScript),
+  (".cts", lxTypeScript),
   (".java", lxJava),
-  (".rb", lxRuby),
+  (".rb", lxRuby), (".gemspec", lxRuby),
   (".sh", lxShell), (".bash", lxShell), (".zsh", lxShell),
   (".json", lxJson),
-  (".yaml", lxYaml), (".yml", lxYaml)]
-  ## TOML is absent on purpose: Monaco has no TOML tokenizer, so the desktop
-  ## draws a `.toml` file plain and so does the terminal.
+  (".yaml", lxYaml), (".yml", lxYaml),
+  (".md", lxMarkdown), (".markdown", lxMarkdown),
+  (".ini", lxIni), (".cfg", lxIni)]
+  ## Every extension here opens in the desktop's editor in the same Monaco
+  ## language (`diff_document.editorLanguageForPath`;
+  ## `test_plat47_monaco_lexers.nim` asserts it). TOML is not here: Monaco has
+  ## no TOML tokenizer, so the terminal parses it with its tree-sitter grammar
+  ## (`GrammarExtensions`) instead.
+
+const LexerFileNames*: seq[(string, LexerId)] = @[
+  ("flake.lock", lxJson), ("composer.lock", lxJson), ("pipfile.lock", lxJson)]
+  ## JSON lock files, by name (lowercased); see `GrammarFileNames`.
+
+func lowerBaseName*(path: string): string =
+  ## The path's last component, lowercased. Both separators, as
+  ## `lowerExtension`.
+  var cut = 0
+  for i in countdown(path.high, 0):
+    if path[i] == '/' or path[i] == '\\':
+      cut = i + 1
+      break
+  path[cut .. ^1].toLowerAscii()
 
 func lowerExtension*(path: string): string =
   ## The path's extension, lowercased, INCLUDING the dot; "" when it has none.
@@ -118,6 +152,10 @@ func lowerExtension*(path: string): string =
 
 proc grammarForPath*(path: string): GrammarId =
   ## Which vendored grammar claims `path`, or `giNone`.
+  let base = lowerBaseName(path)
+  for (name, grammar) in GrammarFileNames:
+    if name == base:
+      return grammar
   let ext = lowerExtension(path)
   if ext.len == 0:
     return giNone
@@ -128,6 +166,10 @@ proc grammarForPath*(path: string): GrammarId =
 
 proc lexerForPath*(path: string): LexerId =
   ## Which lexical fallback claims `path`, or `lxNone`.
+  let base = lowerBaseName(path)
+  for (name, lexer) in LexerFileNames:
+    if name == base:
+      return lexer
   let ext = lowerExtension(path)
   if ext.len == 0:
     return lxNone
@@ -152,9 +194,10 @@ proc lexerForPath*(path: string): LexerId =
 # So every language here is lexed by MONACO'S tokenizer for it: the Monarch
 # definitions themselves, exported from the pinned `monaco-editor` and run by
 # `monarch.nim` (Python, Rust — Noir too, which the desktop's editor opens as
-# Rust —, C and C++, Go, JavaScript, TypeScript, Java, Ruby, shell, YAML), and
-# the JSON language service's scanner, ported (`json_tokens.nim`). TOML has no
-# Monaco tokenizer at all and is drawn plain, as the desktop draws it.
+# Rust —, C and C++, Go, JavaScript, TypeScript, Java, Ruby, shell, YAML,
+# Markdown, INI), and the JSON language service's scanner, ported
+# (`json_tokens.nim`). TOML has no Monaco tokenizer at all: the terminal parses
+# it with its tree-sitter grammar (Tier 1) rather than drawing it plain.
 #
 # A token's colour is the rule the desktop's theme applies to its type
 # (`editor_theme.classForMonacoToken`), and the tokenizer's state runs on from
@@ -183,6 +226,8 @@ func monacoLanguageOf*(lexer: LexerId): string =
   of lxShell: "shell"
   of lxJson: "json"
   of lxYaml: "yaml"
+  of lxMarkdown: "markdown"
+  of lxIni: "ini"
   of lxNim: "nim"
 
 proc initialContext*(lexer: LexerId): string =
