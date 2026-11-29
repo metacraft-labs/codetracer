@@ -16,6 +16,10 @@ retention: { runs: 5, failure-days: 7 }
 applicable:
   # a whole debugging session, the one every front-end renders into a video
   - ../tour/calc-debugging-session.yaml
+  # Nim at three altitudes (the source, the generated C, the machine code),
+  # on an rr and an MCR recording
+  - ../tour/nim-altitude-rr.yaml
+  - ../tour/nim-altitude-mcr.yaml
   # Nim compile-time tracing: a macro from a session on a recording, and the
   # static block from Edit mode (below)
   - ../tracing/trace-macro-at-caret.yaml

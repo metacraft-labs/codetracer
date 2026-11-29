@@ -1,0 +1,113 @@
+scenario: 1
+name: tour/nim-compile-time-debugging
+pack: codetracer
+summary: >-
+  Debugging Nim code that runs while the compiler builds the program. The
+  window opens on a trace of the program's `static:` block, whose `echo` is
+  in the event log. A shortcut traces the `defineCounters` macro call under
+  the caret, and its compile-time run opens in a session of its own: we step
+  through the macro's loop, read its variables, step into the compile-time
+  helper it calls and see both in the call trace, and jump from the lines the
+  macro printed in the event log to the moment it printed them. The same
+  session on every front-end.
+
+stage:
+  - use: nim-project
+    with: { program: nim_compile_time_demo/main.nim, static-line: 21 }
+  - use: open-recording
+    with: { width: 200, height: 50, panes: "call-trace,event-log,variables", layout: split }
+
+# Every input is followed by a wait on what it does, so no input waits for the
+# window to go quiet first (`settle: false`); see tour/calc-debugging-session.
+steps:
+  - beat: open
+    narration: { text: "This Nim program does part of its work while it is being compiled. Here is a recording of its static block, the code the compiler runs at compile time.", voice: narrator }
+    caption: { text: "A trace of the static block in main.nim" }
+    steps:
+      - wait: { until: replay-idle, timeout: 120s }
+      - wait: { until: editor.loaded, timeout: 60s }
+      - expect: { at: session-strip, count: 1 }
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-within(21, 23)" }, timeout: 60s }
+      - wait: { until: event-log.loaded, timeout: 60s }
+      - capture: { name: static-block-open }
+
+  - beat: static-echo
+    narration: { text: "What the static block printed at compile time is in the event log, and one click goes to the moment it was printed.", voice: narrator }
+    caption: { text: "The static block's echo, in the event log" }
+    steps:
+      - wait: { until: { at: event-log, assert: 'has-output("compiling the demo")' }, timeout: 30s }
+      - click: { at: 'event-log/event[#1]', pace: thoughtful }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(23)" }, timeout: 60s }
+      - wait: { until: { at: variables, assert: 'value-of("greeting", "compiling the demo")' }, timeout: 60s }
+        dwell: 1500ms
+
+  - beat: trace-macro
+    narration: { text: "Now the macro. With the caret on its call, one shortcut traces what the compiler does when it expands it.", voice: narrator }
+    caption: { text: "Trace the defineCounters macro under the caret" }
+    steps:
+      - click: { at: 'editor[file="main.nim"]/line[number="25"]', anchor: text-start, pace: thoughtful }
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "caret-at(25)" }, timeout: 10s }
+      - chord: { bound: editor.trace-macro-at-cursor }
+        settle: false
+        dwell: 1s
+      - wait: { until: { at: session-strip, count: 2 }, timeout: 300s }
+      - wait: { until: replay-idle, timeout: 120s }
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-within(12, 13)" }, timeout: 60s }
+      - capture: { name: macro-trace-open }
+
+  - beat: macro-steps
+    narration: { text: "We step through the macro as it runs inside the compiler: its loop, and the total it keeps.", voice: narrator }
+    caption: { text: "Step through the macro's loop" }
+    steps:
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(13)" }, timeout: 60s }
+        dwell: 700ms
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(14)" }, timeout: 60s }
+        dwell: 700ms
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(15)" }, timeout: 60s }
+      - wait: { until: { at: variables, assert: 'value-of("i", "1")' }, timeout: 60s }
+        dwell: 1000ms
+
+  - beat: helper-call
+    narration: { text: "Stepping into the compile-time helper the macro calls, the call trace shows the macro calling it, and the variables show its arguments.", voice: narrator }
+    caption: { text: "Step into counterName(), called by the macro at compile time" }
+    steps:
+      - chord: { bound: debugger.step-into }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(8)" }, timeout: 60s }
+      - wait: { until: { at: call-trace, assert: 'has-call("counterName")' }, timeout: 30s }
+      - wait: { until: { at: call-trace, assert: 'has-call("defineCounters")' }, timeout: 30s }
+      - wait: { until: { at: variables, assert: 'value-of("prefix", "counter")' }, timeout: 60s }
+        dwell: 1500ms
+
+  - beat: back-in-the-macro
+    narration: { text: "Stepping out, the macro has the name the helper made.", voice: narrator }
+    caption: { text: "Step out, back into the macro" }
+    steps:
+      - chord: { bound: debugger.step-out }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-within(15, 16)" }, timeout: 60s }
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(16)" }, timeout: 60s }
+      - wait: { until: { at: variables, assert: 'value-of("name", "counter1")' }, timeout: 60s }
+        dwell: 1500ms
+
+  - beat: macro-output
+    narration: { text: "Everything the macro printed while it ran is in the event log. A click goes to its last line, where the total is complete.", voice: narrator }
+    caption: { text: "Jump to the macro's last echo" }
+    steps:
+      - wait: { until: { at: event-log, assert: 'has-output("naming counter1")' }, timeout: 30s }
+      - wait: { until: { at: event-log, assert: 'has-output("defined 3 counters")' }, timeout: 30s }
+      - click: { at: 'event-log/event[#4]', pace: thoughtful }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(18)" }, timeout: 60s }
+      - wait: { until: { at: variables, assert: 'value-of("total", "60")' }, timeout: 60s }
+        dwell: 2000ms
+      - capture: { name: macro-output }

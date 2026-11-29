@@ -1995,8 +1995,10 @@ stages:
       constant section and a NimScript file) into a fresh folder and record a
       trace of its static block with the product's own route; that trace is the
       recording the next `open-recording` opens, with the project folder as
-      its working directory.
-    params: {}
+      its working directory. `program` (a path under test-programs/) is
+      the project's program instead, under its own file name, and
+      `static-line` the first statement of its static block.
+    params: { program: text, static-line: int }
   open-recording:
     summary: >-
       Start the front-end on the recording the stage prepared (or on
