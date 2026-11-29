@@ -203,8 +203,9 @@ proc finishDefaultDebugLayout() =
   let box = borderBox(gLayout.root)
   syncDefaultLayoutGeometry(r, gLayout, float(box.w) / gOpts.scale,
                             float(box.h) / gOpts.scale)
-  # The transport marks, as `ctAttachDebugControlMarks` puts them on the
-  # reference shell's buttons in the browser.
+  # The transport marks on the reference shell's buttons (the browser's
+  # frame draws its caption bar with the app's own toolbar view, marks
+  # included: `ctMountDebugCaptionBar`).
   for mark in ControlMarks:
     for (id, button) in gLayout.debugButtons:
       if id == mark.buttonId:

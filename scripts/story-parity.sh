@@ -194,8 +194,14 @@ while IFS= read -r line || [ -n "$line" ]; do
 		dir="$out/$slug/$size"
 		mkdir -p "$dir"
 		echo "==> $story at $size"
+		# The default debugging layout is drawn in a frame of the app's
+		# window; the DOM arm also holds that frame to the app's caption bar
+		# and tabs (tools/story-parity/app-chrome.mjs), so the reference the
+		# other arms chase is what the app draws.
+		assert=()
+		[[ $story == layout/default-debug/* ]] && assert=(--assert app-chrome)
 		if ! node tools/story-parity/capture-dom.mjs --www "$out/www" --story "$story" \
-			--title "$title" --width "$w" --height "$h" --scale "$scale" \
+			--title "$title" --width "$w" --height "$h" --scale "$scale" "${assert[@]}" \
 			--out "$dir/dom.png" --regions "$dir/regions.json" >"$dir/dom.log" 2>&1; then
 			echo "   the DOM arm failed (log: $dir/dom.log)" >&2
 			cat "$dir/dom.log" >&2

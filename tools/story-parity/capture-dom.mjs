@@ -3,7 +3,7 @@
 //
 //   node tools/story-parity/capture-dom.mjs --www <dir> --story <kind>/<surface>/<fixture>
 //     --out <png> [--title T] [--width 1600] [--height 1000] [--scale 1] [--theme dark]
-//     [--electron <binary>] [--regions <json>]
+//     [--electron <binary>] [--regions <json>] [--assert app-chrome]
 //
 // The page is the IsoNim Editor's page preview document for the story
 // (`isonim_editor_codetracer.codeTracerPreviewDocument`, `page = true`): the
@@ -18,6 +18,10 @@
 // pixel (`--force-device-scale-factor`). The capture waits for the story's
 // mount, the document's fonts and two animation frames.
 //
+// `--assert app-chrome` fails the capture (exit 1) when the frame's caption
+// bar and tabs are not the app's (`./app-chrome.mjs`); the harness passes it
+// for the default debugging layout, the frame every arm is compared to.
+//
 // `--regions` writes the border boxes of the elements that carry a pane's
 // identity (`[data-ct-pane]`, GoldenLayout's header and content), in CSS
 // pixels, for the per-region diff.
@@ -28,6 +32,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, mkdtempSy
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { appChromeFindings } from "./app-chrome.mjs";
 
 const require = createRequire(import.meta.url);
 // Playwright comes from the dev shell's NODE_PATH, as for the editor's checks.
@@ -51,6 +56,8 @@ const scale = Number(arg("scale", "1"));
 const theme = arg("theme", "dark");
 const regionsOut = arg("regions", "");
 const boxesOut = arg("boxes", "");
+const assertion = arg("assert", "");
+if (assertion && assertion !== "app-chrome") throw new Error(`unknown --assert ${assertion}`);
 let electron = arg("electron", "");
 if (!electron) electron = execFileSync("bash", ["-c", "command -v electron"]).toString().trim();
 
@@ -146,7 +153,12 @@ let status = 0;
 try {
   const page = await app.firstWindow();
   page.on("pageerror", (e) => console.error("page error:", e.message));
-  await page.waitForLoadState("load");
+  // DOMContentLoaded, not `load`: the caption bar's views (the debug shell's
+  // omnibox and command palette, as `view/debug-shell` mounts them too) leave
+  // the document `interactive` with no request outstanding, so `load` never
+  // fires. The module script that mounts the story runs only after the
+  // head's stylesheets have loaded, and the wait below is for its mount.
+  await page.waitForLoadState("domcontentloaded");
   await page.waitForFunction(() => {
     const host = document.querySelector(".ct-storybook-panel-content, .ct-storybook-frame");
     return host && host.children.length > 0;
@@ -210,6 +222,12 @@ try {
     writeFileSync(boxesOut, JSON.stringify(boxes, null, 0).replace(/},{/g, "},\n{"));
   }
   console.log(`wrote ${out} (${width * scale}x${height * scale})`);
+  if (assertion === "app-chrome") {
+    const failures = await page.evaluate(`(${appChromeFindings.toString()})()`);
+    for (const failure of failures) console.error(`app-chrome: ${failure}`);
+    if (failures.length) status = 1;
+    else console.log("app-chrome: the caption bar and the tabs are the app's");
+  }
 } catch (e) {
   console.error(e.message);
   status = 1;
