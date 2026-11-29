@@ -25,7 +25,8 @@
 ## the cells of the panes that changed. The counters (`ZguiLeaves.rowsWritten`,
 ## the bindings' `replaced` / `written`) let a test hold that to account.
 
-import std/[json, options, strutils, tables]
+import std/[json, math, options, strutils, tables]
+from std/unicode import runes
 
 import isonim_zgui/renderer
 
@@ -37,6 +38,8 @@ import ../../view_vocabulary/editor_surface
 import ../../view_vocabulary/zgui_binding
 import ../../../common/view_vocabulary
 import ../../../common/value_presentation
+import ../../viewmodel/viewmodels/low_level_code_vm
+import ./zgui_low_level
 import ../../tui/app/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
@@ -93,8 +96,10 @@ let ZguiLeavesCss* = """
 .ct-ptr { width: 14px; flex-shrink: 0; color: #ffcc00; }
 .ct-mark { width: 14px; flex-shrink: 0; color: #e51400; }
 .ct-num { flex: 1 1 0; text-align: right; padding-right: 8px; }
-.ct-code { display: block; flex: 1 1 0; min-width: 0; white-space: pre;
-  overflow: hidden; }
+.ct-code { display: block; position: relative; flex: 1 1 0; min-width: 0;
+  white-space: pre; overflow: hidden; }
+.ct-caret { position: absolute; top: 1px; width: 2px; height: 18px;
+  background-color: #aeafad; }
 .ct-row-exec .ct-code { background-color: """ & hex(dtEditorThemeExecutionLine) & """; }
 .ct-row-exec .ct-num { color: """ & hex(dtEditorThemeActiveLineNumber) & """; }
 .ct-row-skip .ct-code { opacity: 0.5; }
@@ -125,7 +130,16 @@ type
     rowsEl*: ZguiNode
     rows*: seq[EditorRow]
     rowEls*: seq[ZguiNode]
+    carets*: seq[int]
+      ## The caret's column drawn in each row, 0 for none.
     path*: string
+    surface*: EditorSurface
+      ## The surface last shown, so a caret move redraws from it.
+
+  EditorCaret* = object
+    ## Where the editor's caret is: a 1-based line and column of the file it
+    ## shows, line 0 for no caret. A press on the code puts it there.
+    line*, column*: int
 
   ZguiLeaves* = ref object
     ## Everything this front-end drew for one window.
@@ -154,6 +168,18 @@ type
       ## A pointer press on a row of a pane's list or table, for the host to
       ## do what the press means there (the call trace's row goes to the
       ## call, the event log's to the event).
+    caret*: EditorCaret
+      ## The editor's caret, drawn on its row as a bar before its column.
+    charPx*: float
+      ## The code font's advance, measured off a drawn row (0 before one).
+    onEditorPress*: proc(line, column: int) {.closure.}
+      ## A press on the editor's code: the line and 1-based column under the
+      ## pointer, for the host to put the caret there.
+    lowLevel*: ZguiLowLevel
+      ## The Low Level Code pane, when the arrangement shows it.
+    lowLevelVM*: LowLevelCodeVM
+    onLowLevelPress*: proc() {.closure.}
+      ## A press in the Low Level Code pane: the host gives it the keyboard.
 
   RowPressKind* = enum
     rpOption  ## a list's option, by its `data-option-id`
@@ -197,8 +223,12 @@ proc span(r: ZguiRenderer; cls, text: string): ZguiNode =
   if cls.len > 0: r.setAttribute(result, "class", cls)
   r.appendChild(result, r.createTextNode(text))
 
+const DefaultCharPx* = 7.8
+  ## The code font's advance before a row has been measured.
+
 proc renderEditorRow*(r: ZguiRenderer; row: EditorRow;
-                      runs: seq[TokenRun]): ZguiNode =
+                      runs: seq[TokenRun]; caretColumn = 0;
+                      charPx = DefaultCharPx): ZguiNode =
   ## One row of the source editor. Every attribute is the row model's own
   ## field stringified; the look is the stylesheet's, chosen by class.
   result = r.createElement("div")
@@ -246,6 +276,12 @@ proc renderEditorRow*(r: ZguiRenderer; row: EditorRow;
       r.appendChild(chip, span(r, "ct-chip-value", v.value))
       r.appendChild(flow, chip)
     r.appendChild(code, flow)
+  if caretColumn > 0:
+    let caret = r.createElement("div")
+    r.setAttribute(caret, "class", "ct-caret")
+    r.setAttribute(caret, "data-ct-caret", $caretColumn)
+    r.setStyle(caret, "left", $int(float(caretColumn - 1) * charPx) & "px")
+    r.appendChild(code, caret)
   r.appendChild(result, code)
 
 proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
@@ -264,39 +300,104 @@ proc updateEditor*(z: ZguiLeaves; surface: EditorSurface) =
   let e = z.editor
   if e.isNil: return
   let r = z.renderer
+  e.surface = surface
   let runs = editorRunsOf(surface)
   if surface.path != e.path:
     # Another file: no row of the old one says anything about the new one.
     for el in e.rowEls: el.release()
     e.rowEls = @[]
     e.rows = @[]
+    e.carets = @[]
     e.path = surface.path
     let file = surface.path.rsplit({'/', '\\'}, maxsplit = 1)[^1]
     if file.len > 0 and file != z.editorFile:
       z.editorFile = file
       if not z.editorTab.isNil: r.setTextContent(z.editorTab, file)
   for i, row in surface.rows:
-    if i < e.rows.len and sameRow(e.rows[i], row):
+    let caret = if z.caret.line > 0 and row.line == z.caret.line:
+                  max(1, z.caret.column) else: 0
+    if i < e.rows.len and sameRow(e.rows[i], row) and e.carets[i] == caret:
       continue
-    let fresh = renderEditorRow(r, row, runs[i])
+    let fresh = renderEditorRow(r, row, runs[i], caret,
+                                if z.charPx > 0: z.charPx else: DefaultCharPx)
     inc z.rowsWritten
     if i < e.rowEls.len:
       r.insertBefore(e.rowsEl, fresh, e.rowEls[i])
       e.rowEls[i].release()
       e.rowEls[i] = fresh
       e.rows[i] = row
+      e.carets[i] = caret
     else:
       r.appendChild(e.rowsEl, fresh)
       e.rowEls.add fresh
       e.rows.add row
+      e.carets.add caret
   while e.rowEls.len > surface.rows.len:
     e.rowEls[^1].release()
     e.rowEls.setLen(e.rowEls.len - 1)
     e.rows.setLen(e.rows.len - 1)
+    e.carets.setLen(e.carets.len - 1)
   if surface.rows.len == 0 and surface.report.len > 0:
     r.setAttribute(e.el, StateAttribute, "editor-report")
   else:
     r.setAttribute(e.el, StateAttribute, "live")
+
+proc setCaret*(z: ZguiLeaves; line, column: int) =
+  ## Put the editor's caret at `line`:`column` (line 0: no caret) and redraw
+  ## the rows it left and reached.
+  z.caret = EditorCaret(line: max(0, line), column: max(1, column))
+  if line <= 0: z.caret = EditorCaret()
+  if not z.editor.isNil: z.updateEditor(z.editor.surface)
+
+proc measureCharPx(z: ZguiLeaves; row: ZguiNode): float =
+  ## The code font's advance, off a drawn row's code text: its box's width
+  ## over its characters.
+  let r = z.renderer
+  var code = r.firstChild(row)
+  while not code.isNil and getAttribute(code, "class") != "ct-code":
+    code = r.nextSibling(code)
+  if code.isNil: return z.charPx
+  let span = r.firstChild(code)
+  if span.isNil: return z.charPx
+  let text = textContent(span)
+  let box = span.borderBox()
+  if not box.ok or box.w <= 0 or text.len == 0: return z.charPx
+  var chars = 0
+  for _ in text.runes: inc chars
+  if chars == 0: z.charPx else: float(box.w) / float(chars)
+
+proc codeLeftOf(z: ZguiLeaves; row: ZguiNode): float =
+  let r = z.renderer
+  var code = r.firstChild(row)
+  while not code.isNil and getAttribute(code, "class") != "ct-code":
+    code = r.nextSibling(code)
+  if code.isNil: return -1.0
+  let box = code.borderBox()
+  if box.ok: float(box.x) else: -1.0
+
+proc editorPressAt(z: ZguiLeaves; ev: ZguiEvent): bool =
+  ## A press on an editor row: the caret goes to the line and column under
+  ## the pointer (the gutter's press puts it at the line's start).
+  let r = z.renderer
+  var n = ev.target
+  var guard = 0
+  while not n.isNil and guard < 16:
+    let line = getAttribute(n, EditorRowAttribute)
+    if line.len > 0:
+      var number = 0
+      try: number = parseInt(line)
+      except ValueError: return false
+      let measured = z.measureCharPx(n)
+      if measured > 0: z.charPx = measured
+      let px = if z.charPx > 0: z.charPx else: DefaultCharPx
+      let left = z.codeLeftOf(n)
+      let column = if left < 0 or ev.x <= left: 1
+                   else: int(round((ev.x - left) / px)) + 1
+      if not z.onEditorPress.isNil: z.onEditorPress(number, column)
+      return true
+    n = r.parentNode(n)
+    inc guard
+  false
 
 # ---------------------------------------------------------------------------
 # Panes
@@ -348,6 +449,20 @@ proc renderPane(z: ZguiLeaves; leaf: GpuiLeaf): PaneHost =
   if leaf.kind == glkBuiltin and leaf.builtin == paneEditor:
     z.editor = EditorHost(el: result.el, rowsEl: result.body)
     r.setAttribute(result.el, StateAttribute, "live")
+    addListener(result.body, "click", proc(ev: ZguiEvent): uint32 =
+      if z.editorPressAt(ev): 1'u32 else: 0'u32)
+    return
+  if leaf.kind == glkBuiltin and leaf.builtin == paneLowLevelCode and leaf.live:
+    # The listing is this front-end's own drawing of the shared ViewModel
+    # (`zgui_low_level`): its header and rows carry what a reader reads.
+    let vm = LowLevelCodeVM(leaf.vm)
+    z.lowLevelVM = vm
+    z.lowLevel = renderLowLevel(r, vm)
+    z.lowLevel.onPress = proc() =
+      if not z.onLowLevelPress.isNil: z.onLowLevelPress()
+    r.setAttribute(result.body, "class", "ct-pane-body ct-ll-body")
+    r.appendChild(result.body, z.lowLevel.el)
+    r.setAttribute(result.el, StateAttribute, "live")
     return
   let (model, report) = paneModel(leaf)
   if model.isNil:
@@ -383,9 +498,15 @@ proc refreshPane*(z: ZguiLeaves; paneId: string) =
   z.renderer.setAttribute(host.el, StateAttribute,
                           if report.len > 0: "pane-report" else: "live")
 
+proc refreshLowLevel*(z: ZguiLeaves) =
+  ## The Low Level Code pane, drawn again from its ViewModel.
+  if z.lowLevel.isNil: return
+  z.lowLevel.update(z.lowLevelVM, z.lowLevel.rowCapacity())
+
 proc refreshPanes*(z: ZguiLeaves) =
   for id, host in z.panes:
     if not host.binding.isNil: z.refreshPane(id)
+  z.refreshLowLevel()
 
 proc resetCounters*(z: ZguiLeaves) =
   z.rowsWritten = 0
@@ -526,6 +647,8 @@ proc rebuildArrangement*(z: ZguiLeaves; leafSet: GpuiLeafSet;
   let r = z.renderer
   z.leafSet = leafSet
   z.panes = initTable[string, PaneHost]()
+  z.lowLevel = nil
+  z.lowLevelVM = nil
   let oldEditor = z.editor
   z.editor = nil
   if projection.status == dpsRefused: return
