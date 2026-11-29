@@ -4295,6 +4295,13 @@ test-frame-applier-browser:
 test-web-core-browser:
   bash ci/test/web-core-browser.sh
 
+# The WebAssembly core the desktop build ships (wasm-panes/ beside ui.js)
+# boots in a browser page and in Electron's renderer, which has Node
+# integration (ci/test/wasm-core-renderer-env.mjs). Needs a desktop build
+# (`just build-once`); CODETRACER_BUILD_DIR names another.
+test-wasm-core-renderer-env:
+  node ci/test/wasm-core-renderer-env.mjs "${CODETRACER_BUILD_DIR:-src/build-debug-repro}/wasm-panes"
+
 # The renderer with the WebAssembly panes (-d:ctWasmPanes): ui.js, and the
 # core and its host files in wasm-panes/ beside it. The variables pane, Call
 # Trace and the event log are then the wasm core's.

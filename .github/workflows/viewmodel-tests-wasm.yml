@@ -357,6 +357,15 @@ jobs:
         # it runs in the same recipe.
         run: nix develop .#devShells.x86_64-linux.default --command just build-once
 
+      - name: The desktop's WebAssembly core boots in Electron's renderer and in a browser page
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The core build-once SHIPS (src/build-debug-repro/wasm-panes), booted
+        # in a page context and in one carrying Electron's renderer `process`
+        # (Node integration). A core that refused the renderer left the
+        # desktop's Variables, Call Trace and Event Log panes empty while the
+        # browser steps below stayed green: they build their own core.
+        run: nix develop .#devShells.x86_64-linux.default --command just test-wasm-core-renderer-env
+
       - name: Run recorder-gated ViewModel tests (JS recorder + replay-server)
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
         # Builds the JS recorder sibling via scripts/build-siblings.sh, builds

@@ -80,6 +80,26 @@ if ! nim c "${nim_common[@]}" "${opt_flags[@]}" \
 	echo "  FAIL: the wasm32 core did not build"
 	exit 1
 fi
+# THE CORE SEES NO `process`. It is linked for the web, and Emscripten's
+# runtime check (its `minimum_runtime_check.js`, under ASSERTIONS) refuses a
+# web build that finds Node: "not compiled for this environment". The desktop
+# loads the core in Electron's renderer, which runs with Node integration, so
+# `process.versions.node` is defined there and the core never booted: the
+# Variables, Call Trace and Event Log panes stayed empty. Emscripten 4.0.12
+# (the dev shell's) left Electron's renderer out of that check; 4.0.21 (what
+# `repro build` provisions for `emcc`) does not. Read through a parameter
+# named `process`, the core takes the web path in either page, whichever
+# Emscripten links it; nothing else in a web build reads `process`.
+# `ci/test/wasm-core-renderer-env.mjs` boots the shipped core in both.
+mv "${out}/core_wasm.js" "${out}/core_wasm.unwrapped.js"
+{
+	echo "var ctwModule = (function (process) {"
+	cat "${out}/core_wasm.unwrapped.js"
+	echo ""
+	echo "return ctwModule;"
+	echo "})(undefined);"
+} >"${out}/core_wasm.js"
+rm -f "${out}/core_wasm.unwrapped.js"
 
 if [ "${with_js}" = "js" ]; then
 	echo "--- building the nim js core (${build_label}) ---"
