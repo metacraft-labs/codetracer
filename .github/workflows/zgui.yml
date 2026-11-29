@@ -295,6 +295,11 @@ jobs:
       - name: The story-parity floor gate refuses what it must
         run: nix develop . --command just test-story-parity-report
 
+      # The DOM arm's capture waits for what a story needs, not a load state:
+      # the default layout never reports `load`. A real Electron, seconds.
+      - name: The DOM arm captures a page whose load never fires
+        run: nix develop . --command just test-story-parity-capture
+
       # The story-parity harness (scripts/story-parity.sh): every story in
       # tools/story-parity/stories.txt drawn by the DOM arm (CodeTracer's
       # Electron, on its own Xvfb) and by zgui, compared pixel by pixel. It

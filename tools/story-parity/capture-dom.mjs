@@ -4,6 +4,7 @@
 //   node tools/story-parity/capture-dom.mjs --www <dir> --story <kind>/<surface>/<fixture>
 //     --out <png> [--title T] [--width 1600] [--height 1000] [--scale 1] [--theme dark]
 //     [--electron <binary>] [--regions <json>] [--assert app-chrome]
+//     [--ready-timeout <ms>]
 //
 // The page is the IsoNim Editor's page preview document for the story
 // (`isonim_editor_codetracer.codeTracerPreviewDocument`, `page = true`): the
@@ -39,6 +40,11 @@ import { appChromeFindings } from "./app-chrome.mjs";
 const require = createRequire(import.meta.url);
 // Playwright comes from the dev shell's NODE_PATH, as for the editor's checks.
 const { _electron } = require("playwright");
+// Playwright's screenshot first awaits `document.fonts.ready`, which Chromium
+// keeps pending while the document is still loading: on a page whose `load`
+// never fires (the default debugging layout) every screenshot timed out. The
+// capture has already waited for the fonts itself (`document.fonts.status`).
+process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = "1";
 
 function arg(name, fallback = undefined) {
   const at = process.argv.indexOf(`--${name}`);
@@ -59,6 +65,7 @@ const theme = arg("theme", "dark");
 const regionsOut = arg("regions", "");
 const boxesOut = arg("boxes", "");
 const assertion = arg("assert", "");
+const readyTimeoutMs = Number(arg("ready-timeout", "60000"));
 if (assertion && assertion !== "app-chrome") throw new Error(`unknown --assert ${assertion}`);
 let electron = arg("electron", "");
 if (!electron) electron = execFileSync("bash", ["-c", "command -v electron"]).toString().trim();
@@ -169,7 +176,7 @@ try {
   // never report a load state its waiter is listening for (the caption bar's
   // views leave it `interactive` with no request outstanding, so `load` never
   // fires), so there is one deadline, and it names what was still missing.
-  const readyDeadline = Date.now() + 60000;
+  const readyDeadline = Date.now() + readyTimeoutMs;
   let missing = "the page";
   for (;;) {
     missing = await page.evaluate(() => {
@@ -180,10 +187,18 @@ try {
       return "";
     }).catch((e) => `the page to answer (${e.message})`);
     if (missing === "") break;
-    if (Date.now() > readyDeadline) throw new Error(`the story was not ready in 60 s: waited for ${missing}`);
+    if (Date.now() > readyDeadline) {
+      const seen = await page.evaluate(() =>
+        `readyState=${document.readyState} body=${(document.body ? document.body.innerHTML : "").slice(0, 300)} ` +
+        `requests=${performance.getEntriesByType("resource").map((r) => `${r.name.replace(location.origin, "")}:${Math.round(r.duration)}ms`).join(" ")}`)
+        .catch((e) => `no answer (${e.message})`);
+      throw new Error(`the story was not ready in ${readyTimeoutMs / 1000} s: waited for ${missing} (${seen})`);
+    }
     await new Promise((ok) => setTimeout(ok, 100));
   }
-  await page.evaluate(() => document.fonts.ready);
+  // Not `document.fonts.ready`: Chromium keeps that promise pending while the
+  // document is still loading, so on a page whose `load` never fires it never
+  // settles. `document.fonts.status`, checked above, is the fonts' own state.
   // No hover in a capture: the window sits at the screen's origin and the
   // pointer is parked at the screen's far corner, outside it. Xvfb starts the
   // pointer at the screen's centre, which put it inside a centred window and
@@ -204,10 +219,11 @@ try {
     const loaded = [...document.fonts].filter((f) => f.status === "loaded")
       .map((f) => `${f.family}:${f.weight}`);
     return { root: cs(document.documentElement).fontSize, body: cs(document.body).fontSize,
-      rowFont: row ? `${cs(row).fontSize} ${cs(row).fontFamily}` : "", fonts: [...new Set(loaded)] };
+      rowFont: row ? `${cs(row).fontSize} ${cs(row).fontFamily}` : "", fonts: [...new Set(loaded)],
+      readyState: document.readyState };
   });
   console.log(`environment: DISPLAY=${process.env.DISPLAY || ""} dpr=${size[2]} root=${env.root} ` +
-    `body=${env.body} row=${env.rowFont} loaded=[${env.fonts.join(", ")}]`);
+    `body=${env.body} row=${env.rowFont} loaded=[${env.fonts.join(", ")}] readyState=${env.readyState}`);
   mkdirSync(dirname(out), { recursive: true });
   await page.screenshot({ path: out, scale: "device" });
   if (regionsOut) {
