@@ -16,8 +16,9 @@
 ##   * `Ctrl+K G D` (View Disassembly) turns the same pane to the stop's
 ##     machine code: the header says a step goes by instruction and names
 ##     the load address, and one instruction carries the execution pointer;
-##   * a press on the header gives the listing the keyboard, without moving
-##     the debugger, and F10 then moves the pointer by one instruction.
+##   * a press on the header gives the listing the keyboard — the focus mark
+##     moves from the editor's tab to the listing's — without moving the
+##     debugger, and F10 then moves the pointer by one instruction.
 ##
 ## ## NO MOCKS
 ##
@@ -31,7 +32,7 @@ import std/[json, os, osproc, streams, sequtils, strtabs, strutils, unittest]
 import ../../gpui/tests/nim_ct_recording
 from ../../tui/tests/fixtures/fixture_provider import MissingPrereqSkipPrefix
 
-const ExpectedAssertions = 20
+const ExpectedAssertions = 22
 
 var countedAssertions = 0
 var skipped = false
@@ -133,12 +134,15 @@ suite "codetracer-zgui shows a Nim stop's generated C and machine code":
       ck d.notes.anyIt(it.startsWith("Originating address: 0x"))
       ck d{"lowLevel", "executingIndex"}.getInt >= 0
       ck not d{"lowLevel", "focused"}.getBool
+      # the editor's tab carries the focus mark until the listing takes it
+      ck d{"focusMarkedTabs"} == %["editor"]
       let f = run("instruction-step", GeneratedC & ";" & Disassembly &
                   ";click:lowlevel:header;key:F10")
       ck f.kind == JObject
       doAssert f.kind == JObject, "the window run wrote no facts"
       ck f{"focusPane"}.getStr == "lowLevelCode"
       ck f{"lowLevel", "focused"}.getBool
+      ck f{"focusMarkedTabs"} == %["lowLevelCode"]
       ck f{"lowLevel", "executingIndex"}.getInt != d{"lowLevel", "executingIndex"}.getInt
 
   test "every assertion ran":

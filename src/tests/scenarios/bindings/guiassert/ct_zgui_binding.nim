@@ -135,6 +135,7 @@ const
   GutterPx = 64                      ## `.ct-gutter`
   NumberLeftPx = 28                  ## after the pointer's and the mark's 14 px each
   CaretInk: Rgb = (174, 175, 173)    ## `.ct-caret`
+  FocusInk: Rgb = (0, 120, 212)      ## `.ct-tab-focused`'s bar
   SessionsGround: Rgb = (24, 24, 24) ## `.ct-sessions`
   SessionTabGround: Rgb = (43, 43, 43)      ## `.ct-session-tab`
   SessionActiveGround: Rgb = (63, 63, 70)   ## `.ct-session-tab-active`
@@ -215,6 +216,8 @@ type
     label: string
     x0, x1: int
     active: bool
+    focused: bool
+      ## the pane holding the keyboard: its tab carries an accent bar on top
 
   Group = object
     ## One `.ct-tabs` box: its strip's rows, its body, its tabs.
@@ -281,8 +284,17 @@ proc groups(ctx: GuiContext; f: Frame): seq[Group] =
       # strip (37, 37, 38): three levels apart, so told apart exactly
       for t in g.tabs.mitems:
         t.active = near(f.rgb(max(left, t.x0 - 4), y + tall div 2), Ground, 0)
+        var accent = 0
+        for x in t.x0 .. t.x1:
+          if near(f.rgb(x, y), FocusInk, 12): inc accent
+        t.focused = t.active and accent * 2 >= t.x1 - t.x0
       result.add g
     inc y
+
+proc focusedGroup(g: Group): bool =
+  for t in g.tabs:
+    if t.active and t.focused: return true
+  false
 
 proc activeTab(g: Group): string =
   for t in g.tabs:
@@ -372,11 +384,11 @@ proc readEditor(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
     if number > 0: lines.add (number, y, text, x0, x1)
   let ed = node("editor", fl(g.left), fl(top), fl(g.right - g.left), fl(g.bodyBottom - top),
                 %*{"file": file, "active": true, "current-line": current,
-                   "caret-line": caret,
+                   "caret-line": caret, "focused": g.focusedGroup,
                    "first-visible": (if lines.len > 0: lines[0][0] else: 0),
                    "last-visible": (if lines.len > 0: lines[^1][0] else: 0)},
                 @[("file", file)])
-  ed.unreadable["focused"] = "the zgui editor draws no mark of keyboard focus"
+  ed.focused = g.focusedGroup
   t.add(t.root, ed)
   for (n, y, text, x0, x1) in lines:
     let ln = node("line", fl(g.left), fl(y), fl(g.right - g.left), fl(RowPx),
@@ -393,7 +405,7 @@ proc readEditor(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
 proc readCallTrace(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
   let pane = node("call-trace", fl(g.left), fl(g.stripBottom + 1), fl(g.right - g.left),
                   fl(g.bodyBottom - g.stripBottom), %*{"count": 0})
-  pane.unreadable["focused"] = "keyboard focus has no mark of its own on this pane"
+  pane.props["focused"] = %g.focusedGroup
   t.add(t.root, pane)
   var indents: seq[int]
   var calls: seq[(TextRow, string, string)]
@@ -432,7 +444,7 @@ proc readEventLog(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
   ## the text under `output`, read by column.
   let pane = node("event-log", fl(g.left), fl(g.stripBottom + 1), fl(g.right - g.left),
                   fl(g.bodyBottom - g.stripBottom), %*{"count": 0})
-  pane.unreadable["focused"] = "keyboard focus has no mark of its own on this pane"
+  pane.props["focused"] = %g.focusedGroup
   pane.unreadable["total"] = "the zgui event log draws no footer"
   t.add(t.root, pane)
   let rows = ctx.bodyRows(f, g)
@@ -478,7 +490,7 @@ proc readEventLog(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
 proc readVariables(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
   let pane = node("variables", fl(g.left), fl(g.stripBottom + 1), fl(g.right - g.left),
                   fl(g.bodyBottom - g.stripBottom), %*{"count": 0})
-  pane.unreadable["focused"] = "keyboard focus has no mark of its own on this pane"
+  pane.props["focused"] = %g.focusedGroup
   t.add(t.root, pane)
   var n = 0
   for r in ctx.bodyRows(f, g):
@@ -671,15 +683,15 @@ proc roles(): JsonNode =
   %*{
     "window": {"properties": ["mode"], "affordances": []},
     "pane-tab": {"properties": ["label", "active"], "affordances": ["click"]},
-    "editor": {"properties": ["file", "active", "current-line", "caret-line", "first-visible",
+    "editor": {"properties": ["file", "active", "focused", "current-line", "caret-line", "first-visible",
                              "last-visible"],
                "affordances": ["click", "wheel"]},
     "line": {"properties": ["number", "text", "current", "caret"], "affordances": ["click"]},
-    "call-trace": {"properties": ["count"], "affordances": []},
+    "call-trace": {"properties": ["count", "focused"], "affordances": []},
     "call": {"properties": ["name", "arguments", "current", "depth"], "affordances": ["click"]},
-    "event-log": {"properties": ["count"], "affordances": []},
+    "event-log": {"properties": ["count", "focused"], "affordances": []},
     "event": {"properties": ["text", "kind", "current"], "affordances": ["click"]},
-    "variables": {"properties": ["count"], "affordances": []},
+    "variables": {"properties": ["count", "focused"], "affordances": []},
     "variable": {"properties": ["name", "type", "value"], "affordances": []},
     "session-strip": {"properties": ["count", "active"], "affordances": []},
     "session-tab": {"properties": ["title", "active"], "affordances": ["click"]},
@@ -715,7 +727,17 @@ proc ctZguiBinding*(): GuiBinding =
                              KeyDelivery(frontEnd: feGpui, platform: hostPlatform(),
                                          keyProtocol: kpNative),
                              s.configDir / "keybindings.json")
-      router.resolveChord(operation, ResolverScope(product: pmDebug, replayLoaded: true)),
+      # the scope the window reads keys in: the editor's own when its tab
+      # carries the focus mark, the listing's when its header does
+      var scope = ResolverScope(product: pmDebug, replayLoaded: true)
+      let t = ctx.readSurface(ctx.grab())
+      for n in t.kids(t.root):
+        if n.role == "editor" and n.focused:
+          scope.editorFocused = true
+          scope.editorReadOnly = true
+        elif n.role == "low-level-code" and n.props{"focused"}.getBool:
+          scope.focusedPane = "lowLevelCode"
+      router.resolveChord(operation, scope),
     anchor: proc (ctx: GuiContext; n: SurfaceNode; anchor: string): Option[(int, int)] =
       if n.role == "low-level-code":
         case anchor

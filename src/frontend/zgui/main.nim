@@ -306,6 +306,7 @@ proc note(what: string) =
 
 proc setFocusPane(id: string) =
   gFocusPane = id
+  if not gLeaves.isNil: gLeaves.setFocusedPane(id)
   if not gLeaves.isNil and not gLeaves.lowLevel.isNil:
     gLeaves.lowLevel.setFocused(id == $paneLowLevelCode)
 
@@ -340,6 +341,36 @@ proc windowLayout(): Layout =
   let idx = gShell.windows.indexOf(gWindow)
   if idx >= 0: gShell.windows.windows[idx].layout else: Layout()
 
+proc widenLowLevel() =
+  ## The listing just split off the editor's region: its rows are an offset
+  ## and an instruction, and its header names a 64-bit load address, so half
+  ## of the editor's column cut them off. It takes two thirds of the region
+  ## from the editor beside it, and the region takes half of its neighbour
+  ## after it — each a divider moved, as a drag would.
+  let tree = windowLayout().tree
+  if tree.isNil: return
+  var node = tree.find(paneLowLevelCode)
+  if node.isNil: return
+  var level = 0
+  var region = tree.parentOf(node)
+  if not region.isNil and region.kind == lnStack:
+    # the listing's own tab stack, when the split made one
+    node = region
+    level = 1
+    region = tree.parentOf(region)
+  if region.isNil: return
+  let at = region.children.find(node)
+  if at > 0:
+    let pair = node.weight + region.children[at - 1].weight
+    discard gShell.applyIn(gWindow, cmdSetDivider(paneLowLevelCode, pair * 2 / 3,
+                                                  ssBefore, level))
+  let outer = tree.parentOf(region)
+  if outer.isNil: return
+  let r = outer.children.find(region)
+  if r >= 0 and r + 1 < outer.children.len:
+    discard gShell.applyIn(gWindow, cmdSetDivider(paneLowLevelCode,
+      region.weight + outer.children[r + 1].weight / 2, ssAfter, level + 1))
+
 proc showLowLevelPane() =
   ## The Low Level Code pane on screen and its listing asked for: brought
   ## to the front where the arrangement places it, else opened BESIDE THE
@@ -351,6 +382,7 @@ proc showLowLevelPane() =
   elif not layout.tree.isNil and layout.tree.contains(paneEditor):
     discard gShell.applyIn(gWindow, cmdSplit(paneEditor, paneLowLevelCode,
                                              saRow, ssAfter))
+    widenLowLevel()
   else:
     discard gShell.applyIn(gWindow, cmdAddPane(paneLowLevelCode))
   gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
@@ -981,6 +1013,10 @@ proc writeFacts(path: string) =
                    "active": getAttribute(el, "data-ct-active")}
     doc["sessionTabsDrawn"] = drawn
   doc["focusPane"] = %gFocusPane
+  var marked = newJArray()
+  for id, tab in gLeaves.frontTabs:
+    if "ct-tab-focused" in getAttribute(tab, "class"): marked.add %id
+  doc["focusMarkedTabs"] = marked
   doc["caret"] = %*{"line": gLeaves.caret.line, "column": gLeaves.caret.column}
   var caretRows = newJArray()
   if not gLeaves.editor.isNil:

@@ -78,7 +78,9 @@ let ZguiLeavesCss* = """
   border: 1px solid #3c3c3c; }
 .ct-tabstrip { display: flex; flex-direction: row; flex-shrink: 0;
   background-color: #252526; }
-.ct-tab { padding: 3px 10px; color: #9d9d9d; white-space: nowrap; }
+.ct-tab { padding: 1px 10px 3px 10px; border-top: 2px solid transparent;
+  color: #9d9d9d; white-space: nowrap; }
+.ct-tab-focused { border-top: 2px solid #0078d4; }
 .ct-tab-active { color: #ffffff; background-color: """ & hex(dtEditorThemeGround) & """; }
 .ct-pane { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
   min-width: 0; overflow: hidden; }
@@ -175,6 +177,11 @@ type
     onEditorPress*: proc(line, column: int) {.closure.}
       ## A press on the editor's code: the line and 1-based column under the
       ## pointer, for the host to put the caret there.
+    focusedPane*: string
+      ## The pane with the keyboard; its tab, when in front, carries the
+      ## focus mark (`.ct-tab-focused`, an accent bar over the tab).
+    frontTabs*: Table[string, ZguiNode]
+      ## The tab in front of each stack, by pane id.
     lowLevel*: ZguiLowLevel
       ## The Low Level Code pane, when the arrangement shows it.
     lowLevelVM*: LowLevelCodeVM
@@ -498,6 +505,14 @@ proc refreshPane*(z: ZguiLeaves; paneId: string) =
   z.renderer.setAttribute(host.el, StateAttribute,
                           if report.len > 0: "pane-report" else: "live")
 
+proc setFocusedPane*(z: ZguiLeaves; paneId: string) =
+  ## Move the focus mark to `paneId`'s tab (when it is in front).
+  let r = z.renderer
+  for id, tab in z.frontTabs:
+    r.setAttribute(tab, "class", if id == paneId: "ct-tab ct-tab-active ct-tab-focused"
+                                 else: "ct-tab ct-tab-active")
+  z.focusedPane = paneId
+
 proc refreshLowLevel*(z: ZguiLeaves) =
   ## The Low Level Code pane, drawn again from its ViewModel.
   if z.lowLevel.isNil: return
@@ -565,9 +580,13 @@ proc renderTabs(z: ZguiLeaves; panel: JsonNode): ZguiNode =
       if id == $paneEditor and z.editorFile.len > 0: z.editorFile
       elif ok: titleOf(leaf)
       else: id
-    let tab = span(r, if i == active: "ct-tab ct-tab-active" else: "ct-tab",
+    let focused = i == active and id == z.focusedPane
+    let tab = span(r, if i == active: (if focused: "ct-tab ct-tab-active ct-tab-focused"
+                                       else: "ct-tab ct-tab-active")
+                      else: "ct-tab",
                    title)
     r.setAttribute(tab, "data-ct-tab", id)
+    if i == active: z.frontTabs[id] = tab
     if id == $paneEditor: z.editorTab = tab
     addListener(tab, "click", z.onTabClick(id))
     r.appendChild(strip, tab)
@@ -614,7 +633,7 @@ proc renderDockStrip(z: ZguiLeaves; dock: JsonNode; bottom: bool): ZguiNode =
 proc renderLeaves*(r: ZguiRenderer; leafSet: GpuiLeafSet;
                    projection: DockProjection; topBar: ZguiNode): ZguiLeaves =
   ## The window's whole tree: the top bar, then the projected arrangement.
-  result = ZguiLeaves(renderer: r, leafSet: leafSet)
+  result = ZguiLeaves(renderer: r, leafSet: leafSet, focusedPane: $paneEditor)
   result.root = r.createElement("div")
   r.setAttribute(result.root, "class", "ct-window")
   r.setAttribute(result.root, "data-ct-window", $int(leafSet.windowId))
@@ -647,6 +666,7 @@ proc rebuildArrangement*(z: ZguiLeaves; leafSet: GpuiLeafSet;
   let r = z.renderer
   z.leafSet = leafSet
   z.panes = initTable[string, PaneHost]()
+  z.frontTabs = initTable[string, ZguiNode]()
   z.lowLevel = nil
   z.lowLevelVM = nil
   let oldEditor = z.editor
