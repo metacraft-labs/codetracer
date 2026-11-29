@@ -488,9 +488,11 @@
     # 8b8faa8; io-mon `config.nims` resolves the library through
     # `CLI_SPEC_SRC`), so `ct-io-mon` in nix/packages/default.nix hands this to
     # io-mon's build. `ct`'s own command line is built against the
-    # `libs/nim-cli-spec` submodule (config.nims), not this input. Pinned, like
-    # the two libraries above, at the revision repro.lock pins (the push gate
-    # requires the two locks to agree). It may not be behind the clispec the
+    # `libs/nim-cli-spec` submodule (config.nims), not this input; the two are
+    # kept at the same revision (4b25b3f, which `libs/nim-confutils` 7ac80e9
+    # requires), so io-mon and ct print help and errors with the same clispec.
+    # Pinned, like the two libraries above, at the revision repro.lock pins
+    # (the push gate requires the two locks to agree). It may not be behind the clispec the
     # locked `io-mon` builds against (its own flake.nix pins
     # `nim-cli-spec-src`: 5380e20c at io-mon 1c1aa678), nor behind the one
     # the pinned reprobuild locks (dc7c08aa at reprobuild 0dfd6a0f;
