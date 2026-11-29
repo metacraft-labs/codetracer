@@ -441,8 +441,11 @@ proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup; widthPx: i
   if popup.currentMilestone.len > 0:
     r.appendChild(result, r.drawCurrent(p, popup.currentMilestone))
   if popup.executiveSummary.len > 0:
-    let summary = r.text(popup.executiveSummary, CaptionPx, p.textBody, shrink = false,
-                         pairs = [("white-space", "normal"), ("line-height", "16px")])
+    # `.ah-popup-summary`: caption text on 16px lines, kept to four lines
+    # with "…" on the last (`-webkit-line-clamp: 4`, `clampedText`), inside
+    # the popup's 12px padding and 1px border.
+    let (summary, _) = r.clampedText(popup.executiveSummary, CaptionPx, CaptionLinePx,
+                                     p.textBody, widthPx - 2 * 12 - 2, ProgressSummaryLines)
     r.tag(summary, "executive-summary", popup.executiveSummary)
     r.appendChild(result, summary)
   # `.ah-popup-sessions`: under a hairline, 6px down, the lines 1px apart.
