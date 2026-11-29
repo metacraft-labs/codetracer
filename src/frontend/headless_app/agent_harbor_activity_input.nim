@@ -9,7 +9,9 @@
 ## (`runActivityKey`), and any other is left to the window, which runs it as
 ## it runs every key. A press on one of the timeline's elements is the same:
 ## resolved in that scope, a user's row first, else the operation the
-## element carries, and run on its target (`runActivityPressOf`).
+## element carries, and run on its target (`runActivityPressOf`); a host
+## whose elements report their own presses resolves them here
+## (`pressActivityElement`, the GPUI window).
 ##
 ## Each host says where the scope is in its own terms: the terminal and the
 ## GPUI window put it in their scope path while a session's tab is shown; the
@@ -21,6 +23,7 @@
 
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 import ../viewmodel/keymap/[editing_keymap, scope_path]
+import ../viewmodel/input/element_press
 import ../viewmodel/views/agent_harbor_activity_words
 
 export scope_path
@@ -57,3 +60,18 @@ proc runActivityPressOf*(timeline: SessionTimelineVM; operation, target: string;
   ## false when it is not the timeline's, or with no timeline.
   not timeline.isNil and operation.len > 0 and
     timeline.runActivityPress(operation, target, copy)
+
+proc pressActivityElement*(timeline: SessionTimelineVM; resolve: PressResolver;
+                           operation, target: string;
+                           copy: proc(text: string) = nil): string =
+  ## A press on an element of the activity that carries `operation` on
+  ## `target`: resolved in the activity's scope through `resolve` (the
+  ## window's pointer rows: a user's row first, else the operation the
+  ## element carries) and run on `timeline`. The operation run, "" when none
+  ## was.
+  if timeline.isNil: return ""
+  let outcome = resolveElementPress(resolve, activityScopePath(),
+                                    ButtonElementKind, operation, {}, "Click")
+  if timeline.runActivityPressOf(outcome.operation, target, copy):
+    outcome.operation
+  else: ""

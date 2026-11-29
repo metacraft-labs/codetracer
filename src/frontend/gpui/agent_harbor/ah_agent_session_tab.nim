@@ -62,10 +62,12 @@ proc activitySizeOf*(v: AgentSessionView; bodyWidthPx, bodyHeightPx: int):
 proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
                           v: AgentSessionView; p: AhPalette;
                           timeline: SessionTimelineVM = nil;
-                          bodyWidthPx = 0; bodyHeightPx = 0) =
+                          bodyWidthPx = 0; bodyHeightPx = 0;
+                          press: ActivityPress = nil) =
   ## Draws `v` into `host`, replacing whatever `host` held, and below it
   ## `timeline` (the session's activity) in the body's `bodyWidthPx` x
-  ## `bodyHeightPx` the facts leave. Draws nothing when `v` is not shown.
+  ## `bodyHeightPx` the facts leave, a press on its elements reported to
+  ## `press` (which routes it). Draws nothing when `v` is not shown.
   r.clearChildren(host)
   if not v.shown: return
   let root = r.box(column = true, [
@@ -112,4 +114,4 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
                                            ("overflow", "hidden")])
       r.tag(activity, "session-activity", "true")
       r.appendChild(root, activity)
-      r.drawSessionActivity(activity, timeline, p, widthPx, heightPx)
+      r.drawSessionActivity(activity, timeline, p, widthPx, heightPx, press)

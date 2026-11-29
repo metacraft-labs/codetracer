@@ -17,6 +17,14 @@
 ## * **The session's activity is drawn below the facts**: given the session's
 ##   timeline and the body's size, the tab draws the timeline (GPUI's activity
 ##   renderer) after the note, every line of it.
+## * **A press on the activity is routed, as in the terminal and the desktop
+##   app**: drawn with the window's press route, a press on a line that opens
+##   is resolved in the activity's scope through the window's pointer rows
+##   (`headless_app/agent_harbor_activity_input.pressActivityElement`: the
+##   CUA base, GPUI's delivery) and opens the line and selects it; a second
+##   press closes it; a user's row for the press runs the user's operation
+##   instead. The events are invented (the real server's probe sessions
+##   draw no line that opens), as in every other case here.
 ##
 ## No test doubles: the view is a plain value, the renderer isonim-gpui's own.
 ##
@@ -33,6 +41,12 @@ from isonim_gpui/bindings import gpui_reset_tree
 
 import ../../headless_app/agent_session_model
 import ../agent_harbor/ah_agent_session_tab
+import ../app/edit_arm   # `GpuiDelivery`
+import ../../headless_app/agent_harbor_activity_input
+import ../../viewmodel/input/element_press
+import ../../viewmodel/keymap/[base_keymaps, context_keys, editing_keymap, keymap_router,
+                               user_keymap]
+import ../../viewmodel/views/agent_harbor_activity_words
 from ../../viewmodel/views/agent_harbor_words import CutSeparators
 
 let r = GpuiRenderer()
@@ -161,3 +175,96 @@ suite "CTF-M3: an opened session's activity in its tab":
     check expected.len > 0
     check lines.mapIt(it.attr("line")) == expected
     check notesBefore
+
+
+proc carrying(node: GpuiElement; operation: string; into: var seq[GpuiElement]) =
+  if node.isNil: return
+  if getAttribute(node, OperationAttribute) == operation: into.add node
+  for i in 0 ..< childCount(node): carrying(nthChild(node, i), operation, into)
+
+proc readsTimeline(id: string): SessionTimelineVM =
+  ## A session whose three reads fold into a group: a line that opens.
+  let events = @[statusEvent("running"),
+                 userInput("Add jitter to the upload client."),
+                 fileRead("src/upload/client.py"),
+                 fileRead("src/upload/retry.py"),
+                 fileRead("src/upload/backoff.py"),
+                 userInput("Then run the retry tests.")]
+  var stamped: seq[JsonNode]
+  for i, e in events:
+    var copy = e.copy
+    copy["timestamp"] = %(int64(i + 1) * 1_000_000)
+    stamped.add copy
+  result = newSessionTimelineVM(newTimelineDataSource(@[(id, stamped)]), id)
+  result.load()
+
+proc pressedTab(vm: SessionTimelineVM; resolve: PressResolver;
+                ran: ref seq[string]): GpuiElement =
+  ## The tab drawn with the window's press route over `resolve`; each
+  ## operation run is added to `ran`.
+  gpui_reset_tree()
+  result = r.createElement("div")
+  r.drawAgentSessionTab(result, session(), ahPalette(dmDark), timeline = vm,
+    bodyWidthPx = 1200, bodyHeightPx = 800,
+    press = proc(operation, target: string) =
+      ran[].add vm.pressActivityElement(resolve, operation, target))
+
+proc windowResolver(user = UserKeymap()): PressResolver =
+  routerResolver(initKeymapRouter(bkCua, GpuiDelivery, user = user),
+                 SessionFacts())
+
+suite "CTF-M3: a press on an opened session's activity":
+  test "a press on a line that opens opens it and selects it; another closes it":
+    var target = ""
+    var opened, closed = false
+    var selected = ""
+    var ran: seq[string]
+    var found = 0
+    createRoot proc(disposeRoot: proc()) =
+      let vm = readsTimeline(session().facts[4].value)
+      let log = new seq[string]
+      var toggles: seq[GpuiElement]
+      carrying(vm.pressedTab(windowResolver(), log), ActivityToggleOperation, toggles)
+      found = toggles.len
+      if toggles.len > 0:
+        target = getAttribute(toggles[0], PressTargetAttribute)
+        fireEvent(toggles[0], "mousedown")
+        opened = vm.lines.anyIt(it.id == target and it.expanded)
+        selected = vm.focus.val
+        var again: seq[GpuiElement]
+        carrying(vm.pressedTab(windowResolver(), log), ActivityToggleOperation, again)
+        for e in again:
+          if getAttribute(e, PressTargetAttribute) == target:
+            fireEvent(e, "mousedown")
+            break
+        closed = vm.lines.anyIt(it.id == target and not it.expanded)
+      ran = log[]
+      vm.dispose()
+      disposeRoot()
+    check found > 0
+    check target.len > 0
+    check opened
+    check selected == target
+    check closed
+    check ran == @[ActivityToggleOperation, ActivityToggleOperation]
+
+  test "a user's row for the press runs the user's operation instead":
+    var ran: seq[string]
+    var stayedClosed = false
+    createRoot proc(disposeRoot: proc()) =
+      let vm = readsTimeline(session().facts[4].value)
+      let log = new seq[string]
+      let user = parseUserKeymap("""[{"key": "click",
+        "command": "session-activity.collapse-all", "when": "paneKind == sessionActivity && elementKind == button"}]""")
+      var toggles: seq[GpuiElement]
+      carrying(vm.pressedTab(windowResolver(user), log), ActivityToggleOperation, toggles)
+      if toggles.len > 0: fireEvent(toggles[0], "mousedown")
+      # The carried toggle would open the group; the user's collapse-all
+      # leaves it closed.
+      let groups = vm.lines.filterIt(it.kind == tlkGroup)
+      stayedClosed = groups.len > 0 and groups.allIt(not it.expanded)
+      ran = log[]
+      vm.dispose()
+      disposeRoot()
+    check ran == @["session-activity.collapse-all"]
+    check stayedClosed

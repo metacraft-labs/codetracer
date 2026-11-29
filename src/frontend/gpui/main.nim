@@ -166,9 +166,11 @@ import ./host/pixel_capture             # PLAT-35: `--pixels-out`'s capture
 # CTF-M3: the Agent Harbor sessions the caption bar lists and opens as tabs
 # (D88). Named imports: the host re-exports the viewmodels, whose names
 # (`openSession`, `close`, ...) this window must not take wholesale.
+from ../viewmodel/input/element_press import routerResolver
 from ./host/agent_harbor_window import AgentHarborWindow,
   newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
   shownTimeline, activityScopePath, runActivityKey, wheelActivity,
+  pressActivity,
   closeSessionTab, tick, close
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
@@ -1191,6 +1193,9 @@ proc drawWelcome(r: GpuiRenderer): GpuiElement
 proc folderShown(): bool
 proc agentHarborTabShown(): bool
   ## CTF-M3: forward-declared; defined with the welcome tabs.
+proc copyToClipboard(text, what: string)
+  ## Forward-declared for the status bar's copy button and the Agent Harbor
+  ## activity's Copy.
 proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement
 proc welcomeKey(r: GpuiRenderer; key: string; mods: seq[string]): bool
 proc welcomePress(r: GpuiRenderer; x, y: int): bool
@@ -7275,10 +7280,19 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
   r.setAttribute(result, "data-ct-agent-harbor-tab",
                  gWelcomeTabs.shownTab.agentSessionId)
   r.setStyle(result, "rounded", "4px")
+  # A press on the activity is resolved through the window's pointer rows
+  # in the activity's scope, run on the timeline, and the tab drawn again.
+  let press = proc(operation, target: string) =
+    let ran = gAgentHarbor.pressActivity(gWelcomeTabs,
+      routerResolver(gRouter, windowSessionFacts()), operation, target,
+      proc(text: string) = copyToClipboard(text, "agent harbor activity"))
+    traceGesture("agent harbor activity press " & operation & " -> " & ran)
+    if ran.len > 0: discard drawArrangement(r)
   r.drawAgentSessionTab(result, gAgentHarbor.shownView(gWelcomeTabs),
                         ahPalette(dmDark),
                         timeline = gAgentHarbor.shownTimeline(gWelcomeTabs),
-                        bodyWidthPx = gGeom.area.w, bodyHeightPx = gGeom.area.h)
+                        bodyWidthPx = gGeom.area.w, bodyHeightPx = gGeom.area.h,
+                        press = press)
 
 proc openAgentHarborSession(r: GpuiRenderer; id: string) =
   ## An entry of the session list, chosen: the session's tab, added and
@@ -8513,8 +8527,6 @@ proc handleTopKey(r: GpuiRenderer; key: string;
     return true
   false
 
-proc copyToClipboard(text, what: string)
-  ## Forward-declared for the status bar's copy button.
 
 proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
   ## A left press the top bar, a popover, a pin / unpin button or an open

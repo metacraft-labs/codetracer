@@ -20,7 +20,9 @@
 ## tab is shown, a key resolves in the `sessionActivity` scope
 ## (`activityScopePath`), the activity's own table first and the window's
 ## after it, and an operation of the timeline runs on it (`runActivityKey`);
-## the wheel over the tab scrolls it (`wheelActivity`).
+## the wheel over the tab scrolls it (`wheelActivity`); a press on one of
+## its elements is resolved in the same scope, a user's row first, and runs
+## on the element's target (`pressActivity`).
 ##
 ## The item is worded for a window: `2 Agent Harbor sessions`, short
 ## `2 AH`; `Agent Harbor unavailable`, short `AH off`, when the server
@@ -29,6 +31,7 @@
 import ../../headless_app/[agent_harbor_activity_input, agent_harbor_host,
                            pane_clicks, welcome_tabs]
 import ../../viewmodel/keymap/editing_keymap
+import ../../viewmodel/input/element_press
 import ../agent_harbor/[ah_agent_session_tab, ah_session_activity]
 import ../window_top_bar
 import nim_agents_isonim_viewmodels
@@ -131,6 +134,16 @@ proc wheelActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
   if size.widthPx <= 0: return false
   timeline.scrollSessionActivity(size.widthPx, size.heightPx, lines)
   true
+
+proc pressActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
+                    resolve: PressResolver; operation, target: string;
+                    copy: proc(text: string) = nil): string =
+  ## A press on an element of the shown session's activity that carries
+  ## `operation` on `target`: resolved in the activity's scope through
+  ## `resolve` (the window's pointer rows: a user's row first, else the
+  ## operation the element carries) and run on the timeline; a Copy goes to
+  ## `copy`. The operation run, "" when none was.
+  w.shownTimeline(tabs).pressActivityElement(resolve, operation, target, copy)
 
 proc tick*(w: AgentHarborWindow; tabs: var WelcomeTabs): bool =
   ## One turn of the window's loop: delivers what the live source read and
