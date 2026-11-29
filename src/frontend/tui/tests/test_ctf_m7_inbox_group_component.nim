@@ -5,7 +5,9 @@
 ##     reserves before any tab (`sessions_bar_fit`'s `groupWidth`); 0 when
 ##     the group is not shown;
 ##   * `inboxGroupSegments`: where each part goes, from a given column;
-##   * `drawInboxGroup`: paints the group at a row and column.
+##   * `drawInboxGroup`: paints the group at a row and column, in the top
+##     bar's colours (`TopBarInboxColours`) unless the frame hands its own
+##     (`InboxGroupColours`: the row's ground and the parts' roles).
 ## The top bar itself uses the same three, so a frame draws exactly what the
 ## bar draws: this file holds the component to the bar, cell for cell and
 ## style for style.
@@ -17,6 +19,7 @@ import std/unittest
 
 import codetracer_embed
 import ../app/views/[top_bar, styled_row]
+import ../app/theme/cell_style
 
 const Bell = "\xE2\x8D\xBE"
 
@@ -80,3 +83,27 @@ suite "CTF-M7 4b: the terminal's inbox group as a component":
     var frame = newStyledGrid(20, 1)
     check drawInboxGroup(frame, 0, 0, TopBarInboxGroup()) == 0
     check frame.rowText(0) == newStyledGrid(20, 1).rowText(0)
+
+  test "a frame's own colours: its ground and roles, the same cells":
+    let g = group(badge = "3", prev = true, next = false, auto = true)
+    let own = InboxGroupColours(surface: srSurfaceStatusLine, waiting: srChromeSuccess,
+                                quiet: srChromeError, enabled: srChromeInfo,
+                                mark: srChromeText)
+    var plain = newStyledGrid(40, 1)
+    var tinted = newStyledGrid(40, 1)
+    check drawInboxGroup(plain, 0, 2, g) == drawInboxGroup(tinted, 0, 2, g, own)
+    for s in inboxGroupSegments(g, 2):
+      let style = tinted.styleAt(0, s.col)
+      check tinted.runeAt(0, s.col) == plain.runeAt(0, s.col)   # same text
+      check style.surface == srSurfaceStatusLine
+      case s.part
+      of tpInboxBell: check style.role == srChromeSuccess      # a count: waiting
+      of tpInboxPrev: check style.role == srChromeInfo       # can step
+      of tpInboxNext: check style.role == srChromeError        # nowhere to go: quiet
+      of tpInboxAuto: check style.role == srChromeText
+      else: discard
+
+  test "the default colours are the top bar's":
+    check TopBarInboxColours == InboxGroupColours(surface: srSurfaceTopBar,
+      waiting: srChromeInfo, quiet: srChromeMuted, enabled: srChromeText,
+      mark: srChromeInfo)

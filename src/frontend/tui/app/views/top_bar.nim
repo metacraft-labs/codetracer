@@ -447,35 +447,54 @@ proc inboxGroupSegments*(ig: TopBarInboxGroup; col: int): seq[TopBarSegment] =
     result.add TopBarSegment(part: tpInboxAuto, col: at,
                              width: textCells(AutoSwitchMarkText))
 
+type
+  InboxGroupColours* = object
+    ## The roles the inbox group is painted in: the ground its parts sit on
+    ## and each part's ink. A frame that places the group on another row (the
+    ## status line, a story frame) hands its own; the top bar's are
+    ## `TopBarInboxColours`.
+    surface*: SemanticRole   ## the parts' ground
+    waiting*: SemanticRole   ## the bell with a count
+    quiet*: SemanticRole     ## the bell with nothing waiting; a step with nowhere to go
+    enabled*: SemanticRole   ## a step that can step
+    mark*: SemanticRole      ## the `auto` mark
+
+const TopBarInboxColours* = InboxGroupColours(surface: srSurfaceTopBar,
+  waiting: srChromeInfo, quiet: srChromeMuted, enabled: srChromeText,
+  mark: srChromeInfo)
+  ## The top bar's colours for its group.
+
 proc paintInboxPart(g: var StyledGrid; row: int; s: TopBarSegment;
-                    ig: TopBarInboxGroup) =
-  ## One part of the inbox group, on the top bar's surface.
+                    ig: TopBarInboxGroup; colours = TopBarInboxColours) =
+  ## One part of the inbox group, in `colours`.
   case s.part
   of tpInboxBell:
     # The bell muted, with no count, when nothing waits (D32, default 1).
     g.paint(row, s.col, fitCells(ig.bell & ig.badge, s.width),
-            CellStyle(role: (if ig.badge.len > 0: srChromeInfo else: srChromeMuted),
-                      surface: srSurfaceTopBar))
+            CellStyle(role: (if ig.badge.len > 0: colours.waiting else: colours.quiet),
+                      surface: colours.surface))
   of tpInboxPrev, tpInboxNext:
     let enabled = if s.part == tpInboxPrev: ig.prevEnabled else: ig.nextEnabled
     g.paint(row, s.col, (if s.part == tpInboxPrev: g.glyphText(grOverflowLeft)
                          else: g.glyphText(grOverflowRight)),
-            CellStyle(role: (if enabled: srChromeText else: srChromeMuted),
-                      surface: srSurfaceTopBar))
+            CellStyle(role: (if enabled: colours.enabled else: colours.quiet),
+                      surface: colours.surface))
   of tpInboxAuto:
     g.paint(row, s.col, fitCells(AutoSwitchMarkText, s.width),
-            CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
+            CellStyle(role: colours.mark, surface: colours.surface))
   else: discard
 
 proc drawInboxGroup*(g: var StyledGrid; row, col: int;
-                     ig: TopBarInboxGroup): int =
+                     ig: TopBarInboxGroup;
+                     colours = TopBarInboxColours): int =
   ## Paints the inbox group at (`row`, `col`), exactly as the top bar draws
   ## it, and answers the cells it took (`inboxGroupCells`). Only the parts
   ## are painted: the row's ground is the frame's, as the shell fills the
-  ## top bar's. A story frame places the group with this; the top bar uses
-  ## the same painter for its own segments.
+  ## top bar's. `colours` are the top bar's unless the frame hands its own
+  ## row's. A story frame places the group with this; the top bar uses the
+  ## same painter for its own segments.
   for s in inboxGroupSegments(ig, col):
-    g.paintInboxPart(row, s, ig)
+    g.paintInboxPart(row, s, ig, colours)
   inboxGroupCells(ig)
 
 proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
