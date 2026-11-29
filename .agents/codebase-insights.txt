@@ -8823,3 +8823,33 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   `adoptHandshake`, the session builder. Its stall clock is
   `bound.timeoutMs` of silence measured by the loop (`stalledError` builds
   the same exception a timed-out read raises).
+
+## Desktop scenario lane findings (2026-11-29)
+
+- The WebAssembly panes (the default since the wasm-panes flip) draw the
+  Event Log from the core; its footer's row field is written by the host
+  (`web_core/web_core_decorations.decorateEventLog`, from the core's
+  `eventLogFooterStart`), not by the view's `createEffect`, which only the
+  `nim js` panes run. Any `when defined(js)` half of a view needs a
+  counterpart in `web_core_decorations` (and an export in `web_core.nim`,
+  `web_core_host.js` and `ci/lib/web-core-build.sh`'s export list).
+- `just build-once`'s `frontend-wasm-panes` action gets the Emscripten repro
+  provisions for `"emcc >=0"` (4.0.21 on 2026-11-29), not the dev shell's
+  4.0.12; its loader throws "not compiled for this environment" in the
+  Node-integrated renderer and every wasm pane is blank. Rebuild
+  `src/build-debug-repro/wasm-panes` with the dev shell's `emcc`
+  (`CT_WEB_CORE_RELEASE=1 bash ci/lib/web-core-build.sh <dir>`) to run the
+  desktop from a local build.
+- The Nim fork pinned since 2026-11-28 (4fda9ccd) maps a macro call's code
+  only to `expanded.nim`; the call's own line has none in the `.c.map`. The
+  native replay resolves a breakpoint on it through the macro sourcemap's
+  `expandedEntries` (codetracer-native-backend 7411b00b), and with the call's
+  expansion open a step goes through the expansion's statements.
+- A shared editor in another's view zone (the tracepoint's expression field)
+  must not have its presses handled by the outer editor too: ownership is
+  read from the event's `composedPath()`, because the inner editor redraws
+  its lines on the press and detaches the pressed span before the event
+  bubbles to the outer root.
+- `CT_SCENARIO_APP_LOG=<file>` makes the Playwright binding append the main
+  process's output and the renderer's console to a file; it is the quickest
+  way to see why a desktop scenario's press did nothing.
