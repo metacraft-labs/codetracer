@@ -782,6 +782,8 @@
               --warnings:off --sourcemap:on \
               ${isonimNimPaths} \
               -d:nimNoLentIterators \
+              -d:chronicles_line_numbers=true -d:chronicles_timestamps=UnixTime \
+              -d:ssl -d:debug --mm:refc \
               -d:ctIndex -d:chronicles_sinks=json \
               -d:nodejs --out:./index.js js src/frontend/index.nim
 
@@ -789,6 +791,8 @@
               --warnings:off --sourcemap:on \
               ${isonimNimPaths} \
               -d:nimNoLentIterators \
+              -d:chronicles_line_numbers=true -d:chronicles_timestamps=UnixTime \
+              -d:ssl -d:debug --mm:refc \
               -d:ctIndex -d:server -d:chronicles_sinks=json \
               -d:nodejs --out:./server_index.js js src/frontend/index.nim
 
@@ -799,6 +803,8 @@
               --warnings:off \
               ${isonimNimPaths} \
               -d:nimNoLentIterators \
+              -d:chronicles_line_numbers=true -d:chronicles_timestamps=UnixTime \
+              -d:ssl -d:debug --mm:refc \
               -d:ctIndex -d:chronicles_sinks=json \
               -d:nodejs --out:./content_id_worker.js js src/frontend/index/content_id_worker.nim
           '';
