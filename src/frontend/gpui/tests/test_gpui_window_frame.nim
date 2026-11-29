@@ -110,7 +110,13 @@ import ../replay_ops
 # file under `src/frontend/gpui/` (`element_reuse.nim`) and did not move this
 # pin, 1 x 9 assertions in the registry scan. 1047 → 1056 for CTF-P2c step 5's
 # process switcher (`agent_harbor/ah_process_switcher.nim`), 1 x 9.
-const ExpectedAssertions = 1056
+# RE-COUNTED 2026-11-30: 1056 → 1101, measured from this test's own output
+# (`CHECKS: 1101`, `scanned 67 source files under src/frontend/gpui`) at
+# codetracer `2ccc3ca85`. Five non-test files under `src/frontend/gpui/`, 5 x 9:
+# CTF-M7 4b's `abs_box.nim`, `agent_harbor/ah_inbox_group.nim` and
+# `agent_harbor/ah_inbox_popover.nim`, and CTF-M3's GPUI step's
+# `agent_harbor/ah_agent_session_tab.nim` and `host/agent_harbor_window.nim`.
+const ExpectedAssertions = 1101
   ## 2026-11-21 (the merge of CTF-P2c step 4 and the progress pie): 1002 ->
   ## 1029. Step 4 added two scanned source files (1020) and the pie one
   ## (1011); the merged tree scans all three, at 1 + 8 = 9 per file.
