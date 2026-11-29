@@ -127,7 +127,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=235
+EXPECTED_ASSERTIONS=238
 
 ASSERTIONS=0
 FAILURES=0
@@ -1153,6 +1153,91 @@ if [[ ${pb_dev} == *"bash scripts/build-storybook-recipe-outputs.sh styles publi
 else
 	bad "just storybook builds the public resources before it starts the dev server" "dry run: ${pb_dev:0:600}"
 fi
+
+# ---------------------------------------------------------------------------
+section "build-once.sh passes every selector it is given to repro"
+# ---------------------------------------------------------------------------
+#
+# The section above stubs `scripts/build-once.sh` itself, so it shows that the
+# StoryBook recipes ask for both targets in ONE call, not that the real
+# build-once.sh hands both to `repro build`: a build-once.sh that kept only the
+# first selector passed it, and StoryBook then built its stylesheets and
+# silently no public tree. This runs the REAL build-once.sh, copied into a
+# throwaway checkout, with a fake `repro` (REPROBUILD_BIN, which build-once.sh
+# runs as given) that records its arguments, and asserts on the selectors it
+# received, in order.
+#
+# What is stubbed, and why each stub cannot hide the property graded: every
+# one is a step that runs before the `repro build` line and has nothing to do
+# with which selectors that line passes.
+#   - `repro` (REPROBUILD_BIN): the real one would build the targets; the
+#     assertion is on the invocation, so the fake records it and exits 0.
+#   - `scripts/require-siblings.sh` and `scripts/build-tailwind.sh`: they
+#     inspect and regenerate sibling checkouts this throwaway tree does not
+#     have. `non-nix-build/ensure_tree_sitter_nim_parser.sh` is simply absent,
+#     which build-once.sh already skips.
+#   - `nix` on PATH, which fails: build-once.sh asks it for a node_modules
+#     derivation and for native library roots and ignores a failure of either;
+#     the real one would evaluate a flake and may download.
+#   - `scripts/check-platform-lock-pins.sh` and an empty
+#     `locks/arm64-macosx.lock`, for an arm64 macOS host only, where
+#     build-once.sh compares the two committed solves before it binds the
+#     native one with `--lock`; nothing here has solves to compare.
+#   - an empty tool-path manifest (CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS):
+#     build-once.sh only checks it exists and threads its path into
+#     REPRO_VARIANTS.
+BO="${TEST_ROOT}/build-once-targets/ct"
+BO_BIN="${TEST_ROOT}/build-once-targets-bin"
+BO_ARGS="${TEST_ROOT}/build-once-targets-repro.args"
+mkdir -p "${BO}/scripts" "${BO}/locks" "${BO}/node_modules" "${BO_BIN}"
+cp "${SUITE_ROOT}/scripts/build-once.sh" "${BO}/scripts/"
+printf '#!/usr/bin/env bash\nexit 0\n' >"${BO}/scripts/require-siblings.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"${BO}/scripts/build-tailwind.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"${BO}/scripts/check-platform-lock-pins.sh"
+chmod +x "${BO}/scripts/build-tailwind.sh"
+: >"${BO}/locks/arm64-macosx.lock"
+: >"${TEST_ROOT}/build-once-targets-tool-paths.json"
+printf '#!/usr/bin/env bash\nexit 1\n' >"${BO_BIN}/nix"
+cat >"${BO_BIN}/repro" <<STUB
+#!/usr/bin/env bash
+[[ \${1:-} != --version ]] || { echo "repro fake"; exit 0; }
+printf '%q\n' "\$@" >"${BO_ARGS}"
+STUB
+chmod +x "${BO_BIN}/nix" "${BO_BIN}/repro"
+# The selectors the fake received: the arguments after `build` and before the
+# first option. The fake writes each argument shell-quoted (`%q`) on its own
+# line, so one argument that carries a newline reads as one quoted line, not
+# as two selectors.
+bo_selectors() {
+	rm -f "${BO_ARGS}"
+	(cd "${BO}" && PATH="${BO_BIN}:${PATH}" REPROBUILD_BIN="${BO_BIN}/repro" \
+		CODETRACER_REPROBUILD_TARGET="$1" CODETRACER_REPROBUILD_COMMAND=build CODETRACER_REPROBUILD_PARTIAL=1 \
+		CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS="${TEST_ROOT}/build-once-targets-tool-paths.json" \
+		CODETRACER_REPROBUILD_REPO_PATH='' REPRO_VARIANTS='' CODETRACER_BUILD_ENV_FILE='' \
+		CODETRACER_OFF_LOCK_SIBLING='' CODETRACER_REQUIRE_LOCKED_SIBLINGS='' \
+		bash scripts/build-once.sh >"${TEST_ROOT}/build-once-targets.out" 2>&1) || {
+		echo "build-once.sh exited $?: $(tail -5 "${TEST_ROOT}/build-once-targets.out")"
+		return
+	}
+	awk 'NR == 1 { next } /^-/ { exit } { printf "%s%s", sep, $0; sep = " " }' "${BO_ARGS}" 2>&1
+}
+bo_expect() {
+	local got
+	got="$(bo_selectors "$1")"
+	if [[ ${got} == "$2" ]]; then
+		ok "$3"
+	else
+		bad "$3" "expected selectors: $2" "repro received: ${got:0:600}"
+	fi
+}
+bo_expect ".#frontend-styles .#frontend-public-resources" ".#frontend-styles .#frontend-public-resources" \
+	"build-once.sh passes both space-separated selectors to repro build, in order"
+bo_expect $'.#frontend-styles\n.#frontend-public-resources\n' ".#frontend-styles .#frontend-public-resources" \
+	"...and newline-separated ones, not only the first line"
+bo_default="."
+[[ "$(uname -s)" != Darwin ]] || bo_default=".#macos-app"
+bo_expect $' \n\t ' "${bo_default}" \
+	"...and a value of only whitespace builds the default target, as an unset one does"
 
 # ---------------------------------------------------------------------------
 section "the storybook-build chain's own rewrites in a walked checkout are not a change"

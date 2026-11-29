@@ -240,20 +240,27 @@ if [ -n "$ct_reprobuild_host" ]; then
 	# `dmg` shells out to system tools the hermetic PATH does not carry, and
 	# `docs-book-assets` needs recorder and player builds. CI builds this same
 	# target (.github/workflows/codetracer.yml); `just build-dmg` names its own.
-	ct_repro_target="${CODETRACER_REPROBUILD_TARGET:-.}"
-	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
-		[ "$ct_reprobuild_host" = darwin ] &&
-		[ -z "${CODETRACER_REPROBUILD_TARGET:-}" ]; then
-		ct_repro_target=".#macos-app"
+	#
+	# CODETRACER_REPROBUILD_TARGET may name several selectors, separated by any
+	# whitespace, newlines included (`.#frontend-styles .#frontend-public-resources`):
+	# `repro build` takes any number of them, and one invocation pays repro's
+	# per-invocation work once. That work does not depend on the target: it
+	# loads this recipe and every sibling recipe it reaches and checks each
+	# one's cached interface, about 45 s on a warm tree, where the cache check
+	# of a one-action target is a fraction of a second. A selector never
+	# contains whitespace. `read -d ''` reads the whole value, not only its
+	# first line, and returns 1 at the end of its input, hence `|| true`. A
+	# value that is empty or only whitespace names no selector and gets the
+	# default, as an unset one does.
+	ct_repro_targets=()
+	read -r -d '' -a ct_repro_targets <<<"${CODETRACER_REPROBUILD_TARGET:-}" || true
+	if [ "${#ct_repro_targets[@]}" -eq 0 ]; then
+		ct_repro_targets=(".")
+		if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
+			[ "$ct_reprobuild_host" = darwin ]; then
+			ct_repro_targets=(".#macos-app")
+		fi
 	fi
-	# The value may name several selectors, separated by whitespace
-	# (`.#frontend-styles .#frontend-public-resources`): `repro build` takes
-	# any number of them, and one invocation pays repro's per-invocation work
-	# once. That work does not depend on the target: it loads this recipe and
-	# every sibling recipe it reaches and checks each one's cached interface,
-	# about 45 s on a warm tree, where the cache check of a one-action target
-	# is a fraction of a second. A selector never contains whitespace.
-	read -r -a ct_repro_targets <<<"$ct_repro_target"
 	ct_lock_args=()
 	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
 		[ "$ct_reprobuild_host" = darwin ] && [ "$(uname -m)" = arm64 ]; then
