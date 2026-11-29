@@ -377,6 +377,16 @@ type
       ## once but a SESSION can — the Debug pane's window survives a trip
       ## through Edit mode because nothing overwrote it.
 
+  EditCaret* = object
+    ## Where the editable editor's caret is on a frame, and its shape — what
+    ## the host puts the terminal's own cursor on (`main.paint`). `shown` is
+    ## false unless the editor has the focus and nothing is painted over the
+    ## caret's cell.
+    shown*: bool
+    row*, col*: int
+    blockShape*: bool
+      ## A block (overwrite mode, a modal keymap's normal mode), else a bar.
+
   ShellScreen* = object
     ## One painted frame, plus the geometry it was painted from, so a test that
     ## reads a row can say which pane owns it without projecting again.
@@ -427,6 +437,8 @@ type
       ## PLAT-50: where the event-content overlay was painted.
       ## PLAT-48. The open menu's dropdowns, over everything else.
     frameOverlays*: seq[FrameOverlay]
+    editCaret*: EditCaret
+      ## The focused editor's caret, for the terminal's cursor.
     bars*: seq[BarSpot]
       ## PLAT-70 Part H: every scrollbar painted, with its pane — what the
       ## runtime hit-tests the pointer against.
@@ -992,8 +1004,9 @@ proc paintSourceMarkers*(g: var StyledGrid; under: CellArea;
 
 proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
                body: CellArea; focusedStrip = false;
-               gapAt = -1; gapCells = 0) =
-  ## One pane, into its own rectangle and no other.
+               gapAt = -1; gapCells = 0): EditCaret =
+  ## One pane, into its own rectangle and no other. Answers where the
+  ## editable editor put its caret (`EditCaret`), when this pane is it.
   ##
   ## THE RECTANGLE'S LAST COLUMN IS A DIVIDER when another pane is beyond it
   ## (`paneFrame`; PLAT-50: there is no divider row). `a` below is the pane's
@@ -1062,7 +1075,11 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   if region.pane == paneEditor and
      (model.product == pmEdit or model.editorWritable):
     underStrip:
-      discard paintEditPane(g, under, model.edit, model.highlighting)
+      let painted = paintEditPane(g, under, model.edit, model.highlighting)
+      if painted.caretRow >= 0 and painted.caretCol >= 0:
+        result = EditCaret(shown: true, row: painted.caretRow,
+                           col: painted.caretCol,
+                           blockShape: model.edit.caretBlock)
   elif region.pane == paneFileTree and not model.fileTree.isEmpty:
     underStrip:
       discard paintFileTree(g, under, model.fileTree)
@@ -1298,7 +1315,7 @@ proc paintRevealedPane*(g: var StyledGrid; geometry: LayoutGeometry;
   else:
     let region = PaneRegion(pane: geometry.revealPane, title: title, area: a,
                             tabs: @[], activeTab: -1)
-    paintPane(g, region, model, a)
+    discard paintPane(g, region, model, a)
   g.restyle(a.row, a.col, a.width,
             proc(s: CellStyle): CellStyle =
               var r = s
@@ -1412,10 +1429,16 @@ proc shellScreen*(model: ShellModel; width, height: int;
         if stackPath == model.tabPlaceholder.stackPath:
           gapAt = model.tabPlaceholder.index
           gapCells = model.tabPlaceholder.cells
-    paintPane(g, region, model, geometry.inner,
-              focusedStrip = highlight and region.pane == model.focused and
-                             not contributedFocused,
-              gapAt = gapAt, gapCells = gapCells)
+    let caret = paintPane(g, region, model, geometry.inner,
+                          focusedStrip = highlight and
+                                         region.pane == model.focused and
+                                         not contributedFocused,
+                          gapAt = gapAt, gapCells = gapCells)
+    # THE CARET IS THE FOCUSED EDITOR'S: another pane with the focus, or a
+    # plugin's pane, and the editor shows none.
+    if caret.shown and model.hasFocus and model.focused == paneEditor and
+       region.pane == paneEditor and not contributedFocused:
+      result.editCaret = caret
   # An extension's panes, from their own list (`project.ContributedRegion`).
   for region in projection.contributed:
     paintContributedPane(g, region, model, geometry.inner,
@@ -1481,7 +1504,7 @@ proc shellScreen*(model: ShellModel; width, height: int;
       let open = PaneRegion(pane: geometry.openDockPane,
                             title: geometry.openDockTitle,
                             area: geometry.openDock, tabs: @[], activeTab: -1)
-      paintPane(g, open, model, geometry.openDock)
+      discard paintPane(g, open, model, geometry.openDock)
   # PLAT-48: the dock strips as labels on the tab-strip surface, and a
   # revealed dock as the docked pane itself, over the body. (The bottom
   # strip is on the status row since PLAT-49 part B and is painted with it,
@@ -1505,6 +1528,39 @@ proc shellScreen*(model: ShellModel; width, height: int;
   paintCellTooltip(g, model.cellTooltip, width, height)
   result.contextMenuArea = contextMenuArea(model.contextMenu, width, height)
   paintContextMenu(g, model.contextMenu, result.contextMenuArea)
+
+  # Anything painted over the caret's cell takes it away: a dialog, the
+  # Welcome screen, a revealed dock, an open dock, a menu, the omnibar's
+  # results, the content overlay, the right-click menu.
+  if result.editCaret.shown:
+    let at = result.editCaret
+    proc covers(a: CellArea): bool =
+      not a.isEmptyArea and at.row >= a.row and at.row < a.row + a.height and
+        at.col >= a.col and at.col < a.col + a.width
+    var covered = model.welcome.shown or model.contextMenu.open or
+                  (not model.topBar.omnibar.isNil and
+                   model.topBar.omnibar.isOpen) or
+                  covers(result.overlay) or
+                  covers(result.frameViewerOverlay) or
+                  covers(result.contentArea) or
+                  (not model.welcome.shown and
+                   ((geometry.revealing and covers(geometry.reveal)) or
+                    covers(geometry.openDock)))
+    for d in result.menuDropdowns:
+      if covers(d.area): covered = true
+    if covered:
+      result.editCaret = EditCaret()
+    elif model.topBar.caretDrawn:
+      # A terminal not known to shape or show its cursor (`caretDrawn`): the
+      # caret is DRAWN into its cell, on the omnibar's rule — reverse for a
+      # block, underline for a bar — and the cursor stays hidden.
+      let blockShape = at.blockShape
+      g.restyle(at.row, at.col, 1,
+                proc(c: CellStyle): CellStyle =
+                  var r = c
+                  if blockShape: r.reverse = true
+                  else: r.underline = true
+                  r)
 
   var status = model.status
   if projection.status != prOk and status.notification.len == 0:

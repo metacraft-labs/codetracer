@@ -1230,13 +1230,15 @@ suite "M76 (#843): the top bar's Stop control":
     ck rt.app.modes.product == pmEdit
     ck not processAlive(pid)
     ck s.ended
-    # Disabled now, and a second click does nothing but say so.
+    # Edit mode's bar has no Stop at all — its own toolbar replaces the
+    # debugger controls, as the desktop's does (Edit-Mode-Toolbar.md §7.3) —
+    # and Stop's chord now does nothing but say so.
     let after = rt.row0().cellOfText("■")
-    ck after >= 0 and rt.roleAt(after) == srChromeMuted
-    s.send(rt, "\x1b[<0;" & $(after + 1) & ";1M")
-    s.send(rt, "\x1b[<0;" & $(after + 1) & ";1m")
+    ck after < 0
+    s.send(rt, "\x1b[15;2~")
+    checkpoint("Shift+F5 in Edit mode: " & rt.app.notification)
     ck rt.app.modes.product == pmEdit
-    ck rt.app.notification.contains("no debugging session")
+    ck rt.app.notification.toLowerAscii.contains("stop")
 
   test "the session's DebugControlsVM Stop is the host's: invokeToolbarAction(\"stop\") ends the replay":
     # `DebugControlsVM.invokeToolbarAction` is "the one route a button, a key

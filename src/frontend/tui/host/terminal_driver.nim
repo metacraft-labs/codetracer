@@ -780,6 +780,11 @@ proc restoreUnion*(d: TerminalDriver): string =
   ## buffer, registered with `nim-termctl`'s async-signal-safe restore
   ## (`setExtraRestore`) and written by `stop`, so no exit path can miss one.
   result = ""
+  if d.started:
+    # The cursor's SHAPE goes back to the terminal's default (DECSCUSR 0):
+    # every frame sets one (the modes', the editor's caret), and a shell left
+    # with a blinking bar is a shell this process changed.
+    result.add CursorShapeRestoreBytes
   if d.graphemeOwned:
     result.add "\x1b[?2027l"
   if d.started:

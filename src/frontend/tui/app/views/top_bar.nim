@@ -71,6 +71,9 @@ type
     tpControl = "control"
     tpStop = "stop"
       ## M76: the toolbar's Stop, at its tail (`StopControl`).
+    tpEditCommand = "edit-command"
+      ## Edit mode's toolbar: the project's Build and Run, in place of the
+      ## debugger controls (`TopBarModel.editSurface`).
     tpOmnibar = "omnibar"
     tpTab = "tab"
     tpTabMore = "tab-more"
@@ -86,8 +89,29 @@ type
       ## The `TransportControls` index for a control; the tab's index for a
       ## tab (`tpTabMore`: -1 = scroll left, +1 = scroll right).
 
+  EditCommandView* = object
+    ## One of Edit mode's toolbar buttons, as the shared Edit-mode toolbar
+    ## model (`edit_mode_toolbar.editModeToolbar`) composed it: the desktop's
+    ## `build-image` / `run-image`.
+    id*: string
+    label*: string
+    enabled*: bool
+    title*: string
+      ## What it does or why it is off (`buttonTitle`'s rule): its tooltip,
+      ## and what a press on a disabled one says.
+    commandLine*: string
+      ## What Build runs, in the project folder ("" when nothing is known).
+
   TopBarModel* = object
     ## Everything the row shows, as values and the shared ViewModels.
+    editSurface*: bool
+      ## EDIT MODE'S TOOLBAR. As on the desktop (Edit-Mode-Toolbar.md §7.3,
+      ## `topbarSurface`), the bar carries the project's commands —
+      ## `editCommands` — and none of the debugger controls or Stop: there
+      ## is no replay session for them to control.
+    editCommands*: seq[EditCommandView]
+      ## The Edit-mode buttons shown (`visibleButtons`), in order. Empty on a
+      ## project nothing recognises: then the bar has no buttons at all.
     menu*: MenuVM
     omnibar*: OmnibarVM
     icons*: IconsMode
@@ -150,7 +174,7 @@ type
 
   TopBarHitKind* = enum
     thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
-    thTabAdd, thStop
+    thTabAdd, thStop, thEditCommand
 
   TopBarHit* = object
     kind*: TopBarHitKind
@@ -301,6 +325,33 @@ proc controlsSubset*(mode: IconsMode; budget: int): seq[int] =
     if i in chosen:
       result.add i
 
+const
+  EditCommandGlyphs* = [
+    # (id, nerd, unicode): the desktop's marks (`edit_toolbar_marks` — a
+    # hammer, a play triangle) as one-cell glyphs; text mode writes the label.
+    ("build-image", "\u{EB6D}", "⚒"),
+    ("run-image", "\u{EB2C}", "⏵")]
+
+func editCommandGlyph*(c: EditCommandView; mode: IconsMode): string =
+  ## The button's face in `mode`: its glyph, or (text mode, or an id with no
+  ## glyph) its label. Graphics mode draws the glyph: the desktop's marks are
+  ## not among the pictures this terminal rasterises.
+  if mode != imText:
+    for (id, nerd, unicode) in EditCommandGlyphs:
+      if id == c.id:
+        return if mode == imNerd: nerd else: unicode
+  c.label
+
+proc editCommandCells*(mode: IconsMode; c: EditCommandView): int =
+  ## One Edit-mode button's cells, its padding included.
+  textCells(editCommandGlyph(c, mode)) + 2
+
+proc editCommandsWidth(mode: IconsMode; cmds: seq[EditCommandView]): int =
+  for k, c in cmds:
+    result += editCommandCells(mode, c)
+    if k > 0:
+      inc result
+
 proc controlsWidth(mode: IconsMode; shown: seq[int]): int =
   for k, i in shown:
     result += controlCells(mode, i)
@@ -352,19 +403,36 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     result.omnibarField = omniW > 0
   elif take(4):
     omniW = 3
-  # 3. The header at its narrowest detail, leaving room for three controls.
-  let firstThree = controlsWidth(result.effectiveIcons,
-                                 controlsSubset(result.effectiveIcons, 1000)[0 ..< 3])
+  # 3. The header at its narrowest detail, leaving room for three controls
+  # (in Edit mode, for its buttons).
+  let firstThree =
+    if m.editSurface: editCommandsWidth(result.effectiveIcons, m.editCommands)
+    else: controlsWidth(result.effectiveIcons,
+                        controlsSubset(result.effectiveIcons, 1000)[0 ..< 3])
   var headerText = headerFields(m.header, hdTickOnly).join(" | ")
   var headerBudget = avail - used - firstThree - 2
   var headerW = 0
   if headerBudget >= 10:
     headerW = min(textCells(headerText), headerBudget)
     discard take(headerW + 1)
-  # 4. The controls.
+  # 4. The controls — in Edit mode, its buttons instead, each whole or not
+  # at all, in order.
   let controlBudget = avail - used - 1
-  result.shownControls = controlsSubset(result.effectiveIcons,
-                                        max(0, controlBudget))
+  var editShown: seq[int] = @[]
+  var editW = 0
+  if m.editSurface:
+    for i, c in m.editCommands:
+      let w = editCommandCells(result.effectiveIcons, c) +
+              (if editShown.len > 0: 1 else: 0)
+      if editW + w > controlBudget:
+        break
+      editW += w
+      editShown.add i
+    if editW > 0:
+      discard take(editW + 1)
+  else:
+    result.shownControls = controlsSubset(result.effectiveIcons,
+                                          max(0, controlBudget))
   let controlsW = controlsWidth(result.effectiveIcons, result.shownControls)
   if controlsW > 0:
     discard take(controlsW + 1)
@@ -450,6 +518,15 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
                                       width: menuW)
     col += menuW
     inc col
+  if editW > 0:
+    for k, i in editShown:
+      if k > 0:
+        inc col
+      let w = editCommandCells(result.effectiveIcons, m.editCommands[i])
+      result.segments.add TopBarSegment(part: tpEditCommand, col: col,
+                                        width: w, index: i)
+      col += w
+    inc col
   if controlsW > 0:
     for k, i in result.shownControls:
       if result.effectiveIcons == imText and k > 0:
@@ -507,7 +584,7 @@ proc headerTextOf*(m: TopBarModel; lay: TopBarLayout): string =
 
 proc segmentOf*(lay: TopBarLayout; part: TopBarPart; index = 0): TopBarSegment =
   for s in lay.segments:
-    if s.part == part and (part notin {tpControl, tpTab} or
+    if s.part == part and (part notin {tpControl, tpTab, tpEditCommand} or
                            s.index == index):
       return s
   TopBarSegment(part: part, col: -1, width: 0, index: index)
@@ -637,6 +714,16 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
               CellStyle(role: role, bold: hovered,
                         surface: (if hovered: srTabActive
                                   else: srSurfaceTopBar)))
+    of tpEditCommand:
+      # Drawn as a debugger control is — the bar's ground, muted when off —
+      # with the desktop's mark as its glyph (`editCommandGlyph`).
+      let c = m.editCommands[s.index]
+      let role = if c.enabled: srChromeText else: srChromeMuted
+      g.fillSurface(0, s.col, s.width, 1, srSurfaceTopBar)
+      g.paint(0, s.col,
+              fitCells(" " & editCommandGlyph(c, lay.effectiveIcons) & " ",
+                       s.width),
+              CellStyle(role: role, surface: srSurfaceTopBar))
     of tpOmnibar:
       if lay.omnibarField:
         # PLAT-49: AN INPUT BOX, open or closed. PLAT-50: on the design
@@ -1008,6 +1095,7 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
       of tpMenuButton: return TopBarHit(kind: thMenuButton)
       of tpControl: return TopBarHit(kind: thControl, index: s.index)
       of tpStop: return TopBarHit(kind: thStop)
+      of tpEditCommand: return TopBarHit(kind: thEditCommand, index: s.index)
       of tpOmnibar: return TopBarHit(kind: thOmnibar)
       of tpTab:
         # The close control: the `×` two cells from the tab's end, drawn

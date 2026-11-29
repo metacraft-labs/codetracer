@@ -8309,6 +8309,38 @@ proc autoHideDueMs*(rt: TuiRuntime): int64 =
   ## When `tickAutoHide` next has something to do, -1 for never.
   rt.autoHide.nextDueMs
 
+
+proc pressEditCommand(rt: TuiRuntime; c: EditCommandView;
+                      outcome: var RuntimeOutcome) =
+  ## A press on one of Edit mode's toolbar buttons, as the desktop's
+  ## (`desktop_edit_toolbar.desktopEditToolbarInvoke`): every modified
+  ## buffer is written first (EMT-D17); Build runs its command line in the
+  ## project folder, its output in the Build pane; Run is **Project: Run** —
+  ## the project's program recorded and opened in a new tab. A disabled
+  ## button says why it is off.
+  outcome.repaint = true
+  if not c.enabled:
+    rt.note(c.label & ": " & c.title)
+    return
+  let unsaved = rt.writeBuffersForRun()
+  if unsaved.len > 0:
+    rt.note(unsaved)
+    return
+  case c.id
+  of "run-image":
+    outcome.requestClick(PaneClickRequest(kind: pcRunProgramIn,
+                                          text: $topNewTab))
+  of "build-image":
+    if c.commandLine.len == 0:
+      rt.note(c.label & ": " & c.title)
+      return
+    let host = rt.buildTaskHost()
+    let why = host.start(c.commandLine, host.projectDir, c.label, "")
+    rt.note(if why.len > 0: c.label & ": " & why
+            else: "building: " & c.commandLine)
+  else:
+    rt.note(c.label & " is not available in the terminal")
+
 proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
                       outcome: var RuntimeOutcome): bool =
   ## PLAT-48: a mouse report the top bar, an open menu or an open omnibar
@@ -8463,6 +8495,10 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
       let (name, arg) = splitOperation(operationOfClientAction(c.clientAction))
       rt.runOperation(EditingResolution(kind: erOperation, operation: name,
                                         argument: arg), 0, outcome)
+  of thEditCommand:
+    let cmds = rt.app.editCommandsOf()
+    if hit.index >= 0 and hit.index < cmds.len:
+      rt.pressEditCommand(cmds[hit.index], outcome)
   of thOmnibar:
     press(ekInput, "palette.open-commands")
   of thStop:
@@ -8846,6 +8882,11 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
       return
     rt.offerClipboardTo(buf)
   let caretBefore = (buf.caretLine, buf.caretColumn)
+  # Overwrite mode (the Insert key): a typed character takes the place of
+  # the one under the caret.
+  if res.kind == erCharacter and not rt.app.editSession.isNil and
+     rt.app.editSession.overwrite:
+    discard buf.overwriteSpan()
   let applied = rt.app.editSession.applyResolvedIn(buf, res, nowMs)
   if applied.outcome == eoChanged:
     rt.app.editSession.recordEdit(buf.path)
@@ -9646,6 +9687,20 @@ proc buildOperationTables(rt: TuiRuntime) =
                 "context-menu.open"],
                ask(rt.runFilesKeyOperation(c.name, outcome)))
   hub.add files
+
+  # The editor's overwrite mode (`Insert`): the next typed character replaces
+  # the one under the caret, and the caret turns from a bar into a block.
+  let editor = newOperationTable[ContextTarget, RuntimeOutcome]("pane:editor",
+    proc(): bool = focusedOn(paneEditor) and not rt.app.omnibar.isOpen and
+                   not rt.editorBuffer().isNil and
+                   not rt.app.editSession.isNil)
+  editor.bindOp("input.toggle-overwrite", act do:
+    let s = rt.app.editSession
+    s.overwrite = not s.overwrite
+    rt.note(if s.overwrite: "overwrite: typing replaces the character " &
+                            "under the caret (Insert to insert again)"
+            else: "insert: typing inserts at the caret"))
+  hub.add editor
 
   let state = newOperationTable[ContextTarget, RuntimeOutcome]("pane:state",
     proc(): bool = focusedOn(paneState) and not rt.app.variables.isEmpty)
@@ -11618,6 +11673,10 @@ proc pointerTargetAt(rt: TuiRuntime; event: MouseEvent): HitTarget =
                        disabled: not (hit.index < model.controlsEnabled.len and
                                       model.controlsEnabled[hit.index]))
            of thStop: HitTarget(kind: hkControl, disabled: not model.stopEnabled)
+           of thEditCommand:
+             HitTarget(kind: hkControl,
+                       disabled: not (hit.index < model.editCommands.len and
+                                      model.editCommands[hit.index].enabled))
            of thOmnibar: paneTarget(hkTextInput)
            of thTab: paneTarget(hkTab)
            of thNone: HitTarget()

@@ -110,6 +110,10 @@ type
       ## 1-based line the caret is on, or 0 for none.
     caretColumn*: int
       ## 0-based grapheme-cluster column of the caret within its line.
+    caretBlock*: bool
+      ## The caret is a BLOCK over the character (overwrite mode, or a modal
+      ## keymap's normal mode) rather than the thin bar of inserting — the
+      ## shape the host gives the terminal's cursor (`caretShape`).
     selectionActive*: bool
     selected*: seq[tuple[line, fromColumn, toColumn: int]]
     hintLine*: int
@@ -540,7 +544,14 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       # out: a caret past the right edge would park the terminal's real
       # cursor in the NEXT pane. A caret the wheel or the bar scrolled out of
       # view (§4.5: only the caret moves the view) is not parked at all.
-      let caretCell = model.caretColumn - left
+      # In VIEW columns, as `left` is: a tab or a wide glyph before the caret
+      # takes more than one cell. (`caretViewColumn` is the binding's; a model
+      # that set only the cluster column is read by it.)
+      let caretView =
+        if model.caretViewColumn > 0 or model.caretColumn == 0:
+          model.caretViewColumn
+        else: model.caretColumn
+      let caretCell = caretView - left
       if caretCell >= 0 and (caretCell < codeW or not view.overflows):
         result.caretRow = row
         result.caretCol = min(area.col + gw + caretCell, limit - 1)

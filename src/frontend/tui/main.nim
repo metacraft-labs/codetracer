@@ -60,6 +60,7 @@ from isonim_tui import caretSupportFor, caretBytes, TextCaret, CaretSupport,
   caretShapes, caretDrawn, ckBar, ckBlock
 
 import ./app/cli
+import ./host/edit_toolbar_host   # Edit mode's toolbar (the desktop's model)
 # `./app/edit_binding` IS DELIBERATELY NOT IMPORTED. It was, until the landing
 # pass moved "open the first file and fill the tree" out of `editInteractive`
 # and into `runtime.ensureEditWorkspace` — which is where it belongs, because
@@ -503,12 +504,26 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
         epilogue.add caretBytes(
           TextCaret(row: wc.row, col: wc.col, visible: true, shape: ckBar),
           gCaretSupport)
+  # THE FOCUSED EDITOR'S CARET is the terminal's own cursor, put at the
+  # insertion point at the END of the frame (so it rests there between
+  # frames), in vim's shapes: a thin bar while typing inserts, a block while
+  # it overwrites (`Insert`) or while keys are commands (a modal keymap's
+  # normal mode) — blinking, as the desktop editor's caret blinks; the
+  # terminal does the blinking. A prompt, the omnibar and a form own the
+  # caret while they are open, and `:terminal-info` covers the editor.
+  let editCaret = screen.editCaret
+  let editorCaret = editCaret.shown and not prompting and not caret.shown and
+                    not formCaret and not rt.terminalInfo.open
+  if editorCaret:
+    epilogue.add editorCaretBytes(editCaret.row, editCaret.col,
+                                  editCaret.blockShape,
+                                  gCaretSupport == caretShapes)
   # Terminal-Adaptation §9.4 SR-D5: THE CURSOR FOLLOWS FOCUS in the
   # screen-reader mode — shown, a steady block, on the focused element, so a
-  # screen reader's review cursor tracks it. A prompt, the omnibar and a
-  # form keep the caret they own.
+  # screen reader's review cursor tracks it. A prompt, the omnibar, a form
+  # and the editor keep the caret they own.
   if rt.caps.screenReader and rt.focusSpot.found and not prompting and
-     not caret.shown and not formCaret:
+     not caret.shown and not formCaret and not editorCaret:
     epilogue.add "\x1b[" & $(rt.focusSpot.row + 1) & ";" &
                  $(rt.focusSpot.col + 1) & "H\x1b[2 q" & ShowCursorBytes
   # PLAT-50: TEXT A CLICK COPIED (the editor menu's Copy) goes to the
@@ -774,6 +789,7 @@ proc interactive(command: TuiCommand): int =
   gCaretSupport = caretSupportFor(getEnv("TERM"), getEnv("TERM_PROGRAM"),
                                   inTmux = getEnv("TMUX").len > 0)
   app.caretDrawn = gCaretSupport == caretDrawn
+  app.editToolbarComposer = composeEditCommands
   # The negotiation's note FIRST: the status line clips a long notification
   # from the right, and a trace folder's path is long.
   # A late answer rewrites this note only while it is still on the line
@@ -1990,6 +2006,12 @@ proc editInteractive(command: TuiCommand): int =
   var size = driver.size()
   let app = newTuiApp()
   app.projectRoot = root
+  # The caret's shape support, as `interactive` decides it (the editor's
+  # caret is the terminal's cursor), and Edit mode's toolbar.
+  gCaretSupport = caretSupportFor(getEnv("TERM"), getEnv("TERM_PROGRAM"),
+                                  inTmux = getEnv("TMUX").len > 0)
+  app.caretDrawn = gCaretSupport == caretDrawn
+  app.editToolbarComposer = composeEditCommands
   # THE PRODUCT MODE IS SET BEFORE THE FIRST FRAME, which is Mode-Transitions.md
   # §4 requirement 4 at startup: mode and layout are settled together, so the
   # first paint is Edit mode's arrangement rather than Debug's with an edit

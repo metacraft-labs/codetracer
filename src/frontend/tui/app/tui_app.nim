@@ -535,6 +535,13 @@ type
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour caret shapes
       ## (DECSCUSR), so the omnibar's caret is drawn into its cell.
+    editToolbarComposer*: proc(listing: seq[string]): seq[EditCommandView]
+      ## Edit mode's toolbar buttons for a project listing — the host's
+      ## (`host/edit_toolbar_host.composeEditCommands`, the shared Edit-mode
+      ## toolbar model). Nil: Edit mode's bar has no buttons.
+    editToolbarKey: string
+    editToolbarShown: seq[EditCommandView]
+      ## The last composition and the listing it was composed for.
     tabScroll*: int
     controls*: DebugControlsVM
       ## The session's transport ViewModel, for which controls are available.
@@ -588,6 +595,20 @@ proc controlsEnabledOf*(app: TuiApp): seq[bool] =
     return
   for c in TransportControls:
     result.add app.controls.transportAvailable(c.id)
+
+proc editCommandsOf*(app: TuiApp): seq[EditCommandView] =
+  ## Edit mode's toolbar buttons for the project the Files pane lists,
+  ## composed again only when the listing changed.
+  if app.isNil or app.editToolbarComposer.isNil:
+    return
+  let files = app.fileTree.files
+  var key = $files.len
+  if files.len > 0:
+    key.add "\n" & files[0] & "\n" & files[^1]
+  if key != app.editToolbarKey:
+    app.editToolbarShown = app.editToolbarComposer(files)
+    app.editToolbarKey = key
+  app.editToolbarShown
 
 const CommandLineTargetPrefix* = "commandLine:"
   ## An omnibar entry whose target runs a command line as typed.
@@ -766,6 +787,12 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
     topBar: TopBarModel(menu: app.menu, omnibar: app.omnibar,
                         icons: app.icons, graphicsDrawn: app.graphicsDrawn,
                         controlsEnabled: app.controlsEnabledOf(),
+                        # Edit mode's own toolbar, as the desktop's
+                        # (Edit-Mode-Toolbar.md §7.3): no debugger controls.
+                        editSurface: app.modes.product == pmEdit,
+                        editCommands: (if app.modes.product == pmEdit:
+                                         app.editCommandsOf()
+                                       else: @[]),
                         hoveredControl: app.hoveredControl,
                         stopEnabled: app.hasDebugSession,
                         hoveredStop: app.hoveredStop,

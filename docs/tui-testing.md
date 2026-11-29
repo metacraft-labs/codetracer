@@ -609,6 +609,20 @@ is the only one that **moves the cursor**.
 > frames still use the ordinary barrier and only its prompt frames need the
 > other one.
 
+#### The editor's caret parks the cursor too
+
+The shipped binary's editable editor (Edit mode, or a Debug-mode document
+made writable) puts the terminal's cursor ON ITS CARET at the end of every
+frame it has the focus in — a blinking bar (DECSCUSR 5), or a blinking block
+(DECSCUSR 1) in overwrite mode (`Insert`) and a modal keymap's normal mode —
+so those frames never rest at `(rows-1, cols-1)`. A Tier-2 suite driving the
+editor waits for the screen to say what it asserts and then for the cursor
+to reach the caret's cell (`real_terminal/test_real_editor_caret_and_toolbar.nim`).
+Every other pane keeps the hidden cursor, and the snapshot apps under
+`tests/apps/` are unaffected: the caret is `main.paint`'s epilogue, not
+`test_app_runtime`'s. On exit and on a stop the driver writes DECSCUSR 0
+(`restoreUnion`), giving the terminal its default shape back.
+
 #### Barriers across a RELAUNCH (PLAT-6's persistence)
 
 A test whose subject is *what one process wrote and a different process read*

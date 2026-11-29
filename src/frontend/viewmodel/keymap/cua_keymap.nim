@@ -319,6 +319,10 @@ const
     BaseRow(chords: "Tab", operation: "input.complete", whenText: InputWhen, table: InputTable),
     BaseRow(chords: "Insert", operation: "input.toggle-overwrite", whenText: InputWhen,
             table: InputTable),
+    # The editor's own overtype toggle (VS Code's
+    # `editor.action.toggleOvertypeInsertMode`, `Insert` when
+    # `editorTextFocus`): the same operation, in the editor's table.
+    BaseRow(chords: "Insert", operation: "input.toggle-overwrite", whenText: Writable),
     BaseRow(chords: "Enter", operation: "input.commit", whenText: InputWhen, table: InputTable),
     BaseRow(chords: "Escape", operation: "input.cancel", whenText: InputWhen, table: InputTable),
 
