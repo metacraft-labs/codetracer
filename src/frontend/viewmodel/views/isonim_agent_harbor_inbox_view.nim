@@ -782,7 +782,50 @@ proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
         renderItemPageBody[R, N](r, page, pageCtx, pageBody)
   panel
 
+proc renderAgentHarborInboxPopover*[R, N](r: R; vm: InboxVM;
+    ctx = AgentHarborInboxContext()): N =
+  ## The content of the popover the inbox group's bell opens (CTF-M7 4b;
+  ## CTF-P1d step 8 D34): a header holding where the reader is (`2 of 5`)
+  ## and the auto-switch toggle, which the panel's own Previous / Next group
+  ## carried, then the Inbox panel without that group (the bar's group is
+  ## the only Previous / Next). The caller places it: the desktop under the
+  ## bell, a story frame wherever its layout puts the popover.
+  mixin clearChildren
+  var head, body: N
+  result = ui(r):
+    tdiv(class = "agent-harbor-inbox-popover-content",
+         `data-ah-surface` = "agent-harbor-inbox-popover"):
+      tdiv(ref = head, class = "agent-harbor-inbox-popover-head",
+           `data-ah-inbox-popover-header` = "inbox")
+      tdiv(ref = body, class = "agent-harbor-inbox-popover-body")
+  createRenderEffect proc() =
+    r.clearChildren(head)
+    discard vm.revision.val
+    let on = vm.autoSwitch.val
+    let position = vm.positionText
+    if position.len > 0:
+      let p = ui(r):
+        span(class = "ah-step-position", `data-ah-position` = position):
+          text position
+      r.appendRendered(head, p)
+    var toggle: N
+    let t = ui(r):
+      button(ref = toggle, class = "ah-auto-switch" & (if on: " ah-auto-switch-on" else: ""),
+             title = AutoSwitchTitle, `data-ah-auto-switch` = (if on: "on" else: "off")):
+        text autoSwitchText(on, compact = false)
+    r.appendRendered(head, t)
+    r.presses(toggle, InboxToggleAutoSwitchOperation, proc() = vm.setAutoSwitch(not on))
+  r.appendRendered(body, renderAgentHarborInboxPanel[R, N](r, vm, ctx, stepper = false))
+
 when defined(js):
+  proc mountAgentHarborInboxPopover*(container: isonim_dom.Element; vm: InboxVM;
+                                     ctx = AgentHarborInboxContext()) =
+    ## Mounts the popover's content (`renderAgentHarborInboxPopover`); its
+    ## item pages are visible while it is mounted.
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderAgentHarborInboxPopover[WebRenderer, isonim_dom.Element](WebRenderer(), vm, ctx)))
+    if vm.showPages: vm.setPagesVisible(true)
+
   proc mountAgentHarborInboxPanel*(container: isonim_dom.Element; vm: InboxVM;
                                    ctx = AgentHarborInboxContext();
                                    stepper = true) =

@@ -275,6 +275,33 @@ func groupsWidthPx(groups: seq[seq[BarItem]]): int =
   if result > 0:
     result += ControlRowTrailPx - ControlGapPx
 
+proc inboxGroupWidthPx*(g: GInboxGroup): int =
+  ## The pixels the inbox group takes on a row: the bell, Previous and Next
+  ## as three controls a gap apart, and while auto-switch is on a gap and
+  ## the `auto` mark; 0 when the group is not shown. The caption bar holds
+  ## this much before anything else gives way, and a story frame's fit
+  ## reserves it the same way (`sessions_bar_fit`'s `groupWidth`).
+  if not g.shown: return 0
+  ControlPx * 3 + ControlGapPx * 2 +
+    (if g.autoOn: ControlGapPx + titlePx(InboxAutoText) else: 0)
+
+proc inboxGroupSegs*(g: GInboxGroup; x, rowY: int): seq[GTopSeg] =
+  ## Where each part of the inbox group goes when the group starts at `x`
+  ## on a row whose content line is at `rowY`: the bell, Previous and Next
+  ## as controls, then the `auto` mark while auto-switch is on. Empty when
+  ## the group is not shown. The caption bar lays its group out with this,
+  ## and so does a story frame.
+  if not g.shown: return
+  var gx = x
+  for part in [gtInboxBell, gtInboxPrev, gtInboxNext]:
+    result.add GTopSeg(part: part,
+                       rect: PxRect(x: gx, y: rowY - 1, w: ControlPx, h: ControlPx))
+    gx += ControlPx + ControlGapPx
+  if g.autoOn:
+    result.add GTopSeg(part: gtInboxAuto,
+                       rect: PxRect(x: gx, y: rowY, w: titlePx(InboxAutoText),
+                                    h: BarContentPx))
+
 proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                        tabs: seq[SessionTabView]; width: int;
                        canAddTab = false;
@@ -332,8 +359,7 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
   # group cannot share the row, it is not drawn at all.
   var groupW = 0
   if inboxGroup.shown:
-    let want = ControlPx * 3 + ControlGapPx * 2 +
-               (if inboxGroup.autoOn: ControlGapPx + titlePx(InboxAutoText) else: 0)
+    let want = inboxGroupWidthPx(inboxGroup)
     if x0 + MenuButtonPx + MenuPartGapPx + OmnibarIconPx + OmnibarTabGapPx +
         SessionTabGapPx + want <= x1:
       groupW = want
@@ -434,17 +460,7 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
     else:
       result.agentHarborText = ""
   if groupW > 0:
-    var gx = x1 - groupW
-    for part in [gtInboxBell, gtInboxPrev, gtInboxNext]:
-      result.segs.add GTopSeg(part: part,
-                              rect: PxRect(x: gx, y: rowY - 1, w: ControlPx,
-                                           h: ControlPx))
-      gx += ControlPx + ControlGapPx
-    if inboxGroup.autoOn:
-      result.segs.add GTopSeg(part: gtInboxAuto,
-                              rect: PxRect(x: gx, y: rowY,
-                                           w: titlePx(InboxAutoText),
-                                           h: BarContentPx))
+    result.segs.add inboxGroupSegs(inboxGroup, x1 - groupW, rowY)
   result.segs.add rightSegs
 
 proc segOf*(lay: GTopLayout; part: GTopPart; index = 0): GTopSeg =

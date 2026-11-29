@@ -341,29 +341,6 @@ proc stepAgentHarborInbox*(next: bool): string =
   discard (if next: inbox.next() else: inbox.prev())
   ""
 
-proc drawPopoverHeader(host: isonim_dom.Element) =
-  ## `2 of 5   Auto-switch: on`: where the reader is, and the auto-switch
-  ## toggle, which the panel's left-out group carried.
-  host.clear()
-  let position = inbox.positionText
-  if position.len > 0:
-    let p = el("span")
-    isonim_dom.setAttribute(p, cstring"class", cstring"ah-step-position")
-    p.fact("position", position)
-    p.setText(position)
-    discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(p))
-  let on = inbox.autoSwitch.val
-  let toggle = el("button")
-  isonim_dom.setAttribute(toggle, cstring"class",
-    cstring("ah-auto-switch" & (if on: " ah-auto-switch-on" else: "")))
-  isonim_dom.setAttribute(toggle, cstring"title", cstring AutoSwitchTitle)
-  toggle.fact("auto-switch", if on: "on" else: "off")
-  toggle.setText(autoSwitchText(on, compact = false))
-  let target = inbox
-  isonim_dom.addEventListener(isonim_dom.Node(toggle), cstring"click",
-    proc(ev: isonim_dom.Event) = target.setAutoSwitch(not on))
-  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(toggle))
-
 proc insidePopoverOrBell(target: kdom.Node): bool {.importjs:
   "((t) => !!(t && t.closest && t.closest('#agent-harbor-inbox-popover, .session-tab-inbox-bell')))(#)".}
   ## Whether a press landed in the popover or on the bell (which toggles it).
@@ -396,27 +373,16 @@ proc openAgentHarborInbox*(right, top: int) =
   let host = el("div")
   isonim_dom.setAttribute(host, cstring"id", cstring AgentHarborInboxPopoverId)
   isonim_dom.setAttribute(host, cstring"class", cstring"agent-harbor-inbox-popover")
-  host.fact("surface", "agent-harbor-inbox-popover")
   isonim_dom.setAttribute(host, cstring"style", cstring(
     "left: " & $max(8, right - InboxPopoverWidthPx) & "px; top: " & $top &
     "px; width: " & $InboxPopoverWidthPx & "px"))
-  let head = el("div")
-  isonim_dom.setAttribute(head, cstring"class", cstring"agent-harbor-inbox-popover-head")
-  head.fact("inbox-popover-header", "inbox")
-  let body = el("div")
-  isonim_dom.setAttribute(body, cstring"class", cstring"agent-harbor-inbox-popover-body")
-  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(head))
-  discard isonim_dom.appendChild(isonim_dom.Node(host), isonim_dom.Node(body))
   discard isonim_dom.appendChild(documentBody(), isonim_dom.Node(host))
   let scope = if feed.isNil: "" else: feed.label
   createRoot proc(disposeRoot: proc()) =
     popoverRoot = disposeRoot
-    createRenderEffect proc() =
-      discard inbox.revision.val
-      discard inbox.autoSwitch.val
-      drawPopoverHeader(head)
-    mountAgentHarborInboxPanel(body, inbox,
-      AgentHarborInboxContext(scope: scope), stepper = false)
+    # The popover's content is the inbox view's component
+    # (`renderAgentHarborInboxPopover`), which a story frame places too.
+    mountAgentHarborInboxPopover(host, inbox, AgentHarborInboxContext(scope: scope))
   if not redraw.isNil: redraw()
 
 proc showAgentSession*(id: string) =

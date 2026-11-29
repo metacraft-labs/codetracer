@@ -254,13 +254,17 @@ proc pressHandler(enabled: bool; callback: proc()): proc() =
   result = proc() =
     if enabled and not callback.isNil: callback()
 
-proc renderInboxGroup[R, N](
+proc renderInboxGroup*[R, N](
     r: R;
     group: InboxGroupRecord;
     callbacks: SessionTabsCallbacks): N =
   ## The bell (with the count while something waits), Previous, Next, and
   ## the auto-switch mark while it is on. A disabled step is drawn disabled
-  ## and its press does nothing.
+  ## and its press does nothing. A component: the caption bar appends it
+  ## after the Agent Harbor item, and a story frame (CTF-P1d step 8's
+  ## sessions-bar frames) places it on its own. Its width is the stylesheet's
+  ## (`session_tabs.styl`); a frame reads it with `inboxGroupWidthPx` once it
+  ## is drawn.
   mixin setAttribute
   var bell, prev, next: N
   result = ui(r):
@@ -348,6 +352,13 @@ proc renderSessionTabsPanel*[R, N](
   r.appendChild(result, renderOverflowMenu[R, N](r, tabs, activeIndex, callbacks))
 
 when defined(js):
+  proc inboxGroupWidthPx*(group: isonim_dom.Element): int {.importjs:
+    "((e) => e ? Math.ceil(e.getBoundingClientRect().width) : 0)(#)".}
+    ## The drawn group's width in CSS pixels, which a web frame's fit
+    ## reserves before any tab (`sessions_bar_fit`'s `groupWidth`); 0 for
+    ## nil. The group is laid out by the stylesheet, so its width is read
+    ## from the page rather than worked out.
+
   proc renderSessionTabsInto*(
       r: WebRenderer;
       container: isonim_dom.Element;

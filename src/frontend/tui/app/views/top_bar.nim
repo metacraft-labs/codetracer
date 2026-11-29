@@ -419,6 +419,65 @@ func omnibarDesktopCells*(width: int): int =
   clamp(int(float(width) * OmnibarDesktopShare + 0.5),
         OmnibarDesktopFloorCells, OmnibarDesktopCeilingCells)
 
+proc inboxGroupCells*(ig: TopBarInboxGroup): int =
+  ## The cells the inbox group takes on a row: the bell with its count, a
+  ## gap, Previous, a gap, Next, and while auto-switch is on a gap and the
+  ## `auto` mark; 0 when the group is not shown. The top bar holds this
+  ## much before any tab is fitted, and a story frame's fit reserves it the
+  ## same way (`sessions_bar_fit`'s `groupWidth`).
+  if not ig.shown: return 0
+  let bellW = textCells(ig.bell & ig.badge)
+  let autoW = if ig.autoOn: textCells(AutoSwitchMarkText) else: 0
+  bellW + 1 + 1 + 1 + 1 + (if autoW > 0: autoW + 1 else: 0)
+
+proc inboxGroupSegments*(ig: TopBarInboxGroup; col: int): seq[TopBarSegment] =
+  ## Where each part of the inbox group goes when the group starts at
+  ## `col`: the bell, Previous, Next, and the `auto` mark while auto-switch
+  ## is on, each one cell apart. Empty when the group is not shown.
+  if not ig.shown: return
+  var at = col
+  let bellW = textCells(ig.bell & ig.badge)
+  result.add TopBarSegment(part: tpInboxBell, col: at, width: bellW)
+  at += bellW + 1
+  result.add TopBarSegment(part: tpInboxPrev, col: at, width: 1)
+  at += 2
+  result.add TopBarSegment(part: tpInboxNext, col: at, width: 1)
+  at += 2
+  if ig.autoOn:
+    result.add TopBarSegment(part: tpInboxAuto, col: at,
+                             width: textCells(AutoSwitchMarkText))
+
+proc paintInboxPart(g: var StyledGrid; row: int; s: TopBarSegment;
+                    ig: TopBarInboxGroup) =
+  ## One part of the inbox group, on the top bar's surface.
+  case s.part
+  of tpInboxBell:
+    # The bell muted, with no count, when nothing waits (D32, default 1).
+    g.paint(row, s.col, fitCells(ig.bell & ig.badge, s.width),
+            CellStyle(role: (if ig.badge.len > 0: srChromeInfo else: srChromeMuted),
+                      surface: srSurfaceTopBar))
+  of tpInboxPrev, tpInboxNext:
+    let enabled = if s.part == tpInboxPrev: ig.prevEnabled else: ig.nextEnabled
+    g.paint(row, s.col, (if s.part == tpInboxPrev: g.glyphText(grOverflowLeft)
+                         else: g.glyphText(grOverflowRight)),
+            CellStyle(role: (if enabled: srChromeText else: srChromeMuted),
+                      surface: srSurfaceTopBar))
+  of tpInboxAuto:
+    g.paint(row, s.col, fitCells(AutoSwitchMarkText, s.width),
+            CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
+  else: discard
+
+proc drawInboxGroup*(g: var StyledGrid; row, col: int;
+                     ig: TopBarInboxGroup): int =
+  ## Paints the inbox group at (`row`, `col`), exactly as the top bar draws
+  ## it, and answers the cells it took (`inboxGroupCells`). Only the parts
+  ## are painted: the row's ground is the frame's, as the shell fills the
+  ## top bar's. A story frame places the group with this; the top bar uses
+  ## the same painter for its own segments.
+  for s in inboxGroupSegments(ig, col):
+    g.paintInboxPart(row, s, ig)
+  inboxGroupCells(ig)
+
 proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   ## Which cells each part of the row gets. See the module header for the
   ## priority order.
@@ -451,11 +510,9 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   # 2b. CTF-M7 4b: the inbox group, whole or not at all, before the controls
   # and the tabs take the row (D32: the tabs give way first).
   let ig = m.inboxGroup
-  let bellW = if ig.shown: textCells(ig.bell & ig.badge) else: 0
-  let autoW = if ig.shown and ig.autoOn: textCells(AutoSwitchMarkText) else: 0
   var groupW = 0
   if ig.shown:
-    let want = bellW + 1 + 1 + 1 + 1 + (if autoW > 0: autoW + 1 else: 0)
+    let want = inboxGroupCells(ig)
     if take(want + 1): groupW = want
   # 2. The controls — in Edit mode, its buttons instead, each whole or not
   # at all, in order.
@@ -636,17 +693,9 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     col += ahW + 1
   if groupW > 0:
     # Right-aligned: it ends one cell before the row's end.
-    var at = max(col, width - 1 - groupW)
-    result.segments.add TopBarSegment(part: tpInboxBell, col: at, width: bellW)
-    at += bellW + 1
-    result.segments.add TopBarSegment(part: tpInboxPrev, col: at, width: 1)
-    at += 2
-    result.segments.add TopBarSegment(part: tpInboxNext, col: at, width: 1)
-    at += 2
-    if autoW > 0:
-      result.segments.add TopBarSegment(part: tpInboxAuto, col: at, width: autoW)
-      at += autoW + 1
-    col = at
+    let at = max(col, width - 1 - groupW)
+    result.segments.add inboxGroupSegments(ig, at)
+    col = at + groupW + 1
 
 proc segmentOf*(lay: TopBarLayout; part: TopBarPart; index = 0): TopBarSegment =
   for s in lay.segments:
@@ -888,22 +937,8 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
     of tpAgentHarbor:
       g.paint(0, s.col, fitCells(lay.agentHarborText, s.width),
               CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
-    of tpInboxBell:
-      # The bell muted, with no count, when nothing waits (D32, default 1).
-      let ig = m.inboxGroup
-      g.paint(0, s.col, fitCells(ig.bell & ig.badge, s.width),
-              CellStyle(role: (if ig.badge.len > 0: srChromeInfo else: srChromeMuted),
-                        surface: srSurfaceTopBar))
-    of tpInboxPrev, tpInboxNext:
-      let enabled = if s.part == tpInboxPrev: m.inboxGroup.prevEnabled
-                    else: m.inboxGroup.nextEnabled
-      g.paint(0, s.col, (if s.part == tpInboxPrev: g.glyphText(grOverflowLeft)
-                         else: g.glyphText(grOverflowRight)),
-              CellStyle(role: (if enabled: srChromeText else: srChromeMuted),
-                        surface: srSurfaceTopBar))
-    of tpInboxAuto:
-      g.paint(0, s.col, fitCells(AutoSwitchMarkText, s.width),
-              CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
+    of tpInboxBell, tpInboxPrev, tpInboxNext, tpInboxAuto:
+      g.paintInboxPart(0, s, m.inboxGroup)
 
 proc tooltipText*(m: TopBarModel): string =
   ## The tooltip under the pointer: a control's, else a session tab's

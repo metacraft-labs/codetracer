@@ -105,6 +105,8 @@ import ./window_gestures
 import ./welcome_leaf
 import headless_app/welcome_tabs
 import ./window_top_bar
+import ./abs_box
+import ./agent_harbor/ah_inbox_group
 import ./hover_label                     # the hover label: a control's tooltip, a menu item's reason
 import ./window_chrome                   # PLAT-69: the top bar as the title bar
 import ../../common/window_policy        # PLAT-69: how the window opens
@@ -5527,7 +5529,6 @@ const
     "../../public/resources/shared/session_tab_add.svg").replace(
       "#DDDDDD", "#f3f3f3")
     ## `.session-tab-add`'s plus, in its `color: #b0b0b0`.
-  InboxBellSvg = staticRead("../../public/resources/shared/alert_alarm_bell1.svg")
     ## CTF-M7 4b: the inbox group's bell (CTF-P1d step 8 D32). INTERIM
     ## (Manager Note 562): an outlined bell drawn until the design system
     ## exports its `alert-alarm-bell1` icon, which replaces the file.
@@ -5621,18 +5622,6 @@ proc controlsEnabled(): seq[bool] =
     return newSeq[bool](TransportControls.len)
   for c in TransportControls:
     result.add gSession.session.debugControlsVM.transportAvailable(c.id)
-
-proc absBox(r: GpuiRenderer; rect: PxRect; bg = ""): GpuiElement =
-  result = r.createElement("div")
-  r.setStyle(result, "position", "absolute")
-  r.setStyle(result, "left", $rect.x & "px")
-  r.setStyle(result, "top", $rect.y & "px")
-  r.setStyle(result, "width", $max(1, rect.w) & "px")
-  r.setStyle(result, "height", $max(1, rect.h) & "px")
-  r.setStyle(result, "flex-direction", "row")
-  r.setStyle(result, "items", "center")
-  if bg.len > 0:
-    r.setStyle(result, "background-color", bg)
 
 proc overlayRects(): seq[PxRect] =
   ## What `drawOverlay` draws OVER the tree right now: the revealed pane, a
@@ -6370,56 +6359,15 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(item, "color", chromeOf(crTabInactiveForeground))
       r.appendChild(item, r.createTextNode(gTopLayout.agentHarborText))
       gTopEls.add item
-    of gtInboxBell:
-      # CTF-M7 4b: the inbox group's bell (CTF-P1d step 8 D32), a control
-      # with no ground of its own; the inbox's count is a badge on its top
-      # right. With nothing waiting it stays, in the disabled ink, with no
-      # badge.
-      let waiting = gTopInbox.badge.len > 0
-      let ink = if waiting: ControlInk else: chromeOf(crTabInactiveForeground)
-      let b = absBox(r, sg.rect)
-      r.setAttribute(b, "data-ct-inbox-bell", gTopInbox.badge)
-      r.setStyle(b, "justify", "center")
-      let icon = r.createElement("img")
-      r.setAttribute(icon, "src", topBarSvgPath(
-        "inbox-bell-" & (if waiting: "on" else: "off"),
-        InboxBellSvg.replace("#DDDDDD", ink)))
-      r.setStyle(icon, "width", "14px")
-      r.setStyle(icon, "height", "14px")
-      r.appendChild(b, icon)
-      gTopEls.add b
-      if waiting:
-        let badge = absBox(r, PxRect(x: sg.rect.x + sg.rect.w - 12, y: sg.rect.y,
-                                     w: 12, h: 12),
-                           chromeOf(crTabActiveBackground))
-        r.setAttribute(badge, "data-ct-inbox-badge", gTopInbox.badge)
-        r.setStyle(badge, "justify", "center")
-        r.setStyle(badge, "rounded", "6px")
-        r.setStyle(badge, "font-size", "9px")
-        r.setStyle(badge, "color", ControlInk)
-        r.appendChild(badge, r.createTextNode(gTopInbox.badge))
-        gTopEls.add badge
-    of gtInboxPrev, gtInboxNext:
-      # Previous and Next: the controls' ink, the disabled tier's when there
-      # is nowhere to step.
-      let enabled = if sg.part == gtInboxPrev: gTopInbox.prevEnabled
-                    else: gTopInbox.nextEnabled
-      let b = absBox(r, sg.rect)
-      r.setAttribute(b, "data-ct-inbox-step", $sg.part)
-      r.setAttribute(b, "data-ct-enabled", $enabled)
-      r.setStyle(b, "justify", "center")
-      r.setStyle(b, "color", if enabled: ControlInk
-                             else: chromeOf(crTabInactiveForeground))
-      r.appendChild(b, r.createTextNode(
-        if sg.part == gtInboxPrev: "\u2039" else: "\u203A"))
-      gTopEls.add b
-    of gtInboxAuto:
-      let b = absBox(r, sg.rect)
-      r.setAttribute(b, "data-ct-inbox-auto", "on")
-      r.setStyle(b, "justify", "center")
-      r.setStyle(b, "color", chromeOf(crTabInactiveForeground))
-      r.appendChild(b, r.createTextNode(InboxAutoText))
-      gTopEls.add b
+    of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
+      # CTF-M7 4b: the inbox group (CTF-P1d step 8 D32), drawn by its
+      # component part by part; a story frame draws it the same way.
+      for el in drawInboxGroup(r, [sg], gTopInbox,
+          InboxGroupInks(control: ControlInk,
+                         muted: chromeOf(crTabInactiveForeground),
+                         badgeGround: chromeOf(crTabActiveBackground)),
+          topBarSvgPath):
+        gTopEls.add el
     of gtWindowButton:
       # PLAT-69 (C3): THE DESKTOP'S `.window-menu` BUTTON — a 24 px circle
       # with the desktop's icon centred, at half opacity under the pointer.
