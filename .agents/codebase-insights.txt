@@ -8884,3 +8884,13 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   row's END, which is the next row's start byte). In Nim's JS backend,
   `{.emit: [nimString, " = String(x);"]}` leaves the Nim `string` unusable —
   emit into a `cstring` and convert with `$`.
+- Desktop/browser command palette highlighting (2026-11-30): fuzzysort's
+  `_indexes` for a MULTI-WORD query (`:Toggle Word Wrap`) come word by word,
+  so they are neither ascending nor distinct. Walking them as ascending
+  (`target[last ..< idx]`) raised a RangeDefect on every keystroke after a
+  space; `viewmodels/fuzzy_marks.markMatches` sorts and de-duplicates them.
+  A Nim exception's `message`/`trace` in a page arrive as char-code arrays:
+  decode them with `String.fromCharCode` (or a `chr()` map) to read the stack.
+- Browser build's wrap runs in a real tab in ci/test/word-wrap-in-browser.sh
+  (`just test-word-wrap-in-browser`); the /noir page's editor is Monaco, so
+  "wraps" is read from `getTopForLineNumber` deltas, not the option alone.
