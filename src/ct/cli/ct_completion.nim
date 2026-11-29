@@ -17,8 +17,8 @@
 ##   thin script for that shell (`cliCompletionScript`), which holds no
 ##   knowledge of the command line and so never needs regenerating.
 ##
-## The extension lists are the help delegate's (`ct_file_types.nim`),
-## so `ct-complete` and clispec's engine narrow a path the same way.
+## The extension lists are the help delegate's (`ct_file_types.nim`), so
+## what `ct --help` says a command accepts is what completion offers.
 ##
 ## Standard library and clispec only, so the description can name these
 ## completers without importing the rest of `ct`.
@@ -40,8 +40,7 @@ proc ctCompleteFilesOfTypes(ctx: CliCompletionContext;
   ## whose extension `fileTypes` does not list.  A directory (a candidate
   ## ending in `/`) is always kept, so the user can keep typing into it.
   ## An empty `fileTypes` keeps every file.  Extensions are compared with
-  ## the dot and case-sensitively, as `ct-complete`'s `pathCompletions`
-  ## compares them.
+  ## the dot and case-sensitively, as the launcher's router compares them.
   for c in cliCompleteFiles(ctx):
     if c.value.endsWith("/") or fileTypes.len == 0 or
         splitFile(c.value).ext in fileTypes:

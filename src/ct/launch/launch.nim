@@ -704,18 +704,6 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     of StartupCommand.`ct-help`:
       # M7: assemble + render the full ``ct --help`` screen.
       runCtHelp()
-    of StartupCommand.`ct-complete`:
-      # M7: context-aware completion. The argument list mirrors the
-      # partial command line the shell completion script captured.
-      # M8 extends this entry point with two-level dispatch (fast
-      # capability-only top-level + delegation to component binaries
-      # for subcommand completions).
-      runCtComplete(conf.ctCompleteArgs)
-    of StartupCommand.`ct-completions`:
-      # M8: emit the shell-completion script (bash/zsh/fish) that
-      # users source into their shell. The script calls back into
-      # ``codetracer ct-complete`` at runtime. See spec §2.7.
-      runCtCompletions(conf.ctCompletionsShell)
     of StartupCommand.completion:
       # `ct completion <shell>`: clispec's thin completion script, which
       # asks `ct __complete` for the candidates.  The description's closed

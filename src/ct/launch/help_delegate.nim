@@ -3,12 +3,12 @@
 ## codetracer-desktop is the **help delegate** for the ``ct`` launcher.
 ## The launcher, which is stack-only and very small (see
 ## ``codetracer-launcher/src/launcher.nim``), delegates help assembly
-## and completion to whichever installed component declares
+## and shell completion to whichever installed component declares
 ## ``help-delegate`` in its capabilities file -- in our distribution,
 ## that component is codetracer-desktop, the binary built from this
 ## repository.
 ##
-## This module implements the three subcommands exposed by the help
+## This module implements the two help subcommands exposed by the help
 ## delegate, as specified in
 ## ``codetracer-specs/Planned-Features/CodeTracer-Launcher.md`` §2.6:
 ##
@@ -20,15 +20,16 @@
 ##   merge the resulting :type:`RuntimeCommandSurface` values and
 ##   render a unified help screen with Installed / Not installed /
 ##   Commands-available-with-upgrade sections.
-## * ``ct-complete`` -- return context-aware completion candidates for
-##   a partial command line. Top-level completion returns command
-##   names; subcommand completion filters file-system paths by the
-##   subcommand's supported file extensions.
 ##
-## All three subcommands are built on the M6 runtime-surface API
+## Shell completion is not here.  The launcher passes ``ct completion
+## <shell>`` and ``ct __complete <shell> <words...>`` to the help delegate
+## unchanged, and the desktop answers both from its own command-line
+## description through clispec's engine (``cli/ct_completion.nim`` and
+## ``codetracerconf.ctAnswerCompletionRequest``).
+##
+## Both subcommands are built on the M6 runtime-surface API
 ## (``confutils/runtime_surface``) -- we do not reimplement the
-## render/merge/completion algorithms here. Surfaces are constructed
-## from:
+## render/merge algorithms here. Surfaces are constructed from:
 ##
 ## * the compile-time-typed :type:`CodetracerConf` (via
 ##   ``surfaceFromType``) -- ground truth for codetracer-desktop's
@@ -56,7 +57,6 @@ import
   ../ui_selection,
   ../version,
   ../cli/ct_file_types,
-  ./path_completion,
   confutils/[ defs, runtime_surface, clispec_config ]
 
 # Only the launcher's per-level version choice. A plain `import` would also
@@ -108,8 +108,8 @@ func uiSelectionFlag(): RuntimeFlag =
   ## from argv BEFORE confutils sees it (ui-selection.md §3.1 requires the
   ## decision to be taken before anything else), so it is not a field of
   ## `CodetracerConf` and the compile-time bridge cannot know about it.
-  ## Without this, a published flag would be invisible to `ct --help` and to
-  ## shell completion — which is the "published and undiscoverable" state
+  ## Without this, a published flag would be invisible to `ct --help` —
+  ## which is the "published and undiscoverable" state
   ## `PlannedOptions` in the TUI's own `app/cli.nim` exists to prevent, one
   ## binary over.
   ##
@@ -263,15 +263,8 @@ const describeIgnoredCommands* = [
     # user should never see them in help/completion output.
     "ct-describe-commands",
     "ct-help",
-    "ct-complete",
-    "ct-completions",
-    # The desktop's own `completion <shell>` (clispec's completion scripts,
-    # which call back into `ct __complete`).  The launcher answers `ct
-    # completion` itself, routing it to `ct-completions`, so advertising the
-    # desktop's command through this protocol would list a command the
-    # launcher never routes here.  It is reached by running the desktop
-    # binary directly, and listed by that binary's own `--help`.
-    "completion",
+    # `completion <shell>` is NOT hidden: the launcher passes `ct completion`
+    # to the help delegate unchanged, so it is a command `ct --help` lists.
     # Implementation-detail subcommands: useful for the desktop app
     # internals or tests, not user-facing.
     "electron",
@@ -282,7 +275,7 @@ const describeIgnoredCommands* = [
   ## It must never appear in the public describe output. The
   ## ``ct-*`` subcommands are reserved for the launcher-delegate
   ## protocol and are deliberately hidden from the user-facing
-  ## help / completion lists.
+  ## help lists.
 
 func formatDescribeBlock*(cmd: RuntimeCommand): string =
   ## Render one command block in the line-oriented format from spec
@@ -379,8 +372,8 @@ type
       ## runs from this entry. Populated by :proc:`parseCapabilitiesFile` from
       ## lines of the form ``<command> [.ext1 .ext2 ...]`` (i.e. lines
       ## whose first token is not a reserved capability-file keyword).
-      ## Used by M8's fast-path top-level completion to enumerate
-      ## known commands *without* spawning component binaries.
+      ## Read by :proc:`restrictSurfacesToRouting`, which keeps in each
+      ## entry's surface only the commands the launcher runs from it.
     surface*: RuntimeCommandSurface
       ## populated by :proc:`collectComponentSurfaces` after running
       ## ``<binPath> ct-describe-commands`` -- left empty by the
@@ -398,7 +391,7 @@ const reservedCapabilityKeywords* = [
   ## declarations. Every other first-token is treated as a command
   ## name (spec §2.3: ``<command> [.ext ...]`` lines).
   ## Forward-compatible: future capability keywords should be added
-  ## here so they do not pollute the command-completion fast path.
+  ## here so they are not taken for commands.
 
 proc parseCapabilitiesFile(content: string,
                             comp: var InstalledComponent) =
@@ -408,9 +401,8 @@ proc parseCapabilitiesFile(content: string,
   ## tolerance: blank lines, ``#`` comments, ``key value`` shape.
   ##
   ## Beyond the structured fields, we also collect command-name
-  ## declarations into ``declaredCommands``. This powers M8's fast-path
-  ## top-level completion (spec §2.7) which must enumerate known
-  ## commands without spawning any component binary.
+  ## declarations into ``declaredCommands``, which say where the launcher
+  ## routes each command (see :proc:`scanInstalledComponents`).
   for rawLine in content.splitLines:
     let line = rawLine.strip()
     if line.len == 0 or line.startsWith("#"): continue
@@ -812,9 +804,9 @@ proc gatherInstalledSurfaces(asm0: var HelpAssembly) =
 proc restrictSurfacesToRouting(asm0: var HelpAssembly) =
   ## Keep in each entry's surface only the commands the launcher runs from
   ## that entry, so that every help surface -- the Commands section,
-  ## ``ct-describe-commands`` and the ``fileTypes`` / flags
-  ## ``completionsForSubcommand`` reads from ``asm0.merged`` -- describes a
-  ## command with the component the launcher would run for it.
+  ## ``ct-describe-commands`` and the ``fileTypes`` / flags in
+  ## ``asm0.merged`` -- describes a command with the component the launcher
+  ## would run for it.
   ## ``runtime_surface.merge`` lets the LAST surface win, so leaving a
   ## command in two surfaces would describe it with the later, unrouted one
   ## (reprobuild-pm issues/2026-11-21-ct-help-describes-a-command-with-a-
@@ -914,7 +906,7 @@ proc collectLatestCache(asm0: var HelpAssembly) =
 proc ensureSelfPresent(asm0: var HelpAssembly) =
   ## If no installed-components scan found a codetracer-desktop
   ## entry, synthesise one from the running binary. Without this
-  ## fallback, ``ct ct-help`` and ``ct ct-complete`` would emit empty
+  ## fallback, ``ct ct-help`` would emit empty
   ## output on a fresh checkout where the launcher has never been
   ## ``ct install``-ed -- which is exactly the configuration tests
   ## use, and also the most useful behaviour for a developer hacking
@@ -1067,286 +1059,4 @@ proc runCtHelp*() =
   ## Assembles the full help screen and writes it to stdout.
   let asm0 = assembleHelp()
   stdout.write renderHelpScreen(asm0)
-  stdout.flushFile()
-
-# ---- Completion logic -----------------------------------------------------
-
-func surfaceCommand(surface: RuntimeCommandSurface,
-                     name: string): RuntimeCommand =
-  let idx = findCommandIdx(surface, name)
-  if idx >= 0: surface.commands[idx] else: newRuntimeCommand("")
-
-proc completionsForSubcommand(asm0: HelpAssembly,
-                              cmdName, prefix: string): seq[string] =
-  ## File-system + flag completion within a known subcommand.
-  let cmd = surfaceCommand(asm0.merged, cmdName)
-  if prefix.startsWith("-"):
-    # Flag completion: enumerate flag tokens of the subcommand.
-    var flagTokens: seq[string]
-    for f in cmd.flags:
-      if f.name.len > 0:
-        flagTokens.add "--" & f.name
-      if f.short != '\0':
-        flagTokens.add "-" & $f.short
-    for tok in flagTokens:
-      if tok.startsWith(prefix):
-        result.add tok
-    return
-  # File-system completion filtered by the subcommand's file-types, sorted
-  # so it does not depend on the filesystem's readdir order.
-  result = pathCompletions(prefix, cmd.fileTypes)
-
-proc fastTopLevelCommandNames*(): seq[string] =
-  ## M8 fast path: enumerate every top-level command name known to the
-  ## launcher *without* spawning any component binary. This must read
-  ## only capability files (spec §2.7: "the help delegate reads
-  ## capability files, no subprocess needed"). Sources:
-  ##
-  ## * codetracer-desktop's own commands -- discovered from the
-  ##   compile-time :type:`CodetracerConf` surface (no I/O at all).
-  ## * Every installed third-party component -- discovered from the
-  ##   ``declaredCommands`` field populated by the capability-file
-  ##   parser.
-  var seen = initTable[string, bool]()
-  # Self commands (codetracer-desktop is the help delegate).
-  let self = selfSurface()
-  for cmd in self.commands:
-    if cmd.name.len == 0: continue
-    if cmd.name in describeIgnoredCommands: continue
-    if not seen.getOrDefault(cmd.name, false):
-      seen[cmd.name] = true
-      result.add cmd.name
-  # Other installed components -- read their capabilities files only.
-  for comp in scanInstalledComponents():
-    if comp.name == helpDelegateComponentName: continue
-    for c in comp.declaredCommands:
-      if c.len == 0: continue
-      if c in describeIgnoredCommands: continue
-      if not seen.getOrDefault(c, false):
-        seen[c] = true
-        result.add c
-  result.sort()
-
-proc routedEntry(entries: openArray[InstalledComponent];
-                 cmdName: string): InstalledComponent =
-  ## The entry the launcher runs ``cmdName`` from: the one whose
-  ## ``declaredCommands`` hold it (``scanInstalledComponents`` keeps a
-  ## command only in the entry that reaches it). Empty when none does.
-  for comp in entries:
-    if cmdName in comp.declaredCommands:
-      return comp
-  InstalledComponent()
-
-proc findComponentForCommand*(cmdName: string): InstalledComponent =
-  ## Return the installed component, other than the help delegate, that the
-  ## launcher runs ``cmdName`` from. Returns an empty component (``name ==
-  ## ""``) if no installed component handles it, or if the help delegate does
-  ## (it declares the command earlier). ``scanInstalledComponents`` returns
-  ## its entries in the launcher's order and leaves a command declared only
-  ## by the entry that reaches it, so the first hit is the answer.
-  let comp = routedEntry(scanInstalledComponents(), cmdName)
-  if comp.name == helpDelegateComponentName: return InstalledComponent()
-  comp
-
-proc delegateCompletionToComponent*(comp: InstalledComponent,
-                                    args: seq[string]): tuple[ok: bool, output: string] =
-  ## Run ``<comp.binPath> ct-complete <args...>`` and return its
-  ## stdout. ``ok`` is false on any failure (missing binary, non-zero
-  ## exit, exception). Stderr is folded into the captured stream the
-  ## same way M7's :proc:`runDescribeCommands` does -- the launcher
-  ## treats a failing delegate as "no candidates" rather than aborting.
-  if comp.binPath.len == 0: return (false, "")
-  if not fileExists(comp.binPath): return (false, "")
-  var procArgs: seq[string] = @["ct-complete"]
-  for a in args:
-    procArgs.add a
-  try:
-    let p = startProcess(comp.binPath, args = procArgs,
-                         options = {poStdErrToStdOut, poUsePath})
-    let outp = p.outputStream.readAll()
-    let code = waitForExit(p)
-    close p
-    if code != 0:
-      return (false, "")
-    return (true, outp)
-  except CatchableError:
-    return (false, "")
-
-proc selfHandlesCommand(cmdName: string): bool =
-  ## True if codetracer-desktop's own surface declares the command.
-  ## Used to short-circuit delegation when the launcher would route
-  ## the command back to us anyway.
-  let self = selfSurface()
-  for cmd in self.commands:
-    if cmd.name == cmdName: return true
-  false
-
-proc completionTarget*(cmdName: string):
-    tuple[local: bool; comp: InstalledComponent] =
-  ## Where ``ct <cmdName> <TAB>`` completes: where the launcher would run the
-  ## command, the installed entry that reaches it, the help delegate
-  ## included. ``local`` is true when that is codetracer-desktop, or when no
-  ## capabilities file declares the command and our own surface has it; the
-  ## completion then runs here. Otherwise ``comp`` is the component to
-  ## delegate to, empty for an unknown command. Asking ``selfHandlesCommand``
-  ## first, as this once did, completed ``ct record <TAB>`` locally even when
-  ## the launcher runs ``record`` from another component.
-  let routed = routedEntry(scanInstalledComponents(), cmdName)
-  if routed.name.len > 0:
-    (local: routed.name == helpDelegateComponentName, comp: routed)
-  else:
-    (local: selfHandlesCommand(cmdName), comp: routed)
-
-proc runCtComplete*(args: seq[string]) =
-  ## Entry point for ``codetracer ct-complete``. M8 implements the
-  ## two-level dispatch described in spec §2.7:
-  ##
-  ## **Fast path (top-level)**: when ``args`` is empty or is still
-  ## typing the first token, return every top-level command name
-  ## declared by an installed component's capability file (or by
-  ## codetracer-desktop's own compile-time surface). This path
-  ## explicitly avoids spawning any component binary -- exec
-  ## overhead is unacceptable for interactive tab completion.
-  ##
-  ## **Delegation path (subcommand)**: when ``args`` starts with a
-  ## known command:
-  ##
-  ## * If the launcher runs the command from codetracer-desktop itself
-  ##   (see :proc:`completionTarget`), run the M7 file-system + flag
-  ##   completion logic locally.
-  ## * Otherwise, take the component the launcher runs it from and exec
-  ##   ``<binary> ct-complete <args>``
-  ##   -- the component is responsible for context-aware completions
-  ##   (trace IDs, license-gated flags, etc.).
-  if args.len <= 1:
-    # ---- Fast path: top-level command-name completion ----
-    let prefix = if args.len == 1: args[0] else: ""
-    for name in fastTopLevelCommandNames():
-      if name.startsWith(prefix):
-        stdout.writeLine name
-    stdout.flushFile()
-    return
-  # ---- Delegation path: a subcommand was named ----
-  let cmdName = args[0]
-  let prefix = args[^1]
-  let (local, routed) = completionTarget(cmdName)
-  if local:
-    # codetracer-desktop owns this command -- use M7's local
-    # completion (file-system filtered by file-types, flag tokens).
-    let asm0 = assembleHelp()
-    if findCommandIdx(asm0.merged, cmdName) < 0:
-      # Defensive: synthesize a minimal surface lookup.
-      for cmd in asm0.merged.commands:
-        if cmd.name.startsWith(cmdName):
-          stdout.writeLine cmd.name
-      stdout.flushFile()
-      return
-    for cand in completionsForSubcommand(asm0, cmdName, prefix):
-      stdout.writeLine cand
-    stdout.flushFile()
-    return
-  # Delegate to the component the launcher runs the command from.
-  let comp = routed
-  if comp.name.len == 0:
-    # Unknown command -- fall back to filtered top-level names so
-    # the user gets *something* useful from a typo.
-    for name in fastTopLevelCommandNames():
-      if name.startsWith(cmdName):
-        stdout.writeLine name
-    stdout.flushFile()
-    return
-  let (ok, outp) = delegateCompletionToComponent(comp, args)
-  if ok:
-    stdout.write outp
-  stdout.flushFile()
-
-# ---- Shell completion script generator (M8) -------------------------------
-#
-# Per spec §2.7, ``ct completion <shell>`` is delegated to the help
-# delegate, which prints a per-shell completion script the user can
-# source. The generated script calls back into ``codetracer
-# ct-complete`` (bypassing the ``ct`` launcher to avoid an extra
-# exec hop -- spec §2.7 closing paragraph). For each supported shell
-# we ship a hardcoded snippet; the launcher repo's size budget does
-# not apply here (codetracer-desktop has no size cap).
-
-const
-  bashCompletionScript* = """# bash completion script for the ct launcher
-# Generated by `codetracer ct-completions bash`.
-# Source this file (e.g. add to /etc/bash_completion.d/ct) or
-# evaluate inline: `eval "$(codetracer ct-completions bash)"`.
-#
-# At runtime, _ct_completions calls `codetracer ct-complete ...`
-# directly -- bypassing the `ct` launcher exec hop (spec §2.7).
-_ct_completions() {
-  local IFS=$'\n'
-  local cur_words=("${COMP_WORDS[@]:1}")
-  COMPREPLY=($(codetracer ct-complete "${cur_words[@]}"))
-}
-complete -F _ct_completions ct
-"""
-
-  zshCompletionScript* = """#compdef ct
-# zsh completion script for the ct launcher
-# Generated by `codetracer ct-completions zsh`.
-# Save under a directory in $fpath (e.g. /usr/share/zsh/site-functions/_ct)
-# or source inline: `source <(codetracer ct-completions zsh)`.
-#
-# At runtime, _ct calls `codetracer ct-complete ...` directly --
-# bypassing the `ct` launcher exec hop (spec §2.7).
-_ct() {
-  local -a candidates
-  local cur_word="${words[CURRENT]}"
-  local -a partial
-  partial=("${(@)words[2,CURRENT]}")
-  candidates=("${(@f)$(codetracer ct-complete "${partial[@]}")}")
-  compadd -a candidates
-}
-compdef _ct ct
-"""
-
-  fishCompletionScript* = """# fish completion script for the ct launcher
-# Generated by `codetracer ct-completions fish`.
-# Save under ~/.config/fish/completions/ct.fish or source it.
-#
-# At runtime, the completion calls `codetracer ct-complete ...`
-# directly -- bypassing the `ct` launcher exec hop (spec §2.7).
-function __ct_complete
-  set -l tokens (commandline -opc)
-  set -l current (commandline -ct)
-  set -l partial $tokens[2..-1] $current
-  codetracer ct-complete $partial
-end
-complete -c ct -f -a '(__ct_complete)'
-"""
-
-proc completionScriptFor*(shell: string): string =
-  ## Return the canned completion script for ``shell`` (case
-  ## insensitive). Returns the empty string for unknown shells; the
-  ## caller is responsible for emitting a diagnostic.
-  case shell.toLowerAscii()
-  of "bash":
-    bashCompletionScript
-  of "zsh":
-    zshCompletionScript
-  of "fish":
-    fishCompletionScript
-  else:
-    ""
-
-proc runCtCompletions*(shell: string) =
-  ## Entry point for ``codetracer ct-completions <shell>``.
-  ## Emits the requested shell-completion script on stdout.
-  ## Unknown shells produce a one-line error on stderr and an
-  ## exit-style non-zero status (we use ``quit 1`` so the caller
-  ## sees a real failure rather than a silently empty stdout).
-  if shell.len == 0:
-    stderr.writeLine "ct-completions: missing shell argument (expected bash, zsh, or fish)"
-    quit 1
-  let body = completionScriptFor(shell)
-  if body.len == 0:
-    stderr.writeLine "ct-completions: unsupported shell '" & shell &
-                     "' (supported: bash, zsh, fish)"
-    quit 1
-  stdout.write body
   stdout.flushFile()

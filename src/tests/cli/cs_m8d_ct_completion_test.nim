@@ -25,6 +25,13 @@
 ##     `record ... --` line; `shell-session`; `agent`) are answered with exit
 ##     0 and nothing on stderr, and no file appears in the scratch `HOME` or
 ##     `CODETRACER_HOME`.
+##   * The completion `ct` had before clispec's is gone: `ct-complete` and
+##     `ct-completions` are not commands (a usage error, nothing on stdout),
+##     and `COMP_LINE` / `COMP_POINT` (confutils' `complete -C` protocol) are
+##     not read: `ct --version` with them set prints the version, where the
+##     old answer printed candidates instead.  The help delegate advertises
+##     `completion` in `ct ct-describe-commands` and `ct ct-help`, because
+##     the launcher passes `ct completion` to it unchanged.
 ##   * Real shells, as a user installs the script: bash (with
 ##     bash-completion's loader and the script in the per-user completions
 ##     directory when a loader is found, and always with `source <(ct
@@ -95,7 +102,8 @@ proc filesUnder(dir: string): seq[string] =
       pcLinkToDir}):
     result.add p
 
-proc runCt(scratch: string; args: openArray[string]; cwd = ""): Run =
+proc runCt(scratch: string; args: openArray[string]; cwd = "";
+           extraEnv: openArray[(string, string)] = []): Run =
   ## Runs the built `ct args` under `timeout`, in `cwd` (the scratch `work`
   ## directory by default), with a scratch `HOME`, `TMPDIR` and
   ## `CODETRACER_HOME`, and stdout and stderr read separately.
@@ -106,6 +114,8 @@ proc runCt(scratch: string; args: openArray[string]; cwd = ""): Run =
   env["CODETRACER_HOME"] = scratch / "cthome"
   for v in ["CODETRACER_LD_LIBRARY_PATH", "LD_LIBRARY_PATH", "LOCALE_ARCHIVE"]:
     if existsEnv(v): env[v] = getEnv(v)
+  for (k, v) in extraEnv:
+    env[k] = v
   # Not followed: on a coreutils multi-call install `timeout` is a link to
   # `coreutils`, which acts as `timeout` only when called by that name.
   let timeoutExe = findExe("timeout", followSymlinks = false)
@@ -176,6 +186,47 @@ suite "ct completion <shell> prints clispec's script":
     for line in r.output.splitLines:
       if line.strip.startsWith("completion ") and "completion script" in line:
         listed = true
+    check listed
+
+suite "the completion ct had before clispec's is retired":
+  test "ct-complete and ct-completions are not commands":
+    let s = newScratch("retired")
+    for args in [@["ct-complete"], @["ct-complete", "record", ""],
+                 @["ct-completions", "bash"]]:
+      let r = runCt(s, args)
+      checkpoint $args & ": exit " & $r.code & ", stdout: " & r.output &
+        ", stderr: " & r.errors
+      check r.code == 1
+      check r.output == ""
+      check "no such subcommand" in r.errors
+
+  test "COMP_LINE and COMP_POINT are not read":
+    let s = newScratch("compline")
+    let version = runCt(s, ["--version"])
+    check version.code == 0
+    check version.output.len > 0
+    let r = runCt(s, ["--version"],
+                  extraEnv = [("COMP_LINE", "ct li"), ("COMP_POINT", "5")])
+    checkpoint "exit " & $r.code & ", stdout: " & r.output & ", stderr: " &
+      r.errors
+    check r.code == 0
+    check r.errors == ""
+    check r.output == version.output
+    check "list" notin r.output.splitLines
+
+  test "the help delegate advertises completion":
+    let s = newScratch("describe")
+    let d = runCt(s, ["ct-describe-commands"])
+    check d.code == 0
+    check "command completion\n" in d.output
+    check "command ct-complete" notin d.output
+    check "command ct-completions" notin d.output
+    let h = runCt(s, ["ct-help"])
+    check h.code == 0
+    var listed = false
+    for line in h.output.splitLines:
+      if line.strip.startsWith("completion "): listed = true
+    checkpoint h.output
     check listed
 
 # ---------------------------------------------------------------------------
@@ -255,8 +306,7 @@ suite "ct __complete is clispec's engine over ct's description":
     for words in [@["replay", "--ui=bogus", ""], @["run", "--ui=bogus", "x"],
         @["review", "collect", "--"], @["record", "prog.py", "--", "-x"],
         @["record", "--lang", "--", "p"], @["shell-session", ""],
-        @["agent", ""], @["test", ""], @["ct-complete", ""], @["--deepreview",
-        ""]]:
+        @["agent", ""], @["test", ""], @["--deepreview", ""]]:
       let r = runCt(s, @["__complete", "zsh"] & words)
       checkpoint $words & ": exit " & $r.code & ", stderr: " & r.errors &
         ", stdout: " & r.output

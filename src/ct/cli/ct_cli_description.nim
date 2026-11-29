@@ -270,10 +270,6 @@ cliConfiguration(CtCli, "ct", exported = true):
     discard
   subcmd "ct-help":
     discard
-  subcmd "ct-complete":
-    pos ctCompleteArgs is seq[string], repeated = true, required = false, help = "Partial command line to complete", env = ["CTCOMPLETEARGS"]
-  subcmd "ct-completions":
-    pos ctCompletionsShell is string, required = false, help = "Target shell (bash, zsh, fish)", env = ["CTCOMPLETIONSSHELL"]
   # Not a confutils field: added with clispec's completion (`ct completion
   # <shell>` prints the thin script that calls back into `ct __complete`), so
   # it has no `env` twin; confutils never read one.  The shells are

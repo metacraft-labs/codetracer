@@ -1282,7 +1282,7 @@ The two callers are deliberate and asymmetric:
 * `src/ct/codetracer.nim` intercepts `ct review collect|inspect` **before**
   confutils parses argv, because those verbs carry flags that are not ct's
   (`--repo`, `--diff-file`, `--preset`) and confutils rejects any unknown
-  dash-prefixed token. Same technique as `ct-complete` and `ct record --`.
+  dash-prefixed token. Same technique as `ct shell-session` and `ct record --`.
 * `src/ct/launch/launch.nim` handles `ct review <PATH>` as an ordinary
   `StartupCommand.review`, so it keeps ct's global options (`--inspect`,
   `--remote-debugging-port`) that Playwright injects.

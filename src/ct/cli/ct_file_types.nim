@@ -1,9 +1,9 @@
 ## The file types `ct`'s path-taking commands accept, by extension (with the
-## dot).  Two completions narrow a typed path with them: the help delegate's
-## `ct-complete` (`launch/help_delegate.nim`, which also advertises them in
-## `ct-describe-commands`) and the completers `ct`'s command-line description
-## names for clispec's engine (`cli/ct_completion.nim`).  One list, so the
-## two cannot drift apart.
+## dot).  Two readers: the help delegate advertises them in
+## `ct-describe-commands` (`launch/help_delegate.nim`), and the completers
+## `ct`'s command-line description names for clispec's engine
+## (`cli/ct_completion.nim`) narrow a typed path with them.  One list, so the
+## help screen and completion cannot drift apart.
 ##
 ## A leaf module (no imports), so both can use it: the description is
 ## compiled inside `codetracerconf.nim`, which the help delegate imports.
@@ -24,10 +24,10 @@ const
     ## `src/ct/trace/recorder_dispatch.nim`) by
     ## `just test-desktop-capabilities`.  Keeping the two in sync matters
     ## because the capability file drives the launcher's *routing* while
-    ## this list drives the launcher's *help screen and completion*
-    ## (spec §2.6 `ct-describe-commands` / `ct-complete`): a file type
-    ## that routes but never completes is just as wrong as one that
-    ## completes but never routes.
+    ## this list drives the launcher's *help screen* (spec §2.6
+    ## `ct-describe-commands`) and ct's *completion* (the description's
+    ## completers): a file type that routes but never completes is just as
+    ## wrong as one that completes but never routes.
 
   recordTestFileTypes* = [".py"]
     ## `ct record-test` is narrower than `ct record`: for a

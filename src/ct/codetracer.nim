@@ -1,7 +1,7 @@
 # Thank you, Lord and GOD Jesus!
 
 import
-  launch/[launch, help_delegate, ui_dispatch],
+  launch/[launch, ui_dispatch],
   agent_cli,
   cli/e2e_tests,
   ../ct_test/incremental_cli,
@@ -18,9 +18,6 @@ import
 when not defined(js):
   import std / os
   import shell_session_command   # `ct shell-session` (CodeTracer-Shell.md §7.2)
-  # `splitCompletionLine` is the test confutils' loader uses to decide that a
-  # line is a shell-completion request; see the completion stop below.
-  import confutils/shell_completion
 
 when not defined(js) and not defined(windows):
   block:
@@ -204,14 +201,6 @@ try:
         quit(runCtTestCli(args))
       quit(runE2eTestCli(testArgs))
 
-    # M7 / M8: the help-delegate ``ct-complete`` / ``ct-completions``
-    # subcommands take *raw* arguments that may legitimately start
-    # with a single or double dash (e.g. ``ct-complete shell --b`` --
-    # the user is mid-typing a flag for the ``shell`` subcommand).
-    # confutils would otherwise try to parse those tokens as flags
-    # for ``ct`` itself and reject them with "Unrecognized option".
-    # We intercept the dispatch *before* confutils sees argv so the
-    # raw argument list reaches the help-delegate intact.
     # RV-1: `ct --deepreview <PATH>` is RETIRED, not renamed.  The option is
     # gone from `CodetracerConf`, so confutils would reject it with a bare
     # "Unrecognized option 'deepreview'" that names no replacement; the
@@ -229,8 +218,8 @@ try:
       of "review":
         # `ct review collect …` / `ct review inspect …` carry flags that are
         # not ct's own (--repo, --diff-file, --preset, …), so they are
-        # dispatched before confutils sees argv, exactly as `ct-complete` and
-        # `ct record --` are.  The plain `ct review <PATH>` launch form is
+        # dispatched before confutils sees argv, exactly as `shell-session`
+        # and `ct record --` are.  The plain `ct review <PATH>` launch form is
         # left to confutils on purpose — see `review_cli`'s module header.
         if reviewNeedsRawDispatch(args):
           quit(runReviewCli(args))
@@ -248,17 +237,10 @@ try:
           if dispatch.output.len > 0:
             echo dispatch.output
           quit(dispatch.exitCode)
-      of "ct-complete":
-        runCtComplete(args[1 .. ^1])
-        quit(QuitSuccess)
-      of "ct-completions":
-        let shell = if args.len >= 2: args[1] else: ""
-        runCtCompletions(shell)
-        quit(QuitSuccess)
       of "shell-session":
         # CodeTracer-Shell.md §7.2: the desktop's Shell pane's session on
-        # stdio. Internal, and before confutils for the same reason as
-        # `ct-complete`: its `--` arguments are the shell's, not ct's.
+        # stdio. Internal, and before confutils: its `--` arguments are the
+        # shell's, not ct's, and confutils would read them as ct's options.
         quit(runShellSessionCommand(args[1 .. ^1]))
       else:
         discard
@@ -274,8 +256,8 @@ try:
   # `{.restOfArgs.}` is the natural fix and cannot be used: confutils rejects
   # it in any command that also declares flags (see the note on `recordArgs`
   # in codetracerconf.nim).  So POSIX `--` is honoured here instead, before
-  # confutils sees argv -- the same interception `ct-complete` above uses for
-  # the same reason.  Everything right of the first `--` is the child's,
+  # confutils sees argv -- the same interception `review` and `shell-session`
+  # above use for the same reason.  Everything right of the first `--` is the child's,
   # verbatim.  Left of it is ct's -- and possibly the program itself:
   #
   #   ct record -- prog a b     the program is the first word after `--`;
@@ -306,22 +288,6 @@ try:
     # `commandLineParams()`, element for element, so the no-`--ui` path
     # behaves exactly as before.
     ctArgv = uiCleanArgs
-    # A shell-completion request (`COMP_LINE` set, the protocol confutils
-    # answers) ends here: codetracer-pm `spec/CLI/ct/README.md`, "Shell
-    # completion (`COMP_LINE`)".  confutils' loader prints the candidates and
-    # then RETURNS a configuration it never parsed (`cmd = noCommand`), so
-    # nothing after it may read that configuration.  Until 2026-11-15 the
-    # `record ... --` split below did: its probes and its own resolution read
-    # `recordArgs` / `recordProgram`, fields of the `record` branch, and a
-    # completion of a `ct record -- prog` line died with a FieldDefect after
-    # printing the candidates (codetracer-pm issues/2026-11-15-ct-record-
-    # separator-with-comp-line-set-crashes-with-a-fielddefect.md).  Any other
-    # line went on to launch the default command.  The loader is asked once,
-    # with the same condition it tests itself, and ct exits 0.
-    if splitCompletionLine().len > 0:
-      discard CodetracerConf.load(
-        version = ctVersion, copyrightBanner = ctBanner, cmdLine = ctArgv)
-      quit(QuitSuccess)
     let sep = ctArgv.find("--")
     if sep >= 0 and ctArgv.len > 0 and ctArgv[0] == "record":
       let ownHalf = ctArgv[0 ..< sep]
