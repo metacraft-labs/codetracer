@@ -4,7 +4,8 @@ pack: codetracer
 summary: >-
   On an MCR recording of a Nim program stopped on a macro call (line 17),
   with the call's expansion opened by Toggle Macro Expansion, Next moves the
-  stop on to line 18. It used to answer at the same position: the step was
+  stop through the expansion's second statement and on to line 18. It used
+  to answer at the same position: the step was
   never repeated past the call's first generated C line, because the stop's
   location was read with rr's loader, which an MCR replay does not answer
   (codetracer-pm issue 2026-11-19 "Next on an MCR recording of a Nim program
@@ -34,6 +35,14 @@ steps:
   - wait: { until: { at: 'editor[file="main.nim"]/macro-expansion[line="17"]', present: true }, timeout: 30s }
   - expect: { at: 'editor[file="main.nim"]/macro-expansion[line="17"]', text: { contains: "addTwice expansion" } }
   - expect: { at: 'editor[file="main.nim"]/macro-expansion[line="17"]', text: { contains: "counter += 3" } }
+  # The stop on the call is its expansion's first statement
+  # (expanded.nim:82): the compiler gives a macro call's line no code of its
+  # own, and stepping follows the call's expansion level, so an open call
+  # reports its stops inside the expansion.
+  - click: 'toolbar/toolbar-button[label="next-image"]'
+    settle: false
+  - wait: { until: { at: status-line, location: { contains: "expanded.nim:83" } }, timeout: 120s }
+  - wait: { until: replay-idle, timeout: 60s }
   - click: 'toolbar/toolbar-button[label="next-image"]'
     settle: false
   - wait: { until: { at: 'editor[file="main.nim"]', current-line: 18 }, timeout: 120s }

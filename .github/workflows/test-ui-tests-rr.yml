@@ -220,7 +220,7 @@ jobs:
         # what the script's stale-checkout check can hold a checkout to.
         env:
           GH_TOKEN: ${{ steps.fresh_token.outputs.token }}
-          RR_BACKEND_REF: 7347eed380659c3970b31ce7ae8964ad3f70f3a2
+          RR_BACKEND_REF: 7411b00bc0dff57b359e60bce9d71e03df83d815
         run: ./ci/setup-rr-backend.sh
 
       - name: Assert the ct-native-replay build-siblings builds can start
