@@ -80,8 +80,13 @@ const
     ## Its middle term: 24% of the window (`24vw`).
   OmnibarFieldInsetPx* = 4
     ## The omnibox's input row inside its slot (`#debug` → `.command-input-row`).
-  OmnibarTabGapPx* = 3
-    ## Between the omnibox's slot and the session tabs.
+  OmnibarTabGapPx* = 4
+    ## Between the omnibox's slot and the session tabs (the desktop's 4 px,
+    ## measured at 1440 px on 2026-11-29).
+  ControlRowTrailPx* = 8
+    ## After the control row's last button (Stop): the desktop's
+    ## `margin-right: 0.5em` at its 16 px em. The omnibox follows it when the
+    ## controls are wider than its share (1440 px, measured 2026-11-29).
   MenuItemPx* = 26
     ## One menu or omnibar row.
   MenuPopoverMinPx* = 240
@@ -241,12 +246,14 @@ func barGroups(): seq[seq[BarItem]] =
   result.add @[(true, ord(gtbStop))]
 
 func groupsWidthPx(groups: seq[seq[BarItem]]): int =
+  ## The control row's width: its groups, each after a separator, and the
+  ## desktop's trailing gap after the last button (`ControlRowTrailPx`).
   for g in groups:
     if g.len > 0:
       result += SeparatorLeadPx + g.len * ControlPx +
                 (g.len - 1) * ControlGapPx + ControlGapPx
   if result > 0:
-    result -= ControlGapPx
+    result += ControlRowTrailPx - ControlGapPx
 
 proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                        tabs: seq[SessionTabView]; width: int;
