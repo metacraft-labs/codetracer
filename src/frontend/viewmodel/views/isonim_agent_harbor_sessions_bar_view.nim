@@ -35,6 +35,15 @@
 ## alone without it, the `+N` menu then opening from the tab), and the view
 ## draws the tab at exactly that width; its title is cut in code to it, as
 ## every one-line text of the strip is (`data-ah-cut`).
+##
+## A window whose sessions are shown by initiative draws the initiative tab
+## bar as its sessions bar (`renderAgentHarborInitiativeSessionsBar`). That
+## bar lays its own tabs out on one line, beside its controls, with the
+## tabs that do not fit behind its own `+N` chip
+## (`InitiativeTabStripVM.singleLine`), so the sessions bar's fit places it
+## as one piece, at the width it needs to draw every tab: on the bar's line
+## when it fits there whole; otherwise, under `rows`, on an extra row of its
+## own (one row: the bar does not wrap), and under `popup` on the line.
 
 import isonim/core/[signals, computation]
 import isonim/dsl/ui
@@ -43,7 +52,7 @@ when defined(js):
   import isonim/web/web_renderer
   import isonim/web/dom_api as isonim_dom
 
-import nim_agents_isonim_viewmodels/agent_harbor/session_tabs_vm
+import nim_agents_isonim_viewmodels/agent_harbor/[session_tabs_vm, initiative_tabs_vm]
 import ../viewmodels/sessions_bar_fit
 import ./isonim_session_tabs_view
 import ./isonim_agent_harbor_session_tabs_view
@@ -62,6 +71,15 @@ const
     ## The `+N` chip's width in the bar (3rem, `.ah-sb-chip`).
   SessionsBarRowInsetPx* = 4
     ## Each extra row's inset at either end (0.25rem, `.ah-sb-row`).
+  SessionsBarInitiativesLineClass* = "session-tab-bar ah-sb-line ah-sb-initiatives"
+    ## The bar's line when it holds the initiative tab bar: it takes the
+    ## caption bar's free space as the session tabs' bar does, and is not a
+    ## tab strip itself (the initiative bar inside it is one).
+  SessionsBarInitiativesRowClass* = "ah-sb-row ah-sb-initiatives"
+    ## The extra row that holds the initiative tab bar.
+  SessionsBarMenuUpClass* = "ah-sb-menu-up"
+    ## On a strip of the bar at the bottom: its menus open upward, into the
+    ## window, rather than below the bar, past the window's edge.
 
 type
   SessionsBarActiveWidths* = tuple[line, row: int]
@@ -207,7 +225,7 @@ proc renderAgentHarborSessionsBar*[R, N](r: R; vm: SessionTabStripVM;
       if chipHere:
         result.add " has-overflow"
         if open: result.add " overflow-open"
-        if up: result.add " ah-sb-menu-up"
+        if up: result.add " " & SessionsBarMenuUpClass
     # Where the `+N` menu hangs: from the chip's strip, or, when the chip
     # gave way, from the strip that holds the active tab.
     let menuFromActive = fit.popupFromActive and fit.popup.len > 0
@@ -253,4 +271,76 @@ proc renderAgentHarborSessionsBar*[R, N](r: R; vm: SessionTabStripVM;
       when N is isonim_dom.Element:
         if open and (fit.chip or menuFromActive):
           hangOverflowMenu(if menuOnLine: line else: rows)
+  SessionsBarNodes[N](line: line, rows: rows)
+
+proc initiativeBarNeedOf*(vm: InitiativeTabStripVM): int =
+  ## Tracked: the width the initiative tab bar needs to draw every one of
+  ## its tabs beside its controls, the active tab with its recording
+  ## buttons; narrower, its own one-line rule (`singleLine`) puts some of
+  ## them behind its `+N` chip.
+  let n = vm.tabs.len
+  max(0, n * (vm.tabMinWidth + vm.tabGap) - vm.tabGap) + vm.controlsWidth +
+    vm.activeTabExtra
+
+proc initiativeBarFitOf*(vm: InitiativeTabStripVM; overflow: SessionsBarOverflow;
+                         area, rowWidth: int): SessionsBarFit =
+  ## Tracked: where the initiative tab bar goes, by the sessions bar's fit
+  ## with the bar as one piece at the width it needs
+  ## (`initiativeBarNeedOf`): on the bar's line when it fits there whole;
+  ## otherwise, under `rows`, on one extra row (`sfRows`), and under `popup`
+  ## on the line (`sfInline`), its own rule fitting its tabs to the room
+  ## either has.
+  let need = initiativeBarNeedOf(vm)
+  fitSessionsBar(SessionsBarFitInput(
+    area: area, rowWidth: rowWidth, gap: vm.tabGap,
+    tabMins: @[need], tabWraps: @[need], activeIndex: 0, overflow: overflow,
+    rowCap: 1, rowsAllowed: rowsAllowedOf(terminal = false, screenRows = 0)))
+
+proc renderAgentHarborInitiativeSessionsBar*[R, N](r: R; vm: InitiativeTabStripVM;
+    setting: SessionsBarSetting; area, rowWidth: Signal[int]; bar: N): SessionsBarNodes[N] =
+  ## The sessions bar's line and rows band for a window that shows its
+  ## sessions by initiative, with `bar` (the initiative tab bar
+  ## `renderAgentHarborInitiativeTabBar` rendered over `vm`) where
+  ## `initiativeBarFitOf` puts it for the room the host measured: in the
+  ## line, or alone on one row of the band. Moved again when the room or the
+  ## initiatives change. Until the host has measured the line (`area` is 0)
+  ## the bar is in neither: the line's room must not depend on it.
+  ##
+  ## As the session tabs' bar does, the line and the band carry the fit's
+  ## decision (`data-ah-sb-mode`, `data-ah-sb-rows`) for a check to read,
+  ## with the width the bar needs (`data-ah-sb-need`). At the bottom the
+  ## strip that holds the bar opens its menus upward
+  ## (`SessionsBarMenuUpClass`).
+  mixin clearChildren, setAttribute
+  var line, rows, row: N
+  discard ui(r):
+    tdiv(ref = line, class = SessionsBarInitiativesLineClass)
+  discard ui(r):
+    tdiv(ref = rows, class = SessionsBarRowsClass)
+  discard ui(r):
+    tdiv(ref = row, class = SessionsBarInitiativesRowClass)
+  let up = if setting.placement == sbpBottom: " " & SessionsBarMenuUpClass else: ""
+  r.setAttribute(line, "class", SessionsBarInitiativesLineClass & up)
+  r.setAttribute(row, "class", SessionsBarInitiativesRowClass & up)
+  r.setAttribute(row, "data-ah-sb-row", "0")
+  createRenderEffect proc() =
+    r.clearChildren(line)
+    r.clearChildren(rows)
+    r.clearChildren(row)
+    let room = area.val
+    let ready = vm.state.val == asReady and room > 0
+    let fit = if ready: initiativeBarFitOf(vm, setting.overflow, room, rowWidth.val)
+              else: SessionsBarFit(chipRow: -1)
+    if ready and fit.mode == sfRows:
+      r.appendRendered(row, bar)
+      r.appendRendered(rows, row)
+    elif room > 0:
+      # Inline, or a notice (loading, an error) the bar shows in place of
+      # its tabs.
+      r.appendRendered(line, bar)
+    for node in [line, rows]:
+      r.setAttribute(node, "data-ah-sb-bar", "initiatives")
+      r.setAttribute(node, "data-ah-sb-mode", if ready: $fit.mode else: "pending")
+      r.setAttribute(node, "data-ah-sb-rows", $fit.rows.len)
+      r.setAttribute(node, "data-ah-sb-need", $initiativeBarNeedOf(vm))
   SessionsBarNodes[N](line: line, rows: rows)

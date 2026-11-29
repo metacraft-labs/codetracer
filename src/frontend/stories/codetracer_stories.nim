@@ -23,6 +23,7 @@
 ## imports nothing from either surface.
 
 import std/[sets, strutils]
+import ./layout_moments
 
 type
   CodeTracerStory* = object
@@ -984,7 +985,15 @@ func agenticWindows(): seq[CodeTracerStory] =
   ## tabs (one row, several rows, a sidebar), initiatives as tabs with their
   ## recording buttons, the sessions started elsewhere, Previous/Next with
   ## auto-switch, and the initiatives and their progress, in context.
-  func window(exportName, name, moment, description: string): CodeTracerStory =
+  ##
+  ## The sessions bar is where the `sessionsBar:` setting puts it
+  ## (`layout_story_data.layoutSessionsBarOf`): in the status line, the
+  ## default; and every moment whose sessions are a bar has a second story,
+  ## `<name> (top bar)` (export `<export>TopBar`), with the bar in the top
+  ## bar. The moments whose sessions are a pane (a docked list, the
+  ## Initiatives panel) draw no tab in either bar and have no such variant.
+  func window(exportName, name, fixture, description: string): CodeTracerStory =
+    let moment = layoutMomentOf(fixture).moment
     # The moments whose editor replays a recording made before the clamp
     # (`storybook_components.mountReplayEditor`): their play checks that the
     # editor shows that revision, not the reviewed one.
@@ -996,14 +1005,17 @@ func agenticWindows(): seq[CodeTracerStory] =
     # timeline (CTF-P2c step 3), in place of the permission card that stood
     # in for it: its check holds both the editor's revision and the block.
     # L7 is the control center itself (CTF-P2c step 4): its check holds the
-    # control center's facts in the window.
+    # control center's facts in the window. Each of these checks, and the
+    # one the other moments run, first holds the window's sessions bar to
+    # its setting (`plays.js`, `layoutSessionsBar`). A moment's top-bar
+    # variant runs the same check as the moment.
     let check = if moment == "needs-input": "layout-l3-suggested-actions"
                 elif moment == "control-center": "layout-l7-control-center"
                 elif moment in replayMoments: "layout-editor-before-clamp"
-                else: ""
-    story(exportName, name, "layout", "agentic-window", moment, check = check,
+                else: "layout-sessions-bar"
+    story(exportName, name, "layout", "agentic-window", fixture, check = check,
           description = description)
-  @[
+  let atTheBottom = @[
     window("L1FailingTestAgentAtWork", "L1 Failing Test, Agent At Work",
            "debug-failing-test",
            "Debugging shield_never_negative in its recording while the agent " &
@@ -1060,6 +1072,15 @@ func agenticWindows(): seq[CodeTracerStory] =
            "negative_field_fails timed out on macOS: its remote recording opened " &
              "from the Runners tab, the failed row selected, the agent's report"),
   ]
+  # Each story above, then its top-bar variant when it has one: the same
+  # moment, the same check, the bar's line beside the omnibox and its extra
+  # rows above the controls.
+  for bottom in atTheBottom:
+    result.add bottom
+    if layoutHasTopBar(bottom.fixture):
+      result.add window(bottom.exportName & "TopBar", bottom.name & " (top bar)",
+                        layoutFixtureOf(bottom.fixture, top = true),
+                        bottom.description & "; the sessions bar in the top bar")
 
 func layoutsSection(): CodeTracerStorySection =
   func debug(exportName, name, fixture: string): CodeTracerStory =

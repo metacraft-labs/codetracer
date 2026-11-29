@@ -1842,20 +1842,34 @@ proc mountStructure(container: isonim_dom.Element; name, fixture: string): Dispo
 # project (`stories/layout_story_data.nim`, its fixture names the moment):
 # the window as the app composes it (`index.html`: the caption bar `#menu`,
 # `#root-container > #auto-hide-layout-row > #ROOT > #session-container-0`
-# with its empty `#main`, the status bar `footer > #status`), with the caption
-# bar's session tabs replaced by the Agent Harbor tab variant the story shows
-# and the panels of the moment in GoldenLayout stacks beside `#main`. Every
-# panel is a production IsoNim view over its viewmodel, fed by the moment's
-# data, so the panels of one window tell the same story.
+# with its empty `#main`, the status bar `footer > #status`), with the
+# moment's sessions where the story's `sessionsBar:` setting puts them
+# (`layout_moments.layoutSessionsBarOf`): the Agent Harbor sessions bar in
+# the status line or the top bar, or, for a moment whose sessions are a
+# pane, no tabs in either bar; and the panels of the moment in GoldenLayout
+# stacks beside `#main`. Every panel is a production IsoNim view over its
+# viewmodel, fed by the moment's data, so the panels of one window tell the
+# same story.
 
 type
-  CaptionTabs = enum
-    ## What the caption bar shows where the app has its session tabs.
-    ctNone           ## nothing (the tabs are elsewhere: a sidebar, a tree)
-    ctPlain          ## CodeTracer's own session tabs
-    ctInitiatives    ## the initiative tab bar
-    ctStripOneRow    ## the Agent Harbor session tabs on one row
-    ctStripRows      ## the same, wrapping onto several rows
+  LayoutBarKind = enum
+    ## What a layout window's bars show of its sessions.
+    lbNone = "none"
+      ## Nothing: the sessions are a pane of the window (the Initiatives
+      ## panel docked on the left, a sidebar list).
+    lbPlain = "plain"
+      ## CodeTracer's own session tabs, where the app has them in the caption
+      ## bar (the control center's window, a tab of its own).
+    lbInitiatives = "initiatives"
+      ## The initiative tab bar, as the sessions bar.
+    lbSessions = "sessions"
+      ## The Agent Harbor session tabs, as the sessions bar.
+
+  LayoutBar = object
+    ## A layout window's sessions: what its bars show, and the setting that
+    ## places the sessions bar (`layout_moments.layoutSessionsBarOf`).
+    kind: LayoutBarKind
+    setting: SessionsBarSetting
 
   StoryWindow = object
     session: isonim_dom.Element   ## `#session-container-0`, where panels go
@@ -1876,114 +1890,7 @@ proc setCssVariable(el: isonim_dom.Element; name, value: cstring) {.importjs: "#
 proc onWindowResize(cb: proc()) {.importjs: "window.addEventListener('resize', #)".}
 proc offWindowResize(cb: proc()) {.importjs: "window.removeEventListener('resize', #)".}
 
-proc placeTabBar(menu, host: isonim_dom.Element; ownLine: bool) =
-  ## Puts the Agent Harbor tab bar `host` renders (a `display: contents`
-  ## host around a `.session-tab-bar`) where the caption bar has its session
-  ## tabs, in the bar's one flow: the toolbar and the tabs share the free
-  ## space either side of the omnibox (`menu_bar.styl`). With `ownLine` the
-  ## bar takes a line of its own under the toolbar and the omnibox
-  ## (`#menu.ah-caption-tab-line`, `agent_harbor.styl`): the caption's own
-  ## empty tab bar stays on the first line, without its id, so the omnibox
-  ## stays centred.
-  let placeholder = isonim_dom.getElementById(isonim_dom.document,
-                                              cstring(MenuShellSessionTabBarId))
-  doAssert not isonim_dom.isNodeNil(isonim_dom.Node(placeholder)),
-    "the caption bar has no session tab bar"
-  if ownLine:
-    isonim_dom.removeAttribute(placeholder, cstring"id")
-    discard isonim_dom.appendChild(isonim_dom.Node(menu), isonim_dom.Node(host))
-    isonim_dom.setAttribute(menu, cstring"class", cstring"menu ah-caption-tab-line")
-  else:
-    discard isonim_dom.insertBefore(isonim_dom.Node(menu), isonim_dom.Node(host),
-                                    isonim_dom.Node(placeholder))
-    discard isonim_dom.removeChild(isonim_dom.Node(menu), isonim_dom.Node(placeholder))
-
 proc firstChildElement(el: isonim_dom.Element): isonim_dom.Element {.importjs: "#.firstElementChild".}
-
-proc followCaptionHeight(container, menu: isonim_dom.Element): DisposeProc =
-  ## A caption bar that grows (its tabs on a line of their own, or wrapping)
-  ## pushes the panels area down: `#root-container`'s `top` is
-  ## `--caption-bar-height` (`shared_widgets.styl`), set here on the story's
-  ## own container to the bar's measured height.
-  let measure = proc() =
-    let h = elementHeight(menu)
-    if h > 0:
-      setCssVariable(container, cstring"--caption-bar-height", cstring($h & "px"))
-  measure()
-  storySetTimeout(measure, 0)
-  onWindowResize(measure)
-  return proc() = offWindowResize(measure)
-
-proc mountCaptionTabs(window: StoryWindow; container: isonim_dom.Element;
-                      tabs: CaptionTabs; moment: string;
-                      prepare: proc(vm: InitiativeTabStripVM) = nil): DisposeProc =
-  ## The caption bar's tabs for `tabs`, over the moment's sessions. The
-  ## initiative tab bar and the wrapping session tabs need more room than
-  ## the caption bar leaves beside the toolbar and the omnibox at laptop
-  ## width (about 320px at 1440px), so they take a line of their own; the
-  ## one-row session tabs stay beside the omnibox, as CodeTracer's own do,
-  ## and overflow.
-  let r = WebRenderer()
-  var rootDisposer: proc()
-  var measured: isonim_dom.Element
-  var setWidth: proc(w: int)
-  var disposeVm: proc()
-  case tabs
-  of ctNone:
-    return proc() = discard
-  of ctPlain:
-    renderSessionTabsInto(r,
-      isonim_dom.getElementById(isonim_dom.document, cstring(MenuShellSessionTabBarId)), @[
-        SessionTabRecord(label: "Control Center"),
-        SessionTabRecord(label: ProjectRepository),
-      ], 0)
-    return proc() = discard
-  of ctInitiatives:
-    var vm: InitiativeTabStripVM
-    createRoot proc(dispose: proc()) =
-      rootDisposer = dispose
-      vm = newInitiativeTabStripVM(layoutSource(moment))
-      vm.load()
-      for initiativeId in [ShieldInitiative, RunnersInitiative]:
-        let recordings = projectRecordings(initiativeId, moment)
-        vm.setRecordings(initiativeId, recordings, recordings[0].id)
-      if prepare != nil: prepare(vm)
-      let host = renderAgentHarborInitiativeTabBar[WebRenderer, isonim_dom.Element](r, vm)
-      placeTabBar(window.menu, host, ownLine = true)
-      measured = firstChildElement(host)
-    setWidth = proc(w: int) =
-      if w != vm.stripWidth.val: vm.stripWidth.val = w
-    disposeVm = proc() = vm.dispose()
-  of ctStripOneRow, ctStripRows:
-    var vm: SessionTabStripVM
-    createRoot proc(dispose: proc()) =
-      rootDisposer = dispose
-      vm = newSessionTabStripVM(layoutSource(moment),
-                                if tabs == ctStripRows: tsmMultiLine else: tsmSingleLine,
-                                tabStripSessionPolicy())
-      vm.load()
-      # The session in view is the moment's (the conversation it shows).
-      discard vm.activate(projectConversation(moment).sessionId)
-      if moment == "top-bar-one-row": vm.overflowOpen.val = true
-      let host = renderAgentHarborTabStrip[WebRenderer, isonim_dom.Element](
-        r, vm, AgentHarborTabCallbacks())
-      placeTabBar(window.menu, host, ownLine = tabs == ctStripRows)
-      measured = firstChildElement(host)
-    setWidth = proc(w: int) =
-      if w != vm.stripWidthPx.val: vm.stripWidthPx.val = w
-    disposeVm = proc() = vm.dispose()
-  # The viewmodel decides what fits from the bar's own width.
-  let measure = proc() =
-    let w = elementWidth(measured)
-    if w > 0: setWidth(w)
-  measure()
-  onWindowResize(measure)
-  let followHeight = followCaptionHeight(container, window.menu)
-  return proc() =
-    followHeight()
-    offWindowResize(measure)
-    if disposeVm != nil: disposeVm()
-    if rootDisposer != nil: rootDisposer()
 
 proc parentElement(el: isonim_dom.Element): isonim_dom.Element {.importjs: "#.parentElement".}
 proc querySelectorIn(el: isonim_dom.Element; selector: cstring): isonim_dom.Element {.importjs: "#.querySelector(#)".}
@@ -1993,6 +1900,102 @@ proc windowInnerHeight(): int {.importjs: "(window.innerHeight | 0)".}
 proc observeResize(el: isonim_dom.Element; cb: proc()): JsObject {.importjs: """
   (function (el, cb) { var o = new ResizeObserver(function () { cb(); }); o.observe(el); return o; })(#, #)""".}
 proc disconnectObserver(o: JsObject) {.importjs: "#.disconnect()".}
+
+type
+  SessionsBarHost = object
+    ## Where a window draws the Agent Harbor sessions bar.
+    extents: isonim_dom.Element
+      ## The element the bars' extents are set on, as the CSS variables its
+      ## stylesheet lays the window out from (`followSessionsBar`).
+    top: isonim_dom.Element
+      ## The caption bar's parent: the top rows band goes in it, before the
+      ## caption bar.
+    menu: isonim_dom.Element
+      ## The caption bar `#menu`.
+    status: isonim_dom.Element
+      ## The status bar `#status`: the bottom rows band goes after it.
+
+proc placeSessionsBar(host: SessionsBarHost; setting: SessionsBarSetting;
+                      line, rows: isonim_dom.Element) =
+  ## Puts the sessions bar's line and its rows band where `setting` says:
+  ##
+  ## - `top`: the line where the caption bar has its session tabs, sharing
+  ##   the bar's free space with the toolbar as they do, so the omnibox
+  ##   stays centred; the rows above the caption bar's controls;
+  ## - `bottom`: the line after the status line's own words, which keep
+  ##   their width (the line takes what they leave), before its right-hand
+  ##   zone; the rows below the status line.
+  if setting.placement == sbpTop:
+    let placeholder = isonim_dom.getElementById(isonim_dom.document,
+                                                cstring(MenuShellSessionTabBarId))
+    doAssert not isonim_dom.isNodeNil(isonim_dom.Node(placeholder)),
+      "the caption bar has no session tab bar"
+    discard isonim_dom.insertBefore(isonim_dom.Node(host.menu), isonim_dom.Node(line),
+                                    isonim_dom.Node(placeholder))
+    discard isonim_dom.removeChild(isonim_dom.Node(host.menu), isonim_dom.Node(placeholder))
+    discard isonim_dom.insertBefore(isonim_dom.Node(host.top), isonim_dom.Node(rows),
+                                    isonim_dom.Node(host.menu))
+  else:
+    let base = statusBarHost(host.status, StatusBaseId)
+    let right = querySelectorIn(base, cstring":scope > .status-right")
+    doAssert not isonim_dom.isNodeNil(isonim_dom.Node(right)),
+      "the status bar has no right-hand zone"
+    discard isonim_dom.insertBefore(isonim_dom.Node(base), isonim_dom.Node(line),
+                                    isonim_dom.Node(right))
+    discard isonim_dom.appendChild(isonim_dom.Node(parentElement(host.status)),
+                                   isonim_dom.Node(rows))
+
+proc measureSessionsBar(line, rows: isonim_dom.Element;
+                        area, rowWidth: Signal[int]): proc() =
+  ## Tells the bar the room it has where it was put: its line's width, and
+  ## an extra row's (the band's width less the row's inset at either end).
+  result = proc() =
+    let w = elementWidth(line)
+    if w != area.val: area.val = w
+    let rw = max(0, elementWidth(rows) - 2 * SessionsBarRowInsetPx)
+    if rw != rowWidth.val: rowWidth.val = rw
+
+proc followSessionsBar(host: SessionsBarHost; setting: SessionsBarSetting;
+                       rowsBand: isonim_dom.Element; measureBar: proc()): DisposeProc =
+  ## Keeps the bar laid out for its room (`measureBar`) and the window laid
+  ## out around the bars, once the bar is laid out and again when the
+  ## window's size or its fonts move it: the rows band's height moves the
+  ## caption bar down (`--ah-sb-top-rows`) or the status line up
+  ## (`--ah-sb-bottom-rows`), and what lies between the bars starts under
+  ## the caption bar's bottom (`--ah-sb-top-height`) and ends above the
+  ## status line's top (`--status-bar-height`), set on `host.extents`. The
+  ## rows change height when the fit moves a tab between them (a tab
+  ## activated, the window resized); the bars follow.
+  let base = statusBarHost(host.status, StatusBaseId)
+  let followBars = proc() =
+    let rowsHeight = if isonim_dom.isNodeNil(isonim_dom.Node(rowsBand)): 0
+                     else: elementHeight(rowsBand)
+    let topRows = if setting.placement == sbpTop: rowsHeight else: 0
+    let bottomRows = if setting.placement == sbpBottom: rowsHeight else: 0
+    setCssVariable(host.extents, cstring"--ah-sb-top-rows", cstring($topRows & "px"))
+    setCssVariable(host.extents, cstring"--ah-sb-bottom-rows", cstring($bottomRows & "px"))
+    setCssVariable(host.extents, cstring"--ah-sb-top-height",
+                   cstring($elementBottom(host.menu) & "px"))
+    setCssVariable(host.extents, cstring"--status-bar-height",
+                   cstring($(windowInnerHeight() - elementTop(base)) & "px"))
+  var live = true
+  let measure = proc() =
+    # A timer or a font arriving after the story was taken down measures
+    # nothing.
+    if not live: return
+    if measureBar != nil: measureBar()
+    followBars()
+  measure()
+  storySetTimeout(measure, 0)
+  onWindowResize(measure)
+  onFontsLoaded(measure)
+  var observer: JsObject
+  if not isonim_dom.isNodeNil(isonim_dom.Node(rowsBand)):
+    observer = observeResize(rowsBand, followBars)
+  return proc() =
+    live = false
+    if not observer.isNil: disconnectObserver(observer)
+    offWindowResize(measure)
 
 proc mountAgentHarborSessionsBar(container: isonim_dom.Element;
                                  fixture: string): DisposeProc =
@@ -2035,6 +2038,7 @@ proc mountAgentHarborSessionsBar(container: isonim_dom.Element;
   let body = createHost(frame, "div", "ah-sb-body")
   isonim_dom.setAttribute(body, cstring"class", cstring"ah-sb-body")
   let status = renderStoryStatusBar(r, frame, false, replayReadyToast = false)
+  let host = SessionsBarHost(extents: frame, top: top, menu: menu, status: status)
   var rootDisposer: proc()
   var vms: SessionsBarStoryVMs
   var measureBar: proc()
@@ -2051,82 +2055,116 @@ proc mountAgentHarborSessionsBar(container: isonim_dom.Element;
     let rowWidth = createSignal(0)
     let nodes = renderAgentHarborSessionsBar[WebRenderer, isonim_dom.Element](
       r, vms.sessions, setting, area, rowWidth)
-    if setting.placement == sbpTop:
-      # The line where the caption bar has its session tabs, sharing the
-      # bar's free space with the toolbar as they do, so the omnibox stays
-      # centred; the rows above the controls.
-      let placeholder = isonim_dom.getElementById(isonim_dom.document,
-                                                  cstring(MenuShellSessionTabBarId))
-      doAssert not isonim_dom.isNodeNil(isonim_dom.Node(placeholder)),
-        "the caption bar has no session tab bar"
-      discard isonim_dom.insertBefore(isonim_dom.Node(menu), isonim_dom.Node(nodes.line),
-                                      isonim_dom.Node(placeholder))
-      discard isonim_dom.removeChild(isonim_dom.Node(menu), isonim_dom.Node(placeholder))
-      discard isonim_dom.insertBefore(isonim_dom.Node(top), isonim_dom.Node(nodes.rows),
-                                      isonim_dom.Node(menu))
-    else:
-      # The line after the status line's own words, which keep their width
-      # (the line takes what they leave); the rows below the status line.
-      let base = statusBarHost(frame, StatusBaseId)
-      let right = querySelectorIn(base, cstring":scope > .status-right")
-      doAssert not isonim_dom.isNodeNil(isonim_dom.Node(right)),
-        "the status bar has no right-hand zone"
-      discard isonim_dom.insertBefore(isonim_dom.Node(base), isonim_dom.Node(nodes.line),
-                                      isonim_dom.Node(right))
-      discard isonim_dom.appendChild(isonim_dom.Node(parentElement(status)),
-                                     isonim_dom.Node(nodes.rows))
+    placeSessionsBar(host, setting, nodes.line, nodes.rows)
     rowsBand = nodes.rows
-    measureBar = proc() =
-      let w = elementWidth(nodes.line)
-      if w != area.val: area.val = w
-      let rw = max(0, elementWidth(nodes.rows) - 2 * SessionsBarRowInsetPx)
-      if rw != rowWidth.val: rowWidth.val = rw
-  # The bars' extents, once the bar is laid out: the rows band's height
-  # moves the caption bar down or the status line up, and the body keeps
-  # the room between the two bars.
-  let base = statusBarHost(frame, StatusBaseId)
-  let followBars = proc() =
-    let rowsHeight = if isonim_dom.isNodeNil(isonim_dom.Node(rowsBand)): 0
-                     else: elementHeight(rowsBand)
-    let topRows = if setting.placement == sbpTop: rowsHeight else: 0
-    let bottomRows = if setting.placement == sbpBottom: rowsHeight else: 0
-    setCssVariable(frame, cstring"--ah-sb-top-rows", cstring($topRows & "px"))
-    setCssVariable(frame, cstring"--ah-sb-bottom-rows", cstring($bottomRows & "px"))
-    setCssVariable(frame, cstring"--ah-sb-top-height", cstring($elementBottom(menu) & "px"))
-    setCssVariable(frame, cstring"--status-bar-height",
-                   cstring($(windowInnerHeight() - elementTop(base)) & "px"))
-  var live = true
-  let measure = proc() =
-    # A timer or a font arriving after the story was taken down measures
-    # nothing.
-    if not live: return
-    if measureBar != nil: measureBar()
-    followBars()
-  measure()
-  storySetTimeout(measure, 0)
-  onWindowResize(measure)
-  onFontsLoaded(measure)
-  # The rows change height when the fit moves a tab between them (a tab
-  # activated, the window resized); the bars follow.
-  var observer: JsObject
-  if not isonim_dom.isNodeNil(isonim_dom.Node(rowsBand)):
-    observer = observeResize(rowsBand, followBars)
+    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth)
+  let follow = followSessionsBar(host, setting, rowsBand, measureBar)
   return proc() =
-    live = false
-    if not observer.isNil: disconnectObserver(observer)
-    offWindowResize(measure)
+    follow()
     if vms.sessions != nil: vms.sessions.dispose()
     if rootDisposer != nil: rootDisposer()
     for dispose in disposers: dispose()
     container.innerHTML = ""
 
+proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
+                            status: isonim_dom.Element; moment: string;
+                            bar: LayoutBar;
+                            prepare: proc(vm: InitiativeTabStripVM) = nil): DisposeProc =
+  ## A layout window's sessions, as `bar` says: CodeTracer's own tabs in the
+  ## caption bar, nothing in either bar, or the Agent Harbor sessions bar --
+  ## the moment's session tabs (`renderAgentHarborSessionsBar`) or its
+  ## initiative tab bar (`renderAgentHarborInitiativeSessionsBar`) -- placed
+  ## as the frame stories place it (`placeSessionsBar`), over the moment's
+  ## sessions, the session in view active. The window carries what it shows
+  ## and its setting (`data-ah-sb-window`, `data-ah-sb-placement`,
+  ## `data-ah-sb-overflow`), which the layouts' play check reads, and the
+  ## bars' extents, which its stylesheet lays the window out from
+  ## (`agent_harbor_sessions_bar.styl`).
+  for (k, v) in [("data-ah-sb-window", $bar.kind),
+                 ("data-ah-sb-placement", $bar.setting.placement),
+                 ("data-ah-sb-overflow", $bar.setting.overflow)]:
+    isonim_dom.setAttribute(container, cstring(k), cstring(v))
+  let r = WebRenderer()
+  case bar.kind
+  of lbNone:
+    return proc() = discard
+  of lbPlain:
+    renderSessionTabsInto(r,
+      isonim_dom.getElementById(isonim_dom.document, cstring(MenuShellSessionTabBarId)), @[
+        SessionTabRecord(label: "Control Center"),
+        SessionTabRecord(label: ProjectRepository),
+      ], 0)
+    return proc() = discard
+  of lbInitiatives, lbSessions:
+    discard
+  let setting = bar.setting
+  let host = SessionsBarHost(extents: container, top: container, menu: window.menu,
+                             status: status)
+  var rootDisposer: proc()
+  var disposeVm: proc()
+  var nodes: SessionsBarNodes[isonim_dom.Element]
+  var measureBar: proc()
+  var strip: isonim_dom.Element
+  var setStripWidth: proc(w: int)
+  createRoot proc(disposeRoot: proc()) =
+    rootDisposer = disposeRoot
+    let area = createSignal(0)
+    let rowWidth = createSignal(0)
+    if bar.kind == lbSessions:
+      let vm = newSessionTabStripVM(layoutSource(moment), tsmSingleLine,
+                                    tabStripSessionPolicy())
+      vm.load()
+      # The session in view is the moment's (the conversation it shows).
+      discard vm.activate(projectConversation(moment).sessionId)
+      if moment == "top-bar-one-row": vm.overflowOpen.val = true
+      nodes = renderAgentHarborSessionsBar[WebRenderer, isonim_dom.Element](
+        r, vm, setting, area, rowWidth)
+      disposeVm = proc() = vm.dispose()
+    else:
+      let vm = newInitiativeTabStripVM(layoutSource(moment))
+      vm.load()
+      for initiativeId in [ShieldInitiative, RunnersInitiative]:
+        let recordings = projectRecordings(initiativeId, moment)
+        vm.setRecordings(initiativeId, recordings, recordings[0].id)
+      if prepare != nil: prepare(vm)
+      let tabBar = renderAgentHarborInitiativeTabBar[WebRenderer, isonim_dom.Element](r, vm)
+      nodes = renderAgentHarborInitiativeSessionsBar[WebRenderer, isonim_dom.Element](
+        r, vm, setting, area, rowWidth, tabBar)
+      # The initiative bar has the caption's session tab bar's id; at the
+      # bottom the caption keeps its own empty bar (so the omnibox stays
+      # centred), without the id.
+      if setting.placement == sbpBottom:
+        isonim_dom.removeAttribute(isonim_dom.getElementById(isonim_dom.document,
+                                     cstring(MenuShellSessionTabBarId)), cstring"id")
+      strip = firstChildElement(tabBar)
+      setStripWidth = proc(w: int) =
+        if w != vm.stripWidth.val: vm.stripWidth.val = w
+      disposeVm = proc() = vm.dispose()
+    placeSessionsBar(host, setting, nodes.line, nodes.rows)
+    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth)
+  # The initiative bar decides which of its tabs fit from its own width,
+  # wherever the fit put it: told again whenever its box changes.
+  var stripObserver: JsObject
+  if not isonim_dom.isNodeNil(isonim_dom.Node(strip)):
+    let measureStrip = proc() =
+      let w = elementWidth(strip)
+      if w > 0: setStripWidth(w)
+    stripObserver = observeResize(strip, measureStrip)
+  let follow = followSessionsBar(host, setting, nodes.rows, measureBar)
+  return proc() =
+    follow()
+    if not stripObserver.isNil: disconnectObserver(stripObserver)
+    if disposeVm != nil: disposeVm()
+    if rootDisposer != nil: rootDisposer()
+
 proc mountStoryWindow(container: isonim_dom.Element; moment: string;
-                      tabs: CaptionTabs; disposers: var seq[DisposeProc];
+                      bar: LayoutBar; disposers: var seq[DisposeProc];
                       prepare: proc(vm: InitiativeTabStripVM) = nil): StoryWindow =
   ## The window around the moment's panels: the caption bar (navigation
-  ## menu, debug toolbar, omnibox, the tabs `tabs` names), the panels area
-  ## (answered: `#session-container-0`) and the status bar, stopped where
-  ## every story's replay is.
+  ## menu, debug toolbar, omnibox), the panels area (answered:
+  ## `#session-container-0`) and the status bar, stopped where every story's
+  ## replay is, with the moment's sessions where `bar` puts them
+  ## (`mountLayoutSessionsBar`).
   let r = WebRenderer()
   # L12: the omnibox open as the composer, the composer of
   # `ComposerTyping`: the instruction routed to the session in view, citing
@@ -2146,7 +2184,6 @@ proc mountStoryWindow(container: isonim_dom.Element; moment: string;
         if composerVm != nil: composerVm.dispose()
         if composerRoot != nil: composerRoot()
   result.menu = mountCaptionBar(container, disposers, composer)
-  disposers.add mountCaptionTabs(result, container, tabs, moment, prepare)
 
   let rootContainer = createHost(container, "div", "root-container")
   let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
@@ -2162,7 +2199,8 @@ proc mountStoryWindow(container: isonim_dom.Element; moment: string;
     "min-width: 0; min-height: 0"))
   isonim_dom.setAttribute(result.session, cstring"style", cstring(
     "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
-  discard renderStoryStatusBar(r, rootContainer, false, replayReadyToast = false)
+  let status = renderStoryStatusBar(r, rootContainer, false, replayReadyToast = false)
+  disposers.add mountLayoutSessionsBar(container, result, status, moment, bar, prepare)
 
 proc mountLayoutActivity(container: isonim_dom.Element; moment: string): DisposeProc =
   ## The Agent Activity pane on the session the moment has in view.
@@ -2292,18 +2330,24 @@ proc mountDebugPanels(row: isonim_dom.Element; disposers: var seq[DisposeProc];
   disposers.add mountState(stack(side, "VARIABLES", "1 1 0"), "populated")
   disposers.add mountCalltrace(stack(side, "CALLTRACE", "1 1 0"), "populated")
 
-proc mountAgenticWindow(container: isonim_dom.Element; moment: string): DisposeProc =
-  ## One moment of the project in a whole window; see the section comment.
-  if moment notin LayoutScenarios:
-    raise newException(ValueError, "no layout story moment named " & moment)
+proc mountAgenticWindow(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## One moment of the project in a whole window, its sessions bar at the
+  ## default placement or, for a top-bar variant (`<moment>+top`), in the
+  ## top bar; see the section comment.
+  let moment = layoutMomentOf(fixture).moment
   var disposers: seq[DisposeProc] = @[]
-  let tabs = case moment
+  # The moments that review or route one session's work show the sessions
+  # as tabs (L2, L8, L10 and L12 on one line with the rest behind `+N`,
+  # L10 with that menu open; L11 on rows); the
+  # control center's window has CodeTracer's own tabs; the Initiatives
+  # panel and the sidebar list are panes; the rest show their sessions by
+  # initiative.
+  let bar = LayoutBar(setting: layoutSessionsBarOf(fixture), kind: case moment
     of "review-agent-change", "agent-delivers-review", "top-bar-one-row",
-       "omnibox-routing": ctStripOneRow
-    of "top-bar-rows": ctStripRows
-    of "control-center": ctPlain
-    of "harbor-arrangement", "session-sidebar": ctNone
-    else: ctInitiatives
+       "top-bar-rows", "omnibox-routing": lbSessions
+    of "control-center": lbPlain
+    of "harbor-arrangement", "session-sidebar": lbNone
+    else: lbInitiatives)
   let prepare = proc(vm: InitiativeTabStripVM) =
     case moment
     of "initiatives-popup":
@@ -2322,7 +2366,7 @@ proc mountAgenticWindow(container: isonim_dom.Element; moment: string): DisposeP
         discard vm.selectRecording(RunnersInitiative, "rec-negative-macos")
     else:
       discard vm.showSession(ClampSession)
-  let window = mountStoryWindow(container, moment, tabs, disposers, prepare)
+  let window = mountStoryWindow(container, moment, bar, disposers, prepare)
   let row = storyStackRow(window.session)
   case moment
   of "debug-failing-test":

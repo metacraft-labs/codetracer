@@ -42,6 +42,34 @@
   top: auto
   bottom: calc(100% + 0.375rem)
 
+// The initiative tab bar as the sessions bar (a window that shows its
+// sessions by initiative): its line takes the caption bar's free space as the
+// session tabs' line does, and the bar fills the line, or the extra row it is
+// alone on, as the tab bar of the caption bar fills its place.
+.ah-sb-line.ah-sb-initiatives
+  overflow: visible
+
+.ah-sb-rows > .ah-sb-row.ah-sb-initiatives
+  display: flex
+  height: auto
+  min-height: 1.75rem
+
+.ah-sb-initiatives > .ah-tab-strip-host > .ah-initiative-tab-bar
+  flex: 1 1 auto
+  min-width: 0
+  margin-left: 0
+  height: auto
+  min-height: 1.75rem
+
+// At the bottom the initiative bar's menus -- its progress popup, the
+// sessions started elsewhere and its `+N` menu -- open upward too.
+.ah-sb-initiatives.ah-sb-menu-up
+  .ah-initiative-popup,
+  .ah-initiative-tab-bar .ah-elsewhere-anchor .ah-elsewhere-menu,
+  .ah-initiative-tab-bar .session-tab-overflow-menu
+    top: auto
+    bottom: calc(100% + 0.375rem)
+
 // ---------------------------------------------------------------------------
 // The frame stories (`mountAgentHarborSessionsBar`): a whole window with an
 // empty body. The caption bar is fixed at the window's top and the status
@@ -62,8 +90,12 @@
   #menu
     top: unquote("var(--ah-sb-top-rows, 0px)")
 
-  // The status line's own words keep their width; the bar's line takes what
-  // they leave (the bottom strip, empty here, takes none of it).
+// The status line's own words keep their width; the bar's line takes what
+// they leave (the bottom strip, empty here, takes none of it). The same in
+// the frame stories and in the whole-window layouts below.
+.ah-sb-frame,
+[data-ah-sb-window][data-ah-sb-placement="top"],
+[data-ah-sb-window][data-ah-sb-placement="bottom"]
   #status #status-base
     bottom: unquote("var(--ah-sb-bottom-rows, 0px)")
 
@@ -119,3 +151,53 @@
   > *
     flex: 1 1 auto
     min-height: 0
+
+// ---------------------------------------------------------------------------
+// The whole-window layouts (`mountAgenticWindow`, `mountLayoutSessionsBar`):
+// the app's window -- the caption bar, `#root-container` with the panels, the
+// status bar -- with the sessions bar in the status line or the top bar, as
+// the frames have it. The window measures the same extents on itself; the
+// caption bar moves down by the top rows' height, the status line up by the
+// bottom rows' height, and the panels area keeps the room between the two.
+// A window whose sessions are a pane (`panel`) draws no bar and keeps the
+// app's own layout.
+// ---------------------------------------------------------------------------
+
+[data-ah-sb-window][data-ah-sb-placement="top"],
+[data-ah-sb-window][data-ah-sb-placement="bottom"]
+  > #menu
+    top: unquote("var(--ah-sb-top-rows, 0px)")
+
+  #root-container
+    top: unquote("var(--ah-sb-top-height, var(--caption-bar-height))")
+    // 2rem: the status line's own height, as `#root-container` has it.
+    height: unquote("calc(100vh - var(--ah-sb-top-height, var(--caption-bar-height)) - 2rem - var(--ah-sb-bottom-rows, 0px))")
+
+  // The top rows band, above the caption bar; above it too, so a menu that
+  // opens downward from a tab on the rows lies over the caption bar's
+  // controls.
+  > .ah-sb-rows
+    position: fixed
+    top: 0
+    left: 0
+    right: 0
+    z-index: 30
+    background-color: colors-ui-surface-primary-default
+
+  // A menu that opens downward from the initiative bar on the top rows --
+  // its progress popup, the sessions started elsewhere -- hangs below the
+  // caption bar, as every menu of the caption bar does, rather than over its
+  // controls: past what it opens from (100%), the rest of the row and the
+  // band's padding (0.3125rem), the caption bar and the menus' gap.
+  > .ah-sb-rows .ah-initiative-tab-bar
+    .ah-initiative-popup,
+    .ah-elsewhere-anchor .ah-elsewhere-menu
+      top: unquote("calc(100% + 0.3125rem + var(--caption-bar-height) + 0.375rem)")
+
+  footer > .ah-sb-rows
+    position: fixed
+    bottom: 0
+    left: 0
+    right: 0
+    z-index: 100
+    background-color: colors-ui-surface-primary-default
