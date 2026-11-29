@@ -679,6 +679,14 @@
       url = "github:metacraft-labs/nim-agents/agents";
       flake = false;
     };
+    # The agent-harbor ViewModels the terminal front-end imports
+    # (`headless_app/session_tabs.nim` -> `agent_harbor/progress_pie`), staged
+    # beside the other siblings by `prepareIsonimSiblings`. Locked at the
+    # revision repro.lock pins.
+    nim-agents-isonim-viewmodels = {
+      url = "github:metacraft-labs/nim-agents-isonim-viewmodels/agents";
+      flake = false;
+    };
 
     # Pre-commit hooks
     git-hooks-nix.url = "github:cachix/git-hooks.nix";

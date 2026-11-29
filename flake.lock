@@ -7842,6 +7842,23 @@
         "type": "github"
       }
     },
+    "nim-agents-isonim-viewmodels": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795628237,
+        "narHash": "sha256-mTM8kUBoIxMjeh2pzVQA8IiehMqkFCOwJJKG2Wgdhk4=",
+        "owner": "metacraft-labs",
+        "repo": "nim-agents-isonim-viewmodels",
+        "rev": "79efa0944e6d40bbd17c6d11090b5fb60c269f33",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "ref": "agents",
+        "repo": "nim-agents-isonim-viewmodels",
+        "type": "github"
+      }
+    },
     "nim-checksums-src": {
       "flake": false,
       "locked": {
@@ -13889,6 +13906,7 @@
         "nim-acp": "nim-acp",
         "nim-agent-harbor": "nim-agent-harbor",
         "nim-agents": "nim-agents",
+        "nim-agents-isonim-viewmodels": "nim-agents-isonim-viewmodels",
         "nim-cli-spec": "nim-cli-spec",
         "nim-everywhere": "nim-everywhere",
         "nim-langserver": "nim-langserver",

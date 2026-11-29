@@ -169,6 +169,10 @@ roles:
   # and the edit-mode toolbar.
   toolbar:
     children: { toolbar-button: many }
+    # `right-gap`: the columns between the last control and the screen's
+    # right edge (the editor-hosted front-ends draw the strip against that
+    # edge, so only the last control's own padding is left).
+    properties: { right-gap: int }
     assertions:
       # Exactly one tooltip is on screen, and it is this control's.
       only-tooltip-of(label): "(some b of toolbar-button: b.label == label and b.tooltip-shown) and (none c of toolbar-button: c.label != label and c.tooltip-shown)"

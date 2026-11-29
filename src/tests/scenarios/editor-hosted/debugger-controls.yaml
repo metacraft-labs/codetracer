@@ -3,9 +3,10 @@ name: editor-hosted/debugger-controls
 pack: codetracer
 summary: >-
   In an editor hosting CodeTracer (Neovim, Emacs), the debugger's controls
-  are a strip of buttons beside the editor's own tabs: a click on Next steps
-  over, a click on Reverse next steps back, and CodeTracer's own key for
-  Next does the same in the source buffer.
+  are a strip of buttons beside the editor's own tabs, against the screen's
+  right edge: a click on Next steps over, a click on Reverse next steps
+  back, and CodeTracer's own key for Next does the same in the source
+  buffer.
 
 stage:
   - use: record-program
@@ -22,6 +23,9 @@ steps:
       - wait: { until: editor.loaded, timeout: 60s }
       - expect: { at: 'editor[file="main.py"]', assert: "stopped-at(1)" }
       - expect: { at: 'toolbar/toolbar-button[label="Next"]', present: true }
+      # at the right edge, as in the desktop's top bar: only the last
+      # control's own padding after it
+      - expect: { at: 'toolbar', right-gap: 1 }
 
   - beat: next
     narration: { text: "A click on Next steps over, as in any debugger.", voice: narrator }

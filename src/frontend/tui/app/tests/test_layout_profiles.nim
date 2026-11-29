@@ -50,7 +50,7 @@ import ../views/shell
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 419
+const ExpectedAssertions = 421
 
 const
   Geometries = [(cols: 80, rows: 24), (cols: 120, rows: 40),
@@ -424,6 +424,17 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
     ck not narrow.contains("a-rather-long")
     ck not statusBarText(full, 50).contains("main.c")
     ck statusBarText(full, 50).contains("stable: reverse-next")
+
+  test "a note keeps every word over the location":
+    # The location yields to the note, never the reverse: `:theme neon`'s
+    # refusal was cut to `… not` behind `…/main.py:1#1` on a 120-column
+    # terminal when the location's floor took the note's last cells.
+    var refused = initStatusBarModel(profile = lpStandard, notification =
+      "bad-argument: :theme takes dark or light, not neon")
+    refused.location = "/work/demo/main.py:1#1"
+    let row = statusBarText(refused, 82)
+    ck row.contains("bad-argument: :theme takes dark or light, not neon")
+    ck not row.contains("main.py")
 
   test "row 0 carries no session header, in Debug or Edit mode":
     # The user, 2026-11-29: the strip at the top bar's right end —

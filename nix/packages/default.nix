@@ -187,6 +187,7 @@
         "nim-acp"
         "nim-agent-harbor"
         "nim-agents"
+        "nim-agents-isonim-viewmodels"
       ];
 
       # Stage those sources in a writable sibling layout that mirrors

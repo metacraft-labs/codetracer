@@ -114,6 +114,22 @@ suite "the editor surface":
     check int(t.find("toolbar-button")[0].y) == 1
     check t.find("session-strip")[0].props["count"].getInt == 2
 
+  test "how far the controls end from the screen's right edge":
+    # Neovim's tab line draws the strip against the edge: the last
+    # control's own padding is the one column after its glyph
+    let nvim = readEditorSurface(screen(NvimRows, 83), parseJson(NvimLayout), [0])
+    check nvim.find("toolbar")[0].props["right-gap"].getInt == 1
+    # the strip right after Emacs's tabs (codetracer.el before it aligned
+    # it on a text terminal): the rest of the row is left over
+    var rows = @EmacsRows
+    rows[1] = "|CodeTracer 1: calc-x| + " & " ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮  ■ "
+    let after = readEditorSurface(screen(rows, 200), parseJson(EmacsLayout), [1, 0])
+    check after.find("toolbar")[0].props["right-gap"].getInt == 200 - 54
+    # a wide glyph's second cell belongs to the glyph
+    var g = screen(NvimRows, 84)
+    g.rows[0][82] = GridCell(text: "", bg: "d", fg: "d")
+    check readEditorSurface(g, parseJson(NvimLayout), [0]).find("toolbar")[0].props["right-gap"].getInt == 1
+
   test "the controls drawn as words (the plugins' text tier)":
     var rows = @NvimRows
     rows[0] = pad(" [No Name]  main.py", 20) & "Rev next  Next  Rev in  In  Rev out  Out  Rev cont  Continue  Entry  Stop"

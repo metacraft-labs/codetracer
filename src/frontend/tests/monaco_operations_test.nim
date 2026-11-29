@@ -50,7 +50,11 @@ const NotOnTheDesktop = [
   "editor.toggle-tab-moves-focus", "editor.toggle-word-wrap",
   "editor.center-on-pointer", "editor.toggle-breakpoint",
   "editor.scroll-half-page-up", "editor.scroll-half-page-down",
-  "insert-newline-and-indent"]
+  "insert-newline-and-indent",
+  # The editor's overwrite mode (`Insert`): Monaco keeps an input mode but
+  # ships no command that toggles it — VS Code's
+  # `editor.action.toggleOvertypeInsertMode` is a workbench action.
+  "input.toggle-overwrite"]
 
 const Desktop = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
                             keyProtocol: kpNative)
