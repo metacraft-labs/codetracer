@@ -353,6 +353,7 @@ suite "Extensibility-Model §11 on a real terminal":
     let tui = terminalPid()
     check tui > 0
     check kill(Pid(tui), SIGSTOP) == 0
+    check stopTookHold(tui)
     sess.send("\x1b")
     sleep(200)
     sess.send("\x1b\x0b")

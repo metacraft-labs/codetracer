@@ -2168,9 +2168,19 @@ proc resolveLayerKey*(sup: Supervisor; key, focusedSurface: string;
   ## The plugin layers' answer for `key`, top layer first. A suspect plugin's
   ## layers are transparent; so is everything while a host modal is open
   ## (host modal layers rank above every plugin layer).
-  if not sup.hostModalOpen.isNil and sup.hostModalOpen():
-    return
   let k = bindingKeyName(key)
+  if not sup.hostModalOpen.isNil and sup.hostModalOpen():
+    # Said in the plugin log when a plugin layer binds the key: under load a
+    # key that missed its layer this way looks, from outside, like a plugin
+    # that never answered, and the log is where the two are told apart.
+    for s in sup.slots.values:
+      for l in s.layers:
+        for b in l.bindings:
+          if b.key == k:
+            sup.note("`" & k & "` not routed to " & s.id &
+                     "'s layer: a host modal is open")
+            return
+    return
   var ctx = hostContext
   for kk, v in sup.contextKeys: ctx[kk] = v
   var order: seq[PluginSlot]

@@ -512,3 +512,27 @@ proc requireReplayServer*(): string =
   if result.len == 0:
     raise newException(IOError, "prerequisite missing: " & ReplayServerRemedy)
   putEnv("REPLAY_SERVER_BIN", result)
+
+proc stopTookHold*(pid: int; ceilingMs = 5_000): bool =
+  ## Whether every thread of `pid` is stopped (`T` in `/proc/<pid>/task/*/stat`)
+  ## within `ceilingMs` of a SIGSTOP. `kill` returns once the signal is sent,
+  ## not once each thread has stopped: a thread that is running, or wakes on
+  ## input first, can still act, as a plugin's SDK reader thread acknowledging
+  ## a key sent right after the `kill` does. A case about a stopped process
+  ## waits for this before it sends anything.
+  var waited = 0
+  while waited < ceilingMs:
+    var all = true
+    var any = false
+    for kind, dir in walkDir("/proc/" & $pid & "/task"):
+      any = true
+      var stat = ""
+      try: stat = readFile(dir / "stat")
+      except CatchableError: continue
+      let close = stat.rfind(')')
+      if close < 0 or close + 2 >= stat.len or stat[close + 2] != 'T':
+        all = false
+    if any and all: return true
+    os.sleep(5)
+    waited += 5
+  false

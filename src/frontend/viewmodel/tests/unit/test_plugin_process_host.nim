@@ -704,6 +704,9 @@ suite "§11.7.3: plugin layers":
     var modal = true
     r.sup.hostModalOpen = proc(): bool = modal
     check not r.sup.resolveLayerKey("j", "").found
+    # The plugin log says why the key missed the layer that binds it.
+    check r.sup.events.anyIt(
+      "`j` not routed to acme-tools.flame's layer: a host modal is open" in it)
     modal = false
     check r.sup.resolveLayerKey("j", "").found
     r.sup.shutdown()
