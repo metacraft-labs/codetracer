@@ -394,6 +394,11 @@ const
     # the chord is its only key path. PLAT-60: the terminal and GPUI draw the
     # view too (beside the source), so the chord is every front-end's.
     BaseRow(chords: "Alt+1", operation: "view.low-level-code", table: G),
+    # The two lower altitudes of a native recording's stop, in the same pane:
+    # the C the compiler generated, and the machine code. The View menu has
+    # them; the chords reach them from every front-end, menu or not.
+    BaseRow(chords: "Ctrl+K G C", operation: "view.generated-c-source", table: G),
+    BaseRow(chords: "Ctrl+K G D", operation: "view.disassembly", table: G),
     BaseRow(chords: "Ctrl+Shift+U", operation: "layout.focus-pane(build-output)",
             platforms: {pkWindows, pkMac}, table: G),
     BaseRow(chords: "Ctrl+K Ctrl+H", operation: "layout.focus-pane(build-output)",
