@@ -416,6 +416,12 @@ proc ctwEventLogCurrent(): cint {.exportc.} =
 proc ctwEventLogRowPx(): cdouble {.exportc.} =
   if not mounted: 1.0 else: cdouble(session.session.eventLogVM.rowHeightPx.val)
 
+proc ctwEventLogFooterStart(): cint {.exportc.} =
+  ## The footer's first row shown (`isonim_event_log_view.footerStart`),
+  ## which the page writes into the footer's row field: the view leaves that
+  ## field's value to the page, as a `nim js` pane's own effect does.
+  if not mounted: 0.cint else: cint(session.session.eventLogVM.footerStart)
+
 proc ctwCalltraceMeasured(pitch, originX, centerY: cdouble) {.exportc.} =
   ## Call Trace's rows as the host measured them: their advance and the
   ## toggle anchor the guides are drawn from.
@@ -557,6 +563,7 @@ globalThis.ctwJsCore = {
   fullValueOf: `ctwFullValueOf`, eventLogMetrics: `ctwEventLogMetrics`,
   eventLogSearch: `ctwEventLogSearch`, eventLogTotal: `ctwEventLogTotal`,
   eventLogCurrent: `ctwEventLogCurrent`, eventLogRowPx: `ctwEventLogRowPx`,
+  eventLogFooterStart: `ctwEventLogFooterStart`,
   shellMirror: `ctwShellMirror`, terminalWindow: `ctwTerminalWindow`,
   calltraceMeasured: `ctwCalltraceMeasured`,
   frameBytes: function() { return globalThis.isonimFrameBytes(); },
