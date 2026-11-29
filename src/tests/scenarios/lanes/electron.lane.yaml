@@ -25,6 +25,9 @@ applicable:
   - ../tracing/trace-macro-rebound.yaml
   # a whole debugging session, the one every front-end renders into a video
   - ../tour/calc-debugging-session.yaml
+  # Nim source, its generated C and its machine code, on rr and on MCR
+  - ../tour/nim-altitude-rr.yaml
+  - ../tour/nim-altitude-mcr.yaml
   # --- pw2 ---
   - ../command-palette/find-symbol-reopens-palette.yaml
   - ../command-palette/finds-files-and-menu-items.yaml
