@@ -49,6 +49,10 @@ applicable:
   - ../editor/dimming-marks-only-untaken-branches.yaml
   - ../editor/find-cancel-and-return-restores-the-view.yaml
   - ../editor/font-survives-mode-switch.yaml
+  # soft word wrap: the toggle (Alt+Z, View > Word Wrap, the palette), the
+  # configured default, and a restart (ephemeral and persistent)
+  - ../editor/word-wrap-toggles-for-the-session.yaml
+  - ../editor/word-wrap-persists-when-configured.yaml
   - ../editor/glyph-hint-on-hovered-line.yaml
   - ../editor/glyph-toggles-on-press-numbers-select.yaml
   - ../editor/gutter-right-click-menu.yaml

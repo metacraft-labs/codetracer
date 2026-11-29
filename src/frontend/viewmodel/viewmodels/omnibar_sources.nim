@@ -22,6 +22,7 @@ import isonim/core/signals
 import ../store/[replay_data_store, types]
 import ./[filesystem_vm, layout_settings, menu_vm, omnibar_vm]
 import ./replay_open_setting
+from ./word_wrap_setting import ToggleWordWrapLabel, ToggleWordWrapOperation
 import ./nim_tracing_vm
 import ../keymap/keymap_selection
 
@@ -170,6 +171,14 @@ proc findCommands*(): seq[OmnibarEntry] =
   result.add OmnibarEntry(kind: omCommand, label: FindCancelLabel,
                           target: OperationCommandPrefix & "find.cancel")
 
+proc wordWrapCommands*(): seq[OmnibarEntry] =
+  ## **View: Toggle Word Wrap** (`editor.toggle-word-wrap`): the active
+  ## file's soft wrap (`word_wrap_setting`), VS Code's title — the menu's
+  ## View > Word Wrap and `Alt+Z` under CUA reach the same operation.
+  result.add OmnibarEntry(kind: omCommand, label: ToggleWordWrapLabel,
+                          target: OperationCommandPrefix &
+                                  ToggleWordWrapOperation)
+
 proc nimTraceCommands*(): seq[OmnibarEntry] =
   ## NIM'S COMPILE-TIME TRACING (`nim_tracing_vm`): **Nim: Trace Macro at
   ## Cursor**, **… Static Block …**, **… Constant …** and **Nim: Trace
@@ -220,6 +229,7 @@ proc omnibarIndexOf*(fs: FilesystemVM; store: ReplayDataStore;
   result.add tableCommands()
   result.add viewScrollCommands()
   result.add findCommands()
+  result.add wordWrapCommands()
   result.add nimTraceCommands()
   result.add layoutSettingCommands(terminalSettings)
   result.add baseKeymapCommands()

@@ -498,6 +498,14 @@ func sourcedSummary*(c: SourcedConfig): string =
     result.add "; " & $c.report.len & " not translated, first at line " &
                $first.line & ": " & $first.reason
 
+func keySettings(d: EditingDocument): WrapSettings =
+  ## The settings a KEY runs at: the document's, with Up and Down moving by
+  ## display row while it wraps under a base that moves by what is drawn
+  ## (CUA, Emacs — `WrapSettings.displayVertical`). Under Vim and Kakoune `j`
+  ## and `k` stay logical; their `gj` / `gk` are the display motions.
+  result = d.settings
+  result.displayVertical = result.wrapColumn > 0 and not isModal(d.model)
+
 proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
                nowMs: int64): KeyApplication =
   ## **ONE KEY, THROUGH THE KEYMAP LAYER, ONTO THE MODEL.** This is the whole
@@ -526,10 +534,10 @@ proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
   let step =
     if d.imported.isNil:
       editing_keymap.applyKey(d.state, keymapOf(d.model).keymap, scope,
-                              key, d.settings, nowMs, d.viewportRows)
+                              key, d.keySettings, nowMs, d.viewportRows)
     else:
       editing_keymap.applyKey(d.state, d.imported.keymap, scope,
-                              key, d.settings, nowMs, d.viewportRows)
+                              key, d.keySettings, nowMs, d.viewportRows)
   d.state = step.state
   d.drainJournal()
   let outcome =
@@ -581,7 +589,7 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
   var local = res
   local.pending = PendingChords()
   let docBefore = d.state.doc
-  let (next, ops) = applyResolution(d.state, local, d.settings, nowMs,
+  let (next, ops) = applyResolution(d.state, local, d.keySettings, nowMs,
                                     d.viewportRows)
   d.state = next
   d.drainJournal()

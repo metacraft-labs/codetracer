@@ -8871,3 +8871,16 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - `EditorState.monacoMotions` (installed by `editing_core.installBaseDefaults`, true only for the CUA base) switches three Monaco conventions in the collapsing `move-` form (`operations.applyMotionForm`, `verticalLogical`, `pageMove`): vertical moves past the first/last line land at its start/end keeping the goal; `move-char-left/right` with a selection collapse to its start/end; `move-line/page-up/down` with a selection start from its start/end. States built with `initEditorState` directly have it false, so the vocabulary suites keep the plain semantics.
 - CUA `Ctrl+Left`/`Ctrl+Right` are `word-start-left`/`word-end-right` (Monaco's `cursorWordLeft` WordStartFast / `cursorWordEndRight` WordEnd, ported in `word_classifier.wordStartLeft/wordEndRight` via `FoundWord.nextClass`), not `group-left/right` (runs of one category, which stop after a space run; Vim's `w`/`b` still use them). `test_plat70g_word_oracle` checks them against the real Monaco from `node_modules/monaco-editor` (set `CT_MONACO_DIR` in a mirror without node_modules).
 - TUI tab strip roles: the focused strip is a TINT of the unfocused one (`srTabBarFocused` = ui/surface/primary/default-hover, `srTabActiveFocused` = ui/surface/primary/tertiary-hover), asserted at build time in `roles.nim` (direction + floor). In Dark `#262626` is also `ui/surface/base/card` (`srSurfaceCard`), so a Tier-2 hex search for the focused strip's ground must be scoped to the strip's row. The GPUI window's `chrome.tabStyle` still uses the old focus-colour strip.
+- 2026-11-29 (soft word wrap): every front end reads ONE value,
+  `viewmodels/word_wrap_setting` (the `editor:` block's `wordWrap`,
+  `wordWrapColumn`, `wordWrapPersistence`; a per-file toggle; the remembered
+  `<state root>/word-wrap`). Rows come from `editor/wrap.wrapLine` with
+  `breakAtWords` (`wrapRowsOf`), the same rows the core's display motions use.
+  Up/Down become `display-line-*` inside `editing_keymap.applyResolution` when
+  `WrapSettings.displayVertical` is set, which `editing_core.keySettings` does
+  for non-modal bases only (Vim/Kakoune `j`/`k` stay logical). The desktop's
+  shared editor draws one `.view-line[data-line][data-row]` per display row;
+  `xOfByteCol` measures on the row that draws the byte (pass `row` for a
+  row's END, which is the next row's start byte). In Nim's JS backend,
+  `{.emit: [nimString, " = String(x);"]}` leaves the Nim `string` unusable —
+  emit into a `cstring` and convert with `$`.

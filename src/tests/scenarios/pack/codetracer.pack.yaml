@@ -289,6 +289,9 @@ roles:
       # run took or did not take), and the names its flow chips draw.
       flow: "enum{taken,not-taken,none}"
       flow-names: lines
+      # Soft word wrap: how many display rows the line is drawn on (1 when it
+      # does not wrap); its number is drawn on the first only.
+      rows: int
     affordances: [click, double-click, context-click]
     # `gutter`: the breakpoint lane; `text-start` / `text-end`: the first and
     # last character of the line's text; `column(c)`: the c-th character
@@ -589,7 +592,8 @@ roles:
     keys: [label]
     # `hint`: the row's second column — a hint, or why a disabled row is
     # disabled. pw6: `highlighted`: the keyboard's row.
-    properties: { label: text, enabled: bool, shortcut: text, hint: text, highlighted: bool }
+    # `checked`: a toggle item's checkmark (View > Word Wrap).
+    properties: { label: text, enabled: bool, shortcut: text, hint: text, highlighted: bool, checked: bool }
     affordances: [click]
 
   # The application menu (the desktop's in-window menu, the terminal's and

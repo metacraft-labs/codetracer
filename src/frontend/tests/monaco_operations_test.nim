@@ -41,13 +41,13 @@ const DesktopPerforms = [
   "editor.toggle-tracepoint", "editor.toggle-read-only",
   "editor.toggle-macro-expansion", "editor.jump-to-value-origin",
   "debugger.smart-jump", "debugger.run-to-cursor",
-  "debugger.source-call-jump"]
+  "debugger.source-call-jump", "editor.toggle-word-wrap"]
 
 const NotOnTheDesktop = [
   ## Editing operations the desktop's editor does not have (each resolves,
   ## and the router says so on the console rather than doing nothing
   ## silently): the terminal's own and the ones Monaco ships no command for.
-  "editor.toggle-tab-moves-focus", "editor.toggle-word-wrap",
+  "editor.toggle-tab-moves-focus",
   "editor.center-on-pointer", "editor.toggle-breakpoint",
   "editor.scroll-half-page-up", "editor.scroll-half-page-down",
   "insert-newline-and-indent",
