@@ -325,7 +325,7 @@ suite "CUA in Debug mode: the desktop's F-keys and the letters (OQ-1)":
     var r = initKeymapRouter(bkCua, Linux)
     ck r.press(debugFacts(), EditorPath, "Shift+Right").op == "extend-char-right"
     ck r.press(debugFacts(), EditorPath, "Ctrl+Shift+Right").op ==
-      "extend-group-right"
+      "extend-word-end-right"
     ck r.press(debugFacts(), EditorPath, "Shift+End").op == "extend-line-end"
     ck r.press(debugFacts(), EditorPath, "Shift+PageDown").op ==
       "extend-page-down"

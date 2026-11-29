@@ -469,28 +469,41 @@ const
     # from the pane body (PLAT-49 finding 4), by the desktop's own step.
     srTabInactive: fgbg(dgTab, dtColorsUiTextPrimaryDisabled,
                         dtColorsUiSurfacePrimaryDefault, baseSurface = true),
-    # PLAT-51: THE FOCUSED PANE'S STRIP on the ring's colour
-    # (`srBorderFocused`'s token): every cell of it, tabs included; the
-    # active tab keeps its foreground and weight; the others are in the
-    # subdued body tier, because the disabled tier reads 2.36:1 (dark) /
-    # 2.44:1 (light) on the focus colour, under the chrome floor, where
-    # body-subtle reads 5.5:1 / 6.1:1 and stays apart from the active tab's
-    # headings and bold. In monochrome, and wherever a rung collapses the
-    # ground into the unfocused strip's, the strip is underlined and italic:
-    # not reverse video (the selected tab stays the only reversed tab, PLAT-49)
-    # and not underline alone (the session tab's mark).
-    srTabBarFocused: fgbg(dgTab, dtColorsUiTextPrimaryBodySubtle,
-                          dtColorsUiBorderSecondary,
+    # THE FOCUSED PANE'S STRIP IS A TINT OF THE UNFOCUSED ONE, not its
+    # inverse (the user, 2026-11-29: the focused strip on the ring's colour
+    # with its selected tab dropped back to the window's ground read as the
+    # unfocused strip turned inside out). Each of its three parts is ONE STEP
+    # further along the direction the unfocused strip already uses, so the two
+    # strips are one family and the selected tab is the most raised thing on
+    # either:
+    #
+    #   * its ground is ui/surface/primary/default-hover (#262626 / #dbd6cc),
+    #     the hover tint of the unfocused strip's ui/surface/primary/default
+    #     (#1b1b1b / #f8f6f2) — lighter in Dark, darker in Light, the way the
+    #     selected tab already stands off its strip in each mode;
+    #   * its other tabs are in the label tier (ui/text/primary/label, the
+    #     desktop's active tab title colour) instead of the disabled one, a
+    #     brighter label. Not body-subtle: in Dark that is the session tab's
+    #     caption colour (#b4b4b4) on the same ground, and the collapse guard
+    #     would then paint both in their monochrome attributes;
+    #   * its selected tab is ui/surface/primary/tertiary-hover (#414141 /
+    #     #999180), one step beyond the unfocused selected tab's tertiary
+    #     (#333333 / #b5ae9f), with the headings foreground and bold.
+    #
+    # The contrasts the build enforces (below) and `test_tab_strip_tints`
+    # measures: the selected tab against the other tabs of its strip, over
+    # `TabGroundContrastFloor`, in both strips and both modes; the focused
+    # ground against the unfocused one, lighter in Dark and darker in Light;
+    # the labels over the chrome floor. In monochrome, and wherever a rung
+    # collapses the ground into the unfocused strip's, the focused strip is
+    # underlined and italic: not reverse video (the selected tab stays the only
+    # reversed tab, PLAT-49) and not underline alone (the session tab's mark).
+    srTabBarFocused: fgbg(dgTab, dtColorsUiTextPrimaryLabel,
+                          dtColorsUiSurfacePrimaryDefaultHover,
                           mono = {raUnderline, raItalic}),
-    # PLAT-68 (the user: the focused strip's selected and unselected tabs
-    # shared one ground): the ACTIVE tab of the focused strip is lifted off
-    # the focus colour onto ui/surface/primary/default — the window's ground,
-    # 1.51:1 against ui/border/secondary in Dark and 1.83:1 in Light, over the
-    # tab-contrast floor (`TabGroundContrastFloor`) — while the strip and its
-    # other tabs keep the focus colour, so the focused strip stays distinct
-    # from every unfocused one.
     srTabActiveFocused: fgbg(dgTab, dtColorsUiTextPrimaryHeadings,
-                             dtColorsUiSurfacePrimaryDefault, attrs = {raBold},
+                             dtColorsUiSurfacePrimaryTertiaryHover,
+                             attrs = {raBold},
                              mono = {raBold, raReverse, raUnderline}),
     # PLAT-49 part B: a session tab off the bar's card (#262626 / #dbd6cc) by
     # one subtle step — ui/surface/primary/default (#1b1b1b / #f8f6f2) —
@@ -870,7 +883,8 @@ func dividerLineRole*(choice: DividerChoice): SemanticRole =
 # PLAT-68, ENFORCED AT BUILD: on the focused strip the selected tab's ground
 # and the other tabs' stand apart by at least the tab-contrast floor, in both
 # modes — a token change that brings them together fails the build here
-# rather than reaching a screen where the selected tab cannot be found.
+# rather than reaching a screen where the selected tab cannot be found — and
+# the focused strip's colours are tints of the unfocused strip's.
 static:
   for mode in DesignMode:
     doAssert contrastRatio(
@@ -879,3 +893,16 @@ static:
       TabGroundContrastFloor,
       "the focused strip's selected tab is below the tab-contrast floor in " &
       $mode & " mode"
+    # …and the focused strip is a TINT of the unfocused one, never its
+    # inverse: its ground, and its selected tab, step away from the unfocused
+    # strip's in the direction the unfocused selected tab already steps off
+    # its own ground (lighter in Dark, darker in Light).
+    var lum: array[4, float]
+    for i, r in [srTabBar, srTabActive, srTabBarFocused, srTabActiveFocused]:
+      lum[i] = relativeLuminance(parseHexColour(tokenHex(spec(r).bg, mode)))
+    let direction = lum[1] - lum[0]
+    doAssert direction != 0.0 and (lum[2] - lum[0]) * direction > 0.0 and
+             (lum[3] - lum[1]) * direction > 0.0 and
+             (lum[3] - lum[2]) * direction > 0.0,
+      "the focused strip is not a tint of the unfocused one in " & $mode &
+      " mode"

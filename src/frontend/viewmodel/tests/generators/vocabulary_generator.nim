@@ -498,6 +498,8 @@ proc scenarioSpecs*(): seq[ScenarioSpec] =
     sp("group-backward", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}),
     sp("subword-forward", caCamelStart, {ckMovedFwd, ckOnClusterBoundary}),
     sp("subword-backward", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}),
+    sp("word-start-left", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}),
+    sp("word-end-right", caCamelStart, {ckMovedFwd, ckOnClusterBoundary}),
     sp("line-up", caLine2Mid, {ckLineUp, ckOnClusterBoundary}),
     sp("line-down", caLine1Mid, {ckLineDown, ckOnClusterBoundary}),
     sp("display-line-up", caLine2Mid, {ckRowUp, ckOnClusterBoundary}),

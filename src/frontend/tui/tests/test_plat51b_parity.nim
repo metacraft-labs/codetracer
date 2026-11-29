@@ -183,12 +183,14 @@ suite "PLAT-51 part B: the focus highlight":
     for r in screen.stripRoles(first):
       check r notin {srTabBarFocused, srTabActiveFocused}
 
-  test "the subtler token, its contrasts, and a strip told apart on every rung":
+  test "the subtler ring token, its contrasts, and a strip told apart on every rung":
     ck spec(srBorderFocused).fg == dtColorsUiBorderSecondary
-    ck spec(srTabBarFocused).bg == dtColorsUiBorderSecondary
-    # PLAT-68: the focused strip's ACTIVE tab is off the focus colour, on
-    # the window's ground — the selected tab told apart from the others.
-    ck spec(srTabActiveFocused).bg == dtColorsUiSurfacePrimaryDefault
+    # The focused strip is a TINT of the unfocused one (the user,
+    # 2026-11-29: not its inverse): its ground the strip ground's hover tint,
+    # its selected tab one step beyond the unfocused selected tab's ground —
+    # `test_tab_strip_tints` measures the family.
+    ck spec(srTabBarFocused).bg == dtColorsUiSurfacePrimaryDefaultHover
+    ck spec(srTabActiveFocused).bg == dtColorsUiSurfacePrimaryTertiaryHover
     ck spec(srTabActiveFocused).fg == spec(srTabActive).fg
     for mode in DesignMode:
       let focus = parseHexColour(tokenHex(dtColorsUiBorderSecondary, mode))
