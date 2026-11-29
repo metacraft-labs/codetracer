@@ -746,6 +746,14 @@
     &[disabled]
       border-color: colors-ui-border-disabled
 
+// The invocation selector is as wide as its counter and two buttons. Monaco
+// gives every view zone `width: 100%` of the zones' layer, which is the
+// editor's scroll width: on a diff with lines wider than the pane the zone ran
+// past the pane's right edge, and the control's box with it. The loop
+// selector keeps the zone's width, as its slider takes the space left over.
+.review-invocation-selector
+  width: max-content !important
+
 // The loop iteration control sits directly under the invocation selector for
 // the same function, so it is dimmed slightly to read as the narrower choice.
 .review-loop-selector
