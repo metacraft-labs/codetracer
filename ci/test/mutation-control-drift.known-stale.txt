@@ -338,9 +338,9 @@ src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/gpui/a
 # test_gpui_window_frame.nim (one more scanned GPUI source). Re-grade those arms.
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/keymap/overlay_rows.nim	29d13621166a061d890ce4e32b6f11947812f0926f5f1929385f4b3209618834	853f13f268139f8ffbfa72175b107b464b82af71b6eabe07f3e5e206e75f6d4b
 # test_gpui_window_frame.nim moved again: its assertion pin was re-counted 1038 -> 1047 for the
-# scanned element_reuse.nim, then 1047 -> 1056 for the process switcher. Only ExpectedAssertions
-# and its history comment changed.
-src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/tests/test_gpui_window_frame.nim	40f5de09b1e97db5d711bbbc47ea609c1b675e2f73e2a80c8adb382d3f709677	62f88417e96e60b0aea34337b3cd5229931c0b4ef9287fa18285e1edd9e65740
+# scanned element_reuse.nim, then 1047 -> 1056 for the process switcher, then 1056 -> 1065 for the
+# sessions bar frame. Only ExpectedAssertions and its history comment changed.
+src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/tests/test_gpui_window_frame.nim	40f5de09b1e97db5d711bbbc47ea609c1b675e2f73e2a80c8adb382d3f709677	025d32a9c65ff1f7b33d40ecd2a75674d74413cd6759756ae0727a3424fdc91c
 # The status line keeps a message a late answer did not write (`fix(tui): a terminal's late answer
 # no longer replaces a message on the status line`) moved src/frontend/tui/main.nim.
 # Re-grade the arms whose needles sit in it.

@@ -39,8 +39,8 @@ const
   TabTitlePx = BodyLargePx ## the strip's 1rem (`.session-tab`; the title inherits it)
   TabOriginPx = CaptionPx  ## `.ah-tab-origin`: the caption size (measured 12px)
   TabClosePx = 10
-  TabMaxPx = 192           ## 12rem
-  ActiveTabPx = TabMinWidthPx + ActiveTabExtraPx
+  TabMaxPx* = 192          ## 12rem
+  ActiveTabPx* = TabMinWidthPx + ActiveTabExtraPx
     ## 14rem: the session strip's active tab is exactly the width the
     ## viewmodel counts for it (`agent_harbor.styl`, `flex: 0 0 14rem`).
   WrapTabPx = 176          ## several lines: `flex: 0 1 11rem; max-width: 11rem`
@@ -182,10 +182,16 @@ proc fitWidths*(widths: seq[int]; budget, minPx, gap: int;
     inc result[best]
     dec left
 
-proc drawTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
-             tab: SessionItem; closable: bool; widthPx = -1): GpuiElement =
+proc drawTab*(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
+              tab: SessionItem; closable: bool; widthPx = -1;
+              opensMenu = false): GpuiElement =
+  ## One session tab, `widthPx` wide (its own width, `tabWidth`, when not
+  ## given; 0 is a width, the sessions bar's active tab on a line with no
+  ## room): the strip's, and the sessions bar's (`ah_sessions_bar_frame`).
+  ## `opensMenu`: a press opens and closes the `+N` menu instead (the
+  ## sessions bar's active tab when its chip gave way to it).
   let id = tab.id
-  let w = if widthPx > 0: widthPx else: tabWidth(tab, closable)
+  let w = if widthPx >= 0: widthPx else: tabWidth(tab, closable)
   result = r.box(pairs = [("width", $w & "px"), ("height", $StripTabPx & "px"),
                           ("items", "center"), ("gap", $TabInnerGapPx & "px"),
                           ("padding-left", $TabPadPx & "px"),
@@ -226,7 +232,9 @@ proc drawTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
     r.setStyle(result, "position", "relative")
     r.appendChild(result, r.underline(p.borderAction, 8, w))
     r.tag(result, "in-focus", "true")
-  r.addEventListener(result, "click", proc() = discard vm.activate(id))
+  r.addEventListener(result, "click", proc() =
+    if opensMenu: vm.toggleOverflow()
+    else: discard vm.activate(id))
 
 proc drawStatusTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                    message, kind: string; retry: bool; widthPx: int): GpuiElement =
