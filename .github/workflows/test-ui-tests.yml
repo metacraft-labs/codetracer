@@ -629,6 +629,14 @@ jobs:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
           CODETRACER_DB_TESTS_ONLY: "1"
 
+      # The StoryBook the suite above builds (`test-e2e` ->
+      # `ensure-storybook-static` -> `storybook-build`) must serve the
+      # stylesheets as they are in the tree, not a build tree's stale copies.
+      # See ci/test/storybook-styles-test.sh.
+      - name: The StoryBook serves the stylesheets in the tree
+        if: ${{ !cancelled() && matrix.platform == 'nixos' }}
+        run: bash ci/test/storybook-styles-test.sh
+
       # Named separately from the suite above, which already contains it, so a
       # regression here is attributable from the job list without reading a
       # full Playwright report. The two assertions are the Event Log's
