@@ -15,7 +15,8 @@
 # The real build-once.sh runs against a scratch reprobuild checkout: a git
 # repository carrying reprobuild's own `scripts/bootstrap_guard.sh` (copied
 # from the sibling checkout, not reimplemented) and a native-format
-# `build/bin/repro` + `build/bin/reprobuild` pair compiled here. The guard
+# `build/bin/repro` + `build/bin/reprobuild` + `build/bin/reprobuild-helper`
+# set compiled here. The guard
 # classifies binaries by their machine-format magic, so a shell-script stub
 # would never pass as a build at all; `cc` is required, and its absence fails
 # the test rather than skipping it. Both `repro` binaries are recording stubs
@@ -102,6 +103,9 @@ C
 build_sibling() {
 	cc -o "$rb/build/bin/repro" "$work/stub.c"
 	cp "$rb/build/bin/repro" "$rb/build/bin/reprobuild"
+	# The guard also requires the engine's graph helper image (reprobuild
+	# 49a052b0a, 2026-11-23); without it every case reads "bootstrap missing".
+	cp "$rb/build/bin/repro" "$rb/build/bin/reprobuild-helper"
 }
 
 pin() {
