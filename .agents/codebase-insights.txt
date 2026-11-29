@@ -8853,3 +8853,13 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - `CT_SCENARIO_APP_LOG=<file>` makes the Playwright binding append the main
   process's output and the renderer's console to a file; it is the quickest
   way to see why a desktop scenario's press did nothing.
+||||||| parent of f6df0c7ca (feat(vscode): the Low Level Code panel and Nim compile-time tracing)
+||||||| parent of 651ca907b (feat(vscode): the Low Level Code panel and Nim compile-time tracing)
+||||||| parent of b900c2395 (wip)
+
+
+## VS Code: Low Level Code panel and Nim tracing (2026-11-29)
+- The VS Code panels mirror only the ViewModels `sync/synced_signals.syncedSignalsOf` walks; `lowLevelCode` was missing, so a webview had no listing to draw. The primary's `LowLevelCodeVM.shown` is set by the host (`vscode_host.setLowLevelShown`, from the extension when its Low Level Code webview opens/closes), not by the panel: the mirror's own stop loader never asks anything.
+- The generated-C follower (GCL-D28: the listing re-shown at each Nim stop) lives per front-end: desktop `ui/generated_code.followStopWithGeneratedC`, VS Code `vscode_host.followStopWithGeneratedC`. The VS Code host reads recording files through Node's fs (the path, else `<trace>/files/<path>`), not the DAP `source` request.
+- VS Code steps by instruction only through the extension's own commands (`ct-vscode.stepOverInstruction` …, bound to F10/F11/Shift+F10 when `activeWebviewPanelId == 'codetracer.lowLevelCode'`): `workbench.action.debug.stepOver` sends DAP `next` with a granularity only while VS Code's own Disassembly view is focused. The replay's `capabilities` event (sent before every stop) reaches the host's store through the adapter tracker, so `supportsSteppingGranularity` is known without the initialize response.
+- The extension traces Nim compile-time code itself (`src/nimTrace.ts`: nimsuggest `--v3 --stdin`), with the query and the reading of its answer from the shared `NimTracingVM` through `ctHostNimTraceBegin/Settle`.

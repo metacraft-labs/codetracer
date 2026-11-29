@@ -121,7 +121,7 @@ suite "the mirrored signals":
       for owner in ["store.", "state.", "calltrace.", "eventLog.", "flow.",
                     "editor.", "timeline.", "debugControls.", "searchResults.",
                     "pointList.", "scratchpad.", "fileTree.",
-                    "terminalOutput.", "requestPanel."]:
+                    "terminalOutput.", "requestPanel.", "lowLevelCode."]:
         var n = 0
         for k in reg.keys:
           if k.len > owner.len and k[0 ..< owner.len] == owner:
