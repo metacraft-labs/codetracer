@@ -8729,8 +8729,6 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   `agents` pushes. A compile break against a moved sibling pin shows up first
   as a red Cache push / WebAssembly panes run, which are often red for other
   reasons: read their failed log before dismissing them.
-||||||| parent of 8503094c2 (fix(tui): the Edit-mode editor shows its caret, and Edit mode has its own toolbar)
-||||||| parent of f48b49af8 (fix(tui): the Edit-mode editor shows its caret, and Edit mode has its own toolbar)
 - TUI editor caret (2026-11-29): `paintEditPane` reports `caretRow/caretCol`;
   `shell.shellScreen` carries it as `ShellScreen.editCaret` (only when the
   editor has the focus and no overlay covers the cell) and `main.paint`
