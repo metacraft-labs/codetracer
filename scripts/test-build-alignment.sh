@@ -90,6 +90,7 @@ STUB_COMMANDS=(repro nix xcrun node npm npx)
 # can require that `build.sh` reaches all of them.
 STUB_HELPER_SCRIPTS=(
 	build-tailwind.sh
+	provision-flake-only-siblings.sh
 	require-siblings.sh
 	post-build-setcap.sh
 	require-runtime-assets.sh

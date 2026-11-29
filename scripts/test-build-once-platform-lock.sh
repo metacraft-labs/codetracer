@@ -17,7 +17,7 @@ cp "$root/scripts/build-once.sh" "$work/scripts/"
 cp "$root/scripts/check-platform-lock-pins.sh" "$work/scripts/"
 printf 'linux lock\n' >"$work/repro.lock"
 printf 'darwin lock\n' >"$work/locks/arm64-macosx.lock"
-for helper in require-siblings build-tailwind; do
+for helper in provision-flake-only-siblings require-siblings build-tailwind; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$work/scripts/$helper.sh"
 	chmod +x "$work/scripts/$helper.sh"
 done

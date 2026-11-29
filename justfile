@@ -156,6 +156,10 @@ test-build-once-failed-bundle:
 test-build-once-platform-lock:
   bash scripts/test-build-once-platform-lock.sh
 
+# A local build clones the private siblings at flake.lock's revisions.
+test-provision-flake-only-siblings:
+  bash ci/test/provision-flake-only-siblings-test.sh
+
 # Do the two committed solve files name the same source? A `packages` set may
 # differ between platforms; a dependency revision may not. Answers in a second
 # and builds nothing.
@@ -1467,6 +1471,7 @@ test:
   bash ci/lib/run-just-lanes.sh test \
     test-build-alignment \
     test-build-once-platform-lock \
+    test-provision-flake-only-siblings \
     test-check-platform-lock-pins \
     test-build-once-repro-selection \
     test-build-once-shared-runquota-daemon \

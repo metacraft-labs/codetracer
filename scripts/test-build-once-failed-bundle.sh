@@ -13,7 +13,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/scripts" "$work/bin" "$work/ci/lib" "$work/node_modules/.bin"
 cp "$repo/scripts/build-once.sh" "$work/scripts/"
-for helper in require-siblings post-build-setcap require-runtime-assets; do
+for helper in provision-flake-only-siblings require-siblings post-build-setcap require-runtime-assets; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$work/scripts/$helper.sh"
 	chmod +x "$work/scripts/$helper.sh"
 done

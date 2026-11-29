@@ -1615,6 +1615,60 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 1d'. flake.lock and repro.lock agree on every sibling both pin.
+#
+# A sibling locked by both is built twice from two answers to "which commit?":
+# the Nix lane reads flake.lock, the sibling checkout reads repro.lock. A bump
+# of one that leaves the other behind compiles different code in the two
+# lanes, and no build fails to say so. The set is derived, not listed: every
+# root flake input whose node is a metacraft-labs github lock, matched by its
+# `locked.repo` against a repro.lock `deps` entry. The private siblings are not
+# in the set because repro.lock cannot carry them (UNLOCKED_SIBLINGS, checked
+# above); flake.lock is their only lock.
+#
+# The control plants a mismatch in a copy of repro.lock and requires the same
+# comparison to catch it, so a comparison that silently matches nothing (a
+# changed entry format, a jq that printed nothing) reddens instead of passing.
+flake_repro_disagreements() { # $1 = repro.lock path -> one line per disagreement
+	local name rev lrev
+	while read -r name rev; do
+		lrev="$(lock_rev "$1" "$name")"
+		[ -n "$lrev" ] || continue
+		printf 'checked %s\n' "$name"
+		[ "$lrev" = "$rev" ] ||
+			printf 'mismatch %s: flake.lock locks %s, repro.lock %s\n' "$name" "$rev" "$lrev"
+	done < <(jq -r '. as $l
+		| $l.nodes[$l.root].inputs | to_entries[]
+		| select(.value | type == "string")
+		| $l.nodes[.value].locked
+		| select(.type == "github" and .owner == "metacraft-labs")
+		| "\(.repo) \(.rev)"' "$REPO_ROOT/flake.lock" 2>/dev/null)
+}
+agree_out="$(flake_repro_disagreements "$REPRO_LOCK")"
+agree_checked="$(grep -c '^checked ' <<<"$agree_out" || true)"
+agree_bad="$(grep '^mismatch ' <<<"$agree_out" || true)"
+agree_ctl_lock="$(mktemp)"
+agree_ctl_name="$(sed -n 's/^checked //p' <<<"$agree_out" | head -n 1)"
+agree_ctl_caught=0
+if [ -n "$agree_ctl_name" ]; then
+	sed "s/\(name = \"$agree_ctl_name\", coord_kind = \"vcs\", url = \"[^\"]*\", revision = \"\)[0-9a-f]*/\1$(printf '0%.0s' {1..40})/" \
+		"$REPRO_LOCK" >"$agree_ctl_lock"
+	grep -q "^mismatch $agree_ctl_name:" <<<"$(flake_repro_disagreements "$agree_ctl_lock")" && agree_ctl_caught=1
+fi
+rm -f "$agree_ctl_lock"
+if [ "$agree_checked" -eq 0 ] || [ "$agree_ctl_caught" -ne 1 ]; then
+	fail "flake.lock and repro.lock agree on every sibling both pin" \
+		"the comparison is vacuous: it matched $agree_checked siblings, and a mismatch" \
+		"planted for '${agree_ctl_name:-<none>}' in a copy of repro.lock was caught: $agree_ctl_caught"
+elif [ -z "$agree_bad" ]; then
+	ok "flake.lock and repro.lock agree on all $agree_checked siblings both pin (planted mismatch caught)"
+else
+	fail "flake.lock and repro.lock agree on every sibling both pin" \
+		"the Nix lane and the sibling checkout would compile different revisions:" \
+		"$agree_bad"
+fi
+
+# ---------------------------------------------------------------------------
 # 1e. A private sibling's revision has ONE home, and every copy equals it.
 #
 # repro.lock is public, so it cannot pin the siblings in UNLOCKED_SIBLINGS
@@ -3521,7 +3575,9 @@ echo
 # one home, flake.lock or ci/toolchain.pin (1e).
 # 54 -> 55 (2026-11-24): the launcher-recorder E2E gate provisions from
 # codetracer's locks and private homes (1f).
-readonly EXPECTED_ASSERTIONS=55
+# 55 -> 56 (2026-11-29): flake.lock and repro.lock agree on every sibling both
+# pin (1d').
+readonly EXPECTED_ASSERTIONS=56
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

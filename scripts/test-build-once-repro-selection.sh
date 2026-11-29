@@ -50,7 +50,7 @@ mkdir -p "$ct/scripts" "$ct/locks" "$work/bin" "$rb/scripts" "$rb/apps" "$rb/lib
 cp "$root/scripts/build-once.sh" "$ct/scripts/"
 printf 'linux lock\n' >"$ct/repro.lock"
 printf 'darwin lock\n' >"$ct/locks/arm64-macosx.lock"
-for helper in require-siblings build-tailwind; do
+for helper in provision-flake-only-siblings require-siblings build-tailwind; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$ct/scripts/$helper.sh"
 done
 for tool in nim node nix xcrun; do
