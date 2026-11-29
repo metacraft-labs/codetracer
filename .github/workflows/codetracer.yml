@@ -3292,7 +3292,7 @@ jobs:
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
             codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
-            codetracer-native-backend=292506e0aef0524a64a3de432098fe4028e6c533
+            codetracer-native-backend=d27e028c470771c4d9d46859a7828560c30dc5c0
             codetracer-native-recorder=95da3c1397cd62b9940ca91ce9109b7a61b228a9
             codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
             runquota=b07b355d4fee99a2cf260fb98da94f88e124c06d
@@ -3644,7 +3644,7 @@ jobs:
             # `/agents` inputs in flake.nix (7ab073a22), so `=dev` cloned a different tree than the
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
-            codetracer-native-backend=292506e0aef0524a64a3de432098fe4028e6c533
+            codetracer-native-backend=d27e028c470771c4d9d46859a7828560c30dc5c0
             codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
             # nim-entrypoints and reprobuild BY COMMIT, for
             # src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim: its

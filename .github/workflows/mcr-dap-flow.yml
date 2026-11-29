@@ -166,7 +166,7 @@ jobs:
           #   native-backend passes (see setup-db-backend-siblings/action.yml).
           siblings: |
             codetracer-native-recorder=${{ github.event.inputs.native_recorder_ref || '95da3c1397cd62b9940ca91ce9109b7a61b228a9' }}
-            codetracer-native-backend=${{ github.event.inputs.native_backend_ref || '292506e0aef0524a64a3de432098fe4028e6c533' }}
+            codetracer-native-backend=${{ github.event.inputs.native_backend_ref || 'd27e028c470771c4d9d46859a7828560c30dc5c0' }}
             # codetracer-trace-format{,-nim} BY COMMIT, not `=dev`: the two halves of
             # the FFI pair are `/agents` inputs in flake.nix, and trace-format's `dev`
             # tip (051a298, 2026-09-30) predates the FileTable / PathTableKind API that
