@@ -176,7 +176,10 @@ template ck(condition: untyped) =
 
 const
   FixtureName = "calc"
-  Cols = 120
+  Cols = 200
+    ## Wide, so the status line has room for its location (where the tick
+    ## is) beside the notes these cases leave — the opening note, a clamped
+    ## seek's, the dropped keys' — which keep every word over it.
   Rows = 40
   StepDelayMs = 8000
     ## How long the relay holds a step. Only has to make "the move has not
@@ -196,9 +199,25 @@ var armedMark = ""         ## this session's relay arming file
 var sessionSerial = 0
 
 proc tickShown(screen: string): int =
-  ## The stop's tick as the status line's location reads it
-  ## (`…:<line>#<ticks>`, `screen_tick`); -1 for none.
-  locationTick(screen)
+  ## The stop's tick as the status line reads it: its location
+  ## (`…:<line>#<ticks>`, `screen_tick`), else a note's `tick <n>` (the
+  ## opening one, a seek's) — the status row's only, as a pane may show a
+  ## `tick` of its own; -1 for none.
+  var row = ""
+  for line in screen.splitLines():
+    if line.strip().len > 0: row = line
+  result = locationTick(row)
+  if result >= 0:
+    return
+  let at = row.find(" tick ")
+  if at >= 0:
+    var digits = ""
+    var i = at + " tick ".len
+    while i < row.len and row[i] in Digits:
+      digits.add row[i]
+      inc i
+    if digits.len > 0:
+      return parseInt(digits)
 
 proc slowSession(delayMs: int; commands: string; cols = Cols,
                  rows = Rows; armLater = false;
@@ -232,7 +251,7 @@ proc screenNow(sess: var TuiTestSession): string =
   sess.screenContents()
 
 proc waitTick(sess: var TuiTestSession; tick: int; ceilingMs = 120_000): bool =
-  ## Until the title bar shows `tick`.
+  ## Until the status line's location shows `tick`.
   let deadline = getMonoTime() + initDuration(milliseconds = ceilingMs)
   while getMonoTime() < deadline:
     if tickShown(sess.screenNow()) == tick: return true
@@ -318,7 +337,7 @@ suite "a slow replay engine does not freeze the terminal":
     sess.send(":goto 999999999\r")
     let deadline = getMonoTime() + initDuration(seconds = 120)
     var t = ticksAfter[^1]
-    while (t == ticksAfter[^1] or "stable: " in sess.screenNow()) and
+    while (t < 0 or t == ticksAfter[^1] or "stable: " in sess.screenNow()) and
           getMonoTime() < deadline:
       sleep(50)
       t = tickShown(sess.screenNow())
@@ -343,6 +362,9 @@ suite "a slow replay engine does not freeze the terminal":
       proc(screen: string; bytes: int): bool = bytes > 0)
     checkpoint("resize race: " & $race)
     ck race == rcFirst
+    # At full width again: the narrower row gives the note its words and
+    # may leave the location, where the tick is, no room.
+    sess.setWindowSize(Cols, Rows)
     ck sess.waitTick(ticksAfter[1])
     quitSession(sess)
 
@@ -469,6 +491,9 @@ suite "a slow replay engine does not freeze the terminal":
       proc(screen: string; bytes: int): bool = bytes > 0)
     checkpoint("call-trace race: " & $race)
     ck race == rcFirst
+    # At full width again: the narrower row gives the note its words and
+    # may leave the location, where the tick is, no room.
+    sess.setWindowSize(Cols, Rows)
     ck sess.waitTick(ticksAfter[1])
     quitSession(sess)
 
@@ -489,6 +514,9 @@ suite "a slow replay engine does not freeze the terminal":
       proc(screen: string; bytes: int): bool = bytes > 0)
     checkpoint("stop panes race: " & $race)
     ck race == rcFirst
+    # At full width again: the narrower row gives the note its words and
+    # may leave the location, where the tick is, no room.
+    sess.setWindowSize(Cols, Rows)
     ck sess.waitTick(ticksAfter[1])
     quitSession(sess)
 
@@ -534,8 +562,8 @@ suite "a slow replay engine does not freeze the terminal":
                sess.screenContents())
     ck repainted
     settleOnDebugger(sess, Cols - 20, Rows - 4)
-    # The debugger arrived; at full width again its top bar names the stop
-    # (a narrower one may clip the tick off the end).
+    # The debugger arrived; at full width again its status line names the
+    # stop (a narrower one may leave the location no room).
     sess.setWindowSize(Cols, Rows)
     ck sess.waitTick(ticksAfter[0])
     quitSession(sess)

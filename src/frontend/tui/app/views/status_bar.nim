@@ -19,8 +19,8 @@
 ##   (`ui/status.statusBaseModel`'s `processText` while `stableBusy`), and
 ##   nothing otherwise. Drawn after the mode indicators, never dropped.
 ## * `#location-status` — `<path>:<line>#<ticks>`, at the row's right end.
-##   Its directories give way to the note (`fitNoteCells`); its file name,
-##   line and tick stay (`locationCells`).
+##   It gives way to the note, which keeps every word: its directories first
+##   (`fitNoteCells`), then all of it (`locationCells`).
 ##
 ## ## No key-hint strip (PLAT-49)
 ##
@@ -356,29 +356,25 @@ proc statusBarLead(m: StatusBarModel; width: int;
 
 proc locationCells*(m: StatusBarModel; width: int;
                     glyphs = DefaultGlyphs): int =
-  ## The cells the location gets on a row `width` cells wide: whole when the
-  ## row has room after the mode group, an open prompt and the whole note;
-  ## else its directories give way (`fitNoteCells`) down to its FLOOR — the
-  ## file name, line and tick (`noteMinCells`), which the desktop's and GPUI's
-  ## footers keep too. The floor is kept even over the note's last words, as
-  ## where the replay is is the row's one standing fact; only a row too narrow
-  ## for the mode group and the floor draws no location.
+  ## The cells the location gets on a row `width` cells wide: what is left
+  ## after the mode group, an open prompt and the WHOLE note — all of the
+  ## location, or its directories given way (`fitNoteCells`) down to its
+  ## floor, the file name, line and tick (`noteMinCells`); with less room
+  ## than the floor, none. The note keeps every word first, as the desktop's
+  ## and GPUI's footers keep it: a refusal or a warning the user cannot read
+  ## is the failure this row exists to prevent.
   if m.location.len == 0:
     return 0
   let note = if glyphs.tier == tierAscii: asciiProse(m.notification)
              else: m.notification
   # An open prompt's text is what the user is typing: it keeps its cells too.
   let middle = promptSigil(m.mode) & m.prompt
-  let lead = textCells(m.modeGroup) +
-             (if middle.len > 0: 3 + textCells(middle) else: 0)
-  let floor = noteMinCells(m.location)
-  let room = width - lead - ModeNoteGap -
+  let room = width - textCells(m.modeGroup) - ModeNoteGap -
+             (if middle.len > 0: 3 + textCells(middle) else: 0) -
              (if note.len > 0: 2 + textCells(note) else: 0) - 2
-  if room >= floor:
-    return min(room, textCells(m.location))
-  if width - lead - ModeNoteGap - 2 >= floor:
-    return floor
-  0
+  if room < noteMinCells(m.location):
+    return 0
+  min(room, textCells(m.location))
 
 proc statusBarText*(m: StatusBarModel; width: int;
                     glyphs = DefaultGlyphs): string =
