@@ -49,7 +49,7 @@ expect() {
 
 # A revision that is really in the committed lock, and a sibling to move it on.
 drift_sibling="isonim-gpui"
-drift_rev="$(grep '^deps = \[' "$CANONICAL" | tr '{' '\n' |
+drift_rev="$(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$CANONICAL" | tr '{' '\n' |
 	sed -n "s/.*name = \"$drift_sibling\".*revision = \"\([^\"]*\)\".*/\1/p" |
 	head -1)"
 if [ -z "$drift_rev" ]; then
@@ -95,7 +95,7 @@ fi
 #    refreshed at different times by design. A gate that compared the `self`
 #    entry would refuse every honest pair, so this is the case that keeps the
 #    exclusion from being quietly dropped.
-self_rev="$(grep '^deps = \[' "$CANONICAL" | tr '{' '\n' |
+self_rev="$(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$CANONICAL" | tr '{' '\n' |
 	grep 'self = "true"' | sed -n 's/.*revision = "\([^"]*\)".*/\1/p' | head -1)"
 if [ -z "$self_rev" ]; then
 	echo "FAIL: fixture: $CANONICAL has no self entry" >&2
@@ -149,7 +149,7 @@ expect "a missing lock is a usage error" 2 "no such lock" \
 #    locales do differ (`nb_NO.UTF-8`, `sv_FI.UTF-8`, ...). Against a copy of
 #    the script with `LC_ALL=C` removed from `comm`, `nb_NO.UTF-8` named 0 of 6
 #    drifted deps where C named 6 of 6.
-drift_names="$(grep '^deps = \[' "$CANONICAL" | tr '{' '\n' |
+drift_names="$(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$CANONICAL" | tr '{' '\n' |
 	grep -v 'self = "true"' |
 	sed -n 's/.*name = "\([^"]*\)".*/\1/p')"
 # Upper-case initials and embedded hyphens are where collations part company:

@@ -83,12 +83,14 @@ canonical_lock="${2:-$CT_ROOT/repro.lock}"
 
 # `<name> <revision>` per non-self `deps` entry, sorted.
 #
-# The whole `deps` array is one line of TOML inline tables, so `{` is the
-# record separator within it; `packages` is a separate line and is not read.
+# The `deps` array is TOML inline tables, so `{` is the record separator
+# within it. It is read from its `deps = [` line to its closing `]`: one line
+# in a lock written before reprobuild 39e6f6bb0, one record per line after
+# it. `packages` is a separate statement and is not read.
 # The sort is C-collated so both sides order identically whatever LC_COLLATE
 # the caller has.
 lock_deps() {
-	grep '^deps = \[' "$1" 2>/dev/null |
+	awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$1" 2>/dev/null |
 		tr '{' '\n' |
 		grep -v 'self = "true"' |
 		sed -n 's/.*name = "\([^"]*\)".*revision = "\([^"]*\)".*/\1 \2/p' |
