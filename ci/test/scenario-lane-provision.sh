@@ -52,7 +52,8 @@
 #           CODETRACER_<NAME>_RECORDER_PATH (src/common/paths.nim); the
 #           variables are appended to $GITHUB_ENV for the lane's step. The
 #           lane's cargo-build-sbf, solc and anvil come from codetracer's dev
-#           shell, which the lane step runs in.
+#           shell, which the lane step runs in. Cairo's corelib comes from the
+#           Cairo recorder's own scripts/fetch-cairo-corelib.sh (CAIRO_CORELIB_DIR).
 set -euo pipefail
 ws="$(cd .. && pwd)"
 
@@ -148,26 +149,53 @@ recorders() {
 		[ -n "$name" ] && repos+=("codetracer-$name-recorder")
 	done
 	[ "${#repos[@]}" -gt 0 ] || echo "scenario-lane-provision: no blockchain recorder for this shard"
+	local failed=()
 	for repo in "${repos[@]}"; do
 		echo "=== $repo"
 		# CARGO_TARGET_DIR cleared, so the binary lands in the repo's target/.
-		# The shell is entered by its flake's path from here, not from the
-		# recorder's root: a recorder's shellHook installs its git hooks when
-		# entered from its root, and the EVM recorder's installer refuses the
-		# runner git's own pre-push.sample and with it the shell ("hook
-		# installer failed; refusing to enter the dev shell", run 45822112077).
-		# A CI build needs no git hooks. Every recorder's `just build` is a plain
-		# `cargo build`; the Flow recorder's shell has no `just` (exit 127, run
-		# 45959049981), so cargo is run directly there.
+		# The shell is entered by its flake's path from codetracer's checkout,
+		# not from the recorder's root: a recorder's shellHook installs its git
+		# hooks when entered from its root, and the EVM recorder's installer
+		# refuses a runner whose Nix store is not root-owned ("factory principal
+		# is not an immutable root-owned file", run 46191267519, at 5061d9c) and
+		# with it the shell. A CI build needs no git hooks. Every recorder's
+		# `just build` is a plain `cargo build`; the Flow recorder's shell has
+		# no `just` (exit 127, run 45959049981), so cargo is run directly there.
+		# A recorder that fails does not stop the others (it did: one EVM
+		# failure left Cardano, Move and Fuel unbuilt); the step fails at the end.
 		# shellcheck disable=SC2016 # expanded by the inner bash, in the recorder's shell
-		env -u CARGO_TARGET_DIR CARGO_NET_GIT_FETCH_WITH_CLI=true \
-			nix develop "$ws/$repo" --no-write-lock-file --command bash -c 'cd "$1" && if command -v just >/dev/null; then just build; else cargo build --locked; fi' build "$ws/$repo"
+		if ! env -u CARGO_TARGET_DIR CARGO_NET_GIT_FETCH_WITH_CLI=true \
+			nix develop "$ws/$repo" --no-write-lock-file --command bash -c \
+			'cd "$1" && if command -v just >/dev/null; then just build; else cargo build --locked; fi' build "$ws/$repo"; then
+			echo "scenario-lane-provision: $repo did not build" >&2
+			failed+=("$repo")
+			continue
+		fi
 		bin="$ws/$repo/target/debug/$repo"
-		test -x "$bin"
+		if [ ! -x "$bin" ]; then
+			echo "scenario-lane-provision: $repo built no $bin" >&2
+			failed+=("$repo")
+			continue
+		fi
 		name="${repo#codetracer-}"
 		name="${name%-recorder}"
 		echo "CODETRACER_${name^^}_RECORDER_PATH=$bin" >>"${GITHUB_ENV:-/dev/stdout}"
+		# The Cairo recorder compiles against Cairo's corelib, which it does not
+		# carry ("Could not find Cairo corelib", run 46191267519): its own script
+		# fetches the release its Cargo.toml pins and exports CAIRO_CORELIB_DIR.
+		if [ "$name" = cairo ] && [ -f "$ws/$repo/scripts/fetch-cairo-corelib.sh" ]; then
+			# shellcheck disable=SC2016 # expanded by the inner bash, in the recorder's shell
+			if ! nix develop "$ws/$repo" --no-write-lock-file --command bash -c \
+				'cd "$1" && bash scripts/fetch-cairo-corelib.sh' fetch "$ws/$repo"; then
+				echo "scenario-lane-provision: the Cairo corelib was not fetched" >&2
+				failed+=("$repo corelib")
+			fi
+		fi
 	done
+	if [ "${#failed[@]}" -gt 0 ]; then
+		echo "scenario-lane-provision: not built: ${failed[*]}" >&2
+		return 1
+	fi
 }
 
 [ "$#" -gt 0 ] || set -- ""
@@ -176,7 +204,7 @@ for mode in "$@"; do
 	beam | hcr | recorders) "$mode" ;;
 	rr | ruby | instrument) "provide_$mode" ;;
 	*)
-		sed -n '2,55p' "$0" >&2
+		sed -n '2,56p' "$0" >&2
 		exit 64
 		;;
 	esac
