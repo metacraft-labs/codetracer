@@ -7828,11 +7828,11 @@
     "nim-agents": {
       "flake": false,
       "locked": {
-        "lastModified": 1795904733,
-        "narHash": "sha256-573jMys8wRQH7WMr2JCbh4aEt9a5IDJbbBqFeLXAf0Q=",
+        "lastModified": 1795970433,
+        "narHash": "sha256-KdKmkd+E7quYs/Um1MIjPgzsgtjBZ6B6ZyOH2pnQbzY=",
         "owner": "metacraft-labs",
         "repo": "nim-agents",
-        "rev": "f98523344d29ecc7ba0fb5829875cad946754998",
+        "rev": "974323038e5c3a9fa68db76dd7ebf5b354dbd9b0",
         "type": "github"
       },
       "original": {
