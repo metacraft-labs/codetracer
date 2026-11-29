@@ -246,6 +246,14 @@ if [ -n "$ct_reprobuild_host" ]; then
 		[ -z "${CODETRACER_REPROBUILD_TARGET:-}" ]; then
 		ct_repro_target=".#macos-app"
 	fi
+	# The value may name several selectors, separated by whitespace
+	# (`.#frontend-styles .#frontend-public-resources`): `repro build` takes
+	# any number of them, and one invocation pays repro's per-invocation work
+	# once. That work does not depend on the target: it loads this recipe and
+	# every sibling recipe it reaches and checks each one's cached interface,
+	# about 45 s on a warm tree, where the cache check of a one-action target
+	# is a fraction of a second. A selector never contains whitespace.
+	read -r -a ct_repro_targets <<<"$ct_repro_target"
 	ct_lock_args=()
 	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
 		[ "$ct_reprobuild_host" = darwin ] && [ "$(uname -m)" = arm64 ]; then
@@ -690,7 +698,7 @@ PY
 			"--log=${CODETRACER_REPROBUILD_LOG:-quiet}"
 		)
 	fi
-	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "$ct_repro_target" \
+	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "${ct_repro_targets[@]}" \
 		${ct_lock_args[@]+"${ct_lock_args[@]}"} \
 		"${ct_repro_flags[@]}" || ct_repro_status=$?
 	if [ "$ct_repro_status" != 0 ]; then
@@ -704,7 +712,8 @@ PY
 	# passwordless sudo is unavailable), so it is safe to call on macOS
 	# too. Windows has no Linux setcap concept, so skip it there.
 	# A build of one part of the tree that is not the product (the StoryBook's
-	# stylesheets, `scripts/build-storybook-styles.sh`) builds no `ct`, so the
+	# stylesheets and public resources,
+	# `scripts/build-storybook-recipe-outputs.sh`) builds no `ct`, so the
 	# three steps below, which set capabilities on `bin/ct`, refuse a `ct`
 	# that cannot start and stamp the Electron bundle, have nothing to act on:
 	# run after `.#frontend-styles` they failed a build that had succeeded,
@@ -712,7 +721,7 @@ PY
 	# says so with CODETRACER_REPROBUILD_PARTIAL=1; nothing else sets it, so
 	# every product build still runs all three.
 	if [ "${CODETRACER_REPROBUILD_PARTIAL:-0}" = 1 ]; then
-		echo "build-once: built $ct_repro_target only (CODETRACER_REPROBUILD_PARTIAL=1); the product checks on bin/ct are not run" >&2
+		echo "build-once: built ${ct_repro_targets[*]} only (CODETRACER_REPROBUILD_PARTIAL=1); the product checks on bin/ct are not run" >&2
 		exit 0
 	fi
 	if [ "$ct_reprobuild_host" = "linux" ] || [ "$ct_reprobuild_host" = "darwin" ]; then

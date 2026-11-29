@@ -110,6 +110,7 @@ STORYBOOK_FRESHNESS="${SUITE_ROOT}/tools/visual-review/storybook-freshness.mjs"
 STORYBOOK_DEPS="${SUITE_ROOT}/scripts/storybook-deps.sh"
 BUILD_COMPONENTS="${SUITE_ROOT}/scripts/build-storybook-components.sh"
 BUILD_STYLES="${SUITE_ROOT}/scripts/build-storybook-styles.sh"
+BUILD_RECIPE_OUTPUTS="${SUITE_ROOT}/scripts/build-storybook-recipe-outputs.sh"
 RECORD_INPUTS="${SUITE_ROOT}/tools/visual-review/record-storybook-inputs.mjs"
 RR_SETUP="${SUITE_ROOT}/ci/setup-rr-backend.sh"
 SETUP_CERTS="${SUITE_ROOT}/browser-replay/setup-certs.sh"
@@ -126,7 +127,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=234
+EXPECTED_ASSERTIONS=235
 
 ASSERTIONS=0
 FAILURES=0
@@ -188,7 +189,7 @@ run_expect_failure() {
 	assert_contains "${out}" "${fragment}" "${desc}"
 }
 
-for required in "${VISUAL_CAPTURE}" "${STORYBOOK_FRESHNESS}" "${STORYBOOK_DEPS}" "${BUILD_COMPONENTS}" "${BUILD_STYLES}" "${RECORD_INPUTS}" \
+for required in "${VISUAL_CAPTURE}" "${STORYBOOK_FRESHNESS}" "${STORYBOOK_DEPS}" "${BUILD_COMPONENTS}" "${BUILD_STYLES}" "${BUILD_RECIPE_OUTPUTS}" "${RECORD_INPUTS}" \
 	"${RR_SETUP}" "${SETUP_CERTS}" "${WEBP}" "${CAPTURE_LIB}" \
 	"${DESKTOP_COMPONENT}" "${DEVELOPER_SETUP}" "${DEPLOY_WASM}" \
 	"${CROSS_REPO}" "${DESKTOP_CAPS}" "${VERSION_NIM}" "${BUILD_SIBLINGS}"; do
@@ -1064,17 +1065,19 @@ section "storybook-build builds every directory the StoryBook it builds mounts"
 # dependencies, over a tree that has never been built. The heavy tools under
 # the recipes are stubbed, not the recipes: `nim` (no compile; it writes the
 # dependency list the input record needs), `scripts/build-once.sh` (it writes
-# the one output of each target it is asked for, as the real build would), and
-# `npm` (an install, and a `build-storybook` that refuses a missing
-# `src/build-debug-repro/public` with exit 7, as `storybook build` does, and
-# records whether it was there).
+# the one output of each target it is asked for, as the real build would, and
+# logs each call), and `npm` (an install, and a `build-storybook` that refuses
+# a missing `src/build-debug-repro/public` with exit 7, as `storybook build`
+# does, and records whether it was there).
 PB="${TEST_ROOT}/public-ws/ct"
 PB_BIN="${TEST_ROOT}/public-bin"
 PB_SEEN="${TEST_ROOT}/public-seen.log"
+PB_BUILDS="${TEST_ROOT}/public-builds.log"
 mkdir -p "${PB}/storybook/.storybook" "${PB}/storybook/stories" "${PB}/storybook/scripts" \
 	"${PB}/src/frontend" "${PB}/src/public" "${PB}/scripts" "${PB}/tools/visual-review" "${PB_BIN}"
 cp "${SUITE_ROOT}/justfile" "${PB}/justfile"
-for script in build-storybook-components.sh build-storybook-styles.sh build-storybook-public.sh storybook-deps.sh; do
+for script in build-storybook-components.sh build-storybook-styles.sh build-storybook-public.sh \
+	build-storybook-recipe-outputs.sh storybook-deps.sh; do
 	[[ ! -f "${SUITE_ROOT}/scripts/${script}" ]] || cp "${SUITE_ROOT}/scripts/${script}" "${PB}/scripts/"
 done
 cp "${SUITE_ROOT}"/tools/visual-review/record-storybook-*.mjs "${STORYBOOK_FRESHNESS}" "${PB}/tools/visual-review/"
@@ -1091,14 +1094,18 @@ for arg in "\$@"; do
 	esac
 done
 STUB
-cat >"${PB}/scripts/build-once.sh" <<'STUB'
+cat >"${PB}/scripts/build-once.sh" <<STUB
 #!/usr/bin/env bash
 set -euo pipefail
-case "${CODETRACER_REPROBUILD_TARGET}" in
-.#frontend-styles) mkdir -p src/build-debug-repro/frontend/styles && printf 'x\n' >src/build-debug-repro/frontend/styles/a.css ;;
-.#frontend-public-resources) mkdir -p src/build-debug-repro/public && cp src/public/favicon.svg src/build-debug-repro/public/ ;;
-*) echo "build-once stub: unexpected target ${CODETRACER_REPROBUILD_TARGET}" >&2; exit 1 ;;
-esac
+printf '%s\n' "\${CODETRACER_REPROBUILD_TARGET}" >>"${PB_BUILDS}"
+read -r -a targets <<<"\${CODETRACER_REPROBUILD_TARGET}"
+for target in "\${targets[@]}"; do
+	case "\${target}" in
+	.#frontend-styles) mkdir -p src/build-debug-repro/frontend/styles && printf 'x\n' >src/build-debug-repro/frontend/styles/a.css ;;
+	.#frontend-public-resources) mkdir -p src/build-debug-repro/public && cp src/public/favicon.svg src/build-debug-repro/public/ ;;
+	*) echo "build-once stub: unexpected target \${target}" >&2; exit 1 ;;
+	esac
+done
 STUB
 cat >"${PB_BIN}/npm" <<STUB
 #!/usr/bin/env bash
@@ -1128,10 +1135,20 @@ assert_contains "$(cat "${PB_SEEN}" 2>&1)" "public present" \
 	"...because src/build-debug-repro/public exists before storybook build runs"
 assert_file_exists "${PB}/src/build-debug-repro/public/favicon.svg" \
 	"...built by the frontend-public-resources target, from src/public"
+# A `repro build` spends most of its time loading the recipes, whatever the
+# target, so the two targets StoryBook mounts are built by one call, not one
+# each.
+pb_builds="$(cat "${PB_BUILDS}" 2>&1)"
+if [[ ${pb_builds} == ".#frontend-styles .#frontend-public-resources" ]]; then
+	ok "...and the stylesheets with it, in one build-once call naming both targets"
+else
+	bad "...and the stylesheets with it, in one build-once call naming both targets" \
+		"build-once calls, one per line: ${pb_builds:0:600}"
+fi
 # The dev server mounts the same directories, so `just storybook` builds them
 # too. `--dry-run` lists the recipe bodies in the order they would run.
 pb_dev="$(cd "${PB}" && just --dry-run storybook 2>&1)"
-if [[ ${pb_dev} == *"bash scripts/build-storybook-public.sh"*"npm run storybook"* ]]; then
+if [[ ${pb_dev} == *"bash scripts/build-storybook-recipe-outputs.sh styles public"*"npm run storybook"* ]]; then
 	ok "just storybook builds the public resources before it starts the dev server"
 else
 	bad "just storybook builds the public resources before it starts the dev server" "dry run: ${pb_dev:0:600}"
@@ -1172,7 +1189,7 @@ mkdir -p "${RO_CT}/storybook/.storybook" "${RO_CT}/storybook/stories" "${RO_CT}/
 	"${RO_CT}/src/build-debug-repro/frontend" "${RO_CT}/src/build-debug-repro/public" \
 	"${RO_CT}/scripts" "${RO_CT}/tools/visual-review" "${RO_GEN}/src" "${RO_GEN}/build" "${RO_BIN}"
 cp "${SUITE_ROOT}/justfile" "${RO_CT}/justfile"
-cp "${BUILD_COMPONENTS}" "${BUILD_STYLES}" "${RO_CT}/scripts/"
+cp "${BUILD_COMPONENTS}" "${BUILD_STYLES}" "${BUILD_RECIPE_OUTPUTS}" "${RO_CT}/scripts/"
 cp "${SUITE_ROOT}"/tools/visual-review/record-storybook-*.mjs "${STORYBOOK_FRESHNESS}" "${RO_CT}/tools/visual-review/"
 for f in storybook/.storybook/main.ts storybook/stories/One.stories.js storybook/scripts/check.mjs \
 	src/frontend/index.html src/frontend/ui.nim src/frontend/storybook_components.nim \
@@ -1222,7 +1239,7 @@ printf '@source "x";\n' >"${RO_GEN}/build/_input.generated.css"
 cp "${RO}/map.src" "${RO_GEN}/build/map.json"
 [[ -z "\${GEN_NEW:-}" ]] || printf 'new\n' >"${RO_GEN}/build/extra.json"
 mkdir -p "${RO_CT}/src/build-debug-repro"
-[[ "\${CODETRACER_REPROBUILD_TARGET:-}" != ".#frontend-public-resources" ]] || mkdir -p "${RO_CT}/src/build-debug-repro/public"
+[[ " \${CODETRACER_REPROBUILD_TARGET:-} " != *" .#frontend-public-resources "* ]] || mkdir -p "${RO_CT}/src/build-debug-repro/public"
 STUB
 
 ro_just() { (cd "${RO_CT}" && PATH="${RO_BIN}:${PATH}" just --no-deps "$@" 2>&1); }

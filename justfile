@@ -1054,8 +1054,17 @@ storybook-styles:
 storybook-public:
   bash scripts/build-storybook-public.sh
 
+# Both of the above in ONE `repro build`: what `storybook` and
+# `storybook-build` need. A `repro build` spends about 45 s on a warm tree
+# loading the recipe and every sibling recipe it reaches, whatever the target,
+# and the two targets' own cache checks take a fraction of a second, so two
+# recipes paid that twice per StoryBook build. Same targets, same stamp. See
+# scripts/build-storybook-recipe-outputs.sh.
+storybook-recipe-outputs:
+  bash scripts/build-storybook-recipe-outputs.sh styles public
+
 # THE STYLES AND THE PUBLIC RESOURCES COME FIRST because the components compile
-# reads one of their outputs. Both recipes run `scripts/build-once.sh`, which
+# reads one of their outputs. Their build runs `scripts/build-once.sh`, which
 # regenerates isonim's Tailwind map (`scripts/build-tailwind.sh` -> isonim's
 # `build/tailwind-styles.json`) on every run, and
 # `src/frontend/storybook_components.nim` embeds that map at compile time
@@ -1067,10 +1076,10 @@ storybook-public:
 # `src/frontend`, which the compile does not write (it writes
 # `storybook/dist`). See tools/visual-review/storybook-freshness.mjs
 # (`RECIPE_OUTPUTS`) for a styles run after the compile.
-storybook: storybook-styles storybook-public build-storybook-components storybook-deps
+storybook: storybook-recipe-outputs build-storybook-components storybook-deps
   cd storybook && npm run storybook
 
-storybook-build: storybook-styles storybook-public build-storybook-components storybook-deps
+storybook-build: storybook-recipe-outputs build-storybook-components storybook-deps
   chmod -R u+w storybook/storybook-static 2>/dev/null || true
   rm -rf storybook/storybook-static
   cd storybook && npm run build-storybook

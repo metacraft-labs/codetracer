@@ -670,7 +670,7 @@ function recipeOutputsOf(components, componentsAt, refuse) {
   };
 }
 
-// The stamp `just storybook-styles` (scripts/build-storybook-styles.sh) sets to
+// The stamp `just storybook-styles` (scripts/build-storybook-recipe-outputs.sh) sets to
 // the START of every successful compile of the stylesheets StoryBook draws,
 // `src/build-debug-repro/frontend/styles/*.css`. It sits beside the
 // `frontend` directory, not in it, so `storybook build` does not copy it into
