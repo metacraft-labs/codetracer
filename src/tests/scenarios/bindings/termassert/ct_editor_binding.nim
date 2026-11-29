@@ -422,7 +422,7 @@ proc roles(): JsonNode =
     "instruction": {"properties": ["offset", "name", "args", "source", "active", "executing"],
                     "affordances": ["click"]},
     "source-line": {"properties": ["number", "active"], "affordances": []},
-    "toolbar": {"properties": [], "affordances": []},
+    "toolbar": {"properties": ["right-gap"], "affordances": []},
     "toolbar-button": {"properties": ["label", "enabled"], "affordances": ["click"]}}
 
 proc ctEditorBinding*(kind: EditorKind): TermBinding =
