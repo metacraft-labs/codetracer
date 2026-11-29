@@ -229,9 +229,11 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
       let app = newTuiApp()
       app.modes = initModeRegister(pmEdit)
       app.editSession = newEditSession(bkCua)
-      # 160 cells: the strip's two tabs fit, the item's full label does not
-      # (measured with the shipped binary, 2026-11-27).
-      let rt = newTuiRuntime(app, caps(), 160, 40)
+      # 124 cells: the strip's tabs fit, the item's full label does not. Edit
+      # mode's own, shorter toolbar left room for the full label at 160
+      # (measured 2026-11-29: at 160 the row kept a 27-cell gap with
+      # `[2 Agent Harbor sessions]` drawn).
+      let rt = newTuiRuntime(app, caps(), 124, 40)
       discard rt.enableLayoutBinding()
       rt.refreshMenuForKeymap()
       let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
