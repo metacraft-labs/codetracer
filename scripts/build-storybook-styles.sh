@@ -59,3 +59,14 @@ CODETRACER_CONFIG=debug \
 # `touch -r` copies the reference's mtime: the portable spelling (BSD touch has
 # no GNU `-d @epoch`).
 touch -r "${start_stamp}" "${styles_stamp}"
+
+# THE FILES THIS BUILD REWROTE IN ISONIM. `build-once.sh` regenerates isonim's
+# Tailwind files (`scripts/build-tailwind.sh`) on every run. isonim is one
+# of the checkouts the components freshness check walks whole, so without a
+# record a run of this after the components compile (`just storybook-styles`
+# on its own; `just storybook-build` runs it before the compile) made the
+# bundle read as stale. The record lists only files whose bytes are still the ones the
+# compile read; one this build changed is left out and the bundle is refused,
+# truthfully, until it is recompiled. See `RECIPE_OUTPUTS` in
+# `tools/visual-review/storybook-freshness.mjs`.
+node tools/visual-review/record-storybook-outputs.mjs "${repo_root}"
