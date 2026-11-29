@@ -7811,11 +7811,11 @@
     "nim-agent-harbor": {
       "flake": false,
       "locked": {
-        "lastModified": 1795946205,
-        "narHash": "sha256-vkpCQnXBxduHexHRn/ArrzoorrUu9sBVaB0bP19dLPs=",
+        "lastModified": 1795954800,
+        "narHash": "sha256-raPojJfEhL9x7C5f++yXSoUWNQSt7e/k8Ic1gRS4vdI=",
         "owner": "metacraft-labs",
         "repo": "nim-agent-harbor",
-        "rev": "dd1542eb5864855c6fbd24b123c6ec98c31a7661",
+        "rev": "1317b6d79e5f4e57a184b2ecf51ecb838eba9cd1",
         "type": "github"
       },
       "original": {
