@@ -1,0 +1,527 @@
+## test_sessions_bar_fit_agrees_across_hosts.nim — **the sessions bar puts
+## the same tabs in the same places in the web, GPUI and the terminal.**
+##
+## Each host fits the bar's tabs with the one shared fit
+## (`viewmodel/viewmodels/sessions_bar_fit.fitSessionsBar`), but each builds
+## the fit's input itself: the room its line and a row leave, and the width
+## it counts each tab at. Two hosts that counted the active tab differently,
+## or gave the line a different room, would draw a different number of tabs
+## behind `+N` for the same window, and every host's own checks would still
+## pass. So, for every declared frame story (`stories/codetracer_stories.nim`,
+## surface `agent-harbor-sessions-bar`), at a laptop's (1440×900) and a wide
+## window's (1920×1080) size and in both themes:
+##
+##   * **WEB** — what the browser drew, from the committed web layout record
+##     (`src/tests/visual/agent-harbor-web-regions.json`, taken by
+##     `ci/test/ctf-p1b-web-capture.sh`): the fit the line carries
+##     (`data-ah-sb-fit`, the regions `sessions-bar-line-bottom` / `-top`,
+##     which the `sessions-bar-frame` play check holds to the tabs drawn), the
+##     line's width (the room the view measured, to the whole pixel, as the
+##     view reads it), and the active tab's drawn width (`active-tab`).
+##   * **GPUI** — the GPUI frame (`gpui/agent_harbor/ah_sessions_bar_frame`)
+##     mounted in a real isonim-gpui shadow tree at the same size, read off
+##     its render plan: the tabs each strip draws, in order, the chip's
+##     count, the line's room and the active tab's drawn width.
+##   * **TERMINAL** — the terminal frame (`tui/agent_harbor/ah_tui_sessions_bar_frame`)
+##     mounted by the terminal story host at the laptop's and the wide
+##     window's terminal sizes (180×56 and 240×67 cells), read off its nodes
+##     the same way, in cells.
+##
+## Each host's drawing is held to the shared fit run at that host's own
+## rooms with every tab at the width that host draws it (the reference
+## below: the active tab at its drawn width, the others at the narrowest a
+## line lets them shrink to and the widest a row gives them, the `+N`
+## chip's room). Then the web's and GPUI's are compared with each other
+## EXACTLY: the mode, the tab indexes on the line and on each row, and `+N`.
+## The terminal, whose rooms and widths are cells and whose rows cap at two,
+## is held to the same fit at its own cell rooms. At the bottom the web's
+## line and GPUI's start and end within the layout test's pixel tolerance
+## (`ctf_layout_judge.PxTolerance`): the room the tabs are fitted to starts
+## where the status line's own words end, on both.
+##
+## This suite is in `src/frontend/tui/tests/` (the `tui` lane) because it
+## needs all three hosts in one process and the `tui` lane is the one that
+## links both isonim-tui and isonim-gpui's shim (`ci/lib/test-lane-files.sh`,
+## the `gpui-shell` lane's note on the cross-front-end suites); the web side
+## comes from the same committed record the GPUI region checks read
+## (`test_ctf_p2c_gpui_process_switcher.nim`, `test_ctf_p2c_gpui_results.nim`).
+##
+## No mocks: the frame stories' own viewmodels over the committed synthetic
+## fixture set, drawn by the real GPUI and terminal frames; the web side is
+## the browser's own record. The second suite plants a disagreement into each
+## side and requires it to be reported.
+##
+## Trap 13: every helper returns what it found; only the test bodies `check`.
+
+import std/[json, math, os, strutils, unittest]
+
+import isonim/core/owner
+import isonim_gpui/renderer
+from isonim_gpui/bindings import gpui_reset_tree
+
+import ../agent_harbor/ah_tui_stories
+import ../agent_harbor/ah_tui_canvas
+from ../agent_harbor/ah_tui_session_views import TabMinCells, WrapTabCells
+from ../agent_harbor/ah_tui_sessions_bar_frame import lineSpan, chipReserveCells,
+  SessionsBarRowInsetCells, SessionsBarGapCells, ActiveTabFloorCells
+import ../../gpui/agent_harbor/ah_sessions_bar_frame as gpuiFrame
+from ../../gpui/agent_harbor/ah_theme import ahPalette
+import ../../viewmodel/views/isonim_agent_harbor_sessions_bar_view as webBar
+import ../../../../tools/stories/emit_storybook_stories
+from ../../../tests/visual/agent_harbor/ctf_layout_judge import PxTolerance
+
+const
+  WebSizes = [("laptop", 1440, 900), ("wide", 1920, 1080)]
+    ## The web's and GPUI's sizes, as `capture-storybook.mjs` names them.
+  TerminalSizes = [("laptop", 180, 56), ("wide", 240, 67)]
+    ## The same windows in the terminal's cells (`ah_tui_stories.sizesOf`).
+  Themes = [(dmDark, "dark"), (dmLight, "light")]
+  StoryIdPrefix = "codetracer-agent-harbor--"
+  ViewPrefix = "agent-harbor-"
+
+let repoRoot = currentSourcePath().parentDir.parentDir.parentDir.parentDir.parentDir
+let recordPath = repoRoot / "src" / "tests" / "visual" / "agent-harbor-web-regions.json"
+let gr = GpuiRenderer()
+
+type
+  Widths = object
+    ## What a host counts each tab at, in its units: another tab's narrowest
+    ## on the line and its width on a row, the active tab's drawn width
+    ## (the same on both), the chip's room and the gap between neighbours.
+    tabMin, tabWrap, active, chip, gap, floor: int
+
+  HostFit = object
+    ## One host's drawing of one frame.
+    host: string
+    drawn: string
+      ## What it drew, as `sessionsBarFitText` writes a fit: the mode, the
+      ## tabs on the line and on each row in the order drawn, `+N`.
+    lineX, room, rowWidth: int
+      ## Where its line starts and the room it gives the line and a row.
+    widths: Widths
+    tabs, active, rowCap: int
+    overflow: SessionsBarOverflow
+    rowsAllowed: bool
+    hasLine: bool
+
+proc referenceFit(f: HostFit): string =
+  ## The shared fit at the host's own rooms, every tab at the width the host
+  ## draws it, in `sessionsBarFitText`'s form.
+  var mins, wraps: seq[int]
+  for i in 0 ..< f.tabs:
+    mins.add(if i == f.active: f.widths.active else: f.widths.tabMin)
+    wraps.add(if i == f.active: max(f.widths.active, f.widths.tabWrap) else: f.widths.tabWrap)
+  sessionsBarFitText(fitSessionsBar(SessionsBarFitInput(
+    area: f.room, rowWidth: f.rowWidth, groupWidth: 0, chipWidth: f.widths.chip,
+    gap: f.widths.gap, tabMins: mins, tabWraps: wraps, activeIndex: f.active,
+    overflow: f.overflow, rowCap: f.rowCap, rowsAllowed: f.rowsAllowed,
+    activeFloor: f.widths.floor)))
+
+proc fitText(mode: string; inline: seq[int]; rows: seq[seq[int]]; popup: int;
+             chipAt: string; active: int): string =
+  ## A drawing in `sessionsBarFitText`'s form: `chipAt` is where the `+N`
+  ## menu opens from as drawn (`line`, `row`, `tab` or `none`), `active` the
+  ## active tab's drawn width.
+  var fit = SessionsBarFit(mode: parseEnum[SessionsBarFitMode](mode), inline: inline,
+                           rows: rows, chip: chipAt in ["line", "row"],
+                           chipRow: (if chipAt == "row": max(0, rows.len - 1) else: -1),
+                           popupFromActive: chipAt == "tab", activeWidth: active)
+  fit.popup.setLen(popup)
+  sessionsBarFitText(fit)
+
+proc frameStories(): seq[CodeTracerStory] =
+  for s in agentHarborSection().stories:
+    if s.surface == SessionsBarSurface: result.add s
+
+proc storyFacts(fixture: string): tuple[tabs, active, tabMin, gap: int;
+                                        setting: SessionsBarSetting] =
+  ## The frame's sessions, as the story builds them for every host.
+  var disposeRoot: proc()
+  var facts: tuple[tabs, active, tabMin, gap: int; setting: SessionsBarSetting]
+  createRoot proc(dispose: proc()) =
+    disposeRoot = dispose
+    let vm = createSessionsBarStoryVMs(fixture).sessions
+    facts = (vm.tabs.len, vm.activeIndex, vm.tabMinWidth, vm.tabGap,
+             sessionsBarStoryOf(fixture).setting)
+  # Taking the root down releases the viewmodel built in it.
+  disposeRoot()
+  facts
+
+# ---------------------------------------------------------------------------
+# The web: the browser's record
+# ---------------------------------------------------------------------------
+
+proc webFitOf(capture: JsonNode; fixture: string): tuple[fit: HostFit; problems: seq[string]] =
+  ## The web's drawing of one capture of the record.
+  let facts = storyFacts(fixture)
+  let regions = capture{"regions"}
+  let viewportW = capture{"viewport"}{"width"}.getInt
+  result.fit = HostFit(host: "web", tabs: facts.tabs, active: facts.active,
+                       overflow: facts.setting.overflow,
+                       rowCap: rowCapOf(terminal = false),
+                       rowsAllowed: rowsAllowedOf(terminal = false, screenRows = 0),
+                       rowWidth: viewportW - 2 * webBar.SessionsBarRowInsetPx)
+  let (name, rowsName) = case facts.setting.placement
+                         of sbpBottom: ("sessions-bar-line-bottom", "sessions-bar-rows-bottom")
+                         of sbpTop: ("sessions-bar-line-top", "sessions-bar-rows-top")
+                         of sbpPanel: ("", "")
+  if name.len == 0 or regions.isNil: return
+  if regions.hasKey(name):
+    let line = regions[name]
+    result.fit.hasLine = true
+    result.fit.drawn = line{"value"}.getStr
+    result.fit.lineX = int(round(line["x"].getFloat))
+    # The view measures its line to the whole pixel below
+    # (`storybook_components.elementWidth`).
+    result.fit.room = int(floor(line["w"].getFloat))
+  elif regions.hasKey(rowsName):
+    # Its tabs on rows, the line holds nothing and is not drawn; the rows
+    # band carries the same fit. No room is recorded for the empty line,
+    # and none is needed: forty tabs fit no line, so the fit wraps them
+    # whatever the line's room (0 here).
+    result.fit.hasLine = true
+    result.fit.drawn = regions[rowsName]{"value"}.getStr
+    result.fit.lineX = -1
+    result.fit.room = 0
+  else:
+    result.problems.add "the web record has neither " & name & " nor " & rowsName
+    return
+  let active = regions{"active-tab"}
+  if active.isNil:
+    result.problems.add "the web record has no active tab"
+    return
+  result.fit.widths = Widths(tabMin: facts.tabMin, tabWrap: webBar.SessionsBarTabWrapPx,
+                             active: int(round(active["w"].getFloat)),
+                             chip: webBar.SessionsBarChipPx, gap: facts.gap,
+                             floor: facts.tabMin)
+
+# ---------------------------------------------------------------------------
+# GPUI: the frame's render plan
+# ---------------------------------------------------------------------------
+
+type PlanBox = object
+  x, y, w, h, parent: int
+  facts: JsonNode
+
+proc planPx(n: JsonNode): int =
+  let s = n.getStr
+  if s.endsWith("px"): int(parseFloat(s[0 ..< ^2]) + 0.5) else: 0
+
+proc planBoxes(n: JsonNode; ox, oy, parent: int; into: var seq[PlanBox]) =
+  ## Every element with its window position: an absolutely placed element is
+  ## its parent's position plus its own offset (the frame places every part).
+  let st = n{"styles"}
+  var (x, y) = (ox, oy)
+  if st{"position"}.getStr == "absolute":
+    x += planPx(st{"left"})
+    y += planPx(st{"top"})
+  let me = into.len
+  into.add PlanBox(x: x, y: y, w: planPx(st{"w"}), h: planPx(st{"h"}), parent: parent,
+                   facts: n{"attributes"})
+  for c in n{"children"}.getElems: planBoxes(c, x, y, me, into)
+
+proc fact(b: PlanBox; name: string): string =
+  if b.facts.kind != JObject: "" else: b.facts{"data-ah-" & name}.getStr
+
+proc gpuiFitOf(fixture: string; w, h: int; mode: DesignMode;
+               plant: proc(root: GpuiElement) = nil): HostFit =
+  ## GPUI's drawing of one frame: mounted, read off the plan, taken down.
+  ## `plant` changes the drawn tree before it is read (the controls).
+  let facts = storyFacts(fixture)
+  result = HostFit(host: "GPUI", tabs: facts.tabs, active: facts.active,
+                   overflow: facts.setting.overflow,
+                   rowCap: rowCapOf(terminal = false),
+                   rowsAllowed: rowsAllowedOf(terminal = false, screenRows = 0))
+  gpui_reset_tree()
+  let host = gr.createElement("div")
+  var frame: SessionsBarFrame
+  var disposeRoot: proc()
+  createRoot proc(dispose: proc()) =
+    disposeRoot = dispose
+    frame = gr.mountSessionsBarFrame(host, fixture, ahPalette(mode), w, h)
+  defer:
+    frame.dispose()
+    disposeRoot()
+  if plant != nil: plant(frame.root)
+  var boxes: seq[PlanBox]
+  planBoxes(parseJson(gr.renderPlanJson(frame.root)), 0, 0, -1, boxes)
+  var line = -1
+  var rowStrips: seq[int]
+  for i, b in boxes:
+    if b.fact("sb-line").len > 0: line = i
+    if b.fact("sb-row").len > 0: rowStrips.add i
+  result.rowWidth = w - 2 * gpuiFrame.SessionsBarRowInsetPx
+  result.widths = Widths(tabMin: facts.tabMin, tabWrap: gpuiFrame.SessionsBarTabWrapPx,
+                         chip: gpuiFrame.SessionsBarChipPx, gap: facts.gap,
+                         floor: facts.tabMin)
+  if line < 0: return
+  result.hasLine = true
+  result.lineX = boxes[line].x
+  result.room = boxes[line].w
+  proc tabsOf(strip: int): seq[int] =
+    var placed: seq[(int, int)]
+    for b in boxes:
+      if b.parent == strip and b.fact("sb-index").len > 0:
+        placed.add (b.x, parseInt(b.fact("sb-index")))
+    for a in 0 ..< placed.len:
+      for c in a + 1 ..< placed.len:
+        if placed[c][0] < placed[a][0]: swap(placed[a], placed[c])
+    for (_, i) in placed: result.add i
+  var rows: seq[seq[int]]
+  for s in rowStrips: rows.add tabsOf(s)
+  var chipAt = "none"
+  for b in boxes:
+    if b.fact("sb-index").len > 0 and b.fact("active") == "true": result.widths.active = b.w
+    if b.fact("sb-chip").len > 0: chipAt = (if b.parent == line: "line" else: "row")
+  if chipAt == "none":
+    for b in boxes:
+      if b.fact("sb-opens-menu").len > 0: chipAt = "tab"
+  result.drawn = fitText(boxes[0].fact("sb-mode"), tabsOf(line), rows,
+                         parseInt(boxes[0].fact("sb-popup")), chipAt, result.widths.active)
+
+# ---------------------------------------------------------------------------
+# The terminal: the frame's nodes
+# ---------------------------------------------------------------------------
+
+proc terminalFitOf(fixture: string; cols, rows: int; mode: DesignMode;
+                   plant: proc(m: AhTuiMount) = nil): HostFit =
+  ## The terminal's drawing of one frame, in cells.
+  let m = mountAgentHarborStoryTui(SessionsBarSurface, fixture, cols, rows, mode)
+  defer: m.dispose()
+  if plant != nil: plant(m)
+  let setting = m.sessionsBar.setting
+  let vm = m.sessions
+  result = HostFit(host: "terminal", tabs: vm.tabs.len, active: vm.activeIndex,
+                   overflow: setting.overflow, rowCap: rowCapOf(terminal = true),
+                   rowsAllowed: rowsAllowedOf(terminal = true, screenRows = rows),
+                   rowWidth: cols - 2 * SessionsBarRowInsetCells)
+  result.widths = Widths(tabMin: TabMinCells, tabWrap: WrapTabCells,
+                         chip: chipReserveCells(vm.tabs.len), gap: SessionsBarGapCells,
+                         floor: ActiveTabFloorCells)
+  let lines = m.view.all("sb-line")
+  if lines.len != 1: return
+  result.hasLine = true
+  result.lineX = lines[0].col
+  result.room = lines[0].width
+  proc tabsOf(strip: AhNode): seq[int] =
+    for t in strip.all("tab"): result.add parseInt(t.attr("sb-index"))
+  var rowsDrawn: seq[seq[int]]
+  for band in m.view.all("sb-band"):
+    if band.attr("sb-band") in ["top-rows", "bottom-rows"]:
+      for r in band.all("sb-row"): rowsDrawn.add tabsOf(r)
+  for t in m.view.all("tab"):
+    if t.attr("active") == "true": result.widths.active = t.width
+  var chipAt = if lines[0].all("overflow").len > 0: "line" else: "none"
+  for band in m.view.all("sb-band"):
+    if band.attr("sb-band") in ["top-rows", "bottom-rows"] and band.all("overflow").len > 0:
+      chipAt = "row"
+  if chipAt == "none" and m.view.all("sb-opens-menu").len > 0: chipAt = "tab"
+  result.drawn = fitText(m.view.attr("sb-mode"), tabsOf(lines[0]), rowsDrawn,
+                         parseInt(m.view.attr("sb-popup")), chipAt, result.widths.active)
+
+# ---------------------------------------------------------------------------
+# The comparisons
+# ---------------------------------------------------------------------------
+
+proc againstReference(f: HostFit; at: string): seq[string] =
+  ## A host's drawing against the shared fit at its own rooms and widths.
+  if not f.hasLine: return
+  if f.widths.active <= 0:
+    return @[at & ": " & f.host & " draws no active tab"]
+  let want = referenceFit(f)
+  if f.drawn != want:
+    result.add at & ": " & f.host & " drew `" & f.drawn & "`, the fit at its room " &
+               $f.room & " (a row " & $f.rowWidth & ") with the active tab at its drawn " &
+               $f.widths.active & " is `" & want & "`"
+
+proc webAgainstGpui(web, gpui: HostFit; placement: SessionsBarPlacement;
+                    at: string): seq[string] =
+  ## The web's and GPUI's drawings of one frame: the same fit exactly, and
+  ## at the bottom the same line within the layout test's pixel tolerance.
+  if web.hasLine != gpui.hasLine:
+    return @[at & ": the web " & (if web.hasLine: "draws" else: "does not draw") &
+             " the bar's line and GPUI " & (if gpui.hasLine: "does" else: "does not")]
+  if not web.hasLine: return
+  if web.drawn != gpui.drawn:
+    result.add at & ": the web drew `" & web.drawn & "` and GPUI `" & gpui.drawn & "`"
+  if placement == sbpBottom and web.lineX >= 0:
+    let tolerance = int(PxTolerance)
+    if abs(web.lineX - gpui.lineX) > tolerance or abs(web.room - gpui.room) > tolerance:
+      result.add at & ": the bottom line starts at " & $web.lineX & " on the web (room " &
+                 $web.room & ") and at " & $gpui.lineX & " in GPUI (room " & $gpui.room &
+                 "), more than " & $tolerance & "px apart"
+
+proc acrossHosts(story: CodeTracerStory; record: JsonNode;
+                 plantGpui: proc(root: GpuiElement) = nil;
+                 plantTerminal: proc(m: AhTuiMount) = nil;
+                 plantWeb: proc(capture: JsonNode) = nil): tuple[problems: seq[string]; compared: int] =
+  ## Every comparison of one story at both sizes in both themes.
+  let sid = storybookId(agentHarborSection(), story)
+  let setting = sessionsBarStoryOf(story.fixture).setting
+  for k, (size, w, h) in WebSizes:
+    let (_, cols, rows) = TerminalSizes[k]
+    for (mode, theme) in Themes:
+      let id = ViewPrefix & sid[StoryIdPrefix.len .. ^1] & "-" & size & "-" & theme
+      var capture = record{id}
+      if capture.isNil:
+        result.problems.add id & ": the web record has no capture"
+        continue
+      if plantWeb != nil:
+        capture = capture.copy
+        plantWeb(capture)
+      let (web, webProblems) = webFitOf(capture, story.fixture)
+      for p in webProblems: result.problems.add id & ": " & p
+      let gpui = gpuiFitOf(story.fixture, w, h, mode, plantGpui)
+      let term = terminalFitOf(story.fixture, cols, rows, mode, plantTerminal)
+      result.problems.add againstReference(web, id)
+      result.problems.add againstReference(gpui, id)
+      result.problems.add webAgainstGpui(web, gpui, setting.placement, id)
+      result.problems.add againstReference(term, id & " (" & $cols & "x" & $rows & " cells)")
+      if term.hasLine != web.hasLine:
+        result.problems.add id & ": the terminal " &
+          (if term.hasLine: "draws" else: "does not draw") & " the bar's line and the web " &
+          (if web.hasLine: "does" else: "does not")
+      inc result.compared
+      echo "  ", id, ": web `", web.drawn, "` GPUI `", gpui.drawn, "` terminal `", term.drawn, "`"
+
+let record = if fileExists(recordPath): parseJson(readFile(recordPath)){"captures"}
+             else: newJObject()
+
+suite "the sessions bar's fit agrees across the web, GPUI and the terminal":
+  test "every frame story at a laptop's and a wide window's size, in both themes":
+    let stories = frameStories()
+    check stories.len == 7
+    var problems: seq[string]
+    var compared = 0
+    for story in stories:
+      let (p, n) = acrossHosts(story, record)
+      problems.add p
+      compared += n
+    for p in problems: echo "  DIFFERS ", p
+    check compared == stories.len * WebSizes.len * Themes.len
+    check problems.len == 0
+
+proc matchesFacts(el: GpuiElement; facts: JsonNode): bool =
+  ## The story window's region match (`ah_story_window.matches`): every
+  ## declared `data-ah-*` attribute present, with its value when one is given.
+  for attr, want in facts.pairs:
+    let have = getAttribute(el, attr)
+    if have.len == 0 or (want.getStr.len > 0 and have != want.getStr): return false
+  true
+
+proc anyMatching(node: GpuiElement; facts: JsonNode): bool =
+  if node.isNil: return false
+  if node.matchesFacts(facts): return true
+  for i in 0 ..< childCount(node):
+    if anyMatching(nthChild(node, i), facts): return true
+  false
+
+proc anyWithin(node: GpuiElement; within, facts: JsonNode): bool =
+  ## A match of `facts` under an element carrying `within`'s facts.
+  if node.isNil: return false
+  if node.matchesFacts(within): return node.anyMatching(facts)
+  for i in 0 ..< childCount(node):
+    if anyWithin(nthChild(node, i), within, facts): return true
+  false
+
+suite "the sessions bar's GPUI frame draws the regions the web draws, and no others":
+  # The GPUI window capture is judged region by region against the web
+  # record (`test_ctf_p1b_gpui_capture_matches_web_layout.nim`), and a region
+  # drawn on one side only fails it. That judge needs a window; this holds
+  # the frames to the same declaration in process, as the process
+  # switcher's suite does for its stories.
+  test "each declared region is matched by its GPUI facts exactly when the web record has it":
+    var declared: seq[(string, JsonNode, JsonNode)]
+      ## Each region's name, its GPUI facts, and its `within`'s (nil: none).
+    for region in parseJson(readFile(repoRoot / "src" / "tests" / "visual" /
+                                     "agent-harbor-regions.json"))["regions"]:
+      if region{"gpuiOnly"}.getBool: continue
+      declared.add (region["name"].getStr, region["gpui"], region{"within"}{"gpui"})
+    var problems: seq[string]
+    var compared = 0
+    for story in frameStories():
+      let sid = storybookId(agentHarborSection(), story)
+      for (size, w, h) in WebSizes:
+        for (mode, theme) in Themes:
+          let id = ViewPrefix & sid[StoryIdPrefix.len .. ^1] & "-" & size & "-" & theme
+          let web = record{id}{"regions"}
+          if web.isNil:
+            problems.add id & ": the web record has no capture"
+            continue
+          gpui_reset_tree()
+          let host = gr.createElement("div")
+          var frame: SessionsBarFrame
+          var disposeRoot: proc()
+          let fixture = story.fixture
+          createRoot proc(dispose: proc()) =
+            disposeRoot = dispose
+            frame = gr.mountSessionsBarFrame(host, fixture, ahPalette(mode), w, h)
+          for (name, facts, within) in declared:
+            inc compared
+            # With `within`, only a match inside an element carrying its
+            # facts counts, as the story window reads it.
+            let drawn = if within.isNil: frame.root.anyMatching(facts)
+                        else: frame.root.anyWithin(within, facts)
+            if web.hasKey(name) and not drawn:
+              problems.add id & ": region " & name & " is drawn only on web"
+            elif drawn and not web.hasKey(name):
+              problems.add id & ": region " & name & " is drawn only on gpui"
+          frame.dispose()
+          disposeRoot()
+    for p in problems: echo "  REGION ", p
+    check compared > 0
+    check problems.len == 0
+
+suite "the sessions bar's cross-host comparison can fail":
+  # Each plant changes ONE host's drawing of a frame whose three drawings
+  # agree, and the comparison must name that host.
+  proc storyOf(fixture: string): CodeTracerStory =
+    for s in frameStories():
+      if s.fixture == fixture: return s
+
+  test "the unplanted frame agrees":
+    check acrossHosts(storyOf("bottom-popup"), record).problems.len == 0
+
+  test "GPUI drawing one more tab behind +N is reported against the web and the fit":
+    let (problems, _) = acrossHosts(storyOf("bottom-popup"), record,
+      plantGpui = proc(root: GpuiElement) =
+        gr.setAttribute(root, "data-ah-sb-popup",
+                        $(parseInt(getAttribute(root, "data-ah-sb-popup")) + 1)))
+    let all = problems.join(" ")
+    check "GPUI drew" in all
+    check "the web drew" in all and "and GPUI" in all
+
+  test "the web counting the active tab narrower is reported against the fit":
+    # The record as a web fit that counted the active tab as any other tab
+    # would have left it: its +N one fewer, its line holding one more tab.
+    let (problems, _) = acrossHosts(storyOf("bottom-popup"), record,
+      plantWeb = proc(capture: JsonNode) =
+        for name in ["sessions-bar-line-bottom"]:
+          let line = capture["regions"][name]
+          let text = line["value"].getStr
+          let at = text.rfind("popup=")
+          let after = text.find(' ', at)
+          let popup = parseInt(text[at + "popup=".len ..< after])
+          line["value"] = %(text[0 ..< at] & "popup=" & $(popup - 1) & text[after .. ^1]))
+    let all = problems.join(" ")
+    check "web drew" in all
+    check "and GPUI" in all
+
+  test "the terminal giving its line less room than it fitted is reported against the fit":
+    let (problems, _) = acrossHosts(storyOf("bottom-popup"), record,
+      plantTerminal = proc(m: AhTuiMount) =
+        let line = m.view.first("sb-line")
+        line.width -= 40)
+    check "terminal drew" in problems.join(" ")
+
+  test "the bottom line starting elsewhere in GPUI is reported":
+    let (problems, _) = acrossHosts(storyOf("bottom"), record,
+      plantGpui = proc(root: GpuiElement) =
+        proc find(n: GpuiElement): GpuiElement =
+          if getAttribute(n, "data-ah-sb-line").len > 0: return n
+          for i in 0 ..< childCount(n):
+            let f = find(nthChild(n, i))
+            if not f.isNil: return f
+        let line = find(root)
+        gr.setStyle(line, "left", "338px"))
+    check "the bottom line starts at" in problems.join(" ")

@@ -274,6 +274,39 @@ func processSwitcherStories(): seq[CodeTracerStory] =
        "The back end's trace still loading, the worker's missing from the bundle"),
   ]
 
+func sessionsBarStories(): seq[CodeTracerStory] =
+  ## The Agent Harbor sessions bar's frames (`agent-harbor-sessions-bar`):
+  ## a whole window with an empty body, its top bar and its status line,
+  ## with the session tabs where the `sessionsBar:` setting puts them and
+  ## doing what `sessionsBarOverflow:` says when they do not fit
+  ## (`stories/agent_harbor_sessions_bar_stories.nim`). Every story runs the
+  ## play check that holds the bar's tabs to the shared fit: the rows beyond
+  ## their bar, never split from the line, no more than the cap (three in a
+  ## window, two in a terminal), and the active tab always drawn.
+  const surface = "agent-harbor-sessions-bar"
+  func frame(exportName, name, fixture, description: string): CodeTracerStory =
+    story(exportName, name, "view", surface, fixture, "sessions-bar-frame", description)
+  @[
+    frame("SessionsBarBottom", "Sessions Bar: Bottom", "bottom",
+          "The default: the session tabs in the status line, after its own words"),
+    frame("SessionsBarTop", "Sessions Bar: Top", "top",
+          "The session tabs in the top bar, between the omnibox and the window buttons"),
+    frame("SessionsBarPanel", "Sessions Bar: Panel", "panel",
+          "The sessions docked as a list on the window's left; neither bar draws a tab"),
+    frame("SessionsBarBottomRows", "Sessions Bar: Bottom Rows", "bottom-rows",
+          "Forty sessions: the most rows the bar takes, below the status line, the " &
+            "last ending in +N"),
+    frame("SessionsBarTopRows", "Sessions Bar: Top Rows", "top-rows",
+          "Forty sessions: the most rows the bar takes, above the debugger's controls, " &
+            "the last ending in +N"),
+    frame("SessionsBarBottomPopup", "Sessions Bar: Bottom Popup", "bottom-popup",
+          "Forty sessions on one line in the status line: the tabs that fit, the active " &
+            "one among them, then +N"),
+    frame("SessionsBarTopPopup", "Sessions Bar: Top Popup", "top-popup",
+          "Forty sessions on one line in the top bar: the tabs that fit, the active one " &
+            "among them, then +N"),
+  ]
+
 func agentHarborSection(): CodeTracerStorySection =
   ## CodeTracer as an Agent Harbor front-end: the prototypes of the panels
   ## that show an Agent Harbor fleet, over the viewmodels of
@@ -824,7 +857,7 @@ func agentHarborSection(): CodeTracerStorySection =
       panel("InboxAnswerFailed", "Inbox: Answer Failed", "agent-harbor-inbox-item", "answer-failed", "agent-harbor-inbox-item",
             "The scripted source refused the answer"),
     ] & sessionActivityStories() & suggestedActionsStories() & controlCenterStories() &
-      gazeStories() & processSwitcherStories() & @[
+      gazeStories() & processSwitcherStories() & sessionsBarStories() & @[
       # The progress pie on its own (agent_harbor_pie_stories.nim): every
       # role at each share and with no known progress, on every ground it
       # sits on. No panel, tab or line draws it yet.

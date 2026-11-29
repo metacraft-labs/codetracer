@@ -47947,6 +47947,1526 @@
         }
       }
     },
+    "agent-harbor-sessions-bar-bottom-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "inactive-tab-first": {
+          "x": 543.71875,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 543.71875,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 1116.28125,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "inactive-tab-first": {
+          "x": 543.71875,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 543.71875,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 1116.28125,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-popup-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 1144,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1372,
+          "y": 871,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 160,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 971.71875,
+          "y": 871,
+          "w": 168.28125,
+          "h": 26,
+          "index": 4
+        },
+        "strip-overflow": {
+          "x": 1372,
+          "y": 871,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 1116.28125,
+          "h": 26,
+          "value": "inline inline=0,1,2,3,4,38 rows= popup=34 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-popup-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 1144,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1372,
+          "y": 871,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 160,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 971.71875,
+          "y": 871,
+          "w": 168.28125,
+          "h": 26,
+          "index": 4
+        },
+        "strip-overflow": {
+          "x": 1372,
+          "y": 871,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 871,
+          "w": 1116.28125,
+          "h": 26,
+          "value": "inline inline=0,1,2,3,4,38 rows= popup=34 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-popup-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1627.71875,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1855.71875,
+          "y": 1051,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 160,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1463.71875,
+          "y": 1051,
+          "w": 160,
+          "h": 26,
+          "index": 7
+        },
+        "strip-overflow": {
+          "x": 1855.71875,
+          "y": 1051,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 1596.28125,
+          "h": 26,
+          "value": "inline inline=0,1,2,3,4,5,6,7,38 rows= popup=31 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-popup-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1627.71875,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1855.71875,
+          "y": 1051,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 160,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1463.71875,
+          "y": 1051,
+          "w": 160,
+          "h": 26,
+          "index": 7
+        },
+        "strip-overflow": {
+          "x": 1855.71875,
+          "y": 1051,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 1596.28125,
+          "h": 26,
+          "value": "inline inline=0,1,2,3,4,5,6,7,38 rows= popup=31 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-rows-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 984,
+          "y": 869,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1212,
+          "y": 869,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 813,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 788,
+          "y": 869,
+          "w": 192,
+          "h": 26,
+          "index": 18
+        },
+        "strip-overflow": {
+          "x": 1212,
+          "y": 869,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 779,
+          "w": 1116.28125,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 812,
+          "w": 1440,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 868,
+          "w": 1440,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-bottom": {
+          "x": 0,
+          "y": 808,
+          "w": 1440,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-rows-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 984,
+          "y": 869,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1212,
+          "y": 869,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 813,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 788,
+          "y": 869,
+          "w": 192,
+          "h": 26,
+          "index": 18
+        },
+        "strip-overflow": {
+          "x": 1212,
+          "y": 869,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 779,
+          "w": 1116.28125,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 812,
+          "w": 1440,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 868,
+          "w": 1440,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-bottom": {
+          "x": 0,
+          "y": 808,
+          "w": 1440,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-rows-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1572,
+          "y": 1049,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1800,
+          "y": 1049,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 993,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1376,
+          "y": 1049,
+          "w": 192,
+          "h": 26,
+          "index": 25
+        },
+        "strip-overflow": {
+          "x": 1800,
+          "y": 1049,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 959,
+          "w": 1596.28125,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 992,
+          "w": 1920,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 1048,
+          "w": 1920,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-bottom": {
+          "x": 0,
+          "y": 988,
+          "w": 1920,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-rows-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1572,
+          "y": 1049,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1800,
+          "y": 1049,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 993,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1376,
+          "y": 1049,
+          "w": 192,
+          "h": 26,
+          "index": 25
+        },
+        "strip-overflow": {
+          "x": 1800,
+          "y": 1049,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 959,
+          "w": 1596.28125,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 992,
+          "w": 1920,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 1048,
+          "w": 1920,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-bottom": {
+          "x": 0,
+          "y": 988,
+          "w": 1920,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "inactive-tab-first": {
+          "x": 543.71875,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 543.71875,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 1596.28125,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-bottom-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "inactive-tab-first": {
+          "x": 543.71875,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 543.71875,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 315.71875,
+          "y": 1051,
+          "w": 1596.28125,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-panel-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "rows": {
+          "x": 0,
+          "y": 156,
+          "w": 288,
+          "h": 712
+        },
+        "active-row": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "fill": "#3c3c3c"
+        },
+        "session-row-first": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "index": 0
+        },
+        "session-row-last": {
+          "x": 0,
+          "y": 801,
+          "w": 288,
+          "h": 60,
+          "index": 9
+        },
+        "list-head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "list-summary": {
+          "x": 8,
+          "y": 70,
+          "w": 272,
+          "h": 48
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-panel-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "rows": {
+          "x": 0,
+          "y": 156,
+          "w": 288,
+          "h": 712
+        },
+        "active-row": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "fill": "#c8c2b5"
+        },
+        "session-row-first": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "index": 0
+        },
+        "session-row-last": {
+          "x": 0,
+          "y": 801,
+          "w": 288,
+          "h": 60,
+          "index": 9
+        },
+        "list-head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "list-summary": {
+          "x": 8,
+          "y": 70,
+          "w": 272,
+          "h": 48
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-panel-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "rows": {
+          "x": 0,
+          "y": 156,
+          "w": 288,
+          "h": 892
+        },
+        "active-row": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "fill": "#3c3c3c"
+        },
+        "session-row-first": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "index": 0
+        },
+        "session-row-last": {
+          "x": 0,
+          "y": 956,
+          "w": 288,
+          "h": 60,
+          "index": 11
+        },
+        "list-head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "list-summary": {
+          "x": 8,
+          "y": 70,
+          "w": 272,
+          "h": 48
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-panel-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "rows": {
+          "x": 0,
+          "y": 156,
+          "w": 288,
+          "h": 892
+        },
+        "active-row": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "fill": "#c8c2b5"
+        },
+        "session-row-first": {
+          "x": 0,
+          "y": 191,
+          "w": 288,
+          "h": 60,
+          "index": 0
+        },
+        "session-row-last": {
+          "x": 0,
+          "y": 956,
+          "w": 288,
+          "h": 60,
+          "index": 11
+        },
+        "list-head": {
+          "x": 0,
+          "y": 34,
+          "w": 288,
+          "h": 89
+        },
+        "list-summary": {
+          "x": 8,
+          "y": 70,
+          "w": 272,
+          "h": 48
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 1027,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "sessions-bar-line-top": {
+          "x": 1027,
+          "y": 6,
+          "w": 317,
+          "h": 26,
+          "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 1027,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "sessions-bar-line-top": {
+          "x": 1027,
+          "y": 6,
+          "w": 317,
+          "h": 26,
+          "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-popup-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 1027,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1255,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "strip-overflow": {
+          "x": 1255,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1027,
+          "y": 6,
+          "w": 317,
+          "h": 26,
+          "value": "inline inline=38 rows= popup=39 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-popup-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 1027,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1255,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "strip-overflow": {
+          "x": 1255,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1027,
+          "y": 6,
+          "w": 317,
+          "h": 26,
+          "value": "inline inline=38 rows= popup=39 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-popup-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1536.015625,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1764.015625,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 177.921875,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1353.328125,
+          "y": 6,
+          "w": 178.6875,
+          "h": 26,
+          "index": 1
+        },
+        "strip-overflow": {
+          "x": 1764.015625,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 652.609375,
+          "h": 26,
+          "value": "inline inline=0,1,38 rows= popup=37 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-popup-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1536.015625,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1764.015625,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 177.921875,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1353.328125,
+          "y": 6,
+          "w": 178.6875,
+          "h": 26,
+          "index": 1
+        },
+        "strip-overflow": {
+          "x": 1764.015625,
+          "y": 6,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 652.609375,
+          "h": 26,
+          "value": "inline inline=0,1,38 rows= popup=37 chip=line active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-rows-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 984,
+          "y": 61,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1212,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 5,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 788,
+          "y": 61,
+          "w": 192,
+          "h": 26,
+          "index": 18
+        },
+        "strip-overflow": {
+          "x": 1212,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1027,
+          "y": 98,
+          "w": 317,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 4,
+          "w": 1440,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 60,
+          "w": 1440,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-top": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-rows-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 984,
+          "y": 61,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1212,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 5,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 788,
+          "y": 61,
+          "w": 192,
+          "h": 26,
+          "index": 18
+        },
+        "strip-overflow": {
+          "x": 1212,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1027,
+          "y": 98,
+          "w": 317,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 4,
+          "w": 1440,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 60,
+          "w": 1440,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-top": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-rows-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1572,
+          "y": 61,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "overflow": {
+          "x": 1800,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 5,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1376,
+          "y": 61,
+          "w": 192,
+          "h": 26,
+          "index": 25
+        },
+        "strip-overflow": {
+          "x": 1800,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1171.40625,
+          "y": 98,
+          "w": 652.609375,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 4,
+          "w": 1920,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 60,
+          "w": 1920,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-top": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-rows-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1572,
+          "y": 61,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "overflow": {
+          "x": 1800,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "inactive-tab-first": {
+          "x": 4,
+          "y": 5,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 1376,
+          "y": 61,
+          "w": 192,
+          "h": 26,
+          "index": 25
+        },
+        "strip-overflow": {
+          "x": 1800,
+          "y": 61,
+          "w": 48,
+          "h": 26
+        },
+        "sessions-bar-line-top": {
+          "x": 1171.40625,
+          "y": 98,
+          "w": 652.609375,
+          "h": 26,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-row-first": {
+          "x": 0,
+          "y": 4,
+          "w": 1920,
+          "h": 28,
+          "index": 0
+        },
+        "sessions-bar-row-last": {
+          "x": 0,
+          "y": 60,
+          "w": 1920,
+          "h": 28,
+          "index": 2
+        },
+        "sessions-bar-rows-top": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 92,
+          "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "sessions-bar-line-top": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 652.609375,
+          "h": 26,
+          "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-top-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 224,
+          "h": 26,
+          "fill": "#b5ae9f"
+        },
+        "sessions-bar-line-top": {
+          "x": 1171.40625,
+          "y": 6,
+          "w": 652.609375,
+          "h": 26,
+          "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        }
+      }
+    },
     "agent-harbor-status-gaze-off-laptop-dark": {
       "viewport": {
         "width": 1440,
