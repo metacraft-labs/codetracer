@@ -255,10 +255,14 @@ func searchCaseSensitiveFor*(model: BaseKeymap): bool =
 
 proc installBaseDefaults(d: var EditingDocument) =
   ## What a document takes from its base when it opens under one (or is
-  ## re-keyed to one): the search's Match Case default, and the base's
+  ## re-keyed to one): the search's Match Case default, the motion
+  ## conventions (`EditorState.monacoMotions`), and the base's
   ## macro rows' bodies (`KeymapDefinition.macros`), which the rows replay
   ## from `EditorState.macros` as PLAT-36's imported macros are replayed.
   d.state.search.options.caseSensitive = searchCaseSensitiveFor(d.model)
+  # The CUA base is the desktop editor's keymap, so its collapsing moves
+  # follow the desktop editor's conventions too (`EditorState.monacoMotions`).
+  d.state.monacoMotions = d.model == bkCua
   for m in keymapOf(d.model).macros:
     d.state.macros[m.id] = m.steps
 
@@ -606,6 +610,28 @@ func followedViewportTop*(top, caretLine, rows: int): int =
     result = caretLine - rows + 1
   if result < 1:
     result = 1
+
+const PageOperations* = ["move-page-up", "move-page-down", "extend-page-up",
+                          "extend-page-down", "select-page-up",
+                          "select-page-down"]
+  ## The page motions' generated forms: the operations after which a
+  ## front-end scrolls its view by the caret's move (`pagedViewportTop`).
+
+func pagedViewportTop*(top, caretBefore, caretAfter, rows,
+                       lineCount: int): int =
+  ## The first visible line after a PAGE move took the caret from line
+  ## `caretBefore` to `caretAfter` in a `rows`-high window starting at `top`:
+  ## the view scrolls by the lines the caret moved, so the caret keeps its row
+  ## on the screen, as a desktop editor's PageUp / PageDown scroll the page
+  ## under the caret. Clamped so the window neither starts above the first
+  ## line nor leaves rows empty below the last one; near either end of the
+  ## document the caret moves inside a view that cannot scroll further.
+  ## 1-based lines. A front-end still applies `followedViewportTop` after it,
+  ## for a caret that was off-screen before the move.
+  if rows <= 0:
+    return top
+  let last = max(1, lineCount - rows + 1)
+  clamp(top + caretAfter - caretBefore, 1, max(last, 1))
 
 func editScopeOf*(d: EditingDocument): EditingScope =
   ## **THE SCOPE A FRONT-END'S EDITOR PANE RESOLVES KEYS IN**, for a focused

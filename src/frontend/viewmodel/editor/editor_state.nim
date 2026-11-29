@@ -292,6 +292,23 @@ type
     wordSeparators*: string
       ## `editor.wordSeparators`, the pointer's word (MC.3). Empty means the
       ## default, `word_classifier.UsualWordSeparators`.
+    monacoMotions*: bool
+      ## Whether the collapsing `move-` form follows the desktop editor's
+      ## (Monaco's) conventions, which its base installs (CUA does,
+      ## `editing_core.installBaseDefaults`; the modal bases and Emacs do
+      ## not). Three of them, measured against `cursorMoveOperations.js`:
+      ##
+      ## * a vertical move (`line-up` / `line-down`, `page-up` /
+      ## `page-down`) that runs past the document's first or last line lands
+      ## at that line's start or end, instead of staying put
+      ## (`allowMoveOnEdgeLine`);
+      ## * with a selection, `char-left` / `char-right` collapse it to its
+      ## start / end without moving further;
+      ## * with a selection, an upward move starts from the selection's start
+      ## and a downward one from its end, not from the head.
+      ##
+      ## `extend-` and `select-` forms are unaffected except for the first
+      ## rule, which is about where the head lands.
     search*: SearchState
     comments*: LanguageComments
     indentUnit*: string
@@ -437,6 +454,7 @@ func `==`*(a, b: EditorState): bool =
     a.indentUnit == b.indentUnit and a.parse == b.parse and
     a.filters == b.filters and
     a.history == b.history and a.wordSeparators == b.wordSeparators and
+    a.monacoMotions == b.monacoMotions and
     a.pointerAnchor == b.pointerAnchor
 
 func primaryHead*(st: EditorState): int =

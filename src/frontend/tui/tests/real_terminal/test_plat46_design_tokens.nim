@@ -478,20 +478,21 @@ suite "PLAT-46 Tier 2: the terminal painted from the design system":
       ck hexT(dtColorsUiBorderAction, mode) notin f.ruleFgs
       ck focusedBorders(sess, Wide.cols, Wide.rows,
                         hexT(dtColorsUiBorderSecondary, mode)) > 0
-      # PLAT-51: the focused pane's TAB STRIP takes the focus colour as its
-      # ground — on one row, and nothing else does. PLAT-68: its SELECTED
-      # tab stands apart on its own ground (`srTabActiveFocused`,
-      # ui/surface/primary/default) by the contrast floor, so the focus
-      # colour is the strip's UNSELECTED tabs. On this layout the focused
-      # strip is the side panel's: ` Files ` selected (7 cells on the tab
-      # ground), `VC` beside it (4 cells on the focus colour) — measured
-      # 2026-10-12, both modes.
+      # PLAT-51: the focused pane's TAB STRIP has a ground of its own — on
+      # one row, and nothing else does. Since 2026-11-29 that ground is a
+      # TINT of the unfocused strip's (ui/surface/primary/default-hover), and
+      # its SELECTED tab one step beyond the unfocused selected tab
+      # (`srTabActiveFocused`, ui/surface/primary/tertiary-hover), apart from
+      # the others by the contrast floor. On this layout the focused strip is
+      # the side panel's: ` Files ` selected (7 cells on the tab ground),
+      # `VC` beside it (4 cells on the strip's ground) — measured 2026-10-12,
+      # both modes.
       var focusGround = 0
       var focusRows: seq[int] = @[]
       for r in 0 ..< Wide.rows:
         for c in 0 ..< Wide.cols:
           if hexOfColor(sess.cellAt(r, c).bg) ==
-             hexT(dtColorsUiBorderSecondary, mode):
+             hexT(dtColorsUiSurfacePrimaryDefaultHover, mode):
             inc focusGround
             if r notin focusRows: focusRows.add r
       checkpoint(modeName & ": " & $focusGround & " cell(s) on the focus " &
@@ -501,7 +502,7 @@ suite "PLAT-46 Tier 2: the terminal painted from the design system":
       if focusRows.len == 1:
         for c in 0 ..< Wide.cols:
           if hexOfColor(sess.cellAt(focusRows[0], c).bg) ==
-             hexT(dtColorsUiSurfacePrimaryDefault, mode):
+             hexT(dtColorsUiSurfacePrimaryTertiaryHover, mode):
             inc tabGround
       checkpoint(modeName & ": " & $tabGround & " selected-tab cell(s)")
       ck tabGround >= 7

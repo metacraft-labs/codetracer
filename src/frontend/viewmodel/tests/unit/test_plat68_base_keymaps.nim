@@ -39,7 +39,7 @@ import std/[strutils, tables, unittest]
 import ../../editing_core
 import ../../keymap/[overlay_rows, pointer_rows]
 
-const ExpectedAssertions = 1228
+const ExpectedAssertions = 1238
   ## +1 on 2026-11-29, measured: CUA's editor `Insert` row
   ## (`input.toggle-overwrite` while the editor is writable) — one `when`
   ## assertion per shipped row.

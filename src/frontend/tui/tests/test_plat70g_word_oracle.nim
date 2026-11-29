@@ -1,5 +1,7 @@
 ## test_plat70g_word_oracle.nim — MC-W (Editor-Pane.md MC.3, MC.4): the pointer's
-## word and line units against the REAL Monaco code.
+## word and line units against the REAL Monaco code, and the CUA base's
+## `Ctrl+Left` / `Ctrl+Right` (`word-start-left` / `word-end-right`) against
+## Monaco's `cursorWordLeft` / `cursorWordEndRight`.
 ##
 ## No mock and no re-implementation: `monaco_word_oracle.mjs` imports
 ## `WordOperations` and `CursorMoveCommands` from the bundled `monaco-editor`
@@ -172,4 +174,51 @@ suite "MC-W: the pointer's units equal Monaco's":
         if wrong <= 10:
           checkpoint("line anchor " & $w & ": ours " & $[al, ac, hl, hc] &
                      ", Monaco " & $e)
+    check wrong == 0
+
+  test "Ctrl+Left and Ctrl+Right land where Monaco's word moves land":
+    # Every caret boundary of the fixture and the corpus as one document, so
+    # the moves off a line's start or end onto the neighbouring line are
+    # compared too. Through the CUA keymap's own rows, not the operation
+    # names: the row is what the user's chord reaches.
+    var lines: seq[string] = @Fixture
+    lines.add corpus()
+    let text = lines.join("\n")
+    var starts: seq[int] = @[]
+    var at = 0
+    for l in lines:
+      starts.add at
+      at += l.len + 1
+    var moveWord = newJArray()
+    var cases: seq[int] = @[]
+    for i, line in lines:
+      for b in boundaries(line):
+        moveWord.add %*[i + 1, utf16Of(line, b) + 1]
+        cases.add starts[i] + b
+    let answer = ask(%*{"lines": lines, "separators": UsualWordSeparators,
+                        "word": [], "extendWord": [], "extendLine": [],
+                        "moveWord": moveWord})
+    check cases.len > 20000
+    echo "  Ctrl+Left / Ctrl+Right: ", cases.len, " carets over ", lines.len,
+         " lines"
+
+    proc posOf(offset: int): tuple[line, col: int] =
+      var i = starts.len - 1
+      while i > 0 and starts[i] > offset: dec i
+      (i + 1, utf16Of(lines[i], offset - starts[i]) + 1)
+
+    var d = initEditingDocument("/o", text)
+    let scope = editScopeOf(d)
+    var wrong = 0
+    for k, offset in cases:
+      for (key, field) in [("Ctrl+Left", "wordLeft"), ("Ctrl+Right", "wordRight")]:
+        d.selectSpan(offset, offset)
+        discard d.applyKey(scope, key, 0)
+        let (hl, hc) = posOf(d.state.selection.mainRange.head)
+        let e = answer[field][k]
+        if [hl, hc] != [e[0].getInt, e[1].getInt]:
+          inc wrong
+          if wrong <= 10:
+            checkpoint(key & " from " & $posOf(offset) & ": ours " & $[hl, hc] &
+                       ", Monaco " & $e)
     check wrong == 0

@@ -3,8 +3,9 @@
 ## `replay-server` behind it, driven by the bytes a terminal sends.
 ##
 ##   * 9, THE FOCUS HIGHLIGHT (Native-Front-End-Parity.md §2): the focused
-##     pane's tab strip on the focus colour (ui/border/secondary), on ONE
-##     strip, moving with Tab; `:set focus-highlight off` removes it and the
+##     pane's tab strip on its own ground (since 2026-11-29 a tint of the
+##     unfocused strip's, `srTabBarFocused`; the ring's side lines stay
+##     ui/border/secondary), on ONE strip, moving with Tab; `:set focus-highlight off` removes it and the
 ##     choice is REMEMBERED across a restart (`tui-preferences` beside the
 ##     remembered layout); `--focus-highlight=on|off` on the command line;
 ##   * 11, LIVE REFLOW (Layout-ViewModel §4.3a): a divider held mid-drag has
@@ -41,6 +42,7 @@ import nim_libvterm
 import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../app/theme/colour_math
+import ../../app/theme/roles
 import ../../../styles/generated/design_tokens
 
 const EditorTabText = " calc/main.py "
@@ -186,12 +188,16 @@ proc bgHex(c: Cell): string =
   if c.bg.kind == ckRgb: hexOf((c.bg.r.int, c.bg.g.int, c.bg.b.int)) else: ""
 
 let focusHex = DesignTokenHex[dtColorsUiBorderSecondary][dmDark]
+  ## The RING's colour: the focused pane's side lines.
+let groundHex = DesignTokenHex[RoleSpecs[srTabBarFocused].bg][dmDark]
+  ## The focused strip's GROUND — since 2026-11-29 a tint of the unfocused
+  ## strip's (ui/surface/primary/default-hover), no longer the ring's colour.
 
 proc focusCells(s: Snapshot): seq[(int, int)] =
-  ## Every body cell on the focus colour.
+  ## Every body cell on the focused strip's ground.
   for r in 1 ..< StatusRow:
     for c in 0 ..< Cols:
-      if s[r][c].bgHex == focusHex:
+      if s[r][c].bgHex == groundHex:
         result.add (r, c)
 
 proc fgHex(c: Cell): string =
@@ -223,7 +229,7 @@ proc edgeProblems(s: Snapshot; cells: seq[(int, int)];
   if right < Cols and $s[row][right].rune == "▏":
     inc checkedRight
     let c = s[row][right]
-    if c.bgHex == focusHex:
+    if c.bgHex == groundHex:
       result.add where & "the cell right of it is on the focus ground"
     if c.bgHex != stripHex or c.fgHex != stripHex:
       result.add where & "the cell right of it is not an ordinary strip " &
@@ -241,7 +247,7 @@ proc edgeProblems(s: Snapshot; cells: seq[(int, int)];
       if col < Cols and $s[r][col].rune == "▏" and s[r][col].fgHex == focusHex:
         any = true
         inc bodyRows
-        if s[r][col].bgHex == focusHex:
+        if s[r][col].bgHex == groundHex:
           result.add "body row " & $r & " col " & $col & " is on the focus ground"
     if not any: break
 
@@ -389,11 +395,11 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     var s0 = sess.snap()
     let focusDeadline = getMonoTime() + initDuration(seconds = 20)
     while getMonoTime() < focusDeadline:
-      if vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == focusHex:
+      if vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == groundHex:
         break
       sleep(30)
       s0 = sess.snap()
-    ck vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == focusHex
+    ck vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == groundHex
     let divs = s0.dividerCols(row)
     let d = divs[0]
     sess.cellReport(0, row, d)
