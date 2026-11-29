@@ -62,7 +62,8 @@ from ../../../common/value_visualisers import MaxComputedSummaries
 
 import viewmodels/filesystem_vm   # the replay file tree the Files pane lists
 import viewmodels/generated_code_presenter   # Generated-Code-Listing §13.4
-from viewmodels/nim_c_producer import isGeneratedNimC   # `<trace>/nimcache/`
+from viewmodels/nim_c_producer import isGeneratedNimC, NimCTargetId   # `<trace>/nimcache/`
+from ../../viewmodel/store/stop_timeline import stopIdentityOf
 import viewmodels/calltrace_vm    # CALLTRACE_BUFFER, the desktop's pre-fetch
 import ../../viewmodel/pane_viewport   # HSF-V2: the pane's cells as a Viewport
 import viewmodels/scratchpad_vm   # PLAT-50: the scratchpad pane
@@ -1313,6 +1314,30 @@ proc lowLevelModelOf*(vm: LowLevelCodeVM;
       if d.linked and result.linkedRow < 0: result.linkedRow = at
       if d.active and result.activeRow < 0: result.activeRow = at
 
+proc followStopWithGeneratedC(s: TuiSession; rt: TuiRuntime) =
+  ## Generated-Code-Listing GCL-D28: a generated C listing follows the stop.
+  ## At each new stop in a Nim source, the listing in the Low Level Code pane
+  ## is shown again for the stop's line, its row marked, as the desktop's is
+  ## (`ui/generated_code.followStopWithGeneratedC`). The stop loader asks for
+  ## no machine code while a listing is in the pane
+  ## (`LowLevelCodeVM.generatedAtStop`), so without this the listing kept the
+  ## row of the line it was opened on while the debugger stepped on. View
+  ## Disassembly clears the listing, and with it the reason to follow.
+  if s.ended or rt.editServices.showGeneratedCode.isNil:
+    return
+  let core = s.session.session
+  let vm = core.lowLevelCodeVM
+  if vm.isNil or core.store.isNil:
+    return
+  let shownAt = vm.generatedAtStop.val
+  if shownAt.len == 0 or shownAt == stopIdentityOf(core.store.debugger.val):
+    return
+  let stop = core.store.stop.val
+  if not generated_code_presenter.isNimSource(stop.path) or stop.line <= 0:
+    return
+  discard rt.editServices.showGeneratedCode(NimCTargetId, stop.path,
+                                            stop.line)
+
 proc refreshLowLevel*(s: TuiSession; rt: TuiRuntime) =
   ## The pane's value at this moment. Whether the pane is on screen is told
   ## to the ViewModel first (`setShown`): the session's stop loader asks the
@@ -1982,6 +2007,7 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   # PLAT-58: the Requests pane, this session's.
   s.refreshRequests(rt)
   # PLAT-60: the Low Level Code pane, this session's.
+  s.followStopWithGeneratedC(rt)
   s.refreshLowLevel(rt)
   s.refreshMacroExpansion(rt)
   # PLAT-61: the Shell pane, this session's.

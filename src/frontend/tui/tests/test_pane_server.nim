@@ -1394,6 +1394,101 @@ suite "§E9 and HSF-E11: a project session, and Edit mode's generated C":
       check false
     discard srv.request("shutdown")
 
+  test "GCL-D28: the generated C listing follows the stop":
+    # View Generated C Source at a stop, then a step: the listing in the pane
+    # is shown again for the new stop's Nim line, its row marked, as the
+    # desktop's is (`ui/generated_code.followStopWithGeneratedC`). The stop
+    # loader asks for no machine code while a listing is in the pane, so the
+    # listing used to keep the row of the line it was opened on.
+    let rec = nimForkRecording()
+    if not rec.ok:
+      echo "  ", MissingPrereqSkipPrefix, " ", NimForkFixtureName, " — ",
+           rec.detail
+      skip()
+      return
+    let srv = newPaneServer(dap = false)
+    discard srv.request("initialize", %*{"capabilities": {"media": ["text"]},
+                                         "keymapOverrides": []})
+    let (opened, _) = srv.request("session/open", %*{"trace": rec.tracePath})
+    let sid = opened{"result", "session"}.getInt
+    check sid > 0
+    if sid <= 0: return
+    var at = (file: "", line: 0)
+    for i in 0 ..< 60:
+      let (_, notes) = srv.request("operation/run", %*{"session": sid,
+        "operation": "debugger.step-into"})
+      for n in notes.notes("session/position"):
+        at = (file: n{"params", "file"}.getStr, line: n{"params", "line"}.getInt)
+      if at.file.endsWith("nim_flow_test.nim") and at.line > 0:
+        break
+    checkpoint("stop: " & $at)
+    check at.file.endsWith("nim_flow_test.nim")
+    discard srv.request("source/cursor", %*{"session": sid, "file": at.file,
+                                            "line": at.line, "column": 1})
+    let (shown, _) = srv.request("operation/run", %*{"session": sid,
+      "operation": "view.generated-c-source"})
+    check shown{"result", "ok"}.getBool
+    discard srv.request("pane/open", %*{"session": sid,
+      "pane": "lowLevelCode", "width": 100, "height": 16})
+    let rt = srv.activeRuntime()
+    let vm = srv.activeReplay().session.session.lowLevelCodeVM
+    check rt.app.lowLevel.anchoredRow >= 0
+    if rt.app.lowLevel.anchoredRow >= 0:
+      check vm.sourceLineOf(rt.app.lowLevel.anchoredRow).line == at.line
+    # One step on, to another line of the same file.
+    var next = at
+    for i in 0 ..< 20:
+      let (_, notes) = srv.request("operation/run", %*{"session": sid,
+        "operation": "debugger.step-over"})
+      for n in notes.notes("session/position"):
+        next = (file: n{"params", "file"}.getStr, line: n{"params", "line"}.getInt)
+      if next.file.endsWith("nim_flow_test.nim") and next.line != at.line:
+        break
+    checkpoint("next stop: " & $next)
+    check next.file.endsWith("nim_flow_test.nim")
+    check next.line != at.line
+    let anchored = rt.app.lowLevel.anchoredRow
+    check anchored >= 0
+    if anchored >= 0:
+      let back = vm.sourceLineOf(anchored)
+      checkpoint("the listing's marked row is from " & $back)
+      check back.line == next.line
+      check back.path.endsWith("nim_flow_test.nim")
+    discard srv.request("shutdown")
+
+  test "an operation from the editor's source window gives the source the focus":
+    # The editor sends a pane's name with an operation run in that pane's
+    # window, and none from its own source window. A pane focused by an
+    # earlier operation used to keep the focus, so after a press in the Low
+    # Level Code listing a step from the source went by instruction.
+    let rec = nimForkRecording()
+    if not rec.ok:
+      echo "  ", MissingPrereqSkipPrefix, " ", NimForkFixtureName, " — ",
+           rec.detail
+      skip()
+      return
+    let srv = newPaneServer(dap = false)
+    discard srv.request("initialize", %*{"capabilities": {"media": ["text"]},
+                                         "keymapOverrides": []})
+    let (opened, _) = srv.request("session/open", %*{"trace": rec.tracePath})
+    let sid = opened{"result", "session"}.getInt
+    check sid > 0
+    if sid <= 0: return
+    discard srv.request("pane/open", %*{"session": sid,
+      "pane": "lowLevelCode", "width": 100, "height": 16})
+    let rt = srv.activeRuntime()
+    # The session opens with another pane focused (the Files pane); the
+    # control: without the fix the step below leaves it so.
+    check rt.focus.focusedPane != (true, paneEditor)
+    discard srv.request("operation/run", %*{"session": sid,
+      "operation": "debugger.step-over"})
+    check rt.focus.focusedPane == (true, paneEditor)
+    # an operation that names a pane still gives that pane the focus
+    discard srv.request("operation/run", %*{"session": sid,
+      "operation": "list.focus-next", "pane": "fileTree"})
+    check rt.focus.focusedPane == (true, paneFileTree)
+    discard srv.request("shutdown")
+
 suite "§E15: Toggle Macro Expansion in an editor-hosted session":
   test "HSF-E12: the expansion beside the source, and a step at its row":
     # Editor-Hosted-Front-Ends §E15 over the `ct record` recording of
