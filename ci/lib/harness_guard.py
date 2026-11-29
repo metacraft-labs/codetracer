@@ -17,6 +17,21 @@ file-mutating grade nobody asked for. So, before a harness touches anything:
 Either failure exits 2 with "no such arm(s)", the usage-error code the flag
 refusal uses.
 
+The same call also keeps an interrupted grade from leaving a mutant behind.
+Each harness copies a file it mutates to `<file>.<tag>bak` and restores it in a
+`finally:`. Python's default SIGTERM and SIGHUP handlers end the process
+without running `finally:`. On 2026-11-29 a disk guard's SIGTERM in mid-arm
+left plat59's mutant in `runtime.nim`, with `runtime.nim.plat59bak` beside
+it, and in the builds made from it. The next grade's needle scan refused the
+tree, and plat62's grade could not build its desktop. So:
+
+  * SIGTERM and SIGHUP raise `SystemExit(128 + signal)`, which runs the
+    harness's `finally:` restores, as SIGINT's `KeyboardInterrupt` already
+    does. A harness that installs its own handler keeps it.
+  * A grade refuses to start, with exit 2, while such a backup is present: an
+    untracked `<tracked file>.<tag>bak` anywhere in this repository. It
+    prints the `mv` that restores each one.
+
 The declared ids are read from the harness's own module globals — every
 upper-case list whose items carry an `id` or a `name`, or are tuples whose first
 field is the id — so there is no second registry of arm ids to drift from the
@@ -25,6 +40,8 @@ is not a check.
 """
 
 from __future__ import annotations
+
+import re
 
 
 def declared_arm_ids(namespace: dict) -> set:
@@ -74,9 +91,69 @@ def requested_arm_ids(argv: list) -> tuple:
     return only_given, ids
 
 
+def _raise_system_exit(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+def restore_on_signal() -> None:
+    """SIGTERM and SIGHUP raise SystemExit, so the harness's `finally:`
+    restores run before it exits. A handler the harness installed is left
+    alone."""
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(sig) in (signal.SIG_DFL, None):
+            signal.signal(sig, _raise_system_exit)
+
+
+BACKUP_NAME = re.compile(r"^(?P<orig>.+)\.[A-Za-z0-9]+bak$")
+
+
+def interrupted_backups(root) -> list:
+    """`(backup, original)` for each untracked `<tracked>.<tag>bak` under the
+    repository at `root`, which a harness left when it was killed mid-arm."""
+    import subprocess
+    from pathlib import Path
+    root = Path(root)
+    def ls(*args):
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *args],
+                             capture_output=True, text=True)
+        return [p for p in out.stdout.split("\0") if p] if out.returncode == 0 else []
+    tracked = set(ls())
+    found = []
+    for rel in ls("--others", "--exclude-standard"):
+        m = BACKUP_NAME.match(rel)
+        if m and m.group("orig") in tracked:
+            found.append((rel, m.group("orig")))
+    return sorted(found)
+
+
+def refuse_interrupted_grade(root) -> int:
+    """0 when no harness backup is left in the repository at `root`;
+    otherwise prints the restore commands and answers 2."""
+    left = interrupted_backups(root)
+    if not left:
+        return 0
+    print("an interrupted mutation grade left its backup(s); the tree is not "
+          "at its sources. Restore first, from the repository root:")
+    for bak, orig in left:
+        print(f"  mv {bak} {orig}")
+    return 2
+
+
+def _repo_root():
+    from pathlib import Path
+    return Path(__file__).resolve().parents[2]
+
+
 def refuse_undeclared_arms(argv: list, namespace: dict) -> int:
     """0 when the command line's arm ids are all declared; otherwise prints
-    why and answers 2, before the harness has touched anything."""
+    why and answers 2, before the harness has touched anything. It also
+    refuses a tree an interrupted grade left mutated, and installs
+    `restore_on_signal`."""
+    restore_on_signal()
+    left = refuse_interrupted_grade(_repo_root())
+    if left:
+        return left
     declared = declared_arm_ids(namespace)
     if not declared:
         print("no such arm(s): the harness declares no arm ids this guard can "
