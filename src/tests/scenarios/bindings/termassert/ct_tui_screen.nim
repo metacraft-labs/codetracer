@@ -63,6 +63,10 @@ proc cellsOf(g: ScreenGrid; r: int; a, b: int): seq[GridCell] =
 
 proc fl(i: int): float = float(i)
 
+const LowLevelPointerCol = 2
+  ## The Low Level Code pane's pointer column and its gap
+  ## (`low_level_code_pane.LowLevelPointerCells`): a row's cells start after it.
+
 proc findCol(g: ScreenGrid; r: int; needle: string; start = 0): int =
   ## The cell column where `needle` starts on row `r` (cells, not bytes).
   var c = start
@@ -767,6 +771,108 @@ proc readPanes(g: ScreenGrid; t: var Tree; root: SurfaceNode) =
     for l in b.labels: labels.add paneName(l.label)
     pane.props = %*{"title": title, "text": lines, "count": n, "tabs": labels, "hbar": hbar}
 
+proc readLowLevelCode*(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
+  ## The Low Level Code pane (`tui/app/views/low_level_code_pane`) as the
+  ## pack's `low-level-code`: its header — the sync toggle and what a step
+  ## does (` sync on  · steps by line`), then the error, the
+  ## `Originating address: 0x…` and the notice it stacks — and its listing:
+  ## each source line (its number, then its text in bold) before the
+  ## instructions generated from it, each instruction its pointer column
+  ## (`▸` on the one the replay is at), its offset, its text and its
+  ## `path:line`, two blanks apart.
+  ##
+  ## What the screen does not draw, the reader does not invent: an
+  ## instruction's name and arguments are one text on the terminal, so both
+  ## `name` and `args` are that text; the pane marks only the execution
+  ## pointer, which on a generated-code listing is the row its cursor is
+  ## anchored to (`LowLevelCodeVM.executionIndex`: the anchored row), so that
+  ## row is also the `active` one; and `pointer-index` counts the
+  ## instructions on screen, the pane keeping the pointer in view. Which
+  ## pane has the keyboard focus is drawn only as the strip's ground, which
+  ## this reader does not tell apart, so `focused` is unreadable; the
+  ## binding's `header` anchor is the controls row (`ct_term_binding`).
+  let llc = node("low-level-code", fl(b.left), fl(b.strip), fl(b.right - b.left),
+                 fl(b.bottom - b.strip))
+  t.add(root, llc)
+  var sync, stepping, address, error, notice, pointer = ""
+  var pointerIndex = -1
+  var count = 0
+  var inList = false
+  var headerRow = -1
+  for r in b.strip + 1 ..< b.bottom:
+    var text = g.rowText(r, b.left, b.right)
+    for edge in [BoxEdge, "▕", "▁"]:
+      text = text.replace(edge, "")
+    let plain = text.strip
+    if plain.len == 0: continue
+    if headerRow < 0:
+      # the controls row: ` sync on ` and `· steps by …`
+      headerRow = r
+      let dot = plain.find("· ")
+      sync = (if dot > 0: plain[0 ..< dot] else: plain).strip
+      if dot >= 0: stepping = plain[dot + "· ".len .. ^1].strip
+      t.add(llc, node("row", fl(b.left), fl(r), fl(b.right - b.left), 1,
+                      %*{"text": plain}, @[("text", plain)]))
+      continue
+    if not inList:
+      if plain.startsWith("Originating address:"):
+        address = plain
+        continue
+      # a listing row starts in the pointer column: `▸ ` or two blanks, then a
+      # number or an offset; a header line starts at the pane's edge
+      let lead = g.rows[r][b.left].text
+      let second = if b.left + 1 < b.right: g.rows[r][b.left + 1].text else: ""
+      if lead != "▸" and not (lead in ["", " "] and second in ["", " "]):
+        if error.len == 0 and address.len == 0: error = plain
+        else: notice = plain
+        continue
+      inList = true
+    # the cells of the row, two or more blanks apart
+    var cells: seq[tuple[text: string, col: int, bold: bool]]
+    var c = b.left + LowLevelPointerCol
+    while c < b.right:
+      while c < b.right and g.rows[r][c].text in ["", " ", BoxEdge, "▕", "▁"]: inc c
+      if c >= b.right: break
+      let start = c
+      var cell = ""
+      var blanks = 0
+      var bold = false
+      while c < b.right and g.rows[r][c].text notin [BoxEdge, "▕"]:
+        let ch = g.rows[r][c].text
+        if ch == " " or ch == "":
+          inc blanks
+          if blanks >= 2: break
+        else:
+          if blanks == 1: cell.add " "
+          blanks = 0
+          cell.add ch
+          if g.rows[r][c].bold: bold = true
+        inc c
+      if cell.len > 0: cells.add (cell, start, bold)
+    if cells.len == 0: continue
+    let executing = g.rows[r][b.left].text == "▸"
+    let isSource = not executing and cells[0].text.allCharsInSet(Digits) and
+                   (cells.len == 1 or cells[1].bold)
+    if isSource:
+      let number = parseInt(cells[0].text)
+      t.add(llc, node("source-line", fl(b.left), fl(r), fl(b.right - b.left), 1,
+                      %*{"number": number, "active": false}, @[("number", $number)]))
+      continue
+    let offset = cells[0].text
+    let instr = if cells.len > 1: cells[1].text else: ""
+    let source = if cells.len > 2: cells[2].text else: ""
+    if executing:
+      pointer = offset
+      pointerIndex = count
+    t.add(llc, node("instruction", fl(b.left), fl(r), fl(b.right - b.left), 1,
+                    %*{"offset": offset, "name": instr, "args": instr, "source": source,
+                       "active": executing, "executing": executing, "focused": false},
+                    @[("offset", offset)]))
+    inc count
+  llc.props = %*{"count": count, "sync": sync, "stepping": stepping, "address": address,
+                 "pointer": pointer, "pointer-index": pointerIndex, "error": error}
+  llc.unreadable["focused"] = "the terminal draws the focused pane only as its strip's ground"
+
 proc readFiles(g: ScreenGrid; t: var Tree; root: SurfaceNode) =
   ## The Files pane's tree: one node per row, by its name (the open file's
   ## `•` marker read as `selected`).
@@ -950,6 +1056,7 @@ proc readSurface*(g: ScreenGrid): Tree =
       of "Call Trace": readList(g, b, result, result.root, "call-trace", "call", "name")
       of "Event Log": readList(g, b, result, result.root, "event-log", "event", "text")
       of "Variables": readList(g, b, result, result.root, "variables", "variable", "name")
+      of "Low Level Code": readLowLevelCode(g, b, result, result.root)
       of "Terminal Output":
         var lines: seq[string]
         for r in b.strip + 1 ..< b.bottom:

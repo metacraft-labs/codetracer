@@ -94,6 +94,11 @@ proc roles(): JsonNode =
     "terminal-output": {"properties": ["text", "count"], "affordances": ["wheel", "focusable"]},
     "status-line": {"properties": ["message", "location", "mode"], "affordances": []},
     "omnibox": {"properties": ["query", "focused", "count"], "affordances": ["click", "text-entry", "focusable"]},
+    "low-level-code": {"properties": ["count", "sync", "stepping", "address", "pointer", "pointer-index", "error"],
+                       "affordances": ["click", "focusable"]},
+    "instruction": {"properties": ["offset", "name", "args", "source", "active", "executing"],
+                    "affordances": ["click", "context-click"]},
+    "source-line": {"properties": ["number", "active"], "affordances": []},
     # --- terminal ---
     "pane": {"properties": ["title", "text", "count", "tabs", "hbar"],
              "affordances": ["click", "wheel", "context-click", "drop-target"]},
@@ -231,6 +236,10 @@ proc ctTermBinding*(): TermBinding =
                              s.configDir / "keybindings.json")
       router.resolveChord(operation, scopeOf(readSurface(ctx.grid()))),
     anchor: proc (ctx: TermContext; n: SurfaceNode; anchor: string): Option[(int, int)] =
+      if n.role == "low-level-code" and anchor == "header":
+        # the Low Level Code pane's controls row, under its strip: a press
+        # there focuses the listing and moves nothing (the stepping note)
+        return some((int(n.y) + 1, int(n.x) + 2))
       if n.role == "call" and anchor == "name":
         # --- terminal --- the call's name: the first letter after the
         # indentation and the fold glyph

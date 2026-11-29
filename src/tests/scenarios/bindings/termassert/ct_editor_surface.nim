@@ -120,6 +120,13 @@ proc readPaneWindow(g: ScreenGrid; w: JsonNode; pane: string; t: var Tree; root:
     n.props["title"] = %pane
     n.props["text"] = %lines
     n.keys = @[("title", pane)]
+  if pane.toLowerAscii == "lowlevelcode":
+    # the same window as the pack's Low Level Code view too; the editor says
+    # which window has the focus
+    readLowLevelCode(g, box, t, root)
+    let llc = t.kids(root)[^1]
+    llc.props["focused"] = %w{"selected"}.getBool
+    llc.unreadable.del("focused")
 
 proc readControls(g: ScreenGrid; rows: openArray[int]; t: var Tree; root: SurfaceNode) =
   ## The transport strip, by the desktop's labels: its controls drawn as
