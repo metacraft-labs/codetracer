@@ -26,7 +26,10 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fail=0
 ok() { printf '  ok   %s\n' "$1"; }
-bad() { printf '  FAIL %s\n' "$1"; fail=1; }
+bad() {
+	printf '  FAIL %s\n' "$1"
+	fail=1
+}
 
 repo="$work/repo"
 mkdir -p "$repo/ci/lib" "$repo/src"
@@ -64,12 +67,20 @@ control="$(git -C "$repo" hash-object src/subject.nim)"
 # kill_mid_arm <signal> [env...]: start the harness, wait until its mutant is
 # written, send the signal, and wait for it to exit.
 kill_mid_arm() {
-	local sig=$1; shift
+	local sig=$1
+	shift
 	rm -f "$work/ready"
 	env "$@" FAKE_READY="$work/ready" python3 "$repo/src/run-fake-mutations.py" >"$work/out" 2>&1 &
 	local pid=$!
-	for _ in $(seq 1 100); do [ -s "$work/ready" ] && break; sleep 0.1; done
-	[ -s "$work/ready" ] || { bad "the harness never reached mid-arm"; kill -KILL $pid; return; }
+	for _ in $(seq 1 100); do
+		[ -s "$work/ready" ] && break
+		sleep 0.1
+	done
+	[ -s "$work/ready" ] || {
+		bad "the harness never reached mid-arm"
+		kill -KILL $pid
+		return
+	}
 	grep -q mutant "$repo/src/subject.nim" || bad "the harness did not write its mutant"
 	kill -"$sig" $pid
 	wait $pid 2>/dev/null
@@ -79,22 +90,26 @@ at_control() { [ "$(git -C "$repo" hash-object src/subject.nim)" = "$control" ] 
 
 printf '\n  scenario: interrupted mid-arm\n'
 kill_mid_arm TERM
-at_control && ok "(A) SIGTERM: the file is at its control bytes, no backup left (rc $(cat "$work/rc"))" ||
+if at_control; then ok "(A) SIGTERM: the file is at its control bytes, no backup left (rc $(cat "$work/rc"))"; else
 	bad "(A) SIGTERM left the tree mutated: $(cat "$repo/src/subject.nim")"
+fi
 kill_mid_arm HUP
-at_control && ok "(B) SIGHUP: the file is at its control bytes, no backup left (rc $(cat "$work/rc"))" ||
+if at_control; then ok "(B) SIGHUP: the file is at its control bytes, no backup left (rc $(cat "$work/rc"))"; else
 	bad "(B) SIGHUP left the tree mutated: $(cat "$repo/src/subject.nim")"
+fi
 
 printf '\n  scenario: a backup an earlier kill left\n'
 cp "$repo/src/subject.nim" "$repo/src/subject.nim.fakebak"
 printf 'subject = "mutant"\n' >"$repo/src/subject.nim"
 FAKE_READY="$work/ready" python3 "$repo/src/run-fake-mutations.py" >"$work/out" 2>&1
 rc=$?
-[ $rc -eq 2 ] && ok "(C) the harness refuses with exit 2" || bad "(C) exit $rc, wanted 2"
-grep -qF 'mv src/subject.nim.fakebak src/subject.nim' "$work/out" && ok "(C) it prints the restore command" ||
+if [ $rc -eq 2 ]; then ok "(C) the harness refuses with exit 2"; else bad "(C) exit $rc, wanted 2"; fi
+if grep -qF 'mv src/subject.nim.fakebak src/subject.nim' "$work/out"; then ok "(C) it prints the restore command"; else
 	bad "(C) no restore command in: $(cat "$work/out")"
-grep -q mutant "$repo/src/subject.nim" && [ -e "$repo/src/subject.nim.fakebak" ] && ok "(C) it touched nothing" ||
+fi
+if grep -q mutant "$repo/src/subject.nim" && [ -e "$repo/src/subject.nim.fakebak" ]; then ok "(C) it touched nothing"; else
 	bad "(C) the refused run changed the tree"
+fi
 (cd "$repo" && mv src/subject.nim.fakebak src/subject.nim)
 
 printf '\n  scenario: control, the harness without the guard\n'

@@ -114,10 +114,13 @@ def interrupted_backups(root) -> list:
     import subprocess
     from pathlib import Path
     root = Path(root)
+
     def ls(*args):
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *args],
                              capture_output=True, text=True)
-        return [p for p in out.stdout.split("\0") if p] if out.returncode == 0 else []
+        if out.returncode != 0:
+            return []
+        return [p for p in out.stdout.split("\0") if p]
     tracked = set(ls())
     found = []
     for rel in ls("--others", "--exclude-standard"):
