@@ -1,0 +1,110 @@
+name: Terminal front-end build
+
+# The terminal front-end (`just build-tui`) and the plugin host's ViewModel
+# suites, built on Linux against the sibling revisions repro.lock pins, on
+# every push to `agents` and `dev` and on every pull request that touches
+# their sources.
+#
+# codetracer.yml carries the TUI and vm-unit lanes but does not run on
+# `agents` pushes, so nothing built the terminal front-end there. A sibling
+# pin moved inside a merge (isonim d906e7ce3b -> 81a3065e5c, which changed
+# `Owner.owned` to `seq[OwnerBase]`) broke `plugin_host/plugin_api.nim`, and
+# `just build-tui` failed on `agents` for every front-end linking the plugin
+# host. The only push-triggered runs that compiled the plugin host were the
+# WebAssembly panes build and Cache push, both often red for other reasons.
+# This job's two steps fail on exactly that break. Measured locally with
+# their commands: at 65ca861d34b `just build-tui` fails with
+#   plugin_api.nim(549, 20) Error: type mismatch
+# and with the fix (ad8f5fba4) the build and the three suites pass.
+
+on:
+  push:
+    branches: [agents, dev]
+    paths:
+      - 'src/frontend/**'
+      - 'src/common/**'
+      - 'src/ct/**'
+      - 'config.nims'
+      - 'justfile'
+      - 'repro.lock'
+      - 'flake.lock'
+      - 'libs/**'
+      - '.github/workflows/tui-build.yml'
+  pull_request:
+    branches-ignore: [agents]
+    paths:
+      - 'src/frontend/**'
+      - 'src/common/**'
+      - 'src/ct/**'
+      - 'config.nims'
+      - 'justfile'
+      - 'repro.lock'
+      - 'flake.lock'
+      - 'libs/**'
+      - '.github/workflows/tui-build.yml'
+  workflow_dispatch:
+
+# On `agents`, a newer push must not cancel the running build (agents land
+# there every few minutes; see zgui.yml): GitHub keeps the running run plus
+# one waiting run, and each newer push replaces the waiting one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'agents' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tui-build:
+    name: Terminal front-end and plugin host (x86_64-linux)
+    runs-on: [self-hosted, linux, x64]
+    # Setup is the ViewModel jobs' (provisioning siblings 3-37 minutes in
+    # run 45590873552), then one `just build-tui` and three suites.
+    timeout-minutes: 90
+    steps:
+      - name: Generate CI token
+        id: ci_token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          submodules: recursive
+          token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Install Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          gh-token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Provision dependency siblings from repro.lock
+        # The front-end compiles against ../isonim/src, ../isonim-tui and the
+        # other siblings, at the revisions repro.lock pins.
+        uses: ./.github/actions/provision-repro-lock-siblings
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+
+      - name: Build the terminal front-end
+        run: nix develop .#devShells.x86_64-linux.default --command just build-tui
+
+      - name: Plugin host suites (vm-unit)
+        # The three suites that compile `plugin_host/plugin_api.nim` against
+        # the pinned IsoNim and exercise its effect accounting, run with the
+        # vm-unit lane's own flags and scoring.
+        run: |
+          rc=0
+          for f in test_plugin_lifecycle test_plugin_effect_budget test_plugin_io_sdk; do
+            nix develop .#devShells.x86_64-linux.default --command \
+              bash ci/lib/run-nim-test-lane.sh vm-unit \
+              --file "src/frontend/viewmodel/tests/unit/${f}.nim" || rc=1
+          done
+          exit "${rc}"
