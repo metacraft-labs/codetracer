@@ -11,9 +11,13 @@
 ##     input's value, read and cleared on submit;
 ##   * `attachNativeListScrubber` (`views/list_scrubber_native`): the list
 ##     panes' scrubbers, placed by `refreshScrubbers` once laid out;
-##   * `attachNativeLayoutPass`, `layoutBoxOf`, `charPxOf` and `textOfNode`
-##     (`views/table_fit_native`): the table panes' fit and their cut cells,
-##     run by `runLayoutPasses` once laid out, from zgui's layout.
+##   * `attachNativeLayoutPass`, `layoutBoxOf`, `contentBoxOf`, `charPxOf`
+##     and `textOfNode` (`views/table_fit_native`,
+##     `views/table_overflow_native`): the table panes' fit and their cut
+##     cells, run by `runLayoutPasses` once laid out, from zgui's layout;
+##   * `onNativePointer`, `afterMs` and `tooltipLayerOf`
+##     (`views/table_overflow_native`): a table cell's hover tooltip, its
+##     row's detail and the press on its `…`.
 ##
 ## The host runs both post-layout hooks after a frame is laid out:
 ## `runLayoutPasses` first (it changes the layout, so settle again), then
@@ -175,6 +179,37 @@ proc charPxOf*(r: ZguiRenderer; n: ZguiNode): float =
       float(borderBox(blk).w) / layoutScale / float(max(1, runes))
   if result <= 0.0: result = 8.0
   advanceOfClass.add (class, result)
+
+proc contentBoxOf*(r: ZguiRenderer; n: ZguiNode): Box =
+  ## The box a cell's text is laid out (and cut) in, in CSS pixels: the border
+  ## box less its border and padding, as the browser's `innerWidthOf` reads it.
+  ## An isonim-zgui without `contentBox` (before 2026-11-29) answers the border
+  ## box, which counts a padded cell (the Event Log's) about one character
+  ## wider than the browser does.
+  when compiles(contentBox(n)):
+    let b = contentBox(n)
+    if b.ok:
+      return (float(b.x) / layoutScale, float(b.y) / layoutScale,
+              float(b.w) / layoutScale, float(b.h) / layoutScale)
+  layoutBoxOf(r, n)
+
+proc onNativePointer*(r: ZguiRenderer; node: ZguiNode; event: string;
+                      handler: proc(x, y: float; target: ZguiNode): bool) =
+  ## A capturing pointer listener (`views/table_overflow_native`): the
+  ## position in CSS pixels, the target, and whether the handler consumed
+  ## the event (then it goes no further and its default is prevented).
+  discard addListener(node, event, proc(ev: ZguiEvent): uint32 =
+    if handler(ev.x / layoutScale, ev.y / layoutScale, ev.target): 3'u32
+    else: 0'u32, capture = true)
+
+proc afterMs*(r: ZguiRenderer; ms: int; f: proc()) =
+  ## `f` once after `ms` milliseconds on the window's clock.
+  discard setTimer(ms, f)
+
+proc tooltipLayerOf*(r: ZguiRenderer; n: ZguiNode): ZguiNode =
+  ## Where a table cell's tooltip is drawn: the window's popover layer, over
+  ## the panes, as the browser draws it on `body`.
+  overlayRoot(n, olPopover)
 
 proc textOfNode*(r: ZguiRenderer; n: ZguiNode): string =
   ## The node's text content, as the DOM's `textContent`.

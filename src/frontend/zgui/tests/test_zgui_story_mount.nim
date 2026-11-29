@@ -29,14 +29,16 @@
 
 import std/[options, strutils, unittest]
 
-import isonim_zgui/[renderer, testing]
+import isonim_zgui/[bindings, renderer, testing]
 
 import ../../stories/[story_fixtures, story_frames, story_mount]
 import ../../viewmodel/viewmodels/calltrace_vm
 import ../zgui_view_support
+import ../../viewmodel/views/table_fit_native
+import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 40
+const ExpectedAssertions = 51
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -267,6 +269,105 @@ suite "a panel story mounted through ZguiRenderer":
       ck container.getAttribute("data-ct-fit") == "scroll"
       checkpoint "rows " & $borderBox(rows).w & " in " & $borderBox(container).w
       ck borderBox(rows).w > borderBox(container).w
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "a cut call box's full text shows after the pointer rests on it":
+    # §5.3 (`table_overflow_dom` in the browser, `table_overflow_native`
+    # here): a truncated cell's whole text, in a tooltip, once the pointer
+    # has rested `HoverDelayMs` on it; not before.
+    let (host, dispose) = mountStory("calltrace", "Calltrace", width = 420)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      var boxes, cut: seq[ZguiNode]
+      allWithClass(host, "call-child-box", boxes)
+      for box in boxes:
+        if box.getAttribute("data-ct-cut") == "call": cut.add box
+      ck cut.len > 0
+      let box = cut[0]
+      let (x, y) = box.center()
+      discard zg_headless_pointer(0, x, y)
+      let layer = overlayRoot(host, olPopover)
+      advance(HoverDelayMs div 2)
+      discard settle()
+      ck firstWithClass(layer, "ct-table-tooltip").isNil
+      advance(HoverDelayMs)
+      discard settle()
+      let tip = firstWithClass(layer, "ct-table-tooltip")
+      ck not tip.isNil
+      let key = box.getAttribute("data-ct-cell").split('|')[1]
+      ck not tip.isNil and tip.getAttribute("data-ct-cell-tooltip") == key & "|call"
+      ck not tip.isNil and
+        tip.textContent.startsWith(box.getAttribute("data-ct-full")[0 .. 9])
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "a press on a cut call box's `…` opens its row's full text under it":
+    # §5.3: the `…` press toggles the row's detail, the next row after it;
+    # pressed again it closes.
+    let (host, dispose) = mountStory("calltrace", "Calltrace", width = 420)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      var boxes: seq[ZguiNode]
+      allWithClass(host, "call-child-box", boxes)
+      var box: ZguiNode
+      for b in boxes:
+        if b.getAttribute("data-ct-cut") == "call":
+          box = b
+          break
+      let b = borderBox(box)
+      let key = box.getAttribute("data-ct-cell").split('|')[1]
+      discard zg_headless_pointer(3, b.x + b.w - 2, b.y + b.h / 2)
+      discard settle()
+      let detail = firstWithClass(host, "ct-table-detail")
+      ck not detail.isNil and detail.getAttribute("data-ct-detail") == key
+      let r = ZguiRenderer()
+      var row = box
+      while not row.isNil and "calltrace-call-line" notin row.getAttribute("class"):
+        row = r.parentNode(row)
+      ck not detail.isNil and r.nextSibling(row) == detail
+      discard zg_headless_pointer(3, b.x + b.w - 2, b.y + b.h / 2)
+      discard settle()
+      ck firstWithClass(host, "ct-table-detail").isNil
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Event Log's cells are cut in a narrow pane, a number never silently":
+    # The desktop's Event Log host makes its cells table cells
+    # (`ui/event_log`); the view does it for a native host. A number is
+    # never cut silently (`fitCellAs`, ckNumber): it is drawn in scientific
+    # form or as `…` alone, and the number it stands for is kept beside it
+    # as the cell's whole text.
+    let (host, dispose) = mountStory("event-log", "Event Log", width = 300)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      var cells: seq[ZguiNode]
+      allWithAttribute(ZguiRenderer(), host, "data-ct-cell", cells)
+      var cut, numbers = 0
+      var numbersKept = true
+      for cell in cells:
+        if cell.getAttribute("data-ct-cut").len > 0: inc cut
+        let whole = cell.getAttribute("data-ct-mid-of")
+        let column = cell.getAttribute("data-ct-cell").split('|')[^1]
+        if whole.len > 0 and column == "#":
+          inc numbers
+          let shown = cell.textContent
+          checkpoint "number " & whole & " drawn " & shown
+          if shown == whole or cell.getAttribute("data-ct-full") != whole or
+              cell.getAttribute("data-ct-cut") != "#":
+            numbersKept = false
+      ck cut > 0
+      ck numbers > 0
+      ck numbersKept
     finally:
       dispose()
       closeHeadless()

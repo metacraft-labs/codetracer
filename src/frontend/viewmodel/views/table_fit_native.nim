@@ -7,12 +7,8 @@
 ##     `table_fit_dom.fitCallTrace`) and its row advance;
 ##   * the State pane's fit (`fitNativeState`, the browser's
 ##     `table_fit_dom.fitState`), FIT, SHRINK or SCROLL;
-##   * the cut cells (`markNativeCutCells`, the browser's
-##     `table_overflow_dom.fitPass`): a cell whose drawn text does not fit
-##     its width is marked `data-ct-cut`, and the app's stylesheet draws its
-##     `…` (`components/table_overflow.styl`). The hover, the detail and the
-##     `…` press are the browser module's; a native front-end routes pointer
-##     input through its own procedures.
+##   * the cut cells, their hover, detail and `…` press are
+##     `views/table_overflow_native`'s, over the same hooks.
 ##
 ## The decision and the projection are `views/table_fit_plan`'s, shared with
 ## the browser. What differs is how the rows are measured: a native host
@@ -195,29 +191,3 @@ proc fitNativeState*[R, N](r: R; container, rows: N): TableFit =
   let containerBox: Box = r.layoutBoxOf(container)
   result = planStateFit(geometry, containerBox.w)
   r.projectFitMode(container, rows, result, result.compositeWidth)
-
-# ---------------------------------------------------------------------------
-# The cut cells (Part B, §5.1)
-# ---------------------------------------------------------------------------
-
-proc markNativeCutCells*[R, N](r: R; root: N): int =
-  ## Every table cell under `root`: marked `data-ct-cut` (its column) when
-  ## its drawn text does not fit its laid-out width, unmarked otherwise.
-  ## Returns how many are cut. A cell with no box yet is left as it is.
-  mixin layoutBoxOf, charPxOf, textOfNode, getAttribute, setAttribute,
-        removeAttribute
-  var cells: seq[N]
-  r.allWithAttribute(root, TableCellAttribute, cells)
-  for cell in cells:
-    let b: Box = r.layoutBoxOf(cell)
-    if b.w <= 0.0 and b.h <= 0.0:
-      continue
-    var drawn = r.getAttribute(cell, TableTextAttribute)
-    if drawn.len == 0: drawn = r.textOfNode(cell)
-    if cellIsCut(drawn, b.w, r.charPxOf(cell)):
-      let column = cellColumn(r.getAttribute(cell, TableCellAttribute))
-      if r.getAttribute(cell, TableCutAttribute) != column:
-        r.setAttribute(cell, TableCutAttribute, column)
-      inc result
-    elif r.getAttribute(cell, TableCutAttribute).len > 0:
-      r.removeAttribute(cell, TableCutAttribute)

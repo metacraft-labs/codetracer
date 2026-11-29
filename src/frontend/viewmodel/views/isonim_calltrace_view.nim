@@ -61,8 +61,9 @@ when defined(js):
 import ../store/types
 import ./row_links
 when not defined(js):
-  # A native renderer's fit (`attachNativeLayoutPass` below).
+  # A native renderer's fit and table cells (`attachNativeLayoutPass` below).
   import ./table_fit_native
+  import ./table_overflow_native
 import ../backend/backend_service
 import ../viewmodels/calltrace_vm
 import ../viewport   # `withRows` / `withCols`
@@ -1020,20 +1021,24 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
         currentCallTracker(vm),
         proc(): float = vm.rowHeightPx.val, "calltrace")
     # A native renderer whose host runs a pass after each layout and answers
-    # for its layout (`views/table_fit_native`, e.g. `zgui_view_support`):
-    # the browser's fit (`table_fit_dom.attachCallTraceFit`), its cut call
-    # boxes (`table_overflow_dom.attachTableOverflow`'s marks, whose `…` the
-    # stylesheet draws) and its row advance (`remeasureCallRows`), from the
-    # laid-out rows.
+    # for its layout and its pointer (`views/table_fit_native`,
+    # `views/table_overflow_native`, e.g. `zgui_view_support`): the
+    # browser's fit (`table_fit_dom.attachCallTraceFit`), its row advance
+    # (`remeasureCallRows`) and its table cells
+    # (`table_overflow_dom.attachTableOverflow`).
     mixin attachNativeLayoutPass
     when compiles(attachNativeLayoutPass(r, panel, proc() = discard)) and
-        compiles(fitNativeCallTrace(r, scrollContainer, linesContainer)):
+        compiles(fitNativeCallTrace(r, scrollContainer, linesContainer)) and
+        compiles(attachNativeTableOverflow(r, panel, CallTraceTablePane)):
       let scroller = scrollContainer
       let lines = linesContainer
       attachNativeLayoutPass(r, panel, proc() =
         discard fitNativeCallTrace(r, scroller, lines)
-        discard markNativeCutCells(r, lines)
         let pitch = measureNativeRowAdvance(r, lines)
         if pitch > 0.0:
           vm.setRowHeightPx(pitch))
+      # The call boxes are table cells (`table_overflow_dom` in the
+      # browser): cut, hovered, their `…` pressed, a detail under the row.
+      discard attachNativeTableOverflow(r, panel, CallTraceTablePane,
+                                        rowClass = "calltrace-call-line")
   panel
