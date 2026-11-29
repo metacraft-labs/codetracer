@@ -6236,9 +6236,7 @@ plat35-capture-electron *args:
 # Xvfb, as `plat35-capture-electron` does, when no display is set.
 [positional-arguments]
 plat45-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat45-capture-electron.sh "$@"
+  bash scripts/plat45-capture-electron.sh "$@"
 
 # PLAT-45: the GPUI window's FIRST SCREEN, on a headless sway, with no
 # remembered layout — the frame `plat45-window-record` reads the arrangement
@@ -6462,11 +6460,6 @@ plat69-window-chrome *scenarios:
 plat46-capture-electron *args:
   #!/usr/bin/env bash
   set -euo pipefail
-  # Measured on Monaco: pinned to it (CODETRACER_SHARED_EDITOR=0) since the
-  # shared editor became the default; the re-measure on the shared editor is
-  # owed (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-
-  # owe-a-re-measure-on-the-shared-editor.md).
-  export CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}"
   export CODETRACER_ELECTRON_ARGS="${CODETRACER_ELECTRON_ARGS:---no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage}"
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|*_NT*|Darwin)
@@ -6508,9 +6501,7 @@ plat48-capture-electron *args:
 # `src/tests/visual/answers/plat49-chrome.electron.json`.
 [positional-arguments]
 plat49-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat49-capture-electron.sh "$@"
+  bash scripts/plat49-capture-electron.sh "$@"
 
 # PLAT-54: the desktop's Agent Activity pane over the AA suites' replayed agent
 # sessions — every evidence card and the `ct test` run card, word for word —
@@ -6518,9 +6509,7 @@ plat49-capture-electron *args:
 # which the terminal's Agent Activity suite asserts its feed against.
 [positional-arguments]
 plat54-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat54-capture-electron.sh "$@"
+  bash scripts/plat54-capture-electron.sh "$@"
 
 # PLAT-58: the desktop's REQUESTS panel on the RS-M4 demo session, as the
 # terminal's and GPUI's Requests panes are measured against it — written to
@@ -6569,9 +6558,7 @@ plat53-capture-electron *args:
 # `src/tests/visual/answers/plat62-constraints.electron.json`.
 [positional-arguments]
 plat62-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat62-capture-electron.sh "$@"
+  bash scripts/plat62-capture-electron.sh "$@"
 
 # PLAT-55: the desktop's Problems panel is the reference the terminal's and the
 # GPUI window's are measured against: its rows after a real `nargo compile` of
@@ -6580,9 +6567,7 @@ plat62-capture-electron *args:
 # `src/tests/visual/answers/plat55-problems.electron.json`.
 [positional-arguments]
 plat55-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat55-capture-electron.sh "$@"
+  bash scripts/plat55-capture-electron.sh "$@"
 
 # PLAT-56: the desktop's BUILD panel and status bar are the reference the
 # terminal's and the GPUI window's Build Output panes are measured against:
@@ -6592,9 +6577,7 @@ plat55-capture-electron *args:
 # `src/tests/visual/answers/plat56-build-output.electron.json`.
 [positional-arguments]
 plat56-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat56-capture-electron.sh "$@"
+  bash scripts/plat56-capture-electron.sh "$@"
 
 # Build-Output-Pane.md §3.2, §3.6, §3.8, §3.9, §3.11, §3.12: the desktop's
 # build tasks, task picker, Stop, BUILD panel reveal and editor diagnostics,
@@ -6923,11 +6906,6 @@ plat40-capture-window:
 plat40-capture-electron *args:
   #!/usr/bin/env bash
   set -euo pipefail
-  # Measured on Monaco: pinned to it (CODETRACER_SHARED_EDITOR=0) since the
-  # shared editor became the default; the re-measure on the shared editor is
-  # owed (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-
-  # owe-a-re-measure-on-the-shared-editor.md).
-  export CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}"
   export CODETRACER_ELECTRON_ARGS="${CODETRACER_ELECTRON_ARGS:---no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage}"
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|*_NT*|Darwin)
@@ -6963,11 +6941,6 @@ plat41-capture-window:
 plat41-capture-electron *args:
   #!/usr/bin/env bash
   set -euo pipefail
-  # Measured on Monaco: pinned to it (CODETRACER_SHARED_EDITOR=0) since the
-  # shared editor became the default; the re-measure on the shared editor is
-  # owed (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-
-  # owe-a-re-measure-on-the-shared-editor.md).
-  export CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}"
   export CODETRACER_ELECTRON_ARGS="${CODETRACER_ELECTRON_ARGS:---no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage}"
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|*_NT*|Darwin)
