@@ -651,13 +651,16 @@ jobs:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
           CODETRACER_DB_TESTS_ONLY: "1"
 
-      # The StoryBook the suite above builds (`test-e2e` ->
-      # `ensure-storybook-static` -> `storybook-build`) must serve the
-      # stylesheets as they are in the tree, not a build tree's stale copies.
-      # See ci/test/storybook-styles-test.sh.
-      - name: The StoryBook serves the stylesheets in the tree
+      # The same spec in the web build, served by `ct host` and opened in a
+      # browser: the WebAssembly panes are the web front-end's too, and this
+      # is the one check that the pane host draws them there.
+      - name: The WebAssembly panes draw in the web build, in a browser
         if: ${{ !cancelled() && matrix.platform == 'nixos' }}
-        run: bash ci/test/storybook-styles-test.sh
+        run: ./ci/test/ui-tests-db.sh tests/wasm-panes/wasm_panes_draw_the_panes.spec.ts -g "draw Call Trace"
+        env:
+          CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
+          CODETRACER_DB_TESTS_ONLY: "1"
+          CODETRACER_TEST_IN_BROWSER: "1"
 
       # Named separately from the suite above, which already contains it, so a
       # regression here is attributable from the job list without reading a
