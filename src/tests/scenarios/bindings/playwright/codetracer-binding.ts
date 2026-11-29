@@ -315,7 +315,7 @@ ROLES["trace-row"].affordances.push("context-click");
 
 // Runs IN THE PAGE. Reads only: it walks the DOM and measures it, and writes
 // nothing (the runner probes that by reading every property twice).
-function readSurface(): any {
+export function readSurface(): any {
   const vis = (el: Element | null): boolean => {
     if (!el) return false;
     const r = (el as HTMLElement).getBoundingClientRect();
@@ -326,6 +326,27 @@ function readSurface(): any {
   const box = (el: Element) => {
     const r = (el as HTMLElement).getBoundingClientRect();
     return { x: r.left, y: r.top, w: r.width, h: r.height };
+  };
+  // A row of a scrolling list is on screen only where the list's scroll
+  // viewport shows it: `vis` sees a row scrolled out of its pane as drawn (it
+  // has a box and is not hidden), and a reader that kept it would read what a
+  // user cannot see. `inView(el, pane)` intersects the row's box with every
+  // clipping ancestor up to and including `pane` (overflow other than
+  // visible); a row partly shown counts, one entirely outside does not, as the
+  // event log's rows (`.eventLog-scroll-body`) are judged.
+  const inView = (el: Element, pane: Element): boolean => {
+    const r = (el as HTMLElement).getBoundingClientRect();
+    let top = r.top, bottom = r.bottom, left = r.left, right = r.right;
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowY !== "visible" || cs.overflowX !== "visible") {
+        const c = a.getBoundingClientRect();
+        if (cs.overflowY !== "visible") { top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+        if (cs.overflowX !== "visible") { left = Math.max(left, c.left); right = Math.min(right, c.right); }
+      }
+      if (a === pane) break;
+    }
+    return bottom - top > 1 && right - left > 1;
   };
   const text = (el: Element | null | undefined) => ((el?.textContent ?? "").replace(/\s+/g, " ").trim());
   const node = (role: string, el: Element | null, props: Record<string, unknown>,
@@ -715,7 +736,7 @@ function readSurface(): any {
     const rowsEl = Array.from(ctComp.querySelectorAll(".calltrace-call-line")) as HTMLElement[];
     const ct = node("call-trace", ctComp, { count: rowsEl.length, focused: within(ctComp) });
     for (const r of rowsEl) {
-      if (!vis(r)) continue;
+      if (!vis(r) || !inView(r, ctComp)) continue;
       const name = text(r.querySelector(".call-text")).replace(/\s+#\d+\s*$/, "").trim();
       if (!name) continue;
       // The current-call mark is drawn three ways on one row (the row's
@@ -776,7 +797,7 @@ function readSurface(): any {
     const rowsEl = Array.from(stComp.querySelectorAll("[data-variable-name]")) as HTMLElement[];
     const vs = node("variables", stComp, { count: rowsEl.length, focused: within(stComp) });
     for (const r of rowsEl) {
-      if (!vis(r)) continue;
+      if (!vis(r) || !inView(r, stComp)) continue;
       const name = r.getAttribute("data-variable-name") ?? "";
       const value = text(r.querySelector(".value-expanded-text, .value-text, .value") ?? r);
       vs.children.push(node("variable", r, {
