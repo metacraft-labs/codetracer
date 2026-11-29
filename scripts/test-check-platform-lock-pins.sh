@@ -105,19 +105,14 @@ else
 import sys
 src, dst, self_rev = sys.argv[1], sys.argv[2], sys.argv[3]
 text = open(src).read()
-out = []
-for line in text.splitlines(keepends=True):
-    if line.startswith("deps = ["):
-        # Rewrite the revision of the self record only, leaving every other
-        # occurrence of that sha (integrity fields included) alone elsewhere.
-        parts = line.split("{")
-        parts = [
-            p.replace(self_rev, "1" * 40) if 'self = "true"' in p else p
-            for p in parts
-        ]
-        line = "{".join(parts)
-    out.append(line)
-open(dst, "w").write("".join(out))
+import re
+# Rewrite the revision of the self record only, leaving every other
+# occurrence of that sha (integrity fields included) alone elsewhere. The
+# record is found in the whole text: the deps array is one line in an old
+# lock and one record per line in reprobuild 39e6f6bb0's layout.
+rec = re.search(r'\{[^{}]*self = "true"[^{}]*\}', text)
+assert rec, "fixture: no self record"
+open(dst, "w").write(text.replace(rec.group(0), rec.group(0).replace(self_rev, "1" * 40), 1))
 PY
 	expect "a different self revision is not drift" 0 "" \
 		"$work/other-self.lock" "$CANONICAL"
@@ -198,7 +193,9 @@ else
 import re, sys, pathlib
 src, dst, targets = sys.argv[1], sys.argv[2], sys.argv[3:]
 text = pathlib.Path(src).read_text()
-line = [l for l in text.splitlines() if l.startswith("deps = [")][0]
+# The records are found in the whole text: the deps array is one line in an
+# old lock and one record per line in reprobuild 39e6f6bb0's layout.
+line = text
 out = line
 for name in targets:
     rec = re.search(r'\{[^{}]*name = "' + re.escape(name) + r'"[^{}]*\}', out)
