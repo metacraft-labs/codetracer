@@ -107,6 +107,7 @@ from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
   TestTabPlacement, TestTabPlacementKind, placeTestRecording, testTabOf,
   noteTestTab, forgetTestTab   # Test-Results-Pane.md §9
 import ./host/build_output_source   # PLAT-56
+import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
 import ./host/plugin_service
 import ../viewmodel/plugin_host/supervisor as plugin_supervisor
@@ -827,6 +828,7 @@ proc interactive(command: TuiCommand): int =
   let projectRoot = getCurrentDir()
   app.projectRoot = projectRoot
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  wireWordWrap(rt)
   # A MOVE IN FLIGHT IS DRAWN AS ONE. The frame painted just before a move
   # is sent carries the desktop's busy state on the status line
   # (`stable: <operation>`), so a long move visibly shows it is in progress
@@ -2228,6 +2230,7 @@ proc editInteractive(command: TuiCommand): int =
   app.projectRoot = root
 
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  wireWordWrap(rt)
   rt.eraseByte = driver.eraseByte()
   rt.themeService = themeSwitch(negotiation, driver, rt)
   wireTerminalService(rt, negotiation, driver)

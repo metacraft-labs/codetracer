@@ -302,6 +302,10 @@ proc readEditor(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
     if candidates.len == 1: reversedRow = candidates[0]
   let focused = cursorIn or reversedRow >= 0
   let caretRow = if cursorIn: g.cursorRow else: reversedRow
+  # Soft word wrap: a line's continuation rows carry no number, so a line
+  # takes the rows from its numbered one to the next numbered one (the last
+  # line, to the first blank row).
+  var numbered: seq[(SurfaceNode, int)]
   for r in b.strip + 1 ..< b.bottom:
     let line = g.rowText(r, b.left, b.right)
     # breakpoint lane, the number right-aligned, two blanks, the pointer lane,
@@ -369,7 +373,18 @@ proc readEditor(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
                   @[("number", $n)])
     if not focused:
       ln.unreadable["caret"] = "the editor does not hold the focus, so no caret is drawn"
+    numbered.add (ln, r)
     t.add(ed, ln)
+  for k, (ln, r) in numbered:
+    var rows = 1
+    if k + 1 < numbered.len:
+      rows = numbered[k + 1][1] - r
+    else:
+      var r2 = r + 1
+      while r2 < b.bottom and g.rowText(r2, b.left, b.right).strip.len > 0:
+        inc rows
+        inc r2
+    ln.props["rows"] = %rows
   ed.props = %*{"file": file, "active": true, "focused": focused, "read-only": true,
                 "current-line": current, "caret-line": caret, "first-visible": first,
                 "last-visible": last, "text": texts}
@@ -702,9 +717,17 @@ proc readOverlays(g: ScreenGrid; t: var Tree; root: SurfaceNode; menus: bool) =
         if label.endsWith(" ›"):
           folder = true
           label = label[0 ..< ^4].strip
+        # A toggle item's check (View > Word Wrap) precedes its label: `✓`,
+        # or `+` in the ASCII glyph tier.
+        var checked = false
+        for mark in ["✓ ", "+ "]:
+          if label.startsWith(mark):
+            checked = true
+            label = label[mark.len .. ^1].strip
         inc n
         t.add(dd, node("dropdown-item", fl(o.left + 1), fl(x.row), w - 2, 1,
                        %*{"label": label, "shortcut": shortcut, "folder": folder,
+                          "checked": checked,
                           "selected": g.rowSelected(x.row, o.left + 1, o.right, usual)},
                        @[("label", label)]))
       dd.props = %*{"level": level, "count": n}

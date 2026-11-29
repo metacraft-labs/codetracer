@@ -165,6 +165,10 @@ type
     area*: CellArea
     level*: MenuLevelView
     rows*: seq[DropdownRow]
+    checks*: seq[int]
+      ## Per item of `level`: -1 for an ordinary item, 0 / 1 for a toggle
+      ## item (`menu_vm.toggleItem`, View > Word Wrap) unticked / ticked.
+      ## A level with a toggle draws a check column before every label.
 
   TopBarHitKind* = enum
     thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
@@ -807,14 +811,19 @@ proc paintControlTooltip*(g: var StyledGrid; m: TopBarModel;
 # The menu's dropdowns
 # ---------------------------------------------------------------------------
 
-proc dropdownWidth(level: MenuLevelView): int =
+proc dropdownWidth(level: MenuLevelView; checkColumn = false): int =
   var label = 0
   var chord = 0
   for it in level.items:
     label = max(label, textCells(it.label))
     chord = max(chord, textCells(it.shortcut))
-  # " label   chord › "
-  1 + label + (if chord > 0: 3 + chord else: 0) + 3
+  # " label   chord › ", with "✓ " before the label in a level that has a
+  # toggle item.
+  1 + (if checkColumn: 2 else: 0) + label + (if chord > 0: 3 + chord else: 0) + 3
+
+func hasCheckColumn*(d: MenuDropdown): bool =
+  for c in d.checks:
+    if c >= 0: return true
 
 const
   DropdownFrameCells* = 1
@@ -865,7 +874,14 @@ proc menuDropdowns*(m: TopBarModel; lay: TopBarLayout;
     let lv = levels[depth]
     if lv.items.len == 0:
       continue
-    let w = min(width, dropdownWidth(lv) + 2 * f)
+    var checks: seq[int] = @[]
+    for it in lv.items:
+      let item = m.menu.itemAt(lv.folderPath & @[it.index])
+      checks.add (if not item.checkable: -1 elif item.checked: 1 else: 0)
+    var checkColumn = false
+    for c in checks:
+      if c >= 0: checkColumn = true
+    let w = min(width, dropdownWidth(lv, checkColumn) + 2 * f)
     var rows: seq[DropdownRow] = @[]
     var r = 0
     for k, it in lv.items:
@@ -882,7 +898,7 @@ proc menuDropdowns*(m: TopBarModel; lay: TopBarLayout;
         kept.add DropdownRow(row: row + f + dr.row, item: dr.item)
     result.add MenuDropdown(area: CellArea(col: c, row: row, width: w,
                                            height: h + 2 * f),
-                            level: lv, rows: kept)
+                            level: lv, rows: kept, checks: checks)
     # The next level opens beside the entered item, its first item on the
     # entered item's row (its frame one row above).
     if depth < m.menu.path.len:
@@ -915,12 +931,20 @@ proc paintMenuDropdowns*(g: var StyledGrid; dropdowns: seq[MenuDropdown]) =
                  elif it.active: srTabActive
                  else: srChromeText
       g.fillSurface(dr.row, ic, iw, 1, surface)
-      g.paint(dr.row, ic, fitCells(" " & it.label, iw),
+      # A toggle item's check (View > Word Wrap), in a column the whole
+      # level keeps so the labels stay aligned.
+      let checkCells = if d.hasCheckColumn: 2 else: 0
+      if checkCells > 0:
+        let ticked = dr.item < d.checks.len and d.checks[dr.item] == 1
+        g.paint(dr.row, ic, fitCells(" " & (if ticked: g.glyphText(grStatusOk)
+                                            else: " "), iw),
+                CellStyle(role: role, bold: it.active))
+      g.paint(dr.row, ic + checkCells, fitCells(" " & it.label, max(0, iw - checkCells)),
               CellStyle(role: role, bold: it.active))
       # The folder's access key underlined (CUA-Keymap.md §3.8:
       # `Alt+<letter>`). Labels are ASCII, so its index is its cell.
-      if it.mnemonic >= 0 and 1 + it.mnemonic < iw:
-        g.paint(dr.row, ic + 1 + it.mnemonic, $it.label[it.mnemonic],
+      if it.mnemonic >= 0 and 1 + checkCells + it.mnemonic < iw:
+        g.paint(dr.row, ic + checkCells + 1 + it.mnemonic, $it.label[it.mnemonic],
                 CellStyle(role: role, bold: it.active, underline: true))
       var tail = ""
       if it.shortcut.len > 0: tail.add it.shortcut
