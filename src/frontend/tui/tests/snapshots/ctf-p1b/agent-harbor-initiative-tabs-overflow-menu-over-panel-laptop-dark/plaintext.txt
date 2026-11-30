@@ -1,8 +1,8 @@
  ◔ Telemetry upl…   1   2…   3✕   4?    ◔ Route cache on the ne…   ◑ Settings red…   ◑ CI runner migr…   ◌ +3   +   26  Agent Harbor sessions   ← 14 waiting  →   Auto-switch: off
                                                                                                                                                                                     
-                                                            ● Release 3.0                                5/12
-                                                            ● Audit the session token lifetimes
-                                                            ● Profile the importer on the large fixture
+                                                                ◑ Release 3.0
+                                                                ◑ Audit the session token lifetimes
+                                                                ◌ Profile the importer on the large fixture
                                                                                                                                                                                     
                                                                                                                                                                                     
                                                                                                                                                                                     

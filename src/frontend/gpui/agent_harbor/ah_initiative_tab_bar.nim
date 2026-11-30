@@ -548,12 +548,13 @@ const
 proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
                        stacked: bool; onClick: proc()): GpuiElement =
   ## One row of the sessions-started-elsewhere menu, laid out as the web lays
-  ## it out (`.ah-elsewhere-menu .ah-tab-overflow-item`, a grid): the mark,
+  ## it out (`.ah-elsewhere-menu .ah-tab-overflow-item`, a grid): the pie,
   ## the title, then the initiative, the state and the front-end of origin
   ## in columns of their own, so every row's initiative and state start at
   ## one x. The initiative is in the label role (a session of no initiative
   ## says so in the caption role); the state and the origin are in the
-  ## caption role -- the menu does not colour the state, the mark carries it.
+  ## caption role -- the menu does not colour the state, the pie carries it
+  ## (on the menu's ground, `menuItemPieGround`: no item here is active).
   ## On a stacked bar each row takes two lines: the title and its origin,
   ## then the initiative and the state under the title, both right ends
   ## aligned.
@@ -563,6 +564,8 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
   let status = r.text(entry.item.statusLabel, CaptionPx, p.textCaption, shrink = false)
   let title = r.text(entry.item.title, MenuItemTextPx, p.textBody,
                      pairs = [("flex-grow", "1"), ("flex-basis", "0px"), ("min-width", "0px")])
+  let pie = r.drawPie(p, entry.item.pie, p.pieGroundColour(menuItemPieGround(false)),
+                      PieTabPx)
   var origin: GpuiElement = nil
   if entry.item.originShort.len > 0:
     origin = r.text(entry.item.originShort, CaptionPx, p.textCaption, shrink = false)
@@ -573,7 +576,7 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
   if not stacked:
     r.styles(result, [("height", $MenuItemPx & "px"), ("items", "center"),
                       ("gap", $ElsewhereColumnGapPx & "px")])
-    r.appendChild(result, r.mark(p.markOf(entry.item.attention)))
+    r.appendChild(result, pie)
     r.appendChild(result, title)
     r.styles(initiative, [("width", $ElsewhereInitiativePx & "px"),
                           ("min-width", $ElsewhereInitiativePx & "px"), ("flex-shrink", "0")])
@@ -588,7 +591,7 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
     if origin != nil: r.appendChild(originCell, origin)
     r.appendChild(result, originCell)
   else:
-    # Two grid lines, 2px apart, between 4px insets; the mark sits on the
+    # Two grid lines, 2px apart, between 4px insets; the pie sits on the
     # title's line, the initiative under the title, and the third column
     # (as wide as its widest cell) holds the origin over the state, both at
     # its right end.
@@ -602,11 +605,11 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
                               ("flex-shrink", "0"), ("justify", "end")])
       if cell != nil: r.appendChild(result, cell)
     let first = r.box(pairs = [("items", "center"), ("gap", $ElsewhereColumnGapPx & "px")])
-    r.appendChild(first, r.mark(p.markOf(entry.item.attention)))
+    r.appendChild(first, pie)
     r.appendChild(first, title)
     r.appendChild(first, third(origin))
     let second = r.box(pairs = [("items", "center"), ("gap", $ElsewhereColumnGapPx & "px"),
-                                ("padding-left", $(MarkPx + ElsewhereColumnGapPx) & "px")])
+                                ("padding-left", $(PieTabPx + ElsewhereColumnGapPx) & "px")])
     r.styles(initiative, [("flex-grow", "1"), ("flex-basis", "0px"), ("min-width", "0px")])
     r.appendChild(second, initiative)
     r.appendChild(second, third(status))
@@ -787,9 +790,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
   if ready and overflow.len > 0 and vm.overflowOpen.val:
     var widest = 0
     for i in overflow:
-      widest = max(widest, menuItemWidth(tabs[i].title,
-                                         if tabs[i].progressText.len > 0: @[tabs[i].progressText]
-                                         else: @[], tabular = true))
+      widest = max(widest, menuItemWidth(tabs[i].title, @[]))
     let menuW = clamp(widest, MenuMinPx, max(MenuMinPx, widthPx - 12))
     # Hung from the `+N` chip, as the session strip's.
     let menu = r.drawMenu(p, tabBottom + MenuGapPx,
@@ -798,12 +799,13 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     for i in overflow:
       let tab = tabs[i]
       let key = if tab.kind == stkInitiative: initiativeKey(tab.id) else: sessionKey(tab.id)
-      let m = if tab.kind == stkInitiative: p.markOf(tab.state)
-              else: p.markOf(tab.session.attention)
       let target = vm
-      r.appendChild(menu, r.drawMenuItem(p, m, tab.title, key, tab.active,
-        (if tab.progressText.len > 0: @[(tab.progressText, p.textCaption)] else: @[]),
-        proc() = discard target.activate(key), tabular = true))
+      # The item's pie says its state and share; an initiative's `n/m` is in
+      # its tooltip (`StripTab.tooltip`), as on the bar's tabs.
+      let item = r.drawMenuItem(p, tab.pie, tab.title, key, tab.active,
+                                onClick = proc() = discard target.activate(key))
+      r.tag(item, "tooltip", tab.tooltip)
+      r.appendChild(menu, item)
     r.appendChild(host, menu)
   if ready and vm.elsewhereCount > 0 and vm.elsewhereOpen.val:
     let elsewhereW = if vm.stacked: widthPx - 16 else: min(ElsewhereMenuPx, widthPx - 16)

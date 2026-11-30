@@ -398,7 +398,7 @@ proc drawElsewhere(c: var AhCanvas; parent: AhNode; vm: InitiativeTabStripVM;
 proc drawElsewhereItem(c: var AhCanvas; menu: AhNode; entry: ElsewhereSession;
                        stacked: bool; third: int; row, col, width: int;
                        onClick: proc()): int =
-  ## A session started elsewhere: mark, title, its initiative, state and
+  ## A session started elsewhere: its pie, title, its initiative, state and
   ## origin — in columns, or on two lines in a stacked bar's menu, where the
   ## origin and state share one right-hand column `third` cells wide. The
   ## caller keeps a blank line of the menu's ground between two stacked
@@ -409,8 +409,7 @@ proc drawElsewhereItem(c: var AhCanvas; menu: AhNode; entry: ElsewhereSession;
   let height = if stacked: 2 else: 1
   let n = c.node(menu, row, col, width, height, [("menu-item", entry.item.id)])
   c.target(row, col, width, height, onClick)
-  discard c.mark(n, row, col + 1, c.p.markOn(c.p.markOf(entry.item.attention),
-                                             c.bgAt(row, col + 1)))
+  discard c.pie(n, row, col + 1, entry.item.pie, c.bgAt(row, col + 1))
   let ow = ElsewhereOriginCells
   if not stacked:
     # Each column cut before the next keeps `StatusWordGap` cells before it
@@ -513,11 +512,11 @@ proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, 
     let target = vm
     c.leave.add proc() = target.popupId.val = ""
   if ready and overflow.len > 0 and vm.overflowOpen.val:
-    var column = 0
-    for i in overflow: column = max(column, widthOf(tabs[i].progressText))
+    # No column after the titles: an initiative's `n/m` is in the item's
+    # tooltip, as on the bar's tabs.
     var widest = MenuMinCells
     for i in overflow:
-      widest = max(widest, 3 + widthOf(tabs[i].title) + MenuOriginGap + column + MenuInset)
+      widest = max(widest, 3 + widthOf(tabs[i].title) + MenuOriginGap + MenuInset)
     let menuW = min(widest, width - 1)
     # Hung from the `+N` chip, as the session strip's.
     let menuCol = hangMenuCol(chipEnd, menuW, c.cols)
@@ -527,12 +526,10 @@ proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, 
     for k, i in overflow:
       let tab = tabs[i]
       let key = keyOf(tab)
-      let m = if tab.kind == stkInitiative: c.p.markOf(tab.state)
-              else: c.p.markOf(tab.session.attention)
       let target = vm
-      discard c.drawMenuItem(menu, barBelow + 1 + k, menuCol, menuW, m, tab.title, key, tab.active,
-        (if tab.progressText.len > 0: @[(tab.progressText, c.p.textCaption)] else: @[]),
-        proc() = discard target.activate(key), trailColumn = column)
+      let item = c.drawMenuItem(menu, barBelow + 1 + k, menuCol, menuW, tab.pie, tab.title,
+                                key, tab.active, onClick = proc() = discard target.activate(key))
+      item.tag("tooltip", tab.tooltip)
   if ready and vm.elsewhereCount > 0 and vm.elsewhereOpen.val:
     let entries = vm.elsewhere
     let menuW = if vm.stacked: width - 2 else: min(ElsewhereMenuCells, width - 2)

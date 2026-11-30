@@ -8,8 +8,8 @@
 6 #272522/#dbd6cc
 7 #0f843a/#dbd6cc
 8 #7a756a/#dbd6cc
-9 #dc2626/#dbd6cc
-10 #4e4b45/#dbd6cc
+9 #ba003a/#dbd6cc
+10 #716d63/#dbd6cc
 11 #c94600/#dbd6cc
 12 #2563eb/#dbd6cc
 13 #353430/#dbd6cc

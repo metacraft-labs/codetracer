@@ -151,6 +151,20 @@ suite "CTF-P1b: the GPUI captures lay the stories out as the web does":
     for story in section.stories: wanted += sizesOf(story).len * Themes.len
     check expected.len == wanted
     check failing.len == 0
+    # The pies read off the frames, per family (CTF-P1d): the session strip's
+    # and the initiative bar's stories draw `+N` chips that hide a failed or
+    # waiting tab, and open their dropdowns; a run where those pies went away
+    # (a chip or an item drawing none) cannot pass by measuring nothing.
+    for family in ["session-tabs", "initiative-tabs"]:
+      var chips, items = 0
+      for j in judgements:
+        if j.id.startsWith(ViewPrefix & family & "-"):
+          chips += j.chipPies
+          items += j.menuPies
+      echo "  ", family, ": ", chips, " +N chip pies and ", items,
+           " dropdown item pies read off the frames"
+      check chips > 0
+      check items > 0
 
 suite "CTF-P2b: a static timeline story's list cuts no line at its top edge":
   # The session activity timeline's static stories open with the list at its

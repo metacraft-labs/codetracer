@@ -209,6 +209,17 @@ proc markFacts(marks: seq[string]; p: AhPalette): string =
   " | mark " & marks.join(",") &
     (if marks[0] == p.markOf(saFailed).colour: " (failed)" else: "")
 
+proc drawnMenuFacts[N](view: N; kinds: openArray[string]): seq[string] =
+  ## The items of each open dropdown of `kinds` in a GPUI or terminal
+  ## drawing, menu by menu: `menu <kind> |` then the item's pie (CTF-P1d:
+  ## its role and share, in place of the old status mark).
+  mixin all, attr
+  for kind in kinds:
+    for m in view.all("menu"):
+      if m.attr("menu") != kind: continue
+      for item in m.all("menu-item"):
+        result.add "menu " & kind & item.drawnPieFacts
+
 proc activeMark(active: string): string = (if active == "true": " active" else: "")
 
 proc stateMark(label: string): string =
@@ -240,6 +251,7 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
     # unknown share), none when nothing hidden waits or failed.
     for o in view.all("overflow"):
       result.add "+N " & o.attr("overflow") & o.drawnPieFacts
+    result.add drawnMenuFacts(view, ["overflow"])
   of "agent-harbor-session-list":
     result.add "summary " & view.fact("summary")
     for g in view.all("folded"):
@@ -260,6 +272,7 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
       result.add "recordings +" & m.attr("recordings-hidden") & " [" &
                  m.attr("recordings-hidden-severity") & "]"
     for e in view.all("elsewhere"): result.add "elsewhere " & e.attr("elsewhere")
+    result.add drawnMenuFacts(view, ["overflow", "elsewhere"])
     for i in view.all("inbox"): result.add "inbox " & i.attr("inbox")
   of "agent-harbor-initiatives":
     result.add "summary " & view.fact("summary")
@@ -372,6 +385,10 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
                  (if t.hasClass("active"): " active" else: "")
     for o in view.byClass("ah-tab-overflow-count"):
       result.add "+N " & o.textContent.strip(chars = {'+'}) & o.pieFacts
+    # The strip builds its menu closed too; it is drawn on `overflow-open`.
+    for strip in view.byClass("overflow-open"):
+      for m in strip.byClass("session-tab-overflow-menu"):
+        for item in m.byClass("ah-tab-overflow-item"): result.add "menu overflow" & item.pieFacts
   of "agent-harbor-session-list":
     result.add "summary " & view.textOf("ah-session-list-summary")
     for g in view.byClass("ah-session-group-header"):
@@ -402,6 +419,9 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
       result.add "recordings " & m.textContent & " [" &
                  (if severity.len > 0: severity else: "none") & "]"
     for e in view.byClass("ah-elsewhere-count"): result.add "elsewhere " & e.textContent
+    for kind in ["overflow", "elsewhere"]:
+      for m in view.byClass("ah-" & kind & "-menu"):
+        for item in m.byClass("ah-tab-overflow-item"): result.add "menu " & kind & item.pieFacts
     for i in view.byClass("ah-inbox-position"): result.add "inbox " & i.textContent
   of "agent-harbor-initiatives":
     result.add "summary " & view.textOf("ah-fleet-summary")

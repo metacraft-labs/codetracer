@@ -159,24 +159,27 @@ proc renderOverflowTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto =
   let key = if tab.kind == stkInitiative: initiativeKey(tab.id) else: sessionKey(tab.id)
   let cls = if tab.kind == stkInitiative: stateClass(tab.state)
             else: "ah-att-" & $tab.session.attention
-  ui(r):
+  # The item's pie says its state and share; an initiative's `n/m` is in the
+  # item's tooltip (`StripTab.tooltip`), no longer on the item.
+  var pieHost: typeof(r.createElement("span"))
+  let node = ui(r):
     tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item " & cls,
          title = tab.tooltip, onclick = proc() = discard vm.activate(key)):
-      span(class = "ah-tab-mark"):
+      span(ref = pieHost, class = "ah-menu-pie"):
         discard
       span(`data-ah-cut` = "line", class = "ah-tab-overflow-title"):
         text tab.title
-      if tab.progressText.len > 0:
-        span(class = "ah-tab-progress"):
-          text tab.progressText
+  r.appendRendered(pieHost, menuPie(r, tab.pie, tab.active))
+  node
 
 proc renderElsewhereItem[R](r: R; vm: InitiativeTabStripVM; entry: ElsewhereSession): auto =
   let id = entry.item.id
-  ui(r):
+  var pieHost: typeof(r.createElement("span"))
+  let node = ui(r):
     tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item ah-att-" &
                  $entry.item.attention,
          title = entry.item.tooltip, onclick = proc() = discard vm.openSession(id)):
-      span(class = "ah-tab-mark"):
+      span(ref = pieHost, class = "ah-menu-pie"):
         discard
       span(`data-ah-cut` = "line", class = "ah-tab-overflow-title"):
         text entry.item.title
@@ -192,6 +195,9 @@ proc renderElsewhereItem[R](r: R; vm: InitiativeTabStripVM; entry: ElsewhereSess
       if entry.item.originShort.len > 0:
         span(class = "ah-tab-origin", title = "started from " & entry.item.originLabel):
           text entry.item.originShort
+  # The session's pie, on the menu's ground (no item of this menu is active).
+  r.appendRendered(pieHost, menuPie(r, entry.item.pie, false))
+  node
 
 proc renderInbox[R](r: R; vm: InitiativeTabStripVM): auto =
   ## Previous / Next session and auto-switch; a compact bar drops the

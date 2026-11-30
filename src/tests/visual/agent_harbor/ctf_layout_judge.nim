@@ -178,8 +178,10 @@ type
       ## GPUI's capture says it folded the launch form at the sidebar
       ## size, and the fold is not the accepted one (`launchFoldOf`).
     vInk = "ink"
-      ## A `+N` chip's pie, read off the frame, is not drawn in the inks
-      ## of the fill the frame shows under it (`chipPieInkProblems`).
+      ## A `+N` chip's or a dropdown item's pie, read off the frame, is not
+      ## drawn in the inks of the fill the frame shows under it
+      ## (`chipPieInkProblems`, `menuPieInkProblems`), or a dropdown item
+      ## draws no pie.
 
   RegionDelta* = object
     name*: string
@@ -206,6 +208,10 @@ type
     foldExempt*: seq[string]
       ## The regions the fold left out of the comparison, each with why
       ## (`foldedWebRegions`).
+    chipPies*, menuPies*: int
+      ## How many `+N` chip pies and dropdown item pies the judge read off
+      ## the frame (`compareChipPies`, `compareMenuPies`): the suites' floors,
+      ## so a run whose pies went away cannot pass by measuring none.
 
 # ---------------------------------------------------------------------------
 # Reading the captures
@@ -1005,7 +1011,8 @@ proc chromaOf(hex: string): int =
     hi = max(hi, v)
   hi - lo
 
-proc chipPieInkProblems*(frame: Frame; chip: Rect; theme: string; what: string): seq[string] =
+proc chipPieInkProblems*(frame: Frame; chip: Rect; theme: string; what: string;
+                         measured: var int): seq[string] =
   ## A `+N` chip's pie as the frame shows it (CTF-P1d), against the fill the
   ## frame shows under it, not against what the view meant to draw on:
   ##
@@ -1015,12 +1022,12 @@ proc chipPieInkProblems*(frame: Frame; chip: Rect; theme: string; what: string):
   ##   role's hue (`ChipPieChroma`); a chip with none (it hides nothing that
   ##   waits or failed, so it draws no pie) is not this check's;
   ## - its full ink is the pixel at the centre of that box, inside the
-  ##   unknown shape's dot (D1: a quarter of the diameter, on whole pixels);
+  ##   unknown shape's dot (a quarter of the diameter, on whole pixels);
   ## - the fill must be one of the pie's grounds in the capture's theme
   ##   (`PieGround`, to `FillTolerance`), the ink must be the warning or the
-  ##   error role's ink on that ground (`pieInks`), and it must hold the D10
-  ##   floor, `PieInkFloor`, against the fill. Each failure names the
-  ##   colours and the measured ratio.
+  ##   error role's ink on that ground (`pieInks`), and it must hold the
+  ##   3.3:1 ink floor, `PieInkFloor`, against the fill. Each failure names
+  ##   the colours and the measured ratio.
   let p = ahPalette(if theme == "light": dmLight else: dmDark)
   let (fx, fy) = fillSample(chip)
   if fx < 0 or fy < 0 or fx >= frame.width or fy >= frame.height: return
@@ -1042,6 +1049,7 @@ proc chipPieInkProblems*(frame: Frame; chip: Rect; theme: string; what: string):
       hued = true
       bx0 = min(bx0, x); bx1 = max(bx1, x); by0 = min(by0, y); by1 = max(by1, y)
   if not hued: return
+  inc measured
   let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1)
   if bw != PieTabPx or bh != PieTabPx:
     return @[what & "'s pie is drawn " & $bw & "x" & $bh & "px, not " & $PieTabPx &
@@ -1071,7 +1079,110 @@ proc compareChipPies(gpuiDoc: JsonNode; gpui: RegionSet; frame: Frame;
   let theme = gpuiDoc{"theme"}.getStr
   for name in ChipRegions:
     if name notin gpui: continue
-    for problem in chipPieInkProblems(frame, gpui[name], theme, "region " & name):
+    for problem in chipPieInkProblems(frame, gpui[name], theme, "region " & name,
+                                      judgement.chipPies):
+      if judgement.verdict == vPass: judgement.verdict = vInk
+      judgement.problems.add problem
+
+const
+  MenuItemRegions* = ["menu-item-first", "menu-item-last"]
+    ## The dropdown items whose pie is read off the frame (any open menu's:
+    ## the strips' `+N` menus, the sessions-elsewhere menu).
+  MenuItemPadPx* = 10
+    ## A dropdown item's left padding (`.session-tab-overflow-item`, `padding:
+    ## 0 0.625rem`; `ah_session_views.MenuItemPadPx`): its pie starts this far
+    ## in, and its title 8px or more past the pie.
+  MenuInkTolerance* = 12
+    ## How far, per channel, the pie's most contrasting pixel may stand from
+    ## the role's ink: a pie with no share known draws its dot in the full
+    ## ink, a known share its wedge, but a pie at 0 % only its 1px ring,
+    ## whose pixels the rasteriser blends a little toward the fill (Light's
+    ## success ring at 0 % on the window: `#1b9e4b` for the ink `#159b46`).
+  MenuRingFloor* = 3.0
+    ## The least contrast the drawn pixel itself must hold against the
+    ## fill: WCAG 2.2 SC 1.4.11's 3:1 for a graphical object
+    ## (https://www.w3.org/TR/WCAG22/#non-text-contrast). The ink it is
+    ## drawn in holds `PieInkFloor`; its 1px ring, blended toward the fill,
+    ## measures a little under that (3.22:1 for that ring) and is held here.
+
+proc menuPieInkProblems*(frame: Frame; item: Rect; theme: string; what: string;
+                         measured: var int): seq[string] =
+  ## A dropdown item's pie as the frame shows it (CTF-P1d), against the fill
+  ## the frame shows under the item, not against what the view meant to draw
+  ## on:
+  ##
+  ## - the fill is the item's own pixel in its right padding (`fillSample`);
+  ## - the pie is the box of the pixels that differ from the fill in the
+  ##   item's first `MenuItemPadPx + PieTabPx` pixels and a pixel either
+  ##   side, left of its title; every item draws one, `PieTabPx` across;
+  ## - its ink is the pixel of that box farthest in contrast from the fill;
+  ## - the fill must be one of the pie's grounds in the capture's theme
+  ##   (`PieGround`, to `FillTolerance`), the pixel one of that ground's
+  ##   role inks (`pieInks`, to `MenuInkTolerance`; the item's own role is
+  ##   the cover tests'), that ink must hold the 3.3:1 ink floor,
+  ##   `PieInkFloor`, against the fill, and the pixel itself
+  ##   `MenuRingFloor`. Each failure names the colours and the measured
+  ##   ratios.
+  let p = ahPalette(if theme == "light": dmLight else: dmDark)
+  let (fx, fy) = fillSample(item)
+  if fx < 0 or fy < 0 or fx >= frame.width or fy >= frame.height: return
+  let fill = hexOf(frame, fx, fy)
+  let x0 = max(0, int(floor(item.x)) + MenuItemPadPx - 1)
+  let x1 = min(frame.width, int(floor(item.x)) + MenuItemPadPx + PieTabPx + 1)
+  let y0 = max(0, int(floor(item.y)))
+  let y1 = min(frame.height, int(ceil(item.y + item.h)))
+  var bx0, by0 = high(int)
+  var bx1, by1 = -1
+  var ink = ""
+  var best = 0.0
+  for y in y0 ..< y1:
+    for x in x0 ..< x1:
+      let c = hexOf(frame, x, y)
+      if channelsApart(c, fill) <= FillTolerance: continue
+      bx0 = min(bx0, x); bx1 = max(bx1, x); by0 = min(by0, y); by1 = max(by1, y)
+      let ratio = inkContrast(c, fill)
+      if ratio > best: (best, ink) = (ratio, c)
+  if bx1 < 0:
+    return @[what & " draws no pie on its fill " & fill]
+  inc measured
+  let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1)
+  if bw != PieTabPx or bh != PieTabPx:
+    result.add what & "'s pie is drawn " & $bw & "x" & $bh & "px, not " & $PieTabPx &
+               "px across"
+  let r = formatFloat(best, ffDecimal, 2)
+  var grounds: seq[PieGround]
+  for g in PieGround:
+    if channelsApart(p.pieGroundColour(g), fill) <= FillTolerance: grounds.add g
+  if grounds.len == 0:
+    result.add what & "'s pie sits on " & fill & ", none of the pie's grounds in " &
+      theme & " (its ink " & ink & " is " & r & ":1 there)"
+  else:
+    var inks: seq[string]
+    for g in grounds:
+      for role in PieRole: inks.add p.pieInks(role, g).wedge
+    var nearest = ""
+    for i in inks:
+      if channelsApart(i, ink) <= MenuInkTolerance and
+         (nearest.len == 0 or channelsApart(i, ink) < channelsApart(nearest, ink)):
+        nearest = i
+    if nearest.len == 0:
+      result.add what & "'s pie is drawn in " & ink & " on " & fill & " (" & $grounds[0] &
+        "), not in any of that ground's role inks " & inks.join(" / ") & "; " & r & ":1"
+    elif inkContrast(nearest, fill) < PieInkFloor:
+      result.add what & "'s pie ink " & nearest & " is " &
+        formatFloat(inkContrast(nearest, fill), ffDecimal, 2) & ":1 on the fill under it, " &
+        fill & ", under the " & $PieInkFloor & ":1 floor"
+  if best < MenuRingFloor:
+    result.add what & "'s pie is drawn " & r & ":1 at most on the fill under it, " & fill &
+      " (" & ink & "), under the " & $MenuRingFloor & ":1 floor"
+
+proc compareMenuPies(gpuiDoc: JsonNode; gpui: RegionSet; frame: Frame;
+                     judgement: var CaptureJudgement) =
+  let theme = gpuiDoc{"theme"}.getStr
+  for name in MenuItemRegions:
+    if name notin gpui: continue
+    for problem in menuPieInkProblems(frame, gpui[name], theme, "region " & name,
+                                      judgement.menuPies):
       if judgement.verdict == vPass: judgement.verdict = vInk
       judgement.problems.add problem
 
@@ -1171,6 +1282,7 @@ proc judgeCapture*(id: string; dir: string; webCapture: JsonNode;
   compareHangs(regionsOf(webRegions), gpuiRegions, vw, result)
   compareElision(webRegions, gpuiDoc["regions"], result)
   compareChipPies(gpuiDoc, gpui, frame, result)
+  compareMenuPies(gpuiDoc, gpui, frame, result)
   for problem in drawnCutProblems(gpuiDoc):
     if result.verdict == vPass: result.verdict = vCut
     result.problems.add problem

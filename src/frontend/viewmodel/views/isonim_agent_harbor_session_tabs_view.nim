@@ -118,18 +118,23 @@ proc renderTab[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallbacks;
 
 proc renderOverflowItem[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallbacks;
                            tab: SessionItem): auto =
+  ## One item of the `+N` menu: the session's pie (`menuPie`: on the menu's
+  ## ground, or the active item's), its title and its origin.
   let id = tab.id
-  ui(r):
+  var pieHost: typeof(r.createElement("span"))
+  let node = ui(r):
     tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item " &
                  attentionClass(tab.attention) & (if tab.active: " active" else: ""),
          title = tab.tooltip, onclick = proc() = vm.invokeActivate(cb, id)):
-      span(class = "ah-tab-mark"):
+      span(ref = pieHost, class = "ah-menu-pie"):
         discard
       span(`data-ah-cut` = "line", class = "ah-tab-overflow-title"):
         text tab.title
       if tab.originShort.len > 0:
         span(class = "ah-tab-origin", title = "started from " & tab.originLabel):
           text tab.originShort
+  r.appendRendered(pieHost, menuPie(r, tab.pie, tab.active))
+  node
 
 proc stripClass(vm: SessionTabStripVM; overflow: bool): string =
   result = AgentHarborTabStripClass

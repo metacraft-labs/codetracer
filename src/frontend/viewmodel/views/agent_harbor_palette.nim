@@ -422,6 +422,18 @@ proc chipPieGround*(p: AhPalette; open: bool): PieGround =
   elif p.mode == dmDark: pgBand
   else: pgActiveTab
 
+proc menuItemPieGround*(active: bool): PieGround =
+  ## The ground a dropdown item's pie (the strips' `+N` menus, the
+  ## sessions-elsewhere menu) takes its inks for on the web and in GPUI: the
+  ## fill drawn under it. A dropdown is the window's own surface
+  ## (`dropdown-surface-chrome()`, `colors-ui-surface-primary-default`; GPUI's
+  ## `drawMenu`), not the card, so an item's pie sits on the window; the
+  ## active item is drawn in its tab's colours (`.session-tab-overflow-item
+  ## .active`: `by-mode(#3c3c3c, colors-ui-surface-primary-tertiary)`), the
+  ## active tab's ground. A hovered item keeps its resting ground's inks. The
+  ## terminal resolves the inks for the cell the item is drawn on.
+  if active: pgActiveTab else: pgWindow
+
 const OpenChipPieGround* = "open-chip"
   ## The web's ground class for the open `+N` chip's pie
   ## (`ah-pie-on-open-chip`): a ground that is another `PieGround` in each

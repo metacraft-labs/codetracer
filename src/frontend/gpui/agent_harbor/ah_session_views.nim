@@ -297,9 +297,9 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
 
 proc menuItemWidth*(title: string; trailing: seq[string]; tabular = false): int =
   ## The width a dropdown takes for one item set on one line: the menu's own
-  ## padding and border, the item's padding, its mark, title and quieter
+  ## padding and border, the item's padding, its pie, title and quieter
   ## words, 8px apart (`tabular`: the words in tabular figures).
-  result = 2 * 4 + 2 + 2 * MenuItemPadPx + MarkPx + 8 + textPx(title, MenuItemTextPx)
+  result = 2 * 4 + 2 + 2 * MenuItemPadPx + PieTabPx + 8 + textPx(title, MenuItemTextPx)
   for word in trailing: result += 8 + textPx(word, CaptionPx, tabular)
 
 func hangMenuLeft*(chipRight, menuW, widthPx: int): int =
@@ -321,15 +321,16 @@ proc drawMenu*(r: GpuiRenderer; p: AhPalette; top, left, width: int;
     ("rounded", $ControlRadiusPx & "px")])
   r.tag(result, "menu", kind)
 
-proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; markStyle: MarkStyle;
+proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; pie: ProgressPie;
                    title, key: string; active: bool;
                    trailing: openArray[(string, string)] = [];
                    onClick: proc() = nil; twoLines = false;
                    tabular = false): GpuiElement =
-  ## One item of a dropdown: a mark, a title, then quieter facts -- on the
+  ## One item of a dropdown: its progress pie (the tab size, in the inks of
+  ## the fill under the item, `menuItemPieGround`: the menu's, the window's
+  ## surface, or the active item's), a title, then quieter facts -- on the
   ## title's line, or `twoLines`, under it (a stacked bar's full-width
-  ## menu, 4px by 10px in). `tabular`: the facts in tabular figures (an
-  ## initiative's `n/m`, `.ah-tab-progress`).
+  ## menu, 4px by 10px in). `tabular`: the facts in tabular figures.
   result = r.box(pairs = [("height", (if twoLines: "49" else: $MenuItemPx) & "px"),
                           ("items", "center"),
                           ("gap", "8px"), ("padding-left", $MenuItemPadPx & "px"),
@@ -337,7 +338,8 @@ proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; markStyle: MarkStyle;
                           ("flex-shrink", "0"), ("cursor", cursorOf(hkControl))])
   if active: r.setStyle(result, "background", p.activeTab)
   r.tag(result, "menu-item", key)
-  r.appendChild(result, r.mark(markStyle))
+  r.appendChild(result, r.drawPie(p, pie, p.pieGroundColour(menuItemPieGround(active)),
+                                  PieTabPx))
   let titleEl = r.text(title, MenuItemTextPx,
                        if active: p.activeTabText else: p.textBody,
                        pairs = [("flex-grow", "1")])
@@ -468,7 +470,7 @@ proc drawSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;
       var trailing: seq[(string, string)]
       if tabs[i].originShort.len > 0: trailing.add (tabs[i].originShort, p.textCaption)
       let target = vm
-      r.appendChild(menu, r.drawMenuItem(p, p.markOf(tabs[i].attention), tabs[i].title,
+      r.appendChild(menu, r.drawMenuItem(p, tabs[i].pie, tabs[i].title,
                                          id, tabs[i].active, trailing,
                                          proc() = discard target.activate(id)))
     r.appendChild(host, menu)

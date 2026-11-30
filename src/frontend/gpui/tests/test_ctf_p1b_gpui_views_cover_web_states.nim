@@ -231,8 +231,8 @@ proc chipPieProblems(view: GpuiElement; h: HiddenSummary; open: bool; p: AhPalet
   # the view's choice (`chipPieGround`): no fill at rest, so the window;
   # the tertiary surface while its menu is open (`.overflow-open
   # .ah-tab-overflow-count`). The pie's inks must be those of the pie's
-  # ground that IS that fill, at the D10 floor against it. The frame's
-  # pixels are held to the same in the layout check
+  # ground that IS that fill, at the 3.3:1 ink floor (`PieInkFloor`) against
+  # it. The frame's pixels are held to the same in the layout check
   # (`ctf_layout_judge.chipPieInkProblems`).
   let fill = if open: p.tertiary else: p.ground
   var ground = -1
@@ -254,6 +254,49 @@ proc chipPieProblems(view: GpuiElement; h: HiddenSummary; open: bool; p: AhPalet
     result.expect("chip pie shape at " & at, pies[0].attr("pie-shape"), $psUnknown)
     result.expect("chip pie name at " & at, getAttribute(pies[0], "aria-label"),
                   chipTitle(h, "tab", "tabs"))
+
+type MenuPieCount = object
+  ## The dropdown items that drew their one pie, per menu, and how many of
+  ## them were the active item: the suite's floor, so a run whose items lost
+  ## their pies fails it as well as each item's own check.
+  strip, bar, elsewhere, active: int
+
+var menuPies: MenuPieCount
+
+proc menuPieProblems(item: GpuiElement; pie: ProgressPie; active: bool; p: AhPalette;
+                     at: string): seq[string] =
+  ## A dropdown item (CTF-P1d: the strips' `+N` menus, the sessions-elsewhere
+  ## menu): one pie, its role, share and words the viewmodel's (`pie`), in
+  ## the inks of the pie ground that is the fill drawn under the item, at the
+  ## 3.3:1 ink floor (`PieInkFloor`) against it; no `n/m` or `%` in the
+  ## item's words; never the old status mark.
+  if item.all("mark").len > 0:
+    result.add at & " still draws a status mark"
+  if saysShare(item.drawnText):
+    result.add at & " prints a count or a share: " & item.drawnText
+  # The fill under the item, written out here rather than read from the
+  # view's choice (`menuItemPieGround`): the dropdown is the window's own
+  # surface (`dropdown-surface-chrome()`, surface-primary-default), and the
+  # active item is drawn in its tab's colours (`.session-tab-overflow-item
+  # .active`). The frame's pixels are held to the same in the layout check
+  # (`ctf_layout_judge.menuPieInkProblems`).
+  let fill = if active: p.activeTab else: p.ground
+  var ground = -1
+  for g in PieGround:
+    if p.pieGroundColour(g) == fill:
+      ground = ord(g)
+      break
+  if ground < 0:
+    result.add at & "'s fill " & fill & " is none of the pie's grounds"
+  result.add pieProblems(item, pie, fill, p, at)
+  let pies = item.all("pie")
+  if pies.len == 1:
+    let ratio = contrastRatio(pies[0].attr("pie-wedge"), fill)
+    if ratio < PieInkFloor:
+      result.add at & "'s pie ink " & pies[0].attr("pie-wedge") & " is " &
+                 formatFloat(ratio, ffDecimal, 2) & ":1 on its fill " & fill &
+                 ", under the " & $PieInkFloor & ":1 floor"
+  if active: inc menuPies.active
 
 proc checkSessionTabs(view: GpuiElement; vm: SessionTabStripVM; mode = dmDark): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
@@ -314,6 +357,13 @@ proc checkSessionTabs(view: GpuiElement; vm: SessionTabStripVM; mode = dmDark): 
   if vm.overflowOpen.val:
     for i in overflow: wantedMenu.add tabs[i].id
   result.expect("overflow menu", menuItems, wantedMenu)
+  # Each menu item's pie, read from its session.
+  if menu != nil:
+    for item in menu.all("menu-item"):
+      for t in tabs:
+        if t.id == item.attr("menu-item"):
+          if item.all("pie").len == 1: inc menuPies.strip
+          result.add menuPieProblems(item, t.pie, t.active, p, "menu item " & t.shortId)
 
 proc checkSessionList(view: GpuiElement; vm: SessionTabStripVM): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
@@ -393,6 +443,26 @@ proc checkInitiativeTabs(view: GpuiElement; vm: InitiativeTabStripVM; mode = dmD
   if layout.overflow.len > 0:
     result.add chipPieProblems(view, hiddenBarTabs(tabs, layout.overflow),
                                vm.overflowOpen.val, p, "the bar's +N")
+  # The `+N` menu: the hidden tabs, each with its pie, read from its
+  # initiative or session, and its `n/m` only in its tooltip.
+  var barMenu: seq[string]
+  var wantedBarMenu: seq[string]
+  if vm.overflowOpen.val:
+    for i in layout.overflow:
+      wantedBarMenu.add(if tabs[i].kind == stkInitiative: initiativeKey(tabs[i].id)
+                        else: sessionKey(tabs[i].id))
+  for m in view.all("menu"):
+    if m.attr("menu") != "overflow": continue
+    for item in m.all("menu-item"):
+      barMenu.add item.attr("menu-item")
+      for t in tabs:
+        let key = if t.kind == stkInitiative: initiativeKey(t.id) else: sessionKey(t.id)
+        if key == item.attr("menu-item"):
+          if item.all("pie").len == 1: inc menuPies.bar
+          result.add menuPieProblems(item, t.pie, t.active, p, "bar menu item " & t.title)
+          result.expect("bar menu item's tooltip at " & t.title, item.attr("tooltip"),
+                        t.tooltip)
+  result.expect("+N menu", barMenu, wantedBarMenu)
   # The active initiative's recording switcher.
   var wantedNumbers: seq[string]
   var wantedHidden, wantedHiddenStatus: seq[string]
@@ -432,7 +502,15 @@ proc checkInitiativeTabs(view: GpuiElement; vm: InitiativeTabStripVM; mode = dmD
                 if vm.elsewhereCount > 0: @[$vm.elsewhereCount] else: @[])
   var elsewhereMenu: seq[string]
   for m in view.all("menu"):
-    if m.attr("menu") == "elsewhere": elsewhereMenu = m.values("menu-item")
+    if m.attr("menu") == "elsewhere":
+      elsewhereMenu = m.values("menu-item")
+      # Each item's pie, read from its session (no item here is active).
+      for item in m.all("menu-item"):
+        for e in vm.elsewhere:
+          if e.item.id == item.attr("menu-item"):
+            if item.all("pie").len == 1: inc menuPies.elsewhere
+            result.add menuPieProblems(item, e.item.pie, false, p,
+                                       "elsewhere item " & e.item.shortId)
   var wantedElsewhere: seq[string]
   if vm.elsewhereOpen.val:
     for e in vm.elsewhere: wantedElsewhere.add e.item.id
@@ -1125,6 +1203,12 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
     # `+N` chips were compared with a pie and without one.
     echo "  +N chips compared: ", chipPies, " with a pie, ", chipsBare, " without"
     ck chipPies > 0 and chipsBare > 0
+    # Every dropdown drew pies: a story set whose menus closed, or whose items
+    # lost their pies, cannot pass by comparing none.
+    echo "  menu item pies compared: ", menuPies.strip, " in the strip's +N menu, ",
+         menuPies.bar, " in the bar's, ", menuPies.elsewhere, " in the elsewhere menu (",
+         menuPies.active, " active)"
+    ck menuPies.strip > 0 and menuPies.bar > 0 and menuPies.elsewhere > 0
     echo "  rendered ", rendered, " story renderings (", section.stories.len,
       " stories × ", Sizes.len, " sizes × ", Modes.len, " modes)"
 
@@ -1383,4 +1467,4 @@ suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
 
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 75
+    check countedAssertions == 76

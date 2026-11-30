@@ -154,7 +154,7 @@ proc drawMenu*(c: var AhCanvas; parent: AhNode; row, col, width, height: int;
 
 const
   MenuInset* = 1
-    ## The cells a menu keeps clear at each side (its mark sits after one).
+    ## The cells a menu keeps clear at each side (its pie sits after one).
   MenuOriginGap* = 2
     ## The cells a menu item keeps clear before its right-hand column, so a
     ## cut title's "…" never touches the origin.
@@ -165,18 +165,19 @@ proc trailingCells*(trailing: openArray[(string, string)]): int =
   result = max(0, result - 1)
 
 proc drawMenuItem*(c: var AhCanvas; menu: AhNode; row, col, width: int;
-                   m: MarkStyle; title, key: string; active: bool;
+                   pie: ProgressPie; title, key: string; active: bool;
                    trailing: openArray[(string, string)] = [];
                    onClick: proc() = nil; trailColumn = -1): AhNode =
-  ## One line of a dropdown: a mark, the title, then quieter facts at its
-  ## end, right-aligned in a column `trailColumn` cells wide (the menu's
-  ## widest; this item's own by default) that ends one cell in from the
-  ## menu's edge, with `MenuOriginGap` cells between it and the title.
+  ## One line of a dropdown: the item's progress pie, the title, then
+  ## quieter facts at its end, right-aligned in a column `trailColumn` cells
+  ## wide (the menu's widest; this item's own by default) that ends one cell
+  ## in from the menu's edge, with `MenuOriginGap` cells between it and the
+  ## title.
   result = c.node(menu, row, col, width, 1, [("menu-item", key), ("active", $active)])
   if active: c.fill(row, col, width, 1, c.p.activeTab)
-  # The mark readable on the item's own ground (the menu's, or the active
-  # item's; `markOn`).
-  discard c.mark(result, row, col + 1, c.p.markOn(m, c.bgAt(row, col + 1)))
+  # The pie in the inks of the cell it is drawn on: the menu's ground, or
+  # the active item's fill.
+  discard c.pie(result, row, col + 1, pie, c.bgAt(row, col + 1))
   let tail = trailingCells(trailing)
   let column = max(tail, trailColumn)
   let columnAt = col + width - MenuInset - column
@@ -387,7 +388,7 @@ proc drawSessionTabStrip*(c: var AhCanvas; vm: SessionTabStripVM; row, col, widt
       var trailing: seq[(string, string)]
       if tabs[i].originShort.len > 0: trailing.add (tabs[i].originShort, c.p.textCaption)
       discard c.drawMenuItem(menu, lastRow + 2 + k, menuCol, menuW,
-                             c.p.markOf(tabs[i].attention), tabs[i].title, id,
+                             tabs[i].pie, tabs[i].title, id,
                              tabs[i].active, trailing, proc() = discard target.activate(id),
                              trailColumn = column)
 

@@ -115,7 +115,7 @@ from ../../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 178
+const ExpectedAssertions = 179
 
 const CountsLeast = 8
   ## The least room a tree node's counts give up to before its title is
@@ -600,7 +600,7 @@ proc chipPieProblems(m: AhTuiMount; view: AhNode; h: HiddenSummary; at: string):
     # Against the ground the screen shows under the pie, not the one the
     # view meant: the cell's background must be one of the pie's grounds,
     # the glyph's ink that ground's ink for the role (`pieInks`), at the
-    # D10 floor or more.
+    # 3.3:1 ink floor (`PieInkFloor`) or more.
     let d = pies[0]
     if d.row < m.canvas.rows:
       let look = styleAt(m.canvas.grid, d.row, d.col)
@@ -620,6 +620,52 @@ proc chipPieProblems(m: AhTuiMount; view: AhNode; h: HiddenSummary; at: string):
       if ratio < PieInkFloor:
         result.add at & "'s pie ink " & look.fg & " is " & formatFloat(ratio, ffDecimal, 2) &
                    ":1 on its cell's ground " & look.bg & ", under the " & $PieInkFloor & ":1 floor"
+
+type MenuPieCount = object
+  ## The dropdown items that drew their one pie, per menu, how many were the
+  ## active item, and the fills measured under them: the suite's floor, so a
+  ## run whose items lost their pies fails it as well as each item's own
+  ## check.
+  strip, bar, elsewhere, active: int
+  fills: seq[string]
+
+var menuPies: MenuPieCount
+
+proc menuPieProblems(m: AhTuiMount; item: AhNode; pie: ProgressPie; at: string): seq[string] =
+  ## A dropdown item (CTF-P1d: the strips' `+N` menus, the sessions-elsewhere
+  ## menu): one pie, its role, share and words the viewmodel's (`pie`); no
+  ## `n/m` or `%` among the item's cells; never the old status mark; and the
+  ## pie's glyph, against the ground the screen shows under it rather than
+  ## the one the view meant: where that cell's background is one of the
+  ## pie's grounds, the glyph's ink is that ground's ink for the role
+  ## (`pieInks`); on any other dropped ground (`dropGround`'s fallbacks), the
+  ## ink `pieInks` resolves for that colour; at the 3.3:1 ink floor
+  ## (`PieInkFloor`) or more either way.
+  if item.all("mark").len > 0:
+    result.add at & " still draws a status mark"
+  for r in item.row ..< min(m.canvas.rows, item.row + max(1, item.height)):
+    let words = cellsText(m.canvas.grid, r, item.col, item.width)
+    if saysShare(words): result.add at & " prints a count or a share: " & words.strip
+  result.add pieProblems(m, item, pie, at)
+  let pies = item.all("pie")
+  if pies.len == 1 and pies[0].row < m.canvas.rows:
+    let d = pies[0]
+    let look = styleAt(m.canvas.grid, d.row, d.col)
+    let p = ahPalette(m.mode)
+    var want = p.pieInks(pie.role, look.bg).wedge
+    var fill = look.bg
+    for g in PieGround:
+      if p.pieGroundColour(g) == look.bg:
+        want = p.pieInks(pie.role, g).wedge
+        fill = $g & " " & look.bg
+        break
+    if fill notin menuPies.fills: menuPies.fills.add fill
+    result.expect("menu pie ink on its cell's ground at " & at, look.fg, want)
+    let ratio = contrastRatio(look.fg, look.bg)
+    if ratio < PieInkFloor:
+      result.add at & "'s pie ink " & look.fg & " is " & formatFloat(ratio, ffDecimal, 2) &
+                 ":1 on its cell's ground " & look.bg & ", under the " & $PieInkFloor & ":1 floor"
+  if item.attr("active") == "true": inc menuPies.active
 
 proc checkSessionTabs(view: AhNode; vm: SessionTabStripVM; m: AhTuiMount): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
@@ -677,6 +723,13 @@ proc checkSessionTabs(view: AhNode; vm: SessionTabStripVM; m: AhTuiMount): seq[s
   if vm.overflowOpen.val:
     for i in overflow: wantedMenu.add tabs[i].id
   result.expect("overflow menu", menuItems, wantedMenu)
+  # Each menu item's pie, read from its session.
+  if menu != nil:
+    for item in menu.all("menu-item"):
+      for t in tabs:
+        if t.id == item.attr("menu-item"):
+          if item.all("pie").len == 1: inc menuPies.strip
+          result.add menuPieProblems(m, item, t.pie, "menu item " & t.shortId)
 
 proc checkSessionList(view: AhNode; vm: SessionTabStripVM): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
@@ -760,6 +813,25 @@ proc checkInitiativeTabs(view: AhNode; vm: InitiativeTabStripVM; m: AhTuiMount):
                 if layout.overflow.len > 0: @[severityOf(barFailed, barWaiting)] else: @[])
   if layout.overflow.len > 0:
     result.add chipPieProblems(m, view, hiddenBarTabs(tabs, layout.overflow), "the bar's +N")
+  # The `+N` menu: the hidden tabs, each with its pie, read from its
+  # initiative or session, and its `n/m` only in its tooltip.
+  var barMenu, wantedBarMenu: seq[string]
+  if vm.overflowOpen.val:
+    for i in layout.overflow:
+      wantedBarMenu.add(if tabs[i].kind == stkInitiative: initiativeKey(tabs[i].id)
+                        else: sessionKey(tabs[i].id))
+  for menu in view.all("menu"):
+    if menu.attr("menu") != "overflow": continue
+    for item in menu.all("menu-item"):
+      barMenu.add item.attr("menu-item")
+      for t in tabs:
+        let key = if t.kind == stkInitiative: initiativeKey(t.id) else: sessionKey(t.id)
+        if key == item.attr("menu-item"):
+          if item.all("pie").len == 1: inc menuPies.bar
+          result.add menuPieProblems(m, item, t.pie, "bar menu item " & t.title)
+          result.expect("bar menu item's tooltip at " & t.title, item.attr("tooltip"),
+                        t.tooltip)
+  result.expect("+N menu", barMenu, wantedBarMenu)
   var wantedNumbers, wantedHidden, wantedHiddenStatus: seq[string]
   for t in tabs:
     if t.active and t.kind == stkInitiative:
@@ -794,8 +866,15 @@ proc checkInitiativeTabs(view: AhNode; vm: InitiativeTabStripVM; m: AhTuiMount):
   result.expect("elsewhere badge", view.values("elsewhere"),
                 if vm.elsewhereCount > 0: @[$vm.elsewhereCount] else: @[])
   var elsewhereMenu: seq[string]
-  for m in view.all("menu"):
-    if m.attr("menu") == "elsewhere": elsewhereMenu = m.values("menu-item")
+  for menu in view.all("menu"):
+    if menu.attr("menu") == "elsewhere":
+      elsewhereMenu = menu.values("menu-item")
+      # Each item's pie, read from its session.
+      for item in menu.all("menu-item"):
+        for e in vm.elsewhere:
+          if e.item.id == item.attr("menu-item"):
+            if item.all("pie").len == 1: inc menuPies.elsewhere
+            result.add menuPieProblems(m, item, e.item.pie, "elsewhere item " & e.item.shortId)
   var wantedElsewhere: seq[string]
   if vm.elsewhereOpen.val:
     for e in vm.elsewhere: wantedElsewhere.add e.item.id
@@ -1834,6 +1913,12 @@ suite "CTF-P1b: every Agent Harbor story has a terminal rendering":
     # `+N` chips were compared with a pie and without one.
     echo "  +N chips compared: ", chipPies, " with a pie, ", chipsBare, " without"
     ck chipPies > 0 and chipsBare > 0
+    # Every dropdown drew pies: a story set whose menus closed, or whose items
+    # lost their pies, cannot pass by comparing none.
+    echo "  menu item pies compared: ", menuPies.strip, " in the strip's +N menu, ",
+         menuPies.bar, " in the bar's, ", menuPies.elsewhere, " in the elsewhere menu (",
+         menuPies.active, " active); fills under them: ", menuPies.fills.join(", ")
+    ck menuPies.strip > 0 and menuPies.bar > 0 and menuPies.elsewhere > 0
     echo "  rendered ", rendered, " story renderings on a terminal (",
       section.stories.len, " stories at their sizes × ", Modes.len, " modes)"
 

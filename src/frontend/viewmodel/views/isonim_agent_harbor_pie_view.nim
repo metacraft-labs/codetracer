@@ -20,7 +20,8 @@
 ##
 ## The panels, tabs and lines that draw a pie take it from here: the
 ## fleet's rows (`isonim_agent_harbor_fleet_view`), the tabs of both
-## strips (`tabPie`) and their `+N` chips (`chipPieIndicator`).
+## strips (`tabPie`), their `+N` chips (`chipPieIndicator`) and the items
+## of their dropdowns (`menuPie`).
 
 import std/strutils
 when defined(js):
@@ -89,6 +90,14 @@ proc tabPie*[R](r: R; pie: ProgressPie; active: bool): auto =
   ## A tab's pie: `PieTabPx` across, on its tab's ground (`tabPieGround`).
   mixin createElement
   pieIndicator[R, typeof(r.createElement("span"))](r, pie, tabPieGround(active), PieTabPx)
+
+proc menuPie*[R](r: R; pie: ProgressPie; active: bool): auto =
+  ## A dropdown item's pie (the `+N` menus', the sessions-elsewhere menu's):
+  ## `PieTabPx` across, with the inks of the fill under the item
+  ## (`menuItemPieGround`): the menu's, which is the window's surface, or
+  ## the active item's, the active tab's.
+  mixin createElement
+  pieIndicator[R, typeof(r.createElement("span"))](r, pie, menuItemPieGround(active), PieTabPx)
 
 proc chipPieIndicator*[R](r: R; pie: ProgressPie; open: bool): auto =
   ## A `+N` chip's pie (`agent_harbor_words.chipPie`): `PieTabPx` across,

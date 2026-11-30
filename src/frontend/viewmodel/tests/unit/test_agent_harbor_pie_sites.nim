@@ -21,8 +21,13 @@
 ## the pie of the most severe tab the chip hides (`chipPie`), the unknown
 ## shape with no wedge, named by the chip's own words (`chipTitle`), on
 ## the ground of the fill under the chip (the window at rest, the
-## generated per-theme `ah-pie-on-open-chip` while open), beside the count; no pie when nothing hidden waits or
-## failed, and no old mark (`ah-tab-mark`). The GPUI and terminal
+## generated per-theme `ah-pie-on-open-chip` while open), beside the
+## count; no pie when nothing hidden waits or failed, and no old mark
+## (`ah-tab-mark`); and the items of the dropdowns (the strips' `+N` menus,
+## the sessions-elsewhere menu): one pie each, the item's session's or
+## initiative's, on the menu's ground (the window's surface) or, for the
+## active item, the active tab's; no old mark, and no `n/m` or `%` among
+## an item's words (an initiative's `n/m` is in its tooltip). The GPUI and terminal
 ## hosts hold the same rules in their cover tests
 ## (`test_ctf_p1b_gpui_views_cover_web_states`,
 ## `test_ctf_p1b_tui_views_cover_web_states`).
@@ -198,6 +203,39 @@ proc chipProblems(view: MockNode; h: HiddenSummary; open: bool; at: string;
 var chipsCompared: ChipCount
   ## Every chip the strip and bar stories drew, for the suite's floor.
 
+type MenuCount = object
+  ## How many dropdown items drew their one pie, per menu, and how many of
+  ## them were the active item: a run whose items lost their pies fails the
+  ## suite's floor as well as each item's own check.
+  strip, bar, elsewhere, active: int
+
+var menusCompared: MenuCount
+  ## Every menu item the strip and bar stories drew, for the suite's floor.
+
+proc menuItemProblems(item: MockNode; pie: ProgressPie; active: bool; at: string): seq[string] =
+  ## One dropdown item (`.ah-tab-overflow-item`) against its session's or
+  ## initiative's pie: one pie inside the item's pie holder, on the menu's
+  ## ground (the window's surface) or, active, the active tab's; no old
+  ## status mark; no count or share among its words.
+  if item.byClass("ah-tab-mark").len > 0:
+    result.add at & ": the item still draws a status mark"
+  if item.byClass("ah-tab-progress").len > 0:
+    result.add at & ": the item still prints its progress"
+  if saysShare(item.textContent):
+    result.add at & ": the item says a count or a share: " & item.textContent.strip
+  let hosts = item.children.filterIt(it.hasClass("ah-menu-pie"))
+  if hosts.len != 1:
+    return result & @[at & ": " & $hosts.len & " pie holders, not one"]
+  # Written out here: the dropdown is the window's surface, the active item
+  # drawn in its tab's colours.
+  result.add pieProblems(item, pie, $(if active: pgActiveTab else: pgWindow), at)
+  if active: inc menusCompared.active
+
+proc menuItemsOf(view: MockNode; menuClass: string): seq[MockNode] =
+  ## The items of the open dropdown `menuClass` under `view`.
+  for menu in view.byClass(menuClass):
+    result.add menu.byClass("ah-tab-overflow-item")
+
 proc sessionTabsProblems(fixture: string): (seq[string], int) =
   ## The session strip story `fixture`, each drawn tab against its session.
   let r = MockRenderer()
@@ -225,6 +263,19 @@ proc sessionTabsProblems(fixture: string): (seq[string], int) =
                                 fixture & " +N", chipsCompared)
     elif view.byClass("ah-tab-overflow-count").len > 0:
       problems.add fixture & ": a +N chip with nothing hidden"
+    # The `+N` menu's items, in the menu's order, each against its session.
+    # The strip builds its menu whether or not it is open (the stylesheet
+    # shows it on `.overflow-open`), so every hidden tab has its item.
+    let drawnItems = view.menuItemsOf("session-tab-overflow-menu")
+    var wantItems: seq[SessionItem]
+    for i in overflow: wantItems.add items[i]
+    if drawnItems.len != wantItems.len:
+      problems.add fixture & ": " & $drawnItems.len & " menu items drawn, " &
+                   $wantItems.len & " hidden"
+    for i in 0 ..< min(drawnItems.len, wantItems.len):
+      if drawnItems[i].byClass("ah-pie").len == 1: inc menusCompared.strip
+      problems.add menuItemProblems(drawnItems[i], wantItems[i].pie, wantItems[i].active,
+                                    fixture & " menu item " & wantItems[i].shortId)
     vm.dispose()
     done()
   (problems, tabs)
@@ -261,6 +312,30 @@ proc initiativeTabsProblems(fixture: string): (seq[string], int) =
                                   vm.overflowOpen.val, fixture & " bar +N", chipsCompared)
     elif view.byClass("ah-tab-overflow-count").len > 0:
       problems.add fixture & ": a +N chip with nothing hidden"
+    # The `+N` menu's items, in the menu's order, each against its tab.
+    let barItems = view.menuItemsOf("ah-overflow-menu")
+    var wantBar: seq[StripTab]
+    if vm.overflowOpen.val:
+      for i in overflow: wantBar.add want[i]
+    if barItems.len != wantBar.len:
+      problems.add fixture & ": " & $barItems.len & " +N menu items drawn, " &
+                   $wantBar.len & " hidden"
+    for i in 0 ..< min(barItems.len, wantBar.len):
+      if barItems[i].byClass("ah-pie").len == 1: inc menusCompared.bar
+      let at = fixture & " +N menu item " & wantBar[i].title
+      problems.add menuItemProblems(barItems[i], wantBar[i].pie, wantBar[i].active, at)
+      if barItems[i].attr("title") != wantBar[i].tooltip:
+        problems.add at & ": its tooltip is '" & barItems[i].attr("title") & "'"
+    # The sessions-elsewhere menu's items, each against its session.
+    let elsewhereItems = view.menuItemsOf("ah-elsewhere-menu")
+    let entries = if vm.elsewhereOpen.val: vm.elsewhere else: @[]
+    if elsewhereItems.len != entries.len:
+      problems.add fixture & ": " & $elsewhereItems.len & " elsewhere items drawn, " &
+                   $entries.len & " listed"
+    for i in 0 ..< min(elsewhereItems.len, entries.len):
+      if elsewhereItems[i].byClass("ah-pie").len == 1: inc menusCompared.elsewhere
+      problems.add menuItemProblems(elsewhereItems[i], entries[i].item.pie, false,
+                                    fixture & " elsewhere item " & entries[i].item.shortId)
     vm.dispose()
     done()
   (problems, tabs)
@@ -309,13 +384,36 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
     echo "  +N chips compared: ", chipsCompared.pied, " with a pie, ",
          chipsCompared.bare, " without"
     check chipsCompared.pied > 0 and chipsCompared.bare > 0
+    # Every dropdown's items were compared: a story set whose menus closed, or
+    # whose items lost their pies, cannot pass by comparing none.
+    echo "  menu items compared: ", menusCompared.strip, " in the strip's +N menu, ",
+         menusCompared.bar, " in the bar's, ", menusCompared.elsewhere,
+         " in the elsewhere menu (", menusCompared.active, " active)"
+    check menusCompared.strip > 0 and menusCompared.bar > 0 and menusCompared.elsewhere > 0
+
+  test "a dropdown item's pie takes the inks of the fill drawn under it, in each theme":
+    # Written out here: a dropdown is the window's surface
+    # (`dropdown-surface-chrome()`, surface-primary-default), its active
+    # item in its tab's colours (`.session-tab-overflow-item.active`:
+    # `by-mode(#3c3c3c, surface-primary-tertiary)`). Those are the grounds
+    # `menuItemPieGround` names, and every role's ink on them holds the 3.3:1
+    # ink floor (`PieInkFloor`) in both themes.
+    for mode in DesignMode:
+      let p = ahPalette(mode)
+      let window = DesignTokenHex[dtColorsUiSurfacePrimaryDefault][mode]
+      let active = if mode == dmDark: "#3c3c3c" else: DesignTokenHex[dtColorsUiSurfacePrimaryTertiary][mode]
+      check p.pieGroundColour(menuItemPieGround(false)) == window
+      check p.pieGroundColour(menuItemPieGround(true)) == active
+      for role in PieRole:
+        check inkContrast(p.pieInks(role, menuItemPieGround(false)).wedge, window) >= PieInkFloor
+        check inkContrast(p.pieInks(role, menuItemPieGround(true)).wedge, active) >= PieInkFloor
 
   test "the open chip's pie takes the inks of the fill drawn under it, in each theme":
     # The open chip's fill is the tertiary surface (`.overflow-open
     # .ah-tab-overflow-count`). Written out here: that colour is the ground
     # `chipPieGround` names, in each theme, and the generated sheet's
-    # `ah-pie-on-open-chip` rules carry that ground's inks, each at the D10
-    # floor on the fill (the StoryBook play check reads the same off the
+    # `ah-pie-on-open-chip` rules carry that ground's inks, each at the 3.3:1
+    # ink floor (`PieInkFloor`) on the fill (the StoryBook play check reads the same off the
     # browser's computed colours).
     let sheet = pieStylesheet()
     for role in PieRole:

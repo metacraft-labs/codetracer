@@ -575,10 +575,11 @@ AH_MARK = 0.5rem
   box-shadow: inset 0 0 0 0.09375rem colors-ui-icon-primary-default
 
 // A tab's progress pie (the palette's `PieTabPx`): its state and share; an
-// initiative's `n/m` is in the tab's tooltip. A `+N` chip's pie has the
-// same size.
+// initiative's `n/m` is in the tab's tooltip. A `+N` chip's pie and a
+// dropdown item's (`.ah-menu-pie`) have the same size.
 .ah-tab-pie,
-.ah-chip-pie
+.ah-chip-pie,
+.ah-menu-pie
   display: flex
   flex-shrink: 0
   width: AH_PIE_TAB
@@ -2500,10 +2501,11 @@ AH_MARK = 0.5rem
 
 // The menu's rows are a table: the title, then the initiative, the state
 // and the front-end of origin in columns of their own, so every row's
-// initiative and state start at one x.
+// initiative and state start at one x. The first column is the session's
+// pie (`.ah-menu-pie`).
 .ah-initiative-tab-bar .ah-elsewhere-menu .ah-tab-overflow-item
   display: grid
-  grid-template-columns: AH_MARK minmax(0, 1fr) minmax(0, 9rem) 5.5rem 1.75rem
+  grid-template-columns: AH_PIE_TAB minmax(0, 1fr) minmax(0, 9rem) 5.5rem 1.75rem
   column-gap: 0.625rem
   align-items: center
 
@@ -2516,14 +2518,14 @@ AH_MARK = 0.5rem
 // On a stacked (narrow) bar each row takes two lines: the title and its
 // origin, then the initiative and the state under the title.
 .ah-initiative-tab-bar.ah-bar-stacked .ah-elsewhere-menu .ah-tab-overflow-item
-  grid-template-columns: AH_MARK minmax(0, 1fr) auto
+  grid-template-columns: AH_PIE_TAB minmax(0, 1fr) auto
   row-gap: 0.125rem
   height: auto
   min-height: 2.75rem
   padding-top: 0.25rem
   padding-bottom: 0.25rem
 
-  .ah-tab-mark
+  .ah-menu-pie
     grid-row: 1
     grid-column: 1
 
