@@ -835,7 +835,6 @@ src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/h
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/viewmodels/calltrace_vm.nim	d985752421180dec8d198b1a2f9149dc8500970748d235c15df2562c5eea37f6	12aa59d33d0f5520cf9d494cdfac2e6d0e7321f23d04eb96681aa6383adbc96b
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmodel/viewmodels/calltrace_vm.nim	d985752421180dec8d198b1a2f9149dc8500970748d235c15df2562c5eea37f6	12aa59d33d0f5520cf9d494cdfac2e6d0e7321f23d04eb96681aa6383adbc96b
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/viewmodel/viewmodels/agent_activity_feed.nim	9c8d69af9b1be788abdbd95ff9d2cfb35ba1fb704936be879383c4ed4bff3c0f	799420de4a16781437217604d5268ee02463dd2762ecdc0180b0d3d00ebee120
-# 186829bac7e (ci: run the image-diff consumers against a library change) moved the justfile; plat17-wasm owes a re-grade.
 # The stop loader retries a failed flow when a move is reported at the stop it is already at
 # (stop_loader.nim, replay_data_store.nim stopReported, test_stop_loader.nim), unledgered.
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	b2232a3726b21a6b0792b8aa3535bbc5aa683c8fdd365744d68e67f29cb0cc8d
@@ -843,8 +842,7 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	b2232a3726b21a6b0792b8aa3535bbc5aa683c8fdd365744d68e67f29cb0cc8d
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/views/list_scrubber_dom.nim	586759be9758b374ae9cd35e26cf90484f399fef18d5816aee1bead2bd489413	60af71d936d4487f76b3ffa4e1f702db0dcb87fb0ddd9b2caf3bb2f8eaf88533
 # ci/lib/test-lane-files.sh moved again: the ct-providers lane lists
-# src/ct_test/ct_test_collects_own_unittest_test.nim; these three re-grades stay owed.
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	e0cf706b276bb5052c067bbe8fd76eee3e7876af26a05e517fb2e9363c6f071c
+# src/ct_test/ct_test_collects_own_unittest_test.nim; these two re-grades stay owed.
 src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	e0cf706b276bb5052c067bbe8fd76eee3e7876af26a05e517fb2e9363c6f071c
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	e0cf706b276bb5052c067bbe8fd76eee3e7876af26a05e517fb2e9363c6f071c
 
@@ -873,8 +871,8 @@ src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/v
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/dap.nim	04c62b2afc836d3cd871970f23f169119f6fdf53216469d8a9a7aebb44ab31c8	46dcf9297ac8962871b95b4463c0f92a97fcdaf95bd2f86b5ed0c358b46ce657
 
 # The cli-record-native lane (the ct record CLI suites that need the native backend,
-# run by the rr job) moves ci/lib/test-lane-files.sh and the justfile; plat17-wasm,
-# plat33-collab and plat34-front-end owe re-grades.
+# run by the rr job) moves ci/lib/test-lane-files.sh and the justfile; plat33-collab
+# and plat34-front-end owe re-grades.
 # f8e4e7d830a adds the path-based find-owner case C9 needed (its single-arm check killed C9 with a green baseline); plat68 owes a re-grade.
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat68c_pty.nim	82b320c14bc9b60163dc9f96c12778f3b3835179d5e9105e5dd7d5bf8562effc	cacc7b5e540c1385883cb827cb8ff9c482b813a00e9e66a32e9c6553b8979896
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/views/table_fit_dom.nim	0fd53ce9c61d8543685d191d913182151814cd62a41c8315ece7615a1ca4d8c0	deb78b18254dac38dbe2fbddc642d5782ef8ff3a423655b232739b583a5e3e0f
@@ -1163,7 +1161,6 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/index/menu.nim	ccb22fc59569f290081c6b23a2dd625060198f02c879199d47be63fef53c89f8	c8b3e561bd61e70263509c6cb3ea37c8739bb33706cb70480b4a1f09ad2bcb65
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/keymap/editing_keymap.nim	438c7068c4ee324fe1154e7b16227d8d07d2feec3c22982fa73b9e65f3e45f01	8e32a4b05daa441952e6ee2c7163ba6af072ae241633f3a0ecb42795c37102b5
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/viewmodels/product_menu.nim	80b7456daabf3ee7d80e308e770597809646dffbee47e7254e1333efe15c9325	3229622c0108257ef87d501b33fc8d36fd3b9f02036ec04748a1c4b74915297c
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	9f83fb7de38f9265bce6a92a5ee5735b3ae242304e7d59a17f1545c918d4a19a	2156ef5854f3a387ee7222ac313c1e954f4f0081688bec7430d30fac8210b917
 src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/chrome.nim	0587764dba7f18066eeb0ff826504824bdad1db9b8e8ae07c3054fa3c7d90be8	5c87e8aabacc4622af77524b91633d103f4ae9b405f47db180c19ddfc3c4c059
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/gpui/chrome.nim	0587764dba7f18066eeb0ff826504824bdad1db9b8e8ae07c3054fa3c7d90be8	5c87e8aabacc4622af77524b91633d103f4ae9b405f47db180c19ddfc3c4c059
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/gpui/chrome.nim	0587764dba7f18066eeb0ff826504824bdad1db9b8e8ae07c3054fa3c7d90be8	5c87e8aabacc4622af77524b91633d103f4ae9b405f47db180c19ddfc3c4c059
