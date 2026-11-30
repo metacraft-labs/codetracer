@@ -843,7 +843,6 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/views/list_scrubber_dom.nim	586759be9758b374ae9cd35e26cf90484f399fef18d5816aee1bead2bd489413	60af71d936d4487f76b3ffa4e1f702db0dcb87fb0ddd9b2caf3bb2f8eaf88533
 # ci/lib/test-lane-files.sh moved again: the ct-providers lane lists
 # src/ct_test/ct_test_collects_own_unittest_test.nim; these two re-grades stay owed.
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	e0cf706b276bb5052c067bbe8fd76eee3e7876af26a05e517fb2e9363c6f071c
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	35ca6306a6ee89b0a5cd1473233ccdac82e3943c396136e2d8a789365f755370	e0cf706b276bb5052c067bbe8fd76eee3e7876af26a05e517fb2e9363c6f071c
 
 # The terminal counts an Escape press the input framer drops as the second
@@ -1055,7 +1054,6 @@ src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/fronten
 src/frontend/viewmodel/tests/unit/plat28-decoration-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	6ba96746bc6aea47ebb5a05f9e589ed4658b406604d2b48b5338193c01c46053	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab
 src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	6ba96746bc6aea47ebb5a05f9e589ed4658b406604d2b48b5338193c01c46053	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab
 src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	6ba96746bc6aea47ebb5a05f9e589ed4658b406604d2b48b5338193c01c46053	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/runtime.nim	da449643b3ba2079623d78d28f12d60dd280a0bf064416a8437f01df91846226	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/app/runtime.nim	da449643b3ba2079623d78d28f12d60dd280a0bf064416a8437f01df91846226	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450
