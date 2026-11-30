@@ -1338,6 +1338,11 @@ test_lane_files() {
 		# `event_log_scroll_area_dom_test.nim`: the Event Log's scroll area is as
 		# tall as the whole log, in a real DOM, whatever the table's fit does.
 		echo src/frontend/tests/event_log_scroll_area_dom_test.nim
+		# `pane_view_model_survives_rerender_dom_test.nim`: a pane whose
+		# renderer created its tab's ViewModel keeps following that ViewModel
+		# after the panel host closes and mounts it again; the ViewModel is
+		# not disposed with the first pane's root.
+		echo src/frontend/tests/pane_view_model_survives_rerender_dom_test.nim
 		# `vscode_request_panel_role_dom_test.nim`: the Request Panel is a VS
 		# Code panel role (Shared-DOM-Front-Ends Q8): the webview entry mounts the
 		# shared view over a mirror, its rows are the window the host's primary
