@@ -81,8 +81,9 @@ Storybook loads CodeTracer styles by parsing the production
 CSS into stories. Keep Storybook CSS limited to harness sizing/layout.
 The stylesheets it links are the compiled ones in
 `src/build-debug-repro/frontend/styles/`; `just storybook` and
-`just storybook-build` compile them first (`just storybook-styles`, the
-`frontend-styles` build target), so a story shows the Stylus sources as they
+`just storybook-build` compile them first (the `frontend-styles` build
+target, in the same build as the public resources; `just storybook-styles`
+compiles them alone), so a story shows the Stylus sources as they
 are in the tree. `just test-storybook-styles` checks that.
 
 Fixtures may mock ViewModel/store state, but stories must not reimplement

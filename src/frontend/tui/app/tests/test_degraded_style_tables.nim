@@ -65,7 +65,10 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3761
+const ExpectedAssertions = 3733
+  ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
+  ## (only the focused pane's active tab shows the focus now), and its
+  ## per-tier and per-palette sweep with it.
   ## +26 on 2026-11-09, measured: `ffec0f79a` added the role
   ## `srGutterBreakpointHint` (swept per tier and per palette) and the
   ## tracepoint glyph `◉` (`grBreakpointTracepoint`, new to the ASCII table).
@@ -89,7 +92,10 @@ const
   AllModes = [dmDark, dmLight]
   AllPalettes = [pkDesign, pkTerminal]
 
-  ExpectedRoleCount = 139
+  ExpectedRoleCount = 138
+    ## 2026-11-30: -1, the focused pane's strip ground (`srTabBarFocused`):
+    ## the focused strip is now on an unfocused strip's ground, and only its
+    ## active tab (`srTabActiveFocused`) shows the focus.
     ## 2026-11-09: +1, the editor's inline breakpoint hint
     ## (`srGutterBreakpointHint`, group `dgGutter`, `ffec0f79a`).
     ## PLAT-70 Part C: +2, the find highlights (`srSurfaceFindMatch`,

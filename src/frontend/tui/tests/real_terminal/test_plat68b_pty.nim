@@ -469,15 +469,16 @@ suite "PLAT-68 Phase B on a real terminal: the focused strip's tabs":
   test "the selected tab's ground stands apart from the others' by the floor":
     var sess = open()
     # The editor has the focus once its text is pressed; its strip is the
-    # focused one, and its active tab must not share the strip's ground.
+    # focused one, and its active tab must not share the strip's ground (the
+    # unfocused strip's, since 2026-11-30: only the active tab changes).
     discard sess.clickLine11(3)
     let s = sess.snap()
-    let focusHex = tokenHex(RoleSpecs[srTabBarFocused].bg, dmDark)
+    let focusHex = tokenHex(RoleSpecs[srTabBar].bg, dmDark)
     let activeHex = tokenHex(RoleSpecs[srTabActiveFocused].bg, dmDark)
     var stripRow = -1
     for r in 1 ..< StatusRow:
       for c in 0 ..< Cols:
-        if s[r][c].bgHex == focusHex:
+        if s[r][c].bgHex == activeHex:
           stripRow = r
           break
       if stripRow >= 0: break

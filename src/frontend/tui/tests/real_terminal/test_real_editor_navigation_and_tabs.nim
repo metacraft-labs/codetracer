@@ -10,7 +10,11 @@
 ## collapse it the way the desktop editor does; `Ctrl+Left` / `Ctrl+Right`
 ## stopped at every run of spaces; and the focused pane's tab strip was the
 ## unfocused strips' colours inverted — its selected tab darker than its
-## other tabs where every other strip's is lighter.
+## other tabs where every other strip's is lighter. Since 2026-11-30 (the
+## user: "not modifying the background of the tab strip when a panel is
+## selected, but rather only the background of the active tab") the focused
+## strip is an unfocused strip's colours but for its active tab, a tint of
+## the unfocused active tab.
 ##
 ## Only a real terminal can say what the user sees: the binary reads the
 ## bytes an xterm (and tmux) sends — `CSI 6~`, `CSI 5;2~` for Shift+PageUp,
@@ -45,7 +49,7 @@ import ../../app/theme/colour_math
 import ../../app/theme/roles
 import ../../../styles/contrast_floors
 
-const ExpectedAssertions = 40
+const ExpectedAssertions = 39
 
 var countedAssertions = 0
 
@@ -334,13 +338,12 @@ suite "the Edit-mode editor's navigation keys, on a real terminal":
 
 suite "the focused pane's tab strip, on a real terminal":
 
-  test "it is a tint of the unfocused strips; F6 moves the tint with the focus":
+  test "only the active tab changes with the focus; F6 moves its tint":
     var sess = spawnEditor(projectDir())
     try:
       discard sess.settle()
       let bar = tokenHex(RoleSpecs[srTabBar].bg, dmDark)
       let active = tokenHex(RoleSpecs[srTabActive].bg, dmDark)
-      let barF = tokenHex(RoleSpecs[srTabBarFocused].bg, dmDark)
       let activeF = tokenHex(RoleSpecs[srTabActiveFocused].bg, dmDark)
       let (tabRow, tabCol) = sess.cellOf(" " & FileName & " ")
       let (filesRow, filesCol) = sess.cellOf(" Files ")
@@ -348,8 +351,8 @@ suite "the focused pane's tab strip, on a real terminal":
                  $(filesRow, filesCol))
       ck tabRow >= 0 and filesRow >= 0
       # The editor has the focus: its selected tab on the focused selected
-      # ground, the strip right of it on the focused strip's ground.
-      sess.waitFor("the editor's strip focused",
+      # ground, the strip right of it on the ordinary strip ground.
+      sess.waitFor("the editor's tab focused",
                    proc(s: var TuiTestSession): bool =
                      s.cellAt(tabRow, tabCol + 1).bgHex == activeF)
       let tabBg = sess.cellAt(tabRow, tabCol + 1).bgHex
@@ -359,27 +362,27 @@ suite "the focused pane's tab strip, on a real terminal":
       checkpoint("focused: selected " & tabBg & " strip " & stripBg &
                  " | unfocused: selected " & filesBg & " strip " & filesStripBg)
       ck tabBg == activeF
-      ck stripBg == barF
       ck filesBg == active
       ck filesStripBg == bar
-      # What the eye compares: in Dark every step is LIGHTER — the focused
-      # strip than the unfocused one, and each strip's selected tab than its
-      # own ground, the focused selected tab most of all.
+      # NEGATIVE: the focused strip's ground IS the unfocused strip's, and
+      # the focused selected tab is NOT the unfocused selected tab.
+      ck stripBg == filesStripBg
+      ck tabBg != filesBg
+      # What the eye compares: in Dark each selected tab is LIGHTER than the
+      # strip, the focused one most of all — a tint, never an inverse.
       let lum = proc (h: string): float = relativeLuminance(parseHexColour(h))
-      ck lum(stripBg) > lum(filesStripBg)
       ck lum(filesBg) > lum(filesStripBg)
-      ck lum(tabBg) > lum(stripBg)
       ck lum(tabBg) > lum(filesBg)
       ck contrastRatio(parseHexColour(tabBg), parseHexColour(stripBg)) >=
          TabGroundContrastFloor
-      # F6: the focus leaves the editor, and its strip takes the unfocused
-      # colours.
+      # F6: the focus leaves the editor; its selected tab takes the unfocused
+      # colour and its strip stays where it was.
       sess.send(F6)
-      sess.waitFor("the editor's strip unfocused",
+      sess.waitFor("the editor's tab unfocused",
                    proc(s: var TuiTestSession): bool =
                      s.cellAt(tabRow, tabCol + 1).bgHex == active)
       ck sess.cellAt(tabRow, tabCol + 1).bgHex == active
-      ck sess.cellAt(tabRow, tabCol + FileName.len + 4).bgHex == bar
+      ck sess.cellAt(tabRow, tabCol + FileName.len + 4).bgHex == stripBg
     finally:
       sess.quit()
       sess.close()

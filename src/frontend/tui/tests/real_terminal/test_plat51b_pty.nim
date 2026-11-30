@@ -3,8 +3,9 @@
 ## `replay-server` behind it, driven by the bytes a terminal sends.
 ##
 ##   * 9, THE FOCUS HIGHLIGHT (Native-Front-End-Parity.md §2): the focused
-##     pane's tab strip on its own ground (since 2026-11-29 a tint of the
-##     unfocused strip's, `srTabBarFocused`; the ring's side lines stay
+##     pane's ACTIVE TAB on a ground of its own (`srTabActiveFocused`, a tint
+##     of the unfocused active tab's; since 2026-11-30 the strip's ground and
+##     other tabs are an unfocused strip's; the ring's side lines stay
 ##     ui/border/secondary), on ONE strip, moving with Tab; `:set focus-highlight off` removes it and the
 ##     choice is REMEMBERED across a restart (`tui-preferences` beside the
 ##     remembered layout); `--focus-highlight=on|off` on the command line;
@@ -189,12 +190,13 @@ proc bgHex(c: Cell): string =
 
 let focusHex = DesignTokenHex[dtColorsUiBorderSecondary][dmDark]
   ## The RING's colour: the focused pane's side lines.
-let groundHex = DesignTokenHex[RoleSpecs[srTabBarFocused].bg][dmDark]
-  ## The focused strip's GROUND — since 2026-11-29 a tint of the unfocused
-  ## strip's (ui/surface/primary/default-hover), no longer the ring's colour.
+let groundHex = DesignTokenHex[RoleSpecs[srTabActiveFocused].bg][dmDark]
+  ## The focused pane's ACTIVE TAB'S ground — the only cells of a strip that
+  ## change with the focus (the user, 2026-11-30); a tint of the unfocused
+  ## active tab's (ui/surface/primary/tertiary-hover).
 
 proc focusCells(s: Snapshot): seq[(int, int)] =
-  ## Every body cell on the focused strip's ground.
+  ## Every body cell on the focused active tab's ground.
   for r in 1 ..< StatusRow:
     for c in 0 ..< Cols:
       if s[r][c].bgHex == groundHex:
@@ -207,44 +209,48 @@ let stripHex = DesignTokenHex[dtColorsUiSurfacePrimaryDefault][dmDark]
 
 proc edgeProblems(s: Snapshot; cells: seq[(int, int)];
                   checkedLeft, checkedRight, bodyRows: var int): seq[string] =
-  ## The two edges of the focused pane, read off the terminal's cells. A
-  ## divider cell's fill is what lies RIGHT of its left-aligned `▏`, so:
-  ##   * the cell RIGHT of the focused strip belongs to the next pane: it is
-  ##     an ordinary strip-row divider — the strip colour on the unfocused
-  ##     strip ground (PLAT-50's rule), never on the focus colour;
-  ##   * the cell LEFT of the focused strip is on the focused ground with its
-  ##     line in the strip colour — visible, never drawn in its own ground;
+  ## The focused pane's strip and its two edges, read off the terminal's
+  ## cells. `cells` is its active tab; the strip runs from the divider left
+  ## of it to the divider right of it. Since 2026-11-30 only the active tab
+  ## shows the focus, so:
+  ##   * every other cell of the focused strip is on the UNFOCUSED strip's
+  ##     ground (`srTabBar`) — the strip itself does not change;
+  ##   * both dividers on the strip row are ordinary strip-row dividers — the
+  ##     strip colour on the strip ground (PLAT-50's rule) — so no ground
+  ##     leaks past the pane (the user, 2026-10-09);
   ##   * on the pane's body rows both side lines are the focus colour and
-  ##     neither cell's ground is.
+  ##     neither cell is on the focused tab's ground.
   if cells.len == 0:
-    return @["no focused strip"]
+    return @["no focused tab"]
   let row = cells[0][0]
   var cmin = Cols
   var cmax = -1
   for (_, c) in cells:
     cmin = min(cmin, c)
     cmax = max(cmax, c)
-  let where = "strip row " & $row & " cols " & $cmin & ".." & $cmax & ": "
-  let right = cmax + 1
-  if right < Cols and $s[row][right].rune == "▏":
-    inc checkedRight
-    let c = s[row][right]
-    if c.bgHex == groundHex:
-      result.add where & "the cell right of it is on the focus ground"
+  var left = cmin - 1
+  while left >= 0 and $s[row][left].rune != "▏": dec left
+  var right = cmax + 1
+  while right < Cols and $s[row][right].rune != "▏": inc right
+  let where = "strip row " & $row & " cols " & $(left + 1) & ".." &
+              $(right - 1) & ": "
+  for c in left + 1 ..< right:
+    if c >= cmin and c <= cmax: continue
+    if s[row][c].bgHex != stripHex:
+      result.add where & "col " & $c & " is not on the unfocused strip's " &
+        "ground: " & s[row][c].bgHex
+  for col in [left, right]:
+    if col < 0 or col >= Cols: continue
+    if col == left: inc checkedLeft else: inc checkedRight
+    let c = s[row][col]
     if c.bgHex != stripHex or c.fgHex != stripHex:
-      result.add where & "the cell right of it is not an ordinary strip " &
-        "divider: " & c.fgHex & " on " & c.bgHex
-  if $s[row][cmin].rune == "▏":
-    inc checkedLeft
-    let c = s[row][cmin]
-    if c.fgHex == c.bgHex:
-      result.add where & "the left edge's line is drawn in its own ground"
-    if c.fgHex != stripHex:
-      result.add where & "the left edge's line is not the strip colour: " & c.fgHex
+      result.add where & "the divider at col " & $col & " is not an " &
+        "ordinary strip divider: " & c.fgHex & " on " & c.bgHex
   for r in row + 1 ..< StatusRow:
     var any = false
-    for col in [cmin, right]:
-      if col < Cols and $s[r][col].rune == "▏" and s[r][col].fgHex == focusHex:
+    for col in [left, right]:
+      if col >= 0 and col < Cols and $s[r][col].rune == "▏" and
+         s[r][col].fgHex == focusHex:
         any = true
         inc bodyRows
         if s[r][col].bgHex == groundHex:
@@ -395,11 +401,11 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     var s0 = sess.snap()
     let focusDeadline = getMonoTime() + initDuration(seconds = 20)
     while getMonoTime() < focusDeadline:
-      if vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == groundHex:
+      if s0[filesRow][filesCol + 1].bgHex == groundHex:
         break
       sleep(30)
       s0 = sess.snap()
-    ck vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == groundHex
+    ck vcsRow >= 0 and s0[filesRow][filesCol + 1].bgHex == groundHex
     let divs = s0.dividerCols(row)
     let d = divs[0]
     sess.cellReport(0, row, d)

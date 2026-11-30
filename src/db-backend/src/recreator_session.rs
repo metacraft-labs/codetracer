@@ -510,6 +510,50 @@ fn worker_tree_cpu_ticks(_pid: u32) -> Option<std::collections::HashMap<u32, u64
     None
 }
 
+/// What each process doing the worker's work (see [`worker_tree_cpu_ticks`])
+/// is doing now: `pid comm state wchan cpu-ticks`, one per process, by pid.
+///
+/// A motion query is given up when none of these used CPU for a whole
+/// timeout. The state says why: waiting on the disk (`D`), stopped (`T`, `t`),
+/// or asleep (`S`) and on what (`wchan`). A reverse continue that stalled
+/// this way for 10 s at load 77-91 left nothing to tell those apart
+/// (codetracer-pm issue
+/// 2026-11-30-rr-origin-walk-first-reverse-continue-stalls-10-s-with-no-worker-cpu).
+#[cfg(target_os = "linux")]
+fn describe_worker_tree(pid: u32) -> String {
+    let Some(ticks) = worker_tree_cpu_ticks(pid) else {
+        return format!("process {pid} is gone");
+    };
+    let mut pids: Vec<u32> = ticks.keys().copied().collect();
+    pids.sort_unstable();
+    pids.iter()
+        .map(|process| {
+            let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).unwrap_or_default();
+            let comm = stat
+                .find('(')
+                .zip(stat.rfind(')'))
+                .map_or("?", |(open, close)| &stat[open + 1..close]);
+            let state = stat
+                .rfind(')')
+                .and_then(|close| stat[close + 1..].split_whitespace().next())
+                .unwrap_or("?");
+            let wchan = std::fs::read_to_string(format!("/proc/{process}/wchan")).unwrap_or_default();
+            let wchan = if wchan.is_empty() || wchan == "0" {
+                "-"
+            } else {
+                wchan.as_str()
+            };
+            format!("{process} {comm} {state} {wchan} {}", ticks[process])
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn describe_worker_tree(_pid: u32) -> String {
+    String::from("not read on this platform")
+}
+
 fn replay_worker_startup_timeout() -> Duration {
     std::env::var("CODETRACER_REPLAY_WORKER_STARTUP_TIMEOUT_SECS")
         .ok()
@@ -1239,6 +1283,9 @@ impl ReplayWorker {
             // is not part of the query wait, and its PID is lost on cleanup.
             let elapsed = Duration::from_millis(crate::wall_clock::monotonic_ms().saturating_sub(started_ms));
             let worker_pid = self.process.as_ref().map(Child::id);
+            let worker_tree = (is_read_timeout(&e) && waits_on_busy)
+                .then(|| worker_pid.map(describe_worker_tree))
+                .flatten();
             // The protocol pairs answers with queries by order alone. An
             // answer that did not arrive is still owed: the worker writes it
             // whenever it finishes, and the next query would read it as its
@@ -1249,8 +1296,12 @@ impl ReplayWorker {
             let message = if is_read_timeout(&e) {
                 let message = format!(
                     "dispatch_replay_query timed out (configured timeout {query_timeout:?}; elapsed {elapsed:?}) \
-                     waiting for worker {}[{}] pid {worker_pid:?} response to: {raw_json}",
-                    self.name, self.index
+                     waiting for worker {}[{}] pid {worker_pid:?} response to: {raw_json}{}",
+                    self.name,
+                    self.index,
+                    worker_tree.map_or(String::new(), |tree| format!(
+                        "; its processes when it was given up (pid comm state wchan cpu-ticks): {tree}"
+                    ))
                 );
                 warn!("{message}");
                 message
@@ -2482,6 +2533,39 @@ while True:
             "the traced orphan {orphan} is part of the worker: {tree:?}"
         );
         assert!(working, "a worker whose traced process burns CPU is working");
+    }
+
+    /// A stalled query's error says what each process of the worker was
+    /// doing: here a sleeping child, by name and state.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_worker_tree_is_described_by_each_process_state() {
+        let mut parent = std::process::Command::new("sh")
+            .args(["-c", "sleep 30 & wait"])
+            .spawn()
+            .expect("sh");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut described = describe_worker_tree(parent.id());
+        while !described.contains(" sleep ") && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            described = describe_worker_tree(parent.id());
+        }
+        for process in described.split(", ").filter(|process| process.contains(" sleep ")) {
+            if let Some(child) = process.split(' ').next().and_then(|pid| pid.parse::<i32>().ok()) {
+                unsafe { libc::kill(child, libc::SIGKILL) };
+            }
+        }
+        let _ = parent.kill();
+        let _ = parent.wait();
+        assert!(described.starts_with(&format!("{} sh S ", parent.id())), "{described}");
+        assert!(
+            described.split(", ").any(|process| process.contains(" sleep S ")),
+            "the sleeping child is named with its state: {described}"
+        );
+        assert_eq!(
+            describe_worker_tree(parent.id()),
+            format!("process {} is gone", parent.id())
+        );
     }
 
     /// A process of the worker that ends between two looks (rr discarding an
