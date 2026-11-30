@@ -305,7 +305,7 @@ src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/fronten
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/ui/editor.nim	86d697eaff217cdde77e51da1433f850081b315422e9c533035a505af56f0426	e283f6ff7e2edbd7655ef88e74250fc6d7fc3568960ef9581ad4a1e1b7ef9218
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	9eaf8754a0eade9bc628c1532aa3f4045c1d21e1021313d5bd9378c5e8816281	a61d87c74a222b2ee626aa2e190a4f71781ea8dc0b0a313ddd630666688fb40a
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	scripts/plat61-capture-electron.sh	ddf8eb29ee05d8338a6ae75d6b760fd8e97e93b9d305e91b23edec85ebc78f31	29ffb9b9c2b989f03e4c56fdcc77ede40448ee3c85ed688dcab66897d59a93c6
-src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	27c321bf96a0b1cd619f0325aac2f98f76a2aad37e87b38468f515f2e8eda9d0
+src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	32f184fe6f769918f2783bc4c6fec78ed658f16f99be49a7597901918a1a2a10
 # The Agent Harbor session timeline's story hosts (`feat(agent-harbor): the session activity timeline in every story host`)
 # moved test_plat64_reachability.nim: the timeline's four press operations count as offered.
 # Re-grade the plat64 arms whose needles sit in it.
@@ -878,7 +878,7 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 # f8e4e7d830a adds the path-based find-owner case C9 needed (its single-arm check killed C9 with a green baseline); plat68 owes a re-grade.
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat68c_pty.nim	82b320c14bc9b60163dc9f96c12778f3b3835179d5e9105e5dd7d5bf8562effc	cacc7b5e540c1385883cb827cb8ff9c482b813a00e9e66a32e9c6553b8979896
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/views/table_fit_dom.nim	0fd53ce9c61d8543685d191d913182151814cd62a41c8315ece7615a1ca4d8c0	deb78b18254dac38dbe2fbddc642d5782ef8ff3a423655b232739b583a5e3e0f
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	9f83fb7de38f9265bce6a92a5ee5735b3ae242304e7d59a17f1545c918d4a19a	991910626901f153f03d054de39298bb09293d40706798749fc99bf1dd5322af
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	9f83fb7de38f9265bce6a92a5ee5735b3ae242304e7d59a17f1545c918d4a19a	1218230b0f01ee0f3e5adf5607115ad6644527f4ad30a72c61da5ee4f563289a
 # plat7-boundary: the plugin surface also denies createEffectWithErrorArm, createDetachedRoot and runTop (isonim 86ef4f0); the Nim arms are re-graded, the gate arms (G1-G19) that read codetracer_plugin.nim are being re-graded; plat7 owes them.
 src/frontend/viewmodel/tests/unit/plat7-boundary-mutation-control.sha256	src/frontend/viewmodel/codetracer_plugin.nim	0d8c5f494f33e2900362aa0077e633b9ccaac4c84d92fa9f3f5ef4ec6d1573ba	3ce9791b470286d6212b2677224b226fae3d5a41b44a00ebc7f45bb2935832db
 src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/tui/app/views/edit_pane.nim	d4554ecc403f4d0fd2dd252481556f801c7eaa1e5f2eee6bb4a363163e7967b5	eaab48e431a8b92a255d3f9e2ca2771db03da77247c181e0aaea04d80511898f
@@ -1166,3 +1166,5 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/index/menu.nim	ccb22fc59569f290081c6b23a2dd625060198f02c879199d47be63fef53c89f8	c8b3e561bd61e70263509c6cb3ea37c8739bb33706cb70480b4a1f09ad2bcb65
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/keymap/editing_keymap.nim	438c7068c4ee324fe1154e7b16227d8d07d2feec3c22982fa73b9e65f3e45f01	8e32a4b05daa441952e6ee2c7163ba6af072ae241633f3a0ecb42795c37102b5
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/viewmodels/product_menu.nim	80b7456daabf3ee7d80e308e770597809646dffbee47e7254e1333efe15c9325	3229622c0108257ef87d501b33fc8d36fd3b9f02036ec04748a1c4b74915297c
+
+
