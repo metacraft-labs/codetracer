@@ -62,6 +62,7 @@ import
   # The developer setting `sharedEditor`: its palette toggle.
   ui/shared_editor_flag,
   ui/formatted_source_view,
+  ui/word_wrap,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
   # the server describes; `browser_tab` supplies the ten operations that are
@@ -879,7 +880,9 @@ proc menuNodeOf(item: MenuItem): MenuNode =
     isBeforeNextSubGroup: item.separatorAfter,
     menuOs: item.os,
     role: cstring(item.role),
-    mnemonic: item.mnemonic)
+    mnemonic: item.mnemonic,
+    checkable: item.checkable,
+    checked: item.checked)
   for child in item.children:
     result.elements.add menuNodeOf(child)
 
@@ -1795,6 +1798,12 @@ proc configure(data: Data) =
       search_results.toggleSearchOption(operation))
   for operation in SearchOptionOperations:
     registerSearchToggle(operation)
+  # View > Word Wrap's checkmark follows the active file's wrap.
+  onWordWrapChanged = proc(path: string) =
+    if not data.ui.menuNode.isNil:
+      markWordWrapChecked(data.ui.menuNode, activeWraps(data))
+      registerMenu(data.ui.menuNode)
+    if not data.redraw.isNil: data.redraw()
   toggleMacroExpansionHook = proc(editor: EditorViewComponent) =
     # The line under the pointer is in `pointerEditor`; `editor` (the active
     # one) only when the pointer has not been over an editor yet.
@@ -1936,6 +1945,9 @@ proc refreshCommandPaletteMenuIndex*(data: Data) =
                           (ScrollLeftLabel, aScrollViewLeft),
                           (ScrollRightLabel, aScrollViewRight),
                           (FindCancelLabel, aFindCancel),
+                          # The editor's soft wrap (the natives'
+                          # `omnibar_sources.wordWrapCommands`).
+                          (ToggleWordWrapLabel, aToggleWordWrap),
                           # Test-Results-Pane.md §9.3 (the natives'
                           # `omnibar_sources.replayOpenCommands`).
                           (OpenRecordingsInNewTabLabel, aTestsOpenInNewTab),
@@ -2767,8 +2779,10 @@ proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
     sessionVM = vms.mirror.session
     sessionVM.store.claimLocalsLoading()
     # The panes that run on the page jump through the page's connection,
-    # as its toolbar does (`ReplayDataStore.navigationBackend`).
-    sessionVM.store.navigationBackend = realBackend
+    # as its toolbar does (`ReplayDataStore.navigationBackend`), and the
+    # low-level code the page shows is loaded over it at each stop
+    # (`MirrorSession.useDirectBackend`).
+    vms.mirror.useDirectBackend(realBackend)
   else:
     vms.debuggerSession = newDebuggerSession(realBackend)
     sessionVM = vms.debuggerSession.session
@@ -6681,6 +6695,11 @@ var actions*: array[ClientAction, ClientActionHandler] = [
     dbg.formattedSourceView = t.on
     dbg.setActiveSourceView(cstring(t.viewPath))
     data.viewsApi.infoMessage(cstring(t.notice)),
+  aToggleWordWrap: proc(actionData: JsObject) = # aToggleWordWrap
+    ## View > Word Wrap: the active editor's file (`ui/word_wrap`), the
+    ## operation `Alt+Z` and the palette run (`key_router`).
+    if not toggleActiveWordWrap(data):
+      data.viewsApi.warnMessage(cstring"Toggle Word Wrap needs an open editor"),
 ]
 
 data.actions = actions

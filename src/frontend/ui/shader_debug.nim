@@ -7,6 +7,7 @@ import
   visual_replay_client_factory
 
 import std/options
+import ../viewmodel/page_lifetime
 import isonim/web/dom_api as dom_api
 import isonim/web/web_renderer
 import ./panel_host
@@ -21,12 +22,11 @@ proc initShaderDebugVM(store: ReplayDataStore = nil) =
     shaderDebugVMInstance.bindReplayStore(store)
     return
   if not shaderDebugVMProvider.isNil:
-    shaderDebugVMInstance = shaderDebugVMProvider()
+    shaderDebugVMInstance = createPageLived(shaderDebugVMProvider)
     shaderDebugVMInstance.bindReplayStore(store)
     return
-  shaderDebugVMInstance = createShaderDebugVM(
-    createInactiveVisualReplayClient(""),
-    store)
+  shaderDebugVMInstance = createPageLived(proc(): ShaderDebugVM =
+    createShaderDebugVM(createInactiveVisualReplayClient(""), store))
 
 proc initShaderDebugVMWithStore*(store: ReplayDataStore) =
   initShaderDebugVM(store)

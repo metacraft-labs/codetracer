@@ -416,7 +416,13 @@ proc roles(): JsonNode =
     "terminal-output": {"properties": ["count"], "affordances": ["wheel", "focusable"]},
     "pane": {"properties": ["title", "count"], "affordances": ["click", "wheel"]},
     "row": {"properties": ["text"], "affordances": ["click", "double-click"]},
-    "toolbar": {"properties": [], "affordances": []},
+    "low-level-code": {"properties": ["count", "sync", "stepping", "address", "focused", "pointer",
+                                      "pointer-index", "error"],
+                       "affordances": ["click", "focusable"]},
+    "instruction": {"properties": ["offset", "name", "args", "source", "active", "executing"],
+                    "affordances": ["click"]},
+    "source-line": {"properties": ["number", "active"], "affordances": []},
+    "toolbar": {"properties": ["right-gap"], "affordances": []},
     "toolbar-button": {"properties": ["label", "enabled"], "affordances": ["click"]}}
 
 proc ctEditorBinding*(kind: EditorKind): TermBinding =
@@ -456,6 +462,10 @@ proc ctEditorBinding*(kind: EditorKind): TermBinding =
         chord = commandChords(kind, operation, cmd)
       if chord.len == 0: none(string) else: some(chord),
     anchor: proc (ctx: TermContext; n: SurfaceNode; anchor: string): Option[(int, int)] =
+      if n.role == "low-level-code" and anchor == "header":
+        # the Low Level Code pane's controls row, under its strip: a press
+        # there focuses the listing and moves nothing (the stepping note)
+        return some((int(n.y) + 1, int(n.x) + 2))
       let g = ctx.grid()
       let row = int(n.y)
       if n.role == "call" and anchor == "name":

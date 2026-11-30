@@ -23,8 +23,10 @@
 ##      not happen to exercise is still checked.
 ##   4. The path → tokenizer choice: every sample's extension selects the
 ##      tokenizer of the Monaco language it was captured in (C is Monaco's
-##      `c` language, registered with the C++ definition; TOML has none and is
-##      drawn plain, as on the desktop).
+##      `c` language, registered with the C++ definition; TOML has none, so
+##      the desktop draws it plain and the terminal parses it with its
+##      tree-sitter grammar instead — the one sample whose colours are not
+##      compared, see `test_config_formats_highlighting.nim`).
 ##   5. The DESKTOP'S EDITOR opens every sample in that same Monaco language
 ##      (`diff_document.editorLanguageForPath`, what `ui/editor.nim` passes to
 ##      `createMonacoEditor`), so a file the terminal colours is never one the
@@ -135,9 +137,11 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
       let lexer = lexerForPath(name)
       let language = capture{"samples"}{name}{"language"}.getStr
       if language == "plaintext":
-        # TOML: Monaco has no tokenizer, the desktop draws it plain.
+        # TOML: Monaco has no tokenizer, the desktop draws it plain; the
+        # terminal parses it with tree-sitter-toml rather than lexing it.
         ck lexer == lxNone
-        ck modeForPath(name) == hmNone
+        ck grammarForPath(name) == giToml
+        ck modeForPath(name) == hmTreeSitter
       else:
         ck monacoLanguageOf(lexer) ==
            (if language == "c": "cpp" else: language)
@@ -181,6 +185,11 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
     for mode in [dmDark, dmLight]:
       let rules = rulesOf(docs[mode])
       for name, sample in capture{"samples"}.pairs:
+        if sample{"language"}.getStr == "plaintext":
+          # TOML: drawn plain by the desktop, which has no tokenizer for it,
+          # and parsed by the terminal (tree-sitter-toml). Its classes are
+          # asserted by `test_config_formats_highlighting.nim`.
+          continue
         let lines = readFile(root / Samples / name).split('\n')
         let h = highlightWindow(name, 1, lines)
         for i, line in lines:
@@ -306,7 +315,7 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
       checkpoint("node_modules/monaco-editor is not installed here")
       ck monacoVersion().len > 0
     for id in ["python", "rust", "cpp", "go", "javascript", "typescript",
-               "java", "ruby", "shell", "yaml"]:
+               "java", "ruby", "shell", "yaml", "markdown", "ini"]:
       ck not monarchLanguage(id).isNil
 
 echo "CHECKS: ", CHECKS

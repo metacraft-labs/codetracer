@@ -251,6 +251,14 @@ _tlf_vm_unit_candidates() {
 # directory by construction. See the `tui-native` lane for why.
 _TLF_NATIVE_RECORDING_IMPORT_RE='^[[:space:]]*import[[:space:]]+.*fixtures/native_recording([[:space:],]|$)'
 
+# _TLF_NATIVE_BACKEND_CLI_RE — a `src/tests/cli` suite that REQUIRES the native
+# backend: one that checks `findExe("ct-native-replay").len > 0` (a missing
+# binary fails it, it never skips), or that reads the
+# `"CT_CODETRACER_NATIVE_BACKEND_SIBLING"` checkout. `cli-record` rejects them
+# and `cli-record-native` keeps them, so the two lanes partition the directory
+# by construction. See the `cli-record-native` lane for why.
+_TLF_NATIVE_BACKEND_CLI_RE='findExe\("ct-native-replay"\)\.len > 0|"CT_CODETRACER_NATIVE_BACKEND_SIBLING"'
+
 # _tlf_tui_tier1_candidates — every Tier-1 TUI suite, before the rr split: the
 # directories the `tui` lane discovers over. `tui` and `tui-native` both start
 # here, so a directory added to one is added to the other.
@@ -340,6 +348,7 @@ vm-js
 vm-gui-headless
 no-sidecar-manifests
 cli-record
+cli-record-native
 ct-test-incremental
 ct-test-incremental-e2e
 ct-test-certificates
@@ -397,6 +406,7 @@ test_lane_description() {
 	vm-gui-headless) echo "GUI suites needing headless_session / stdio_backend" ;;
 	no-sidecar-manifests) echo "RS-M12 sidecar retirement, real recording per language" ;;
 	cli-record) echo "ct record CLI dispatch suites" ;;
+	cli-record-native) echo "ct record CLI suites that need the native backend (the codetracer-native-backend checkout, ct-native-replay, rr; run by the rr CI job)" ;;
 	ct-test-incremental) echo "ct-test incremental engine suites" ;;
 	ct-test-incremental-e2e) echo "ct-test --incremental live-recorder e2e" ;;
 	ct-test-certificates) echo "ct-test test-certificate issuance, verification and conformance vectors" ;;
@@ -496,6 +506,13 @@ test_lane_recipe() {
 		# Playwright specs, runs the sibling's own suites, and maps each file
 		# to a row of the published gate report.
 		echo "test-visual-replay-gate"
+		;;
+	plugin-host-wasm)
+		# Builds `ct-plugin-host` first (`build-plugin-host`, a Rust engine)
+		# and hands it to the suite as `$CT_PLUGIN_HOST_BIN`, which the generic
+		# loop has no step for. The CI workflow `plugin-host-wasm.yml` runs
+		# the same compile with the host it built.
+		echo "test-plugin-host-wasm"
 		;;
 	agentic-headless)
 		# `scripts/test-codetracer-agentic-headless.sh matrix` interleaves
@@ -641,6 +658,27 @@ test_lane_backend() {
 test_lane_is_compile_only() {
 	case "$1" in
 	online-sharing-live | identity-device-grant-live) echo 1 ;;
+	*) echo 0 ;;
+	esac
+}
+
+# test_lane_parallel_safe ID — 1 when ci/lib/run-nim-test-lane.sh may run the
+# lane's files several at a time (ci/lib/job-pool.sh sizes the pool), else 0.
+#
+# The two ViewModel unit lanes compile ~270 files each, one at a time, and no
+# longer fit their CI jobs (run 45590873552: 70 minutes for the WASM lane
+# alone). Their files keep their state per file: a nimcache, CODETRACER_HOME,
+# the XDG roots and the user-state sandbox layers are the lane's per file, and
+# a fixed temporary name in a suite is that suite's own. The one directory they
+# share, the plugin fixtures' build scratch (`CT_PLUGIN_TEST_SCRATCH`), is
+# given per file by the runner when it runs files in parallel.
+#
+# Every other lane stays serial until someone has made the same check for it:
+# a lane that spawns a browser, a terminal or a recorder can collide on things
+# the runner does not isolate.
+test_lane_parallel_safe() {
+	case "$1" in
+	vm-unit | vm-unit-wasm) echo 1 ;;
 	*) echo 0 ;;
 	esac
 }
@@ -1217,6 +1255,10 @@ test_lane_files() {
 		# by a pane built after it, to reaching that pane only, and an editor
 		# to building its flow once for one jump that opens it.
 		echo src/frontend/tests/complete_move_redelivery_test.nim
+		# `session_tab_strip_redraw_test.nim` holds the session strip to
+		# keeping its nodes across a redraw that changes nothing, so a press
+		# on "+" whose release comes after a redraw still clicks it.
+		echo src/frontend/tests/session_tab_strip_redraw_test.nim
 		# `debug_toolbar_follows_active_tab_test.nim` holds the window's one
 		# debugger toolbar to driving the tab on screen: its step, Run to
 		# Entry and history jump reach the active tab's views mediator, not
@@ -1387,6 +1429,9 @@ test_lane_files() {
 		# late that is: a ResizeObserver and a real layout, which only a
 		# browser has.
 		echo src/frontend/tests/flow_loop_slider_chromium_test.nim
+		# An output pane's Right / Left step is six columns of its lines, in
+		# the face they are drawn in: text measured by a layout engine.
+		echo src/frontend/tests/horizontal_view_step_chromium_test.nim
 		# The desktop's shared editor (the `sharedEditor` developer setting):
 		# trusted clicks, an input method's composition, the accessibility
 		# tree a screen reader reads, a forced-colours theme — what only a
@@ -1509,6 +1554,10 @@ test_lane_files() {
 		# on the JS backend where a rejection arrives as a foreign exception.
 		echo src/frontend/tests/settle_once_test.nim
 		echo src/frontend/tests/concurrent_trace_loads_test.nim
+		# `word_wrap_state_test.nim` saves the editor's remembered word wrap
+		# through the main process's handler (`index/word_wrap_state`) into
+		# a real state directory, and reads it back as the next start does.
+		echo src/frontend/tests/word_wrap_state_test.nim
 		#
 		# `index_serves_deployment_cache_classes_test.nim` asks the running
 		# server for two files and compares the `Cache-Control` it sends with
@@ -2359,7 +2408,28 @@ test_lane_files() {
 		;;
 
 	cli-record)
-		_tlf_find src/tests/cli '*_test.nim'
+		# MINUS the suites that need the native backend: those are the
+		# `cli-record-native` lane below.
+		_tlf_find src/tests/cli '*_test.nim' |
+			_tlf_reject_matching_file "${_TLF_NATIVE_BACKEND_CLI_RE}"
+		;;
+
+	cli-record-native)
+		# The `ct record` CLI suites that need the native backend: the
+		# `../codetracer-native-backend` checkout (recognize_vocabulary_pin
+		# compares ct's recognition vocabulary with the backend's), a built
+		# `ct-native-replay` on PATH (record_child_argv, recorder_env_e2e:
+		# the real `ct` -> `db-backend-record` -> `ct-native-replay` chain with
+		# only the recorder stubbed) and rr (record_portable_rr_e2e). A lane
+		# of its own because of WHERE it can run: `cli-record` runs in the
+		# WASM ViewModel job, which provisions none of these, so these suites
+		# failed there on their missing prerequisites in every run that
+		# reached the step (46036475105). `just test-cli-record-native` runs
+		# this lane in `test-ui-tests-rr`, after that job's rr setup
+		# (`ci/setup-rr-backend.sh`), `just test-gui` (which builds
+		# `ct-native-replay`) and `just build-once` (`ct`).
+		_tlf_find src/tests/cli '*_test.nim' |
+			_tlf_keep_matching_file "${_TLF_NATIVE_BACKEND_CLI_RE}"
 		;;
 
 	ct-test-incremental)
@@ -2463,6 +2533,7 @@ test_lane_files() {
 			src/ct_test/js_providers_test.nim \
 			src/ct_test/ruby_providers_test.nim \
 			src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim \
+			src/ct_test/ct_test_collects_own_unittest_test.nim \
 			src/ct_test/contracts_test.nim \
 			src/ct_test/discovery_test.nim \
 			src/ct_test/run_orchestration_test.nim \

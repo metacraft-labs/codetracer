@@ -20,6 +20,10 @@ applicable:
   - ../tracing/trace-macro-rebound.yaml
   # a whole debugging session, the one every front-end renders into a video
   - ../tour/calc-debugging-session.yaml
+  # Nim at three altitudes (the source, the generated C, the machine code),
+  # on an rr and an MCR recording
+  - ../tour/nim-altitude-rr.yaml
+  - ../tour/nim-altitude-mcr.yaml
   # --- terminal --- (the real-terminal suites' scenarios, passed fast and realistic)
   - ../terminal/edit-find-in-files.yaml
   - ../terminal/project-definitions-on-a-recording.yaml
@@ -138,6 +142,10 @@ applicable:
   - ../terminal/tables-show-detail.yaml
   - ../terminal/test-results-run-the-tests.yaml
   - ../terminal/top-bar-menu-shows-a-rebinding.yaml
+  # soft word wrap: the toggle (key, menu, palette), the configured default,
+  # a restart (ephemeral and persistent)
+  - ../terminal/word-wrap-toggles-for-the-session.yaml
+  - ../terminal/word-wrap-persists-when-configured.yaml
   - ../terminal/top-bar-omnibox-goes-to-a-tick.yaml
   - ../terminal/verification-run-lists-findings.yaml
   - ../terminal/visual-replay-video-player.yaml

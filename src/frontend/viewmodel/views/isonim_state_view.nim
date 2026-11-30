@@ -47,6 +47,10 @@ when defined(js):
   import std/jsffi
   import ./table_overflow_dom
 import ../store/types as store_types
+when not defined(js):
+  # A native renderer's fit and table cells (`renderStatePanel`).
+  import ./table_fit_native
+  import ./table_overflow_native
 
 # Re-export the shared origin types so the headless tests that ``import
 # views/isonim_state_view`` can read ``OriginSummary`` / ``placeholderSummary``
@@ -969,7 +973,7 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
   ##       div.empty-overlay[display: flex when no variables]
   ##       div                                         (row container)
   ##         indexEach VariableViewState -> renderVariableRow(...)
-  var formEl, inputEl, rowContainer: N
+  var formEl, inputEl, valuesContainer, rowContainer: N
 
   let panel = ui(r):
     tdiv(class = "component-container active-state state-component isonim-state"):
@@ -1003,7 +1007,7 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
       tdiv(class = "loading-indicator",
            display = displayIf(vm.isLoading.val)):
         text "Loading..."
-      tdiv(class = "value-components-container"):
+      tdiv(ref = valuesContainer, class = "value-components-container"):
         tdiv(class = "empty-overlay",
              display = displayFlexIf(getStateViewState(vm).variables.len == 0)):
           text emptyOverlayText()
@@ -1029,6 +1033,24 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
         if ev.value.len > 0:
           vm.addWatch(ev.value)
           r.setInputValue(field, ""))
+  when not defined(js):
+    # A native renderer whose host runs a pass after each layout and answers
+    # for its layout (`views/table_fit_native`, e.g. `zgui_view_support`):
+    # what every browser host attaches (`attachStateTableOverflow`) — the
+    # rows' fit, FIT, SHRINK or SCROLL, and the values as table cells: cut,
+    # hovered, their `…` pressed, a detail under the row
+    # (`views/table_overflow_native`).
+    mixin attachNativeLayoutPass
+    when compiles(attachNativeLayoutPass(r, panel, proc() = discard)) and
+        compiles(fitNativeState(r, valuesContainer, rowContainer)) and
+        compiles(attachNativeTableOverflow(r, panel, VariablesTablePane)):
+      let container = valuesContainer
+      let rows = rowContainer
+      attachNativeLayoutPass(r, panel, proc() =
+        discard fitNativeState(r, container, rows))
+      discard attachNativeTableOverflow(r, panel, VariablesTablePane,
+        rowClass = "value-expanded",
+        fullValueOf = proc(path: string): string = vm.fullValueOf(path))
 
   panel
 

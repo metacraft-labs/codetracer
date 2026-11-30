@@ -224,6 +224,20 @@ for (const arm of ['wasm', 'js']) {
       .some((el) => el.getAttribute('data-variable-name') === 'ctw_watch_probe'), null, { timeout: 30000 })
     .then(() => true, () => false);
   if (!watched) problems.push('a watch submitted through the form did not appear');
+  // The event log's footer: its row field shows the first row on screen, the
+  // start of the range its class carries (`footerClass`, "<start>to<end>").
+  // The view draws the field with a fixed "0"; the host's decoration writes
+  // it, as a `nim js` pane's own effect does (a desktop user saw "Rows 0 to
+  // 70 of 70" scrolled to the end of a 70-event log).
+  const footer = await page.evaluate(() => {
+    const f = document.querySelector('[data-pane=event-log] .data-tables-footer');
+    const m = /(\d+)to(\d+)/.exec(f ? f.className : '');
+    const field = f && f.querySelector('.data-tables-footer-input');
+    return { start: m ? m[1] : null, field: field ? field.value : null };
+  });
+  if (footer.start === null || footer.field === null) problems.push('the event log drew no footer range and row field');
+  else if (footer.field !== footer.start) problems.push(`the event log's row field reads ${footer.field}, its range starts at ${footer.start}`);
+  else if (footer.start === '0') console.log(`  note: ${engine}/${arm}: the event log is empty, so its row field reads 0 either way`);
   if (phases[phases.length - 1].decorated !== 3) problems.push(`${phases[phases.length - 1].decorated} of 3 panes decorated by the host`);
   const drawn = await page.evaluate((names) => names.filter((n) => {
     const el = document.querySelector(`.ct-web-core-pane[data-pane="${n}"]`);

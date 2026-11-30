@@ -22,7 +22,7 @@
 ## as CR LF; the output is compared with CR LF read as LF.
 ##
 ## The binary is `$CODETRACER_E2E_CT_PATH`, else `$CODETRACER_BUILD_DIR/bin/ct`,
-## else `src/build-debug/bin/ct` (the order the other CLI suites use).  A
+## else `src/build-debug-repro/bin/ct` (the order the other CLI suites use).  A
 ## platform where no pseudo-terminal can be opened fails this test; it does
 ## not skip it.  The test kills only the process it started, by its pid
 ## (before it is reaped), and every run has a deadline: on the terminal its
@@ -50,7 +50,7 @@ type Outcome = tuple[output: string, code: int]
 proc ctBinary(): string =
   result = getEnv("CODETRACER_E2E_CT_PATH", "")
   if result.len == 0:
-    result = getEnv("CODETRACER_BUILD_DIR", RepoRoot / "src" / "build-debug") /
+    result = getEnv("CODETRACER_BUILD_DIR", RepoRoot / "src" / "build-debug-repro") /
       "bin" / "ct"
   result = absolutePath(result)
 

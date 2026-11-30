@@ -298,12 +298,105 @@ suite "Escape presses the keymap reads as one Esc, for the recovery chord":
     w.put("\x1b")
     ck d.events(400) == @["\x1b"]
 
-  test "a pair continued by a key or a sequence is no press":
+  test "a pair continued by a key: Esc, the key, and the dropped ESC's press":
     let (d, w) = pipeDriver()
     w.put("\x1b\x1bj")
-    ck d.events(400) == @["\x1b", "j"]
+    ck d.events(400) == @["\x1b", "j", "press"]
+
+  test "ESC ESC ESC then a key in one burst: three presses in all":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b\x1bj")
+    ck d.events(400) == @["\x1b", "\x1b", "j", "press"]
+
+  test "a pair held for a late reader, another ESC waiting behind it: Esc, press, Esc":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b")
+    ck d.nextToken(1000)[0] == "\x1b"
+    w.put("\x1b")
+    os.sleep(int(EscDelayMs) * 3)
+    ck d.events(400) == @["press", "\x1b"]
+
+  test "a pair continued by an escape sequence is no press: the ESC begins it":
+    let (d, w) = pipeDriver()
     w.put("\x1b\x1b[A")
     ck d.events(400) == @["\x1b", "\x1b[A"]
+
+suite "every key carries when it was read, for the recovery chord":
+  # The chord is timed on when each `Escape` was READ (`lastByteMs`), not on
+  # when the loop handled it (Extensibility-Model §11.7.6). The driver reads
+  # everything pending on each turn (`fillInput`), so keys that reached the
+  # terminal together carry one stamp, however slowly the loop then takes
+  # them one by one.
+
+  proc stamped(d: TerminalDriver; budgetMs, stallMs: int): seq[(string, int64)] =
+    ## Every token and press in `budgetMs`, with `lastByteMs`, the loop
+    ## stalling `stallMs` after each (a repaint, a step's round trip).
+    let t0 = getMonoTime()
+    while (getMonoTime() - t0).inMilliseconds < budgetMs:
+      let ev = d.nextEvent(20)
+      case ev.kind
+      of dekToken: result.add (ev.token, d.lastByteMs)
+      of dekEscapePress: result.add ("press", d.lastByteMs)
+      else: continue
+      os.sleep(stallMs)
+
+  test "keys written together carry one stamp, though the loop takes 600 ms over each":
+    # Plain keys, so the stamps are the subject and not how a held `ESC` is
+    # framed when it falls due (`ESC` pairs have suites of their own above).
+    let (d, w) = pipeDriver()
+    w.put("jkl")
+    let got = d.stamped(3_000, 600)
+    ck got.len == 3
+    ck got.len == 3 and got[0][1] == got[1][1] and got[1][1] == got[2][1]
+    # Timed on handling, the three were 1.2 s apart.
+    ck got.len == 3 and got[0][1] > 0
+
+  test "keys written apart carry their own stamps":
+    let (d, w) = pipeDriver()
+    w.put("a")
+    let first = d.stamped(200, 0)
+    os.sleep(300)
+    w.put("b")
+    let second = d.stamped(200, 0)
+    ck first.len == 1 and second.len == 1
+    ck first.len == 1 and second.len == 1 and second[0][1] - first[0][1] >= 250
+
+  test "a stamp is when the key arrived, not when a stalled loop got to it":
+    # The input reader (`inputReaderLoop`) stamps each read as it returns.
+    # The loop takes the first Escape, then stalls for 1.4 s while two more
+    # arrive 200 ms apart: they carry their arrival, so the three span about
+    # 400 ms and are the recovery chord (Extensibility-Model §11.7.6). A
+    # stamp taken when the loop came back would put them 1.4 s after the
+    # first.
+    let (d, w) = pipeDriver()
+    w.put("\x1b")
+    let first = d.stamped(400, 0)
+    ck first.len == 1
+    os.sleep(200)
+    w.put("\x1b")
+    os.sleep(200)
+    w.put("\x1b")
+    os.sleep(1_000)
+    let rest = d.stamped(600, 0)
+    ck rest.len == 2
+    if first.len == 1 and rest.len == 2:
+      checkpoint "stamps: " & $first[0][1] & " " & $rest[0][1] & " " & $rest[1][1]
+      ck rest[0][1] - first[0][1] >= 150
+      ck rest[1][1] - first[0][1] < 1_000
+
+  test "a burst read while handling an interrupt keeps every key, and finds the interrupt":
+    # `absorbInterruptByte` reads the whole burst onto the driver's buffer;
+    # the `q` at its end must still end the wait, and the keys before it are
+    # queued for the loop in order.
+    let (d, w) = pipeDriver()
+    w.put("abq")
+    # As its caller does: only once the input is readable (`inputFd`).
+    var waited = 0
+    while not d.inputPending() and waited < 2_000:
+      os.sleep(10)
+      waited += 10
+    ck d.absorbInterruptByte()
+    ck d.events(200) == @["a", "b", "q"]
 
 suite "a terminal's answer behind a held ESC":
   # A DECRQSS answer, as libvterm (and xterm) write it for the start-up

@@ -9,7 +9,7 @@
 ## file reaches inside `src/frontend/viewmodel/` is `codetracer_embed`.
 ##
 ## `codetracer_embed.nim` is the SDK facade and this is the same facade with
-## ten symbols filtered out. It exists because the two audiences that reach for
+## thirteen symbols filtered out. It exists because the two audiences that reach for
 ## that facade are not equally trusted, and until this module existed they were
 ## served the same door.
 ##
@@ -40,7 +40,7 @@
 ## | A **plugin** — third-party code the product loads | `codetracer_plugin` | It is not application code. It gets the same ViewModels, the same store, the same clock, and the reactive primitives only in their wrapped, budgeted, scope-owned form. |
 ##
 ## An SDK consumer that also loads plugins imports both; they compose, because
-## this module adds nothing and removes ten names.
+## this module adds nothing and removes thirteen names.
 ##
 ## ## WHAT `except` DOES AND DOES NOT DO — MEASURED, NOT ASSUMED
 ##
@@ -97,7 +97,7 @@
 ##
 ## ## AND THERE IS A THIRD HALF NOW, BECAUSE THE FIRST TWO BOUND THE WRONG SET
 ##
-## Both halves above are about the ten reactive primitives, and both were true
+## Both halves above are about the denied reactive primitives, and both were true
 ## and green on 2026-09-09 over a declared plugin that imported this module and
 ## `std/posix`, read `/etc/hostname` with no `fs:read` grant and `fork`+`execv`d
 ## `/bin/sh` with no `process` grant. Neither half could have refused it: they
@@ -128,16 +128,24 @@
 ## ## THE FILTERED SET IS NOT WRITTEN TWICE
 ##
 ## The `except` clause below and `plugin_api.PluginDeniedPrimitives` name the
-## same ten symbols, and `ci/test/plugin-reactive-boundary.sh` asserts that they
+## same thirteen symbols, and `ci/test/plugin-reactive-boundary.sh` asserts that they
 ## agree. Nim cannot splice a `const` into an `except` clause, so the list is
 ## genuinely typed out in two places; a checked duplication is the cheapest
 ## honest answer to that, and it is the same shape as the facade's
 ## `CodeTracerEmbedFacadeModule` constant, which the SDK lint reads rather than
 ## hardcodes.
 ##
-## Each of the ten has a replacement on `PluginContext`, which is the property
-## that makes this a narrowing rather than a removal — `PluginDeniedPrimitives`
-## carries the mapping and the gate's remedy line prints it.
+## Each of the thirteen has a replacement on `PluginContext`, which is the
+## property that makes this a narrowing rather than a removal —
+## `PluginDeniedPrimitives` carries the mapping and the gate's remedy line
+## prints it.
+##
+## The set has to follow `isonim`. Three of the thirteen arrived with it rather
+## than with a plugin feature: `createEffectWithErrorArm` creates an effect the
+## budget never sees, `createDetachedRoot` makes a root `cleanNode(scope)` does
+## not release, and `runTop` runs a computation outside the scheduler, as
+## `updateComputation` does. An export `isonim` adds to `computation` or
+## `owner` reaches every plugin through the facade until it is named here.
 ##
 ## ## WHAT IS DELIBERATELY STILL HERE
 ##
@@ -151,8 +159,9 @@
 
 import codetracer_embed
 export codetracer_embed except
-  createEffect, createRenderEffect, createComputed, createMemo, onMount,
-  createRoot, onCleanup, runWithOwner, getOwner, updateComputation
+  createEffect, createEffectWithErrorArm, createRenderEffect, createComputed,
+  createMemo, onMount, createRoot, createDetachedRoot, onCleanup, runWithOwner,
+  getOwner, updateComputation, runTop
 
 # PLAT-8. The one thing this door reaches that `codetracer_embed` does not.
 #

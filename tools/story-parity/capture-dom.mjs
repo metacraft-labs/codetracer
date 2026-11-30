@@ -3,7 +3,7 @@
 //
 //   node tools/story-parity/capture-dom.mjs --www <dir> --story <kind>/<surface>/<fixture>
 //     --out <png> [--title T] [--width 1600] [--height 1000] [--scale 1] [--theme dark]
-//     [--electron <binary>] [--regions <json>]
+//     [--electron <binary>] [--regions <json>] [--assert app-chrome]
 //
 // The page is the IsoNim Editor's page preview document for the story
 // (`isonim_editor_codetracer.codeTracerPreviewDocument`, `page = true`): the
@@ -18,6 +18,10 @@
 // pixel (`--force-device-scale-factor`). The capture waits for the story's
 // mount, the document's fonts and two animation frames.
 //
+// `--assert app-chrome` fails the capture (exit 1) when the frame's caption
+// bar and tabs are not the app's (`./app-chrome.mjs`); the harness passes it
+// for the default debugging layout, the frame every arm is compared to.
+//
 // `--regions` writes the border boxes of the elements that carry a pane's
 // identity (`[data-ct-pane]`, GoldenLayout's header and content), in CSS
 // pixels, for the per-region diff.
@@ -28,6 +32,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, mkdtempSy
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { appChromeFindings } from "./app-chrome.mjs";
 
 const require = createRequire(import.meta.url);
 // Playwright comes from the dev shell's NODE_PATH, as for the editor's checks.
@@ -51,6 +56,8 @@ const scale = Number(arg("scale", "1"));
 const theme = arg("theme", "dark");
 const regionsOut = arg("regions", "");
 const boxesOut = arg("boxes", "");
+const assertion = arg("assert", "");
+if (assertion && assertion !== "app-chrome") throw new Error(`unknown --assert ${assertion}`);
 let electron = arg("electron", "");
 if (!electron) electron = execFileSync("bash", ["-c", "command -v electron"]).toString().trim();
 
@@ -123,30 +130,71 @@ writeFileSync(join(appDir, "package.json"), JSON.stringify({ name: "story-parity
 writeFileSync(join(appDir, "main.js"), `
 const { app, BrowserWindow } = require("electron");
 app.whenReady().then(() => {
-  const win = new BrowserWindow({ width: ${width}, height: ${height}, useContentSize: true,
+  const win = new BrowserWindow({ x: 0, y: 0, width: ${width}, height: ${height}, useContentSize: true,
     frame: false, resizable: false, backgroundColor: "#000000", show: true });
   win.loadURL(${JSON.stringify(url)});
 });
 `);
 
+function parkPointer() {
+  if (!process.env.DISPLAY) return;
+  try {
+    const geometry = execFileSync("xdotool", ["getdisplaygeometry"]).toString().trim().split(/\s+/).map(Number);
+    execFileSync("xdotool", ["mousemove", "--sync", String(geometry[0] - 1), String(geometry[1] - 1)]);
+  } catch (e) {
+    console.error(`could not park the pointer outside the window (${e.message}); :hover rules may show`);
+  }
+}
+
+// Software raster, one tile at a time, the whole tile: consecutive captures of
+// one story on one host differed by a few pixels of 1/255 with Chromium's
+// default tiled raster, and are byte-identical with these
+// (ci/test/story-parity-dom-determinism-test.sh). sRGB rather than the
+// display's profile, so the colours do not depend on the X server either.
 const args = [appDir, "--no-sandbox", "--disable-gpu", "--disable-gpu-compositing",
+  "--disable-gpu-rasterization", "--disable-partial-raster", "--num-raster-threads=1",
+  "--force-color-profile=srgb",
   "--disable-dev-shm-usage", `--force-device-scale-factor=${scale}`, "--hide-scrollbars=false"];
 const app = await _electron.launch({ executablePath: electron, args });
 let status = 0;
 try {
   const page = await app.firstWindow();
   page.on("pageerror", (e) => console.error("page error:", e.message));
-  await page.waitForLoadState("load");
+  // DOMContentLoaded, not `load`: the caption bar's views (the debug shell's
+  // omnibox and command palette, as `view/debug-shell` mounts them too) leave
+  // the document `interactive` with no request outstanding, so `load` never
+  // fires. The module script that mounts the story runs only after the
+  // head's stylesheets have loaded, and the wait below is for its mount.
+  await page.waitForLoadState("domcontentloaded");
   await page.waitForFunction(() => {
     const host = document.querySelector(".ct-storybook-panel-content, .ct-storybook-frame");
     return host && host.children.length > 0;
   }, null, { timeout: 30000 });
   await page.evaluate(() => document.fonts.ready);
+  // No hover in a capture: the window sits at the screen's origin and the
+  // pointer is parked at the screen's far corner, outside it. Xvfb starts the
+  // pointer at the screen's centre, which put it inside a centred window and
+  // drew whatever lay under (800,500) in its :hover state (the default
+  // layout's Event Log splitter, indigo). zgui's arm has no pointer.
+  parkPointer();
   await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
   const size = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
   if (size[0] !== width || size[1] !== height || size[2] !== scale) {
     throw new Error(`the window's content is ${size[0]}x${size[1]} @${size[2]}, not ${width}x${height} @${scale}`);
   }
+  // What the page was drawn with, so a capture that differs between runners can
+  // be traced to its environment: the display, the root and body font sizes,
+  // and the face a monospace row actually rendered with.
+  const env = await page.evaluate(() => {
+    const cs = (el) => (el ? getComputedStyle(el) : null);
+    const row = document.querySelector(".calltrace-call-line, .event-log, .ct-storybook-panel-content");
+    const loaded = [...document.fonts].filter((f) => f.status === "loaded")
+      .map((f) => `${f.family}:${f.weight}`);
+    return { root: cs(document.documentElement).fontSize, body: cs(document.body).fontSize,
+      rowFont: row ? `${cs(row).fontSize} ${cs(row).fontFamily}` : "", fonts: [...new Set(loaded)] };
+  });
+  console.log(`environment: DISPLAY=${process.env.DISPLAY || ""} dpr=${size[2]} root=${env.root} ` +
+    `body=${env.body} row=${env.rowFont} loaded=[${env.fonts.join(", ")}]`);
   mkdirSync(dirname(out), { recursive: true });
   await page.screenshot({ path: out, scale: "device" });
   if (regionsOut) {
@@ -181,6 +229,12 @@ try {
     writeFileSync(boxesOut, JSON.stringify(boxes, null, 0).replace(/},{/g, "},\n{"));
   }
   console.log(`wrote ${out} (${width * scale}x${height * scale})`);
+  if (assertion === "app-chrome") {
+    const failures = await page.evaluate(`(${appChromeFindings.toString()})()`);
+    for (const failure of failures) console.error(`app-chrome: ${failure}`);
+    if (failures.length) status = 1;
+    else console.log("app-chrome: the caption bar and the tabs are the app's");
+  }
 } catch (e) {
   console.error(e.message);
   status = 1;

@@ -385,12 +385,12 @@ type
     traceName*: string
     tick*: int
     totalTicks*: int
-    replayStatus*: ExecutionStatus
-      ## The top bar's status badge: `esPaused` at a stop, and what the
-      ## replay is doing (`esStepping`, `esReversing`, `esSeeking`) while a
-      ## move the user asked for is in flight — the frame `main.nim` paints
-      ## between sending the move and drawing its stop, so the screen never
-      ## says PAUSED over a stop the replay has already left.
+    busyOperation*: string
+      ## The move in flight, in the desktop's words (`runtime.operationWhileMoving`:
+      ## `next`, `reverse-next`, …), or "" when the replay is idle. The status
+      ## line draws it as the desktop's busy state, `stable: <operation>`, in
+      ## the frame `main.nim` paints between sending the move and drawing its
+      ## stop — so a long move visibly shows that it is in progress.
     menu*: MenuVM
       ## PLAT-48. The program menu — the shared tree, the shared state.
     omnibar*: OmnibarVM
@@ -535,6 +535,13 @@ type
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour caret shapes
       ## (DECSCUSR), so the omnibar's caret is drawn into its cell.
+    editToolbarComposer*: proc(listing: seq[string]): seq[EditCommandView]
+      ## Edit mode's toolbar buttons for a project listing — the host's
+      ## (`host/edit_toolbar_host.composeEditCommands`, the shared Edit-mode
+      ## toolbar model). Nil: Edit mode's bar has no buttons.
+    editToolbarKey: string
+    editToolbarShown: seq[EditCommandView]
+      ## The last composition and the listing it was composed for.
     tabScroll*: int
     controls*: DebugControlsVM
       ## The session's transport ViewModel, for which controls are available.
@@ -546,16 +553,15 @@ type
       ## (`runtime.installProjectListing`).
     store*: ReplayDataStore
       ## What the omnibar's index is gathered from (`omnibar_sources`).
-      ## §3.1's header fields for a session a HOST opened.
+      ## The session a HOST opened: its name, the stop's tick and the
+      ## recording's last tick. Not drawn as such since the session header
+      ## went (2026-11-29): the tick is in the status line's location.
       ##
       ## SEPARATE FROM `shell.activeSlot()`, and that is the point rather than
       ## duplication. `HeadlessApp`'s slots are the DESKTOP's multi-session
       ## model — a tab strip, a persisted `LayoutNode` per session — and the
       ## terminal front-end opens one trace through `host/tui_session.nim`,
       ## which spawns `replay-server` and therefore cannot be an `app/` concern.
-      ## Left at "" and 0 these change nothing: `shellModel` prefers the active
-      ## slot's title when there is one, so every existing caller paints the
-      ## header it painted before.
 
 proc newTuiApp*(title: string = "CodeTracer TUI"): TuiApp =
   ## An application with no sessions. Constructing it sends nothing anywhere
@@ -588,6 +594,20 @@ proc controlsEnabledOf*(app: TuiApp): seq[bool] =
     return
   for c in TransportControls:
     result.add app.controls.transportAvailable(c.id)
+
+proc editCommandsOf*(app: TuiApp): seq[EditCommandView] =
+  ## Edit mode's toolbar buttons for the project the Files pane lists,
+  ## composed again only when the listing changed.
+  if app.isNil or app.editToolbarComposer.isNil:
+    return
+  let files = app.fileTree.files
+  var key = $files.len
+  if files.len > 0:
+    key.add "\n" & files[0] & "\n" & files[^1]
+  if key != app.editToolbarKey:
+    app.editToolbarShown = app.editToolbarComposer(files)
+    app.editToolbarKey = key
+  app.editToolbarShown
 
 const CommandLineTargetPrefix* = "commandLine:"
   ## An omnibar entry whose target runs a command line as typed.
@@ -692,20 +712,9 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
   ## `Alt+1`, which is exactly the divergence CTUI-3 exists to prevent.
   ##
   ## With no session open there is nothing to carry, so the profile's default
-  ## tree is used and the header says so.
+  ## tree is used.
   let selected = selectProfile(width, height)
-  var header = initHeaderModel(
-    traceName = (if app.traceName.len > 0: app.traceName else: "-"),
-    status = app.replayStatus, tick = app.tick, totalTicks = app.totalTicks)
   let active = app.shell.activeSlot()
-  if not active.isNil:
-    header.traceName = (if active.title.len > 0: active.title else: $active.id)
-  for id in app.shell.slotIds():
-    let s = app.shell.slot(id)
-    if not s.isNil:
-      header.sessions.add SessionTab(
-        title: (if s.title.len > 0: s.title else: $s.id),
-        active: s.id == app.shell.activeSessionId())
   # PLAT-6: when a layout binding is enabled it is the authority on the
   # arrangement — the session's tree is what it was CREATED from, and letting
   # the session's node win here would throw away every gesture on the next
@@ -755,7 +764,6 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
   build.hview = app.buildView.hview
   build.overflowMarkers = not app.overflowMarkersOff
   result = ShellModel(
-    header: header,
     dividers: app.dividers,
     focusHighlightOff: app.focusHighlightOff,
     tabPlaceholder: (if bound: app.layoutBinding.placeholderOf()
@@ -766,6 +774,12 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
     topBar: TopBarModel(menu: app.menu, omnibar: app.omnibar,
                         icons: app.icons, graphicsDrawn: app.graphicsDrawn,
                         controlsEnabled: app.controlsEnabledOf(),
+                        # Edit mode's own toolbar, as the desktop's
+                        # (Edit-Mode-Toolbar.md §7.3): no debugger controls.
+                        editSurface: app.modes.product == pmEdit,
+                        editCommands: (if app.modes.product == pmEdit:
+                                         app.editCommandsOf()
+                                       else: @[]),
                         hoveredControl: app.hoveredControl,
                         stopEnabled: app.hasDebugSession,
                         hoveredStop: app.hoveredStop,
@@ -834,6 +848,12 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
     build: build,
     product: app.modes.product,
     edit: app.editPaneModel())
+  # THE DESKTOP'S BUSY STATE AND LOCATION (`views/status_bar`): both are a
+  # replay's, so Edit mode shows neither.
+  if app.modes.product == pmDebug:
+    result.status.busy = app.busyOperation
+    if app.location.len > 0:
+      result.status.location = app.location & "#" & $app.tick
   # THE FILE INFO YIELDS TO A NOTE. The status row carries the file info, the
   # bottom labels, the mode indicators and the notification; where they do
   # not all fit, the file info is the one left out — a message the user
@@ -856,6 +876,9 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         (if result.status.fold.len > 0: " " & result.status.fold
                          else: "") &
                         (if app.buildStatus.len > 0: "  " & app.buildStatus
+                         else: "") &
+                        (if result.status.busy.len > 0:
+                           "  " & busyText(result.status.busy)
                          else: ""))
   let noteW = noteRowCells(app.notification)
   let fileInfo =

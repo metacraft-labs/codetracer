@@ -70,6 +70,7 @@ import ./gutter
 import ./source_pane
 import ./styled_row
 import ./scrubber_track
+import ./wrap_rows
 from codetracer_embed import HorizontalView, setViewport, overflows, barModel,
   EditorDiagnostic, BuildProblemLine, BuildLineSeverity, blsError, blsWarning,
   blsInfo, blsNone, diagnosticsForFile, gutterSeverity, gutterIcon, hoverText
@@ -110,6 +111,10 @@ type
       ## 1-based line the caret is on, or 0 for none.
     caretColumn*: int
       ## 0-based grapheme-cluster column of the caret within its line.
+    caretBlock*: bool
+      ## The caret is a BLOCK over the character (overwrite mode, or a modal
+      ## keymap's normal mode) rather than the thin bar of inserting — the
+      ## shape the host gives the terminal's cursor (`caretShape`).
     selectionActive*: bool
     selected*: seq[tuple[line, fromColumn, toColumn: int]]
     hintLine*: int
@@ -155,6 +160,15 @@ type
       ## rows) — each span underlined in its severity's colour, the most
       ## severe one's icon in the gutter's pointer field (Edit mode has no
       ## execution pointer, so the field is free), the messages on hover.
+    wrapMode*: WordWrapMode
+    wrapColumn*: int
+      ## Soft word wrap (`viewmodels/word_wrap_setting`): the file's mode and
+      ## the configured column. The pane resolves the row width against its
+      ## own code width (`editWrapColumns`); `wwmOff` draws one line per row,
+      ## exactly as before.
+    wrapPolicy*: ColumnPolicy
+      ## The editing document's column policy, so the pane breaks rows where
+      ## the core's display motions do.
 
   EditPaneScreen* = object
     ## One painted pane, plus the counts a test asserts on. Same shape as
@@ -259,6 +273,27 @@ type
 proc paneGutterWidth*(model: EditPaneModel): int =
   gutterWidth(gutterNumberWidth(max(1, model.lineCount)))
 
+proc editWrapColumns*(model: EditPaneModel; area: CellArea): int =
+  ## The view columns a display row holds in the pane painted into `area`
+  ## (0: the file does not wrap).
+  wrapColumnsFor(model.wrapMode, max(0, area.width - paneGutterWidth(model)),
+                 model.wrapColumn)
+
+proc editRowText(model: EditPaneModel): RowText =
+  let m = model
+  result = proc(line: int): tuple[held: bool; text: string] =
+    (true, m.lineAt(line))
+
+proc editRowPlan*(model: EditPaneModel; area: CellArea): seq[PaneRow] =
+  ## The body rows of a WRAPPING pane (`wrap_rows`); empty when the file does
+  ## not wrap. The painter and both read-backs walk it.
+  let cols = model.editWrapColumns(area)
+  if cols <= 0 or area.height <= 1:
+    return @[]
+  planPaneRows(model.viewportTop, model.lineCount, area.height - 1, cols,
+               model.wrapPolicy, model.editRowText, model.caretLine,
+               (if model.caretLine > 0: model.caretViewColumn else: -1))
+
 proc attachDiagnostics*(model: var EditPaneModel;
                         rows: openArray[BuildProblemLine];
                         workingDirectory, projectDir: string) =
@@ -306,13 +341,18 @@ proc diagnosticHoverAt*(model: EditPaneModel; area: CellArea;
   if model.diagnostics.len == 0 or row <= area.row or
      row >= area.row + area.height:
     return (0, "")
-  let line = model.viewportTop + (row - area.row - 1)
+  let plan = model.editRowPlan(area)
+  var line = model.viewportTop + (row - area.row - 1)
   let codeCol = area.col + paneGutterWidth(model)
   if col < codeCol or col >= area.col + area.width:
     return (0, "")
   var view = model.hview
   view.setViewport(max(0, area.width - paneGutterWidth(model)))
-  let cell = col - codeCol + 1 + view.leftCol
+  var cell = col - codeCol + 1 + view.leftCol
+  if plan.len > 0:
+    let pr = plan[row - area.row - 1]
+    line = pr.line
+    cell = col - codeCol + 1 + pr.viewStart
   let raw = model.lineAt(line)
   var hit: seq[EditorDiagnostic]
   for d in model.diagnostics:
@@ -379,7 +419,10 @@ proc editBarOf*(model: EditPaneModel; area: CellArea):
   let codeW = max(0, area.width - gw)
   var view = model.hview
   view.setViewport(codeW)
-  (shown: view.overflows and area.height >= 3,
+  # Soft wrap: no line overflows, so there is no bar and nothing scrolled.
+  let wraps = wrapColumnsFor(model.wrapMode, codeW, model.wrapColumn) > 0
+  if wraps: view.leftCol = 0
+  (shown: view.overflows and area.height >= 3 and not wraps,
    row: area.row + area.height - 1, left: area.col + gw, cols: codeW,
    view: view)
 
@@ -395,17 +438,29 @@ proc editPaneHitAt*(model: EditPaneModel; area: CellArea; row, col: int): EditPa
   let bar = model.editBarOf(area)
   if bar.shown and row == bar.row:
     return
-  let line = model.viewportTop + (row - area.row - 1)
+  let plan = model.editRowPlan(area)
+  var line = model.viewportTop + (row - area.row - 1)
+  var rowLeft = bar.view.leftCol
+  var pr = PaneRow(rows: 1)
+  if plan.len > 0:
+    pr = plan[row - area.row - 1]
+    line = pr.line
+    rowLeft = pr.viewStart
   if line < 1 or line > model.lineCount:
     return
   let gw = paneGutterWidth(model)
   result.line = line
   result.gutterWidth = gw
-  result.pixelColumn = float(area.col + gw - bar.view.leftCol)
+  result.pixelColumn = float(area.col + gw - rowLeft)
   if col < area.col + gw:
+    # A continuation row's gutter is the line's.
     result.gutterCell = col - area.col
   else:
-    result.column = col - area.col - gw + 1 + bar.view.leftCol
+    result.column = col - area.col - gw + 1 + rowLeft
+    if plan.len > 0 and not pr.isLast:
+      # A press past a continued row's text lands on the row's last
+      # character, not on the next row's first.
+      result.column = min(result.column, max(pr.viewStart + 1, pr.viewEnd))
 
 proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
                     cache: HighlighterCache = nil): EditPaneScreen =
@@ -469,9 +524,19 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
     else:
       cache.highlight(model.path, 0, "", firstVisible, window)
 
+  # SOFT WRAP: the rows to draw, from the plan every read-back walks
+  # (`editRowPlan`); unwrapped, one row per line from the top, as always.
+  let plan = model.editRowPlan(area)
+  let wrapped = plan.len > 0
   for i in 0 ..< bodyRows:
-    let line = model.viewportTop + i
+    let pr = if wrapped: plan[i]
+             else: PaneRow(line: model.viewportTop + i, k: 0, rows: 1)
+    let line = if wrapped and pr.line == 0: model.lineCount + 1 else: pr.line
     let row = at + i
+    # The columns this row's cells start at: the view's left column, or the
+    # row's own first column under wrap. A band reaches the row's end only.
+    let rowLeft = if wrapped: pr.viewStart else: left
+    let bandW = if wrapped: pr.bandWidth(codeW) else: codeW
     if line < 1 or line > model.lineCount:
       # PAST THE END OF THE FILE. Blank, and blank is CORRECT here in a way it
       # never is in the Debug pane: `source_pane.nim` refuses to render a blank
@@ -481,38 +546,46 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       result.rows.add @[]
       continue
 
-    var spec = initGutterLineSpec(
-      line = line, numberWidth = numberWidth, mark = markFor(model, line),
-      isExecutionLine = false, numberStyle = EditLineNumberStyle)
-    spec.hinted = line == model.hintLine
-    # THE EXECUTION POINTER IS NOT DRAWN, and the flags above are how: both
-    # cursors are false on every line, so `gutterRow` emits `NoPointerGlyph`
-    # and the three cells stay reserved. §3: "the gutter reused from Debug mode
-    # minus the execution pointer (there is no execution)."
-    spec.isInspectionLine = false
-    let gutterSpans = gutterRow(spec, g.glyphs)
-    var gx = area.col
-    for span in gutterSpans:
-      if gx >= area.col + gw:
-        break
-      let room = area.col + gw - gx
-      let fitted = truncateToCells(span.text, room)
-      g.paint(row, gx, fitted, span.style)
-      gx += cellWidthOf(fitted)
-    result.rows.add gutterSpans
+    if pr.k > 0:
+      # A continuation row: no number, no mark — the line's are on its first
+      # row (Editor-Word-Wrap.md §4.5).
+      result.rows.add @[]
+    else:
+      var spec = initGutterLineSpec(
+        line = line, numberWidth = numberWidth, mark = markFor(model, line),
+        isExecutionLine = false, numberStyle = EditLineNumberStyle)
+      spec.hinted = line == model.hintLine
+      # THE EXECUTION POINTER IS NOT DRAWN, and the flags above are how: both
+      # cursors are false on every line, so `gutterRow` emits `NoPointerGlyph`
+      # and the three cells stay reserved. §3: "the gutter reused from Debug mode
+      # minus the execution pointer (there is no execution)."
+      spec.isInspectionLine = false
+      let gutterSpans = gutterRow(spec, g.glyphs)
+      var gx = area.col
+      for span in gutterSpans:
+        if gx >= area.col + gw:
+          break
+        let room = area.col + gw - gx
+        let fitted = truncateToCells(span.text, room)
+        g.paint(row, gx, fitted, span.style)
+        gx += cellWidthOf(fitted)
+      result.rows.add gutterSpans
 
     let limit = area.col + area.width
     if codeW > 0:
       let codeCol = area.col + gw
       let raw = model.lineAt(line)
-      let text = cellSlice(raw, left, left + codeW)
+      let text =
+        if wrapped: cellSlice(raw[min(pr.startByte, raw.len) ..< min(pr.endByte, raw.len)],
+                              0, codeW)
+        else: cellSlice(raw, left, left + codeW)
       g.paint(row, codeCol, text, DefaultCellStyle)
       let shown = cellWidthOf(text)
       for span in file.spansForLine(line):
         if span.class == tcPlain:
           continue
-        let lo = codeCol + max(0, span.startCell - left)
-        let hi = min(codeCol + min(shown, span.endCell - left), limit)
+        let lo = codeCol + max(0, span.startCell - rowLeft)
+        let hi = min(codeCol + min(shown, span.endCell - rowLeft), limit)
         if hi <= lo:
           continue
         let style = tokenStyle(span.class)
@@ -521,9 +594,10 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
                     var out2 = style
                     out2.surface = s.surface
                     out2)
-      if model.overflowMarkers:
+      if model.overflowMarkers and not wrapped:
         paintOverflowMarkers(g, row, codeCol, cellWidthOf(raw), view)
-    inc result.renderedLines
+    if pr.k == 0:
+      inc result.renderedLines
 
     if line == model.caretLine:
       # THE CARET'S ROW IS TINTED AS A WHOLE, gutter included, on exactly the
@@ -540,19 +614,31 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       # out: a caret past the right edge would park the terminal's real
       # cursor in the NEXT pane. A caret the wheel or the bar scrolled out of
       # view (§4.5: only the caret moves the view) is not parked at all.
-      let caretCell = model.caretColumn - left
-      if caretCell >= 0 and (caretCell < codeW or not view.overflows):
+      # In VIEW columns, as `left` is: a tab or a wide glyph before the caret
+      # takes more than one cell. (`caretViewColumn` is the binding's; a model
+      # that set only the cluster column is read by it.)
+      let caretView =
+        if model.caretViewColumn > 0 or model.caretColumn == 0:
+          model.caretViewColumn
+        else: model.caretColumn
+      let caretCell = caretView - rowLeft
+      if wrapped:
+        if pr.holds(caretView):
+          result.caretRow = row
+          result.caretCol = min(area.col + gw + caretCell, limit - 1)
+      elif caretCell >= 0 and (caretCell < codeW or not view.overflows):
         result.caretRow = row
         result.caretCol = min(area.col + gw + caretCell, limit - 1)
     # §3.9: THE BUILD'S DIAGNOSTICS on this line — the gutter's icon in the
     # pointer field, each span underlined in its severity's colour.
     let sev = gutterSeverity(model.diagnostics, line)
-    if sev != blsNone:
+    if sev != blsNone and pr.k == 0:
       let pointerCol = area.col + GutterMarkCells + numberWidth +
                        GutterGapCells + 1
       if pointerCol < area.col + gw:
         g.paint(row, pointerCol, gutterIcon(model.diagnostics, line),
                 CellStyle(role: diagnosticStyle(sev).role))
+    if sev != blsNone:
       if codeW > 0:
         let codeCol = area.col + gw
         let raw = model.lineAt(line)
@@ -563,8 +649,8 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
             if d.line != line or d.severity != want:
               continue
             let (a, b) = diagnosticCells(raw, d)
-            let first = max(1, a - left)
-            let last = min(codeW + 1, b - left)
+            let first = max(1, a - rowLeft)
+            let last = min(bandW + 1, b - rowLeft)
             if last > first:
               let st = diagnosticStyle(d.severity)
               g.restyle(row, codeCol + first - 1, last - first,
@@ -580,11 +666,11 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       let codeCol = area.col + gw
       for sel in model.selected:
         if sel.line == line:
-          paintCellBand(g, row, codeCol, codeW, left, sel.fromColumn,
+          paintCellBand(g, row, codeCol, bandW, rowLeft, sel.fromColumn,
                         sel.toColumn, srSurfaceSelection)
       for m in model.findMarks:
         if m.line == line:
-          paintCellBand(g, row, codeCol, codeW, left, m.fromColumn,
+          paintCellBand(g, row, codeCol, bandW, rowLeft, m.fromColumn,
                         m.toColumn,
                         (if m.current: srSurfaceFindMatchCurrent
                          else: srSurfaceFindMatch))

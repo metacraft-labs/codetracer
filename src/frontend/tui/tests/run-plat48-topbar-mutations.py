@@ -180,7 +180,7 @@ C_PRIORITY = "text mode keeps exactly a priority prefix, in toolbar order"
 C_FOOTER = "the desktop's four footer panels, docked at the bottom, in order"
 C_TABS = "activate, step, reorder and close"
 C_SQUARE = "a filled square covers exactly its area"
-T_NARROW = ("at 80 columns: the menu collapses to ≡, the omnibar to ⌕, "
+T_NARROW = ("at 30 columns: the menu collapses to ≡, the omnibar to ⌕, "
             "controls by priority")
 T_GLYPHS = "each icons mode draws its own glyph set"
 T_F12 = ("F12 opens it; keys walk the first level and into a folder; the "
@@ -477,9 +477,9 @@ ARMS = [
     # token collected by a helper that silently loops through idle events.
     Arm("DR1", DRIVER,
         "  while not complete and d.framer.pending.len > 0:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         "  while false:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         E_QUEUED,
         "a fully queued mouse report returns idle and needs another event-loop "
         "turn instead of being delivered immediately"),

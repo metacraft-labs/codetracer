@@ -277,6 +277,11 @@ jobs:
         uses: ./.github/actions/provide-visual-replay-tools
         with:
           wait-for-artifact: 'true'
+          # This job clones none of the siblings the tools are built from;
+          # with these the action clones them when the artifact is missing
+          # (run 46108634099: the host had stopped the tools job).
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
       - name: TUI Tier 1 — the suites that need no terminal
         # NOT the Tier-1 suites that open an rr recording of a native program
@@ -328,7 +333,7 @@ jobs:
         # state, the failure's screen, the cast. How to read one:
         # .agents/codebase-insights.txt, "Scenario run recordings".
         if: ${{ failure() }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b2dd47d345794d53966102b7ee151e46f7d52daf
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b9652f14e7f7d645e72cfbc8995f36bf1cee429d
         with:
           build-dir: build
           name: scenario-runs-terminal-${{ matrix.shard }}

@@ -196,10 +196,16 @@ jobs:
   # minutes (run 45704429248: provisioning 25, ct 59, replay-server 11, the
   # lane 44), and was cancelled while it compiled. It needs none of them: it
   # builds the stylesheets, StoryBook's components and the shim itself.
+  #
+  # 180 minutes: on a cold runner the job's own work is about 70 (provisioning
+  # 27, the stylesheets' build-once, StoryBook, the shim and the captures), but
+  # run 46110840687 also spent 45 minutes with build-once waiting silently
+  # before its six actions ran in seconds, and was cancelled at 120 on the
+  # last capture.
   story-parity:
     name: zgui story parity (x86_64-linux)
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
@@ -284,16 +290,37 @@ jobs:
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1
 
+      # The floor gate's contract suite first: if it cannot refuse a raised
+      # floor, the harness's verdict below means nothing. Node only, seconds.
+      - name: The story-parity floor gate refuses what it must
+        run: nix develop . --command just test-story-parity-report
+
       # The story-parity harness (scripts/story-parity.sh): every story in
       # tools/story-parity/stories.txt drawn by the DOM arm (CodeTracer's
       # Electron, on its own Xvfb) and by zgui, compared pixel by pixel. It
-      # reports for now; `--check` against src/tests/visual/story-parity-floors.json
-      # follows once the floors are taken from this job's own captures.
+      # reports for now. The floors in src/tests/visual/story-parity-floors.json
+      # are this job's own captures (run 46155507093, on gpu-server-002);
+      # `--check` against them follows once a run on an ephemeral runner shows
+      # the DOM arm draws the same there (run 46110840687, on one, drew the
+      # Call Trace 15% differently with the same code; each capture now logs
+      # its environment).
       - name: The story-parity harness
         env:
           CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
           CT_NIM_CACHE_ROOT: ${{ runner.temp }}/ct-nim-cache
         run: nix develop . --command just story-parity
+
+      # The DOM arm the floors are held to draws the same bytes every time,
+      # whatever fontconfig the runner has: one story, four times, two
+      # ambient fontconfigs, byte-identical (the harness above built the
+      # stylesheets and the component bundle it reuses).
+      - name: The story-parity DOM arm draws the same bytes every time
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_NIM_CACHE_ROOT: ${{ runner.temp }}/ct-nim-cache
+          STORY_PARITY_REUSE_COMPONENTS: "1"
+          STORY_PARITY_SKIP_STYLES: "1"
+        run: nix develop . --command just test-story-parity-dom-determinism
 
       - name: Upload the story-parity captures and report
         if: always()
@@ -304,6 +331,9 @@ jobs:
             build/story-parity/report.*
             build/story-parity/*/*/*.png
             build/story-parity/*/*/*.json
+            build/story-parity/*/*/*.log
+            build/story-parity-determinism/captures/*/*.png
+            build/story-parity-determinism/*.log
           retention-days: 30
 
   macos:

@@ -165,6 +165,18 @@ type
       ## `tabSize` and the ambiguous-width policy, reused from PLAT-26 rather
       ## than re-declared: a second object with the same two fields is a second
       ## place for a default to drift.
+    breakAtWords*: bool
+      ## Break a row after the last blank that fits rather than at the last
+      ## cluster that fits, so a word is not cut in two (every editor's
+      ## default soft wrap; `viewmodels/word_wrap_setting.wrapSettingsFor`).
+      ## A word longer than the row is still broken at its last fitting
+      ## cluster. False keeps the greedy cluster wrap the laws were stated
+      ## over.
+    displayVertical*: bool
+      ## Up and Down (`line-up` / `line-down` and their forms) move by display
+      ## row while `wrapColumn > 0` — VS Code's and Emacs's behaviour. Set by
+      ## `editing_core` for the bases that move by what is drawn; Vim and
+      ## Kakoune keep `j` / `k` logical and have `gj` / `gk`.
 
   ClusterCell* = object
     ## One grapheme cluster of one logical line, with the cells it occupies and
@@ -175,6 +187,7 @@ type
     stopByte*: int
     cells*: int
     column*: int      ## logical-line display column of `startByte`
+    blank*: bool      ## a space or a tab: a row may break after it
 
   LineMetrics* = object
     clusters*: seq[ClusterCell]
@@ -326,11 +339,13 @@ proc lineMetrics*(line: string; policy: ColumnPolicy): LineMetrics =
   for c in graphemeClusters(line):
     let w = cellsOf(c.text, col, policy)
     result.clusters.add ClusterCell(startByte: c.start, stopByte: c.stop,
-                                    cells: w, column: col)
+                                    cells: w, column: col,
+                                    blank: c.text == " " or c.text == "\t")
     col += w
   result.width = col
 
-func wrapLine*(m: LineMetrics; line, wrapColumn: int): seq[DisplayRow] =
+func wrapLine*(m: LineMetrics; line, wrapColumn: int;
+               breakAtWords = false): seq[DisplayRow] =
   ## One logical line's display rows, greedily.
   ##
   ## **A CLUSTER IS NEVER SPLIT**, which is the whole reason this is written
@@ -339,27 +354,48 @@ func wrapLine*(m: LineMetrics; line, wrapColumn: int): seq[DisplayRow] =
   ## to split it, and half a CJK ideograph is the defect the corpus exists to
   ## catch. `isonim-tui`'s `wrapLineToRows` reaches the same answer through an
   ## explicit branch; the two are compared row by row in `DIFF-2`.
+  ##
+  ## With `breakAtWords` a row that would overflow ends after the last blank
+  ## it holds (the blank stays on the row it ends, as VS Code keeps it), and
+  ## only a row with no blank past its first cluster breaks mid-word.
   result = @[]
   var startByte = 0
   var startColumn = 0
   var cells = 0
+  var startIndex = 0
   if wrapColumn > 0:
-    for c in m.clusters:
+    var i = 0
+    while i < m.clusters.len:
+      let c = m.clusters[i]
       if cells > 0 and cells + c.cells > wrapColumn:
+        var cut = i
+        if breakAtWords and not c.blank:
+          var j = i - 1
+          while j > startIndex and not m.clusters[j].blank:
+            dec j
+          if m.clusters[j].blank and j + 1 < i:
+            cut = j + 1
+        let cc = m.clusters[cut]
         result.add DisplayRow(line: line, startByte: startByte,
-                              endByte: c.startByte, startColumn: startColumn,
-                              width: cells)
-        startByte = c.startByte
-        startColumn = c.column
+                              endByte: cc.startByte, startColumn: startColumn,
+                              width: cc.column - startColumn)
+        startByte = cc.startByte
+        startColumn = cc.column
+        startIndex = cut
         cells = 0
+        i = cut
+        continue
       cells += c.cells
+      inc i
   else:
     cells = m.width
   # The tail row, and the ONLY row of a line that does not wrap. An empty line
   # produces exactly one row of width 0 — a document of N lines has at least N
   # rows, which is `LAW-C4`'s partition holding at its degenerate end.
   result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,
-                        startColumn: startColumn, width: cells)
+                        startColumn: startColumn,
+                        width: (if wrapColumn > 0: m.width - startColumn
+                                else: cells))
 
 # ===========================================================================
 # THE CACHE
@@ -469,7 +505,8 @@ proc wrapCacheOfMetrics*(doc: string; settings: WrapSettings;
   result.metrics = metrics
   result.rows = @[]
   for i in 0 ..< result.metrics.len:
-    result.rows.add wrapLine(result.metrics[i], i, settings.wrapColumn)
+    result.rows.add wrapLine(result.metrics[i], i, settings.wrapColumn,
+                             settings.breakAtWords)
     for cl in result.metrics[i].clusters:
       if cl.startByte == cl.stopByte and cl.cells > 0:
         result.hasWidgets = true
@@ -506,7 +543,8 @@ proc rewrap*(c: WrapCache; wrapColumn: int): WrapCache =
   result.settings.wrapColumn = wrapColumn
   result.rows = @[]
   for i in 0 ..< c.metrics.len:
-    result.rows.add wrapLine(c.metrics[i], i, wrapColumn)
+    result.rows.add wrapLine(c.metrics[i], i, wrapColumn,
+                             c.settings.breakAtWords)
   result.rebuildBase()
 
 func settings*(c: WrapCache): WrapSettings = c.settings
@@ -718,7 +756,8 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
   for k in 0 ..< touched.len:
     let m = lineMetrics(touched[k], c.settings.policy)
     mid.add m
-    midRows.add wrapLine(m, firstLine + k, c.settings.wrapColumn)
+    midRows.add wrapLine(m, firstLine + k, c.settings.wrapColumn,
+                         c.settings.breakAtWords)
   linesRewrapped = touched.len
   setCarried(result,
     joinSeqs(sliceSeq(c.metrics, 0, firstLine), mid,

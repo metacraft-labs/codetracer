@@ -568,7 +568,8 @@ proc facadeOf*(ed: SharedEditor): JsObject =
   f["getContentHeight"] = proc(): int = ed.contentHeight
   f["getScrollWidth"] = proc(): int = ed.width
   f["getTopForLineNumber"] = proc(line: int): int = ed.topForLine(line)
-  f["getTopForPosition"] = proc(line, col: int): int = ed.topForLine(line)
+  f["getTopForPosition"] = proc(line, col: int): int =
+    ed.topForByteCol(line, byteColumnOf(ed.lineText(line), col))
   f["getOffsetForColumn"] = proc(line, col: int): int =
     ed.flushRender()
     let t = ed.lineText(line)
@@ -577,8 +578,9 @@ proc facadeOf*(ed: SharedEditor): JsObject =
     let line = int(jsNum(p["lineNumber"]))
     let t = ed.lineText(line)
     result = jsNew()
-    result["top"] = ed.topForLine(line) - ed.scrollTop
-    result["left"] = int(ed.xOfByteCol(line, byteColumnOf(t, int(jsNum(p["column"]))))) +
+    let bc = byteColumnOf(t, int(jsNum(p["column"])))
+    result["top"] = ed.topForByteCol(line, bc) - ed.scrollTop
+    result["left"] = int(ed.xOfByteCol(line, bc)) +
                      ed.gutterPx - ed.scrollLeft
     result["height"] = ed.lineHeight
   f["getVisibleRanges"] = proc(): JsObject =

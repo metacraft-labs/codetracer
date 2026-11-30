@@ -215,6 +215,11 @@ type
     closed*: seq[string]
       ## The paths of the buffers closed, oldest first — what *File › Reopen
       ## File* reopens, the desktop's `closedTabs` (`reopenLastTab`).
+    overwrite*: bool
+      ## The Insert key's overwrite mode: a typed character replaces the one
+      ## under the caret instead of being inserted before it, and the caret
+      ## is a block rather than a bar (`overwriteSpan`). One flag for the
+      ## session, as an editor window has one: it survives a file switch.
 
 const
   NoBuffer* = -1
@@ -328,6 +333,27 @@ proc moveCaretTo*(buf: EditBuffer; line, column: int) =
   if buf.isNil:
     return
   buf.doc.moveCaretTo(line, column)
+
+proc overwriteSpan*(buf: EditBuffer): bool =
+  ## OVERWRITE MODE'S ONE STEP: select the character under the caret, so the
+  ## character about to be typed replaces it (`insert-text` replaces a
+  ## selection) — one edit, so one undo step, as in any editor's overtype.
+  ##
+  ## Nothing is selected — the character is then inserted — at the end of a
+  ## line (overtype never joins lines), with a selection already made (it is
+  ## what the character replaces), with several cursors, or on a read-only
+  ## document. Answers whether a character was selected.
+  if buf.isNil or buf.doc.isReadOnly or buf.doc.hasSelection or
+     buf.doc.secondaryCarets.len > 0:
+    return false
+  let line = buf.caretLine - 1
+  let column = buf.caretColumn
+  let here = buf.doc.offsetAt(line, column)
+  let next = buf.doc.offsetAt(line, column + 1)
+  if next <= here:
+    return false
+  buf.doc.selectSpan(here, next)
+  true
 
 proc folded*(buf: EditBuffer): seq[int] =
   ## Folded logical lines. Held on the MODEL (`EditorState.folded`) rather
@@ -888,3 +914,8 @@ proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
   result.spansProvided = true
   result.hview = buf.hview
   result.caretViewColumn = buf.doc.caretViewColumn
+  # The caret's shape, as vim draws it: a block while typing would replace
+  # (overwrite mode) or while keys are commands (a modal keymap's normal
+  # mode), a bar while typing inserts.
+  result.caretBlock = (not s.isNil and s.overwrite) or
+                      not buf.editingScope.textEntry

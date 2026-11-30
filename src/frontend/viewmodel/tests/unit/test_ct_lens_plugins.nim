@@ -535,6 +535,9 @@ when not LensWasm:
       let pid = r.sup.pidOf("ct-lens.jump")
       let siblings = r.sup.pidOf("ct-lens.history")
       check kill(Pid(pid), SIGSTOP) == 0
+      # Stopped before the key is routed: `kill` returns before every thread
+      # has stopped, and on a loaded host the plugin could still take `1`.
+      check stopTookHold(pid)
       let route = r.sup.resolveLayerKey("1", "")
       check route.found and route.plugin == "ct-lens.jump"
       discard r.sup.routeKey(route, "1")

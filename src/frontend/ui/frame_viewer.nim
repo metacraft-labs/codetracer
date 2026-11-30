@@ -18,6 +18,7 @@ import
   visual_replay_client_factory
 
 import std/options
+import ../viewmodel/page_lifetime
 import isonim/core/signals
 
 when defined(js):
@@ -75,9 +76,8 @@ proc initFrameViewerVM(store: ReplayDataStore = nil) =
   let playerUrl =
     if session.visualReplayPlayerUrl.isNil: ""
     else: $session.visualReplayPlayerUrl
-  frameViewerVMInstance = createFrameViewerVM(
-    createInactiveVisualReplayClient(playerUrl),
-    store)
+  frameViewerVMInstance = createPageLived(proc(): typeof(frameViewerVMInstance) =
+    createFrameViewerVM(createInactiveVisualReplayClient(playerUrl), store))
   frameViewerVMInstance.onPixelSelected =
     proc(x, y, frame: int; geid: Option[uint64]) =
       pixel_history.loadPixelHistoryFromFrameViewer(x, y, frame)

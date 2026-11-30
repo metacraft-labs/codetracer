@@ -152,6 +152,7 @@ const
     ("preferences.keymap-vim", "aKeymapVim"),
     ("preferences.keymap-kakoune", "aKeymapKakoune"),
     ("view.toggle-formatted-source", "aToggleFormattedSourceView"),
+    ("editor.toggle-word-wrap", "aToggleWordWrap"),
     ("session.debug", "aDebug"),
     ("editor.toggle-breakpoint", "aBreakpoint"),
     ("editor.delete-breakpoint", "aDeleteBreakpoint"),

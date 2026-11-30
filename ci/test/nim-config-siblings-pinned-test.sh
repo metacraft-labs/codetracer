@@ -177,10 +177,13 @@ expect_failure() {
 	fi
 }
 
-# repro.lock keeps all of `deps` as one inline array on a single line, so
-# remove just this entry's inline table and prove the mutation took.
+# Remove just this entry's inline table and prove the mutation took. Its
+# separator is optional: repro.lock once kept all of `deps` on one line
+# (`}, ` between entries) and now keeps one entry per line (2dc82b868, a
+# trailing `,`); the old pattern stopped matching there, and the control
+# reported that it could not mutate the lock.
 dest="$(make_copy unpinned-viewmodels)"
-sed -i 's/{ name = "nim-agents-isonim-viewmodels", coord_kind = "vcs"[^}]*}, //' "$dest/repro.lock"
+sed -i 's/{ name = "nim-agents-isonim-viewmodels", coord_kind = "vcs"[^}]*},\{0,1\} \{0,1\}//' "$dest/repro.lock"
 if grep -qF 'name = "nim-agents-isonim-viewmodels", coord_kind' "$dest/repro.lock"; then
 	echo "FAIL: positive control could not remove nim-agents-isonim-viewmodels from the lock copy"
 	fail=1

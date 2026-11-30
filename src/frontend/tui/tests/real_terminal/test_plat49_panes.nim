@@ -47,6 +47,7 @@ from ../../app/views/shell import DividerGlyph
 from ../../../headless_app/auto_hide_hover import HoverPreviewDelayMs,
   LeaveDismissDelayMs
 import ../../../styles/generated/design_tokens
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -122,6 +123,13 @@ proc text(s: Snapshot; r: int): string =
 proc cellFind(line, needle: string; start = 0): int =
   let at = line.find(needle, start)
   if at < 0: -1 else: line[0 ..< at].runeLen
+
+proc tabIsActive(sess: var TuiTestSession; label: string): bool =
+  ## Whether the session tab whose label starts with `label` is the active
+  ## one: drawn bold, on the active tab's ground (`top_bar.paintTopBar`).
+  let s = sess.snap()
+  let at = s.text(0).cellFind(label)
+  at >= 0 and caBold in s[0][at].attrs
 
 proc rowText(sess: var TuiTestSession; row: int): string =
   discard sess.drainOutput(40)
@@ -211,15 +219,8 @@ proc bgHex(c: Cell): string =
   if c.bg.kind == ckRgb: hexOf((c.bg.r.int, c.bg.g.int, c.bg.b.int)) else: ""
 
 proc tickOf(line: string): int =
-  ## The header's `tick: N`.
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var i = at + 6
-  var n = ""
-  while i < line.len and line[i].isDigit:
-    n.add line[i]
-    inc i
-  if n.len == 0: -1 else: parseInt(n)
+  ## The status row's location tick (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(line)
 
 suite "PLAT-49 part B on a real terminal: the call trace's rows":
 
@@ -271,7 +272,7 @@ suite "PLAT-49 part B on a real terminal: the call trace's rows":
     # The entry stop's tick (the program's first step, after the trace
     # format's `<toplevel>` entry step): read, so the jump below is measured
     # from it.
-    let before = sess.rowText(0).tickOf
+    let before = sess.rowText(Rows - 1).tickOf
     ck before >= 0
     let (ra, ca) = (add.row, add.col + 2)
     sess.click(ra, ca + 2)
@@ -279,7 +280,7 @@ suite "PLAT-49 part B on a real terminal: the call trace's rows":
     var after = before
     while getMonoTime() < deadline and after == before:
       sleep(100)
-      after = sess.rowText(0).tickOf
+      after = sess.rowText(Rows - 1).tickOf
     checkpoint("tick " & $before & " -> " & $after)
     ck after > before
     # The status line echoes nothing for the click.
@@ -317,12 +318,12 @@ suite "PLAT-49 part B on a real terminal: the event log's columns":
     ck s2.text(hr).cellFind("location") < s2.text(hr).cellFind("kind")
     # The choice survives a step: the log is rebuilt at every stop, the
     # columns are the user's.
-    let before = sess.rowText(0).tickOf
+    let before = sess.rowText(Rows - 1).tickOf
     sess.send("n")
     let deadline = getMonoTime() + initDuration(seconds = 20)
-    while getMonoTime() < deadline and sess.rowText(0).tickOf == before:
+    while getMonoTime() < deadline and sess.rowText(Rows - 1).tickOf == before:
       sleep(100)
-    ck sess.rowText(0).tickOf != before
+    ck sess.rowText(Rows - 1).tickOf != before
     ck sess.snap().text(hr).contains("location")
     ck sess.snap().findRow("main.py:111")[0] > hr
     sess.send(":column-left output\r")
@@ -512,14 +513,16 @@ suite "PLAT-49 part B review on a real terminal: the strip's +":
                          below = 1)
     discard sess.waitForCall("step #", "(i=0)")
     ck sess.rowText(0).contains("calc-")
-    ck sess.rowText(0).contains("trace: call_pages")
+    # The new tab is the active one: drawn bold, as the desktop's active
+    # session tab is (no session header names it since 2026-11-29).
+    ck sess.tabIsActive(pages)
     ck markedReplayServerPids().len == before + 1
     # The first tab: calc's panes again.
     let (_, c0) = sess.snap().findRow("calc-2f0")
     ck c0 > 0
     sess.click(0, c0 + 2)
     discard sess.waitForCall("evaluate #", "(expression=")
-    ck sess.rowText(0).contains("trace: calc-")
+    ck sess.tabIsActive("calc-2f0")
     ck sess.snap().findCall("step #", "(i=0)").row < 0
     # Close the second: its engine stops; one session, the "+" alone.
     let line = sess.rowText(0)

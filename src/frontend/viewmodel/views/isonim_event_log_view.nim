@@ -65,6 +65,9 @@ when defined(ctWasmCore):
 import ../store/types
 import ./row_links
 import ../viewmodels/event_log_vm
+when not defined(js):
+  # A native renderer's table cells (`attachNativeTableOverflow` below).
+  import ./table_overflow_native
 from ../viewmodels/table_overflow import pxOfCells, EventLogTablePane, oneLine
 from std/unicode import runeLen
 # PLAT-70 Part I: fit or scroll (Horizontal-Overflow.md §5.5).
@@ -861,4 +864,15 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
         proc(): int = vm.listTotal,
         proc(): int = vm.store.eventLog.currentIndex.val,
         proc(): float = max(1.0, vm.rowHeightPx.val), "eventLog")
+    # A native renderer whose host runs a pass after each layout and answers
+    # for its layout and its pointer (`views/table_overflow_native`, e.g.
+    # `zgui_view_support`): the rows' cells are table cells — cut (a path in
+    # its middle, a number never silently), hovered, their `…` pressed, a
+    # detail under the row — as the desktop's host makes them
+    # (`ui/event_log`, `table_overflow_dom.attachTableOverflow`).
+    mixin attachNativeLayoutPass
+    when compiles(attachNativeLayoutPass(r, panel, proc() = discard)) and
+        compiles(attachNativeTableOverflow(r, panel, EventLogTablePane)):
+      discard attachNativeTableOverflow(r, panel, EventLogTablePane,
+                                        tableRows = true)
   panel

@@ -3,8 +3,8 @@
 # Refreshed with --record-control-hashes, gated by the
 # needle scan.
 a1a223ba76a4b30733d0b71c46886747b42d7b9ca0a7b0e8d5e9221a77c0889f  src/frontend/tui/app/theme/capabilities.nim
-f10f7110453df54a68784ec44af2ff981d0385ab03d8ceb826f70bbf78d446c2  src/frontend/tui/host/terminal_probe.nim
-f19178594ca6fa6c59708a9a05fd94367214a77600f8bed97236ebea8a76f3f2  src/frontend/tui/host/terminal_driver.nim
+104f5897fb0fbdb5894adbace30903edb930a1d5be4799a0e1f7a79a0231b1c3  src/frontend/tui/host/terminal_probe.nim
+a4acfbaa711b3e4b8a0ededca82a5cd2ee562dd8450dacee87b5d1560b63f804  src/frontend/tui/host/terminal_driver.nim
 5177500108a19cedd2952493e3ce955b471e69b19f93a51ca73e0449681236ee  src/frontend/tui/app/tests/test_plat71_terminal_profile.nim
 56fd13367847f3da0bd3ceda5754e3ecd0badd1fb9b610086b4641cf9ebbe236  src/frontend/tui/tests/test_plat71_terminal_round.nim
 6fdddbbeb04c8164678eca6a41799f08d206377ccefd55553226d3f08cfdb091  src/frontend/tui/tests/real_terminal/test_plat71_terminal_pty.nim

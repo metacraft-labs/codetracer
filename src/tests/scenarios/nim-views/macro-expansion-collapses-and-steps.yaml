@@ -5,8 +5,9 @@ summary: >-
   On an rr recording of a Nim program stopped on a macro call (line 17),
   Toggle Macro Expansion opens the call's expansion inline and toggling again
   closes it, leaving the stop on line 17. With the expansion open again, Next
-  steps on to line 18 (the template call) and line 19 (the next macro call),
-  and closing the expansion then keeps the stop on line 19.
+  steps through the expansion's second statement, then on to line 18 (the
+  template call) and line 19 (the next macro call), and closing the
+  expansion then keeps the stop on line 19.
 
 stage:
   - use: record-program
@@ -39,11 +40,19 @@ steps:
   - chord: Ctrl+Alt+Shift+m
   - wait: { until: { at: 'editor[file="main.nim"]/macro-expansion[line="17"]', present: false }, timeout: 30s }
   - expect: { at: 'editor[file="main.nim"]', current-line: 17 }
-  # open again: Next steps on with the expansion open (17 -> 18 -> 19), and
-  # closing it keeps the stop where the steps left it
+  # open again: Next steps through the expansion (its second statement,
+  # expanded.nim:83), then on to 18 and 19, and closing it keeps the stop
+  # where the steps left it. The stop on the call is its expansion's first
+  # statement (expanded.nim:82): the compiler gives a macro call's line no
+  # code of its own, and stepping follows the call's expansion level, so an
+  # open call reports its stops inside the expansion.
   - hover: { at: 'editor[file="main.nim"]/line[number="17"]', anchor: text-start, for: 500ms }
   - chord: Ctrl+Alt+Shift+m
   - wait: { until: { at: 'editor[file="main.nim"]/macro-expansion[line="17"]', present: true }, timeout: 30s }
+  - click: 'toolbar/toolbar-button[label="next-image"]'
+    settle: false
+  - wait: { until: { at: status-line, location: { contains: "expanded.nim:83" } }, timeout: 120s }
+  - wait: { until: replay-idle, timeout: 60s }
   - click: 'toolbar/toolbar-button[label="next-image"]'
     settle: false
   - wait: { until: { at: 'editor[file="main.nim"]', current-line: 18 }, timeout: 120s }

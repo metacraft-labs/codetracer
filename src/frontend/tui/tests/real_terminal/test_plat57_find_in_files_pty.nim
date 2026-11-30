@@ -32,6 +32,7 @@ import term_assert
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -94,7 +95,8 @@ proc noteShowsPath(row, path: string; line: int): bool =
   let at = row.find("opened ")
   if at < 0:
     return false
-  let rest = row[at + "opened ".len .. ^1].strip(leading = false)
+  # The location (`…:<line>#<tick>`) follows the note at the row's end.
+  let rest = row.withoutLocation()[at + "opened ".len .. ^1]
   let want = ":" & $line
   if not rest.endsWith(want):
     return false
@@ -121,14 +123,9 @@ proc waitOpened(sess: var TuiTestSession; path: string; line: int;
     "screen:\n" & result.join("\n"))
 
 proc tickOf(line: string): int =
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var n = ""
-  for ch in line[at + 6 .. ^1]:
-    if ch in {'0' .. '9'}: n.add ch
-    elif ch == ',': discard
-    else: break
-  if n.len == 0: -1 else: parseInt(n)
+  ## The debugger's tick in a status row's location (`…:<line>#<ticks>`,
+  ## `screen_tick`).
+  locationTick(line)
 
 proc press(sess: var TuiTestSession; row, col: int) =
   sess.send("\x1b[<0;" & $(col + 1) & ";" & $(row + 1) & "M")
@@ -231,7 +228,7 @@ suite "PLAT-57 on a real terminal: Find in Files":
       .envSet("CODETRACER_TUI_LAYOUT_DIR", state / "layout")
       .spawn()
     settleOnDebugger(sess, Cols, Rows)
-    let tick0 = tickOf(sess.rowOf(0))
+    let tick0 = tickOf(sess.rowOf(Rows - 1))
     ck tick0 >= 0
 
     # `:grep scale` in the omnibox: the pane, its summary, its rows.
@@ -248,7 +245,7 @@ suite "PLAT-57 on a real terminal: Find in Files":
     ck listed.len >= 3
     ck listed == expected[0 ..< listed.len]
     # Nothing opened: the tick is where it was.
-    ck tickOf(sess.rowOf(0)) == tick0
+    ck tickOf(sess.rowOf(Rows - 1)) == tick0
 
     # A press on the first result row opens its file at its line.
     var firstRow = -1
@@ -267,19 +264,19 @@ suite "PLAT-57 on a real terminal: Find in Files":
     let col = s[firstRow].runeLen - s[firstRow].strip(leading = true).runeLen
     sess.press(firstRow, col + 1)
     discard sess.waitOpened(listed[0][0], listed[0][1])
-    ck tickOf(sess.rowOf(0)) == tick0
+    ck tickOf(sess.rowOf(Rows - 1)) == tick0
 
     # `:cnext` (the palette's `:` line is the command line): the next one.
     sess.omnibox(":cnext")
     let second = expected[1]
     discard sess.waitOpened(second[0], second[1])
-    ck tickOf(sess.rowOf(0)) == tick0
+    ck tickOf(sess.rowOf(Rows - 1)) == tick0
     # `F4` (CUA, §5.3): the next one again; `Shift+F4` back.
     sess.send("\eOS")
     discard sess.waitOpened(expected[2][0], expected[2][1])
     sess.send("\e[1;2S")
     discard sess.waitOpened(second[0], second[1])
-    ck tickOf(sess.rowOf(0)) == tick0
+    ck tickOf(sess.rowOf(Rows - 1)) == tick0
 
     # A result in ANOTHER file: the editor's tab becomes that file and the
     # matched line is on screen; the tick still has not moved.
@@ -311,7 +308,7 @@ suite "PLAT-57 on a real terminal: Find in Files":
       if s[r].contains("def scale(value, factor):") and
          s[r].contains("▏  4 "): shown = true
     ck shown
-    ck tickOf(s[0]) == tick0
+    ck tickOf(s[Rows - 1]) == tick0
 
     # The `Aa` toggle: the same query, case-sensitively — `Scale` is nowhere.
     sess.omnibox(":grep Scale")

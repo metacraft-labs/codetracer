@@ -42,6 +42,7 @@
 ## (`src/frontend/tests/session_viewmodels_test.nim`).
 
 import ../types
+import ../viewmodel/page_lifetime
 from ../dap import DapApi
 import std/jsffi  # `JsAssoc` iteration (`componentMapping`)
 from ../lib/jslib import hasKey
@@ -284,14 +285,14 @@ proc testResultsVMOf*(session: ReplaySession): TestResultsVM =
   ## and a tab that is left keeps what it showed (rules 1 and 6).
   let vms = ensureViewModels(session)
   if vms.testResultsVM.isNil:
-    vms.testResultsVM = createTestResultsVM()
+    vms.testResultsVM = createPageLived(proc(): TestResultsVM = createTestResultsVM())
   vms.testResultsVM
 
 proc constraintsVMOf*(session: ReplaySession): ConstraintsVM =
   ## The Constraints pane's ViewModel of `session`'s tab, as `testResultsVMOf`.
   let vms = ensureViewModels(session)
   if vms.constraintsVM.isNil:
-    vms.constraintsVM = createConstraintsVM()
+    vms.constraintsVM = createPageLived(proc(): ConstraintsVM = createConstraintsVM())
   vms.constraintsVM
 
 proc needsServerSession*(vms: SessionViewModels;

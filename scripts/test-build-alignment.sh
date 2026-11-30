@@ -90,6 +90,7 @@ STUB_COMMANDS=(repro nix xcrun node npm npx)
 # can require that `build.sh` reaches all of them.
 STUB_HELPER_SCRIPTS=(
 	build-tailwind.sh
+	provision-flake-only-siblings.sh
 	require-siblings.sh
 	post-build-setcap.sh
 	require-runtime-assets.sh
@@ -752,16 +753,6 @@ ct-test -d:nimNoLentIterators
 ct-test -d:ssl
 ct-test --mm:refc
 db-backend-record -d:nimNoLentIterators
-./index.js -d:chronicles_line_numbers=true
-./index.js -d:chronicles_timestamps=UnixTime
-./index.js -d:debug
-./index.js -d:ssl
-./index.js --mm:refc
-./server_index.js -d:chronicles_line_numbers=true
-./server_index.js -d:chronicles_timestamps=UnixTime
-./server_index.js -d:debug
-./server_index.js -d:ssl
-./server_index.js --mm:refc
 ./subwindow.js -d:chronicles_line_numbers=true
 ./subwindow.js -d:chronicles_sinks=json
 ./subwindow.js -d:chronicles_timestamps=UnixTime

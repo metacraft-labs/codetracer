@@ -14,7 +14,7 @@ summary: >-
 # scheduling. The stage makes the front-end hold each move's answer three
 # seconds before drawing the stop (a test-only hook, honoured only under
 # CODETRACER_IN_UI_TEST), while the window keeps showing the move in flight —
-# the terminal's badge reads STEPPING, the desktop's status stays busy. A
+# the terminal's status line and the desktop's status bar both stay busy. A
 # correct `replay-idle` waits those seconds out; one that fires early reads
 # the editor still on line 1. Nothing else about the replay is altered: the
 # recording, the replay server and the front-end are the real ones.

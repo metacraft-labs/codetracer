@@ -42,7 +42,8 @@ import ../../viewmodels/[calltrace_vm, debug_controls_vm, event_log_vm,
                          terminal_output_model,
                          terminal_output_vm, visual_replay_client,
                          state_vm, step_list_vm, origin_chain_vm,
-                         origin_chain_types]
+                         origin_chain_types, low_level_code_vm,
+                         generated_code_anchors]
 import ../../viewport
 import ./in_memory_transport
 
@@ -121,7 +122,7 @@ suite "the mirrored signals":
       for owner in ["store.", "state.", "calltrace.", "eventLog.", "flow.",
                     "editor.", "timeline.", "debugControls.", "searchResults.",
                     "pointList.", "scratchpad.", "fileTree.",
-                    "terminalOutput.", "requestPanel."]:
+                    "terminalOutput.", "requestPanel.", "lowLevelCode."]:
         var n = 0
         for k in reg.keys:
           if k.len > owner.len and k[0 ..< owner.len] == owner:
@@ -1432,6 +1433,100 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       ck page.findCommand("ct/pairIndexLookup").isSome
       for command in ["ct/goto-ticks", "ct/originChain", "ct/pairIndexLookup"]:
         ck mock.findCommand(command).isNone
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "the low-level code the page shows is loaded over the page's connection":
+    # View Disassembly in the browser read "No low-level code at this
+    # position." while the desktop showed the stop's machine code. The Low
+    # Level Code pane is the page's (`HostedPageOwnedSignals`): the page
+    # shows it and paints a generated C listing into it. The stop
+    # loader that asks for its listing is the server's session's, which
+    # never sees the pane shown, and the page's mirror asked nothing. A
+    # loader of the page's own (`MirrorSession.useDirectBackend`) asks at
+    # each stop the server's batches bring, over the page's connection.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      let page = newMockBackendService(autoRespond = true)
+      let vm = mirror.session.lowLevelCodeVM
+      vm.setShown(true)
+      proc listing(name: string): JsonNode =
+        %*{"type": "response", "command": "ct/load-asm-function",
+           "success": true,
+           "body": {"address": 4096, "error": "", "instructions": [
+             {"name": name, "args": "rax, rbx", "other": "",
+              "offset": 4096, "highLevelPath": "/src/main.nim",
+              "highLevelLine": 7}]}}
+      # A Nim stop: its machine code is the generated C function's.
+      primary.store.stop.val = StopLocation(path: "/src/main.nim", line: 7,
+        functionName: "main", key: "main-0",
+        cPath: "/cache/@mmain.nim.c", cLine: 243,
+        cFunctionName: "NimMainModule", cKey: "c-0")
+      primary.moveTo(100, "/src/main.nim", 7)
+      link.settle()
+      drainPlatformCallbacks()
+      ck mirror.session.store.stop.val.cPath == "/cache/@mmain.nim.c"
+
+      # CONTROL: without the page's connection nothing asks — what the page
+      # did before, on either side.
+      ck page.findCommand("ct/load-asm-function").isNone
+      ck mock.findCommand("ct/load-asm-function").isNone
+      ck vm.instructions.val.len == 0
+
+      page.expect("ct/load-asm-function", listing("mov"))
+      mirror.useDirectBackend(page.toBackendService())
+      drainPlatformCallbacks()
+      let sent = page.findCommand("ct/load-asm-function")
+      ck sent.isSome
+      if sent.isSome:
+        ck sent.get.args["path"].getStr == "/cache/@mmain.nim.c"
+        ck sent.get.args["name"].getStr == "NimMainModule"
+      ck mock.findCommand("ct/load-asm-function").isNone
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "mov"
+      ck vm.address.val == 4096
+
+      # View Generated C Source paints a listing at the stop, and the loader
+      # leaves it alone; View Disassembly clears it (`showDisassembly`), and
+      # the machine code is asked for again at the same stop.
+      page.clearReceivedCommands()
+      discard vm.showGeneratedListing(@[LowLevelInstruction(name: "int x;")],
+        @[], ArtefactSupport(), "/src/main.nim", 7, "")
+      drainPlatformCallbacks()
+      ck vm.generatedAtStop.val.len > 0
+      ck page.findCommand("ct/load-asm-function").isNone
+      page.expect("ct/load-asm-function", listing("lea"))
+      vm.clearInstructions()
+      drainPlatformCallbacks()
+      ck page.findCommand("ct/load-asm-function").isSome
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "lea"
+
+      # The next stop is loaded over the page's connection too.
+      page.clearReceivedCommands()
+      page.expect("ct/load-asm-function", listing("ret"))
+      primary.moveTo(200, "/src/main.nim", 9)
+      link.settle()
+      drainPlatformCallbacks()
+      ck page.findCommand("ct/load-asm-function").isSome
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "ret"
+      ck mock.findCommand("ct/load-asm-function").isNone
+
+      # The server's session holds an empty listing for a pane nobody shows
+      # there; neither its batches nor a fresh snapshot replace the page's.
+      primary.lowLevelCodeVM.errorMessage.val = "the server's"
+      link.settle()
+      mirror.switchTo("ct-host/replay-0")
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck vm.errorMessage.val == ""
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "ret"
+      ck vm.shown.val
       mirror.dispose()
       host.dispose()
       done()

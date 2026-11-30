@@ -377,18 +377,43 @@ proc buildPolkavmGuest(crate: string): string =
     if kind in {pcFile, pcLinkToFile} and path.endsWith(".elf"): return path
   raise newException(IOError, "record-program " & crate & ": the guest build made no .elf")
 
+proc stylusContractWasm*(cargoMessages: string): string =
+  ## The contract module among the artifacts a `cargo build
+  ## --message-format=json` reported: the `.wasm` of the crate's `cdylib`
+  ## target, the one that exports `user_entrypoint`. "" when there is none.
+  ##
+  ## A Stylus crate also has a `bin` target (the SDK template's
+  ## `export-abi` main, `src/main.rs`), whose `.wasm` lands in the same
+  ## folder and exports `main` and no entrypoint. Taking "the first `.wasm`
+  ## in the folder" took whichever the file system listed first: on one CI
+  ## runner that was the bin, and the recorder, asked to call an entrypoint
+  ## the module does not have, died (exit 139) on a nil function.
+  for line in cargoMessages.splitLines:
+    if not line.startsWith("{"): continue
+    let msg = try: parseJson(line) except JsonParsingError: continue
+    if msg{"reason"}.getStr != "compiler-artifact": continue
+    var cdylib = false
+    for kind in msg{"target", "kind"}.getElems:
+      if kind.getStr == "cdylib": cdylib = true
+    if not cdylib: continue
+    for f in msg{"filenames"}.getElems:
+      if f.getStr.endsWith(".wasm"): return f.getStr
+  ""
+
 proc buildStylusWasm(crate: string): string =
   ## A Stylus contract crate built as `ct arb deploy` builds it for
   ## debugging (`cargo build --target wasm32-unknown-unknown`, with DWARF),
-  ## and the module that build made.
-  let (output, code) = execCmdEx("cargo build --target wasm32-unknown-unknown",
-                                 workingDir = crate)
+  ## and the contract module that build made (`stylusContractWasm`).
+  let (output, code) = execCmdEx(
+    "cargo build --target wasm32-unknown-unknown --message-format=json-render-diagnostics",
+    workingDir = crate)
   if code != 0:
     raise newException(IOError, "record-program " & crate &
                        ": `cargo build --target wasm32-unknown-unknown` exited " & $code & "\n" & output)
-  for kind, path in walkDir(crate / "target" / "wasm32-unknown-unknown" / "debug"):
-    if kind == pcFile and path.endsWith(".wasm"): return path
-  raise newException(IOError, "record-program " & crate & ": the build made no .wasm")
+  result = stylusContractWasm(output)
+  if result.len == 0:
+    raise newException(IOError, "record-program " & crate &
+                       ": the build made no cdylib .wasm (the contract module)")
 
 proc stockNim(): string =
   ## The stock Nim compiler (not CodeTracer's fork; its C carries `#line`
@@ -473,19 +498,36 @@ proc recordProgram*(s: StageState; program, backend: string; lang = "";
                        missingPrereqMessage(spec, resolved.detail))
   resolved.tracePath
 
-proc nimProject*(s: StageState) =
+proc nimProject*(s: StageState; program = ""; staticLine = 0) =
   ## The Nim compile-time tracing project (`plat65_nim_project`), written into
   ## this run's root, and a trace of its `static:` block made by the product's
   ## own route (`NativeNimTracer`, as `Ctrl+K T S` makes it). The window opens
   ## on that trace, in the project folder, so it shows `tracing.nim` with the
   ## macro call and every later trace opens beside it.
+  ##
+  ## `program` (a path under `test-programs/`) puts that program in the
+  ## project instead, under its own file name, and `staticLine` is the first
+  ## statement of the `static:` block the starting trace is made of.
   let missing = plat65_nim_project.missingPrereq()
   if missing.len > 0:
     raise newException(IOError, "nim-project: prerequisite missing: " & missing)
+  if program.len > 0 and staticLine <= 0:
+    raise newException(ValueError, "nim-project: `program` needs `static-line`, " &
+                       "the first statement of the static block to trace")
   let root = s.root / "nim-project"
   removeDir(root)
   createDir(root)
-  writeFile(root / "tracing.nim", TracingNim)
+  var source = root / "tracing.nim"
+  var line = StaticLines.a
+  if program.len > 0:
+    let full = repo() / "test-programs" / program
+    if not fileExists(full):
+      raise newException(IOError, "nim-project: no program at " & full)
+    source = root / full.extractFilename
+    copyFile(full, source)
+    line = staticLine
+  else:
+    writeFile(source, TracingNim)
   writeFile(root / "build.nims", BuildNims)
   let folder = s.root / "nim-start"
   removeDir(folder)
@@ -495,9 +537,9 @@ proc nimProject*(s: StageState) =
   putEnv(StateVar, state)
   try:
     let t = newNativeNimTracer()
-    let path = root / "tracing.nim"
+    let path = source
     discard t.startNimTrace(NimTraceRequest(action: ntaStaticBlock, path: path,
-                                            line: StaticLines.a, column: 3),
+                                            line: line, column: 3),
                             readFile(path).splitLines())
     while t.vm.running:
       if not t.pollNimTrace():
@@ -1520,7 +1562,7 @@ proc runStage*(s: StageState; use: string; args: JsonNode) =
       s.launch.recording = s.recordProgram(program, argStr(args, "backend"), argStr(args, "lang"),
                                            argStr(args, "stylus-trace"), argStr(args, "nim"))
   of "nim-project":
-    s.nimProject()
+    s.nimProject(argStr(args, "program"), argInt(args, "static-line", 0))
   of "open-recording":
     let rec = argStr(args, "recording")
     if rec.len > 0:

@@ -128,9 +128,11 @@ ARMS = [
              "        if false:")],
      [(HOST, SWALLOW)],
      "§11.7.4: a suspect plugin's layer is not transparent"),
-    ("M5", [(SUP, "  ## (host modal layers rank above every plugin layer).\n"
+    # Re-aimed 2026-11-30: `routeKey` now reads the binding key name before
+    # the modal check (`a2a49b93e` logs a key a modal kept from a layer).
+    ("M5", [(SUP, "  let k = bindingKeyName(key)\n"
                   "  if not sup.hostModalOpen.isNil and sup.hostModalOpen():",
-             "  ## (host modal layers rank above every plugin layer).\n"
+             "  let k = bindingKeyName(key)\n"
              "  if false:")],
      [(HOST, MODAL)],
      "§11.7.3: a plugin layer ranks above the palette and the prompt"),
@@ -154,8 +156,8 @@ ARMS = [
               "  const Marker = \"ct-plugin-crash-never: \"")],
      [(HOST, SEGV)],
      "§11.6.1: the SDK's crash record is not read; a segfault is unattributed"),
-    ("M11", [(RUNTIME, "      recovery = rt.plugins.observeEscape()",
-              "      recovery = false")],
+    ("M11", [(RUNTIME, "      recovery = rt.plugins.observeEscape(",
+              "      recovery = false and rt.plugins.observeEscape(")],
      [(PTY, P_SWALLOW)],
      "§11.7.6: the terminal's router no longer observes Escape for the recovery chord"),
     ("M12", [(SERVICE, "      queue[].add move",

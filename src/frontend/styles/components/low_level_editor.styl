@@ -239,7 +239,10 @@
   // Seven columns, not five: the fidelity badge and the executed count are
   // per-row facts (Generated-Code-Listing.md §4, §2) and a listing whose rows
   // all look alike cannot show that its middle is exact and its tail unmapped.
-  grid-template-columns: 5em 6em 18em 14em 7em auto 1fr
+  // The first column grows to its text: a native listing's offset is the
+  // instruction's runtime address, 15 to 20 digits, which ran over the
+  // mnemonic beside it in a fixed 5em column.
+  grid-template-columns: minmax(5em, max-content) 6em 18em 14em 7em auto 1fr
   min-height: 1.55em
   line-height: 1.55em
   padding: 0 0.5em
@@ -255,6 +258,12 @@
 
 .low-level-code-instruction-offset
   opacity: 0.65
+
+// A fitted address column has no room of its own after the address, so the
+// mnemonic would start where the address ends. The Constraints pane's opcode
+// rows share this class but lay out as flex with their own gap; they keep it.
+.low-level-code-instruction:not(.constraints-opcode) > .low-level-code-instruction-offset
+  padding-right: 1em
 
 .low-level-code-instruction-name
   color: colors-ui-text-primary-body

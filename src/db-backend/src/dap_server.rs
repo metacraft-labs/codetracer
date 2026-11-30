@@ -2592,6 +2592,12 @@ pub struct Ctx {
     /// `flow` thread, shared by the dispatcher and that thread so a newer
     /// request supersedes a running flow (`flow_supersession`).
     pub flow_supersession: Arc<FlowSupersession>,
+    /// Set by a DAP `pause` request, which the dispatcher answers at once
+    /// rather than queue behind the move it is meant to stop; read by the
+    /// move running on the `stable` thread at its next cancellation point
+    /// (`Replay::set_move_cancel`), and cleared there once that move has
+    /// been answered.
+    pub move_cancel: Arc<AtomicBool>,
 }
 
 impl Default for Ctx {
@@ -2621,6 +2627,7 @@ impl Default for Ctx {
             disconnect_response_written: Arc::new(AtomicBool::new(false)),
             should_terminate: false,
             flow_supersession: Arc::new(FlowSupersession::default()),
+            move_cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -3714,6 +3721,28 @@ fn next_task_request(
     }
 }
 
+/// The moves a DAP `pause` can stop: the ones that traverse the recording
+/// until something is found, for as long as that takes.
+fn is_cancellable_move(command: &str) -> bool {
+    matches!(
+        command,
+        "continue" | "reverseContinue" | "next" | "stepBack" | "stepIn" | "stepOut"
+            | "ct/reverseStepIn" | "ct/reverseStepOut"
+    )
+}
+
+/// Put every handler of `session` under the move cancellation flag (or
+/// take them out from under it, `None`).
+fn set_move_cancel(session: &mut SessionHandler, cancel: Option<Arc<AtomicBool>>) {
+    for slot in 0..session.trace_count() {
+        if let Ok(slot) = TraceSlot::try_from(slot)
+            && let Some(handler) = session.handler_for_slot_mut(slot)
+        {
+            handler.replay.set_move_cancel(cancel.clone());
+        }
+    }
+}
+
 /// Put every handler of `session` under `cancel`, the token of the
 /// `ct/load-flow` about to run (or none after it).
 fn set_flow_cancel(session: &mut SessionHandler, cancel: Option<FlowCancel>) {
@@ -4122,9 +4151,19 @@ fn task_thread(
             };
             if primary_initialized {
                 set_flow_cancel(&mut session, flow_cancel.clone());
+                let is_move = is_cancellable_move(&request.command);
+                if is_move {
+                    set_move_cancel(&mut session, Some(ctx_with_cached_launch.move_cancel.clone()));
+                }
                 let res = run_answering_panics(name, &request, || {
                     handle_request_via_session(&mut session, request.clone(), sender.clone())
                 });
+                if is_move {
+                    // A pause is for the move it was sent during: once that
+                    // move is answered, it is spent.
+                    set_move_cancel(&mut session, None);
+                    ctx_with_cached_launch.move_cancel.store(false, Ordering::SeqCst);
+                }
                 if flow_cancel.is_some() {
                     set_flow_cancel(&mut session, None);
                     ctx_with_cached_launch.flow_supersession.finish(request.base.seq);
@@ -4340,6 +4379,29 @@ where
 
             // handle all requests here: including `launch` from actually stable thread
             match request.command.as_str() {
+                // A PAUSE IS ANSWERED HERE, never queued: the move it stops is
+                // running on the `stable` thread, and a request queued behind
+                // it would be read only once the move had landed. The move
+                // stops at its next cancellation point and lands where it got
+                // to, answered as moves always are (`stopped`,
+                // `ct/complete-move`, its response).
+                "pause" => {
+                    ctx.move_cancel.store(true, Ordering::SeqCst);
+                    let response = DapMessage::Response(dap::Response {
+                        base: dap::ProtocolMessage {
+                            seq: 0,
+                            type_: "response".to_string(),
+                        },
+                        request_seq: request.base.seq,
+                        success: true,
+                        command: request.command.clone(),
+                        message: None,
+                        body: serde_json::json!({}),
+                    });
+                    if let Err(e) = sending_sender.send(response) {
+                        error!("pause response send error: {e:?}");
+                    }
+                }
                 // The flow thread's handler keeps the uncut values behind the
                 // flows it sent, so their continuation is answered there too.
                 "ct/load-flow" | "ct/load-flow-value-elements" => {

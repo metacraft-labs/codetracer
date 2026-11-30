@@ -2,6 +2,11 @@ import repro_dsl_stdlib/foreign_env
 import std/[os, strutils]
 
 import repro_dsl_stdlib
+# The shell actions' tools the stdlib does not define (see the `uses:` block).
+when not defined(windows):
+  import ./repro_support/shell_tools
+when defined(linux):
+  import ./repro_support/linux_shell_tools
 
 when defined(windows):
   import "../reprobuild-packages/packages/contributions/tree-sitter-generation/repro"
@@ -615,8 +620,9 @@ package codeTracer:
     #   * codetracer-circom-recorder and codetracer-evm-recorder: their
     #     tools/source_inputs.nim are compiled into the same provider nimcache
     #     as another declared recorder's, and the provider link then fails
-    #     ("undefined reference", "hidden symbol eqdestroy"). A lane that
-    #     needs one clones it by name.
+    #     ("undefined reference", "hidden symbol eqdestroy"). The test lock
+    #     (ci/test/siblings/repro.nim) pins both, with noir, for the lanes
+    #     that build them through scripts/build-siblings.sh.
     #
     # Read from source by config.nims (`../<name>/src` on the Nim path), so
     # every `ct` build reaches them; also named in the deploy-web-codetracer
@@ -724,7 +730,71 @@ package codeTracer:
       "wget >=0"
       "yarn >=1"
       "zstd >=0"
+
+    # The programs this package's `shell(...)` actions run. Since reprobuild
+    # 6f749bbd3 a shell action's PATH is made only of the directories of the
+    # tools declared here, so a command its script runs by bare name and
+    # that is not on this list is `command not found` inside the action
+    # (at 49d27ae8cc8 `frontend-wasm-panes` died on `dirname` and
+    # `repro-cargo-target-slot` on `sed`). The list was taken by running every
+    # Linux shell action (`frontend-wasm-panes`, `repro-cargo-target-slot`,
+    # each `codetracer.gate.*`, `docs-book-build`) under `strace -f -e execve`
+    # and keeping the programs found through PATH, plus a reading of the
+    # paths those runs did not take (`ci/lib/repro-cargo-slot.sh`,
+    # `ci/lib/nim-cache-root.sh`, `ci/lib/web-core-build.sh`) and of
+    # `docs-book-assets`' capture script. The Windows branch is left out, as
+    # in reprobuild's own recipe: there `bash` resolves into Git's `usr/bin`,
+    # which carries these utilities beside it. The names the reprobuild stdlib
+    # does not define are defined in repro_support/shell_tools.nim and
+    # repro_support/linux_shell_tools.nim.
+    when not defined(windows):
+      "awk"
+      "basename"
+      "cat"
+      "chmod"
+      "cksum"
+      "cmp"
+      "comm"
+      "cp"
+      "cut"
+      "dirname"
+      "env"
+      "find"
+      "grep"
+      "gzip"
+      "head"
+      "id"
+      "jq"
+      "ln"
+      "ls"
+      "mkdir"
+      "mktemp"
+      "mv"
+      "paste"
+      "readlink"
+      "realpath"
+      "rm"
+      "rmdir"
+      "sed"
+      "seq"
+      "sha256sum"
+      "sleep"
+      "sort"
+      "tail"
+      "timeout"
+      "touch"
+      "tr"
+      "wc"
+      # Not this package's scripts but emcc's: nixpkgs' emscripten wrapper
+      # sources `share/emscripten/locate_cache.sh`, which derives EM_CACHE
+      # from `$(dirname $(which emcc))` (with `basename` and `realpath`).
+      "which"
     when defined(linux):
+      # util-linux's and procps': `ci/lib/repro-cargo-slot.sh` and the
+      # build-alignment gate (see repro_support/linux_shell_tools.nim).
+      "flock"
+      "pgrep"
+      "setsid"
       "bpftrace >=0"
       "bpftool >=0"
       "dpkg >=0"
@@ -1276,10 +1346,18 @@ package codeTracer:
     let frontendWasmPanes = ctShell(
       actionIdValue = "frontend-wasm-panes",
       commandValue = "CT_WEB_CORE_RELEASE=1 bash ci/lib/web-core-build.sh " & buildDebugPath("wasm-panes"),
-      extraInputsValue = ["ci/lib/web-core-build.sh", "ci/lib/nim-cache-root.sh"],
+      extraInputsValue = ["ci/lib/web-core-build.sh", "ci/lib/nim-cache-root.sh",
+                          "ci/lib/em-cache.sh"],
       extraOutputsValue = [buildDebugPath("wasm-panes/core_wasm.js"),
                            buildDebugPath("wasm-panes/core_wasm.wasm")],
-      cacheableValue = false)
+      cacheableValue = false,
+      # Emscripten's cache, declared: under this checkout's `.repro/build`,
+      # not emcc's default under /tmp, whose symlink on macOS breaks the
+      # system-library builds (`ci/lib/em-cache.sh` says how, and resolves
+      # the path and keys it by Emscripten when the action runs). Relative,
+      # so the value is the recipe's and not the host's; declaring it also
+      # keeps an EM_CACHE the caller exported from reaching the action.
+      extraEnvValue = [("CT_EM_CACHE_ROOT", ".repro/build/emscripten-cache")])
     target("frontend-wasm-panes", frontendWasmPanes)
 
     let frontendPublicUiJs = fs.copyFile(
