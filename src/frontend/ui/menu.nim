@@ -4,6 +4,7 @@ import
   ui_imports, debug_toolbar, command, chord_display, menu_keys
 # PLAT-48: the menu's logical state is the shared Menu ViewModel's.
 import ../viewmodel/viewmodels/menu_vm
+import ./word_wrap
 
 # NS1 / Noir-Studio.md §1a.2. Three decisions below used to be build checks
 # (`defined(ctmacos)`, `electron_lib.inElectron`); they are now capability
@@ -356,6 +357,12 @@ when defined(js):
       return ""
     if self.vm.isOnPath(path): "menu-active-node" else: ""
 
+  proc isCheckedNow(data: Data; node: MenuNode): bool =
+    ## A toggle item's state NOW, from what it toggles: View > Word Wrap is
+    ## the active editor's file (`ui/word_wrap`).
+    if node.action == aToggleWordWrap: activeWraps(data)
+    else: node.checked
+
   proc menuItemOf(node: MenuNode): MenuItem =
     ## The Menu ViewModel's item for one desktop `MenuNode`, children
     ## included, with the platform's `hidden` decided by
@@ -371,7 +378,9 @@ when defined(js):
       separatorAfter: node.isBeforeNextSubGroup,
       os: node.menuOs,
       role: (if node.role.isNil: "" else: $node.role),
-      mnemonic: node.mnemonic)
+      mnemonic: node.mnemonic,
+      checkable: node.checkable,
+      checked: node.checkable and isCheckedNow(data, node))
     for child in menuNodeChildren(node):
       result.children.add menuItemOf(child)
 
@@ -427,6 +436,8 @@ when defined(js):
       nameWidth: folderItemWidth,
       beforeNextSubGroup: node.isBeforeNextSubGroup,
       mnemonic: (if node.mnemonic == '\0': "" else: $node.mnemonic),
+      checkable: node.checkable,
+      checked: node.checkable and isCheckedNow(self.data, node),
       children: @[])
     if node.kind == MenuFolder:
       # The widths are the folder's: once for all its children, not once per

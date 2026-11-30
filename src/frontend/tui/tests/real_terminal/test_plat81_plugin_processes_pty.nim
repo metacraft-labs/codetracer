@@ -20,6 +20,7 @@ import nim_libvterm
 import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../../viewmodel/tests/unit/plugin_process_fixture
+import ./screen_tick
 
 const
   Cols = 200
@@ -114,20 +115,10 @@ proc commandShows(sess: var TuiTestSession; line, needle: string;
   false
 
 proc tickShown(screen: string): int =
-  ## The stop's tick as the screen reads it: the title bar's `tick: N / M`
-  ## (on every stop, a module's too, where the Variables pane is empty and
-  ## shows no `tick N` title); -1 when none is.
-  for marker in ["tick: ", "tick "]:
-    var at = screen.find(marker)
-    while at >= 0:
-      var digits = ""
-      var i = at + marker.len
-      while i < screen.len and screen[i] in Digits:
-        digits.add screen[i]
-        inc i
-      if digits.len > 0: return parseInt(digits)
-      at = screen.find(marker, at + marker.len)
-  -1
+  ## The stop's tick as the screen reads it: the status line's location,
+  ## `…:<line>#<ticks>` (`screen_tick`), on every stop, a module's too; -1
+  ## when none is.
+  locationTick(screen)
 
 proc annotatedAndPlain(line, needle: string): tuple[annotated, plain: bool] =
   ## Whether `needle` is on `line` inside an editor annotation (`/* … */`),
@@ -353,6 +344,7 @@ suite "Extensibility-Model §11 on a real terminal":
     let tui = terminalPid()
     check tui > 0
     check kill(Pid(tui), SIGSTOP) == 0
+    check stopTookHold(tui)
     sess.send("\x1b")
     sleep(200)
     sess.send("\x1b\x0b")

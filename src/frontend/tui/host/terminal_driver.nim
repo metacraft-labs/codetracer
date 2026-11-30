@@ -167,6 +167,13 @@ type
       ## passes, so `ESC ESC` is still exactly one `Esc`. Until 2026-10-27
       ## the second `ESC` was consumed as the pair's token, and the `O P` of
       ## an `F1` behind it reached the document as text.
+    droppedPresses*: int
+      ## Escape PRESSES the framing dropped as keys: a pair's second `ESC`
+      ## followed by a byte that is honoured on its own (`ESC ESC j` is `Esc`
+      ## and then `j`). Not keys, but the plugins' recovery chord counts
+      ## presses; the driver hands each to its caller as `dekEscapePress`.
+      ## `reset` keeps them: they are owed to the caller, not part of the
+      ## sequence being assembled.
 
 const
   EscDelayMs* = 50'i64
@@ -319,9 +326,10 @@ proc feed*(f: var InputFramer; b: char): (bool, string) =
           return (true, alt)
         # The pair's second `ESC`, continued by no escape sequence and a
         # printable byte: the byte on its own, as `ESC ESC <char>` has always
-        # been read (`Esc` then `j`, not Alt+J).
+        # been read (`Esc` then `j`, not Alt+J). The `ESC` was still a press.
         let broke = $b
         f.reset()
+        inc f.droppedPresses
         return (true, broke)
       # ALT + A PRINTABLE CHARACTER: `ESC <char>` in one burst is what a
       # terminal sends for Alt+<char> (Meta sends an ESC prefix), and it is
@@ -377,7 +385,8 @@ const
     ## different answers rather than one timeout.
 
 proc readByteWithTimeout*(timeoutMs: int; fd: cint = STDIN_FILENO;
-                          wakeFd: cint = -1; auxWakeFd: cint = -1): int =
+                          wakeFd: cint = -1; auxWakeFd: cint = -1;
+                          extraWakeFds: openArray[cint] = []): int =
   ## One byte from `fd`, or `ReadTimeout` / `ReadEof` / `ReadWoke`.
   ##
   ## `wakeFd` is `host/resize.resizeWakeFd()` — the read end of the SIGWINCH
@@ -387,7 +396,10 @@ proc readByteWithTimeout*(timeoutMs: int; fd: cint = STDIN_FILENO;
   ## CTUI-14's budget for the whole reflow is 20.
   var rs: TFdSet
   FD_ZERO(rs)
-  FD_SET(fd, rs)
+  # `fd` < 0: wait on the wakes alone (`TerminalDriver.takeByte` waiting on
+  # its input reader's pipe as one of them).
+  if fd >= 0:
+    FD_SET(fd, rs)
   var maxFd = fd
   if wakeFd >= 0:
     FD_SET(wakeFd, rs)
@@ -395,11 +407,18 @@ proc readByteWithTimeout*(timeoutMs: int; fd: cint = STDIN_FILENO;
   if auxWakeFd >= 0:
     FD_SET(auxWakeFd, rs)
     if auxWakeFd > maxFd: maxFd = auxWakeFd
+  # The plugin processes' output (`TerminalDriver.extraWakeFds`): readable
+  # means the loop has a frame to read, so it turns now (`ReadWoke`).
+  for extra in extraWakeFds:
+    if extra >= 0 and extra < FD_SETSIZE:
+      FD_SET(extra, rs)
+      if extra > maxFd: maxFd = extra
   var tv: Timeval
   tv.tv_sec = posix.Time(timeoutMs div 1000)
   tv.tv_usec = posix.Suseconds((timeoutMs mod 1000) * 1000)
   let ready = posix.select(maxFd + 1, addr rs, nil, nil, addr tv)
   if ready <= 0: return ReadTimeout
+  if fd < 0: return ReadWoke
   if wakeFd >= 0 and FD_ISSET(wakeFd, rs) != 0 and FD_ISSET(fd, rs) == 0:
     return ReadWoke
   if FD_ISSET(fd, rs) == 0: return ReadWoke
@@ -630,6 +649,8 @@ type
     size*: TerminalSize
       ## The NEW geometry on `dekResize`, read back from `ioctl(TIOCGWINSZ)`.
 
+  InputReaderArgs = tuple[src, dst, ctl: cint]
+
   TerminalDriver* = ref object
     ## The terminal, claimed.
     caps*: TerminalCapabilities
@@ -647,6 +668,39 @@ type
       ## arrives rather than on the next `IdlePollMs` tick. `-1` for none.
       ## Readable ⇒ `nextEvent` answers `dekIdle`; draining it is its
       ## owner's job (`host/highlight_worker.drain`).
+    inBytes: string
+      ## Input read off `inFd` ahead of the framer (`fillInput`), oldest
+      ## first from `inHead`, each with the moment it was read (`inStamps`).
+    inStamps: seq[int64]
+    inHead: int
+    inEof: bool
+      ## `inFd` reached end-of-file while filling: `takeByte` answers
+      ## `ReadEof` once the bytes before it are taken.
+    reader: Thread[InputReaderArgs]
+      ## THE INPUT READER (`inputReaderLoop`): a thread blocked on `inFd` that
+      ## stamps each read the moment the bytes arrive and hands them to the
+      ## loop through a pipe of its own, so a key's stamp is when it ARRIVED,
+      ## not when the loop next turned. Started on the first read
+      ## (`ensureReader`).
+    readerStarted: bool
+    readerOut: cint
+      ## The read end of the reader's pipe, which the loop waits on instead of
+      ## `inFd`; -1 before the reader starts.
+    readerCtl: cint
+      ## The write end of the reader's control pipe: closed to end it.
+    readerRaw: string
+      ## Records read off `readerOut` that are not yet whole.
+    lastByteMs*: int64
+      ## When the byte `takeByte` last answered was READ, on `nowMs`'s clock.
+      ## The loop reads everything pending on each turn (`fillInput`), so
+      ## keys that reached the terminal together carry one stamp however
+      ## slowly the loop then handles them: the plugins' recovery chord is
+      ## timed on it (Extensibility-Model §11.7.6), not on handling.
+    extraWakeFds*: proc(): seq[cint]
+      ## More descriptors that wake the wait: the plugin processes' output
+      ## (Extensibility-Model §11.4, `Supervisor.wakeFds`), so a plugin's
+      ## `hello` or acknowledgement is read when it arrives, not when the
+      ## loop next turns. Nil: none.
     buffered*: seq[string]
       ## Complete input tokens framed while the input loop was NOT running.
       ##
@@ -712,6 +766,7 @@ proc newTerminalDriver*(caps: TerminalCapabilities;
   ## that — so constructing one is as passive as constructing a `TuiApp`.
   TerminalDriver(caps: caps, inFd: inFd, outFd: outFd, watcher: nil,
                  framer: initInputFramer(), buffered: @[], auxWakeFd: -1,
+                 readerOut: -1, readerCtl: -1,
                  emitter: newFrameEmitter(caps),
                  coalescer: initWriteCoalescer(),
                  framesPainted: 0, bytesEmitted: 0,
@@ -772,6 +827,11 @@ proc restoreUnion*(d: TerminalDriver): string =
   ## buffer, registered with `nim-termctl`'s async-signal-safe restore
   ## (`setExtraRestore`) and written by `stop`, so no exit path can miss one.
   result = ""
+  if d.started:
+    # The cursor's SHAPE goes back to the terminal's default (DECSCUSR 0):
+    # every frame sets one (the modes', the editor's caret), and a shell left
+    # with a blinking bar is a shell this process changed.
+    result.add CursorShapeRestoreBytes
   if d.graphemeOwned:
     result.add "\x1b[?2027l"
   if d.started:
@@ -941,6 +1001,11 @@ proc enablePixelMouse*(d: TerminalDriver) =
     d.registerRestore()
 
 proc stop*(d: TerminalDriver) =
+  # The input reader first (`inputReaderLoop`): once the terminal is given
+  # back, a byte typed for the shell is the shell's.
+  if d.readerCtl >= 0:
+    discard posix.close(d.readerCtl)
+    d.readerCtl = -1
   ## Give the terminal back. Idempotent, and safe to call after a failed
   ## `start`.
   ##
@@ -1009,6 +1074,149 @@ proc paint*(d: TerminalDriver; rows: seq[StyledRow];
   inc d.framesPainted
   d.bytesEmitted += stream.len
 
+proc monoNowMs(): int64 = (getMonoTime() - MonoTime()).inMilliseconds
+
+const ReaderChunk = 4000
+  ## One read's payload at most, so a record (an 8-byte stamp, a 4-byte
+  ## length, the bytes) is under `PIPE_BUF` and reaches the pipe whole.
+
+proc inputReaderLoop(a: InputReaderArgs) {.thread.} =
+  ## Block on the terminal; stamp each read when it returns; write it to the
+  ## loop's pipe as one record. A zero-length record is end-of-file. Ends
+  ## when the control pipe is closed (`stopReader`).
+  var rec: array[12 + ReaderChunk, char]
+  while true:
+    var fds = [TPollfd(fd: a.src, events: POLLIN),
+               TPollfd(fd: a.ctl, events: POLLIN)]
+    if posix.poll(addr fds[0], 2, -1) < 0:
+      if errno == EINTR: continue
+      break
+    if fds[1].revents != 0:
+      break
+    if fds[0].revents == 0:
+      continue
+    var n = posix.read(a.src, addr rec[12], ReaderChunk)
+    if n < 0:
+      if errno == EINTR or errno == EAGAIN: continue
+      n = 0
+    var stamp = monoNowMs()
+    var len32 = int32(n)
+    copyMem(addr rec[0], addr stamp, 8)
+    copyMem(addr rec[8], addr len32, 4)
+    var off = 0
+    let total = 12 + n
+    while off < total:
+      let w = posix.write(a.dst, addr rec[off], total - off)
+      if w < 0:
+        if errno == EINTR: continue
+        return
+      off += w
+    if n == 0:
+      return
+
+proc ensureReader(d: TerminalDriver) =
+  if d.readerStarted: return
+  d.readerStarted = true
+  var data, ctl: array[2, cint]
+  if pipe(data) != 0 or pipe(ctl) != 0:
+    return
+  d.readerOut = data[0]
+  d.readerCtl = ctl[1]
+  createThread(d.reader, inputReaderLoop, (d.inFd, data[1], ctl[0]))
+
+proc stopReader*(d: TerminalDriver) =
+  ## End the input reader (it wakes on the control pipe closing): the
+  ## terminal is being given back, and a byte typed for the shell must not
+  ## be taken.
+  if d.readerCtl >= 0:
+    discard posix.close(d.readerCtl)
+    d.readerCtl = -1
+
+proc inputFd*(d: TerminalDriver): cint =
+  ## The descriptor that is readable when input is waiting: the reader's
+  ## pipe once it runs, else `inFd`. A caller that waits for a key outside
+  ## `nextEvent` (`stdio_backend.DapReadBound.interruptFd`) waits on this.
+  d.ensureReader()
+  if d.readerOut >= 0: d.readerOut else: d.inFd
+
+proc fillInput*(d: TerminalDriver) =
+  ## Take EVERYTHING the input reader has handed over, without waiting, onto
+  ## the driver's own buffer, each byte with the stamp the reader gave it
+  ## when it arrived (`lastByteMs`). Called on every turn of the loop.
+  d.ensureReader()
+  if d.inEof or d.readerOut < 0: return
+  var buf: array[16384, char]
+  while true:
+    var rs: TFdSet
+    FD_ZERO(rs)
+    FD_SET(d.readerOut, rs)
+    var tv: Timeval
+    if posix.select(d.readerOut + 1, addr rs, nil, nil, addr tv) <= 0:
+      break
+    let n = posix.read(d.readerOut, addr buf[0], buf.len)
+    if n <= 0:
+      if n < 0 and errno == EINTR: continue
+      if n == 0: d.inEof = true
+      break
+    let start = d.readerRaw.len
+    d.readerRaw.setLen(start + n)
+    copyMem(addr d.readerRaw[start], addr buf[0], n)
+    if n < buf.len: break
+  var at = 0
+  while d.readerRaw.len - at >= 12:
+    var stamp: int64
+    var len32: int32
+    copyMem(addr stamp, addr d.readerRaw[at], 8)
+    copyMem(addr len32, addr d.readerRaw[at + 8], 4)
+    let n = int(len32)
+    if d.readerRaw.len - at - 12 < n: break
+    if n == 0:
+      d.inEof = true
+    for i in 0 ..< n:
+      d.inBytes.add d.readerRaw[at + 12 + i]
+      d.inStamps.add stamp
+    at += 12 + n
+  if at > 0:
+    d.readerRaw = d.readerRaw[at .. ^1]
+
+proc takeByte*(d: TerminalDriver; timeoutMs: int; wakeFd: cint = -1;
+               auxWakeFd: cint = -1; extraWakeFds: openArray[cint] = []): int =
+  ## `readByteWithTimeout` on the terminal, through the driver's buffer: a
+  ## byte already handed over first, with its arrival stamp; otherwise wait
+  ## (on the reader's pipe and the wake descriptors) for one.
+  if d.inHead >= d.inBytes.len:
+    d.fillInput()
+  if d.inHead < d.inBytes.len:
+    result = ord(d.inBytes[d.inHead])
+    d.lastByteMs = d.inStamps[d.inHead]
+    inc d.inHead
+    if d.inHead == d.inBytes.len:
+      d.inBytes.setLen(0)
+      d.inStamps.setLen(0)
+      d.inHead = 0
+    return
+  if d.inEof:
+    return ReadEof
+  if d.readerOut < 0:
+    # No reader (the pipes could not be made): the terminal, read directly.
+    result = readByteWithTimeout(timeoutMs, d.inFd, wakeFd, auxWakeFd,
+                                 extraWakeFds)
+    if result >= 0: d.lastByteMs = monoNowMs()
+    return
+  # Wait for the reader's pipe or a wake. `readByteWithTimeout` would read a
+  # byte of the pipe's framing, so it is asked with a descriptor that is
+  # never readable and the reader's pipe among the wakes: readable input
+  # answers `ReadWoke`, and is then taken.
+  var wakes = @extraWakeFds
+  wakes.add d.readerOut
+  let r = readByteWithTimeout(timeoutMs, cint(-1), wakeFd, auxWakeFd, wakes)
+  if r == ReadEof: return ReadEof
+  d.fillInput()
+  if d.inHead < d.inBytes.len:
+    return d.takeByte(0)
+  if d.inEof: return ReadEof
+  r
+
 proc inputPending*(d: TerminalDriver): bool =
   ## Whether there is input this process has already been given and has not
   ## handled — either framed onto `buffered`, or sitting on the input fd.
@@ -1019,8 +1227,13 @@ proc inputPending*(d: TerminalDriver): bool =
   ## is answered by a paint on the same turn of the loop. A conservative
   ## implementation that ever said `true` when the user was idle would trade
   ## exactly the latency §8's p50 budget is about.
-  if d.buffered.len > 0:
+  if d.buffered.len > 0 or d.inHead < d.inBytes.len:
     return true
+  d.fillInput()
+  if d.inHead < d.inBytes.len:
+    return true
+  if d.readerOut >= 0:
+    return false
   var rs: TFdSet
   FD_ZERO(rs)
   FD_SET(d.inFd, rs)
@@ -1067,18 +1280,26 @@ proc absorbInterruptByte*(d: TerminalDriver): bool =
   ## loop uses and any complete token lands on `d.buffered`, which `nextEvent`
   ## drains first — so a user who typed ahead while the trace was opening finds
   ## their keys waiting for them rather than eaten by the adapter.
-  var b: char
-  let got = posix.read(d.inFd, addr b, 1)
-  if got <= 0:
+  #
+  # EVERY BYTE THAT CAME WITH IT TOO. Reading one byte reads what arrived with
+  # it onto the driver's buffer (`takeByte`), where the caller's `select` on
+  # the fd can no longer see it: a `q` typed in the same burst as other keys
+  # would never end the wait. So the whole burst is framed here.
+  var got = d.takeByte(0)
+  if got < 0:
     # EOF on the terminal is itself a reason to stop waiting: there is nobody
     # left to show the trace to.
-    return got == 0
-  let (complete, token) = d.framer.feed(b)
-  if not complete:
-    return false
-  d.buffered.add token
-  d.takeExtra()
-  keyName(token, d.eraseByte) in InterruptKeys
+    return got == ReadEof
+  while got >= 0:
+    let (complete, token) = d.framer.feed(char(got))
+    if complete:
+      d.buffered.add token
+      d.takeExtra()
+      if keyName(token, d.eraseByte) in InterruptKeys:
+        result = true
+    if d.inHead >= d.inBytes.len:
+      break
+    got = d.takeByte(0)
 
 func tokenEvent*(token: string): DriverEvent =
   ## One complete framed token as the event the loop receives: `dekFocus` for
@@ -1110,6 +1331,14 @@ proc nextEvent*(d: TerminalDriver; timeoutMs: int = 100): DriverEvent =
     let token = d.buffered[0]
     d.buffered.delete(0)
     return tokenEvent(token)
+  # AN ESCAPE PRESS THE FRAMING DROPPED as a key (`InputFramer.droppedPresses`),
+  # after the tokens typed with it.
+  if d.framer.droppedPresses > 0:
+    dec d.framer.droppedPresses
+    return DriverEvent(kind: dekEscapePress)
+  # Everything the input reader has handed over, with its arrival stamps
+  # (`fillInput`).
+  d.fillInput()
   # A LONE `ESC` IS THE KEY ONCE `EscDelayMs` PASSES WITH NOTHING AFTER IT.
   # The read below waits no longer than the time left, so the key arrives
   # `EscDelayMs` after it was pressed rather than on the next keystroke.
@@ -1127,11 +1356,11 @@ proc nextEvent*(d: TerminalDriver; timeoutMs: int = 100): DriverEvent =
     # byte already waiting decides it (a late answer's next byte, or a key
     # typed ahead); with none it is the old key, the byte alone.
     if d.inputPending():
-      let nb = readByteWithTimeout(0, d.inFd)
+      let nb = d.takeByte(0)
       if nb >= 0:
         var (complete, token) = d.framer.feed(char(nb))
         while not complete and d.framer.pending.len > 0:
-          let more = readByteWithTimeout(0, d.inFd)
+          let more = d.takeByte(0)
           if more < 0:
             break
           (complete, token) = d.framer.feed(char(more))
@@ -1145,7 +1374,7 @@ proc nextEvent*(d: TerminalDriver; timeoutMs: int = 100): DriverEvent =
   if d.framer.escDue(clock):
     var next = -1
     if d.inputPending():
-      next = readByteWithTimeout(0, d.inFd)
+      next = d.takeByte(0)
     # …AND SO DOES A TERMINAL'S ANSWER WAITING BEHIND IT. `ESC P 1 $ r …` (a
     # DECRQSS answer), `ESC ] 1 1 ;` (OSC 11) and `ESC _ G` (a graphics
     # answer) arrive in one write like any sequence, and the `ESC` can be held
@@ -1157,14 +1386,14 @@ proc nextEvent*(d: TerminalDriver; timeoutMs: int = 100): DriverEvent =
     # an `Esc` then `P` typed into a busy loop is still the `Esc` key and `P`.
     var after = -1
     if next >= 0 and char(next) in {']', 'P', '_'} and d.inputPending():
-      after = readByteWithTimeout(0, d.inFd)
+      after = d.takeByte(0)
     let answer = after >= 0 and replyStart(char(next), char(after))
     if next >= 0 and (char(next) in {'[', 'O'} or answer):
       var (complete, token) = d.framer.feed(char(next))
       if answer and not complete:
         (complete, token) = d.framer.feed(char(after))
       while not complete and d.framer.pending.len > 0:
-        let more = readByteWithTimeout(0, d.inFd)
+        let more = d.takeByte(0)
         if more < 0:
           break
         (complete, token) = d.framer.feed(char(more))
@@ -1183,6 +1412,11 @@ proc nextEvent*(d: TerminalDriver; timeoutMs: int = 100): DriverEvent =
       # reading (`InputFramer.feed`).
       d.takeExtra()
       return tokenEvent(Esc & $char(next))
+    if paired and next >= 0:
+      # The pair's second `ESC`, dropped for the byte waiting behind it (a
+      # key, or another `ESC` that begins what follows): not a key, still a
+      # press.
+      inc d.framer.droppedPresses
     if next >= 0:
       # The waiting byte, framed after the `Esc` (an `ESC` begins a new
       # sequence, held from now).
@@ -1215,7 +1449,8 @@ proc nextEvent*(d: TerminalDriver; timeoutMs: int = 100): DriverEvent =
     let left = int(EscDelayMs - (clock - d.framer.escSinceMs))
     if wait < 0 or left < wait: wait = max(0, left)
   let wake = if d.watcher.isNil: cint(-1) else: resizeWakeFd()
-  let b = readByteWithTimeout(wait, d.inFd, wake, d.auxWakeFd)
+  let extra = if d.extraWakeFds.isNil: @[] else: d.extraWakeFds()
+  let b = d.takeByte(wait, wake, d.auxWakeFd, extra)
   if b == ReadEof:
     return DriverEvent(kind: dekEof)
   if b < 0:
@@ -1252,7 +1487,7 @@ proc nextEvent*(d: TerminalDriver; timeoutMs: int = 100): DriverEvent =
   # `1` = focus the call stack, `m` = memory dump). The delay now only ever
   # measures bytes that had NOT arrived.
   while not complete and d.framer.pending.len > 0:
-    let more = readByteWithTimeout(0, d.inFd)
+    let more = d.takeByte(0)
     if more < 0:
       break
     (complete, token) = d.framer.feed(char(more))

@@ -617,9 +617,17 @@ var sendFailures*: int
   ## reading). Counted for the report and the suites.
 
 proc sendTo(inst: Instance; msg: JsonNode) =
+  ## Queued AND written now, not at the next `poll`. The deadlines (§11.4.2's
+  ## `hello`, §11.7.4's input deadline) start when the message is sent, so a
+  ## message left in the queue until the front-end's loop next turned spent
+  ## the plugin's time on the host's lateness: at load ~150 a terminal that
+  ## was busy for seconds after starting a plugin had not yet written its
+  ## `hello` when the start deadline ran out. The write never blocks (what the
+  ## pipe cannot take stays queued for `poll`).
   if not inst.link.isNil and inst.state in {isStarting, isRunning, isStopping}:
     if not inst.link.send(msg):
       inc sendFailures
+    inst.link.flushWrites()
 
 proc sendPing(inst: Instance; t: int64) =
   ## §11.6.2's liveness ping. One is outstanding at a time, so the pong that
@@ -1664,7 +1672,11 @@ proc pollInstance(sup: Supervisor; inst: Instance) =
     return
   let t = sup.now()
   inst.link.flushWrites()
-  for frame in inst.link.readMessages():
+  let frames = inst.link.readMessages()
+  # What the process wrote before `t` is now read (or, on Node, will be after
+  # this turn's I/O phase): the deadlines below judge it by `readUpToMs`.
+  inst.link.readTurn(t)
+  for frame in frames:
     var msg: JsonNode
     var notJson = false
     when defined(js):
@@ -1733,7 +1745,11 @@ proc pollInstance(sup: Supervisor; inst: Instance) =
       inst.stopPhase = 3
     return
   # The handshake deadline.
-  if inst.state == isStarting and t - inst.startedMs > sup.helloDeadlineMs:
+  # Judged by what has been READ, not by the clock: a start is late only when
+  # a read made after the deadline found no `hello`. A host that was itself
+  # late to read cannot strike a process that answered in time.
+  if inst.state == isStarting and
+     inst.link.readUpToMs - inst.startedMs > sup.helloDeadlineMs:
     sup.killForFault(inst, fkStartFailure, "",
                      "no hello within " & $sup.helloDeadlineMs & " ms")
     return
@@ -1788,6 +1804,17 @@ proc pollInstance(sup: Supervisor; inst: Instance) =
       inst.sendPing(t)
   inst.link.flushWrites()
 
+proc readPast(sup: Supervisor; plugin: string; deadlineMs: int64): bool =
+  ## Has the plugin's process been read at or after `deadlineMs`? An input
+  ## deadline expires only then (`ProcessLink.readUpToMs`): the
+  ## acknowledgement may be in the pipe, unread, because the host was late.
+  ## A plugin with no process (it died, or never started) has nothing to
+  ## read: its deadline is the clock's.
+  let s = sup.slot(plugin)
+  if s.isNil or s.instance.isNil or s.instance.link.isNil:
+    return true
+  s.instance.link.readUpToMs >= deadlineMs
+
 proc pollDeadlines(sup: Supervisor) =
   let t = sup.now()
   var done: seq[string]
@@ -1797,7 +1824,7 @@ proc pollDeadlines(sup: Supervisor) =
         done.add id
       continue
     if p.kind == pkInvoke and p.fromKey and not p.acked and not p.expired and
-       t >= p.deadlineMs:
+       t >= p.deadlineMs and sup.readPast(p.plugin, p.deadlineMs):
       # §11.7.4: the key is dropped, never replayed.
       p.expired = true
       let s = sup.slot(p.plugin)
@@ -1877,6 +1904,16 @@ proc poll*(sup: Supervisor) =
         sup.ensureRunning(s)
   sup.pollDeadlines()
   sup.pollBreakers()
+
+when not defined(js):
+  proc wakeFds*(sup: Supervisor): seq[cint] =
+    ## Every live process's readable descriptors (`ProcessLink.readFds`), for
+    ## a front-end loop that waits in `select`: a `hello` or an
+    ## acknowledgement then turns the loop, and `poll` reads it, at once.
+    for pkg in sup.packages.values:
+      for inst in pkg.instances:
+        if not inst.link.isNil and inst.state notin {isStopped, isDead, isBackoff}:
+          result.add inst.link.readFds()
 
 proc busy*(sup: Supervisor): bool =
   ## Whether something is in flight that a front-end's loop should poll for
@@ -2131,9 +2168,19 @@ proc resolveLayerKey*(sup: Supervisor; key, focusedSurface: string;
   ## The plugin layers' answer for `key`, top layer first. A suspect plugin's
   ## layers are transparent; so is everything while a host modal is open
   ## (host modal layers rank above every plugin layer).
-  if not sup.hostModalOpen.isNil and sup.hostModalOpen():
-    return
   let k = bindingKeyName(key)
+  if not sup.hostModalOpen.isNil and sup.hostModalOpen():
+    # Said in the plugin log when a plugin layer binds the key: under load a
+    # key that missed its layer this way looks, from outside, like a plugin
+    # that never answered, and the log is where the two are told apart.
+    for s in sup.slots.values:
+      for l in s.layers:
+        for b in l.bindings:
+          if b.key == k:
+            sup.note("`" & k & "` not routed to " & s.id &
+                     "'s layer: a host modal is open")
+            return
+    return
   var ctx = hostContext
   for kk, v in sup.contextKeys: ctx[kk] = v
   var order: seq[PluginSlot]

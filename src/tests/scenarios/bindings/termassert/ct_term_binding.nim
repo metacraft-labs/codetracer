@@ -7,8 +7,9 @@
 ##   pty under TermAssert, with the run's isolated state.
 ## * The surface: the screen, read by `ct_tui_screen` — cells and colours
 ##   only.
-## * Conditions: `replay-idle` — the top bar says the replay is paused (not
-##   a move in flight) and the screen has gone quiet.
+## * Conditions: `replay-idle` — the status line shows a location and no
+##   busy state (not a move in flight), as the desktop binding reads its
+##   status bar, and the screen has gone quiet.
 ## * Actions (`act:` steps): `write-file` and `make-read-only` change a file
 ##   of the stage's project folder, as another program would.
 ## * The binding resolver: `../../resolver/ct_resolver.nim`, the shared
@@ -82,7 +83,7 @@ proc roles(): JsonNode =
                               "first-visible", "last-visible", "text"],
                "affordances": ["click", "context-click", "wheel", "focusable", "text-entry", "drop-target"]},
     "line": {"properties": ["number", "text", "current", "caret", "breakpoint", "tracepoint", "find-matches", "find-current",
-                             "plugin-mark"],
+                             "plugin-mark", "rows"],
              "affordances": ["click", "double-click", "context-click"]},
     "call-trace": {"properties": ["count"], "affordances": ["wheel", "focusable"]},
     "call": {"properties": ["name", "arguments", "current", "selected"],
@@ -94,6 +95,11 @@ proc roles(): JsonNode =
     "terminal-output": {"properties": ["text", "count"], "affordances": ["wheel", "focusable"]},
     "status-line": {"properties": ["message", "location", "mode"], "affordances": []},
     "omnibox": {"properties": ["query", "focused", "count"], "affordances": ["click", "text-entry", "focusable"]},
+    "low-level-code": {"properties": ["count", "sync", "stepping", "address", "pointer", "pointer-index", "error"],
+                       "affordances": ["click", "focusable"]},
+    "instruction": {"properties": ["offset", "name", "args", "source", "active", "executing"],
+                    "affordances": ["click", "context-click"]},
+    "source-line": {"properties": ["number", "active"], "affordances": []},
     # --- terminal ---
     "pane": {"properties": ["title", "text", "count", "tabs", "hbar"],
              "affordances": ["click", "wheel", "context-click", "drop-target"]},
@@ -105,7 +111,7 @@ proc roles(): JsonNode =
     "menu-bar": {"properties": [], "affordances": []},
     "menu": {"properties": ["label", "open"], "affordances": ["click"]},
     "dropdown": {"properties": ["level", "count"], "affordances": []},
-    "dropdown-item": {"properties": ["label", "shortcut", "folder", "selected"], "affordances": ["click"]},
+    "dropdown-item": {"properties": ["label", "shortcut", "folder", "selected", "checked"], "affordances": ["click"]},
     "toolbar": {"properties": [], "affordances": []},
     "toolbar-button": {"properties": ["label", "enabled"], "affordances": ["click"]},
     "filesystem": {"properties": ["count"], "affordances": ["wheel", "focusable"]},
@@ -208,14 +214,14 @@ proc ctTermBinding*(): TermBinding =
     condition: proc (ctx: TermContext; name: string): Option[bool] =
       case name
       of "replay-idle":
-        # the top bar's trace summary: the replay is paused at a tick (the
-        # badge reads STEPPING / REVERSING / SEEKING from the frame that
-        # answers a move's key until the frame that draws its stop) — on a
-        # screen that has gone quiet, so a key just sent has been read and
-        # its in-flight frame drawn before PAUSED is believed
-        let top = ctx.grid().rowText(0)
-        some(top.contains("[ct]") and top.contains("tick: ") and top.contains("[PAUSED]") and
-             not top.contains("trace: - ") and ctx.screenQuiet())
+        # the status line, read as the desktop binding reads its status bar:
+        # a location (`<file>:<line>#<ticks>`) and no busy state — the line
+        # says `stable: <operation>` from the frame that answers a move's key
+        # until the frame that draws its stop — on a screen that has gone
+        # quiet, so a key just sent has been read and its in-flight frame
+        # drawn before the idle line is believed
+        let g = ctx.grid()
+        some(g.statusLocation.len > 0 and not g.busyOf and ctx.screenQuiet())
       of "ready":
         # --- terminal --- the front-end drew its first frame: the status
         # row carries the product mode
@@ -231,6 +237,10 @@ proc ctTermBinding*(): TermBinding =
                              s.configDir / "keybindings.json")
       router.resolveChord(operation, scopeOf(readSurface(ctx.grid()))),
     anchor: proc (ctx: TermContext; n: SurfaceNode; anchor: string): Option[(int, int)] =
+      if n.role == "low-level-code" and anchor == "header":
+        # the Low Level Code pane's controls row, under its strip: a press
+        # there focuses the listing and moves nothing (the stepping note)
+        return some((int(n.y) + 1, int(n.x) + 2))
       if n.role == "call" and anchor == "name":
         # --- terminal --- the call's name: the first letter after the
         # indentation and the fold glyph

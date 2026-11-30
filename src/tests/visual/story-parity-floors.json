@@ -1,0 +1,31 @@
+{
+  "//": "Story-parity floors: per arm, story and size, the most differing pixels allowed against the DOM arm. Only ever lowered (scripts/story-parity.sh --update-floors). The target is 0.",
+  "floors": {
+    "zgui layout/default-debug/populated 1100x760": 88538,
+    "zgui layout/default-debug/populated 1600x1000": 97967,
+    "zgui layout/default-debug/populated 1600x1000@2": 363764,
+    "zgui layout/default-debug/populated 1920x1080": 103863,
+    "zgui panel/calltrace/populated 1100x760": 80804,
+    "zgui panel/calltrace/populated 1600x1000": 117838,
+    "zgui panel/calltrace/populated 1600x1000@2": 523100,
+    "zgui panel/calltrace/populated 1920x1080": 127070,
+    "zgui panel/event-log/populated 1100x760": 29635,
+    "zgui panel/event-log/populated 1600x1000": 40608,
+    "zgui panel/event-log/populated 1600x1000@2": 123909,
+    "zgui panel/event-log/populated 1920x1080": 43744
+  },
+  "captures": {
+    "zgui layout/default-debug/populated 1100x760": "97d278fe43eeeb2cb479f00aa27513af2217728f14bc35f3c3ce523677e1d815",
+    "zgui layout/default-debug/populated 1600x1000": "530f4ec1fc2189b91056b0598c43cf6c6ab840b61034a6547794416107d7312d",
+    "zgui layout/default-debug/populated 1600x1000@2": "752fa3330fa874994d2e34b3e92e5a980164791e6a3e63e335f0e27d96ea9440",
+    "zgui layout/default-debug/populated 1920x1080": "5c4081ed47bb5dc559689fd46ebbb1a816d4f61307c0f8d1d35fd1de3f516bb1",
+    "zgui panel/calltrace/populated 1100x760": "056c96c64ed1e3fb5b559f58908f597bb044432ea8c0aaeebe38be860dbba2bc",
+    "zgui panel/calltrace/populated 1600x1000": "f2a9fb6d9981c8fbfc73fa6f55dc9c5590fc43345cb7ef673f09b9e81ab7c6ca",
+    "zgui panel/calltrace/populated 1600x1000@2": "d72fc531380db570d4fe4762b9d07b8af2e9cbcacf966adc0891397eba1c230d",
+    "zgui panel/calltrace/populated 1920x1080": "3d2aa14ad4f2d4309e4530243e6c37f6e6d96f396934dc7eb5fdc4786cb71e62",
+    "zgui panel/event-log/populated 1100x760": "ad253d47a2e702e0b51c9cfac343c88a66f12e609b9d16fc3f4033f3843b40de",
+    "zgui panel/event-log/populated 1600x1000": "b8a3548eca68981d8ed09846b5dad6982ef8a2ce00a434adb3ee2acd223f3ce9",
+    "zgui panel/event-log/populated 1600x1000@2": "3bbfaec948853f5ba6ab586e4de86d24e85d950b0f0f9e9152a9b9809721ac7d",
+    "zgui panel/event-log/populated 1920x1080": "fcdcc0298ff45a12ee07e8e8035a8b9602380eef8af7db11471727aaea15587f"
+  }
+}

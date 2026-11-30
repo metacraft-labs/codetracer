@@ -560,9 +560,21 @@ suite "PLAT-7: the plugin surface withholds the raw reactive primitives":
     ck not RawGetOwnerInScope
     ck not RawUpdateComputationInScope
 
-    # THE POSITIVE HALF, through the same `compiles`. Ten denials and eight
-    # replacements: every denied primitive has one, which is what makes this a
-    # narrowing rather than a removal.
+    # The three `isonim` added after the list was written. Each probe is also
+    # compiled HERE, where `codetracer_embed` is in scope, so a probe that had
+    # stopped compiling for an unrelated reason (a changed signature) reddens
+    # this half instead of passing as a denial.
+    ck not RawEffectWithErrorArmInScope
+    ck not RawDetachedRootInScope
+    ck not RawRunTopInScope
+    ck compiles(createEffectWithErrorArm(
+      proc() = discard, proc(e: ref CatchableError) = discard))
+    ck compiles(createDetachedRoot(proc(dispose: proc()) = discard))
+    ck compiles(runTop(nil))
+
+    # THE POSITIVE HALF, through the same `compiles`. Thirteen denials and
+    # eight replacements: every denied primitive has one, which is what makes
+    # this a narrowing rather than a removal.
     ck WrappedEffectInScope
     ck WrappedRenderEffectInScope
     ck WrappedComputedInScope
@@ -585,7 +597,7 @@ suite "PLAT-7: the plugin surface withholds the raw reactive primitives":
     # imports.
     ck CodeTracerPluginSurfaceModule == "codetracer_plugin"
     ck CodeTracerEmbedFacadeModule == "codetracer_embed"
-    ck PluginDeniedPrimitives.len == 10
+    ck PluginDeniedPrimitives.len == 13
     var withReplacement = 0
     for entry in PluginDeniedPrimitives:
       if entry.primitive.len > 0 and entry.replacement.len > 0:
@@ -605,15 +617,17 @@ suite "PLAT-7: createRoot no longer escapes the activation scope":
   # spelling, which is what the two cases above and
   # `ci/test/plugin-reactive-boundary.sh` respectively assert.
 
-  test "a raw createRoot detaches the root — the escape, measured":
+  test "a raw createDetachedRoot detaches the root — the escape, measured":
     createRoot proc(disposeRoot: proc()) =
       let s = createSignal(0)
       var runs = 0
+      var disposeDetached: proc() = nil
       let host = newPluginHost(CoreVersion, GenerousBudget)
       host.register(trivialManifest("acme.raw-root", """
   "activation": [ { "event": "trace-opened" } ]"""), "raw-root.json",
         proc(ctx: PluginContext) =
-          createRoot proc(dispose: proc()) =
+          createDetachedRoot proc(dispose: proc()) =
+            disposeDetached = dispose
             ctx.pluginEffect("inside-raw-root", proc() =
               inc runs
               discard ctx.observe(s)))
@@ -623,9 +637,10 @@ suite "PLAT-7: createRoot no longer escapes the activation scope":
       s.val = 1
       ck runs == 2
 
-      # `createRoot` sets `root.owner` and never adds the root to the parent's
-      # `owned` — it cannot, because `owned` is `seq[ComputationBase]` and a
-      # root is a plain `OwnerBase`. So `cleanNode(scope)` walks straight past
+      # A plain `createRoot` made here would be one of the scope's children
+      # and would be released with it. `createDetachedRoot` keeps `root.owner`
+      # (so `requireScope` still finds the scope above it) and takes the root
+      # out of the scope's `owned`, so `cleanNode(scope)` walks straight past
       # it and the effect keeps its subscription.
       ck host.deactivate("acme.raw-root")
       ck not host.isActive("acme.raw-root")
@@ -635,6 +650,8 @@ suite "PLAT-7: createRoot no longer escapes the activation scope":
                  " observer(s)")
       ck runs == 3
       ck s.observers.len == 1
+      disposeDetached()
+      ck s.observers.len == 0
       disposeRoot()
 
   test "ctx.pluginRoot releases with the scope, over the same plugin":
@@ -658,8 +675,7 @@ suite "PLAT-7: createRoot no longer escapes the activation scope":
       ck runs == 2
       ck s.observers.len == 1
 
-      # The wrapper registers the root's own `dispose` on the plugin's scope
-      # `cleanups`, which is the list `cleanNode` runs — so ONE `cleanNode`
+      # The root is one of the scope's children, so ONE `cleanNode(scope)`
       # releases the root as well as everything directly owned.
       ck host.deactivate("acme.wrapped-root")
       s.val = 2
@@ -823,6 +839,42 @@ suite "PLAT-7: the other wrapped primitives are owned and budgeted too":
       ck renderRuns == 2
       disposeRoot()
 
+  test "a root left last on the scope is refused as the computation just created":
+    # `owned` holds nested roots as well as computations, so the entry
+    # `recordCreated` reads back after `createEffect` is checked to be a
+    # computation. A plugin cannot get a root there (it cannot make the scope
+    # ambient again from inside a run), so this is written with the suite's
+    # trusted primitives: the effect's first run releases a sibling root,
+    # which moves the new effect into that root's slot, and then creates a
+    # root on the scope. The count is the expected one and the last entry is
+    # the new root, not the effect.
+    createRoot proc(disposeRoot: proc()) =
+      var effectRuns = 0
+      let host = newPluginHost(CoreVersion, GenerousBudget)
+      host.register(trivialManifest("acme.root-last", """
+  "activation": [ { "event": "trace-opened" } ]"""), "root-last.json",
+        proc(ctx: PluginContext) =
+          var disposeSibling: proc() = nil
+          ctx.pluginRoot("sibling", proc(d: proc()) = disposeSibling = d)
+          let scope = ctx.scope
+          ctx.pluginEffect("swaps-a-root-in", proc() =
+            inc effectRuns
+            if effectRuns == 1:
+              disposeSibling()
+              runWithOwner(scope, proc() =
+                createRoot(proc(d: proc()) = discard))))
+      host.resolveAll()
+      discard host.activateFor(occurrence(aeTraceOpened))
+      ck effectRuns == 1
+      ck not host.isActive("acme.root-last")
+      ck host.activationFaults.len == 1
+      let fault = host.activationFaults[0]
+      checkpoint("activation fault: " & fault)
+      ck "PluginAccountingError" in fault
+      ck "not a computation" in fault
+      ck "swaps-a-root-in" in fault
+      disposeRoot()
+
   test "every wrapped body enters through the budget wrapper":
     # `state.runs` counts bodies ENTERED through `runBudgeted`. FIVE creations,
     # five immediate runs, and the count is what makes "every body runs inside
@@ -856,4 +908,4 @@ suite "PLAT-7: the counted-assertion tally":
 
   test "the tally":
     # Written from a run. Verification-Harness-Traps §4c.
-    check countedAssertions == 155
+    check countedAssertions == 168

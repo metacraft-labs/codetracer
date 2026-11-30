@@ -328,7 +328,9 @@ const
     ## parse, requested and reconciled off the render path). Their threads are
     ## `host/`'s, so nothing else under `app/` moved.
 
-  ExpectedStyleLiterals = 403
+  ExpectedStyleLiterals = 404
+    ## 2026-11-29: 403 → 404, measured — the Edit-mode toolbar buttons'
+    ## `CellStyle` in `views/top_bar.nim`.
     ## 2026-11-24: 400 → 403, measured — the docked plugin panes' two
     ## (`a1589993144`) and the plugin source markers' one (`14cff691a07`),
     ## which landed without re-counting.

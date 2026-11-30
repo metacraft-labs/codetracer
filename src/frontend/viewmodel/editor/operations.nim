@@ -763,7 +763,7 @@ proc initOpEnv*(doc: string; settings: WrapSettings; viewportRows = 20;
         nowMs: nowMs)
 
 # ===========================================================================
-# MOTIONS — 34 declarations, three forms each
+# MOTIONS — 36 declarations, three forms each
 # ===========================================================================
 
 func landing(offset: int; goal = none(int)): MotionLanding =
@@ -814,7 +814,21 @@ proc mSubwordBackward(env: OpEnv; st: EditorState; r: SelectionRange;
                       args: OpArgs): MotionLanding =
   landing(env.subwordBackward(r.head))
 
-proc verticalLogical(env: OpEnv; r: SelectionRange; delta: int): MotionLanding =
+proc edgeLanding(env: OpEnv; head, goal, edge: int;
+                 down: bool): MotionLanding =
+  ## `EditorState.monacoMotions`' first rule: a vertical move that ran past the
+  ## document's first (`down = false`) or last line lands at that line's start
+  ## or end — Monaco's `MoveOperations.vertical` with `allowMoveOnEdgeLine`.
+  ## The goal survives, so the next move back comes out at the column the
+  ## caret left, unless the caret was already at that position (Monaco's
+  ## `wasAtEdgePosition`).
+  let at = if down: env.lineEndOf(edge) else: env.lineStartOf(edge)
+  if at == head:
+    return landing(at)
+  landing(at, some(goal))
+
+proc verticalLogical(env: OpEnv; r: SelectionRange; delta: int;
+                     snapAtEdges = false): MotionLanding =
   ## **`line-up` / `line-down`, AND THIS IS THE MILESTONE'S ONE DESIGN
   ## DECISION ABOUT THE PUBLISHED TABLE.**
   ##
@@ -845,6 +859,8 @@ proc verticalLogical(env: OpEnv; r: SelectionRange; delta: int): MotionLanding =
   let goal = if r.goalColumn.isSome: r.goalColumn.get else: here.column
   let line = env.lineOf(r.head)
   let target = clamp(line + delta, 0, env.ctx.store.lineCount - 1)
+  if snapAtEdges and target != line + delta:
+    return edgeLanding(env, r.head, goal, target, delta > 0)
   let row = env.display.cache.firstRowOf(target)
   let col = min(goal, env.display.cache.lastColumnOf(row))
   let p = env.display.cache.toLogical(DisplayPos(row: row, column: col))
@@ -852,11 +868,11 @@ proc verticalLogical(env: OpEnv; r: SelectionRange; delta: int): MotionLanding =
 
 proc mLineUp(env: OpEnv; st: EditorState; r: SelectionRange;
              args: OpArgs): MotionLanding =
-  verticalLogical(env, r, -1)
+  verticalLogical(env, r, -1, st.monacoMotions)
 
 proc mLineDown(env: OpEnv; st: EditorState; r: SelectionRange;
                args: OpArgs): MotionLanding =
-  verticalLogical(env, r, 1)
+  verticalLogical(env, r, 1, st.monacoMotions)
 
 proc displayMotion(env: OpEnv; r: SelectionRange;
                    m: DisplayMotion): MotionLanding =
@@ -882,25 +898,31 @@ proc mDisplayLineEnd(env: OpEnv; st: EditorState; r: SelectionRange;
                      args: OpArgs): MotionLanding =
   displayMotion(env, r, dispRowEnd)
 
-proc pageMove(env: OpEnv; r: SelectionRange; delta: int): MotionLanding =
+proc pageMove(env: OpEnv; r: SelectionRange; delta: int;
+              snapAtEdges = false): MotionLanding =
   ## §2.2 A: *"viewport height is a parameter, not a view read"*. `env.viewportRows`
   ## is that parameter, and a page is `delta` viewports of DISPLAY rows — which
-  ## is why these two are display-dependent and `doc-start` is not.
+  ## is why these two are display-dependent and `doc-start` is not. A page
+  ## that runs past the document's edge lands at its first line's start or
+  ## last line's end under `snapAtEdges`, as `line-up` / `line-down` do.
   let here = env.display.cache.toDisplay(env.ctx.store.posOf(r.head))
   let goal = if r.goalColumn.isSome: r.goalColumn.get else: here.column
-  let row = clamp(here.row + delta * env.viewportRows, 0,
-                  env.display.cache.rowCount - 1)
+  let wanted = here.row + delta * env.viewportRows
+  let row = clamp(wanted, 0, env.display.cache.rowCount - 1)
+  if snapAtEdges and row != wanted:
+    let edge = if delta > 0: env.ctx.store.lineCount - 1 else: 0
+    return edgeLanding(env, r.head, goal, edge, delta > 0)
   let col = min(goal, env.display.cache.lastColumnOf(row))
   let p = env.display.cache.toLogical(DisplayPos(row: row, column: col))
   landing(env.ctx.boundaryAtOrBefore(env.ctx.store.offsetOf(p)), some(goal))
 
 proc mPageUp(env: OpEnv; st: EditorState; r: SelectionRange;
              args: OpArgs): MotionLanding =
-  pageMove(env, r, -1)
+  pageMove(env, r, -1, st.monacoMotions)
 
 proc mPageDown(env: OpEnv; st: EditorState; r: SelectionRange;
                args: OpArgs): MotionLanding =
-  pageMove(env, r, 1)
+  pageMove(env, r, 1, st.monacoMotions)
 
 proc mLineStart(env: OpEnv; st: EditorState; r: SelectionRange;
                 args: OpArgs): MotionLanding =
@@ -1569,14 +1591,15 @@ proc cInsertNewlineAndIndent(env: OpEnv; st: EditorState; args: OpArgs): OpResul
   ## that needs no language service, and therefore the one this milestone can
   ## honestly implement. `reindent-selection` is the one that needs a parse and
   ## it refuses.
-  var edits: seq[Edit] = @[]
-  for r in st.selection:
-    let line = env.lineOf(r.rangeFrom)
-    let indent = env.lineTextOf(line)[0 ..< indentWidthOf(env.lineTextOf(line))]
-    edits.add Edit(fromPos: r.rangeFrom, toPos: r.rangeTo, insert: "\n" & indent)
-  if edits.len == 0: return settle(st, st)
-  let cs = changeSet(st.doc.len, edits)
-  settle(st, commitChange(st, cs, some(mapSelection(st.selection, cs))))
+  ##
+  ## Each caret goes past what it inserted, as typing does (`insertAtCaret`).
+  ## Mapping the selection through the change instead kept a caret that
+  ## leaned back (`assocBefore`, as typing leaves one) in front of the new
+  ## line, so the next character went at the end of the line above.
+  settle(st, editByRange(st, env, proc (r: SelectionRange): RangeOutcome =
+    let text = env.lineTextOf(env.lineOf(r.rangeFrom))
+    let s = "\n" & text[0 ..< indentWidthOf(text)]
+    replaceWith(r.rangeFrom, r.rangeTo, s, r.rangeFrom + s.len)))
 
 proc blankLine(env: OpEnv; st: EditorState; above: bool): EditorState =
   var edits: seq[Edit] = @[]
@@ -2755,6 +2778,38 @@ proc cYankPop(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
 # THE VOCABULARY — 161 declarations, in §2.2's own order
 # ===========================================================================
 
+proc mWordStartLeft(env: OpEnv; st: EditorState; r: SelectionRange;
+                    args: OpArgs): MotionLanding =
+  ## `word-start-left`: VS Code's `Ctrl+Left` (`cursorWordLeft`), the start of
+  ## the previous word by `editor.wordSeparators` (`word_classifier.
+  ## wordStartLeft`, which transcribes Monaco). At a line's start it continues
+  ## on the line above, from its end — Monaco's `moveWordLeft`.
+  ##
+  ## Not `group-left`: a group is a run of one character category, so from
+  ## `foo |bar` that stops after the space instead of at `foo`.
+  var line = env.lineOf(r.head)
+  var col = r.head - env.lineStartOf(line)
+  if col == 0:
+    if line == 0:
+      return landing(0)
+    dec line
+    col = env.lineTextAt(line).len
+  let text = env.lineTextAt(line)
+  landing(env.lineStartOf(line) + classifierOf(st).wordStartLeft(text, col))
+
+proc mWordEndRight(env: OpEnv; st: EditorState; r: SelectionRange;
+                   args: OpArgs): MotionLanding =
+  ## `word-end-right`: VS Code's `Ctrl+Right` (`cursorWordEndRight`), the end
+  ## of the next word (`word_classifier.wordEndRight`). At a line's end it
+  ## continues on the line below, from its start — Monaco's `moveWordRight`.
+  var line = env.lineOf(r.head)
+  var col = r.head - env.lineStartOf(line)
+  if col >= env.lineTextAt(line).len and line < env.ctx.store.lineCount - 1:
+    inc line
+    col = 0
+  let text = env.lineTextAt(line)
+  landing(env.lineStartOf(line) + classifierOf(st).wordEndRight(text, col))
+
 func motionDecl(name: string; dd: bool; f: MotionProc;
                 arg = akNone): Declaration =
   Declaration(category: ocMotion, name: name, displayDependent: dd, arg: arg,
@@ -2785,6 +2840,8 @@ proc buildVocabulary(): seq[Declaration] =
     motionDecl("group-backward", false, mGroupBackward),
     motionDecl("subword-forward", false, mSubwordForward),
     motionDecl("subword-backward", false, mSubwordBackward),
+    motionDecl("word-start-left", false, mWordStartLeft),
+    motionDecl("word-end-right", false, mWordEndRight),
     motionDecl("line-up", true, mLineUp),
     motionDecl("line-down", true, mLineDown),
     motionDecl("display-line-up", true, mDisplayLineUp),
@@ -3062,7 +3119,23 @@ proc applyMotionForm(env: OpEnv; st: EditorState; d: Declaration;
   var refusal = rrNone
   var jumped = false
   for r in st.selection:
-    let got = d.motion(env, st, r, args)
+    let got =
+      if form == ofMove and st.monacoMotions and not r.isEmpty:
+        # `EditorState.monacoMotions`, with a selection: `char-left` /
+        # `char-right` collapse it to its start / end (Monaco's
+        # `MoveOperations.moveLeft` / `moveRight`), and an upward move starts
+        # from its start, a downward one from its end (`moveUp` / `moveDown`).
+        case d.name
+        of "char-left", "char-right":
+          landing(if d.name == "char-left": r.lo else: r.hi)
+        of "line-up", "page-up":
+          d.motion(env, st, caret(r.lo), args)
+        of "line-down", "page-down":
+          d.motion(env, st, caret(r.hi), args)
+        else:
+          d.motion(env, st, r, args)
+      else:
+        d.motion(env, st, r, args)
     if got.refusal != rrNone:
       refusal = got.refusal
       ranges.add r

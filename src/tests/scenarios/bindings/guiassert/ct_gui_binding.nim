@@ -1913,6 +1913,20 @@ proc readFindField(ctx: GuiContext; f: Frame; left, top, right: int): Option[Sur
         counter = a & " of " & b
         break
       if fallback.len == 0: fallback = a & " of " & b
+    if counter.len == 0:
+      # The ink readings can lose the counter's first digit (`of12` for
+      # `3 of 12`), which leaves nothing before `of`. The gray reading may
+      # still hold the whole counter, run together and misread (`Z0f12`):
+      # read it there, as read.
+      for wd in ws:
+        if wd.text.startsWith("Aa"): break
+        let (a, b) = split(wd.text)
+        if a.len == 0: continue
+        startX = min(startX, wd.x)
+        if a.allCharsInSet(Digits) and b.allCharsInSet(Digits):
+          counter = a & " of " & b
+          break
+        if fallback.len == 0: fallback = a & " of " & b
     if counter.len == 0: counter = fallback
     if counter.len > 0:
       var q: seq[Word]
@@ -1935,6 +1949,21 @@ proc readFindField(ctx: GuiContext; f: Frame; left, top, right: int): Option[Sur
     q = q.strip(leading = false, chars = {'|', ' '})
     let fw = node("find-field", fl(left), fl(top), fl(right - left), 30,
                   %*{"query": q, "count": ws[at - 1].text & " of " & ws[at + 1].text})
+    return some(fw)
+  if widget:
+    # The field is open (its `Aa` toggle is drawn) but no reading gave its
+    # counter: the field is there, with its query, and its count unread. A
+    # wait for the field ran out with the field open, its counter lost to
+    # OCR (codetracer-pm issues/2026-11-30-gpui-find-ctrl-f-scenario-reads-
+    # no-find-field-while-the-field-is-drawn.md).
+    var q = ""
+    for wd in ws:
+      if wd.x + wd.w >= right - 150 - 4: break
+      if q.len > 0: q.add " "
+      q.add wd.text
+    q = q.strip(leading = false, chars = {'|', ' '})
+    let fw = node("find-field", fl(left), fl(top), fl(right - left), 30, %*{"query": q})
+    fw.unreadable["count"] = "the field's match counter is drawn dim and small, and no reading of it gave `n of m`"
     result = some(fw)
 
 proc readWelcome(ctx: GuiContext; f: Frame; t: var Tree) =
@@ -2068,6 +2097,12 @@ proc roles(): JsonNode =
     "editor": {"properties": ["file", "active", "focused", "current-line", "caret-line",
                               "first-visible", "last-visible"],
                "affordances": ["click", "context-click", "wheel", "focusable", "text-entry"]},
+    # `rows` (a soft-wrapped line's display rows) and `menu-item.checked`
+    # (View > Word Wrap's checkmark) are not read: a continuation row has no
+    # number to anchor it by OCR and a loop control's band is indistinguishable
+    # from it by height, and the checkmark is one glyph tesseract misreads. A
+    # word-wrap scenario is therefore `unsupported` here; the window's own
+    # suites (`test_gpui_word_wrap*.nim`, `test_zgui_word_wrap.nim`) grade it.
     "line": {"properties": ["number", "text", "current", "caret", "breakpoint"],
              "affordances": ["click", "double-click", "context-click"]},
     "status-line": {"properties": ["location", "message"], "affordances": []},

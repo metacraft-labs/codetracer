@@ -79,6 +79,7 @@ import ../viewmodel/views/table_overflow_dom
 # Extensibility-Model.md §11.7: installed plugins' keys (`ui/plugin_panes`),
 # decided in this listener from what they pushed.
 import ./plugin_hooks
+import ./word_wrap
 
 type
   NativeKind = enum
@@ -633,8 +634,14 @@ proc routeSharedEditorKey(name: string; ev: JsObject): bool =
   let routed = probe.route(desktopFacts(), desktopScopePath(), nmNormal, name,
                            int64(now()))
   if routed.kind == erOperation and
-     ('.' in routed.operation or routed.operation in HostIntents):
+     ('.' in routed.operation or routed.operation in HostIntents) and
+     not (ed.embeddedField and routed.isNativeBaseOperation):
     # Save is the host's (`HostIntents`), as GPUI's edit arm saves.
+    # A field's own operation (the input table's: `Enter` is
+    # `input.commit`) is left to the element, and in an embedded field (a
+    # tracepoint editor) the element IS this document: its keymap answers,
+    # as Monaco answers in Monaco's tracepoint editor. Leaving it to the DOM
+    # instead dropped the key, and `Enter` there added no line.
     return false
   let own = ed.probeKey(name)
   if own.kind == erOperation and own.operation in SharedEditorNativeOperations:
@@ -663,11 +670,23 @@ proc runPaletteOperation*(operation, argument: string) =
                                               operation: operation,
                                               argument: argument))
 
+proc coreTableFocusedCell(pane, selected: cstring): JsObject {.importjs:
+  "(globalThis.ctwTableFocusedCell ? globalThis.ctwTableFocusedCell(#, #) : null)".}
+  ## The focused row's cell on a table pane the WebAssembly core draws, held
+  ## by the decoration bundle's copy of `table_overflow_dom`; null where
+  ## there is none.
+
 proc focusedStateRow(): JsObject =
   ## PLAT-70 Part E: the Variables row the keys act on — the row of the
   ## state pane's focused (last pressed) cell, as `list.show-detail` reads it.
-  let cell = focusedRowCell(StateDetailPane, cstring"")
-  if cell.isNil: return nil
+  ## The desktop's Variables pane is drawn by the WebAssembly core, and its
+  ## cells are held by the decoration bundle's copy of `table_overflow_dom`,
+  ## not this one: asked of this copy only, the row was never found, and
+  ## Ctrl+Shift+O and the menu key did nothing in that pane.
+  var cell = focusedRowCell(StateDetailPane, cstring"")
+  if cell.isNil or cell.isUndefined:
+    cell = coreTableFocusedCell(cstring(StateDetailPane), cstring"")
+  if cell.isNil or cell.isUndefined: return nil
   let row = cell.closest(cstring"[data-variable-name]")
   if row.isNil or row.isUndefined: nil else: row
 
@@ -692,16 +711,29 @@ proc openContextMenuOfFocus(): bool =
   ## context-menu key raises one. In the Variables pane the element is the
   ## focused row.
   var target = activeElementJs()
-  for e in desktopScopePath():
-    if e.paneKind == "state":
-      let row = focusedStateRow()
-      if not row.isNil: target = row
-      break
+  var paneKind = ""
+  let path = desktopScopePath()
+  if path.innermostPane >= 0:
+    paneKind = path[path.innermostPane].paneKind
+  if paneKind == "state":
+    let row = focusedStateRow()
+    if not row.isNil: target = row
   if target.isNil or target.isUndefined: return false
   let rect = target.getBoundingClientRect()
   let x = rect.left.to(float) + 8.0
   let y = rect.top.to(float) + 8.0
   let ev = newMouseEventJs(cstring"contextmenu", x, y)
+  # A pane's element menu is opened as a right press opens it: the pointer
+  # row `context-menu.open`, performed by the pane's procedure on the element
+  # the press would hit (`dom_pointer`, `dom_pane_presses`). The views stopped
+  # listening for `contextmenu` when right presses moved to the pointer
+  # keymap, and a `contextmenu` event alone opened nothing in them.
+  if paneKind.len > 0 and hasElementOperation("context-menu.open", paneKind):
+    let hit = domElementAt(target, paneKind)
+    if hit.kind.len > 0 and runElementOperation("context-menu.open",
+        ElementPress(element: hit.element, event: ev, pane: paneKind)):
+      return true
+  # Anything else that answers the event itself (an editor's own menu).
   discard target.dispatchEvent(ev)
   true
 
@@ -766,6 +798,12 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
       if not editor.monacoEditor.hasTextFocus():
         editor.monacoEditor.toJs.focus()
       discard editor.onEnter()
+    return nkHandled
+  of "editor.toggle-word-wrap":
+    # The active editor's file (`ui/word_wrap`), Monaco or the shared editor
+    # alike: View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
+    if not toggleActiveWordWrap(data):
+      cwarn "keys: Toggle Word Wrap needs an open editor"
     return nkHandled
   of "editor.toggle-macro-expansion":
     # No default chord (CUA-Keymap §5 gave `Alt+E` to the event log); a

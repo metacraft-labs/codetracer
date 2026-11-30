@@ -26,12 +26,16 @@
 ## Mocking justification (workspace policy on mock objects): none.  The real
 ## `ct`, `db-backend-record`, the Nim compiler, `ct-native-replay` and `rr`.
 ##
-## Gating: rr needs hardware performance counters.  Where `rr` cannot record on
-## this host, or `ct record` reports a recorder or the Nim compiler missing, the
-## row prints the workspace's `MISSING-RECORDER SKIP:` marker and the reason, as
-## `record_portable_rr_e2e_test.nim` does, rather than pass.  Hybrid CPUs: the
-## probe and the recording run on the performance cores where the host has
-## them (see `record_portable_rr_e2e_test.nim`).
+## Prerequisites (a missing one FAILS the row, it never skips): the built `ct`
+## and `db-backend-record` (`just build-once`), `ct-native-replay` and `rr` on
+## PATH, a host where rr can record (hardware performance counters), and the
+## Nim compiler.  So the suite runs in the `cli-record-native` lane, in the rr
+## CI job.  It used to print `MISSING-RECORDER SKIP:` and pass instead, and it
+## looked for `ct` in `src/build-debug`, which nothing builds any more: in the
+## `cli-record` lane, which has neither rr nor `ct-native-replay`, it passed
+## without recording anything.  Hybrid CPUs: the probe and the recording run
+## on the performance cores where the host has them (see
+## `record_portable_rr_e2e_test.nim`).
 ##
 ## Compile and run (inside the dev shell):
 ##   nim c -r src/tests/cli/record_nim_rr_backend_e2e_test.nim
@@ -42,7 +46,7 @@ proc ctBinary(): string =
   result = getEnv("CODETRACER_E2E_CT_PATH", "")
   if result.len == 0:
     let buildDir = getEnv("CODETRACER_BUILD_DIR",
-      currentSourcePath.parentDir.parentDir.parentDir / "build-debug")
+      currentSourcePath.parentDir.parentDir.parentDir / "build-debug-repro")
     result = buildDir / "bin" / "ct"
 
 proc recorderMissing(output: string): bool =
@@ -54,9 +58,9 @@ suite "ct record --backend=rr of a .nim":
     let ct = ctBinary()
     let rr = findExe("rr")
     check fileExists(ct)
-    if rr.len == 0 or findExe("ct-native-replay").len == 0:
-      echo "MISSING-RECORDER SKIP: rr — rr or ct-native-replay is not on PATH"
-    else:
+    check rr.len > 0
+    check findExe("ct-native-replay").len > 0
+    if fileExists(ct) and rr.len > 0 and findExe("ct-native-replay").len > 0:
       let work = getTempDir() / ("ct_nim_rr_backend_" & $getCurrentProcessId())
       removeDir(work)
       createDir(work)
@@ -75,9 +79,9 @@ suite "ct record --backend=rr of a .nim":
         quoteShell(work / "probe") & " " &
         quoteShell(findExe("true", followSymlinks = false)) & " 2>&1")
       if probe.exitCode != 0:
-        echo "MISSING-RECORDER SKIP: rr — rr cannot record on this host:\n" &
-             probe.output
-      else:
+        checkpoint("rr cannot record on this host:\n" & probe.output)
+      check probe.exitCode == 0
+      if probe.exitCode == 0:
         let program = work / "main.nim"
         writeFile(program, "proc main() =\n  echo \"nim-rr-backend\"\n\nmain()\n")
         let outDir = work / "out"
@@ -85,9 +89,8 @@ suite "ct record --backend=rr of a .nim":
           pin & "timeout 600 " & quoteShell(ct) & " record --backend=rr -o " &
           quoteShell(outDir) & " " & quoteShell(program) & " 2>&1")
         checkpoint(recOut)
-        if recorderMissing(recOut):
-          echo "MISSING-RECORDER SKIP: " & recOut.strip.splitLines[^1]
-        else:
+        check not recorderMissing(recOut)
+        if not recorderMissing(recOut):
           check recRc == 0
           var entries: seq[string]
           for _, f in walkDir(outDir, relative = true):

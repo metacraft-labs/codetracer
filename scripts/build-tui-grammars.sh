@@ -31,11 +31,12 @@
 # one, and `nim c` therefore hands the linker a path that must exist. Upstream
 # builds that archive from two SIBLING repositories (`../tree-sitter-nim`,
 # `../tree-sitter-aiken`), which this workspace does not have and does not want:
-# codetracer already vendors TEN tree-sitter grammars as submodules under
-# `libs/`, pinned at the same revisions `isonim-tui/.github/sibling-repos`
-# hard-codes for its two. Building the archive from `libs/` removes the sibling
-# dependency outright and gives the CTUI-5 highlighter eight more languages than
-# isonim-tui has.
+# codetracer already vendors ELEVEN tree-sitter grammars as submodules under
+# `libs/`, two of them pinned at the same revisions
+# `isonim-tui/.github/sibling-repos` hard-codes. Building the archive from
+# `libs/` removes the sibling dependency outright and gives the CTUI-5
+# highlighter nine more languages than isonim-tui has (TOML among them, which
+# no Monaco tokenizer covers either).
 #
 # WHAT IT PRODUCES
 #
@@ -63,7 +64,7 @@
 #   * It does not archive a PARTIAL set. The declared grammars come from
 #     `.gitmodules` — the same list git initialises — and a declared grammar
 #     whose submodule is empty is a hard failure naming `just tui-prereqs`.
-#     A nine-of-ten archive is the failure mode Verification-Harness-Traps §4b
+#     A ten-of-eleven archive is the failure mode Verification-Harness-Traps §4b
 #     is about: every assertion it still supports is true, and it says nothing
 #     about the one that vanished.
 #   * It does not guess where `libtree-sitter` is. Four resolution routes are
@@ -528,7 +529,7 @@ fi
 #
 #     -d:isonimTuiGrammarArchive=<repo>/build/grammars/libcodetracer_tui_grammars.a
 #
-# hands the linker THIS repo's ten-grammar archive and never reads the sibling
+# hands the linker THIS repo's eleven-grammar archive and never reads the sibling
 # path at all. `justfile`'s `build-tui` and `ci/lib/test-lane-files.sh`'s two
 # TUI lanes both pass it.
 #
@@ -545,7 +546,7 @@ fi
 # build) or `rm -f`s the link and writes a TWO-grammar archive in its place —
 # after which the `[ -e ]` guard below sees a file and leaves it. For a build
 # that passes the define that is harmless; for one that does not it is a silent
-# degradation from ten grammars to two, so
+# degradation from eleven grammars to two, so
 # `src/frontend/tui/tests/test_tui_build_prerequisites.nim` asserts the member
 # count at THIS path as well as at ours, and a dangling link fails it rather
 # than satisfying a `symlinkExists`.

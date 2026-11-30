@@ -405,8 +405,17 @@ function createGoldenStack(tabsConfig, options = {}) {
     tabTitle.textContent = tabData.title;
     tab.appendChild(tabTitle);
 
+    // The tab's own controls, as the app draws every tab: the pin that docks
+    // the panel to an edge (`injectPinButton`, src/frontend/ui/layout.nim),
+    // then GoldenLayout's close.
+    const pinTab = document.createElement("div");
+    pinTab.className = "lm_pin_tab";
+    pinTab.title = "Pin to the sidebar";
+    tab.appendChild(pinTab);
+
     const closeTab = document.createElement("div");
     closeTab.className = "lm_close_tab";
+    closeTab.title = "Close panel";
     tab.appendChild(closeTab);
     tabs.appendChild(tab);
   });
@@ -505,8 +514,13 @@ function syncDefaultLayoutGeometry(root) {
   const outerRow = layout.querySelector(":scope > .lm_row");
   setBox(outerRow, width, height);
 
-  const leftWidth = Math.max(120, Math.round(width * 0.133));
-  const editorWidth = Math.max(240, Math.round(width * 0.332));
+  // The side stack a fifth of the panels area and the editor a quarter, as
+  // the app opens its debug layout: measured on the desktop build and on the
+  // deployed web build at 1600x1000 (the side stack ends at ~321px, the
+  // editor at ~720px). This was 13.3% and 33.2%, too narrow for the side
+  // stack's three tabs (FILES, VCS, TESTS), which then drew cut to a letter.
+  const leftWidth = Math.max(120, Math.round(width * 0.2));
+  const editorWidth = Math.max(240, Math.round(width * 0.25));
   const rightWidth = Math.max(
     240,
     width - leftWidth - editorWidth - splitterSize * 2,
@@ -669,7 +683,14 @@ function appendDefaultDebugLayout(shellRoot, variant) {
     {
       parent: leftColumn,
       layoutBox: "sidebar",
-      tabs: variant.sidebarTabs ?? [{ title: "FILESYSTEM", name: "filesystem" }],
+      // The debug layout's side stack (`paneHomesForMode`,
+      // src/common/common_types/codetracer_features/frontend.nim), under the
+      // titles the app gives them (`convertTabTitle`, ui/layout.nim).
+      tabs: variant.sidebarTabs ?? [
+        { title: "FILES", name: "filesystem" },
+        { title: "VCS", name: "vcs" },
+        { title: "TESTS", name: "test-results" },
+      ],
     },
     {
       parent: editorStackParent,
@@ -799,75 +820,16 @@ function appendOpenViewMenu(navigation) {
 function createKaraxReferenceShell(container, variant) {
   document.body.classList.add("monaco-workbench", "linux", "web", "enable-motion");
 
+  // The caption bar, `#menu`, as `index.html` has it. It is left empty here:
+  // the app's own views draw it (`ctMountDebugCaptionBar`, from the
+  // components bundle) once that is loaded -- see `renderDefaultDebugLayout`.
+  // It was transcribed by hand from the bar the app had before the bar moved
+  // to IsoNim (a `#debug.ct-header` of fourteen buttons and the omnibox), and
+  // none of the bar's styles reached that copy: every control drew as an
+  // outlined square, the logo under the first one, the omnibox off centre.
   const menu = document.createElement("div");
   menu.id = "menu";
-
-  const navigation = document.createElement("div");
-  navigation.id = "navigation-menu";
-  navigation.tabIndex = 0;
-  const menuRoot = document.createElement("div");
-  menuRoot.id = "menu-root";
-  const logo = document.createElement("div");
-  logo.id = "menu-logo-img";
-  menuRoot.appendChild(logo);
-  navigation.appendChild(menuRoot);
-  if (variant.menuOpen) appendOpenViewMenu(navigation);
-  menu.appendChild(navigation);
-
-  const debug = document.createElement("div");
-  debug.id = "debug";
-  debug.className = "ct-header";
-  const debugItems = [
-    "history-back-image",
-    "history-forward-image",
-    "reverse-next-image",
-    "next-image",
-    "reverse-step-in-image",
-    "step-in-image",
-    "reverse-step-out-image",
-    "step-out-image",
-    "reverse-continue-image",
-    "continue-image",
-    "reset-operation-image",
-    "stop-image",
-    "run-tests-image",
-    "run-to-entry-image",
-  ];
-  for (const id of debugItems) {
-    if (debug.children.length % 5 === 0) {
-      const separator = document.createElement("div");
-      separator.className = "separate-bar";
-      debug.appendChild(separator);
-    }
-    const button = document.createElement("button");
-    button.id = id;
-    button.className = "ct-button-image-md-secondary ct-button-no-border";
-    debug.appendChild(button);
-  }
-  const commandView = document.createElement("div");
-  commandView.id = "command-view";
-  commandView.className = "command-view";
-  const commandSurface = document.createElement("div");
-  commandSurface.className = "command-surface";
-  const commandInput = document.createElement("input");
-  commandInput.id = "command-query-text";
-  commandInput.className = "mousetrap ct-input-com-pal ct-input-search-image";
-  commandInput.type = "text";
-  commandInput.name = "command-query";
-  commandInput.placeholder = "Navigate to file or run a :command";
-  commandSurface.appendChild(commandInput);
-  commandView.appendChild(commandSurface);
-  debug.appendChild(commandView);
-  menu.appendChild(debug);
-
-  const windowMenu = document.createElement("div");
-  windowMenu.className = "window-menu";
-  for (const className of ["minimize", "maximize", "close"]) {
-    const button = document.createElement("div");
-    button.className = `menu-button-svg ${className}`;
-    windowMenu.appendChild(button);
-  }
-  menu.appendChild(windowMenu);
+  menu.className = "menu";
   container.appendChild(menu);
 
   const welcome = document.createElement("div");
@@ -1072,20 +1034,19 @@ function renderDefaultDebugLayout(container, fixture) {
   const mounts = appendDefaultDebugLayout(root, variant);
 
   ensureComponentsLoaded().then(() => {
-    // The reference shell builds its own header of empty `#{action}-image`
-    // buttons. The marks that fill them are inline SVG owned by the Nim side
-    // (`views/debug_control_marks`), so they are fetched from there rather
-    // than transcribed here — a second copy of twelve paths in a story file
-    // is a copy nothing compares against.
-    // The header is the shell's `#menu`, a sibling of the `#ROOT` it
-    // returns, so it is looked up in the whole surface: looked up under
-    // `#ROOT` it was never found and every button stayed blank.
-    const debugHeader = container.querySelector("#debug");
-    if (debugHeader && typeof ctAttachDebugControlMarks !== "undefined") {
-      ctAttachDebugControlMarks(debugHeader);
-    }
-
     const disposes = [];
+    // The caption bar, by the app's views. `#menu` is a sibling of the
+    // `#ROOT` the shell returns, so it is looked up in the whole surface.
+    const menu = container.querySelector("#menu");
+    if (menu && typeof ctMountDebugCaptionBar !== "undefined") {
+      try {
+        disposes.push(ctMountDebugCaptionBar(menu));
+      } catch (error) {
+        console.error("Failed to mount the default layout's caption bar", error);
+      }
+      const navigation = menu.querySelector("#navigation-menu");
+      if (variant.menuOpen && navigation) appendOpenViewMenu(navigation);
+    }
     for (const { name, mount, fixture } of mounts) {
       try {
         disposes.push(mountCodeTracerStory(mount, "panel", name, fixture ?? "populated"));

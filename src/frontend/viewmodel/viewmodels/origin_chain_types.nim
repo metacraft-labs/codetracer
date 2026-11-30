@@ -492,7 +492,7 @@ proc parseOriginLocation*(j: JsonNode): OriginLocation =
     return OriginLocation()
   result.path = j{"path"}.getStr("")
   result.line = j{"line"}.getInt(0)
-  result.rrTicks = uint64(j{"rrTicks"}.getInt(0))
+  result.rrTicks = uint64(j{"rrTicks"}.getBiggestInt(0))
 
 proc operandValueText*(v: JsonNode): string =
   ## The text of an operand's value as the replay sends it: a
@@ -536,7 +536,7 @@ proc parseOperandSnapshot*(j: JsonNode): OperandSnapshot =
     result.typeName = typeNode.getStr
   elif not legacyType.isNil and legacyType.kind == JString:
     result.typeName = legacyType.getStr
-  result.sourceStep = int64(j{"sourceStep"}.getInt(0))
+  result.sourceStep = int64(j{"sourceStep"}.getBiggestInt(0))
 
 proc parseFrameTransition*(j: JsonNode): Option[FrameTransition] =
   if j.isNil or j.kind != JObject:
@@ -545,7 +545,7 @@ proc parseFrameTransition*(j: JsonNode): Option[FrameTransition] =
     kind: parseFrameTransitionKind(j{"kind"}.getStr("parameterPass")),
     fromFunction: j{"fromFunction"}.getStr(""),
     toFunction: j{"toFunction"}.getStr(""),
-    callKey: int64(j{"callKey"}.getInt(0)),
+    callKey: int64(j{"callKey"}.getBiggestInt(0)),
   ))
 
 proc parseCorrelationTransition*(j: JsonNode): Option[CorrelationTransition] =
@@ -557,7 +557,7 @@ proc parseCorrelationTransition*(j: JsonNode): Option[CorrelationTransition] =
   var t = CorrelationTransition()
   t.direction = j{"direction"}.getStr("")
   t.correlatedRecordingId = j{"correlatedRecordingId"}.getStr("")
-  t.correlatedStepId = int64(j{"correlatedStepId"}.getInt(0))
+  t.correlatedStepId = int64(j{"correlatedStepId"}.getBiggestInt(0))
   t.boundaryId = j{"boundaryId"}.getStr("")
   t.matchKeyValue = j{"matchKeyValue"}.getStr("")
   t.displayVariableValue = getOptStr(j{"displayVariableValue"})
@@ -582,7 +582,7 @@ proc parseOriginHop*(j: JsonNode): OriginHop =
   result.sourceVariable = getOptStr(j{"sourceVariable"})
   result.location = parseOriginLocation(j{"location"})
   result.sourceText = j{"sourceText"}.getStr("")
-  result.stepId = int64(j{"stepId"}.getInt(0))
+  result.stepId = int64(j{"stepId"}.getBiggestInt(0))
   let ft = j{"frameTransition"}
   if not ft.isNil and ft.kind == JObject:
     result.frameTransition = parseFrameTransition(ft)
@@ -607,7 +607,7 @@ proc parseTerminator*(j: JsonNode): Terminator =
 proc parseOriginMetrics*(j: JsonNode): OriginMetrics =
   if j.isNil or j.kind != JObject:
     return OriginMetrics()
-  result.stepsScanned = uint64(j{"stepsScanned"}.getInt(0))
+  result.stepsScanned = uint64(j{"stepsScanned"}.getBiggestInt(0))
   result.elapsedMs = uint64(j{"elapsedMs"}.getInt(0))
   result.classifierHits = uint32(j{"classifierHits"}.getInt(0))
 
@@ -615,7 +615,7 @@ proc parseOriginChain*(j: JsonNode): OriginChain =
   if j.isNil or j.kind != JObject:
     return OriginChain()
   result.queryVariable = j{"queryVariable"}.getStr("")
-  result.queryStepId = int64(j{"queryStepId"}.getInt(0))
+  result.queryStepId = int64(j{"queryStepId"}.getBiggestInt(0))
   let hops = j{"hops"}
   if not hops.isNil and hops.kind == JArray:
     for n in hops:

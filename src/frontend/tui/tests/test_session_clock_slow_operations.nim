@@ -198,10 +198,13 @@ while True:
         # `ct/updated-trace`, no `ct/tracepoint-results`; the request answered
         # as refused, with the error's text.
         time.sleep(slow)
+        # Noted BEFORE the answer: the suite reads this log as soon as the
+        # answer arrives, and a note written after it raced that read on a
+        # loaded host.
+        note("refused sweep " + str(msg["arguments"]["session"]["id"]))
         send({"type": "response", "request_seq": msg["seq"],
               "success": False, "command": cmd,
               "message": os.environ["FAKE_ENGINE_REFUSAL"], "body": {}})
-        note("refused sweep " + str(msg["arguments"]["session"]["id"]))
         continue
     if cmd == "ct/run-tracepoints":
         # `Handler::run_tracepoints`: the sweep first, in silence; then one

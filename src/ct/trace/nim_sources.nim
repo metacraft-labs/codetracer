@@ -1,0 +1,97 @@
+## nim_sources.nim — the Nim sources a native recording of a Nim program
+## carries.
+##
+## `ct record` compiles a `.nim` program with the generated C kept in
+## `<trace>/nimcache` (`recorder_dispatch.nimNativeCompileArgs`), and the
+## recorder (rr through `ct-native-replay`, or `ct-mcr`) copies the files the
+## binary's DWARF names into `<trace>/files/`. The DWARF names the generated
+## C only: the Nim lines the replay stops on are found through the
+## `<generated>.c.map` source maps beside the C (`--sourcemap:on`), so the
+## Nim files themselves were never copied. A front-end that reads a stop's
+## source from the recording (the terminal, the GPUI and zgui windows) then
+## answered "No source for …/main.nim in this recording" on the program's
+## own code, while one that reads the file from disk showed it.
+##
+## `bundleNimSources` copies every file a source map names into the
+## recording's `files/` payload, under its absolute path with the root
+## stripped — the layout the recorders use and
+## `viewmodel/sdk/source_provider.resolvePayload` reads — and returns the
+## paths it copied, so the caller can list them with the recording's other
+## sources.
+
+import std/[json, os, strutils]
+
+proc payloadPathOf*(traceFolder, sourcePath: string): string =
+  ## Where `sourcePath`'s copy goes in `traceFolder`'s `files/` payload.
+  var rel = sourcePath
+  while rel.startsWith("/"): rel = rel[1 .. ^1]
+  traceFolder / "files" / rel
+
+proc nimSourceMapSources*(nimcacheDir: string): seq[string] =
+  ## Every absolute source path the `.c.map` files in `nimcacheDir` name, in
+  ## the order the maps are listed and then their `sources`, each once.
+  if not dirExists(nimcacheDir):
+    return
+  var maps: seq[string]
+  for kind, path in walkDir(nimcacheDir):
+    if kind in {pcFile, pcLinkToFile} and path.endsWith(".c.map"):
+      maps.add path
+  for map in maps:
+    let doc =
+      try: parseJson(readFile(map))
+      except CatchableError: continue
+    if doc.kind != JObject or not doc.hasKey("sources") or
+        doc["sources"].kind != JArray:
+      continue
+    let root = doc{"sourceRoot"}.getStr
+    for s in doc["sources"]:
+      if s.kind != JString: continue
+      var p = s.getStr
+      if p.len == 0: continue
+      if not p.isAbsolute and root.len > 0: p = root / p
+      if not p.isAbsolute: continue
+      if p notin result: result.add p
+
+proc bundleNimSources*(traceFolder: string): seq[string] =
+  ## Copy the Nim sources `<traceFolder>/nimcache`'s source maps name into
+  ## the recording's `files/` payload; the paths copied. A source that is not
+  ## on this machine is skipped (the recording is complete without it, as it
+  ## is without any other missing source), and one already in the payload is
+  ## left as it is.
+  for source in nimSourceMapSources(traceFolder / "nimcache"):
+    if not fileExists(source):
+      continue
+    let target = payloadPathOf(traceFolder, source)
+    if not fileExists(target):
+      try:
+        createDir(target.parentDir)
+        copyFile(source, target)
+      except CatchableError:
+        echo "warning: could not copy " & source & " into the recording: " &
+          getCurrentExceptionMsg()
+        continue
+    result.add source
+
+proc addToTracePaths*(traceFolder: string; sources: seq[string]) =
+  ## List `sources` in `<traceFolder>/trace_paths.json` (the rr recorder's
+  ## sidecar of the recording's sources, a JSON array) when there is one, so
+  ## the recording's source folders include the program's own.
+  let pathsFile = traceFolder / "trace_paths.json"
+  if not fileExists(pathsFile) or sources.len == 0:
+    return
+  var doc =
+    try: parseJson(readFile(pathsFile))
+    except CatchableError: return
+  if doc.kind != JArray:
+    return
+  var have: seq[string]
+  for p in doc:
+    if p.kind == JString: have.add p.getStr
+  var changed = false
+  for s in sources:
+    if s notin have:
+      doc.add %s
+      have.add s
+      changed = true
+  if changed:
+    writeFile(pathsFile, doc.pretty)

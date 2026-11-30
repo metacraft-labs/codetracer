@@ -1,0 +1,83 @@
+## The Nim sources a native recording of a Nim program carries
+## (`nim_sources.bundleNimSources`): every file the generated C's source maps
+## name is copied into the recording's `files/` payload, at its absolute path
+## with the root stripped, and the rr recorder's `trace_paths.json` lists it.
+##
+## No mocks: a real folder laid out as `ct record` leaves one (a `nimcache/`
+## with `.c.map` files in the compiler's Source Map v3 form, as
+## `--sourcemap:on` writes them), real source files, and the files the
+## procedure writes, read back.
+
+import std/[json, os, strutils, unittest]
+import ./nim_sources
+
+proc scratch(name: string): string =
+  result = getTempDir() / ("ct-nim-sources-" & name & "-" & $getCurrentProcessId())
+  removeDir(result)
+  createDir(result)
+
+suite "the Nim sources a native recording carries":
+  test "every file a source map names is copied into files/ and listed":
+    let root = scratch("bundle")
+    defer: removeDir(root)
+    let project = root / "project"
+    createDir(project)
+    writeFile(project / "main.nim", "echo 1\n")
+    writeFile(project / "helper.nim", "proc h*() = discard\n")
+    let trace = root / "trace"
+    createDir(trace / "nimcache")
+    writeFile(trace / "nimcache" / "@mmain.nim.c", "/* generated */\n")
+    writeFile(trace / "nimcache" / "@mmain.nim.c.map", $(%*{
+      "version": 3, "file": "@mmain.nim.c",
+      "sources": [project / "main.nim", project / "helper.nim",
+                  root / "absent" / "gone.nim"],
+      "mappings": ""}))
+    writeFile(trace / "nimcache" / "@mhelper.nim.c.map", $(%*{
+      "version": 3, "file": "@mhelper.nim.c",
+      "sources": [project / "helper.nim"], "mappings": ""}))
+    writeFile(trace / "trace_paths.json", $(%*[trace / "nimcache" / "@mmain.nim.c"]))
+
+    let copied = bundleNimSources(trace)
+    check copied.len == 2
+    check (project / "main.nim") in copied
+    check (project / "helper.nim") in copied
+    # the payload layout the recorders write and the source provider reads
+    let payload = payloadPathOf(trace, project / "main.nim")
+    check payload.startsWith(trace / "files" / "")
+    check payload.endsWith(project / "main.nim")
+    check readFile(payload) == "echo 1\n"
+    check readFile(payloadPathOf(trace, project / "helper.nim")) ==
+      "proc h*() = discard\n"
+    # a source not on this machine is skipped, not invented
+    check not fileExists(payloadPathOf(trace, root / "absent" / "gone.nim"))
+
+    addToTracePaths(trace, copied)
+    let paths = parseJson(readFile(trace / "trace_paths.json"))
+    var listed: seq[string]
+    for p in paths: listed.add p.getStr
+    check listed == @[trace / "nimcache" / "@mmain.nim.c",
+                      project / "main.nim", project / "helper.nim"]
+
+  test "a recording with no nimcache carries nothing more":
+    let root = scratch("empty")
+    defer: removeDir(root)
+    check bundleNimSources(root).len == 0
+    check not dirExists(root / "files")
+
+  test "a copy already in the payload is kept, and listing twice adds nothing":
+    let root = scratch("again")
+    defer: removeDir(root)
+    writeFile(root / "main.nim", "new\n")
+    createDir(root / "nimcache")
+    writeFile(root / "nimcache" / "@mmain.nim.c.map",
+              $(%*{"version": 3, "sources": [root / "main.nim"], "mappings": ""}))
+    let target = payloadPathOf(root, root / "main.nim")
+    createDir(target.parentDir)
+    writeFile(target, "recorded\n")
+    writeFile(root / "trace_paths.json", "[]")
+    let copied = bundleNimSources(root)
+    check copied == @[root / "main.nim"]
+    check readFile(target) == "recorded\n"
+    addToTracePaths(root, copied)
+    addToTracePaths(root, copied)
+    check parseJson(readFile(root / "trace_paths.json")).len == 1

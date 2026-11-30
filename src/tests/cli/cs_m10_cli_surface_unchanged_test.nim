@@ -111,7 +111,7 @@
 ## checkout of the baseline commit (this file is part of it) and compare.
 ##
 ## The binary is `$CODETRACER_E2E_CT_PATH`, else `$CODETRACER_BUILD_DIR/bin/ct`,
-## else `src/build-debug/bin/ct` (the order the other CLI suites use).  A
+## else `src/build-debug-repro/bin/ct` (the order the other CLI suites use).  A
 ## binary older than any source it is built from (`src/ct`, `src/common`,
 ## `src/ct_test`, `libs/nim-confutils`, `libs/nim-cli-spec`, the repo
 ## `config.nims`) would pin the previous build rather than this tree, so the
@@ -1358,7 +1358,7 @@ proc ctBinary(): string =
   ## The binary the other CLI suites drive, in their order.
   result = getEnv("CODETRACER_E2E_CT_PATH", "")
   if result.len == 0:
-    result = getEnv("CODETRACER_BUILD_DIR", RepoRoot / "src" / "build-debug") /
+    result = getEnv("CODETRACER_BUILD_DIR", RepoRoot / "src" / "build-debug-repro") /
       "bin" / "ct"
 
 proc newestSource(): tuple[path: string, time: Time] =

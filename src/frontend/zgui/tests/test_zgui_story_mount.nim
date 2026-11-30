@@ -16,7 +16,9 @@
 ##     view's definition, so no other native renderer could instantiate the
 ##     panel at all.
 ##
-## The text the views show is read back out of zgui's document.
+## The text the views show is read back out of zgui's document, and what the
+## views' post-layout passes wrote (the Call Trace's fit, its row advance and
+## its scrubber's "now" mark) is read back off zgui's layout.
 ##
 ## ## NO MOCKS
 ##
@@ -25,15 +27,18 @@
 ## stand-in the ViewModel testing architecture names for stories, which the
 ## StoryBook render of the same stories uses.
 
-import std/[strutils, unittest]
+import std/[options, strutils, unittest]
 
-import isonim_zgui/[renderer, testing]
+import isonim_zgui/[bindings, renderer, testing]
 
-import ../../stories/[story_frames, story_mount]
+import ../../stories/[story_fixtures, story_frames, story_mount]
+import ../../viewmodel/viewmodels/calltrace_vm
 import ../zgui_view_support
+import ../../viewmodel/views/table_fit_native
+import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 22
+const ExpectedAssertions = 51
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -46,10 +51,25 @@ proc firstWithClass(node: ZguiNode; class: string): ZguiNode =
     let found = firstWithClass(node.nthChild(i), class)
     if not found.isNil: return found
 
-proc mountStory(surface, title: string): tuple[host: ZguiNode, dispose: StoryDispose] =
+proc allWithClass(node: ZguiNode; class: string; found: var seq[ZguiNode]) =
+  if (" " & node.getAttribute("class") & " ").contains(" " & class & " "):
+    found.add node
+  for i in 0 ..< node.childCount:
+    allWithClass(node.nthChild(i), class, found)
+
+const CallRowsDoNotWrap = ".calltrace-call-line{white-space:nowrap}"
+  ## The one rule of the app's stylesheet (`calltrace.styl`) the row-advance
+  ## case needs beside the surface sheet: the app's call rows never wrap. Under
+  ## the surface sheet alone a row wraps at the pane's edge, so its height
+  ## depends on the widths the fit has just written, and the advance moves
+  ## with every pass.
+
+proc mountStory(surface, title: string; css = storySurfaceCss;
+                width = 1600.0'f32):
+    tuple[host: ZguiNode, dispose: StoryDispose] =
   var host: ZguiNode
   var dispose: StoryDispose
-  openHeadless(1600, 1000, storySurfaceCss, zrNowhere, proc(root: ZguiNode) =
+  openHeadless(width, 1000, css, zrNowhere, proc(root: ZguiNode) =
     let r = ZguiRenderer()
     let surfaceEl = createSurface(r, root, "panel", surface)
     host = createAppShell(r, surfaceEl, "panel", surface, title)
@@ -83,6 +103,22 @@ suite "a panel story mounted through ZguiRenderer":
       dispose()
       closeHeadless()
 
+  test "the Calltrace story draws the browser's guide layer over its rows":
+    # `decorateCalltracePanel` gives the browser an `svg#svg-content-0` of
+    # `<line>`s in `.calltrace-lines`; a native renderer that draws inline SVG
+    # gets the same layer from the same geometry (`attachNativeCallGuides`).
+    let (host, dispose) = mountStory("calltrace", "Calltrace")
+    try:
+      let lines = firstWithClass(host, "calltrace-lines")
+      let guides = firstWithClass(host, "calltrace-svg-line")
+      ck not guides.isNil and guides.getAttribute("id") == "svg-content-0"
+      ck not lines.isNil and ZguiRenderer().parentNode(guides) == lines
+      ck guides.childCount > 1
+      ck guides.nthChild(0).getAttribute("stroke-width") == "0.5"
+    finally:
+      dispose()
+      closeHeadless()
+
   test "every panel story the harness mounts instantiates with ZguiRenderer":
     # The REPL, Terminal Output, Low Level Code, Trace Log and Errors views
     # read MockRenderer's nodes or bound its operations natively, and could
@@ -111,6 +147,227 @@ suite "a panel story mounted through ZguiRenderer":
       ck track.getAttribute("data-ct-scrub-total") == "70"
       let thumb = firstWithClass(track, "ct-list-scrubber-thumb")
       ck parseInt(thumb.getAttribute("data-ct-thumb-px")) > 0
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Calltrace's rows are fitted to the pane once laid out":
+    # The browser fits the rows after layout (`table_fit_dom.fitCallTrace`):
+    # each call box ends at the pane less its scrubber, the scroller carries
+    # the mode. A native host runs the same pass after its layout
+    # (`table_fit_native`, `runLayoutPasses`); without it a call box was as
+    # wide as its row, past the scrubber, and a deep row past the pane.
+    let (host, dispose) = mountStory("calltrace", "Calltrace")
+    try:
+      runLayoutPasses(1.0)
+      discard settle()
+      let scroller = firstWithClass(host, "local-calltrace-view")
+      ck scroller.getAttribute("data-ct-fit") in ["fit", "shrink"]
+      let edge = borderBox(scroller).x + borderBox(scroller).w - 8.0
+      var boxes: seq[ZguiNode]
+      allWithClass(host, "call-child-box", boxes)
+      ck boxes.len == storyCalltraceLines().len
+      var withinPane = true
+      for box in boxes:
+        let b = borderBox(box)
+        if not b.ok or b.x + b.w > edge + 0.5: withinPane = false
+      ck withinPane
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Calltrace's list is as tall as its rows advance, once laid out":
+    # The browser measures the rows' advance (`remeasureCallRows`) and the
+    # list is `total × advance` tall; a native view kept the 24 px default.
+    let (host, dispose) = mountStory("calltrace", "Calltrace",
+                                     storySurfaceCss & CallRowsDoNotWrap)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      refreshScrubbers(1.0)
+      discard settle()
+      var rows: seq[ZguiNode]
+      allWithClass(host, "calltrace-call-line", rows)
+      let advance = (borderBox(rows[^1]).y - borderBox(rows[0]).y) /
+                    float32(rows.len - 1)
+      let total = parseInt(firstWithClass(host, "ct-list-scrubber")
+                             .getAttribute("data-ct-scrub-total"))
+      let list = borderBox(firstWithClass(host, "local-calltrace"))
+      ck total > 0
+      checkpoint "list " & $list.h & ", " & $total & " rows advancing " & $advance
+      ck abs(list.h - float32(total) * advance) < 1.0
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Calltrace's scrubber marks the call the debugger is in":
+    # The story is stopped at tick 180, in `calculate_shield_regeneration` of
+    # the second pass; the browser's mark is at that row of the trace
+    # (`currentCallTracker`). A native view drew no mark.
+    let (host, dispose) = mountStory("calltrace", "Calltrace")
+    try:
+      refreshScrubbers(1.0)
+      discard settle()
+      let track = firstWithClass(host, "ct-list-scrubber")
+      let current = currentCallOf(storyCalltraceLines(), 180'u64, @[])
+      ck current.isSome
+      ck track.getAttribute("data-ct-scrub-current") == $current.get
+      let mark = borderBox(firstWithClass(track, "ct-list-scrubber-mark"))
+      ck mark.ok and mark.h > 0.0
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "a Calltrace call box cut at the pane is marked for its `…`":
+    # The browser marks a call box whose text does not fit `data-ct-cut`
+    # (`table_overflow_dom`), and the stylesheet draws its `…`; a native host
+    # marks it from its layout (`table_fit_native.markNativeCutCells`). A
+    # narrow pane cuts more rows than a wide one.
+    proc cutBoxes(width: float32): int =
+      let (host, dispose) = mountStory("calltrace", "Calltrace", width = width)
+      try:
+        for _ in 0 ..< 2:
+          runLayoutPasses(1.0)
+          discard settle()
+        var boxes: seq[ZguiNode]
+        allWithClass(host, "call-child-box", boxes)
+        for box in boxes:
+          if box.getAttribute("data-ct-cut") == "call": inc result
+      finally:
+        dispose()
+        closeHeadless()
+    let narrow = cutBoxes(420)
+    let wide = cutBoxes(1600)
+    ck narrow > 0
+    ck wide < narrow
+
+  test "the State pane's rows fit a wide pane":
+    let (host, dispose) = mountStory("state", "State")
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      let container = firstWithClass(host, "value-components-container")
+      let rows = container.nthChild(container.childCount - 1)
+      ck container.getAttribute("data-ct-fit") in ["fit", "shrink"]
+      ck borderBox(rows).w <= borderBox(container).w
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the State pane's rows SCROLL when a row's floor does not fit":
+    # §5.5.3: a row keeps its fixed parts and its value's first cells; a pane
+    # narrower than that scrolls sideways, its rows as wide as the floor.
+    let (host, dispose) = mountStory("state", "State", width = 60)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      let container = firstWithClass(host, "value-components-container")
+      let rows = container.nthChild(container.childCount - 1)
+      ck container.getAttribute("data-ct-fit") == "scroll"
+      checkpoint "rows " & $borderBox(rows).w & " in " & $borderBox(container).w
+      ck borderBox(rows).w > borderBox(container).w
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "a cut call box's full text shows after the pointer rests on it":
+    # §5.3 (`table_overflow_dom` in the browser, `table_overflow_native`
+    # here): a truncated cell's whole text, in a tooltip, once the pointer
+    # has rested `HoverDelayMs` on it; not before.
+    let (host, dispose) = mountStory("calltrace", "Calltrace", width = 420)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      var boxes, cut: seq[ZguiNode]
+      allWithClass(host, "call-child-box", boxes)
+      for box in boxes:
+        if box.getAttribute("data-ct-cut") == "call": cut.add box
+      ck cut.len > 0
+      let box = cut[0]
+      let (x, y) = box.center()
+      discard zg_headless_pointer(0, x, y)
+      let layer = overlayRoot(host, olPopover)
+      advance(HoverDelayMs div 2)
+      discard settle()
+      ck firstWithClass(layer, "ct-table-tooltip").isNil
+      advance(HoverDelayMs)
+      discard settle()
+      let tip = firstWithClass(layer, "ct-table-tooltip")
+      ck not tip.isNil
+      let key = box.getAttribute("data-ct-cell").split('|')[1]
+      ck not tip.isNil and tip.getAttribute("data-ct-cell-tooltip") == key & "|call"
+      ck not tip.isNil and
+        tip.textContent.startsWith(box.getAttribute("data-ct-full")[0 .. 9])
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "a press on a cut call box's `…` opens its row's full text under it":
+    # §5.3: the `…` press toggles the row's detail, the next row after it;
+    # pressed again it closes.
+    let (host, dispose) = mountStory("calltrace", "Calltrace", width = 420)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      var boxes: seq[ZguiNode]
+      allWithClass(host, "call-child-box", boxes)
+      var box: ZguiNode
+      for b in boxes:
+        if b.getAttribute("data-ct-cut") == "call":
+          box = b
+          break
+      let b = borderBox(box)
+      let key = box.getAttribute("data-ct-cell").split('|')[1]
+      discard zg_headless_pointer(3, b.x + b.w - 2, b.y + b.h / 2)
+      discard settle()
+      let detail = firstWithClass(host, "ct-table-detail")
+      ck not detail.isNil and detail.getAttribute("data-ct-detail") == key
+      let r = ZguiRenderer()
+      var row = box
+      while not row.isNil and "calltrace-call-line" notin row.getAttribute("class"):
+        row = r.parentNode(row)
+      ck not detail.isNil and r.nextSibling(row) == detail
+      discard zg_headless_pointer(3, b.x + b.w - 2, b.y + b.h / 2)
+      discard settle()
+      ck firstWithClass(host, "ct-table-detail").isNil
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Event Log's cells are cut in a narrow pane, a number never silently":
+    # The desktop's Event Log host makes its cells table cells
+    # (`ui/event_log`); the view does it for a native host. A number is
+    # never cut silently (`fitCellAs`, ckNumber): it is drawn in scientific
+    # form or as `…` alone, and the number it stands for is kept beside it
+    # as the cell's whole text.
+    let (host, dispose) = mountStory("event-log", "Event Log", width = 300)
+    try:
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      var cells: seq[ZguiNode]
+      allWithAttribute(ZguiRenderer(), host, "data-ct-cell", cells)
+      var cut, numbers = 0
+      var numbersKept = true
+      for cell in cells:
+        if cell.getAttribute("data-ct-cut").len > 0: inc cut
+        let whole = cell.getAttribute("data-ct-mid-of")
+        let column = cell.getAttribute("data-ct-cell").split('|')[^1]
+        if whole.len > 0 and column == "#":
+          inc numbers
+          let shown = cell.textContent
+          checkpoint "number " & whole & " drawn " & shown
+          if shown == whole or cell.getAttribute("data-ct-full") != whole or
+              cell.getAttribute("data-ct-cut") != "#":
+            numbersKept = false
+      ck cut > 0
+      ck numbers > 0
+      ck numbersKept
     finally:
       dispose()
       closeHeadless()

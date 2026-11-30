@@ -29,10 +29,14 @@ done
 # cloned with the job's credentials, which the policy would drop. The private
 # lldb-sys dependency is fetched with the git CLI and answered by the job's
 # credential helper. ci/test/native-backend-submodules-test.sh holds the order.
+# `--target-dir target`: the binary is read from `${backend}/target/debug`
+# below, and a runner that exports CARGO_TARGET_DIR (a shared target, as on
+# mcl-003) would otherwise put it there instead: run 46151097891's tools job
+# built it and then failed on `ct-native-replay: No such file or directory`.
 native_replay="${backend}/target/debug/ct-native-replay"
 if [ ! -x "${native_replay}" ]; then
 	git -C "${backend}" submodule update --init --recursive
-	(cd "${backend}" && CARGO_NET_GIT_FETCH_WITH_CLI=true nix develop '.?submodules=1' --command cargo build --bin ct-native-replay)
+	(cd "${backend}" && CARGO_NET_GIT_FETCH_WITH_CLI=true nix develop '.?submodules=1' --command cargo build --bin ct-native-replay --target-dir target)
 fi
 
 # shellcheck source=ci/test/visual-replay-private-cargo-env.sh

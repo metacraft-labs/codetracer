@@ -174,29 +174,37 @@
 
 ## Running Through the Tests Entry
 
-A source that imports `entrypoints` (nim-entrypoints) or
-`ct_test_unittest_parallel` (reprobuild's `std/unittest` shim) can answer the
-tests entry, so `ct test` builds it (`nim c` from `PATH`, in the project root,
-with `-d:nimBetterRun` so an unchanged source is not recompiled) and asks the
-binary:
+A source that imports `entrypoints` (nim-entrypoints), `ct_test_unittest_parallel`
+(reprobuild's `std/unittest` shim) or `std/unittest` may answer the tests
+entry, so `ct test` builds it (`nim c` from `PATH`, in the project root, with
+`-d:nimBetterRun` so an unchanged source is not recompiled) and asks the
+binary. A plain `std/unittest` binary answers the entry when it is built with
+the codetracer Nim fork from 4fda9ccd on; one built with an older fork or with
+upstream Nim does not.
 
 - `<binary> --entrypoint=list` must print an `entrypoints/1` document naming a
-  `tests` entry selectable at run time. A plain `std/unittest` binary built
-  with the codetracer Nim fork answers `--entrypoint=tests --list` with its
-  tests' names, but then runs nothing for `--run-exact=<name>` and exits 0, so
-  without this check every one of its tests would pass vacuously.
+  `tests` entry selectable at run time. A `std/unittest` binary built with an
+  older codetracer fork answers `--entrypoint=tests --list` with its tests'
+  names, but then runs nothing for `--run-exact=<name>` and exits 0, so
+  without this check every one of its tests would pass vacuously. Which
+  binary a source gives depends on the `nim` that builds it, so the check is
+  made on every binary.
 - `<binary> --entrypoint=tests --list` gives the tests, one name per line
-  (`<suite>::<test>`, or `<test>` outside a suite, for the shim); they replace
-  the lexical scan's items, which only place them in the source.
-- `<binary> --entrypoint=tests --run-exact=<name>` runs one; the exit code is
-  the outcome. The entry has no status for a skip, so a test that calls
-  `skip` exits 0 and is reported as passed (a known gap).
+  (`<suite>::<test>`, or `<test>` outside a suite, for the shim and the fork);
+  they replace the lexical scan's items, which only place them in the source.
+- `<binary> --entrypoint=tests --run-exact=<name>` runs one; the exit code
+  decides pass or fail. The entry has no status for a skip, so the run also
+  sets `NIMTEST_RESULT_FILE`; the fork's `std/unittest` writes the test's
+  result there, and a test that exited 0 with `"SKIP"` is reported skipped.
+  A binary that writes no result file (nim-entrypoints' `testCase`, the shim)
+  still reports a skipped test as passed (a known gap).
 
-Everything else (a plain `std/unittest` source, a source that does not
-build, a binary without the entry) keeps the lexical scan's items, tagged
+Everything else (a source that imports none of the three, a source that does
+not build, a binary without the entry) keeps the lexical scan's items, tagged
 `not-runnable`, which the run refuses. Implementation:
-`ct_test/frameworks/nim_tests_entry.nim`; test:
-`src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim`.
+`ct_test/frameworks/nim_tests_entry.nim`; tests:
+`src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim` and
+`src/ct_test/ct_test_collects_own_unittest_test.nim`.
 
 ## Fixture and Test Plan
 

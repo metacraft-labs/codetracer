@@ -46,10 +46,13 @@ suite "the fixture cache's whole entries":
     let dest = root / "src_db-backend_nim_nim_flow_test_nim_rr_stocknim-scenario"
     createDir(dest / "rr")
     writeFile(root / "prog", "")
+    # Only the fields `staleRecordedPaths` reads. No `"lang"`: the sidecar's
+    # language was a `Lang` ordinal, and an ordinal spelled by hand is what
+    # lang_enum_contract_test's payload sweep refuses anywhere in the tree.
     proc meta(output: string; sources: seq[string] = @[]) =
       writeFile(dest / "trace_db_metadata.json", $(%*{
         "program": root / "prog", "outputFolder": output,
-        "sourceFolders": sources, "lang": 0}))
+        "sourceFolders": sources}))
     meta(dest & ".partial")
     check staleRecordedPaths(dest)
     check not isWholeCachedRecording(dest)

@@ -379,7 +379,11 @@ type
     # the GUI sends `ct/set-active-source-view` on a view toggle): steps
     # then move by the formatted source's lines and the editor follows it.
     # Appended, for the same reason.
-    aToggleFormattedSourceView    # palette: View: Toggle Formatted Source View
+    aToggleFormattedSourceView,   # palette: View: Toggle Formatted Source View
+    # The active file's soft word wrap (`viewmodels/word_wrap_setting`):
+    # View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
+    # Appended, for the same reason.
+    aToggleWordWrap               # View > Word Wrap
 
   InputShortcutMap* = TableLike[langstring, langstring]
 

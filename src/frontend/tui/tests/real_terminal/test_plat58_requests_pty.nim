@@ -28,6 +28,7 @@ import term_assert
 
 import ./lifecycle_support
 import ../../../../tools/demo_request_session
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -66,13 +67,9 @@ proc waitScreen(sess: var TuiTestSession; ok: proc(s: seq[string]): bool;
     what & " never appeared; screen:\n" & result.join("\n"))
 
 proc tickOf(line: string): int =
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var n = ""
-  for ch in line[at + 6 .. ^1]:
-    if ch in {'0' .. '9'}: n.add ch
-    else: break
-  if n.len == 0: -1 else: parseInt(n)
+  ## The debugger's tick in a status row's location (`…:<line>#<ticks>`,
+  ## `screen_tick`).
+  locationTick(line)
 
 proc press(sess: var TuiTestSession; row, col: int; button = 0) =
   sess.send("\x1b[<" & $button & ";" & $(col + 1) & ";" & $(row + 1) & "M")
@@ -140,7 +137,7 @@ suite "PLAT-58 on a real terminal: the Requests pane":
       .envSet("CODETRACER_TUI_LAYOUT_DIR", state / "layout")
       .spawn()
     settleOnDebugger(sess, Cols, Rows)
-    let tick0 = tickOf(sess.rowOf(0))
+    let tick0 = tickOf(sess.rowOf(Rows - 1))
     ck tick0 >= 0
 
     # REVEALED, with the producer's rows.
@@ -177,12 +174,12 @@ suite "PLAT-58 on a real terminal: the Requests pane":
     sess.press(r4, 20)
     sleep(800)                                   # past the double-click time
     s = sess.screen()
-    ck tickOf(s[0]) == tick0
+    ck tickOf(s[Rows - 1]) == tick0
     sess.press(r4, 20)
     sess.press(r4, 20)
-    s = sess.waitScreen(proc(s: seq[string]): bool = tickOf(s[0]) == 6 + 7 * 2,
+    s = sess.waitScreen(proc(s: seq[string]): bool = tickOf(s[Rows - 1]) == 6 + 7 * 2,
                         "the handler's tick")
-    ck tickOf(s[0]) == 6 + 7 * 2
+    ck tickOf(s[Rows - 1]) == 6 + 7 * 2
     ck s[Rows - 1].contains("the handler of /api/users/42")
 
     # THE MENU: a right click on request 8, then Go to Handler.
@@ -205,9 +202,9 @@ suite "PLAT-58 on a real terminal: the Requests pane":
       if line.contains("Copy URL"): hasCopy = true
     ck hasCopy
     sess.press(menuRow, menuCol + 2)
-    s = sess.waitScreen(proc(s: seq[string]): bool = tickOf(s[0]) == 6 + 7 * 6,
+    s = sess.waitScreen(proc(s: seq[string]): bool = tickOf(s[Rows - 1]) == 6 + 7 * 6,
                         "request 8's handler")
-    ck tickOf(s[0]) == 6 + 7 * 6
+    ck tickOf(s[Rows - 1]) == 6 + 7 * 6
 
     sess.send("\x11")   # Ctrl+Q, the CUA base's quit
     discard sess.waitExit(initDuration(seconds = 10))

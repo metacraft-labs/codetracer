@@ -47,8 +47,9 @@
 # compile unstamped. It is given the start stamp because it also snapshots the
 # content of every file in the checkouts the guard walks whole that was not
 # written after the compile started (`dirFiles`): what the compile could have
-# read. `scripts/build-storybook-styles.sh` uses that snapshot to record the
-# files it rewrites there with the same bytes (`RECIPE_OUTPUTS`).
+# read. `scripts/build-storybook-recipe-outputs.sh` (`just storybook-styles`,
+# `just storybook-public`) uses that snapshot to record the files it rewrites
+# there with the same bytes (`RECIPE_OUTPUTS`).
 #
 # A FAILED COMPILE IS NOT STAMPED. With `set -e` the script stops before the
 # `touch`, so the stamp keeps its old mtime and the guard still refuses it.

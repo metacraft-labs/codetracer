@@ -17,3 +17,5 @@ settle-timeout: 30000
 stage-timeout: 300000
 applicable:
   - ../tour/calc-debugging-session.yaml
+  - ../tour/nim-altitude-rr.yaml
+  - ../tour/nim-altitude-mcr.yaml

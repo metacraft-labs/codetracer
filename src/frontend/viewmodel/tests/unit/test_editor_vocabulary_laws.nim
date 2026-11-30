@@ -85,7 +85,9 @@ import ../generators/vocabulary_generator
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 9887
+const ExpectedAssertions = 10109
+  ## **+222 ON 2026-11-29**: two motion declarations joined (`word-start-left`,
+  ## `word-end-right`), six operations swept by every law.
   ## **+37 ON 2026-10-24 (PLAT-70 Part C)**: one declaration joined the
   ## vocabulary (`search-selection-whole-word`), the ~37 checks per operation
   ## the +703 below measured for nineteen.
@@ -119,11 +121,12 @@ const
     ## `page-up` / `page-down`'s parameter. Small, so a page is smaller than
     ## the scenario documents and both directions have somewhere to go.
 
-  ExpectedOperations = 251
-    ## 245 until PLAT-70 Part C added `search-selection-whole-word`.
-  ExpectedDeclarations = 167
+  ExpectedOperations = 257
+    ## 245 until PLAT-70 Part C added `search-selection-whole-word`; +6, the
+    ## three forms of `word-start-left` and `word-end-right`.
+  ExpectedDeclarations = 169
   ExpectedDisplayDependent = 24
-  ExpectedDisplayIndependent = 227
+  ExpectedDisplayIndependent = 233
   ExpectedScenarioDocs = 18
   ExpectedCorpusClasses = 9
 

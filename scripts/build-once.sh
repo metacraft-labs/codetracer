@@ -132,6 +132,11 @@ fi
 # cargo path deps fail with "failed to load manifest"; build.rs used to skip
 # its link directives and leave 81 undefined `mcr*` symbols), so the only place
 # the workspace can be diagnosed by name is here, up front.
+# The private siblings repro.lock cannot pin (flake.lock is their only lock)
+# are cloned at flake.lock's revision when missing, as CI's
+# setup-db-backend-siblings does, so the check below does not refuse a
+# workspace `repro ws enable codetracer` has fully provisioned.
+"${BASH:-bash}" "$SCRIPT_DIR/provision-flake-only-siblings.sh"
 "${BASH:-bash}" "$SCRIPT_DIR/require-siblings.sh"
 # A caller that needs the build-input siblings to be exactly the locked ones
 # (the launcher <-> recorder E2E gate) asks for it here, naming at most one
@@ -240,11 +245,26 @@ if [ -n "$ct_reprobuild_host" ]; then
 	# `dmg` shells out to system tools the hermetic PATH does not carry, and
 	# `docs-book-assets` needs recorder and player builds. CI builds this same
 	# target (.github/workflows/codetracer.yml); `just build-dmg` names its own.
-	ct_repro_target="${CODETRACER_REPROBUILD_TARGET:-.}"
-	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
-		[ "$ct_reprobuild_host" = darwin ] &&
-		[ -z "${CODETRACER_REPROBUILD_TARGET:-}" ]; then
-		ct_repro_target=".#macos-app"
+	#
+	# CODETRACER_REPROBUILD_TARGET may name several selectors, separated by any
+	# whitespace, newlines included (`.#frontend-styles .#frontend-public-resources`):
+	# `repro build` takes any number of them, and one invocation pays repro's
+	# per-invocation work once. That work does not depend on the target: it
+	# loads this recipe and every sibling recipe it reaches and checks each
+	# one's cached interface, about 45 s on a warm tree, where the cache check
+	# of a one-action target is a fraction of a second. A selector never
+	# contains whitespace. `read -d ''` reads the whole value, not only its
+	# first line, and returns 1 at the end of its input, hence `|| true`. A
+	# value that is empty or only whitespace names no selector and gets the
+	# default, as an unset one does.
+	ct_repro_targets=()
+	read -r -d '' -a ct_repro_targets <<<"${CODETRACER_REPROBUILD_TARGET:-}" || true
+	if [ "${#ct_repro_targets[@]}" -eq 0 ]; then
+		ct_repro_targets=(".")
+		if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
+			[ "$ct_reprobuild_host" = darwin ]; then
+			ct_repro_targets=(".#macos-app")
+		fi
 	fi
 	ct_lock_args=()
 	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
@@ -690,7 +710,7 @@ PY
 			"--log=${CODETRACER_REPROBUILD_LOG:-quiet}"
 		)
 	fi
-	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "$ct_repro_target" \
+	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "${ct_repro_targets[@]}" \
 		${ct_lock_args[@]+"${ct_lock_args[@]}"} \
 		"${ct_repro_flags[@]}" || ct_repro_status=$?
 	if [ "$ct_repro_status" != 0 ]; then
@@ -704,7 +724,8 @@ PY
 	# passwordless sudo is unavailable), so it is safe to call on macOS
 	# too. Windows has no Linux setcap concept, so skip it there.
 	# A build of one part of the tree that is not the product (the StoryBook's
-	# stylesheets, `scripts/build-storybook-styles.sh`) builds no `ct`, so the
+	# stylesheets and public resources,
+	# `scripts/build-storybook-recipe-outputs.sh`) builds no `ct`, so the
 	# three steps below, which set capabilities on `bin/ct`, refuse a `ct`
 	# that cannot start and stamp the Electron bundle, have nothing to act on:
 	# run after `.#frontend-styles` they failed a build that had succeeded,
@@ -712,7 +733,7 @@ PY
 	# says so with CODETRACER_REPROBUILD_PARTIAL=1; nothing else sets it, so
 	# every product build still runs all three.
 	if [ "${CODETRACER_REPROBUILD_PARTIAL:-0}" = 1 ]; then
-		echo "build-once: built $ct_repro_target only (CODETRACER_REPROBUILD_PARTIAL=1); the product checks on bin/ct are not run" >&2
+		echo "build-once: built ${ct_repro_targets[*]} only (CODETRACER_REPROBUILD_PARTIAL=1); the product checks on bin/ct are not run" >&2
 		exit 0
 	fi
 	if [ "$ct_reprobuild_host" = "linux" ] || [ "$ct_reprobuild_host" = "darwin" ]; then

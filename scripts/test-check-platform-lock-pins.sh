@@ -49,7 +49,7 @@ expect() {
 
 # A revision that is really in the committed lock, and a sibling to move it on.
 drift_sibling="isonim-gpui"
-drift_rev="$(grep '^deps = \[' "$CANONICAL" | tr '{' '\n' |
+drift_rev="$(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$CANONICAL" | tr '{' '\n' |
 	sed -n "s/.*name = \"$drift_sibling\".*revision = \"\([^\"]*\)\".*/\1/p" |
 	head -1)"
 if [ -z "$drift_rev" ]; then
@@ -95,7 +95,7 @@ fi
 #    refreshed at different times by design. A gate that compared the `self`
 #    entry would refuse every honest pair, so this is the case that keeps the
 #    exclusion from being quietly dropped.
-self_rev="$(grep '^deps = \[' "$CANONICAL" | tr '{' '\n' |
+self_rev="$(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$CANONICAL" | tr '{' '\n' |
 	grep 'self = "true"' | sed -n 's/.*revision = "\([^"]*\)".*/\1/p' | head -1)"
 if [ -z "$self_rev" ]; then
 	echo "FAIL: fixture: $CANONICAL has no self entry" >&2
@@ -105,19 +105,14 @@ else
 import sys
 src, dst, self_rev = sys.argv[1], sys.argv[2], sys.argv[3]
 text = open(src).read()
-out = []
-for line in text.splitlines(keepends=True):
-    if line.startswith("deps = ["):
-        # Rewrite the revision of the self record only, leaving every other
-        # occurrence of that sha (integrity fields included) alone elsewhere.
-        parts = line.split("{")
-        parts = [
-            p.replace(self_rev, "1" * 40) if 'self = "true"' in p else p
-            for p in parts
-        ]
-        line = "{".join(parts)
-    out.append(line)
-open(dst, "w").write("".join(out))
+import re
+# Rewrite the revision of the self record only, leaving every other
+# occurrence of that sha (integrity fields included) alone elsewhere. The
+# record is found in the whole text: the deps array is one line in an old
+# lock and one record per line in reprobuild 39e6f6bb0's layout.
+rec = re.search(r'\{[^{}]*self = "true"[^{}]*\}', text)
+assert rec, "fixture: no self record"
+open(dst, "w").write(text.replace(rec.group(0), rec.group(0).replace(self_rev, "1" * 40), 1))
 PY
 	expect "a different self revision is not drift" 0 "" \
 		"$work/other-self.lock" "$CANONICAL"
@@ -149,7 +144,7 @@ expect "a missing lock is a usage error" 2 "no such lock" \
 #    locales do differ (`nb_NO.UTF-8`, `sv_FI.UTF-8`, ...). Against a copy of
 #    the script with `LC_ALL=C` removed from `comm`, `nb_NO.UTF-8` named 0 of 6
 #    drifted deps where C named 6 of 6.
-drift_names="$(grep '^deps = \[' "$CANONICAL" | tr '{' '\n' |
+drift_names="$(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$CANONICAL" | tr '{' '\n' |
 	grep -v 'self = "true"' |
 	sed -n 's/.*name = "\([^"]*\)".*/\1/p')"
 # Upper-case initials and embedded hyphens are where collations part company:
@@ -198,7 +193,9 @@ else
 import re, sys, pathlib
 src, dst, targets = sys.argv[1], sys.argv[2], sys.argv[3:]
 text = pathlib.Path(src).read_text()
-line = [l for l in text.splitlines() if l.startswith("deps = [")][0]
+# The records are found in the whole text: the deps array is one line in an
+# old lock and one record per line in reprobuild 39e6f6bb0's layout.
+line = text
 out = line
 for name in targets:
     rec = re.search(r'\{[^{}]*name = "' + re.escape(name) + r'"[^{}]*\}', out)
@@ -229,6 +226,14 @@ LOCALEFIXTURE
 		echo "ok: every drifted pin is named under $differing_locale" \
 			"(${#locale_targets[@]} of them)"
 	fi
+fi
+
+# The remedy the refusal names (and the drift gate's Step 6 prints) is
+# scripts/sync-platform-lock-pins.sh; its own contract runs here, so `just
+# test` holds the remedy to the check it answers.
+if ! bash "$(dirname "${BASH_SOURCE[0]}")/test-sync-platform-lock-pins.sh"; then
+	echo "FAIL: scripts/sync-platform-lock-pins.sh does not do what the check's remedy says" >&2
+	failures=$((failures + 1))
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -38,8 +38,17 @@ use db_backend::query::ReplayQuery;
 use db_backend::recreator_session::ReplayWorker;
 
 fn write_busy_worker(dir: &Path) -> PathBuf {
-    let path = dir.join("busy-worker");
-    std::fs::write(&path, "#!/bin/sh\nwhile :; do :; done\n").expect("write stub worker");
+    write_worker(dir, "busy-worker", "#!/bin/sh\nwhile :; do :; done\n")
+}
+
+/// A worker that has stalled: alive, using no CPU.
+fn write_stalled_worker(dir: &Path) -> PathBuf {
+    write_worker(dir, "stalled-worker", "#!/bin/sh\nexec sleep 3600\n")
+}
+
+fn write_worker(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, script).expect("write stub worker");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod stub worker");
     path
 }
@@ -54,7 +63,17 @@ fn two_queries(
     first: ReplayQuery,
     waits_on_busy_motions: bool,
 ) -> (Result<String, String>, Result<String, String>) {
-    let stub = write_busy_worker(dir);
+    two_queries_with(dir, role, first, waits_on_busy_motions, write_busy_worker(dir))
+}
+
+/// `two_queries`, with `stub` as the worker process.
+fn two_queries_with(
+    dir: &Path,
+    role: &str,
+    first: ReplayQuery,
+    waits_on_busy_motions: bool,
+    stub: PathBuf,
+) -> (Result<String, String>, Result<String, String>) {
     let trace_folder = dir.join("trace");
     std::fs::create_dir_all(&trace_folder).expect("create trace folder");
 
@@ -176,4 +195,24 @@ fn a_motion_of_the_users_replay_is_waited_for_and_nothing_else_is() {
         "a flow replay's motion that a request waits on must be waited for while its worker works"
     );
     assert_eq!(second.as_deref(), Ok("\"answer to query 1\""));
+
+    // The same wait on a worker that has stalled (alive, no CPU): it still
+    // ends at the read timeout, so the stalled worker is replaced. A flow
+    // walk waits on each `next` this way.
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let stalled = write_stalled_worker(temp.path());
+    let (first, _) = two_queries_with(
+        temp.path(),
+        "flow",
+        ReplayQuery::Step {
+            action: db_backend::task::Action::Next,
+            forward: true,
+        },
+        true,
+        stalled,
+    );
+    assert!(
+        first.as_ref().is_err_and(|e| e.contains("timed out")),
+        "a stalled worker must still be given up at the read timeout, got {first:?}"
+    );
 }

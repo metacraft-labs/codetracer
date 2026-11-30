@@ -68,7 +68,6 @@ import viewmodel/views/[
   isonim_calltrace_view,
   isonim_command_palette_view,
   isonim_debug_controls_view,
-  debug_control_marks,
   isonim_debug_shell_view,
   isonim_editor_view,
   isonim_errors_view,
@@ -1635,24 +1634,26 @@ proc storyMenuShellModel(active: bool): MenuShellModel =
   MenuShellModel(showNavigation: true, active: active, searchQuery: "",
                  rootNodes: @[fileNode, debugNode], showWindowMenu: true)
 
-proc mountCaptionBar(container: isonim_dom.Element; disposers: var seq[DisposeProc];
-                     mountPalette: proc(host: isonim_dom.Element): DisposeProc = nil):
-                       isonim_dom.Element =
-  ## The caption bar `#menu` as the app composes it (`index.html`,
-  ## `ui/menu.nim`), answered: the menu shell (`renderMenuShellInto`) with
-  ## its children in the app's order -- the navigation menu, the debug
-  ## toolbar's host, the debug shell `#debug` and the session tabs' empty
-  ## bar -- then the toolbar (`ui/debug_toolbar.ensureDebugToolbar` ->
-  ## `renderTopbar`) and the debug shell's chrome (`renderDebugChromeInto`)
-  ## filled over a replay store, and in the omnibox's host the command
-  ## palette, closed, or what `mountPalette` mounts there instead. The
-  ## store's and the palette's disposal is added to `disposers`.
-  let r = WebRenderer()
-  result = createHost(container, "div", "menu")
-  isonim_dom.setAttribute(result, cstring"class", cstring"menu")
-  renderMenuShellInto[WebRenderer, isonim_dom.Element](r, result,
+proc fillDebugCaptionBar(r: WebRenderer; menuHost: isonim_dom.Element;
+                         sessions: seq[SessionTabRecord];
+                         mountPalette: proc(host: isonim_dom.Element): DisposeProc = nil):
+                           DisposeProc =
+  ## The debugger window's caption bar, `#menu`, filled as the app fills it
+  ## (`index.html`, `ui/menu.nim`): the menu shell (`renderMenuShellInto`)
+  ## with its children in the app's order -- the navigation menu, the debug
+  ## toolbar's host, the debug shell `#debug` and the session tabs -- then
+  ## the toolbar (`ui/debug_toolbar.ensureDebugToolbar` -> `renderTopbar`),
+  ## the debug shell's chrome and, in the omnibox's host, the command
+  ## palette, closed (`requestDebugShellRender` -> `renderDebugChromeInto`,
+  ## then the palette mounted into the host it made), or what `mountPalette`
+  ## mounts there instead; and the session tabs (`renderSessionTabsInto`).
+  ## With no `sessions` the session tabs' bar is left empty, for a frame
+  ## that draws its sessions bar itself. The omnibox is centred because the
+  ## toolbar and the tabs share the bar's free space either side of it
+  ## (`menu_bar.styl`), so all three have to be there.
+  renderMenuShellInto[WebRenderer, isonim_dom.Element](r, menuHost,
     storyMenuShellModel(active = false))
-  disposers.add mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+  result = mountWithStore(menuHost, proc(store: ReplayDataStore): DisposeProc =
     const paletteId = 3
     let toolbarVm = createDebugControlsVM(store)
     renderTopbar[WebRenderer, isonim_dom.Element](r,
@@ -1672,22 +1673,44 @@ proc mountCaptionBar(container: isonim_dom.Element; disposers: var seq[DisposePr
     return proc() =
       disposePalette()
       toolbarVm.dispose())
+  if sessions.len > 0:
+    renderSessionTabsInto(r,
+      isonim_dom.getElementById(isonim_dom.document, cstring"session-tab-bar"),
+      sessions, 0)
+
+proc mountCaptionBar(container: isonim_dom.Element; disposers: var seq[DisposeProc];
+                     mountPalette: proc(host: isonim_dom.Element): DisposeProc = nil):
+                       isonim_dom.Element =
+  ## The caption bar `#menu` in `container`, filled by `fillDebugCaptionBar`
+  ## with the session tabs' bar left empty, for the story windows that draw
+  ## their sessions bar themselves (the layouts and the sessions bar
+  ## frames). Its disposal is added to `disposers`.
+  result = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(result, cstring"class", cstring"menu")
+  disposers.add fillDebugCaptionBar(WebRenderer(), result, @[], mountPalette)
+
+proc ctMountDebugCaptionBar*(menuHost: isonim_dom.Element): DisposeProc {.exportc.} =
+  ## The debugger window's caption bar, drawn into `menuHost` (`#menu`) by
+  ## the app's own views, for a frame some OTHER producer built:
+  ## `storybook/stories/lib/surfaces.js`'s default debugging layout, which
+  ## is the reference every renderer's story-parity capture is compared to.
+  ##
+  ## That frame used to transcribe the bar by hand, from the markup the app
+  ## had before the bar moved to IsoNim: a `#debug.ct-header` row of
+  ## fourteen buttons with a separator every five, holding the omnibox
+  ## itself. None of the bar's rules (`menu_bar.styl`, scoped to
+  ## `#isonim-debug-controls` and `.isonim-debug-controls`) reached it, so
+  ## it drew every control as an outlined square, the logo under the first
+  ## one and the omnibox squeezed against the buttons instead of centred.
+  ## One session, as a window opened on one recording has.
+  fillDebugCaptionBar(WebRenderer(), menuHost,
+    @[SessionTabRecord(label: "noir-space-ship")])
 
 proc mountDebugShell(container: isonim_dom.Element; fixture: string): DisposeProc =
   ## The debugger window's shell as the app composes it (`index.html`,
   ## `ui/menu.nim`), around a replay stopped at `src/shield.nr:7`:
   ##
-  ## - the caption bar `#menu`, built by the menu shell
-  ##   (`renderMenuShellInto`) with its children in the app's order: the
-  ##   navigation menu, the debug toolbar's host, the debug shell `#debug`
-  ##   and the session tabs. The omnibox is centred because the toolbar and
-  ##   the tabs share the bar's free space either side of it
-  ##   (`menu_bar.styl`), so all three are filled as the app fills them: the
-  ##   toolbar (`ui/debug_toolbar.ensureDebugToolbar` -> `renderTopbar`), the
-  ##   debug shell's chrome and its command palette, closed: the omnibox
-  ##   field (`requestDebugShellRender` -> `renderDebugChromeInto`, then the
-  ##   palette mounted into the host it made), and the session tabs
-  ##   (`renderSessionTabsInto`);
+  ## - the caption bar `#menu` (`fillDebugCaptionBar`);
   ## - the panels area `#root-container > #auto-hide-layout-row > #ROOT >
   ##   #session-container-0`, beside its empty `#main`, with the editor on
   ##   the stopped line beside Variables and the call trace;
@@ -1695,12 +1718,12 @@ proc mountDebugShell(container: isonim_dom.Element; fixture: string): DisposePro
   ##   has it.
   let r = WebRenderer()
   var disposers: seq[DisposeProc] = @[]
-  discard mountCaptionBar(container, disposers)
-  renderSessionTabsInto(r,
-    isonim_dom.getElementById(isonim_dom.document, cstring"session-tab-bar"), @[
-      SessionTabRecord(label: "noir-space-ship"),
-      SessionTabRecord(label: "sudoku"),
-    ], 0)
+  let menuHost = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(menuHost, cstring"class", cstring"menu")
+  disposers.add fillDebugCaptionBar(r, menuHost, @[
+    SessionTabRecord(label: "noir-space-ship"),
+    SessionTabRecord(label: "sudoku"),
+  ])
 
   let rootContainer = createHost(container, "div", "root-container")
   let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
@@ -2590,20 +2613,3 @@ proc mountTerminalOutputPanel*(container: isonim_dom.Element;
                                fixture: cstring): DisposeProc {.exportc.} =
   ## Backward-compatible export used by the original terminal story.
   mountTerminalOutput(container, $fixture)
-
-proc ctAttachDebugControlMarks*(container: isonim_dom.Element): int
-    {.exportc, discardable.} =
-  ## Put the debugger strip's marks on a toolbar that some OTHER producer
-  ## built, and answer how many were placed.
-  ##
-  ## `storybook/stories/lib/surfaces.js` hand-builds a reference shell whose
-  ## header is a row of empty `#{action}-image` buttons. It used to be filled
-  ## in by `button.styl`'s `background-image` rules, and when those went away
-  ## — the marks are inline SVG now, so that a theme can colour them — that
-  ## replica would have started drawing a bar of blank buttons.
-  ##
-  ## Exporting the real attachment is the fix, rather than transcribing
-  ## twelve paths into the story: a transcription is a second copy of the
-  ## geometry that nothing compares against, which is exactly the failure
-  ## mode `ControlMarks` exists to prevent.
-  attachControlMarks(container)

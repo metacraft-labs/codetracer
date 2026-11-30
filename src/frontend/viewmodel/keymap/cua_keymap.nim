@@ -49,10 +49,10 @@ const
     BaseRow(chords: "Down", operation: "editor.move-line-down", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Up", operation: "editor.extend-line-up", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Down", operation: "editor.extend-line-down", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Left", operation: "editor.move-group-left", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Right", operation: "editor.move-group-right", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Shift+Left", operation: "editor.extend-group-left", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Shift+Right", operation: "editor.extend-group-right", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Left", operation: "editor.move-word-start-left", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Right", operation: "editor.move-word-end-right", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Shift+Left", operation: "editor.extend-word-start-left", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Shift+Right", operation: "editor.extend-word-end-right", whenText: "editorTextFocus"),
     BaseRow(chords: "Home", operation: "editor.move-line-start-smart", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Home", operation: "editor.extend-line-start-smart", whenText: "editorTextFocus"),
     BaseRow(chords: "End", operation: "editor.move-line-end", whenText: "editorTextFocus"),
@@ -319,6 +319,10 @@ const
     BaseRow(chords: "Tab", operation: "input.complete", whenText: InputWhen, table: InputTable),
     BaseRow(chords: "Insert", operation: "input.toggle-overwrite", whenText: InputWhen,
             table: InputTable),
+    # The editor's own overtype toggle (VS Code's
+    # `editor.action.toggleOvertypeInsertMode`, `Insert` when
+    # `editorTextFocus`): the same operation, in the editor's table.
+    BaseRow(chords: "Insert", operation: "input.toggle-overwrite", whenText: Writable),
     BaseRow(chords: "Enter", operation: "input.commit", whenText: InputWhen, table: InputTable),
     BaseRow(chords: "Escape", operation: "input.cancel", whenText: InputWhen, table: InputTable),
 
@@ -390,6 +394,11 @@ const
     # the chord is its only key path. PLAT-60: the terminal and GPUI draw the
     # view too (beside the source), so the chord is every front-end's.
     BaseRow(chords: "Alt+1", operation: "view.low-level-code", table: G),
+    # The two lower altitudes of a native recording's stop, in the same pane:
+    # the C the compiler generated, and the machine code. The View menu has
+    # them; the chords reach them from every front-end, menu or not.
+    BaseRow(chords: "Ctrl+K G C", operation: "view.generated-c-source", table: G),
+    BaseRow(chords: "Ctrl+K G D", operation: "view.disassembly", table: G),
     BaseRow(chords: "Ctrl+Shift+U", operation: "layout.focus-pane(build-output)",
             platforms: {pkWindows, pkMac}, table: G),
     BaseRow(chords: "Ctrl+K Ctrl+H", operation: "layout.focus-pane(build-output)",

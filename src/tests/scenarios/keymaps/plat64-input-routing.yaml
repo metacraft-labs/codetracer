@@ -30,7 +30,10 @@ steps:
     settle: false
   - wait: { until: { at: 'editor[file="main.py"]', assert: "stopped-at(2)" }, timeout: 60s }
   - wait: { until: replay-idle, timeout: 60s }
-  - click: { at: 'call-trace/call[name="add", arguments="(left=2, right=3)"]', modifiers: [Ctrl] }
+  # On the call's name, the row's control (the plain click below aims there
+  # too): the middle of the row is the separator between its arguments,
+  # which is neither the row nor a value, and a press there runs nothing.
+  - click: { at: 'call-trace/call[name="add", arguments="(left=2, right=3)"]', anchor: name, modifiers: [Ctrl] }
     settle: false
   - wait: { until: { at: 'editor[file="main.py"]', assert: "stopped-at(113)" }, timeout: 60s }
   - wait: { until: replay-idle, timeout: 60s }

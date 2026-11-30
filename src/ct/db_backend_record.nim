@@ -8,6 +8,7 @@ import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   trace/storage_and_import,
   trace/ctfs_sources,
   trace/recorder_dispatch,
+  trace/nim_sources,
   trace/recorder_version_probe,
   trace/record_assessment,
   trace/shell
@@ -119,6 +120,12 @@ proc recordWithCtRrSupport(
   if code != 0:
     echo fmt"error: ct-native-replay returned exit code ", code
     quit(code)
+  # A Nim program's own sources: the DWARF names only the generated C
+  # (`trace/nim_sources`). The program may be the `.nim` file or the binary
+  # built from it; the generated C kept in the recording's `nimcache/` is
+  # what says it is a Nim program.
+  if dirExists(traceFolder / "nimcache"):
+    addToTracePaths(traceFolder, bundleNimSources(traceFolder))
 
   # import replay trace metadata written by ct-native-replay.
   result = importRecorderOutput("native",
@@ -244,6 +251,9 @@ proc recordNim(
     echo fmt"error: nim c exited with {compileExit} for {program}"
     quit(1)
   copyMacroSourcemaps(nimcacheDir, traceFolder)
+  # The Nim sources the generated C was made from, which the DWARF does not
+  # name (`trace/nim_sources`).
+  discard bundleNimSources(traceFolder)
 
   # MCR ``record -o <out.ct>`` produces a single CTFS container.  We point it
   # at ``<traceFolder>/trace.ct`` so importTrace's findCtFileInFolder picks

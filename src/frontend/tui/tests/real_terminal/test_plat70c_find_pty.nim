@@ -40,6 +40,7 @@ import ./lifecycle_support
 import ../../app/theme/colour_math
 import ../../app/theme/roles
 from ../../host/terminal_probe import ReplyWindowMs
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -189,15 +190,9 @@ let
   selectionHex = tokenHex(RoleSpecs[srSurfaceSelection].bg, dmDark)
 
 proc tick(s: Snapshot): int =
-  let line = s.text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(s.text(Rows - 1))
 
 proc pointerRow(s: Snapshot): int =
   ## The screen row the execution pointer's band is on (`-->`).

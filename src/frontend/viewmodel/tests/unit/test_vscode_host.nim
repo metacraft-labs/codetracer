@@ -19,7 +19,7 @@
 ##
 ## JS only (`-d:nodejs`).
 
-import std/[asyncjs, importutils, json, jsffi, options, strutils]
+import std/[asyncjs, importutils, json, jsffi, options, os, strutils]
 
 import isonim/core/[owner, signals]
 
@@ -28,7 +28,8 @@ import ../../session_vm
 import ../../store/[replay_data_store, types]
 import ../../sync/[mirror_session, transport, webview_transport]
 import ../../viewmodels/[calltrace_vm, filesystem_vm, flow_line_values,
-                         scratchpad_vm, state_vm, trace_log_vm]
+                         scratchpad_vm, state_vm, trace_log_vm,
+                         low_level_code_vm, nim_tracing_vm]
 import ../../sync/sync_host
 
 proc sessionView(host: VsCodeHost; id: string): SessionViewModel =
@@ -125,6 +126,22 @@ proc completeMove(ticks, line: int): JsonNode =
   dapEvent("ct/complete-move",
            %*{"location": {"path": "/src/main.rs", "line": line,
                            "rrTicks": ticks}})
+
+const flowTestRecording = currentSourcePath().parentDir / ".." / ".." / ".." /
+  ".." / ".." / ".." / "codetracer-example-recordings" / "nim" / "flow_test"
+  ## A real Nim recording (codetracer-example-recordings, the sibling
+  ## checkout): its generated C is bundled under `files/`, and its
+  ## `trace_paths.json` names it — what View Generated C Source lists.
+const flowTestSource = "/tmp/ct-example-recordings-build/nim_flow_test.nim"
+
+proc nodeReadFile(path: cstring): cstring {.importjs: """
+  (function (p) { try { return require('fs').readFileSync(p, 'utf8'); }
+                  catch (e) { return ''; } })(#)""".}
+
+proc nimMove(ticks, line: int; fn: string): JsonNode =
+  dapEvent("ct/complete-move",
+           %*{"location": {"path": flowTestSource, "line": line,
+                           "rrTicks": ticks, "functionName": fn}})
 
 proc envelopeOf(msg: JsonNode): JsObject =
   result = newJsObject()
@@ -320,6 +337,117 @@ proc main() {.async.} =
     "a refused run leaves the hits it did not answer"
   host.closeSession("s3")
   host.activate("s1")
+
+  # ---- the Low Level Code panel: the stop's machine code while a panel is
+  # ---- open, a Nim recording's generated C (View Generated C Source),
+  # ---- which follows the stop, and back to the machine code
+  let recordingPaths = $nodeReadFile(cstring(flowTestRecording / "trace_paths.json"))
+  if recordingPaths.len == 0:
+    echo "  MISSING-PREREQ SKIP (low-level code): ", flowTestRecording
+  else:
+    host.openSession("s4", flowTestRecording, recordingRequest("s4Requests"))
+    host.deliverEvent("s4", nimMove(30, 7, "calculateSum"))
+    host.activate("s4")
+    let s4 = host.sessionView("s4")
+    ck not s4.isNil and not s4.lowLevelCodeVM.isNil,
+      "the session has a Low Level Code ViewModel"
+    ck await eventually(proc(): bool =
+      mirror.session.store.debugger.val.rrTicks == 30),
+      "the panel shows the Nim recording"
+    ck not s4.lowLevelCodeVM.shown.val,
+      "no panel is open: the session asks for no listing"
+    clearRequests("s4Requests")
+    host.setLowLevelShown(true)
+    ck s4.lowLevelCodeVM.shown.val, "a panel opened: the listing is asked for"
+    ck await eventually(proc(): bool =
+      requested("s4Requests", "ct/load-asm-function")),
+      "the stop's machine code is asked for while the panel is open"
+    var files: seq[string] = @[]
+    for p in parseJson(recordingPaths):
+      files.add p.getStr
+    host.setSourceFiles("s4", files)
+    var notices: seq[string] = @[]
+    host.onNotice(proc(m: string) = notices.add m)
+    ck host.showGeneratedC("/elsewhere/notes.txt", 3).len > 0,
+      "View Generated C Source refuses a file that is not Nim"
+    let why = host.showGeneratedC(flowTestSource, 7)
+    ck why == "", "View Generated C Source shows the listing: " & why
+    let pane = s4.lowLevelCodeVM
+    ck notices.len == 0, "the listing was built: " & notices.join("; ")
+    ck pane.instructions.val.len > 10,
+      "the listing is the recording's generated C (" &
+        $pane.instructions.val.len & " rows)"
+    ck pane.generatedAtStop.val.len > 0, "the pane shows a generated listing"
+    let at7 = pane.activeOffset.val
+    ck at7 >= 0, "the caret's line marks its C rows"
+    ck await eventually(proc(): bool =
+      mirror.session.lowLevelCodeVM.instructions.val.len ==
+        pane.instructions.val.len and
+      mirror.session.lowLevelCodeVM.activeOffset.val == at7),
+      "the panel's mirror shows the same listing, the same row marked"
+    host.deliverEvent("s4", nimMove(31, 9, "calculateSum"))
+    ck await eventually(proc(): bool =
+      pane.activeOffset.val >= 0 and pane.activeOffset.val != at7),
+      "the listing follows the next stop: line 9's C rows are marked"
+    ck pane.generatedAtStop.val.len > 0 and
+      pane.instructions.val.len > 10, "it is still the generated C"
+    ck await eventually(proc(): bool =
+      mirror.session.lowLevelCodeVM.activeOffset.val == pane.activeOffset.val),
+      "and the panel follows it"
+    clearRequests("s4Requests")
+    host.showDisassembly()
+    ck pane.generatedAtStop.val == "", "View Disassembly clears the C listing"
+    ck await eventually(proc(): bool =
+      requested("s4Requests", "ct/load-asm-function")),
+      "and asks for the stop's machine code again"
+    # A step in the panel: by instruction only when the engine says it
+    # steps so (its `capabilities` event, sent before each stop).
+    let byLine = host.instructionStep("debugger.step-over")
+    ck not byLine.offered and byLine.note == InstructionSteppingRefusal,
+      "an engine without instruction stepping steps by line, saying so"
+    host.deliverEvent("s4", dapEvent("capabilities",
+      %*{"capabilities": {"supportsSteppingGranularity": true}}))
+    let byInstruction = host.instructionStep("debugger.step-over")
+    ck byInstruction.offered and byInstruction.command == "next" and
+      byInstruction.args{"granularity"}.getStr == "instruction",
+      "an engine that steps by instruction is asked `next` by instruction"
+    ck await eventually(proc(): bool =
+      mirror.session.lowLevelCodeVM.steppingText == SteppingByInstructionText),
+      "the panel's header says a step goes by instruction"
+    host.setLowLevelShown(false)
+    ck not pane.shown.val, "the last panel closed: no listing is asked for"
+    host.closeSession("s4")
+    host.activate("s1")
+
+  # ---- Nim compile-time tracing: the caret's offer, the nimsuggest query,
+  # ---- and what its answer means are the shared NimTracingVM's
+  let demo = "import std/macros\n\nmacro m(n: static[int]): untyped =\n" &
+    "  result = newStmtList()\n\nstatic:\n  var g = 1\n  echo g\n\nm(3)\n"
+  let macroStart = host.nimTraceBegin(ntaMacro, "/p/main.nim", 10, 1, demo)
+  ck macroStart{"ok"}.getBool and
+    macroStart{"command"}.getStr == "traceExpand /p/main.nim:10:0",
+    "a macro call at the caret is traced with nimsuggest's traceExpand: " &
+      $macroStart
+  let busy = host.nimTraceBegin(ntaMacro, "/p/main.nim", 10, 1, demo)
+  ck not busy{"ok"}.getBool, "a second trace waits for the first"
+  let none = host.nimTraceSettle("> traceExpand\tskUnknown\t\t\t\t0\t0\t\"\"\n",
+                                 proc(p: string): bool = false)
+  ck none{"tracePath"}.getStr == "" and
+    none{"message"}.getStr == "No macro call found at this position.",
+    "an answer with no recording says there is no macro call: " & $none
+  let staticStart = host.nimTraceBegin(ntaStaticBlock, "/p/main.nim", 7, 1, demo)
+  ck staticStart{"ok"}.getBool and
+    staticStart{"command"}.getStr == "tracestatic /p/main.nim:7:0",
+    "a static block is traced at the caret's statement: " & $staticStart
+  ck nimTraceAnswered("> traceStatic\tskUnknown\t\t\t\t0\t0\t\"/c/t.ct\"\n"),
+    "the answer line is recognised"
+  let traced = host.nimTraceSettle(
+    "> traceStatic\tskUnknown\t\t\t\t0\t0\t\"/c/t.ct\"\n",
+    proc(p: string): bool = p == "/c/t.ct")
+  ck traced{"tracePath"}.getStr == "/c/t.ct", "the recording nimsuggest wrote"
+  let notMacro = host.nimTraceBegin(ntaMacro, "/p/notes.txt", 1, 1, "x")
+  ck not notMacro{"ok"}.getBool and notMacro{"message"}.getStr.len > 0,
+    "a file that is not Nim offers no trace"
 
   # ---- a debug session that ends is no longer hosted
   host.closeSession("s1")

@@ -2,10 +2,10 @@
 // StoryBook components bundle (`storybook/dist/components.js.outputs.json`):
 // the files in the checkouts the bundle's freshness check walks that the
 // recipe chain rewrote after the compile with the bytes the compile read. Run
-// by `scripts/build-storybook-styles.sh` and `scripts/build-storybook-public.sh`
-// after a successful build, because both run `build-once.sh`, which
-// regenerates isonim's Tailwind files, and either can run after
-// `just build-storybook-components` (on its own). The record
+// by `scripts/build-storybook-recipe-outputs.sh` (`just storybook-styles`,
+// `just storybook-public`, `just storybook-recipe-outputs`) after a successful
+// build, because it runs `build-once.sh`, which regenerates isonim's Tailwind
+// files, and can run after `just build-storybook-components` (on its own). The record
 // and how `requireFreshStorybookStatic` uses it are described at
 // `RECIPE_OUTPUTS` in `storybook-freshness.mjs`.
 //

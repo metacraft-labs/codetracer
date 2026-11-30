@@ -53,12 +53,23 @@ import ../host/[native_host, session_driver]
 import ../view_vocabulary/[editor_surface, zgui_binding]
 import ../viewmodel/viewmodels/[menu_vm, product_menu]
 import ../viewmodel/host/keymap_preference
+import ../viewmodel/host/word_wrap_preference
+from ../../common/window_policy import findUserConfigFile
+from ../../common/ct_home import ctConfigDir
 import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
                             scope_path]
 import ../../common/key_names
 import ../../common/value_presentation
 import ../../common/view_vocabulary
-import ./app/[zgui_leaves, zgui_top_bar]
+import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions]
+import viewmodels/[low_level_code_vm, generated_code_presenter]
+from viewmodels/nim_c_producer import NimCTargetId
+from viewmodels/source_vm import SourceLineRequest
+from store/stop_timeline import stopIdentityOf
+from sdk/source_provider import newDapSourceProvider, fetch, SourceFetch
+from ../viewmodel/sdk/stop_loader import reload, spLowLevelCode
+import ../viewmodel/host/native_nim_tracer
+import ../gpui/host/trace_nimcache
 
 const
   ZguiFrontEndVersion* = "0.1.0-poc"
@@ -76,11 +87,17 @@ Usage: codetracer-zgui [options] <recording-folder>
                        the Debug menu does, e.g. next=3,stepIn=1
   --keys=<k1,k2,...>   headless: press these keys (DOM names, modifiers
                        first: F10, Alt+e, ArrowDown) one by one, as a
-                       reader would
+                       reader would; a chord sequence is its keys in turn
+                       (Ctrl+k,t,m)
   --clicks=<c1,c2,...> headless: click, as a pointer does, a top-bar menu
                        (menu:Debug), an item of the open menu by its action
-                       (action:forwardNext), a control (control:next) or a
-                       pane's row (row:calltrace:<call>, row:eventLog:<row>)
+                       (action:forwardNext), a control (control:next), a
+                       pane's row (row:calltrace:<call>, row:eventLog:<row>),
+                       an editor line's code (line:<n>), the Low Level Code
+                       pane's header (lowlevel:header) or a session tab
+                       (session:<index>)
+  --steps=<s1;s2;...>  headless: keys and clicks in one order, each
+                       `key:<key>` or `click:<target>` as above
   --width=<px> --height=<px>
                        the window's size (default 1600x1000)
   --frame-report=<path>
@@ -102,6 +119,7 @@ type
     replayOps: seq[ReplayOp]
     keys: seq[string]
     clicks: seq[string]
+    steps: seq[string]
     width, height: int
     frameReport: string
     factsOut: string
@@ -124,8 +142,29 @@ type
     visited, relaid, restyled: uint64
       ## zgui's work counters over the operation's frames.
 
+type
+  ZguiSession = ref object
+    ## One open recording: its engine, its editor's source window and the
+    ## caret the editor had while it was shown.
+    id: HeadlessSessionId
+    session: HeadlessDebugSession
+    source: GpuiSourceService
+    caret: EditorCaret
+    title: string
+
 var
   gCmd: Command
+  gSessions: seq[ZguiSession]
+  gCurrent: ZguiSession
+  gStrip: ZguiSessionStrip
+  gFocusPane = "editor"
+    ## The pane with the keyboard: the editor, or the one a press or a
+    ## focus command gave it to. A step while the Low Level Code pane has it
+    ## goes by instruction.
+  gNimTracer: NativeNimTracer
+  gNimTraceTimer = 0'u64
+  gRelayoutOwed = false
+    ## Headless: the arrangement changed inside an input's dispatch.
   gSession: HeadlessDebugSession
   gShell: GpuiShell
   gWindow = WindowId(0)
@@ -139,6 +178,10 @@ var
   gCaptureIndex = 0
   gInKey = false
     ## Headless: inside a key's dispatch, where the frames run after it.
+  gWordWrap: WordWrapState
+    ## The window's soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md):
+    ## the configuration's `editor:` block and the files toggled away from
+    ## it, loaded at start (`loadWordWrap`).
 
 const ZguiDelivery = KeyDelivery(frontEnd: feGpui, platform: hostPlatform(),
                                  keyProtocol: kpNative)
@@ -177,6 +220,9 @@ proc parseCommand(args: seq[string]): Command =
     elif a.startsWith("--clicks="):
       for k in a.split('=', 1)[1].split(','):
         if k.len > 0: result.clicks.add k
+    elif a.startsWith("--steps="):
+      for k in a.split('=', 1)[1].split(';'):
+        if k.len > 0: result.steps.add k
     elif a.startsWith("--width="): result.width = parseInt(a.split('=', 1)[1])
     elif a.startsWith("--height="): result.height = parseInt(a.split('=', 1)[1])
     elif a.startsWith("--frame-report="): result.frameReport = a.split('=', 1)[1]
@@ -195,7 +241,47 @@ proc parseCommand(args: seq[string]): Command =
 # What the window shows, from the session
 # ---------------------------------------------------------------------------
 
+const ZguiGutterCols = 8
+  ## The gutter's width in code columns (pointer, mark, number, padding).
+
+proc paneWidth(paneId: string): int
+
+proc loadWordWrap() =
+  ## The configuration file the desktop reads, and in a persistent session
+  ## the toggles remembered in the native state root.
+  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let (setting, problems) = wordWrapSettingOfConfigFile(file)
+  for p in problems: stderr.writeLine("codetracer-zgui: " & file & ": " & p)
+  let load = loadWordWrapState(setting)
+  gWordWrap = load.state
+  if load.message.len > 0: stderr.writeLine("codetracer-zgui: " & load.message)
+
+proc wrapKey(path: string): string =
+  ## The remembered `word-wrap` document's key for `path`: its absolute,
+  ## normalized path, as the desktop, the terminal and GPUI write it.
+  if path.len == 0: ""
+  elif path.isAbsolute: normalizedPath(path)
+  else: normalizedPath(absolutePath(path))
+
+proc syncWordWrap(path: string) =
+  ## The editor's wrap columns for `path` at the pane's width, and View >
+  ## Word Wrap's checkmark.
+  let path = wrapKey(path)
+  if gLeaves.isNil: return
+  let px = if gLeaves.charPx > 0: gLeaves.charPx else: DefaultCharPx
+  let cols = max(1, int(float(paneWidth($paneEditor)) / px) - ZguiGutterCols)
+  gLeaves.wrapColumns = if path.len == 0: 0
+                        else: gWordWrap.wrapColumnsFor(path, cols)
+  if not gMenu.isNil:
+    gMenu.setChecked(ToggleWordWrapAction, gLeaves.wrapColumns > 0)
+
+proc currentSurfaceRaw(): EditorSurface
+
 proc currentSurface(): EditorSurface =
+  result = currentSurfaceRaw()
+  syncWordWrap(result.path)
+
+proc currentSurfaceRaw(): EditorSurface =
   editorSurfaceFor(
     source = gSource.vm, editor = gSession.session.editorVM,
     state = gSession.session.stateVM, flow = gSession.session.flowVM,
@@ -238,6 +324,8 @@ proc refreshWindow() =
   reportViewports()
   gLeaves.updateEditor(currentSurface())
   gLeaves.refreshPanes()
+  if not gLeaves.lowLevel.isNil:
+    gLeaves.lowLevel.setFocused(gFocusPane == $paneLowLevelCode)
   if not gTopBar.isNil:
     var controls: seq[TopBarControl]
     let vm = gSession.session.debugControlsVM
@@ -254,6 +342,216 @@ proc capture(name: string) =
   let path = gCmd.captureDir / ($gCaptureIndex).align(3, '0') & "-" & name & ".png"
   writePng(path, c.width, c.height, c.pixels)
 
+# ---------------------------------------------------------------------------
+# The Low Level Code pane
+# ---------------------------------------------------------------------------
+
+proc note(what: string) =
+  ## What the window has to say about an operation that did not do what was
+  ## asked (or what it did, where that is not drawn), on stderr.
+  if what.len > 0: stderr.writeLine("codetracer-zgui: " & what)
+
+proc setFocusPane(id: string) =
+  gFocusPane = id
+  if not gLeaves.isNil: gLeaves.setFocusedPane(id)
+  if not gLeaves.isNil and not gLeaves.lowLevel.isNil:
+    gLeaves.lowLevel.setFocused(id == $paneLowLevelCode)
+
+proc relayout() =
+  ## The arrangement changed: let zgui lay it out, then size the panes'
+  ## windows to the boxes they got. Headless at once; in a window on the
+  ## next turn of its loop, after the layout pass.
+  if gCmd.headless and gInKey:
+    # Inside a key's or a press's dispatch, which runs in a frame: the
+    # input's own settle lays the window out, and the panes are sized after
+    # it (`settleOwedLayout`).
+    refreshWindow()
+    gRelayoutOwed = true
+  elif gCmd.headless:
+    discard settle()
+    refreshWindow()
+    discard settle()
+  else:
+    refreshWindow()
+    setTimer(30, proc() = refreshWindow())
+
+proc settleOwedLayout() =
+  ## Headless, after an input: the panes sized to the boxes an arrangement
+  ## the input changed laid them out in.
+  if gRelayoutOwed:
+    gRelayoutOwed = false
+    discard settle()
+    refreshWindow()
+    discard settle()
+
+proc windowLayout(): Layout =
+  let idx = gShell.windows.indexOf(gWindow)
+  if idx >= 0: gShell.windows.windows[idx].layout else: Layout()
+
+proc widenLowLevel() =
+  ## The listing just split off the editor's region: its rows are an offset
+  ## and an instruction, and its header names a 64-bit load address, so half
+  ## of the editor's column cut them off. It takes two thirds of the region
+  ## from the editor beside it, and the region takes half of its neighbour
+  ## after it — each a divider moved, as a drag would.
+  let tree = windowLayout().tree
+  if tree.isNil: return
+  var node = tree.find(paneLowLevelCode)
+  if node.isNil: return
+  var level = 0
+  var region = tree.parentOf(node)
+  if not region.isNil and region.kind == lnStack:
+    # the listing's own tab stack, when the split made one
+    node = region
+    level = 1
+    region = tree.parentOf(region)
+  if region.isNil: return
+  let at = region.children.find(node)
+  if at > 0:
+    let pair = node.weight + region.children[at - 1].weight
+    discard gShell.applyIn(gWindow, cmdSetDivider(paneLowLevelCode, pair * 2 / 3,
+                                                  ssBefore, level))
+  let outer = tree.parentOf(region)
+  if outer.isNil: return
+  let r = outer.children.find(region)
+  if r >= 0 and r + 1 < outer.children.len:
+    discard gShell.applyIn(gWindow, cmdSetDivider(paneLowLevelCode,
+      region.weight + outer.children[r + 1].weight / 2, ssAfter, level + 1))
+
+proc showLowLevelPane() =
+  ## The Low Level Code pane on screen and its listing asked for: brought
+  ## to the front where the arrangement places it, else opened BESIDE THE
+  ## SOURCE — the editor's region split, the listing after it, as the
+  ## desktop, the terminal and the GPUI window open it.
+  let layout = windowLayout()
+  if not layout.tree.isNil and layout.tree.contains(paneLowLevelCode):
+    discard gShell.applyIn(gWindow, cmdActivateTab(paneLowLevelCode))
+  elif not layout.tree.isNil and layout.tree.contains(paneEditor):
+    discard gShell.applyIn(gWindow, cmdSplit(paneEditor, paneLowLevelCode,
+                                             saRow, ssAfter))
+    widenLowLevel()
+  else:
+    discard gShell.applyIn(gWindow, cmdAddPane(paneLowLevelCode))
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
+                             gShell.projectionFor(gWindow))
+  let vm = gSession.session.lowLevelCodeVM
+  if not vm.isNil: vm.setShown(true)
+
+proc readFromDisk(path: string; done: proc(r: RecordedText)) =
+  ## A file read whole from disk, as the presenter's fetch answers.
+  var got: RecordedText
+  try:
+    got = (ok: true, text: readFile(path), message: "")
+  except CatchableError as e:
+    got = (ok: false, text: "", message: "could not read " & path & ": " & e.msg)
+  done(got)
+
+proc markStopCRow(vm: LowLevelCodeVM; cLine: int) =
+  ## A listing of the stop's own C file marks the stop's C line, which the
+  ## engine names (`StopLocation.cLine`): a Nim line compiles to several C
+  ## rows and the first of them is often not where the program stopped.
+  if vm.isNil or cLine <= 0: return
+  for row in vm.instructions.val:
+    if row.offset == int64(cLine):
+      vm.setActiveOffset(int64(cLine))
+      return
+
+proc showGeneratedC(path: string; line: int; stopCLine = 0): string =
+  ## View › View Generated C Source: the shared presenter's listing of the C
+  ## the Nim line compiled to, read from the shown recording — its source
+  ## provider, then the `nimcache/` a `ct record` recording keeps beside it
+  ## (`trace_nimcache`) — in the Low Level Code pane. "" when it is there;
+  ## else why not.
+  let core = gSession.session
+  var recorded: seq[string] = @[]
+  if not core.fileTreeVM.isNil:
+    recordedPathsOf(core.fileTreeVM.rootEntry.val, recorded)
+  let traceDir = absolutePath(gSession.tracePath)
+  let files = nimcacheCandidates(traceDir, recorded)
+  let provider = newDapSourceProvider(core.store.backend)
+  var settled = false
+  var failure = ""
+  let vm = core.lowLevelCodeVM
+  let refused = showGeneratedCode(core.generatedCodeVM, vm,
+    NimCTargetId, path, line, core.store.stop.val, files,
+    proc(p: string; done: proc(r: RecordedText)) =
+      provider.fetch(SourceLineRequest(path: p, sourceGeneration: 0,
+                                       sourceDigest: "", firstLine: 1,
+                                       lastLine: high(int32)),
+        proc(f: SourceFetch) =
+          let lines = if f.fileLines.len > 0: f.fileLines else: f.lines
+          if lines.len > 0:
+            done((ok: true, text: lines.join("\n") & "\n", message: ""))
+            return
+          let local = nimcacheFileFor(traceDir, p)
+          if local.len > 0:
+            readFromDisk(local, done)
+          else:
+            done((ok: false, text: "",
+                  message: "could not read " & p & ": " & f.detail))),
+    proc(why: string) =
+      settled = true
+      failure = why)
+  if refused.len > 0: return refused
+  # The engine answers the source requests over the session's channel; its
+  # answers are applied as the callbacks are drained.
+  let deadline = epochTime() + 60.0
+  while not settled and epochTime() < deadline:
+    pumpCallbacks()
+    if not settled: sleep(5)
+  if not settled: return "the generated C was not read within 60 s"
+  if failure.len == 0: markStopCRow(vm, stopCLine)
+  failure
+
+proc followGeneratedC() =
+  ## A generated C listing follows the stop: at each new stop in a Nim
+  ## source it is shown again for the stop's line, the stop's own C row
+  ## marked — as the desktop's listing follows it. View Disassembly clears
+  ## the listing, and with it the reason to follow.
+  if gSession.isNil: return
+  let core = gSession.session
+  let vm = core.lowLevelCodeVM
+  if vm.isNil or vm.generatedAtStop.val.len == 0: return
+  if vm.generatedAtStop.val == stopIdentityOf(core.store.debugger.val): return
+  let stop = core.store.stop.val
+  if not generated_code_presenter.isNimSource(stop.path) or stop.line <= 0: return
+  note(showGeneratedC(stop.path, stop.line,
+                      if stop.cPath.len > 0: stop.cLine else: 0))
+
+proc viewGeneratedC() =
+  let path = if gLeaves.editor.isNil: "" else: gLeaves.editor.path
+  if not path.endsWith(".nim"):
+    note("View Generated C Source: " &
+         (if path.len == 0: "there is no file in the editor"
+          else: path.extractFilename & " is not a Nim source"))
+    return
+  let line = if gLeaves.caret.line > 0: gLeaves.caret.line
+             else: max(1, gSession.getCurrentLine())
+  showLowLevelPane()
+  let stop = gSession.session.store.stop.val
+  let why = showGeneratedC(path, line,
+    if stop.cPath.len > 0 and stop.line == line: stop.cLine else: 0)
+  note(if why.len > 0: "View Generated C Source: " & why else: "")
+  relayout()
+
+proc viewDisassembly() =
+  ## View › View Disassembly: the stop's machine code in the same pane —
+  ## not the generated C a View Generated C Source left there.
+  showLowLevelPane()
+  let vm = gSession.session.lowLevelCodeVM
+  if not vm.isNil and vm.generatedAtStop.val.len > 0:
+    vm.clearInstructions()
+  # The loader had loaded this stop's machine code before the C listing
+  # replaced it: told to load it again.
+  gSession.sdk.stops.reload(spLowLevelCode)
+  discard gSession.loadStopPanes()
+  relayout()
+
+proc viewLowLevelCode() =
+  showLowLevelPane()
+  discard gSession.loadStopPanes()
+  relayout()
+
 proc runControl(id: string; label = "") =
   ## A debugger control — from a key, a menu item, a top-bar button or
   ## `--replay-ops` — then the window brought up to date. Timed in parts.
@@ -262,7 +560,9 @@ proc runControl(id: string; label = "") =
   gLeaves.resetCounters()
   let t0 = nowNs()
   let moved = gSession.runDebugControl(id)
-  if moved: gSession.afterMove()
+  if moved:
+    gSession.afterMove()
+    followGeneratedC()
   let t1 = nowNs()
   refreshWindow()
   let t2 = nowNs()
@@ -315,6 +615,7 @@ proc pressRow(paneId: string; press: RowPress) =
         stderr.writeLine("codetracer-zgui: could not go to the event: " & e.msg)
   if not moved: return
   gSession.afterMove()
+  followGeneratedC()
   let t1 = nowNs()
   refreshWindow()
   op.engineNs = t1 - t0
@@ -368,6 +669,7 @@ proc focusPane(kind: PaneKind) =
   defer:
     op.updateNs = nowNs() - t0
     gOps.add op
+  setFocusPane($kind)
   discard gShell.applyIn(gWindow, LayoutCommand(kind: lcActivateTab,
                                                 activateTarget: kind))
   let host = gLeaves.panes.getOrDefault($kind)
@@ -379,11 +681,189 @@ proc focusPane(kind: PaneKind) =
   if not fresh.isNil and not fresh.binding.isNil:
     fresh.binding.root.focus()
 
+proc lowLevelStep(operation: string): bool =
+  ## A step pressed while the Low Level Code listing has the keyboard goes
+  ## by instruction when the engine offers it (DAP `granularity`); otherwise
+  ## the ordinary step runs, by line, as the pane's header says.
+  if gFocusPane != $paneLowLevelCode or gSession.isNil: return false
+  let vm = gSession.session.lowLevelCodeVM
+  if vm.isNil: return false
+  let request = vm.instructionStepRequest(operation)
+  if not request.offered:
+    note(request.note)
+    return false
+  var op = Operation(name: "instruction:" & operation,
+                     framesBefore: int(zg_frame_count()))
+  gLeaves.resetCounters()
+  let t0 = nowNs()
+  try:
+    gSession.stepByInstruction(request.command, request.args)
+  except CatchableError as e:
+    note("the step by instruction failed: " & e.msg)
+    return true
+  gSession.afterMove()
+  let t1 = nowNs()
+  refreshWindow()
+  op.engineNs = t1 - t0
+  op.updateNs = nowNs() - t1
+  op.rowsWritten = gLeaves.rowsWritten
+  gOps.add op
+  true
+
+# ---------------------------------------------------------------------------
+# Sessions
+# ---------------------------------------------------------------------------
+
+proc windowTitle(): string
+
+proc sessionTabs(): seq[SessionTab] =
+  for s in gSessions:
+    result.add SessionTab(id: int(s.id), title: s.title, active: s == gCurrent)
+
+proc showSession(s: ZguiSession) =
+  ## The window shows session `s` from now on — its engine, its source
+  ## window, its ViewModels in every pane — in the window's arrangement.
+  if s.isNil or s == gCurrent: return
+  if not gShell.showSessionIn(gWindow, s.id): return
+  discard gShell.app.activate(s.id)
+  if not gCurrent.isNil: gCurrent.caret = gLeaves.caret
+  gCurrent = s
+  gSession = s.session
+  gSource = s.source
+  gLeaves.caret = s.caret
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
+                             gShell.projectionFor(gWindow))
+  setFocusPane($paneEditor)
+  if not gStrip.isNil: gStrip.setSessions(sessionTabs())
+  if not gTopBar.isNil: gTopBar.setTitle(windowTitle())
+  relayout()
+  gLeaves.root.focus()
+
+proc addSession(opened: HeadlessDebugSession): ZguiSession =
+  ## A session the window holds, adopted into the shell beside the others.
+  let title = extractFilename(opened.tracePath.strip(chars = {'/'}))
+  let slot = gShell.app.openSession(opened.backend.toBackendService(),
+    title = title, layout = windowLayout(), adopt = opened.sdk)
+  result = ZguiSession(id: slot.id, session: opened, title: title,
+                       source: newGpuiSourceService(opened, opened.tracePath, 40))
+  result.source.visibleRows = 40
+  gSessions.add result
+
+proc openRecordingInTab(path: string) =
+  ## `path` opened in a new session tab — spawned, its panes loaded as the
+  ## first one's were — and shown. A folder that does not open is refused,
+  ## and said so.
+  var opened: HeadlessDebugSession = nil
+  try:
+    opened = openTabSession(path, FlowOverlayShownByDefault)
+  except CatchableError as e:
+    note("could not open " & path & ": " & e.msg.splitLines()[0])
+    return
+  if not gCmd.headless: liftOpenBound(opened)
+  discard opened.loadStopPanes()
+  opened.selectCurrentCall()
+  let s = addSession(opened)
+  s.source.serveWindow()
+  showSession(s)
+
+# ---------------------------------------------------------------------------
+# Nim's compile-time tracing
+# ---------------------------------------------------------------------------
+
+proc nimTraceSettled() =
+  ## The trace in flight settled: its recording opens where the shared rule
+  ## places it (`nimTracePlacement`, a new session tab), or the window says
+  ## why there is none.
+  let vm = gNimTracer.vm
+  if vm.phase != ntpDone:
+    note("nim trace: " & vm.message)
+    return
+  let request = traceOpenRequestOf(vm.tracePath)
+  note("nim trace: " & vm.message & " — opening it in a new session tab")
+  openRecordingInTab(request.tracePath)
+
+proc pollNimTrace(): bool =
+  ## Whether the trace in flight settled on this poll.
+  if gNimTracer.isNil or not gNimTracer.pollNimTrace(): return false
+  nimTraceSettled()
+  true
+
+proc waitNimTrace() =
+  ## Headless: the trace in flight, run to its end.
+  while not gNimTracer.isNil and gNimTracer.vm.running:
+    if pollNimTrace(): break
+    sleep(50)
+
+proc runNimTrace(action: NimTraceAction) =
+  ## An `editor.trace-*` operation: the caret's line and column — the
+  ## execution line's start with no caret — traced by nimsuggest or `nim e`
+  ## (`host/native_nim_tracer`), polled while the window keeps running.
+  let path = if gLeaves.editor.isNil: "" else: gLeaves.editor.path
+  if path.len == 0:
+    note(nimTraceLabelOf(action) & ": there is no file in the editor")
+    return
+  let line = if gLeaves.caret.line > 0: gLeaves.caret.line
+             else: max(1, gSession.getCurrentLine())
+  let column = if gLeaves.caret.line > 0: max(1, gLeaves.caret.column) else: 1
+  let lines = if gSource.fileLines.hasKey(path): gSource.fileLines[path]
+              elif fileExists(path): readFile(path).splitLines()
+              else: @[]
+  if gNimTracer.isNil: gNimTracer = newNativeNimTracer()
+  discard gNimTracer.startNimTrace(
+    NimTraceRequest(action: action, path: absolutePath(path), line: line,
+                    column: column), lines)
+  note("nim trace: " & gNimTracer.vm.message)
+  if not gCmd.headless and gNimTracer.vm.running and gNimTraceTimer == 0:
+    gNimTraceTimer = setTimer(100, proc() =
+      if pollNimTrace() or gNimTracer.isNil or not gNimTracer.vm.running:
+        if gNimTraceTimer != 0:
+          clearTimer(gNimTraceTimer)
+          gNimTraceTimer = 0, repeat = true)
+
+proc toggleWordWrap() =
+  ## `editor.toggle-word-wrap` (`Alt+Z` under CUA, View > Word Wrap): the
+  ## shown file's soft wrap flipped, remembered when the configuration says
+  ## so, the editor's rows drawn again.
+  let path = if gLeaves.isNil or gLeaves.editor.isNil: "" else: gLeaves.editor.path
+  if path.len == 0:
+    note("word wrap: there is no file in the editor")
+    return
+  let mode = gWordWrap.toggle(wrapKey(path))
+  let saved = saveWordWrapState(gWordWrap)
+  note("word wrap " & $mode & " " & wrapKey(path) &
+       (if saved.len > 0: " (" & saved & ")" else: ""))
+  gLeaves.updateEditor(currentSurface())
+
 proc runOperation(operation, argument: string) =
+  if operation == ToggleWordWrapOperation:
+    toggleWordWrap()
+    return
   let control = controlForOperation(operation)
   if control.len > 0:
+    if lowLevelStep(operation): return
     runControl(control, operation)
     return
+  let trace = nimTraceActionOfOperation(operation)
+  if trace.found:
+    runNimTrace(trace.action)
+    return
+  case operation
+  of "view.generated-c-source":
+    viewGeneratedC()
+    return
+  of "view.disassembly":
+    viewDisassembly()
+    return
+  of "view.low-level-code":
+    viewLowLevelCode()
+    return
+  of "session-tabs.next", "session-tabs.previous":
+    let at = gSessions.find(gCurrent)
+    if at >= 0 and gSessions.len > 1:
+      let step = if operation.endsWith("next"): 1 else: -1
+      showSession(gSessions[(at + step + gSessions.len) mod gSessions.len])
+    return
+  else: discard
   if operation == "layout.focus-pane":
     # The keymap's pane names (`call-trace`, `variables`, `event-log`, …)
     # or the pane's own.
@@ -406,12 +886,19 @@ proc onWindowKey(ev: ZguiEvent): uint32 =
     return 3
   let name = canonicalKeyOfZgui(ev.key, ev.modifiers)
   if name.len == 0: return 0
-  let path = @[element(ekWindow, "window"), pane($paneEditor)]
+  # The scope the keys are read in: the window, the pane with the keyboard,
+  # and in the editor the editor itself, whose table holds the editor's
+  # chords (`Ctrl+K T M`, …).
+  let path = if gFocusPane == $paneEditor:
+               @[element(ekWindow, "window"), pane($paneEditor),
+                 element(ekEditor, "editor", $paneEditor)]
+             else: @[element(ekWindow, "window"), pane(gFocusPane)]
   let res = gRouter.route(windowFacts(), path, nmNormal, name,
                           int64(epochTime() * 1000))
   if existsEnv("CODETRACER_ZGUI_TRACE_KEYS"):
     stderr.writeLine("codetracer-zgui:   -> " & $res.kind & " '" &
                      res.operation & "'")
+  if res.kind == erPending: return 3
   if res.kind != erOperation: return 0
   runOperation(res.operation, res.argument)
   3
@@ -422,7 +909,15 @@ proc onAction(action: string) =
     runControl(action["control:".len .. ^1])
     return
   let control = controlForMenuAction(action)
-  if control.len > 0: runControl(control, action)
+  if control.len > 0:
+    runControl(control, action)
+    return
+  case action
+  of ToggleWordWrapAction: toggleWordWrap()
+  of "aViewGeneratedCSource": viewGeneratedC()
+  of "aViewDisassembly": viewDisassembly()
+  of "aLowLevel1": viewLowLevelCode()
+  else: discard
 
 # ---------------------------------------------------------------------------
 # Building the window
@@ -438,6 +933,14 @@ proc windowTitle(): string =
 
 proc writeFacts(path: string)
   ## What the window shows, read back out of zgui's document; below.
+
+proc titleNudge(moved: bool): proc() =
+  ## A frame asked for by the title's ink (`buildWindow` says why); made
+  ## outside the loop that installs it, so each timer keeps its own colour.
+  result = proc() =
+    if not gTopBar.isNil:
+      gRenderer.setStyle(gTopBar.titleEl, "color",
+                         if moved: "#9e9d9d" else: "#9d9d9d")
 
 proc buildWindow(root: ZguiNode) =
   let r = gRenderer
@@ -459,8 +962,32 @@ proc buildWindow(root: ZguiNode) =
   gLeaves.onTab = proc(paneId: string) =
     for k in PaneKind:
       if $k == paneId: focusPane(k)
+  gLeaves.onEditorPress = proc(line, column: int) =
+    # A press on the code: the caret goes there, the editor takes the
+    # keyboard, and the Low Level Code listing marks the line's rows.
+    gOps.add Operation(name: "caret:" & $line & ":" & $column,
+                       framesBefore: int(zg_frame_count()))
+    gLeaves.setCaret(line, column)
+    setFocusPane($paneEditor)
+    let vm = gSession.session.lowLevelCodeVM
+    if not vm.isNil and not gLeaves.editor.isNil:
+      vm.setSourceCursor(gLeaves.editor.path, line)
+      gLeaves.refreshLowLevel()
+    gLeaves.root.focus()
+  gLeaves.onLowLevelPress = proc() =
+    # A press in the listing gives it the keyboard and moves nothing.
+    gOps.add Operation(name: "focus:" & $paneLowLevelCode,
+                       framesBefore: int(zg_frame_count()))
+    setFocusPane($paneLowLevelCode)
+    gLeaves.root.focus()
   r.setAttribute(gLeaves.root, "tabindex", "0")
   addListener(gLeaves.root, "keydown", onWindowKey)
+  gStrip = renderSessionStrip(r, sessionTabs())
+  gStrip.onSelect = proc(id: int) =
+    for s in gSessions:
+      if int(s.id) == id: showSession(s)
+  if not gLeaves.body.isNil:
+    r.insertBefore(gLeaves.root, gStrip.el, gLeaves.body)
   r.appendChild(root, gLeaves.root)
   gLeaves.updateEditor(currentSurface())
   gLeaves.root.focus()
@@ -474,9 +1001,18 @@ proc buildWindow(root: ZguiNode) =
     setTimer(50, proc() =
       refreshWindow()
       gLeaves.root.focus())
+    # The window's first frames can be presented before the window server
+    # has mapped it, and zgui draws again only when something changed: a
+    # window that settled before it was shown stayed black (measured on
+    # Xvfb, about one start in two on the Nim scenario recordings). A few
+    # frames are asked for while the window comes up — the title's ink moved
+    # by one level and back, which no reader sees.
+    for i, ms in [300, 1000, 2500, 5000]:
+      setTimer(ms, titleNudge(i mod 2 == 0))
 
 proc stylesheet(): string =
-  ZguiVocabularyCss & ZguiLeavesCss & ZguiTopBarCss
+  ZguiVocabularyCss & ZguiLeavesCss & ZguiTopBarCss & ZguiLowLevelCss &
+    ZguiSessionsCss
 
 proc settleLayout() =
   ## Headless: let zgui lay the window out, then ask for the rows the panes
@@ -531,6 +1067,61 @@ proc writeFacts(path: string) =
                   "values": getAttribute(el, EditorValuesAttribute),
                   "text": textContent(el)}
   var doc = %*{"panes": panes, "editorRows": rows}
+  var sessions = newJArray()
+  for t in sessionTabs():
+    sessions.add %*{"title": t.title, "active": t.active}
+  doc["sessions"] = sessions
+  if not gStrip.isNil:
+    var drawn = newJArray()
+    for el in gStrip.tabEls:
+      drawn.add %*{"title": textContent(el),
+                   "active": getAttribute(el, "data-ct-active")}
+    doc["sessionTabsDrawn"] = drawn
+  doc["focusPane"] = %gFocusPane
+  var marked = newJArray()
+  for id, tab in gLeaves.frontTabs:
+    if "ct-tab-focused" in getAttribute(tab, "class"): marked.add %id
+  doc["focusMarkedTabs"] = marked
+  doc["caret"] = %*{"line": gLeaves.caret.line, "column": gLeaves.caret.column}
+  var caretRows = newJArray()
+  if not gLeaves.editor.isNil:
+    for el in gLeaves.editor.rowEls:
+      var c = gRenderer.firstChild(el)
+      while not c.isNil:
+        if getAttribute(c, "class") == "ct-code":
+          var k = gRenderer.firstChild(c)
+          while not k.isNil:
+            if getAttribute(k, "class") == "ct-caret":
+              caretRows.add %*{"line": getAttribute(el, EditorRowAttribute),
+                               "column": getAttribute(k, "data-ct-caret")}
+            k = gRenderer.nextSibling(k)
+        c = gRenderer.nextSibling(c)
+  doc["caretsDrawn"] = caretRows
+  if not gLeaves.lowLevel.isNil:
+    let ll = gLeaves.lowLevel
+    var notes = newJArray()
+    var c = gRenderer.firstChild(ll.header)
+    while not c.isNil:
+      notes.add %textContent(c)
+      c = gRenderer.nextSibling(c)
+    var llRows = newJArray()
+    for el in ll.rowEls:
+      llRows.add %*{"kind": getAttribute(el, LowLevelRowKindAttribute),
+                    "index": getAttribute(el, LowLevelRowIndexAttribute),
+                    "active": getAttribute(el, LowLevelActiveAttribute) == "true",
+                    "executing": getAttribute(el, LowLevelExecutingAttribute) == "true",
+                    "text": textContent(el)}
+    let vm = gLeaves.lowLevelVM
+    doc["lowLevel"] = %*{"notes": notes,
+      "focused": getAttribute(ll.el, "data-ct-focused") == "true",
+      "rows": llRows, "executingIndex": ll.executingIndex,
+      "instructions": (if vm.isNil: 0 else: vm.instructions.val.len),
+      "generated": (not vm.isNil and vm.generatedAtStop.val.len > 0)}
+  if not gNimTracer.isNil:
+    doc["nimTrace"] = %*{"phase": $gNimTracer.vm.phase,
+                         "message": gNimTracer.vm.message}
+  doc["stop"] = %*{"path": gSession.getCurrentFile(),
+                   "line": gSession.getCurrentLine()}
   if not gLeaves.editorTab.isNil:
     doc["editorTab"] = %textContent(gLeaves.editorTab)
   if not gTopBar.popup.isNil:
@@ -584,6 +1175,10 @@ proc pressKey(key: string) =
     discard settle()
   finally:
     gInKey = false
+  # A Nim trace the key started runs to its end, and its session opens,
+  # before the next input, as a reader waits for the new tab.
+  waitNimTrace()
+  settleOwedLayout()
   let t1 = nowNs()
   discard settle()
   let t2 = nowNs()
@@ -616,7 +1211,29 @@ proc clickOn(spec: string) =
   ## Headless: a pointer press and release at the centre of a top-bar part,
   ## or of a pane's row (`row:<pane>:<option id or row index>`).
   var target = noNode
-  if spec.startsWith("row:"):
+  var at = (x: -1.0'f32, y: -1.0'f32)
+  if spec.startsWith("line:"):
+    # The line's code, at its first character.
+    if not gLeaves.editor.isNil:
+      for el in gLeaves.editor.rowEls:
+        if getAttribute(el, EditorRowAttribute) == spec[5 .. ^1]:
+          var c = gRenderer.firstChild(el)
+          while not c.isNil and getAttribute(c, "class") != "ct-code":
+            c = gRenderer.nextSibling(c)
+          if not c.isNil:
+            let box = c.borderBox()
+            if box.ok:
+              at = (x: box.x + 2, y: box.y + box.h / 2)
+              target = c
+  elif spec == "lowlevel:header":
+    if not gLeaves.lowLevel.isNil: target = gLeaves.lowLevel.header
+  elif spec.startsWith("session:"):
+    var i = -1
+    try: i = parseInt(spec[8 .. ^1])
+    except ValueError: discard
+    if not gStrip.isNil and i >= 0 and i < gStrip.tabEls.len:
+      target = gStrip.tabEls[i]
+  elif spec.startsWith("row:"):
     let parts = spec.split(':', 2)
     let host = if parts.len == 3: gLeaves.panes.getOrDefault(parts[1]) else: nil
     if not host.isNil:
@@ -637,7 +1254,7 @@ proc clickOn(spec: string) =
     raise newException(ValueError, "--clicks: nothing to click for '" & spec & "'")
   let before = gOps.len
   var op = Operation(name: "click:" & spec, framesBefore: int(zg_frame_count()))
-  let (x, y) = target.center()
+  let (x, y) = if at.x >= 0: at else: target.center()
   gInKey = true
   let t0 = nowNs()
   try:
@@ -645,6 +1262,7 @@ proc clickOn(spec: string) =
     discard settle()
   finally:
     gInKey = false
+  settleOwedLayout()
   let t1 = nowNs()
   discard settle()
   let t2 = nowNs()
@@ -662,7 +1280,10 @@ proc run(cmd: Command): int =
   gCmd = cmd
   ensureDispatchers()
   gSession = openGpuiTrace(cmd.traceFolder)
-  defer: gSession.backend.close()
+  defer:
+    for s in gSessions:
+      if s.session != gSession: s.session.backend.close()
+    gSession.backend.close()
   if not gSession.session.editorVM.isNil:
     gSession.session.editorVM.showFlowOverlay.val = FlowOverlayShownByDefault
 
@@ -681,6 +1302,9 @@ proc run(cmd: Command): int =
 
   gSource = newGpuiSourceService(gSession, cmd.traceFolder, 40)
   gSource.visibleRows = 40
+  gCurrent = ZguiSession(id: slot.id, session: gSession, source: gSource,
+                         title: extractFilename(gSession.tracePath.strip(chars = {'/'})))
+  gSessions = @[gCurrent]
   gSource.serveWindow()
   discard gSession.loadRecordingPanes(raiseOnStall = true)
   discard gSession.loadStopPanes()
@@ -688,6 +1312,7 @@ proc run(cmd: Command): int =
   gSession.selectCurrentCall()
 
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
+  loadWordWrap()
   # The base every native host starts under: the flag, else the remembered
   # preference, else CUA (`keymap_preference.sessionKeymap`).
   let preference = sessionKeymap(cmd.keymap)
@@ -730,6 +1355,15 @@ proc run(cmd: Command): int =
       for c in cmd.clicks:
         clickOn(c)
         capture("click")
+      for st in cmd.steps:
+        if st.startsWith("key:"):
+          pressKey(st[4 .. ^1])
+          capture("key")
+        elif st.startsWith("click:"):
+          clickOn(st[6 .. ^1])
+          capture("click")
+        else:
+          usage("--steps: '" & st & "' is not key:<key> or click:<target>")
       if cmd.factsOut.len > 0: writeFacts(cmd.factsOut)
       if cmd.frameReport.len > 0: writeFrameReport(cmd.frameReport, loadStart)
     finally:
