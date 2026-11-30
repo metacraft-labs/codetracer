@@ -6077,6 +6077,13 @@ story-parity *args:
 test-story-parity-report:
   bash ci/test/story-parity-report-test.sh
 
+# The harness's DOM arm draws the same bytes every time: one story, three
+# times under one ambient fontconfig and once under an opposite one, at 1x and
+# 2x, every capture of a size identical. Builds the stylesheets and the
+# component bundle once (or reuses STORY_PARITY_BUILD_TREE).
+test-story-parity-dom-determinism:
+  bash ci/test/story-parity-dom-determinism-test.sh
+
 # The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
 # concept of the debugger on zgui's retained document, through isonim-zgui.
 #

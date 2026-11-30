@@ -165,11 +165,46 @@ if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && [[ ",$arms," == *",dom,
 elif [[ ",$arms," == *",dom,"* ]]; then
 	echo "==> display: inherited DISPLAY=${DISPLAY:-} (no own Xvfb)"
 fi
-# The environment a DOM capture depends on, so captures that differ between
-# runners can be traced to it (each capture also logs its computed font sizes).
-if [[ ",$arms," == *",dom,"* ]] && command -v fc-match >/dev/null 2>&1; then
-	echo "==> fonts: monospace=$(fc-match monospace 2>/dev/null) sans=$(fc-match sans-serif 2>/dev/null)"
+# The DOM arm's fontconfig: the repository's (tools/story-parity/fonts.conf),
+# never the runner's. Chromium asks fontconfig how to rasterize each face, and
+# a runner's own configuration decided the hinting of every 1x capture (an
+# ephemeral runner with no /etc/fonts hinted fully, a NixOS one slightly). The
+# fonts are the share/fonts of every nix store path on XDG_DATA_DIRS -- the dev
+# shell's closure -- and the cache lives under $out. Only the DOM arm's
+# Electron is given it (dom_env below).
+# Absolute: fontconfig resolves a relative <cachedir> against its own
+# working directory, and the harness's callers pass --out relative to theirs.
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+dom_fontconfig="$out/fontconfig/fonts.conf"
+if [[ ",$arms," == *",dom,"* ]]; then
+	mkdir -p "$out/fontconfig/cache"
+	font_dirs=""
+	IFS=: read -r -a data_dirs <<<"${XDG_DATA_DIRS:-}"
+	for d in "${data_dirs[@]}"; do
+		[[ $d == /nix/store/* && -d $d/fonts ]] || continue
+		[[ $font_dirs == *"<dir>$d/fonts</dir>"* ]] || font_dirs+="<dir>$d/fonts</dir>"
+	done
+	[ -n "$font_dirs" ] || die "no nix store path on XDG_DATA_DIRS has share/fonts (run inside the dev shell)"
+	sed -e "s|<!-- @FONT_DIRS@ -->|$font_dirs|" \
+		-e "s|<!-- @CACHE_DIR@ -->|<cachedir>$out/fontconfig/cache</cachedir>|" \
+		tools/story-parity/fonts.conf >"$dom_fontconfig"
+	# What the DOM arm draws with, so a capture that differs between runners
+	# can be traced to it (each capture also logs its computed font sizes).
+	# `:family=` because fontconfig reads a bare `sans-serif` as family `sans`
+	# at size `serif`, which named an arbitrary face on a runner with no
+	# alias for `sans`.
+	if command -v fc-match >/dev/null 2>&1; then
+		echo "==> fonts: FONTCONFIG_FILE=$dom_fontconfig dirs=$(echo "$font_dirs" | sed 's|</dir><dir>| |g; s|</\?dir>||g')"
+		echo "==> fonts: sans=$(FONTCONFIG_FILE=$dom_fontconfig fc-match :family=sans-serif 2>/dev/null)" \
+			"monospace=$(FONTCONFIG_FILE=$dom_fontconfig fc-match :family=monospace 2>/dev/null)"
+		echo "==> fonts: $(FONTCONFIG_FILE=$dom_fontconfig fc-match -v :family=sans-serif 2>/dev/null |
+			grep -E '^\s+(antialias|hinting|hintstyle|autohint|rgba|lcdfilter|embeddedbitmap):' |
+			sed 's/^\s*//; s/(.*)$//' | tr -s ' \n' ' ')"
+	fi
 fi
+# The environment of the DOM arm's Electron: the repository's fontconfig.
+dom_env=(env "FONTCONFIG_FILE=$dom_fontconfig")
 
 # --- the captures -----------------------------------------------------------
 results="$out/results.jsonl"
@@ -200,7 +235,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 		# other arms chase is what the app draws.
 		assert=()
 		[[ $story == layout/default-debug/* ]] && assert=(--assert app-chrome)
-		if ! node tools/story-parity/capture-dom.mjs --www "$out/www" --story "$story" \
+		if ! "${dom_env[@]}" node tools/story-parity/capture-dom.mjs --www "$out/www" --story "$story" \
 			--title "$title" --width "$w" --height "$h" --scale "$scale" "${assert[@]}" \
 			--out "$dir/dom.png" --regions "$dir/regions.json" >"$dir/dom.log" 2>&1; then
 			echo "   the DOM arm failed (log: $dir/dom.log)" >&2
