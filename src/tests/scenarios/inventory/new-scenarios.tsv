@@ -21,3 +21,4 @@ tour/nim-altitude-mcr.yaml	The same three altitudes on an MCR recording of the p
 wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml	The shipped default (nix-built ct) boots its WebAssembly panes in real Electron: a hermetically linked core (emscripten 4.0.21) once refused the renderer and left every pane empty while every lane built its own core.
 tour/nim-altitude-rr-web.yaml	tour/nim-altitude-rr.yaml in the web deployment (`ct host`, in a browser).
 tour/nim-altitude-mcr-web.yaml	tour/nim-altitude-mcr.yaml in the web deployment (`ct host`, in a browser).
+layout/low-level-code-native-addresses-fit.yaml	A native recording's machine-code addresses, 15 or more digits, fit their column instead of running over the mnemonic.

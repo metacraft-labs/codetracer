@@ -30,6 +30,7 @@ applicable:
   - ../tour/nim-altitude-mcr.yaml
   - ../tour/nim-altitude-rr-web.yaml
   - ../tour/nim-altitude-mcr-web.yaml
+  - ../layout/low-level-code-native-addresses-fit.yaml
   # --- pw2 ---
   - ../command-palette/find-symbol-reopens-palette.yaml
   - ../command-palette/finds-files-and-menu-items.yaml
