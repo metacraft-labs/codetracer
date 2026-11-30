@@ -38,6 +38,10 @@ roles:
       theme: text
       # pw6: how many of Monaco's own editor roots are on the page.
       monaco-editors: int
+      # The panes the WebAssembly core draws (-d:ctWasmPanes), placed in their
+      # pane hosts, and the error its boot recorded ("" when it booted).
+      core-panes: int
+      core-error: text
       # The pointer's shape where it rests (Pointer-Affordances.md §4):
       # default, pointer, text, col-resize, row-resize, grab, grabbing,
       # not-allowed.

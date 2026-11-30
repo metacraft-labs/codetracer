@@ -258,6 +258,8 @@ jobs:
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           # From the test lock, ci/test/siblings/repro.lock: the scenario lane builds
           # its runner and backend from these (ci/test/scenarios.sh).
+          # The scenario runner and its Playwright arm, for "The packaged app
+          # draws its panes with the WebAssembly core".
           test-siblings: DemoVideoScript,DemoVideoScript-Playwright
 
       # NOTE: codetracer-trace-format, codetracer-trace-format-nim,
@@ -618,6 +620,26 @@ jobs:
       # Electron. Every one of those surfaced -- when it surfaced at all -- as
       # a suite-wide timeout an hour into the run, or as a user report weeks
       # after release. See ci/test/css-contrast-guards.sh.
+      - name: The packaged app draws its panes with the WebAssembly core
+        # The shipped default, in real Electron: the nix-built ct (result/)
+        # opens a recording made ahead of time, and its WebAssembly core must
+        # boot in the renderer and place Variables, Call Trace and Event Log.
+        # Every other WebAssembly check builds its own core, so a core linked
+        # by a different emscripten (build-once's hermetic 4.0.21) refused
+        # Electron's renderer, left every pane empty, and passed CI. After the
+        # JS recorder's build: the recording is materialized with it
+        # (scripts/materialize-recording.sh).
+        if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.outcome == 'success' }}
+        run: |
+          nix develop .#devShells.x86_64-linux.default --command bash -c '
+            set -e
+            just scenario-build dvs stage playwright
+            . scripts/lib/own-xvfb.sh
+            trap own_xvfb_stop EXIT
+            own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp
+            CT_BIN="$PWD/result/bin/ct" bash ci/test/scenarios.sh run electron \
+              src/tests/scenarios/wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml'
+
       - name: Stylesheet guards (footer visibility + contrast, build panel contrast)
         run: ./ci/test/css-contrast-guards.sh
         env:

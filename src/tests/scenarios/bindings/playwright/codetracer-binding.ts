@@ -308,6 +308,7 @@ ROLES["tracepoint-editor"].properties.push("shared");
 ROLES["macro-expansion"] = { affordances: [], properties: ["line", "text", "contrast"] };
 ROLES.window.properties.push("theme");
 ROLES.window.properties.push("monaco-editors");
+ROLES.window.properties.push("core-panes", "core-error");
 ROLES["trace-row"].affordances.push("context-click");
 
 // --- the surface: one read of the DOM ------------------------------------------
@@ -2522,6 +2523,12 @@ function readSurfacePw6(root: any): void {
   // Monaco's own editor roots on the page (the shared editor's carry
   // data-ct-shared-editor; with the sharedEditor setting on there are none)
   root.props["monaco-editors"] = document.querySelectorAll(".monaco-editor[role=code]:not([data-ct-shared-editor])").length;
+  // The panes the WebAssembly core draws (-d:ctWasmPanes): each placed in a
+  // pane host, out of the core's hidden staging element (web_core_panels.js
+  // `place`), and the error its boot recorded (`ctwPanelsError`), if any.
+  root.props["core-panes"] = (Array.from(document.querySelectorAll(".ct-web-core-pane")) as HTMLElement[])
+    .filter((p) => !p.closest(".ctw-panes-staging")).length;
+  root.props["core-error"] = String((globalThis as any).ctwPanelsError ?? "");
 
   // a macro call's expansion, drawn under its line in a nested editor
   // (`ui/editor.ensureExpanded`: `.expansion#expanded-<line>`)
