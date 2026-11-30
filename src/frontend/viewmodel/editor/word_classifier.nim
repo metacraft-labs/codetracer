@@ -48,6 +48,10 @@ type
     ## Cluster indices: `first` is the first cluster, `last` one past the end.
     first, last: int
     kind: WordKind
+    nextClass: WordClass
+      ## Monaco's `nextCharClass`: the class of the cluster the scan stopped
+      ## at — the one BEFORE the word for `previousWord`, AFTER it for
+      ## `nextWord` — and whitespace when the scan ran off the line.
 
   LineSpan* = object
     ## Byte columns of one line, `[first, last)`.
@@ -108,19 +112,20 @@ func previousWord(cl: openArray[ClusterClass]; at: int): Option[FoundWord] =
     of wcRegular:
       if kind == wkSeparator:
         return some FoundWord(first: i + 1, last: endOfWord(cl, kind, i + 1),
-                              kind: kind)
+                              kind: kind, nextClass: cl[i].cls)
       kind = wkRegular
     of wcSeparator:
       if kind == wkRegular:
         return some FoundWord(first: i + 1, last: endOfWord(cl, kind, i + 1),
-                              kind: kind)
+                              kind: kind, nextClass: cl[i].cls)
       kind = wkSeparator
     of wcWhitespace:
       if kind != wkNone:
         return some FoundWord(first: i + 1, last: endOfWord(cl, kind, i + 1),
-                              kind: kind)
+                              kind: kind, nextClass: cl[i].cls)
   if kind != wkNone:
-    return some FoundWord(first: 0, last: endOfWord(cl, kind, 0), kind: kind)
+    return some FoundWord(first: 0, last: endOfWord(cl, kind, 0), kind: kind,
+                          nextClass: wcWhitespace)
 
 func nextWord(cl: openArray[ClusterClass]; at: int): Option[FoundWord] =
   var kind = wkNone
@@ -129,20 +134,20 @@ func nextWord(cl: openArray[ClusterClass]; at: int): Option[FoundWord] =
     of wcRegular:
       if kind == wkSeparator:
         return some FoundWord(first: startOfWord(cl, kind, i - 1), last: i,
-                              kind: kind)
+                              kind: kind, nextClass: cl[i].cls)
       kind = wkRegular
     of wcSeparator:
       if kind == wkRegular:
         return some FoundWord(first: startOfWord(cl, kind, i - 1), last: i,
-                              kind: kind)
+                              kind: kind, nextClass: cl[i].cls)
       kind = wkSeparator
     of wcWhitespace:
       if kind != wkNone:
         return some FoundWord(first: startOfWord(cl, kind, i - 1), last: i,
-                              kind: kind)
+                              kind: kind, nextClass: cl[i].cls)
   if kind != wkNone:
     return some FoundWord(first: startOfWord(cl, kind, cl.len - 1),
-                          last: cl.len, kind: kind)
+                          last: cl.len, kind: kind, nextClass: wcWhitespace)
 
 func byteAt(cl: openArray[ClusterClass]; i: int; line: string): int =
   if i >= cl.len: line.len else: cl[i].start
@@ -207,3 +212,33 @@ func wordExtensionAt*(c: WordClassifier; line: string; byteCol: int): LineSpan =
                     last: cl.byteAt(next.get.last, line))
   let here = cl.byteAt(at, line)
   LineSpan(first: here, last: here)
+
+func wordStartLeft*(c: WordClassifier; line: string; byteCol: int): int =
+  ## Where `Ctrl+Left` lands on this line from caret boundary `byteCol`:
+  ## Monaco's `WordOperations.moveWordLeft` with `WordStartFast` (VS Code's
+  ## `cursorWordLeft`) for one cursor — the start of the previous word, a
+  ## single separator before a regular word skipped, so `foo.bar|` goes to
+  ## `foo.|bar` and then to `|foo.bar`. 0 when there is no word before. The
+  ## step onto the previous line is the caller's.
+  let cl = c.clustersOf(line)
+  let at = cl.clusterAtOrBefore(byteCol)
+  var prev = cl.previousWord(at)
+  if prev.isSome and prev.get.kind == wkSeparator and
+     prev.get.last - prev.get.first == 1 and prev.get.nextClass == wcRegular:
+    prev = cl.previousWord(prev.get.first)
+  if prev.isSome: cl.byteAt(prev.get.first, line) else: 0
+
+func wordEndRight*(c: WordClassifier; line: string; byteCol: int): int =
+  ## Where `Ctrl+Right` lands on this line from caret boundary `byteCol`:
+  ## Monaco's `WordOperations.moveWordRight` with `WordEnd` (VS Code's
+  ## `cursorWordEndRight`) — the end of the next word, a single separator
+  ## before a regular word skipped, so `|foo.bar` goes to `foo|.bar` and then
+  ## to `foo.bar|`. The line's end when there is no word after. The step onto
+  ## the next line is the caller's.
+  let cl = c.clustersOf(line)
+  let at = cl.clusterAtOrBefore(byteCol)
+  var next = cl.nextWord(at)
+  if next.isSome and next.get.kind == wkSeparator and
+     next.get.last - next.get.first == 1 and next.get.nextClass == wcRegular:
+    next = cl.nextWord(next.get.last)
+  if next.isSome: cl.byteAt(next.get.last, line) else: line.len

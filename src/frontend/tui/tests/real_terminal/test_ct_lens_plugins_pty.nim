@@ -35,6 +35,7 @@ import nim_libvterm
 import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../../viewmodel/tests/unit/ct_lens_fixture
+import ./screen_tick
 
 const
   Cols = 200
@@ -232,18 +233,9 @@ proc watchRowShown(sess: var TuiTestSession; name: string): bool =
   false
 
 proc tickShown(screen: string): int =
-  ## The stop's tick as the screen shows it, or -1.
-  for marker in ["tick: ", "tick "]:
-    var at = screen.find(marker)
-    while at >= 0:
-      var digits = ""
-      var i = at + marker.len
-      while i < screen.len and screen[i] in Digits:
-        digits.add screen[i]
-        inc i
-      if digits.len > 0: return parseInt(digits)
-      at = screen.find(marker, at + marker.len)
-  -1
+  ## The stop's tick as the screen shows it — the status line's location,
+  ## `…:<line>#<ticks>` (`screen_tick`) — or -1.
+  locationTick(screen)
 
 proc settledTick(sess: var TuiTestSession; ceilingMs = 60_000): int =
   ## The tick of a stop that HOLDS STILL, the same on three reads in a row:
@@ -529,6 +521,7 @@ suite "ct-lens.jump on a real terminal: a mode, and the defences against it":
     let tui = terminalPid()
     check tui > 0
     check kill(Pid(tui), SIGSTOP) == 0
+    check stopTookHold(tui)
     sess.send("\e")
     sleep(200)
     sess.send("\e")
@@ -550,6 +543,9 @@ suite "ct-lens.jump on a real terminal: a mode, and the defences against it":
     check lensPids(home / "components").len == 2
     check sess.openJump()
     check kill(Pid(pid), SIGSTOP) == 0
+    # Stopped before the key is sent: `kill` returns before every thread has
+    # stopped, and the SDK's reader thread could acknowledge `1` first.
+    check stopTookHold(pid)
     sess.send("1")
     check sess.statusHas("`1` went to ct-lens.jump, which did not answer")
     # Then it is stopped and its mode is gone: the keys are the terminal's.

@@ -476,6 +476,12 @@ type
     zones*: seq[ZoneSpec]   ## sorted by `afterLine`
     hiddenBefore*: seq[int]
       ## hiddenBefore[k] = lines hidden by ranges `0 ..< k`
+    rowsOf*: seq[int]
+      ## Soft wrap: rowsOf[line0] display rows of each line (`wrapRowsOf`);
+      ## empty when no line wraps — every line is one row.
+    extraBefore*: seq[int]
+      ## extraBefore[line0]: the extra rows (rows - 1) of the VISIBLE lines
+      ## before `line0`; len lineCount + 1. Empty with `rowsOf`.
 
 func zoneHidden*(hidden: openArray[tuple[first, last: int]];
                  lineCount, afterLine: int): bool =
@@ -496,10 +502,22 @@ func zoneAnchor*(hidden: openArray[tuple[first, last: int]]; afterLine: int): in
 
 proc verticalLayout*(lineCount, lineHeight: int;
                      hidden: seq[tuple[first, last: int]];
-                     zones: openArray[ZoneSpec]): VerticalLayout =
+                     zones: openArray[ZoneSpec];
+                     rowsOf: seq[int] = @[]): VerticalLayout =
+  ## `rowsOf`: soft wrap's display rows per line (empty: one each). A line of
+  ## k rows is k line heights tall; a hidden line takes none.
   result.lineHeight = max(1, lineHeight)
   result.lineCount = max(1, lineCount)
   result.hidden = hidden
+  if rowsOf.len > 0:
+    result.rowsOf = rowsOf
+    result.extraBefore = newSeq[int](result.lineCount + 1)
+    var acc = 0
+    for l0 in 0 ..< result.lineCount:
+      result.extraBefore[l0] = acc
+      if l0 < rowsOf.len and rowsOf[l0] > 1 and not hidden.isHidden(l0):
+        acc += rowsOf[l0] - 1
+    result.extraBefore[result.lineCount] = acc
   result.zones = @[]
   for z in zones:
     var placed = z
@@ -534,10 +552,20 @@ func zonePxBefore*(v: VerticalLayout; line1: int): int =
     if z.afterLine >= 1 and v.hidden.isHidden(z.afterLine - 1): continue
     result += z.heightPx
 
+func rowsOfLine*(v: VerticalLayout; line1: int): int =
+  ## How many display rows 1-based `line1` is drawn on (1 without wrap).
+  let line0 = line1 - 1
+  if line0 >= 0 and line0 < v.rowsOf.len: max(1, v.rowsOf[line0]) else: 1
+
+func extraRowsBefore(v: VerticalLayout; line0: int): int =
+  if v.extraBefore.len == 0: 0
+  else: v.extraBefore[clamp(line0, 0, v.extraBefore.len - 1)]
+
 func topOfLine*(v: VerticalLayout; line1: int): int =
   ## Monaco's `getTopForLineNumber`.
   let line0 = clamp(line1 - 1, 0, v.lineCount - 1)
-  v.visibleIndexOf(line0) * v.lineHeight + v.zonePxBefore(line0 + 1)
+  (v.visibleIndexOf(line0) + v.extraRowsBefore(line0)) * v.lineHeight +
+    v.zonePxBefore(line0 + 1)
 
 func zoneTop*(v: VerticalLayout; zone: ZoneSpec): int =
   ## Where zone `zone` starts: below the line it is drawn after.
@@ -550,7 +578,7 @@ func zoneTop*(v: VerticalLayout; zone: ZoneSpec): int =
       if o.afterLine > 0 or o.id == z.id: break
       px += o.heightPx
     return px
-  result = v.topOfLine(z.afterLine) + v.lineHeight
+  result = v.topOfLine(z.afterLine) + v.lineHeight * v.rowsOfLine(z.afterLine)
   for o in v.zones:
     if o.afterLine != z.afterLine: continue
     if o.id == z.id: break
@@ -558,7 +586,8 @@ func zoneTop*(v: VerticalLayout; zone: ZoneSpec): int =
 
 func contentHeight*(v: VerticalLayout): int =
   let hiddenTotal = if v.hiddenBefore.len > 0: v.hiddenBefore[^1] else: 0
-  result = (v.lineCount - hiddenTotal) * v.lineHeight
+  result = (v.lineCount - hiddenTotal + v.extraRowsBefore(v.lineCount)) *
+           v.lineHeight
   for z in v.zones:
     if z.afterLine >= 1 and v.hidden.isHidden(z.afterLine - 1): continue
     result += z.heightPx
@@ -625,11 +654,14 @@ type
       ## injected one
 
 proc lineSpans*(lineText: string; runs: openArray[TokenRun];
-                deco: LineDecorations): seq[FrameSpan] =
+                deco: LineDecorations;
+                breaks: openArray[int] = []): seq[FrameSpan] =
   ## The line as spans: each token run cut at every inline decoration edge
   ## and at every injection column, with the injected content in place.
-  ## The text spans concatenate to exactly `lineText`.
+  ## The text spans concatenate to exactly `lineText`. `breaks`: soft wrap's
+  ## row starts, so no span crosses a row.
   var cuts: seq[int] = @[0, lineText.len]
+  for b in breaks: cuts.add clamp(b, 0, lineText.len)
   var at = 0
   for r in runs:
     cuts.add at

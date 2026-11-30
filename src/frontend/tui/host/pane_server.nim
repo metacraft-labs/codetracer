@@ -988,6 +988,12 @@ proc runOperation(srv: PaneServer; s: ServerSession; params: JsonNode): JsonNode
               "detail": said}
   if params.hasKey("pane") and params{"pane"}.getStr("") != FrameViewerPane:
     discard s.rt.focusHostedPane(paneParam(params))
+  elif not params.hasKey("pane"):
+    # Sent from the editor's own source window, which names no pane: the
+    # source has the focus, as a press in the terminal's source pane gives
+    # it. A pane focused by an earlier operation kept it, and a step from the
+    # source after a press in the Low Level Code listing went by instruction.
+    discard s.rt.focusHostedPane(paneEditor)
   var outcome: RuntimeOutcome
   var isPaneOp = false
   for (op, _) in PaneOperations:

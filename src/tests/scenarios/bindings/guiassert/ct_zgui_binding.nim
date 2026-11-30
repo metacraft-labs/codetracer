@@ -27,6 +27,17 @@
 ##   by depth), the event log a table under its `tick # kind output` header,
 ##   the Variables pane a tree of `name: value` rows — the vocabulary's rows,
 ##   parsed with the screen oracle's grammar (`pane_grammar`).
+## * the editor's caret is a 2 px `#aeafad` bar the height of its row, before
+##   the column it is at (`.ct-caret`).
+## * the session strip, under the top bar, is a band on `#181818` holding one
+##   tab per open recording: a tab on `#2b2b2b`, the one shown on `#3f3f46`
+##   (`app/zgui_sessions.nim`).
+## * the Low Level Code pane (`app/zgui_low_level.nim`) is a header band —
+##   on `#2d2d30`, on `#094771` while the listing has the keyboard — whose
+##   lines are its statements (an error, `Originating address: 0x…`, what a
+##   step does), over 18 px rows: the execution pointer's `▶` in a 14 px
+##   column, a 136 px offset column, then the instruction; a row the
+##   debugger's line marks on `#264f78`, a source line's row on `#1e1e1e`.
 ##
 ## * Stages: the pack's one implementation (`../../stages/ct_stages.nim`);
 ##   `open-recording` starts `codetracer-zgui` on the recording.
@@ -123,6 +134,18 @@ const
   RowPx = 20                         ## `EditorLinePx`
   GutterPx = 64                      ## `.ct-gutter`
   NumberLeftPx = 28                  ## after the pointer's and the mark's 14 px each
+  CaretInk: Rgb = (174, 175, 173)    ## `.ct-caret`
+  FocusInk: Rgb = (0, 120, 212)      ## `.ct-tab-focused`'s bar
+  SessionsGround: Rgb = (24, 24, 24) ## `.ct-sessions`
+  SessionTabGround: Rgb = (43, 43, 43)      ## `.ct-session-tab`
+  SessionActiveGround: Rgb = (63, 63, 70)   ## `.ct-session-tab-active`
+  LowHeaderGround: Rgb = (45, 45, 48)       ## `.ct-ll-header`
+  LowHeaderFocused: Rgb = (9, 71, 113)      ## `.ct-ll-header-focused`
+  LowActiveGround: Rgb = (38, 79, 120)      ## `.ct-ll-active`
+  LowSourceGround: Rgb = (30, 30, 30)       ## `.ct-ll-source`
+  LowRowPx = 18                             ## `LowLevelRowPx`
+  LowPointerPx = 14                         ## `.ct-ll-ptr`
+  LowOffsetPx = 136                         ## `.ct-ll-offset`
 
 proc rgb(f: Frame; x, y: int): Rgb =
   let i = (y * f.image.width + x) * 3
@@ -169,7 +192,10 @@ proc textRows(ws: seq[Word]): seq[TextRow] =
   ws.sort(proc (a, b: Word): int = cmp(a.y + a.h div 2, b.y + b.h div 2))
   for wd in ws:
     let cy = wd.y + wd.h div 2
-    if result.len > 0 and abs(cy - (result[^1].y0 + result[^1].y1) div 2) <= max(6, wd.h * 6 div 10):
+    # a box the engine drew over two rows (it joins a word to the one
+    # above it now and then: `kind` over `stdout`) is held to a row's
+    # height, so it does not pull the next row into this one
+    if result.len > 0 and abs(cy - (result[^1].y0 + result[^1].y1) div 2) <= max(6, min(wd.h, 20) * 6 div 10):
       result[^1].words.add wd
       result[^1].y0 = min(result[^1].y0, wd.y)
       result[^1].y1 = max(result[^1].y1, wd.y + wd.h)
@@ -190,6 +216,8 @@ type
     label: string
     x0, x1: int
     active: bool
+    focused: bool
+      ## the pane holding the keyboard: its tab carries an accent bar on top
 
   Group = object
     ## One `.ct-tabs` box: its strip's rows, its body, its tabs.
@@ -256,8 +284,17 @@ proc groups(ctx: GuiContext; f: Frame): seq[Group] =
       # strip (37, 37, 38): three levels apart, so told apart exactly
       for t in g.tabs.mitems:
         t.active = near(f.rgb(max(left, t.x0 - 4), y + tall div 2), Ground, 0)
+        var accent = 0
+        for x in t.x0 .. t.x1:
+          if near(f.rgb(x, y), FocusInk, 12): inc accent
+        t.focused = t.active and accent * 2 >= t.x1 - t.x0
       result.add g
     inc y
+
+proc focusedGroup(g: Group): bool =
+  for t in g.tabs:
+    if t.active and t.focused: return true
+  false
 
 proc activeTab(g: Group): string =
   for t in g.tabs:
@@ -315,9 +352,21 @@ proc readEditor(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
   let code = textRows(ctx.words(f, g.left + GutterPx, top, g.right - g.left - GutterPx,
                                 rowCount * RowPx))
   var current = 0
-  var lines: seq[(int, int, string)]       # (number, y, text)
+  var caret = 0
+  var lines: seq[(int, int, string, int, int)]   # (number, y, text, x0, x1)
   for i in 0 ..< rowCount:
     let y = top + i * RowPx
+    # the caret: a column of its ink at least 16 of the row's 20 px tall,
+    # which no glyph of the 13 px code font is
+    if caret == 0 and first > 0:
+      for x in g.left + GutterPx ..< g.right - 1:
+        if not near(f.rgb(x, y + RowPx div 2), CaretInk, 6): continue
+        var tall = 0
+        for yy in y ..< min(y + RowPx, f.image.height):
+          if near(f.rgb(x, yy), CaretInk, 6): inc tall
+        if tall >= 16:
+          caret = first + i
+          break
     var ink = 0
     for x in g.left + 2 ..< g.left + 14:
       for yy in y + 5 ..< y + 15:
@@ -325,24 +374,30 @@ proc readEditor(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
     let number = if first > 0: first + i else: 0
     if ink >= 6 and number > 0: current = number
     var text = ""
+    var x0, x1 = g.left + GutterPx + 2
     for r in code:
       let cy = (r.y0 + r.y1) div 2
-      if cy >= y and cy < y + RowPx: text = r.text
-    if number > 0: lines.add (number, y, text)
+      if cy >= y and cy < y + RowPx:
+        text = r.text
+        x0 = r.x0
+        x1 = r.x1
+    if number > 0: lines.add (number, y, text, x0, x1)
   let ed = node("editor", fl(g.left), fl(top), fl(g.right - g.left), fl(g.bodyBottom - top),
                 %*{"file": file, "active": true, "current-line": current,
+                   "caret-line": caret, "focused": g.focusedGroup,
                    "first-visible": (if lines.len > 0: lines[0][0] else: 0),
                    "last-visible": (if lines.len > 0: lines[^1][0] else: 0)},
                 @[("file", file)])
-  ed.unreadable["caret-line"] = "the zgui window draws no caret in its editor"
-  ed.unreadable["focused"] = "the zgui editor draws no mark of keyboard focus"
+  ed.focused = g.focusedGroup
   t.add(t.root, ed)
-  for (n, y, text) in lines:
+  for (n, y, text, x0, x1) in lines:
     let ln = node("line", fl(g.left), fl(y), fl(g.right - g.left), fl(RowPx),
-                  %*{"number": n, "text": text, "current": n == current},
+                  %*{"number": n, "text": text, "current": n == current,
+                     "caret": n == caret},
                   @[("number", $n)])
     ln.props["$codeLeft"] = %(g.left + GutterPx)
-    ln.unreadable["caret"] = "the zgui window draws no caret in its editor"
+    ln.props["$x0"] = %x0
+    ln.props["$x1"] = %x1
     t.add(ed, ln)
 
 # --- the panes -------------------------------------------------------------------------------
@@ -350,7 +405,7 @@ proc readEditor(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
 proc readCallTrace(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
   let pane = node("call-trace", fl(g.left), fl(g.stripBottom + 1), fl(g.right - g.left),
                   fl(g.bodyBottom - g.stripBottom), %*{"count": 0})
-  pane.unreadable["focused"] = "keyboard focus has no mark of its own on this pane"
+  pane.props["focused"] = %g.focusedGroup
   t.add(t.root, pane)
   var indents: seq[int]
   var calls: seq[(TextRow, string, string)]
@@ -389,10 +444,14 @@ proc readEventLog(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
   ## the text under `output`, read by column.
   let pane = node("event-log", fl(g.left), fl(g.stripBottom + 1), fl(g.right - g.left),
                   fl(g.bodyBottom - g.stripBottom), %*{"count": 0})
-  pane.unreadable["focused"] = "keyboard focus has no mark of its own on this pane"
+  pane.props["focused"] = %g.focusedGroup
   pane.unreadable["total"] = "the zgui event log draws no footer"
   t.add(t.root, pane)
   let rows = ctx.bodyRows(f, g)
+  if getEnv("CT_ZGUI_BINDING_DEBUG").len > 0:
+    # the rows as read, for a reader of a failed run
+    for r in rows:
+      stderr.writeLine "event-log row y", r.y0, "-", r.y1, ": ", r.text
   var outputX, tickX, headerBottom = -1
   for r in rows:
     var o, tk = -1
@@ -407,7 +466,7 @@ proc readEventLog(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
       break
   var n = 0
   for r in rows:
-    if outputX < 0 or r.y0 <= headerBottom: continue
+    if outputX < 0 or (r.y0 + r.y1) div 2 <= headerBottom: continue
     var output = ""
     var tick = -1
     var kind = ""
@@ -431,7 +490,7 @@ proc readEventLog(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
 proc readVariables(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
   let pane = node("variables", fl(g.left), fl(g.stripBottom + 1), fl(g.right - g.left),
                   fl(g.bodyBottom - g.stripBottom), %*{"count": 0})
-  pane.unreadable["focused"] = "keyboard focus has no mark of its own on this pane"
+  pane.props["focused"] = %g.focusedGroup
   t.add(t.root, pane)
   var n = 0
   for r in ctx.bodyRows(f, g):
@@ -444,10 +503,169 @@ proc readVariables(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
     inc n
   pane.props["count"] = %n
 
+# --- the session strip ----------------------------------------------------------------------
+
+proc readSessions(ctx: GuiContext; f: Frame; t: var Tree) =
+  ## The strip under the top bar: its band found by its ground down the
+  ## window's left edge, its tabs as the runs of a tab's ground across a row
+  ## near their top, above their text.
+  var top = -1
+  for y in 0 ..< min(f.image.height - 1, 120):
+    if near(f.rgb(2, y), SessionsGround, 2):
+      var bottom = y
+      while bottom + 1 < f.image.height and near(f.rgb(2, bottom + 1), SessionsGround, 2):
+        inc bottom
+      if bottom - y + 1 >= 20:
+        top = y
+        break
+  if top < 0:
+    let strip = node("session-strip", 0, 0, fl(f.image.width), 0, %*{"count": 0, "active": ""})
+    strip.unreadable["count"] = "no session strip is drawn in the window"
+    t.add(t.root, strip)
+    return
+  let probe = top + 4    # inside a tab, above its text
+  var tabs: seq[(int, int, bool)]
+  var x = 0
+  while x < f.image.width:
+    let c = f.rgb(x, probe)
+    let active = near(c, SessionActiveGround, 2)
+    if active or near(c, SessionTabGround, 2):
+      var e = x
+      while e + 1 < f.image.width and near(f.rgb(e + 1, probe), c, 2): inc e
+      if e - x + 1 >= 16: tabs.add (x, e, active)
+      x = e + 1
+    else: inc x
+  var activeTitle = ""
+  var kids: seq[SurfaceNode]
+  for (a, b, active) in tabs:
+    var title = ""
+    for wd in ctx.words(f, a, top + 2, b - a + 1, 22, psm = 7):
+      if title.len > 0: title.add " "
+      title.add wd.text
+    if active: activeTitle = title
+    let tab = node("session-tab", fl(a), fl(top + 3), fl(b - a + 1), 20,
+                   %*{"title": title, "active": active}, @[("title", title)])
+    tab.props["$x0"] = %(a + 6)
+    tab.props["$x1"] = %(b - 6)
+    kids.add tab
+  let strip = node("session-strip", 0, fl(top), fl(f.image.width), 26,
+                   %*{"count": tabs.len, "active": activeTitle})
+  t.add(t.root, strip)
+  for k in kids: t.add(strip, k)
+
+# --- the Low Level Code pane --------------------------------------------------------------------
+
+proc normalisedAddress(line: string): string =
+  ## The header's load address as OCR read it, its hex digits' look-alikes
+  ## (`O` for `0` and the like) read back as the digits they must be.
+  const Prefix = "Originating address:"
+  let at = line.find(':')
+  if at < 0: return line
+  var hex = line[at + 1 .. ^1].strip.replace(" ", "")
+  if hex.len >= 2 and hex[0] in {'O', 'o', 'Q', 'D'}: hex[0] = '0'
+  var digits = ""
+  for i, ch in hex:
+    if i == 1 and ch in {'x', 'X'}: digits.add 'x'
+    elif i < 2: digits.add ch
+    else:
+      digits.add(case ch
+        of 'O', 'o', 'Q', 'D': '0'
+        of 'l', 'I', 'i', '|': '1'
+        of 'S', 's': '5'
+        of 'Z', 'z': '2'
+        of 'G': '6'
+        else: ch)
+  Prefix & " " & digits
+
+proc readLowLevel(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
+  let top = g.stripBottom + 1
+  let probeX = g.left + 3
+  # the header band, on one of its two grounds
+  let headerColour = f.rgb(probeX, top + 2)
+  let focused = near(headerColour, LowHeaderFocused, 3)
+  var headerBottom = top
+  if focused or near(headerColour, LowHeaderGround, 3):
+    while headerBottom + 1 < g.bodyBottom and near(f.rgb(probeX, headerBottom + 1), headerColour, 3):
+      inc headerBottom
+  var stepping, address, error = ""
+  for r in textRows(ctx.words(f, g.left + 2, top, g.right - g.left - 4, headerBottom - top + 1)):
+    let low = r.text.toLowerAscii
+    if low.startsWith("steps by"): stepping = r.text.strip
+    elif low.startsWith("originating"): address = normalisedAddress(r.text)
+    elif "kept in step" in low or "syncing is off" in low: discard
+    elif error.len == 0: error = r.text.strip
+  let pane = node("low-level-code", fl(g.left), fl(top), fl(g.right - g.left),
+                  fl(g.bodyBottom - top),
+                  %*{"count": 0, "stepping": stepping, "address": address,
+                     "focused": focused, "error": error, "pointer": ""})
+  pane.props["$headerX"] = %((g.left + g.right) div 2)
+  pane.props["$headerY"] = %((top + headerBottom) div 2)
+  pane.unreadable["sync"] = "the zgui listing draws no source-sync control"
+  pane.unreadable["pointer-index"] = "a row's place in the whole listing is not drawn"
+  t.add(t.root, pane)
+  # the rows: read as one block, given to the 18 px rows by height
+  let rowsTop = headerBottom + 1
+  let rowCount = max(0, (g.bodyBottom - rowsTop) div LowRowPx)
+  let textLeft = g.left + LowPointerPx + LowOffsetPx
+  let words = ctx.words(f, g.left + LowPointerPx, rowsTop, g.right - g.left - LowPointerPx - 2,
+                        rowCount * LowRowPx)
+  var count = 0
+  for i in 0 ..< rowCount:
+    let y = rowsTop + i * LowRowPx
+    if y + LowRowPx > g.bodyBottom: break
+    let ground = f.rgb(g.right - 4, y + LowRowPx div 2)
+    let source = near(ground, LowSourceGround, 2)
+    let active = near(ground, LowActiveGround, 3)
+    var ink = 0
+    for x in g.left + 1 ..< g.left + LowPointerPx:
+      for yy in y + 4 ..< y + 14:
+        if near(f.rgb(x, yy), PointerInk, 40): inc ink
+    var offset, text = ""
+    var x0, x1 = -1
+    for wd in words:
+      let cy = wd.y + wd.h div 2
+      if cy < y or cy >= y + LowRowPx: continue
+      if wd.x < textLeft - 4:
+        if offset.len > 0: offset.add " "
+        offset.add wd.text
+      else:
+        if text.len > 0: text.add " "
+        text.add wd.text
+        if x0 < 0: x0 = wd.x
+        x1 = wd.x + wd.w
+    if offset.len == 0 and text.len == 0: continue
+    if source:
+      var number = 0
+      try: number = parseInt(offset.strip)
+      except ValueError: discard
+      let sl = node("source-line", fl(g.left), fl(y), fl(g.right - g.left), fl(LowRowPx),
+                    %*{"number": number, "active": false}, @[("number", $number)])
+      sl.unreadable["active"] = "a source line's row is drawn alike, marked or not"
+      t.add(pane, sl)
+      continue
+    let sp = text.find(' ')
+    let name = if sp < 0: text else: text[0 ..< sp]
+    let args = if sp < 0: "" else: text[sp + 1 .. ^1].strip
+    let n = node("instruction", fl(g.left), fl(y), fl(g.right - g.left), fl(LowRowPx),
+                 %*{"offset": offset, "name": name, "args": args, "active": active,
+                    "executing": ink >= 6},
+                 @[("offset", offset)])
+    n.props["$x0"] = %(if x0 >= 0: x0 else: textLeft)
+    n.props["$x1"] = %(if x1 >= 0: x1 else: textLeft + 6)
+    n.unreadable["source"] = "the zgui listing draws no source column"
+    n.unreadable["focused"] = "the listing's cursor is not drawn apart"
+    if ink >= 6:
+      pane.props["pointer"] = %offset
+      pane.props["$pointerY"] = %(y + LowRowPx div 2)
+    t.add(pane, n)
+    inc count
+  pane.props["count"] = %count
+
 proc readSurface*(ctx: GuiContext; f: Frame): Tree =
   result.root = node("window", 0, 0, fl(f.image.width), fl(f.image.height), %*{"mode": "debug"})
   result.root.visible = true
   result.root.unreadable["title"] = "the window title is not drawn in the window"
+  ctx.readSessions(f, result)
   for g in ctx.groups(f):
     for tab in g.tabs:
       result.add(result.root, node("pane-tab", fl(tab.x0), fl(g.stripTop), fl(tab.x1 - tab.x0),
@@ -459,20 +677,36 @@ proc readSurface*(ctx: GuiContext; f: Frame): Tree =
     elif label.labelIs("Call Trace"): ctx.readCallTrace(f, result, g)
     elif label.labelIs("Event Log"): ctx.readEventLog(f, result, g)
     elif label.labelIs("Variables"): ctx.readVariables(f, result, g)
+    elif label.labelIs("Low Level Code"): ctx.readLowLevel(f, result, g)
 
 proc roles(): JsonNode =
   %*{
     "window": {"properties": ["mode"], "affordances": []},
     "pane-tab": {"properties": ["label", "active"], "affordances": ["click"]},
-    "editor": {"properties": ["file", "active", "current-line", "first-visible", "last-visible"],
+    "editor": {"properties": ["file", "active", "focused", "current-line", "caret-line", "first-visible",
+                             "last-visible"],
                "affordances": ["click", "wheel"]},
-    "line": {"properties": ["number", "text", "current"], "affordances": []},
-    "call-trace": {"properties": ["count"], "affordances": []},
+    # `rows` (a soft-wrapped line's display rows) and `menu-item.checked`
+    # (View > Word Wrap's checkmark) are not read: a continuation row has no
+    # number to anchor it by OCR and a loop control's band is indistinguishable
+    # from it by height, and the checkmark is one glyph tesseract misreads. A
+    # word-wrap scenario is therefore `unsupported` here; the window's own
+    # suites (`test_gpui_word_wrap*.nim`, `test_zgui_word_wrap.nim`) grade it.
+    "line": {"properties": ["number", "text", "current", "caret"], "affordances": ["click"]},
+    "call-trace": {"properties": ["count", "focused"], "affordances": []},
     "call": {"properties": ["name", "arguments", "current", "depth"], "affordances": ["click"]},
-    "event-log": {"properties": ["count"], "affordances": []},
+    "event-log": {"properties": ["count", "focused"], "affordances": []},
     "event": {"properties": ["text", "kind", "current"], "affordances": ["click"]},
-    "variables": {"properties": ["count"], "affordances": []},
-    "variable": {"properties": ["name", "type", "value"], "affordances": []}}
+    "variables": {"properties": ["count", "focused"], "affordances": []},
+    "variable": {"properties": ["name", "type", "value"], "affordances": []},
+    "session-strip": {"properties": ["count", "active"], "affordances": []},
+    "session-tab": {"properties": ["title", "active"], "affordances": ["click"]},
+    "low-level-code": {"properties": ["count", "stepping", "address", "focused", "pointer",
+                                      "error"],
+                       "affordances": ["click", "focusable"]},
+    "instruction": {"properties": ["offset", "name", "args", "active", "executing"],
+                    "affordances": ["click"]},
+    "source-line": {"properties": ["number"], "affordances": []}}
 
 proc ctZguiBinding*(): GuiBinding =
   GuiBinding(
@@ -499,8 +733,27 @@ proc ctZguiBinding*(): GuiBinding =
                              KeyDelivery(frontEnd: feGpui, platform: hostPlatform(),
                                          keyProtocol: kpNative),
                              s.configDir / "keybindings.json")
-      router.resolveChord(operation, ResolverScope(product: pmDebug, replayLoaded: true)),
+      # the scope the window reads keys in: the editor's own when its tab
+      # carries the focus mark, the listing's when its header does
+      var scope = ResolverScope(product: pmDebug, replayLoaded: true)
+      let t = ctx.readSurface(ctx.grab())
+      for n in t.kids(t.root):
+        if n.role == "editor" and n.focused:
+          scope.editorFocused = true
+          scope.editorReadOnly = true
+        elif n.role == "low-level-code" and n.props{"focused"}.getBool:
+          scope.focusedPane = "lowLevelCode"
+      router.resolveChord(operation, scope),
     anchor: proc (ctx: GuiContext; n: SurfaceNode; anchor: string): Option[(int, int)] =
+      if n.role == "low-level-code":
+        case anchor
+        of "header":
+          return some((n.props{"$headerX"}.getInt, n.props{"$headerY"}.getInt))
+        of "pointer":
+          let y = n.props{"$pointerY"}.getInt(-1)
+          if y < 0: return none((int, int))
+          return some((int(n.x) + 200, y))
+        else: return none((int, int))
       let midY = int(n.y + n.h / 2)
       let x0 = n.props{"$x0"}.getInt(-1)
       let x1 = n.props{"$x1"}.getInt(-1)

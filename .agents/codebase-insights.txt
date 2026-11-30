@@ -7458,6 +7458,30 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   status. A call flow at a location with no source position (`<unknown>:-1`,
   where a replay stands after running off the end of the recording) is refused
   before any worker is driven (`replayed_call_flow_refusal`).
+- A flow worker's query that outlives the read timeout is NOT a death: the
+  connection is abandoned and the next query starts a replacement worker at
+  the start of the recording, even in a `without_respawn_after_worker_death`
+  session. The seeks of the walk's first move (`seek_to_first_step`:
+  `location_jump`, then `jump_to_call` to widen or as the fallback) wait on a
+  busy worker (`set_waits_on_busy_motions`, progress-based up to
+  `CODETRACER_REPLAY_QUERY_MAX_SECS`), and so does each `next` of the walk (a
+  step over a long call, such as the Pascal sudoku solver's `SolveSudoku`, cut
+  every walk of `main` short at the same step); a stalled worker (no CPU
+  growth) is still replaced at the timeout. A call flow whose first move still fails is a `FlowUpdate::error`
+  ("could not reach its first step"), never an empty window. On a loaded host
+  (Pascal sudoku, load 72-160) both seeks timed out and `main`'s flow came back
+  as an empty, successful window.
+- The stop loader retries a FAILED pane when a move is reported at the stop it
+  is already at (`ReplayDataStore.stopReported`, bumped by
+  `updateDebuggerPosition`'s same-stop branch), at most once per pane and stop
+  (`retriedFor`): a click on the current call in the call trace is such a
+  move, and leaves `debugger` unchanged.
+- The desktop's DapApi releases a request after 30 s (`DAP_RESPONSE_TIMEOUT_MS`).
+  The ViewModel store's transport (`dap_backend`) resolves such a request with
+  `{"timedOut": true}` (`asyncSendCtRequestMarkingTimeouts`), not the empty body
+  of a refusal; FlowVM records it as `lastCallFlowTimedOut` and the stop loader
+  does not retry that flow at the same stop, because the walk is usually still
+  running and a retry supersedes it.
 - The db-backend test harness's `set_breakpoint` helpers require the breakpoint
   to come back `verified: true`. A fixture anchor that resolves to no code then
   fails as "breakpoint at X:N was not verified" instead of as an empty flow at
@@ -8665,6 +8689,7 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - One scenario on every front-end (`src/tests/scenarios/tour/calc-debugging-session.yaml`, 2026-11-25): keys of page objects differ by flavour, so a portable scenario names rows by what all flavours share. Event rows: the desktop's `text` key is `stdout: 6 * 7 = 42`, the terminal's and the vision bindings' `6 * 7 = 42` (OCR may also drop spaces: `6*7 =42`) — use `event[#n]` (an L4 warning, allowed) or `has-output("<a word>")`. Call rows: `arguments` differs (`(left=2, right=3)` on the desktop, with `=> 5` on the terminal), so pick a call unique by name (`main`) and press it with `anchor: name` (a press on the desktop's row body only selects). Pane tab labels differ too (`EVENT LOG` vs `Event Log`, VS Code's `State`). The GPUI binding reads a variable's lone digit `6` as `8` (Space Mono at the pane's size, plain and stretched alike): check variable names, not single-digit values, on the GPUI flavour.
 - DemoVideoScript's `virtual` mode puts each step's MACHINE time into the virtual timeline (only `--deterministic` drops it); on a loaded host a terminal video was mostly still frames. DemoVideoStudio's `render --step-cap MS` caps what each step shows (first half at its own pace, the rest sped up), for casts and real-time videos alike.
 - VS Code's scenario binding (codetracer-vscode-extension `test/scenarios/codetracer-binding.ts`) reads only the panels in front: `open-recording`'s `panes` used to open them as tabs of one group, so only the last was readable; `layout: split` puts each in its own group. Its settle (three equal surface reads, each descending into every webview) can take minutes at load 150: a portable scenario follows each input with a wait on its effect and sets `settle: false`.
+- zgui sessions, caret, Nim tracing and Low Level Code (2026-11-29): the window keeps its sessions itself (`main.ZguiSession`: engine, source window, the caret it had) over the shell's slots, drawn by `app/zgui_sessions` as a strip under the top bar even for one session; `showSession` swaps the globals and rebuilds the arrangement. The editor's caret is zgui's own (`ZguiLeaves.caret`, set by a press on the code, drawn as `.ct-caret`); a Nim trace (`editor.trace-*`) reads it, runs through `host/native_nim_tracer` (headless: run to its end after the key; window: a 100 ms repeating timer) and opens its recording with `gpui_host.openTabSession` in a new tab. The Low Level Code pane is drawn by `app/zgui_low_level` from `LowLevelCodeVM.displayRows` (not the vocabulary table, which carries no active/executing state a reader can see); `view.generated-c-source` uses `generated_code_presenter.showGeneratedCode` with `gpui/host/trace_nimcache` and must pump callbacks until its `shown` fires; the C listing follows each stop (`followGeneratedC`, the desktop's GCL-D28 rule) because the stop loader asks for no machine code while one is shown; a step while the pane has the keyboard goes by instruction (`instructionStepRequest` + `stepByInstruction`). Headless: never `settle()` inside a key's or press's listener (it runs inside a frame) — `relayout` defers to `settleOwedLayout` after the input.
 - The zgui window (`codetracer-zgui`) runs on DemoVideoScript-GuiAssert's private Xvfb through winit's X11 platform with Mesa's lavapipe (VK_ICD_FILENAMES from CODETRACER_GPUI_RUNTIME_LIB_PATH's `share/vulkan/icd.d/lvp_icd.x86_64.json`, ZGUI_BACKENDS=vulkan, as `just test-zgui` sets them); its window title is `<recording folder> — CodeTracer`. A raw `xdotool key F10` on a bare Xvfb arrived as Alt+F10 (a stuck Alt); GuiAssert's xtest helper delivers it plainly.
 - JS backend copy rules, measured in the generated code (2026-11-23): `x = y` copies unless BOTH sides are no-copy kinds, so assigning ANY string/seq/object into `result`, a field or an existing var copies it, even from a call (`result = importedCall()` too); `let`/`var x = call()` and passing an argument do not copy. A template whose body carries a `##` doc comment is a statement-list expression and is copied at its use site; keep such a template's body one call. To install a freshly built array without the copy, assign through an import (`{.importjs: "#.field = #".}`), as `shared_editor.installIndex`, `wrap.setCarried`/`installBases` and `document_version.installText` do.
 - `EditorState.doc` is a getter over a shared, never-written `DocumentText` ref (`editor_state.nim`); on JS the getter is an import, so `let d = st.doc` is the state's own array and state copies no longer copy the document. `doc=` takes the bytes it is handed without copying: install only a freshly built document. `ChangeSet.apply` is a template on JS (`applySectionsJs`, one pass into `new Array(newLen)`), `operations.lastCommit` lets `derivedFor` skip the prefix/suffix scan by array identity, and the timeline shares the model's document (`drainJournal`). What remains proportional to a 200,000-line document per keystroke is that one copy of its bytes and a few passes over per-LINE arrays.
@@ -8676,5 +8701,196 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - codetracer.yml keeps most of its jobs in reusable workflows of their own (one file per job, named after its job id, `on: workflow_call`), called from a stub job of the same id; ci-verdict's `needs:` and ci/verdict/required-jobs.txt key on that id. A gate that reads a job's steps must read ci/lib/inline-codetracer-workflow.py's output (text) or ci/lib/codetracer_workflow.load() (YAML), not codetracer.yml alone, or it passes vacuously over the moved jobs. Check names of called jobs carry the "<caller job id> / " prefix.
 - `InternalLastCompleteMove` (middleware.nim) answers only the asking pane (`sub.emitRaw`), not the views fan-out; editors ask in `register` AND at the end of `initMonacoForEditor`, so `EditorViewComponent.onCompleteMove` skips a redelivered move whose stop its flow is already for. A component's `sub` in a views-mediator handler is its mediator's `asSubscriber` (`LocalViewSubscriber`); a bare `Subscriber` raises NotImplementedError from `emitRaw`.
 - The shared editor's widget nodes must carry Monaco's `widgetid` attribute (= `getId()`): the scenario binding finds flow value chips as `.contentWidgets [widgetid^='ct-flow-']`; without it every `flow-value` locator resolves to nothing on the shared editor.
-- Electron desktop certificate facts (2026-11-26): the renderer's `vcs.contentId`/`declaredScopes` are answered by the MAIN process over `CODETRACER::content-id`/`declared-scopes` (`-received`, `{id, outcome}` JSON text), computed in a node worker_thread (`index/content_id_service.nim` + `index/content_id_worker.nim`, bundle `content_id_worker.js` shipped beside index.js/server_index.js in both `<prefix>/` and `<prefix>/src/`). `contentIdOverAsync`/`runResumable` replays the whole recipe per git answer (quadratic in git calls over the ls-files listing), so no product host uses it any more: `ct host`'s facade endpoint (`vcs.contentId`/`declaredScopes`) goes through the same service, passing its temp root in the request. A main-process suite that needs the worker points `processWorkerScript`/`newContentIdService(path)` at its own `__filename` and guards its top level with `isMainThread()` (the worker shares process.env via SHARE_ENV). The renderer's `fs.watch` is relayed through main (`index/renderer_fs_watch.nim`, `CODETRACER::fs-watch`/`fs-unwatch`/`fs-watch-event`), so the Electron profile grants `capFilesystemWatch`. Suites replace the renderer's IPC at `desktop_electron.rendererIpc`.
+- Electron desktop certificate facts (2026-11-26): the renderer's `vcs.contentId`/`declaredScopes` are answered by the MAIN process over `CODETRACER::content-id`/`declared-scopes` (`-received`, `{id, outcome}` JSON text), computed in a node worker_thread (`index/content_id_service.nim` + `index/content_id_worker.nim`, bundle `content_id_worker.js` shipped beside index.js/server_index.js in both `<prefix>/` and `<prefix>/src/`). A resumable driver that re-ran the recipe per asynchronous git answer was quadratic in git calls over the ls-files listing, so no host drives the recipe over an asynchronous git (it, `AsyncContentIdHost`, `contentIdOverAsync` and `nodeAsyncContentIdHost` were removed 2026-11-28): `ct host`'s facade endpoint (`vcs.contentId`/`declaredScopes`) goes through the same service, passing its temp root in the request. A main-process suite that needs the worker points `processWorkerScript`/`newContentIdService(path)` at its own `__filename` and guards its top level with `isMainThread()` (the worker shares process.env via SHARE_ENV). The renderer's `fs.watch` is relayed through main (`index/renderer_fs_watch.nim`, `CODETRACER::fs-watch`/`fs-unwatch`/`fs-watch-event`), so the Electron profile grants `capFilesystemWatch`. Suites replace the renderer's IPC at `desktop_electron.rendererIpc`.
 - On the JS backend `parseJson` of bad text throws a JS SyntaxError, which `except CatchableError` re-throws; use a bare `except:`.
+- `src/tests/cli` is two lanes (2026-11-28): `cli-record` (WASM ViewModel job, `just test-cli-record`) and `cli-record-native` (rr job `test-ui-tests-rr`, `just test-cli-record-native`). A CLI suite that requires the native backend -- `findExe("ct-native-replay").len > 0` or the `"CT_CODETRACER_NATIVE_BACKEND_SIBLING"` checkout -- is routed to `cli-record-native` by that text (`_TLF_NATIVE_BACKEND_CLI_RE`); the WASM job has no native backend, ct-native-replay or rr. CLI suites find `ct` at `$CODETRACER_E2E_CT_PATH`, else `$CODETRACER_BUILD_DIR/bin/ct`, else `src/build-debug-repro/bin/ct`; `src/build-debug` is no longer built.
+- Native renderers run the browser's post-layout table fit (2026-11-28): `views/table_fit_plan` turns measured rows into the shared solver's decision and each call box's `max-width` for every front-end; `views/table_fit_dom` measures through the DOM, `views/table_fit_native` through two host hooks (`layoutBoxOf(r, n): Box` in CSS px, `charPxOf(r, n)`), opted into by `attachNativeLayoutPass` (only `zgui/zgui_view_support` defines it). The pass also publishes the measured row advance (`setRowHeightPx`), which sizes `.local-calltrace` (total × advance): without it a native view kept the 24 px default against the browser's measured 25 px. A host must run `runLayoutPasses(scale)` after layout, settle, and run it again (the first pass changes what the second measures), then `refreshScrubbers`. The scrubber's "now" mark is `isonim_calltrace_view.currentCallTracker(vm)` on both the browser and native scrubbers. The same passes give the State pane its fit (`fitNativeState`, attached by `renderStatePanel` itself natively, where the browser's hosts call `attachStateTableOverflow`) and mark cut table cells `data-ct-cut` (`markNativeCutCells`), whose `…` the stylesheet draws as generated content; a native host needs a third hook, `textOfNode`. zgui gives a TEXT NODE a zero-size border box (and inline spans too), and has no text-metrics entry point, so `zgui_view_support.charPxOf` reads the advance as the slope between two same-class blocks that hold only text (e.g. two rows' `.call-text`). Natively the table cells' Part B (cut marks incl. the PLAT-71 middle/number cut, the hover tooltip in the popover overlay, the row detail, the `…` press) is `views/table_overflow_native`, attached by the Call Trace, State and Event Log views themselves through `attachNativeTableOverflow` (the browser's hosts attach `table_overflow_dom`); it needs the host hooks `onNativePointer` (capturing), `afterMs`, `tooltipLayerOf` and `contentBoxOf` (isonim-zgui `contentBox` from 8ba7e12, else the border box). zgui's headless timers run on its virtual clock (`advance`), so the hover clock is told it is due when its timer fires rather than reading wall time.
+- On the JS backend a Nim `int` is range-checked to 32 bits but stored as a JS
+  number. rr ticks pass 2^31 in long recordings (9,276,738,568 at the end of
+  the Pascal sudoku solver's `main`), so `int(node.getBiggestInt)` / `getInt`
+  on a tick raise RangeDefect there. Read an `int` tick with
+  `json_ints.jsonWholeInt` / `wholeInt` (range checks off, as the legacy
+  `jsffi` readers always were), and an `int64`/`uint64` one with
+  `getBiggestInt` directly (FlowVM, the step list, the value origin chain).
+- The story-parity reference frame (`layout/default-debug` in `storybook/stories/lib/surfaces.js`, mirrored for native arms by `stories/story_frames.nim`) must be built from the app's own views wherever the app has one. Its caption bar used to be a hand transcription of the pre-IsoNim `#debug.ct-header` markup. Because `menu_bar.styl` scopes the bar's rules to `#menu > #isonim-debug-controls` / `.isonim-debug-controls`, that copy drew outlined squares and a logo overlapping the first button, and every arm was graded against a window no user sees. The DOM arm now fills `#menu` with `ctMountDebugCaptionBar` (the same views `view/debug-shell` mounts), and `capture-dom.mjs --assert app-chrome` (`tools/story-parity/app-chrome.mjs`) fails the harness if the frame drifts again. Neither those views nor `view/debug-shell` ever let the page reach `load`, because the document stays `interactive`. So the capture waits for DOMContentLoaded plus the mount, not for `load`.
+
+- isonim's reactive API reaches every plugin through `codetracer_embed`
+  (`export signals, computation, owner`), and `codetracer_plugin.nim` filters
+  it with a hand-written `export ... except` list. A proc isonim ADDS to
+  `computation` or `owner` is therefore in plugins' scope until someone names
+  it there and in `plugin_api.PluginDeniedPrimitives`. isonim 86ef4f0 added
+  `createDetachedRoot`, `createEffectWithErrorArm` and `runTop`, and changed
+  `OwnerBase.owned` to `seq[OwnerBase]` (nested roots are now children of
+  their owner, so a plain `createRoot` under a plugin scope is released with
+  it). When an isonim pin moves, diff the exported procs of
+  `isonim/core/{computation,owner}.nim` between the two revisions.
+- The push-triggered workflows on `agents` are Cache push, WebAssembly panes
+  build and zgui; codetracer.yml (vm-unit, the TUI lanes) does not run on
+  `agents` pushes. A compile break against a moved sibling pin shows up first
+  as a red Cache push / WebAssembly panes run, which are often red for other
+  reasons: read their failed log before dismissing them.
+- TUI editor caret (2026-11-29): `paintEditPane` reports `caretRow/caretCol`;
+  `shell.shellScreen` carries it as `ShellScreen.editCaret` (only when the
+  editor has the focus and no overlay covers the cell) and `main.paint`
+  writes it in the frame EPILOGUE as the terminal cursor
+  (`modal_state.editorCaretBytes`: DECSCUSR 5 bar / 1 block). So in Edit mode
+  the cursor no longer rests at the bottom-right barrier cell. Overwrite mode
+  is `EditSession.overwrite` (CUA row `Insert` -> `input.toggle-overwrite`
+  with `editorTextFocus && !editorReadOnly`, bound by the runtime's
+  `pane:editor` table); a typed character first selects the next grapheme
+  (`edit_binding.overwriteSpan`). `restoreUnion` writes DECSCUSR 0.
+- TUI Edit-mode toolbar: `TopBarModel.editSurface`/`editCommands` replace the
+  transport controls and Stop in Edit mode. `app/` may not import
+  `edit_mode_toolbar` (SDK facade boundary: `tui/app/.sdk-consumer`), so the
+  host composes the buttons (`host/edit_toolbar_host.composeEditCommands`,
+  desktopProfile + the Files pane listing) through
+  `TuiApp.editToolbarComposer`, installed by both `main` entry points.
+
+## Nim at three altitudes, and the Nim demo scenarios (2026-11-29)
+- A Nim program's generated C packs several Nim lines and the call they lead to on ONE C line (top-level lets, `nimlf_(N)` markers, the call). LLDB steps by C line, so a step OVER such a line runs the whole call, and the stop that then shows line N is after it. Step into from the entry stop instead (`tour/nim-altitude-*.yaml` step in from line 25, where the macro's counters are set, into `main`). Keep temporaries out of the procedure a demo steps through: the compiler sets up an `echo`'s argument temporaries at the top of the procedure, and a step through it visits the `echo`'s line first.
+- The native backend steps Next AND Step In by source statement (`step_by_source_statement`, codetracer-native-backend `lib_non_windows.inc.rs`): one raw step into from a Nim call's line stopped on the next C line of the same Nim line, before the call, and Step In never entered it (rr and MCR alike, fixed at d27e028c).
+- `ct record` of a Nim program copies the Nim sources the nimcache's `.c.map` files name into the recording's `files/` (`src/ct/trace/nim_sources.nim`): the DWARF names only the generated C, and front-ends that read sources from the recording (terminal, GPUI, zgui) showed "No source for main.nim in this recording". `ct record` hands the recorder the compiled BINARY, not the `.nim`, so the bundling keys on the recording's `nimcache/`, not on the program's extension. The recording itself is made by `db-backend-record`, not `ct`: rebuild that binary (`.#db-backend-record`) to test a change to the recording flow.
+- View Generated C Source shows the C of the CARET's line on every front-end: a scenario puts the caret on the stop's line first. The listing follows the stop at each move (GCL-D28): the desktop's `ui/generated_code.followStopWithGeneratedC`, the terminal and the editors' `tui_session.followStopWithGeneratedC`. On the terminal, opening the Low Level Code pane gives it the focus, and a step key in the focused listing goes by instruction: a scenario clicks the editor before stepping by Nim line. In the editor plugins an operation from the source window names no pane, and the pane server gives the source the focus for it.
+- `Ctrl+K G C` / `Ctrl+K G D` are View Generated C Source / View Disassembly in the shared CUA keymap (CUA-Keymap.md §3.7).
+- The compile-time (VM) traces nimsuggest writes (`traceExpand`, `tracestatic`) record a value only on the step that assigns it, no call arguments and no call for the macro itself; StepValues must carry every visible value (trace-events.md §"The rule"). The variables and call-trace beats of `tour/nim-compile-time-debugging` wait on that codetracer-nim fix. Pass `--nimcache:<dir>` to a hand-run nimsuggest: its default `~/.cache/nim/main_d` is shared by every `main.nim` on the machine.
+- The Electron renderer runs with Node integration, so `process.versions.node` is defined there: `ci/lib/web-core-build.sh` hands the WebAssembly core an undefined `process` (Emscripten 4.0.21's ASSERTIONS-time check refused the renderer and left the desktop's Variables, Call Trace and Event Log empty). `build-once`'s hermetic PATH links the core with the `emcc` `uses:` provisions (4.0.21), not the dev shell's.
+- 2026-11-29 (TUI TOML highlighting): tree-sitter-toml lexes a string's body
+  and a key's dots inside HIDDEN rules, so a `string` node's only visible
+  children are its quotes; the generic `leafFacts` walk colours `"` and `"`
+  and leaves the text plain. `highlighter.tomlByteSpans` walks TOML by node
+  (cursor declared locally, since isonim-tui keeps its cursor API private).
+  Lock files are picked by NAME (`lexical.GrammarFileNames` /
+  `LexerFileNames`): `.lock` is TOML for Cargo/Poetry/uv/PDM, JSON for
+  flake/Composer/Pipfile, and neither for Yarn/Bundler. A mirror copied from
+  another one keeps `isonim-tui/build/grammars/libisonim_tui_grammars.a` as a
+  symlink into the SOURCE mirror's archive, which turns
+  test_tui_build_prerequisites red after a grammar is added; repoint it.
+
+- **The TUI leaves a move in flight instead of reading it to its answer**
+  (`DapStdioBackend.deferMoves`, set by `main.nim` only around `handleToken`,
+  `applyOutcome` and a plugin's relayed move via `TuiSession.startingMoves`).
+  `DeferredMoveCommands` = the step commands + `ct/timeline-seek` +
+  `ct/goto-ticks`: every one is answered move → `stopped` → `ct/complete-move`
+  → response, so the RESPONSE is the landing and its events are already queued.
+  The loop selects on the engine's stdout only while a move is in flight
+  (`moveWakeFds`; outside a move an unsolicited event would make the wait spin),
+  lands it at the top of every turn (`landIfDone` → `TuiSession.landMove`), and
+  HOLDS every key typed meanwhile (replayed in order after the stop is drawn,
+  with its original read stamp). Exceptions: `Esc` is counted for the recovery
+  chord when pressed (`rt.escapeCounted` stops the replay counting it again),
+  `Ctrl+c` drops the held keys (twice: quits without waiting), non-key events
+  run. Any synchronous request sent while a move is in flight reads past the
+  move's answer, and `noteMoveAnswer` keeps it, so a landing is never lost; a
+  `refresh` during a move would wait for it, which is why the loop guards its
+  refreshes with `session.moving`. `stepByInstruction`, `gotoTick` and the
+  startup seek use the RAW channel and stay synchronous by design.
+- **The TUI also leaves `ct/load-flow` in flight on every interactive session**
+  (`DapStdioBackend.deferredRequests`, `TuiSession.deferSlowAnswers`): measured
+  2026-11-26 it was 1.6–8 s of every step's 2–8 s on a mid-size Python
+  recording at load ~150. `FlowVM.requestWindow` already takes the async
+  shape (event, then acknowledgement; a newer request supersedes), and the loop
+  redraws the editor when the answer lands (`drawDeferredAnswers` →
+  `buildSourceModel`, no requests). A replayed journal waits for every deferred
+  answer before its last frame (`finishDeferred`), so `--replay-keys` screens
+  are unchanged. Two things keep scripts that wait for a drawn stop right:
+  the FIRST stop of a session still waits for its flow (deferral is switched on
+  after the opening refresh — `test_real_source_pane`'s wheel case compares a
+  frame taken right after the open with one taken later, and went red when the
+  flow arrived between them), and the top bar's badge reads PAUSED only once no
+  answer is owed (`answersOwed`), which is what the scenario bindings'
+  `replay-idle` waits for.
+- **`DapReadBound.onWait`** runs about every 50 ms while a bounded read sees
+  nothing: the TUI uses it during the open's handshake to reflow on SIGWINCH
+  and count seconds on the status line. It must not read the DAP channel or the
+  interrupt fd.
+- **A landed stop's panes are prefetched, then drawn from kept answers**
+  (`DapStdioBackend.prefetching` / `stopAnswers`, `TuiSession.askForStop` →
+  `finishLanding`). While prefetching, EVERY non-move request is left in
+  flight — a raw `sendDapRequest` caller gets `{"success": false, "prefetched":
+  true}` at once (what it builds is thrown away), a ViewModel gets a pending
+  future — and each answer is kept by `command & "\0" & $args`. `refresh` then
+  runs normally and every request with the same arguments is answered from the
+  kept table with no round trip; one with other arguments is a real request.
+  `LateAnswers` (`ct/load-flow`) is asked with the stop but not waited for.
+  The kept table is dropped after the stop is drawn, so it can never answer a
+  later stop. `askForStop` must ask exactly what `refresh` asks: today that is
+  `pumpMove` (its event handlers ask for the call-trace section and the event
+  log window), `stackBody`, and the stop loader (`loadStopPanes`).
+- **The open is a state machine** (`headless_session.OpeningDebugSession`,
+  `native_host.beginOpenLocalTrace`, `tui_session.beginOpenTuiSession`): the
+  TUI drives it from a loop over `driver.nextEvent(50)`, with the engine's fd in
+  `extraWakeFds`; the blocking `newHeadlessDebugSession` and it share
+  `adoptHandshake`, the session builder. Its stall clock is
+  `bound.timeoutMs` of silence measured by the loop (`stalledError` builds
+  the same exception a timed-out read raises).
+
+## Desktop scenario lane findings (2026-11-29)
+
+- The WebAssembly panes (the default since the wasm-panes flip) draw the
+  Event Log from the core; its footer's row field is written by the host
+  (`web_core/web_core_decorations.decorateEventLog`, from the core's
+  `eventLogFooterStart`), not by the view's `createEffect`, which only the
+  `nim js` panes run. Any `when defined(js)` half of a view needs a
+  counterpart in `web_core_decorations` (and an export in `web_core.nim`,
+  `web_core_host.js` and `ci/lib/web-core-build.sh`'s export list).
+- `just build-once`'s `frontend-wasm-panes` action gets the Emscripten repro
+  provisions for `"emcc >=0"` (4.0.21 on 2026-11-29), not the dev shell's
+  4.0.12; its loader throws "not compiled for this environment" in the
+  Node-integrated renderer and every wasm pane is blank. Rebuild
+  `src/build-debug-repro/wasm-panes` with the dev shell's `emcc`
+  (`CT_WEB_CORE_RELEASE=1 bash ci/lib/web-core-build.sh <dir>`) to run the
+  desktop from a local build.
+- The Nim fork pinned since 2026-11-28 (4fda9ccd) maps a macro call's code
+  only to `expanded.nim`; the call's own line has none in the `.c.map`. The
+  native replay resolves a breakpoint on it through the macro sourcemap's
+  `expandedEntries` (codetracer-native-backend 7411b00b), and with the call's
+  expansion open a step goes through the expansion's statements.
+- A shared editor in another's view zone (the tracepoint's expression field)
+  must not have its presses handled by the outer editor too: ownership is
+  read from the event's `composedPath()`, because the inner editor redraws
+  its lines on the press and detaches the pressed span before the event
+  bubbles to the outer root.
+- `CT_SCENARIO_APP_LOG=<file>` makes the Playwright binding append the main
+  process's output and the renderer's console to a file; it is the quickest
+  way to see why a desktop scenario's press did nothing.
+
+
+## VS Code: Low Level Code panel and Nim tracing (2026-11-29)
+- The VS Code panels mirror only the ViewModels `sync/synced_signals.syncedSignalsOf` walks; `lowLevelCode` was missing, so a webview had no listing to draw. The primary's `LowLevelCodeVM.shown` is set by the host (`vscode_host.setLowLevelShown`, from the extension when its Low Level Code webview opens/closes), not by the panel: the mirror's own stop loader never asks anything.
+- The generated-C follower (GCL-D28: the listing re-shown at each Nim stop) lives per front-end: desktop `ui/generated_code.followStopWithGeneratedC`, VS Code `vscode_host.followStopWithGeneratedC`. The VS Code host reads recording files through Node's fs (the path, else `<trace>/files/<path>`), not the DAP `source` request.
+- VS Code steps by instruction only through the extension's own commands (`ct-vscode.stepOverInstruction` …, bound to F10/F11/Shift+F10 when `activeWebviewPanelId == 'codetracer.lowLevelCode'`): `workbench.action.debug.stepOver` sends DAP `next` with a granularity only while VS Code's own Disassembly view is focused. The replay's `capabilities` event (sent before every stop) reaches the host's store through the adapter tracker, so `supportsSteppingGranularity` is known without the initialize response.
+- The extension traces Nim compile-time code itself (`src/nimTrace.ts`: nimsuggest `--v3 --stdin`), with the query and the reading of its answer from the shared `NimTracingVM` through `ctHostNimTraceBegin/Settle`.
+
+## The TUI has no session header (2026-11-29)
+- The user removed the `[ct] | trace: … | tick: … [PAUSED]` strip from the top bar's right end (no other front-end has it; CodeTracer-TUI §3.3.1 now records the removal). `views/header.nim` keeps only the cell-width rule (`textCells` / `fitCells`) because ~45 views import it; `HeaderModel`, `ExecutionStatus`, `TuiApp.replayStatus` and `runtime.statusWhileMoving` are gone. Older insights above that mention the badge, `[PAUSED]` or the header tick describe the removed strip.
+- What the desktop shows is drawn where it draws it, on the status line (`views/status_bar`): `stable: <operation>` while a move is in flight (`TuiApp.busyOperation`, set by `main.nim`'s `moveStarting` from `runtime.operationWhileMoving`, cleared when the stop is drawn) and the location `<path>:<line>#<tick>` at the row's right end (`app.location & "#" & $app.tick`, Debug mode only). It yields to the note, which keeps every word: directories first, then the whole location (`locationCells`). A narrow row (or one carrying a long note) therefore shows no tick: pty suites that need it after a resize restore the width first.
+- Pty suites read the tick through `tests/real_terminal/screen_tick.locationTick` (last `:<line>#<tick>` on a row or screen). The recording's last tick is no longer on screen: read the opening note's `extent <a>..<b>` (`tui_session.describe`) instead.
+- The terminal scenario binding's `replay-idle` = a status-line location, no `stable: ` and `screenQuiet` — the desktop binding's `!busy && .location-path`. `ct_tui_screen.readTopBar` reads the session tabs to the row's end and the active one by its bold cells; one session draws no tab (count 1 from the `+`, `active` unreadable).
+- Under `ct host` the browser page's session is a MIRROR of the server's (`sync/mirror_session.createHostedPageMirror`): its backend is inert and its role a collaborator's, so nothing on the page asks the replay through `store.backend`. A pane whose state the page produces (the Low Level Code pane: `mirror_session.HostedPageOwnedSignals`, so the server's snapshots do not replace it) is the page's alone: its requests take `store.directBackend` (the page's connection, `navigationBackend`), and its per-stop load runs in a page-side `direct` stop loader (`MirrorSession.useDirectBackend`, `stop_loader.MirrorLoadedPanes`). A pane that works in Electron and stays empty in the browser is usually a request sent over the mirror's inert backend.
+- Editor page size: `EditingDocument.viewportRows` is set when a document is OPENED (`openFile(..., viewportHeight)`, default 20) and is the page height the `page-up`/`page-down` motions use. The terminal runtime now overwrites it with `sourcePaneRows()` before every editor operation (`runEditorOperation`), and after a page operation (`editing_core.PageOperations`) scrolls the buffer's view by the caret's line delta (`editing_core.pagedViewportTop`) before the minimal `followCaret`. A front-end that pages its own view (GPUI's edit arm) must do the same or its page height goes stale on a resize.
+- `EditorState.monacoMotions` (installed by `editing_core.installBaseDefaults`, true only for the CUA base) switches three Monaco conventions in the collapsing `move-` form (`operations.applyMotionForm`, `verticalLogical`, `pageMove`): vertical moves past the first/last line land at its start/end keeping the goal; `move-char-left/right` with a selection collapse to its start/end; `move-line/page-up/down` with a selection start from its start/end. States built with `initEditorState` directly have it false, so the vocabulary suites keep the plain semantics.
+- CUA `Ctrl+Left`/`Ctrl+Right` are `word-start-left`/`word-end-right` (Monaco's `cursorWordLeft` WordStartFast / `cursorWordEndRight` WordEnd, ported in `word_classifier.wordStartLeft/wordEndRight` via `FoundWord.nextClass`), not `group-left/right` (runs of one category, which stop after a space run; Vim's `w`/`b` still use them). `test_plat70g_word_oracle` checks them against the real Monaco from `node_modules/monaco-editor` (set `CT_MONACO_DIR` in a mirror without node_modules).
+- TUI tab strip roles (since 2026-11-30): the focused pane's strip is an UNFOCUSED strip (`srTabBar` ground, `srTabInactive` tabs); only its active tab changes, `srTabActiveFocused` = ui/surface/primary/tertiary-hover (#414141 / #999180) vs the unfocused `srTabActive` tertiary (#333333 / #b5ae9f). `srTabBarFocused` was removed. `roles.nim` asserts at build time: inactive tabs share the strip ground, floor vs the strip, label 4.5:1, tint direction. A Tier-2 test that must find the focused strip has to look for the active tab's #414141 (Dark), not a strip ground. The GPUI window's `chrome.tabStyle` still uses the old focus-colour strip.
+- 2026-11-29 (soft word wrap): every front end reads ONE value,
+  `viewmodels/word_wrap_setting` (the `editor:` block's `wordWrap`,
+  `wordWrapColumn`, `wordWrapPersistence`; a per-file toggle; the remembered
+  `<state root>/word-wrap`). Rows come from `editor/wrap.wrapLine` with
+  `breakAtWords` (`wrapRowsOf`), the same rows the core's display motions use.
+  Up/Down become `display-line-*` inside `editing_keymap.applyResolution` when
+  `WrapSettings.displayVertical` is set, which `editing_core.keySettings` does
+  for non-modal bases only (Vim/Kakoune `j`/`k` stay logical). The desktop's
+  shared editor draws one `.view-line[data-line][data-row]` per display row;
+  `xOfByteCol` measures on the row that draws the byte (pass `row` for a
+  row's END, which is the next row's start byte). In Nim's JS backend,
+  `{.emit: [nimString, " = String(x);"]}` leaves the Nim `string` unusable —
+  emit into a `cstring` and convert with `$`.
+- Desktop/browser command palette highlighting (2026-11-30): fuzzysort's
+  `_indexes` for a MULTI-WORD query (`:Toggle Word Wrap`) come word by word,
+  so they are neither ascending nor distinct. Walking them as ascending
+  (`target[last ..< idx]`) raised a RangeDefect on every keystroke after a
+  space; `viewmodels/fuzzy_marks.markMatches` sorts and de-duplicates them.
+  A Nim exception's `message`/`trace` in a page arrive as char-code arrays:
+  decode them with `String.fromCharCode` (or a `chr()` map) to read the stack.
+- Browser build's wrap runs in a real tab in ci/test/word-wrap-in-browser.sh
+  (`just test-word-wrap-in-browser`); the /noir page's editor is Monaco, so
+  "wraps" is read from `getTopForLineNumber` deltas, not the option alone.

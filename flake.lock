@@ -1301,11 +1301,11 @@
     "codetracer-native-backend": {
       "flake": false,
       "locked": {
-        "lastModified": 1795493427,
-        "narHash": "sha256-coZ7iKQ99zlcn1Bt5+EFMfADfQrPGKTiUWp/R6s8PNI=",
+        "lastModified": 1795957794,
+        "narHash": "sha256-Mhx+QLvmPB89DIIv+sfmwFr3XGGjrK5ymIz53uIGHDg=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-backend",
-        "rev": "367e7164f43453513681807eeadb8797b6d5bcde",
+        "rev": "7411b00bc0dff57b359e60bce9d71e03df83d815",
         "type": "github"
       },
       "original": {
@@ -1346,11 +1346,11 @@
         "pre-commit-hooks": "pre-commit-hooks_2"
       },
       "locked": {
-        "lastModified": 1794625697,
-        "narHash": "sha256-Vym9v+fLEQjTXmIp62gr/3uTdobSvGFCnjHJQZIP9z4=",
+        "lastModified": 1795646114,
+        "narHash": "sha256-fq67H0Divxe90chFl5dpqcc91EL0L4pzLXr4m9Dacaw=",
         "owner": "metacraft-labs",
         "repo": "codetracer-python-recorder",
-        "rev": "e8c0672b0dec3e717ffe9f6ad46d0cf96381b157",
+        "rev": "af832ca8aed137cd1c006b8cdebcd88f56117d62",
         "type": "github"
       },
       "original": {
@@ -1433,23 +1433,6 @@
         "owner": "metacraft-labs",
         "ref": "dev",
         "repo": "codetracer",
-        "type": "github"
-      }
-    },
-    "codetracer-src_2": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1793166580,
-        "narHash": "sha256-zoUpXtJicwLQjvG/CiGlFkC6BucIOsV7OKpOFflXTuA=",
-        "owner": "metacraft-labs",
-        "repo": "codetracer",
-        "rev": "008950fa91fdd68a44f77f9c454eff5b7bf139fa",
-        "type": "github"
-      },
-      "original": {
-        "owner": "metacraft-labs",
-        "repo": "codetracer",
-        "rev": "008950fa91fdd68a44f77f9c454eff5b7bf139fa",
         "type": "github"
       }
     },
@@ -1602,12 +1585,15 @@
           "codetracer-toolchains",
           "nixpkgs"
         ],
-        "pre-commit-hooks": "pre-commit-hooks_16"
+        "pre-commit-hooks": "pre-commit-hooks_16",
+        "standard-hooks-src": "standard-hooks-src_2"
       },
       "locked": {
+        "lastModified": 1795870100,
+        "narHash": "sha256-Omt+RBjr8d3tVWgMzuViRi6P+T6rqkt/80VGjwWEwvQ=",
         "owner": "metacraft-labs",
         "repo": "codetracer-trace-format-nim",
-        "rev": "808ffdb4507634c3aba0661d96cbc353420ed856",
+        "rev": "4fc50473f0482579959bc60232e8dfbae0b59f86",
         "type": "github"
       },
       "original": {
@@ -1620,11 +1606,11 @@
     "codetracer-visual-replay": {
       "flake": false,
       "locked": {
-        "lastModified": 1795485093,
-        "narHash": "sha256-Nw2rEhQ50xeHg7sJKz3sfSCjgE7C5LLc2Zm2EQRV7Wg=",
+        "lastModified": 1795867393,
+        "narHash": "sha256-Y+HEh9HQnKsBstBbWXNUyd0kumQjlsCidD09Tn8+Ieg=",
         "owner": "metacraft-labs",
         "repo": "codetracer-visual-replay",
-        "rev": "360a8131ec9fc81d0ebd1cdbd1743238218346af",
+        "rev": "cdbcf293486b53d1e2a89bc6ae0f0a3b73080342",
         "type": "github"
       },
       "original": {
@@ -2045,23 +2031,6 @@
         "owner": "metacraft-labs",
         "repo": "codetracer-trace-format-nim",
         "rev": "bc7c5d256d0a4b1246f9a9bbb51a83071d3d8e26",
-        "type": "github"
-      }
-    },
-    "ct-trace-format-src_2": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1793164606,
-        "narHash": "sha256-xEqzwMISwpA/JwzhSKK+TRU67Dj/F7Z8rSwOoYj/Cv4=",
-        "owner": "metacraft-labs",
-        "repo": "codetracer-trace-format-nim",
-        "rev": "31be9a10007c007af429951616c13bc275587c76",
-        "type": "github"
-      },
-      "original": {
-        "owner": "metacraft-labs",
-        "repo": "codetracer-trace-format-nim",
-        "rev": "31be9a10007c007af429951616c13bc275587c76",
         "type": "github"
       }
     },
@@ -7386,11 +7355,11 @@
     "io-mon": {
       "flake": false,
       "locked": {
-        "lastModified": 1795474122,
-        "narHash": "sha256-aiIUljMFLYTTGeuXbBDSNunqBgB5u/siGdgwjf3fnfU=",
+        "lastModified": 1795614547,
+        "narHash": "sha256-yKPDv3YuTqtNgj3RPRZ65AUohjsiZGyBHHJ36J+BkLE=",
         "owner": "metacraft-labs",
         "repo": "io-mon",
-        "rev": "1365943692eedfb0699ce90e59c4602d90317561",
+        "rev": "1c1aa6783ff56eb46161b5c30ebc91b430e17200",
         "type": "github"
       },
       "original": {
@@ -7420,28 +7389,28 @@
     "io-mon-src_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1795474122,
-        "narHash": "sha256-aiIUljMFLYTTGeuXbBDSNunqBgB5u/siGdgwjf3fnfU=",
+        "lastModified": 1795614547,
+        "narHash": "sha256-yKPDv3YuTqtNgj3RPRZ65AUohjsiZGyBHHJ36J+BkLE=",
         "owner": "metacraft-labs",
         "repo": "io-mon",
-        "rev": "1365943692eedfb0699ce90e59c4602d90317561",
+        "rev": "1c1aa6783ff56eb46161b5c30ebc91b430e17200",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "io-mon",
-        "rev": "1365943692eedfb0699ce90e59c4602d90317561",
+        "rev": "1c1aa6783ff56eb46161b5c30ebc91b430e17200",
         "type": "github"
       }
     },
     "isonim": {
       "flake": false,
       "locked": {
-        "lastModified": 1795334570,
-        "narHash": "sha256-4kSraJJH+WolgUVGzr5z41vyQyudcXK/O6CFb3CaTqs=",
+        "lastModified": 1795774072,
+        "narHash": "sha256-5f82rFM6cfs435VLOANfGwjxLWzrr2OO/KhO/2K1Fcs=",
         "owner": "metacraft-labs",
         "repo": "isonim",
-        "rev": "d906e7ce3bad73a587d3fe718364ab063f21fe16",
+        "rev": "81a3065e5c02a6369a330244dd56877afd4f7488",
         "type": "github"
       },
       "original": {
@@ -7454,11 +7423,11 @@
     "isonim-gpui": {
       "flake": false,
       "locked": {
-        "lastModified": 1795596921,
-        "narHash": "sha256-L+bNm4m70/0YXSvDU9kvOJHVOYM+JVwDyx9NjHxLEMg=",
+        "lastModified": 1795765216,
+        "narHash": "sha256-ymBtwSZLVsCLoA/5tttGTOifM/vfXAy14j1zjEVb76c=",
         "owner": "metacraft-labs",
         "repo": "isonim-gpui",
-        "rev": "29c6c6a2ce74f0f75f8ad37a0aee07f11888474d",
+        "rev": "48836f802fe3f777e06ceccd29408ede2f913a3e",
         "type": "github"
       },
       "original": {
@@ -7667,6 +7636,38 @@
         "type": "github"
       }
     },
+    "metacraft-github-actions": {
+      "locked": {
+        "lastModified": 1795530215,
+        "narHash": "sha256-2sYQ+o956LO5U8YEhkgXxIqO6Zf3NjGjYP8Oc6zXI+s=",
+        "owner": "metacraft-labs",
+        "repo": "metacraft-github-actions",
+        "rev": "9916d9ff9eda6da7b5559e21864a379be4269c1c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "ref": "dev",
+        "repo": "metacraft-github-actions",
+        "type": "github"
+      }
+    },
+    "metacraft-github-actions_2": {
+      "locked": {
+        "lastModified": 1795796605,
+        "narHash": "sha256-u63XVlVobdS13H7N8LoYnwg+Wfa6Rl/zAlo9U2SSdy8=",
+        "owner": "metacraft-labs",
+        "repo": "metacraft-github-actions",
+        "rev": "648b34cb917967a71048b7486f5f1ed0a2726dd6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "ref": "dev",
+        "repo": "metacraft-github-actions",
+        "type": "github"
+      }
+    },
     "microvm": {
       "inputs": {
         "nixpkgs": [
@@ -7771,7 +7772,10 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "spectrum": "spectrum_5"
+        "spectrum": [
+          "wazero",
+          "codetracer-trace-format-nim"
+        ]
       },
       "locked": {
         "lastModified": 1773018425,
@@ -7790,11 +7794,11 @@
     "nim-acp": {
       "flake": false,
       "locked": {
-        "lastModified": 1795298307,
-        "narHash": "sha256-PW+ICQTwKc9bovfAkdyTuZ9sYvUjZz6KXLst5BY4p5w=",
+        "lastModified": 1795745277,
+        "narHash": "sha256-3xFha6eRgyK6a7xAQ1AeA3hC90JVU4WHH5QNPs/UeOc=",
         "owner": "metacraft-labs",
         "repo": "nim-acp",
-        "rev": "592dd505eaea250276d30a6ffb1723c3384c1608",
+        "rev": "3db29e580cf8d25b3b639d52d53eb1564f813d6f",
         "type": "github"
       },
       "original": {
@@ -7807,11 +7811,11 @@
     "nim-agent-harbor": {
       "flake": false,
       "locked": {
-        "lastModified": 1794513142,
-        "narHash": "sha256-VKdsUWMFPyCoCQE1UnfQXTYFNuPe82Gq6Ge+Pf/vLE0=",
+        "lastModified": 1795954800,
+        "narHash": "sha256-raPojJfEhL9x7C5f++yXSoUWNQSt7e/k8Ic1gRS4vdI=",
         "owner": "metacraft-labs",
         "repo": "nim-agent-harbor",
-        "rev": "9694f6b41be21315243df1b19cabd02c5f271d7d",
+        "rev": "1317b6d79e5f4e57a184b2ecf51ecb838eba9cd1",
         "type": "github"
       },
       "original": {
@@ -7824,17 +7828,34 @@
     "nim-agents": {
       "flake": false,
       "locked": {
-        "lastModified": 1795701811,
-        "narHash": "sha256-MnstvaBikEb5vaFrGikJQZTnhAotAFLVA/CJjcUcgFY=",
+        "lastModified": 1795987065,
+        "narHash": "sha256-gKjkSUBxM2L/AysvUvbwg4DF7tygiHv442oXt/ML23w=",
         "owner": "metacraft-labs",
         "repo": "nim-agents",
-        "rev": "8f07866b0c8207ca98bf99cbd8bd3f3af1dfdf13",
+        "rev": "da557cf61624fea6bff55bdbac688ca60b64cdba",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "ref": "agents",
         "repo": "nim-agents",
+        "type": "github"
+      }
+    },
+    "nim-agents-isonim-viewmodels": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795628237,
+        "narHash": "sha256-mTM8kUBoIxMjeh2pzVQA8IiehMqkFCOwJJKG2Wgdhk4=",
+        "owner": "metacraft-labs",
+        "repo": "nim-agents-isonim-viewmodels",
+        "rev": "79efa0944e6d40bbd17c6d11090b5fb60c269f33",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "ref": "agents",
+        "repo": "nim-agents-isonim-viewmodels",
         "type": "github"
       }
     },
@@ -7875,34 +7896,34 @@
     "nim-cli-spec": {
       "flake": false,
       "locked": {
-        "lastModified": 1795509363,
-        "narHash": "sha256-3/XxB8gACGgcJ9YP6HeA3mwwOl7R/b+rxUpvYjsIStQ=",
+        "lastModified": 1795609552,
+        "narHash": "sha256-Bwe3TE5ksiL744Qd0sAwzLnK6EHJr+/EAYf4+dDiV1o=",
         "owner": "metacraft-labs",
         "repo": "nim-cli-spec",
-        "rev": "6e0b4e78d96c4118103f2be571e1edd6ff0c938d",
+        "rev": "dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "nim-cli-spec",
-        "rev": "6e0b4e78d96c4118103f2be571e1edd6ff0c938d",
+        "rev": "dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c",
         "type": "github"
       }
     },
     "nim-cli-spec-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1795509363,
-        "narHash": "sha256-3/XxB8gACGgcJ9YP6HeA3mwwOl7R/b+rxUpvYjsIStQ=",
+        "lastModified": 1795609552,
+        "narHash": "sha256-Bwe3TE5ksiL744Qd0sAwzLnK6EHJr+/EAYf4+dDiV1o=",
         "owner": "metacraft-labs",
         "repo": "nim-cli-spec",
-        "rev": "6e0b4e78d96c4118103f2be571e1edd6ff0c938d",
+        "rev": "dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "nim-cli-spec",
-        "rev": "6e0b4e78d96c4118103f2be571e1edd6ff0c938d",
+        "rev": "dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c",
         "type": "github"
       }
     },
@@ -7977,11 +7998,11 @@
     "nim-everywhere": {
       "flake": false,
       "locked": {
-        "lastModified": 1794516127,
-        "narHash": "sha256-NrebTmRaFh6yU3WJ64w9oIFEjIGW5HAH0H6nnDB65lI=",
+        "lastModified": 1795801919,
+        "narHash": "sha256-u89HUBb8djCOsNJUR3jrXzUc0x/HMgZ27uWFPlwha28=",
         "owner": "metacraft-labs",
         "repo": "nim-everywhere",
-        "rev": "2f5b67a5dafd96ca5d57c9270fc3c2da2c5f2b0b",
+        "rev": "345c002480e725062cae081999e85e06cc1ade3e",
         "type": "github"
       },
       "original": {
@@ -8012,17 +8033,17 @@
     "nim-fork-src_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1795521632,
-        "narHash": "sha256-/q2MjuaKPi6ANRrXiXFB0A3b7Q34PuHTH84tuI9j1PA=",
+        "lastModified": 1795845474,
+        "narHash": "sha256-1biEfiiEgAH6bi9s+sXg756WmQfP1f55bSITujIwQn0=",
         "ref": "codetracer",
-        "rev": "0d9a9dcf2b88c30a69ede9978481e23d2c89ce87",
-        "revCount": 23192,
+        "rev": "4fda9ccd07644eec855b3e645343b2a23a05c27b",
+        "revCount": 23199,
         "type": "git",
         "url": "https://github.com/metacraft-labs/nim"
       },
       "original": {
         "ref": "codetracer",
-        "rev": "0d9a9dcf2b88c30a69ede9978481e23d2c89ce87",
+        "rev": "4fda9ccd07644eec855b3e645343b2a23a05c27b",
         "type": "git",
         "url": "https://github.com/metacraft-labs/nim"
       }
@@ -8329,11 +8350,11 @@
     "nim-shm-lease_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1794766859,
-        "narHash": "sha256-Jm0oyf3aT/ZJ7EixurDMBm3smLHQBRHbZOXZzJb4UPk=",
+        "lastModified": 1795258743,
+        "narHash": "sha256-gcWkrDOqvj6SptjDL9zX+B0NxpVgru7nHr0WuuxYvzc=",
         "owner": "metacraft-labs",
         "repo": "nim-shm-lease",
-        "rev": "08a3f50a391b32b053598f64c670d5232e1eb051",
+        "rev": "c0ba8f799658d483906db3da82482117ae73ce11",
         "type": "github"
       },
       "original": {
@@ -8345,11 +8366,11 @@
     "nim-shm-lease_3": {
       "flake": false,
       "locked": {
-        "lastModified": 1794766859,
-        "narHash": "sha256-Jm0oyf3aT/ZJ7EixurDMBm3smLHQBRHbZOXZzJb4UPk=",
+        "lastModified": 1795258743,
+        "narHash": "sha256-gcWkrDOqvj6SptjDL9zX+B0NxpVgru7nHr0WuuxYvzc=",
         "owner": "metacraft-labs",
         "repo": "nim-shm-lease",
-        "rev": "08a3f50a391b32b053598f64c670d5232e1eb051",
+        "rev": "c0ba8f799658d483906db3da82482117ae73ce11",
         "type": "github"
       },
       "original": {
@@ -8412,11 +8433,11 @@
     "nim-stackable-hooks": {
       "flake": false,
       "locked": {
-        "lastModified": 1794845237,
-        "narHash": "sha256-IP7n+cWCmk4wzq2w0By/fBnIMOeLPSwkjZRn8+Awn4w=",
+        "lastModified": 1795613584,
+        "narHash": "sha256-ZIaKguffm9UQ6encIHN9+AveHiswb6UAK03J4huOwcM=",
         "owner": "metacraft-labs",
         "repo": "nim-stackable-hooks",
-        "rev": "07319306758cf608e664fe9e64ab7e0bed5ca186",
+        "rev": "ec6b02d45180735d08611c5cece842d57f941966",
         "type": "github"
       },
       "original": {
@@ -8446,17 +8467,17 @@
     "nim-stackable-hooks-src_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1794754830,
-        "narHash": "sha256-JkxyVRTcXgePfzp3VhehPRA6gc9OOJi+IhW2uxc76JU=",
+        "lastModified": 1795613584,
+        "narHash": "sha256-ZIaKguffm9UQ6encIHN9+AveHiswb6UAK03J4huOwcM=",
         "owner": "metacraft-labs",
         "repo": "nim-stackable-hooks",
-        "rev": "c34e3252d413361a0f250d8921e00c119d30e114",
+        "rev": "ec6b02d45180735d08611c5cece842d57f941966",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "nim-stackable-hooks",
-        "rev": "c34e3252d413361a0f250d8921e00c119d30e114",
+        "rev": "ec6b02d45180735d08611c5cece842d57f941966",
         "type": "github"
       }
     },
@@ -13787,11 +13808,11 @@
     "reprobuild-test-adapters-src_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1795125094,
-        "narHash": "sha256-kIQusdDkLabuBRP7SKnxv+PIlzj7c2qLkC3aSOtPhv8=",
+        "lastModified": 1795840271,
+        "narHash": "sha256-aATsC0DlNdqa2BwL7xR9KGAx9wvFA2O8PH1LtuwrpyM=",
         "owner": "metacraft-labs",
         "repo": "reprobuild-test-adapters",
-        "rev": "c54af2e1b93ea7f2d63e738f0028d3d02b9930d9",
+        "rev": "104298306a9af57da48db0495f043d9a9d92c3d0",
         "type": "github"
       },
       "original": {
@@ -13804,8 +13825,10 @@
       "inputs": {
         "bearssl-src": "bearssl-src_2",
         "bundlers": "bundlers_2",
-        "codetracer-src": "codetracer-src_2",
-        "ct-trace-format-src": "ct-trace-format-src_2",
+        "codetracer-src": [
+          "reprobuild",
+          "metacraft-github-actions"
+        ],
         "flake-parts": [
           "flake-parts"
         ],
@@ -13813,6 +13836,7 @@
           "git-hooks-nix"
         ],
         "io-mon-src": "io-mon-src_2",
+        "metacraft-github-actions": "metacraft-github-actions",
         "nim-checksums-src": "nim-checksums-src_2",
         "nim-cli-spec-src": "nim-cli-spec-src",
         "nim-confutils-src": "nim-confutils-src",
@@ -13842,11 +13866,11 @@
         "test-certificates-tools-src": "test-certificates-tools-src"
       },
       "locked": {
-        "lastModified": 1795547479,
-        "narHash": "sha256-yX3J1U8U9zeexAQUSUhl/Dn3kFlMZAXyFZPsnVKXztg=",
+        "lastModified": 1795873352,
+        "narHash": "sha256-uBdK/eswwcorJTE6t7OtsXuNvjQonidMNjJRcgxaipI=",
         "owner": "metacraft-labs",
         "repo": "reprobuild",
-        "rev": "37a109c4e1cf650e6eb79b11d9fadf6e49e64614",
+        "rev": "cae68bb54963962d85d3a07c75e6579b68f5540b",
         "type": "github"
       },
       "original": {
@@ -13882,6 +13906,7 @@
         "nim-acp": "nim-acp",
         "nim-agent-harbor": "nim-agent-harbor",
         "nim-agents": "nim-agents",
+        "nim-agents-isonim-viewmodels": "nim-agents-isonim-viewmodels",
         "nim-cli-spec": "nim-cli-spec",
         "nim-everywhere": "nim-everywhere",
         "nim-langserver": "nim-langserver",
@@ -13917,6 +13942,7 @@
         "git-hooks": [
           "git-hooks-nix"
         ],
+        "metacraft-github-actions": "metacraft-github-actions_2",
         "nim-shm-lease": "nim-shm-lease_3",
         "nixos-modules": [
           "nix-blockchain-development",
@@ -13927,17 +13953,14 @@
         ],
         "release-bearssl-src": "release-bearssl-src_3",
         "release-nimcrypto-src": "release-nimcrypto-src_3",
-        "release-packaging-src": [
-          "reprobuild"
-        ],
         "runquota-package-catalog": "runquota-package-catalog_2"
       },
       "locked": {
-        "lastModified": 1795497045,
-        "narHash": "sha256-t/hgCyWNeQcL30zX1cWOnvAVVZbquE6lO05gKD6xUkw=",
+        "lastModified": 1795840307,
+        "narHash": "sha256-IE4R98HVFncpEEfUYRgoJYLX7cRaBxtPotTuxyRhKRo=",
         "owner": "metacraft-labs",
         "repo": "runquota",
-        "rev": "83d89e581d01c96eadb157bee48cecab6aba1866",
+        "rev": "b07b355d4fee99a2cf260fb98da94f88e124c06d",
         "type": "github"
       },
       "original": {
@@ -13967,17 +13990,17 @@
     "runquota-package-catalog_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1795243051,
-        "narHash": "sha256-u/ewWi29DU53yZy4wy4NLGhbb/zgeivvFq28AyFwfbs=",
+        "lastModified": 1795520799,
+        "narHash": "sha256-BWM+0/2MtDgVMfNI7Fcq2g/LX+96tTc8OEvoSoJs9o0=",
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "92100803eb827ff21d0cc48b7474fb0a65057cbd",
+        "rev": "7559a1c9648c45117381d6ab38829dfa6177d701",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "92100803eb827ff21d0cc48b7474fb0a65057cbd",
+        "rev": "7559a1c9648c45117381d6ab38829dfa6177d701",
         "type": "github"
       }
     },
@@ -14051,6 +14074,10 @@
           "nixos-modules",
           "git-hooks-nix"
         ],
+        "metacraft-github-actions": [
+          "reprobuild",
+          "metacraft-github-actions"
+        ],
         "nim-shm-lease": "nim-shm-lease_2",
         "nixos-modules": [
           "reprobuild",
@@ -14064,17 +14091,14 @@
         ],
         "release-bearssl-src": "release-bearssl-src_2",
         "release-nimcrypto-src": "release-nimcrypto-src_2",
-        "release-packaging-src": [
-          "reprobuild"
-        ],
         "runquota-package-catalog": "runquota-package-catalog"
       },
       "locked": {
-        "lastModified": 1795497045,
-        "narHash": "sha256-t/hgCyWNeQcL30zX1cWOnvAVVZbquE6lO05gKD6xUkw=",
+        "lastModified": 1795831356,
+        "narHash": "sha256-DH5WLUV+BZFxL3sMniOxzwPApkRWImfBn/Il0JyisMU=",
         "owner": "metacraft-labs",
         "repo": "runquota",
-        "rev": "83d89e581d01c96eadb157bee48cecab6aba1866",
+        "rev": "b9b280b142715ef9c935efb0e24ae383eaa4f522",
         "type": "github"
       },
       "original": {
@@ -14674,22 +14698,6 @@
         "url": "https://spectrum-os.org/git/spectrum"
       }
     },
-    "spectrum_5": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1772189877,
-        "narHash": "sha256-i1p90Rgssb//aNiTDFq46ZG/fk3LmyRLChtp/9lddyA=",
-        "ref": "refs/heads/main",
-        "rev": "fe39e122d898f66e89ffa17d4f4209989ccb5358",
-        "revCount": 1255,
-        "type": "git",
-        "url": "https://spectrum-os.org/git/spectrum"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://spectrum-os.org/git/spectrum"
-      }
-    },
     "stackable-hooks-macos-tools": {
       "inputs": {
         "flake-utils": "flake-utils_22",
@@ -14711,6 +14719,23 @@
       }
     },
     "standard-hooks-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791010525,
+        "narHash": "sha256-wTBTyTJwShLWCUShUsFS35ck5VygVJbVvJtRoyV+hIc=",
+        "owner": "metacraft-labs",
+        "repo": "devops-modules",
+        "rev": "c8ef41d446e211892fe9775182b43d5d517554ac",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "repo": "devops-modules",
+        "rev": "c8ef41d446e211892fe9775182b43d5d517554ac",
+        "type": "github"
+      }
+    },
+    "standard-hooks-src_2": {
       "flake": false,
       "locked": {
         "lastModified": 1791010525,
@@ -15909,11 +15934,11 @@
         "pre-commit-hooks": "pre-commit-hooks_17"
       },
       "locked": {
-        "lastModified": 1794195842,
-        "narHash": "sha256-4vBFbdq7m2OMRe2tYP6ARyeiMgtid87EiOc4PpSWIxs=",
+        "lastModified": 1795870157,
+        "narHash": "sha256-3SqLkwTRSFgPUTpd3Eml2Ac2pAE+8ihBf4sgwL+96MY=",
         "owner": "metacraft-labs",
         "repo": "codetracer-wasm-recorder",
-        "rev": "9f3e6e22722e4474fdb0e565561b72b96215a781",
+        "rev": "833657712cf10ec38df896204ef19728402e5e7f",
         "type": "github"
       },
       "original": {

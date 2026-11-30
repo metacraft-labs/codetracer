@@ -20,9 +20,15 @@ Whether to drop Monaco is a later decision taken on this table (codetracer-pm
 desktop is a row, and with the setting on none of them is Monaco's
 (`ui/editor_surface`). The desktop scenario lane runs on both editors
 (`.github/workflows/codetracer.yml`, "Scenarios — the desktop lane" and "… with
-Monaco"). The Electron capture recipes whose committed answers were measured
-on Monaco keep it (`CODETRACER_SHARED_EDITOR=0` in the `justfile`) until they
-are re-measured (codetracer-pm `issues/2026-11-23-electron-captures-pinned-to-monaco-owe-a-re-measure-on-the-shared-editor.md`).
+Monaco"). The Electron capture recipes run on the shared editor, except
+`plat35`, `plat47` and `plat50`, which still keep Monaco
+(`CODETRACER_SHARED_EDITOR=0` in the `justfile`) while their shared-editor
+runs differ from Monaco's. The other nine were re-measured on the shared
+editor between 2026-11-26 and 2026-11-29 and pass: `plat40`, `plat41`,
+`plat45`, `plat46` and `plat49` write the same answers as Monaco does on the
+same build, and `plat54`, `plat55`, `plat56` and `plat62` write the committed
+answers (`plat56` differs only in its build durations) (codetracer-pm
+`issues/2026-11-23-electron-captures-pinned-to-monaco-owe-a-re-measure-on-the-shared-editor.md`).
 
 ## How it is built
 

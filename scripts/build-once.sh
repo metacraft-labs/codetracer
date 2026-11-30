@@ -132,6 +132,11 @@ fi
 # cargo path deps fail with "failed to load manifest"; build.rs used to skip
 # its link directives and leave 81 undefined `mcr*` symbols), so the only place
 # the workspace can be diagnosed by name is here, up front.
+# The private siblings repro.lock cannot pin (flake.lock is their only lock)
+# are cloned at flake.lock's revision when missing, as CI's
+# setup-db-backend-siblings does, so the check below does not refuse a
+# workspace `repro ws enable codetracer` has fully provisioned.
+"${BASH:-bash}" "$SCRIPT_DIR/provision-flake-only-siblings.sh"
 "${BASH:-bash}" "$SCRIPT_DIR/require-siblings.sh"
 # A caller that needs the build-input siblings to be exactly the locked ones
 # (the launcher <-> recorder E2E gate) asks for it here, naming at most one

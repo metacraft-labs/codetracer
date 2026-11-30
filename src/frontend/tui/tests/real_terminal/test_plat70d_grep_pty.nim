@@ -37,6 +37,7 @@ import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../app/theme/colour_math
 import ../../app/theme/roles
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -168,15 +169,9 @@ proc bgHex(c: Cell): string =
 let selectionHex = tokenHex(RoleSpecs[srSurfaceSelection].bg, dmDark)
 
 proc tick(s: Snapshot): int =
-  let line = s.text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(s.text(Rows - 1))
 
 proc selectedOnTop(s: Snapshot): string =
   ## The characters of row 0 painted on the selection ground — the field's
@@ -241,7 +236,8 @@ proc paneRows(s: seq[string]; expected: seq[(string, int)]): seq[(string, int)] 
 proc noteOpened(s: Snapshot; path: string; line: int): bool =
   ## The status row's `opened …<name>:<line>` note (the path may be cut to
   ## `…` and its end; `test_plat57_find_in_files_pty.noteShowsPath`).
-  let row = s.text(StatusRow).strip(leading = false)
+  # The location (`…:<line>#<tick>`) follows the note at the row's end.
+  let row = s.text(StatusRow).withoutLocation()
   let at = row.find("opened ")
   at >= 0 and row.endsWith(path.extractFilename & ":" & $line)
 

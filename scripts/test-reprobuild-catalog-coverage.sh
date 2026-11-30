@@ -55,6 +55,15 @@
 #      its `MovedToReprobuildPackages` (the stdlib still defines it);
 #   3. else it is a workspace producer — a `deps` entry of `repro.lock` — which
 #      the engine's moved-name diagnostic exempts (`workspaceProducerModule`);
+#   4. else a module the recipe imports declares it with `package <name>:`:
+#      a repository module `repro.nim` imports by relative path (`import
+#      ./repro_support/shell_tools`), or a stdlib
+#      `repro_dsl_stdlib/packages/<module>` that `repro.nim` or one of those
+#      modules imports by name, read from the pinned reprobuild source. An
+#      imported package is in the compile's `registeredPackages()`, which is
+#      where reprobuild finds a name that has no catalog entry and is not a
+#      bundled selector (codetracer 74213f30ee4's shell tools: dirname, sed,
+#      cksum, ...).
 #
 # and is UNRESOLVED otherwise. A moved name the catalog lacks is unresolved
 # even though reprobuild may still ship a stdlib module of that name: those are
@@ -582,7 +591,9 @@ def repro_lock_deps(path):
             text = handle.read()
     except OSError as exc:
         extraction_failure("cannot read %s: %s" % (path, exc))
-    m = re.search(r"^deps\s*=\s*\[(.*)\]\s*$", text, re.M)
+    # From `deps = [` to the `]` that closes it: one line in a lock written
+    # before reprobuild 39e6f6bb0, one record per line after it.
+    m = re.search(r"^deps\s*=\s*\[(.*?)\]\s*$", text, re.M | re.S)
     if not m:
         extraction_failure("%s has no `deps = [...]` line." % path)
     deps = {}
@@ -627,7 +638,48 @@ def bare(name):
     return name and not any(c in name for c in "/\\.:")
 
 
-resolved = {"catalog": [], "bundled": [], "workspace": []}
+PACKAGE_DECL = re.compile(r"^\s*package\s+`?([A-Za-z0-9._+-]+)`?\s*:", re.M)
+IMPORT_LINE = re.compile(r"^\s*import\s+(.+?)\s*(?:#.*)?$", re.M)
+STDLIB_PACKAGES = os.path.join(rb_src, "libs", "repro_dsl_stdlib", "src",
+                               "repro_dsl_stdlib", "packages")
+
+
+def imported_packages(path, seen_files):
+    """`{name: module}` for every `package` the module at `path` declares, and
+    every module it imports by relative path or as a stdlib package module
+    declares, followed transitively. Every `when` branch is read."""
+    found = {}
+    path = os.path.normpath(path)
+    if path in seen_files or not os.path.isfile(path):
+        return found
+    seen_files.add(path)
+    text = open(path).read()
+    if os.path.basename(path) != "repro.nim":
+        for m in PACKAGE_DECL.finditer(text):
+            found.setdefault(m.group(1), os.path.relpath(path, repo_root)
+                             if path.startswith(repo_root) else path)
+    for m in IMPORT_LINE.finditer(text):
+        for item in m.group(1).split(","):
+            item = item.strip().strip('"')
+            if item.startswith("./") or item.startswith("../"):
+                if "reprobuild-packages" in item:
+                    continue
+                target = os.path.join(os.path.dirname(path), item)
+            elif item.startswith("repro_dsl_stdlib/packages/"):
+                target = os.path.join(STDLIB_PACKAGES,
+                                      item[len("repro_dsl_stdlib/packages/"):])
+            else:
+                continue
+            if not target.endswith(".nim"):
+                target += ".nim"
+            for name, mod in imported_packages(target, seen_files).items():
+                found.setdefault(name, mod)
+    return found
+
+
+imported = imported_packages(os.path.join(repo_root, "repro.nim"), set())
+
+resolved = {"catalog": [], "bundled": [], "workspace": [], "imported": []}
 seen = set()
 for name, lit, lineno, cond, list_name in uses:
     if bare(name) and os.path.isfile(
@@ -637,6 +689,8 @@ for name, lit, lineno, cond, list_name in uses:
         where = "bundled"
     elif name in deps:
         where = "workspace"
+    elif name in imported:
+        where = "imported"
     else:
         why = []
         if name in moved:
@@ -647,7 +701,8 @@ for name, lit, lineno, cond, list_name in uses:
         else:
             why.append("it is not one of reprobuild's BundledStdlibSelectors "
                        "(%s)" % bundled_path)
-        why.append("it is not a repro.lock dep (workspace producer)")
+        why.append("it is not a repro.lock dep (workspace producer), and no "
+                   "module repro.nim imports declares `package %s:`" % name)
         failures.append(
             "repro.nim:%d `%s: \"%s\"` [%s] names `%s`, which does not "
             "resolve:\n"
@@ -678,7 +733,7 @@ print("catalog pins:       flake.lock %s, repro.lock %s" %
       (flake_rev, lock_rev or "<none>"))
 print("lists parsed:       %d bundled selectors, %d moved (%s)" %
       (len(bundled), len(moved), ", ".join(sorted(moved)) or "none"))
-for where in ("catalog", "bundled", "workspace"):
+for where in ("catalog", "bundled", "workspace", "imported"):
     print("resolved, %-9s %s" % (where + ":", ", ".join(resolved[where]) or "-"))
 
 if failures:

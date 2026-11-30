@@ -714,6 +714,12 @@ lint_step "contract suite: sibling flake inputs track the branch CI clones" \
 lint_step "contract suite: build siblings are pinned to commits, not branches" \
 	bash ci/test/sibling-pins-test.sh
 
+# A sibling reprobuild compiles against must prove it is at or ahead of the
+# pinned reprobuild's own pin for it; a persistent runner's shallow checkouts
+# could not (zgui.yml run 46139386810). Pure bash + git over mktemp fixtures.
+lint_step "contract suite: siblings reach the pinned reprobuild's pins" \
+	bash ci/test/reprobuild-pinned-siblings-reachable-test.sh
+
 # The suite above covers three REPOSITORIES; this one covers the COMPILERS that
 # read them, which the suite above explicitly does not and says so. Registered
 # here rather than left to be discovered for the same reason: an unrun check is
@@ -870,6 +876,14 @@ lint_step "contract suite: a test lane's user-state guard names the file that to
 # control.
 lint_step "contract suite: no lock file names a local path" \
 	bash ci/test/lock-local-paths-test.sh
+
+# A lane may run its files several at a time (ci/lib/job-pool.sh). The suite
+# runs the real runner over fixture files, a slow one first and a failing one
+# among them, and holds the pool to the serial run's report: lane order, the
+# same totals, a failing file's whole output, a time per file. Pure bash, a
+# `nim` stub.
+lint_step "contract suite: a test lane's file pool reports as the serial run does" \
+	bash ci/test/lane-pool-test.sh
 
 # The VS Code sources ci/test/cua-keymap-extractor.sh caches go under
 # $CODETRACER_HOME/cache when that is set, and exactly where they always went

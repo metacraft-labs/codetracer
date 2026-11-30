@@ -47,6 +47,13 @@ python3 ci/lib/harness_guard.py || {
 	exit 1
 }
 
+# The guard also keeps a grade killed mid-arm from leaving its mutant behind,
+# and refuses a tree an earlier kill left mutated.
+bash ci/test/harness-interrupt-restore-test.sh || {
+	echo "FAIL: a mutation grade killed mid-arm does not leave the tree at its sources" >&2
+	exit 1
+}
+
 # Attribution is the other mutation-harness contract: compiler-generated
 # counters must not change which assertion killed an arm.
 python3 ci/test/plat3-vocabulary-because-test.py || {

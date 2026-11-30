@@ -42,7 +42,7 @@ import codetracer_plugin
 export codetracer_plugin.CodeTracerPluginSurfaceModule
 
 const
-  # --- the ten denied primitives, as a plugin sees them ---------------------
+  # --- the thirteen denied primitives, as a plugin sees them -----------------
   #
   # `codetracer_plugin.nim` filters each of these out of its re-export of
   # `codetracer_embed`, so every one of these must be `false`. Their names are
@@ -50,15 +50,20 @@ const
   # single `false` for "none of them resolve" is satisfied by a module that
   # failed to import anything.
   RawEffectInScope* = compiles(createEffect(proc() = discard))
+  RawEffectWithErrorArmInScope* = compiles(createEffectWithErrorArm(
+    proc() = discard, proc(e: ref CatchableError) = discard))
   RawRenderEffectInScope* = compiles(createRenderEffect(proc() = discard))
   RawComputedInScope* = compiles(createComputed(proc() = discard))
   RawMemoInScope* = compiles(createMemo(proc(): int = 1))
   RawOnMountInScope* = compiles(onMount(proc() = discard))
   RawRootInScope* = compiles(createRoot(proc(dispose: proc()) = discard))
+  RawDetachedRootInScope* =
+    compiles(createDetachedRoot(proc(dispose: proc()) = discard))
   RawOnCleanupInScope* = compiles(onCleanup(proc() = discard))
   RawRunWithOwnerInScope* = compiles(runWithOwner(nil, proc() = discard))
   RawGetOwnerInScope* = compiles(getOwner())
   RawUpdateComputationInScope* = compiles(updateComputation(nil))
+  RawRunTopInScope* = compiles(runTop(nil))
 
   # --- the sanctioned replacements, through the SAME mechanism --------------
   WrappedEffectInScope* =

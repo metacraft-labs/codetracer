@@ -12,7 +12,10 @@
 ##   terminal front-end's panes are (`ct_tui_screen.readList`), since the pane
 ##   server draws them with the same painters;
 ## * the debugger controls in the tab line (codetracer.nvim) or the tab bar
-##   (codetracer.el): the transport glyphs, by the desktop's labels.
+##   (codetracer.el): the transport glyphs, by the desktop's labels, and how
+##   many columns the strip leaves at the screen's right edge (`right-gap`;
+##   both plugins draw it against that edge, the last control's own padding
+##   the one column left).
 ##
 ## The layout JSON: `{ mode, windows: [{ buf, file, row, col, width, height,
 ## textoff, topline, botline, cursor, editor, selected }] }` — 0-based screen
@@ -120,6 +123,13 @@ proc readPaneWindow(g: ScreenGrid; w: JsonNode; pane: string; t: var Tree; root:
     n.props["title"] = %pane
     n.props["text"] = %lines
     n.keys = @[("title", pane)]
+  if pane.toLowerAscii == "lowlevelcode":
+    # the same window as the pack's Low Level Code view too; the editor says
+    # which window has the focus
+    readLowLevelCode(g, box, t, root)
+    let llc = t.kids(root)[^1]
+    llc.props["focused"] = %w{"selected"}.getBool
+    llc.unreadable.del("focused")
 
 proc readControls(g: ScreenGrid; rows: openArray[int]; t: var Tree; root: SurfaceNode) =
   ## The transport strip, by the desktop's labels: its controls drawn as
@@ -155,7 +165,12 @@ proc readControls(g: ScreenGrid; rows: openArray[int]; t: var Tree; root: Surfac
         c = at + word.runeLen
       if found.len < TransportWords.len: found.setLen(0)
     if found.len < 4: continue
-    let tb = node("toolbar", fl(found[0][0]), fl(r), fl(found[^1][0] + found[^1][1] - found[0][0]), 1)
+    # the columns after the last control's glyph: a wide glyph's second
+    # cell is the glyph's own
+    var stripEnd = found[^1][0] + found[^1][1]
+    while stripEnd < g.width and g.rows[r][stripEnd].text.len == 0: inc stripEnd
+    let tb = node("toolbar", fl(found[0][0]), fl(r), fl(found[^1][0] + found[^1][1] - found[0][0]), 1,
+                  %*{"right-gap": g.width - stripEnd})
     t.add(root, tb)
     for (c, w, label) in found:
       t.add(tb, node("toolbar-button", fl(c), fl(r), fl(w), 1,

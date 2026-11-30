@@ -220,7 +220,7 @@ jobs:
         # what the script's stale-checkout check can hold a checkout to.
         env:
           GH_TOKEN: ${{ steps.fresh_token.outputs.token }}
-          RR_BACKEND_REF: 367e7164f43453513681807eeadb8797b6d5bcde
+          RR_BACKEND_REF: 7411b00bc0dff57b359e60bce9d71e03df83d815
         run: ./ci/setup-rr-backend.sh
 
       - name: Assert the ct-native-replay build-siblings builds can start
@@ -257,6 +257,23 @@ jobs:
         # holds both behaviours with two scratch siblings and a pass-through
         # `repro`; a few seconds, no network.
         run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-keep-going"
+
+      - name: Assert every sibling build-siblings builds is pinned by a lane lock
+        # A workspace provisioned from repro.lock and ci/test/siblings/repro.lock
+        # must hold every public repository `just test-gui` builds, and a
+        # missing one is named, with the lock that pins it, before the first
+        # build. Reads the real tree's `build-siblings.sh --list`, then a
+        # scratch workspace and a stub `repro`; a few seconds, no network.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-lane-locks"
+
+      - name: Assert the pinned python recorder's environment has the tools its build runs
+        # `just test-gui` builds the python recorder through `repro exec` in
+        # the recorder's own environment, and its `just dev` runs `uv` and
+        # `maturin`. A pin whose recipe does not put them on PATH fails that
+        # build with "uv: command not found". The recorder was provisioned
+        # above at the revision repro.lock pins; this enters its environment
+        # in a temporary worktree and probes the tools by name.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-recorder-tools"
 
       - name: Run TypeScript Playwright UI tests (RR-based only)
         env:
@@ -315,6 +332,19 @@ jobs:
         # job runs such a suite without rr set up and `ct-native-replay` built
         # in an earlier step.
         run: nix develop .#devShells.x86_64-linux.default --command just test-tui-native
+
+      - name: ct record's CLI suites that need the native backend (the `cli-record-native` lane)
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The `src/tests/cli` suites that need the native backend: the
+        # `../codetracer-native-backend` checkout `Setup rr-backend` made,
+        # `ct-native-replay` on PATH, rr, and `ct` and `db-backend-record`
+        # from `build-once`. They were in the `cli-record` lane, which the
+        # WASM ViewModel job runs without any of these, and failed there on
+        # the missing prerequisites in every run that reached the step
+        # (46036475105; codetracer-pm issues/2026-11-28-cli-record-lane-runs-
+        # native-backend-suites-in-a-job-without-the-native-backend.md).
+        # Four Nim compiles and one small rr recording.
+        run: nix develop .#devShells.x86_64-linux.default --command just test-cli-record-native
 
       - name: The GPUI window over a native rr recording (the `gpui-native` lane)
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}

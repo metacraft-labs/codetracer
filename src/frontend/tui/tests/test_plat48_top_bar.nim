@@ -60,7 +60,12 @@ import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 515
+const ExpectedAssertions = 527
+  ## 515 -> 527 (2026-11-29): the session header left the row. The narrow
+  ## case moved from 80 to 30 columns (at 80 every control now fits, and its
+  ## priority-prefix loop counts the controls shown), a new 80-column case
+  ## asserts that everything fits there (+3), and the wide and narrow cases
+  ## assert the header's absence.
   ## 514 -> 515 (2026-10-28): the footer case also checks that
   ## `profileLayoutValue`'s docked panes are the ones the runtime shows.
   ## 379 (M74, codetracer#841) -> 514 (M76, codetracer#843): +135 — the
@@ -151,7 +156,7 @@ proc typeLine(rt: TuiRuntime; line: string): RuntimeOutcome =
 
 suite "PLAT-48: the top bar row":
 
-  test "at 200 columns: the menu's root button, every control, the omnibar field, the header":
+  test "at 200 columns: the menu's root button, every control, the omnibar field":
     # PLAT-49: the menu is ONE root button, as the desktop's is; its folders
     # are a dropdown inside it, never titles across the row.
     let rt = newRuntime(200, 50)
@@ -164,14 +169,27 @@ suite "PLAT-48: the top bar row":
     for c in TransportControls:
       ck r.contains(c.unicode)
     ck r.contains("⌕ " & OmnibarPlaceholder[0 ..< 12])
-    ck r.contains("tick: ")
-    ck r.strip.endsWith("[PAUSED]")
+    # No session header at the row's end (the user, 2026-11-29): no other
+    # front-end has one.
+    ck not r.contains("tick: ")
+    ck not r.contains("[PAUSED]") and not r.contains("[ct]")
     # Colour, not glyphs: no bracket and no rule through the row.
     ck not r.contains("[File]") and not r.contains("─")
 
-  test "at 80 columns: the menu collapses to ≡, the omnibar to ⌕, controls by priority":
+  test "at 80 columns every control and the omnibar field fit":
+    # Since the session header went (2026-11-29) nothing on the row competes
+    # with the toolbar: an 80-column terminal draws what the desktop's
+    # caption bar does — every control, Stop and the omnibar's field.
     let rt = newRuntime(80, 24)
-    # The header a real recording puts beside them (`calc`'s own).
+    let lay = rt.shellScreenOf().topBarLayout
+    ck lay.shownControls.len == TransportControls.len
+    ck lay.omnibarField
+    ck lay.segmentOf(tpStop).col >= 0
+
+  test "at 30 columns: the menu collapses to ≡, the omnibar to ⌕, controls by priority":
+    let rt = newRuntime(30, 24)
+    # What a real recording sets (`calc`'s own): none of it is drawn on the
+    # row since the session header went (2026-11-29).
     rt.app.traceName = "calc-2f0db4f45192"
     rt.app.tick = 1420
     rt.app.totalTicks = 8950
@@ -186,7 +204,8 @@ suite "PLAT-48: the top bar row":
       if prefix.len < ids.len: prefix.add id
     for id in prefix: ck id in ids
     ck ids.len < TransportControls.len
-    ck rt.row0().contains("tick: ")
+    ck not rt.row0().contains("tick: ")
+    ck not rt.row0().contains("calc-2f0db4f45192")
 
   test "each icons mode draws its own glyph set":
     for mode in [imNerd, imUnicode, imText]:
@@ -1230,13 +1249,15 @@ suite "M76 (#843): the top bar's Stop control":
     ck rt.app.modes.product == pmEdit
     ck not processAlive(pid)
     ck s.ended
-    # Disabled now, and a second click does nothing but say so.
+    # Edit mode's bar has no Stop at all — its own toolbar replaces the
+    # debugger controls, as the desktop's does (Edit-Mode-Toolbar.md §7.3) —
+    # and Stop's chord now does nothing but say so.
     let after = rt.row0().cellOfText("■")
-    ck after >= 0 and rt.roleAt(after) == srChromeMuted
-    s.send(rt, "\x1b[<0;" & $(after + 1) & ";1M")
-    s.send(rt, "\x1b[<0;" & $(after + 1) & ";1m")
+    ck after < 0
+    s.send(rt, "\x1b[15;2~")
+    checkpoint("Shift+F5 in Edit mode: " & rt.app.notification)
     ck rt.app.modes.product == pmEdit
-    ck rt.app.notification.contains("no debugging session")
+    ck rt.app.notification.toLowerAscii.contains("stop")
 
   test "the session's DebugControlsVM Stop is the host's: invokeToolbarAction(\"stop\") ends the replay":
     # `DebugControlsVM.invokeToolbarAction` is "the one route a button, a key
