@@ -389,9 +389,12 @@ ARMS = [
         "    CellArea(col: inner.col, row: inner.row,\n",
         T_REVEAL,
         "a pane revealed from the bottom strip is drawn against the top"),
+    # RV2 RE-AIMED 2026-11-30: `6492eb2cc` makes `paintPane` return the
+    # caret, so the overlay's call is `discard paintPane(...)`; the defect is
+    # unchanged — the overlay paints an empty box, not the pane.
     Arm("RV2", SHELL,
-        "  paintPane(g, region, model, a)\n",
-        "  discard (region, a)\n",
+        "    discard paintPane(g, region, model, a)\n",
+        "    discard (region, a)\n",
         T_REVEAL,
         "the reveal overlay is an empty box, not the pane itself"),
     # --- vertical labels ---------------------------------------------------------------
@@ -453,12 +456,14 @@ ARMS = [
     # TC1 RE-AIMED 2026-11-09: `e91f95ce8` runs a toolbar control's named
     # operation instead of its key action; the defect is unchanged — an
     # enabled control's press runs nothing.
+    # Re-aimed again 2026-11-30: `6492eb2cc` puts the Edit-mode toolbar's
+    # branch (`thEditCommand`) after the control's, so the needle ends there.
     Arm("TC1", RUNTIME,
         "      rt.runOperation(EditingResolution(kind: erOperation, operation: name,\n"
         "                                        argument: arg), 0, outcome)\n"
-        "  of thOmnibar:",
+        "  of thEditCommand:",
         "      discard (name, arg)\n"
-        "  of thOmnibar:",
+        "  of thEditCommand:",
         P_CLICK,
         "a click on an enabled control does nothing"),
     # TF1 RE-AIMED 2026-10-27: PLAT-71 (`4ea31ecc4`) also holds a hover-only
