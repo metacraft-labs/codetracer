@@ -342,8 +342,10 @@ proc stepAgentHarborInbox*(next: bool): string =
   ""
 
 proc insidePopoverOrBell(target: kdom.Node): bool {.importjs:
-  "((t) => !!(t && t.closest && t.closest('#agent-harbor-inbox-popover, .session-tab-inbox-bell')))(#)".}
+  "((t) => !!(t && t.closest && t.closest('[id=agent-harbor-inbox-popover], .session-tab-inbox-bell')))(#)".}
   ## Whether a press landed in the popover or on the bell (which toggles it).
+  ## The popover is matched by its id attribute, not `#id`: a `#` in an
+  ## importjs pattern stands for an argument.
 
 proc installPopoverDismissal() =
   ## Escape, or a press outside the popover and the bell, closes it. Once
