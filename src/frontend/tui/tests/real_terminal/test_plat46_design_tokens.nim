@@ -787,14 +787,19 @@ suite "PLAT-46 Tier 2: the terminal painted from the design system":
         let lines = capture.splitLines()
         if lines.len >= paneRows:
           status = lines[paneRows - 1]
-          # The two cases that read the SOURCE's colours also wait for the
-          # source: a startup remedy notice (tmux's `extended-keys` one, since
-          # the terminal is told its key protocol) replaces the "opening …"
-          # progress text before the source is drawn, and a capture taken then
-          # has no keyword to find. `default` reads the status line's notice,
-          # which the position text later crowds to the line's edge.
+          # Every case waits for the OPENED session — the source drawn — and
+          # reads that settled frame. A startup remedy notice (tmux's
+          # `extended-keys` one, since the terminal is told its key protocol)
+          # replaces the "opening …" progress text before the source is
+          # drawn, and a capture taken then has no keyword to find. `default`
+          # used to stop at that earlier frame, because the remedy came after
+          # the position text and was crowded off the settled line
+          # (`tmux withholds 24-bit c`); which frame the loop caught decided
+          # the verdict (codetracer-pm issue 2026-11-30, "The tmux 24-bit
+          # remedy is crowded off the status line by the position text"). The
+          # remedy now leads the settled line.
           if status.contains("[DEBUG]") and not status.contains("opening") and
-             (name == "default" or capture.contains("def add")):
+             capture.contains("def add"):
             break
       checkpoint(name & " status: " & status.substr(0, 400))
       case name

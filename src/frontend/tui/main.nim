@@ -1633,8 +1633,15 @@ proc interactive(command: TuiCommand): int =
     # THE ONE CAPABILITY FINDING THAT OUTLIVES FRAME 0 (Terminal-Adaptation
     # §10.2): at most one hint per session — the most useful remedy, e.g. a
     # tmux painting a 24-bit terminal at 256 colours — dismissed for good
-    # with `:terminal-info dismiss`.
-    app.notification.add " | " & negotiation.caps.remedies[0]
+    # with `:terminal-info dismiss`. IT LEADS THE LINE: after the position
+    # text it was cut to `tmux withholds 24-bit c` at 120 columns, a fragment
+    # nobody can act on (codetracer-pm issue 2026-11-30, "The tmux 24-bit
+    # remedy is crowded off the status line by the position text").
+    app.notification = negotiation.caps.remedies[0] & " | " & app.notification
+  # The position text (and the remedy leading it) is a routine fact: a late
+  # answer to the start-up round may still report itself over it
+  # (`app/capability_note`).
+  app.notification = noteSlot.positionNote(app.notification)
 
   # §6.2's `--goto=<tick>`: BEFORE THE FIRST DEBUGGER FRAME, which is the whole
   # of what the flag adds over typing `:goto` — `session.seekToStartupTick`
