@@ -49,8 +49,8 @@
      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 2  ● 1
      CURRENT SH-M1: Clamp at zero
      noir-space-ship · manager sh-manager
-      ● Make calculate_damage…   needs input
-      ● Cap shield regeneration at…  running
-      ● Add a test for a hit on an…   queued
-      ● Clamp the shield at zero…  completed
+      ◌ Make calculate_damage…   needs input
+      ◌ Cap shield regeneration at…  running
+      ◌ Add a test for a hit on an…   queued
+      ◌ Clamp the shield at zero…  completed
        +2 more

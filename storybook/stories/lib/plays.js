@@ -227,6 +227,49 @@ async function menuPiesDrawn(el, menu, least = 1) {
   }
 }
 
+// Every session line under `el` (`.ah-initiative-session`: under an
+// initiative of the Initiatives panel, or in an initiative's popup): one pie
+// in its pie holder, of its session's role, named by its words; its status
+// word still drawn; no old mark; and its ink that of the fill painted under
+// the line (its row's: the panel, the band of every other row or the
+// selected row; or the popup's). `least` is the lines the story must draw.
+async function linePiesDrawn(el, least = 1) {
+  const lines = el.querySelectorAll(".ah-initiative-session");
+  expect(lines.length).toBeGreaterThanOrEqual(least);
+  for (const line of lines) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => line.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(line.querySelector(".ah-tab-mark")).toBeNull();
+    expect(line.querySelector(".ah-initiative-session-status")?.textContent).toMatch(/\S/);
+    const pies = line.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(line.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(line, pies[0], role, "a session line");
+  }
+}
+
+// The initiative popup's header: one pie, the pie of the tab the popup
+// hangs from (its role, share and words), no old mark, in the ink of the
+// popup's fill; then its session lines (`linePiesDrawn`).
+async function popupPiesDrawn(el) {
+  const popup = await waitFor(el, ".ah-initiative-popup");
+  expect(popup.querySelector(".ah-tab-mark")).toBeNull();
+  const head = popup.querySelector(":scope > .ah-popup-head");
+  const pies = head.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+  expect(pies.length).toBe(1);
+  expect(head.querySelectorAll(".ah-pie").length).toBe(1);
+  const tabPie = popup.closest(".ah-initiative-tab").querySelector(":scope > .ah-tab-pie > .ah-pie");
+  for (const a of ["data-ah-pie-role", "data-ah-pie-p", "aria-label"]) {
+    expect(pies[0].getAttribute(a)).toBe(tabPie.getAttribute(a));
+  }
+  expect(pies[0].classList.contains("ah-pie-unknown")).toBe(tabPie.classList.contains("ah-pie-unknown"));
+  await pieInkOnFill(head, pies[0], pies[0].getAttribute("data-ah-pie-role"), "the popup's header");
+  await linePiesDrawn(popup);
+}
+
 // What every story of the initiative bar with tabs must draw: the tabs, each
 // with its progress pie (one, named by its words) and its state class, its
 // `n/m` in its tooltip rather than on the tab, and exactly one active.
@@ -1537,6 +1580,7 @@ const centerChecks = {
     const panel = center.querySelector(".ah-cc-initiatives .agent-harbor-initiatives");
     expect(panel).toBeTruthy();
     expect(panel.querySelectorAll(".ah-initiative-row").length).toBe(4);
+    await linePiesDrawn(panel);
     // In inbox order: the two questions, the longest waiting first, then the
     // ended turn.
     expect(waitingTitles(center)).toEqual([
@@ -1962,6 +2006,7 @@ export const plays = {
   "agent-harbor-initiative-tabs-popup": initiativeTabsCheck(async (el) => {
     await waitFor(el, ".ah-initiative-popup");
     expect(el.querySelector(".ah-initiative-popup .ah-popup-headline")?.textContent).toMatch(/milestone/);
+    await popupPiesDrawn(el);
   }),
   "agent-harbor-initiative-tabs-elsewhere": initiativeTabsCheck(async (el) => {
     await waitFor(el, ".ah-elsewhere-menu");
@@ -2073,6 +2118,7 @@ export const plays = {
     for (const row of el.querySelectorAll(".ah-initiative-row")) {
       expect(row.querySelector(".ah-initiative-progress-text")?.textContent).toMatch(/^\d+\/\d+ · \d+%$/);
     }
+    await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-selected": initiativesCheck(async (el) => {
     await waitFor(el, ".ah-initiative-row-selected");
@@ -2090,6 +2136,9 @@ export const plays = {
     } finally {
       ground.remove();
     }
+    // Its session lines' pies on that ground, as every other row's on its own.
+    await linePiesDrawn(sel);
+    await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-empty": initiativesCheck(async (el) => {
     expect(el.querySelector(".ah-fleet-overlay")?.textContent).toContain("No initiative");

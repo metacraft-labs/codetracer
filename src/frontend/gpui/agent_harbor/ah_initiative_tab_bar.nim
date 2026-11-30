@@ -17,13 +17,13 @@
 ## state suffixes are the web switcher's (`agent_harbor_words.stateSuffix`).
 
 
-import std/[math, strutils]
+import std/[math, options, strutils]
 
 import ../../../common/pointer_shape
 import isonim/core/[signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/initiative_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import stateSuffix, HiddenSeverity,
-  hiddenRecordings, hiddenBarTabs, chipTitle
+  hiddenRecordings, hiddenBarTabs, chipTitle, popupPie
 
 import ./ah_theme
 import ./ah_pie
@@ -382,9 +382,12 @@ proc drawBarTab(r: GpuiRenderer; p: AhPalette; vm: InitiativeTabStripVM;
   elif tab.session.originShort.len > 0:
     r.appendChild(result, r.text(tab.session.originShort, CaptionPx, p.textCaption, shrink = false))
 
-proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup; widthPx: int;
-               left, top: int): GpuiElement =
-  ## The initiative's progress popup, dropped from its tab.
+proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup;
+               pie: Option[ProgressPie]; widthPx: int; left, top: int): GpuiElement =
+  ## The initiative's progress popup, dropped from its tab. Its header draws
+  ## `pie`, the pie of that tab (`popupPie`: the popup carries none of its
+  ## own), and its session lines draw theirs, every pie on the popup's own
+  ## ground (`PopupPieGround`, the window's surface).
   result = r.box(column = true, pairs = [
     ("position", "absolute"), ("left", $left & "px"), ("top", $top & "px"),
     ("width", $widthPx & "px"), ("background", p.ground), ("gap", "6px"),
@@ -396,7 +399,10 @@ proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup; widthPx: i
   # the face's normal line heights (21px and 18px), the state in the label
   # role unless it names a status (`.ah-popup-state-*`).
   let head = r.box(pairs = [("gap", "8px"), ("items", "center"), ("height", "21px")])
-  r.appendChild(head, r.mark(p.markOf(popup.state)))
+  if pie.isSome:
+    let headPie = r.drawPie(p, pie.get, p.pieGroundColour(PopupPieGround), PieLinePx)
+    r.tag(headPie, "popup-pie", "true")
+    r.appendChild(head, headPie)
   let title = r.text(popup.title, BodyPx, p.textBody, bold = true,
                      pairs = [("flex-grow", "1"), ("line-height", "21px")])
   r.tag(title, "title", popup.title)
@@ -429,8 +435,9 @@ proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup; widthPx: i
   # `.ah-popup-sessions`: under a hairline, 6px down, the lines 1px apart.
   let sessions = r.box(column = true, pairs = [("padding-top", "6px"), ("gap", "1px")])
   r.styles(sessions, [("border-top-width", "1px"), ("border-color", p.borderSecondary)])
-  # On the popup's own ground (`drawPopup`).
-  for item in popup.sessions: r.appendChild(sessions, r.drawSessionLine(p, item, p.ground))
+  # On the popup's own ground (`PopupPieGround`).
+  for item in popup.sessions:
+    r.appendChild(sessions, r.drawSessionLine(p, item, p.pieGroundColour(PopupPieGround)))
   r.appendChild(result, sessions)
 
 proc autoLabel(vm: InitiativeTabStripVM): string =
@@ -785,7 +792,8 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
   if ready and popupLeft >= 0:
     let popupW = min(PopupWidthPx, widthPx * 4 div 5)
     let left = min(popupLeft, max(0, widthPx - popupW))
-    r.appendChild(host, drawPopup(r, p, vm.popupOf(vm.popupId.val), popupW, left,
+    r.appendChild(host, drawPopup(r, p, vm.popupOf(vm.popupId.val),
+                                  popupPie(tabs, vm.popupId.val), popupW, left,
                                   tabBottom + MenuGapPx))
   if ready and overflow.len > 0 and vm.overflowOpen.val:
     var widest = 0

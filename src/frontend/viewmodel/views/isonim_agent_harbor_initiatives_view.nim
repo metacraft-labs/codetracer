@@ -9,7 +9,8 @@
 ## - The Initiatives panel: one row per initiative -- its title, the
 ##   repository, its manager and current milestone, a thin progress bar with
 ##   `n of m milestones · p%` and its milestone counts by status -- and under
-##   it the sessions launched for it, each with its status mark. Selecting an
+##   it the sessions launched for it, each with its progress pie and its
+##   status word. Selecting an
 ##   initiative is the host's to act on (it focuses the initiative's session
 ##   tabs and shows its progress).
 ## - The Initiative Progress panel: the initiative's headline and executive
@@ -34,6 +35,8 @@ when defined(js):
 import nim_agents_isonim_viewmodels/agent_harbor/[initiatives_vm, initiative_progress_vm]
 
 import ./agent_harbor_words
+# A session line's progress pie (`linePie`), from the one pie view.
+import ./isonim_agent_harbor_pie_view
 
 export signals, computation, components, initiatives_vm, initiative_progress_vm,
   agent_harbor_words
@@ -75,15 +78,22 @@ proc renderOverlay[R](r: R; message, extra: string): auto =
     tdiv(class = "empty-overlay ah-fleet-overlay " & extra):
       text message
 
-proc renderSessionLine[R](r: R; item: SessionItem): auto =
-  ui(r):
+proc renderSessionLine*[R](r: R; item: SessionItem; ground: PieGround): auto =
+  ## One session under an initiative (the Initiatives panel and an
+  ## initiative's popup alike): its progress pie (`SessionItem.pie`, in the
+  ## inks of `ground`, the fill drawn under the line), its title and its
+  ## status word.
+  var pieHost: typeof(r.createElement("span"))
+  let node = ui(r):
     tdiv(class = "ah-initiative-session ah-att-" & $item.attention, title = item.tooltip):
-      span(class = "ah-tab-mark"):
+      span(ref = pieHost, class = "ah-line-pie"):
         discard
       span(`data-ah-cut` = "line", class = "ah-initiative-session-title"):
         text item.title
       span(class = "ah-initiative-session-status"):
         text item.statusLabel
+  r.appendRendered(pieHost, linePie(r, item.pie, ground))
+  node
 
 when defined(js):
   proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
@@ -139,10 +149,12 @@ proc renderMoreToggle[R](r: R; vm: InitiativesVM; row: InitiativeRow; hidden: in
 
 proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
                             cb: AgentHarborInitiativesCallbacks;
-                            row: InitiativeRow): auto =
-  ## One initiative, a node of the tree: its fold control, state mark, title
-  ## and `n/m · p%`, the milestone bar, its current milestone and meta; then
-  ## its sessions (the first few, all once expanded; none while folded).
+                            row: InitiativeRow; index: int): auto =
+  ## One initiative, a node of the tree (row `index` of the list, from 0):
+  ## its fold control, state mark, title and `n/m · p%`, the milestone bar,
+  ## its current milestone and meta; then its sessions (the first few, all
+  ## once expanded; none while folded), each pie on the row's own ground
+  ## (`initiativeLinePieGround`).
   let id = row.id
   var sessions, barHost, fold: typeof(r.createElement("div"))
   var meta: seq[string]
@@ -188,8 +200,9 @@ proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
   if not row.folded:
     let shown = if row.expanded: row.sessions.len
                 else: min(row.sessions.len, InitiativeSessionLinesShown)
+    let ground = initiativeLinePieGround(row.selected, index)
     for i in 0 ..< shown:
-      r.appendRendered(sessions, renderSessionLine(r, row.sessions[i]))
+      r.appendRendered(sessions, renderSessionLine(r, row.sessions[i], ground))
     let hidden = row.sessions.len - shown
     if hidden > 0 or row.expanded and row.sessions.len > InitiativeSessionLinesShown:
       r.appendRendered(sessions, renderMoreToggle(r, vm, row, hidden))
@@ -239,8 +252,11 @@ proc renderAgentHarborInitiativesPanel*[R, N](r: R; vm: InitiativesVM;
         var list: N
         let listNode = ui(r):
           tdiv(ref = list, class = "ah-fleet-list ah-initiative-list")
-        for row in rows:
-          r.appendRendered(list, renderInitiativeRow(r, vm, cb, row))
+        # The list holds only the rows, so row `i` is its `nth-child(i + 1)`:
+        # the stylesheet bands the even ones, which `initiativeLinePieGround`
+        # resolves by the same index.
+        for i, row in rows:
+          r.appendRendered(list, renderInitiativeRow(r, vm, cb, row, i))
         r.appendRendered(body, listNode)
   panel
 

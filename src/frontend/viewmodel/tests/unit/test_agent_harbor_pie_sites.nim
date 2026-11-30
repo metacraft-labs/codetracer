@@ -27,8 +27,15 @@
 ## the sessions-elsewhere menu): one pie each, the item's session's or
 ## initiative's, on the menu's ground (the window's surface) or, for the
 ## active item, the active tab's; no old mark, and no `n/m` or `%` among
-## an item's words (an initiative's `n/m` is in its tooltip). The GPUI and terminal
-## hosts hold the same rules in their cover tests
+## an item's words (an initiative's `n/m` is in its tooltip); the bar's
+## `+N` menu item marked `active` exactly where its tab is; and the session
+## lines of the Initiatives panel (on its own and inside the control
+## center) and of an initiative's popup: one pie each, the session's, on
+## the fill drawn under the line (the row's: the panel, the band of every
+## other row, or the selected row; the popup's: the window's surface), the
+## status word still drawn, no old mark; the popup's header one pie, its
+## initiative tab's (`StripTab.pie`), on the popup's ground. The GPUI and
+## terminal hosts hold the same rules in their cover tests
 ## (`test_ctf_p1b_gpui_views_cover_web_states`,
 ## `test_ctf_p1b_tui_views_cover_web_states`).
 ##
@@ -45,7 +52,10 @@ import ../../../stories/agent_harbor_stories
 import ../../views/isonim_agent_harbor_fleet_view
 import ../../views/isonim_agent_harbor_session_tabs_view
 import ../../views/isonim_agent_harbor_initiative_tabs_view
+import ../../views/isonim_agent_harbor_initiatives_view
+import ../../views/isonim_agent_harbor_control_center_view
 import ../../views/isonim_agent_harbor_pie_view
+import ../../../stories/agent_harbor_control_center_stories
 
 proc classes(n: MockNode): seq[string] =
   if n.kind != mnkElement or not n.attributes.hasKey("class"): return @[]
@@ -223,6 +233,9 @@ proc menuItemProblems(item: MockNode; pie: ProgressPie; active: bool; at: string
     result.add at & ": the item still prints its progress"
   if saysShare(item.textContent):
     result.add at & ": the item says a count or a share: " & item.textContent.strip
+  if item.hasClass("active") != active:
+    result.add at & ": drawn " & (if active: "inactive" else: "active") &
+               ", its tab is " & (if active: "active" else: "not")
   let hosts = item.children.filterIt(it.hasClass("ah-menu-pie"))
   if hosts.len != 1:
     return result & @[at & ": " & $hosts.len & " pie holders, not one"]
@@ -235,6 +248,131 @@ proc menuItemsOf(view: MockNode; menuClass: string): seq[MockNode] =
   ## The items of the open dropdown `menuClass` under `view`.
   for menu in view.byClass(menuClass):
     result.add menu.byClass("ah-tab-overflow-item")
+
+type LineCount = object
+  ## How many session lines drew their one pie: in the Initiatives panel
+  ## (alone and in the control center), on each of the row grounds, and in
+  ## the popup; and the popup headers compared. The suite's floor: a run
+  ## whose lines lost their pies fails it as well as each line's own check.
+  panel, band, selected, popup, headers: int
+
+var linesCompared: LineCount
+
+proc lineProblems(line: MockNode; item: SessionItem; ground: PieGround;
+                  at: string): seq[string] =
+  ## One session line (`.ah-initiative-session`) against its session: one
+  ## pie in its pie holder (`.ah-line-pie`, its first child), the session's
+  ## (`SessionItem.pie`), on `ground`; its title and its status word still
+  ## drawn (the line's layout changes in a later step); no old status mark.
+  if line.byClass("ah-tab-mark").len > 0:
+    result.add at & ": the line still draws a status mark"
+  let titles = line.byClass("ah-initiative-session-title")
+  if titles.len != 1 or titles[0].textContent != item.title:
+    result.add at & ": its title is not drawn"
+  let words = line.byClass("ah-initiative-session-status")
+  if words.len != 1 or words[0].textContent != item.statusLabel:
+    result.add at & ": its status word '" & item.statusLabel & "' is not drawn"
+  if line.children.len == 0 or not line.children[0].hasClass("ah-line-pie"):
+    return result & @[at & ": no pie holder first on the line"]
+  result.add pieProblems(line.children[0], item.pie, $ground, at)
+
+proc initiativesPanelProblems(view: MockNode; vm: InitiativesVM; at: string): seq[string] =
+  ## Every drawn initiative's session lines against its sessions: the first
+  ## few (all, expanded; none, folded), each on its row's ground. Written
+  ## out here, not through the view's own helper: the selected initiative is
+  ## on the selected-row ground; every other row (`nth-child(even)`, an odd
+  ## index) on the band; the rest on the panel.
+  if vm.state.val != asReady: return
+  let drawn = view.byClass("ah-initiative-row")
+  let rows = vm.rows
+  if drawn.len != rows.len:
+    return @[at & ": " & $drawn.len & " initiatives drawn, " & $rows.len & " in the viewmodel"]
+  for i, row in rows:
+    let ground = if row.selected: pgSelectedRow elif i mod 2 == 1: pgBand else: pgPanel
+    var want: seq[SessionItem]
+    if not row.folded:
+      let shown = if row.expanded: row.sessions.len
+                  else: min(row.sessions.len, InitiativeSessionLinesShown)
+      for k in 0 ..< shown: want.add row.sessions[k]
+    let lines = drawn[i].byClass("ah-initiative-session")
+    if lines.len != want.len:
+      result.add at & " " & row.id & ": " & $lines.len & " session lines drawn, " &
+                 $want.len & " shown"
+    for k in 0 ..< min(lines.len, want.len):
+      let found = lineProblems(lines[k], want[k], ground,
+                               at & " " & row.id & " line " & want[k].shortId)
+      if found.len == 0 and lines[k].byClass("ah-pie").len == 1:
+        case ground
+        of pgSelectedRow: inc linesCompared.selected
+        of pgBand: inc linesCompared.band
+        else: inc linesCompared.panel
+      result.add found
+
+proc initiativesProblems(fixture: string): seq[string] =
+  ## The Initiatives story `fixture` mounted, its lines against its rows.
+  let r = MockRenderer()
+  var problems: seq[string]
+  createRoot proc(done: proc()) =
+    let vm = createInitiativesStoryVM(fixture)
+    let view = renderAgentHarborInitiativesPanel[MockRenderer, MockNode](r, vm)
+    problems = initiativesPanelProblems(view, vm, fixture)
+    vm.dispose()
+    done()
+  problems
+
+proc controlCenterProblems(fixture: string): seq[string] =
+  ## The control center story `fixture`: the Initiatives panel it holds,
+  ## its lines against its own `InitiativesVM`.
+  let r = MockRenderer()
+  var problems: seq[string]
+  createRoot proc(done: proc()) =
+    let vm = createControlCenterStoryVM(fixture)
+    let view = renderAgentHarborControlCenter[MockRenderer, MockNode](r, vm)
+    let panels = view.byClass("agent-harbor-initiatives")
+    if vm.initiatives.rows.len > 0 and panels.len != 1:
+      problems.add fixture & ": " & $panels.len & " Initiatives panels"
+    for panel in panels:
+      problems.add initiativesPanelProblems(panel, vm.initiatives, "control center " & fixture)
+    done()
+  problems
+
+proc popupProblems(view: MockNode; vm: InitiativeTabStripVM; tabs: seq[StripTab];
+                   at: string): seq[string] =
+  ## The hovered initiative's popup: its header's one pie, the pie of the
+  ## tab it hangs from (the popup carries none of its own), and its session
+  ## lines' pies, the sessions', every one on the popup's ground (the
+  ## window's surface: `dropdown-surface()`); no old mark anywhere in it.
+  let popups = view.byClass("ah-initiative-popup")
+  let id = vm.popupId.val
+  if id.len == 0:
+    if popups.len > 0: result.add at & ": a popup with none hovered"
+    return
+  if popups.len != 1:
+    return @[at & ": " & $popups.len & " popups, not one"]
+  let popup = popups[0]
+  var tab: StripTab
+  var found = false
+  for t in tabs:
+    if t.kind == stkInitiative and t.id == id: (tab, found) = (t, true)
+  if not found: return @[at & ": no initiative tab " & id]
+  if popup.byClass("ah-tab-mark").len > 0:
+    result.add at & ": the popup still draws a status mark"
+  let heads = popup.byClass("ah-popup-head")
+  if heads.len != 1 or heads[0].children.len == 0 or
+     not heads[0].children[0].hasClass("ah-line-pie"):
+    result.add at & ": no pie holder first in the popup's header"
+  else:
+    let found = pieProblems(heads[0].children[0], tab.pie, $pgWindow, at & " popup header")
+    if found.len == 0: inc linesCompared.headers
+    result.add found
+  let want = vm.popupOf(id).sessions
+  let lines = popup.byClass("ah-initiative-session")
+  if lines.len != want.len:
+    result.add at & ": " & $lines.len & " popup lines drawn, " & $want.len & " sessions"
+  for k in 0 ..< min(lines.len, want.len):
+    let found = lineProblems(lines[k], want[k], pgWindow, at & " popup line " & want[k].shortId)
+    if found.len == 0 and lines[k].byClass("ah-pie").len == 1: inc linesCompared.popup
+    result.add found
 
 proc sessionTabsProblems(fixture: string): (seq[string], int) =
   ## The session strip story `fixture`, each drawn tab against its session.
@@ -336,6 +474,8 @@ proc initiativeTabsProblems(fixture: string): (seq[string], int) =
       if elsewhereItems[i].byClass("ah-pie").len == 1: inc menusCompared.elsewhere
       problems.add menuItemProblems(elsewhereItems[i], entries[i].item.pie, false,
                                     fixture & " elsewhere item " & entries[i].item.shortId)
+    # The popup of the hovered initiative, its header and its lines.
+    problems.add popupProblems(view, vm, want, fixture)
     vm.dispose()
     done()
   (problems, tabs)
@@ -390,6 +530,58 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
          menusCompared.bar, " in the bar's, ", menusCompared.elsewhere,
          " in the elsewhere menu (", menusCompared.active, " active)"
     check menusCompared.strip > 0 and menusCompared.bar > 0 and menusCompared.elsewhere > 0
+
+  test "every session line of the Initiatives panel, alone and in the control center":
+    var problems: seq[string]
+    var panels, centers = 0
+    for story in agentHarborSection().stories:
+      if isPlaybackStory(story.surface, story.fixture): continue
+      case story.surface
+      of "agent-harbor-initiatives":
+        problems.add initiativesProblems(story.fixture)
+        inc panels
+      of ControlCenterSurfaceName:
+        problems.add controlCenterProblems(story.fixture)
+        inc centers
+      else: discard
+    for p in problems: echo "  ", p
+    check problems.len == 0
+    check panels > 0 and centers > 0
+    # Lines were compared on each of the row grounds, and the popups' headers
+    # and lines (the bar's stories, above): a story set whose lines lost
+    # their pies, or no longer drew a row on one ground, cannot pass by
+    # comparing none.
+    echo "  session lines compared: ", linesCompared.panel, " on the panel, ",
+         linesCompared.band, " on the band, ", linesCompared.selected,
+         " on the selected row, ", linesCompared.popup, " in a popup (",
+         linesCompared.headers, " popup headers)"
+    check linesCompared.panel > 0 and linesCompared.band > 0 and linesCompared.selected > 0
+    check linesCompared.popup > 0 and linesCompared.headers > 0
+
+  test "a session line's pie takes the inks of the fill drawn under it, in each theme":
+    # Written out here: an initiative's row is the panel's surface
+    # (`colors-ui-surface-base-panel`), every other one banded
+    # (`by-mode(surface-primary-secondary-hover, surface-base-card)`), the
+    # selected one on the selected-row ground (`by-mode(#3c3c3c,
+    # surface-primary-secondary-hover)`); the popup is the window's surface
+    # (`dropdown-surface()`). Those are the grounds the views name, and every
+    # role's ink on them holds the 3.3:1 ink floor (`PieInkFloor`).
+    for mode in DesignMode:
+      let p = ahPalette(mode)
+      let panel = DesignTokenHex[dtColorsUiSurfaceBasePanel][mode]
+      let band = if mode == dmDark: DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+                 else: DesignTokenHex[dtColorsUiSurfaceBaseCard][mode]
+      let selected = if mode == dmDark: "#3c3c3c"
+                     else: DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+      let window = DesignTokenHex[dtColorsUiSurfacePrimaryDefault][mode]
+      check p.pieGroundColour(initiativeLinePieGround(false, 0)) == panel
+      check p.pieGroundColour(initiativeLinePieGround(false, 1)) == band
+      check p.pieGroundColour(initiativeLinePieGround(true, 1)) == selected
+      check p.pieGroundColour(PopupPieGround) == window
+      for (g, fill) in [(pgPanel, panel), (pgBand, band), (pgSelectedRow, selected),
+                        (PopupPieGround, window)]:
+        for role in PieRole:
+          check inkContrast(p.pieInks(role, g).wedge, fill) >= PieInkFloor
 
   test "a dropdown item's pie takes the inks of the fill drawn under it, in each theme":
     # Written out here: a dropdown is the window's surface

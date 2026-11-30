@@ -9,8 +9,8 @@
                                                                                       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 1  ● 1  ● 2
  Repository                              Branch                                       CURRENT RC-M1: Data model
   noir-space-ship                         default branch                              orbit-labs/route-cache
-                                                                                       ● Migrate cached routes without a cold start                                         running
- Agents                                                                                ● Port the route cache to the new storage layer                                      running
+                                                                                       ◌ Migrate cached routes without a cold start                                         running
+ Agents                                                                                ◌ Port the route cache to the new storage layer                                      running
   ✓ Claude   Codex   Grok   Opencode   Antigravity
                                                                                                                                                                                     
  Runs on

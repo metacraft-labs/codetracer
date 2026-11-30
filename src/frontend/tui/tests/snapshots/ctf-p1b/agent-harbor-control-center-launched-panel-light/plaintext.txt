@@ -21,20 +21,20 @@
  Add a test for a hit on an empty shield        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 2  ● 1
  Manager of Shield model hardening · Sta…       CURRENT SH-M1: Clamp at zero
  Asteroid fields generated from seeds, e…       noir-space-ship · manager sh-manager
- Agent Harbor · Plan started on hub-a…           ● Make calculate_damage safe fo…  needs input
- Make the regeneration cap configurable…         ● Cap shield regeneration at the in…  running
- Manager of Shield model hardening · Sta…        ● Add a test for a hit on an empty s…  queued
-                                                 ● Clamp the shield at zero after…   completed
+ Agent Harbor · Plan started on hub-a…           ◌ Make calculate_damage safe fo…  needs input
+ Make the regeneration cap configurable…         ◌ Cap shield regeneration at the in…  running
+ Manager of Shield model hardening · Sta…        ◌ Add a test for a hit on an empty s…  queued
+                                                 ◌ Clamp the shield at zero after…   completed
                                                   +2 more
                                             ▾ ● Tests on the arm64 and macOS runne…  1/4 · 25%
                                                 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ● 1  ● 1  ● 1  ● 1
                                                 CURRENT RR-M1: Remote test runs
                                                 noir-space-ship · manager rr-manager
-                                                 ● Fix the negative-field test t…  needs input
-                                                 ● Run nargo test on the arm64 and m…  running
-                                                 ● Upload the test recordings from th…  failed
+                                                 ◌ Fix the negative-field test t…  needs input
+                                                 ◌ Run nargo test on the arm64 and m…  running
+                                                 ◌ Upload the test recordings from th…  failed
                                             ▾ ● Asteroid fields as fixtures          2/4 · 50%
                                                 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 1  ● 1
                                                 CURRENT AF-M2: Fixture loader
                                                 noir-space-ship
-                                                 ● Load the asteroid fields from fix…  running
+                                                 ◌ Load the asteroid fields from fix…  running

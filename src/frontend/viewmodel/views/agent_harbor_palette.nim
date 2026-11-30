@@ -351,6 +351,12 @@ proc timelineInk*(p: AhPalette; role: string): string =
 const
   PieInkFloor* = 3.3
     ## The least contrast of a pie's ink (its wedge and edge) on its ground.
+  PieRingFloor* = 3.0
+    ## The least contrast a pie's drawn 1px ring holds against the fill a
+    ## frame shows under it: WCAG 2.2 SC 1.4.11's 3:1 for a graphical object
+    ## (https://www.w3.org/TR/WCAG22/#non-text-contrast). The ring's ink holds
+    ## `PieInkFloor`; the rasteriser blends the ring's pixels toward the fill,
+    ## so a pie that draws only its ring (0 %) is held to this in a capture.
   PieStepPercent* = 5
     ## The step a role's ink is moved toward black or white by.
   PieRoleDeltaE* = 20.0
@@ -433,6 +439,25 @@ proc menuItemPieGround*(active: bool): PieGround =
   ## active tab's ground. A hovered item keeps its resting ground's inks. The
   ## terminal resolves the inks for the cell the item is drawn on.
   if active: pgActiveTab else: pgWindow
+
+proc initiativeLinePieGround*(selected: bool; index: int): PieGround =
+  ## The ground a session line's pie under an initiative of the Initiatives
+  ## panel (row `index`, from 0) takes its inks for: the fill drawn under the
+  ## initiative's row. The selected initiative is on the selected-row ground
+  ## every list shares (`.ah-initiative-row-selected`); every other row
+  ## (`.ah-initiative-row:nth-child(even)`, an odd `index`) on the band;
+  ## the rest on the panel. A hovered row keeps its resting ground's inks.
+  ## The terminal resolves the inks for the cell the line is drawn on.
+  if selected: pgSelectedRow
+  elif index mod 2 == 1: pgBand
+  else: pgPanel
+
+const PopupPieGround* = pgWindow
+  ## The ground of the pies in an initiative's progress popup (its header,
+  ## its session lines): the popup is the window's own surface
+  ## (`.ah-initiative-popup`, `dropdown-surface()`: surface-primary-default;
+  ## GPUI's `drawPopup`). The terminal resolves the inks for the cell the
+  ## pie is drawn on, which the popup's dropped ground decides.
 
 const OpenChipPieGround* = "open-chip"
   ## The web's ground class for the open `+N` chip's pie

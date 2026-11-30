@@ -11,8 +11,8 @@
  Repository                                     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 1  ● 1  ● 2
   noir-space-ship                               CURRENT RC-M1: Data model
                                                 orbit-labs/route-cache
- Branch                                          ● Migrate cached routes without a c…  running
-  default branch                                 ● Port the route cache to the new s…  running
+ Branch                                          ◌ Migrate cached routes without a c…  running
+  default branch                                 ◌ Port the route cache to the new s…  running
                                                                                                
  Agents
   ✓ Claude   Codex   Grok   Opencode

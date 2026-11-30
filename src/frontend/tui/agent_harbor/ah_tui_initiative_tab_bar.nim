@@ -14,11 +14,11 @@
 ## the menus on a click; nothing is boxed: a dropdown is set off by
 ## its own ground.
 
-import std/strutils
+import std/[options, strutils]
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/initiative_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import stateSuffix, HiddenSeverity,
-  hiddenRecordings, hiddenBarTabs, chipTitle
+  hiddenRecordings, hiddenBarTabs, chipTitle, popupPie
 
 import ./ah_tui_canvas
 import ./ah_tui_session_views
@@ -236,10 +236,11 @@ proc drawBarTab(c: var AhCanvas; parent: AhNode; vm: InitiativeTabStripVM;
                  before = nextAt)
 
 proc drawPopup(c: var AhCanvas; parent: AhNode; popup: InitiativePopup;
-               row, col, width: int) =
-  ## The hovered initiative's progress: mark, title and state word; the
-  ## headline; the milestone bar and its legend; the current milestone; the
-  ## executive summary; then its sessions.
+               pie: Option[ProgressPie]; row, col, width: int) =
+  ## The hovered initiative's progress: its pie (`pie`, its tab's:
+  ## `popupPie`), title and state word; the headline; the milestone bar and
+  ## its legend; the current milestone; the executive summary; then its
+  ## sessions, each with its pie.
   let inner = width - 2
   let summary = wrapCells(popup.executiveSummary, inner)
   let legendRows = 3   # an upper bound for the labelled legend, trimmed below
@@ -257,11 +258,13 @@ proc drawPopup(c: var AhCanvas; parent: AhNode; popup: InitiativePopup;
   let n = c.node(parent, row, col, width, height, [("popup", popup.id)])
   var r = row + 1
   # Every status ink in the popup is resolved for its dropped ground
-  # (`markOn`, `statusTextInk`): in Light the roles fall to 2.0-2.5:1 on the
-  # card and on #c8c2b5 (terminal review of the initiative tab bar,
-  # 2026-11-26).
+  # (`pieInks`, `markOn`, `statusTextInk`): in Light the roles fall to
+  # 2.0-2.5:1 on the card and on #c8c2b5 (terminal review of the initiative
+  # tab bar, 2026-11-26).
   let ground = c.bgAt(r, col + 1)
-  discard c.mark(n, r, col + 1, c.p.markOn(c.p.markOf(popup.state), ground))
+  if pie.isSome:
+    let headPie = c.pie(n, r, col + 1, pie.get, ground)
+    headPie.tag("popup-pie", "true")
   # The header's state word by the popup's one rule in every host
   # (`popupStateWordColour`): `needs input` takes the session lines' rule,
   # so the word has one ink on one ground, the header's and the line's below
@@ -291,7 +294,7 @@ proc drawPopup(c: var AhCanvas; parent: AhNode; popup: InitiativePopup;
       inc r
   inc r   # a blank line before the sessions (the web's rule above them)
   for item in popup.sessions:
-    c.drawSessionLine(n, item, r, col + 1, inner, onGround = true)
+    c.drawSessionLine(n, item, r, col + 1, inner)
     inc r
   let bound = height
   height = r - row + 1
@@ -508,7 +511,8 @@ proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, 
   if ready and popupCol >= 0:
     let popupW = popupCells(vm.popupOf(vm.popupId.val), width)
     let left = min(popupCol, max(col, col + width - popupW))
-    c.drawPopup(host, vm.popupOf(vm.popupId.val), barBelow, left, popupW)
+    c.drawPopup(host, vm.popupOf(vm.popupId.val), popupPie(tabs, vm.popupId.val),
+                barBelow, left, popupW)
     let target = vm
     c.leave.add proc() = target.popupId.val = ""
   if ready and overflow.len > 0 and vm.overflowOpen.val:

@@ -77,6 +77,10 @@
     "`bar-active-tab-pie` is the active tab's progress pie, which takes the place",
     "its `n/m` had: a box of whole pixels in both hosts, so it is compared in",
     "pixels (`px`): a pie a pixel off, or the wrong size, moves the title after it.",
+    "`popup-pie` is the initiative popup's header pie, which takes the place of",
+    "its state mark: compared in pixels too, and read off the GPUI frame for its",
+    "inks against the popup's fill (the layout check's `ink` verdict), as the",
+    "session lines' pies are in `session-line-first` and `session-line-last`.",
     "",
     "A region with `elision` is a line of text, and each side also reports whether",
     "it is cut (`cut`: its words wider than its box; the browser measures them",
@@ -577,6 +581,19 @@
       "web": ".ah-initiative-tab-bar .session-tab.ah-tab:not(.ah-tab-notice).active > .ah-tab-pie > .ah-pie",
       "gpui": {
         "data-ah-bar-tab-pie": "true"
+      },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "popup-pie",
+      "web": ".ah-initiative-popup > .ah-popup-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-popup-pie": "true"
       },
       "px": [
         "x",

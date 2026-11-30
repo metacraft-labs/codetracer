@@ -165,6 +165,19 @@ suite "CTF-P1b: the GPUI captures lay the stories out as the web does":
            " dropdown item pies read off the frames"
       check chips > 0
       check items > 0
+    # The session lines' pies (CTF-P1d), per family: the Initiatives panel's,
+    # alone and in the control center, and the popup's lines and header in
+    # the initiative bar's popup stories.
+    for family in ["initiatives", "control-center", "initiative-tabs-popup"]:
+      var lines, headers = 0
+      for j in judgements:
+        if j.id.startsWith(ViewPrefix & family & "-"):
+          lines += j.linePies
+          headers += j.popupPies
+      echo "  ", family, ": ", lines, " session line pies and ", headers,
+           " popup header pies read off the frames"
+      check lines > 0
+      if family == "initiative-tabs-popup": check headers > 0
 
 suite "CTF-P2b: a static timeline story's list cuts no line at its top edge":
   # The session activity timeline's static stories open with the list at its

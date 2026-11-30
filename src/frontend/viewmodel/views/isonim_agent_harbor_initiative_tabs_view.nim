@@ -62,23 +62,18 @@ proc countsLine*(counts: array[MilestoneStatusClass, int]): string =
     if counts[status] > 0: parts.add $counts[status] & " " & $status
   parts.join(" \xC2\xB7 ")
 
-proc renderPopupSession[R](r: R; item: SessionItem): auto =
-  ui(r):
-    tdiv(class = "ah-initiative-session ah-att-" & $item.attention, title = item.tooltip):
-      span(class = "ah-tab-mark"):
-        discard
-      span(`data-ah-cut` = "line", class = "ah-initiative-session-title"):
-        text item.title
-      span(class = "ah-initiative-session-status"):
-        text item.statusLabel
-
-proc renderPopup[R](r: R; popup: InitiativePopup): auto =
-  ## The initiative's progress popup, under its tab.
+proc renderPopup[R](r: R; popup: InitiativePopup; pie: ProgressPie): auto =
+  ## The initiative's progress popup, under its tab. Its header draws `pie`,
+  ## the pie of the tab it hangs from (`StripTab.pie`: the popup carries no
+  ## pie of its own), and its session lines the Initiatives panel's
+  ## (`renderSessionLine`), every pie on the popup's own ground
+  ## (`PopupPieGround`).
   var sessions, barHost: typeof(r.createElement("div"))
+  var pieHost: typeof(r.createElement("span"))
   let node = ui(r):
     tdiv(class = "ah-initiative-popup " & stateClass(popup.state), role = "tooltip"):
       tdiv(class = "ah-popup-head"):
-        span(class = "ah-tab-mark"):
+        span(ref = pieHost, class = "ah-line-pie"):
           discard
         span(`data-ah-cut` = "line", class = "ah-popup-title"):
           text popup.title
@@ -97,9 +92,10 @@ proc renderPopup[R](r: R; popup: InitiativePopup): auto =
         tdiv(class = "ah-popup-summary"):
           text popup.executiveSummary
       tdiv(ref = sessions, class = "ah-popup-sessions")
+  r.appendRendered(pieHost, linePie(r, pie, PopupPieGround))
   r.appendRendered(barHost, renderMilestoneBar(r, popup.statusCounts, labelled = true))
   for item in popup.sessions:
-    r.appendRendered(sessions, renderPopupSession(r, item))
+    r.appendRendered(sessions, renderSessionLine(r, item, PopupPieGround))
   node
 
 proc renderInitiativeTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto =
@@ -135,7 +131,7 @@ proc renderInitiativeTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto
         proc(ev: isonim_dom.Event) =
           if target.popupId.val == id: target.popupId.val = "")
   if vm.popupId.val == id:
-    r.appendRendered(node, renderPopup(r, vm.popupOf(id)))
+    r.appendRendered(node, renderPopup(r, vm.popupOf(id), tab.pie))
   res
 
 proc renderSessionTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto =
@@ -163,7 +159,8 @@ proc renderOverflowTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto =
   # item's tooltip (`StripTab.tooltip`), no longer on the item.
   var pieHost: typeof(r.createElement("span"))
   let node = ui(r):
-    tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item " & cls,
+    tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item " & cls &
+                 (if tab.active: " active" else: ""),
          title = tab.tooltip, onclick = proc() = discard vm.activate(key)):
       span(ref = pieHost, class = "ah-menu-pie"):
         discard

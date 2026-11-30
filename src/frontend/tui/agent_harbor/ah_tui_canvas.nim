@@ -748,7 +748,10 @@ proc pie*(c: var AhCanvas; parent: AhNode; row, col: int; pie: ProgressPie;
   ## The progress pie at (`row`, `col`) on `ground` in the glyph tier
   ## `glyphs`: its glyph in the wedge's ink, which holds 3:1 against the
   ## ground (`pieInks`). Returns its node, with the pie's role, share and
-  ## words as facts.
+  ## words as facts. A cell past the canvas (a line laid out below the
+  ## screen's last row) has no ground: its pie, which nothing shows, takes
+  ## the window's inks.
+  let ground = if ground.len > 0: ground else: c.p.ground
   let inks = c.p.pieInks(pie.role, ground)
   let shown = pie.pieText(glyphs)
   let w = c.put(row, col, shown, inks.wedge)

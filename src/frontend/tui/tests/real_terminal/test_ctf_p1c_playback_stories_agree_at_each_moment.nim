@@ -48,7 +48,8 @@
 ## counts and its rows with their states; the initiative bar's tabs with
 ## their `n/m` and state, its recording buttons and their states, the
 ## sessions started elsewhere and the inbox; the Initiatives panel's rows,
-## current milestones and session lines; the progress panel's headline,
+## current milestones and session lines (each with its pie's role and
+## share, CTF-P1d); the progress panel's headline,
 ## status groups and milestones with their deliverable and test counts; the
 ## fleet's filter counts and rows with a failed row's reason and the
 ## activity lines each row shows; and each bar's readout (the moment and the
@@ -279,8 +280,10 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
     for row in view.all("initiative"):
       result.add "initiative " & row.fact("title") & " | " & row.fact("progress") &
                  " | current " & row.fact("current") & " [" & row.attr("state") & "]"
+      # CTF-P1d: a session line's pie, by its role and share, beside its
+      # status word (which the line keeps until its layout changes).
       for s in row.all("session"):
-        result.add "session " & s.fact("title") & " | " & s.fact("status")
+        result.add "session " & s.fact("title") & " | " & s.fact("status") & s.drawnPieFacts
   of "agent-harbor-initiative-progress":
     result.add "headline " & view.fact("summary")
     for g in view.all("group"): result.add "group " & g.attr("group")
@@ -431,7 +434,7 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
                  row.textOf("ah-initiative-current-text") & " [" & row.tokenAfter("ah-ist-") & "]"
       for s in row.byClass("ah-initiative-session"):
         result.add "session " & s.textOf("ah-initiative-session-title") & " | " &
-                   s.textOf("ah-initiative-session-status")
+                   s.textOf("ah-initiative-session-status") & s.pieFacts
   of "agent-harbor-initiative-progress":
     result.add "headline " & view.textOf("ah-fleet-summary")
     for g in view.byClass("ah-progress-group-name"): result.add "group " & g.textContent

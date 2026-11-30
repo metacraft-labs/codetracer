@@ -167,12 +167,17 @@ suite "CTF-P1c: at each named moment the GPUI captures lay the stories out as th
     # hides a failed tab behind its `+N` chip, so a run that measured no chip
     # pie lost it. Its moments open no dropdown, so the item pies read are
     # reported only.
-    var chips, items = 0
+    # The Initiatives panel's playback (and the control center's) draws its
+    # session lines at every moment, so a run that measured none lost them.
+    var chips, items, lines = 0
     for j in judgements:
       chips += j.chipPies
       items += j.menuPies
-    echo "  ", chips, " +N chip pies and ", items, " dropdown item pies read off the frames"
+      lines += j.linePies
+    echo "  ", chips, " +N chip pies, ", items, " dropdown item pies and ", lines,
+         " session line pies read off the frames"
     check chips > 0
+    check lines > 0
 
 suite "CTF-P1c: the layout check tells the moments apart (negative control)":
   test "a GPUI capture one moment later than the web's fails on a region":

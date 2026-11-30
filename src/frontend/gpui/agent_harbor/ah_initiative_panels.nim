@@ -25,6 +25,7 @@ from ../../viewmodel/views/agent_harbor_words import
   InitiativesLoadingText, InitiativesEmptyText, ProgressEmptyText
 
 import ./ah_theme
+import ./ah_pie
 
 export initiatives_vm, initiative_progress_vm, ah_theme
 
@@ -223,17 +224,19 @@ proc drawCurrent*(r: GpuiRenderer; p: AhPalette; text: string; colour = ""): Gpu
 proc drawSessionLine*(r: GpuiRenderer; p: AhPalette; item: SessionItem;
                       ground: string; onAction = false): GpuiElement =
   ## A session under an initiative (the Initiatives panel and the hover
-  ## popup alike): mark, title, its status at the right. The title at the
-  ## session list's row-title size (`.ah-initiative-session`: 14px on a 16px
-  ## line, 1px above and below). `ground`: what the line is drawn on, which
-  ## its status word's ink is chosen for (`initiativeSessionWordColour`).
+  ## popup alike): its progress pie (`SessionItem.pie`, `PieLinePx` across),
+  ## title, its status at the right. The title at the session list's
+  ## row-title size (`.ah-initiative-session`: 14px on a 16px line, 1px above
+  ## and below). `ground`: the fill the line is drawn on, which the pie takes
+  ## its inks for and its status word's ink is chosen for
+  ## (`initiativeSessionWordColour`): the row's (`initiativeLinePieGround`)
+  ## or the popup's (`PopupPieGround`).
   result = r.box(pairs = [("gap", "8px"), ("items", "center"),
                           ("height", $SessionLinePx & "px"), ("flex-shrink", "0")])
   r.tag(result, "session", item.id)
   r.tag(result, "attention", $item.attention)
   r.tag(result, "tooltip", item.tooltip)
-  # The dot readable on the plain panel (`markOnPanel`).
-  r.appendChild(result, r.mark(p.markOnPanel(p.markOf(item.attention), ground)))
+  r.appendChild(result, r.drawPie(p, item.pie, ground, PieLinePx))
   let title = r.text(item.title, BodyPx, if onAction: p.onAction else: p.textBody,
                      pairs = [("flex-grow", "1"), ("line-height", $LinePx & "px")])
   r.tag(title, "title", item.title)
@@ -270,9 +273,7 @@ proc drawInitiativeRow(r: GpuiRenderer; p: AhPalette; vm: InitiativesVM;
                                          ("cursor", cursorOf(hkControl)), ("flex-shrink", "0")])
   # The row's own ground, tagged for a reader of the tree: the selection's,
   # the band's on every other row, else the panel's.
-  let ground = if selected: p.activeRow
-               elif index mod 2 == 1: p.bandOf
-               else: p.panel
+  let ground = p.pieGroundColour(initiativeLinePieGround(selected, index))
   if selected:
     r.styles(result, [("background", ground), ("position", "relative")])
     r.appendChild(result, r.insetBar(p.actionRingInk, 3))

@@ -230,17 +230,15 @@ proc drawCurrent*(c: var AhCanvas; parent: AhNode; row, col, width: int; text: s
   discard c.text(n, row, col + w + 1, max(1, width - w - 1), text, c.p.textBody)
 
 proc drawSessionLine*(c: var AhCanvas; parent: AhNode; item: SessionItem;
-                      row, col, width: int; onGround = false) =
-  ## One of an initiative's sessions: its mark, title and status word.
-  ## `onGround`: the mark takes its role's ink readable on the ground under
-  ## it (`markOn`), else only on the plain panel ground (`markOnPanel`), as
-  ## `drawMilestoneBar`'s.
+                      row, col, width: int) =
+  ## One of an initiative's sessions (the Initiatives panel and the popup
+  ## alike): its progress pie (`SessionItem.pie`), title and status word.
+  ## The pie takes the inks of the cell it is drawn on: the row's ground
+  ## (the panel, the band or the selected row) or the popup's dropped one.
   let n = c.node(parent, row, col, width, 1, [("session", item.id),
                                               ("attention", $item.attention),
                                               ("tooltip", item.tooltip)])
-  let ground = c.bgAt(row, col)
-  let m = c.p.markOf(item.attention)
-  discard c.mark(n, row, col, if onGround: c.p.markOn(m, ground) else: c.p.markOnPanel(m, ground))
+  discard c.pie(n, row, col, item.pie, c.bgAt(row, col))
   let sw = widthOf(item.statusLabel)
   # Two cells before the right-aligned status word, as a menu item keeps
   # before its origin (`StatusWordGap`).

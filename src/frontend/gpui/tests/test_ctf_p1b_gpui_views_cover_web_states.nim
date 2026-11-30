@@ -298,6 +298,48 @@ proc menuPieProblems(item: GpuiElement; pie: ProgressPie; active: bool; p: AhPal
                  ", under the " & $PieInkFloor & ":1 floor"
   if active: inc menuPies.active
 
+type LinePieCount = object
+  ## The session lines that drew their one pie: under an initiative of the
+  ## Initiatives panel (alone and in the control center), per row ground,
+  ## and in a popup; and the popup headers compared. The suite's floor.
+  panel, band, selected, popup, headers: int
+
+var linePies: LinePieCount
+
+proc fillPieProblems(e: GpuiElement; pie: ProgressPie; fill: string; p: AhPalette;
+                     at: string): seq[string] =
+  ## `e`'s one pie against `pie`, on `fill`, the colour written out by the
+  ## caller as the fill drawn under it: that fill must be one of the pie's
+  ## grounds, and the pie's ink holds the 3.3:1 ink floor (`PieInkFloor`)
+  ## against it. The frame's pixels are held to the same in the layout check
+  ## (`ctf_layout_judge.linePieInkProblems`).
+  var ground = -1
+  for g in PieGround:
+    if p.pieGroundColour(g) == fill:
+      ground = ord(g)
+      break
+  if ground < 0:
+    result.add at & "'s fill " & fill & " is none of the pie's grounds"
+  result.add pieProblems(e, pie, fill, p, at)
+  let pies = e.all("pie")
+  if pies.len == 1:
+    let ratio = contrastRatio(pies[0].attr("pie-wedge"), fill)
+    if ratio < PieInkFloor:
+      result.add at & "'s pie ink " & pies[0].attr("pie-wedge") & " is " &
+                 formatFloat(ratio, ffDecimal, 2) & ":1 on its fill " & fill &
+                 ", under the " & $PieInkFloor & ":1 floor"
+
+proc sessionLineProblems(line: GpuiElement; item: SessionItem; fill: string; p: AhPalette;
+                         at: string): seq[string] =
+  ## One session line (CTF-P1d: under an initiative, or in its popup): one
+  ## pie, the session's (`SessionItem.pie`), on `fill`; its title and status
+  ## word still drawn (they change in a later step); never the old mark.
+  if line.all("mark").len > 0:
+    result.add at & " still draws a status mark"
+  result.expect("status word at " & at, line.values("status"), @[item.statusLabel])
+  result.expect("title at " & at, line.values("title"), @[item.title])
+  result.add fillPieProblems(line, item.pie, fill, p, at)
+
 proc checkSessionTabs(view: GpuiElement; vm: SessionTabStripVM; mode = dmDark): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
   commonState(view, vm.state.val, vm.error.val, result)
@@ -497,6 +539,33 @@ proc checkInitiativeTabs(view: GpuiElement; vm: InitiativeTabStripVM; mode = dmD
       var sessions: seq[string]
       for s in popup.sessions: sessions.add s.id
       result.expect("popup sessions", drawn.values("session"), sessions)
+      # Its header's pie is the pie of the tab it hangs from (the popup
+      # carries none of its own), and every pie in it is on the popup's
+      # ground, written out here: the window's surface (`dropdown-surface()`,
+      # `drawPopup`'s background).
+      let fill = p.ground
+      # Its only marks are its milestone legend's (the header's is its pie).
+      var legendMarks = 0
+      for legend in drawn.all("ms-legend"): legendMarks += legend.all("mark").len
+      if drawn.all("mark").len > legendMarks:
+        result.add "the popup still draws a status mark outside its milestone legend"
+      var tabPie: seq[ProgressPie]
+      for t in tabs:
+        if t.kind == stkInitiative and t.id == popupId: tabPie.add t.pie
+      let heads = drawn.all("popup-pie")
+      if tabPie.len != 1 or heads.len != 1:
+        result.add "the popup's header draws " & $heads.len & " pies for " & $tabPie.len &
+                   " initiative tabs " & popupId
+      else:
+        let found = fillPieProblems(heads[0], tabPie[0], fill, p, "the popup's header")
+        if found.len == 0: inc linePies.headers
+        result.add found
+      for line in drawn.all("session"):
+        for s in popup.sessions:
+          if s.id == line.attr("session"):
+            let found = sessionLineProblems(line, s, fill, p, "popup line " & s.shortId)
+            if found.len == 0 and line.all("pie").len == 1: inc linePies.popup
+            result.add found
   # The sessions started elsewhere, and their menu.
   result.expect("elsewhere badge", view.values("elsewhere"),
                 if vm.elsewhereCount > 0: @[$vm.elsewhereCount] else: @[])
@@ -550,7 +619,8 @@ proc checkInitiatives(view: GpuiElement; vm: InitiativesVM; mode = dmDark): seq[
   result.expect("selection", view.values("selected"), selected)
   result.expect("folded", view.values("folded"), folded)
   result.expect("summary", view.values("summary"), @[vm.summaryText])
-  for row in rows:
+  let p = ahPalette(mode)
+  for index, row in rows:
     for e in view.all("initiative"):
       if e.attr("initiative") == row.id:
         var wantedSessions: seq[string]
@@ -559,6 +629,24 @@ proc checkInitiatives(view: GpuiElement; vm: InitiativesVM; mode = dmDark): seq[
                       else: min(row.sessions.len, 4)
           for i in 0 ..< shown: wantedSessions.add row.sessions[i].id
         result.expect("sessions of " & row.id, e.values("session"), wantedSessions)
+        # Each session line's pie, on the fill drawn under the row, written
+        # out here rather than read from the view's choice: the selected
+        # initiative on the selected-row ground; every other row
+        # (`.ah-initiative-row:nth-child(even)`) on the band,
+        # `by-mode(secondary-hover, base-card)`; the rest on the panel.
+        let fill = if row.selected: p.activeRow
+                   elif index mod 2 == 1: (if mode == dmDark: p.hover else: p.menu)
+                   else: p.panel
+        for line in e.all("session"):
+          for s in row.sessions:
+            if s.id == line.attr("session"):
+              let found = sessionLineProblems(line, s, fill, p,
+                                              "line " & s.shortId & " of " & row.id)
+              if found.len == 0 and line.all("pie").len == 1:
+                if row.selected: inc linePies.selected
+                elif index mod 2 == 1: inc linePies.band
+                else: inc linePies.panel
+              result.add found
         result.expect("progress of " & row.id, e.values("progress"), @[row.progressText])
         # The selected initiative on the selected-row ground every list
         # shares, and no other row on it.
@@ -1209,6 +1297,14 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
          menuPies.bar, " in the bar's, ", menuPies.elsewhere, " in the elsewhere menu (",
          menuPies.active, " active)"
     ck menuPies.strip > 0 and menuPies.bar > 0 and menuPies.elsewhere > 0
+    # Session lines drew pies on each row ground and in the popups, and the
+    # popups' headers drew their tab's: a story set whose lines lost their
+    # pies cannot pass by comparing none.
+    echo "  session line pies compared: ", linePies.panel, " on the panel, ", linePies.band,
+         " on the band, ", linePies.selected, " on the selected row, ", linePies.popup,
+         " in a popup (", linePies.headers, " popup headers)"
+    ck linePies.panel > 0 and linePies.band > 0 and linePies.selected > 0 and
+       linePies.popup > 0 and linePies.headers > 0
     echo "  rendered ", rendered, " story renderings (", section.stories.len,
       " stories × ", Sizes.len, " sizes × ", Modes.len, " modes)"
 
@@ -1467,4 +1563,4 @@ suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
 
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 76
+    check countedAssertions == 77

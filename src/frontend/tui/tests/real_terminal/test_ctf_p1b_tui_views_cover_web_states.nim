@@ -115,7 +115,7 @@ from ../../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 179
+const ExpectedAssertions = 180
 
 const CountsLeast = 8
   ## The least room a tree node's counts give up to before its title is
@@ -667,6 +667,53 @@ proc menuPieProblems(m: AhTuiMount; item: AhNode; pie: ProgressPie; at: string):
                  ":1 on its cell's ground " & look.bg & ", under the " & $PieInkFloor & ":1 floor"
   if item.attr("active") == "true": inc menuPies.active
 
+type LinePieCount = object
+  ## The session lines that drew their one pie (under an initiative, alone
+  ## and in the control center; in a popup), the popup headers compared,
+  ## and the fills measured under them: the suite's floor.
+  panel, popup, headers: int
+  fills: seq[string]
+
+var linePies: LinePieCount
+
+proc cellPieProblems(m: AhTuiMount; e: AhNode; pie: ProgressPie; at: string): seq[string] =
+  ## `e`'s one pie against `pie`, and its glyph against the ground the
+  ## screen shows under it rather than the one the view meant: where that
+  ## cell's background is one of the pie's grounds, the glyph's ink is that
+  ## ground's ink for the role (`pieInks`); on any other ground (a popup's
+  ## dropped one), the ink `pieInks` resolves for that colour; at the 3.3:1
+  ## ink floor (`PieInkFloor`) or more either way.
+  result.add pieProblems(m, e, pie, at)
+  let pies = e.all("pie")
+  if pies.len == 1 and pies[0].row < m.canvas.rows:
+    let d = pies[0]
+    let look = styleAt(m.canvas.grid, d.row, d.col)
+    let p = ahPalette(m.mode)
+    var want = p.pieInks(pie.role, look.bg).wedge
+    var fill = look.bg
+    for g in PieGround:
+      if p.pieGroundColour(g) == look.bg:
+        want = p.pieInks(pie.role, g).wedge
+        fill = $g & " " & look.bg
+        break
+    if fill notin linePies.fills: linePies.fills.add fill
+    result.expect("pie ink on its cell's ground at " & at, look.fg, want)
+    let ratio = contrastRatio(look.fg, look.bg)
+    if ratio < PieInkFloor:
+      result.add at & "'s pie ink " & look.fg & " is " & formatFloat(ratio, ffDecimal, 2) &
+                 ":1 on its cell's ground " & look.bg & ", under the " & $PieInkFloor & ":1 floor"
+
+proc sessionLineProblems(m: AhTuiMount; line: AhNode; item: SessionItem;
+                         at: string): seq[string] =
+  ## One session line (CTF-P1d: under an initiative, or in its popup): one
+  ## pie, the session's (`SessionItem.pie`), in the ink of its cell's
+  ## ground; its title and status word still drawn (they change in a later
+  ## step); never the old status mark.
+  if line.all("mark").len > 0:
+    result.add at & " still draws a status mark"
+  result.expect("status word at " & at, line.values("status"), @[item.statusLabel])
+  result.add cellPieProblems(m, line, item.pie, at)
+
 proc checkSessionTabs(view: AhNode; vm: SessionTabStripVM; m: AhTuiMount): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
   commonState(view, vm.state.val, vm.error.val, result)
@@ -863,6 +910,31 @@ proc checkInitiativeTabs(view: AhNode; vm: InitiativeTabStripVM; m: AhTuiMount):
       var sessions: seq[string]
       for s in popup.sessions: sessions.add s.id
       result.expect("popup sessions", drawn.values("session"), sessions)
+      # Its header's pie is the pie of the tab it hangs from (the popup
+      # carries none of its own); its lines', their sessions'; each in the
+      # ink of the dropped ground under it.
+      # Its only marks are its milestone legend's (the header's is its pie).
+      var legendMarks = 0
+      for legend in drawn.all("ms-legend"): legendMarks += legend.all("mark").len
+      if drawn.all("mark").len > legendMarks:
+        result.add "the popup still draws a status mark outside its milestone legend"
+      var tabPie: seq[ProgressPie]
+      for t in tabs:
+        if t.kind == stkInitiative and t.id == popupId: tabPie.add t.pie
+      let heads = drawn.all("popup-pie")
+      if tabPie.len != 1 or heads.len != 1:
+        result.add "the popup's header draws " & $heads.len & " pies for " & $tabPie.len &
+                   " initiative tabs " & popupId
+      else:
+        let found = cellPieProblems(m, heads[0], tabPie[0], "the popup's header")
+        if found.len == 0: inc linePies.headers
+        result.add found
+      for line in drawn.all("session"):
+        for s in popup.sessions:
+          if s.id == line.attr("session"):
+            let found = sessionLineProblems(m, line, s, "popup line " & s.shortId)
+            if found.len == 0 and line.all("pie").len == 1: inc linePies.popup
+            result.add found
   result.expect("elsewhere badge", view.values("elsewhere"),
                 if vm.elsewhereCount > 0: @[$vm.elsewhereCount] else: @[])
   var elsewhereMenu: seq[string]
@@ -883,7 +955,7 @@ proc checkInitiativeTabs(view: AhNode; vm: InitiativeTabStripVM; m: AhTuiMount):
   result.expect("inbox", view.values("inbox"), @[position])
   result.expect("auto-switch", view.values("auto-switch"), @[$vm.autoSwitch.val])
 
-proc checkInitiatives(view: AhNode; vm: InitiativesVM): seq[string] =
+proc checkInitiatives(view: AhNode; vm: InitiativesVM; m: AhTuiMount): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
   commonState(view, vm.state.val, vm.error.val, result)
   if vm.state.val != asReady: return
@@ -911,6 +983,14 @@ proc checkInitiatives(view: AhNode; vm: InitiativesVM): seq[string] =
           for i in 0 ..< shown: wantedSessions.add row.sessions[i].id
         result.expect("sessions of " & row.id, e.values("session"), wantedSessions)
         result.expect("progress of " & row.id, e.values("progress"), @[row.progressText])
+        # Each session line's pie, in the ink of the cell it is drawn on (the
+        # row's ground: the panel, the band or the selected row).
+        for line in e.all("session"):
+          for s in row.sessions:
+            if s.id == line.attr("session"):
+              let found = sessionLineProblems(m, line, s, "line " & s.shortId & " of " & row.id)
+              if found.len == 0 and line.all("pie").len == 1: inc linePies.panel
+              result.add found
 
 proc checkProgress(view: AhNode; vm: InitiativeProgressVM): seq[string] =
   let found = vm.state.val == asReady and vm.found
@@ -1199,7 +1279,8 @@ proc checkSuggestion(view: AhNode; vm: SuggestedActionsVM): seq[string] =
   result.expect("disabled", b.values("action-disabled"), vm.rows.mapIt($it.disabled))
   result.expect("buttons", b.values("suggested-button"), @["approve", "dismiss"])
 
-proc checkControlCenter(view: AhNode; panels: seq[AhNode]; vm: ControlCenterVM): seq[string] =
+proc checkControlCenter(view: AhNode; panels: seq[AhNode]; vm: ControlCenterVM;
+                        m: AhTuiMount): seq[string] =
   ## The control center against its viewmodel (CTF-P2c step 4): its state,
   ## mode and the initiative a launch is for; the Initiatives panel it draws
   ## (the panel's own comparison, `checkInitiatives`, over the control
@@ -1217,7 +1298,7 @@ proc checkControlCenter(view: AhNode; panels: seq[AhNode]; vm: ControlCenterVM):
     if panels.len != 1:
       result.add "the Initiatives panel is drawn " & $panels.len & " times"
     else:
-      result.add checkInitiatives(panels[0], vm.initiatives)
+      result.add checkInitiatives(panels[0], vm.initiatives, m)
   if vm.state != asReady:
     result.expect("waiting", view.values("waiting-session").len, 0)
     return
@@ -1357,7 +1438,7 @@ proc checkStory(m: AhTuiMount): seq[string] =
   of "agent-harbor-session-tabs": checkSessionTabs(view, m.sessions, m)
   of "agent-harbor-session-list": checkSessionList(view, m.sessions)
   of "agent-harbor-initiative-tabs": checkInitiativeTabs(view, m.initiativeTabs, m)
-  of "agent-harbor-initiatives": checkInitiatives(view, m.initiatives)
+  of "agent-harbor-initiatives": checkInitiatives(view, m.initiatives, m)
   of "agent-harbor-initiative-progress": checkProgress(view, m.progress)
   of "agent-harbor-fleet": checkFleet(view, m.fleet, m)
   of "agent-harbor-composer": checkComposer(view, m.composer)
@@ -1368,7 +1449,7 @@ proc checkStory(m: AhTuiMount): seq[string] =
     # The Initiatives panel is drawn beside the control center's own nodes,
     # under the screen's root, inside its overview.
     checkControlCenter(view, m.canvas.root.all("surface").filterIt(
-      it.attr("surface") == "agent-harbor-initiatives"), m.center)
+      it.attr("surface") == "agent-harbor-initiatives"), m.center, m)
   of "agent-harbor-status-gaze": checkGazeMark(view, m.gaze)
   of ProcessSwitcherSurface: checkProcessSwitcher(view, m.processes)
   of PieStorySurface: checkPieStory(m)
@@ -1919,6 +2000,13 @@ suite "CTF-P1b: every Agent Harbor story has a terminal rendering":
          menuPies.bar, " in the bar's, ", menuPies.elsewhere, " in the elsewhere menu (",
          menuPies.active, " active); fills under them: ", menuPies.fills.join(", ")
     ck menuPies.strip > 0 and menuPies.bar > 0 and menuPies.elsewhere > 0
+    # Session lines drew pies under the initiatives and in the popups, and
+    # the popups' headers drew their tab's: a story set whose lines lost
+    # their pies cannot pass by comparing none.
+    echo "  session line pies compared: ", linePies.panel, " under an initiative, ",
+         linePies.popup, " in a popup (", linePies.headers, " popup headers); fills under them: ",
+         linePies.fills.join(", ")
+    ck linePies.panel > 0 and linePies.popup > 0 and linePies.headers > 0
     echo "  rendered ", rendered, " story renderings on a terminal (",
       section.stories.len, " stories at their sizes × ", Modes.len, " modes)"
 

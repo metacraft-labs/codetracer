@@ -1167,15 +1167,24 @@ AH_MARK = 0.5rem
   gap: 0.0625rem
   margin-top: 0.125rem
 
-// A session line reads at the row-title size of the session list.
+// A session line reads at the row-title size of the session list. Its first
+// column is the session's progress pie (`.ah-line-pie`).
 .ah-initiative-session
   display: grid
-  grid-template-columns: AH_MARK minmax(0, 1fr) auto
+  grid-template-columns: AH_PIE_LINE minmax(0, 1fr) auto
   column-gap: 0.5rem
   align-items: center
   padding: 0.0625rem 0
   font-size: ah-rem(type-ui-size-body-md)
   line-height: ah-rem(type-ui-lineheight-body-sm)
+
+// A line's progress pie (the palette's `PieLinePx`): a session line's, under
+// an initiative or in its popup, and the popup header's.
+.ah-line-pie
+  display: flex
+  flex-shrink: 0
+  width: AH_PIE_LINE
+  height: AH_PIE_LINE
 
 .ah-initiative-session-title
   min-width: 0
@@ -1400,28 +1409,23 @@ AH_MARK = 0.5rem
 // of it needs input, green while it works, red when a milestone is blocked
 // and nothing works, a hollow ring when its sessions are idle, grey ended.
 .ah-ist-needs-input > .ah-tab-mark,
-.ah-ist-needs-input > .ah-popup-head > .ah-tab-mark,
 .ah-ist-needs-input > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
   background: colors-ui-icon-warning-primary
 
 .ah-ist-working > .ah-tab-mark,
-.ah-ist-working > .ah-popup-head > .ah-tab-mark,
 .ah-ist-working > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
   background: colors-ui-icon-success-primary
 
 .ah-ist-blocked > .ah-tab-mark,
-.ah-ist-blocked > .ah-popup-head > .ah-tab-mark,
 .ah-ist-blocked > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
   background: colors-ui-icon-error-primary
 
 .ah-ist-idle > .ah-tab-mark,
-.ah-ist-idle > .ah-popup-head > .ah-tab-mark,
 .ah-ist-idle > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
   background: transparent
   box-shadow: inset 0 0 0 0.09375rem colors-ui-icon-primary-default
 
 .ah-ist-ended > .ah-tab-mark,
-.ah-ist-ended > .ah-popup-head > .ah-tab-mark,
 .ah-ist-ended > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
   background: by-mode(colors-ui-icon-primary-subtle, colors-ui-icon-primary-default-hover)
 
@@ -2679,8 +2683,9 @@ AH_MARK = 0.5rem
     display: inline
 
 // The Initiatives panel's status marks on the plain panel ground -- an odd
-// row that is neither selected nor hovered: its state dot, its sessions'
-// dots, its milestone legend's marks and its bar's segments. Each takes the
+// row that is neither selected nor hovered: its state dot, its milestone
+// legend's marks and its bar's segments (its sessions' lines draw their
+// pies, in the inks of the row's ground). Each takes the
 // palette's `markOnPanel` for its role (`--ah-mark-panel-*`, written into
 // agent_harbor_pie_inks.styl from the palette), as GPUI and the terminal
 // draw them: in Light the success and warning icon inks (2.55 and 2.76:1 on
@@ -2691,24 +2696,20 @@ AH_MARK = 0.5rem
 // rule above holds on every ground.
 .agent-harbor-initiatives .ah-initiative-row:nth-child(odd):not(.ah-initiative-row-selected):not(:hover)
   &.ah-ist-needs-input > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
-  .ah-att-needs-input .ah-tab-mark,
   .ah-ms-partial .ah-ms-mark,
   .ah-ms-seg.ah-ms-partial
     background: var(--ah-mark-panel-warning)
 
   &.ah-ist-working > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
-  .ah-att-running .ah-tab-mark,
   .ah-ms-completed .ah-ms-mark,
   .ah-ms-seg.ah-ms-completed
     background: var(--ah-mark-panel-success)
 
-  .ah-att-queued .ah-tab-mark,
   .ah-ms-in-progress .ah-ms-mark,
   .ah-ms-seg.ah-ms-in-progress
     background: var(--ah-mark-panel-info)
 
   &.ah-ist-blocked > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
-  .ah-att-failed .ah-tab-mark,
   .ah-ms-blocked .ah-ms-mark,
   .ah-ms-seg.ah-ms-blocked
     background: var(--ah-mark-panel-error)

@@ -289,6 +289,20 @@ proc hiddenBarTabs*(tabs: openArray[StripTab]; hidden: openArray[int]): HiddenSu
       elif t.session.attention == saFailed: inc failed
   hiddenSummary(waiting, failed, hidden.len)
 
+proc popupPie*(tabs: openArray[StripTab]; popupId: string): Option[ProgressPie] =
+  ## The progress pie an initiative's popup draws in its header: the pie of
+  ## the initiative's own tab, the one the popup hangs from (`StripTab.pie`,
+  ## the initiative's state and its milestones' share), so the header says
+  ## what the tab says. `InitiativePopup` carries no pie of its own; the
+  ## popup is built for the same initiative and state as its tab
+  ## (`InitiativeTabStripVM.popupOf`). `none` when no initiative tab has the
+  ## id. GPUI and the terminal, which draw the popup apart from its tab,
+  ## take it from here; the web draws the popup inside the tab and passes
+  ## that tab's pie. No host decides the header's role or share itself.
+  for t in tabs:
+    if t.kind == stkInitiative and t.id == popupId: return some(t.pie)
+  none(ProgressPie)
+
 # ---------------------------------------------------------------------------
 # Cut text: the rules are in `cut_text_rules`, re-exported here
 # ---------------------------------------------------------------------------
