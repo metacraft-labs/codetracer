@@ -7845,11 +7845,11 @@
     "nim-agents-isonim-viewmodels": {
       "flake": false,
       "locked": {
-        "lastModified": 1795628237,
-        "narHash": "sha256-mTM8kUBoIxMjeh2pzVQA8IiehMqkFCOwJJKG2Wgdhk4=",
+        "lastModified": 1795774171,
+        "narHash": "sha256-l42S3C08FXP28HCX6DE6sdDyfisR9Rs6wxI7dIl2Rxg=",
         "owner": "metacraft-labs",
         "repo": "nim-agents-isonim-viewmodels",
-        "rev": "79efa0944e6d40bbd17c6d11090b5fb60c269f33",
+        "rev": "3890215fbf0ae3adcb7d04ddad61b684d9962397",
         "type": "github"
       },
       "original": {
