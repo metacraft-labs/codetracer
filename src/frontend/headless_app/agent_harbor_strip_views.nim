@@ -28,7 +28,10 @@ proc itemWordsOf*(strip: SessionTabStripVM): tuple[full, short: string] =
 
 proc sessionsMenuOf*(strip: SessionTabStripVM): ContextMenuModel =
   ## The session list, as the menu the item opens: one entry per listed
-  ## session without a tab, in launch order, carrying its id; then, while
+  ## session without a tab, carrying its id and called by its title (the
+  ## label chain, nim-agents' `titleOf`). The sessions needing input come
+  ## first, then the running ones, then the rest, each group in launch order
+  ## (the viewmodels' `listedSessions`). Then, while
   ## only the newest part of the fleet is held, the "showing newest N of M"
   ## line. With no session waiting, one disabled line says so. When the
   ## server refused or could not be read, one disabled line says which,

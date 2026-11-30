@@ -13,7 +13,9 @@
 ## window reads them (`stripTabsOf`). No mocks.
 ##
 ## When no `ah` binary is available the cases are skipped with the reason
-## printed; the keys and the wheel's cases fail instead.
+## printed; the keys and the wheel's cases fail instead. Slice 3d's case (the
+## last suite) needs no server; its header says why it reads a snapshot
+## listing instead.
 ##
 ## The keys and the wheel (the terminal's rule, `headless_app/
 ## agent_harbor_activity_input`): while a session's tab is shown, a key
@@ -38,6 +40,8 @@ import ../app/edit_arm   # `GpuiDelivery`: the window's router's delivery
 import viewmodel/keymap/[base_keymaps, context_keys, keymap_router,
                          editing_keymap]
 import headless_app/agent_harbor_activity_input
+import test_support/agent_harbor_thin_fleet
+import isonim/core/owner
 
 const apiKey = "codetracer-gpui-strip-key"
 
@@ -246,3 +250,29 @@ suite "CTF-M3 GPUI: the shown session's activity takes the keys and the wheel":
       check followingBefore
       check scrolled
       check not timeline.follow.val
+
+# CTF-M3 slice 3d: what the window's session list calls each session, and
+# its order. The listing is the invented one every host's 3d test reads
+# (`test_support/agent_harbor_thin_fleet`): prompts withheld, one session
+# waiting for input. A real `ah server` cannot be made to withhold a prompt
+# or to wait for input on demand, so the host source's strip loads from that
+# listing through the viewmodels' snapshot source instead of its live one
+# (the source is not ticked: it has no live source to pump). The glue that
+# answers the window is the product's.
+suite "CTF-M3 slice 3d GPUI: the window's session list":
+  test "each session is called by the next thing known of it, needing input first, then running":
+    var item: GAgentHarborItem
+    var menu: ContextMenuModel
+    createRoot proc(disposeRoot: proc()) =
+      let strip = newSessionTabStripVM(newSnapshotDataSource(thinFleetSnapshot()),
+                                       tabs = tsOpenedOnly)
+      strip.load()
+      let w = newAgentHarborWindow(AgentHarborSource(strip: strip))
+      item = w.topBarItem
+      menu = w.sessionsMenu
+      strip.dispose()
+      disposeRoot()
+    check item.full == "5 Agent Harbor sessions"
+    check menu.kind == cmkAgentHarborSessions
+    check menu.entries.mapIt(it.label) == @ThinFleetLabelsInListOrder
+    check menu.entries.mapIt(it.value) == @ThinFleetIdsInListOrder

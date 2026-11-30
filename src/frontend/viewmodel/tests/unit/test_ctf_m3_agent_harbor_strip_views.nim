@@ -17,6 +17,7 @@ import std/[sequtils, strutils, unittest]
 import isonim/core/owner
 import nim_agents_isonim_viewmodels
 import ../../../headless_app/[agent_harbor_strip_views, pane_clicks]
+import ../../../test_support/agent_harbor_thin_fleet
 
 const Now = 1_800_000_000_000'i64
 
@@ -62,6 +63,19 @@ suite "CTF-M3: the session list every front-end opens":
     check menu.entries[0].label == AgentHarborNotConfigured
     check not menu.entries[0].enabled
     check "401" in menu.entries[0].reason
+
+suite "CTF-M3 slice 3d: what each session is called, and the list's order":
+  test "sessions needing input first, then running ones, then the rest, each in launch order":
+    var menu: ContextMenuModel
+    withStrip(newSnapshotDataSource(thinFleetSnapshot()), proc(s: SessionTabStripVM) =
+      menu = sessionsMenuOf(s))
+    check menu.entries.mapIt(it.value) == @ThinFleetIdsInListOrder
+
+  test "a session with its prompt withheld is called by the next thing known of it":
+    var menu: ContextMenuModel
+    withStrip(newSnapshotDataSource(thinFleetSnapshot()), proc(s: SessionTabStripVM) =
+      menu = sessionsMenuOf(s))
+    check menu.entries.mapIt(it.label) == @ThinFleetLabelsInListOrder
 
 suite "CTF-M3: the item's words, from the strip":
   test "sessions waiting, then unavailable":

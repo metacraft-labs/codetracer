@@ -11,7 +11,8 @@
 ## the test calls `tickAgentHarbor` as the terminal's loop does. No mocks.
 ##
 ## When no `ah` binary is available the cases are skipped with the reason
-## printed.
+## printed. Slice 3d's case (the last suite) needs no server; its header says
+## why it reads a snapshot listing instead.
 
 import std/[monotimes, os, sequtils, strutils, times, unittest]
 
@@ -31,6 +32,8 @@ import ../../viewmodel/keymap/[editing_keymap, keymap_router]
 import ../host/agent_harbor_source
 import headless_app/welcome_tabs
 import headless_app/pane_clicks
+import test_support/agent_harbor_thin_fleet
+import isonim/core/owner
 
 const
   apiKey = "codetracer-tui-strip-key"
@@ -263,3 +266,42 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
     check not rt.app.agentHarbor.installed
     check rt.itemCol() == -1
     check "agent harbor" notin rt.row0().toLowerAscii
+
+# CTF-M3 slice 3d: what the terminal's session list calls each session, and
+# its order. The listing is the invented one every host's 3d test reads
+# (`test_support/agent_harbor_thin_fleet`): prompts withheld, one session
+# waiting for input. A real `ah server` cannot be made to withhold a prompt
+# or to wait for input on demand, so the host source's strip loads from that
+# listing through the viewmodels' snapshot source instead of its live one.
+# The source is not ticked (it has no live source to pump); everything else,
+# from `wireAgentHarbor` and the item's words to the click on the item and
+# the drawn frame, is the terminal's product code.
+suite "CTF-M3 slice 3d: the terminal's session list":
+  test "each session is called by the next thing known of it, needing input first, then running":
+    createRoot proc(disposeRoot: proc()) =
+      let strip = newSessionTabStripVM(newSnapshotDataSource(thinFleetSnapshot()),
+                                       tabs = tsOpenedOnly)
+      strip.load()
+      let source = AgentHarborSource(strip: strip)
+      let rt = newRuntime(200, 40)
+      rt.wireAgentHarbor(source)
+      rt.app.agentHarborItem = source.itemLabel
+      rt.app.agentHarborItemShort = source.itemShortLabel
+      rt.click(0, rt.itemCol())
+      let open = rt.app.contextMenu.open
+      let labels = rt.app.contextMenu.menu.entries.mapIt(it.label)
+      let frame = rt.shellScreenOf().visibleRows()
+      var drawnAt: seq[int]
+      for label in ThinFleetLabelsInListOrder:
+        var row = -1
+        for i, line in frame:
+          if label in line: row = i
+        drawnAt.add row
+      strip.dispose()
+      disposeRoot()
+
+      check open
+      check labels == @ThinFleetLabelsInListOrder
+      check drawnAt.allIt(it >= 0)
+      for i in 1 ..< drawnAt.len:
+        check drawnAt[i - 1] < drawnAt[i]
