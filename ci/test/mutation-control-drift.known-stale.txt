@@ -1155,6 +1155,5 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 
 src/frontend/tui/tests/plat81-node-plugin-host-mutation-control.sha256	src/frontend/tests/plugin_sessions_test.nim	cfa57468f74db7da81599de6cccac0622676470279e3ff33eb7c387e4e0db282	6b2edc4318e4e9b341fb09706f23509f525c4f6dd9ec8b8302f8a6e96384a07c
 src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_ct_lens_plugins.nim	a16375b9ebe2fddeb85b57f1a294c46ab567dbe1e287420eafda35a7217fb34a	e743d5fd9da474ad8f3cc438a2d66b32496b8146780119b4e95ebf57c32f748c
-||||||| parent of a36923855 (test(tui): the layout persistence case waits for the dock note's start)
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_real_plat45_layout.nim	ea631ea326494ce7c9056ea2ac8c50ccdf84d1773fc25c3f6f403ed8eb6c8742	821b42d55146f6db4009a137a5f47a8728e260a6aef6c29a5008c8b932b689ea
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_real_plat45_layout.nim	ea631ea326494ce7c9056ea2ac8c50ccdf84d1773fc25c3f6f403ed8eb6c8742	821b42d55146f6db4009a137a5f47a8728e260a6aef6c29a5008c8b932b689ea
