@@ -41,7 +41,7 @@ suite "CTF-M7 4b: the inbox group in the top bar":
       check tpInboxBell notin topBarLayout(before, w).parts
       check tpInboxPrev notin topBarLayout(before, w).parts
 
-  test "the bell and its count, then Previous and Next, in that order, before the header":
+  test "the bell and its count, then Previous and Next, in that order":
     let m = model(group())
     let lay = topBarLayout(m, 160)
     let bell = lay.segmentOf(tpInboxBell)
@@ -50,19 +50,16 @@ suite "CTF-M7 4b: the inbox group in the top bar":
     check bell.width == 2                 # the bell, one cell, and "3"
     check prev.col == bell.col + bell.width + 1
     check next.col == prev.col + prev.width + 1
-    let header = lay.segmentOf(tpHeader)
-    if header.width > 0:
-      check next.col + next.width < header.col
     let row = m.rowText(160)
     check (Bell & "3") in row
 
-  test "the group is right-aligned: it ends where the header (or the badge) begins":
-    let m = model(group())
-    let lay = topBarLayout(m, 200)
-    let next = lay.segmentOf(tpInboxNext)
-    let header = lay.segmentOf(tpHeader)
-    let rightEdge = if header.width > 0: header.col else: lay.segmentOf(tpBadge).col
-    check next.col + next.width + 1 == rightEdge
+  test "the group is right-aligned: it ends one cell before the row's end":
+    # The row ends in the strip since the session header and its status badge
+    # left the top bar (2026-11-29), so nothing follows the group.
+    for w in [120, 160, 200]:
+      let lay = topBarLayout(model(group()), w)
+      let next = lay.segmentOf(tpInboxNext)
+      check next.col + next.width + 1 == w
 
   test "the group is never cut: whole at every width that holds it, absent below":
     var drawnAt = 0
