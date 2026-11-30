@@ -586,6 +586,17 @@ for binary in "${PATCHELF_BINARIES[@]}"; do
 	wrap_with_bundled_loader "$binary"
 done
 
+# Shell completion: the scripts `ct completion <shell>` prints, under the
+# AppDir's usr/share (beside the icons), where a prefix keeps them:
+# usr/share/bash-completion/completions/ct, usr/share/zsh/site-functions/_ct
+# and usr/share/fish/vendor_completions.d/ct.fish. No shell reads them inside
+# the image; they are there for whatever installs it to copy out:
+# scripts/release/ct-build-packages.sh puts them where the distribution's
+# shells look. Run through AppRun, after the loader wrappers above, so the
+# program that prints them is the one the image ships, started as a user
+# starts it.
+sh "${ROOT_PATH}"/scripts/release/ct-stage-completion.sh "${APP_DIR}/usr/share" "${APP_DIR}/AppRun"
+
 # Measure the staged tree before it is sealed. This is the only moment the
 # artefact's contents are readable without unpacking a squashfs: `cleanup` on
 # EXIT deletes ${APP_DIR}. The guard reports the RESOLVED Electron version and
