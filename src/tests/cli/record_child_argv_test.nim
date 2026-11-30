@@ -35,6 +35,19 @@ import confutils/defs
 import ../../ct/codetracerconf
 import ../../ct/trace/record_child_argv
 
+proc ctBinary(): string =
+  ## The `ct` under test, found as the other CLI suites find it:
+  ## `CODETRACER_E2E_CT_PATH`, else `bin/ct` in `CODETRACER_BUILD_DIR`, else
+  ## in `src/build-debug-repro`, where `just build-once` puts it.  Two of
+  ## these tests looked in `src/build-debug`, which nothing has built into
+  ## since Reprobuild became the only build system (471fb0235), so on a
+  ## freshly built tree they failed with `fileExists(ct)` false.
+  result = getEnv("CODETRACER_E2E_CT_PATH", "")
+  if result.len == 0:
+    result = getEnv("CODETRACER_BUILD_DIR",
+      currentSourcePath.parentDir.parentDir.parentDir / "build-debug-repro") /
+      "bin" / "ct"
+
 proc probe(line: seq[string]): RecordProbe =
   ## ct's parser, as `codetracer.nim` probes it: no output, no exit.
   try:
@@ -158,9 +171,7 @@ suite "ct record: the program and its arguments around --":
     check recordOptionMissingValue(@["record"], probe) == ""
 
   test "the real ct: an option missing its value before -- is refused by name, with no control bytes":
-    let ct = getEnv("CODETRACER_E2E_CT_PATH",
-      currentSourcePath.parentDir.parentDir.parentDir / "build-debug" /
-      "bin" / "ct")
+    let ct = ctBinary()
     check fileExists(ct)
     if fileExists(ct):
       let work = getTempDir() / ("ct_record_missing_value_" & $getCurrentProcessId())
@@ -194,9 +205,7 @@ suite "ct record: the program and its arguments around --":
     # The candidate `--lang=` is printed by the loader for `ct record --la`;
     # it appears once, so the loader was asked once.  The recorder is a stub
     # that leaves a file behind: a completion must record nothing.
-    let ct = getEnv("CODETRACER_E2E_CT_PATH",
-      currentSourcePath.parentDir.parentDir.parentDir / "build-debug" /
-      "bin" / "ct")
+    let ct = ctBinary()
     check fileExists(ct)
     if fileExists(ct):
       let work = getTempDir() / ("ct_record_completion_" & $getCurrentProcessId())
@@ -229,9 +238,7 @@ suite "ct record: the program and its arguments around --":
       removeDir(work)
 
   test "the real ct: both forms hand the recorder the same program and arguments":
-    let ct = getEnv("CODETRACER_E2E_CT_PATH",
-      currentSourcePath.parentDir.parentDir.parentDir / "build-debug-repro" /
-      "bin" / "ct")
+    let ct = ctBinary()
     check fileExists(ct)
     check findExe("ct-native-replay").len > 0
     let prog = findExe("true")

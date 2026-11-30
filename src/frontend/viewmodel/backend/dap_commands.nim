@@ -162,6 +162,10 @@ const VALID_DAP_COMMANDS_SEQ*: seq[string] = @[
   "variables",
   "restart",
   "disconnect",
+  # `pause` — stops the move running on the engine's `stable` thread at its
+  # next cancellation point. Answered by the dispatcher in `handle_client`'s
+  # message loop, never queued behind the move it stops.
+  "pause",
 
   # `source` — the standard DAP request for a file's text
   # (https://microsoft.github.io/debug-adapter-protocol/specification#Requests_Source).

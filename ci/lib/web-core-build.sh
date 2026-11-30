@@ -60,7 +60,7 @@ iife() { {
 echo "--- building the wasm32 core (${build_label}) ---"
 exports="_main,_ctwBoot,_ctwPump,_ctwDeliver,_ctwOpenFolder,_ctwAttach,_ctwMountPane,_ctwPress,_ctwMenu,_ctwMenuChoose,_ctwMeasured,_ctwExpire,_ctwPhase,_ctwFailure,_ctwStep,_ctwStepping,_ctwPosition"
 exports="${exports},_ctwReadCrossings,_ctwSetViewport,_ctwMounted,_ctwPending"
-exports="${exports},_ctwFullValueOf,_ctwEventLogMetrics,_ctwEventLogSearch,_ctwEventLogTotal,_ctwEventLogCurrent,_ctwEventLogRowPx,_ctwShellMirror,_ctwTerminalWindow,_ctwCalltraceMeasured"
+exports="${exports},_ctwFullValueOf,_ctwEventLogMetrics,_ctwEventLogSearch,_ctwEventLogTotal,_ctwEventLogCurrent,_ctwEventLogRowPx,_ctwEventLogFooterStart,_ctwShellMirror,_ctwTerminalWindow,_ctwCalltraceMeasured"
 exports="${exports},_isonimFrameBase,_isonimFrameLen,_isonimFrameOps,_isonimFrameReset,_isonimFrameManifest,_isonimFrameDispatch,_isonimFrameForget"
 if ! nim c "${nim_common[@]}" "${opt_flags[@]}" \
 	--cpu:wasm32 --os:linux -d:emscripten \
@@ -80,6 +80,32 @@ if ! nim c "${nim_common[@]}" "${opt_flags[@]}" \
 	echo "  FAIL: the wasm32 core did not build"
 	exit 1
 fi
+# THE CORE SEES NO `process`. It is linked for the web, and Emscripten's
+# runtime check (its `minimum_runtime_check.js`, under ASSERTIONS) refuses a
+# web build that finds Node: "not compiled for this environment". The desktop
+# loads the core in Electron's renderer, which runs with Node integration, so
+# `process.versions.node` is defined there and the core never booted: the
+# Variables, Call Trace and Event Log panes stayed empty. Emscripten 4.0.12
+# (the dev shell's) left Electron's renderer out of that check; 4.0.21 (what
+# `repro build` provisions for `emcc`) does not. Read through a parameter
+# named `process`, the core takes the web path in either page, whichever
+# Emscripten links it; nothing else in a web build reads `process`.
+# `ci/test/wasm-core-renderer-env.mjs` boots the shipped core in both.
+mv "${out}/core_wasm.js" "${out}/core_wasm.unwrapped.js"
+{
+	echo "var ctwModule = (function (process) {"
+	cat "${out}/core_wasm.unwrapped.js"
+	echo ""
+	echo "return ctwModule;"
+	echo "})(undefined);"
+} >"${out}/core_wasm.js"
+rm -f "${out}/core_wasm.unwrapped.js"
+
+# Which Emscripten linked the core, for `ci/test/emscripten-agreement-test.sh`:
+# build-once's action and the dev shell must link it with the same one, or a
+# difference between their versions reaches users unseen (the 4.0.21 renderer
+# refusal that 4.0.12 did not have; codetracer-pm 944e1823).
+emcc --version | head -1 >"${out}/emcc-version.txt"
 
 if [ "${with_js}" = "js" ]; then
 	echo "--- building the nim js core (${build_label}) ---"

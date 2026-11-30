@@ -157,7 +157,7 @@ proc showHover(st: LspState; text: string; line1, byteCol: int) =
     discard ed.root.appendChild(st.hover)
   st.hover.textContent = cstring(text)
   let x = ed.xOfByteCol(line1, byteCol) + float(ed.gutterPx) - float(ed.scrollLeft)
-  let top = ed.topForLine(line1) - ed.scrollTop
+  let top = ed.topForByteCol(line1, byteCol) - ed.scrollTop
   st.hover.setStyle("display", "block")
   st.hover.setStyle("left", cstring($max(0.0, x) & "px"))
   st.hover.setStyle("top", cstring($top & "px"))

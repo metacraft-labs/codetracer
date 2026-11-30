@@ -1,9 +1,11 @@
 ## views/table_fit_dom.nim — PLAT-70 Part I on the desktop (Electron and the
 ## web build): the table panes fit or scroll (Horizontal-Overflow.md §5.5).
 ##
-## The decision is the shared solver's (`viewmodels/table_fit`): this module
-## measures what only a browser knows — a pane's width and one character of
-## its font — and projects the decision onto the DOM:
+## The decision is the shared solver's (`viewmodels/table_fit`), reached
+## through the projection every front-end shares (`views/table_fit_plan`):
+## this module measures what only a browser knows — a pane's width and one
+## character of its font — and writes the plan onto the DOM. A native
+## renderer measures its own layout instead (`views/table_fit_native`):
 ##
 ##   * the Event Log: its viewport in characters, reported to the ViewModel
 ##     (`EventLogVM.setTableMetrics`), which lays the columns out in the
@@ -23,19 +25,12 @@
 ## `scroll`), for a reader of the DOM.
 
 when defined(js):
-  import std/[jsffi, math, strutils]
+  import std/[jsffi, math]
   from std/unicode import runeLen
 
-  import ../viewmodels/table_fit
+  import ./table_fit_plan
 
-  const
-    TableFitAttribute* = "data-ct-fit"
-      ## The solver's mode, on the element that scrolls.
-    ScrubberPx = 8
-      ## The list scrubber over a scroller's right edge (`list_scrubber.styl`,
-      ## PANEL_SCROLLBAR_SIZE): not room for text.
-    CalleeAttribute* = "data-ct-callee"
-      ## On a call row's box: its callee's name (the floor keeps it whole).
+  export TableFitAttribute, CalleeAttribute
 
   proc charPxOf(el: JsObject): float {.importjs: """(function(el){
       const s = getComputedStyle(el);
@@ -140,36 +135,33 @@ when defined(js):
   # -------------------------------------------------------------------------
 
   proc fitCallTrace*(scroller, lines: JsObject): TableFit =
-    ## §5.5.3 / §5.5.5 over the drawn rows: measured, decided, projected.
+    ## §5.5.3 / §5.5.5 over the drawn rows: measured here, decided and
+    ## projected by `table_fit_plan.planCallTraceFit`.
     let rows = lines.queryAll(".calltrace-call-line")
     if rows.len == 0:
       return
-    var composite: seq[CompositeRow]
-    var boxes: seq[(JsObject, int)]
-    var px = 8.0
+    var geometry: seq[CallRowGeometry]
+    var boxes: seq[JsObject]
     for row in rows:
       let box = row.query(".call-child-box")
       let text = row.query(".call-text")
       if box.isNil or text.isNil:
         continue
-      px = max(1.0, text.charPxOf)
-      let unit = max(1, int(round(px)))
-      let textLeft = int(round(text.leftIn(row)))
-      let boxLeft = int(round(box.leftIn(row)))
-      let callee = ($box.attr(CalleeAttribute)).runeLen
-      let whole = ($box.attr("data-ct-full")).runeLen
-      composite.add callFitRow(textLeft, callee, whole, unit)
-      boxes.add (box, boxLeft)
-    let viewport = max(0, int(scroller.clientWidthOf) - ScrubberPx)
-    result = compositeFit(composite, viewport, "call")
-    let layoutW = if result.overflows: result.compositeWidth else: viewport
-    for (box, boxLeft) in boxes:
+      geometry.add CallRowGeometry(
+        textLeftPx: text.leftIn(row), boxLeftPx: box.leftIn(row),
+        charPx: text.charPxOf,
+        calleeRunes: ($box.attr(CalleeAttribute)).runeLen,
+        wholeRunes: ($box.attr(CallFullTextAttribute)).runeLen)
+      boxes.add box
+    let plan = planCallTraceFit(geometry, scroller.clientWidthOf)
+    result = plan.fit
+    for i, box in boxes:
       # Each row's call box ends at the column's edge: past it the text is
       # cut (Part B's pass marks it, `components/table_fit.styl` draws `…`).
       box.setStyle("min-width", "0")
-      box.setStyle("max-width", cstring($max(0, layoutW - boxLeft) & "px"))
+      box.setStyle("max-width", cstring($plan.boxMaxWidthPx[i] & "px"))
       box.setStyle("overflow", "hidden")
-    applyMode(scroller, lines, result, layoutW)
+    applyMode(scroller, lines, result, plan.layoutPx)
 
   proc attachCallTraceFit*(scroller, lines: JsObject) =
     ## Fit the call rows after every change of the rows and every resize.
@@ -190,16 +182,14 @@ when defined(js):
 
   proc fitState*(container, rowContainer: JsObject): TableFit =
     ## §5.5.3: each value row's floor is what is not its value — the
-    ## indent, the name, the controls — and the value's first cells.
-    var composite: seq[CompositeRow]
+    ## indent, the name, the controls — and the value's first cells
+    ## (`table_fit_plan.planStateFit`).
+    var geometry: seq[StateRowGeometry]
     for cell in rowContainer.queryAll("[data-ct-cell]"):
-      let px = max(1.0, cell.charPxOf)
-      let unit = max(1, int(round(px)))
-      let fixed = int(round(cell.fixedAroundPx))
-      let chars = ($cell.textOf).runeLen
-      composite.add variableFitRow(fixed, chars, unit)
-    let viewport = max(0, int(container.clientWidthOf) - ScrubberPx)
-    result = compositeFit(composite, viewport, "row")
+      geometry.add StateRowGeometry(fixedPx: cell.fixedAroundPx,
+                                    charPx: cell.charPxOf,
+                                    valueRunes: ($cell.textOf).runeLen)
+    result = planStateFit(geometry, container.clientWidthOf)
     applyMode(container, rowContainer, result, result.compositeWidth)
 
   proc attachStateFit*(container, rowContainer: JsObject) =

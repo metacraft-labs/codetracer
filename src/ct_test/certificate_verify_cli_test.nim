@@ -23,7 +23,8 @@
 ## ``certificate_cli_test.nim`` justifies. Discovery, orchestration, issuance,
 ## publishing, the content ids and the verifier are the shipped code. The
 ## default registry's ``nim-unittest`` provider discovers ``tests/*.nim`` and
-## cannot run it, which is the "target that cannot run on this platform".
+## cannot run it (the file does not build, see ``newRepo``), which is the
+## "target that cannot run on this platform".
 ##
 ## Every child inherits ``TEST_CERTIFICATES_DIR`` through a role variable,
 ## because the force-imported ``state_isolation`` gives every test PROCESS its
@@ -237,9 +238,13 @@ proc newRepo(name: string; parent = ""; objectFormat = ""): string =
   createDir(result / "tests")
   writeFile(result / "tests" / "a.fixture", "a\n")
   writeFile(result / "tests" / "b.fixture", "b\n")
+  # The import scan reads `std/unittest`, named only under `when false:`;
+  # the file then does not build, so its test is discovered from the source
+  # and cannot be run. A file that really imports std/unittest is built, and
+  # the codetracer Nim fork's std/unittest makes it runnable.
   writeFile(result / "tests" / "calc_test.nim",
-            "import std/unittest\n\nsuite \"calc\":\n  test \"adds\":\n" &
-            "    check 1 + 1 == 2\n")
+            "when false:\n  import std/unittest\n\nsuite \"calc\":\n" &
+            "  test \"adds\":\n    check 1 + 1 == 2\n")
   writeFile(result / "a.txt", "alpha\n")
   writeFile(result / "b.txt", "beta\n")
   writeFile(result / "gen.txt", "generated v0\n")

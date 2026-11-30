@@ -131,15 +131,21 @@ runs:
       # `from_line_lengths`, which is what that line holds on `dev`.
       #
       # TO REFRESH: `bash scripts/sibling-pins.sh` prints these lines. Its
-      # output is read out of this commit's `flake.lock`, which `repro.lock`
-      # agrees with, so the sibling checkout and the Nix lane compile the
-      # same revision by construction. `ci/test/sibling-provisioning-test.sh`
+      # output is read out of this commit's `flake.lock`; `repro.lock` pins the
+      # two trace-format halves at the same revisions
+      # (ci/test/sibling-provisioning-test.sh fails when the two locks
+      # disagree), so the sibling checkout and the Nix lane compile the same
+      # revision by construction. `ci/test/sibling-provisioning-test.sh`
       # fails when a spelling here drifts from `flake.lock`.
       #
       # CODETRACER-NATIVE-RECORDER IS NAMED BY COMMIT FOR THE SAME REASON.
-      # `flake.lock` and `repro.lock` lock the commit the workspace builds,
-      # which is not on the recorder's `dev`: `dev` (a18db9bd5, 2026-10-09)
-      # predates `ct-mcr replay-worker --parent-pid`
+      # It is private, so `flake.lock` is its only lock: `repro.lock` is public
+      # and cannot carry it (repro.nim, the paragraph above the develop set's
+      # `"isonim-gpui >=0"`; UNLOCKED_SIBLINGS in
+      # ci/test/sibling-provisioning-test.sh). A local build clones it at that
+      # revision through scripts/provision-flake-only-siblings.sh. The commit
+      # `flake.lock` locks is not on the recorder's `dev`: `dev` (a18db9bd5,
+      # 2026-10-09) predates `ct-mcr replay-worker --parent-pid`
       # (codetracer-native-recorder 9c793cacd), which the
       # codetracer-native-backend these lanes build passes when it starts an
       # MCR replay worker, so a recorder cloned at `dev` refuses the option

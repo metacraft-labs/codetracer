@@ -11,7 +11,7 @@ name: Re-solve the Apple Silicon lock
 # own. It clones repro.lock's develop set beside the checkout at the locked
 # revisions, runs
 #
-#   repro lock refresh . --lock locks/arm64-macosx.lock --platform=arm64-macosx --write
+#   repro lock refresh . --lock locks/arm64-macosx.lock --platform=arm64-macosx
 #
 # with the flake's Reprobuild, checks the result against repro.lock, and
 # uploads the new file and its diff as the `arm64-macosx-lock` artifact. It
@@ -98,7 +98,7 @@ jobs:
           set -euo pipefail
           cp locks/arm64-macosx.lock "$RUNNER_TEMP/arm64-macosx.lock.before"
           nix develop .#ci --command \
-            repro lock refresh . --lock locks/arm64-macosx.lock --platform=arm64-macosx --write
+            repro lock refresh . --lock locks/arm64-macosx.lock --platform=arm64-macosx
           mkdir -p "$RUNNER_TEMP/arm64-macosx-lock"
           cp locks/arm64-macosx.lock "$RUNNER_TEMP/arm64-macosx-lock/arm64-macosx.lock"
           git diff -- locks/arm64-macosx.lock >"$RUNNER_TEMP/arm64-macosx-lock/arm64-macosx.lock.diff" || true

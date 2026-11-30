@@ -827,6 +827,20 @@ when not defined(ctInExtension):
       dap.dispatchCtRequest(kind, rawValue, proc(outcome: DapRequestOutcome) =
         resolve(outcome.body))
 
+  proc asyncSendCtRequestMarkingTimeouts*(dap: DapApi,
+                                          kind: CtEventKind,
+                                          rawValue: JsObject): Future[JsObject] =
+    ## `asyncSendCtRequest`, except that a request nothing answered within
+    ## `DAP_RESPONSE_TIMEOUT_MS` resolves with `{"timedOut": true}` instead
+    ## of the empty body a refusal leaves: the backend may still be working
+    ## on it. The ViewModel store's transport (`dap_backend`) sends with it.
+    newPromise proc(resolve: proc(response: JsObject)) =
+      dap.dispatchCtRequest(kind, rawValue, proc(outcome: DapRequestOutcome) =
+        if outcome.timedOut:
+          resolve(js{timedOut: true})
+        else:
+          resolve(outcome.body))
+
 
 else:
   proc sendCtRequest*(dap: DapApi, kind: CtEventKind, rawValue: JsObject)
@@ -859,6 +873,11 @@ else:
   proc asyncSendCtRequest*(dap: DapApi, kind: CtEventKind, rawValue: JsObject): Future[JsObject] {.async.} =
     console.log cstring"-> dap request: ", toDapCommandOrEvent(kind), rawValue
     return await dap.vscode.debug.activeDebugSession.customRequest(toDapCommandOrEvent(kind), rawValue)
+
+  proc asyncSendCtRequestMarkingTimeouts*(dap: DapApi, kind: CtEventKind,
+                                          rawValue: JsObject): Future[JsObject] =
+    ## VS Code's debug client has no response timeout of ours to mark.
+    dap.asyncSendCtRequest(kind, rawValue)
 
   proc newDapVsCodeApi*(vscode: VsCode, context: VsCodeContext): DapApi {.exportc.} =
     let dap = DapApi(vscode: vscode, context: context)

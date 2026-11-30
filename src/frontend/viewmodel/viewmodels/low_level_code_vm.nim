@@ -62,6 +62,14 @@
 ## the session and answers (``dap_handler.rs::source_line_jump``). It used to
 ## emit ``ct/asm-instruction-jump``, which no transport maps, and threw on
 ## every row click.
+##
+## THE PANE'S OWN SIDE ASKS. Every request here goes over the store's
+## `directBackend`: the connection of the side that shows the pane. A
+## `ct host` page, whose session mirrors the server's over an inert backend,
+## owns this ViewModel (`mirror_session.HostedPageOwnedSignals`): the
+## listing, its source text and a row's jump are the page's own, asked
+## over the page's connection (`ReplayDataStore.navigationBackend`). Where
+## no host set one, `directBackend` is the session's backend.
 
 import std/[json, strutils, tables]
 
@@ -311,9 +319,9 @@ proc loadSourceText*(vm: LowLevelCodeVM) =
   if ranges.len == 0:
     return
   if vm.sources.isNil:
-    if vm.store.isNil or vm.store.backend.isNil:
+    if vm.store.isNil or vm.store.directBackend.isNil:
       return
-    vm.sources = newDapSourceProvider(vm.store.backend)
+    vm.sources = newDapSourceProvider(vm.store.directBackend)
   let listing = vm.instructions.val
   let theVm = vm
   for path, r in ranges:
@@ -360,7 +368,8 @@ proc loadAsmFor*(vm: LowLevelCodeVM; path: string; functionName: string;
   let fn = AsmFunctionLocation(path: path, name: functionName, key: key,
                                line: line, forceReload: forceReload)
   let theVm = vm
-  onComplete(vm.store.backend.send("ct/load-asm-function", asmFunctionArgs(fn)),
+  onComplete(vm.store.directBackend.send("ct/load-asm-function",
+                                         asmFunctionArgs(fn)),
     proc(response: JsonNode) =
       if responseSucceeded(response):
         theVm.applyAsmAnswer(responseBody(response), fn)
@@ -413,7 +422,7 @@ proc jumpToInstruction*(vm: LowLevelCodeVM; instr: LowLevelInstruction) =
     "path": instr.highLevelPath,
     "line": instr.highLevelLine,
   }
-  discard vm.store.backend.send("ct/source-line-jump", args)
+  discard vm.store.directBackend.send("ct/source-line-jump", args)
 
 # ---------------------------------------------------------------------------
 # Anchoring

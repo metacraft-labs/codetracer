@@ -294,7 +294,7 @@ H_MIDDLE = "the user's smaller middle joins, and is carved out of top and bottom
 H_PROXY = "the drag proxy lifts the pane out before anything is measured"
 H_HEADER = "left of a tab's middle before it, right of it after it; past the last, the end"
 X_IDENTICAL = "GoldenLayout's algorithm (no centre): IDENTICAL at every sample"
-B_STRIP = "the focused pane's strip takes the ring's colour; F6 moves strip and ring"
+B_STRIP = "the focused pane's active tab takes the focus tint; F6 moves tab and ring"
 B_TOKEN = "the subtler token, its contrasts, and a strip told apart on every rung"
 B_FLAGS = "the flags parse; a bare flag needs a value"
 B_PREF = "the preference is a file beside the remembered layout, and is read back"
@@ -721,8 +721,12 @@ ARMS += [
         "    if cell in ring and row == focused.row:\n",
         Z_EDGES, "the focused ground leaks into the next pane's divider cell"),
     Arm("B19", TSHELL,
-        "              CellStyle(role: srDividerStrip, surface: srTabBarFocused))\n",
-        "              CellStyle(role: srBorderFocused, surface: srTabBarFocused))\n",
+        "    if cell in ring and row == focused.row and col < focused.col:\n"
+        "      g.paint(row, col, g.glyphText(grDividerV),\n"
+        "              CellStyle(role: srDividerStrip, surface: srTabBar))\n",
+        "    if cell in ring and row == focused.row and col < focused.col:\n"
+        "      g.paint(row, col, g.glyphText(grDividerV),\n"
+        "              CellStyle(role: srBorderFocused, surface: srTabBar))\n",
         Z_EDGES, "the left edge's line is drawn in the focused ground (invisible)"),
     Arm("B15", TBINDING,
         "    if b.liveResize and b.interaction.divider.isSome:\n",

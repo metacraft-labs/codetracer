@@ -160,6 +160,11 @@ EXPECTED_RESIDUE = {
     # `CtEventKind`.
     "dataBreakpointInfo",
     "setDataBreakpoints",
+    # `pause`: the terminal sends it straight to the stdio channel while a
+    # move is in flight (`tui_session.cancelMove`); the engine answers it in
+    # `handle_client`'s message loop. No ViewModel sends it, and it produces
+    # no event of its own (the move it stops lands as moves do).
+    "pause",
 }
 
 # ---------------------------------------------------------------------------

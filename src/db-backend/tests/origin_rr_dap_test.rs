@@ -307,6 +307,7 @@ mod rr {
 
     use db_backend::dap::DapMessage;
     use db_backend::expr_loader::ExprLoader;
+    use db_backend::lang::Lang;
     use db_backend::query::ReplayQuery;
     use db_backend::recreator_session::{RecreatorArgs, RecreatorReplaySession};
     use db_backend::replay::ReplaySession;
@@ -1179,9 +1180,9 @@ mod rr {
             .initialize_and_launch_rr(&recording, &ct_native_replay)
             .expect("RR DAP launch should succeed");
         let entry = move_line(&mut client, "ct/run-to-entry");
-        let locals = |lang: &str, ticks: i64| serde_json::json!({"countBudget":3000,"depthLimit":7,"lang":lang,"minCountLimit":50,"rrTicks":ticks,"watchExpressions":[]});
-        desktop_request(&mut client, "ct/load-locals", locals("c", 0));
-        desktop_request(&mut client, "ct/load-locals", locals("rust", 0));
+        let locals = |lang: Lang, ticks: i64| serde_json::json!({"countBudget":3000,"depthLimit":7,"lang":lang.wire_name(),"minCountLimit":50,"rrTicks":ticks,"watchExpressions":[]});
+        desktop_request(&mut client, "ct/load-locals", locals(Lang::C, 0));
+        desktop_request(&mut client, "ct/load-locals", locals(Lang::Rust, 0));
         let again = move_line(&mut client, "ct/run-to-entry");
         assert_eq!(again, entry, "the second run to entry stopped elsewhere");
         client

@@ -37,6 +37,9 @@ when defined(ctmacos):
         js{
           label: node.name,
           enabled: node.enabled,
+          # A toggle item (View > Word Wrap) is a native checkbox.
+          `type`: (if node.checkable: cstring"checkbox" else: cstring"normal"),
+          checked: node.checked,
           accelerator: cstring(accelerator),
           click: proc(menuItem: js, win: js) =
             mainWindow.webContents.send("CODETRACER::menu-action", js{action: node.action})

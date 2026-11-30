@@ -421,6 +421,36 @@ if [ "${n_paid}" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# STEP 6: the two committed solve files pin the same source.
+#
+# Not a mutation-control question, but this is the gate every landing on
+# `agents` runs, and nothing else refuses that landing. reprobuild maintains
+# only repro.lock: its commit-time re-pin, `repro lock update` and the
+# pre-push gate never touch locks/arm64-macosx.lock (reprobuild-pm
+# issues/2026-11-03-codetracers-two-committed-locks-pin-different-source-revisions-because-nothing-maintains-the-second.md).
+# So any pin move reopens the drift, and on 2026-11-30 four pins drifted
+# within a day of a re-solve. A revision is the same on every host, so the
+# remedy runs on this one.
+# ---------------------------------------------------------------------------
+echo "Step 6: the committed solve files pin the same source revisions"
+
+n_pins=0
+gate_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pins_check="${gate_dir}/../../scripts/check-platform-lock-pins.sh"
+if [ ! -f repro.lock ] || [ ! -f locks/arm64-macosx.lock ]; then
+	ok "no second committed solve file here; nothing to compare"
+elif pins_out="$(bash "${pins_check}" locks/arm64-macosx.lock repro.lock 2>&1)"; then
+	ok "repro.lock and locks/arm64-macosx.lock pin the same revisions"
+else
+	printf '  [FAILED] %s\n' "the two committed locks pin different revisions"
+	printf '%s\n' "${pins_out}" | grep -E '^ +(repro|arm64-macosx)\.lock:' | sed 's/^ */             /'
+	detail "Copy repro.lock's revisions into the native lock (any host), then commit it:"
+	detail "  bash scripts/sync-platform-lock-pins.sh"
+	n_pins=1
+	failures=$((failures + 1))
+fi
+
+# ---------------------------------------------------------------------------
 echo
 if [ "${failures}" -eq 0 ]; then
 	echo "RESULT: OK — ${#controls[@]} control file(s), ${#entry_keys[@]} in-repo entries," \
@@ -429,5 +459,5 @@ if [ "${failures}" -eq 0 ]; then
 	exit 0
 fi
 echo "RESULT: FAILED — ${n_new} new drift, ${n_moved} moved again, ${n_paid} paid," \
-	"${n_format} unparseable/malformed/duplicate line(s)"
+	"${n_format} unparseable/malformed/duplicate line(s), ${n_pins} platform-lock pin drift"
 exit 1

@@ -110,7 +110,7 @@ printf 'linux lock\n' >"$ct/repro.lock"
 # build-once.sh insists on an absolute tool-path manifest for the build; its
 # content is not the subject (the stand-in `repro` never reads it).
 printf '{}\n' >"$work/tool-paths.json"
-for helper in require-siblings build-tailwind post-build-setcap require-runtime-assets; do
+for helper in provision-flake-only-siblings require-siblings build-tailwind post-build-setcap require-runtime-assets; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$ct/scripts/$helper.sh"
 done
 # The freshness stamp the script writes after a build is not the subject.

@@ -19,7 +19,7 @@
 ## | `spCallStackFallback` | `stackTrace`, only when the recording has no call trace | `CalltraceVM.fallbackStack` (PLAT-47) |
 ## | `spFlow`              | `ct/load-flow` with the `call` query at the stop, once per stop and view granularity (`FlowVM.flowMode`) | `FlowVM.applyFlowUpdate` (`FlowVM.requestWindow`) |
 ## | `spDiffFlow`          | `ct/load-flow` with `flowMode: diff`, ONCE per session, when the session has a diff (`FlowVM.diffSession`) | `FlowVM.applyDiffFlowUpdate` (`FlowVM.requestDiffFlow`) |
-## | `spLowLevelCode`      | `ct/load-asm-function` for the function the stop is in (`ReplayDataStore.asmFunction`, from `stop`: the C-level location for Nim), while a front-end shows the pane (`LowLevelCodeVM.shown`) | `LowLevelCodeVM.applyAsmAnswer` |
+## | `spLowLevelCode`      | `ct/load-asm-function` for the function the stop is in (`ReplayDataStore.asmFunction`, from `stop`: the C-level location for Nim), while a front-end shows the pane (`LowLevelCodeVM.shown`), over the side's own connection (`ReplayDataStore.directBackend`) | `LowLevelCodeVM.applyAsmAnswer` |
 ##
 ## The locals are the Electron GUI's behaviour, which is the reference
 ## (SDF-AREQ7): one request per stop identity and watch list, at 3000/50/7.
@@ -45,6 +45,16 @@
 ## whose loop decides when a stop has settled) calls `loadStop` instead, and on
 ## a native transport drains the platform callbacks after it; see
 ## `native_host.loadStopPanes`.
+##
+## ON A MIRROR. A session that mirrors another (`sync/mirror_session`: a
+## `ct host` page) takes what the primary's loader loaded with the primary's
+## batches, and its own loader asks nothing (`mayIssueBackendCommands`). The
+## exception is a pane whose state the side showing it keeps for itself
+## (`mirror_session.HostedPageOwnedSignals`, `MirrorLoadedPanes`): the
+## low-level code on a `ct host` page. A
+## mirror loads those itself, over its own connection to the replay, with a
+## loader made `direct` (`mirror_session.useDirectBackend`). The primary's
+## loader sends nothing for them meanwhile: nobody shows the pane there.
 ##
 ## Works on both the C and JS backends.
 
@@ -108,6 +118,10 @@ type
       ## reported again (`loadStop`'s `sameStopReport`): one such retry per
       ## pane and stop, so a pane that keeps failing cannot be re-sent on
       ## every report of a stop the debugger never left.
+    timedOutAt: array[StopPane, string]
+      ## The key a load failed at by getting no answer within the transport's
+      ## timeout (`FlowVM.lastCallFlowTimedOut`): the backend may still be
+      ## working on it, so a report of the same stop does not retry it.
     followedStop: string
     followedReports: int
       ## The stop identity and `ReplayDataStore.stopReported` the following
@@ -115,12 +129,21 @@ type
       ## new stop or a watch-list change.
     owner: OwnerBase
       ## The loader's reactive root, so `follow`'s effect is disposed with it.
+    direct: bool
+      ## The loader of a mirror's own panes (`MirrorLoadedPanes`): it loads
+      ## although the session's role is a mirror's, over the store's
+      ## `directBackend`.
 
 const
   DefaultStopPanes* = {spLocals, spFlow, spDiffFlow, spLowLevelCode}
     ## What the Electron GUI loads: the locals and the flow window on every
     ## stop, a diff session's diff flow once, and the low-level code while it
     ## is shown.
+  MirrorLoadedPanes* = {spLowLevelCode}
+    ## The panes whose answer only the side that shows them keeps — a
+    ## `ct host` page owns their ViewModel (`mirror_session
+    ## .HostedPageOwnedSignals`) — so that a mirror loads them itself
+    ## (`createStopLoader`'s `direct`).
   CallStackFallbackLevels* = 400
     ## Frames asked for by the call-stack fallback — the native hosts'
     ## `RecordingCalltraceLevels`.
@@ -132,11 +155,19 @@ proc claimLocalsLoading*(store: ReplayDataStore) =
   store.localsLoadedByHost = true
 
 proc createStopLoader*(session: SessionViewModel;
-                       panes: set[StopPane] = DefaultStopPanes): StopLoader =
+                       panes: set[StopPane] = DefaultStopPanes;
+                       direct = false): StopLoader =
   ## A loader over `session`, with `panes` open. Passive: it sends nothing
   ## until `loadStop` or `follow`.
+  ##
+  ## `direct`: the loader of a mirror's own panes, which loads them over the
+  ## store's `directBackend` although the session is a mirror. Only
+  ## `MirrorLoadedPanes` may be open in it: any other pane's answer is the
+  ## primary's, and arrives with its batches.
   doAssert not session.isNil and not session.store.isNil,
     "StopLoader requires a SessionViewModel with a store"
+  doAssert not direct or panes <= MirrorLoadedPanes,
+    "a direct StopLoader loads only the panes a mirror keeps itself"
   session.store.claimLocalsLoading()
   withViewModel proc(dispose: proc()): StopLoader =
     var status: array[StopPane, Signal[PaneLoadStatus]]
@@ -148,6 +179,7 @@ proc createStopLoader*(session: SessionViewModel;
       status: status,
       owner: getOwner(),
       disposeProc: dispose,
+      direct: direct,
     )
 
 proc watchList(l: StopLoader): seq[string] =
@@ -217,9 +249,10 @@ proc stopKey(l: StopLoader; pane: StopPane): string =
       result.add "\x02" & fn.path & "\x1f" & fn.name & "\x1f" & fn.key
 
 proc mayLoad(l: StopLoader): bool =
-  ## A collaboration follower renders the leader's answers and asks nothing.
+  ## A collaboration follower renders the leader's answers and asks nothing,
+  ## except for the panes it keeps itself (`direct`).
   not l.session.isNil and not l.session.store.isNil and
-    mayIssueBackendCommands(l.session.runtimeRole)
+    (l.direct or mayIssueBackendCommands(l.session.runtimeRole))
 
 proc settle(l: StopLoader; pane: StopPane; key: string;
             outcome: PaneLoadStatus) =
@@ -294,7 +327,11 @@ proc loadCallStackFallback(l: StopLoader; key: string) =
 proc loadFlow(l: StopLoader; key: string) =
   ## The stop's flow window (`FlowVM.requestWindow`).
   let loader = l
+  let flow = l.session.flowVM
   l.session.flowVM.requestWindow(proc(applied: bool) =
+    if not applied and flow.lastCallFlowTimedOut and
+        loader.sentFor[spFlow] == key:
+      loader.timedOutAt[spFlow] = key
     loader.settle(spFlow, key, if applied: plsApplied else: plsFailed))
 
 proc loadDiffFlow(l: StopLoader; key: string) =
@@ -311,8 +348,10 @@ proc loadLowLevelCode(l: StopLoader; key: string) =
   let fn = l.session.store.asmFunction
   let loader = l
   vm.clearInstructions()
-  onComplete(l.session.store.backend.send("ct/load-asm-function",
-                                          asmFunctionArgs(fn)),
+  # Over the connection of the side that shows the pane: a mirror's own
+  # (`MirrorLoadedPanes`), the session's backend everywhere else.
+  onComplete(l.session.store.directBackend.send("ct/load-asm-function",
+                                                asmFunctionArgs(fn)),
     onSuccess = proc(resp: JsonNode) =
       if loader.sentFor[spLowLevelCode] != key or
          vm.generatedAtStop.val.len > 0:
@@ -349,7 +388,7 @@ proc loadStop*(l: StopLoader; sameStopReport = false) =
     if l.sentFor[pane] == key:
       continue
     if sameStopReport and l.status[pane].val == plsFailed:
-      if l.retriedFor[pane] == key:
+      if l.retriedFor[pane] == key or l.timedOutAt[pane] == key:
         continue
       l.retriedFor[pane] = key
     l.sentFor[pane] = key

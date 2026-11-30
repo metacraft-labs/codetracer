@@ -498,19 +498,36 @@ proc recordProgram*(s: StageState; program, backend: string; lang = "";
                        missingPrereqMessage(spec, resolved.detail))
   resolved.tracePath
 
-proc nimProject*(s: StageState) =
+proc nimProject*(s: StageState; program = ""; staticLine = 0) =
   ## The Nim compile-time tracing project (`plat65_nim_project`), written into
   ## this run's root, and a trace of its `static:` block made by the product's
   ## own route (`NativeNimTracer`, as `Ctrl+K T S` makes it). The window opens
   ## on that trace, in the project folder, so it shows `tracing.nim` with the
   ## macro call and every later trace opens beside it.
+  ##
+  ## `program` (a path under `test-programs/`) puts that program in the
+  ## project instead, under its own file name, and `staticLine` is the first
+  ## statement of the `static:` block the starting trace is made of.
   let missing = plat65_nim_project.missingPrereq()
   if missing.len > 0:
     raise newException(IOError, "nim-project: prerequisite missing: " & missing)
+  if program.len > 0 and staticLine <= 0:
+    raise newException(ValueError, "nim-project: `program` needs `static-line`, " &
+                       "the first statement of the static block to trace")
   let root = s.root / "nim-project"
   removeDir(root)
   createDir(root)
-  writeFile(root / "tracing.nim", TracingNim)
+  var source = root / "tracing.nim"
+  var line = StaticLines.a
+  if program.len > 0:
+    let full = repo() / "test-programs" / program
+    if not fileExists(full):
+      raise newException(IOError, "nim-project: no program at " & full)
+    source = root / full.extractFilename
+    copyFile(full, source)
+    line = staticLine
+  else:
+    writeFile(source, TracingNim)
   writeFile(root / "build.nims", BuildNims)
   let folder = s.root / "nim-start"
   removeDir(folder)
@@ -520,9 +537,9 @@ proc nimProject*(s: StageState) =
   putEnv(StateVar, state)
   try:
     let t = newNativeNimTracer()
-    let path = root / "tracing.nim"
+    let path = source
     discard t.startNimTrace(NimTraceRequest(action: ntaStaticBlock, path: path,
-                                            line: StaticLines.a, column: 3),
+                                            line: line, column: 3),
                             readFile(path).splitLines())
     while t.vm.running:
       if not t.pollNimTrace():
@@ -1545,7 +1562,7 @@ proc runStage*(s: StageState; use: string; args: JsonNode) =
       s.launch.recording = s.recordProgram(program, argStr(args, "backend"), argStr(args, "lang"),
                                            argStr(args, "stylus-trace"), argStr(args, "nim"))
   of "nim-project":
-    s.nimProject()
+    s.nimProject(argStr(args, "program"), argInt(args, "static-line", 0))
   of "open-recording":
     let rec = argStr(args, "recording")
     if rec.len > 0:

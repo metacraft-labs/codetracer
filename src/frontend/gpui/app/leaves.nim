@@ -112,6 +112,8 @@ import ../../../common/value_presentation
 # front-end consumes (`ci/test/sdk-facade-boundary.sh`, consumer-facade-only).
 # The siblings `shell.nim` and `edit_arm.nim` import it exactly this way.
 import codetracer_embed
+from codetracer_embed import wrapRowsOf, DisplayRow, ColumnPolicy
+from isonim_tui/text/width import awNarrow
 import isonim/core/[signals, computation]
 # PLAT-47 B1: the editor is classified by the TERMINAL'S tokenizers (the
 # tree-sitter-free half of its highlighter) and painted from the one editor
@@ -218,6 +220,11 @@ const
     ## PLAT-60: the line the Low Level Code listing's selected instruction
     ## came from, on the hover ground the listing's linked rows use.
   EditorCrossRefAttribute* = "data-ct-cross-ref"
+  EditorWrapRowAttribute* = "data-ct-wrap-row"
+    ## Soft wrap: `<row>/<rows>` on each display row of a wrapped line (0 is
+    ## the first, the one with the line's number).
+  EditorWrapStartAttribute* = "data-ct-wrap-start"
+    ## The display row's first code column (0-based), for the hit-test.
     ## The editor's ground — Monaco's `editor.background` (PLAT-47 B1).
   EditorLineNumberColour* = DesignTokenHex[dtEditorThemeLineNumber][dmDark]
   EditorTextColour* = DesignTokenHex[dtEditorThemeRuleDefault][dmDark]
@@ -1275,6 +1282,90 @@ var editorScrollbarShown* = false
   ## Whether the editor's scrollbar is shown — the window sets it while the
   ## pointer is over the editor.
 
+var editorWrapColumns* = 0
+  ## Soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md): the code columns
+  ## a display row holds while the shown file wraps, 0 when it does not. Set
+  ## by the window from its `WordWrapState` and the pane's width
+  ## (`wrapColumnsFor(mode, editorViewCols(width), column)`) before every
+  ## draw, and read by the editor's draw and its row hit-test alike.
+
+type
+  WrappedEditorRow* = object
+    ## One DISPLAY row of the editor: a piece of surface row `index`.
+    index*: int
+    line*: int
+    rowInLine*, rowsInLine*: int
+    startByte*, endByte*: int
+      ## The piece's bytes within the line's text.
+    startCol*, endCol*: int
+      ## The same, in the face's columns (runes, as `dropColumns` counts
+      ## them): `[startCol, endCol)`.
+
+const GpuiWrapPolicy = ColumnPolicy(tabSize: 1, ambiguous: awNarrow)
+  ## The columns the GPUI editor draws a line in: a tab is one column, as
+  ## `dropColumns` counts it.
+
+proc editorPaneRows*(): int =
+  ## How many display rows the editor's body shows (0: unknown).
+  if editorPaneHeightPx <= EditorLinePx: 0
+  else: max(1, (editorPaneHeightPx - 4) div EditorLinePx)
+
+proc wrappedEditorRows*(surface: EditorSurface; cols = editorWrapColumns;
+                        paneRows = editorPaneRows()): seq[WrappedEditorRow] =
+  ## THE ROWS THE EDITOR DRAWS, one per display row: a surface row as one
+  ## piece when nothing wraps (`cols <= 0`, or a row the window does not
+  ## hold yet), else the pieces `word_wrap_setting.wrapRowsOf` breaks it
+  ## into — the rows the editing core's display motions move over.
+  ##
+  ## While wrapping, the window's lines can need more display rows than the
+  ## pane has: the rows above the caret's line are then left out, whole
+  ## lines at a time, until the caret's row is on screen (the window's
+  ## viewport top stays a logical line, which is what it scrolls by).
+  for i, row in surface.rows:
+    if cols <= 0 or not row.held:
+      result.add WrappedEditorRow(index: i, line: row.line, rowsInLine: 1,
+                                  endByte: row.text.len,
+                                  endCol: high(int) div 2)
+      continue
+    let pieces = wrapRowsOf(row.text, cols, GpuiWrapPolicy, row.line - 1)
+    for k, p in pieces:
+      result.add WrappedEditorRow(
+        index: i, line: row.line, rowInLine: k, rowsInLine: pieces.len,
+        startByte: p.startByte, endByte: p.endByte,
+        startCol: row.text[0 ..< p.startByte].runeLen,
+        endCol: (if k == pieces.len - 1: high(int) div 2
+                 else: row.text[0 ..< p.endByte].runeLen))
+  if cols <= 0 or paneRows <= 0 or surface.caretLine <= 0 or
+     result.len <= paneRows:
+    return
+  # The caret's display row: the piece holding its column on its line.
+  var caretAt = -1
+  for k, w in result:
+    if w.line == surface.caretLine and
+       (surface.caretColumn - 1 >= w.startCol or w.rowInLine == 0) and
+       (surface.caretColumn - 1 < w.endCol):
+      caretAt = k
+      break
+  if caretAt < paneRows:
+    return
+  var first = 0
+  while caretAt - first >= paneRows and first < result.len:
+    let line = result[first].line
+    while first < result.len and result[first].line == line: inc first
+  result = result[min(first, result.len) .. ^1]
+
+func truncatedRuns(runs: seq[TokenRun]; bytes: int): seq[TokenRun] =
+  ## The runs of a line cut after its first `bytes` bytes.
+  var left = bytes
+  for run in runs:
+    if left <= 0: break
+    if run.text.len <= left:
+      result.add run
+      left -= run.text.len
+    else:
+      result.add TokenRun(text: run.text[0 ..< left], class: run.class)
+      left = 0
+
 proc renderEditorScrollbar(r: GpuiRenderer; scroll: EditorHScroll;
                            caretMark = -1): GpuiElement =
   ## The track, and the thumb inside it at its offset.
@@ -1499,7 +1590,8 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
                      guides = 0; stickyHeader = false;
                      markersView = HorizontalView();
                      diagnostics: openArray[EditorDiagnostic] = [];
-                     pluginMarks: openArray[EditorPluginMark] = []):
+                     pluginMarks: openArray[EditorPluginMark] = [];
+                     continuation = false):
                      GpuiElement =
   ## One row of the source editor. `stickyHeader`: drawn as Monaco's sticky
   ## widget draws a scope's first line — no number, a dim chevron after the
@@ -1575,7 +1667,11 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
     of gbPointer:
       r.setAttribute(lane, GutterLaneAttribute, $grkPointer)
       r.setStyle(lane, "color", runs3[0].colour)
-      if row.pointer == eptExecution:
+      if continuation:
+        # A wrapped line's continuation row: its gutter is empty (the
+        # pointer, the number and the marks are the line's first row's).
+        discard
+      elif row.pointer == eptExecution:
         r.setAttribute(lane, PointerMarkAttribute, "highlight_line_arrow.svg")
         let mark = r.createElement("img")
         r.setAttribute(mark, "src", executionMarkPath())
@@ -1599,13 +1695,15 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
       r.setAttribute(lane, GutterLaneAttribute, $grkNumber)
       r.setStyle(lane, "color", runs3[2].colour)
       r.setStyle(lane, "justify", "end")
-      if not stickyHeader:
+      if not stickyHeader and not continuation:
         r.appendChild(lane, r.createTextNode($row.line))
     of gbGlyph:
       r.setAttribute(lane, GutterLaneAttribute, $grkMark)
       r.setStyle(lane, "color", runs3[1].colour)
       r.setStyle(lane, "position", "relative")
-      if row.mark != emNone:
+      if continuation:
+        discard
+      elif row.mark != emNone:
         # The breakpoint and tracepoint share the map's marker band. Their
         # glyph sizes and separation stay local to that band; neither changes
         # the flow width or the following folding control's position.
@@ -1647,7 +1745,7 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
         r.setStyle(disc, "flex-shrink", "0")
         r.appendChild(lane, disc)
     of gbFolding:
-      if foldable and not stickyHeader:
+      if foldable and not stickyHeader and not continuation:
         # Anchor the ordinary chevron to its owner band, never a parallel
         # gutter-relative x. Keep the icon within the band's reserved width.
         r.setStyle(lane, "position", "relative")
@@ -2334,10 +2432,15 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
   # presence (which does not depend on it), and then the horizontal bar is
   # measured on the track the vertical one leaves it — one decision each, so
   # the corner is neither's (Scrollbar-Scrubbers.md §6).
-  let hasH = editorHScrollOf(surface.rows, widest, viewportPx, scrollLeftCols,
+  # SOFT WRAP: a wrapped line does not overflow, so the editor has no
+  # horizontal bar and its code is not scrolled sideways (a zero width is
+  # `editorHScrollOf`'s "no bar").
+  let wrapping = editorWrapColumns > 0
+  let hViewportPx = if wrapping: 0 else: viewportPx
+  let hasH = editorHScrollOf(surface.rows, widest, hViewportPx, scrollLeftCols,
                              contentCols).present
   let vscroll = editorVScrollOf(surface, editorPaneHeightPx, hasH)
-  let scroll = editorHScrollOf(surface.rows, widest, viewportPx,
+  let scroll = editorHScrollOf(surface.rows, widest, hViewportPx,
                                scrollLeftCols, contentCols,
                                reservePx = (if vscroll.present:
                                               EditorVScrollbarPx else: 0))
@@ -2362,48 +2465,107 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
       r.setStyle(rule, "background-color", "#353535")
       rule
     r.appendChild(parent, rule)
-  for i, row in surface.rows:
-    for z in editorLoopZones:
-      if z.line == row.line:
-        let zone = pool.keyed("zone:" & $z.line, hash(z)):
-          loopZoneElement(r, z)
-        r.appendChild(parent, zone)
+  for w in wrappedEditorRows(surface):
+    let i = w.index
+    let full = surface.rows[i]
+    let first = w.rowInLine == 0
+    let last = w.rowInLine == w.rowsInLine - 1
+    if first:
+      for z in editorLoopZones:
+        if z.line == full.line:
+          let zone = pool.keyed("zone:" & $z.line, hash(z)):
+            loopZoneElement(r, z)
+          r.appendChild(parent, zone)
+    # A display row of a wrapped line is the line drawn from its piece's
+    # first column (`skipCols`, the horizontal scroll's own mechanism) and
+    # cut after its piece's last byte; the inline values and the plugin's
+    # decorations are on its LAST row, the gutter's number and marks on its
+    # FIRST. Unwrapped, `w` is the whole row and every value below is the
+    # row's own, as before.
+    var row = full
+    var rowRuns = runs[i]
+    if w.rowsInLine > 1:
+      row.text = full.text[0 ..< w.endByte]
+      rowRuns = truncatedRuns(runs[i], w.endByte)
+      if not last:
+        row.values = @[]
+    let skip = scroll.leftCols + w.startCol
+    let endCol1 = if last: high(int) div 2 else: w.endCol + 1
+      ## the piece's end as a 1-based exclusive column
     var selected: seq[tuple[fromColumn, toColumn: int]] = @[]
     for cell in surface.selection:
-      if cell.line == row.line: selected.add (cell.fromColumn, cell.toColumn)
+      if cell.line == row.line:
+        if w.rowsInLine == 1:
+          selected.add (cell.fromColumn, cell.toColumn)
+        else:
+          let a = max(cell.fromColumn, w.startCol + 1)
+          let b = min(cell.toColumn, endCol1)
+          if b > a: selected.add (a, b)
     var found: seq[tuple[fromColumn, toColumn: int; current: bool]] = @[]
     for m in surface.findMarks:
-      if m.line == row.line: found.add (m.fromColumn, m.toColumn, m.current)
-    let caretColumn = if row.line == surface.caretLine: surface.caretColumn
+      if m.line == row.line:
+        if w.rowsInLine == 1:
+          found.add (m.fromColumn, m.toColumn, m.current)
+        else:
+          let a = max(m.fromColumn, w.startCol + 1)
+          let b = min(m.toColumn, endCol1)
+          if b > a: found.add (a, b, m.current)
+    let caretIn = surface.caretColumn - 1 >= w.startCol and
+                  surface.caretColumn - 1 < (if last: high(int) div 2
+                                             else: w.endCol)
+    let caretColumn = if row.line == surface.caretLine and
+                         (w.rowsInLine == 1 or caretIn): surface.caretColumn
                       else: 0
-    let extras = extrasOn(surface, row.line)
+    var extras: seq[int] = @[]
+    for x in extrasOn(surface, row.line):
+      if w.rowsInLine == 1 or
+         (x - 1 >= w.startCol and (last or x - 1 < w.endCol)):
+        extras.add x
     let markersView = if overflowMarkers and scroll.present: scroll.view
                       else: HorizontalView()
     # The row's draw reads only the diagnostics on its own line.
     var ownDiagnostics: seq[EditorDiagnostic] = @[]
     for d in surface.diagnostics:
-      if d.line == row.line: ownDiagnostics.add d
+      if d.line == row.line:
+        var piece = d
+        if w.rowsInLine > 1 and not last:
+          piece.toColumn = min(piece.toColumn, w.endCol)
+        if piece.toColumn > max(piece.fromColumn, w.startCol) or
+           w.rowsInLine == 1:
+          ownDiagnostics.add piece
     var ownPluginMarks: seq[EditorPluginMark] = @[]
     for m in surface.pluginMarks:
-      if m.line == row.line: ownPluginMarks.add m
+      if m.line == row.line and ((first and m.gutter) or
+                                 (last and not m.gutter)):
+        ownPluginMarks.add m
     # PLAT-60: the Low Level Code listing's cross-reference — the line its
     # selected instruction came from — on the hover ground.
     let crossRef = surface.crossRefLine > 0 and row.line == surface.crossRefLine
-    let inset = if i == 0 and firstRowInsetPx < 0: firstRowInsetPx else: 0
+    let inset = if i == 0 and first and firstRowInsetPx < 0: firstRowInsetPx
+                else: 0
+    let guides = if first: guideCounts[i] else: 0
     # Every input of the row's draw: `renderEditorRow` reads nothing else
     # that can change while the window is open (its colours and sizes are
     # constants of the build).
-    let digest = hash((row, runs[i], widest, scroll.leftCols, caretColumn,
+    let digest = hash((row, rowRuns, widest, skip, caretColumn,
                        extras, selected, found, folds[i], depths[i],
-                       guideCounts[i], markersView, ownDiagnostics, crossRef,
-                       inset, ownPluginMarks))
-    let rowEl = pool.keyed("row:" & $row.line, digest):
-      let rowEl = renderEditorRow(r, row, runs[i], widest,
-                                  scroll.leftCols, caretColumn, extras,
-                                  selected, found, folds[i], depths[i],
-                                  guideCounts[i], markersView = markersView,
+                       guides, markersView, ownDiagnostics, crossRef,
+                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine))
+    let key = if w.rowsInLine == 1: "row:" & $row.line
+              else: "row:" & $row.line & ":" & $w.rowInLine
+    let rowEl = pool.keyed(key, digest):
+      let rowEl = renderEditorRow(r, row, rowRuns, widest,
+                                  skip, caretColumn, extras,
+                                  selected, found, folds[i] and first,
+                                  depths[i], guides,
+                                  markersView = markersView,
                                   diagnostics = ownDiagnostics,
-                                  pluginMarks = ownPluginMarks)
+                                  pluginMarks = ownPluginMarks,
+                                  continuation = not first)
+      if w.rowsInLine > 1:
+        r.setAttribute(rowEl, EditorWrapRowAttribute,
+                       $w.rowInLine & "/" & $w.rowsInLine)
+        r.setAttribute(rowEl, EditorWrapStartAttribute, $w.startCol)
       if crossRef:
         r.setAttribute(rowEl, EditorCrossRefAttribute, "true")
         r.setStyle(rowEl, "background-color", EditorCrossRefGround)
@@ -2431,7 +2593,7 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
       r.setStyle(inset, "background-color", EditorGround)
       inset
     r.appendChild(parent, inset)
-  if sticky.len > 0:
+  if sticky.len > 0 and not wrapping:
     # The sticky scope headers, over the top rows, each a full editor row
     # on the sticky ground.
     r.setStyle(parent, "position", "relative")

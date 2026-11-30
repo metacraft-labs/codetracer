@@ -84,6 +84,19 @@ defaultBuild: ""
 # === editor/shortcut settings
 showMinimap: true
 
+# soft word wrap, on every front-end (View > Word Wrap, the palette's
+# "View: Toggle Word Wrap", Alt+Z):
+#   wordWrap: off | on | wordWrapColumn | bounded
+#     on wraps at the editor's width, wordWrapColumn at wordWrapColumn,
+#     bounded at whichever is narrower (VS Code's editor.wordWrap)
+#   wordWrapPersistence: ephemeral | persistent
+#     whether a file's toggle is remembered across restarts (in the state
+#     directory, beside the remembered layouts) or lasts for the session
+editor:
+  wordWrap: "off"
+  wordWrapColumn: 80
+  wordWrapPersistence: ephemeral
+
 # # you can use KEY+OTHER
 # # use PageUp, PageDown, CTRL, ALT, SHIFT
 # # we'll fix it, but for now have to match to two apis and to process it more

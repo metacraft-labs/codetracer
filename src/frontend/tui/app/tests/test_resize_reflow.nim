@@ -83,9 +83,11 @@ proc rowText(h: TerminalTestHarness; row, width: int): string =
     result.add $h.cellAt(row, col).rune
 
 proc demoModel(width, height: int): ShellModel =
-  newShellModel(width, height, initHeaderModel(
-    traceName = "demo.ct", targetArch = "x86_64", recordingKind = "native",
-    status = esStepping, tick = 1420, totalTicks = 8950))
+  ## A move in flight, so the status line carries its busy state and the
+  ## location as well as the mode indicators.
+  result = newShellModel(width, height)
+  result.status.busy = "next"
+  result.status.location = "/work/demo/src/main.c:42#1420"
 
 proc geometryOf(proj: Projection): string =
   ## Every pane and its rectangle, as one comparable string. Comparing this
@@ -276,7 +278,7 @@ suite "CTUI-3: reflow across ten resize increments":
     h.resize(140, 45)
     let stale = rowText(h, 0, 140)
     checkpoint("after resize without rebuild: '" & stale.strip() & "'")
-    # The old header is still there, padded with blanks to the new width: the
+    # The old top bar is still there, padded with blanks to the new width: the
     # first 80 cells are unchanged and the rest are empty.
     ck stale[0 ..< narrow.len] == narrow
     ck stale.strip() == narrow.strip()

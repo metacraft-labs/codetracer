@@ -10,7 +10,7 @@
 #                                           (flavours also nvim, emacs: the terminal
 #                                           backend over Neovim + codetracer.nvim /
 #                                           Emacs + codetracer.el, ../codetracer.nvim
-#                                           and ../codetracer.el)
+#                                           and ../codetracer.el, at the test lock's pins)
 #   ci/test/scenarios.sh binding-test       the bindings' own tests (bindings/*/*.test.ts)
 #   ci/test/scenarios.sh stage-test         the stage tool's own tests (stages/*_test.nim)
 #   ci/test/scenarios.sh gui-binding-test   the GPUI binding's own tests (bindings/guiassert/*_test.nim)
@@ -98,6 +98,55 @@ require_on_pin() {
 	echo "scenarios: ${dir} is at ${head:0:11}, but the test lock (ci/test/siblings/repro.lock) pins ${name} at ${pinned:0:11}" >&2
 	echo "  check it out at the pin (git -C ${dir} checkout --detach ${pinned}), or set CT_SCENARIOS_ALLOW_OFF_PIN=1 to build against it on purpose" >&2
 	exit 3
+}
+
+# The plugin an editor flavour loads into the editor: "<name> <dir>". It is
+# not built, so no stamp records it, and the binding loads whatever checkout
+# it finds (`CODETRACER_NVIM_PLUGIN` / `CODETRACER_EL_PLUGIN`, else the
+# sibling). What a scenario checks is what the plugin draws: codetracer.el
+# `b5e04d6` moved Emacs's debugger controls to the right edge, and
+# editor-hosted/debugger-controls.yaml checks where they are.
+editor_plugin_of() {
+	case "$1" in
+	nvim) echo "codetracer.nvim ${CODETRACER_NVIM_PLUGIN:-${ws}/codetracer.nvim}" ;;
+	emacs) echo "codetracer.el ${CODETRACER_EL_PLUGIN:-${ws}/codetracer.el}" ;;
+	esac
+}
+
+# require_editor_plugin <flavour>: refuse an editor flavour's plugin off the
+# revision the test lock pins, and hand the binding the checkout that was
+# checked. A lock that pins no plugin refuses too: the check must not pass
+# by having nothing to compare against.
+require_editor_plugin() {
+	local name="" dir="" pinned head
+	read -r name dir < <(editor_plugin_of "$1") || true
+	[ -n "${name}" ] || return 0
+	require "${name}" "${dir}"
+	pinned="$(pin_of "${name}")"
+	if [ -z "${pinned}" ]; then
+		echo "scenarios: the test lock (ci/test/siblings/repro.lock) pins no ${name}, so the $1 flavour cannot tell which plugin it runs" >&2
+		exit 3
+	fi
+	head="$(head_of "${dir}")"
+	if [ "${head}" != "${pinned}" ]; then
+		if ! off_pin_allowed; then
+			echo "scenarios: ${dir} is at ${head:0:11}, but the test lock (ci/test/siblings/repro.lock) pins ${name} at ${pinned:0:11}" >&2
+			echo "  check it out at the pin (git -C ${dir} checkout --detach ${pinned}), or set CT_SCENARIOS_ALLOW_OFF_PIN=1 to run against it on purpose" >&2
+			exit 3
+		fi
+		{
+			echo "scenarios: ================================================================"
+			echo "scenarios: WARNING: the $1 flavour runs ${name} OFF ITS PIN"
+			echo "scenarios:   checkout:  ${dir} at ${head:0:11}"
+			echo "scenarios:   test lock: ${name} at ${pinned:0:11}"
+			echo "scenarios:   (CT_SCENARIOS_ALLOW_OFF_PIN=1). These runs do not show the pinned plugin."
+			echo "scenarios: ================================================================"
+		} >&2
+	fi
+	case "$1" in
+	nvim) export CODETRACER_NVIM_PLUGIN="${dir}" ;;
+	emacs) export CODETRACER_EL_PLUGIN="${dir}" ;;
+	esac
 }
 
 # The siblings each part is built from: "<name> <dir>" pairs.
@@ -363,6 +412,7 @@ lint)
 lane)
 	flavour="${2:?usage: scenarios.sh lane <terminal|nvim|emacs|gpui|zgui|electron|firefox>}"
 	runner="$(runner_of "${flavour}")"
+	require_editor_plugin "${flavour}"
 	browser_of "${flavour}"
 	[ -x "${runner}" ] || "$0" build
 	ensure_built "${flavour}"
@@ -408,6 +458,7 @@ run)
 		value="$(sed -n "s/^${key}: *\([0-9][0-9]*\) *$/\1/p" "${S}/lanes/${flavour}.lane.yaml" 2>/dev/null | head -1)"
 		if [ -n "${value}" ]; then limits+=("--${key}" "${value}"); fi
 	done
+	require_editor_plugin "${flavour}"
 	ensure_built "${flavour}"
 	browser_of "${flavour}"
 	"$(runner_of "${flavour}")" run "${scenario}" --pack "${S}/pack/codetracer.pack.yaml" \

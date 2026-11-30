@@ -184,12 +184,41 @@ proc waitForEditorTab(sess: var TuiTestSession): string =
       raise newException(AssertionDefect, "the binary exited; screen:\n" & last)
   raise newException(AssertionDefect, "the editor never opened; screen:\n" & last)
 
+const
+  EscFramingMs = 2 * 50
+    ## Twice the binary's `terminal_driver.EscDelayMs`: a lone `ESC` is the
+    ## Esc KEY only once that long has passed with no byte behind it.
+
 proc sendKey(sess: var TuiTestSession; name: string) =
+  ## One key, and then THE BINARY'S ANSWER TO IT before the next one: every
+  ## key here repaints, so the frame it paints is the acknowledgement that
+  ## the key was read and handled.
+  ##
+  ## Keys used to be written back to back with a 40 ms idle drain between
+  ## them. Under load the binary could be busy past that, and the next key's
+  ## bytes then arrived in the same read as the last one's: `Esc` followed
+  ## by `Alt+x` framed as `ESC ESC x` (that is, `Esc` and then a typed `x`,
+  ## the framing's rule for a pair), and the palette never opened. The
+  ## first keys of a sequence could also land before the editor had settled.
+  ## Measured on gpu-server-001 on 2026-11-29 at a load of 80 or more: the
+  ## Emacs arm failed twice and the CUA sequence once in four runs.
   if name == Pause:
     sleep(PauseMs)
     return
+  let before = sess.transcriptBytes().len
+  let sent = getMonoTime()
   sess.send(keyBytes(name))
-  discard sess.drainOutput(if name == "Esc": 250 else: 40)
+  let deadline = sent + initDuration(milliseconds =
+    (if name == "Esc": 2000 else: FrameTimeoutMs))
+  while sess.transcriptBytes().len <= before and getMonoTime() < deadline and
+        sess.isAlive:
+    discard sess.drainOutput(10)
+  if name == "Esc":
+    # Esc's own frame can be nothing new on screen; the framing contract is
+    # time, so its second half is time: no byte may follow within it.
+    let left = EscFramingMs - (getMonoTime() - sent).inMilliseconds
+    if left > 0: sleep(int(left))
+  discard sess.drainOutput(40)
 
 proc paletteKey(base: BaseKeymap): string =
   ## The chord each base opens the command palette with — the omnibar, whose

@@ -203,8 +203,9 @@ proc finishDefaultDebugLayout() =
   let box = borderBox(gLayout.root)
   syncDefaultLayoutGeometry(r, gLayout, float(box.w) / gOpts.scale,
                             float(box.h) / gOpts.scale)
-  # The transport marks, as `ctAttachDebugControlMarks` puts them on the
-  # reference shell's buttons in the browser.
+  # The transport marks on the reference shell's buttons (the browser's
+  # frame draws its caption bar with the app's own toolbar view, marks
+  # included: `ctMountDebugCaptionBar`).
   for mark in ControlMarks:
     for (id, button) in gLayout.debugButtons:
       if id == mark.buttonId:
@@ -247,6 +248,13 @@ proc main() =
     if not gLayout.root.isNil:
       finishDefaultDebugLayout()
       for _ in 0 ..< 8: discard settle(512)
+    # The views' post-layout passes (the Call Trace's fit and row advance),
+    # as the browser runs them after layout: twice, since what the first
+    # writes (the rows' widths, the list's height) is laid out before the
+    # second reads it.
+    for _ in 0 ..< 2:
+      runLayoutPasses(gOpts.scale)
+      for _ in 0 ..< 4: discard settle(512)
     # The scrubbers the views attached, placed from the laid-out boxes.
     refreshScrubbers(gOpts.scale)
     for _ in 0 ..< 4: discard settle(512)

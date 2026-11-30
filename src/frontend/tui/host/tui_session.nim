@@ -43,11 +43,18 @@ when defined(js):
   {.error: "src/frontend/tui/host is native-only: it spawns replay-server.".}
 
 import std/[algorithm, json, os, sets, strutils, tables]
+when defined(posix):
+  from std/posix import TFdSet, FD_ZERO, FD_SET, Timeval, select, Time,
+    Suseconds
 
 import codetracer_embed
 import headless_session
 from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
-  waitForEvent, isClosed
+  waitForEvent, isClosed, moveInFlight, moveLanded, moveCommand, outputFd,
+  pollMove, takeLandedMove, awaitMove, hasQueuedEvent, requestRefusalText,
+  abandonMove, deferredInFlight, takeAnsweredDeferred, awaitDeferred,
+  stopAnswersOwed, dropStopAnswers, DapLaunchRefusedError
+import backend/backend_service as backend_service_module
 
 # QUALIFIED, and the qualification is load-bearing: `EventLogRow` is declared
 # TWICE in this module's scope — `viewmodel/store/types.EventLogRow` is the
@@ -62,7 +69,8 @@ from ../../../common/value_visualisers import MaxComputedSummaries
 
 import viewmodels/filesystem_vm   # the replay file tree the Files pane lists
 import viewmodels/generated_code_presenter   # Generated-Code-Listing §13.4
-from viewmodels/nim_c_producer import isGeneratedNimC   # `<trace>/nimcache/`
+from viewmodels/nim_c_producer import isGeneratedNimC, NimCTargetId   # `<trace>/nimcache/`
+from ../../viewmodel/store/stop_timeline import stopIdentityOf
 import viewmodels/calltrace_vm    # CALLTRACE_BUFFER, the desktop's pre-fetch
 import ../../viewmodel/pane_viewport   # HSF-V2: the pane's cells as a Viewport
 import viewmodels/scratchpad_vm   # PLAT-50: the scratchpad pane
@@ -92,6 +100,7 @@ import ../app/timeline_binding
 import ../app/variables_binding
 import ../app/syntax/highlighter   # lexerContexts: the window's entry state
 import ../../host/native_host
+from ../../viewmodel/sdk/stop_loader import reload, spLowLevelCode
 import ../../host/project_definitions_host   # the checkout's .codetracer/, per session
 import ../../host/session_driver
 
@@ -183,6 +192,13 @@ type
       ## set; the tab it was shown in survives as an edit tab.
     closed: bool
       ## `close` has run; a second call is a no-op.
+    seekLanding: bool
+      ## The move in flight is a seek (a timeline click): its landing says
+      ## where it landed (`noteWhere`), as the synchronous click did.
+    landing: bool
+      ## A move has landed and its stop's panes were asked for
+      ## (`askForStop`); the stop is drawn once they are all answered
+      ## (`finishLanding`).
     agent*: NativeAgentHost
     definitions*: SessionDefinitions
       ## The open checkout's project definitions (Project-Definitions.md),
@@ -229,6 +245,13 @@ proc ended*(s: TuiSession): bool =
   not s.isNil and (s.stopped or s.session.isNil or s.session.backend.isNil or
                    s.session.backend.isClosed)
 
+proc moving*(s: TuiSession): bool
+  ## A move this session's loop sent is in flight (defined below, with the
+  ## rest of the move's life cycle).
+
+proc tuiSessionOver(sess: HeadlessDebugSession; traceFolder: string;
+                    viewportHeight: int): TuiSession
+
 proc openTuiSession*(traceFolder: string; viewportHeight: int;
                      bound: DapReadBound = DapReadBound(interruptFd: -1)
                     ): TuiSession =
@@ -249,7 +272,13 @@ proc openTuiSession*(traceFolder: string; viewportHeight: int;
   ## Raises `EngineStalledAfterOpenError` (a `DapStalledError`) when the engine
   ## completes the handshake and then goes quiet on the session's first
   ## request; a stall in the handshake itself is a plain `DapStalledError`.
-  let sess = openLocalTrace(traceFolder, bound)
+  tuiSessionOver(openLocalTrace(traceFolder, bound), traceFolder,
+                 viewportHeight)
+
+proc tuiSessionOver(sess: HeadlessDebugSession; traceFolder: string;
+                    viewportHeight: int): TuiSession =
+  ## The panes' ViewModels over an opened session (`openTuiSession`, and the
+  ## open a loop drives, `finishOpenTuiSession`).
   # A STALL FROM HERE ON IS A STALL AFTER THE OPEN. `openLocalTrace` reached
   # the first stop (and raises `EngineStalledAfterOpenError` itself for the
   # requests it sends after it), so the engine read the recording; an engine
@@ -296,6 +325,31 @@ proc openTuiSession*(traceFolder: string; viewportHeight: int;
   except DapStalledError as e:
     sess.close()
     raise newException(EngineStalledAfterOpenError, e.msg, e)
+
+proc beginOpenTuiSession*(traceFolder: string;
+                          bound: DapReadBound = DapReadBound(interruptFd: -1)
+                         ): OpeningLocalTrace =
+  ## `openTuiSession`'s handshake, driven by the caller's loop
+  ## (`native_host.advanceOpenLocalTrace`), so the terminal keeps answering
+  ## while the engine reads the recording.
+  beginOpenLocalTrace(traceFolder, bound)
+
+proc finishOpenTuiSession*(o: OpeningLocalTrace; traceFolder: string;
+                           viewportHeight: int;
+                           refusal = ""): TuiSession =
+  ## The session `openTuiSession` returns, once the handshake reached the
+  ## first stop — or, given the engine's `refusal`, the refused recording's
+  ## session for its graphics (raises `DapLaunchRefusedError` again when it
+  ## has none).
+  let sess =
+    if refusal.len > 0:
+      let refused = o.refusedLocalTrace(refusal)
+      if refused.isNil:
+        raise newException(DapLaunchRefusedError, refusal)
+      refused
+    else:
+      o.finishOpenLocalTrace()
+  tuiSessionOver(sess, traceFolder, viewportHeight)
 
 proc close*(s: TuiSession) =
   ## Tear the session down. The source window is this host's; the panel
@@ -1312,6 +1366,30 @@ proc lowLevelModelOf*(vm: LowLevelCodeVM;
       if d.linked and result.linkedRow < 0: result.linkedRow = at
       if d.active and result.activeRow < 0: result.activeRow = at
 
+proc followStopWithGeneratedC(s: TuiSession; rt: TuiRuntime) =
+  ## Generated-Code-Listing GCL-D28: a generated C listing follows the stop.
+  ## At each new stop in a Nim source, the listing in the Low Level Code pane
+  ## is shown again for the stop's line, its row marked, as the desktop's is
+  ## (`ui/generated_code.followStopWithGeneratedC`). The stop loader asks for
+  ## no machine code while a listing is in the pane
+  ## (`LowLevelCodeVM.generatedAtStop`), so without this the listing kept the
+  ## row of the line it was opened on while the debugger stepped on. View
+  ## Disassembly clears the listing, and with it the reason to follow.
+  if s.ended or rt.editServices.showGeneratedCode.isNil:
+    return
+  let core = s.session.session
+  let vm = core.lowLevelCodeVM
+  if vm.isNil or core.store.isNil:
+    return
+  let shownAt = vm.generatedAtStop.val
+  if shownAt.len == 0 or shownAt == stopIdentityOf(core.store.debugger.val):
+    return
+  let stop = core.store.stop.val
+  if not generated_code_presenter.isNimSource(stop.path) or stop.line <= 0:
+    return
+  discard rt.editServices.showGeneratedCode(NimCTargetId, stop.path,
+                                            stop.line)
+
 proc refreshLowLevel*(s: TuiSession; rt: TuiRuntime) =
   ## The pane's value at this moment. Whether the pane is on screen is told
   ## to the ViewModel first (`setShown`): the session's stop loader asks the
@@ -1981,6 +2059,7 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   # PLAT-58: the Requests pane, this session's.
   s.refreshRequests(rt)
   # PLAT-60: the Low Level Code pane, this session's.
+  s.followStopWithGeneratedC(rt)
   s.refreshLowLevel(rt)
   s.refreshMacroExpansion(rt)
   # PLAT-61: the Shell pane, this session's.
@@ -2026,10 +2105,9 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   rt.app.variables.nameCells = rt.app.variablesNameCells
   s.refreshOrigins(rt)
 
-  # §3.1's header counters. `int` rather than `uint64` because `HeaderModel`
-  # carries them as `int` for the width arithmetic that formats them; a
-  # recording long enough to overflow that would have overflowed the scrubber's
-  # column mapping first.
+  # The stop's tick (the status line's location, `path:line#tick`) and the
+  # recording's last one. `int` rather than `uint64`: a recording long enough
+  # to overflow it would have overflowed the scrubber's column mapping first.
   rt.app.tick = int(tick)
   rt.app.totalTicks = int(s.bounds.maxTick)
   let sess = s
@@ -2447,6 +2525,12 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
   of pcSeek:
     # K30: the timeline's click (`TimelineVM.seek` → `ct/timeline-seek`,
     # the handler `ct/goto-ticks` reaches).
+    if session.backend.deferMoves and not s.timeline.isNil:
+      # LEFT IN FLIGHT, as a step is: the loop lands it (`landMove`).
+      s.timeline.seek(c.tick)
+      if s.moving:
+        s.seekLanding = true
+        return
     try:
       session.gotoTick(c.tick)
     except CatchableError as e:
@@ -2520,6 +2604,10 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
     let again = rt.retryOrigin(outcome.originRetry)
     if not again.awaitsOrigin:
       s.applyOutcome(rt, again)
+  elif outcome.awaitsMove and s.moving:
+    # THE MOVE IS IN FLIGHT (`startingMoves`): the loop draws its stop when
+    # it lands (`landMove`), and goes back to the keyboard meanwhile.
+    discard
   elif outcome.awaitsMove:
     s.pumpMove()
     let held = testStopDelayMs()
@@ -2535,6 +2623,229 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
   # the layout — a tab switch that reveals it, a resize, a maximise. A no-op
   # while the window it shows is held (Viewport-Driven-Loading Q3).
   rt.app.terminalOutput.ensureShown(rt.terminalOutputRows())
+
+# ---------------------------------------------------------------------------
+# A move in flight: sent from the loop, landed as an event
+# ---------------------------------------------------------------------------
+
+proc moving*(s: TuiSession): bool =
+  ## A move this session's loop sent is in flight, or has landed and its
+  ## stop's panes are still being answered (`landMove`): its stop has not
+  ## been drawn yet, and the loop holds keys until it is.
+  not s.isNil and not s.ended and
+    (s.session.backend.moveInFlight or s.landing)
+
+proc movingCommand*(s: TuiSession): string =
+  ## The DAP command of the move in flight ("" for none).
+  if s.moving: s.session.backend.moveCommand else: ""
+
+proc startingMoves*(s: TuiSession; on: bool) =
+  ## Whether a move sent from now on is LEFT IN FLIGHT (`on`) or read to its
+  ## answer before `send` returns. The loop turns it on only around the calls
+  ## that start a move from its input — a key, a plugin's relayed move, a
+  ## timeline click — so nothing that waits for a move's events itself (a
+  ## startup seek, a step by instruction) ever meets one in flight.
+  if s.isNil or s.ended:
+    return
+  s.session.backend.deferMoves = on
+
+proc answersOwed*(s: TuiSession): bool =
+  ## A move, a landed stop's panes or a deferred request is in flight.
+  not s.isNil and not s.ended and
+    (s.moving or s.session.backend.deferredInFlight > 0)
+
+proc moveWakeFds*(s: TuiSession): seq[cint] =
+  ## The engine's output while an answer is owed, for the loop's wait: its
+  ## answer wakes the loop at once. Empty otherwise, so an unsolicited event
+  ## between moves cannot make the wait spin on an fd nobody reads.
+  if s.answersOwed:
+    let fd = s.session.backend.outputFd
+    if fd >= 0:
+      result.add fd
+
+proc waitMove*(s: TuiSession; timeoutMs: int): bool =
+  ## Wait up to `timeoutMs` for the engine to say something about the move in
+  ## flight (true: its output is readable). For a loop that reads no keyboard
+  ## meanwhile — a replayed journal — so it does not spin.
+  let fds = s.moveWakeFds()
+  if fds.len == 0:
+    return false
+  when defined(posix):
+    var rs: TFdSet
+    FD_ZERO(rs)
+    FD_SET(fds[0], rs)
+    var tv: Timeval
+    tv.tv_sec = posix.Time(timeoutMs div 1000)
+    tv.tv_usec = Suseconds((timeoutMs mod 1000) * 1000)
+    posix.select(fds[0] + 1, addr rs, nil, nil, addr tv) > 0
+  else:
+    os.sleep(timeoutMs)
+    true
+
+proc moveLandedNow*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Read what the engine has sent, without waiting, and say whether the move
+  ## in flight has landed. TOTAL: an engine that died or broke the channel
+  ## mid-move ends the move here, with the reason on the status line, rather
+  ## than leaving the loop waiting for an answer that cannot come.
+  if not s.answersOwed:
+    return false
+  try:
+    s.session.backend.pollMove()
+  except CatchableError as e:
+    s.session.backend.abandonMove()
+    s.landing = false
+    s.session.backend.dropStopAnswers()
+    rt.app.notification = "the replay engine stopped answering the " &
+      "move: " & e.msg.splitLines()[0]
+    false
+
+proc cancelMove*(s: TuiSession): bool =
+  ## Ask the engine to stop the move in flight where it has got to (DAP
+  ## `pause`, which the engine answers at once rather than queue behind the
+  ## move); the move then lands as moves do, at the position it reached.
+  ## False when no move is in flight (its stop's panes may still be loading:
+  ## those are answered quickly and are not cancelled).
+  if s.isNil or s.ended or not s.session.backend.moveInFlight or
+     s.session.backend.moveLanded:
+    return false
+  try:
+    discard s.session.backend.sendDapRequestNoResponse("pause")
+    true
+  except CatchableError:
+    false
+
+proc redrawCallTrace(s: TuiSession; rt: TuiRuntime) =
+  ## The call-trace pane over the section the store now holds, the reader's
+  ## position kept — `pageCallTrace`'s rule for a section that arrived.
+  let before = rt.app.callTrace
+  rt.app.callTrace = s.callTraceModelOf(rt)
+  if not rt.app.callTraceScrolled:
+    return
+  let body = rt.paneBodyRows(paneCalltrace)
+  rt.app.callTrace.scrollTop =
+    if rt.app.callTraceAtEnd: max(0, rt.app.callTrace.total - body)
+    else: before.scrollTop
+
+proc drawDeferredAnswers*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Apply the deferred answers read since the last call (the stop's flow
+  ## window, a call-trace section the pane asked for) and rebuild what reads
+  ## them — the editor's flow overlay and values, the call-trace pane with the
+  ## reader's position kept — without asking the engine for anything. True
+  ## when something arrived, so the loop paints. Not while a move is in
+  ## flight or its stop is being answered: drawing that stop rebuilds
+  ## everything.
+  if s.isNil or s.ended or s.session.backend.takeAnsweredDeferred() == 0:
+    return false
+  pumpCallbacks()
+  if s.moving:
+    return false
+  if rt.app.viewedFile.len == 0:
+    s.buildSourceModel(rt, s.session.getCurrentRRTicks())
+  s.redrawCallTrace(rt)
+  true
+
+proc finishDeferred*(s: TuiSession; rt: TuiRuntime) =
+  ## Wait for every deferred answer and draw them: the synchronous fallback
+  ## for a replayed journal at its end.
+  if s.isNil or s.ended or s.session.backend.deferredInFlight == 0:
+    return
+  try:
+    s.session.backend.awaitDeferred()
+  except CatchableError:
+    return
+  discard s.drawDeferredAnswers(rt)
+
+proc deferSlowAnswers*(s: TuiSession) =
+  ## Leave the stop's flow window and the call-trace sections in flight
+  ## (`DapStdioBackend.deferredRequests`): the engine can take seconds to
+  ## compute either on a large recording — the section is asked for before
+  ## every step, too, as the store marks the debugger stepping — and the loop
+  ## draws each when it arrives (`drawDeferredAnswers`), as the desktop draws
+  ## a flow that arrives after its stop. Interactive sessions only.
+  if s.isNil or s.ended:
+    return
+  s.session.backend.deferredRequests = @["ct/load-flow",
+                                         "ct/load-calltrace-section"]
+
+proc askForStop(s: TuiSession; rt: TuiRuntime) =
+  ## Everything a landed stop's panes ask the engine for, ASKED AHEAD and
+  ## not waited for (`DapStdioBackend.prefetching`): the move's events
+  ## settled (their handlers ask for the call-trace section and the event-log
+  ## window), the stack, and the stop loader's locals (and flow). `refresh`
+  ## then finds every answer kept (`finishLanding`).
+  let backend = s.session.backend
+  backend.dropStopAnswers()
+  backend.prefetching = true
+  try:
+    if backend.hasQueuedEvent("ct/complete-move"):
+      s.pumpMove()
+    discard s.stackBody()
+    let lowLevel = s.session.session.lowLevelCodeVM
+    if not lowLevel.isNil:
+      lowLevel.setShown(rt.lowLevelPaneShown())
+    discard s.session.loadStopPanes()
+  finally:
+    backend.prefetching = false
+
+proc landMove*(s: TuiSession; rt: TuiRuntime) =
+  ## The move has landed: ask for its stop's panes (`askForStop`) and draw
+  ## them once every answer is in (`finishLanding`), with the loop free
+  ## meanwhile. Its events (already read, queued in order before its answer)
+  ## settle the position first.
+  ##
+  ## A REFUSED move (`success: false`) sends no `stopped`, so nothing is
+  ## waited for: the engine's sentence goes on the status line and the stop
+  ## is the one already drawn.
+  let backend = s.session.backend
+  if not backend.moveLanded:
+    return
+  let response = backend.takeLandedMove()
+  pumpCallbacks()
+  if not responseSucceeded(response):
+    s.seekLanding = false
+    rt.app.notification = requestRefusalText(response)
+    s.refresh(rt)
+    return
+  s.landing = true
+  s.askForStop(rt)
+
+proc finishLanding*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Draw the landed stop once every answer its panes asked for is in: every
+  ## pane rebuilt by `refresh`, which finds those answers kept and asks the
+  ## engine for nothing it already answered. True when the stop was drawn.
+  if s.isNil or not s.landing or s.session.backend.stopAnswersOwed > 0:
+    return false
+  pumpCallbacks()
+  let held = testStopDelayMs()
+  if held > 0:
+    os.sleep(held)
+  rt.app.viewedFile = ""
+  s.refresh(rt)
+  s.session.backend.dropStopAnswers()
+  s.landing = false
+  if s.seekLanding:
+    s.seekLanding = false
+    s.noteWhere(rt)
+  true
+
+proc finishMove*(s: TuiSession; rt: TuiRuntime) =
+  ## Wait for the move in flight and draw it: the synchronous fallback, for a
+  ## caller that cannot return to the loop (a teardown, a replayed journal at
+  ## its end).
+  if not s.moving:
+    return
+  try:
+    if s.session.backend.moveInFlight:
+      discard s.session.backend.awaitMove()
+      s.landMove(rt)
+    s.session.backend.awaitDeferred()
+  except CatchableError as e:
+    s.session.backend.abandonMove()
+    s.landing = false
+    rt.app.notification = "the replay engine stopped answering the " &
+      "move: " & e.msg.splitLines()[0]
+    return
+  discard s.finishLanding(rt)
 
 proc disarmHandshakeInterrupt*(s: TuiSession) =
   ## Take the ESCAPE HATCH off the DAP channel now that the session is open,
@@ -2641,7 +2952,7 @@ proc readInsideTrace*(tracePath, path: string;
 
 proc header*(s: TuiSession; rt: TuiRuntime) =
   ## Point the runtime at this session — the one shown: the trace's NAME
-  ## where §3.1's header row reads it, and (PLAT-68) the reader the Debug-mode
+  ## (the window's title and what says a recording is open), and (PLAT-68) the reader the Debug-mode
   ## editor opens its read-only documents with, from THIS recording. Separate
   ## from `refresh` because neither changes and `refresh` runs on every step.
   if s.ended:
@@ -2660,6 +2971,12 @@ proc header*(s: TuiSession; rt: TuiRuntime) =
     let vm = owner.session.session.lowLevelCodeVM
     if not vm.isNil and vm.generatedAtStop.val.len > 0:
       vm.clearInstructions()
+      # The stop loader had already loaded this stop's machine code before
+      # the C listing replaced it, so at the same stop it would ask nothing
+      # and the pane would say "No low-level code at this position": it is
+      # told to load the listing again.
+      owner.session.sdk.stops.reload(spLowLevelCode)
+      discard owner.session.loadStopPanes()
       owner.refreshLowLevel(rt)
   rt.editServices.showGeneratedCode = proc(targetId, path: string;
                                            line: int): string =

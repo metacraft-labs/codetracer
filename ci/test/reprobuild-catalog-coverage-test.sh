@@ -572,6 +572,35 @@ assert_contains "and the catalog is judged" "$OUT" "OK: all"
 assert_absent "and the pin is not reported unreadable" "$OUT" "could not locate"
 
 echo
+echo "a name a module the recipe imports declares resolves; one no import reaches does not"
+
+# The fourth route: a `package <name>:` in a repository module repro.nim
+# imports by relative path, or in a stdlib `repro_dsl_stdlib/packages/<m>`
+# that such a module imports by name. codetracer 74213f30ee4's shell tools
+# (dirname, sed, cksum, ...) come this way.
+C="$TMP/imported"
+make_case "$C"
+insert_after "$C/repo/repro.nim" '    "bash >=4"' '    "local-tool >=0"'
+insert_after "$C/repo/repro.nim" '    "bash >=4"' '    "stdlib-tool >=0"'
+insert_after "$C/repo/repro.nim" 'import repro_dsl_stdlib' 'import ./repro_support/tools'
+mkdir -p "$C/repo/repro_support" "$C/rb/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/packages"
+printf 'import repro_dsl_stdlib/packages/host_tools\n\npackage `local-tool`:\n  discard\n' >"$C/repo/repro_support/tools.nim"
+printf 'import ./helper\n' >"$C/rb/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/packages/host_tools.nim"
+printf 'package stdlib-tool:\n  discard\n' >"$C/rb/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/packages/helper.nim"
+OUT="$(run_case "$C")"
+RC=$?
+assert_rc "names declared by imported modules exit 0" "$RC" 0
+assert_contains "both resolve as imported" "$OUT" "resolved, imported: stdlib-tool, local-tool"
+
+printf 'package unrelated:\n  discard\n' >"$C/repo/repro_support/tools.nim"
+OUT="$(run_case "$C")"
+RC=$?
+assert_rc "a name no imported module declares exits 1" "$RC" 1
+assert_contains "the stdlib name is named" "$OUT" 'names `stdlib-tool`, which does not resolve'
+assert_contains "the local name is named" "$OUT" 'names `local-tool`, which does not resolve'
+assert_contains "and the import route is said to be absent" "$OUT" 'no module repro.nim imports declares `package local-tool:`'
+
+echo
 if [ "$FAILED" -ne 0 ]; then
 	echo "$PASS assertion(s) passed, $FAILED FAILED" >&2
 	exit 1

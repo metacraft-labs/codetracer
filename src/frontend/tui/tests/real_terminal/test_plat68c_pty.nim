@@ -37,10 +37,11 @@ import nim_libvterm
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 37
+const ExpectedAssertions = 39
 
 var countedAssertions = 0
 
@@ -155,15 +156,9 @@ proc quit(sess: var TuiTestSession) =
   sess.close()
 
 proc tick(s: Snapshot): int =
-  let line = s.text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(s.text(Rows - 1))
 
 proc executionLine(s: Snapshot): int =
   ## The source line the execution pointer (`▸`) is drawn on, read off its
@@ -296,6 +291,12 @@ suite "PLAT-68 on a real terminal: the letters under CUA (OQ-1)":
     sess.send("n")
     sess.waitUntil("n in the query", proc(s: Snapshot): bool =
       s.text(StatusRow).strip().startsWith("/n"))
+    # The find field takes the status row, location and all: the tick is
+    # read once it is closed (the location went there from the session
+    # header, 2026-11-29), and `n` did not step.
+    sess.send(Esc)
+    sess.waitUntil("the find field closed", proc(s: Snapshot): bool =
+      not s.text(StatusRow).startsWith("/") and s.tick >= 0)
     ck sess.snap().tick == t0
     sess.quit()
 
@@ -376,6 +377,39 @@ suite "PLAT-68 on a real terminal: the layer stack through input (§5.3, §5.4)"
     sess.waitUntil("find closed", proc(s: Snapshot): bool =
       not s.text(StatusRow).startsWith("/"))
     ck "CUA [DEBUG]" in sess.snap().status
+    sess.quit()
+
+  test "find is its owner's: with the call trace focused the reference does not list find's layer":
+    # The path itself, not which scope answers Escape: the call trace is a
+    # list, and §5.1's outer-first order gives it Escape (list.clear-selection)
+    # before an inner find layer could answer, so the Escape case above passes
+    # even with find on the path wherever the focus is (plat68 C9). The
+    # reference lists the path's layers innermost first; with the focus in the
+    # call trace, find (owned by the editor) must not be among them.
+    var sess = open()
+    sess.clickCode()
+    sess.send(CtrlF)
+    sess.waitUntil("the find field", proc(s: Snapshot): bool =
+      s.text(StatusRow).startsWith("/"))
+    let (cr, cc) = sess.snap().tabAt("Call Trace")
+    ck cr >= 0
+    sess.press(cr + 2, cc + 8)
+    discard sess.drainOutput(300)
+    sess.send(CtrlK)
+    sess.send(CtrlS)
+    sess.waitUntil("the reference", proc(s: Snapshot): bool =
+      s.findRow("Keyboard shortcuts — CUA at ")[0] >= 0)
+    let s = sess.snap()
+    let (title, _) = s.findRow("Keyboard shortcuts — CUA at ")
+    var first = ""
+    for r in title + 1 ..< StatusRow:
+      let t = s.text(r)
+      let at = t.find("[")
+      if at >= 0 and "]" in t[at .. ^1]:
+        first = t[at .. t.find("]", at)]
+        break
+    checkpoint(s.screenText)
+    ck first.len > 0 and first != "[base:find]"
     sess.quit()
 
   test "with find open the reference lists its layer first":

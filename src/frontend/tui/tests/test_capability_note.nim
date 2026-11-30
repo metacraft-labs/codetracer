@@ -7,6 +7,12 @@
 ## first frame had said `saved layout ignored (NotJson): …`. The late answer
 ## re-decided the capabilities and wrote its note over a message the user had
 ## not read yet.
+##
+## codetracer-pm issue 2026-11-30, "A late OSC 11 answer is never reported on
+## the terminal's status line": the open's position text replaced the
+## start-up note, and an answer that missed the probe's bound — read only once
+## the main loop runs, after the open — was then never reported. The open's
+## position text is the one message a late answer's note may follow.
 
 import std/unittest
 
@@ -54,3 +60,22 @@ suite "the status line keeps a message a late answer did not write":
     let (kept, same) = editSlot.lateNote("saved 3 files", LateNote)
     check not kept
     check same == "saved 3 files"
+
+  test "a late answer follows the open's position text, and nothing written after it":
+    var slot: CapabilityNoteSlot
+    discard slot.startupNote(StartNote, " | opening /trace …")
+    let position = slot.positionNote("…/main.py:1  tick 1  extent 0..171")
+    let (write, text) = slot.lateNote(position, LateNote)
+    check write
+    check text == position & " | " & LateNote
+    # A second late answer replaces the first one's note, not the position.
+    let (again, text2) = slot.lateNote(text, "bg: osc11 #000000 -> dark")
+    check again
+    check text2 == position & " | bg: osc11 #000000 -> dark"
+    # A message the session writes after the open is not the position text.
+    var later: CapabilityNoteSlot
+    discard later.startupNote(StartNote, "")
+    discard later.positionNote("…/main.py:1  tick 1  extent 0..171")
+    let (kept, same) = later.lateNote(LayoutRefusal, LateNote)
+    check not kept
+    check same == LayoutRefusal

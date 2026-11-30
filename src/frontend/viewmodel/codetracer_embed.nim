@@ -598,6 +598,14 @@ export agent_activity_feed
 import viewmodels/nim_tracing_vm
 export nim_tracing_vm
 
+# Soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md): the configuration's
+# `editor:` block, the per-file toggle, the remembered document's text and the
+# rows a wrapped line is drawn on — one value every front end reads (the
+# native file is `host/word_wrap_preference`, outside the facade with the
+# other hosts).
+import viewmodels/word_wrap_setting
+export word_wrap_setting
+
 const
   CodeTracerEmbedFacadeModule* = "codetracer_embed"
     ## The one module name a consumer may import from this SDK. The import

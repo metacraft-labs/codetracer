@@ -57,6 +57,7 @@
       eventLogTotal: c('ctwEventLogTotal', 'number'),
       eventLogCurrent: c('ctwEventLogCurrent', 'number'),
       eventLogRowPx: c('ctwEventLogRowPx', 'number'),
+      eventLogFooterStart: c('ctwEventLogFooterStart', 'number'),
       shellMirror: c('ctwShellMirror', null, ['string']),
       terminalWindow: c('ctwTerminalWindow', 'string'),
       calltraceMeasured: c('ctwCalltraceMeasured', null, ['number', 'number', 'number']),
@@ -198,6 +199,7 @@
       eventLogTotal: () => core.eventLogTotal(),
       eventLogCurrent: () => core.eventLogCurrent(),
       eventLogRowPx: () => core.eventLogRowPx(),
+      eventLogFooterStart: () => core.eventLogFooterStart(),
       calltraceMeasured: call(core.calltraceMeasured),
       terminalWindow: () => core.terminalWindow(),
     };

@@ -3283,16 +3283,16 @@ jobs:
             # rule: .github/actions/setup-db-backend-siblings/action.yml.
             codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
             codetracer-trace-format-nim=3e50ca3f2bf6316e8f764952a84078cf59b11023
-            io-mon=1365943692eedfb0699ce90e59c4602d90317561
+            io-mon=1c1aa6783ff56eb46161b5c30ebc91b430e17200
             nim-shm-queue=0d6049997d77421b6e4748f819657cf6042e9508
             nim-shm-gset=803a4faa23f985ad9697437603436f2f784072be
-            nim-stackable-hooks=07319306758cf608e664fe9e64ab7e0bed5ca186
+            nim-stackable-hooks=ec6b02d45180735d08611c5cece842d57f941966
             # codetracer-native-backend and codetracer-visual-replay BY COMMIT as well: both are
             # `/agents` inputs in flake.nix (7ab073a22), so `=dev` cloned a different tree than the
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
-            codetracer-visual-replay=360a8131ec9fc81d0ebd1cdbd1743238218346af
-            codetracer-native-backend=367e7164f43453513681807eeadb8797b6d5bcde
+            codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
+            codetracer-native-backend=7411b00bc0dff57b359e60bce9d71e03df83d815
             codetracer-native-recorder=95da3c1397cd62b9940ca91ce9109b7a61b228a9
             codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
             runquota=b07b355d4fee99a2cf260fb98da94f88e124c06d
@@ -3633,10 +3633,10 @@ jobs:
             # rule: .github/actions/setup-db-backend-siblings/action.yml.
             codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
             codetracer-trace-format-nim=3e50ca3f2bf6316e8f764952a84078cf59b11023
-            io-mon=1365943692eedfb0699ce90e59c4602d90317561
+            io-mon=1c1aa6783ff56eb46161b5c30ebc91b430e17200
             nim-shm-queue=0d6049997d77421b6e4748f819657cf6042e9508
             nim-shm-gset=803a4faa23f985ad9697437603436f2f784072be
-            nim-stackable-hooks=07319306758cf608e664fe9e64ab7e0bed5ca186
+            nim-stackable-hooks=ec6b02d45180735d08611c5cece842d57f941966
             codetracer-native-recorder=95da3c1397cd62b9940ca91ce9109b7a61b228a9
             codetracer-js-recorder=6f699e3112484c6c73f7cf8d654e1f3106e76162
             codetracer-ruby-recorder=dev
@@ -3644,8 +3644,8 @@ jobs:
             # `/agents` inputs in flake.nix (7ab073a22), so `=dev` cloned a different tree than the
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
-            codetracer-native-backend=367e7164f43453513681807eeadb8797b6d5bcde
-            codetracer-visual-replay=360a8131ec9fc81d0ebd1cdbd1743238218346af
+            codetracer-native-backend=7411b00bc0dff57b359e60bce9d71e03df83d815
+            codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
             # nim-entrypoints and reprobuild BY COMMIT, for
             # src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim: its
             # fixtures compile against nim-entrypoints' tests entry (`--run-exact`)
@@ -3655,7 +3655,7 @@ jobs:
             # at the rev flake.lock locks (ci/test/sibling-input-branch-test.sh).
             # Move these lines with the lock.
             nim-entrypoints=d7edafaa9df1c7ae77d469754a463d4a512ec928
-            reprobuild=37a109c4e1cf650e6eb79b11d9fadf6e49e64614
+            reprobuild=cae68bb54963962d85d3a07c75e6579b68f5540b
 
       - name: Allow direnv in the cloned recorder siblings
         # scripts/build-siblings.sh runs every sibling build as

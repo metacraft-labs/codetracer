@@ -114,6 +114,22 @@ suite "the editor surface":
     check int(t.find("toolbar-button")[0].y) == 1
     check t.find("session-strip")[0].props["count"].getInt == 2
 
+  test "how far the controls end from the screen's right edge":
+    # Neovim's tab line draws the strip against the edge: the last
+    # control's own padding is the one column after its glyph
+    let nvim = readEditorSurface(screen(NvimRows, 83), parseJson(NvimLayout), [0])
+    check nvim.find("toolbar")[0].props["right-gap"].getInt == 1
+    # the strip right after Emacs's tabs (codetracer.el before it aligned
+    # it on a text terminal): the rest of the row is left over
+    var rows = @EmacsRows
+    rows[1] = "|CodeTracer 1: calc-x| + " & " ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮  ■ "
+    let after = readEditorSurface(screen(rows, 200), parseJson(EmacsLayout), [1, 0])
+    check after.find("toolbar")[0].props["right-gap"].getInt == 200 - 54
+    # a wide glyph's second cell belongs to the glyph
+    var g = screen(NvimRows, 84)
+    g.rows[0][82] = GridCell(text: "", bg: "d", fg: "d")
+    check readEditorSurface(g, parseJson(NvimLayout), [0]).find("toolbar")[0].props["right-gap"].getInt == 1
+
   test "the controls drawn as words (the plugins' text tier)":
     var rows = @NvimRows
     rows[0] = pad(" [No Name]  main.py", 20) & "Rev next  Next  Rev in  In  Rev out  Out  Rev cont  Continue  Entry  Stop"
@@ -161,6 +177,45 @@ suite "the editor surface":
     check panes[0].props["title"].getStr == "lowLevelCode"
     check panes[0].keys == @[("title", "lowLevelCode")]
     check "88    2 out  6 * 7 = 42" in panes[0].props["text"].getElems[3].getStr
+
+  test "the Low Level Code pane is the pack's low-level-code view":
+    # The pane server's painter (`tui/app/views/low_level_code_pane`): the
+    # controls row, the address, then each source line (its text in bold)
+    # before its instructions, the execution pointer `▸` in the first column.
+    let rows = @[
+      pad(" [No Name]  main.nim", 54) & "↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮  ■",
+      beside("   34   sum += scale(counter1, 2)", " sync on  · steps by instruction", 40, "│"),
+      beside("▶  35   sum += scale(counter2, 3)", "Originating address: 0x55d0c1a2b000", 40, "│"),
+      beside("   36   sum += scale(counter3, 4)", "  35  sum += scale(counter2, 3)", 40, "│"),
+      beside("", "  4520  movq $0x2, %rsi  main.nim:35", 40, "│"),
+      beside("", "▸ 4527  movq -0x18(%rbp), %rdi  main.nim:35", 40, "│"),
+      beside("main.nim", "ct://1/lowLevelCode", 41, "")]
+    var g = screen(rows, 100)
+    for c in 47 ..< 75: g.rows[3][c].bold = true      # the source line's text
+    let layout = parseJson(NvimLayout)
+    layout["windows"][1]["buf"] = %"ct://1/lowLevelCode"
+    layout["windows"][1]["width"] = %58
+    layout["windows"][1]["selected"] = %true
+    let t = readEditorSurface(g, layout, [0])
+    let llc = t.find("low-level-code")
+    check llc.len == 1
+    let p = llc[0].props
+    check p["sync"].getStr == "sync on"
+    check p["stepping"].getStr == "steps by instruction"
+    check p["address"].getStr == "Originating address: 0x55d0c1a2b000"
+    check p["count"].getInt == 2
+    check p["pointer"].getStr == "4527"
+    check p["pointer-index"].getInt == 1
+    check p["focused"].getBool
+    check t.find("source-line").mapIt(it.props["number"].getInt) == @[35]
+    let instrs = t.find("instruction")
+    check instrs.mapIt(it.props["offset"].getStr) == @["4520", "4527"]
+    check instrs[1].props["args"].getStr == "movq -0x18(%rbp), %rdi"
+    check instrs[1].props["source"].getStr == "main.nim:35"
+    check instrs[1].props["executing"].getBool and instrs[1].props["active"].getBool
+    check not instrs[0].props["executing"].getBool
+    # the generic pane of rows stays, for the scenarios that read it so
+    check t.find("pane")[0].props["title"].getStr == "lowLevelCode"
 
   test "the pane of a buffer name":
     check paneOf("ct://3/calltrace") == (3, "calltrace")

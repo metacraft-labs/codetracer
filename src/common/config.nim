@@ -45,6 +45,18 @@ type
     autoReveal* {.defaultVal: true.}: bool
     autoDismissOnSuccess* {.defaultVal: true.}: bool
 
+  EditorConfigObj* = object
+    ## The `editor:` block (codetracer-pm GUI/Editor-Word-Wrap.md): soft word
+    ## wrap. The front ends read it through
+    ## `viewmodels/word_wrap_setting.wordWrapSettingOfConfigText`; it is
+    ## declared here so that NimYAML's strict load accepts it.
+    wordWrap* {.defaultVal: "off".}: string
+      ## off | on | wordWrapColumn | bounded
+    wordWrapColumn* {.defaultVal: 80.}: int
+    wordWrapPersistence* {.defaultVal: "ephemeral".}: string
+      ## ephemeral | persistent: whether View > Word Wrap is remembered
+      ## across restarts.
+
   AgentHarborConfigObj* = object
     ## The `agentHarbor:` block (codetracer-pm
     ## DeepReview/Agentic-Coding-Integration.md §6.8): the Agent Harbor server
@@ -107,6 +119,10 @@ type
     build* {.defaultVal: BuildPaneConfigObj(
       autoReveal: true, autoDismissOnSuccess: true
     ).}:                                                  BuildPaneConfigObj
+
+    editor* {.defaultVal: EditorConfigObj(
+      wordWrap: "off", wordWrapColumn: 80, wordWrapPersistence: "ephemeral"
+    ).}:                                                  EditorConfigObj
 
     ## PLAT-69: how the window opens (`window_policy`).
     window* {.defaultVal: WindowConfigObj(

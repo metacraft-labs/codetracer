@@ -86,8 +86,12 @@ proc disposeListener(handle: JsObject) =
 proc monacoSetModelMarkers(model: MonacoTextModel; owner: cstring; markers: JsObject) {.importjs: "monaco.editor.setModelMarkers(#, #, #)".}
 proc setFieldInt(target: JsObject; name: cstring; value: int) {.importjs: "#[#] = #".}
 
+proc nodeRequireAvailable(): bool {.importjs: "(typeof require === 'function')".}
+
 proc ensureFsModule(): JsObject =
-  if fsModuleCache.isNil:
+  ## Node's `fs`, in the desktop's renderer; nil in a browser page, which has
+  ## no `require` (the browser deployment loads this renderer too).
+  if fsModuleCache.isNil and nodeRequireAvailable():
     fsModuleCache = requireModule("fs")
   fsModuleCache
 
@@ -100,10 +104,17 @@ proc newPosition(line: int; character: int): JsObject =
 proc pathExists(path: string): bool =
   if path.len == 0:
     return false
+  # A browser page answers "no" for every path: it cannot look at the disk.
+  # Asked through `require` there, the check threw a JavaScript
+  # ReferenceError, which `except CatchableError` does not catch, out of the
+  # editor's creation, and the browser deployment opened no editor for a
+  # recording whose source has a copy in the recording's files/.
+  let fsModule = ensureFsModule()
+  if fsModule.isNil:
+    return false
   try:
-    let fsModule = ensureFsModule()
     cast[bool](call1(field(fsModule, "existsSync"), toJs(path.cstring)))
-  except CatchableError:
+  except:
     false
 
 proc normalizeKind(kind: string): string =
