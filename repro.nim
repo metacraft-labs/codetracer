@@ -620,8 +620,9 @@ package codeTracer:
     #   * codetracer-circom-recorder and codetracer-evm-recorder: their
     #     tools/source_inputs.nim are compiled into the same provider nimcache
     #     as another declared recorder's, and the provider link then fails
-    #     ("undefined reference", "hidden symbol eqdestroy"). A lane that
-    #     needs one clones it by name.
+    #     ("undefined reference", "hidden symbol eqdestroy"). The test lock
+    #     (ci/test/siblings/repro.nim) pins both, with noir, for the lanes
+    #     that build them through scripts/build-siblings.sh.
     #
     # Read from source by config.nims (`../<name>/src` on the Nim path), so
     # every `ct` build reaches them; also named in the deploy-web-codetracer

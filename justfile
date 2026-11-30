@@ -364,6 +364,25 @@ test-build-siblings-toolchain-stage:
 test-build-siblings-keep-going:
   bash ci/test/build-siblings-keep-going-test.sh
 
+# Assert that every public repository `build-siblings` builds is pinned by
+# `repro.lock` or `ci/test/siblings/repro.lock` (the two locks the
+# provisioning action clones from), and that a sibling that is not checked out
+# is named, with that lock, before the first build, and refuses the run under
+# `--require-all` / BUILD_SIBLINGS_REQUIRE_ALL=1. Reads the real tree's
+# `--list`, then a scratch workspace with its own two locks; `repro` replaced
+# by a stub; a few seconds, no network.
+test-build-siblings-lane-locks:
+  bash ci/test/build-siblings-lane-locks-test.sh
+
+# Assert that, at the revision `repro.lock` pins, each recorder
+# `build-siblings` builds through `repro exec <recorder>` gets the tools its
+# build command runs (the python recorder: `just`, `uv`, `maturin`). Checks
+# the pin out into a temporary worktree beside the siblings and probes it with
+# the real `repro exec`. Needs ../codetracer-python-recorder with the pinned
+# commit; a minute or so per recorder once its dev shell is realised.
+test-build-siblings-recorder-tools:
+  bash ci/test/build-siblings-recorder-tools-test.sh
+
 # Assert that the built output tree carries the assets `ct` reads on startup
 # (`<prefix>/config/default_config.yaml` and `default_layout.json`). A build
 # exits 0 when a runtime asset is simply never published -- there is no
