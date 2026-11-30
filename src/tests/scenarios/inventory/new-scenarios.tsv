@@ -19,3 +19,5 @@ tour/nim-compile-time-debugging.yaml	Debugging Nim's compile-time code: a static
 tour/nim-altitude-rr.yaml	One moment of a Nim program at three altitudes on an rr recording: Nim lines, the generated C following the stop, the machine code stepped by instruction, and back — on every front-end, for the Nim demo videos.
 tour/nim-altitude-mcr.yaml	The same three altitudes on an MCR recording of the program, on every front-end, for the Nim demo videos.
 wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml	The shipped default (nix-built ct) boots its WebAssembly panes in real Electron: a hermetically linked core (emscripten 4.0.21) once refused the renderer and left every pane empty while every lane built its own core.
+tour/nim-altitude-rr-web.yaml	tour/nim-altitude-rr.yaml in the web deployment (`ct host`, in a browser).
+tour/nim-altitude-mcr-web.yaml	tour/nim-altitude-mcr.yaml in the web deployment (`ct host`, in a browser).
