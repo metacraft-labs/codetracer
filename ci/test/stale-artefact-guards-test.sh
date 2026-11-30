@@ -1172,9 +1172,10 @@ section "build-once.sh passes every selector it is given to repro"
 # with which selectors that line passes.
 #   - `repro` (REPROBUILD_BIN): the real one would build the targets; the
 #     assertion is on the invocation, so the fake records it and exits 0.
-#   - `scripts/require-siblings.sh` and `scripts/build-tailwind.sh`: they
-#     inspect and regenerate sibling checkouts this throwaway tree does not
-#     have. `non-nix-build/ensure_tree_sitter_nim_parser.sh` is simply absent,
+#   - `scripts/provision-flake-only-siblings.sh`, `scripts/require-siblings.sh`
+#     and `scripts/build-tailwind.sh`: they clone, inspect and regenerate
+#     sibling checkouts this throwaway tree does not have.
+#     `non-nix-build/ensure_tree_sitter_nim_parser.sh` is simply absent,
 #     which build-once.sh already skips.
 #   - `nix` on PATH, which fails: build-once.sh asks it for a node_modules
 #     derivation and for native library roots and ignores a failure of either;
@@ -1191,6 +1192,7 @@ BO_BIN="${TEST_ROOT}/build-once-targets-bin"
 BO_ARGS="${TEST_ROOT}/build-once-targets-repro.args"
 mkdir -p "${BO}/scripts" "${BO}/locks" "${BO}/node_modules" "${BO_BIN}"
 cp "${SUITE_ROOT}/scripts/build-once.sh" "${BO}/scripts/"
+printf '#!/usr/bin/env bash\nexit 0\n' >"${BO}/scripts/provision-flake-only-siblings.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' >"${BO}/scripts/require-siblings.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' >"${BO}/scripts/build-tailwind.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' >"${BO}/scripts/check-platform-lock-pins.sh"
