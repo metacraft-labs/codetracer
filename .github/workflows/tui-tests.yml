@@ -333,7 +333,7 @@ jobs:
         # state, the failure's screen, the cast. How to read one:
         # .agents/codebase-insights.txt, "Scenario run recordings".
         if: ${{ failure() }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@5483ef13c8e3670ea6fae70d9f7cd6d6205678bf
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@61aa3edc428a77f15bd4fdb58c14f7cb5c7b469e
         with:
           build-dir: build
           name: scenario-runs-terminal-${{ matrix.shard }}
