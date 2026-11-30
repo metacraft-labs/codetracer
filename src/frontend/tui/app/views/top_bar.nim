@@ -1279,6 +1279,7 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
       of tpInboxBell: return TopBarHit(kind: thInboxBell)
       of tpInboxPrev: return TopBarHit(kind: thInboxPrev)
       of tpInboxNext: return TopBarHit(kind: thInboxNext)
+      of tpInboxAuto: return TopBarHit(kind: thNone)
   TopBarHit(kind: thNone)
 
 proc rowText*(m: TopBarModel; width: int): string =
