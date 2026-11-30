@@ -65,6 +65,7 @@ import
 
 from isonim/web/dom_api import nil
 import isonim/web/web_renderer
+import ../viewmodel/page_lifetime
 import ./panel_host
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 from ../viewmodel/session_vm import SessionViewModel
@@ -95,9 +96,10 @@ proc initVerificationVM*() =
   ## to open" the same state, which is the distinction
   ## `CounterexampleSessionVM.refusalReason` exists to keep.
   if verificationVMInstance.isNil:
-    verificationVMInstance = createVerificationVM()
+    verificationVMInstance = createPageLived(proc(): VerificationVM = createVerificationVM())
   if counterexampleVMInstance.isNil:
-    counterexampleVMInstance = createCounterexampleSessionVM()
+    counterexampleVMInstance = createPageLived(proc(): CounterexampleSessionVM =
+      createCounterexampleSessionVM())
 
 # ---------------------------------------------------------------------------
 # The desktop's host: the project's declared Verno action, run by the main

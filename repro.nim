@@ -1346,10 +1346,18 @@ package codeTracer:
     let frontendWasmPanes = ctShell(
       actionIdValue = "frontend-wasm-panes",
       commandValue = "CT_WEB_CORE_RELEASE=1 bash ci/lib/web-core-build.sh " & buildDebugPath("wasm-panes"),
-      extraInputsValue = ["ci/lib/web-core-build.sh", "ci/lib/nim-cache-root.sh"],
+      extraInputsValue = ["ci/lib/web-core-build.sh", "ci/lib/nim-cache-root.sh",
+                          "ci/lib/em-cache.sh"],
       extraOutputsValue = [buildDebugPath("wasm-panes/core_wasm.js"),
                            buildDebugPath("wasm-panes/core_wasm.wasm")],
-      cacheableValue = false)
+      cacheableValue = false,
+      # Emscripten's cache, declared: under this checkout's `.repro/build`,
+      # not emcc's default under /tmp, whose symlink on macOS breaks the
+      # system-library builds (`ci/lib/em-cache.sh` says how, and resolves
+      # the path and keys it by Emscripten when the action runs). Relative,
+      # so the value is the recipe's and not the host's; declaring it also
+      # keeps an EM_CACHE the caller exported from reaching the action.
+      extraEnvValue = [("CT_EM_CACHE_ROOT", ".repro/build/emscripten-cache")])
     target("frontend-wasm-panes", frontendWasmPanes)
 
     let frontendPublicUiJs = fs.copyFile(
