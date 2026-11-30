@@ -43,7 +43,7 @@
 ## is what makes the Tier-1 half of the campaign's testing architecture
 ## possible, and it is why `host/` stays as small as it does.
 
-import std/[options, tables]
+import std/[options, os, tables]
 
 import codetracer_embed
 import headless_app/headless_app
@@ -65,6 +65,8 @@ import ./views/vcs_pane
 import ./views/search_results_pane
 import ./views/test_results_pane
 import ./views/agent_activity_pane
+import ./views/agent_session_view   # CTF-M3: an Agent Harbor session's tab
+import ./agent_harbor_hooks
 import ./views/problems_pane
 import ./views/requests_pane
 import ./views/low_level_code_pane
@@ -525,6 +527,15 @@ type
       ## recording in that tab, starts `ct record`, or roots Edit mode at the
       ## folder — "" when it did (or started to), else why not. Nil when the
       ## host cannot; the strip then draws no "+".
+    agentHarbor*: AgentHarborHooks
+      ## CTF-M3: the host's Agent Harbor source, installed by the host when it
+      ## follows a server (`agent_harbor_hooks`); nil hooks when it follows
+      ## none.
+    agentHarborItem*: string
+      ## CTF-M3: the top bar's Agent Harbor item, `[N Agent Harbor sessions]`,
+      ## published by the host on every tick; "" draws nothing.
+    agentHarborItemShort*: string
+      ## Its short form (`[N AH]`), drawn when the full one has no room.
     hoveredTooltip*: string
       ## PLAT-49: the hovered control's tooltip, from
       ## `debug_controls_vm.transportTooltip`.
@@ -675,6 +686,35 @@ proc shownWelcome*(app: TuiApp): NativeWelcome =
     return nil
   app.welcomes[w.active]
 
+proc editorTabTitle*(app: TuiApp): string =
+  ## D91: the editor's tab in the strip, in Edit mode: the open file's name,
+  ## else "Editor". "" outside Edit mode (the strip draws no editor tab).
+  if app.modes.product != pmEdit: return ""
+  if not app.editSession.isNil and not app.editSession.activeBuffer().isNil:
+    let name = app.editSession.activeBuffer().path.extractFilename
+    if name.len > 0: return name
+  "Editor"
+
+proc agentSessionViewOf*(app: TuiApp): AgentSessionView =
+  ## CTF-M3: the shown tab is an Agent Harbor session's: what it shows.
+  let w = app.welcomeTabs
+  if not w.welcomeShown or w.shownTab.kind != wtkAgentSession or
+     app.agentHarbor.view.isNil:
+    return AgentSessionView(shown: false)
+  result = app.agentHarbor.view(w.shownTab.agentSessionId)
+  result.shown = true
+
+proc agentSessionActivityOf*(app: TuiApp): proc(width, height: int): StyledGrid =
+  ## CTF-M3: the shown Agent Harbor session's activity, as the host draws it;
+  ## nil when the shown tab is not a session's or the host draws none.
+  let w = app.welcomeTabs
+  if not w.welcomeShown or w.shownTab.kind != wtkAgentSession or
+     app.agentHarbor.activity.isNil:
+    return nil
+  let id = w.shownTab.agentSessionId
+  let draw = app.agentHarbor.activity
+  result = proc(width, height: int): StyledGrid = draw(id, width, height)
+
 proc welcomeViewOf*(app: TuiApp): WelcomeView =
   let w = app.shownWelcome()
   if w.isNil:
@@ -788,8 +828,11 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         canAddTab: not app.welcomeHost.isNil or
                                    not app.recordingOpener.isNil,
                         hoveredTabAdd: app.hoveredTabAdd,
-                        tabs: app.shell.stripTabsOf(app.welcomeTabs),
+                        tabs: app.shell.stripTabsOf(app.welcomeTabs,
+                                                    app.editorTabTitle),
                         tabScroll: app.tabScroll,
+                        agentHarborItem: app.agentHarborItem,
+                        agentHarborItemShort: app.agentHarborItemShort,
                         caretDrawn: app.caretDrawn),
     status: initStatusBarModel(mode = umNormal, profile = selected,
                                notification = app.notification,
@@ -820,6 +863,8 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                   else: none((int, int))),
     profile: selected,
     welcome: app.welcomeViewOf(),
+    agentSession: app.agentSessionViewOf(),
+    agentActivity: app.agentSessionActivityOf(),
     source: app.sourceWithCaret(),
     highlighting: app.highlighting,
     callStack: app.callStack,

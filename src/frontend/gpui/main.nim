@@ -164,6 +164,19 @@ import ../viewmodel/host/native_state
 import ./host/gpui_host
 import ./host/gpui_plugins             # Extensibility-Model §11: the session's plugin processes
 import ./host/pixel_capture             # PLAT-35: `--pixels-out`'s capture
+# CTF-M3: the Agent Harbor sessions the caption bar lists and opens as tabs
+# (D88). Named imports: the host re-exports the viewmodels, whose names
+# (`openSession`, `close`, ...) this window must not take wholesale.
+from ../viewmodel/input/element_press import routerResolver
+from ./host/agent_harbor_window import AgentHarborWindow,
+  newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
+  shownTimeline, activityScopePath, runActivityKey, wheelActivity,
+  pressActivity,
+  closeSessionTab, tick, close
+from ../headless_app/agent_harbor_host import chooseConfiguredServer,
+  newAgentHarborSource
+from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab
+from ../viewmodel/views/agent_harbor_palette import ahPalette
 import headless_app/auto_hide_hover
 import headless_app/footer_info
 import headless_app/file_tree_menu   # K19: the Files pane's menu
@@ -1180,6 +1193,12 @@ proc shownWelcome(): NativeWelcome
   ## PLAT-51: forward-declared; defined with the welcome tabs.
 proc drawWelcome(r: GpuiRenderer): GpuiElement
 proc folderShown(): bool
+proc agentHarborTabShown(): bool
+  ## CTF-M3: forward-declared; defined with the welcome tabs.
+proc copyToClipboard(text, what: string)
+  ## Forward-declared for the status bar's copy button and the Agent Harbor
+  ## activity's Copy.
+proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement
 proc welcomeKey(r: GpuiRenderer; key: string; mods: seq[string]): bool
 proc welcomePress(r: GpuiRenderer; x, y: int): bool
 
@@ -1644,7 +1663,12 @@ var
     ## replay sessions — the Welcome Screen, or an Edit-mode folder.
   gWelcomes: seq[NativeWelcome] = @[]
     ## Each welcome tab's screen (`viewmodels/native_welcome`), parallel to
-    ## `gWelcomeTabs.tabs`.
+    ## `gWelcomeTabs.tabs`; nil for an Agent Harbor session's tab, which has
+    ## none (`alignWelcomes`).
+  gAgentHarbor: AgentHarborWindow = nil
+    ## CTF-M3: the Agent Harbor server this window follows, its sessions in
+    ## the caption bar's item and the tabs opened from it; nil when none was
+    ## found (nothing of Agent Harbor is drawn then).
   gWelcomeLayout: WelcomeLayoutPx
     ## Where the shown Welcome Screen's rows were drawn (the press hit-test).
   gRecentFolders: seq[string] = @[]
@@ -2674,6 +2698,10 @@ proc drawArrangement(r: GpuiRenderer): bool =
   # place — the panes belong to a session, and this tab has none yet.
   if not shownWelcome().isNil:
     gTop = drawWelcome(r)
+  elif agentHarborTabShown():
+    # CTF-M3: an Agent Harbor session's tab takes the layout's place too:
+    # it has no recording, so no panes (D88).
+    gTop = drawAgentHarborTab(r)
   r.appendChild(gContainer, gTop)
   # PLAT-52: the Terminal Output pane is laid out from the box it now has.
   drawTerminalPane(r)
@@ -4929,6 +4957,17 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
                             (if dy < 0.0: 3 elif dy > 0.0: -3 else: 0))
       drawTopBar(r)
       return
+    # CTF-M3: the wheel over a shown Agent Harbor session's tab scrolls its
+    # activity. GPUI's delta is the content's motion: a turn toward the user
+    # (down) is a negative `dy`.
+    if agentHarborTabShown() and gGeom.area.contains(x, y) and dy != 0.0:
+      let rows = int(round(-dy / float(GpuiWheelLinePx)))
+      if gAgentHarbor.wheelActivity(gWelcomeTabs, gGeom.area.w, gGeom.area.h,
+                                    (if rows != 0: rows
+                                     elif dy < 0.0: 1 else: -1)):
+        traceGesture("agent harbor activity wheel " & $rows)
+        discard drawArrangement(r)
+      return
     # PLAT-57: the wheel scrolls Find in Files' rows (revealed or docked
     # open included), before the tree's pane under it.
     let search = searchBody()
@@ -6040,7 +6079,8 @@ proc drawTopBar(r: GpuiRenderer) =
              else: mainShell().app.stripTabsOf(gWelcomeTabs)
   gTopLayout = gpuiTopBarLayout(gMenu, gOmnibar, tabs, pendingViewportWidth,
                                 canAddTab = gSessionsOpened.len > 0,
-                                windowButtons = gChrome.shownButtons)
+                                windowButtons = gChrome.shownButtons,
+                                agentHarbor = gAgentHarbor.topBarItem)
   # PLAT-69 (C2): WHERE THE APPLICATION DRAWS THE WINDOW'S FRAME, THE BAR IS
   # ITS TITLE BAR. A transparent strip the width of the window, from its top
   # edge to the band's bottom, is a drag region: a press on any of it that
@@ -6069,6 +6109,12 @@ proc drawTopBar(r: GpuiRenderer) =
   drawFooter(r)
   drawFocusOutline(r)
   let enabled = controlsEnabled()
+  # A tab's close control comes BEFORE its tab in the layout (the hit-test
+  # answers the first part under a pixel), so drawn in that order the tab's
+  # ground covered its "✕" (measured 2026-11-27 in a window with an Agent
+  # Harbor session's tab and a recording's). They are drawn after the
+  # strip instead, over their tabs.
+  var closeEls: seq[GpuiElement] = @[]
   for sg in gTopLayout.segs:
     case sg.part
     of gtMenuButton:
@@ -6225,7 +6271,21 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(b, "white-space", "nowrap")
       r.setStyle(b, "overflow", "hidden")
       for (k, v) in tabStyle(t.active): r.setStyle(b, k, v)
-      r.appendChild(b, r.createTextNode(sessionTabText(t)))
+      if t.agentSession:
+        # CTF-M3: an Agent Harbor session's tab is at most
+        # `AgentHarborTabMaxPx` wide; its title is elided, clear of the
+        # close control.
+        r.setStyle(b, "padding-right", $SessionTabClosePx & "px")
+        let label = r.createElement("span")
+        r.setStyle(label, "white-space", "nowrap")
+        r.setStyle(label, "overflow", "hidden")
+        r.setStyle(label, "text-overflow", "ellipsis")
+        r.setStyle(label, "flex-shrink", "1")
+        r.setStyle(label, "min-width", "0")
+        r.appendChild(label, r.createTextNode(sessionTabText(t)))
+        r.appendChild(b, label)
+      else:
+        r.appendChild(b, r.createTextNode(sessionTabText(t)))
       gTopEls.add b
     of gtTabClose:
       let cb = absBox(r, sg.rect)
@@ -6233,7 +6293,7 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(cb, "justify", "center")
       r.setStyle(cb, "color", chromeOf(crTabInactiveForeground))
       r.appendChild(cb, r.createTextNode(SessionTabCloseGlyph))
-      gTopEls.add cb
+      closeEls.add cb
     of gtTabAdd:
       # PLAT-49 part B: the desktop's `.session-tab-add` — a borderless
       # button, lit under the pointer, its tooltip "New tab".
@@ -6253,6 +6313,24 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(plus, "height", "12px")
       r.appendChild(ab, plus)
       gTopEls.add ab
+    of gtAgentHarbor:
+      # CTF-M3: the Agent Harbor item after the strip's "+": how many
+      # sessions wait in the session list (or that the server is
+      # unavailable), a ghost control in the inactive tabs' ink, lifted
+      # while its session list is open; a press opens the list.
+      let item = absBox(r, sg.rect,
+                        if gCtxMenu.open and gCtxMenu.menu.kind ==
+                           cmkAgentHarborSessions:
+                          chromeOf(crTabActiveBackground)
+                        else: "")
+      r.setAttribute(item, "data-ct-agent-harbor-item",
+                     gTopLayout.agentHarborText)
+      r.setStyle(item, "justify", "center")
+      r.setStyle(item, "rounded", "6px")
+      r.setStyle(item, "white-space", "nowrap")
+      r.setStyle(item, "color", chromeOf(crTabInactiveForeground))
+      r.appendChild(item, r.createTextNode(gTopLayout.agentHarborText))
+      gTopEls.add item
     of gtWindowButton:
       # PLAT-69 (C3): THE DESKTOP'S `.window-menu` BUTTON — a 24 px circle
       # with the desktop's icon centred, at half opacity under the pointer.
@@ -6279,6 +6357,7 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(img, "height", $icon.h & "px")
       r.appendChild(wb, img)
       gTopEls.add wb
+  gTopEls.add closeEls
   # THE MENU'S POPOVERS: a native-looking menu — rows on the pane surface,
   # the open path and the highlight lifted, the chord right-aligned.
   for p in gpuiMenuPopovers(gMenu, gTopLayout, pendingViewportWidth,
@@ -6435,6 +6514,7 @@ proc topBarGeometry(): JsonNode =
       of gtControl: label = TransportControls[sg.index].id
       of gtTool: label = $GToolButton(sg.index)
       of gtWindowButton: label = $GWindowButton(sg.index)
+      of gtAgentHarbor: label = gTopLayout.agentHarborText
       else: discard
       var seg = %*{"part": $sg.part, "index": sg.index, "label": label,
                    "rect": rect(sg.rect)}
@@ -7253,7 +7333,12 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
   if index < 0 or index >= gWelcomeTabs.tabs.len:
     return
   let wasShown = gWelcomeTabs.active == index
-  gWelcomeTabs.closeWelcomeTab(index)
+  if gWelcomeTabs.tabs[index].kind == wtkAgentSession:
+    # CTF-M3: an Agent Harbor session's tab; its session goes back to the
+    # session list and keeps running (nothing is stopped).
+    discard gAgentHarbor.closeSessionTab(gWelcomeTabs, index)
+  else:
+    gWelcomeTabs.closeWelcomeTab(index)
   if index < gWelcomes.len:
     gWelcomes.delete(index)
   if wasShown:
@@ -7262,12 +7347,103 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
   discard drawArrangement(r)
   drawTopBar(r)
 
+# ---------------------------------------------------------------------------
+# CTF-M3 slice 3b: the Agent Harbor sessions (D88: an opened session is a tab
+# of the one strip, kept with the welcome tabs; operator decision 2026-11-26:
+# only the sessions the operator opens get one)
+# ---------------------------------------------------------------------------
+
+const AgentHarborPollMs = 100
+  ## How often the Agent Harbor source's reads are delivered while nothing
+  ## else wakes the window (its workers read on their own threads).
+
+proc welcomeSerials(): seq[int] =
+  for t in gWelcomeTabs.tabs: result.add t.serial
+
+proc alignWelcomes(before: seq[int]) =
+  ## `gWelcomes` runs parallel to `gWelcomeTabs.tabs` by index. After the
+  ## Agent Harbor host added or removed tabs, each tab keeps its own
+  ## Welcome Screen (found by its serial in `before`), and an Agent Harbor
+  ## session's tab has none (nil).
+  var next: seq[NativeWelcome]
+  for t in gWelcomeTabs.tabs:
+    let at = before.find(t.serial)
+    next.add(if at >= 0 and at < gWelcomes.len: gWelcomes[at] else: nil)
+  gWelcomes = next
+
+proc agentHarborTabShown(): bool =
+  not gAgentHarbor.isNil and gAgentHarbor.shownView(gWelcomeTabs).shown
+
+proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
+  ## The shown Agent Harbor session's tab over the layout area: its title,
+  ## the facts the session list knows and the server, then the session's
+  ## activity (`agent_harbor/ah_agent_session_tab`).
+  result = absBox(r, gGeom.area, chromeOf(crPaneBackground))
+  r.setAttribute(result, "data-ct-agent-harbor-tab",
+                 gWelcomeTabs.shownTab.agentSessionId)
+  r.setStyle(result, "rounded", "4px")
+  # A press on the activity is resolved through the window's pointer rows
+  # in the activity's scope, run on the timeline, and the tab drawn again.
+  let press = proc(operation, target: string) =
+    let ran = gAgentHarbor.pressActivity(gWelcomeTabs,
+      routerResolver(gRouter, windowSessionFacts()), operation, target,
+      proc(text: string) = copyToClipboard(text, "agent harbor activity"))
+    traceGesture("agent harbor activity press " & operation & " -> " & ran)
+    if ran.len > 0: discard drawArrangement(r)
+  r.drawAgentSessionTab(result, gAgentHarbor.shownView(gWelcomeTabs),
+                        ahPalette(dmDark),
+                        timeline = gAgentHarbor.shownTimeline(gWelcomeTabs),
+                        bodyWidthPx = gGeom.area.w, bodyHeightPx = gGeom.area.h,
+                        press = press)
+
+proc openAgentHarborSession(r: GpuiRenderer; id: string) =
+  ## An entry of the session list, chosen: the session's tab, added and
+  ## shown; or why not, in the gesture trace and the status line.
+  if gAgentHarbor.isNil:
+    sayStatus("no Agent Harbor server is followed")
+    return
+  let before = welcomeSerials()
+  let why = gAgentHarbor.openSession(gWelcomeTabs, id)
+  alignWelcomes(before)
+  if why.len > 0:
+    traceGesture("agent harbor: " & why)
+    sayStatus(why)
+    drawTopBar(r)
+    return
+  traceGesture("agent harbor tab " & id)
+  showWelcomeTab(r, gWelcomeTabs.active)
+
+proc pumpAgentHarborWindow(r: GpuiRenderer): bool =
+  ## What the Agent Harbor source read since the last tick, delivered on the
+  ## loop's thread (never blocks); the caption bar's item, the tabs (a
+  ## session the server no longer lists loses its tab) and a shown
+  ## session's tab drawn again when they changed. Answers whether anything
+  ## did.
+  if gAgentHarbor.isNil:
+    return false
+  let before = welcomeSerials()
+  let wasShown = agentHarborTabShown()
+  if not gAgentHarbor.tick(gWelcomeTabs):
+    return false
+  alignWelcomes(before)
+  if wasShown and not gWelcomeTabs.welcomeShown and not gShell.isNil:
+    # The shown session's tab closed under it: the session the window
+    # holds is shown again, as closing a shown welcome tab does.
+    leaveFolder(r)
+    showSession(r, gShell.app.activeSessionId())
+  if wasShown or welcomeSerials() != before:
+    discard drawArrangement(r)
+  drawTopBar(r)
+  true
+
 proc runWelcomeIntent(r: GpuiRenderer; index: int) =
   ## The welcome tab's choice, performed — the tab turns into the session
   ## it starts (the terminal's `welcomeHost`, the same three flows).
   if index < 0 or index >= gWelcomes.len:
     return
   let w = gWelcomes[index]
+  if w.isNil:
+    return   # CTF-M3: an Agent Harbor session's tab has no Welcome Screen
   let intent = w.takeIntent()
   case intent.kind
   of niNone:
@@ -8457,8 +8633,6 @@ proc handleTopKey(r: GpuiRenderer; key: string;
     return true
   false
 
-proc copyToClipboard(text, what: string)
-  ## Forward-declared for the status bar's copy button.
 
 proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
   ## A left press the top bar, a popover, a pin / unpin button or an open
@@ -8578,6 +8752,11 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
   of gtTabAdd:
     press(ekButton, "session-tabs.new")
     return true
+  of gtAgentHarbor:
+    # CTF-M3: the session list, dropped from the item.
+    let (ax, ay) = gTopLayout.agentHarborMenuAnchor
+    openContextMenuAt(r, gAgentHarbor.sessionsMenu, ax, ay)
+    return true
   of gtWindowButton:
     # PLAT-69: the renderer acts on a window button's press itself (its
     # `data-window-region`); the window takes the press so nothing under the
@@ -8617,6 +8796,8 @@ proc hoverTick() {.cdecl.}
 proc vcsTick() {.cdecl.}
 proc pluginTick() {.cdecl.}
   ## Extensibility-Model §11: the plugins' own tick (`armHoverTick`).
+proc agentHarborTick() {.cdecl.}
+  ## CTF-M3: the Agent Harbor source's own tick (`armHoverTick`).
 proc flowAfterWindowTick() {.cdecl.}
   ## Forward-declared; defined with the replay window's refresh.
 
@@ -8808,6 +8989,16 @@ proc armHoverTick() =
     if gArmedTick != want:
       gArmedTick = want
       gpui_set_tick(uint32(PluginIdlePollMs), pluginTick)
+    return
+  # CTF-M3: while an Agent Harbor server is followed, what its source's
+  # workers read is delivered every `AgentHarborPollMs` when nothing else
+  # wakes the window (every activity tick above delivers it too); the tick
+  # keeps the VCS refresh's pace, as the plugins' does.
+  if due < 0 and not gAgentHarbor.isNil:
+    let want = (due: -14'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(AgentHarborPollMs), agentHarborTick)
     return
   let want = (due: due, vcs: due < 0 and gVcsDirectory.len > 0)
   if want == gArmedTick:
@@ -10749,6 +10940,7 @@ proc certificateTick() {.cdecl.} =
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   pollCertificateIndicator(r)
   armHoverTick()
@@ -11070,6 +11262,7 @@ proc recordTick() {.cdecl.} =
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   discard pollWelcomeRecording(r)
   discard pollGpuiNimTrace(r)
@@ -11089,6 +11282,7 @@ proc agentTick() {.cdecl.} =
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   var changed = false
   for h in gAgentHosts.values:
@@ -11106,6 +11300,7 @@ proc searchTick() {.cdecl.} =
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   let vm = searchVM()
   let before = if vm.isNil: (-1, false) else: (vm.results.val.len,
@@ -11123,6 +11318,7 @@ proc hoverTick() {.cdecl.} =
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   # The arming this tick answered is spent: whatever is due next is armed.
   gArmedTick = (due: -2'i64, vcs: false)
   applyHoverReply(r, gAutoHide.tick(hoverNowMs()))
@@ -11263,6 +11459,7 @@ proc vcsTick() {.cdecl.} =
   pollDefinitions()
   var r: GpuiRenderer
   discard pumpPluginsWindow(r)
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   pollCertificateIndicator(r)
 
 proc pluginTick() {.cdecl.} =
@@ -11272,9 +11469,30 @@ proc pluginTick() {.cdecl.} =
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   let now = hoverNowMs()
   if gVcsDirectory.len > 0 and now - gPluginVcsAtMs >= int64(VCSRefreshIntervalMs):
     gPluginVcsAtMs = now
+    refreshVcsPane()
+  pollCertificateIndicator(r)
+  gArmedTick = (due: -2'i64, vcs: false)
+  armHoverTick()
+
+var gAgentHarborVcsAtMs = 0'i64
+  ## When the Agent Harbor tick last refreshed the VCS pane.
+
+proc agentHarborTick() {.cdecl.} =
+  ## CTF-M3: the Agent Harbor source delivered, then whatever is due next
+  ## armed; while this tick stands in for the VCS refresh's, the VCS pane is
+  ## refreshed at that refresh's own pace (as `pluginTick` does).
+  var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)
+  let now = hoverNowMs()
+  if gVcsDirectory.len > 0 and
+     now - gAgentHarborVcsAtMs >= int64(VCSRefreshIntervalMs):
+    gAgentHarborVcsAtMs = now
     refreshVcsPane()
   pollCertificateIndicator(r)
   gArmedTick = (due: -2'i64, vcs: false)
@@ -12263,6 +12481,10 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     showValueOrigin(r, target.path)
   of caPixelShowValueOrigin:
     showPixelValueOrigin(r, int(target.index))
+  of caOpenAgentHarborSession:
+    # CTF-M3: an entry of the Agent Harbor session list; the session's id is
+    # the entry's value, carried in `target.text`.
+    openAgentHarborSession(r, target.text)
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
     for (name, value) in target.scratchpadSamplesOf(action):
       gSession.addToScratchpad(name, value)
@@ -12944,6 +13166,13 @@ proc windowScopePath(): ScopePath =
              paletteFieldOf(gOmnibar.query)]
   if gCtxMenu.open:
     return @[window, element(ekOverlay, "context-menu")]
+  # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
+  # takes the keys (the `sessionActivity` table), the window's after it, as
+  # in the terminal.
+  if not gAgentHarbor.isNil:
+    let activity = gAgentHarbor.activityScopePath(gWelcomeTabs)
+    if activity.len > 0:
+      return activity
   if chain.len == 0:
     result = @[window]
   else:
@@ -14338,6 +14567,12 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
     elif editorFocused():
       runDebugEditorOperation(r, res, nowMs)
   of erOperation:
+    # CTF-M3: an operation of the shown session's activity runs on it.
+    if not gAgentHarbor.isNil and
+       gAgentHarbor.runActivityKey(gWelcomeTabs, res):
+      traceGesture("agent harbor activity " & res.operation)
+      discard drawArrangement(r)
+      return
     runWindowOperation(r, res, nowMs)
 
 proc refreshStateOrigins() =
@@ -17577,6 +17812,18 @@ proc runOpen(cmd: GpuiCommand): int =
   # the index the terminal builds for the same recording.
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
   refreshGpuiMenuAvailability()
+  # CTF-M3: the Agent Harbor server this window follows, chosen as the
+  # terminal chooses it (`CODETRACER_AGENT_HARBOR_URL`, the configuration's
+  # `agentHarbor.baseUrl`, the local daemon's published endpoint), sending
+  # only what CodeTracer's own surfaces set (OPERATOR DIRECTION 2026-11-27).
+  # None found: nothing of Agent Harbor is drawn.
+  if opensWindow(cmd):
+    let source = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+    if not source.isNil:
+      gAgentHarbor = newAgentHarborWindow(source)
+  defer:
+    gAgentHarbor.close()
+    gAgentHarbor = nil
   # PLAT-68: the window's keys resolve through the one router, under the
   # base this session starts with and the user's `keybindings.json`; the
   # menu shows the chords it resolves (`refreshMenuShortcuts`).

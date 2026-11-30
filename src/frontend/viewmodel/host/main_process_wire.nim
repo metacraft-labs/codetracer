@@ -51,6 +51,31 @@ const
     ## Main -> the renderer that asked: `{handle, kind, path}`, `kind` an
     ## `FsWatchEventKind` by name.
 
+  # The session list's Agent Harbor feed (manager decision D92): the main
+  # process follows the server once for every window
+  # (`index/agent_harbor_follower.nim`), and each window's
+  # `HostFedDataSource` is fed what it subscribed to.
+  AgentHarborSubscribeChannel* = "CODETRACER::agent-harbor-subscribe"
+    ## Renderer -> main: `{}`. The window follows the feed from now on; main
+    ## answers on `AgentHarborServerChannel`.
+  AgentHarborLoadChannel* = "CODETRACER::agent-harbor-load"
+    ## Renderer -> main: `{loadId, pageSize}`, the window's own load id.
+  AgentHarborUnsubscribeChannel* = "CODETRACER::agent-harbor-unsubscribe"
+    ## Renderer -> main: `{}`. The window stops following.
+  AgentHarborServerChannel* = "CODETRACER::agent-harbor-server"
+    ## Main -> the window that subscribed: `{found, label, reason}`, which
+    ## server the app follows, or why there is none.
+  AgentHarborMessageChannel* = "CODETRACER::agent-harbor-message"
+    ## Main -> each subscribed window: `{text}`, one `HostMessage` as
+    ## `encodeHostMessage` writes it.
+  AgentHarborFollowChannel* = "CODETRACER::agent-harbor-session-follow"
+    ## Renderer -> main: `{sessionId, follow, alreadyRead}`. The window
+    ## follows one session's activity (an opened Agent Harbor tab), under
+    ## its own follow id; the session's messages come to it alone, on
+    ## `AgentHarborMessageChannel`.
+  AgentHarborUnfollowChannel* = "CODETRACER::agent-harbor-session-unfollow"
+    ## Renderer -> main: `{sessionId, follow}`. The window stops that follow.
+
   OpContentId* = "content-id"
   OpDeclaredScopes* = "declared-scopes"
     ## The `op` of a request to the worker.

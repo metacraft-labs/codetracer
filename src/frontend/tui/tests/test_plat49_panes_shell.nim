@@ -69,7 +69,9 @@ import ../app/theme/capabilities
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 214
+const ExpectedAssertions = 226
+  ## 214 -> 226 (CTF-M3): a lone Agent Harbor tab cut to a narrow bar, six
+  ## checks at each of two widths.
   ## +8: a note's directories give way before the file info does (the
   ## status row's yield rule measured against the note's shortest form).
   ## PLAT-51: +3, measured — the call trace's rows end in their scrollbar
@@ -727,6 +729,36 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
     ck tabs[1].tooltip.contains("Fix it — 1/4 milestones (25%)")
     ck app.closeTab(0)
     ck not app.tabsOf()[0].closable
+
+suite "CTF-M3: an opened Agent Harbor session's tab in a narrow bar":
+  test "a lone session's tab with a long title is cut to the room, never dropped":
+    # The omnibar field takes its room before the tabs do; a tab whose whole
+    # title does not fit in what is left is drawn cut, with its close
+    # control, rather than not drawn at all (its body would then show with
+    # no tab to say whose it is, nor a way to close it).
+    let title = "ah claude: claude session that fixes the uploader's retries"
+    let m = TopBarModel(menu: newMenuVM(nativeFrontEndMenu("calc")),
+                        omnibar: newOmnibarVM(), hoveredControl: -1,
+                        hoveredTab: -1,
+                        tabs: @[SessionTabView(id: HeadlessSessionId(0),
+                          title: title, active: true, label: title,
+                          tooltip: "running", closable: true,
+                          agentSession: true)])
+    for width in [140, 120]:
+      let lay = topBarLayout(m, width)
+      var g = newStyledGrid(width, 1)
+      paintTopBar(g, m, lay)
+      let tab = lay.segmentOf(tpTab, 0)
+      ck tab.col >= 0
+      ck tab.width >= MinCutTabCells
+      let row = g.rowText(0)
+      checkpoint("width " & $width & ": tab at " & $tab.col & " x " & $tab.width &
+                 ", row: " & row)
+      ck row.runeSubStr(tab.col, tab.width).contains("ah claude")
+      ck row.runeSubStr(tab.col, tab.width).contains(SessionTabCloseGlyph)
+      ck lay.topBarHitAt(tab.col + tab.width - 2, m.tabs).kind == thTabClose
+      # The close control ends the tab: its label does not show after it.
+      ck row.runeSubStr(tab.col + tab.width - 1, 1) == " "
 
 suite "PLAT-49 part B shell: assertion count":
   test "every assertion ran":

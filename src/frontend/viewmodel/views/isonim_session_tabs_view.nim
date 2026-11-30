@@ -20,12 +20,30 @@ when defined(js):
 type
   SessionTabRecord* = object
     label*: string
+    agentSession*: bool
+      ## An opened Agent Harbor session's tab (CTF-M3, manager decision D88):
+      ## a tab of the one strip with no recording behind it. It is drawn even
+      ## when it is the strip's only tab, and is always closable (closing it
+      ## sends the session back to the session list).
+    tooltip*: string
+      ## The tab's tooltip ("" for none): an Agent Harbor tab's is the
+      ## session's state.
+
+  AgentHarborItemRecord* = object
+    ## The bar's Agent Harbor item: how many sessions wait in the session
+    ## list, which it opens. "" draws no item. The caller picks the full or
+    ## short words for the room the bar has ("2 Agent Harbor sessions",
+    ## "2 AH"; `spec/GUI/Agent-Harbor-Front-End.md`, "The item's words").
+    text*: string
+    tooltip*: string
 
   SessionTabsCallbacks* = object
     onSelect*: proc(index: int)
     onClose*: proc(index: int)
     onAdd*: proc()
     onToggleOverflow*: proc()
+    onAgentHarbor*: proc()
+      ## A press on the Agent Harbor item: open the session list.
 
 const
   SessionTabBarId* = "session-tab-bar"
@@ -55,6 +73,11 @@ const
   SessionTabOverflowMenuClass* = "session-tab-overflow-menu"
   SessionTabOverflowItemClass* = "session-tab-overflow-item"
   SessionTabIdPrefix* = "session-tab-"
+  SessionTabAgentSessionClass* = "agent-harbor-session"
+    ## Added to an Agent Harbor session's tab (`session_tabs.styl` bounds its
+    ## width at 16rem, its title elided, as in the GPUI window).
+  SessionTabAgentHarborClass* = "session-tab-agent-harbor"
+    ## The bar's Agent Harbor item, after the "+".
 
 proc normalizedVisibleTabCount*(tabCount, visibleTabCount: int): int =
   if tabCount <= 0:
@@ -96,8 +119,22 @@ proc tabBarClass*(tabCount: int; visibleTabCount: int = -1): string =
   else:
     SessionTabBarClass
 
+proc anyAgentSession(tabs: seq[SessionTabRecord]): bool =
+  for tab in tabs:
+    if tab.agentSession: return true
+
+proc tabBarClass*(tabs: seq[SessionTabRecord]; visibleTabCount: int = -1): string =
+  ## As above, except that a strip holding an Agent Harbor session's tab is
+  ## drawn even when that tab is its only one (D88).
+  if tabs.len == 1 and tabs.anyAgentSession: SessionTabBarClass
+  else: tabBarClass(tabs.len, visibleTabCount)
+
 proc tabClass*(active: bool): string =
   if active: SessionTabActiveClass else: SessionTabClass
+
+proc tabClass*(tab: SessionTabRecord; active: bool): string =
+  tabClass(active) & (if tab.agentSession: " " & SessionTabAgentSessionClass
+                      else: "")
 
 proc invokeSelect(callbacks: SessionTabsCallbacks; index: int) =
   if not callbacks.onSelect.isNil:
@@ -114,6 +151,10 @@ proc invokeAdd(callbacks: SessionTabsCallbacks) =
 proc invokeToggleOverflow(callbacks: SessionTabsCallbacks) =
   if not callbacks.onToggleOverflow.isNil:
     callbacks.onToggleOverflow()
+
+proc invokeAgentHarbor(callbacks: SessionTabsCallbacks) =
+  if not callbacks.onAgentHarbor.isNil:
+    callbacks.onAgentHarbor()
 
 proc tabSelectHandler(
     callbacks: SessionTabsCallbacks;
@@ -139,8 +180,9 @@ proc renderSessionTab[R, N](
     callbacks: SessionTabsCallbacks): N =
   var closeBtn: N
   result = ui(r):
-    tdiv(class = tabClass(active),
+    tdiv(class = tabClass(tab, active),
          id = SessionTabIdPrefix & $index,
+         title = tab.tooltip,
          onclick = tabSelectHandler(callbacks, index)):
       span(class = SessionTabLabelClass):
         text tab.label
@@ -163,6 +205,15 @@ proc renderAddButton[R, N](
            title = SessionTabAddTitle,
            onclick = proc() = callbacks.invokeAdd()):
       discard
+
+proc renderAgentHarborItem[R, N](
+    r: R;
+    item: AgentHarborItemRecord;
+    callbacks: SessionTabsCallbacks): N =
+  ui(r):
+    tdiv(class = SessionTabAgentHarborClass, title = item.tooltip,
+         onclick = proc() = callbacks.invokeAgentHarbor()):
+      text item.text
 
 proc renderOverflowMenu[R, N](
     r: R;
@@ -194,21 +245,26 @@ proc renderSessionTabsPanel*[R, N](
     tabs: seq[SessionTabRecord];
     activeIndex: int;
     visibleTabCount: int = -1;
-    callbacks: SessionTabsCallbacks = SessionTabsCallbacks()): N =
+    callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
+    agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()): N =
   ## The session tab bar, for every renderer. `tabs` is a value the caller
   ## re-derives and redraws (`renderSessionTabsInto`). Each handler is built
   ## by a factory (`tabSelectHandler`), so every row's closure owns its index.
+  ## `agentHarbor` is the Agent Harbor item after the "+" (none when its
+  ## text is empty).
   let multiSession = tabs.len > 1
   let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
   let visibleIndexes = visibleTabIndexes(tabs.len, activeIndex, visibleCount)
   result = ui(r):
-    tdiv(id = SessionTabBarId, class = tabBarClass(tabs.len, visibleCount))
+    tdiv(id = SessionTabBarId, class = tabBarClass(tabs, visibleCount))
   for i in visibleIndexes:
     r.appendChild(result,
-      renderSessionTab[R, N](r, tabs[i], i, i == activeIndex, multiSession,
-                             callbacks))
+      renderSessionTab[R, N](r, tabs[i], i, i == activeIndex,
+                             multiSession or tabs[i].agentSession, callbacks))
   r.appendChild(result, renderOverflowButton[R, N](r, callbacks))
   r.appendChild(result, renderAddButton[R, N](r, callbacks))
+  if agentHarbor.text.len > 0:
+    r.appendChild(result, renderAgentHarborItem[R, N](r, agentHarbor, callbacks))
   r.appendChild(result, renderOverflowMenu[R, N](r, tabs, activeIndex, callbacks))
 
 when defined(js):
@@ -218,15 +274,16 @@ when defined(js):
       tabs: seq[SessionTabRecord];
       activeIndex: int;
       visibleTabCount: int = -1;
-      callbacks: SessionTabsCallbacks = SessionTabsCallbacks()) =
+      callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
+      agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()) =
     let containerNode = isonim_dom.Node(container)
     while not isonim_dom.isNodeNil(containerNode.firstChild):
       discard isonim_dom.removeChild(containerNode, containerNode.firstChild)
 
     let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
-    r.setAttribute(container, "class", tabBarClass(tabs.len, visibleCount))
+    r.setAttribute(container, "class", tabBarClass(tabs, visibleCount))
     let panel = renderSessionTabsPanel[WebRenderer, isonim_dom.Element](
-      r, tabs, activeIndex, visibleCount, callbacks)
+      r, tabs, activeIndex, visibleCount, callbacks, agentHarbor)
     let panelNode = isonim_dom.Node(panel)
     while not isonim_dom.isNodeNil(panelNode.firstChild):
       discard isonim_dom.appendChild(containerNode, panelNode.firstChild)

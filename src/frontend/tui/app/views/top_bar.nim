@@ -76,6 +76,8 @@ type
     tpTabMore = "tab-more"
     tpTabAdd = "tab-add"
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
+    tpAgentHarbor = "agent-harbor"
+      ## CTF-M3: `[N Agent Harbor sessions]`, which opens the session list.
 
   TopBarSegment* = object
     part*: TopBarPart
@@ -140,6 +142,12 @@ type
       ## The pointer is on the "+": its tooltip (`NewSessionTabTitle`).
     tabs*: seq[SessionTabView]
     tabScroll*: int
+    agentHarborItem*: string
+      ## CTF-M3: the Agent Harbor item's text, drawn after the strip's "+";
+      ## "" draws nothing.
+    agentHarborItemShort*: string
+      ## Its short form, drawn when the full text has no room; the item is
+      ## the way to the session list, so it gives up words, not its place.
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour DECSCUSR
       ## (`isonim_tui.caretSupportFor`), so the open omnibar's caret is
@@ -154,6 +162,9 @@ type
     effectiveIcons*: IconsMode
     shownControls*: seq[int]
     tabFirst*: int
+    agentHarborText*: string
+      ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
+      ## short form), "" when it has none.
 
   DropdownRow* = object
     ## One row of a dropdown: an item (its index in the level's folder), or a
@@ -172,7 +183,7 @@ type
 
   TopBarHitKind* = enum
     thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
-    thTabAdd, thStop, thEditCommand
+    thTabAdd, thStop, thEditCommand, thAgentHarbor
 
   TopBarHit* = object
     kind*: TopBarHitKind
@@ -237,6 +248,9 @@ const
 const
   NewSessionTabCells* = 3
     ## The "+" with a cell each side.
+  MinCutTabCells* = 12
+    ## CTF-M3: the narrowest a cut tab is drawn (a few cells of its label and
+    ## its close control).
   SessionTabGapCells* = 1
     ## PLAT-49 part B (finding 7): one cell of the bar between two session
     ## tabs, so each is a separate item on its own ground (the desktop's
@@ -424,7 +438,14 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   var stopW = 0
   if controlsW > 0 and take(stopCells(result.effectiveIcons) + 1):
     stopW = stopCells(result.effectiveIcons)
-  # 3. The omnibar field.
+  # 3. The omnibar field. CTF-M3: while an Agent Harbor session's tab is the
+  # active one, the cut tab's room (`MinCutTabCells`) is kept from it, so the
+  # tab whose body is shown stays on screen.
+  var keptForTab = 0
+  for t in m.tabs:
+    if t.active and t.agentSession:
+      keptForTab = MinCutTabCells + SessionTabGapCells + 1
+  used += keptForTab
   if not omnibarOpen and omniW > 0:
     let room = avail - used
     if room >= OmnibarFieldMinCells - omniW:
@@ -433,10 +454,16 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
         used += grown - omniW
         omniW = grown
         result.omnibarField = true
+  used -= keptForTab
   # 4. The session tabs, only when there are several.
   var tabSegs: seq[TopBarSegment] = @[]
   var tabsW = 0
-  if m.tabs.len >= 2:
+  var holdsAgentTab = false
+  for t in m.tabs:
+    if t.agentSession: holdsAgentTab = true
+  # CTF-M3: an opened Agent Harbor session's tab is drawn even alone, so its
+  # title and its close control are on screen.
+  if m.tabs.len >= 2 or holdsAgentTab:
     var widths: seq[int] = @[]
     var active = 0
     for i, t in m.tabs:
@@ -465,6 +492,15 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
                                   index: i)
         tabsW += widths[i]
       tabSegs.add TopBarSegment(part: tpTabMore, width: 1, index: 1)
+    elif room >= MinCutTabCells + SessionTabGapCells:
+      # CTF-M3: no room for the whole active tab, nor for scrolling to it:
+      # the active tab alone, its label cut to the room, its close control
+      # kept, rather than no tab at all (a session's tab whose body is shown
+      # must say whose it is and be closable).
+      result.tabFirst = active
+      tabSegs.add TopBarSegment(part: tpTab, width: room - SessionTabGapCells,
+                                index: active)
+      tabsW = room
     if tabsW > 0:
       discard take(tabsW + 1)
   # 4b. The strip's "+", after its tabs (with none shown, on its own): the
@@ -472,6 +508,17 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   var addW = 0
   if m.canAddTab and take(NewSessionTabCells + 1):
     addW = NewSessionTabCells
+  # 6c. CTF-M3: the Agent Harbor item, after the "+", when there is room for
+  # all of it (a clipped count would misstate it).
+  var ahW = 0
+  var ahText = ""
+  for text in [m.agentHarborItem, m.agentHarborItemShort]:
+    let cells = textCells(text)
+    if cells > 0 and take(cells + 1):
+      ahW = cells
+      ahText = text
+      break
+  result.agentHarborText = ahText
   # Place, left to right: menu, controls; the omnibar CENTRED; the session
   # tabs and their "+" right after it.
   #
@@ -516,6 +563,8 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       after += tabsW + 1
     if addW > 0:
       after += addW + 1
+    if ahW > 0:
+      after += ahW + 1
     let rightLimit = width - 1
     let latest = rightLimit - after - omniW
     let centred = (width - omniW) div 2
@@ -533,6 +582,9 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   if addW > 0:
     result.segments.add TopBarSegment(part: tpTabAdd, col: col, width: addW)
     col += addW + 1
+  if ahW > 0:
+    result.segments.add TopBarSegment(part: tpAgentHarbor, col: col, width: ahW)
+    col += ahW + 1
 
 proc segmentOf*(lay: TopBarLayout; part: TopBarPart; index = 0): TopBarSegment =
   for s in lay.segments:
@@ -737,7 +789,15 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
       let t = m.tabs[s.index]
       let role = if t.active: srTabActive else: srSessionTab
       g.fillSurface(0, s.col, s.width, 1, role)
-      g.paint(0, s.col, fitCells(tabText(t, g.glyphs), s.width),
+      # CTF-M3: a tab cut to a narrow bar (`MinCutTabCells`) cuts its label,
+      # not its close control: the label in the cells before ` × `.
+      var text = tabText(t, g.glyphs)
+      if t.closable and textCells(text) > s.width:
+        var bare = t
+        bare.closable = false
+        text = fitCells(tabText(bare, g.glyphs), s.width - 2) &
+               g.glyphs.glyph(grTabClose) & " "
+      g.paint(0, s.col, fitCells(text, s.width),
               CellStyle(role: role, bold: t.active))
       if t.agent.present:
         let glyph = agentGlyph(t.agent, g.glyphs)
@@ -763,6 +823,9 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
               CellStyle(role: (if m.hoveredTabAdd: srTabActive
                                else: srChromeText),
                         bold: m.hoveredTabAdd))
+    of tpAgentHarbor:
+      g.paint(0, s.col, fitCells(lay.agentHarborText, s.width),
+              CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
 
 proc tooltipText*(m: TopBarModel): string =
   ## The tooltip under the pointer: a control's, else a session tab's
@@ -1073,6 +1136,7 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
         return TopBarHit(kind: thTab, index: s.index)
       of tpTabMore: return TopBarHit(kind: thTabMore, index: s.index)
       of tpTabAdd: return TopBarHit(kind: thTabAdd)
+      of tpAgentHarbor: return TopBarHit(kind: thAgentHarbor)
   TopBarHit(kind: thNone)
 
 proc rowText*(m: TopBarModel; width: int): string =
