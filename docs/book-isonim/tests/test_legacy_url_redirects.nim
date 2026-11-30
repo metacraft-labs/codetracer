@@ -21,6 +21,7 @@
 import std/[unittest, os, strutils, sets, tables]
 import core/content
 import ../src/redirects
+import ./book_inventory
 
 proc consumerDir(): string =
   currentSourcePath().parentDir().parentDir()
@@ -35,15 +36,18 @@ suite "legacy mdBook *.html URLs redirect to the new clean URLs":
   let redirects = legacyRedirects(summaryPath())
 
   test "the old book SUMMARY yields the expected legacy URL count":
-    # 46 SUMMARY-listed pages (the 45 of the migration + the watchpoints
-    # reference the old book gained since) + the mdBook root copy
-    # (/index.html).
-    check redirects.len == 47
+    # One legacy URL per page the old book's SUMMARY lists, plus the mdBook
+    # root copy (/index.html). The list items are counted line by line in
+    # book_inventory, independently of the generator's link parser, so the
+    # expected number follows the SUMMARY instead of being pinned here.
+    let listed = summaryListedPages(summaryPath())
+    check listed >= MinSummaryPages
+    check redirects.len == listed + 1
     var needStub = 0
     for r in redirects:
       if r.needsStub: inc needStub
-    check needStub == 46
-    check stubsWritten.legacy == 46
+    check needStub == listed
+    check stubsWritten.legacy == listed
     # The second family (`movedRoutes`) is counted separately so this suite
     # keeps asserting the mdBook migration is intact even as the book's own
     # moves accumulate. DS-1's `/usage_guide/deep_review` is the first.
@@ -81,17 +85,20 @@ suite "legacy mdBook *.html URLs redirect to the new clean URLs":
     check byOld["introduction.html"] == "/getting_started/introduction"
 
   test "the real generated site is present (build ran)":
-    # The redirect stubs are ADDITIONAL to the real pages (46 M1 pages + the M5
-    # `getting_started/introduction` split + the three WebFlow utility pages
-    # faq/support/sign-in = 50, + the nine live-request-tracking pages + the
-    # `sign-up` page = 60, + the five `deep_review` section pages DS-1 split the
-    # single `usage_guide/deep_review` article into = 65, + the watchpoints
-    # reference and the terminal setup guide = 67); the framework output must
-    # still be intact.
+    # The redirect stubs are ADDITIONAL to the real pages: one rendered page
+    # per content file must still be there beside them.
     check dirExists(publicDir())
     check fileExists(publicDir() / "index.html")
+    let files = contentPageFiles(contentDir())
+    check files.len >= MinContentPages
     let entries = loadContentEntries(contentDir())
-    check entries.len == 67
+    check entries.len == files.len
+    for e in entries:
+      let page = publicDir() / e.routePath.strip(chars = {'/'}) / "index.html"
+      checkpoint e.routePath
+      check fileExists(page)
+      if fileExists(page):
+        check not isRedirectStub(readFile(page))
 
   test "every moved clean route redirects to where its content went":
     ## The second redirect family. These are URLs the SSG itself published and
