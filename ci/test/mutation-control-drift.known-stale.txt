@@ -350,7 +350,7 @@ src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/ui_js.n
 # the subjects below. Re-grade the arms whose needles sit in them.
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/index/config.nim	7a9152b61252d17d42b4a1850fc0b0455678dd56e54123cfa0a5971afcba5c8b	dadb45b8a55f14a772fed3f1fb40a0bc0e1b7252e9f86e83a1b94655b77956da
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/index/config.nim	7a9152b61252d17d42b4a1850fc0b0455678dd56e54123cfa0a5971afcba5c8b	dadb45b8a55f14a772fed3f1fb40a0bc0e1b7252e9f86e83a1b94655b77956da
-src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/viewmodel/viewmodels/agent_activity_vm.nim	80b3aa4958b57d10113c413798e3d5a1181114c8e5d2c7f8ff88745226c884cd	b1a93e8cef93cf09b2d002e648f2f93b0c2ca352a4fa4223e6ccc23b4bccbd1d
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/viewmodel/viewmodels/agent_activity_vm.nim	80b3aa4958b57d10113c413798e3d5a1181114c8e5d2c7f8ff88745226c884cd	8930b08711acf6825dde6e8e9cf4583559eea68826067637c7e243b85ee19a21
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/ui/agent_activity.nim	60985af34f2457a1b980bbed2959d9c6697aa8fbcc16173b33a64fe978130f64	5d980ad98febbd1b68bccecf7d4f0330c96da23418223cf83286a70f2616842c
 # src/frontend/tui/app/runtime.nim: plugin status items are drawn beside the status
 # line's note. Re-grade the harnesses below.
