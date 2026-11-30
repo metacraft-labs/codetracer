@@ -81,6 +81,102 @@ const initiativesCheck = (assert) => hostCheck(".agent-harbor-initiatives", asse
 const progressCheck = (assert) => hostCheck(".agent-harbor-progress", assert);
 const initiativeTabsCheck = (assert) => hostCheck(".ah-initiative-tab-bar", assert);
 
+// What a strip's `+N` chip draws: its count, and, when a tab it hides failed
+// or waits, one pie of that tab's role with no wedge (the unknown shape: a
+// chip has no progress), named by the chip's own words; no pie when nothing
+// hidden waits or failed; and never the old status mark (a `::before` dot).
+const CHIP_ROLES = { "ah-att-failed": "error", "ah-att-needs-input": "warning" };
+// The pie's grounds (the palette's `PieGround`), each probed for its colour
+// through the generated sheet's band rule (`.ah-pie-band-<ground>`), and its
+// D10 contrast floor.
+const PIE_GROUNDS = ["window", "panel", "active-tab", "selected-row", "menu", "band"];
+const PIE_INK_FLOOR = 3.3;
+const pieRgb = (css) => (css.match(/[\d.]+/g) ?? []).map(Number);
+const pieOpaque = (css) => { const c = pieRgb(css); return c.length >= 3 && (c.length < 4 || c[3] > 0); };
+// `#rrggbb` of a computed colour: `rgb()`/`rgba()`, or a custom property's
+// `#rgb`/`#rrggbb` as the sheet wrote it.
+const pieHex = (css) => css.startsWith("#")
+  ? (css.length === 4 ? "#" + [...css.slice(1)].map((d) => d + d).join("") : css).toLowerCase()
+  : "#" + pieRgb(css).slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+function pieLuminance(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+// WCAG 2.2 contrast ratio (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio).
+function pieContrast(a, b) {
+  const [x, y] = [pieLuminance(a), pieLuminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+const pieApart = (a, b) => Math.max(...[1, 3, 5].map((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16))));
+// The opaque fill the browser paints under `el`: its own background, else
+// the nearest ancestor's, each read settled (its transition held off, as
+// `settledColor` does), so a theme switch's fade is not read as a fill.
+function pieFillUnder(el) {
+  for (let n = el; n; n = n.parentElement) {
+    const before = n.style.transition;
+    n.style.transition = "none";
+    try {
+      const c = getComputedStyle(n).backgroundColor;
+      if (pieOpaque(c)) return pieHex(c);
+    } finally {
+      n.style.transition = before;
+    }
+  }
+  return pieHex(getComputedStyle(document.body).backgroundColor);
+}
+// A probe element's computed value, under `document.body`, removed after.
+function pieProbe(className, read) {
+  const p = document.createElement("span");
+  p.className = className;
+  document.body.appendChild(p);
+  try { return read(getComputedStyle(p)); } finally { p.remove(); }
+}
+// The chip's pie against the fill actually painted under the chip: that fill
+// is one of the pie's grounds, the pie's full ink (its dot) is that ground's
+// ink for the role (`pieInks`, as the generated sheet states it), and it
+// holds the D10 floor against the fill. Each failure says the measured ratio.
+async function chipPieInk(chip, pie, role) {
+  // Read once the theme's sheet has applied: the dot's ink is a custom
+  // property of that sheet, and transparent until it has loaded.
+  const dot = pie.querySelector(".ah-pie-dot");
+  await waitUntil(() => pieOpaque(getComputedStyle(dot).backgroundColor), "the chip pie's ink");
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const fill = pieFillUnder(chip);
+  const ink = pieHex(getComputedStyle(dot).backgroundColor);
+  const ratio = pieContrast(ink, fill);
+  const said = `the +N chip's ${role} pie ${ink} on its fill ${fill}: ${ratio.toFixed(2)}:1`;
+  if (ratio < PIE_INK_FLOOR) throw new Error(`${said}, under the ${PIE_INK_FLOOR}:1 floor`);
+  const grounds = PIE_GROUNDS.filter((g) => {
+    const c = pieProbe(`ah-pie-band ah-pie-band-${g}`, (st) => st.backgroundColor);
+    return pieOpaque(c) && pieApart(pieHex(c), fill) <= 1;
+  });
+  if (grounds.length === 0) throw new Error(`${said}; ${fill} is none of the pie's grounds`);
+  const inks = grounds.map((g) =>
+    pieHex(pieProbe(`ah-pie ah-pie-on-${g} ah-pie-${role}`, (st) => st.getPropertyValue("--ah-pie-wedge").trim())));
+  if (!inks.some((i) => pieApart(i, ink) <= 1)) {
+    throw new Error(`${said}; not the ${role} ink of ${grounds.join("/")} (${inks.join(", ")})`);
+  }
+}
+async function chipsDrawn(el) {
+  for (const chip of el.querySelectorAll(".ah-tab-overflow-count")) {
+    expect(chip.textContent).toMatch(/^\+\d+$/);
+    expect(getComputedStyle(chip, "::before").content).toBe("none");
+    const role = Object.entries(CHIP_ROLES).find(([c]) => chip.classList.contains(c))?.[1];
+    const pies = chip.querySelectorAll(":scope > .ah-chip-pie > .ah-pie");
+    if (!role) {
+      expect(chip.querySelectorAll(".ah-pie").length).toBe(0);
+      continue;
+    }
+    expect(pies.length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].classList.contains("ah-pie-unknown")).toBe(true);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toBe(chip.getAttribute("title"));
+    await chipPieInk(chip, pies[0], role);
+  }
+}
+
 // What every story of the initiative bar with tabs must draw: the tabs, each
 // with its progress pie (one, named by its words) and its state class, its
 // `n/m` in its tooltip rather than on the tab, and exactly one active.
@@ -97,6 +193,7 @@ async function initiativeTabsDrawn(el) {
     expect([...tab.classList].some((c) => c.startsWith("ah-ist-"))).toBe(true);
   }
   expect(el.querySelectorAll(".ah-initiative-tab.active").length).toBe(1);
+  await chipsDrawn(el);
 }
 
 // A strip's +N menu hangs from its chip: its right edge on the chip's right
@@ -1763,6 +1860,7 @@ export const plays = {
     expect(el.querySelectorAll(".ah-tab-strip .session-tab.active").length).toBe(1);
     for (const tab of tabsOf(el)) expect(attentionOf(tab)).toBeTruthy();
     expect(el.querySelector(".ah-tab-strip .session-tab-add")).toBeTruthy();
+    await chipsDrawn(el);
   }),
   "agent-harbor-session-tabs-active": tabsCheck(async (el) => {
     await waitFor(el, ".session-tab-overflow-item");
@@ -1771,6 +1869,7 @@ export const plays = {
     expect(active).toBeTruthy();
     expect(el.querySelector(".ah-tab-strip.overflow-open")).toBeTruthy();
     expect(el.querySelectorAll(".session-tab-overflow-item.active").length).toBe(0);
+    await chipsDrawn(el);
     await overflowMenuHangs(el, ".ah-tab-strip:not(.ah-initiative-tab-bar)");
   }),
   "agent-harbor-session-tabs-multi": tabsCheck(async (el) => {
@@ -1786,6 +1885,7 @@ export const plays = {
     const menu = el.querySelectorAll(".session-tab-overflow-item").length;
     expect(shown + menu).toBe(40);
     expect(menu).toBeGreaterThan(0);
+    await chipsDrawn(el);
   }),
   "agent-harbor-session-tabs-multi-overflow": tabsCheck(async (el) => {
     await waitFor(el, ".ah-tab");

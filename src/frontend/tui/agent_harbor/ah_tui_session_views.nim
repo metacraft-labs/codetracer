@@ -17,13 +17,13 @@
 ## same size; the tabs are then drawn in cells (`cellsOf` of the
 ## stylesheet's widths).
 
-import std/strutils
+import std/[options, strutils]
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/session_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import
   tabLabelOf, countsText, metaOf, AgentHarborTabsLoadingText,
   AgentHarborTabsErrorText, AgentHarborTabsEmptyText, HiddenSummary, HiddenSeverity,
-  hiddenSessions, chipTitle, countsFloor
+  hiddenSessions, chipTitle, chipPie, countsFloor
 
 import ./ah_tui_canvas
 
@@ -95,8 +95,8 @@ proc drawPlus*(c: var AhCanvas; parent: AhNode; row, col: int) =
   discard c.node(parent, row, col, AddCells, 1, [("add", "+")])
 
 proc chipWidth*(hidden: int; marked: bool): int =
-  ## `+N`, a space either side, and the mark when what it hides waits or
-  ## failed.
+  ## `+N`, a space either side, and the pie (one cell and its gap) when what
+  ## it hides waits or failed.
   widthOf("+" & $hidden) + 2 + (if marked: 2 else: 0)
 
 proc chipWidth*(h: HiddenSummary): int = chipWidth(h.hidden, h.severity != hsNone)
@@ -104,8 +104,10 @@ proc chipWidth*(h: HiddenSummary): int = chipWidth(h.hidden, h.severity != hsNon
 proc drawOverflowChip*(c: var AhCanvas; parent: AhNode; row, col: int; h: HiddenSummary;
                        open: bool; onClick: proc()): int =
   ## `+N`: the tabs one line has no room for. The chip takes the most
-  ## severe status of what it hides: a failed tab gives it the error mark
-  ## and its words the error colour, a waiting one the warning mark. No
+  ## severe status of what it hides: a failed tab gives it the error role's
+  ## pie and its words the error colour, a waiting one the warning role's
+  ## pie (`chipPie`: the unknown glyph, since a chip has no progress; none
+  ## when nothing hidden waits or failed). No
   ## ground at rest (the web's chip has none), the chip's ground while its
   ## menu is open. Its node names what it hides (`chipTitle`), as the web's
   ## accessible name does.
@@ -117,24 +119,17 @@ proc drawOverflowChip*(c: var AhCanvas; parent: AhNode; row, col: int; h: Hidden
                                           ("tooltip", chipTitle(h, "tab", "tabs"))])
   if open: c.fill(row, col, w, 1, c.tone.chip)
   # Its inks are resolved for the ground it is drawn on (the bar's at rest,
-  # the chip's while open; `statusTextInk`, `markOn`): in Light the status
-  # roles fall under their floors there (the open chip's warning dot was
-  # 1.61:1, the failure count 4.47:1 on the bar). A failure's mark and count
-  # are one ink, the count's, so the bar draws one red for a failure, as
-  # the recordings' `+N` does.
+  # the chip's while open): the pie's by `pieInks` for that cell, the
+  # failure count's by `statusTextInk` (in Light the status text role falls
+  # under its floor there: the failure count was 4.47:1 on the bar). The
+  # count is text and the pie a graphical object, so their inks may differ.
   let ground = c.bgAt(row, col)
   let failedInk = c.p.statusTextInk(prError, ground)
   var at = col + 1
-  case h.severity
-  of hsFailed:
-    var m = c.p.markOf(saFailed)
-    m.colour = failedInk
-    discard c.mark(n, row, at, m)
+  let pie = chipPie(h, "tab", "tabs")
+  if pie.isSome:
+    discard c.pie(n, row, at, pie.get, ground)
     at += 2
-  of hsNeedsInput:
-    discard c.mark(n, row, at, c.p.markOn(c.p.markOf(saNeedsInput), ground))
-    at += 2
-  of hsNone: discard
   let ink = if h.severity == hsFailed: failedInk
             elif open: c.p.textBody
             else: c.p.textLabel

@@ -575,8 +575,10 @@ AH_MARK = 0.5rem
   box-shadow: inset 0 0 0 0.09375rem colors-ui-icon-primary-default
 
 // A tab's progress pie (the palette's `PieTabPx`): its state and share; an
-// initiative's `n/m` is in the tab's tooltip.
-.ah-tab-pie
+// initiative's `n/m` is in the tab's tooltip. A `+N` chip's pie has the
+// same size.
+.ah-tab-pie,
+.ah-chip-pie
   display: flex
   flex-shrink: 0
   width: AH_PIE_TAB
@@ -1735,21 +1737,15 @@ AH_MARK = 0.5rem
   font-weight: 400
   color: colors-ui-text-primary-caption
 
-// The +N chip shows, with a warning mark, that a hidden tab needs input.
-.ah-tab-strip .ah-tab-overflow-count.ah-att-needs-input
+// A tab strip's +N chip shows, with its pie (`.ah-chip-pie`, the role of
+// the most severe tab it hides), that a hidden tab needs input or failed;
+// a failure also gives its count the error colour (below).
+.ah-tab-strip .ah-tab-overflow-count.ah-att-needs-input,
+.ah-tab-strip .ah-tab-overflow-count.ah-att-failed
   gap: 0.25rem
 
-  &::before
-    content: ""
-    width: AH_MARK
-    height: AH_MARK
-    border-radius: 50%
-    background: colors-ui-icon-warning-primary
-
-// A `+N` chip takes the most severe status of what it hides: a failure
-// gives it the error colour and a failure mark (the session strip's, the
-// initiative bar's and the recording switcher's chips alike).
-.ah-tab-strip .ah-tab-overflow-count.ah-att-failed,
+// The recording switcher's `+N` takes the most severe status of what it
+// hides: a failure gives it the error colour and a failure mark.
 .ah-rec-more.ah-att-failed,
 .ah-rec-more.ah-att-needs-input
   gap: 0.25rem

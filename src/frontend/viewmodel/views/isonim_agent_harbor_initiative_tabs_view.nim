@@ -23,7 +23,7 @@
 ##
 ## What a tab says is the viewmodel's; the view draws it.
 
-import std/strutils
+import std/[options, strutils]
 when defined(js):
   import ./isonim_activation
 
@@ -310,12 +310,20 @@ proc renderAgentHarborInitiativeTabBar*[R, N](r: R; vm: InitiativeTabStripVM): N
         # The chip takes the most severe status of the tabs it hides, as
         # in the session strip (`hiddenBarTabs`).
         let hidden = hiddenBarTabs(tabs, line.overflow)
+        # Its pie, as the session strip's chip's (`chipPie`).
+        let pie = chipPie(hidden, "tab", "tabs")
+        var pieHost: N
         let chip = ui(r):
           tdiv(class = SessionTabOverflowClass & " ah-tab-overflow-count" &
                        (if hidden.severity != hsNone: " ah-att-" & $hidden.severity else: ""),
                title = chipTitle(hidden, "tab", "tabs"),
                onclick = proc() = target.overflowOpen.val = not target.overflowOpen.val):
+            if pie.isSome:
+              span(ref = pieHost, class = "ah-chip-pie"):
+                discard
             text "+" & $line.overflow.len
+        if pie.isSome:
+          r.appendRendered(pieHost, chipPieIndicator(r, pie.get, vm.overflowOpen.val))
         r.appendRendered(bar, chip)
         if vm.overflowOpen.val:
           var menu: N

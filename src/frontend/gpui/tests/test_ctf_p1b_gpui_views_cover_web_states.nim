@@ -39,7 +39,7 @@
 ## Trap 13 / §29 (`Verification-Harness-Traps.md`): every helper that calls
 ## `check` is a template; the procs return the mismatches they found.
 
-import std/[math, os, sequtils, sets, strutils, unittest]
+import std/[math, options, os, sequtils, sets, strutils, unittest]
 
 import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
@@ -66,7 +66,8 @@ import nim_agents/agent_harbor/fleet_records
 import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, data_source, fixture_source]
 from ../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
-  activityLineIsError, countsFloor
+  activityLineIsError, countsFloor, HiddenSummary, HiddenSeverity, hiddenSessions,
+  hiddenBarTabs, chipTitle, chipPie
 
 const
   AgentHarborSectionTitle = "CodeTracer/Agent Harbor"
@@ -197,6 +198,63 @@ proc tabPieProblems(e: GpuiElement; pie: ProgressPie; active: bool; p: AhPalette
   if not label.isNil and saysShare(label.attr("label")):
     result.add at & "'s label says a share: " & label.attr("label")
 
+var chipPies, chipsBare = 0
+  ## The `+N` chips compared, with a pie and with none: the suite's floor.
+
+proc chipPieProblems(view: GpuiElement; h: HiddenSummary; open: bool; p: AhPalette;
+                     at: string): seq[string] =
+  ## A strip's `+N` chip (CTF-P1d): one pie when a hidden tab failed or
+  ## waits -- the most severe one's role (a failure the error role, a wait
+  ## the warning role, written out here), the unknown shape with no wedge
+  ## (a chip has no progress), named by the chip's words (`chipTitle`), in
+  ## the inks of the pie ground that is the fill drawn under it -- and none
+  ## when nothing hidden waits or failed; never the old status mark.
+  let chips = view.all("overflow")
+  if chips.len != 1:
+    return @[at & ": " & $chips.len & " +N chips, not one"]
+  let chip = chips[0]
+  if chip.all("mark").len > 0:
+    result.add at & " still draws a status mark"
+  let pies = chip.all("pie")
+  let want = chipPie(h, "tab", "tabs")
+  if h.severity == hsNone:
+    inc chipsBare
+    if want.isSome: result.add at & ": chipPie draws a pie for a chip hiding nothing that asks"
+    if pies.len > 0: result.add at & " draws " & $pies.len & " pies hiding nothing that asks"
+    return
+  inc chipPies
+  if want.isNone:
+    return result & @[at & ": chipPie draws nothing for " & $h.severity]
+  let role = if h.severity == hsFailed: prError else: prWarning
+  result.expect("chip pie role at " & at, $want.get.role, $role)
+  # The fill the chip is drawn on, written out here rather than read from
+  # the view's choice (`chipPieGround`): no fill at rest, so the window;
+  # the tertiary surface while its menu is open (`.overflow-open
+  # .ah-tab-overflow-count`). The pie's inks must be those of the pie's
+  # ground that IS that fill, at the D10 floor against it. The frame's
+  # pixels are held to the same in the layout check
+  # (`ctf_layout_judge.chipPieInkProblems`).
+  let fill = if open: p.tertiary else: p.ground
+  var ground = -1
+  for g in PieGround:
+    if p.pieGroundColour(g) == fill:
+      ground = ord(g)
+      break
+  if ground < 0:
+    result.add at & "'s fill " & fill & " is none of the pie's grounds"
+  result.add pieProblems(chip, want.get, fill, p, at)
+  if pies.len == 1:
+    let ratio = contrastRatio(pies[0].attr("pie-wedge"), fill)
+    if ratio < PieInkFloor:
+      result.add at & "'s pie ink " & pies[0].attr("pie-wedge") & " is " &
+                 formatFloat(ratio, ffDecimal, 2) & ":1 on its fill " & fill &
+                 ", under the " & $PieInkFloor & ":1 floor"
+  if pies.len == 1:
+    result.expect("chip pie share at " & at, pies[0].attr("pie-fraction"), "unknown")
+    result.expect("chip pie shape at " & at, pies[0].attr("pie-shape"), $psUnknown)
+    result.expect("chip pie name at " & at, getAttribute(pies[0], "aria-label"),
+                  chipTitle(h, "tab", "tabs"))
+
 proc checkSessionTabs(view: GpuiElement; vm: SessionTabStripVM; mode = dmDark): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
   commonState(view, vm.state.val, vm.error.val, result)
@@ -244,6 +302,11 @@ proc checkSessionTabs(view: GpuiElement; vm: SessionTabStripVM; mode = dmDark): 
     waiting = waiting or tabs[i].attention == saNeedsInput
   result.expect("+N chip's status", view.values("overflow-severity"),
                 if overflow.len > 0: @[severityOf(failed, waiting)] else: @[])
+  if overflow.len > 0:
+    var attentions: seq[SessionAttention]
+    for i in overflow: attentions.add tabs[i].attention
+    result.add chipPieProblems(view, hiddenSessions(attentions), vm.overflowOpen.val, p,
+                               "the strip's +N")
   var menuItems: seq[string]
   let menu = view.first("menu")
   if menu != nil: menuItems = menu.values("menu-item")
@@ -327,6 +390,9 @@ proc checkInitiativeTabs(view: GpuiElement; vm: InitiativeTabStripVM; mode = dmD
       barWaiting = barWaiting or t.session.attention == saNeedsInput
   result.expect("+N chip's status", view.values("overflow-severity"),
                 if layout.overflow.len > 0: @[severityOf(barFailed, barWaiting)] else: @[])
+  if layout.overflow.len > 0:
+    result.add chipPieProblems(view, hiddenBarTabs(tabs, layout.overflow),
+                               vm.overflowOpen.val, p, "the bar's +N")
   # The active initiative's recording switcher.
   var wantedNumbers: seq[string]
   var wantedHidden, wantedHiddenStatus: seq[string]
@@ -1056,6 +1122,9 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
         failures.join("\n  ")
     ck failures.len == 0
     ck rendered == section.stories.len * Sizes.len * Modes.len
+    # `+N` chips were compared with a pie and without one.
+    echo "  +N chips compared: ", chipPies, " with a pie, ", chipsBare, " without"
+    ck chipPies > 0 and chipsBare > 0
     echo "  rendered ", rendered, " story renderings (", section.stories.len,
       " stories × ", Sizes.len, " sizes × ", Modes.len, " modes)"
 
@@ -1314,4 +1383,4 @@ suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
 
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 74
+    check countedAssertions == 75

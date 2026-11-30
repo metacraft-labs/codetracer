@@ -88,7 +88,7 @@
 ## production data-source seam, the views are the product's, and the
 ## terminal is a real pty and libvterm.
 
-import std/[math, os, sequtils, sets, strutils, times, unittest]
+import std/[math, options, os, sequtils, sets, strutils, times, unittest]
 from std/unicode import runes, runeAt, `$`, `==`
 
 import term_assert
@@ -111,10 +111,11 @@ import nim_agents/agent_harbor/fleet_records
 import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, fixture_source, data_source]
 from ../../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
-  countsText, activityLineIsError, countsFloor, danglesBeforeEllipsis
+  countsText, activityLineIsError, countsFloor, danglesBeforeEllipsis, HiddenSummary,
+  HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 177
+const ExpectedAssertions = 178
 
 const CountsLeast = 8
   ## The least room a tree node's counts give up to before its title is
@@ -560,6 +561,66 @@ proc tabPieProblems(m: AhTuiMount; e: AhNode; pie: ProgressPie; at: string): seq
   if not label.isNil and saysShare(label.attr("label")):
     result.add at & "'s label says a share: " & label.attr("label")
 
+var chipPies, chipsBare = 0
+  ## The `+N` chips compared, with a pie and with none: the suite's floor.
+
+proc chipPieProblems(m: AhTuiMount; view: AhNode; h: HiddenSummary; at: string): seq[string] =
+  ## A strip's `+N` chip (CTF-P1d): one pie when a hidden tab failed or
+  ## waits -- the most severe one's role (a failure the error role, a wait
+  ## the warning role, written out here), the unknown glyph with no share (a
+  ## chip has no progress), named by the chip's words (`chipTitle`), in the
+  ## ink resolved for its cell -- and none when nothing hidden waits or
+  ## failed; never the old status mark; and the count `+N` still drawn.
+  let chips = view.all("overflow")
+  if chips.len != 1:
+    return @[at & ": " & $chips.len & " +N chips, not one"]
+  let chip = chips[0]
+  if chip.all("mark").len > 0:
+    result.add at & " still draws a status mark"
+  if chip.row < m.canvas.rows and
+     ("+" & $h.hidden) notin cellsText(m.canvas.grid, chip.row, chip.col, chip.width):
+    result.add at & " does not show +" & $h.hidden
+  let pies = chip.all("pie")
+  let want = chipPie(h, "tab", "tabs")
+  if h.severity == hsNone:
+    inc chipsBare
+    if want.isSome: result.add at & ": chipPie draws a pie for a chip hiding nothing that asks"
+    if pies.len > 0: result.add at & " draws " & $pies.len & " pies hiding nothing that asks"
+    return
+  inc chipPies
+  if want.isNone:
+    return result & @[at & ": chipPie draws nothing for " & $h.severity]
+  let role = if h.severity == hsFailed: prError else: prWarning
+  result.expect("chip pie role at " & at, $want.get.role, $role)
+  result.add pieProblems(m, chip, want.get, at)
+  if pies.len == 1:
+    result.expect("chip pie share at " & at, pies[0].attr("pie-fraction"), "unknown")
+    result.expect("chip pie words at " & at, pies[0].attr("pie-label"),
+                  chipTitle(h, "tab", "tabs"))
+    # Against the ground the screen shows under the pie, not the one the
+    # view meant: the cell's background must be one of the pie's grounds,
+    # the glyph's ink that ground's ink for the role (`pieInks`), at the
+    # D10 floor or more.
+    let d = pies[0]
+    if d.row < m.canvas.rows:
+      let look = styleAt(m.canvas.grid, d.row, d.col)
+      let p = ahPalette(m.mode)
+      var ground = -1
+      for g in PieGround:
+        if p.pieGroundColour(g) == look.bg:
+          ground = ord(g)
+          break
+      let ratio = contrastRatio(look.fg, look.bg)
+      if ground < 0:
+        result.add at & "'s pie sits on " & look.bg & ", none of the pie's grounds (its ink " &
+                   look.fg & " is " & formatFloat(ratio, ffDecimal, 2) & ":1 there)"
+      else:
+        result.expect("chip pie ink on its cell's ground at " & at, look.fg,
+                      p.pieInks(role, PieGround(ground)).wedge)
+      if ratio < PieInkFloor:
+        result.add at & "'s pie ink " & look.fg & " is " & formatFloat(ratio, ffDecimal, 2) &
+                   ":1 on its cell's ground " & look.bg & ", under the " & $PieInkFloor & ":1 floor"
+
 proc checkSessionTabs(view: AhNode; vm: SessionTabStripVM; m: AhTuiMount): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
   commonState(view, vm.state.val, vm.error.val, result)
@@ -605,6 +666,10 @@ proc checkSessionTabs(view: AhNode; vm: SessionTabStripVM; m: AhTuiMount): seq[s
     waiting = waiting or tabs[i].attention == saNeedsInput
   result.expect("+N chip's status", view.values("overflow-severity"),
                 if overflow.len > 0: @[severityOf(failed, waiting)] else: @[])
+  if overflow.len > 0:
+    var attentions: seq[SessionAttention]
+    for i in overflow: attentions.add tabs[i].attention
+    result.add chipPieProblems(m, view, hiddenSessions(attentions), "the strip's +N")
   var menuItems: seq[string]
   let menu = view.first("menu")
   if menu != nil: menuItems = menu.values("menu-item")
@@ -693,6 +758,8 @@ proc checkInitiativeTabs(view: AhNode; vm: InitiativeTabStripVM; m: AhTuiMount):
       barWaiting = barWaiting or t.session.attention == saNeedsInput
   result.expect("+N chip's status", view.values("overflow-severity"),
                 if layout.overflow.len > 0: @[severityOf(barFailed, barWaiting)] else: @[])
+  if layout.overflow.len > 0:
+    result.add chipPieProblems(m, view, hiddenBarTabs(tabs, layout.overflow), "the bar's +N")
   var wantedNumbers, wantedHidden, wantedHiddenStatus: seq[string]
   for t in tabs:
     if t.active and t.kind == stkInitiative:
@@ -1764,6 +1831,9 @@ suite "CTF-P1b: every Agent Harbor story has a terminal rendering":
     var wanted = 0
     for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
     ck rendered == wanted
+    # `+N` chips were compared with a pie and without one.
+    echo "  +N chips compared: ", chipPies, " with a pie, ", chipsBare, " without"
+    ck chipPies > 0 and chipsBare > 0
     echo "  rendered ", rendered, " story renderings on a terminal (",
       section.stories.len, " stories at their sizes × ", Modes.len, " modes)"
 

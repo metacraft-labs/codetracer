@@ -15,9 +15,14 @@
 ##     says it now.
 ##
 ## The sites so far: the fleet's rows (on the panel, the selected one on
-## the selected-row ground every list shares), and the tabs of the session strip
+## the selected-row ground every list shares), the tabs of the session strip
 ## and of the initiative bar (each tab's pie on its own ground; an
-## initiative's `n/m` only in its tooltip). The GPUI and terminal
+## initiative's `n/m` only in its tooltip), and both strips' `+N` chips:
+## the pie of the most severe tab the chip hides (`chipPie`), the unknown
+## shape with no wedge, named by the chip's own words (`chipTitle`), on
+## the ground of the fill under the chip (the window at rest, the
+## generated per-theme `ah-pie-on-open-chip` while open), beside the count; no pie when nothing hidden waits or
+## failed, and no old mark (`ah-tab-mark`). The GPUI and terminal
 ## hosts hold the same rules in their cover tests
 ## (`test_ctf_p1b_gpui_views_cover_web_states`,
 ## `test_ctf_p1b_tui_views_cover_web_states`).
@@ -25,7 +30,7 @@
 ## No mocks of the subject: the viewmodels read the committed synthetic
 ## fixture set; the mock renderer is the one both `vm-unit` lanes drive.
 
-import std/[sequtils, strutils, tables, unittest]
+import std/[options, sequtils, strutils, tables, unittest]
 
 import isonim/core/owner
 import isonim/testing/mock_dom
@@ -60,7 +65,7 @@ proc saysShare(words: string): bool =
   for i in 1 ..< words.high:
     if words[i] == '/' and words[i - 1] in Digits and words[i + 1] in Digits: return true
 
-proc pieProblems(site: MockNode; pie: ProgressPie; ground: PieGround; at: string): seq[string] =
+proc pieProblems(site: MockNode; pie: ProgressPie; ground: string; at: string): seq[string] =
   ## One site's pie against the viewmodel's, by the rules in the header,
   ## written out here rather than through the view's own helpers.
   let pies = site.byClass("ah-pie")
@@ -80,8 +85,8 @@ proc pieProblems(site: MockNode; pie: ProgressPie; ground: PieGround; at: string
       result.add at & ": share " & d.attr("data-ah-pie-p") & ", not " & $want & "%"
   if d.attr("aria-label") != pie.label:
     result.add at & ": named '" & d.attr("aria-label") & "', not '" & pie.label & "'"
-  if not d.hasClass("ah-pie-on-" & $ground):
-    result.add at & ": not on the " & $ground & " ground: " & d.attr("class")
+  if not d.hasClass("ah-pie-on-" & ground):
+    result.add at & ": not on the " & ground & " ground: " & d.attr("class")
 
 const AgentHarborSectionTitle = "CodeTracer/Agent Harbor"
   ## The section's title as its declaration names it (`codetracer_stories`;
@@ -109,7 +114,7 @@ proc fleetProblems(fixture: string): (seq[string], int) =
     for i in 0 ..< min(drawn.len, want.len):
       let at = fixture & " row " & want[i].shortId
       let ground = if want[i].selected: pgSelectedRow else: pgPanel
-      problems.add pieProblems(drawn[i], want[i].pie, ground, at)
+      problems.add pieProblems(drawn[i], want[i].pie, $ground, at)
       if drawn[i].hasClass("ah-fleet-row-selected") != want[i].selected:
         problems.add at & ": drawn " & (if want[i].selected: "unselected" else: "selected") &
                      ", the viewmodel's row is " & (if want[i].selected: "selected" else: "not")
@@ -131,11 +136,67 @@ proc tabProblems(tab: MockNode; pie: ProgressPie; active: bool; at: string): seq
   let hosts = tab.children.filterIt(it.hasClass("ah-tab-pie"))
   if hosts.len != 1:
     return @[at & ": " & $hosts.len & " pie holders, not one"]
-  result = pieProblems(hosts[0], pie, tabPieGround(active), at)
+  result = pieProblems(hosts[0], pie, $tabPieGround(active), at)
   if tab.byClass("ah-tab-progress").len > 0:
     result.add at & ": still prints its progress"
   for l in tab.byClass("session-tab-label"):
     if saysShare(l.textContent): result.add at & ": the label says a share: " & l.textContent
+
+type ChipCount = object
+  ## How many `+N` chips were compared: with a pie, and with none.
+  pied, bare: int
+
+proc chipProblems(view: MockNode; h: HiddenSummary; open: bool; at: string;
+                  counted: var ChipCount): seq[string] =
+  ## The strip's one `+N` chip (`.ah-tab-overflow-count`) against what it
+  ## hides: one pie for a failed or waiting hidden tab, its role the most
+  ## severe one's (a failure the error role, a wait the warning role), the
+  ## unknown shape (a chip has no progress), named by the chip's words,
+  ## inside the chip's pie holder; no pie for a chip hiding neither; never
+  ## the old status mark; and the count `+N` still drawn.
+  let chips = view.byClass("ah-tab-overflow-count")
+  if chips.len != 1:
+    return @[at & ": " & $chips.len & " +N chips, not one"]
+  let chip = chips[0]
+  if chip.byClass("ah-tab-mark").len > 0:
+    result.add at & ": the chip still draws a status mark"
+  if chip.textContent.strip != "+" & $h.hidden:
+    result.add at & ": the chip says '" & chip.textContent.strip & "', not +" & $h.hidden
+  if chip.attr("title") != chipTitle(h, "tab", "tabs"):
+    result.add at & ": the chip's tooltip is '" & chip.attr("title") & "'"
+  let want = chipPie(h, "tab", "tabs")
+  let pies = chip.byClass("ah-pie")
+  if h.severity == hsNone:
+    inc counted.bare
+    if want.isSome:
+      result.add at & ": chipPie gives a pie to a chip hiding nothing that waits or failed"
+    if pies.len > 0:
+      result.add at & ": a chip hiding nothing that waits or failed draws " &
+                 $pies.len & " pies"
+    return
+  inc counted.pied
+  if want.isNone:
+    return result & @[at & ": chipPie drew nothing for a chip hiding " & $h.severity]
+  # The role, written out here: a failure over a wait.
+  let role = if h.severity == hsFailed: prError else: prWarning
+  if want.get.role != role:
+    result.add at & ": chipPie's role " & $want.get.role & ", not " & $role
+  if want.get.known:
+    result.add at & ": chipPie claims a share"
+  let hosts = chip.children.filterIt(it.hasClass("ah-chip-pie"))
+  if hosts.len != 1:
+    return result & @[at & ": " & $hosts.len & " chip pie holders, not one"]
+  # At rest the window's inks; open, the generated per-theme class, whose
+  # inks are those of the ground the chip's fill is in each theme (the suite
+  # below holds that).
+  result.add pieProblems(chip, want.get, if open: OpenChipPieGround else: $pgWindow, at)
+  if pies.len == 1 and pies[0].attr("aria-label") != chipTitle(h, "tab", "tabs"):
+    result.add at & ": the pie is named '" & pies[0].attr("aria-label") & "', not the chip's words"
+  if pies.len == 1 and not pies[0].hasClass("ah-pie-unknown"):
+    result.add at & ": the chip's pie draws a wedge: " & pies[0].attr("class")
+
+var chipsCompared: ChipCount
+  ## Every chip the strip and bar stories drew, for the suite's floor.
 
 proc sessionTabsProblems(fixture: string): (seq[string], int) =
   ## The session strip story `fixture`, each drawn tab against its session.
@@ -156,6 +217,14 @@ proc sessionTabsProblems(fixture: string): (seq[string], int) =
           found = true
           inc tabs
       if not found: problems.add fixture & ": a tab no session draws: " & t.attr("id")
+    let overflow = if vm.mode.val == tsmMultiLine: newSeq[int]() else: vm.singleLine.overflow
+    if overflow.len > 0:
+      var attentions: seq[SessionAttention]
+      for i in overflow: attentions.add items[i].attention
+      problems.add chipProblems(view, hiddenSessions(attentions), vm.overflowOpen.val,
+                                fixture & " +N", chipsCompared)
+    elif view.byClass("ah-tab-overflow-count").len > 0:
+      problems.add fixture & ": a +N chip with nothing hidden"
     vm.dispose()
     done()
   (problems, tabs)
@@ -183,6 +252,15 @@ proc initiativeTabsProblems(fixture: string): (seq[string], int) =
       problems.add tabProblems(drawn[i], visible[i].pie, visible[i].active,
                                fixture & " bar tab " & visible[i].title)
       inc tabs
+    let overflow = vm.singleLine.overflow
+    let bars = view.byClass("ah-initiative-tab-bar")
+    if overflow.len > 0:
+      if bars.len != 1: problems.add fixture & ": " & $bars.len & " bars"
+      else:
+        problems.add chipProblems(bars[0], hiddenBarTabs(want, overflow),
+                                  vm.overflowOpen.val, fixture & " bar +N", chipsCompared)
+    elif view.byClass("ah-tab-overflow-count").len > 0:
+      problems.add fixture & ": a +N chip with nothing hidden"
     vm.dispose()
     done()
   (problems, tabs)
@@ -225,6 +303,33 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
     for p in problems: echo "  ", p
     check problems.len == 0
     check strips > 0 and bars > 0 and tabs > 0
+    # Chips were compared, with a pie and without one: a story set that lost
+    # its hidden failure, or every chip hiding nothing, cannot pass by
+    # comparing none.
+    echo "  +N chips compared: ", chipsCompared.pied, " with a pie, ",
+         chipsCompared.bare, " without"
+    check chipsCompared.pied > 0 and chipsCompared.bare > 0
+
+  test "the open chip's pie takes the inks of the fill drawn under it, in each theme":
+    # The open chip's fill is the tertiary surface (`.overflow-open
+    # .ah-tab-overflow-count`). Written out here: that colour is the ground
+    # `chipPieGround` names, in each theme, and the generated sheet's
+    # `ah-pie-on-open-chip` rules carry that ground's inks, each at the D10
+    # floor on the fill (the StoryBook play check reads the same off the
+    # browser's computed colours).
+    let sheet = pieStylesheet()
+    for role in PieRole:
+      var inks: array[DesignMode, string]
+      for mode in DesignMode:
+        let p = ahPalette(mode)
+        let g = p.chipPieGround(true)
+        check p.pieGroundColour(g) == p.tertiary
+        inks[mode] = p.pieInks(role, g).wedge
+        check inkContrast(inks[mode], p.tertiary) >= PieInkFloor
+      let rule = ".ah-pie-on-" & OpenChipPieGround & ".ah-pie-" & $role & "\n" &
+        "  --ah-pie-wedge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n"
+      check rule in sheet
+    check ahPalette(dmLight).chipPieGround(false) == pgWindow
 
   test "a recomputed pie is a mismatch":
     var fleet: seq[string]
@@ -237,11 +342,11 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
       let wrong = pieOf(row.category, 1, 2)
       let host = r.createElement("div")
       r.appendChild(host, pieIndicator[MockRenderer, MockNode](r, wrong, pgPanel, PieLinePx))
-      fleet = pieProblems(host, row.pie, pgPanel, "planted")
+      fleet = pieProblems(host, row.pie, $pgPanel, "planted")
       # And one on the wrong ground.
       let other = r.createElement("div")
       r.appendChild(other, pieIndicator[MockRenderer, MockNode](r, row.pie, pgMenu, PieLinePx))
-      fleet.add pieProblems(other, row.pie, pgPanel, "planted ground")
+      fleet.add pieProblems(other, row.pie, $pgPanel, "planted ground")
       vm.dispose()
       done()
     check fleet.len >= 2

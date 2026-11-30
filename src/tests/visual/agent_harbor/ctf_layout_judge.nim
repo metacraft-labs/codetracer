@@ -59,6 +59,8 @@ import ../../../common/view_vocabulary/layout_questions
 import ../../../frontend/stories/codetracer_stories
 import ../../../../tools/stories/emit_storybook_stories
 from ../../../frontend/viewmodel/views/agent_harbor_words import danglesBeforeEllipsis
+from ../../../frontend/viewmodel/views/agent_harbor_palette import AhPalette, ahPalette,
+  DesignMode, PieGround, PieRole, pieGroundColour, pieInks, inkContrast, PieInkFloor, PieTabPx
 import ./ctf_held_expectation
 
 export layout_questions, codetracer_stories, emit_storybook_stories, ctf_held_expectation
@@ -175,6 +177,9 @@ type
     vFold = "fold"
       ## GPUI's capture says it folded the launch form at the sidebar
       ## size, and the fold is not the accepted one (`launchFoldOf`).
+    vInk = "ink"
+      ## A `+N` chip's pie, read off the frame, is not drawn in the inks
+      ## of the fill the frame shows under it (`chipPieInkProblems`).
 
   RegionDelta* = object
     name*: string
@@ -979,6 +984,97 @@ proc heldExpectationOfCapture*(id: string; vw: int): HeldExpectation =
         heldExpectations[key] = heldExpectationOf(story.surface, story.fixture, vw)
       return heldExpectations[key]
 
+const
+  ChipRegions* = ["strip-overflow", "bar-overflow"]
+    ## The `+N` chips whose pie is read off the frame.
+  ChipPadPx* = 8
+    ## The chip's left padding (`.ah-tab-overflow-count`, `padding: 0 0.5rem`;
+    ## `ah_session_views.drawOverflowChip`): its pie starts this far in.
+  ChipPieChroma* = 40
+    ## The least spread between a pixel's channels for it to be the pie's
+    ## (a status role's ink, or its antialiased edge) rather than the
+    ## chip's grey count or its fill.
+
+proc chromaOf(hex: string): int =
+  ## The spread between the channels of `#rrggbb`.
+  var lo = 255
+  var hi = 0
+  for i in 0 .. 2:
+    let v = parseHexInt(hex[1 + 2 * i .. 2 + 2 * i])
+    lo = min(lo, v)
+    hi = max(hi, v)
+  hi - lo
+
+proc chipPieInkProblems*(frame: Frame; chip: Rect; theme: string; what: string): seq[string] =
+  ## A `+N` chip's pie as the frame shows it (CTF-P1d), against the fill the
+  ## frame shows under it, not against what the view meant to draw on:
+  ##
+  ## - the fill is the chip's own pixel in its right padding (`fillSample`);
+  ## - the pie is found in the chip's first `ChipPadPx + PieTabPx` pixels,
+  ##   left of the count: the box of the pixels there that carry a status
+  ##   role's hue (`ChipPieChroma`); a chip with none (it hides nothing that
+  ##   waits or failed, so it draws no pie) is not this check's;
+  ## - its full ink is the pixel at the centre of that box, inside the
+  ##   unknown shape's dot (D1: a quarter of the diameter, on whole pixels);
+  ## - the fill must be one of the pie's grounds in the capture's theme
+  ##   (`PieGround`, to `FillTolerance`), the ink must be the warning or the
+  ##   error role's ink on that ground (`pieInks`), and it must hold the D10
+  ##   floor, `PieInkFloor`, against the fill. Each failure names the
+  ##   colours and the measured ratio.
+  let p = ahPalette(if theme == "light": dmLight else: dmDark)
+  let (fx, fy) = fillSample(chip)
+  if fx < 0 or fy < 0 or fx >= frame.width or fy >= frame.height: return
+  let fill = hexOf(frame, fx, fy)
+  let x0 = max(0, int(floor(chip.x)))
+  let x1 = min(frame.width, x0 + ChipPadPx + PieTabPx)
+  let y0 = max(0, int(floor(chip.y)))
+  let y1 = min(frame.height, int(ceil(chip.y + chip.h)))
+  var bx0, by0 = high(int)
+  var bx1, by1 = -1
+  var hued = false
+  for y in y0 ..< y1:
+    for x in x0 ..< x1:
+      let c = hexOf(frame, x, y)
+      # Only the hued pixels: an open chip's rounded corners show the bar
+      # behind them, and its count is grey. The ring's middle pixels on
+      # each side are its full ink, so the hued box is the pie's own.
+      if channelsApart(c, fill) <= FillTolerance or chromaOf(c) < ChipPieChroma: continue
+      hued = true
+      bx0 = min(bx0, x); bx1 = max(bx1, x); by0 = min(by0, y); by1 = max(by1, y)
+  if not hued: return
+  let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1)
+  if bw != PieTabPx or bh != PieTabPx:
+    return @[what & "'s pie is drawn " & $bw & "x" & $bh & "px, not " & $PieTabPx &
+             "px across"]
+  let ink = hexOf(frame, bx0 + PieTabPx div 2, by0 + PieTabPx div 2)
+  let ratio = inkContrast(ink, fill)
+  let r = formatFloat(ratio, ffDecimal, 2)
+  var grounds: seq[PieGround]
+  for g in PieGround:
+    if channelsApart(p.pieGroundColour(g), fill) <= FillTolerance: grounds.add g
+  if grounds.len == 0:
+    result.add what & "'s pie sits on " & fill & ", none of the pie's grounds in " &
+      theme & " (its ink " & ink & " is " & r & ":1 there)"
+  else:
+    var inks: seq[string]
+    for g in grounds:
+      for role in [prWarning, prError]: inks.add p.pieInks(role, g).wedge
+    if not inks.anyIt(channelsApart(it, ink) <= FillTolerance):
+      result.add what & "'s pie is drawn in " & ink & " on " & fill & " (" & $grounds[0] &
+        "), not in that ground's warning or error ink " & inks.join(" / ") & "; " & r & ":1"
+  if ratio < PieInkFloor:
+    result.add what & "'s pie ink " & ink & " is " & r & ":1 on the fill under it, " & fill &
+      ", under the " & $PieInkFloor & ":1 floor"
+
+proc compareChipPies(gpuiDoc: JsonNode; gpui: RegionSet; frame: Frame;
+                     judgement: var CaptureJudgement) =
+  let theme = gpuiDoc{"theme"}.getStr
+  for name in ChipRegions:
+    if name notin gpui: continue
+    for problem in chipPieInkProblems(frame, gpui[name], theme, "region " & name):
+      if judgement.verdict == vPass: judgement.verdict = vInk
+      judgement.problems.add problem
+
 proc judgeCapture*(id: string; dir: string; webCapture: JsonNode;
                   vw, vh: int): CaptureJudgement =
   ## Everything this suite asserts about ONE capture, as a verdict and the
@@ -1074,6 +1170,7 @@ proc judgeCapture*(id: string; dir: string; webCapture: JsonNode;
   compareFills(webRegions, gpuiRegions, frame, result)
   compareHangs(regionsOf(webRegions), gpuiRegions, vw, result)
   compareElision(webRegions, gpuiDoc["regions"], result)
+  compareChipPies(gpuiDoc, gpui, frame, result)
   for problem in drawnCutProblems(gpuiDoc):
     if result.verdict == vPass: result.verdict = vCut
     result.problems.add problem

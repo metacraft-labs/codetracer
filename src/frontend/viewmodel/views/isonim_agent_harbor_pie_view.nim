@@ -19,8 +19,8 @@
 ##   (`stories/agent_harbor_pie_stories`).
 ##
 ## The panels, tabs and lines that draw a pie take it from here: the
-## fleet's rows (`isonim_agent_harbor_fleet_view`) and the tabs of both
-## strips (`tabPie`).
+## fleet's rows (`isonim_agent_harbor_fleet_view`), the tabs of both
+## strips (`tabPie`) and their `+N` chips (`chipPieIndicator`).
 
 import std/strutils
 when defined(js):
@@ -34,11 +34,14 @@ export agent_harbor_pie_stories
 const
   AgentHarborPieStoryClass* = "ah-pie-story"
 
-proc pieClass*(pie: ProgressPie; ground: PieGround): string =
-  ## The pie's classes: its role and its ground pick its inks, its shape
-  ## (`pieShapeOf`) how it is drawn: `ah-pie-ring` (the wedge inside the
-  ## ring) or `ah-pie-unknown` (the ring and a dot).
-  "ah-pie ah-pie-" & $pie.role & " ah-pie-on-" & $ground & " ah-pie-" & $pie.pieShapeOf
+proc pieClass*(pie: ProgressPie; ground: string): string =
+  ## The pie's classes: its role and its ground (a `PieGround`, or
+  ## `OpenChipPieGround`) pick its inks, its shape (`pieShapeOf`) how it is
+  ## drawn: `ah-pie-ring` (the wedge inside the ring) or `ah-pie-unknown`
+  ## (the ring and a dot).
+  "ah-pie ah-pie-" & $pie.role & " ah-pie-on-" & ground & " ah-pie-" & $pie.pieShapeOf
+
+proc pieClass*(pie: ProgressPie; ground: PieGround): string = pieClass(pie, $ground)
 
 proc pieColumnClass*(column: int): string =
   ## A pie column's classes: every column centres its pie and its head
@@ -60,9 +63,8 @@ proc pieStyle*(pie: ProgressPie; sizePx: int): string =
   "width: " & remOf(sizePx) & "; height: " & remOf(sizePx) & "; padding: " &
     remOf(pieWedgeInsetPx(sizePx)) & "; --ah-pie-p: " & pie.pieStopPercent & ";"
 
-proc pieIndicator*[R, N](r: R; pie: ProgressPie; ground: PieGround;
-                         sizePx = PieStorySizePx): N =
-  ## One pie on `ground`, `sizePx` across.
+proc pieIndicatorOn[R, N](r: R; pie: ProgressPie; ground: string; sizePx: int): N =
+  ## One pie with the inks of the ground class `ground`, `sizePx` across.
   mixin createElement, setAttribute, appendChild
   result = r.createElement("span")
   r.setAttribute(result, "class", pieClass(pie, ground))
@@ -78,10 +80,24 @@ proc pieIndicator*[R, N](r: R; pie: ProgressPie; ground: PieGround;
     r.setAttribute(dot, "class", "ah-pie-dot")
     r.appendChild(result, dot)
 
+proc pieIndicator*[R, N](r: R; pie: ProgressPie; ground: PieGround;
+                         sizePx = PieStorySizePx): N =
+  ## One pie on `ground`, `sizePx` across.
+  pieIndicatorOn[R, N](r, pie, $ground, sizePx)
+
 proc tabPie*[R](r: R; pie: ProgressPie; active: bool): auto =
   ## A tab's pie: `PieTabPx` across, on its tab's ground (`tabPieGround`).
   mixin createElement
   pieIndicator[R, typeof(r.createElement("span"))](r, pie, tabPieGround(active), PieTabPx)
+
+proc chipPieIndicator*[R](r: R; pie: ProgressPie; open: bool): auto =
+  ## A `+N` chip's pie (`agent_harbor_words.chipPie`): `PieTabPx` across,
+  ## with the inks of the fill under the chip (`chipPieGround`): the
+  ## window's at rest; while open, the generated `ah-pie-on-open-chip`,
+  ## which takes each theme's own ground (the view is drawn once for both).
+  mixin createElement
+  pieIndicatorOn[R, typeof(r.createElement("span"))](r, pie,
+    if open: OpenChipPieGround else: $pgWindow, PieTabPx)
 
 proc renderAgentHarborPieStory*[R, N](r: R; fixture: string): N =
   ## The story: a head naming the columns, then one band per ground, each a

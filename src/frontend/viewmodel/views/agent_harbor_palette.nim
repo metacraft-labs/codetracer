@@ -407,6 +407,26 @@ proc tabPieGround*(active: bool): PieGround =
   ## tab.
   if active: pgActiveTab else: pgWindow
 
+proc chipPieGround*(p: AhPalette; open: bool): PieGround =
+  ## The ground a `+N` chip's pie (`agent_harbor_words.chipPie`) takes its
+  ## inks for on the web and in GPUI: the fill drawn under it. At rest the
+  ## chip has no fill, so the pie sits on the window (the caption bar the
+  ## strips sit in). While its menu is open the chip takes the tertiary
+  ## surface (`colors-ui-surface-primary-tertiary`), which is the active
+  ## tab's colour in Light and the band's (the secondary-hover surface) in
+  ## Dark, so the pie takes that ground's inks. The web resolves it per
+  ## theme through the generated class `ah-pie-on-open-chip`
+  ## (`OpenChipPieGround`, `pieStylesheet`). The terminal resolves the inks
+  ## for the cell the chip is drawn on.
+  if not open: pgWindow
+  elif p.mode == dmDark: pgBand
+  else: pgActiveTab
+
+const OpenChipPieGround* = "open-chip"
+  ## The web's ground class for the open `+N` chip's pie
+  ## (`ah-pie-on-open-chip`): a ground that is another `PieGround` in each
+  ## theme (`chipPieGround`), so its rules carry each theme's own inks.
+
 proc pieGroundShown*(p: AhPalette; ground: PieGround): bool =
   ## Whether `ground` has a colour no earlier ground (in `PieGround`'s
   ## order) has in `p`'s mode: the pie story shows each distinct ground once.
@@ -999,6 +1019,14 @@ proc pieStylesheet*(): string =
       result.add "\n.ah-pie-on-" & $ground & ".ah-pie-" & $role & "\n"
       result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
       result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # The open `+N` chip's pie: its fill is another ground in each mode
+  # (`chipPieGround`), so each mode takes its own ground's inks.
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.chipPieGround(true))
+    let l = light.pieInks(role, light.chipPieGround(true))
+    result.add "\n.ah-pie-on-" & OpenChipPieGround & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
   # The Initiatives panel's status marks on the plain panel ground
   # (`markOnPanel`): one custom property per status role, from the role's
   # icon ink, and one for a milestone's other mark (icon-subtle, resolved as

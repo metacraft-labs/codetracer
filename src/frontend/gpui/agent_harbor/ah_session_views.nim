@@ -18,7 +18,7 @@
 ## measured widths.
 
 
-import std/math
+import std/[math, options]
 
 import ../../../common/pointer_shape
 import isonim/core/[signals, computation]
@@ -26,7 +26,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/session_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import
   tabLabelOf, countsText, metaOf, AgentHarborTabsLoadingText,
   AgentHarborTabsErrorText, AgentHarborTabsEmptyText, HiddenSummary, HiddenSeverity,
-  hiddenSessions, chipTitle, countsFloor
+  hiddenSessions, chipTitle, chipPie, countsFloor
 
 import ./ah_theme
 import ./ah_pie
@@ -250,9 +250,9 @@ proc drawAddButton(r: GpuiRenderer; p: AhPalette): GpuiElement =
   r.appendChild(result, r.plusIcon(p))
 
 proc overflowChipWidth*(hidden: int; marked: bool): int =
-  ## How wide `drawOverflowChip` draws: 8px in on either side, the mark and
+  ## How wide `drawOverflowChip` draws: 8px in on either side, the pie and
   ## its 4px when what it hides waits or failed, `+N`; at least 28px.
-  max(28, 16 + textPx("+" & $hidden, CaptionPx) + (if marked: MarkPx + 4 else: 0))
+  max(28, 16 + textPx("+" & $hidden, CaptionPx) + (if marked: PieTabPx + 4 else: 0))
 
 proc overflowChipWidth*(h: HiddenSummary): int =
   overflowChipWidth(h.hidden, h.severity != hsNone)
@@ -260,9 +260,11 @@ proc overflowChipWidth*(h: HiddenSummary): int =
 proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
                        onClick: proc(); open = false): GpuiElement =
   ## `+N`: the tabs one line has no room for. It takes the most severe
-  ## status of what it hides: a failed tab gives it the failure mark and its
-  ## words the error colour, a waiting one the warning mark; its tooltip
-  ## (`chipTitle`) says so in words.
+  ## status of what it hides: a failed tab gives it the error role's pie and
+  ## its words the error colour, a waiting one the warning role's pie
+  ## (`chipPie`: the unknown shape, since a chip has no progress; none when
+  ## nothing hidden waits or failed); its tooltip (`chipTitle`) and the
+  ## pie's accessible name say so in words.
   let hidden = h.hidden
   # A chip the shape of "+" beside it (`.ah-tab-overflow-count`): 24px
   # high on the secondary-hover surface, 12px clear of "+".
@@ -272,8 +274,8 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
                           ("rounded", $ControlRadiusPx & "px"), ("flex-shrink", "0"),
                           ("cursor", cursorOf(hkControl))])
   # At rest no fill and no outline, its words in the label role -- a hidden
-  # tab that waits is told by the warning mark, one that failed by the
-  # failure mark and the error colour; while its menu is open the tertiary
+  # tab that waits is told by the warning pie, one that failed by the
+  # error pie and the error colour; while its menu is open the tertiary
   # surface and the body colour (`.ah-tab-strip .ah-tab-overflow-count`,
   # `.overflow-open`, `.ah-att-failed`).
   if open: r.setStyle(result, "background", p.tertiary)
@@ -282,10 +284,10 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   r.tag(result, "overflow-failed", $h.failed)
   r.tag(result, "overflow-severity", $h.severity)
   r.tag(result, "tooltip", chipTitle(h, "tab", "tabs"))
-  case h.severity
-  of hsFailed: r.appendChild(result, r.mark(p.markOf(saFailed)))
-  of hsNeedsInput: r.appendChild(result, r.mark(p.markOf(saNeedsInput)))
-  of hsNone: discard
+  let pie = chipPie(h, "tab", "tabs")
+  if pie.isSome:
+    r.appendChild(result, r.drawPie(p, pie.get, p.pieGroundColour(p.chipPieGround(open)),
+                                    PieTabPx))
   let ink = if h.severity == hsFailed: p.textError
             elif open: p.textBody else: p.textLabel
   let words = r.text("+" & $hidden, CaptionPx, ink, shrink = false)

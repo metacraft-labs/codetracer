@@ -22,7 +22,7 @@
 ## What a tab says, and in what order the tabs come, is the viewmodel's; the
 ## views only draw it, so the terminal and GPUI front-ends read the same words.
 
-import std/strutils
+import std/[options, strutils]
 when defined(js):
   import ./isonim_activation
 
@@ -236,12 +236,21 @@ proc renderAgentHarborTabStrip*[R, N](r: R; vm: SessionTabStripVM;
       var attentions: seq[SessionAttention]
       for i in overflowIndexes: attentions.add tabs[i].attention
       let hidden = hiddenSessions(attentions)
+      # Its pie is the most severe hidden tab's role with no wedge (the
+      # chip has no progress); none when nothing hidden waits or failed.
+      let pie = chipPie(hidden, "tab", "tabs")
+      var pieHost: N
       let chevron = ui(r):
         tdiv(class = SessionTabOverflowClass & " ah-tab-overflow-count" &
                      (if hidden.severity != hsNone: " ah-att-" & $hidden.severity else: ""),
              title = chipTitle(hidden, "tab", "tabs"),
              onclick = proc() = target.toggleOverflow()):
+          if pie.isSome:
+            span(ref = pieHost, class = "ah-chip-pie"):
+              discard
           text "+" & $overflowIndexes.len
+      if pie.isSome:
+        r.appendRendered(pieHost, chipPieIndicator(r, pie.get, vm.overflowOpen.val))
       r.appendRendered(bar, chevron)
     let add = ui(r):
       button(class = "ct-button-image-sm-secondary ct-button-no-border session-tab-add",

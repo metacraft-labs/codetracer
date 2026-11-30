@@ -193,6 +193,22 @@ proc drawnPieFacts[N](n: N): string =
   for d in n.all("pie"):
     result.add " | pie " & d.attr("pie") & " " & d.attr("pie-fraction")
 
+proc drawnChipPies[N](c: N): string =
+  ## A `+N` chip's pies in a GPUI or terminal drawing, for the chip suite:
+  ## ` | pie <role> <share>`, and ` (named)` when the pie's words are the
+  ## chip's own (`chipTitle`, its tooltip).
+  mixin all, attr
+  for d in c.all("pie"):
+    result.add " | pie " & d.attr("pie") & " " & d.attr("pie-fraction") &
+               (if d.attr("pie-label") == c.attr("tooltip"): " (named)" else: "")
+
+proc markFacts(marks: seq[string]; p: AhPalette): string =
+  ## A chip's status marks for the chip suite: ` | mark <colours>`, and
+  ## ` (failed)` in the failure mark's colour; "" for none.
+  if marks.len == 0: return ""
+  " | mark " & marks.join(",") &
+    (if marks[0] == p.markOf(saFailed).colour: " (failed)" else: "")
+
 proc activeMark(active: string): string = (if active == "true": " active" else: "")
 
 proc stateMark(label: string): string =
@@ -220,8 +236,10 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
   of "agent-harbor-session-tabs":
     for t in view.all("tab"):
       result.add "tab " & t.fact("label") & t.drawnPieFacts & activeMark(t.attr("active"))
+    # The chip's pie (`chipPie`: the most severe hidden tab's role, the
+    # unknown share), none when nothing hidden waits or failed.
     for o in view.all("overflow"):
-      result.add "+N " & o.attr("overflow") & " [" & o.attr("overflow-severity") & "]"
+      result.add "+N " & o.attr("overflow") & o.drawnPieFacts
   of "agent-harbor-session-list":
     result.add "summary " & view.fact("summary")
     for g in view.all("folded"):
@@ -353,9 +371,7 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
       result.add "tab " & t.textOf(SessionTabLabelClass) & t.tabPieFacts &
                  (if t.hasClass("active"): " active" else: "")
     for o in view.byClass("ah-tab-overflow-count"):
-      let severity = o.tokenAfter("ah-att-")
-      result.add "+N " & o.textContent.strip(chars = {'+'}) & " [" &
-                 (if severity.len > 0: severity else: "none") & "]"
+      result.add "+N " & o.textContent.strip(chars = {'+'}) & o.pieFacts
   of "agent-harbor-session-list":
     result.add "summary " & view.textOf("ah-session-list-summary")
     for g in view.byClass("ah-session-group-header"):
@@ -1628,23 +1644,33 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
   # its `+N` at migration-fails, and the initiative bar hides the failed
   # agent session recording behind the recordings' `+N` at recording-fails
   # (hand-written from the scenarios). In every host the chip must say
-  # failed: its status, its failure mark, its words in the error colour and
-  # its accessible name; the moment before, it says nothing of the sort.
+  # failed: its status, its failure sign (the session strip's chip: the
+  # error role's pie, with no wedge; the recordings' `+N`: the failure
+  # mark), its words in the error colour and its accessible name; the
+  # moment before, it says nothing of the sort.
   proc storyOf(surface: string): CodeTracerStory =
     for story in playbackStories():
       if story.surface == surface: return story
     doAssert false, "no playback story over " & surface
 
   proc chipsAt(story: CodeTracerStory; moment: string): seq[string] =
-    ## Each host's chip as `<host> <status> | <accessible name>`, and in
-    ## the terminal and GPUI its mark's colour and its words' colour.
+    ## Each host's chip as `<host> <status> | <accessible name>`, then its
+    ## pie (` | pie <role> <share>`, named by the chip's words) where it
+    ## draws one, and in the terminal and GPUI its mark's colour where it
+    ## draws one and its words' colour.
     let web = mountWeb(story, newTestClock(), moment, widthPx = 360)
     let chipClass = if story.surface == "agent-harbor-session-tabs": "ah-tab-overflow-count"
                     else: "ah-rec-more"
     for c in web.view.byClass(chipClass):
       let status = c.tokenAfter("ah-att-")
+      var pies = ""
+      for d in c.byClass("ah-pie"):
+        pies.add " | pie " & d.attributes["data-ah-pie-role"] &
+                 (if d.hasClass("ah-pie-unknown"): " unknown" else: " known") &
+                 (if d.attributes.getOrDefault("aria-label") == c.attributes.getOrDefault("title"):
+                    " (named)" else: "")
       result.add "web " & (if status.len > 0: status else: "none") & " | " &
-                 c.attributes.getOrDefault("title")
+                 c.attributes.getOrDefault("title") & pies
     web.dispose()
     let (count, severity) = if story.surface == "agent-harbor-session-tabs":
                               ("overflow", "overflow-severity")
@@ -1658,8 +1684,7 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
       for m in c.all("mark"): marks.add m.attr("mark")
       let ink = c.first("ink")
       result.add "GPUI " & c.attr(severity) & " | " & c.attr("tooltip") &
-                 " | mark " & marks.join(",") &
-                 (if marks.len > 0 and marks[0] == p.markOf(saFailed).colour: " (failed)" else: "") &
+                 c.drawnChipPies & markFacts(marks, p) &
                  (if not ink.isNil and ink.attr("ink") == p.textError:
                     " | words in the error colour" else: "")
     g.dispose()
@@ -1669,20 +1694,22 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
       for m in c.all("mark"): marks.add m.attr("mark")
       let ink = t.canvas.grid.styleAt(c.row, c.col + c.width - 2).fg
       result.add "terminal " & c.attr(severity) & " | " & c.attr("tooltip") &
-                 " | mark " & marks.join(",") &
-                 (if marks.len > 0 and marks[0] == p.markOf(saFailed).colour: " (failed)" else: "") &
+                 c.drawnChipPies & markFacts(marks, p) &
                  (if ink == p.textError: " | words in the error colour" else: "")
     t.dispose()
 
   test "a failed hidden tab or recording marks the chip failed, in every host":
     let p = ahPalette(dmDark)
-    let failedMark = " | mark " & p.markOf(saFailed).colour & " (failed)" &
-                     " | words in the error colour"
-    for (surface, before, at, title) in [
+    let words = " | words in the error colour"
+    # The session strip's chip draws the error role's pie with no wedge
+    # (`chipPie`), and no mark; the recordings' `+N` keeps its mark.
+    let failedMark = " | mark " & p.markOf(saFailed).colour & " (failed)" & words
+    let failedPie = " | pie error unknown (named)" & words
+    for (surface, before, at, title, sign, webSign) in [
         ("agent-harbor-session-tabs", "port-answered", "migration-fails",
-         "more tabs, 1 failed"),
+         "more tabs, 1 failed", failedPie, " | pie error unknown (named)"),
         ("agent-harbor-initiative-tabs", "trace-ready", "recording-fails",
-         "1 more recording, 1 failed to load")]:
+         "1 more recording, 1 failed to load", failedMark, "")]:
       let story = storyOf(surface)
       let then = chipsAt(story, before)
       let now = chipsAt(story, at)
@@ -1690,11 +1717,12 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
       checkpoint surface & " at " & at & ": " & now.join("; ")
       ck now.len == 3
       for line in then: ck "failed" notin line.split(" | ")[0]
-      ck now.len == 3 and now[0].startsWith("web failed | ") and title in now[0]
+      ck now.len == 3 and now[0].startsWith("web failed | ") and title in now[0] and
+        now[0].endsWith(webSign) and (webSign.len > 0 or " | pie " notin now[0])
       ck now.len == 3 and now[1].startsWith("GPUI failed | ") and title in now[1] and
-        now[1].endsWith(failedMark)
+        now[1].endsWith(sign) and now[1].count(" | pie ") + now[1].count(" | mark ") == 1
       ck now.len == 3 and now[2].startsWith("terminal failed | ") and title in now[2] and
-        now[2].endsWith(failedMark)
+        now[2].endsWith(sign) and now[2].count(" | pie ") + now[2].count(" | mark ") == 1
 
 suite "CTF-P1c: assertion count":
   test "every assertion ran":
