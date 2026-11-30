@@ -3076,7 +3076,11 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
     # it already is; after that only a caret move does (§4.5).
     if buf.hview.viewportCols == 0 and cols > 0:
       buf.follow.armed = false
-    discard buf.doc.followView(buf.hview, buf.follow, cols)
+    # #879: for the source pane, extend the scroll range to cover inline
+    # annotations — they sit after the source text in content space and the
+    # bar must reach them.
+    let annotMinCols = if editShown: 0 else: model.source.maxAnnotationContentCols
+    discard buf.doc.followView(buf.hview, buf.follow, cols, annotMinCols)
   let markers = not rt.app.overflowMarkersOff
   # PLAT-70 Part C (Find-And-Incremental-Search.md §3.3 step 4): the find
   # session's highlights on the lines this frame draws, from the shared
