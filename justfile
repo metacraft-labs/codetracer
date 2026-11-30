@@ -4302,6 +4302,11 @@ test-web-core-browser:
 test-wasm-core-renderer-env:
   node ci/test/wasm-core-renderer-env.mjs "${CODETRACER_BUILD_DIR:-src/build-debug-repro}/wasm-panes"
 
+# build-once linked the WebAssembly core with this dev shell's Emscripten
+# (ci/test/emscripten-agreement-test.sh). Needs a desktop build.
+test-emscripten-agreement:
+  bash ci/test/emscripten-agreement-test.sh "${CODETRACER_BUILD_DIR:-src/build-debug-repro}/wasm-panes"
+
 # The renderer with the WebAssembly panes (-d:ctWasmPanes): ui.js, and the
 # core and its host files in wasm-panes/ beside it. The variables pane, Call
 # Trace and the event log are then the wasm core's.

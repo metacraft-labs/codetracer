@@ -101,6 +101,12 @@ mv "${out}/core_wasm.js" "${out}/core_wasm.unwrapped.js"
 } >"${out}/core_wasm.js"
 rm -f "${out}/core_wasm.unwrapped.js"
 
+# Which Emscripten linked the core, for `ci/test/emscripten-agreement-test.sh`:
+# build-once's action and the dev shell must link it with the same one, or a
+# difference between their versions reaches users unseen (the 4.0.21 renderer
+# refusal that 4.0.12 did not have; codetracer-pm 944e1823).
+emcc --version | head -1 >"${out}/emcc-version.txt"
+
 if [ "${with_js}" = "js" ]; then
 	echo "--- building the nim js core (${build_label}) ---"
 	if ! nim js "${nim_common[@]}" "${opt_flags[@]}" --nimcache:"${cache_root}/js" \

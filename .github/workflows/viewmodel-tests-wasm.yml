@@ -366,6 +366,13 @@ jobs:
         # browser steps below stayed green: they build their own core.
         run: nix develop .#devShells.x86_64-linux.default --command just test-wasm-core-renderer-env
 
+      - name: build-once and the dev shell link the WebAssembly core with one Emscripten
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The core build-once linked (its `emcc-version.txt`) against this
+        # shell's `emcc`: two Emscriptens once let a core users got fail in
+        # Electron while every dev-shell check passed (codetracer-pm 944e1823).
+        run: nix develop .#devShells.x86_64-linux.default --command just test-emscripten-agreement
+
       - name: Run recorder-gated ViewModel tests (JS recorder + replay-server)
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
         # Builds the JS recorder sibling via scripts/build-siblings.sh, builds
