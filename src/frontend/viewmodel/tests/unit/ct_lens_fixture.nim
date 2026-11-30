@@ -126,3 +126,26 @@ proc makeHistoryRepo*(dir: string): string =
   writeFile(result, "import sys\n\n\ndef apply(a, b):\n    total = a * b\n" &
                     "    return total\n\n\ndef other():\n    return 2\n")
   git(dir, "commit", "-q", "-am", "other returns two")
+
+proc stopTookHold*(pid: int; ceilingMs = 5_000): bool =
+  ## Whether every thread of `pid` is stopped (`T` in
+  ## `/proc/<pid>/task/*/stat`) within `ceilingMs` of a SIGSTOP. `kill`
+  ## returns once the signal is sent, not once each thread has stopped; on a
+  ## loaded host a thread can still be running when the next message is sent
+  ## to it. A case about a stopped plugin waits for this first.
+  var waited = 0
+  while waited < ceilingMs:
+    var all = true
+    var any = false
+    for kind, dir in walkDir("/proc/" & $pid & "/task"):
+      any = true
+      var stat = ""
+      try: stat = readFile(dir / "stat")
+      except CatchableError: continue
+      let close = stat.rfind(')')
+      if close < 0 or close + 2 >= stat.len or stat[close + 2] != 'T':
+        all = false
+    if any and all: return true
+    sleep(5)
+    waited += 5
+  false

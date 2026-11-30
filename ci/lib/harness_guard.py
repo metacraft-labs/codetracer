@@ -37,6 +37,17 @@ upper-case list whose items carry an `id` or a `name`, or are tuples whose first
 field is the id — so there is no second registry of arm ids to drift from the
 arms. A harness in which nothing is found is refused too: a check over nothing
 is not a check.
+
+`--subject <path>` and `--owed` NARROW A RUN TO WHAT A LEDGER LINE OWES. The
+drift gate (`ci/test/mutation-control-drift.sh`) ledgers a re-grade per
+(control, subject): "re-run the arms whose needles sit in it". Which arms
+those are was a hand search through the arm table. `--subject <path>` (repeat
+it, or give several paths separated by commas) selects every arm in which the
+path appears — an edit's file, or a suite the arm is graded by — and `--owed`
+selects the subjects this harness's control has ledgered. The flags are
+rewritten to `--only=<those ids>` before anything else reads the command
+line, so every harness takes them without a parser change; a subject no arm
+names is refused, with exit 2, rather than graded as nothing.
 """
 
 from __future__ import annotations
@@ -148,6 +159,140 @@ def _repo_root():
     return Path(__file__).resolve().parents[2]
 
 
+LEDGER = "ci/test/mutation-control-drift.known-stale.txt"
+
+
+def _strings(value, seen=None):
+    """Every string inside an arm, however the harness spells arms: tuples
+    and lists, dicts, and objects (their attributes)."""
+    if seen is None:
+        seen = set()
+    if id(value) in seen:
+        return
+    seen.add(id(value))
+    if isinstance(value, str):
+        yield value
+    elif hasattr(value, "__fspath__"):
+        yield str(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v, seen)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for v in value:
+            yield from _strings(v, seen)
+    elif hasattr(value, "__dict__") and not callable(value):
+        for v in vars(value).values():
+            yield from _strings(v, seen)
+
+
+def _arm_id(item):
+    ident = getattr(item, "id", None)
+    if not isinstance(ident, str):
+        ident = getattr(item, "name", None)
+    if not isinstance(ident, str) and isinstance(item, (tuple, list)) \
+            and len(item) >= 3 and isinstance(item[0], str):
+        ident = item[0]
+    return ident if isinstance(ident, str) else None
+
+
+def _names(text: str, subject: str) -> bool:
+    return text == subject or text.endswith("/" + subject)
+
+
+def arm_ids_touching(namespace: dict, subjects: list) -> list:
+    """The declared arms in which any of `subjects` appears (as an edited
+    file or a suite), in declaration order."""
+    found = []
+    for name, value in list(namespace.items()):
+        if not (name.isupper() and isinstance(value, (list, tuple))):
+            continue
+        for item in value:
+            ident = _arm_id(item)
+            if ident is None or ident in found:
+                continue
+            if any(_names(t, s) for t in _strings(item) for s in subjects):
+                found.append(ident)
+    return found
+
+
+def owed_subjects(namespace: dict, ledger_path=None) -> list:
+    """The subjects the drift ledger holds against this harness's control
+    (`<dir>/<name>-mutation-control.sha256` beside `run-<name>-mutations.py`)."""
+    from pathlib import Path
+    here = Path(namespace.get("__file__", "")).resolve()
+    stem = here.name
+    if not (stem.startswith("run-") and stem.endswith("-mutations.py")):
+        return []
+    root = _repo_root()
+    control = (here.parent / (stem[len("run-"):-len("-mutations.py")] +
+                              "-mutation-control.sha256"))
+    try:
+        control_rel = str(control.relative_to(root))
+    except ValueError:
+        control_rel = str(control)
+    ledger = Path(ledger_path) if ledger_path else root / LEDGER
+    subjects = []
+    if ledger.exists():
+        for line in ledger.read_text().splitlines():
+            fields = line.split("\t")
+            if len(fields) >= 2 and fields[0] == control_rel and \
+                    fields[1] not in subjects:
+                subjects.append(fields[1])
+    return subjects
+
+
+def expand_subject_selection(argv: list, namespace: dict, ledger_path=None) -> int:
+    """Rewrite `--subject <path>` / `--subject=<path>` / `--owed` in `argv`
+    (and in `sys.argv`, which most harnesses parse) into one `--only=<ids>`.
+    0 when there was nothing to rewrite or the rewrite named arms; 2, with a
+    reason, when a subject (or the ledger) names no arm."""
+    import sys
+    subjects, owed, dropped, i = [], False, [], 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--subject" and i + 1 < len(argv):
+            subjects += _split(argv[i + 1])
+            dropped += [i, i + 1]
+            i += 2
+            continue
+        if arg.startswith("--subject="):
+            subjects += _split(arg[len("--subject="):])
+            dropped.append(i)
+        elif arg == "--owed":
+            owed = True
+            dropped.append(i)
+        i += 1
+    if not dropped:
+        return 0
+    if owed:
+        ledgered = owed_subjects(namespace, ledger_path)
+        if not ledgered:
+            print("no such arm(s): --owed, and the drift ledger holds nothing "
+                  "against this harness's control")
+            return 2
+        subjects += [s for s in ledgered if s not in subjects]
+    if not subjects:
+        print("no such arm(s): --subject names no file")
+        return 2
+    ids = arm_ids_touching(namespace, subjects)
+    if not ids:
+        print(f"no such arm(s): no arm edits or is graded by {subjects}; "
+              "nothing in this harness reads them")
+        return 2
+    print(f"--subject {', '.join(subjects)} -> --only={','.join(ids)}")
+    original = [argv[j] for j in dropped]
+    first = dropped[0]
+    for j in reversed(dropped):
+        del argv[j]
+    argv.insert(first, "--only=" + ",".join(ids))
+    tail = sys.argv[1:]
+    for k in range(len(tail) - len(original) + 1):
+        if tail[k:k + len(original)] == original:
+            sys.argv[1 + k:1 + k + len(original)] = ["--only=" + ",".join(ids)]
+            break
+    return 0
+
+
 def refuse_undeclared_arms(argv: list, namespace: dict) -> int:
     """0 when the command line's arm ids are all declared; otherwise prints
     why and answers 2, before the harness has touched anything. It also
@@ -157,6 +302,9 @@ def refuse_undeclared_arms(argv: list, namespace: dict) -> int:
     left = refuse_interrupted_grade(_repo_root())
     if left:
         return left
+    selected = expand_subject_selection(argv, namespace)
+    if selected:
+        return selected
     declared = declared_arm_ids(namespace)
     if not declared:
         print("no such arm(s): the harness declares no arm ids this guard can "
@@ -238,6 +386,57 @@ def _self_test() -> int:
         if refuse_undeclared_arms([], {"ARMS": []}) != 2:
             print("harness_guard self-test: a harness with no arms was not refused")
             failed += 1
+    # --subject / --owed: selected by the file an arm edits or is graded by,
+    # in declaration order; a file no arm names is refused.
+    import tempfile
+    from pathlib import Path
+    subject_ns = {
+        "ARMS": [("E1", [("src/a/edited.nim", "find", "replace")],
+                  [("src/tests/t_one.nim", "")], "edits a"),
+                 ("E2", [("src/b/other.nim", "x", "y")],
+                  [("src/tests/t_two.nim", "")], "edits b"),
+                 ("E3", [("src/a/edited.nim", "p", "q")],
+                  [("src/tests/t_two.nim", "")], "edits a again")]}
+    subject_cases = [
+        (["--subject", "src/a/edited.nim"], 0, ["--only=E1,E3"]),
+        (["--subject=src/tests/t_two.nim"], 0, ["--only=E2,E3"]),
+        (["--subject=src/b/other.nim,src/tests/t_one.nim", "--needle-scan"], 0,
+         ["--only=E1,E2", "--needle-scan"]),
+        (["--subject=src/nowhere.nim"], 2, None),
+    ]
+    for argv, want, after in subject_cases:
+        argv = list(argv)
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = expand_subject_selection(argv, subject_ns)
+        if got != want or (after is not None and argv != after):
+            print(f"harness_guard self-test: subject {argv} -> {got}, want "
+                  f"{want} {after}")
+            failed += 1
+    with tempfile.TemporaryDirectory() as tmp:
+        root = _repo_root()
+        harness = root / "ci" / "test" / "run-guardselftest-mutations.py"
+        ledger = Path(tmp) / "ledger.txt"
+        ledger.write_text(
+            "# prose\n"
+            "ci/test/guardselftest-mutation-control.sha256\tsrc/b/other.nim\t"
+            + "0" * 64 + "\t" + "1" * 64 + "\n"
+            "ci/test/elsewhere-mutation-control.sha256\tsrc/a/edited.nim\t"
+            + "0" * 64 + "\t" + "1" * 64 + "\n")
+        owed_ns = dict(subject_ns, __file__=str(harness))
+        argv = ["--owed"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = expand_subject_selection(argv, owed_ns, ledger)
+        if got != 0 or argv != ["--only=E2"]:
+            print(f"harness_guard self-test: --owed -> {got} {argv}, want 0 "
+                  "['--only=E2']")
+            failed += 1
+        argv = ["--owed"]
+        ledger.write_text("# nothing owed\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = expand_subject_selection(argv, owed_ns, ledger)
+        if got != 2:
+            print(f"harness_guard self-test: --owed over an empty ledger -> {got}, want 2")
+            failed += 1
     timeout_cases = [({}, 3600), ({BUILD_TIMEOUT_ENV: ""}, 3600),
                      ({BUILD_TIMEOUT_ENV: "9000"}, 9000)]
     for env, want in timeout_cases:
@@ -256,7 +455,8 @@ def _self_test() -> int:
                 print(f"harness_guard self-test: build_timeout {bad!r} exit {e.code}, want 2")
                 failed += 1
     if failed == 0:
-        print(f"harness_guard self-test: {len(cases) + 1 + len(timeout_cases) + 3}"
+        print(f"harness_guard self-test: "
+              f"{len(cases) + 1 + len(subject_cases) + 2 + len(timeout_cases) + 3}"
               " cases as required")
     return 1 if failed else 0
 
