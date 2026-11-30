@@ -320,8 +320,7 @@ proc renderEditorRow*(r: ZguiRenderer; row: EditorRow;
 
 proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
   ## Every row's text classified as the terminal and GPUI classify it.
-  let lexer = if grammarForPath(surface.path) != giNone: lxNone
-              else: lexerForPath(surface.path)
+  let lexer = lineLexerForPath(surface.path)
   var context = if surface.entryContext.len > 0: surface.entryContext
                 else: initialContext(lexer)
   for row in surface.rows:

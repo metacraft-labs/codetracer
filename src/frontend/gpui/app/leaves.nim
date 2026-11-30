@@ -2104,12 +2104,12 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
 
 proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
   ## Every row's text classified as the terminal classifies it: the path's
-  ## Monaco tokenizer (`lexical.lexerForPath`; a tree-sitter language or an
-  ## unknown one is left plain), the state running on from row to row from
+  ## line tokenizer (`lexical.lineLexerForPath`: its Monaco tokenizer, TOML's
+  ## own; another tree-sitter language or an unknown one is left plain), the
+  ## state running on from row to row from
   ## the surface's `entryContext`. A row still loading is empty and leaves
   ## the state where it was.
-  let lexer = if grammarForPath(surface.path) != giNone: lxNone
-              else: lexerForPath(surface.path)
+  let lexer = lineLexerForPath(surface.path)
   var context = if surface.entryContext.len > 0: surface.entryContext
                 else: initialContext(lexer)
   for row in surface.rows:
@@ -2598,8 +2598,7 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
     # on the sticky ground.
     r.setStyle(parent, "position", "relative")
     let widest = editorNumberWidth(surface.rows)
-    let lexer = if grammarForPath(surface.path) != giNone: lxNone
-                else: lexerForPath(surface.path)
+    let lexer = lineLexerForPath(surface.path)
     # Clipped to the viewport's top edge, as Monaco's sticky widget is: a
     # header pushed up shows only its bottom.
     var stickyBottom = 0
