@@ -409,7 +409,7 @@ jobs:
 
       - name: Upload the failed scenario runs (GPUI)
         if: ${{ failure() }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@5483ef13c8e3670ea6fae70d9f7cd6d6205678bf
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b9652f14e7f7d645e72cfbc8995f36bf1cee429d
         with:
           build-dir: build
           name: scenario-runs-gpui-${{ matrix.shard }}

@@ -369,6 +369,11 @@ for key in "${entry_keys[@]}"; do
 	current="${entry_current["${key}"]}"
 	[ "${recorded}" = "${current}" ] && continue
 	want="${key}${TAB}${recorded}${TAB}${current}"
+	# The arms a subject owes, by name (`ci/lib/harness_guard.py`'s
+	# `--subject`): every harness takes it and grades only those arms.
+	owed_control="${key%%"${TAB}"*}"
+	owed_harness="$(dirname "${owed_control}")/run-$(basename "${owed_control}" -mutation-control.sha256)-mutations.py"
+	owed_regrade="python3 ${owed_harness} --subject ${key#*"${TAB}"}"
 	if [ -z "${ledger_line["${key}"]+x}" ]; then
 		report "NEW DRIFT" "${key}"
 		detail "recorded ${recorded}"
@@ -376,13 +381,15 @@ for key in "${entry_keys[@]}"; do
 		detail "This change leaves that harness owing a re-grade. Either its owner re-grades"
 		detail "it in §39b's order, or add this line to ${LEDGER}:"
 		printf '%s\n' "${want}"
+		detail "The arms it owes, alone: ${owed_regrade}"
 		detail "Do NOT run --record-control-hashes to clear this (§39a)."
 		n_new=$((n_new + 1))
 	elif [ "${ledger_recorded["${key}"]}" != "${recorded}" ] ||
 		[ "${ledger_current["${key}"]}" != "${current}" ]; then
 		report "MOVED AGAIN" "${key}"
 		detail "The ledgered subject (or its record) moved since the line was written."
-		detail "A re-grade must re-run the arms whose needles sit in it. Replace the line"
+		detail "A re-grade must re-run the arms whose needles sit in it"
+		detail "(${owed_regrade}). Replace the line"
 		detail "in ${LEDGER}:"
 		printf -- '- %s\n' "${ledger_line["${key}"]}"
 		printf -- '+ %s\n' "${want}"

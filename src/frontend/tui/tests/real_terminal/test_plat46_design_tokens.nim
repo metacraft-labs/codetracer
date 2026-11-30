@@ -478,34 +478,36 @@ suite "PLAT-46 Tier 2: the terminal painted from the design system":
       ck hexT(dtColorsUiBorderAction, mode) notin f.ruleFgs
       ck focusedBorders(sess, Wide.cols, Wide.rows,
                         hexT(dtColorsUiBorderSecondary, mode)) > 0
-      # PLAT-51: the focused pane's TAB STRIP has a ground of its own — on
-      # one row, and nothing else does. Since 2026-11-29 that ground is a
-      # TINT of the unfocused strip's (ui/surface/primary/default-hover), and
-      # its SELECTED tab one step beyond the unfocused selected tab
-      # (`srTabActiveFocused`, ui/surface/primary/tertiary-hover), apart from
-      # the others by the contrast floor. On this layout the focused strip is
-      # the side panel's: ` Files ` selected (7 cells on the tab ground),
-      # `VC` beside it (4 cells on the strip's ground) — measured 2026-10-12,
-      # both modes.
-      var focusGround = 0
+      # PLAT-51: the focused pane is shown on its strip by its ACTIVE TAB'S
+      # ground alone (the user, 2026-11-30): `srTabActiveFocused`,
+      # ui/surface/primary/tertiary-hover — one step beyond the unfocused
+      # selected tab — on one row, and nothing else has it. The strip around
+      # it keeps the unfocused strip's ground, ui/surface/primary/default;
+      # the 2026-11-29 tint of the whole strip (default-hover) is gone from
+      # that row. On this layout the focused strip is the side panel's:
+      # ` Files ` selected (7 cells on the tab ground), `VC` beside it (4
+      # cells on the strip's ground) — measured 2026-10-12, both modes.
+      var tabGround = 0
       var focusRows: seq[int] = @[]
       for r in 0 ..< Wide.rows:
         for c in 0 ..< Wide.cols:
           if hexOfColor(sess.cellAt(r, c).bg) ==
-             hexT(dtColorsUiSurfacePrimaryDefaultHover, mode):
-            inc focusGround
-            if r notin focusRows: focusRows.add r
-      checkpoint(modeName & ": " & $focusGround & " cell(s) on the focus " &
-                 "colour, rows " & $focusRows)
-      ck focusGround >= 4 and focusRows.len == 1
-      var tabGround = 0
-      if focusRows.len == 1:
-        for c in 0 ..< Wide.cols:
-          if hexOfColor(sess.cellAt(focusRows[0], c).bg) ==
              hexT(dtColorsUiSurfacePrimaryTertiaryHover, mode):
             inc tabGround
-      checkpoint(modeName & ": " & $tabGround & " selected-tab cell(s)")
-      ck tabGround >= 7
+            if r notin focusRows: focusRows.add r
+      checkpoint(modeName & ": " & $tabGround & " selected-tab cell(s), rows " &
+                 $focusRows)
+      ck tabGround >= 7 and focusRows.len == 1
+      var stripGround, tintGround = 0
+      if focusRows.len == 1:
+        for c in 0 ..< Wide.cols:
+          let bg = hexOfColor(sess.cellAt(focusRows[0], c).bg)
+          if bg == hexT(dtColorsUiSurfacePrimaryDefault, mode): inc stripGround
+          if bg == hexT(dtColorsUiSurfacePrimaryDefaultHover, mode):
+            inc tintGround
+      checkpoint(modeName & ": on that row " & $stripGround &
+                 " strip-ground cell(s), " & $tintGround & " tinted")
+      ck stripGround >= 4 and tintGround == 0
       ck f.statusBg == hexT(dtColorsUiSurfaceBaseRaised, mode)
       ck f.modeFg == hexT(dtColorsUiTextSuccessPrimary, mode)
       ck f.currentLineBg == hexT(dtEditorThemeExecutionLine, mode)
@@ -785,14 +787,19 @@ suite "PLAT-46 Tier 2: the terminal painted from the design system":
         let lines = capture.splitLines()
         if lines.len >= paneRows:
           status = lines[paneRows - 1]
-          # The two cases that read the SOURCE's colours also wait for the
-          # source: a startup remedy notice (tmux's `extended-keys` one, since
-          # the terminal is told its key protocol) replaces the "opening …"
-          # progress text before the source is drawn, and a capture taken then
-          # has no keyword to find. `default` reads the status line's notice,
-          # which the position text later crowds to the line's edge.
+          # Every case waits for the OPENED session — the source drawn — and
+          # reads that settled frame. A startup remedy notice (tmux's
+          # `extended-keys` one, since the terminal is told its key protocol)
+          # replaces the "opening …" progress text before the source is
+          # drawn, and a capture taken then has no keyword to find. `default`
+          # used to stop at that earlier frame, because the remedy came after
+          # the position text and was crowded off the settled line
+          # (`tmux withholds 24-bit c`); which frame the loop caught decided
+          # the verdict (codetracer-pm issue 2026-11-30, "The tmux 24-bit
+          # remedy is crowded off the status line by the position text"). The
+          # remedy now leads the settled line.
           if status.contains("[DEBUG]") and not status.contains("opening") and
-             (name == "default" or capture.contains("def add")):
+             capture.contains("def add"):
             break
       checkpoint(name & " status: " & status.substr(0, 400))
       case name

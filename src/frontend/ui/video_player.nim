@@ -20,6 +20,7 @@ import
   visual_replay_client_factory
 
 import std/[json, options]
+import ../viewmodel/page_lifetime
 import isonim/core/signals
 import isonim/web/dom_api as dom_api
 import isonim/web/web_renderer
@@ -41,8 +42,8 @@ proc ensureVisualReplayPanes(store: ReplayDataStore = nil): VisualReplayPanesVM 
   ## their ViewModels from it, so a picked pixel's history is asked of the
   ## player the frame came from.
   if visualReplayPanesInstance.isNil:
-    visualReplayPanesInstance = createVisualReplayPanesVM(
-      createInactiveVisualReplayClient(""), store)
+    visualReplayPanesInstance = createPageLived(proc(): VisualReplayPanesVM =
+      createVisualReplayPanesVM(createInactiveVisualReplayClient(""), store))
     videoPlayerFrameVMInstance = visualReplayPanesInstance.frame
     videoPlayerVMInstance = visualReplayPanesInstance.player
   elif not store.isNil:

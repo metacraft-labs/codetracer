@@ -728,15 +728,16 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
   ## the desktop's GoldenLayout strip in cells. The TEXT is `tabRow`'s,
   ## unchanged, so every column the hit-test reads is where it was.
   ##
-  ## PLAT-51: `focused` — the FOCUSED pane's strip takes the ring's colour as
-  ## its ground, every cell of it, tabs included (Native-Front-End-Parity.md
-  ## §2); the active tab keeps its foreground and weight. `gapAt` — during a
+  ## PLAT-51: `focused` — the FOCUSED pane's strip shows the focus by its
+  ## active tab's ground alone (`srTabActiveFocused`; the user, 2026-11-30):
+  ## the strip's ground and its other tabs are an unfocused strip's, and the
+  ## active tab keeps its foreground and weight. `gapAt` — during a
   ## drag, GoldenLayout's tab-drop PLACEHOLDER is in this strip before tab
   ## `gapAt` (`tabs.len`: after the last): `gapCells` blank cells open there
   ## and the tabs after it move right, as GoldenLayout's do.
-  let barRole = if focused: srTabBarFocused else: srTabBar
+  let barRole = srTabBar
   let activeRole = if focused: srTabActiveFocused else: srTabActive
-  let inactiveRole = if focused: srTabBarFocused else: srTabInactive
+  let inactiveRole = srTabInactive
   g.fillSurface(row, col, width, 1, barRole)
   if gapAt < 0 or gapCells <= 0:
     let text = tabRow(tabs, active, width)
@@ -865,14 +866,15 @@ proc paintDividers(g: var StyledGrid; regions: seq[PaneRegion];
     # Only the focused pane's own strip row keeps the strip's ground.
     # PLAT-51: the focused strip's row. A divider cell's fill is what lies
     # RIGHT of its left-aligned line, so the cell belongs to the pane on its
-    # right: the cell LEFT of the focused pane is on the focused strip's
-    # ground, its line in the strip colour (the divider rule); the cell
-    # RIGHT of it is the next pane's, an ordinary strip-row divider below.
-    # (The user, 2026-10-09: the focus ground leaked one cell into the next
-    # pane, and the line was drawn in its own ground.)
+    # right: the cell LEFT of the focused pane is on the strip's ground — an
+    # unfocused strip's since 2026-11-30, when only the active tab shows the
+    # focus — its line in the strip colour (the divider rule); the cell RIGHT
+    # of it is the next pane's, an ordinary strip-row divider below. (The
+    # user, 2026-10-09: the focus ground leaked one cell into the next pane,
+    # and the line was drawn in its own ground.)
     if cell in ring and row == focused.row and col < focused.col:
       g.paint(row, col, g.glyphText(grDividerV),
-              CellStyle(role: srDividerStrip, surface: srTabBarFocused))
+              CellStyle(role: srDividerStrip, surface: srTabBar))
       continue
     let focusSide = cell in ring and row != focused.row
     let stripBeside = (row, col - 1) in strips or (row, col + 1) in strips
@@ -1222,11 +1224,10 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
     let tabEnd = if spans.len > 0: spans[^1].startCol + spans[^1].width else: 0
     let w = textCells(statement) + 1
     if statement.len > 0 and tabEnd + 2 + w <= inner:
-      # PLAT-51: on the focused strip's ground when the editor has focus.
+      # On the strip's own ground, focused or not (the user, 2026-11-30:
+      # only the active tab shows the focus).
       g.paint(a.row, a.col + inner - w, statement & " ",
-              if focusedStrip:
-                CellStyle(role: srTabBarFocused, surface: srTabBarFocused)
-              else: CellStyle(role: srTabInactive, surface: srTabBar))
+              CellStyle(role: srTabInactive, surface: srTabBar))
 
   # THE DIVIDER is settled once every pane is painted (`paintDividers`):
   # its ground and line depend on the NEIGHBOURS — a strip beside it, the

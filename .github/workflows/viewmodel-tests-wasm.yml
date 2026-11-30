@@ -399,6 +399,16 @@ jobs:
         # compared stop for stop.
         run: nix develop .#devShells.x86_64-linux.default --command bash -c 'source scripts/detect-siblings.sh && just test-web-core-browser'
 
+      - name: The StoryBook serves the stylesheets in the tree
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # `just storybook-build` must serve the stylesheets as they are in the
+        # tree, not a build tree's stale copies (ci/test/storybook-styles-test.sh).
+        # Here because the StoryBook copies `src/build-debug-repro`, which only
+        # a `just build-once` produces: the GUI jobs launch a packaged `ct`
+        # and have no such tree (`storybook build` there stops at "no such
+        # directory: src/build-debug-repro/public").
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/storybook-styles-test.sh
+
       - name: The desktop opens the one shared default arrangement, and follows it
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
         # The desktop's first-run default is GENERATED from the arrangement the

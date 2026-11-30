@@ -20,6 +20,11 @@
 ##   * `ci/test/scenarios.sh` builds the runner and backends from the checkouts
 ##     next to codetracer, and refuses one at another revision (unless
 ##     CT_SCENARIOS_ALLOW_OFF_PIN=1);
+##   * `scripts/build-siblings.sh` (the GUI lane's `just build-siblings`) names
+##     this lock as the provisioning source of every recorder it builds that
+##     codetracer's own `repro.lock` does not pin, and
+##     `ci/test/build-siblings-lane-locks-test.sh` fails when one is pinned
+##     by neither lock;
 ##   * `ci/test/sibling-provisioning-test.sh` checks this lock against both.
 ##
 ## To move a pin: check the sibling out at the new revision next to codetracer
@@ -39,6 +44,15 @@ package codetracer_test_siblings:
     "codetracer-cairo-recorder"
     "codetracer-cardano-recorder"
     "codetracer-circom-recorder"
+    # The GUI lane builds these two through scripts/build-siblings.sh, so
+    # they are pinned here like the other recorders it builds. Neither can
+    # be declared in codetracer's own repro.nim: the evm recorder's provider
+    # collides there with another recorder's, as the comment in that file
+    # says, and noir is a fork built from source, not a package codetracer
+    # is built from. ci/test/build-siblings-lane-locks-test.sh holds every
+    # public repository build-siblings.sh builds to one of the two locks.
+    "codetracer-evm-recorder"
+    "noir"
     "codetracer-flow-recorder"
     "codetracer-fuel-recorder"
     "codetracer-leo-recorder"

@@ -258,6 +258,23 @@ jobs:
         # `repro`; a few seconds, no network.
         run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-keep-going"
 
+      - name: Assert every sibling build-siblings builds is pinned by a lane lock
+        # A workspace provisioned from repro.lock and ci/test/siblings/repro.lock
+        # must hold every public repository `just test-gui` builds, and a
+        # missing one is named, with the lock that pins it, before the first
+        # build. Reads the real tree's `build-siblings.sh --list`, then a
+        # scratch workspace and a stub `repro`; a few seconds, no network.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-lane-locks"
+
+      - name: Assert the pinned python recorder's environment has the tools its build runs
+        # `just test-gui` builds the python recorder through `repro exec` in
+        # the recorder's own environment, and its `just dev` runs `uv` and
+        # `maturin`. A pin whose recipe does not put them on PATH fails that
+        # build with "uv: command not found". The recorder was provisioned
+        # above at the revision repro.lock pins; this enters its environment
+        # in a temporary worktree and probes the tools by name.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-recorder-tools"
+
       - name: Run TypeScript Playwright UI tests (RR-based only)
         env:
           CODETRACER_E2E_CT_PATH: ${{ github.workspace }}/result/bin/ct

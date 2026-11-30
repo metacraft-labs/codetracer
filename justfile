@@ -364,6 +364,25 @@ test-build-siblings-toolchain-stage:
 test-build-siblings-keep-going:
   bash ci/test/build-siblings-keep-going-test.sh
 
+# Assert that every public repository `build-siblings` builds is pinned by
+# `repro.lock` or `ci/test/siblings/repro.lock` (the two locks the
+# provisioning action clones from), and that a sibling that is not checked out
+# is named, with that lock, before the first build, and refuses the run under
+# `--require-all` / BUILD_SIBLINGS_REQUIRE_ALL=1. Reads the real tree's
+# `--list`, then a scratch workspace with its own two locks; `repro` replaced
+# by a stub; a few seconds, no network.
+test-build-siblings-lane-locks:
+  bash ci/test/build-siblings-lane-locks-test.sh
+
+# Assert that, at the revision `repro.lock` pins, each recorder
+# `build-siblings` builds through `repro exec <recorder>` gets the tools its
+# build command runs (the python recorder: `just`, `uv`, `maturin`). Checks
+# the pin out into a temporary worktree beside the siblings and probes it with
+# the real `repro exec`. Needs ../codetracer-python-recorder with the pinned
+# commit; a minute or so per recorder once its dev shell is realised.
+test-build-siblings-recorder-tools:
+  bash ci/test/build-siblings-recorder-tools-test.sh
+
 # Assert that the built output tree carries the assets `ct` reads on startup
 # (`<prefix>/config/default_config.yaml` and `default_layout.json`). A build
 # exits 0 when a runtime asset is simply never published -- there is no
@@ -1047,10 +1066,43 @@ storybook-deps:
 storybook-styles:
   bash scripts/build-storybook-styles.sh
 
-storybook: build-storybook-components storybook-styles storybook-deps
+# Build the public resources StoryBook mounts (`src/build-debug-repro/public`,
+# a `staticDirs` entry in storybook/.storybook/main.ts) through repro.nim's
+# `frontend-public-resources` target. `storybook build` refuses a missing static
+# directory (exit 7), and nothing but `just build-once` built this one. Its own
+# recipe, not a step of `storybook-styles`: the two build different targets
+# for different mounts, and `storybook-styles` stamps the stylesheets it
+# compiles, a stamp the public tree has no part in. See
+# scripts/build-storybook-public.sh.
+storybook-public:
+  bash scripts/build-storybook-public.sh
+
+# Both of the above in ONE `repro build`: what `storybook` and
+# `storybook-build` need. A `repro build` spends about 45 s on a warm tree
+# loading the recipe and every sibling recipe it reaches, whatever the target,
+# and the two targets' own cache checks take a fraction of a second, so two
+# recipes paid that twice per StoryBook build. Same targets, same stamp. See
+# scripts/build-storybook-recipe-outputs.sh.
+storybook-recipe-outputs:
+  bash scripts/build-storybook-recipe-outputs.sh styles public
+
+# THE STYLES AND THE PUBLIC RESOURCES COME FIRST because the components compile
+# reads one of their outputs. Their build runs `scripts/build-once.sh`, which
+# regenerates isonim's Tailwind map (`scripts/build-tailwind.sh` -> isonim's
+# `build/tailwind-styles.json`) on every run, and
+# `src/frontend/storybook_components.nim` embeds that map at compile time
+# through isonim's `dsl/tailwind.nim` (`staticRead`, or `{}` when the file is
+# missing). Compiled first, the bundle embedded the map from before this
+# build, or none at all on a tree that never had one, and the freshness check
+# then refused it, rightly, for a map written after its compile. Nothing flows
+# the other way: the extract scans isonim's `src` and this repo's
+# `src/frontend`, which the compile does not write (it writes
+# `storybook/dist`). See tools/visual-review/storybook-freshness.mjs
+# (`RECIPE_OUTPUTS`) for a styles run after the compile.
+storybook: storybook-recipe-outputs build-storybook-components storybook-deps
   cd storybook && npm run storybook
 
-storybook-build: build-storybook-components storybook-styles storybook-deps
+storybook-build: storybook-recipe-outputs build-storybook-components storybook-deps
   chmod -R u+w storybook/storybook-static 2>/dev/null || true
   rm -rf storybook/storybook-static
   cd storybook && npm run build-storybook
@@ -6058,6 +6110,13 @@ story-parity *args:
 test-story-parity-report:
   bash ci/test/story-parity-report-test.sh
 
+# The harness's DOM arm draws the same bytes every time: one story, three
+# times under one ambient fontconfig and once under an opposite one, at 1x and
+# 2x, every capture of a size identical. Builds the stylesheets and the
+# component bundle once (or reuses STORY_PARITY_BUILD_TREE).
+test-story-parity-dom-determinism:
+  bash ci/test/story-parity-dom-determinism-test.sh
+
 # The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
 # concept of the debugger on zgui's retained document, through isonim-zgui.
 #
@@ -6236,9 +6295,7 @@ plat35-capture-electron *args:
 # Xvfb, as `plat35-capture-electron` does, when no display is set.
 [positional-arguments]
 plat45-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat45-capture-electron.sh "$@"
+  bash scripts/plat45-capture-electron.sh "$@"
 
 # PLAT-45: the GPUI window's FIRST SCREEN, on a headless sway, with no
 # remembered layout — the frame `plat45-window-record` reads the arrangement
@@ -6462,11 +6519,6 @@ plat69-window-chrome *scenarios:
 plat46-capture-electron *args:
   #!/usr/bin/env bash
   set -euo pipefail
-  # Measured on Monaco: pinned to it (CODETRACER_SHARED_EDITOR=0) since the
-  # shared editor became the default; the re-measure on the shared editor is
-  # owed (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-
-  # owe-a-re-measure-on-the-shared-editor.md).
-  export CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}"
   export CODETRACER_ELECTRON_ARGS="${CODETRACER_ELECTRON_ARGS:---no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage}"
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|*_NT*|Darwin)
@@ -6508,9 +6560,7 @@ plat48-capture-electron *args:
 # `src/tests/visual/answers/plat49-chrome.electron.json`.
 [positional-arguments]
 plat49-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat49-capture-electron.sh "$@"
+  bash scripts/plat49-capture-electron.sh "$@"
 
 # PLAT-54: the desktop's Agent Activity pane over the AA suites' replayed agent
 # sessions — every evidence card and the `ct test` run card, word for word —
@@ -6518,9 +6568,7 @@ plat49-capture-electron *args:
 # which the terminal's Agent Activity suite asserts its feed against.
 [positional-arguments]
 plat54-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat54-capture-electron.sh "$@"
+  bash scripts/plat54-capture-electron.sh "$@"
 
 # PLAT-58: the desktop's REQUESTS panel on the RS-M4 demo session, as the
 # terminal's and GPUI's Requests panes are measured against it — written to
@@ -6569,9 +6617,7 @@ plat53-capture-electron *args:
 # `src/tests/visual/answers/plat62-constraints.electron.json`.
 [positional-arguments]
 plat62-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat62-capture-electron.sh "$@"
+  bash scripts/plat62-capture-electron.sh "$@"
 
 # PLAT-55: the desktop's Problems panel is the reference the terminal's and the
 # GPUI window's are measured against: its rows after a real `nargo compile` of
@@ -6580,9 +6626,7 @@ plat62-capture-electron *args:
 # `src/tests/visual/answers/plat55-problems.electron.json`.
 [positional-arguments]
 plat55-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat55-capture-electron.sh "$@"
+  bash scripts/plat55-capture-electron.sh "$@"
 
 # PLAT-56: the desktop's BUILD panel and status bar are the reference the
 # terminal's and the GPUI window's Build Output panes are measured against:
@@ -6592,9 +6636,7 @@ plat55-capture-electron *args:
 # `src/tests/visual/answers/plat56-build-output.electron.json`.
 [positional-arguments]
 plat56-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat56-capture-electron.sh "$@"
+  bash scripts/plat56-capture-electron.sh "$@"
 
 # Build-Output-Pane.md §3.2, §3.6, §3.8, §3.9, §3.11, §3.12: the desktop's
 # build tasks, task picker, Stop, BUILD panel reveal and editor diagnostics,
@@ -6923,11 +6965,6 @@ plat40-capture-window:
 plat40-capture-electron *args:
   #!/usr/bin/env bash
   set -euo pipefail
-  # Measured on Monaco: pinned to it (CODETRACER_SHARED_EDITOR=0) since the
-  # shared editor became the default; the re-measure on the shared editor is
-  # owed (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-
-  # owe-a-re-measure-on-the-shared-editor.md).
-  export CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}"
   export CODETRACER_ELECTRON_ARGS="${CODETRACER_ELECTRON_ARGS:---no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage}"
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|*_NT*|Darwin)
@@ -6963,11 +7000,6 @@ plat41-capture-window:
 plat41-capture-electron *args:
   #!/usr/bin/env bash
   set -euo pipefail
-  # Measured on Monaco: pinned to it (CODETRACER_SHARED_EDITOR=0) since the
-  # shared editor became the default; the re-measure on the shared editor is
-  # owed (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-
-  # owe-a-re-measure-on-the-shared-editor.md).
-  export CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}"
   export CODETRACER_ELECTRON_ARGS="${CODETRACER_ELECTRON_ARGS:---no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage}"
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|*_NT*|Darwin)

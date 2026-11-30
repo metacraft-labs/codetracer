@@ -1346,11 +1346,11 @@
         "pre-commit-hooks": "pre-commit-hooks_2"
       },
       "locked": {
-        "lastModified": 1794625697,
-        "narHash": "sha256-Vym9v+fLEQjTXmIp62gr/3uTdobSvGFCnjHJQZIP9z4=",
+        "lastModified": 1795646114,
+        "narHash": "sha256-fq67H0Divxe90chFl5dpqcc91EL0L4pzLXr4m9Dacaw=",
         "owner": "metacraft-labs",
         "repo": "codetracer-python-recorder",
-        "rev": "e8c0672b0dec3e717ffe9f6ad46d0cf96381b157",
+        "rev": "af832ca8aed137cd1c006b8cdebcd88f56117d62",
         "type": "github"
       },
       "original": {
@@ -7845,11 +7845,11 @@
     "nim-agents-isonim-viewmodels": {
       "flake": false,
       "locked": {
-        "lastModified": 1795628237,
-        "narHash": "sha256-mTM8kUBoIxMjeh2pzVQA8IiehMqkFCOwJJKG2Wgdhk4=",
+        "lastModified": 1795774171,
+        "narHash": "sha256-l42S3C08FXP28HCX6DE6sdDyfisR9Rs6wxI7dIl2Rxg=",
         "owner": "metacraft-labs",
         "repo": "nim-agents-isonim-viewmodels",
-        "rev": "79efa0944e6d40bbd17c6d11090b5fb60c269f33",
+        "rev": "3890215fbf0ae3adcb7d04ddad61b684d9962397",
         "type": "github"
       },
       "original": {
