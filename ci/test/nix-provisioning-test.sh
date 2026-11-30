@@ -341,7 +341,12 @@ done
 # FLIP library against a library change. It installs Nix through
 # metacraft-github-actions/setup-dev-env (env-flavor nix) before its first
 # `nix`, as php-recorder-downstream does.
-readonly EXPECTED_NIX_JOBS=60
+#
+# 60 -> 61: tui-build.yml's `tui-build`, which builds the terminal front-end
+# and runs the plugin host's vm-unit suites on every `agents` and `dev` push
+# and on pull requests. It installs Nix through ./.github/actions/setup-nix,
+# as wasm-panes does.
+readonly EXPECTED_NIX_JOBS=61
 
 if [ "${#nix_jobs[@]}" -eq "$EXPECTED_NIX_JOBS" ]; then
 	ok "the scanner still classifies the nix-using jobs (${#nix_jobs[@]})"

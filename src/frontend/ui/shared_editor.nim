@@ -51,6 +51,9 @@ import ../view_vocabulary/editor_dom_frame
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/editor/find_match
+from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
+  wrapColumnsFor, wrapRowsOf, rowOfByte, wrapSettingsFor, DefaultWordWrapColumn,
+  DisplayRow
 import ../tui/app/syntax/[lexical, token_class]
 from ../tui/app/syntax/monarch import addMonarchDefinitions
 import ../tui/app/theme/editor_theme
@@ -244,6 +247,10 @@ type
     lastCaretLine: int
     hoverDeco: string
     renders*: int
+    renderPhase*: cstring
+      ## The phase of `render` running: "write", "read", "write-measured",
+      ## or "" between frames (a JS string, so a page can read it). A layout read outside "read" is a forced
+      ## layout; the browser suite counts them.
       ## How many frames were drawn (a suite reads it).
     find*: FindVM
       ## The editor's find session — the shared one the terminal and GPUI
@@ -253,6 +260,16 @@ type
     keyInterceptor*: proc(name: string): bool
       ## A widget that owns some keys while it is open (the suggestion list):
       ## asked first, by the key router, for a key in the text area.
+    wrapCols*: int
+      ## Soft wrap: view columns per display row, 0 when the editor does not
+      ## wrap — from the `wordWrap` / `wordWrapColumn` options
+      ## (`ui/word_wrap`), at the text area's width (`updateWrapCols`).
+    wrapRows: seq[int]
+    wrapRowsVersion: DocumentVersion
+    wrapRowsCols: int
+    wrapRowsLen: int
+      ## `wrapRows` (each line's row count) for the document version, the
+      ## columns and the text length it was counted at.
     onZonesChanged*: proc()
       ## Told after a view zone is added, removed or laid out again (the
       ## unified diff aligns the old revision with the new one's zones).
@@ -512,6 +529,48 @@ proc allHidden*(ed: SharedEditor): seq[tuple[first, last: int]] =
     if last >= first: areas.add (first, last)
   mergeSpans(folded, areas)
 
+proc lineRows*(ed: SharedEditor; line1: int): seq[DisplayRow] =
+  ## Line `line1`'s display rows (one, unwrapped), where `editor/wrap`
+  ## breaks them — the rows the editing core's display motions move over.
+  ed.ensureIndex()
+  let lt = ed.index.lineText(ed.doc.state.doc, clamp(line1 - 1, 0, ed.index.lineCount - 1))
+  wrapRowsOf(lt, ed.wrapCols, ed.doc.settings.policy, line1 - 1)
+
+proc rowOfByteCol*(ed: SharedEditor; line1, byteCol: int): int =
+  ## Which display row of `line1` draws byte column `byteCol` (0 unwrapped).
+  if ed.wrapCols <= 0: 0 else: rowOfByte(ed.lineRows(line1), byteCol)
+
+proc wrapRowCounts(ed: SharedEditor): seq[int] =
+  ## Every line's row count, counted once per document version and column
+  ## count. A line with no tab and no more bytes than the row holds is one
+  ## row without segmenting it, so a source file costs a length check per
+  ## line.
+  if ed.wrapCols <= 0: return @[]
+  ed.ensureIndex()
+  let text = ed.doc.state.doc
+  if ed.wrapRows.len == ed.index.lineCount and
+     ed.wrapRowsVersion == ed.doc.timeline.version and
+     ed.wrapRowsCols == ed.wrapCols and ed.wrapRowsLen == text.len:
+    return ed.wrapRows
+  var rows = newSeq[int](ed.index.lineCount)
+  for l0 in 0 ..< ed.index.lineCount:
+    let a = ed.index.lineStart(l0)
+    let b = ed.index.lineEnd(l0)
+    var simple = b - a <= ed.wrapCols
+    if simple:
+      for i in a ..< b:
+        if text[i] == '\t' or ord(text[i]) >= 0x80:
+          simple = false
+          break
+    rows[l0] = if simple: 1
+               else: wrapRowsOf(text[a ..< b], ed.wrapCols,
+                                ed.doc.settings.policy, l0).len
+  ed.wrapRows = rows
+  ed.wrapRowsVersion = ed.doc.timeline.version
+  ed.wrapRowsCols = ed.wrapCols
+  ed.wrapRowsLen = text.len
+  rows
+
 proc layoutNow(ed: SharedEditor): VerticalLayout =
   ed.ensureIndex()
   var zs: seq[ZoneSpec] = @[]
@@ -530,10 +589,16 @@ proc layoutNow(ed: SharedEditor): VerticalLayout =
       zs.add ZoneSpec(id: -2, afterLine: ed.index.lineCount,
                       heightPx: int(jsNum(pad["bottom"])),
                       order: 1_000_000, showInHidden: true)
-  verticalLayout(ed.index.lineCount, ed.lineHeight, ed.allHidden, zs)
+  verticalLayout(ed.index.lineCount, ed.lineHeight, ed.allHidden, zs,
+                 ed.wrapRowCounts)
 
 proc topForLine*(ed: SharedEditor; line1: int): int =
   ed.layoutNow.topOfLine(line1)
+
+proc topForByteCol*(ed: SharedEditor; line1, byteCol: int): int =
+  ## The top of the display row that draws `byteCol` of `line1`: the line's
+  ## top unwrapped.
+  ed.topForLine(line1) + ed.rowOfByteCol(line1, byteCol) * ed.lineHeight
 
 proc textViewportHeight(ed: SharedEditor): int = max(0, ed.height)
 proc textViewportWidth(ed: SharedEditor): int =
@@ -563,18 +628,24 @@ func visualColumns(s: string; tabSize = 4): int =
     if c == '\t': result += tabSize - (result mod tabSize)
     elif (ord(c) and 0xC0) != 0x80: inc result
 
+proc scrollWidthPx(ed: SharedEditor): float =
+  ## Monaco's `ViewLayout._computeContentWidth`: what scrolls sideways — the
+  ## widest line drawn, `scrollBeyondLastColumn` characters more and the
+  ## vertical scrollbar. The flow raises `scrollBeyondLastColumn` to the width
+  ## of the values it draws past the ends of the lines
+  ## (`flow.adjustEditorWidth`), so this is what brings a value drawn past a
+  ## long line into reach.
+  let beyondColumns = jsNum(ed.optionOr("", "scrollBeyondLastColumn", toJs(4)))
+  let vertical = jsNum(ed.optionOr("scrollbar", "verticalScrollbarSize", toJs(14)))
+  float(ed.maxLineWidthPx) + beyondColumns * ed.charWidth + vertical
+
 proc horizontalScrollbarPx(ed: SharedEditor): int =
   ## Monaco's `ViewLayout._getHorizontalScrollbarHeight`: the horizontal
   ## scrollbar's size while it shows, which is unless it is `hidden` and while
-  ## what scrolls (`_computeContentWidth`: the widest line drawn,
-  ## `scrollBeyondLastColumn` characters more and the vertical scrollbar) is
-  ## wider than the text area.
+  ## what scrolls (`scrollWidthPx`) is wider than the text area.
   if $jsStr(ed.optionOr("scrollbar", "horizontal", toJs(cstring"auto"))) == "hidden":
     return 0
-  let beyondColumns = jsNum(ed.optionOr("", "scrollBeyondLastColumn", toJs(4)))
-  let vertical = jsNum(ed.optionOr("scrollbar", "verticalScrollbarSize", toJs(14)))
-  let scrollWidth = float(ed.maxLineWidthPx) + beyondColumns * ed.charWidth + vertical
-  if float(max(0, ed.width - ed.gutterPx)) >= scrollWidth: return 0
+  if float(max(0, ed.width - ed.gutterPx)) >= ed.scrollWidthPx: return 0
   int(jsNum(ed.optionOr("scrollbar", "horizontalScrollbarSize", toJs(12))))
 
 proc contentHeight*(ed: SharedEditor): int =
@@ -599,8 +670,11 @@ proc scrollHeightPx*(ed: SharedEditor): int =
 
 proc clampScroll(ed: SharedEditor) =
   ed.scrollTop = clamp(ed.scrollTop, 0, ed.maxScrollTop)
+  # Monaco's horizontal range: what scrolls (`scrollWidthPx`) less the view.
+  # The drawn lines' own width stays a floor, as before.
   ed.scrollLeft = clamp(ed.scrollLeft, 0,
-                        max(0, ed.contentWidthPx - ed.textViewportWidth + ed.charWidth.int * 2))
+                        max(0, max(ed.contentWidthPx - ed.textViewportWidth + ed.charWidth.int * 2,
+                                   int(ed.scrollWidthPx) - ed.textViewportWidth)))
 
 # ---------------------------------------------------------------------------
 # Rendering
@@ -682,15 +756,22 @@ proc caretOffsets(ed: SharedEditor): seq[int] =
 
 proc primaryOffset(ed: SharedEditor): int = ed.doc.state.primaryHead
 
-proc lineElement(ed: SharedEditor; line1: int): JsObject =
-  let q = ed.linesLayer.querySelector(cstring(".view-line[data-line=\"" & $line1 & "\"]"))
+proc lineElement(ed: SharedEditor; line1: int; row = 0): JsObject =
+  ## The `.view-line` drawing display row `row` of `line1` (a line that does
+  ## not wrap is one row, 0).
+  let q = ed.linesLayer.querySelector(cstring(".view-line[data-line=\"" & $line1 &
+                                              "\"][data-row=\"" & $row & "\"]"))
   if isNilOrUndef(q): nil else: q
 
-proc xOfByteCol*(ed: SharedEditor; line1, byteCol: int): float =
+proc xOfByteCol*(ed: SharedEditor; line1, byteCol: int; row = -1): float =
   ## The x of byte column `byteCol` of a DRAWN line, relative to the text's
   ## left edge (`.lines-content`'s origin, scroll included), measured in the
-  ## browser so tabs, wide glyphs and the font are the browser's own.
-  let el = ed.lineElement(line1)
+  ## browser so tabs, wide glyphs and the font are the browser's own. Under
+  ## soft wrap it is measured on the row that draws the column, or on `row`
+  ## (a row's end is the next row's start: a selection ends on the row it
+  ## covers).
+  let el = ed.lineElement(line1,
+                          if row >= 0: row else: ed.rowOfByteCol(line1, byteCol))
   let base = jsNum(rectOf(ed.linesContent).left)
   if el.isNil:
     return byteCol.float * ed.charWidth
@@ -835,7 +916,8 @@ proc overlayRect(parent: JsObject; cls: string; left, width: float) =
   el.setStyle("height", "100%")
   parent.appendChild(el)
 
-proc updateTextarea(ed: SharedEditor)
+proc updateTextarea(ed: SharedEditor; measuredX = NaN)
+proc updateWrapCols*(ed: SharedEditor): bool
 
 proc render*(ed: SharedEditor) =
   ## Draw the viewport. Everything is rebuilt from the core's state; the
@@ -847,11 +929,12 @@ proc render*(ed: SharedEditor) =
   ## measurement.
   if ed.disposed or ed.root.isNil: return
   inc ed.renders
+  ed.renderPhase = cstring"write"
   ed.tokenDeadline = nowMs() + TokenBudgetMs
   ed.tokensBehind = false
   ed.ensureIndex()
   ed.decos.followDocument(ed.doc)
-  let lay = ed.layoutNow
+  var lay = ed.layoutNow
   ed.clampScroll()
   # The gutter is as wide as the largest line number needs.
   let chars = max(2, len($ed.index.lineCount))
@@ -867,6 +950,10 @@ proc render*(ed: SharedEditor) =
       # the line count's, if more) at the font's digit width.
       ed.gutterPx = int(round(ed.charWidth * float(max(minChars,
         len($ed.index.lineCount))))) + lanes
+  # Soft wrap at the text area's width, now that the gutter's is known.
+  if ed.updateWrapCols():
+    lay = ed.layoutNow
+    ed.clampScroll()
   ed.margin.setStyle("width", cstring($ed.gutterPx & "px"))
   ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: "none" else: "block")
   ed.scrollable.setStyle("left", cstring($ed.gutterPx & "px"))
@@ -911,7 +998,9 @@ proc render*(ed: SharedEditor) =
   ed.marginOverlays.clearChildren()
   ed.glyphLayer.clearChildren()
   ed.overlays.clearChildren()
-  var overlayRows = initTable[int, JsObject]()
+  var overlayRows = initTable[(int, int), JsObject]()
+    ## keyed `(line1, row)`
+  var lineRowsOf = initTable[int, seq[DisplayRow]]()
   var widestChars = 0
   for line1 in lines:
     let line0 = line1 - 1
@@ -923,55 +1012,99 @@ proc render*(ed: SharedEditor) =
        ed.semanticSpans.hasKey(line0):
       for sp in ed.semanticSpans[line0]:
         deco.inline.add (sp.fromCol, sp.toCol, sp.cls)
-    let spans = lineSpans(lt, ed.lineTokenRuns(line0, lt), deco)
-    let vl = createEl("div")
-    vl.setClass("view-line")
-    vl.setAttr("data-line", cstring($line1))
-    vl.setStyle("top", cstring($top & "px"))
-    vl.setStyle("height", cstring($ed.lineHeight & "px"))
-    vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
-    let outer = createEl("span")
-    for s in spans: outer.appendChild(ed.spanEl(s))
+    # Soft wrap: one `.view-line` per display row (Monaco's structure), the
+    # spans cut at the row starts so none crosses a row.
+    let rows = if ed.wrapCols > 0: wrapRowsOf(lt, ed.wrapCols,
+                                              ed.doc.settings.policy, line0)
+               else: @[DisplayRow(line: line0, startByte: 0, endByte: lt.len)]
+    var breaks: seq[int] = @[]
+    for k in 1 ..< rows.len: breaks.add rows[k].startByte
+    let spans = lineSpans(lt, ed.lineTokenRuns(line0, lt), deco, breaks)
     let foldable = isFoldable(ed.index, ed.doc.state.doc, line0)
     let folded = line0 in ed.doc.state.folded
-    if folded and foldable:
-      # Monaco's folded-line ellipsis.
-      let ell = createEl("span")
-      ell.setClass("inline-folded")
-      ell.textContent = cstring(" \u22EF ")
-      outer.appendChild(ell)
-    vl.appendChild(outer)
-    ed.linesLayer.appendChild(vl)
+    var nextSpan = 0
+    for k in 0 ..< rows.len:
+      let vl = createEl("div")
+      vl.setClass("view-line")
+      vl.setAttr("data-line", cstring($line1))
+      vl.setAttr("data-row", cstring($k))
+      vl.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
+      vl.setStyle("height", cstring($ed.lineHeight & "px"))
+      vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
+      let outer = createEl("span")
+      let last = k == rows.len - 1
+      while nextSpan < spans.len and
+            (last or spans[nextSpan].fromCol < rows[k + 1].startByte):
+        outer.appendChild(ed.spanEl(spans[nextSpan]))
+        inc nextSpan
+      if last and folded and foldable:
+        # Monaco's folded-line ellipsis.
+        let ell = createEl("span")
+        ell.setClass("inline-folded")
+        ell.textContent = cstring(" \u22EF ")
+        outer.appendChild(ell)
+      vl.appendChild(outer)
+      ed.linesLayer.appendChild(vl)
     ed.marginOverlays.appendChild(ed.renderGutterLine(line1, top, deco,
       line0 == caretLine0, foldable, folded, line0 in caretLines0))
     ed.glyphLayer.appendChild(ed.glyphCell(line1, top, deco))
-    let ov = createEl("div")
-    ov.setStyle("position", "absolute")
-    ov.setStyle("top", cstring($top & "px"))
-    ov.setStyle("width", "100%")
-    ov.setStyle("height", cstring($ed.lineHeight & "px"))
-    ov.setAttr("data-line", cstring($line1))
-    for c in deco.lineClasses:
-      let cd = createEl("div")
-      cd.setClass(cstring("cdr " & c))
-      cd.setStyle("position", "absolute")
-      cd.setStyle("left", "0px")
-      cd.setStyle("width", "100%")
-      cd.setStyle("height", "100%")
-      ov.appendChild(cd)
-    if line0 in caretLines0 and not hasSelection and highlightCurrent:
-      let cl = createEl("div")
-      cl.setClass("current-line")
-      cl.setStyle("position", "absolute")
-      cl.setStyle("left", "0px")
-      cl.setStyle("width", "100%")
-      cl.setStyle("height", "100%")
-      ov.appendChild(cl)
-    ed.overlays.appendChild(ov)
-    overlayRows[line1] = ov
+    for k in 0 ..< rows.len:
+      let ov = createEl("div")
+      ov.setStyle("position", "absolute")
+      ov.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
+      ov.setStyle("width", "100%")
+      ov.setStyle("height", cstring($ed.lineHeight & "px"))
+      ov.setAttr("data-line", cstring($line1))
+      ov.setAttr("data-row", cstring($k))
+      for c in deco.lineClasses:
+        let cd = createEl("div")
+        cd.setClass(cstring("cdr " & c))
+        cd.setStyle("position", "absolute")
+        cd.setStyle("left", "0px")
+        cd.setStyle("width", "100%")
+        cd.setStyle("height", "100%")
+        ov.appendChild(cd)
+      if line0 in caretLines0 and not hasSelection and highlightCurrent:
+        let cl = createEl("div")
+        cl.setClass("current-line")
+        cl.setStyle("position", "absolute")
+        cl.setStyle("left", "0px")
+        cl.setStyle("width", "100%")
+        cl.setStyle("height", "100%")
+        ov.appendChild(cl)
+      ed.overlays.appendChild(ov)
+      overlayRows[(line1, k)] = ov
+    lineRowsOf[line1] = rows
   # ---- read: every x this frame needs, measured after one layout --------
-  type Rect = tuple[line1: int; cls, title, marker: string; x0, x1: float]
+  ed.renderPhase = cstring"read"
+  # The text area's x, at the caret, read here rather than after the last
+  # write, where reading it laid the whole viewport out a second time.
+  var textareaX = NaN
+  block:
+    let head = ed.primaryOffset
+    let l0 = ed.index.lineOfOffset(head)
+    if (l0 + 1) in lines:
+      textareaX = ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
+  type Rect = tuple[line1, row: int; cls, title, marker: string; x0, x1: float]
   var rects: seq[Rect] = @[]
+  proc addRects(line1, fc, tc: int; cls, title, marker: string;
+                lineBreak = false) =
+    ## `[fc, tc)` of `line1` as one rectangle per display row it covers.
+    let rows = lineRowsOf.getOrDefault(line1, @[DisplayRow(endByte: high(int))])
+    for k, r in rows:
+      let last = k == rows.len - 1
+      var a, b: int
+      if fc == tc:
+        if rowOfByte(rows, fc) != k: continue
+        a = fc
+        b = tc
+      else:
+        a = max(fc, r.startByte)
+        b = if last: tc else: min(tc, r.endByte)
+        if b < a or (b == a and not (last and lineBreak)): continue
+      var x1 = ed.xOfByteCol(line1, b, k)
+      if last and lineBreak: x1 += ed.charWidth   # the line break
+      rects.add (line1, k, cls, title, marker, ed.xOfByteCol(line1, a, k), x1)
   for r in ed.doc.state.selection.ranges:
     if r.isEmpty: continue
     let a = r.rangeFrom
@@ -985,25 +1118,20 @@ proc render*(ed: SharedEditor) =
       let le = ed.index.lineEnd(line0)
       let fc = (if line0 == la: a - ls else: 0)
       let tc = (if line0 == lb: b - ls else: le - ls)
-      let x0 = ed.xOfByteCol(line1, fc)
-      var x1 = ed.xOfByteCol(line1, tc)
-      if line0 < lb: x1 += ed.charWidth   # the line break
-      rects.add (line1, "cslr selected-text", "", "", x0, x1)
+      addRects(line1, fc, tc, "cslr selected-text", "", "", line0 < lb)
   let bm = matchingBracket(ed.doc.state.doc, ed.primaryOffset)
   if bm.found:
     for off in [bm.a, bm.b]:
       let l0 = ed.index.lineOfOffset(off)
       if (l0 + 1) notin lines: continue
       let ls = ed.index.lineStart(l0)
-      rects.add (l0 + 1, "bracket-match", "", "", ed.xOfByteCol(l0 + 1, off - ls),
-                 ed.xOfByteCol(l0 + 1, off - ls + 1))
+      addRects(l0 + 1, off - ls, off - ls + 1, "bracket-match", "", "")
   # Range `className` decorations (Monaco's word-level diff marks): a
   # rectangle over the range's columns, in the overlay layer.
   for line1 in lines:
     let d = decoByLine.getOrDefault(line1 - 1)
     for rc in d.rangeClasses:
-      rects.add (line1, "cdr " & rc.cls, "", "", ed.xOfByteCol(line1, rc.fromCol),
-                 ed.xOfByteCol(line1, rc.toCol))
+      addRects(line1, rc.fromCol, rc.toCol, "cdr " & rc.cls, "", "")
   for m in ed.markers:
     for line1 in lines:
       if line1 < m.line or line1 > m.endLine: continue
@@ -1016,17 +1144,18 @@ proc render*(ed: SharedEditor) =
                 of 4: "squiggly-warning"
                 of 2: "squiggly-info"
                 else: "squiggly-hint"
-      rects.add (line1, "cdr " & cls & " ct-marker", m.message,
-                 $m.severity & "@" & $line1, ed.xOfByteCol(line1, fc),
-                 ed.xOfByteCol(line1, tc))
-  type Caret = tuple[line1: int; x: float; primary: bool]
+      addRects(line1, fc, tc, "cdr " & cls & " ct-marker", m.message,
+               $m.severity & "@" & $line1)
+  type Caret = tuple[line1, top: int; x: float; primary: bool]
   var carets: seq[Caret] = @[]
   for r in ed.doc.state.selection.ranges:
     let head = r.head
     let hl0 = ed.index.lineOfOffset(head)
     if (hl0 + 1) in lines:
-      carets.add (hl0 + 1, ed.xOfByteCol(hl0 + 1, head - ed.index.lineStart(hl0)),
-                  head == ed.primaryOffset)
+      let bc = head - ed.index.lineStart(hl0)
+      carets.add (hl0 + 1, lay.topOfLine(hl0 + 1) +
+                    rowOfByte(lineRowsOf.getOrDefault(hl0 + 1), bc) * ed.lineHeight,
+                  ed.xOfByteCol(hl0 + 1, bc), head == ed.primaryOffset)
   # Monaco's `ContentWidgetPositionPreference`: EXACT (0) at the line,
   # ABOVE (1) over it, BELOW (2) under it; the first listed is used.
   type WidgetPlace = tuple[node: JsObject; show: bool; x: float; top: int; pref: int]
@@ -1048,8 +1177,11 @@ proc render*(ed: SharedEditor) =
     let pref = p["preference"]
     if not isNilOrUndef(pref) and jsLen(pref) > 0:
       preference = int(jsNum(pref[0]))
-    places.add (w.node, true, ed.xOfByteCol(line1, byteColumnOf(lt, col)),
-                lay.topOfLine(line1), preference)
+    let wc = byteColumnOf(lt, col)
+    places.add (w.node, true, ed.xOfByteCol(line1, wc),
+                lay.topOfLine(line1) +
+                  rowOfByte(lineRowsOf.getOrDefault(line1), wc) * ed.lineHeight,
+                preference)
   # The find session's matches on the drawn lines (Monaco's `findMatch`
   # and `currentFindMatch`), the shared session's own spans.
   if ed.find.open and ed.doc.state.search.pattern.len > 0:
@@ -1062,12 +1194,13 @@ proc render*(ed: SharedEditor) =
       let cls = if m.a == ed.find.current.a and m.b == ed.find.current.b:
                   "cdr currentFindMatch"
                 else: "cdr findMatch"
-      rects.add (l0 + 1, cls, "", "", ed.xOfByteCol(l0 + 1, m.a - ls),
-                 ed.xOfByteCol(l0 + 1, min(m.b, le) - ls))
+      addRects(l0 + 1, m.a - ls, min(m.b, le) - ls, cls, "", "")
   # ---- write: the measured rectangles -----------------------------------
+  ed.renderPhase = cstring"write-measured"
   for r in rects:
-    if not overlayRows.hasKey(r.line1): continue
-    let ov = overlayRows[r.line1]
+    let key = (r.line1, r.row)
+    if not overlayRows.hasKey(key): continue
+    let ov = overlayRows[key]
     overlayRect(ov, r.cls, r.x0, r.x1 - r.x0)
     if r.title.len > 0 or r.marker.len > 0:
       let last = ov.lastChild
@@ -1079,7 +1212,7 @@ proc render*(ed: SharedEditor) =
     el.setClass(if c.primary: "cursor ct-primary-cursor" else: "cursor ct-secondary-cursor")
     el.setStyle("position", "absolute")
     el.setStyle("left", cstring($c.x & "px"))
-    el.setStyle("top", cstring($lay.topOfLine(c.line1) & "px"))
+    el.setStyle("top", cstring($c.top & "px"))
     el.setStyle("height", cstring($ed.lineHeight & "px"))
     el.setStyle("width", "2px")
     el.setAttr("data-line", cstring($c.line1))
@@ -1131,6 +1264,9 @@ proc render*(ed: SharedEditor) =
       z.marginNode.setStyle("height", cstring($z.heightPx & "px"))
   # Scrollbars.
   let vh = ed.textViewportHeight
+  if ed.wrapCols > 0:
+    # Wrapped lines do not overflow: nothing scrolls sideways.
+    widestChars = min(widestChars, ed.wrapCols)
   ed.contentWidthPx = int(float(widestChars + 2) * ed.charWidth)
   # Monaco's `_updateLineWidths`: the widest drawn line only grows, unless
   # every line was drawn, when it is known exactly.
@@ -1149,7 +1285,7 @@ proc render*(ed: SharedEditor) =
   else:
     ed.vbar.setStyle("display", "none")
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
-  ed.updateTextarea()
+  ed.updateTextarea(textareaX)
   ed.root.setAttr("data-ct-caret", cstring($(caretLine0 + 1)))
   ed.root.setAttr("data-ct-lines", cstring($ed.index.lineCount))
   ed.root.setAttr("data-ct-scroll-top", cstring($ed.scrollTop))
@@ -1168,17 +1304,19 @@ proc render*(ed: SharedEditor) =
     queueRender(proc() =
       if not ed.disposed: ed.fire("contentSize", ev))
   if ed.tokensBehind: ed.tokenizeInBackground()
+  ed.renderPhase = cstring""
   ed.fire("render", jsNew())
 
 # ---------------------------------------------------------------------------
 # The text area: input, composition and the screen reader's view
 # ---------------------------------------------------------------------------
 
-proc updateTextarea(ed: SharedEditor) =
+proc updateTextarea(ed: SharedEditor; measuredX = NaN) =
   ## The hidden text area holds the caret's line — what a screen reader reads
   ## for the line and the caret, as Monaco's does — with its own caret at the
   ## caret's column, and sits at the caret so the IME's candidate window
-  ## opens there.
+  ## opens there. `render` passes the caret's x from its read phase; called
+  ## between frames, it measures.
   if ed.textarea.isNil or ed.composing: return
   let head = ed.primaryOffset
   let l0 = ed.index.lineOfOffset(head)
@@ -1202,8 +1340,9 @@ proc updateTextarea(ed: SharedEditor) =
     " of " & $ed.index.lineCount & ", column " & $(col16 + 1)))
   ed.textarea.setAttr("aria-readonly", cstring(if ed.readOnly: "true" else: "false"))
   if (l0 + 1) in ed.visible:
-    let x = ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
-    let top = ed.topForLine(l0 + 1) - ed.scrollTop
+    let x = if measuredX.isNaN: ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
+            else: measuredX
+    let top = ed.topForByteCol(l0 + 1, head - ed.index.lineStart(l0)) - ed.scrollTop
     ed.textarea.setStyle("top", cstring($top & "px"))
     ed.textarea.setStyle("left", cstring($(ed.gutterPx.float + x - ed.scrollLeft.float) & "px"))
   ed.textarea.setStyle("height", cstring($ed.lineHeight & "px"))
@@ -1410,7 +1549,8 @@ proc revealScrollTop*(ed: SharedEditor; firstLine1, lastLine1: int;
   let viewStart = float(ed.scrollTop)
   let viewEnd = viewStart + float(vh)
   var boxStart = float(ed.topForLine(firstLine1))
-  var boxEnd = float(ed.topForLine(lastLine1) + lh)
+  # A wrapped line's box is all its rows.
+  var boxEnd = float(ed.topForLine(lastLine1) + lh * ed.layoutNow.rowsOfLine(lastLine1))
   let context = min(float(vh) / float(max(1, lh)) / 2.0, float(ed.surroundingLines))
   var padBottom = max(0.0, context - 1.0) * float(lh)
   if kind == rkSimple: padBottom += float(lh)
@@ -1467,7 +1607,7 @@ proc revealOffset*(ed: SharedEditor; offset: int; center = false) =
       if not (h < l0 and l0 <= e): kept.add h
     ed.doc.state.folded = kept
   if ed.height <= 0: return
-  let top = ed.topForLine(l0 + 1)
+  let top = ed.topForByteCol(l0 + 1, offset - ed.index.lineStart(l0))
   let vh = ed.textViewportHeight
   var st = ed.scrollTop
   if center: st = top - (vh - ed.lineHeight) div 2
@@ -1479,7 +1619,8 @@ proc revealOffset*(ed: SharedEditor; offset: int; center = false) =
   let col = clamp(offset - ed.index.lineStart(l0), 0, lt.len)
   let approx = int(float(columnAt(lt, col)) * ed.charWidth)
   let vw = ed.textViewportWidth
-  if approx < sl: sl = max(0, approx - int(ed.charWidth * 4))
+  if ed.wrapCols > 0: sl = 0
+  elif approx < sl: sl = max(0, approx - int(ed.charWidth * 4))
   elif approx > sl + vw - int(ed.charWidth * 2): sl = approx - vw + int(ed.charWidth * 4)
   ed.scrollTop = st
   ed.scrollLeft = sl
@@ -1506,6 +1647,9 @@ proc hitAt(ed: SharedEditor; clientX, clientY: float; target: JsObject;
   let y = clientY - jsNum(rootRect.top) + float(ed.scrollTop)
   let lay = ed.layoutNow
   result.line1 = lay.lineAtY(int(y))
+  # Soft wrap: the display row of the line under y.
+  let hitRow = clamp((int(y) - lay.topOfLine(result.line1)) div max(1, ed.lineHeight),
+                     0, lay.rowsOfLine(result.line1) - 1)
   result.element = target
   # Which layer was pressed: a widget, a zone, the gutter or the text.
   var node = target
@@ -1568,10 +1712,21 @@ proc hitAt(ed: SharedEditor; clientX, clientY: float; target: JsObject;
     if not found:
       # Past the end of the line, or between spans: by x.
       let x = clientX - jsNum(rectOf(ed.linesContent).left)
-      byteCol = lt.len
-      let n = lt.len
-      for c in 0 .. n:
-        if ed.xOfByteCol(result.line1, c) + ed.charWidth / 2 > x:
+      var first = 0
+      var n = lt.len
+      if ed.wrapCols > 0:
+        let rows = ed.lineRows(result.line1)
+        if hitRow < rows.len:
+          first = rows[hitRow].startByte
+          n = rows[hitRow].endByte
+          # A row's end is the next row's start: a press past a
+          # continued row's text lands before its last character's end.
+          if hitRow < rows.len - 1 and n > first:
+            dec n
+            while n > first and (ord(lt[n]) and 0xC0) == 0x80: dec n
+      byteCol = n
+      for c in first .. n:
+        if ed.xOfByteCol(result.line1, c, hitRow) + ed.charWidth / 2 > x:
           byteCol = c
           break
       result.targetType = if byteCol >= lt.len: mtContentEmpty else: mtContentText
@@ -1632,6 +1787,19 @@ proc focusEditor*(ed: SharedEditor) =
 
 proc hasTextFocus*(ed: SharedEditor): bool =
   not ed.textarea.isNil and docActive() == ed.textarea
+
+proc nearestSharedEditorRoot(ev: JsObject): JsObject {.importjs:
+  "((e) => { const p = e.composedPath ? e.composedPath() : []; for (const n of p) { if (n && n.hasAttribute && n.hasAttribute('data-ct-shared-editor')) return n; } return null; })(#)".}
+  ## The innermost shared editor the event passed through, read off the
+  ## path the browser fixed when it dispatched it: a nested editor's own
+  ## press handler redraws its lines, which detaches the pressed span, so the
+  ## target's ancestors no longer lead to it by the time the event bubbles on.
+
+proc ownsPointer(ed: SharedEditor; ev: JsObject): bool =
+  ## Whether a pointer event on this editor's root is this editor's: not one
+  ## from inside another shared editor nested in a zone or widget of it.
+  let nearest = nearestSharedEditorRoot(ev)
+  isNilOrUndef(nearest) or nearest == ed.root
 
 proc onMouseDown(ed: SharedEditor; ev: JsObject) =
   # The press is counted, and a double or triple press selects the word or
@@ -1707,15 +1875,41 @@ proc onContextMenu(ed: SharedEditor; ev: JsObject) =
   discard ev.preventDefault()
   ed.fire("contextMenu", ed.mouseEventOf(ev, h))
 
+const WheelScrollSensitivity = 50.0
+  ## Monaco's `SCROLL_WHEEL_SENSITIVITY` (`scrollableElement.ts`): the pixels
+  ## one wheel "line" of a `StandardWheelEvent` scrolls.
+
+proc monacoWheelLines(ev: JsObject; horizontal: bool): float =
+  ## Monaco's `StandardWheelEvent` delta on one axis, in its wheel lines
+  ## (positive scrolls up / left): the legacy `wheelDelta{X,Y}` over 120 where
+  ## the browser gives one (Chromium does), else the modern delta, by lines or
+  ## over 40 pixels.
+  let legacy = if horizontal: ev[cstring"wheelDeltaX"] else: ev[cstring"wheelDeltaY"]
+  if not isNilOrUndef(legacy):
+    return jsNum(legacy) / 120.0
+  let d = jsNum(if horizontal: ev.deltaX else: ev.deltaY)
+  if int(jsNum(ev.deltaMode)) == 1: -d else: -d / 40.0
+
+proc wheelPixels(lines: float): int =
+  ## Monaco's step for a wheel delta: `SCROLL_WHEEL_SENSITIVITY` pixels a line,
+  ## a fraction rounded away from zero so a slow wheel still moves.
+  let px = WheelScrollSensitivity * lines
+  -(if px < 0: int(floor(px)) else: int(ceil(px)))
+
 proc onWheel(ed: SharedEditor; ev: JsObject) =
-  var dy = jsNum(ev.deltaY)
-  var dx = jsNum(ev.deltaX)
-  if int(jsNum(ev.deltaMode)) == 1:
-    dy *= float(ed.lineHeight)
-    dx *= ed.charWidth
-  if ev.shiftKey.to(bool) and dx == 0:
-    dx = dy
-    dy = 0
+  # As Monaco scrolls for a wheel (`ScrollableElement._onMouseWheel`): its
+  # normalised delta, the predominant axis only, Shift turning a vertical
+  # wheel sideways, `SCROLL_WHEEL_SENSITIVITY` pixels a line. The raw pixel
+  # delta moved this editor twice as far as Monaco a notch, so a scenario's
+  # wheel steps measured on one editor overshot on the other.
+  var ly = monacoWheelLines(ev, horizontal = false)
+  var lx = monacoWheelLines(ev, horizontal = true)
+  if abs(ly) >= abs(lx): lx = 0 else: ly = 0
+  if ev.shiftKey.to(bool) and lx == 0:
+    lx = ly
+    ly = 0
+  let dy = float(wheelPixels(ly))
+  let dx = float(wheelPixels(lx))
   ed.setScroll(ed.scrollTop + int(dy), ed.scrollLeft + int(dx))
   let e = jsNew()
   e["browserEvent"] = ev
@@ -2287,10 +2481,19 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ed.buildFindWidget()
   ed.measureFont()
   # Listeners.
-  root.addListener("mousedown", proc(ev: JsObject) = ed.onMouseDown(ev))  # ir1-gate: hit test (onMouseDown: editor_pointer)
-  root.addListener("mousemove", proc(ev: JsObject) = ed.onMouseMove(ev))
-  root.addListener("mouseup", proc(ev: JsObject) = ed.onMouseUp(ev))
-  root.addListener("contextmenu", proc(ev: JsObject) = ed.onContextMenu(ev))
+  # A press inside another shared editor placed in one of this editor's
+  # zones (a tracepoint's expression field) is that editor's alone. It
+  # bubbles on to this one, which hit-tested it as its own text and took the
+  # focus back: the field could not be clicked into, and what was typed next
+  # went to the source editor's keys.
+  root.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: hit test (onMouseDown: editor_pointer)
+    if ed.ownsPointer(ev): ed.onMouseDown(ev))
+  root.addListener("mousemove", proc(ev: JsObject) =
+    if ed.ownsPointer(ev): ed.onMouseMove(ev))
+  root.addListener("mouseup", proc(ev: JsObject) =
+    if ed.ownsPointer(ev): ed.onMouseUp(ev))
+  root.addListener("contextmenu", proc(ev: JsObject) =
+    if ed.ownsPointer(ev): ed.onContextMenu(ev))
   root.addListener("wheel", proc(ev: JsObject) = ed.onWheel(ev))
   root.addListener("mouseleave", proc(ev: JsObject) =
     let e = jsNew()
@@ -2611,6 +2814,29 @@ proc executeEdits*(ed: SharedEditor; edits: JsObject; force = false): bool =
   if ro: ed.doc.setReadOnly(true)
   ed.afterDocumentChange(beforeV, beforeText)
   ed.requestRender()
+
+proc updateWrapCols*(ed: SharedEditor): bool =
+  ## The columns a display row holds, from the `wordWrap` and
+  ## `wordWrapColumn` options at the text area's width; true when they
+  ## changed. The editing core's display motions are handed the same columns
+  ## (`wrapSettingsFor`), so a row the editor draws is a row `Up` moves over.
+  var cols = 0
+  if not ed.options.isNil and not isNilOrUndef(ed.options["wordWrap"]):
+    var wordJs: cstring
+    let w = ed.options["wordWrap"]
+    {.emit: [wordJs, " = String(", w, ");"].}
+    let (ok, mode) = parseWordWrapMode($wordJs)
+    if ok:
+      let column = if isNilOrUndef(ed.options["wordWrapColumn"]): DefaultWordWrapColumn
+                   else: max(1, int(jsNum(ed.options["wordWrapColumn"])))
+      let viewCols = max(1, int(floor(float(ed.textViewportWidth) /
+                                      max(1.0, ed.charWidth))))
+      cols = wrapColumnsFor(mode, viewCols, column)
+  if cols == ed.wrapCols: return false
+  ed.wrapCols = cols
+  ed.doc.settings = wrapSettingsFor(cols, ed.doc.settings.policy)
+  if cols > 0: ed.scrollLeft = 0
+  true
 
 proc setReadOnlyMode*(ed: SharedEditor; readOnly: bool) =
   ed.readOnly = readOnly

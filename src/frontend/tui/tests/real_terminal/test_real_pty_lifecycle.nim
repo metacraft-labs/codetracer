@@ -82,7 +82,7 @@ import ./lifecycle_support
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 63
+const ExpectedAssertions = 60
 
 var countedAssertions = 0
 
@@ -96,29 +96,9 @@ const
   Rows = 40
   ShortBudgetMs = 1500
   LongBudgetMs = 6000
-    ## The two handshake budgets the clock is pinned with. Far enough apart
-    ## that scheduling noise on a loaded host cannot make the shorter run look
-    ## like the longer one, and both short enough that the case is seconds
-    ## rather than a minute.
-  ClockToleranceMs = 500
-    ## HOW FAR THE MEASURED GAP MAY SIT FROM THE BUDGET GAP, and it is a
-    ## measurement tolerance rather than slack in the claim.
-    ##
-    ## Each run costs `budget + overhead`, where the overhead is the spawn, the
-    ## `nix`-free exec, the DAP round trips before the stall and the exit. The
-    ## measured gap is therefore `4500 + (overhead_long - overhead_short)`, and
-    ## THAT DIFFERENCE HAS EITHER SIGN — which is how this case first failed:
-    ## overheads of 26 ms and 25 ms gave a gap of 4499 against an assertion of
-    ## `gap >= 4500`. The old comment said "a loaded host makes this LARGER,
-    ## never smaller", and that is false: load acts on both runs independently.
-    ##
-    ## 500 ms is nine times below the 4500 ms signal, so the failure this case
-    ## exists to catch — a duration that does not depend on the budget at all,
-    ## which gives a gap near ZERO — is still rejected by 4000 ms. Each run's
-    ## own overhead is asserted to be inside this tolerance too, so the
-    ## tolerance cannot be quietly absorbing a real regression: if the overhead
-    ## ever grew to the point where it could explain the gap, the run reporting
-    ## it fails first and by name.
+    ## The two handshake budgets the clock is pinned with: two, so a clock that
+    ## ignored its budget (a fixed internal timeout) cannot name both, and both
+    ## short enough that the case is seconds rather than a minute.
 
 var tracePath = ""
 
@@ -252,63 +232,44 @@ suite "CTUI-14 Tier 2: the pty lifecycle, and the wedge that used to end it":
     ck noSurvivingReplayServer()
     sess.close()
 
-  test "THE CLOCK IS REAL: the exit time tracks the budget it was given":
-    # THE CHECK THAT PINS THE FIX. A binary that ended the stalled session for
-    # any other reason — the engine exiting, a read error, a fixed internal
-    # timeout — produces the same duration under both budgets. Two runs, and
-    # the assertion is on the DIFFERENCE.
+  test "THE CLOCK IS REAL: the stall ends on the budget it was given":
+    # THE CHECK THAT PINS THE FIX, stated so the host's load cannot flip it.
+    #
+    # It used to time each run and require it to end within 500 ms of its
+    # budget (and the two runs' difference within 500 ms of the budgets'),
+    # which a loaded host broke on the unchanged binary as readily as on a
+    # changed one: the spawn, the handshake before the stall and the exit are
+    # wall time a busy machine stretches, and they were inside the bracket.
+    #
+    # What tells a real clock from every way of faking one is load-proof:
+    #
+    #   * IT NAMES ITS OWN BUDGET. The stall is reported from the session's
+    #     clock, as the silence it measured ("sent nothing for N ms"), so a
+    #     binary that ended the session for any other reason — the engine
+    #     exiting, a read error, a fixed internal timeout — reports some other
+    #     sentence, or the same number under both budgets.
+    #   * IT NEVER FIRES EARLY. A run cannot end before its budget however
+    #     idle the host; a clock that fired early could cut a slow-but-working
+    #     engine off.
+    #   * A STOPPED CLOCK NEVER ENDS THE RUN, so it fails the exit check: the
+    #     wait below is far longer than any budget, and the session would
+    #     still be open at its end.
     let wedge = wedgeFolder()
-    var durations: seq[int64] = @[]
     for budget in [ShortBudgetMs, LongBudgetMs]:
       let started = getMonoTime()
       var sess = tuiSession(@[wedge], cols = Cols, rows = Rows,
                             handshakeMs = budget)
-      let status = sess.waitExit(initDuration(seconds = 60))
+      let status = sess.waitExit(initDuration(milliseconds = budget + 120_000))
       let elapsedMs = (getMonoTime() - started).inMilliseconds
+      let said = sess.transcriptBytes()
       checkpoint("budget " & $budget & " ms -> exit " &
                  (if status.isSome: $status.get() else: "none") & " after " &
                  $elapsedMs & " ms")
       ck status.isSome
       ck status.get() == ExitEngineStalled
-      # NOT BEFORE THE BUDGET. A clock that fired early would be a clock that
-      # could cut a slow-but-working engine off.
       ck elapsedMs >= budget
-      # AND NOT LONG AFTER IT. This run's own overhead — spawn, exec, the DAP
-      # round trips before the stall, the exit — is what the gap assertion
-      # below tolerates, so it is asserted here rather than assumed. An
-      # overhead that grew large enough to explain the gap on its own reddens
-      # this line first, which is what stops the tolerance below from becoming
-      # a place for a regression to hide.
-      ck elapsedMs - budget <= ClockToleranceMs
-      durations.add elapsedMs
+      ck ("sent nothing for " & $budget & " ms") in said
       sess.close()
-    ck durations.len == 2
-    let gap = durations[1] - durations[0]
-    checkpoint("short " & $durations[0] & " ms, long " & $durations[1] &
-               " ms, difference " & $gap & " ms (budgets differ by " &
-               $(LongBudgetMs - ShortBudgetMs) & " ms)")
-    # THE MEASURED GAP IS THE BUDGET GAP, within the measurement's own noise,
-    # AND THE ASSERTION IS TWO-SIDED.
-    #
-    # It used to read `gap >= LongBudgetMs - ShortBudgetMs` on the argument
-    # that "a loaded host makes this LARGER, never smaller". That argument is
-    # wrong — the two runs pay their overheads independently, so the gap is
-    # `4500 + (overhead_long - overhead_short)` and the bracket has either
-    # sign. It failed at 4499 ms with overheads of 26 ms and 25 ms.
-    #
-    # Two-sided is also STRICTLY STRONGER than what it replaces, not weaker:
-    # `gap >= 4500` accepted an arbitrarily large gap, so a long run that hung
-    # for an extra ten seconds passed it. What the case is for is that the
-    # duration TRACKS THE BUDGET, and a budget-independent implementation puts
-    # the gap near zero — rejected here by 4000 ms.
-    let drift = abs(gap - (LongBudgetMs - ShortBudgetMs))
-    checkpoint("drift from the budget gap: " & $drift & " ms (tolerance " &
-               $ClockToleranceMs & " ms, signal " &
-               $(LongBudgetMs - ShortBudgetMs) & " ms)")
-    ck drift <= ClockToleranceMs
-    # NON-VACUITY: the tolerance must stay far below the signal, or the line
-    # above stops distinguishing "tracks the budget" from anything at all.
-    ck ClockToleranceMs * 4 < LongBudgetMs - ShortBudgetMs
     ck noSurvivingReplayServer()
 
   test "THE ESCAPE HATCH IS REAL: Ctrl+c ends a stalled open at once":

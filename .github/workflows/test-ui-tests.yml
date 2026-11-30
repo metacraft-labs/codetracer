@@ -111,8 +111,8 @@ jobs:
             # `/agents` inputs in flake.nix (7ab073a22), so `=dev` cloned a different tree than the
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
-            codetracer-visual-replay=360a8131ec9fc81d0ebd1cdbd1743238218346af
-            codetracer-native-backend=367e7164f43453513681807eeadb8797b6d5bcde
+            codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
+            codetracer-native-backend=7411b00bc0dff57b359e60bce9d71e03df83d815
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their
@@ -125,14 +125,14 @@ jobs:
             # The HCR flame scenarios' demo, and reprobuild (repro.lock's pin) for the
             # HCR coordinator driver, the patchable-profile emitter and the in-target
             # agent the patchable Godot links.
-            codetracer-flame-demo=220d7abd236c610b69f2d3900a0c0d2eae884416
+            codetracer-flame-demo=27425eebeb9ac79708cbde7a38c054f74b0c415f
             # codetracer-visual-replay's config.nims puts both on its --path
             # (ct_gfx_player's build); snapshot-codecs at visual-replay's
             # repro.lock pin, image-diff at codetracer's.
             codetracer-snapshot-codecs=3e503da83b73e805f30096d4baa45c18d138f6d3
             codetracer-image-diff=982e669585a150ede87973db281df63188459328
-            reprobuild=37a109c4e1cf650e6eb79b11d9fadf6e49e64614
-            runquota=83d89e581d01c96eadb157bee48cecab6aba1866
+            reprobuild=cae68bb54963962d85d3a07c75e6579b68f5540b
+            runquota=b07b355d4fee99a2cf260fb98da94f88e124c06d
 
       - name: Stage codetracer-trace-format into libs/
         # The nix flake build below overrides the codetracer-trace-format input
@@ -258,6 +258,8 @@ jobs:
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           # From the test lock, ci/test/siblings/repro.lock: the scenario lane builds
           # its runner and backend from these (ci/test/scenarios.sh).
+          # The scenario runner and its Playwright arm, for "The packaged app
+          # draws its panes with the WebAssembly core".
           test-siblings: DemoVideoScript,DemoVideoScript-Playwright
 
       # NOTE: codetracer-trace-format, codetracer-trace-format-nim,
@@ -618,6 +620,26 @@ jobs:
       # Electron. Every one of those surfaced -- when it surfaced at all -- as
       # a suite-wide timeout an hour into the run, or as a user report weeks
       # after release. See ci/test/css-contrast-guards.sh.
+      - name: The packaged app draws its panes with the WebAssembly core
+        # The shipped default, in real Electron: the nix-built ct (result/)
+        # opens a recording made ahead of time, and its WebAssembly core must
+        # boot in the renderer and place Variables, Call Trace and Event Log.
+        # Every other WebAssembly check builds its own core, so a core linked
+        # by a different emscripten (build-once's hermetic 4.0.21) refused
+        # Electron's renderer, left every pane empty, and passed CI. After the
+        # JS recorder's build: the recording is materialized with it
+        # (scripts/materialize-recording.sh).
+        if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.outcome == 'success' }}
+        run: |
+          nix develop .#devShells.x86_64-linux.default --command bash -c '
+            set -e
+            just scenario-build dvs stage playwright
+            . scripts/lib/own-xvfb.sh
+            trap own_xvfb_stop EXIT
+            own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp
+            CT_BIN="$PWD/result/bin/ct" bash ci/test/scenarios.sh run electron \
+              src/tests/scenarios/wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml'
+
       - name: Stylesheet guards (footer visibility + contrast, build panel contrast)
         run: ./ci/test/css-contrast-guards.sh
         env:
@@ -628,6 +650,17 @@ jobs:
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
           CODETRACER_DB_TESTS_ONLY: "1"
+
+      # The same spec in the web build, served by `ct host` and opened in a
+      # browser: the WebAssembly panes are the web front-end's too, and this
+      # is the one check that the pane host draws them there.
+      - name: The WebAssembly panes draw in the web build, in a browser
+        if: ${{ !cancelled() && matrix.platform == 'nixos' }}
+        run: ./ci/test/ui-tests-db.sh tests/wasm-panes/wasm_panes_draw_the_panes.spec.ts -g "draw Call Trace"
+        env:
+          CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
+          CODETRACER_DB_TESTS_ONLY: "1"
+          CODETRACER_TEST_IN_BROWSER: "1"
 
       # Named separately from the suite above, which already contains it, so a
       # regression here is attributable from the job list without reading a
@@ -653,7 +686,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/../codetracer-engine-godot/bin/godot.linuxbsd.template_debug.x86_64.hcrgpu
-          key: hcr-godot-c2b72fd205bcb509cca8513a2627ae18d9809562-reprobuild-37a109c4e1cf650e6eb79b11d9fadf6e49e64614-vulkan-hcrgpu
+          key: hcr-godot-c2b72fd205bcb509cca8513a2627ae18d9809562-reprobuild-cae68bb54963962d85d3a07c75e6579b68f5540b-vulkan-hcrgpu
 
       - name: The HCR flame demo for the desktop scenario lane
         id: hcr-flame
@@ -688,7 +721,7 @@ jobs:
 
       - name: Upload the failed scenario runs (desktop)
         if: ${{ failure() && matrix.platform == 'nixos' }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b2dd47d345794d53966102b7ee151e46f7d52daf
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@61aa3edc428a77f15bd4fdb58c14f7cb5c7b469e
         with:
           build-dir: build
           name: scenario-runs-electron
@@ -712,7 +745,7 @@ jobs:
 
       - name: Upload the failed scenario runs (desktop, Monaco)
         if: ${{ failure() && matrix.platform == 'nixos' }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b2dd47d345794d53966102b7ee151e46f7d52daf
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@61aa3edc428a77f15bd4fdb58c14f7cb5c7b469e
         with:
           build-dir: build
           name: scenario-runs-electron-monaco
@@ -735,7 +768,7 @@ jobs:
 
       - name: Upload the failed scenario runs (Firefox)
         if: ${{ failure() && matrix.platform == 'nixos' && steps.scenarios-firefox.outcome == 'failure' }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b2dd47d345794d53966102b7ee151e46f7d52daf
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@61aa3edc428a77f15bd4fdb58c14f7cb5c7b469e
         with:
           build-dir: build
           name: scenario-runs-firefox

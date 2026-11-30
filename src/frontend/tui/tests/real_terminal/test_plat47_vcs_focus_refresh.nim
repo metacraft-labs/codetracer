@@ -27,8 +27,8 @@
 ##     Against a binary without the focus trigger the second file appears only
 ##     at the next interval, ~5 s after the first, and the case fails on that
 ##     budget;
-##   * neither report is a key: the debugger's status (`tick: …` and the
-##     run state on the top bar) is what it was before them;
+##   * neither report is a key: the debugger's position (the status line's
+##     location, `…:<line>#<ticks>`) is what it was before them;
 ##   * A SIGNAL GIVES THE MODE BACK TOO. A binary killed by `SIGTERM` exits
 ##     through `nim-termctl`'s async-signal-safe restore, not through
 ##     `TerminalDriver.stop`, and still writes `CSI ? 1004 l` after its last
@@ -65,6 +65,7 @@ import term_assert
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
@@ -109,13 +110,19 @@ proc waitFor(sess: var TuiTestSession; needle: string;
     result)
 
 proc statusOf(screen: string): string =
-  ## The top bar's debugger status — `tick: <n> [<state>]` — which any key a
-  ## focus report were mistaken for (a step, a continue) would move.
+  ## The debugger's position — the status line's location, `…:<line>#<ticks>`
+  ## — which any key a focus report were mistaken for (a step, a continue)
+  ## would move. "" when the screen shows none.
   let lines = screen.splitLines()
   if lines.len == 0:
     return ""
-  let at = lines[0].find("tick:")
-  if at < 0: "" else: strutils.strip(lines[0][at .. ^1])
+  let row = lines[min(lines.high, Rows - 1)]
+  let tick = locationTick(row)
+  if tick < 0: return ""
+  let hash = row.rfind('#')
+  var start = hash
+  while start > 0 and row[start - 1] notin Whitespace: dec start
+  strutils.strip(row[start ..< row.len])
 
 proc fixtureRepo(): string =
   result = createTempDir("plat47-vcs-focus-tui-", "") / "repo"

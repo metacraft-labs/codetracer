@@ -52,6 +52,7 @@ import ../viewmodel/store/replay_data_store
 from ../viewmodel/viewmodels/editor_vm import
   EditorVM, createEditorVM
 import ./editor_points
+import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
 # The developer setting `sharedEditor`: the source editor is the shared
@@ -2319,8 +2320,13 @@ proc createSourceEditorIn(self: EditorViewComponent; host: JsObject;
         proc(): tuple[kind, uri: string] = lspDocumentOf(editorId),
         proc(path: string; line, column: int) =
           discard data.openLocation(cstring(path), line, column))
-    return cast[MonacoEditor](facadeOf(ed))
-  createMonacoEditorIn(host, options)
+    result = cast[MonacoEditor](facadeOf(ed))
+  else:
+    result = createMonacoEditorIn(host, options)
+  if self.editorView == ViewSource and not self.isExpansion:
+    # Soft wrap at the file's mode (`ui/word_wrap`: the configured default,
+    # or the file's toggle).
+    applyWordWrapToEditor(self.data, result.toJs, $self.path)
 
 proc updateMonacoGutterWidth(editor: MonacoEditor, fontSize: int) =
   let options = cast[MonacoEditorOptions](editor.getOptions())

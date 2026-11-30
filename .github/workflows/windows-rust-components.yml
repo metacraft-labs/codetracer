@@ -104,7 +104,7 @@ jobs:
           workspace-directory: wr3-${{ github.run_id }}-${{ github.run_attempt }}
           sibling-strategy: repro-lock
           # Built from the reprobuild revision repro.lock pins, not a release.
-          # The pinned repro.nim (37a109c4e, v0.2.36) calls `nim.c(...,
+          # The pinned repro.nim (0dfd6a0fe, after v0.2.38) calls `nim.c(...,
           # binary = ..., noNimblePath = ...)`; when the source build was
           # adopted (at 2f7cb5db5) no published Windows release had that API:
           # v0.2.28 stopped the provider compile with "unknown named
@@ -115,7 +115,11 @@ jobs:
           # equal to repro.lock's reprobuild revision; a release published
           # from it or later can replace the source build.
           repro-from-source: true
-          repro-build-pin: 37a109c4e1cf650e6eb79b11d9fadf6e49e64614
+          repro-build-pin: 0dfd6a0fe344f337c3a97ed8ea996d089167bdf2
+          # Ignored while repro-from-source is true (setup-reprobuild skips the
+          # release install). It names the newest PUBLISHED release, v0.2.36:
+          # v0.2.37 and v0.2.38 are tags with no release, so naming one would
+          # fail the moment repro-from-source is turned off.
           repro-version: v0.2.36
           gh-token: ${{ steps.ci_token.outputs.token }}
           # THIS LIST HOLDS ONLY WHAT THE LOCK PATH WILL NOT CLONE. `repro develop

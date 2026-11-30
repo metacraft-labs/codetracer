@@ -53,12 +53,17 @@ when defined(js):
   import ./list_scrubber_dom
   # PLAT-70 Part I (Horizontal-Overflow.md §5.5.5): the rows fit or scroll,
   # and fitted rows are table cells (Part B's cut, hover, detail and copy).
-  from ./table_fit_dom import attachCallTraceFit, CalleeAttribute
+  from ./table_fit_dom import attachCallTraceFit
+  from ./table_fit_plan import CalleeAttribute
   from ./table_overflow_dom import attachTableOverflow
   from ../viewmodels/table_overflow import CallTraceTablePane
 
 import ../store/types
 import ./row_links
+when not defined(js):
+  # A native renderer's fit and table cells (`attachNativeLayoutPass` below).
+  import ./table_fit_native
+  import ./table_overflow_native
 import ../backend/backend_service
 import ../viewmodels/calltrace_vm
 import ../viewport   # `withRows` / `withCols`
@@ -199,6 +204,76 @@ func callGuideSegments*(depths: openArray[int]; pitch: float;
       result.add (x, startY, x, endY)
     if i < depths.high:
       result.add (x, bottomY, xOf(depths[i + 1]), bottomY)
+
+func callGuideExtent*(depths: openArray[int]; pitch: float;
+                      anchor: CallGuideAnchor): tuple[width, height: float] =
+  ## The guide layer's size: as wide as the deepest row's guide needs (a
+  ## hard-coded wide value inflates the scroll container horizontally) and as
+  ## tall as the rows.
+  var maxDepth = 0
+  for d in depths: maxDepth = max(maxDepth, d)
+  (anchor.originX + float(maxDepth) * CallDepthIndentPx + 16.0,
+   max(float(depths.len) * pitch, 1.0))
+
+proc currentCallTracker*(vm: CalltraceVM): proc(): int =
+  ## The scrubber's "now" mark: the call the debugger is in, as a row of the
+  ## whole trace, or -1 when the held section cannot say. Every front-end's
+  ## scrubber asks it (the browser's `list_scrubber_dom`, a native
+  ## renderer's `list_scrubber_native`).
+  ##
+  ## Only a section that reaches PAST "now" can say which call "now" is in:
+  ## one that ends before it would name its own last call. A section that
+  ## cannot say keeps the last answer while the debugger has not moved.
+  var lastCurrent = -1
+  var lastTicks = high(uint64)
+  result = proc(): int =
+    let ticks = vm.store.debugger.val.rrTicks
+    let held = vm.store.calltrace.lines.val
+    let at = currentCallOf(held, ticks, @[])
+    var coversAfter = false
+    for l in held:
+      if l.rrTicks > ticks:
+        coversAfter = true
+        break
+    if at.isSome and coversAfter:
+      lastCurrent = int(at.get)
+      lastTicks = ticks
+    elif ticks != lastTicks:
+      lastCurrent = -1
+    lastCurrent
+
+proc attachNativeCallGuides[R, N](r: R; linesContainer: N; vm: CalltraceVM) =
+  ## The guide layer for a native renderer whose host draws an inline `<svg>`
+  ## built element by element (it says so with `drawsInlineSvg`, e.g.
+  ## `zgui_view_support`): the same `svg#svg-content-0.calltrace-svg-line` of
+  ## `<line>`s the browser's `decorateCalltracePanel` appends to
+  ## `.calltrace-lines`, from the same geometry, redrawn from the rows and the
+  ## row advance. The toggle anchor is the stylesheet's default: a native view
+  ## has no browser measurement of it.
+  mixin createElement, setAttribute, appendChild, clearChildren
+  let svg = r.createElement("svg")
+  r.setAttribute(svg, "id", "svg-content-0")
+  r.setAttribute(svg, "class", "calltrace-svg-line")
+  r.appendChild(linesContainer, svg)
+  createRenderEffect proc() =
+    let lines = vm.store.calltrace.lines.val
+    let pitch = vm.rowHeightPx.val
+    let a = defaultCallGuideAnchor(pitch)
+    var depths = newSeq[int](lines.len)
+    for i, line in lines: depths[i] = line.depth
+    let (width, height) = callGuideExtent(depths, pitch, a)
+    r.clearChildren(svg)
+    r.setAttribute(svg, "width", $width)
+    r.setAttribute(svg, "height", $height)
+    r.setAttribute(svg, "viewBox", "0 0 " & $width & " " & $height)
+    for seg in callGuideSegments(depths, pitch, a):
+      let line = r.createElement("line")
+      r.setAttribute(line, "x1", $seg.x1)
+      r.setAttribute(line, "y1", $seg.y1)
+      r.setAttribute(line, "x2", $seg.x2)
+      r.setAttribute(line, "y2", $seg.y2)
+      r.setAttribute(line, "stroke-width", "0.5")
+      r.appendChild(svg, line)
 
 when defined(js):
   proc createSvgElement(tag: cstring): isonim_dom.Element {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
@@ -507,28 +582,10 @@ when defined(js):
     # PLAT-51: THE SCROLLBAR IS A SCRUBBER over the WHOLE trace
     # (Scrollbar-Scrubbers.md): a click on its track jumps the view there, the
     # thumb drags it, a tick marks the debugger's call.
-    var lastCurrent = -1
-    var lastTicks = high(uint64)
     discard attachListScrubber(
       cast[JsObject](scrollContainer), cast[JsObject](panel),
       total = proc(): int = int(vm.store.calltrace.totalCallsCount.val),
-      current = proc(): int =
-        let ticks = vm.store.debugger.val.rrTicks
-        let held = vm.store.calltrace.lines.val
-        let at = currentCallOf(held, ticks, @[])
-        var coversAfter = false
-        for l in held:
-          if l.rrTicks > ticks:
-            coversAfter = true
-            break
-        # Only a section that reaches PAST "now" can say which call "now" is
-        # in: one that ends before it would name its own last call.
-        if at.isSome and coversAfter:
-          lastCurrent = int(at.get)
-          lastTicks = ticks
-        elif ticks != lastTicks:
-          lastCurrent = -1
-        lastCurrent,
+      current = currentCallTracker(vm),
       rowHeight = proc(): float =
         let h = measureCallRowPitch(linesContainer)
         if h > 0.0: h else: vm.rowHeightPx.val,
@@ -948,14 +1005,40 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
       decorateCalltraceFrame(r, formEl, inputEl, scrollContainer,
                              linesContainer, vm)
   when not defined(js):
+    # A native renderer whose host draws an inline SVG built element by element
+    # gets the browser's guide layer (`attachNativeCallGuides`).
+    mixin drawsInlineSvg
+    when compiles(drawsInlineSvg(r)):
+      attachNativeCallGuides(r, linesContainer, vm)
     # A native renderer whose host draws the scrubber the browser draws
-    # (`views/list_scrubber_native`, e.g. `zgui_view_support`). The browser's
-    # current-call tracking stays its own; a native view opens at the stop.
+    # (`views/list_scrubber_native`, e.g. `zgui_view_support`), with the
+    # browser's "now" mark (`currentCallTracker`).
     mixin attachNativeListScrubber
     when compiles(attachNativeListScrubber(r, scrollContainer, panel,
         proc(): int = 0, proc(): int = 0, proc(): float = 1.0, "")):
       attachNativeListScrubber(r, scrollContainer, panel,
         proc(): int = int(vm.store.calltrace.totalCallsCount.val),
-        proc(): int = -1,
+        currentCallTracker(vm),
         proc(): float = vm.rowHeightPx.val, "calltrace")
+    # A native renderer whose host runs a pass after each layout and answers
+    # for its layout and its pointer (`views/table_fit_native`,
+    # `views/table_overflow_native`, e.g. `zgui_view_support`): the
+    # browser's fit (`table_fit_dom.attachCallTraceFit`), its row advance
+    # (`remeasureCallRows`) and its table cells
+    # (`table_overflow_dom.attachTableOverflow`).
+    mixin attachNativeLayoutPass
+    when compiles(attachNativeLayoutPass(r, panel, proc() = discard)) and
+        compiles(fitNativeCallTrace(r, scrollContainer, linesContainer)) and
+        compiles(attachNativeTableOverflow(r, panel, CallTraceTablePane)):
+      let scroller = scrollContainer
+      let lines = linesContainer
+      attachNativeLayoutPass(r, panel, proc() =
+        discard fitNativeCallTrace(r, scroller, lines)
+        let pitch = measureNativeRowAdvance(r, lines)
+        if pitch > 0.0:
+          vm.setRowHeightPx(pitch))
+      # The call boxes are table cells (`table_overflow_dom` in the
+      # browser): cut, hovered, their `…` pressed, a detail under the row.
+      discard attachNativeTableOverflow(r, panel, CallTraceTablePane,
+                                        rowClass = "calltrace-call-line")
   panel

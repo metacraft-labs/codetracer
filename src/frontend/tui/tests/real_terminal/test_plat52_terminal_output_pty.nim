@@ -28,6 +28,7 @@ import nim_libvterm
 import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../app/theme/colour_math
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -131,17 +132,9 @@ proc composite(colour, ground: string; opacity: float): string =
   hexOf((ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)))
 
 proc tick(sess: var TuiTestSession): int =
-  ## The debugger's tick, as the top bar says it (`tick: 1,168 / …`).
-  let line = sess.snap().text(0)
-  let at = line.find("tick: ")
-  if at < 0:
-    return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(sess.snap().text(Rows - 1))
 
 proc waitTickChange(sess: var TuiTestSession; from0: int;
                     timeoutMs = 60000): int =

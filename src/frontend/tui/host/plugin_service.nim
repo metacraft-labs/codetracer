@@ -51,7 +51,7 @@ proc service*(p: SessionPlugins): PluginsService =
       p.control(words),
     statusText: proc(): string = p.statusText(),
     takeNote: proc(): string = p.takeNote(),
-    observeEscape: proc(): bool = p.sup.observeEscape(),
+    observeEscape: proc(arrivedMs: int64): bool = p.sup.observeEscape(arrivedMs),
     busy: proc(): bool = p.sup.busy,
     layerLabel: proc(): string = p.sup.topLayerLabel,
     routeLayerKey: proc(key: string): PluginRoute =

@@ -41,7 +41,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(repo, "node_modules", "monaco-e
 
 // The Monaco language ids the terminal tokenises with. `javascript` extends
 // `typescript`, so both files are staged.
-const LANGUAGES = ["python", "rust", "cpp", "go", "typescript", "javascript", "java", "ruby", "shell", "yaml"];
+const LANGUAGES = ["python", "rust", "cpp", "go", "typescript", "javascript", "java", "ruby", "shell", "yaml", "markdown", "ini"];
 
 // Stage each module as `.mjs` in a scratch directory, with the one import a
 // language file makes of the editor API replaced by the only member its

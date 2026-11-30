@@ -39,6 +39,12 @@ pub trait ReplaySession: std::fmt::Debug {
     fn load_events(&mut self) -> Result<Events, Box<dyn Error>>;
     fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>>;
 
+    /// The flag a DAP `pause` sets while a move runs (`None` between moves).
+    /// An engine whose moves traverse the recording checks it at its
+    /// cancellation points and stops where it got to; one that does not
+    /// keeps the default and runs every move to its end.
+    fn set_move_cancel(&mut self, _cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) {}
+
     /// Whether this engine implements native instruction into/over motions
     /// in both directions. Source-only recordings retain their line fallback.
     fn supports_instruction_stepping(&mut self) -> bool {

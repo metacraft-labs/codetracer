@@ -152,7 +152,8 @@ block:
         i += 1
 
 # >>> repro:project:codeTracer:repro-paths-bootstrap >>>
-when withDir(thisDir(), system.fileExists("repro.paths")):
+when not defined(reproProviderMode) and not defined(reproInterfaceMode) and
+    withDir(thisDir(), system.fileExists("repro.paths")):
   include "repro.paths"
 # <<< repro:project:codeTracer:repro-paths-bootstrap <<<
 

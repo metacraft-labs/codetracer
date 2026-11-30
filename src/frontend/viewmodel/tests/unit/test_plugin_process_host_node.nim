@@ -182,11 +182,11 @@ type Rig = object
 var rigCount = 0
 
 proc newRig(flameMode = "normal"; extensions = true;
-            removeExecutable = false): Rig =
+            removeExecutable = false; manifest = ""): Rig =
   inc rigCount
   let root = scratchRoot() / ("node-rig-" & $getCurrentProcessId() & "-" & $rigCount)
   createDir(root)
-  result.dir = installPackage(root)
+  result.dir = installPackage(root, manifest)
   if removeExecutable:
     removeFile(result.dir / "bin" / "acme-tools-plugins")
   result.mock = newMockBackendService(autoRespond = true)
@@ -584,6 +584,35 @@ proc main() {.async.} =
     ck link.exit == esSignalled and link.exitCode == int(SIGKILL),
       "SIGKILL to the group ends it: " & link.describeExit
     link.closeAll()
+
+  if section("late-read", "§11.7.4: a key acknowledged in time is no strike when Node reads it late"):
+    # The event loop is blocked right after the key is routed (a long
+    # synchronous task in the main process). The plugin acknowledges at once,
+    # but Node delivers the bytes only in an I/O phase, and after a block its
+    # next turn runs the expired TIMERS FIRST: the poll the pump timer makes
+    # finds nothing although the acknowledgement is in the pipe. A deadline
+    # judged by the clock struck the plugin there; it may expire only after a
+    # read turn past the deadline (`ProcessLink.readTurn`).
+    var doc = packageManifest()
+    doc["plugins"][1]["capturesWindowInput"] = %*{"reason": "a layer for the key"}
+    var r = newRig("slow-ack", manifest = $doc)
+    r.sup.configure("acme-tools.flame", true, %*{"mode": "slow-ack", "ackDelayMs": 0})
+    r.both()
+    ck await r.sup.waitUntil("layer pushed", proc(): bool =
+      r.active("acme-tools.flame") and r.sup.slot("acme-tools.flame").layers.len == 1),
+      "the layer is up"
+    r.sup.inputDeadlineMs = 500   # the spec's: the subject
+    let route = r.sup.resolveLayerKey("j", "")
+    ck route.found, "the layer takes `j`"
+    discard r.sup.routeKey(route, "j")
+    let until = monotonicMs() + 1_500
+    while monotonicMs() < until: discard   # the blocked event loop
+    ck await r.sup.waitUntil("acked", proc(): bool =
+      r.sup.slot("acme-tools.flame").ackSamples.len == 1), "the acknowledgement is read"
+    ck r.sup.slot("acme-tools.flame").strikes.len == 0,
+      "no strike: " & $r.sup.slot("acme-tools.flame").strikes.len
+    ck not r.sup.slot("acme-tools.flame").suspect, "not suspect"
+    await r.sup.shutdownAndWait()
 
   if section("main-ends", "the main process ends: its plugin processes end with it"):
     # A plugin STUCK in a handler: one that would still read its stdin exits

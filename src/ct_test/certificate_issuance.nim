@@ -898,7 +898,11 @@ proc recordUnitResult(run: var AttestedRun; target: string;
   ## its tests entry, one per unit by exact name, and reports each from that
   ## process's exit code (``nim_tests_entry.runThroughEntry``). That is the
   ## exit-code gap above at the granularity of one test: the tests entry
-  ## exits 0 for a test that called ``skip``, so such a test reads as passed.
+  ## exits 0 for a test that called ``skip``. A binary built with the
+  ## codetracer Nim fork's ``std/unittest`` also writes the test's result
+  ## file, and a skip it records there finishes ``tsSkipped``; for a binary
+  ## that writes none (nim-entrypoints' ``testCase``, reprobuild's
+  ## ``ct_test_unittest_parallel``) a skipped test still reads as passed.
   ## The tests it found only by reading the source are refused before
   ## dispatch (``contracts.NotRunnableTag``), so they claim nothing.
   ##

@@ -6,6 +6,7 @@ import discovery
 import nim_lexer
 import run_orchestration
 import frameworks/nim_unittest
+import frameworks/nim_tests_entry
 
 proc fixtureRoot(): string =
   getCurrentDir() / "src/ct_test/fixtures/nim_unittest_project"
@@ -118,18 +119,21 @@ suite "ct-test M2 Nim unittest provider":
       "tests/test_sample.nim"
     check catalog.itemBySelector("more::second file case").file ==
       "tests/test_more.nim"
-    # 9 in test_sample.nim + 2 in test_more.nim + 6 in
-    # test_lexical_edge_cases.nim (1 suite + 5 cases, matching what
+    # These are plain std/unittest sources. Built with the dev shell's `nim`,
+    # the codetracer fork, each binary answers the tests entry, so the items
+    # are the test cases the binaries list (a suite is not something the
+    # entry runs, so no suite items): 6 in test_sample.nim + 1 in
+    # test_more.nim + 5 in test_lexical_edge_cases.nim (matching what
     # `nim c -r` on that fixture actually reports).
-    check catalog.items.len == 17
+    check catalog.items.len == 12
+    check catalog.items.allIt(it.kind == tikCase and
+      TestsEntryTag in it.tags and NotRunnableTag notin it.tags)
     check catalog.validateCatalog.valid
-    # These are plain std/unittest sources, so every test was found by the
-    # lexical scan only: the run must refuse each one before dispatch, as it
-    # did when the provider declared it could run nothing.
+    # Each is run by its listed name, so each unit is runnable.
     let units = enumerateRunUnits(response, registry)
-    check units.len == 17
+    check units.len == 12
     for unit in units:
-      check not isRunnableUnit(registry, unit)
+      check isRunnableUnit(registry, unit)
 
   test "CLI JSON for real Nim fixture uses nim-unittest provider":
     let binary = getTempDir() / ("ct-test-m2-cli-" & $getCurrentProcessId())
@@ -159,7 +163,9 @@ suite "ct-test M2 Nim unittest provider":
     check node["catalogs"].len == 1
     check node["catalogs"][0]["schemaVersion"].getInt == 1
     check node["catalogs"][0]["provider"]["id"].getStr == "nim-unittest"
-    check node["catalogs"][0]["items"].len == 9
+    # The six test cases the built binary lists (the three suites the
+    # lexical scan also reports are not run by the tests entry).
+    check node["catalogs"][0]["items"].len == 6
     check node["catalogs"][0]["items"][0]["file"].getStr ==
       "tests/test_sample.nim"
     check "m1-fake" notin output

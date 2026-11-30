@@ -498,12 +498,14 @@ jobs:
           else
             if [ -f "${GITHUB_WORKSPACE}/repro.lock" ]; then
               # One `deps` entry per `{ ... }`; take the one named exactly
-              # "codetracer" and its 40-hex revision.
+              # "codetracer" and its 40-hex revision. The array runs from its
+              # `deps = [` line to its closing `]`: one line in an old lock,
+              # one record per line in reprobuild 39e6f6bb0's layout.
               while IFS= read -r entry; do
                 if [[ "${entry}" =~ name\ =\ \"codetracer\" ]] && [[ "${entry}" =~ revision\ =\ \"([0-9a-f]{40})\" ]]; then
                   rev="${BASH_REMATCH[1]}"
                 fi
-              done < <(grep '^deps' "${GITHUB_WORKSPACE}/repro.lock" | tr '{' '\n')
+              done < <(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "${GITHUB_WORKSPACE}/repro.lock" | tr '{' '\n')
               [ -z "${rev}" ] || source="${SELF}'s committed repro.lock"
             fi
             if [ -z "${rev}" ] && [ -n "${INPUT_REV}" ]; then

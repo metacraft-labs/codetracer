@@ -36,6 +36,10 @@ type
     mnemonic*: string
       ## A folder's access key, one letter (`Alt+<letter>` opens it,
       ## CUA-Keymap.md §3.8), drawn underlined; "" for none.
+    checkable*: bool
+      ## A toggle item: drawn with a check before its label, `role` and
+      ## `aria-checked` set (View > Word Wrap).
+    checked*: bool
     children*: seq[MenuNodeRecord]
 
   MenuSearchResultRecord* = object
@@ -311,6 +315,14 @@ proc renderMenuShell*[R, N](
                           # twice per click, so a toggle (View > Notifications)
                           # opened and closed again
                           # (menu_item_click_runs_once_test.nim).
+                          if node.checkable:
+                            span(class = (if node.checked:
+                                            "ct-menu-item-check ct-menu-item-checked"
+                                          else: "ct-menu-item-check"),
+                                 role = "menuitemcheckbox",
+                                 `aria-checked` = (if node.checked: "true"
+                                                   else: "false")):
+                              text (if node.checked: "\u2713" else: "")
                           span(class = "ct-menu-item-label"):
                             text node.name
                           if node.shortcut.len > 0:
@@ -360,6 +372,14 @@ proc renderMenuShell*[R, N](
                           # twice per click, so a toggle (View > Notifications)
                           # opened and closed again
                           # (menu_item_click_runs_once_test.nim).
+                          if node.checkable:
+                            span(class = (if node.checked:
+                                            "ct-menu-item-check ct-menu-item-checked"
+                                          else: "ct-menu-item-check"),
+                                 role = "menuitemcheckbox",
+                                 `aria-checked` = (if node.checked: "true"
+                                                   else: "false")):
+                              text (if node.checked: "\u2713" else: "")
                           span(class = "ct-menu-item-label"):
                             text node.name
                           if node.shortcut.len > 0:

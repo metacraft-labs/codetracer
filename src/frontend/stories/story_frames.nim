@@ -207,7 +207,9 @@ proc createGoldenStack[R, N](r: R; f: var DefaultDebugFrame[N]; tabsData: seq[La
     r.setAttribute(tab, "title", t.title)
     let title = el(r, tab, "span", class = "lm_title")
     text(r, title, t.title)
-    discard el(r, tab, "div", class = "lm_close_tab")
+    # The pin, then the close, as the app draws every tab (`injectPinButton`).
+    r.setAttribute(el(r, tab, "div", class = "lm_pin_tab"), "title", "Pin to the sidebar")
+    r.setAttribute(el(r, tab, "div", class = "lm_close_tab"), "title", "Close panel")
   let buttons = el(r, tabs, "div", class = "layout-buttons-container")
   r.setAttribute(buttons, "tabindex", "0")
   let dropdown = el(r, buttons, "div", id = "layout-dropdown-toggle", class = "layout-dropdown hidden")
@@ -376,7 +378,7 @@ proc appendDefaultDebugLayout[R, N](r: R; f: var DefaultDebugFrame[N]; shellRoot
   let rightTopRightTabs = @[("CALLTRACE", "calltrace"), ("AGENT ACTIVITY", "agent-activity")] &
     variant.rightTopRightExtraTabs
   let sidebarTabs = if variant.sidebarTabs.len > 0: variant.sidebarTabs
-                    else: @[("FILESYSTEM", "filesystem")]
+                    else: @[("FILES", "filesystem"), ("VCS", "vcs"), ("TESTS", "test-results")]
   let panels = [
     (leftColumn, "sidebar", sidebarTabs, "", ""),
     (editorParent, "editor", @[("src/shield.nr", "editor")], "", ""),
@@ -431,8 +433,8 @@ proc syncDefaultLayoutGeometry*[R, N](r: R; f: DefaultDebugFrame[N];
   let width = rootWidth
   let height = rootHeight
   setBox(r, f.layout, width, height)
-  let leftWidth = max(120.0, round(width * 0.133))
-  let editorWidth = max(240.0, round(width * 0.332))
+  let leftWidth = max(120.0, round(width * 0.2))
+  let editorWidth = max(240.0, round(width * 0.25))
   let rightWidth = max(240.0, width - leftWidth - editorWidth - splitterSize * 2)
   let rightTopHeight = round((height - splitterSize) / 2)
   let rightBottomHeight = height - rightTopHeight - splitterSize

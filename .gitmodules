@@ -121,3 +121,6 @@
 	path = libs/nim-cli-spec
 	url = https://github.com/metacraft-labs/nim-cli-spec
 	branch = agents
+[submodule "libs/tree-sitter-toml"]
+	path = libs/tree-sitter-toml
+	url = https://github.com/tree-sitter-grammars/tree-sitter-toml.git

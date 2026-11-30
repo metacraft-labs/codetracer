@@ -96,10 +96,10 @@ ARMS = [
      [("terminal", EXAMPLE)],
      "the terminal binding reads every property off the first screen it saw"),
     ("T4", [(TERM_BIND,
-             '        some(top.contains("[ct]") and top.contains("tick: ") and top.contains("[PAUSED]") and',
-             "        some(true or")],
+             "        some(g.statusLocation.len > 0 and not g.busyOf and ctx.screenQuiet())",
+             "        some(true)")],
      # IDLE's `delay-stop-drawing` holds a step's stop three seconds behind
-     # the in-flight badge: an early `replay-idle` reads the old line
+     # the in-flight busy state: an early `replay-idle` reads the old line
      [("terminal", IDLE), ("terminal", EXAMPLE)],
      "the terminal's replay-idle fires before the window shows the stop"),
     ("P1", [(PW_BIND,

@@ -23,7 +23,7 @@
 ## processes). Nothing else is a stand-in: the session, the replay and the
 ## recording are real.
 
-import std/[json, options, strutils, unittest]
+import std/[json, monotimes, options, os, strutils, times, unittest]
 
 import codetracer_embed
 import backend/stdio_backend   # `DapReadBound`, the product's read clock
@@ -34,6 +34,7 @@ import ../app/tui_app
 import ../app/theme/capabilities
 import ../host/tui_session
 import ../host/plugin_service
+import plugin_host/supervisor
 import ./fixtures/fixture_provider
 
 const
@@ -227,7 +228,7 @@ suite "a plugin's key bindings, in the terminal's key names":
       takeNote: proc(): string = "",
       busy: proc(): bool = false,
       layerLabel: proc(): string = "",
-      observeEscape: proc(): bool = false,
+      observeEscape: proc(arrivedMs: int64): bool = false,
       routeLayerKey: proc(key: string): PluginRoute = (false, ""),
       routeStaticKey: proc(key: string): PluginRoute =
         routed.add key
@@ -240,3 +241,66 @@ suite "a plugin's key bindings, in the terminal's key names":
     discard rt.handleToken("j", 0'i64)
     discard rt.handleToken("J", 0'i64)
     check routed == @["j", "J"]
+
+suite "the recovery chord is timed on when each Escape was read":
+  # Extensibility-Model §11.7.6. The loop stamps each key when it reads it
+  # (`TerminalDriver.lastByteMs`) and hands the stamp over around
+  # `handleToken` (`keyArrivedMs`) and with an `ESC` press
+  # (`observeEscapePress`). Three Escapes read in one burst are the chord
+  # however slowly the loop then handles them: here 700 ms each, an Esc a
+  # flame-like layer swallowed (a note and a repaint) on a loaded host.
+
+  proc chordRuntime(sup: Supervisor; opened: ref bool): TuiRuntime =
+    result = newTuiRuntime(newTuiApp(), caps(), Cols, Rows)
+    result.plugins = PluginsService(
+      panes: proc(): seq[tuple[id, title: string; running: bool]] = @[],
+      paneView: proc(id: string): tuple[lines: seq[string]; cursor: int;
+                                        stale: bool] = (@[], 0, false),
+      paneKey: proc(id, key: string): bool = false,
+      paneClick: proc(id: string; row: int): bool = false,
+      decorations: proc(document: string):
+          seq[tuple[line: int; glyph, text, plugin: string]] = @[],
+      markers: proc(document: string):
+          seq[tuple[line: int; glyph, text, plugin: string]] = @[],
+      closedPanes: proc(): seq[string] = @[],
+      setPaneClosed: proc(id: string; closed: bool) = discard,
+      control: proc(words: seq[string]): tuple[title, body: string] =
+        if words == @["recovery-dialog"]: opened[] = true
+        ("RECOVER INPUT", ""),
+      statusText: proc(): string = "",
+      takeNote: proc(): string = "",
+      busy: proc(): bool = false,
+      layerLabel: proc(): string = "",
+      observeEscape: proc(arrivedMs: int64): bool = sup.observeEscape(arrivedMs),
+      routeLayerKey: proc(key: string): PluginRoute = (false, ""),
+      routeStaticKey: proc(key: string): PluginRoute = (false, ""),
+      claimsKey: proc(key: string): bool = false)
+
+  proc readAt(): int64 = (getMonoTime() - MonoTime()).inMilliseconds
+
+  test "two Esc keys and the pair's press, read together and handled 700 ms apart, open the dialog":
+    let sup = newSupervisor("tui", "1.0.0", true)
+    let opened = new(bool)
+    let rt = chordRuntime(sup, opened)
+    let read = readAt()   # the burst `ESC ESC ESC`, read in one go
+    rt.keyArrivedMs = read
+    discard rt.handleToken("\x1b", 0'i64)
+    os.sleep(700)
+    rt.keyArrivedMs = read
+    discard rt.handleToken("\x1b", 0'i64)
+    rt.keyArrivedMs = 0
+    os.sleep(700)
+    check not opened[]
+    check rt.observeEscapePress(read).repaint
+    check opened[]
+
+  test "the control: the same handling with no stamps (timed on handling) is no chord":
+    let sup = newSupervisor("tui", "1.0.0", true)
+    let opened = new(bool)
+    let rt = chordRuntime(sup, opened)
+    discard rt.handleToken("\x1b", 0'i64)
+    os.sleep(700)
+    discard rt.handleToken("\x1b", 0'i64)
+    os.sleep(700)
+    check not rt.observeEscapePress().repaint
+    check not opened[]

@@ -218,6 +218,41 @@ suite "the vertical layout":
     check lay.zoneTop(ZoneSpec(id: 1)) == 10    # drawn after line 1
     check lay.topOfLine(4) == 10 + 30
 
+suite "the vertical layout under soft wrap":
+  test "a wrapped line is as many line heights tall as it has rows":
+    # Line 2 on three rows, line 4 on two (but folded away), a zone after 2.
+    let lay = verticalLayout(6, 10, @[(first: 3, last: 3)],
+                             [ZoneSpec(id: 1, afterLine: 2, heightPx: 7)],
+                             rowsOf = @[1, 3, 1, 2, 1, 1])
+    check lay.rowsOfLine(2) == 3
+    check lay.rowsOfLine(1) == 1
+    check lay.topOfLine(2) == 10
+    check lay.topOfLine(3) == 10 + 30 + 7        # three rows, then the zone
+    check lay.zoneTop(ZoneSpec(id: 1)) == 40     # under line 2's LAST row
+    check lay.topOfLine(5) == lay.topOfLine(4)   # the folded line takes none
+    check lay.contentHeight == (5 + 2) * 10 + 7  # 5 visible lines, 2 extra rows
+    check lay.lineAtY(35) == 2                   # line 2's third row
+    check lay.lineAtY(47) == 3
+    check lay.visibleLines(0, 45) == @[1, 2]
+    check lay.visibleLines(0, 48) == @[1, 2, 3]
+
+  test "without rows every line is one row, as before":
+    let a = verticalLayout(5, 10, @[], [])
+    let b = verticalLayout(5, 10, @[], [], rowsOf = @[1, 1, 1, 1, 1])
+    for l in 1 .. 5: check a.topOfLine(l) == b.topOfLine(l)
+    check a.contentHeight == b.contentHeight
+
+  test "spans are cut at the row starts":
+    let line = "alpha beta gamma"
+    var ctx = ""
+    let runs = tokenRuns(lexerForPath("a.txt"), line, ctx)
+    let spans = lineSpans(line, runs, LineDecorations(), [6, 11])
+    var starts: seq[int] = @[]
+    for sp in spans: starts.add sp.fromCol
+    check 6 in starts
+    check 11 in starts
+    check textOfSpans(spans) == line
+
 suite "a line's spans":
   test "tokens cut at decoration edges, the text concatenates back":
     let line = "    x = 1"

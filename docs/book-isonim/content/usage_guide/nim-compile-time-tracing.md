@@ -16,7 +16,7 @@ keymap, and the command palette and the editor's context menu list it too).
 
 <!-- capture scenario=docs/terminal-trace-macro capture=caret-on-the-macro-call -->
 ```text
-▕≡▏  ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮   ■                          ▕⌕ Navigate to file or run a :command  ▏  +   [ct] | trace: nim-start | tick: 0 / 27 [0.0%] [PAUSED]
+▕≡▏  ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮   ■                          ▕⌕ Navigate to file or run a :command  ▏  +                                                         
  Files   VCS   Test▏ nim-project/tracing.nim                           the recording's source ▏ Variables   Scratchpad        ▏ Call Trace   Agent Activity     
 ▼ source folders   ▏  1     import std/macros                                                 ▏L   empty at this position     ▏                                 
   ▼ nim-project    ▏  2                                                                       ▏A   no per-frame argument surfa▏                                 
@@ -65,7 +65,7 @@ open beside it.
 
 <!-- capture scenario=docs/terminal-trace-macro capture=the-macro-traced-in-a-new-tab -->
 ```text
-▕≡▏  ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮   ■  ▕⌕ Navigate to file or run a :command  ▏  nim-start ×   tracing-macro ×    +  [ct] | trace: tracing-macro | tick: 0 [PAUSED]
+▕≡▏  ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮   ■                          ▕⌕ Navigate to file or run a :command  ▏  nim-start ×   tracing-macro ×    +                        
  Files   VCS   Test▏ nim-project/tracing.nim                           the recording's source ▏ Variables   Scratchpad        ▏ Call Trace   Agent Activity     
 ▼ source folders   ▏  1     import std/macros                                                 ▏L   empty at this position     ▏                                 
   ▼ nim-project    ▏  2                                                                       ▏A   no per-frame argument surfa▏                                 

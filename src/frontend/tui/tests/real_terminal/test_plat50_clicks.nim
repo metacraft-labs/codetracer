@@ -32,6 +32,7 @@ import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../app/theme/colour_math
 from viewmodels/product_mode import editorTabLabel
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -201,23 +202,22 @@ proc fgHex(c: Cell): string =
   if c.fg.kind == ckRgb: hexOf((c.fg.r.int, c.fg.g.int, c.fg.b.int)) else: ""
 
 proc tickOf(line: string): int =
-  ## The header's `tick: N`.
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var i = at + 6
-  var n = ""
-  while i < line.len and line[i].isDigit:
-    n.add line[i]
-    inc i
-  if n.len == 0: -1 else: parseInt(n)
+  ## The status row's location tick (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(line)
 
 proc waitTick(sess: var TuiTestSession; changedFrom: int;
               timeoutMs = 20000): int =
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
-  result = sess.rowText(0).tickOf
+  result = sess.rowText(Rows - 1).tickOf
   while getMonoTime() < deadline and result == changedFrom:
     sleep(80)
-    result = sess.rowText(0).tickOf
+    result = sess.rowText(Rows - 1).tickOf
+
+proc waitAtTick(sess: var TuiTestSession; tick: int; timeoutMs = 20000) =
+  ## Until the status line's location says the debugger is at `tick`.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while getMonoTime() < deadline and sess.rowText(Rows - 1).tickOf != tick:
+    sleep(80)
 
 proc editorRowOfLine(s: Snapshot; line: int): (int, int) =
   ## The screen row the editor draws source line `line` on, and the column of
@@ -322,7 +322,7 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
     ck r31 > 1
     sess.press(r31, c31)
     discard sess.waitFor("● 31")
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.send("c")
     let t1 = sess.waitTick(t0)
     ck t1 > t0
@@ -350,7 +350,7 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
       sleep(80)
     ck sess.snap().pointerLine == 31
     ck sess.rowText(StatusRow).contains("main.py:31")
-    ck sess.rowText(0).tickOf > 0
+    ck sess.rowText(Rows - 1).tickOf > 0
     let (r36, c36) = sess.snap().editorRowOfLine(36)
     ck r36 > 1
     sess.press(r36, c36 + 12, MiddleButton)
@@ -428,7 +428,7 @@ suite "PLAT-50 on a real terminal: the event log (K24, K25)":
   test "a click on an event goes to it; a right click shows its whole content":
     var sess = open()
     let (re, ce) = sess.waitFor("10 - 4 + 1 = 7")
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.press(re, ce + 2)
     let t1 = sess.waitTick(t0)
     ck t1 == 68
@@ -440,7 +440,7 @@ suite "PLAT-50 on a real terminal: the event log (K24, K25)":
     ck ro > 0
     # The content inside the overlay (its own row, under the title).
     ck sess.snap().findRow("6 * 7 = 42")[0] > ro
-    ck sess.rowText(0).tickOf == 68
+    ck sess.rowText(Rows - 1).tickOf == 68
     sess.send("\x1b")
     discard sess.waitFor("event #2 at tick 88", present = false)
     sess.quit()
@@ -593,7 +593,7 @@ suite "PLAT-50 on a real terminal: the call-trace click's status (F2)":
     ck sess.rowText(StatusRow).contains("main.py:1 ")
     # The entry's tick, read rather than assumed: the program's first step
     # comes after the trace format's `<toplevel>` entry step.
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.press(ra, ca + 4)
     let t1 = sess.waitTick(t0)
     ck t1 > t0
@@ -649,7 +649,7 @@ suite "PLAT-50 on a real terminal: column breakpoints and call jumps (K14, K15)"
     # breakpoint anchored at column 12 is never reached, so continuing from
     # the start runs to the end, where a line breakpoint would stop at 31.
     sess.send(":goto 0\r")
-    discard sess.waitFor("tick: 0 ")
+    sess.waitAtTick(0)
     sess.send("c")
     ck sess.waitTick(0) == 171
     sess.quit()
@@ -778,7 +778,7 @@ suite "PLAT-50 on a real terminal: the event log's order (K26)":
     ck s.findRow("checksum = 73")[0] == rh + 1
     # A click on an event still goes to IT, whatever the order.
     let (re, ce) = s.findRow("6 * 7 = 42")
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.press(re, ce + 2)
     ck sess.waitTick(t0) == 88
     sess.quit()

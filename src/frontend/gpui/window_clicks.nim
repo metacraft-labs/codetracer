@@ -119,6 +119,10 @@ type
       ## event carries none.
     x*, y*: int
       ## The press, in window pixels.
+    wrapStart*: int
+      ## Soft wrap: the first code column of the editor's display row that
+      ## was pressed (`data-ct-wrap-start`), -1 for a row of a line that does
+      ## not wrap.
 
   PressDedupe* = object
     ## The press the deepest row already answered, so its ancestors' copies
@@ -304,7 +308,9 @@ template classifyClick(at: int; ctx: string; attrAt, up: untyped): GPaneClick =
           c = GPaneClick(
             part: (if attrAt(at, EditorCodeColumnAttribute).len > 0:
                      gcpCode else: gcpGutter),
-            line: parseInt(line))
+            line: parseInt(line), wrapStart: -1)
+          let start = attrAt(up(at), "data-ct-wrap-start")
+          if start.len > 0: c.wrapStart = parseInt(start)
         except ValueError: discard
 
     c
@@ -429,8 +435,15 @@ proc findClickTarget*(r: GpuiRenderer; root: GpuiElement; part: GClickPart;
       getAttribute(el, StateControlAttribute) == key or
         getAttribute(el, StateHistoryEntryAttribute) == key
     of gcpGutter, gcpCode:
+      # `<line>`, or `<line>/<row>` for one display row of a wrapped line.
       let row = r.parentNode(el)
-      not row.isNil and getAttribute(row, EditorRowAttribute) == key
+      let slash = key.find('/')
+      if slash < 0:
+        not row.isNil and getAttribute(row, EditorRowAttribute) == key
+      else:
+        not row.isNil and
+          getAttribute(row, EditorRowAttribute) == key[0 ..< slash] and
+          getAttribute(row, "data-ct-wrap-row").startsWith(key[slash + 1 .. ^1] & "/")
     of gcpValue:
       let row = r.parentNode(r.parentNode(el))
       not row.isNil and getAttribute(row, EditorRowAttribute) == key

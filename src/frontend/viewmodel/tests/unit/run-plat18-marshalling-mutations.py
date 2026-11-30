@@ -587,7 +587,9 @@ ARMS = [
     Arm(
         id="D1",
         path=DEV_SH,
-        find='\tlimit="${CT_P18_DEV_MAX:-5.0}"\n',
+        # Re-aimed 2026-11-28: the gate moved to CPU time and its limit to
+        # 8.0x (`plat18-dev-loop.sh`, "THE GATE IS ON CPU TIME").
+        find='\tlimit="${CT_P18_DEV_MAX:-8.0}"\n',
         replace='\tlimit="${CT_P18_DEV_MAX:-0.1}"\n',
         grader=G_DEV,
         killer="(contract 2 — the developer-loop regression gate)",
@@ -599,8 +601,8 @@ ARMS = [
             "`plat18-dev-loop: all contracts hold` would be true of a loop "
             "that had become ten times slower",
         control_name="the regression limit is written with a trailing zero",
-        control_find='\tlimit="${CT_P18_DEV_MAX:-5.0}"\n',
-        control_replace='\tlimit="${CT_P18_DEV_MAX:-5.00}"\n',
+        control_find='\tlimit="${CT_P18_DEV_MAX:-8.0}"\n',
+        control_replace='\tlimit="${CT_P18_DEV_MAX:-8.00}"\n',
     ),
 
     # -------------------------------------------------------------------
@@ -975,7 +977,7 @@ BECAUSE: dict = {
 
     # --- the fake-timer contracts: RATIOS, so these ARE normalised ----------
     'F1': 'FAIL: debug/native scores N.N, below N — the chain is deferring to a host loop',
-    'F2': "FAIL: debug: wasm is N.Nx native's wall time, above N.Nx — §N's rejection criterion",
+    'F2': "FAIL: debug: wasm is N.Nx native's CPU time, above N.Nx — §N's rejection criterion",
     'F3': 'FAIL: debug/native wall time is N.N ms, under the N ms floor — raise CT_FAKE_TIMER_ITERATIONS; a N ms clock quantum is worth N.N% of this number',
 
     # --- the frame renderer as a library (2026-11-21) -----------------------
@@ -991,7 +993,7 @@ BECAUSE: dict = {
     'E5': 'FAIL: chromium/js: the log reads "keydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
 
     # --- the developer loop: also a ratio, so also normalised --------------
-    'D1': 'FAIL: one edit-compile-run is N.Nx the nim js loop under wasm, above the N.Nx regression limit',
+    'D1': "FAIL: one edit-compile-run costs N.Nx the nim js loop's CPU under wasm, above the N.Nx regression limit (cpu js N ms, wasm N ms; wall js N ms, wasm N ms)",
 }
 
 

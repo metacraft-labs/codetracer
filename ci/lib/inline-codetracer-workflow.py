@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """inline-codetracer-workflow.py -- codetracer.yml as TEXT, with its called jobs inlined.
 
-NOT-A-CI-GATE: a library for the contract suites that read codetracer.yml
+A library for the contract suites that read codetracer.yml
 line by line (awk, grep). ci/lib/codetracer_workflow.py does the same for the
 ones that parse YAML.
 

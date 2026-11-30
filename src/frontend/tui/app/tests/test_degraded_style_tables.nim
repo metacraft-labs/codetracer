@@ -65,7 +65,10 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3761
+const ExpectedAssertions = 3733
+  ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
+  ## (only the focused pane's active tab shows the focus now), and its
+  ## per-tier and per-palette sweep with it.
   ## +26 on 2026-11-09, measured: `ffec0f79a` added the role
   ## `srGutterBreakpointHint` (swept per tier and per palette) and the
   ## tracepoint glyph `◉` (`grBreakpointTracepoint`, new to the ASCII table).
@@ -89,7 +92,10 @@ const
   AllModes = [dmDark, dmLight]
   AllPalettes = [pkDesign, pkTerminal]
 
-  ExpectedRoleCount = 139
+  ExpectedRoleCount = 138
+    ## 2026-11-30: -1, the focused pane's strip ground (`srTabBarFocused`):
+    ## the focused strip is now on an unfocused strip's ground, and only its
+    ## active tab (`srTabActiveFocused`) shows the focus.
     ## 2026-11-09: +1, the editor's inline breakpoint hint
     ## (`srGutterBreakpointHint`, group `dgGutter`, `ffec0f79a`).
     ## PLAT-70 Part C: +2, the find highlights (`srSurfaceFindMatch`,
@@ -198,9 +204,9 @@ proc sampleScreen(width, height: int;
   var model = newShellModel(width, height,
                             notification = "capability negotiation")
   # (PLAT-51: the Timeline bar filled here was removed with the pane; the
-  # header's tick counters are the second painted model.)
-  model.header.tick = 120
-  model.header.totalTicks = 400
+  # status line's location is the second painted model since the session
+  # header went, 2026-11-29.)
+  model.status.location = "/tmp/main.py:12#120"
   model.callStack = initCallStackModel(
     frames = @[StackFrame(name: "main", path: "/tmp/main.py", line: 12),
                StackFrame(name: "evaluate", path: "/tmp/main.py", line: 40)],
@@ -669,7 +675,11 @@ suite "CTUI-11 Tier 1: degraded style tables":
     ck not text.contains("▏")
     ck not text.contains("▕")
     ck not text.contains("●")
-    ck text.contains("-")
+    # (This was `text.contains("-")` until 2026-11-29, and the only `-` on
+    # the screen was the removed session header's `trace: -`: no rule row has
+    # been drawn since PLAT-50. The status line's location, the screen's
+    # second painted model now, is what is read off the ASCII rows instead.)
+    ck text.contains("/tmp/main.py:12#120")
     ck text.contains("|")
 
     # EVERY ROW KEEPS ITS CELL COUNT. A substitution of a different width would

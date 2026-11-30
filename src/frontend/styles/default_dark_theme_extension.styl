@@ -1,3 +1,15 @@
 @import "default_dark_theme"
 IS_EXTENSION = true
 @import "codetracer"
+
+// VS Code's Low Level Code panel is the whole webview, and it scrolls as one:
+// a listing scrolled to the row the stop marks would take the address, the
+// sync toggle and the stepping note (the press that focuses the listing) out
+// of view with it.
+.low-level-code-header
+  position: sticky
+  top: 0
+  z-index: 1
+  background-color: colors-ui-surface-base-panel
+  // opaque: the rows scroll under it
+  opacity: 1

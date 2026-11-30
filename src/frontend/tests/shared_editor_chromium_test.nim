@@ -31,7 +31,7 @@
 ## case prints `[OK]` / `[FAILED]`, and the tally is compared with a number
 ## written from a run.
 
-import std/[asyncjs, jsffi, strutils, json]
+import std/[asyncjs, jsffi, strutils, json, math]
 
 import ../ui/[shared_editor, shared_editor_facade, shared_diff_editor, editor_surface]
 from ../types import Config
@@ -140,7 +140,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 180
+  ExpectedChecks = 209
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1016,6 +1016,53 @@ proc caseEditorSurfaces() {.async.} =
      "a string `lineNumbers` numbers the lines"
   endCase("every other editor surface is the shared editor under the setting")
 
+proc caseNestedEditorKeepsItsPress() {.async.} =
+  ## A shared editor placed in a zone of another (the tracepoint editor's
+  ## expression field under its source line) takes a click on it, and keeps
+  ## the focus: the press bubbles on to the outer editor, which used to
+  ## hit-test it as its own text and take the focus back, so the field could
+  ## not be clicked into and what was typed next went to the source editor.
+  beginCase()
+  let outer = fresh()
+  let zone = newDivEl()
+  zone.style.height = cstring"60px"
+  let field = newDivEl()
+  field.style.width = cstring"300px"
+  field.style.height = cstring"40px"
+  field.style.position = cstring"relative"
+  discard zone.appendChild(field)
+  discard facadeOf(outer).changeViewZones(proc(acc: JsObject) =
+    discard acc.addZone(js{afterLineNumber: 2, heightInPx: 60, domNode: zone}))
+  await settle()
+  let config = cast[Config](js{sharedEditor: true})
+  discard createEditorSurface(field, js{value: cstring"log(x)",
+    language: cstring"python", readOnly: false, theme: cstring"codetracerDark",
+    lineNumbers: cstring"on"}, config, "", 14, "monospace", true,
+    embeddedField = true)
+  await settle()
+  let inner = sharedEditors[^1]
+  ck inner != outer and field.contains(inner.root).to(bool),
+    "the field is a second shared editor inside the zone"
+  # The click a user makes into the field: on its text, then past it.
+  let r = rectOf(inner.root.querySelector(cstring".lines-content"))
+  let y = num(r.top) + float(inner.lineHeight) / 2
+  await ctMouse("click", num(r.left) + inner.xOfByteCol(1, 2), y, "left", 1)
+  await settle()
+  ck inner.hasTextFocus, "a click on the field's text focuses the field"
+  ck not outer.hasTextFocus, "and leaves the source editor unfocused"
+  await ctMouse("click", num(r.left) + inner.xOfByteCol(1, 6) + 40.0, y, "left", 1)
+  await settle()
+  ck inner.hasTextFocus and not outer.hasTextFocus,
+    "a click past the field's text keeps the focus in the field"
+  # A click on the outer editor's own text still focuses it (line 4: the
+  # field has a line 1 of its own, which `pointOf` would find first).
+  let p = outer.pointOf(4, 2)
+  await ctMouse("click", p.x, p.y, "left", 1)
+  await settle()
+  ck outer.hasTextFocus and not inner.hasTextFocus,
+    "a click on the source editor's text focuses the source editor"
+  endCase("a click into an editor nested in another's zone is the nested editor's")
+
 proc caseBracketsAndWheel() {.async.} =
   beginCase()
   var lines: seq[string] = @[]
@@ -1138,6 +1185,110 @@ proc caseContentHeightAsMonaco() {.async.} =
   ck num(box.errors) >= 1.0, "the listener's error goes to the unexpected-error handler"
   setUnexpectedErrorHandler(nil)
   endCase("the content height and listener errors are Monaco's")
+
+proc watchWheel(root: JsObject): JsObject {.importjs: """
+  ((root) => { const box = { wheelDeltaX: 0 };
+    root.addEventListener('wheel', (e) => { box.wheelDeltaX = e.wheelDeltaX; }, true);
+    return box; })(#)""".}
+  ## The legacy `wheelDeltaX` of the last wheel event `root` received.
+
+proc caseHorizontalRangeAsMonaco() {.async.} =
+  beginCase()
+  # Monaco's horizontal range (`ViewLayout._computeContentWidth`): the widest
+  # line drawn, `scrollBeyondLastColumn` characters more (4 by default) and
+  # the vertical scrollbar (14 px), less the text area. The flow raises
+  # `scrollBeyondLastColumn` to the width of the values it draws past the
+  # ends of the lines, and a value past a long line was out of reach while
+  # the shared editor stopped two characters after the line
+  # (scratchpad/flow-value-on-a-long-line-scrolled-into-view).
+  var lines: seq[string] = @[]
+  for i in 1 .. 20: lines.add "row_" & $i
+  lines[11] = "fn_" & repeat('x', 157)
+  let ed = fresh(lines.join("\n"))
+  let f = facadeOf(ed)
+  await settle()
+  let lineW = ceil(160.0 * ed.charWidth)
+  let view = ed.width - ed.gutterPx - 14
+  discard f.setScrollLeft(100_000)
+  await settle()
+  ck ed.scrollLeft == int(lineW + 4.0 * ed.charWidth + 14.0) - view,
+    "the default: four columns past the widest line (" & $ed.scrollLeft & ")"
+  ed.options[cstring"scrollBeyondLastColumn"] = 40
+  ed.render()
+  discard f.setScrollLeft(100_000)
+  await settle()
+  ck ed.scrollLeft == int(lineW + 40.0 * ed.charWidth + 14.0) - view,
+    "scrollBeyondLastColumn 40: forty columns past it (" & $ed.scrollLeft & ")"
+  ck float(ed.scrollLeft + view) >= lineW + 30.0 * ed.charWidth,
+    "a value drawn thirty columns past the line's end can be scrolled into view"
+  # A wheel notch moves the view as far as Monaco moves it
+  # (`StandardWheelEvent` over `ScrollableElement._onMouseWheel`): the
+  # event's `wheelDeltaX` over 120, times 50 pixels. The editor once moved
+  # by the raw pixel delta, twice Monaco's step, and a scenario's wheel
+  # steps measured on Monaco overshot here (flow/eye-icon-dual).
+  discard f.setScrollLeft(0)
+  await settle()
+  let seen = watchWheel(ed.root)
+  let r = rectOf(ed.root)
+  await ctMouse("move", num(r.left) + 200, num(r.top) + 100, "left", 1)
+  await ctMouse("wheel", 100, 0, "left", 1)
+  await settle()
+  let wheelLines = num(seen["wheelDeltaX"]) / 120.0
+  let monacoStep = -(if wheelLines * 50.0 < 0: int(floor(wheelLines * 50.0))
+                     else: int(ceil(wheelLines * 50.0)))
+  ck monacoStep > 0 and ed.scrollLeft == monacoStep,
+    "a 100 px wheel notch moves Monaco's " & $monacoStep & " px (" & $ed.scrollLeft & ")"
+  endCase("the horizontal range is Monaco's, scrollBeyondLastColumn included")
+
+
+proc spyLayoutReads(log: JsObject; ed: JsObject) {.importjs: """((log, ed) => {
+    log.restore = [];
+    for (const [proto, name] of [[Element.prototype, 'getBoundingClientRect'],
+                                 [Element.prototype, 'getClientRects'],
+                                 [Range.prototype, 'getBoundingClientRect'],
+                                 [Range.prototype, 'getClientRects']]) {
+      const orig = proto[name];
+      proto[name] = function(...a) { log.phases.push(String(ed.renderPhase)); return orig.apply(this, a); };
+      log.restore.push(() => { proto[name] = orig; });
+    }
+  })(#, #)""".}
+proc unspyLayoutReads(log: JsObject) {.importjs: "#.restore.forEach((f) => f())".}
+proc phasesWith(log: JsObject; phase: cstring): int {.importjs:
+  "#.phases.filter((p) => p === #).length".}
+
+proc caseJumpLaysOutOnce() {.async.} =
+  beginCase()
+  # A jump's frame lays the view out once: `render` writes the lines, reads
+  # every x it needs (the caret's, for the text area, among them) and then
+  # writes what it measured. A layout read after that last write (the text
+  # area's x, read in `updateTextarea`, did this) makes the browser lay the
+  # whole new viewport out again inside the frame: ~200 ms of a jump's
+  # mount on a loaded host. Counted, not timed: every layout read in the
+  # frame is logged with the render phase it happened in.
+  var lines: seq[string] = @[]
+  for i in 1 .. 400: lines.add "  value_" & $i & " = compute(" & $i & ")"
+  let ed = fresh(lines.join("\n"))
+  let f = facadeOf(ed)
+  await settle()
+  discard f.setPosition(js{lineNumber: 1, column: 1})
+  await settle()
+  let log = js{phases: newJsArray()}
+  spyLayoutReads(log, toJs(ed))
+  discard f.setPosition(js{lineNumber: 300, column: 9})
+  discard f.revealLineInCenter(300)
+  ed.render()
+  unspyLayoutReads(log)
+  echo "    jump: layout reads by phase: read " & $phasesWith(log, "read") &
+    ", write-measured " & $phasesWith(log, "write-measured") &
+    ", write " & $phasesWith(log, "write")
+  ck phasesWith(log, "read") >= 1, "the read phase measured the caret's line"
+  ck phasesWith(log, "write-measured") == 0,
+    "no layout read after the frame's last write"
+  ck phasesWith(log, "write") == 0, "no layout read while the lines are written"
+  ck ed.textarea.style.top.to(cstring) != cstring"" and
+     ed.textarea.style.left.to(cstring) != cstring"",
+    "the text area still sits at the caret"
+  endCase("a jump's frame reads the layout once, between its writes")
 
 proc caseRevealsAsMonaco() {.async.} =
   beginCase()
@@ -1311,6 +1462,84 @@ proc caseHugeFile() {.async.} =
   ck not isNull(viewLine(150_000)), "line 150,000 is drawn after a reveal"
   endCase("a 200,000-line file opens, scrolls and edits at the cost of the edit")
 
+
+proc updateOptions(facade, o: JsObject) {.importjs: "#.updateOptions(#)".}
+proc rowEl(line1, row: int): JsObject =
+  qs(cstring(".view-line[data-line=\"" & $line1 & "\"][data-row=\"" & $row & "\"]"))
+proc countOf(sel: string): int =
+  let all = qsa(qs("#host"), cstring(sel))
+  int(num(all["length"]))
+
+proc caseSoftWrap() {.async.} =
+  ## Soft word wrap (`wordWrap` / `wordWrapColumn`, the options
+  ## `ui/word_wrap` gives every source editor): a long line on several
+  ## `.view-line` rows broken at word boundaries, its number on the first
+  ## row only, the lines below pushed down, the caret and a selection on the
+  ## rows they fall in, a click on a continuation row landing in it, and the
+  ## option turned off again giving one row.
+  beginCase()
+  let text = "x = 1\ns = \"alpha bravo charlie delta echo foxtrot golf\"\ny = 2\n"
+  let ed = fresh(text)
+  await settle()
+  ck countOf(".view-line[data-line=\"2\"]") == 1, "unwrapped: one row"
+  let o = jsNew()
+  o["wordWrap"] = cstring"wordWrapColumn"
+  o["wordWrapColumn"] = 20
+  updateOptions(facadeOf(ed), o)
+  await settle()
+  ck ed.wrapCols == 20, "wrap columns " & $ed.wrapCols
+  # `s = "alpha bravo ` | `charlie delta echo ` | `foxtrot golf"`.
+  ck countOf(".view-line[data-line=\"2\"]") == 3,
+    "three rows, not " & $countOf(".view-line[data-line=\"2\"]")
+  ck not isNull(rowEl(2, 1)) and $textOf(rowEl(2, 1)) == "charlie delta echo ",
+    "row 2 reads `" & (if isNull(rowEl(2, 1)): "" else: $textOf(rowEl(2, 1))) & "`"
+  ck not isNull(rowEl(2, 2)) and $textOf(rowEl(2, 2)) == "foxtrot golf\"",
+    "row 3 reads `" & (if isNull(rowEl(2, 2)): "" else: $textOf(rowEl(2, 2))) & "`"
+  ck countOf(".margin-view-overlays div[data-line=\"2\"] .line-numbers") == 1,
+    "one number for the wrapped line"
+  let lh = float(ed.lineHeight)
+  if not isNull(rowEl(2, 0)) and not isNull(rowEl(2, 1)) and not isNull(rowEl(3, 0)):
+    ck abs(num(rectOf(rowEl(2, 1)).top) - num(rectOf(rowEl(2, 0)).top) - lh) < 0.5
+    ck abs(num(rectOf(rowEl(3, 0)).top) - num(rectOf(rowEl(2, 0)).top) - 3 * lh) < 0.5,
+      "line 3 is three rows below line 2"
+  # A click on the second row, on `delta`'s `d` (byte 25 of the line).
+  let base = rectOf(ed.root.querySelector(cstring".lines-content"))
+  let dx = num(base.left) + ed.xOfByteCol(2, 25) + ed.charWidth / 4
+  let dy = num(rectOf(rowEl(2, 1)).top) + lh / 2
+  await ctMouse("click", dx, dy, "left", 1)
+  await settle()
+  ck ed.doc.state.primaryHead == ed.offsetAt(2, 26),
+    "the click on the continuation row put the caret at " &
+    $ed.positionAt(ed.doc.state.primaryHead)
+  let cursor = ed.root.querySelector(cstring".cursor.ct-primary-cursor")
+  ck not isNull(cursor) and
+     abs(num(rectOf(cursor).top) - num(rectOf(rowEl(2, 1)).top)) < 0.5,
+    "the caret is drawn on the second row"
+  # A drag from `bravo` (row 1) to `delta` (row 2): a rectangle on each.
+  let a = (x: num(base.left) + ed.xOfByteCol(2, 11) + ed.charWidth / 4,
+           y: num(rectOf(rowEl(2, 0)).top) + lh / 2)
+  let b = (x: num(base.left) + ed.xOfByteCol(2, 30) + ed.charWidth / 4,
+           y: dy)
+  await ctMouse("down", a.x, a.y, "left", 1)
+  await ctMouse("move", b.x, b.y, "left", 1)
+  await ctMouse("up", b.x, b.y, "left", 1)
+  await settle()
+  ck ed.selectedText == "bravo charlie delta", "selected `" & ed.selectedText & "`"
+  ck not isNull(ed.root.querySelector(cstring(".view-overlays div[data-line=\"2\"][data-row=\"0\"] .selected-text"))),
+    "the selection is drawn on the first row"
+  ck not isNull(ed.root.querySelector(cstring(".view-overlays div[data-line=\"2\"][data-row=\"1\"] .selected-text"))),
+    "and on the second"
+  ck isNull(ed.root.querySelector(cstring(".view-overlays div[data-line=\"2\"][data-row=\"2\"] .selected-text"))),
+    "but not on the third"
+  # Off again: one row, nothing below moved.
+  let off = jsNew()
+  off["wordWrap"] = cstring"off"
+  updateOptions(facadeOf(ed), off)
+  await settle()
+  ck ed.wrapCols == 0
+  ck countOf(".view-line[data-line=\"2\"]") == 1, "unwrapped again: one row"
+  endCase("soft wrap: rows at word boundaries, one number, caret, selection and clicks on the rows")
+
 proc guarded(c: proc(): Future[void]; name: string) {.async.} =
   ## A case that raises fails, by name, with the exception's message and the
   ## Nim stack, and the suite goes on to the next case. A case a harness did
@@ -1344,11 +1573,15 @@ proc main() {.async.} =
   await guarded(caseUnifiedDiffBandPresses, "caseUnifiedDiffBandPresses")
   await guarded(caseNimColours, "caseNimColours")
   await guarded(caseEditorSurfaces, "caseEditorSurfaces")
+  await guarded(caseNestedEditorKeepsItsPress, "caseNestedEditorKeepsItsPress")
   await guarded(caseBracketsAndWheel, "caseBracketsAndWheel")
   await guarded(caseScrollRangeAndViewState, "caseScrollRangeAndViewState")
   await guarded(caseRevealsAsMonaco, "caseRevealsAsMonaco")
   await guarded(caseContentHeightAsMonaco, "caseContentHeightAsMonaco")
+  await guarded(caseHorizontalRangeAsMonaco, "caseHorizontalRangeAsMonaco")
+  await guarded(caseJumpLaysOutOnce, "caseJumpLaysOutOnce")
   await guarded(caseHugeFile, "caseHugeFile")
+  await guarded(caseSoftWrap, "caseSoftWrap")
   beginCase()
   inc checks
   echo "CHECKS: " & $checks

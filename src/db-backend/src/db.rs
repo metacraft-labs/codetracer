@@ -1537,6 +1537,26 @@ fn compare_breakpoint_condition(
     }
 }
 
+/// TEST-ONLY: how long `step_continue`'s walk takes over each step —
+/// `CODETRACER_TEST_CONTINUE_STEP_DELAY_MS`, read only when
+/// `CODETRACER_IN_UI_TEST=1`, so no user's replay ever waits on it. With it
+/// set the walk visits every step to the boundary even with nothing to look
+/// for, which turns a `continue` over a small fixture into one that runs for
+/// seconds: what a front-end's cancellation (DAP `pause`) is tested against.
+fn continue_step_delay_for_tests() -> Option<std::time::Duration> {
+    static DELAY: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+    *DELAY.get_or_init(|| {
+        if std::env::var("CODETRACER_IN_UI_TEST").ok().as_deref() != Some("1") {
+            return None;
+        }
+        std::env::var("CODETRACER_TEST_CONTINUE_STEP_DELAY_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|ms| *ms > 0)
+            .map(std::time::Duration::from_millis)
+    })
+}
+
 #[derive(Debug)]
 pub struct MaterializedReplaySession {
     /// Shared, read-only access to trace data via the [`TraceReader`]
@@ -2088,7 +2108,20 @@ impl MaterializedReplaySession {
         // while the closure below borrows `self` for the two match helpers.
         let reader = self.reader.clone();
         let from = self.step_id;
+        let mut cancelled = false;
+        let test_step_delay = continue_step_delay_for_tests();
         reader.scan_steps_from(from, forward, &mut |step: &DbStep| {
+            if let Some(delay) = test_step_delay {
+                std::thread::sleep(delay);
+            }
+            // A DAP `pause`: stop where the walk has got to. Checked first,
+            // so a walk that would have run to the end of a long recording
+            // with nothing to find stops within one step of the request.
+            if crate::move_cancel::requested() {
+                hit = Some(step.step_id);
+                cancelled = true;
+                return false;
+            }
             // M10 — collect every tracepoint hit on the way to the
             // eventual breakpoint stop (or end-of-trace).  Tracepoint
             // matching MUST happen BEFORE the breakpoint check so a
@@ -2113,7 +2146,7 @@ impl MaterializedReplaySession {
                 hit = Some(step.step_id);
                 return false;
             }
-            if breakpoint_active || watchpoint_active {
+            if breakpoint_active || watchpoint_active || test_step_delay.is_some() {
                 true
             } else {
                 // No list is active: there is nothing to look for, so
@@ -2124,8 +2157,8 @@ impl MaterializedReplaySession {
         self.pending_tracepoint_hits.extend(pending);
         if let Some(step_id) = hit {
             self.step_id_jump(step_id);
-            // true: has hit a breakpoint
-            return Ok(true);
+            // true: has hit a breakpoint (false: paused where it got to)
+            return Ok(!cancelled);
         }
 
         // An execution boundary can itself be an annotation. Park on the
@@ -2856,6 +2889,13 @@ impl ReplaySession for MaterializedReplaySession {
 
     // for Ok cases:
     //   continue returns if it has hit any breakpoints, others return always true
+    fn set_move_cancel(&mut self, cancel: Option<Arc<std::sync::atomic::AtomicBool>>) {
+        // The walks check the flag where they run (`move_cancel::requested`),
+        // deep in the trace readers; this engine's moves run on the thread
+        // that installs it.
+        crate::move_cancel::set(cancel);
+    }
+
     fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>> {
         match action {
             Action::StepIn => self.step_in(forward),
@@ -6022,6 +6062,57 @@ mod breakpoint_condition_tests {
             reverse,
             vec![5, 3, 1],
             "reverse Continue must retrace the forward stops"
+        );
+    }
+
+    /// A DAP `pause` (the move-cancel flag) stops a Continue where its walk
+    /// has got to, instead of at the breakpoint it was walking towards, and
+    /// reports no breakpoint hit. Without the flag the same Continue reaches
+    /// the breakpoint.
+    #[test]
+    fn a_raised_move_cancel_stops_continue_where_its_walk_got_to() {
+        let mut session = session_with_lines(8);
+        session.add_breakpoint("synthetic.src", 7, None, None).unwrap();
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        session.set_move_cancel(Some(flag.clone()));
+        let hit = session.step(crate::task::Action::Continue, true).unwrap();
+        assert!(!hit, "a paused Continue reports no breakpoint");
+        assert_eq!(session.step_id.0, 1, "it stops at the first step it walked");
+        flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        session.set_move_cancel(None);
+        let hit = session.step(crate::task::Action::Continue, true).unwrap();
+        assert!(hit);
+        assert_eq!(session.step_id.0, 6, "unpaused, it reaches the breakpoint");
+    }
+
+    /// A `next` over a long call walks the call to get past it; a raised
+    /// move-cancel flag stops that walk inside the call, where it had got
+    /// to, instead of on the line after it. Unraised, the same `next` steps
+    /// over the whole call.
+    #[test]
+    fn a_raised_move_cancel_stops_next_inside_the_call_it_steps_over() {
+        let callee = |line| Visit {
+            frame: 1,
+            ..on_line(line)
+        };
+        let mut visits = vec![on_line(1)];
+        for i in 0..50 {
+            visits.push(callee(10 + i));
+        }
+        visits.push(on_line(2));
+        let mut session = session_with_visits(&visits);
+        session.step(crate::task::Action::Next, true).unwrap();
+        assert_eq!(session.step_id.0, 51, "unpaused, next steps over the call");
+
+        session.step_id = StepId(0);
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        session.set_move_cancel(Some(flag));
+        session.step(crate::task::Action::Next, true).unwrap();
+        session.set_move_cancel(None);
+        assert!(
+            session.step_id.0 >= 1 && session.step_id.0 < 51,
+            "paused, next stops inside the call: at {}",
+            session.step_id.0
         );
     }
 

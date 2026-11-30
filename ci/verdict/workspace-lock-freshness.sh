@@ -600,14 +600,31 @@ load_committed_lock() {
 		return 0
 	fi
 	deps=""
+	# `deps` is one line in a lock written before reprobuild 39e6f6bb0, and one
+	# record per line after it, from `deps = [` to a closing `]` line with a
+	# comment after the self record. Both are read into the one-line form.
+	local in_deps=0 rec
 	while IFS= read -r line || [ -n "${line}" ]; do
 		line="${line%$'\r'}"
+		if [ "${in_deps}" -eq 1 ]; then
+			case "${line}" in
+			']') in_deps=0 ;;
+			*'#'* | '') ;;
+			*)
+				rec="${line#"${line%%[![:space:]]*}"}"
+				rec="${rec%,}"
+				deps="${deps:+${deps}, }${rec}"
+				;;
+			esac
+			continue
+		fi
 		case "${line}" in
 		'schema = "reprobuild.solved-graph-lock.v2"')
 			schema_ok=1
 			legacy=1
 			;;
 		'schema = "reprobuild.solved-graph-lock.v3"') schema_ok=1 ;;
+		'deps = [') in_deps=1 ;;
 		'deps = ['*) deps="${line#deps = [}" ;;
 		esac
 	done <"${LOCK_FILE}"
