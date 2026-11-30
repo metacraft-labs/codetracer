@@ -1168,3 +1168,7 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/viewmodels/product_menu.nim	80b7456daabf3ee7d80e308e770597809646dffbee47e7254e1333efe15c9325	3229622c0108257ef87d501b33fc8d36fd3b9f02036ec04748a1c4b74915297c
 
 
+# 2026-11-30 (the frame viewer ViewModel times its frame fetches on an injected
+# clock): frame_viewer_vm.nim moved under the Visual Replay harness, which owes a
+# re-grade for those bytes. Its V10 needle line is unchanged.
+src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	src/frontend/viewmodel/viewmodels/frame_viewer_vm.nim	051b2af8fdadecba00bce09f201282e793b0207e3a957e7bccaafb09f9e7986b	b4d5a3456bf9613af705c4dcfdcaebd16b80e910f61998df9563faa7a29b07e6
