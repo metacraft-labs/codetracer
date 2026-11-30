@@ -708,7 +708,6 @@ src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend
 # 2026-11-25, the GPUI shell-split suite admits the renderer-free agent-harbor ViewModel
 # package by name and checks the admission; the suite changed, so the harness grading it owes
 # a re-grade.
-src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/tests/test_gpui_shell_split.nim	3d8325b36f086841e52b6032017041f6e015bba121482c5765a8b5140e05e1ee	e31ea3dce4e758df5744984ae12c76d3ab3c8b02d6a5ff199006e21bb9b604b4
 
 # 2026-11-25, the SDK acknowledges an autoAck plugin's invoke on its reader thread
 # (codetracer-pm 2026-11-24-a-freshly-activated-plugins-first-key-misses-its-input-
@@ -721,7 +720,6 @@ src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/tests/t
 # sessions bar's three unit suites joined the list of suites the JavaScript lane
 # does not run (test-lane-files.sh); these harnesses digest those subjects and
 # owe a re-grade.
-src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/window_geometry.nim	8595f1669201ae3addab9f7134adf5c0ce306855acc4726ccfe1d41fb0e79ed7	fade42f842eab416a16e489917dd21c36d0577f86ed04910d418f212d1b9f4c2
 ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/gpui/main.nim	74d1b4cb7c6794d7176211fc032aec567fa8d23bc4cc2a44907913bc6f089cbc	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/gpui/main.nim	bd206f82ec3b500e52053e6eeda52e891e83aede0353ce2e485c65e1fcf50d85	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/gpui/main.nim	220d8170c7218709d5ae77691e7cfbfce2954ae359429ba9554c046b0b637053	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a
@@ -1097,7 +1095,6 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 # palette command and Alt+Z toggle it; the menu shells draw a check column; the
 # palette highlighter moved to viewmodels/fuzzy_marks. Re-grades owed.
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d
-src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d
 src/frontend/gpui/tests/plat85-keyed-redraw-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d
 src/frontend/gpui/tests/plat85-keyed-redraw-mutation-control.sha256	src/frontend/gpui/main.nim	0c7c7ace190b9d2d8d9a8ff98a96d37c3205071761a6936fa3080229b0763702	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a
 src/frontend/gpui/tests/plat85-keyed-redraw-mutation-control.sha256	src/frontend/gpui/window_clicks.nim	fa57785969e88f3e03240f840175b5d80fed03d8321770842b1ab18f8fafdd6b	19c2d85caa04005aaa3039ad15b0b9589df709ef4ffecc15e6410ffd7cf30629
