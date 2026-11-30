@@ -28,6 +28,7 @@ const
 .ct-menu-item { display: flex; flex-direction: row; padding: 3px 18px;
   white-space: nowrap; }
 .ct-menu-item-label { flex: 1 1 0; }
+.ct-menu-item-check { width: 16px; }
 .ct-menu-item-shortcut { color: #9d9d9d; padding-left: 24px; }
 .ct-menu-item-off { color: #6b6b6b; }
 .ct-menu-item-hi { background-color: #04395e; }
@@ -115,8 +116,14 @@ proc openMenu*(t: ZguiTopBar; folderIndex: int; keyboard = false) =
   for i, it in folder.children:
     if it.hidden: continue
     let row = r.createElement("div")
-    r.setAttribute(row, "role", "menuitem")
+    r.setAttribute(row, "role",
+                   if it.checkable: "menuitemcheckbox" else: "menuitem")
     r.setAttribute(row, "data-ct-action", it.action)
+    if it.checkable:
+      # A toggle item (View > Word Wrap): its checkmark before the label.
+      r.setAttribute(row, "aria-checked", $it.checked)
+      r.appendChild(row, textEl(r, "ct-menu-item-check",
+                                if it.checked: "\u2713" else: ""))
     r.appendChild(row, textEl(r, "ct-menu-item-label",
       it.label & (if it.kind == mikFolder: "  ▸" else: "")))
     let chord = t.menu.shortcutFor(it.action)

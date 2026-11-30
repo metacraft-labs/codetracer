@@ -78,6 +78,7 @@ import ./heatmap
 import ./inline_annotations
 import ./styled_row
 import ./scrubber_track
+import ./wrap_rows
 from codetracer_embed import HorizontalView, setViewport, overflows, barModel,
   ScrubberModel, scrubberModel
 
@@ -189,6 +190,11 @@ type
       ## the bar's mark (§4.2).
     overflowMarkers*: bool
       ## `view.overflow-markers` (§4.6).
+    wrapMode*: WordWrapMode
+    wrapColumn*: int
+      ## Soft word wrap (`viewmodels/word_wrap_setting`): the shown file's
+      ## mode and the configured column, resolved against the pane's code
+      ## width (`sourceWrapColumns`). `wwmOff` draws one line per row.
 
   SourcePaneScreen* = object
     ## One painted pane, plus the counts a test asserts on.
@@ -503,7 +509,10 @@ proc sourcePaneLayout*(model: SourcePaneModel; area: CellArea): SourcePaneLayout
   let codeW = if tracked: fullW - 1 else: fullW
   view = model.hview
   view.setViewport(codeW)
-  let barShown = view.overflows and area.height >= 3
+  # Soft wrap: no line overflows, so no horizontal bar and nothing scrolled.
+  let wraps = wrapColumnsFor(model.wrapMode, codeW, model.wrapColumn) > 0
+  if wraps: view.leftCol = 0
+  let barShown = view.overflows and area.height >= 3 and not wraps
   let bodyRows =
     if absent: 0
     else: max(0, area.height - 1 - (if barShown: 1 else: 0))
@@ -520,6 +529,24 @@ proc sourcePaneLayout*(model: SourcePaneModel; area: CellArea): SourcePaneLayout
                            bodyRows,
                            (if model.executionLine > 0: model.executionLine - 1
                             else: -1)))
+
+proc sourceRowText(model: SourcePaneModel): RowText =
+  let m = model
+  result = proc(line: int): tuple[held: bool; text: string] =
+    if m.holdsLine(line): (true, m.heldTextAt(line)) else: (false, "")
+
+proc sourceRowPlan*(model: SourcePaneModel; area: CellArea): seq[PaneRow] =
+  ## The body rows of a WRAPPING pane (`wrap_rows`); empty when the file does
+  ## not wrap. The painter and the click read-back walk it.
+  let layout = model.sourcePaneLayout(area)
+  let cols = wrapColumnsFor(model.wrapMode, layout.codeWidth, model.wrapColumn)
+  if cols <= 0 or layout.bodyRows <= 0:
+    return @[]
+  let lineCount = if model.totalLineCount > 0: model.totalLineCount
+                  else: model.firstHeldLine + model.heldLines.len - 1
+  planPaneRows(model.viewportTop, lineCount, layout.bodyRows, cols,
+               DefaultColumnPolicy, model.sourceRowText, model.caretLine,
+               (if model.caretLine > 0: model.caretColumn - 1 else: -1))
 
 proc sourceBarOf(model: SourcePaneModel; area: CellArea):
     tuple[shown: bool; row, left, cols: int; view: HorizontalView] =
@@ -602,9 +629,20 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
   # Absent (§14's `savAbsent`): no line of this file will arrive, so no row is
   # drawn as `⋯ loading` — the degraded message below names the missing file.
   let bodyRows = layout.bodyRows
+  # SOFT WRAP: the rows to draw, from the plan the click read-back walks too
+  # (`sourceRowPlan`); unwrapped, one row per line from the top, as always.
+  let plan = model.sourceRowPlan(area)
+  let wrapped = plan.len > 0
   for i in 0 ..< bodyRows:
     let row = area.row + 1 + i
-    let line = model.viewportTop + i
+    let pr = if wrapped: plan[i]
+             else: PaneRow(line: model.viewportTop + i, k: 0, rows: 1)
+    if wrapped and pr.line == 0:
+      continue
+    let line = pr.line
+    # The columns this row's cells start at, and how far a band reaches.
+    let rowLeft = if wrapped: pr.viewStart else: left
+    let bandW = if wrapped: pr.bandWidth(codeW) else: codeW
     if line < 1:
       continue
     if model.totalLineCount > 0 and line > model.totalLineCount:
@@ -626,13 +664,16 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       spec.numberStyle = model.heat.heatStyle(line)
 
     var at = area.col
-    for span in gutterRow(spec, g.glyphs):
-      if at >= area.col + gutW:
-        break
-      let room = area.col + gutW - at
-      let fitted = truncateToCells(span.text, room)
-      g.paint(row, at, fitted, span.style)
-      at += cellWidthOf(fitted)
+    # A continuation row draws no gutter: the line's number, mark and
+    # pointer are on its first row (Editor-Word-Wrap.md §4.5).
+    if pr.k == 0:
+      for span in gutterRow(spec, g.glyphs):
+        if at >= area.col + gutW:
+          break
+        let room = area.col + gutW - at
+        let fitted = truncateToCells(span.text, room)
+        g.paint(row, at, fitted, span.style)
+        at += cellWidthOf(fitted)
 
     if codeW <= 0:
       continue
@@ -643,16 +684,20 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       let loading = truncateToCells(g.glyphText(grLoading) & " loading", codeW)
       g.paint(row, codeCol, loading, SourceLoadingStyle)
     else:
-      inc result.materializedLines
+      if pr.k == 0:
+        inc result.materializedLines
       let raw = model.heldTextAt(line)
-      let text = cellSlice(raw, left, left + codeW)
+      let text =
+        if wrapped: cellSlice(raw[min(pr.startByte, raw.len) ..< min(pr.endByte, raw.len)],
+                              0, codeW)
+        else: cellSlice(raw, left, left + codeW)
       g.paint(row, codeCol, text, DefaultCellStyle)
       let shown = cellWidthOf(text)
       for span in file.spansForLine(line):
         if span.class == tcPlain:
           continue
-        let lo = codeCol + max(0, span.startCell - left)
-        let hi = codeCol + min(shown, span.endCell - left)
+        let lo = codeCol + max(0, span.startCell - rowLeft)
+        let hi = codeCol + min(shown, span.endCell - rowLeft)
         if hi <= lo:
           continue
         let style = tokenStyle(span.class)
@@ -674,8 +719,8 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       # breakpoint's colour — the desktop's inline `ct-column-breakpoint-
       # marker` on the one character the breakpoint is anchored at.
       for (ml, mc) in model.columnMarks:
-        if ml == line and mc - left >= 1 and mc - left <= shown:
-          g.restyle(row, codeCol + mc - left - 1, 1, proc(s: CellStyle): CellStyle =
+        if ml == line and mc - rowLeft >= 1 and mc - rowLeft <= shown:
+          g.restyle(row, codeCol + mc - rowLeft - 1, 1, proc(s: CellStyle): CellStyle =
             var out2 = s
             out2.role = srGutterBreakpoint
             out2.underline = true
@@ -684,13 +729,15 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       # reached in this function (the step's own values, recorded at that
       # step, so not a value from another moment), and the names in scope on
       # the execution line where the flow has none (`annotationsAt`).
-      let annotations = model.annotationsAt(line, raw)
+      # Under wrap, the values follow the line's LAST row, after its text.
+      let annotations = if pr.isLast: model.annotationsAt(line, raw)
+                        else: @[]
       if annotations.len > 0:
         let span = shownAnnotationSpan(annotations, codeW, shown, g.glyphs)
         if span.text.len > 0:
           inc result.annotatedLines
           g.paint(row, codeCol + shown + AnnotationGap, span.text, span.style)
-      if model.overflowMarkers:
+      if model.overflowMarkers and not wrapped:
         paintOverflowMarkers(g, row, codeCol, cellWidthOf(raw), view)
 
     if line == model.executionLine and line > 0:
@@ -738,19 +785,20 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
     # the caret.
     for sel in model.selected:
       if sel.line == line:
-        paintCellBand(g, row, codeCol, codeW, left, sel.fromColumn,
+        paintCellBand(g, row, codeCol, bandW, rowLeft, sel.fromColumn,
                       sel.toColumn, srSurfaceSelection)
     # PLAT-70 Part C: THE FIND HIGHLIGHTS, over the selection (the current
     # match is the selection, and its own style is what marks it).
     for m in model.findMarks:
       if m.line == line:
-        paintCellBand(g, row, codeCol, codeW, left, m.fromColumn, m.toColumn,
+        paintCellBand(g, row, codeCol, bandW, rowLeft, m.fromColumn, m.toColumn,
                       (if m.current: srSurfaceFindMatchCurrent
                        else: srSurfaceFindMatch))
     for extra in model.extraCarets:
-      if extra.line == line and extra.column - left >= 1 and
-         extra.column - left <= codeW:
-        g.restyle(row, codeCol + extra.column - left - 1, 1,
+      if extra.line == line and extra.column - rowLeft >= 1 and
+         extra.column - rowLeft <= codeW and
+         (not wrapped or pr.holds(extra.column - 1)):
+        g.restyle(row, codeCol + extra.column - rowLeft - 1, 1,
                   proc(s: CellStyle): CellStyle =
                     var out2 = s
                     out2.reverse = true
@@ -758,8 +806,9 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
     # PLAT-51: THE CARET, over everything — its cell reversed (a caret past
     # the line's end sits on the blank cell after it).
     if line == model.caretLine and line > 0 and
-       model.caretColumn - left >= 1 and model.caretColumn - left <= codeW:
-      g.restyle(row, codeCol + model.caretColumn - left - 1, 1,
+       model.caretColumn - rowLeft >= 1 and model.caretColumn - rowLeft <= codeW and
+       (not wrapped or pr.holds(model.caretColumn - 1)):
+      g.restyle(row, codeCol + model.caretColumn - rowLeft - 1, 1,
                 proc(s: CellStyle): CellStyle =
                   var out2 = s
                   out2.reverse = true
@@ -848,25 +897,41 @@ proc sourceClickTargetAt*(model: SourcePaneModel; area: CellArea;
   # M73: and the vertical bar's column is the bar's, never a column of text.
   if layout.track.shown and col == layout.track.col:
     return
-  let line = model.viewportTop + (row - area.row - 1)
+  let plan = model.sourceRowPlan(area)
+  var line = model.viewportTop + (row - area.row - 1)
+  var rowLeft = view.leftCol
+  var pr = PaneRow(rows: 1)
+  if plan.len > 0:
+    let i = row - area.row - 1
+    if i < 0 or i >= plan.len: return
+    pr = plan[i]
+    line = pr.line
+    rowLeft = pr.viewStart
   if line < 1 or (model.totalLineCount > 0 and line > model.totalLineCount):
     return
   result.line = line
   result.gutterWidth = gutW
-  result.pixelColumn = float(area.col + gutW - view.leftCol)
+  result.pixelColumn = float(area.col + gutW - rowLeft)
   if col < area.col + gutW:
     result.onGutter = true
     result.gutterCell = col - area.col
     return
   let codeCol = area.col + gutW
-  result.column = col - codeCol + 1 + view.leftCol
+  result.column = col - codeCol + 1 + rowLeft
+  if plan.len > 0 and not pr.isLast:
+    # Past a continued row's text: its last character, not the next row's.
+    result.column = min(result.column, max(pr.viewStart + 1, pr.viewEnd))
   if not model.holdsLine(line):
     return
   let raw = model.heldTextAt(line)
   result.lineText = raw
-  let annotations = model.annotationsAt(line, raw)
+  let annotations = if pr.isLast: model.annotationsAt(line, raw) else: @[]
   if annotations.len > 0:
-    let shown = cellWidthOf(cellSlice(raw, view.leftCol, view.leftCol + codeW))
+    let shown =
+      if plan.len > 0:
+        cellWidthOf(cellSlice(raw[min(pr.startByte, raw.len) ..< min(pr.endByte, raw.len)],
+                              0, codeW))
+      else: cellWidthOf(cellSlice(raw, view.leftCol, view.leftCol + codeW))
     let start = codeCol + shown + AnnotationGap
     let targets = shownAnnotationTargets(annotations, codeW, shown)
     for t in targets:

@@ -159,7 +159,7 @@ seed_repo codetracer-trace-format-nim
 # script (see ci/test/sibling-artifact-freshness-test.sh for why awk).
 artifact_of() {
 	awk -v sib="$1" '
-		/^build_sibling / {
+		/^sibling_entry / {
 			getline name
 			gsub(/[[:space:]]|\\/, "", name)
 			if (name == sib) {

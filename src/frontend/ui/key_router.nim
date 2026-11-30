@@ -79,6 +79,7 @@ import ../viewmodel/views/table_overflow_dom
 # Extensibility-Model.md §11.7: installed plugins' keys (`ui/plugin_panes`),
 # decided in this listener from what they pushed.
 import ./plugin_hooks
+import ./word_wrap
 
 type
   NativeKind = enum
@@ -797,6 +798,12 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
       if not editor.monacoEditor.hasTextFocus():
         editor.monacoEditor.toJs.focus()
       discard editor.onEnter()
+    return nkHandled
+  of "editor.toggle-word-wrap":
+    # The active editor's file (`ui/word_wrap`), Monaco or the shared editor
+    # alike: View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
+    if not toggleActiveWordWrap(data):
+      cwarn "keys: Toggle Word Wrap needs an open editor"
     return nkHandled
   of "editor.toggle-macro-expansion":
     # No default chord (CUA-Keymap §5 gave `Alt+E` to the event log); a

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# NOT-A-CI-GATE: a library of waits sourced by ci/test/plat38-keystroke.sh; it asserts
+# nothing itself, and that gate is recorded dark (no runner for its capture).
 # plat38-wait.sh — the state waits of PLAT-38's capture lane
 # (`ci/test/plat38-keystroke.sh`), sourced. Every wait is bounded by
 # PLAT38_WAIT_S (default 150 s) and answers non-zero when it runs out.

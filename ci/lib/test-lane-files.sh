@@ -1575,6 +1575,10 @@ test_lane_files() {
 		# on the JS backend where a rejection arrives as a foreign exception.
 		echo src/frontend/tests/settle_once_test.nim
 		echo src/frontend/tests/concurrent_trace_loads_test.nim
+		# `word_wrap_state_test.nim` saves the editor's remembered word wrap
+		# through the main process's handler (`index/word_wrap_state`) into
+		# a real state directory, and reads it back as the next start does.
+		echo src/frontend/tests/word_wrap_state_test.nim
 		#
 		# `index_serves_deployment_cache_classes_test.nim` asks the running
 		# server for two files and compares the `Cache-Control` it sends with

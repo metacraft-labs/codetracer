@@ -1,8 +1,9 @@
 /**
  * THE DESKTOP'S PANES, DRAWN BY THE WEBASSEMBLY CORE (`-d:ctWasmPanes`).
  *
- * Built with `just build-ui-js-wasm-panes` and `just build-wasm-panes` (see
- * `ci/test/wasm-panes-desktop.sh`), the renderer hands the variables pane,
+ * Every renderer build ships them (`frontend-ui-js` compiles ui.js with
+ * -d:ctWasmPanes and `frontend-wasm-panes` puts the core beside it; the Nix
+ * packages do the same), and the renderer hands the variables pane,
  * Call Trace and the event log to the wasm core (`src/frontend/web_core`),
  * which shares the tab's own connection to the engine
  * (`web_core/renderer_transport.nim`) and attaches to the session the app
@@ -14,8 +15,8 @@
  *     variables, and the event log draws its table;
  *   - the host decorated the panes it placed and reported no error.
  *
- * Skipped (by name, not passed) on a build without the wasm panes: the spec
- * only means something on that build, which `wasm-panes-desktop.sh` makes.
+ * A build without the wasm panes is a failure, not a skip: since they became
+ * the renderer's default, such a build is a broken one.
  */
 import { test, expect } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
@@ -25,10 +26,7 @@ test.describe("the WebAssembly panes", () => {
 
   test("draw Call Trace, the variables and the event log after a step", async ({ ctPage }) => {
     const wasmPanes = await ctPage.evaluate(() => typeof (globalThis as any).ctwPanels === "object");
-    // `wasm-panes-desktop.sh` sets CT_WASM_PANES_REQUIRED: there, a build
-    // without the panes is a failure, not a skip.
-    if (process.env.CT_WASM_PANES_REQUIRED === "1") expect(wasmPanes).toBe(true);
-    test.skip(!wasmPanes, "MISSING-PREREQ: this build was not made with -d:ctWasmPanes");
+    expect(wasmPanes).toBe(true);
 
     const layout = new LayoutPage(ctPage);
     await layout.waitForBaseComponentsLoaded();
@@ -71,9 +69,9 @@ test.describe("the WebAssembly panes", () => {
 
 /**
  * COLD START AND RESIDENT MEMORY OF THE RENDERER, on either build. Not an
- * assertion: `wasm-panes-desktop.sh` runs it on the current renderer and on the
- * -d:ctWasmPanes one and records both lines (PLAT87-RENDERER), which is the
- * comparison the desktop's adoption is decided on. "Cold start" here is the
+ * assertion: it prints one PLAT87-RENDERER line for the build it runs on. It
+ * was run on the nim js renderer and on the -d:ctWasmPanes one to decide the
+ * desktop's adoption, which made the WebAssembly panes the default. "Cold start" here is the
  * time from the renderer's navigation start to the first Call Trace row drawn
  * after the first step; memory is the renderer process's working set from
  * Electron's own `app.getAppMetrics()`.

@@ -147,8 +147,7 @@ proc tabCount(sess: var TuiTestSession; stems: openArray[string]): int =
   ## How many of the session strip's tabs (the top row's `<title> ×`
   ## entries) name one of `stems` — a trace's folder is
   ## `<file>-<action>-<stamp>`, the starting recording's `start`.
-  let top = sess.snap().text(0)
-  let strip = top[0 ..< max(0, top.find("[ct]"))]
+  let strip = sess.snap().text(0)
   checkpoint("strip: " & strip)
   checkpoint("status: " & sess.snap().text(Rows - 1))
   for part in strip.split("×"):
@@ -161,8 +160,7 @@ proc tabCount(sess: var TuiTestSession; stems: openArray[string]): int =
 
 proc stripScrolled(sess: var TuiTestSession): bool =
   ## Whether the session strip is scrolled past tabs before the ones shown.
-  let top = sess.snap().text(0)
-  top[0 ..< max(0, top.find("[ct]"))].contains("‹")
+  sess.snap().text(0).contains("‹")
 
 proc launch(p: NimProject; nimsuggest = ""; nim = ""): TuiTestSession =
   var b = newTuiTest(tuiBinary(), @["--theme=dark", p.recording])

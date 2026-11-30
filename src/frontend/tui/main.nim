@@ -107,6 +107,7 @@ from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
   TestTabPlacement, TestTabPlacementKind, placeTestRecording, testTabOf,
   noteTestTab, forgetTestTab   # Test-Results-Pane.md §9
 import ./host/build_output_source   # PLAT-56
+import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
 import ./host/plugin_service
 import ./host/agent_harbor_source   # CTF-M3: the Agent Harbor fleet
@@ -828,15 +829,16 @@ proc interactive(command: TuiCommand): int =
   let projectRoot = getCurrentDir()
   app.projectRoot = projectRoot
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
-  # A MOVE IN FLIGHT IS DRAWN AS ONE. Sending a move blocks this loop until
-  # the replay answers (the native backend's request, then `pumpMove`), so the
-  # frame painted just before it is sent says what the replay is doing and
-  # the badge never reads PAUSED over the stop being left. Skipped when the
-  # next key is already waiting (that key's frame replaces it before a
-  # terminal could show it). Reset to PAUSED once the token is applied.
+  wireWordWrap(rt)
+  # A MOVE IN FLIGHT IS DRAWN AS ONE. The frame painted just before a move
+  # is sent carries the desktop's busy state on the status line
+  # (`stable: <operation>`), so a long move visibly shows it is in progress
+  # and the screen never reads idle over the stop being left. Skipped when
+  # the next key is already waiting (that key's frame replaces it before a
+  # terminal could show it). Cleared once the stop is drawn.
   rt.moveStarting = proc(action: KeyAction) =
     if not driver.inputPending():
-      app.replayStatus = statusWhileMoving(action)
+      app.busyOperation = operationWhileMoving(action)
       paint(driver, rt)
   # Opening a replay gives its editor the keyboard. Seed this before the
   # layout binding copies the focus; restoring a saved layout then keeps it
@@ -1637,8 +1639,15 @@ proc interactive(command: TuiCommand): int =
     # THE ONE CAPABILITY FINDING THAT OUTLIVES FRAME 0 (Terminal-Adaptation
     # §10.2): at most one hint per session — the most useful remedy, e.g. a
     # tmux painting a 24-bit terminal at 256 colours — dismissed for good
-    # with `:terminal-info dismiss`.
-    app.notification.add " | " & negotiation.caps.remedies[0]
+    # with `:terminal-info dismiss`. IT LEADS THE LINE: after the position
+    # text it was cut to `tmux withholds 24-bit c` at 120 columns, a fragment
+    # nobody can act on (codetracer-pm issue 2026-11-30, "The tmux 24-bit
+    # remedy is crowded off the status line by the position text").
+    app.notification = negotiation.caps.remedies[0] & " | " & app.notification
+  # The position text (and the remedy leading it) is a routine fact: a late
+  # answer to the start-up round may still report itself over it
+  # (`app/capability_note`).
+  app.notification = noteSlot.positionNote(app.notification)
 
   # §6.2's `--goto=<tick>`: BEFORE THE FIRST DEBUGGER FRAME, which is the whole
   # of what the flag adds over typing `:goto` — `session.seekToStartupTick`
@@ -1720,7 +1729,7 @@ proc interactive(command: TuiCommand): int =
   var cancelArmed = false
   proc landIfDone() =
     # A landed move asks for its stop's panes (`landMove`); the stop is drawn
-    # once every one is answered (`finishLanding`). The badge says PAUSED
+    # once every one is answered (`finishLanding`). The busy state clears
     # only once the stop has been drawn WHOLE — what a script waiting for the
     # replay to be idle reads as "this stop is on screen".
     if session.moveLandedNow(rt):
@@ -1728,7 +1737,7 @@ proc interactive(command: TuiCommand): int =
       discard session.moveLandedNow(rt)   # answers already sent, if any
     if session.finishLanding(rt):
       if not session.answersOwed:
-        app.replayStatus = esPaused
+        app.busyOperation = ""
       cancelArmed = false
       # The stop's frame coalesces as a key's does (`holdFrame`): with the
       # next key already waiting — held, typed or replayed — it is owed.
@@ -1741,7 +1750,7 @@ proc interactive(command: TuiCommand): int =
     elif session.drawDeferredAnswers(rt):
       # A deferred answer (the stop's flow, a call-trace section) is drawn.
       if not session.answersOwed:
-        app.replayStatus = esPaused
+        app.busyOperation = ""
       paint(driver, rt)
   while running:
     landIfDone()
@@ -2053,9 +2062,9 @@ proc interactive(command: TuiCommand): int =
           try: session.applyOutcome(rt, outcome)
           finally: session.startingMoves(false)
         # the move (if the token made one) has been drawn at its stop — or is
-        # in flight, and its badge stays until it lands (`landIfDone`)
+        # in flight, and its busy state stays until it lands (`landIfDone`)
         if not session.answersOwed:
-          app.replayStatus = esPaused
+          app.busyOperation = ""
         # V6: THE VCS HISTORY FOLLOWS ITS LIST. The token may have scrolled the
         # pane, revealed its tab or committed an arrangement that resized it;
         # a list that now reaches the last commit read reads more at once.
@@ -2236,6 +2245,7 @@ proc editInteractive(command: TuiCommand): int =
   app.projectRoot = root
 
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  wireWordWrap(rt)
   rt.eraseByte = driver.eraseByte()
   rt.themeService = themeSwitch(negotiation, driver, rt)
   wireTerminalService(rt, negotiation, driver)

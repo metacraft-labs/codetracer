@@ -289,11 +289,11 @@ ROLES.filesystem.properties.push("error");
 ROLES["file-node"].properties.push("depth");
 ROLES["columns-button"].properties.push("focused");
 ROLES["column-option"].properties.push("outline");
-ROLES.line.properties.push("flow", "flow-names");
+ROLES.line.properties.push("flow", "flow-names", "rows");
 ROLES["pane-tab"].properties.push("stack");
 // --- pw6 ---
 ROLES.variable.properties.push("history");
-ROLES["menu-item"].properties.push("highlighted");
+ROLES["menu-item"].properties.push("highlighted", "checked");
 ROLES.problem.properties.push("selected");
 ROLES["flow-value"].properties.push("iteration");
 ROLES["loop-control"].properties.push("focused");
@@ -308,6 +308,7 @@ ROLES["tracepoint-editor"].properties.push("shared");
 ROLES["macro-expansion"] = { affordances: [], properties: ["line", "text", "contrast"] };
 ROLES.window.properties.push("theme");
 ROLES.window.properties.push("monaco-editors");
+ROLES.window.properties.push("core-panes", "core-error");
 ROLES["trace-row"].affordances.push("context-click");
 
 // --- the surface: one read of the DOM ------------------------------------------
@@ -651,21 +652,31 @@ function readSurface(): any {
       // while a palette or another pane holds the focus
       const lineHl = (ed.querySelector(".view-overlays .current-line") as HTMLElement | null)?.getBoundingClientRect();
       const texts: string[] = [];
-      for (const r of rows) {
+      // Soft word wrap: a line's display rows are the view lines from its
+      // gutter row down to the next numbered line's (the number is drawn on
+      // the first row only).
+      const lineTops = lines.map((l) => ({ l, top: l.getBoundingClientRect().top }))
+        .filter((x) => x.l.getBoundingClientRect().height > 0)
+        .sort((a, b) => a.top - b.top);
+      for (const [ri, r] of rows.entries()) {
         const lineEl = r.l ?? r.g;
         const lb = lineEl.getBoundingClientRect();
         const gb = r.g.getBoundingClientRect();
-        const t = (r.l?.textContent ?? "").replace(/ /g, " ");
+        const nextTop = ri + 1 < rows.length ? rows[ri + 1].g.getBoundingClientRect().top : Infinity;
+        const wrapped = lineTops.filter((x) => x.top >= lb.top - 1 && x.top < nextTop - 1);
+        const t = (wrapped.length > 1 ? wrapped.map((x) => x.l.textContent ?? "").join("")
+                                      : (r.l?.textContent ?? "")).replace(/ /g, " ");
         texts.push(t);
         const current = highlightTops.some((t) => Math.abs(t - r.g.getBoundingClientRect().top) < 3);
-        const caret = cursorShown && cursorTop!.top >= lb.top - 1 && cursorTop!.top < lb.bottom - 1;
+        const lineBottom = wrapped.length > 1 ? wrapped[wrapped.length - 1].l.getBoundingClientRect().bottom : lb.bottom;
+        const caret = cursorShown && cursorTop!.top >= lb.top - 1 && cursorTop!.top < lineBottom - 1;
         if (current) props["current-line"] = r.n;
         if (caret) props["caret-line"] = r.n;
         if (lineHl && lineHl.height > 0 && Math.abs(lineHl.top - lb.top) < 3) props["highlighted-line"] = r.n;
         const lnode = {
           role: "line", keys: [["number", String(r.n)]],
           props: {
-            number: r.n, text: t, current, caret,
+            number: r.n, text: t, current, caret, rows: Math.max(1, wrapped.length),
             breakpoint: !!r.g.querySelector(".gutter-breakpoint, .breakpoint, [class*='breakpoint']"),
             tracepoint: !!r.g.querySelector("[class*='tracepoint']"),
           },
@@ -2512,6 +2523,12 @@ function readSurfacePw6(root: any): void {
   // Monaco's own editor roots on the page (the shared editor's carry
   // data-ct-shared-editor; with the sharedEditor setting on there are none)
   root.props["monaco-editors"] = document.querySelectorAll(".monaco-editor[role=code]:not([data-ct-shared-editor])").length;
+  // The panes the WebAssembly core draws (-d:ctWasmPanes): each placed in a
+  // pane host, out of the core's hidden staging element (web_core_panels.js
+  // `place`), and the error its boot recorded (`ctwPanelsError`), if any.
+  root.props["core-panes"] = (Array.from(document.querySelectorAll(".ct-web-core-pane")) as HTMLElement[])
+    .filter((p) => !p.closest(".ctw-panes-staging")).length;
+  root.props["core-error"] = String((globalThis as any).ctwPanelsError ?? "");
 
   // a macro call's expansion, drawn under its line in a nested editor
   // (`ui/editor.ensureExpanded`: `.expansion#expanded-<line>`)
@@ -2721,6 +2738,8 @@ export function readSurfacePw4(root: any): void {
         bar.children.push(node("menu-item", it, {
           label, enabled: !it.classList.contains("ct-menu-item--disabled"),
           shortcut: text(it.querySelector(".ct-menu-item-sublabel")), hint: "",
+          // A toggle item's checkmark (View > Word Wrap).
+          checked: !!it.querySelector(".ct-menu-item-check.ct-menu-item-checked"),
         }, [["label", label]]));
       }
     }
@@ -3724,6 +3743,21 @@ const binding = {
       const r = spawnSync(ctBin, (args.args as string[]) ?? [], { cwd, env, encoding: "utf-8", timeout: 60_000 });
       if (r.error) throw new Error(`run-product: ${r.error.message}`);
       if (r.status !== 0) throw new Error(`run-product: ct exited ${r.status}: ${(r.stderr || r.stdout || "").trim().slice(-2000)}`);
+    } else if (use === "relaunch-front-end") {
+      // The user quits the window and starts the application again, with the
+      // same state, configuration and installed components: a later session
+      // (the terminal binding's `:quit` and launch). The window's page and the
+      // application end as `close` ends them; the stage's launch runs again.
+      const app = ctx.state.app;
+      if (!app || !ctx.state.launch) throw new Error("relaunch-front-end: the stage started no window");
+      const pid = app.process()?.pid;
+      const within = (p: Promise<unknown>, ms: number) =>
+        Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
+      if (ctx.page) await within(ctx.page.close(), 15_000);
+      await within(app.close(), 5_000);
+      if (pid) killTree(pid);
+      ctx.state.app = undefined;
+      await launchElectron(ctx, ctx.state.launch);
     } else {
       throw new Error(`the CodeTracer pack has no action '${use}'`);
     }

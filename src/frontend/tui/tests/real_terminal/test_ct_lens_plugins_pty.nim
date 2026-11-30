@@ -35,6 +35,7 @@ import nim_libvterm
 import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../../viewmodel/tests/unit/ct_lens_fixture
+import ./screen_tick
 
 const
   Cols = 200
@@ -232,18 +233,9 @@ proc watchRowShown(sess: var TuiTestSession; name: string): bool =
   false
 
 proc tickShown(screen: string): int =
-  ## The stop's tick as the screen shows it, or -1.
-  for marker in ["tick: ", "tick "]:
-    var at = screen.find(marker)
-    while at >= 0:
-      var digits = ""
-      var i = at + marker.len
-      while i < screen.len and screen[i] in Digits:
-        digits.add screen[i]
-        inc i
-      if digits.len > 0: return parseInt(digits)
-      at = screen.find(marker, at + marker.len)
-  -1
+  ## The stop's tick as the screen shows it — the status line's location,
+  ## `…:<line>#<ticks>` (`screen_tick`) — or -1.
+  locationTick(screen)
 
 proc settledTick(sess: var TuiTestSession; ceilingMs = 60_000): int =
   ## The tick of a stop that HOLDS STILL, the same on three reads in a row:

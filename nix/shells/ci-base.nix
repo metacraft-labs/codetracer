@@ -26,6 +26,26 @@ let
   runquotaPkgs = inputs'.runquota.packages;
   reprobuildPkgs = inputs'.reprobuild.packages;
 
+  # ONE EMSCRIPTEN FOR BOTH BUILD PATHS (codetracer-pm 944e1823). build-once's
+  # `frontend-wasm-panes` action links the WebAssembly core with the `emcc`
+  # codetracer's `uses: "emcc >=0"` provisions: reprobuild's stdlib package,
+  # `nixpkgs#emscripten` at reprobuild's CanonicalNixpkgsRev. This shell's
+  # `emcc` (`just build-wasm-panes`, every hand-run `ci/lib/web-core-build.sh`)
+  # came from this flake's nixpkgs, a different Emscripten (4.0.12 against
+  # 4.0.21), so a core that passed every dev-shell check failed in Electron.
+  # The shell now takes Emscripten from the very nixpkgs revision the pinned
+  # reprobuild names, read from its source, so the two cannot drift apart;
+  # `ci/test/emscripten-agreement-test.sh` checks the built core against it.
+  canonicalNixpkgs =
+    let
+      pinFile = builtins.readFile "${inputs.reprobuild}/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/nixpkgs_pin.nim";
+      field = name: builtins.head (builtins.match ".*${name}\\* = \"([^\"]+)\".*" pinFile);
+    in
+    import (builtins.fetchTarball {
+      url = "https://github.com/NixOS/nixpkgs/archive/${field "CanonicalNixpkgsRev"}.tar.gz";
+      sha256 = field "CanonicalNixpkgsNarHash";
+    }) { inherit (pkgs.stdenv.hostPlatform) system; };
+
   # The recorder's Cargo.toml uses ../../codetracer-trace-format path
   # dependencies. Materialise all three locked repositories in that exact
   # relative layout; using the recorder's inner source directory by itself
@@ -225,8 +245,9 @@ with pkgs;
     cargo-nextest
 
     # Wasm toolchain: emscripten for wasm32-unknown-emscripten, llvm /
-    # binaryen / wasm-pack for the browser-replay bundle.
-    emscripten
+    # binaryen / wasm-pack for the browser-replay bundle. Emscripten is
+    # build-once's (see `canonicalNixpkgs` above).
+    canonicalNixpkgs.emscripten
     binaryen
     wasm-pack
     llvm

@@ -686,6 +686,12 @@ proc roles(): JsonNode =
     "editor": {"properties": ["file", "active", "focused", "current-line", "caret-line", "first-visible",
                              "last-visible"],
                "affordances": ["click", "wheel"]},
+    # `rows` (a soft-wrapped line's display rows) and `menu-item.checked`
+    # (View > Word Wrap's checkmark) are not read: a continuation row has no
+    # number to anchor it by OCR and a loop control's band is indistinguishable
+    # from it by height, and the checkmark is one glyph tesseract misreads. A
+    # word-wrap scenario is therefore `unsupported` here; the window's own
+    # suites (`test_gpui_word_wrap*.nim`, `test_zgui_word_wrap.nim`) grade it.
     "line": {"properties": ["number", "text", "current", "caret"], "affordances": ["click"]},
     "call-trace": {"properties": ["count", "focused"], "affordances": []},
     "call": {"properties": ["name", "arguments", "current", "depth"], "affordances": ["click"]},

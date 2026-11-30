@@ -1,22 +1,30 @@
-## test_move_in_flight_badge.nim — the top bar's status badge while a move is
-## in flight (CodeTracer-TUI §3.3.1's statuses).
+## test_move_in_flight_badge.nim — the status line's busy state while a move
+## is in flight: the desktop's `stable: <operation>` (`ui/status.nim`).
+##
+## (The file keeps its name from when the terminal drew this as a badge in a
+## session header on the top bar — `[STEPPING]`, `[REVERSING]`, `[PAUSED]`.
+## The user removed that header on 2026-11-29: no other front-end has it.
+## The in-flight frame stayed, re-targeted to the desktop's busy state.)
 ##
 ## A move blocks the terminal's loop until the replay answers, so the host
-## paints one frame just before the move is sent: the badge then reads
-## STEPPING / REVERSING / SEEKING instead of PAUSED over a stop the replay is
-## leaving. These cases pin the three pieces the host builds that frame from:
+## paints one frame just before the move is sent: its status line then says
+## which operation is in flight, and an idle line — no busy state — never
+## shows over a stop the replay is leaving. These cases pin the pieces the
+## host builds that frame from:
 ##
-##   * `statusWhileMoving` — which badge a move gets;
-##   * `TuiApp.replayStatus` is what the header draws (`shellModel`);
+##   * `operationWhileMoving` — the desktop's name for each move;
+##   * `TuiApp.busyOperation` is what the status line draws (`shellModel`),
+##     in Debug mode only — Edit mode has no replay to be busy;
 ##   * `TuiRuntime.moveStarting` is called once per move, BEFORE the move
 ##     reaches the engine (the engine still reports the old tick), for a key
-##     and for a `:command` alike, and never for a token that does not move.
+##     and for a `:command` alike, and never for a token that does not move;
+##   * the session header is gone from row 0 with a recording open.
 ##
 ## No mocks: the recording (`calc`), the replay server and the session are
 ## the real ones (`fixtures/fixture_provider`). The `moveStarting` closure is
 ## the host's seam, captured here the way `main.nim` installs it — the one
 ## stand-in, and it is not a mock: it records the call the product makes and
-## does what the host does (set the badge).
+## does what the host does (set the busy state).
 
 import std/[strutils, unittest]
 
@@ -26,6 +34,7 @@ import ../app/runtime
 import ../app/tui_app
 import ../app/views/shell
 import ../app/theme/capabilities
+import ../app/views/status_bar   # `BusyPrefix`
 import ../host/tui_session
 import ./fixtures/fixture_provider
 
@@ -50,30 +59,52 @@ proc typeLine(rt: TuiRuntime; line: string): RuntimeOutcome =
     result = rt.handleToken($ch, 0'i64)
   result = rt.handleToken("\r", 0'i64)
 
-proc badge(app: TuiApp): string =
-  let h = headerText(app.shellModel(Cols, Rows).header, Cols)
-  h[h.rfind('[') .. ^1].strip()
+proc screenOf(app: TuiApp): ShellScreen =
+  app.shellModel(Cols, Rows).shellScreen(Cols, Rows)
 
-suite "the move-in-flight badge":
+proc statusRow(app: TuiApp): string =
+  ## The status line as the screen shows it.
+  app.screenOf().rows[^1]
 
-  test "each move names what the replay is doing":
-    ck statusWhileMoving(kaStepOver) == esStepping
-    ck statusWhileMoving(kaStepInto) == esStepping
-    ck statusWhileMoving(kaContinue) == esStepping
-    ck statusWhileMoving(kaReverseStepOver) == esReversing
-    ck statusWhileMoving(kaReverseContinue) == esReversing
-    ck statusWhileMoving(kaSeekToTick) == esSeeking
-    ck statusWhileMoving(kaJumpToEnd) == esSeeking
-    ck statusWhileMoving(kaHistoryBack) == esSeeking
+proc topRow(app: TuiApp): string =
+  app.screenOf().rows[0]
 
-  test "the header draws the application's replay status":
+suite "the move-in-flight busy state":
+
+  test "each move is named in the desktop's words":
+    # The desktop's toolbar route (`debug_toolbar.dapStep`) names the step
+    # by its control's id; a history move is its `history-jump`.
+    ck operationWhileMoving(kaStepOver) == "next"
+    ck operationWhileMoving(kaStepInto) == "step-in"
+    ck operationWhileMoving(kaStepOut) == "step-out"
+    ck operationWhileMoving(kaContinue) == "continue"
+    ck operationWhileMoving(kaReverseStepOver) == "reverse-next"
+    ck operationWhileMoving(kaReverseStepInto) == "reverse-step-in"
+    ck operationWhileMoving(kaReverseStepOut) == "reverse-step-out"
+    ck operationWhileMoving(kaReverseContinue) == "reverse-continue"
+    ck operationWhileMoving(kaHistoryBack) == "history-jump"
+    ck operationWhileMoving(kaSeekToTick) == "seek-to-tick"
+
+  test "the status line draws the application's busy state, and only then":
     let app = newTuiApp()
-    ck app.replayStatus == esPaused
-    ck app.badge == "[PAUSED]"
-    app.replayStatus = esStepping
-    ck app.badge == "[STEPPING]"
-    app.replayStatus = esReversing
-    ck app.badge == "[REVERSING]"
+    ck app.busyOperation == ""
+    ck BusyPrefix notin app.statusRow
+    app.busyOperation = "next"
+    ck app.statusRow.contains("stable: next")
+    app.busyOperation = "reverse-next"
+    ck app.statusRow.contains("stable: reverse-next")
+    # never on the top bar, where the old badge was
+    ck BusyPrefix notin app.topRow
+    ck not app.topRow.contains("REVERSING")
+    # Edit mode has no replay to be busy, nor a location to show
+    app.location = "/work/demo/main.py:3"
+    app.modes.product = pmEdit
+    ck BusyPrefix notin app.statusRow
+    ck not app.statusRow.contains("main.py:3#")
+    app.modes.product = pmDebug
+    ck app.statusRow.contains("main.py:3#0")
+    app.busyOperation = ""
+    ck BusyPrefix notin app.statusRow
 
   let resolution = resolveFixture("calc")
 
@@ -90,11 +121,12 @@ suite "the move-in-flight badge":
                                                   interruptFd: -1))
       defer: s.close()
       s.setViewportHeight(rt.sourcePaneRows())
+      s.header(rt)
       s.refresh(rt)
       var calls: seq[(KeyAction, uint64, string)] = @[]
       rt.moveStarting = proc(action: KeyAction) =
-        rt.app.replayStatus = statusWhileMoving(action)
-        calls.add (action, s.session.getCurrentRRTicks(), rt.app.badge)
+        rt.app.busyOperation = operationWhileMoving(action)
+        calls.add (action, s.session.getCurrentRRTicks(), rt.app.statusRow)
 
       # --- a :command that moves ---------------------------------------------
       let before = s.session.getCurrentRRTicks()
@@ -106,11 +138,22 @@ suite "the move-in-flight badge":
       ck calls[0][0] == kaStepOver
       # announced while the engine was still at the old stop
       ck calls[0][1] == before
-      ck calls[0][2] == "[STEPPING]"
+      # and the frame painted then says so on its status line, at the old
+      # stop's tick
+      ck calls[0][2].contains("stable: next")
+      ck calls[0][2].contains("#" & $before)
       s.applyOutcome(rt, moved)
-      rt.app.replayStatus = esPaused
-      ck s.session.getCurrentRRTicks() != before
-      ck rt.app.badge == "[PAUSED]"
+      rt.app.busyOperation = ""
+      let after = s.session.getCurrentRRTicks()
+      ck after != before
+      ck BusyPrefix notin rt.app.statusRow
+      # the stop it landed on is the location's tick, and row 0 still
+      # carries no session header with a recording open
+      ck rt.app.statusRow.contains("#" & $after)
+      ck not rt.app.topRow.contains("[ct]")
+      ck not rt.app.topRow.contains("tick:")
+      ck rt.app.traceName.len > 0
+      ck not rt.app.topRow.contains("trace:")
 
       # --- a :command that does not move ------------------------------------
       calls.setLen 0
@@ -119,7 +162,7 @@ suite "the move-in-flight badge":
       ck not other.awaitsMove
       ck calls.len == 0
 
-suite "the move-in-flight badge — assertion tally":
+suite "the move-in-flight busy state — assertion tally":
   test "CHECKS":
     echo "CHECKS: ", CHECKS
     check CHECKS > 0

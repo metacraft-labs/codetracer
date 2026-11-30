@@ -1,7 +1,8 @@
 // monaco_word_oracle.mjs — the bundled Monaco's own word and line selection,
 // for test_plat70g_word_oracle.nim. Not a re-implementation: it imports
 // WordOperations and CursorMoveCommands from monaco-editor's ESM and answers
-// the queries in the JSON file named by argv[3].
+// the queries in the JSON file named by argv[3]: the pointer's word and line
+// units, and where Ctrl+Left / Ctrl+Right land.
 //
 // node monaco_word_oracle.mjs <monaco-editor dir> <queries.json>
 import { readFileSync } from 'node:fs';
@@ -14,6 +15,7 @@ const { CursorMoveCommands } = await load('cursor/cursorMoveCommands.js');
 const { SingleCursorState } = await load('cursorCommon.js');
 const { Position } = await load('core/position.js');
 const { Range } = await load('core/range.js');
+const { getMapForWordSeparators } = await load('core/wordCharacterClassifier.js');
 
 const q = JSON.parse(readFileSync(process.argv[3], 'utf8'));
 const lines = q.lines;
@@ -39,7 +41,7 @@ const stateOf = (s) => [
   s.selection.selectionStartLineNumber, s.selection.selectionStartColumn,
   s.selection.positionLineNumber, s.selection.positionColumn];
 
-const out = { word: [], extendWord: [], extendLine: [] };
+const out = { word: [], extendWord: [], extendLine: [], wordLeft: [], wordRight: [] };
 for (const [line, column] of q.word) {
   const r = WordOperations.word(config, model, caret, false, new Position(line, column));
   out.word.push([r.selectionStart.startColumn, r.selectionStart.endColumn]);
@@ -55,5 +57,15 @@ for (const [aLine, line, column] of q.extendLine) {
   const cursor = { modelState: entering.modelState, viewState: entering.modelState };
   const r = CursorMoveCommands.line(viewModel, cursor, true, new Position(line, column), null);
   out.extendLine.push(stateOf(r.modelState ?? r.viewState));
+}
+// Ctrl+Left and Ctrl+Right: the commands VS Code binds, `cursorWordLeft`
+// (WordStartFast, one cursor) and `cursorWordEndRight` (WordEnd), over the
+// whole multi-line model so the step onto the neighbouring line is Monaco's.
+const classifier = getMapForWordSeparators(q.separators, []);
+for (const [line, column] of (q.moveWord ?? [])) {
+  const l = WordOperations.moveWordLeft(classifier, model, new Position(line, column), 1, false);
+  const r = WordOperations.moveWordRight(classifier, model, new Position(line, column), 2);
+  out.wordLeft.push([l.lineNumber, l.column]);
+  out.wordRight.push([r.lineNumber, r.column]);
 }
 console.log(JSON.stringify(out));

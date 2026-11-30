@@ -18,6 +18,7 @@
 ##   eventLogMetrics(cells, px)   the event log's columns viewport
 ##   eventLogSearch(query)        the event log's search query
 ##   eventLogTotal(), eventLogCurrent(), eventLogRowPx()   the scrubber's inputs
+##   eventLogFooterStart()        the footer's first row shown
 ##   calltraceMeasured(pitch, originX, centerY)  Call Trace's measured rows
 
 import std/[jsffi, options]
@@ -47,6 +48,8 @@ proc onKeyEnter(el: JsObject; cb: proc(row: int)) {.importjs: """((el, cb) => el
 }))(#, #)""".}
 
 proc setScrollTop(el: JsObject; v: float) {.importjs: "#.scrollTop = #".}
+proc isFocused(el: JsObject): bool {.importjs: "(document.activeElement === #)".}
+proc setValue(el: JsObject; v: cstring) {.importjs: "#.value = #".}
 
 proc pane(mount: JsObject; name: cstring): JsObject =
   let sel = cstring("[data-pane=\"" & $name & "\"]")
@@ -119,12 +122,25 @@ proc decorateEventLog(p: JsObject; core: JsObject) =
     let field = search
     field.onInput(proc() =
       core.callStr(cstring"eventLogSearch", field.valueOf))
-  # The footer's row field: Enter scrolls the body to that row.
+  # The footer's row field: Enter scrolls the body to that row, and
+  # otherwise it shows the first row on screen (`footerStart`), as the
+  # `nim js` pane's own effect writes it (`decorateEventLogPanel`). The view
+  # draws the field with a fixed value; the footer's class carries the shown
+  # range (`footerClass`), so a change of it is when to write the field —
+  # never while the user is typing a row into it.
   let footer = p.q(cstring".data-tables-footer-input")
   if not footer.isNull:
     footer.onKeyEnter(proc(row: int) =
       scrollBody.setScrollTop(float(max(1, row) - 1) *
         max(1.0, core.call0(cstring"eventLogRowPx").toFloat)))
+    let field = footer
+    let follow = proc() =
+      if not field.isFocused:
+        field.setValue(cstring($core.call0(cstring"eventLogFooterStart").toInt))
+    let range = p.q(cstring".data-tables-footer")
+    if not range.isNull:
+      range.observe(false, cstring"class", follow)
+    follow()
   discard attachListScrubber(scrollBody, dataTable,
     total = proc(): int = core.call0(cstring"eventLogTotal").toInt,
     current = proc(): int = core.call0(cstring"eventLogCurrent").toInt,

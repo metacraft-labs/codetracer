@@ -2105,10 +2105,9 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   rt.app.variables.nameCells = rt.app.variablesNameCells
   s.refreshOrigins(rt)
 
-  # §3.1's header counters. `int` rather than `uint64` because `HeaderModel`
-  # carries them as `int` for the width arithmetic that formats them; a
-  # recording long enough to overflow that would have overflowed the scrubber's
-  # column mapping first.
+  # The stop's tick (the status line's location, `path:line#tick`) and the
+  # recording's last one. `int` rather than `uint64`: a recording long enough
+  # to overflow it would have overflowed the scrubber's column mapping first.
   rt.app.tick = int(tick)
   rt.app.totalTicks = int(s.bounds.maxTick)
   let sess = s
@@ -2953,7 +2952,7 @@ proc readInsideTrace*(tracePath, path: string;
 
 proc header*(s: TuiSession; rt: TuiRuntime) =
   ## Point the runtime at this session — the one shown: the trace's NAME
-  ## where §3.1's header row reads it, and (PLAT-68) the reader the Debug-mode
+  ## (the window's title and what says a recording is open), and (PLAT-68) the reader the Debug-mode
   ## editor opens its read-only documents with, from THIS recording. Separate
   ## from `refresh` because neither changes and `refresh` runs on every step.
   if s.ended:

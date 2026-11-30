@@ -790,6 +790,16 @@ proc repeatFormIndex(opIndex: int): int =
     if cand.decl == op.decl and cand.form == ofExtend: return i
   opIndex
 
+func displayVerticalOf*(operation: string): string =
+  ## `move-line-up` -> `move-display-line-up`, and so for `extend-` and
+  ## `select-` and `-down`: the display-row form of a vertical motion; any
+  ## other operation is itself.
+  for form in ["move-", "extend-", "select-"]:
+    for dir in ["up", "down"]:
+      if operation == form & "line-" & dir:
+        return form & "display-line-" & dir
+  operation
+
 proc applyResolution*(st: EditorState; res: EditingResolution;
                       settings: WrapSettings; nowMs: int64;
                       viewportRows = 20):
@@ -834,6 +844,13 @@ proc applyResolution*(st: EditorState; res: EditingResolution;
   of erCharacter:
     run("insert-text", OpArgs(text: res.character))
   of erOperation:
+    # SOFT WRAP: a vertical motion of a base that moves by what is drawn (CUA
+    # as VS Code's `cursorUp`, Emacs as `line-move-visual`) moves by display
+    # row while the document wraps. The editing core decides which bases do
+    # (`WrapSettings.displayVertical`); the keymaps keep binding `line-up`.
+    var res = res
+    if settings.displayVertical and settings.wrapColumn > 0:
+      res.operation = displayVerticalOf(res.operation)
     let idx = operationNamed(res.operation)
     if idx < 0:
       # A binding naming an operation the vocabulary does not have. The

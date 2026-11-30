@@ -15,11 +15,18 @@
 #   bash scripts/build-siblings.sh --skip noir    # skip matching siblings
 #   bash scripts/build-siblings.sh --check        # report what's missing, build nothing
 #   bash scripts/build-siblings.sh --keep-going   # name failed siblings, exit 0
+#   bash scripts/build-siblings.sh --require-all  # refuse, before building, when any
+#                                                 # selected sibling is not checked out
+#   bash scripts/build-siblings.sh --list         # print the entries and the lock that
+#                                                 # pins each; build nothing
 #
 # Environment:
 #   BUILD_SIBLINGS_KEEP_GOING=1 — same as --keep-going. This is how a caller of
 #                               `just test-gui`, which runs this script with no
 #                               arguments, opts in (see "Failures" below).
+#   BUILD_SIBLINGS_REQUIRE_ALL=1 — same as --require-all, for callers of
+#                               `just test-gui` (a parity run that must not
+#                               proceed without every sibling).
 #   BUILD_SIBLINGS_VERBOSE=1  — stream child build output to stderr instead of
 #                               capturing it into a per-repo log file.
 #   BUILD_SIBLINGS_FAIL_TAIL_LINES=N — how many trailing lines of each FAILED
@@ -62,6 +69,15 @@
 #   it. Contract: ci/test/build-siblings-keep-going-test.sh; policy:
 #   codetracer-pm spec/Working-with-the-CodeTracer-Repos.md, "Building the
 #   sibling recorders".
+#
+# Missing siblings:
+#   Before any build, every selected sibling that is not checked out is named
+#   on its own line, with the lock that pins it and the `repro develop`
+#   command that clones it (see "The lane's sibling set" below). The run then
+#   builds the rest and lists the missing ones as MISSING, which does not fail
+#   it; --require-all (or BUILD_SIBLINGS_REQUIRE_ALL=1) refuses the run at
+#   that point instead, before anything is built. Contract:
+#   ci/test/build-siblings-lane-locks-test.sh.
 # =============================================================================
 
 set -uo pipefail
@@ -78,6 +94,12 @@ case "${BUILD_SIBLINGS_KEEP_GOING:-0}" in
 '' | 0) ;;
 *) KEEP_GOING=1 ;;
 esac
+REQUIRE_ALL=0
+case "${BUILD_SIBLINGS_REQUIRE_ALL:-0}" in
+'' | 0) ;;
+*) REQUIRE_ALL=1 ;;
+esac
+LIST_ONLY=0
 ONLY_PATTERN=""
 SKIP_PATTERN=""
 while [ $# -gt 0 ]; do
@@ -92,6 +114,14 @@ while [ $# -gt 0 ]; do
 		;;
 	--keep-going)
 		KEEP_GOING=1
+		shift
+		;;
+	--require-all)
+		REQUIRE_ALL=1
+		shift
+		;;
+	--list)
+		LIST_ONLY=1
 		shift
 		;;
 	--only)
@@ -114,7 +144,8 @@ while [ $# -gt 0 ]; do
 done
 
 # repro must be on PATH so each sibling's flake provides its own toolchain.
-if ! command -v repro >/dev/null 2>&1; then
+# --list builds nothing and needs none.
+if [ "$LIST_ONLY" -eq 0 ] && ! command -v repro >/dev/null 2>&1; then
 	echo "build-siblings.sh: ERROR: repro not found on PATH." >&2
 	echo "  Run this script from inside the codetracer dev shell (just/justfile, repro exec, etc.)." >&2
 	exit 1
@@ -773,6 +804,7 @@ build_sibling() {
 	RESULT_DETAIL[$key]="built $artifact"
 }
 
+# shellcheck disable=SC2329 # called by an entry's prepare step (prepare_native_backend)
 ensure_submodules() {
 	local repo="$1"
 	shift
@@ -797,13 +829,111 @@ ensure_submodules() {
 }
 
 # ---------------------------------------------------------------------------
+# The lane's sibling set, and where each member is pinned.
+#
+# Every entry below is REGISTERED first (sibling_entry) and built only after
+# the preflight has looked at all of them. That order is the point: a
+# workspace missing a sibling used to find out from a MISSING row in the
+# closing summary, after every other entry had been built, and a run of
+# `just test-gui` on a host that lacked six recorders and noir showed no line
+# naming them before its builds started (codetracer-pm issue
+# 2026-11-24-the-linux-parity-lanes-need-uv-and-seven-repos-no-recipe-or-lock-declares).
+#
+# A public sibling is provisioned from one of the two locks
+# .github/actions/provision-repro-lock-siblings reads: this repository's
+# `repro.lock` (the siblings codetracer is built from, declared in
+# `repro.nim`) or `ci/test/siblings/repro.lock` (what the tests run against).
+# Those two files ARE the lane's repo set: the preflight names, for each
+# missing sibling, the lock and revision that pin it and the `repro develop`
+# command that clones it. ci/test/build-siblings-lane-locks-test.sh fails
+# when an entry's public repository is pinned by neither.
+#
+# A private repository cannot be pinned there: both locks are public files.
+# Those are listed in PRIVATE_SIBLINGS, and the lane that needs one clones it
+# itself (setup-db-backend-siblings' `extra-siblings`, a workflow `siblings:`
+# block). The list is checked by the same test: a repository on it that a lock
+# does pin is reported as a stale entry.
+# ---------------------------------------------------------------------------
+LANE_LOCKS=("repro.lock" "ci/test/siblings/repro.lock")
+PRIVATE_SIBLINGS="codetracer-native-backend codetracer-native-recorder"
+
+ENTRY_REPO=()
+ENTRY_ARTIFACT=()
+ENTRY_CMD=()
+ENTRY_KEY=()
+ENTRY_ENV=()
+ENTRY_SMOKE=()
+ENTRY_PREPARE=()
+# sibling_entry <repo> <artifact> <cmd> [key] [env repo] [smoke arg] [prepare]:
+# registers one build step. The first six arguments are build_sibling's; the
+# seventh names a function run (not under --check) just before the entry is
+# built, for set-up that must not happen to an entry the run skips.
+sibling_entry() {
+	ENTRY_REPO+=("$1")
+	ENTRY_ARTIFACT+=("$2")
+	ENTRY_CMD+=("$3")
+	ENTRY_KEY+=("${4:-$1}")
+	ENTRY_ENV+=("${5:-$1}")
+	ENTRY_SMOKE+=("${6:-}")
+	ENTRY_PREPARE+=("${7:-}")
+}
+
+# lock_pin <repo>: sets PIN_LOCK and PIN_REV to the first of LANE_LOCKS that
+# pins <repo> and its revision, or both to "" when neither does. A lock is
+# read as text, one `{ name = "<repo>", coord_kind = "vcs", url = …,
+# revision = … }` record per dependency, which is how reprobuild writes it.
+lock_pin() {
+	local repo="$1" lock line
+	local name_re="${repo//./\\.}"
+	local re="\\{ name = \"${name_re}\", coord_kind = \"vcs\", url = \"[^\"]*\", revision = \"([0-9a-f]+)\""
+	PIN_LOCK=""
+	PIN_REV=""
+	for lock in "${LANE_LOCKS[@]}"; do
+		[ -r "$CT_ROOT/$lock" ] || continue
+		while IFS= read -r line || [ -n "$line" ]; do
+			if [[ $line =~ $re ]]; then
+				PIN_LOCK="$lock"
+				PIN_REV="${BASH_REMATCH[1]}"
+				return 0
+			fi
+		done <"$CT_ROOT/$lock"
+	done
+	return 0
+}
+
+is_private_sibling() {
+	case " $PRIVATE_SIBLINGS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+
+# provenance <repo>: sets PROVENANCE to one line saying where the lane gets
+# <repo> from, with the remedy, and PROVENANCE_KIND to `pinned`, `private` or
+# `unpinned` (the third column of --list, which the lane-locks test reads).
+provenance() {
+	local repo="$1"
+	lock_pin "$repo"
+	if [ -n "$PIN_LOCK" ]; then
+		local dir="$CT_ROOT"
+		[ "$PIN_LOCK" = "repro.lock" ] || dir="$CT_ROOT/$(dirname "$PIN_LOCK")"
+		PROVENANCE_KIND="pinned"
+		PROVENANCE="pinned by $PIN_LOCK at ${PIN_REV:0:12}; clone it with: (cd '$dir' && repro develop --all --only=$repo --into='$WS_ROOT')"
+	elif is_private_sibling "$repo"; then
+		PROVENANCE_KIND="private"
+		PROVENANCE="private repository, pinned by no public lock; the lane that needs it clones it (extra-siblings or a siblings: block)"
+	else
+		PROVENANCE_KIND="unpinned"
+		PROVENANCE="pinned by NO lock: nothing provisions it (declare it in repro.nim or ci/test/siblings/repro.nim)"
+	fi
+}
+
+# ---------------------------------------------------------------------------
 # Build steps — one per sibling repo.  Order matters where there are deps:
 # trace-format / trace-format-nim provide FFI libs that wazero loads, so
 # build them first.
 # ---------------------------------------------------------------------------
 
 # Rust FFI for trace format (provides libcodetracer_trace_writer_ffi.so).
-build_sibling \
+sibling_entry \
 	codetracer-trace-format \
 	target/release/libcodetracer_trace_writer_ffi.so \
 	"cargo build --release"
@@ -817,7 +947,7 @@ build_sibling \
 # value to NIX_CFLAGS_COMPILE / NIX_LDFLAGS adds a space and nothing else.
 # shellcheck disable=SC2016
 trace_format_nim_cmd='export NIX_CFLAGS_COMPILE="${NIX_CFLAGS_COMPILE:-} $ZSTD_CFLAGS"; export NIX_LDFLAGS="${NIX_LDFLAGS:-} $ZSTD_LIBS"; nimble buildSharedLib'
-build_sibling \
+sibling_entry \
 	codetracer-trace-format-nim \
 	libcodetracer_trace_writer.so \
 	"$trace_format_nim_cmd"
@@ -829,7 +959,7 @@ build_sibling \
 # precedent below).  The repo builds it at its own root on purpose:
 # "downstream recorder tests resolve it at the fixed sibling path
 # ../codetracer-trace-format-nim/ct-print" (that repo's Justfile).
-build_sibling \
+sibling_entry \
 	codetracer-trace-format-nim \
 	ct-print \
 	"nimble buildCtPrint" \
@@ -856,17 +986,19 @@ build_sibling \
 # starting with an empty environment.
 # Not under --check: initializing submodules clones into the sibling, and
 # --check promises to build (and so to change) nothing.
-if ! should_skip codetracer-native-backend && [ "$CHECK_ONLY" -eq 0 ]; then
+# shellcheck disable=SC2329 # invoked indirectly, as the entry's prepare step
+prepare_native_backend() {
 	ensure_submodules codetracer-native-backend libs/rr libs/delve
-fi
+}
 native_backend_cmd="CT_CODETRACER_NATIVE_BACKEND_SIBLING=\"\$PWD\" just --justfile '$CT_ROOT/justfile' --working-directory '$CT_ROOT' ensure-ct-native-replay"
-build_sibling \
+sibling_entry \
 	codetracer-native-backend \
 	target/debug/ct-native-replay \
 	"$native_backend_cmd" \
 	codetracer-native-backend \
 	codetracer \
-	--help
+	--help \
+	prepare_native_backend
 
 # MCR / native recorder (ct_cli aka ct-mcr).
 #
@@ -876,7 +1008,7 @@ build_sibling \
 # both (what ci/test/ct-providers.sh wants), while the db-backend test harness,
 # which wants ct_cli alone, asks for `--only codetracer-native-recorder/ct-mcr`
 # (`find_ct_mcr` in src/db-backend/tests/test_harness/mod.rs).
-build_sibling \
+sibling_entry \
 	codetracer-native-recorder \
 	ct_cli/ct_cli \
 	"just build-ct-mcr" \
@@ -894,7 +1026,7 @@ build_sibling \
 # It cannot be checked in: the routing key the scenario exercises is the
 # ABSENCE of an extension, so the sample has to be a real executable, and a
 # committed binary would be unreviewable and host-specific.
-build_sibling \
+sibling_entry \
 	codetracer-native-recorder \
 	cross-repo/samples/launcher_compat_sample \
 	"just build-launcher-compat-sample" \
@@ -926,7 +1058,7 @@ build_sibling \
 # Re-running install once the dist exists creates the link (verified: the shim
 # appears only after the second install).  `npm install` is idempotent, so the
 # cost of the extra call is a no-op resolve.
-build_sibling \
+sibling_entry \
 	codetracer-js-recorder \
 	packages/cli/dist/index.js \
 	"npm install && just build && npm install"
@@ -946,7 +1078,7 @@ build_sibling \
 # it globally would shadow the dev shell's interpreter for every other tool in
 # the workspace; only the launcher/recorder E2E needs it, and only for the
 # duration of that run.
-build_sibling \
+sibling_entry \
 	codetracer-python-recorder \
 	.venv/bin/codetracer-python-recorder \
 	"just dev"
@@ -992,7 +1124,7 @@ fi
 # those runners only. `$PWD` is expanded by the build wrapper inside the
 # sibling, not here.
 # shellcheck disable=SC2016
-build_sibling \
+sibling_entry \
 	codetracer-ruby-recorder \
 	"gems/codetracer-ruby-recorder/ext/native_tracer/target/release/codetracer_ruby_recorder.$_ruby_dlext" \
 	'CARGO_TARGET_DIR="$PWD/gems/codetracer-ruby-recorder/ext/native_tracer/target" just build-extension'
@@ -1015,13 +1147,13 @@ build_sibling \
 # entry above: under a runner-wide CARGO_TARGET_DIR the binary is built and
 # then reported missing.
 # shellcheck disable=SC2016
-build_sibling \
+sibling_entry \
 	codetracer-beam-recorder \
 	target/debug/codetracer-beam-recorder \
 	'CARGO_TARGET_DIR="$PWD/target" just build-native'
 
 # wazero (Go binary; lives at the repo root, not target/release).
-build_sibling \
+sibling_entry \
 	codetracer-wasm-recorder \
 	wazero \
 	"export CGO_LDFLAGS=\"-L$WS_ROOT/codetracer-trace-format-nim\"; go build -o wazero ./cmd/wazero" \
@@ -1046,7 +1178,7 @@ build_sibling \
 # the instrumenter commits its Cargo.lock (its own `just build-rust` uses it).
 # `$PWD` is expanded by the build wrapper inside the sibling, not here.
 # shellcheck disable=SC2016
-build_sibling \
+sibling_entry \
 	codetracer-wasm-instrumenter \
 	target/release/ct-instrument \
 	'CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked -p ct-instrument-cli' \
@@ -1073,7 +1205,7 @@ build_sibling \
 # shell carries the `just`, `git` and `nim` the recipe and build script need.
 # ci/test/build-siblings-noir-fresh-checkout-test.sh holds the entry to
 # building from a checkout with no `.codetracer-deps/`.
-build_sibling \
+sibling_entry \
 	noir \
 	target/release/nargo \
 	"just trace-format-nim && cargo build --release --package nargo_cli --bin nargo" \
@@ -1083,7 +1215,7 @@ build_sibling \
 # Cadence Go helper used by the flow recorder.  Distinct logical key so its
 # result row doesn't collide with the codetracer-flow-recorder Rust crate
 # build below.
-build_sibling \
+sibling_entry \
 	codetracer-flow-recorder \
 	target/debug/cadence-trace-helper \
 	"mkdir -p target/debug && cd go-helper && go build -o ../target/debug/cadence-trace-helper ." \
@@ -1091,10 +1223,70 @@ build_sibling \
 
 # Blockchain / VM recorders.  Each produces target/release/codetracer-<name>-recorder.
 for name in cairo cardano circom evm flow fuel leo miden move polkavm solana ton; do
-	build_sibling \
+	sibling_entry \
 		"codetracer-${name}-recorder" \
 		"target/release/codetracer-${name}-recorder" \
 		"just build-release"
+done
+
+# ---------------------------------------------------------------------------
+# --list: the registered entries, one per line, and nothing else. Columns,
+# tab-separated: key, repository, provenance kind (pinned | private |
+# unpinned), and the lock that pins it ("-" when none). No build, no
+# toolchain lookup, no `repro`.
+# ---------------------------------------------------------------------------
+if [ "$LIST_ONLY" -eq 1 ]; then
+	for i in "${!ENTRY_KEY[@]}"; do
+		for repo in "${ENTRY_REPO[$i]}" "${ENTRY_ENV[$i]}"; do
+			# The env repo is codetracer itself for entries built in this
+			# checkout's shell; that one is never provisioned.
+			[ "$repo" = "codetracer" ] && continue
+			provenance "$repo"
+			printf '%s\t%s\t%s\t%s\n' "${ENTRY_KEY[$i]}" "$repo" "$PROVENANCE_KIND" "${PIN_LOCK:--}"
+			[ "${ENTRY_ENV[$i]}" = "${ENTRY_REPO[$i]}" ] && break
+		done
+	done
+	exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Preflight: name every sibling this run would build that is not checked out,
+# BEFORE building anything, with where the lane gets it from (see "The lane's
+# sibling set" above). With --require-all (BUILD_SIBLINGS_REQUIRE_ALL=1) a
+# missing one refuses the run here, so a parity run that needs every sibling
+# stops by name instead of reporting a MISSING row after the builds. Without
+# it the run goes on, and the summary lists each one as MISSING again.
+# ---------------------------------------------------------------------------
+missing_repos=""
+for i in "${!ENTRY_KEY[@]}"; do
+	should_skip "${ENTRY_KEY[$i]}" && continue
+	for repo in "${ENTRY_REPO[$i]}" "${ENTRY_ENV[$i]}"; do
+		[ -d "$WS_ROOT/$repo" ] && continue
+		case " $missing_repos " in *" $repo "*) continue ;; esac
+		missing_repos="${missing_repos:+$missing_repos }$repo"
+		provenance "$repo"
+		echo "build-siblings.sh: MISSING $repo (needed by ${ENTRY_KEY[$i]}): not checked out at $WS_ROOT/$repo; $PROVENANCE" >&2
+	done
+done
+if [ -n "$missing_repos" ]; then
+	if [ "$REQUIRE_ALL" -eq 1 ]; then
+		echo "build-siblings.sh: refusing to build: $(wc -w <<<"$missing_repos" | tr -d ' ') sibling(s) not checked out: $missing_repos (--require-all / BUILD_SIBLINGS_REQUIRE_ALL)" >&2
+		exit 1
+	fi
+	if [ "$CHECK_ONLY" -eq 1 ]; then
+		echo "build-siblings.sh: checking the siblings that are checked out; the missing ones are listed as MISSING in the summary (pass --require-all to refuse instead)" >&2
+	else
+		echo "build-siblings.sh: building the siblings that are checked out; the missing ones are listed as MISSING in the summary (pass --require-all to refuse instead)" >&2
+	fi
+fi
+
+for i in "${!ENTRY_KEY[@]}"; do
+	if [ -n "${ENTRY_PREPARE[$i]}" ] && [ "$CHECK_ONLY" -eq 0 ] &&
+		! should_skip "${ENTRY_KEY[$i]}"; then
+		"${ENTRY_PREPARE[$i]}"
+	fi
+	build_sibling "${ENTRY_REPO[$i]}" "${ENTRY_ARTIFACT[$i]}" "${ENTRY_CMD[$i]}" \
+		"${ENTRY_KEY[$i]}" "${ENTRY_ENV[$i]}" "${ENTRY_SMOKE[$i]}"
 done
 
 # ---------------------------------------------------------------------------

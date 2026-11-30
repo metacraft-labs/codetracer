@@ -32,6 +32,7 @@ import codetracer_embed
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -147,15 +148,9 @@ proc press(sess: var TuiTestSession; row, col: int) =
   sess.mouse(0, row, col, release = true)
 
 proc tick(sess: var TuiTestSession): int =
-  let line = sess.snap().text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(sess.snap().text(Rows - 1))
 
 proc omnibox(sess: var TuiTestSession; line: string) =
   sess.send("\x10")  # Ctrl+P

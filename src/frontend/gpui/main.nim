@@ -158,6 +158,7 @@ import ../viewmodel/host/keymap_preference
 import ../viewmodel/keymap/alt_tap
 import ../viewmodel/host/keybindings_file
 import ../viewmodel/host/layout_preferences
+import ../viewmodel/host/word_wrap_preference   # soft word wrap: the setting, the toggle, the remembered state
 import ../viewmodel/host/table_column_widths
 import ../viewmodel/host/native_state
 import ./host/gpui_host
@@ -264,6 +265,7 @@ OPTIONS:
                     and the same events aimed at a part of the window by
                     name, read off the window's geometry:
                       menu:<title>  control:<id> (the pointer rests on it)
+                      menuitem:<label> (an item of the open menu, pressed)
                       label:<pane> (its strip label)  pin:<pane>  unpin
                       drag:<pane>:top (its tab to the top margin)
                       hold:<pane>:<over>[:left|:strip|:outer-right] (its
@@ -731,7 +733,7 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
         # the copy nothing exercised was the wrong one. The op is now driven
         # by `test_plat48_gpui_plan.nim`, so an arm added to one and not the
         # other reddens by name instead of being discovered by hand.
-        if head notin ["key", "press", "contextmenu", "move", "release", "menu", "control",  # ir1-gate: not a key (`--window-ops` op names)
+        if head notin ["key", "press", "contextmenu", "move", "release", "menu", "menuitem", "control",  # ir1-gate: not a key (`--window-ops` op names)
                        "label", "pin", "unpin", "drag", "hold",
                        "hover-label", "wait", "tab", "tab-close",
                        "tab-add", "hwheel", "swheel", "hbar", "click",
@@ -2990,6 +2992,60 @@ proc drawFindWidget(r: GpuiRenderer; pane: GpuiElement; d: EditingDocument) =
     r.appendChild(w, t)
   r.appendChild(pane, w)
 
+var
+  gWordWrap: WordWrapState
+    ## The window's soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md):
+    ## the configuration's `editor:` block and the files toggled away from
+    ## it, loaded once (`wordWrapLoaded`).
+  gWordWrapLoaded = false
+
+proc ensureWordWrap() =
+  ## The configuration file the desktop reads (found as it finds it), and in
+  ## a persistent session the toggles remembered in the native state root.
+  if gWordWrapLoaded: return
+  gWordWrapLoaded = true
+  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let (setting, problems) = wordWrapSettingOfConfigFile(file)
+  for p in problems:
+    stderr.writeLine("codetracer-gpui: " & file & ": " & p)
+  let load = loadWordWrapState(setting)
+  gWordWrap = load.state
+  if load.message.len > 0:
+    stderr.writeLine("codetracer-gpui: " & load.message)
+
+proc markWordWrapChecked(on: bool)
+  ## View > Word Wrap's checkmark (defined with the menu below).
+
+proc wordWrapPathOf(surface: EditorSurface): string =
+  ## The file a toggle acts on — the one the editor shows — by its ABSOLUTE
+  ## path, the key the desktop and the terminal write into the remembered
+  ## `word-wrap` document too: an Edit window's project-relative path joined
+  ## with its project folder.
+  let path = surface.path
+  if path.len == 0: return ""
+  if path.isAbsolute: return normalizedPath(path)
+  let base = if not openArm.isNil: openArm.root else: getCurrentDir()
+  normalizedPath(absolutePath(path, base))
+
+proc wrapColumnsNow(): int =
+  ## The code columns a display row holds for the shown file at the pane's
+  ## width now, 0 when it does not wrap.
+  ensureWordWrap()
+  let path = wordWrapPathOf(gEditorSurface)
+  if path.len == 0 or gEditorViewportPx <= EditorGutterPx: 0
+  else: gWordWrap.wrapColumnsFor(path, editorViewCols(gEditorViewportPx))
+
+proc applyWordWrapToDocuments(cols: int) =
+  ## The edited (or Debug-mode) document of the shown file moves over the
+  ## rows the editor draws: its display motions and its paging read them.
+  let path = gEditorSurface.path
+  if not openArm.isNil and gEditorSurface.productMode == pmEdit:
+    if openArm.doc.settings.wrapColumn != cols:
+      openArm.doc.settings = wrapSettingsFor(cols, openArm.doc.settings.policy)
+  if gDebugDocs.hasKey(path) and gDebugDocs[path].settings.wrapColumn != cols:
+    gDebugDocs[path].settings = wrapSettingsFor(cols,
+                                                gDebugDocs[path].settings.policy)
+
 proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
                     sticky: seq[tuple[line: int; text: string; top: int]] = @[];
                     firstRowInsetPx = 0) =
@@ -3014,6 +3070,14 @@ proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
           if row.line == line: return row.text
         "")
   gEditorSurface.pluginMarks = editorPluginMarks(gEditorSurface.path)
+  # Soft word wrap: the rows the editor draws, its documents' motions and
+  # View > Word Wrap's checkmark, for the shown file.
+  editorWrapColumns = wrapColumnsNow()
+  if editorWrapColumns > 0:
+    # A wrapped line does not overflow: nothing is scrolled sideways.
+    gEditorView.leftCol = 0
+  applyWordWrapToDocuments(editorWrapColumns)
+  markWordWrapChecked(editorWrapColumns > 0)
   discard renderEditor(r, pane, sourcePaneView(GpuiMedium).root,
                        gEditorSurface, gEditorViewportPx, gEditorView.leftCol,
                        gEditorView.contentCols, editorCaretMark(),
@@ -3047,6 +3111,25 @@ proc redrawEditorRows(r: GpuiRenderer) =
     r.removeChild(pane, nthChild(pane, childCount(pane) - 1))
   drawEditorBody(r, pane)
   applyTextFaces(r, pane)
+
+proc toggleWordWrap(r: GpuiRenderer) =
+  ## `editor.toggle-word-wrap` — `Alt+Z` under CUA, View > Word Wrap, the
+  ## omnibox's View: Toggle Word Wrap: the shown file's wrap flipped,
+  ## remembered when the configuration says so, the editor drawn again.
+  ensureWordWrap()
+  let path = wordWrapPathOf(gEditorSurface)
+  if path.len == 0:
+    traceGesture("word wrap: there is no file in the editor")
+    return
+  let mode = gWordWrap.toggle(path)
+  let saved = saveWordWrapState(gWordWrap)
+  traceGesture("word wrap " & $mode & " " & path &
+               (if saved.len > 0: " (" & saved & ")" else: ""))
+  if not openArm.isNil and gEditorSurface.productMode == pmEdit:
+    redrawEditor()
+  else:
+    redrawEditorRows(r)
+  markWordWrapChecked(mode.wraps)
 
 proc recordedLines(path: string): tuple[lines: seq[string], detail: string] =
   ## The whole of `path` as the recording holds it, read through the source
@@ -5296,6 +5379,8 @@ type
       ## Code pane.
     gmrFindSymbol
     gmrFindInFiles
+    gmrWordWrap
+      ## View › Word Wrap: the shown file's soft wrap (`toggleWordWrap`).
     gmrExit
       ## File › Exit CodeTracer: the event loop stopped (`gpui_quit`), which
       ## ends the window as its own close does.
@@ -5328,6 +5413,11 @@ const
     "files to step through"
     ## Close / Reopen / Next / Previous / Switch File act on an editor's open
     ## files; a GPUI edit tab is one file (`GpuiEditArm`).
+
+
+proc markWordWrapChecked(on: bool) =
+  if not gMenu.isNil:
+    gMenu.setChecked(ToggleWordWrapAction, on)
 
 proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
   ## THE ONE TABLE from a menu item's `ClientAction` to what this window does
@@ -5375,6 +5465,11 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
                              "compiled from an edited file: open one to see it"
                            else: ""))
   of "aShell": GpuiMenuRoute(kind: gmrPane, pane: paneShell)   # PLAT-61
+  of ToggleWordWrapAction:
+    GpuiMenuRoute(kind: gmrWordWrap,
+                  reason: (if gEditorSurface.path.len == 0:
+                             "Word Wrap acts on the editor's file: open one"
+                           else: ""))
   of "aExit": GpuiMenuRoute(kind: gmrExit)
   # File: the Welcome Screen's own flows (Multi-Window-Tab-Management.md rule
   # 3, Welcome-Screen.md § The native front-ends), as in the terminal.
@@ -6298,6 +6393,13 @@ proc drawTopBar(r: GpuiRenderer) =
       var tail = ""
       if it.shortcut.len > 0: tail.add "   " & it.shortcut
       if it.folder: tail.add "  ›"
+      # A toggle item (View > Word Wrap): its checkmark before the label,
+      # ticked while what it toggles is on.
+      let entry = gMenu.folderAt(lv.folderPath).children[it.index]
+      if entry.checkable:
+        r.setAttribute(rb, "data-ct-menu-checked", $entry.checked)
+        if entry.checked:
+          r.appendChild(rb, r.createTextNode("\u2713 "))
       if it.mnemonic >= 0:
         # The folder's access key underlined (CUA-Keymap.md §3.8:
         # `Alt+<letter>`), the label in three runs on one line.
@@ -7939,6 +8041,9 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
     of "find.cancel":
       # PLAT-70 Part C: **Find: Cancel and Return**.
       runFindOperation(r, "find.cancel", 0)
+    of ToggleWordWrapOperation:
+      # The omnibox's **View: Toggle Word Wrap**.
+      toggleWordWrap(r)
     else: traceGesture(operation.operation & " is not available here")
     drawTopBar(r)
     return
@@ -7975,6 +8080,7 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
     return
   of gmrFindSymbol: openOmnibar(r, ":sym ")
   of gmrFindInFiles: openFindInFiles(r)
+  of gmrWordWrap: toggleWordWrap(r)
   of gmrPane: showPaneFromMenu(r, route.pane)
   of gmrGeneratedC: showGeneratedC(r)
   of gmrExit:
@@ -12745,31 +12851,42 @@ proc pressAgent(r: GpuiRenderer; x, y: int): bool =
   armHoverTick()
   true
 
-proc editorLineAt(y: int): int =
-  ## The source line of the editor row drawn at window y (the rows below the
-  ## source statement, `GpuiEditorRowPx` each), clamped to the rows shown.
+proc editorRowAt(y: int): WrappedEditorRow =
+  ## The editor's DISPLAY row drawn at window y (the rows below the source
+  ## statement, `GpuiEditorRowPx` each, past the loop controls drawn above
+  ## some lines), clamped to the rows shown — the same rows `renderEditor`
+  ## draws (`wrappedEditorRows`): one per line unwrapped, a piece of one
+  ## while soft wrap breaks it.
   let i = gGeom.tabsNodeOfPane($paneEditor)
   if i < 0 or gEditorSurface.rows.len == 0:
-    return 0
+    return
+  let rows = wrappedEditorRows(gEditorSurface)
+  if rows.len == 0:
+    return
   let top = gGeom.nodes[i].body.y + editorTopInsetPx() + EditorLinesAbovePx
-  # Row by row, past the loop controls drawn above some of them.
   var rowTop = top
-  for k, row in gEditorSurface.rows:
-    rowTop += zonesAbove(row.line) * LoopZonePx -
-              (if k > 0: zonesAbove(gEditorSurface.rows[k - 1].line) * LoopZonePx
-               else: 0)
-    if y < rowTop + GpuiEditorRowPx or k == gEditorSurface.rows.high:
-      return row.line
+  var prevLine = 0
+  for k, w in rows:
+    if w.rowInLine == 0:
+      rowTop += zonesAbove(w.line) * LoopZonePx -
+                (if prevLine > 0: zonesAbove(prevLine) * LoopZonePx else: 0)
+      prevLine = w.line
+    if y < rowTop + GpuiEditorRowPx or k == rows.high:
+      return w
     rowTop += GpuiEditorRowPx
-  gEditorSurface.rows[^1].line
+  rows[^1]
+
+proc editorLineAt(y: int): int =
+  ## The source line of the editor row drawn at window y.
+  editorRowAt(y).line
 
 proc editorYOfLine(line: int): int =
-  ## The inverse: the window y at the middle of `line`'s row.
+  ## The inverse: the window y at the middle of `line`'s (first) row.
   let i = gGeom.tabsNodeOfPane($paneEditor)
   if i < 0:
     return 0
-  for k, row in gEditorSurface.rows:
-    if row.line == line:
+  for k, w in wrappedEditorRows(gEditorSurface):
+    if w.line == line:
       return gGeom.nodes[i].body.y + editorTopInsetPx() + EditorLinesAbovePx +
              k * GpuiEditorRowPx + zonesAbove(line) * LoopZonePx +
              GpuiEditorRowPx div 2
@@ -12863,9 +12980,12 @@ proc gutterGeometryOf(): GutterGeometry =
   ## The band map at the editor's font. This window draws no run-test control.
   windowGutterGeometry(CodeFontPx, EditorGutterPx)
 
-proc editorHitAt(d: EditingDocument; line, x: int; onGutter: bool): PointerHit =
+proc editorHitAt(d: EditingDocument; line, x: int; onGutter: bool;
+                 wrapStart = -1): PointerHit =
   ## The press as the shared model takes it: every position is a caret boundary
-  ## on this medium, the nearest one to the pixel, as Monaco's.
+  ## on this medium, the nearest one to the pixel, as Monaco's. Under soft
+  ## wrap `wrapStart` is the pressed display row's first column: a press on a
+  ## continuation row lands in that row's text.
   result.line = line
   if onGutter:
     let at = x - editorGutterLeftPx()
@@ -12875,8 +12995,18 @@ proc editorHitAt(d: EditingDocument; line, x: int; onGutter: bool): PointerHit =
   else:
     result.element = peText
     let left = editorCodeLeftPx()
-    result.displayColumn =
-      max(0, int(round(float(x - left) / EditorColumnPx)) + gEditorView.leftCol)
+    if editorWrapColumns > 0 and wrapStart >= 0:
+      var col = max(0, int(round(float(x - left) / EditorColumnPx))) + wrapStart
+      for w in wrappedEditorRows(gEditorSurface):
+        if w.line == line and w.startCol == wrapStart and
+           w.rowInLine < w.rowsInLine - 1:
+          # A press past a continued row's text: before its last
+          # character's end, not on the next row's first.
+          col = min(col, max(w.startCol, w.endCol - 1))
+      result.displayColumn = col
+    else:
+      result.displayColumn =
+        max(0, int(round(float(x - left) / EditorColumnPx)) + gEditorView.leftCol)
   result.offset = d.offsetAtView(line - 1, result.displayColumn)
 
 proc pressEditorAt(r: GpuiRenderer; c: GPaneClick; path: string;
@@ -12898,7 +13028,7 @@ proc pressEditorAt(r: GpuiRenderer; c: GPaneClick; path: string;
   result = gEditorPointer.pressEditor(dp[], PointerPress(
     timeMs: int64(epochTime() * 1000),
     button: button, mods: pointerModsOf(c.ctrl, c.alt, c.shift),
-    hit: editorHitAt(dp[], c.line, c.x, onGutter), documentId: path,
+    hit: editorHitAt(dp[], c.line, c.x, onGutter, c.wrapStart), documentId: path,
     platformCount: (if c.clickCount > 0: c.clickCount else: NoPlatformCount)))
   if result.effect in {pfSelected, pfContextMenu}:
     # A press in the text gives the editor the keys AND shows it: the strip
@@ -12949,7 +13079,9 @@ proc dragTextTo(r: GpuiRenderer; x, y: int) =
   if line <= 0:
     return
   let onCode = x >= editorCodeLeftPx()
-  var hit = editorHitAt(dp[], line, max(x, editorCodeLeftPx()), onGutter = false)
+  var hit = editorHitAt(dp[], line, max(x, editorCodeLeftPx()), onGutter = false,
+                        wrapStart = (if editorWrapColumns > 0:
+                                       editorRowAt(y).startCol else: -1))
   if not onCode:
     hit.element = peGutterLineNumber
   if gEditorPointer.dragEditor(dp[], hit, int64(epochTime() * 1000)):
@@ -13976,6 +14108,9 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     let dp = editorDocumentOf(path)
     if not dp.isNil:
       toggleInlineAt(r, path, dp[].caretLine, dp[].caretColumn + 1))
+  window.bindOp(ToggleWordWrapOperation, act do:
+    # `Alt+Z` under CUA: the shown file's soft wrap.
+    toggleWordWrap(r))
   window.bindOp("editor.toggle-read-only", act do:
     let path = editorPath()
     if not debugDocumentFor(path, gEditorSurface.executionLine):
@@ -14216,12 +14351,14 @@ func decodePercent(text: string): string =
 const EditWindowRoutedOperations = ["search.find-in-files",
   "search.next-result", "search.previous-result",
   "build.run", "problems.next", "problems.previous",
-  "palette.quick-open-file", "palette.open-commands"]
+  "palette.quick-open-file", "palette.open-commands",
+  ToggleWordWrapOperation]
   ## The window operations an Edit window's keys run through the router
   ## rather than typing into the document: Find in Files' (it searches the
   ## project in Edit mode, Find-And-Incremental-Search.md §5.1); the build
   ## task picker, `F8` / `Shift+F8` and the omnibox's own keys
-  ## (Build-Output-Pane.md §3.9, §3.11, §3.12).
+  ## (Build-Output-Pane.md §3.9, §3.11, §3.12); and `Alt+Z`'s soft word wrap,
+  ## which is the editor PANE's (its rows), not the document's.
 
 proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
   ## An Edit window's key that the window router takes instead of the
@@ -16303,6 +16440,25 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
           pressAt(x, y)
           return ""
       return "no first-level menu '" & parts[1] & "' in the root popover"
+    of "menuitem":
+      # `menuitem:<label>`: press the item `<label>` of the open menu, in
+      # whichever of its popovers draws it (View > Word Wrap after
+      # `menu:View`).
+      if not gMenu.isOpen:
+        return "the menu is not open"
+      let pops = gpuiMenuPopovers(gMenu, gTopLayout, pendingViewportWidth,
+                                  pendingViewportHeight)
+      let levels = gMenu.openLevels()
+      for p in pops:
+        for lv in levels:
+          if lv.folderPath != p.folderPath: continue
+          for row in p.rows:
+            if row.item >= 0 and lv.items[row.item].label == op["menuitem:".len .. ^1]:
+              let (x, y) = centreOf(row.rect)
+              windowPointer(r, gekPointerMove, x, y)
+              pressAt(x, y)
+              return ""
+      return "no item '" & op["menuitem:".len .. ^1] & "' in the open menu"
     of "control":
       for sg in gTopLayout.segs:
         if sg.part == gtControl and TransportControls[sg.index].id == parts[1]:
@@ -16395,7 +16551,11 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
         return "no " & parts[1] & " row '" & key & "' in the window"
       var x = 0
       if column > 0:
-        x = editorXOfColumn(column) + half * int(EditorColumnPx / 4)
+        # Soft wrap: the column within the pressed display row.
+        let rowEl = r.parentNode(el)
+        let start = if rowEl.isNil: "" else: getAttribute(rowEl, EditorWrapStartAttribute)
+        let within = if start.len > 0: column - parseInt(start) else: column
+        x = editorXOfColumn(within) + half * int(EditorColumnPx / 4)
       if part == gcpGutter:
         # The glyph column's centre, unless the op names its pixel.
         x = editorGutterLeftPx() +
@@ -17126,7 +17286,10 @@ proc runEdit(cmd: GpuiCommand): int =
   # And the menu's own commands, as a replay window's index has them (the
   # omnibox runs `View › Verification` by name; with only the palette pair
   # an Edit window answered `:verification` with no match).
-  gOmnibar.setIndex(commandsOf(gMenu) & replayOpenCommands())
+  # View: Toggle Word Wrap is an editor command a replay window's index
+  # carries too (`omnibarIndexOf`).
+  gOmnibar.setIndex(commandsOf(gMenu) & replayOpenCommands() &
+                    wordWrapCommands())
   # `PLAT35-F3`: the editor pane's inner width, from the geometry this
   # window is about to be laid out at.
   gEditorSurface = surface

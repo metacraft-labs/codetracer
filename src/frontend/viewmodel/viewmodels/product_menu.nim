@@ -107,6 +107,9 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Notifications", "aNotifications"),
       item("Reset Layout", "aResetLayout"),
       sep(item("Shell", "aShell")),
+      # A toggle: the active file's soft wrap (`word_wrap_setting`), ticked
+      # by each front end from that state.
+      sep(toggleItem("Word Wrap", "aToggleWordWrap")),
       folder("Theme", @[
         item("Default Dark Theme", "aTheme3"),
         item("Default White Theme", "aTheme1")])]),

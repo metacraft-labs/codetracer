@@ -20,6 +20,7 @@
 # recipe, so deleting the caller makes the guard go red instead of making the
 # suites silently disappear again.
 test: build
+    nim c -r tests/test_no_legacy_apis.nim
     nim c -r tests/test_nav_order_matches_summary.nim
     nim c -r tests/test_nightly_channel.nim
     nim c -r tests/test_preview_channel.nim

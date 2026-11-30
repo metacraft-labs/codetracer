@@ -60,7 +60,7 @@ iife() { {
 echo "--- building the wasm32 core (${build_label}) ---"
 exports="_main,_ctwBoot,_ctwPump,_ctwDeliver,_ctwOpenFolder,_ctwAttach,_ctwMountPane,_ctwPress,_ctwMenu,_ctwMenuChoose,_ctwMeasured,_ctwExpire,_ctwPhase,_ctwFailure,_ctwStep,_ctwStepping,_ctwPosition"
 exports="${exports},_ctwReadCrossings,_ctwSetViewport,_ctwMounted,_ctwPending"
-exports="${exports},_ctwFullValueOf,_ctwEventLogMetrics,_ctwEventLogSearch,_ctwEventLogTotal,_ctwEventLogCurrent,_ctwEventLogRowPx,_ctwShellMirror,_ctwTerminalWindow,_ctwCalltraceMeasured"
+exports="${exports},_ctwFullValueOf,_ctwEventLogMetrics,_ctwEventLogSearch,_ctwEventLogTotal,_ctwEventLogCurrent,_ctwEventLogRowPx,_ctwEventLogFooterStart,_ctwShellMirror,_ctwTerminalWindow,_ctwCalltraceMeasured"
 exports="${exports},_isonimFrameBase,_isonimFrameLen,_isonimFrameOps,_isonimFrameReset,_isonimFrameManifest,_isonimFrameDispatch,_isonimFrameForget"
 if ! nim c "${nim_common[@]}" "${opt_flags[@]}" \
 	--cpu:wasm32 --os:linux -d:emscripten \
@@ -100,6 +100,12 @@ mv "${out}/core_wasm.js" "${out}/core_wasm.unwrapped.js"
 	echo "})(undefined);"
 } >"${out}/core_wasm.js"
 rm -f "${out}/core_wasm.unwrapped.js"
+
+# Which Emscripten linked the core, for `ci/test/emscripten-agreement-test.sh`:
+# build-once's action and the dev shell must link it with the same one, or a
+# difference between their versions reaches users unseen (the 4.0.21 renderer
+# refusal that 4.0.12 did not have; codetracer-pm 944e1823).
+emcc --version | head -1 >"${out}/emcc-version.txt"
 
 if [ "${with_js}" = "js" ]; then
 	echo "--- building the nim js core (${build_label}) ---"

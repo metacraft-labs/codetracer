@@ -1,0 +1,36 @@
+scenario: 1
+name: editor/word-wrap-persists-when-configured
+pack: codetracer
+summary: >-
+  With `editor.wordWrapPersistence: persistent` a file's word wrap toggle is
+  remembered across a restart (in the state directory, beside the
+  remembered layouts), and toggling it back is remembered too.
+
+stage:
+  - use: write-project
+    with:
+      files:
+        main.py: "x = 1\ns = \"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango\"\ny = 2\n"
+  - use: plant-config
+    with:
+      file: .config.yaml
+      content: "editor:\n  wordWrap: \"off\"\n  wordWrapColumn: 40\n  wordWrapPersistence: persistent\n"
+  - use: open-project
+    with: { folder: $project, file: main.py }
+
+steps:
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 120s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }
+  - click: { at: 'editor[file="main.py"]/line[number="1"]', anchor: text-start }
+  # Off by default, so a toggle wraps at the editor's width: more than one row.
+  - chord: { bound: editor.toggle-word-wrap }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: { gt: 1 } }, timeout: 10s }
+  - act: { use: relaunch-front-end }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 120s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: { gt: 1 } }
+  - click: { at: 'editor[file="main.py"]/line[number="1"]', anchor: text-start }
+  - chord: { bound: editor.toggle-word-wrap }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }, timeout: 10s }
+  - act: { use: relaunch-front-end }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 120s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }

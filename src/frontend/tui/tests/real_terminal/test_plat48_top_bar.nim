@@ -38,6 +38,7 @@ import ./lifecycle_support
 import ../../host/control_icons
 import ../../../../common/terminal_graphics/[raster, path_raster]
 import ../../../viewmodel/viewmodels/transport_icons
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count. (PLAT-49 part B: +9 — the footer
@@ -118,27 +119,22 @@ proc waitRow(sess: var TuiTestSession; cols, row: int; needle: string;
     "row " & $row & " never showed '" & needle & "': " & result)
 
 proc tickOf(line: string): int =
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for ch in line[at + 6 .. ^1]:
-    if ch in {'0' .. '9'}: digits.add ch
-    elif ch == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick in the status row's location (`…:<line>#<ticks>`,
+  ## `screen_tick`).
+  locationTick(line)
 
 proc waitTick(sess: var TuiTestSession; cols: int; want: proc(t: int): bool;
-              timeoutMs = 240000): int =
+              timeoutMs = 240000; rows = 50): int =
   ## Generous: a step is a round trip through `replay-server`, and on a host
   ## at load 150 one step was measured taking tens of seconds.
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
   while getMonoTime() < deadline:
-    result = tickOf(sess.rowOf(cols, 0))
+    result = tickOf(sess.rowOf(cols, rows - 1))
     if want(result):
       return
   raise newException(AssertionFailedError,
-    "the header's tick never satisfied the wait: " & sess.rowOf(cols, 0) &
-    " | status: " & sess.statusRowText(cols, 50))
+    "the location's tick never satisfied the wait: " &
+    sess.statusRowText(cols, rows))
 
 proc snap(sess: var TuiTestSession; cols, rows: int): Snapshot =
   discard sess.drainOutput(60)
@@ -274,7 +270,7 @@ suite "PLAT-48 on a real terminal: the menu":
     let row2 = sess.waitRow(Cols, debugRow + 1, "Step Over")
     ck row2.contains("Ctrl+N")
     # CHOOSE Step Over: the debugger moves.
-    let before = tickOf(sess.rowOf(Cols, 0))
+    let before = tickOf(sess.rowOf(Cols, Rows - 1))
     sess.send(Down)
     sess.send(Enter)
     let after = sess.waitTick(Cols, proc(t: int): bool = t > before)
@@ -347,7 +343,7 @@ suite "PLAT-48 on a real terminal: the debugger controls":
     var sess = open(Cols, Rows, stateDir("click"))
     proc col(sess: var TuiTestSession; glyph: string): int =
       sess.rowOf(Cols, 0).cellFind(" " & glyph & " ") + 1
-    var t = tickOf(sess.rowOf(Cols, 0))
+    var t = tickOf(sess.rowOf(Cols, Rows - 1))
     # An order in which every control has somewhere to go: forward and back
     # inside the program first, then to the entry, the end, and back. Two
     # `next`s first, so the reverse steps start inside a call and not on the

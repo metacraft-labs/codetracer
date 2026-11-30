@@ -1,3 +1,8 @@
+// NOT-A-CI-GATE: the server ci/test/web-core-browser/browser.mjs starts for its page;
+// it asserts nothing. It runs whenever web-core-browser.sh does, through a spawn
+// (`spawn(process.execPath, [path.join(here, "relay.mjs"), ...])`) the walk does
+// not follow.
+//
 // relay.mjs — serves a built web-core page over HTTP and relays its
 // WebSocket to a replay-server child, one child per socket.
 //

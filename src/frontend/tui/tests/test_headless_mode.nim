@@ -68,6 +68,7 @@ import ../app/theme/capabilities
 import ../host/headless
 import ../host/resize
 import ./fixtures/fixture_provider
+import ./real_terminal/screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
@@ -204,10 +205,11 @@ suite "CTUI-14: --headless honours --goto and refuses what it cannot honour":
       ck gotoStatus == ExitOk
       ck gotoFrame.len > 1000
       ck gotoFrame != plainFrame
-      # …and it moved to the RIGHT place, not merely to a different one. §3.1's
-      # header carries the tick counter, and it is the one the flag named.
-      ck gotoFrame.contains("tick: " & $target & " / " & $maxTick)
-      ck not plainFrame.contains("tick: " & $target & " / " & $maxTick)
+      # …and it moved to the RIGHT place, not merely to a different one. The
+      # status line's location (`…:<line>#<ticks>`, the desktop's) carries the
+      # tick, and it is the one the flag named.
+      ck int64(locationTick(statusRowOf(gotoFrame))) == target
+      ck int64(locationTick(statusRowOf(plainFrame))) != target
       # The status row reports what was done, through the same dispatcher
       # `:goto` and `t <tick> Enter` reach.
       ck statusRowOf(gotoFrame).contains($target)
@@ -223,7 +225,9 @@ suite "CTUI-14: --headless honours --goto and refuses what it cannot honour":
       # screen in front of them is not where they aimed.
       ck clampRow.contains($UnreachableTick)
       ck clampRow.contains("clamped")
-      ck clampFrame.contains("tick: " & $maxTick & " / " & $maxTick)
+      # Where it landed: the report names it (the location, which yields to
+      # a note this long, is not drawn on this row).
+      ck clampRow.contains("tick " & $maxTick & " (clamped")
 
       # ---- `--goto=<min>` is honoured and is not "not given" ---------------
       # The positive twin of the whole case: a `runHeadless` that ignored the
@@ -233,7 +237,7 @@ suite "CTUI-14: --headless honours --goto and refuses what it cannot honour":
       # only in the type.
       let (zeroStatus, zeroFrame) = renderHeadless(resolution.tracePath, minTick)
       ck zeroStatus == ExitOk
-      ck zeroFrame.contains("tick: " & $minTick & " / " & $maxTick)
+      ck int64(locationTick(statusRowOf(zeroFrame))) == minTick
       ck statusRowOf(zeroFrame) != statusRowOf(plainFrame)
 
   test "the two journal flags never reach this mode at all":

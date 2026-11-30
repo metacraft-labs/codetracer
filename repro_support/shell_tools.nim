@@ -9,7 +9,11 @@
 ## and runquota (`repro_support/timeout.nim`) define theirs.
 import repro_project_dsl
 import repro_dsl_stdlib/nixpkgs_pin
-# `jq` is the stdlib's, but `import repro_dsl_stdlib` does not bring it in.
+# The stdlib's own: sed, grep, awk and most of coreutils (host_system_tools,
+# which `import repro_dsl_stdlib` already reaches through its constructors,
+# named here so scripts/test-reprobuild-catalog-coverage.sh can see where they
+# come from), and jq, which `import repro_dsl_stdlib` does not bring in.
+import repro_dsl_stdlib/packages/host_system_tools
 import repro_dsl_stdlib/packages/jq
 
 package `cksum`:

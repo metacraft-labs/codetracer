@@ -137,15 +137,15 @@ proc open(args: seq[string]; extra: seq[(string, string)] = @[]):
     raise newException(AssertionFailedError, calc.detail)
   result = builder(@[calc.tracePath] & args, extra).spawn()
   discard result.serve(cellMouse(kitty()))
-  # The debugger, then a quiet screen: the top bar names the trace once it
-  # is open (`trace: -` before), and the status line has left `opening …`.
+  # The debugger, then a quiet screen: the stop is drawn
+  # (`lifecycle_support.stopIsDrawn`), and the status line has left
+  # `opening …`.
   let deadline = epochTime() + 180
   while epochTime() < deadline:
     discard result.drainOutput(40)
-    let top = result.rowAt(0)
     let status = result.statusRow()
     if status.len > 0 and not status.contains("opening ") and
-       not top.contains("trace: - "):
+       stopIsDrawn(status, result.screenText()):
       break
     if not result.isAlive:
       raise newException(AssertionFailedError,

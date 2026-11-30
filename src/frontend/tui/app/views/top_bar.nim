@@ -5,8 +5,10 @@
 ##
 ## app/views/top_bar.nim — PLAT-48 deliverables 1–5, the terminal's
 ## rendering. THE DESKTOP'S TOP BAR IN ONE ROW: the program menu, the
-## debugger controls, the omnibar and the session tabs, then the header's own
-## trace and tick fields and the status badge.
+## debugger controls, the omnibar and the session tabs — and nothing else.
+## The row once ended in a session header (`[ct] | trace: … | tick: …
+## [PAUSED]`) that no other front-end has; the user removed it on
+## 2026-11-29 (`views/header`'s note says where its facts went).
 ##
 ## ## Logical state in, cells out
 ##
@@ -22,19 +24,15 @@
 ## `topBarLayout` hands out the row in this order (each part takes what it
 ## needs if it still fits):
 ##
-##   1. the status badge, right-aligned — it is what says the program's
-##      state, and it was the header's last field to go before PLAT-48;
-##   2. the menu's ONE root button `≡`, and the omnibar as one `⌕` button
+##   1. the menu's ONE root button `≡`, and the omnibar as one `⌕` button
 ##      (the omnibar collapses to an icon, deliverable 5) — or, while it is
 ##      OPEN, as a field wide enough to type in;
-##   3. the header's trace and tick, at its narrowest detail;
-##   4. the debugger controls: every control that fits, dropping from the
+##   2. the debugger controls: every control that fits, dropping from the
 ##      end of `transport_icons.TextPriority` first (text mode keeps exactly
 ##      a priority prefix; the icon modes use the same rule when even glyphs
 ##      do not fit);
-##   5. the omnibar's field, replacing `⌕`;
-##   6. the session tabs, scrolled so the active tab shows;
-##   7. the header's fuller detail.
+##   3. the omnibar's field, replacing `⌕`;
+##   4. the session tabs, scrolled so the active tab shows.
 ##
 ## ## The menu is the desktop's: one root button, cascading submenus
 ##
@@ -48,8 +46,7 @@
 ## ## Shaped by colour, not glyphs (PLAT-47's rule)
 ##
 ## No brackets around the active tab or the open menu, no rules through the
-## row: a part is a run of cells on its role's surface. The one exception is
-## the status badge, which has always been `[PAUSED]` and is not a tab.
+## row: a part is a run of cells on its role's surface.
 
 import std/[strutils, unicode]
 
@@ -81,8 +78,6 @@ type
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
     tpAgentHarbor = "agent-harbor"
       ## CTF-M3: `[N Agent Harbor sessions]`, which opens the session list.
-    tpHeader = "header"
-    tpBadge = "badge"
 
   TopBarSegment* = object
     part*: TopBarPart
@@ -153,7 +148,6 @@ type
     agentHarborItemShort*: string
       ## Its short form, drawn when the full text has no room; the item is
       ## the way to the session list, so it gives up words, not its place.
-    header*: HeaderModel
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour DECSCUSR
       ## (`isonim_tui.caretSupportFor`), so the open omnibar's caret is
@@ -182,6 +176,10 @@ type
     area*: CellArea
     level*: MenuLevelView
     rows*: seq[DropdownRow]
+    checks*: seq[int]
+      ## Per item of `level`: -1 for an ordinary item, 0 / 1 for a toggle
+      ## item (`menu_vm.toggleItem`, View > Word Wrap) unticked / ticked.
+      ## A level with a toggle draws a check column before every label.
 
   TopBarHitKind* = enum
     thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
@@ -390,12 +388,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
                         tabFirst: 0)
   if width <= 0:
     return
-  let badge = "[" & $m.header.status & "]"
-  let badgeW = textCells(badge)
-  if badgeW >= width:
-    result.segments.add TopBarSegment(part: tpBadge, col: 0, width: width)
-    return
-  let avail = width - badgeW - 1
+  let avail = width
   var used = 0
   proc take(n: int): bool =
     if used + n <= avail:
@@ -404,7 +397,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     else: false
 
   let omnibarOpen = not m.omnibar.isNil and m.omnibar.isOpen
-  # 2. The menu's root button and the omnibar's button (or its open field).
+  # 1. The menu's root button and the omnibar's button (or its open field).
   let menuW = if take(3): 3 else: 0
   var omniW = 0
   if omnibarOpen:
@@ -417,19 +410,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     result.omnibarField = omniW > 0
   elif take(4):
     omniW = 3
-  # 3. The header at its narrowest detail, leaving room for three controls
-  # (in Edit mode, for its buttons).
-  let firstThree =
-    if m.editSurface: editCommandsWidth(result.effectiveIcons, m.editCommands)
-    else: controlsWidth(result.effectiveIcons,
-                        controlsSubset(result.effectiveIcons, 1000)[0 ..< 3])
-  var headerText = headerFields(m.header, hdTickOnly).join(" | ")
-  var headerBudget = avail - used - firstThree - 2
-  var headerW = 0
-  if headerBudget >= 10:
-    headerW = min(textCells(headerText), headerBudget)
-    discard take(headerW + 1)
-  # 4. The controls — in Edit mode, its buttons instead, each whole or not
+  # 2. The controls — in Edit mode, its buttons instead, each whole or not
   # at all, in order.
   let controlBudget = avail - used - 1
   var editShown: seq[int] = @[]
@@ -450,14 +431,14 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   let controlsW = controlsWidth(result.effectiveIcons, result.shownControls)
   if controlsW > 0:
     discard take(controlsW + 1)
-  # 4b. M76: Stop, at the toolbar's tail, with the room the transports
+  # 2b. M76: Stop, at the toolbar's tail, with the room the transports
   # left — never in place of one of them, so the priority subset above is
   # exactly what it was; on a row too narrow for it, Stop stays the menu's
   # and the chord's.
   var stopW = 0
   if controlsW > 0 and take(stopCells(result.effectiveIcons) + 1):
     stopW = stopCells(result.effectiveIcons)
-  # 5. The omnibar field. CTF-M3: while an Agent Harbor session's tab is the
+  # 3. The omnibar field. CTF-M3: while an Agent Harbor session's tab is the
   # active one, the cut tab's room (`MinCutTabCells`) is kept from it, so the
   # tab whose body is shown stays on screen.
   var keptForTab = 0
@@ -474,7 +455,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
         omniW = grown
         result.omnibarField = true
   used -= keptForTab
-  # 6. The session tabs, only when there are several.
+  # 4. The session tabs, only when there are several.
   var tabSegs: seq[TopBarSegment] = @[]
   var tabsW = 0
   var holdsAgentTab = false
@@ -522,12 +503,12 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       tabsW = room
     if tabsW > 0:
       discard take(tabsW + 1)
-  # 6b. The strip's "+", after its tabs (with none shown, on its own): the
+  # 4b. The strip's "+", after its tabs (with none shown, on its own): the
   # desktop's add control is there with one session or several.
   var addW = 0
   if m.canAddTab and take(NewSessionTabCells + 1):
     addW = NewSessionTabCells
-  # 6c. CTF-M3: the Agent Harbor item, after the "+", when there is room for
+  # 4c. CTF-M3: the Agent Harbor item, after the "+", when there is room for
   # all of it (a clipped count would misstate it).
   var ahW = 0
   var ahText = ""
@@ -538,19 +519,8 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       ahText = text
       break
   result.agentHarborText = ahText
-  # 7. The header's fuller detail, with what is left.
-  if headerW > 0:
-    let room = headerW + (avail - used)
-    for detail in [hdFull, hdNoKind, hdNoArch]:
-      let candidate = headerFields(m.header, detail).join(" | ")
-      if textCells(candidate) <= room:
-        used += textCells(candidate) - headerW
-        headerText = candidate
-        headerW = textCells(candidate)
-        break
-
   # Place, left to right: menu, controls; the omnibar CENTRED; the session
-  # tabs and their "+" right after it; header and badge on the right.
+  # tabs and their "+" right after it.
   #
   # PLAT-50 (the user, 2026-10-02: "the omnibox is centred in the top bar in
   # Electron"): measured, the desktop's caption bar is one flex row — the
@@ -558,7 +528,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   # omnibox — so the field sits in the MIDDLE of the bar and moves right only
   # when the toolbar (`min-width: max-content`) needs the room. Here the field
   # is centred on the row, never left of the controls, and never so far
-  # right that the tabs, the "+" and the header after it lose their cells.
+  # right that the tabs and the "+" after it lose their cells.
   var col = 0
   if menuW > 0:
     result.segments.add TopBarSegment(part: tpMenuButton, col: col,
@@ -595,8 +565,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       after += addW + 1
     if ahW > 0:
       after += ahW + 1
-    let rightLimit =
-      (if headerW > 0: width - badgeW - 1 - headerW else: width - badgeW) - 1
+    let rightLimit = width - 1
     let latest = rightLimit - after - omniW
     let centred = (width - omniW) div 2
     let at = max(col, min(centred, latest))
@@ -616,23 +585,6 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   if ahW > 0:
     result.segments.add TopBarSegment(part: tpAgentHarbor, col: col, width: ahW)
     col += ahW + 1
-  if headerW > 0:
-    let hcol = width - badgeW - 1 - headerW
-    result.segments.add TopBarSegment(part: tpHeader, col: max(col, hcol),
-                                      width: headerW)
-  result.segments.add TopBarSegment(part: tpBadge, col: width - badgeW,
-                                    width: badgeW)
-
-proc headerTextOf*(m: TopBarModel; lay: TopBarLayout): string =
-  ## The header text a layout's `tpHeader` segment shows.
-  for s in lay.segments:
-    if s.part == tpHeader:
-      for detail in [hdFull, hdNoKind, hdNoArch, hdTickOnly]:
-        let candidate = headerFields(m.header, detail).join(" | ")
-        if textCells(candidate) <= s.width:
-          return candidate
-      return fitCells(headerFields(m.header, hdTickOnly).join(" | "), s.width)
-  ""
 
 proc segmentOf*(lay: TopBarLayout; part: TopBarPart; index = 0): TopBarSegment =
   for s in lay.segments:
@@ -714,7 +666,7 @@ proc omnibarSelectedCells*(m: TopBarModel; lay: TopBarLayout):
 
 proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
   ## Row 0: every segment on its role's surface. The row's own surface (the
-  ## header's card) is filled by the shell first.
+  ## top bar's card) is filled by the shell first.
   for s in lay.segments:
     case s.part
     of tpMenuButton:
@@ -874,10 +826,6 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
     of tpAgentHarbor:
       g.paint(0, s.col, fitCells(lay.agentHarborText, s.width),
               CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
-    of tpHeader:
-      g.paint(0, s.col, fitCells(m.headerTextOf(lay), s.width))
-    of tpBadge:
-      g.paint(0, s.col, fitCells("[" & $m.header.status & "]", s.width))
 
 proc tooltipText*(m: TopBarModel): string =
   ## The tooltip under the pointer: a control's, else a session tab's
@@ -926,14 +874,19 @@ proc paintControlTooltip*(g: var StyledGrid; m: TopBarModel;
 # The menu's dropdowns
 # ---------------------------------------------------------------------------
 
-proc dropdownWidth(level: MenuLevelView): int =
+proc dropdownWidth(level: MenuLevelView; checkColumn = false): int =
   var label = 0
   var chord = 0
   for it in level.items:
     label = max(label, textCells(it.label))
     chord = max(chord, textCells(it.shortcut))
-  # " label   chord › "
-  1 + label + (if chord > 0: 3 + chord else: 0) + 3
+  # " label   chord › ", with "✓ " before the label in a level that has a
+  # toggle item.
+  1 + (if checkColumn: 2 else: 0) + label + (if chord > 0: 3 + chord else: 0) + 3
+
+func hasCheckColumn*(d: MenuDropdown): bool =
+  for c in d.checks:
+    if c >= 0: return true
 
 const
   DropdownFrameCells* = 1
@@ -984,7 +937,14 @@ proc menuDropdowns*(m: TopBarModel; lay: TopBarLayout;
     let lv = levels[depth]
     if lv.items.len == 0:
       continue
-    let w = min(width, dropdownWidth(lv) + 2 * f)
+    var checks: seq[int] = @[]
+    for it in lv.items:
+      let item = m.menu.itemAt(lv.folderPath & @[it.index])
+      checks.add (if not item.checkable: -1 elif item.checked: 1 else: 0)
+    var checkColumn = false
+    for c in checks:
+      if c >= 0: checkColumn = true
+    let w = min(width, dropdownWidth(lv, checkColumn) + 2 * f)
     var rows: seq[DropdownRow] = @[]
     var r = 0
     for k, it in lv.items:
@@ -1001,7 +961,7 @@ proc menuDropdowns*(m: TopBarModel; lay: TopBarLayout;
         kept.add DropdownRow(row: row + f + dr.row, item: dr.item)
     result.add MenuDropdown(area: CellArea(col: c, row: row, width: w,
                                            height: h + 2 * f),
-                            level: lv, rows: kept)
+                            level: lv, rows: kept, checks: checks)
     # The next level opens beside the entered item, its first item on the
     # entered item's row (its frame one row above).
     if depth < m.menu.path.len:
@@ -1034,12 +994,20 @@ proc paintMenuDropdowns*(g: var StyledGrid; dropdowns: seq[MenuDropdown]) =
                  elif it.active: srTabActive
                  else: srChromeText
       g.fillSurface(dr.row, ic, iw, 1, surface)
-      g.paint(dr.row, ic, fitCells(" " & it.label, iw),
+      # A toggle item's check (View > Word Wrap), in a column the whole
+      # level keeps so the labels stay aligned.
+      let checkCells = if d.hasCheckColumn: 2 else: 0
+      if checkCells > 0:
+        let ticked = dr.item < d.checks.len and d.checks[dr.item] == 1
+        g.paint(dr.row, ic, fitCells(" " & (if ticked: g.glyphText(grStatusOk)
+                                            else: " "), iw),
+                CellStyle(role: role, bold: it.active))
+      g.paint(dr.row, ic + checkCells, fitCells(" " & it.label, max(0, iw - checkCells)),
               CellStyle(role: role, bold: it.active))
       # The folder's access key underlined (CUA-Keymap.md §3.8:
       # `Alt+<letter>`). Labels are ASCII, so its index is its cell.
-      if it.mnemonic >= 0 and 1 + it.mnemonic < iw:
-        g.paint(dr.row, ic + 1 + it.mnemonic, $it.label[it.mnemonic],
+      if it.mnemonic >= 0 and 1 + checkCells + it.mnemonic < iw:
+        g.paint(dr.row, ic + checkCells + 1 + it.mnemonic, $it.label[it.mnemonic],
                 CellStyle(role: role, bold: it.active, underline: true))
       var tail = ""
       if it.shortcut.len > 0: tail.add it.shortcut
@@ -1169,7 +1137,6 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
       of tpTabMore: return TopBarHit(kind: thTabMore, index: s.index)
       of tpTabAdd: return TopBarHit(kind: thTabAdd)
       of tpAgentHarbor: return TopBarHit(kind: thAgentHarbor)
-      else: return TopBarHit(kind: thNone)
   TopBarHit(kind: thNone)
 
 proc rowText*(m: TopBarModel; width: int): string =

@@ -380,6 +380,11 @@ const
       "explicit that a plugin's mappings are not translatable"),
     FiledDeclaration(decl: "subword-backward", forms: {}, reason:
       "as `subword-forward`"),
+    FiledDeclaration(decl: "word-start-left", forms: {}, reason:
+      "VS Code's `Ctrl+Left` (`cursorWordLeft`), for the CUA base; Vim's " &
+      "word motions are `w`/`b`, the `group-` pair"),
+    FiledDeclaration(decl: "word-end-right", forms: {}, reason:
+      "as `word-start-left`: VS Code's `Ctrl+Right` (`cursorWordEndRight`)"),
     FiledDeclaration(decl: "line-number", forms: {}, reason:
       "reached as `:42`, which is the COMMAND LINE — §4.3's text-entry scope, " &
       "where every printable key is a character and no chord resolves"),

@@ -146,7 +146,14 @@ function parkPointer() {
   }
 }
 
+// Software raster, one tile at a time, the whole tile: consecutive captures of
+// one story on one host differed by a few pixels of 1/255 with Chromium's
+// default tiled raster, and are byte-identical with these
+// (ci/test/story-parity-dom-determinism-test.sh). sRGB rather than the
+// display's profile, so the colours do not depend on the X server either.
 const args = [appDir, "--no-sandbox", "--disable-gpu", "--disable-gpu-compositing",
+  "--disable-gpu-rasterization", "--disable-partial-raster", "--num-raster-threads=1",
+  "--force-color-profile=srgb",
   "--disable-dev-shm-usage", `--force-device-scale-factor=${scale}`, "--hide-scrollbars=false"];
 const app = await _electron.launch({ executablePath: electron, args });
 let status = 0;

@@ -310,6 +310,18 @@ jobs:
           CT_NIM_CACHE_ROOT: ${{ runner.temp }}/ct-nim-cache
         run: nix develop . --command just story-parity
 
+      # The DOM arm the floors are held to draws the same bytes every time,
+      # whatever fontconfig the runner has: one story, four times, two
+      # ambient fontconfigs, byte-identical (the harness above built the
+      # stylesheets and the component bundle it reuses).
+      - name: The story-parity DOM arm draws the same bytes every time
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_NIM_CACHE_ROOT: ${{ runner.temp }}/ct-nim-cache
+          STORY_PARITY_REUSE_COMPONENTS: "1"
+          STORY_PARITY_SKIP_STYLES: "1"
+        run: nix develop . --command just test-story-parity-dom-determinism
+
       - name: Upload the story-parity captures and report
         if: always()
         uses: actions/upload-artifact@v4
@@ -320,6 +332,8 @@ jobs:
             build/story-parity/*/*/*.png
             build/story-parity/*/*/*.json
             build/story-parity/*/*/*.log
+            build/story-parity-determinism/captures/*/*.png
+            build/story-parity-determinism/*.log
           retention-days: 30
 
   macos:
