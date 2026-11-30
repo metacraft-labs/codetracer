@@ -1111,8 +1111,6 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 # palette command and Alt+Z toggle it; the menu shells draw a check column; the
 # palette highlighter moved to viewmodels/fuzzy_marks. Re-grades owed.
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d
-src/frontend/gpui/tests/gpui-visualiser-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d
-src/frontend/gpui/tests/gpui-visualiser-mutation-control.sha256	src/frontend/gpui/main.nim	0c7c7ace190b9d2d8d9a8ff98a96d37c3205071761a6936fa3080229b0763702	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a
 src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d
 src/frontend/gpui/tests/plat85-keyed-redraw-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d
 src/frontend/gpui/tests/plat85-keyed-redraw-mutation-control.sha256	src/frontend/gpui/main.nim	0c7c7ace190b9d2d8d9a8ff98a96d37c3205071761a6936fa3080229b0763702	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a
