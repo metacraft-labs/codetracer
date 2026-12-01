@@ -1,0 +1,24 @@
+// The composer at the foot of an opened Agent Harbor session's tab
+// (CTF-M13): the follow-up field, Send and Stop, and what became of each,
+// under the session's activity, which keeps the rest of the height. Its
+// field, buttons and lines are the inbox page's (`.ah-text-field`,
+// `.ah-item-actions`, `.ah-item-status-lines`, agent_harbor_inbox.styl).
+.agent-harbor-session-composer-host
+  flex 0 0 auto
+  &:empty
+    display none
+
+.agent-harbor-session-composer
+  display flex
+  flex-direction column
+  gap 0.5em
+
+// The card of the inbox item that holds the session, between the activity
+// and the composer.
+.agent-harbor-held-card
+  display flex
+  flex-direction column
+  gap 0.25em
+  flex 0 1 auto
+  min-height 0
+  overflow auto
