@@ -50,6 +50,17 @@
     flex: 1 1 0
     min-width: 0
 
+// The status line takes its own height below the window. The app's bar is
+// `position: fixed; bottom: 0` (status_bar.styl) and the app reserves its
+// height around it (`#root-container`'s `calc(100vh - ...)`); the story has
+// no such container, so a fixed bar took no room in the story's column and
+// the window ran on under it, the bar painted over the window's foot. Kept
+// in the flow here (relative, so it stays the containing block of the
+// bar's own positioned children), the bar's measured height is what the
+// window gives up, whatever that height is.
+.ah-gaze-story #status #status-base
+  position: relative
+
 .ah-gaze-status-host
   display: inline-flex
   align-items: center

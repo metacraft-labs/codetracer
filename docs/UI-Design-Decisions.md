@@ -126,7 +126,8 @@ src/frontend/viewmodel/views/isonim_event_log_view.nim :: " ct-menu-item"
 src/frontend/viewmodel/views/isonim_event_log_view.nim :: "ct-button-md-secondary "
 src/frontend/viewmodel/viewmodels/event_log_vm.nim :: func placeColumn*
 src/frontend/viewmodel/viewmodels/event_log_vm.nim :: func placeColumnLower*
-src/frontend/viewmodel/views/isonim_event_log_view.nim :: wireColumnHandleKey(vm, handleEl, item)
+src/frontend/viewmodel/views/isonim_event_log_view.nim :: `data-ct-operation` = EventLogColumnMoveDownOperation
+src/frontend/ui/event_log.nim :: registerElementOperation(EventLogColumnMoveDownOperation
 ```
 
 ### D-08: Every checkbox is the design system's Checkbox
@@ -171,24 +172,28 @@ panel. (2026-09-14)
 src/frontend/styles/components/button.styl :: PANEL_INSET = 0.5rem
 ```
 
-### D-12: One 6px corner for the tab and its panel
+### D-12: One 4px corner for the tab and its panel
 
 Tabs, strip tabs, and docked and overlay panels share one corner size.
-(2026-10-15)
+(2026-10-15; 6px → 4px on 2026-11-21, when every corner radius in the app
+was made 2px smaller.)
 
 ```guard
-src/frontend/styles/components/golden_layout.styl :: TAB_CORNER_RADIUS = 0.375rem
+src/frontend/styles/components/golden_layout.styl :: TAB_CORNER_RADIUS = 0.25rem
 ```
 
-### D-13: The agent status pill is grey
+### D-13: The agent pills in the settings take the shared look
 
-Figma `status-pill`, node 3689:26, with neutral colours rather than the blue
-`running` ones, because an agent has no run state to colour yet. (2026-10-16,
-2026-10-17)
+The Agents row in the Agent panel's settings: each agent is a pill like the
+suggestion chips, 26px and fully round, with the shared button's border, fill and
+subtle text, 12px, and a dot before the name. It is a label, so it has no hover.
+"Add" is a real button, the shared md button with a plus. It was the grey Figma
+`status-pill` (20px, 10px text), with "+ add" drawn as a second pill.
+(2026-10-16, 2026-10-17; changed by Nikolay 2026-11-05)
 
 ```guard
-src/frontend/styles/components/agent_activity.styl :: agent-status-pill()
-src/frontend/styles/components/agent_activity.styl :: background: colors-ui-surface-primary-tertiary
+src/frontend/styles/components/agent_activity.styl :: The Agents row in the shared look
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: button(class = "ct-button-md-secondary agent-settings-add-button",
 ```
 
 ### D-14: The welcome screens keep their own button look
@@ -277,7 +282,7 @@ including primary ones and the welcome screens' own look (D-14). (2026-11-02)
 
 ```guard
 src/frontend/styles/components/button.styl :: Disabled changes only the text, the icon or the border, never the fill
-src/frontend/styles/components/button.styl :: LOOP_ICON_DIM
+src/frontend/styles/components/button.styl :: `text/primary/disabled`, and the masked icon follows it (D-20)
 src/frontend/styles/components/welcome_screen.styl :: &:hover:not(:disabled):not([aria-disabled="true"])
 ```
 
@@ -401,8 +406,11 @@ src/frontend/styles/components/shared_widgets.styl :: No line between rows, on a
 
 ### D-30: A dropdown row's hover is quieter than a list row's
 
-A dropdown row's hover uses `colors-ui-surface-primary-default-hover`, `#262626` in
-the dark themes and `#DBD6CC` in the light ones. Lists and tables keep the stronger
+A dropdown row's hover uses `colors-ui-surface-primary-default-hover`, `#262626`, in
+the dark themes. The light theme uses the same token (its light value), for every
+dropdown row, including the Navigate menu's search results and the tracepoint view
+menu. From 2026-11-18 the light hover was pure white, `colors/base/white`; that did not
+look well and was reverted (Nikolay, 2026-11-21). Lists and tables keep the stronger
 `#333333`, which is also the chosen row's fill, so hover no longer looks like the
 chosen row. A dropdown painted `#242424` or lighter stays on the list hover, because
 this colour would not show on it. (2026-11-02)
@@ -415,8 +423,8 @@ src/frontend/styles/components/menu_item.styl :: background: DROPDOWN_HOVER_BG
 ### D-31: One tooltip, from the design system
 
 Every tooltip looks like the Tooltip component in Figma, with no arrow. One line is `sm`:
-4px corners, 12/16 text, padding 6px and 12px in the dark theme, 4px and 8px in the light
-one. Wrapped text is `lg`: 320px wide, 8px corners, padding 6px and 8px. The dark theme
+2px corners, 12/16 text, padding 6px and 12px in the dark theme, 4px and 8px in the light
+one. Wrapped text is `lg`: 320px wide, 6px corners, padding 6px and 8px. The dark theme
 is `colors/ui/surface/base/raised` with a 1px `colors/ui/border/tertiary` border inside
 its edge. The light theme is `colors/ui/surface/on-color/secondary` with no border and
 `colors/ui/text/primary/body` text, because Figma's `text/on-color/body` is unreadable
@@ -441,6 +449,374 @@ src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: title = "Agent se
 src/frontend/viewmodel/views/isonim_state_view.nim :: title = badgeAriaForRow(vm, item())
 src/frontend/viewmodel/views/tooltips.nim :: OURS_INSIDE = '.trace'
 src/frontend/ui/trace.nim :: runButton.setAttribute(cstring"title", cstring"Run tracepoints (Ctrl+Enter)")
+```
+
+### D-32: 6px between controls, from Figma, on whole pixels
+
+Neighbouring controls are 6px apart: button and button, field and button, side by
+side or stacked. The value is Figma's `space / gap/control` variable (Compact
+density), which is the source of truth, so the code reads it from the generated
+token as `CONTROL_GAP` in `button.styl` and never writes 6px by hand. Tabs are not
+controls here: strip tabs stay 4px apart and sub-tabs keep their track. The status
+bar's sidebar toggle and tab-list button still touch (2026-10-16) until Nikolay
+decides otherwise. Every size lands on a whole pixel: a value that comes to a
+fraction (0.24em = 3.84px, 11.6px, 14.5px) is rounded to the nearest whole pixel,
+and the debug toolbar's half-pixel dividers sit in a 1px box. (2026-11-03)
+
+```guard
+src/frontend/styles/components/button.styl :: CONTROL_GAP = unit(gap-control / 16, 'rem')
+src/frontend/styles/components/custom_components.styl :: gap: CONTROL_GAP
+src/frontend/styles/components/shared_components.styl :: gap: CONTROL_GAP
+src/frontend/styles/components/menu_bar.styl :: gap: CONTROL_GAP
+src/frontend/styles/components/request_panel.styl :: gap: CONTROL_GAP
+src/frontend/styles/components/shared_widgets.styl :: background: linear-gradient(to right, colors-ui-divider-primary 50%, transparent 50%)
+src/frontend/styles/components/auto_hide.styl :: margin-right: 0.25rem
+src/frontend/styles/components/agent_activity.styl :: margin-top: 0.875rem
+```
+
+### D-33: The session tabs' overflow button shows the Design System chevron
+
+When the session tabs don't fit, the button that lists them all shows the chevron-down
+from the Design System icons page (`icons-lg=chevron-down`), shown at 18px, not a typed "⌄"
+character. It is painted through a mask in the button's text colour. The button looks
+and behaves like the "+" beside it: a 26px circle filled with
+`colors/ui/surface/primary/tertiary`, its mark at 70% at rest, and the "+"'s hover and
+press. While its list is open, the chevron turns to point up and the circle is the hover
+colour (`colors/ui/surface/primary/tertiary-hover`) at 35% opacity. Inactive session tabs
+are filled with that hover colour at 25% on screen. The session tabs, the overflow
+button and the "+" are all 6px apart. (2026-11-03)
+
+```guard
+src/frontend/styles/components/session_tabs.styl :: mask-image url('../../public/resources/shared/build_chevron_down.svg')
+src/frontend/styles/components/session_tabs.styl :: flex 0 0 CONTROL_HEIGHT_MD
+src/frontend/styles/components/session_tabs.styl :: controls (CONTROL_GAP, D-32).  Was 0.25em (4px)
+src/frontend/styles/components/session_tabs.styl :: background-color rgba(colors-ui-surface-primary-tertiary-hover, 0.35)
+src/frontend/styles/components/session_tabs.styl :: background-color rgba(colors-ui-surface-primary-tertiary-hover, (0.25 / 0.7))
+```
+
+### D-34: An empty trace tab hides the debugger controls
+
+A session tab with no trace loaded (a blank welcome tab, not an edit workspace) hides
+the debugger's navigation buttons in the caption bar: there is nothing for them to
+step through. They keep their space, so the command prompt and the tabs do not move
+when switching between an empty tab and a trace. (2026-11-03)
+
+```guard
+src/frontend/ui/session_tabs.nim :: menu.setClass(cstring CaptionBarNoTraceClass, activeSessionIsEmpty(data))
+src/frontend/styles/components/menu_bar.styl :: &.menu-shell--no-trace #isonim-debug-controls
+```
+
+### D-35: An open or pressed button shows no tooltip
+
+A button that is open (its dropdown or menu is showing) shows no tooltip, however
+long the pointer rests on it or comes back to it. A button that was just clicked
+shows no tooltip either, until the pointer leaves it. This holds for every control
+and every future one: the open dropdowns are the ones listed in `DROPDOWNS` in
+`views/keyboard_focus.nim` (the list Esc closes), plus any button marked
+`aria-expanded="true"`, so a new dropdown added there is covered too. (2026-11-05)
+
+```guard
+src/frontend/viewmodel/views/keyboard_focus.nim :: globalThis.__ctDropdowns = DROPDOWNS
+src/frontend/viewmodel/views/tooltips.nim :: if (current.el === quiet || isOpen(current.el)) return;
+src/frontend/viewmodel/views/tooltips.nim :: if (current && current.el.contains(ev.target)) quiet = current.el;
+```
+
+### D-36: The gap between panels shows a thin line only when it is used
+
+Every gap between panels, side by side or one above the other, behaves the same.
+It stays 4px, so it is easy to grab, and draws one 1px line inside it, 2px in from
+the edge. At rest the line is hidden. While the pointer is on the gap, the line is
+the quiet grey `colors/ui/border/primary`, the selected panel's outline (D-15).
+While the gap is dragged, the line is the accent `colors/ui/border/action`. The
+gap itself never changes colour. (2026-11-05)
+
+```guard
+src/frontend/styles/components/golden_layout.styl :: EVERY GAP BETWEEN PANELS IS ONE 1px LINE (D-36)
+src/frontend/styles/components/golden_layout.styl :: .lm_splitter:hover .lm_drag_handle
+src/frontend/styles/components/golden_layout.styl :: .lm_splitter.lm_dragging .lm_drag_handle
+```
+
+### D-37: The Agent panel uses the shared controls
+
+The Agent Activity panel has no controls of its own look. Its model, branch and
+settings menus are the shared dropdown (`dropdown-surface()` with `ct-menu-item`
+rows): a 4px inset, 36px rows, no line between them, the quiet row hover and the
+grey chosen row, and the arrow keys work in them. The settings selects open from a
+26px shared button with the Design System chevron, and their chosen row also keeps
+a tick. "Network access" is the shared switch. Its buttons are the md size (26px)
+with 4px corners. The suggestion chips keep their pill shape but take the shared
+button's colours, hover and height. Stop stays red, with a darker red on hover. Its
+icons are Design System icons painted in the text colour. The prompt's indigo
+outline shows only while a field in it is being typed in, never beside a
+toolbar button's key-focus. (2026-11-05)
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: agent-toolbar-menu()
+src/frontend/styles/components/agent_activity.styl :: .agent-settings-select-trigger.agent-settings-select-trigger
+src/frontend/styles/components/agent_activity.styl :: mask-icon(CHECKMARK_CHECK_16)
+src/frontend/styles/components/agent_activity.styl :: &:has(textarea:focus),
+src/frontend/styles/components/agent_activity.styl :: background-color: colors-red-800 !important
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: "agent-model-item ct-menu-item ct-menu-item--chosen"
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: button(class = "ct-button-md-secondary agent-settings-select-trigger",
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: button(class = "ct-button-md-secondary agent-idle-chip"
+src/frontend/viewmodel/views/keyboard_focus.nim :: '.agent-model-wrapper, .agent-branch-wrapper, .agent-settings-select-wrapper'
+```
+
+### D-38: Every icon is a Design System icon in the text colour
+
+An icon is a Design System icon (Figma icons page, node 1:12), painted through a
+mask in the element's text or status colour: `mask-icon()` for an element of its
+own, `button-icon()` for a button that also holds a tooltip or a label (both in
+`button.styl`). One file serves both themes, so no icon can exist in one theme and
+not the other. Icons named by `ct-images-*` variables that only the dark theme
+defined left 22 icons blank in the light theme: Stop and Run tests on the debugger
+bar, the Event Log "⋯", the scratchpad close, the Flow loop arrows, the copy-path
+mark, and every notification's status icon and ×. They are now `icons-lg=stop`,
+`nav-icons=rec-and-replay`, `icons-lg=tab-menu`, `icons-lg=close-sm`,
+`icons-lg=chevron-left` / `chevron-right`, `icons-lg=copy` and `alert-icons`
+(size=lg, in the `colors/ui/icon/{information,warning,error,success}/primary`
+tokens). The check fails if a component uses a `ct-images-*` variable that either
+theme file does not define. (2026-11-18)
+
+```guard
+src/frontend/styles/components/button.styl :: button-icon(img, w = 1rem, h = null)
+src/frontend/styles/components/button.styl :: button-icon(ICON_STOP, 1em)
+src/frontend/styles/components/button.styl :: button-icon(ICON_REC_AND_REPLAY, 1.3125em, 1em)
+src/frontend/styles/components/button.styl :: button-icon(ICON_TAB_MENU)
+src/frontend/styles/components/button.styl :: button-icon(ICON_CLOSE_SM)
+src/frontend/styles/components/button.styl :: button-icon(ICON_CHEVRON_LEFT)
+src/frontend/styles/components/notifications.styl :: mask-icon(ICON_ALERT_INFO, 1.25rem)
+src/frontend/styles/components/notifications.styl :: mask: ICON_CLOSE_SM center / 1rem no-repeat
+src/frontend/styles/components/status_bar.styl :: mask-image: ICON_COPY
+ci/test/ui-design-decisions.py :: def undefined_theme_images(used, theme_sources):
+```
+
+### D-39: A placeholder is quieter than typed text, and so is the magnifier
+
+A field's placeholder is `colors/ui/text/primary/label-subtle`, never the typed-text
+colour, and the one placeholder rule is in `input.styl`. A vendor-prefixed block
+in `shared_widgets.styl` used to repaint every placeholder in the typed-text grey
+(#C8C8C8). The search magnifier is the Design System `icons-lg=search`, built from
+the theme's own tokens: the placeholder colour at rest, the body colour while
+hovered, focused or filled, the disabled colour when disabled. It used to be three
+fixed-colour files the light theme borrowed from the dark one, so in light it
+turned near-white on a near-white field. (2026-11-18)
+
+```guard
+src/frontend/styles/components/input.styl :: search-icon(colors-ui-text-primary-label-subtle)
+src/frontend/styles/components/input.styl :: search-icon(colors-ui-text-primary-body)
+src/frontend/styles/components/shared_widgets.styl :: No placeholder colour here.
+```
+
+### D-40: No white see-through fill in the light theme
+
+A fill, line or hover written as white at low strength (`rgba(255, 255, 255, …)`)
+is invisible on a light surface. Each one keeps its dark value through
+`by-mode(dark, light)` and takes a token in the light theme. The switch's off
+track and hover take `surface/primary/tertiary` / `tertiary-hover` (one step
+darker than the panel) and the knob `surface/on-color/default` (near-white), so
+an off switch is visible in light. (Changed with D-44: `surface/base/raised`
+became the lightest surface, so the knob vanished on it.) The video player's spinner and loupe keep
+white: they sit on the video, which is dark in both themes. (2026-11-18)
+
+```guard
+src/frontend/styles/components/toggle.styl :: --ct-toggle-track: by-mode(rgba(255, 255, 255, 0.12), colors-ui-surface-primary-tertiary)
+src/frontend/styles/components/toggle.styl :: --ct-toggle-thumb-color: by-mode(#ffffff, colors-ui-surface-on-color-default)
+src/frontend/styles/components/status_bar.styl :: background-color: by-mode(rgba(255, 255, 255, 0.1), colors-ui-surface-primary-secondary-hover)
+src/frontend/styles/components/unified_diff.styl :: background-color by-mode(rgba(255, 255, 255, 0.045), colors-ui-surface-base-card)
+src/frontend/styles/components/problems.styl :: background: by-mode(rgba(255, 255, 255, 0.03), colors-ui-surface-base-card)
+```
+
+### D-41: Every button has a look; every menu closes on Escape
+
+No button renders with the browser's default look: each carries a shared class
+from `button.styl` (`ct-button-md-secondary` in panels, `ct-button-xs-secondary`
+on a code line, `ct-button-image-*` for an icon) and every field one from
+`input.styl`. That covered the Verification and Counterexample buttons, the
+no-source "Jump back", the editor's test actions and the bug report's title.
+The counterexample's "‹ ›" became Design System chevrons. Every menu is in
+`keyboard_focus.nim`'s `DROPDOWNS`, so Escape closes it first (D-21): the
+tracepoint options menu (its entry waited for a `.active` class nothing adds),
+the diff's "show more lines" menu and the status bar's tab-list menu, which
+returns the focus to its button. (2026-11-18)
+
+```guard
+src/frontend/viewmodel/views/keyboard_focus.nim :: '.hamburger-dropdown-container > .dropdown-list:not(.hidden)'
+src/frontend/viewmodel/views/keyboard_focus.nim :: { open: '.ct-diff-expand-menu', close: function () {
+src/frontend/viewmodel/views/keyboard_focus.nim :: { open: 'body > .auto-hide-tablist-menu', close: function () {
+src/frontend/ui/auto_hide.nim :: proc publishClose(f: proc()) {.importjs: "globalThis.__ctCloseTabLists = #".}
+src/frontend/ui/layout.nim :: open: '.hamburger-dropdown-container > .dropdown-list:not(.hidden)',
+src/frontend/viewmodel/views/isonim_verification_view.nim :: button(class = "ct-button-md-secondary ct-verification-cancel",
+src/frontend/viewmodel/views/isonim_counterexample_view.nim :: button(class = "ct-button-image-sm-secondary ct-counterexample-iteration-backward",
+src/frontend/viewmodel/views/isonim_no_source_view.nim :: button(class = "ct-button-md-secondary jump-back-button",
+src/frontend/viewmodel/views/isonim_editor_test_controls_view.nim :: button(class = "ct-button-xs-secondary ct-test-action " & $action.kind,
+src/frontend/viewmodel/views/isonim_status_view.nim :: input(id = "bug-report-title", `type` = "text", class = "ct-input-panel")
+```
+
+### D-42: No near-white picture in the light theme
+
+The light theme used to point many icons at the dark theme's near-white files,
+so they all but vanished on light surfaces. The Files panel's tree (expand arrows,
+folder, plain file) and the State panel's expand arrows are now Design System icons
+(`icons-lg=chevron-down` / `chevron-right`, `icons-lg=folder`, `type=content-file`)
+painted in the row's text colour, in both themes. The remaining older pictures
+(value history, welcome trace buttons, VCS copy and open-diff, Flow show and hide,
+copy path, unpin, the window controls, the call trace's end-of-program
+mark) are redrawn in the light theme only, by `light-icon()` (button.styl), as a
+mask in an icon token on a layer over the element, so the dark theme's output is
+unchanged. Swapping those pictures for Design System icons in both themes remains
+open. The menu logo is a mask in `icon/primary/default` in both themes, as the
+agents branch draws it: that branch removed the `ct-images-logo-dark` picture.
+Kept on purpose: the Agent's Stop icon (white on its red fill, D-37).
+(2026-11-18; logo 2026-11-24)
+
+```guard
+src/frontend/styles/components/filesystem.styl :: .filesystem.jstree-default
+src/frontend/styles/components/filesystem.styl :: -webkit-mask: ICON_FOLDER center / 1rem no-repeat
+src/frontend/styles/components/state.styl :: -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+src/frontend/styles/components/button.styl :: light-icon(img, size = contain, color = colors-ui-icon-primary-default)
+src/frontend/styles/components/history.styl :: light-icon(HISTORY_VALUE_VIEW_TOGGLE_IMAGE, 0.625rem 0.625rem)
+src/frontend/styles/components/welcome_screen.styl :: light-icon(WELCOME_SCREEN_COPY_BUTTON, 1em 1em, colors-ui-icon-primary-subtle)
+src/frontend/styles/components/vcs.styl :: light-icon(url("../../public/resources/shared/vc-open-diff.svg"))
+src/frontend/styles/components/flow.styl :: light-icon(FLOW_HIDE_ICON, auto)
+src/frontend/styles/components/menu_bar.styl :: -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / cover no-repeat
+```
+
+### D-43: In the light theme, every text field is `surface/input/default`
+
+Every text field (panel and search fields, the welcome forms, the command prompt,
+the Event Log "Rows" field, the Search panel's field, the Agent prompt box and its whole tray) takes the field token the
+Figma light screens use, `colors/ui/surface/input/default` (#F7F6F4 since D-44), at rest and
+while in use: the same colour as the frame around the panels. The dark theme keeps
+each field's own fill. One helper, `field-fill()` in `input.styl`, so a new field
+takes the same rule. (Nikolay, 2026-11-18)
+
+```guard
+src/frontend/styles/components/input.styl :: by-mode(dark, colors-ui-surface-input-default)
+src/frontend/styles/components/input.styl :: background: field-fill(colors-ui-surface-input-secondary)
+src/frontend/styles/components/command-palette.styl :: background: field-fill(colors-ui-surface-primary-default)
+src/frontend/styles/components/event_log.styl :: background: field-fill(colors-ui-surface-input-secondary)
+src/frontend/styles/components/search.styl :: background: field-fill(colors-ui-surface-input-secondary)
+src/frontend/styles/components/agent_activity.styl :: background: by-mode(colors-ui-surface-base-canvas, colors-ui-surface-input-default)
+src/frontend/styles/components/agent_activity.styl :: // D-43: the whole prompt tray reads as one field in light
+```
+
+### D-44: The light theme is built from contrast, not from a flipped scale
+
+The light theme's colours come from Figma's Light mode, on its own neutral ramp
+`colors/neutral/stone` (half the warmth of `clay`, same lightness per step). Each
+light token was picked to match the contrast its dark twin has on its surface,
+not by mirroring the dark step. So: the canvas (`surface/base/canvas`, stone/150)
+is darker than the panels on it (`surface/base/panel`, stone/100; see D-46); cards,
+menus and popovers are the lightest (`raised`); text levels stay visibly apart
+(body 13:1, label 11, body-subtle 7.5, caption 6, label-subtle 4.8, caption-subtle
+4, disabled 3); hover on text and icons adds contrast; status colours sit at
+700-800; the primary action is `brand/600` with near-white text (5.8:1); the
+tooltip is an inverse dark chip; the code editor's ground follows the panel. The
+light palette (`default_white_theme.styl`) names these tokens, never a hex, so a
+change in Figma reaches the app by regenerating the tokens. Because `raised` is
+now the lightest surface, a segmented control's track is `surface/primary/tertiary`
+in light (its selected tab stays `card`), and hover panels and menus use a soft
+ink shadow instead of the dark theme's heavy black one. Dark is unchanged.
+(Nikolay, 2026-11-18; both orders compared in the app, darker canvas kept,
+Nikolay, 2026-11-19)
+
+```guard
+src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-canvas = colors-neutral-stone-150
+src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-panel = colors-neutral-stone-100
+src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-action-primary = colors-brand-600
+src/frontend/styles/generated/mapped-light.styl :: colors-editor-surface-primary = colors-neutral-stone-50
+src/frontend/styles/default_white_theme.styl :: BACKGROUND_COLOR=colors-ui-surface-primary-default
+src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
+src/frontend/styles/components/shared_widgets.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
+src/frontend/styles/components/event_log.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
+src/frontend/styles/components/auto_hide.styl :: OVERLAY_ELEVATION_SHADOW = by-mode(OVERLAY_ELEVATION_SHADOW_DARK, OVERLAY_ELEVATION_SHADOW_LIGHT)
+src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary-hover)
+```
+
+### D-45: An icon on a primary button is `icon/on-action/primary`
+
+Icons on the action fill (a primary button) use their own token,
+`icon/on-action/primary`: light in both modes, the same value as the label
+(`text/on-action/primary`). Not `icon/primary/default`, which is dark in Light
+and put near-black marks on the indigo, and not `icon/primary/on-color`, which
+is dark in Dark. In the code a primary button sets `--ct-icon-color` to the
+token and `mask-icon()` paints with it; a disabled primary hands the icon back
+to the dimmed label colour (D-20). An icon on a primary button is always a mask
+(`button-icon()` / `mask-icon()`), never a picture with a colour baked in: the
+Agent panel's Send arrow was one. Figma's ❖ Button primary variants use the
+same token. (Nikolay, 2026-11-19)
+
+```guard
+src/frontend/styles/generated/mapped.styl :: colors-ui-icon-on-action-primary = colors-neutral-cold-50
+src/frontend/styles/generated/mapped-light.styl :: colors-ui-icon-on-action-primary = colors-neutral-stone-50
+src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, currentColor)
+src/frontend/styles/components/button.styl :: --ct-icon-color: colors-ui-icon-on-action-primary
+src/frontend/styles/components/agent_activity.styl :: button-icon(COMMAND_PALETTE_START_MSG_IMG, 1em)
+```
+
+### D-46: The frame around the panels is `surface/base/canvas`
+
+In the light theme the frame (the page behind the panels, the top bar, the gaps
+between panels you drag to resize, and the status bar) is
+`colors/ui/surface/base/canvas` (stone/150, #E4E2DF), and the panels on it are
+`surface/base/panel` (stone/100, #EFEEEC): a darker frame with lighter panels,
+as Figma's light screens draw it (their outer frame is bound to `canvas`). Every
+frame part names the canvas token, so the frame changes with one token in
+Figma and its parts cannot drift apart. Text fields stay `surface/input/default`
+(D-43). The dark theme keeps its own frame colour. (Nikolay, 2026-11-19, after
+comparing both orders in the app)
+
+```guard
+src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-canvas = colors-neutral-stone-150
+src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-panel = colors-neutral-stone-100
+src/frontend/styles/components/shared_widgets.styl :: background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas) !important  // D-46
+src/frontend/styles/components/menu_bar.styl :: background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
+src/frontend/styles/components/golden_layout.styl :: background: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas) !important
+src/frontend/styles/components/status_bar.styl :: background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
+```
+
+### D-47: The caption bar's buttons take the frame's colours
+
+The buttons in the caption bar (back / forward, the step and continue controls,
+run tests, stop, the + for a new session) sit on the frame (D-46), so: at rest
+their fill is `surface/base/canvas`, the frame itself; on hover, and while open
+or switched on, it is `surface/base/panel`; switched on also carries the
+`border/action` outline in Figma; disabled stays on the canvas with the icon in
+`icon/primary/disabled` (D-20). Figma's ❖ Button / `main-menu-buttons`
+(type=primary) holds the same states. The logo is not a button here.
+(Nikolay, 2026-11-19)
+
+```guard
+src/frontend/styles/components/menu_bar.styl :: #menu button[class*="ct-button-image-"]:not(:where(#menu-root *))
+src/frontend/styles/components/menu_bar.styl :: background-color: colors-ui-surface-base-canvas !important
+src/frontend/styles/components/menu_bar.styl :: background-color: colors-ui-surface-base-panel !important
+```
+
+### D-48: Switching the theme never shows an unstyled frame
+
+View → theme loads the new theme's stylesheet beside the current one and
+removes the old one only after the new one has loaded. Repointing the one
+`#theme` link dropped the old styles at once, so for a split second the app
+showed system serif text, blank buttons and the caption bar's icons at their
+natural, huge size. (Nikolay, 2026-11-20)
+
+```guard
+src/frontend/renderer.nim :: next.id = 'theme-pending';
+src/frontend/renderer.nim :: link.parentNode.insertBefore(next, link);
+src/frontend/renderer.nim :: function warmUp(sheet)
+src/frontend/renderer.nim :: transition: none !important;
+```
+
+### D-49: Switching Edit ↔ Debug never shows an in-between top bar
+
+A mode switch rebuilds the caption bar (its contents differ per mode). The
+rebuilt bar must come up complete in the same frame: the session tabs are
+filled immediately, never on a timer, or the bar paints for one frame with
+no tabs and the centred search field jumps. (Nikolay, 2026-11-20)
+
+```guard
+src/frontend/ui/menu.nim :: requestSessionTabsRenderNow()
 ```
 
 ## Focus rules

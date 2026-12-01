@@ -392,7 +392,8 @@ find_binary_in_repo() {
 require_fresh_native_replay() {
 	local bin="$1" repo_dir="$2"
 	ctdr_require_sibling_binary_not_stale "ct-native-replay" "$bin" "$repo_dir" \
-		"Build it with: cd '$repo_dir' && cargo build"
+		"Build it with: cd '$repo_dir' && cargo build" \
+		':(exclude)AGENTS.md' ':(exclude).agents' ':(exclude)CLAUDE.md'
 }
 
 resolve_ct_native_replay() {

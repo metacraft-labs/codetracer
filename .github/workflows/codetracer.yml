@@ -12,10 +12,19 @@ on:
 
   # Scheduling rationale: see docs/ci-server.md, GitHub Actions scheduling.
   workflow_dispatch:
+    inputs:
+      proof-family:
+        # Related proof dispatches from different branches (a fix and its
+        # control: ci/clip-rows2 and ci/clip-rows-base2) name one family, so
+        # they queue behind each other instead of running side by side and
+        # holding the shared Linux pool twice (2026-12-01). Empty: the branch.
+        description: "Proof family: dispatches naming the same family run one at a time (default: the branch)"
+        required: false
+        default: ""
 
 # Scheduling rationale: see docs/ci-server.md, GitHub Actions scheduling.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('coverage-{0}', github.ref_name) || github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('coverage-{0}', inputs.proof-family != '' && inputs.proof-family || github.ref_name) || github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

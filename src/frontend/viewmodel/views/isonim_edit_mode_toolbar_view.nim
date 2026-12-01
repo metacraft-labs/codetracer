@@ -200,6 +200,7 @@ proc renderEditModeToolbarPanel*[R, N](r: R; model: proc(): EditToolbarModel;
   ## A button that carries a mark has no label: its glyph is attached on the
   ## web renderer (`edit_toolbar_marks`), and the headless structure has the
   ## same buttons with the same absence of text.
+  mixin createElement, createTextNode, setAttribute, appendChild
   var buttonsHost: N
   let panel = ui(r):
     tdiv(class = "ct-header edit-mode-toolbar",

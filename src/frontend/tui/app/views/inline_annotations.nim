@@ -44,13 +44,17 @@
 ##     precisely the clearing case CTUI-5 asks to be asserted. It is reachable
 ##     on the `calc` fixture at every `def`, `import` and bare `return` line.
 ##
-## ## Truncation is explicit and lossy-marked
+## ## Annotations are scroll content, not viewport leftovers
 ##
-## An annotation is appended to the line's own text inside the pane's code
-## column, so it competes for cells with the code. When it does not fit it is
-## truncated with `…` — never dropped silently, because a value that vanished
-## because the pane was narrow is indistinguishable from a value the debugger
-## did not report.
+## An annotation is positioned at `rawLineWidth + AnnotationGap` in the
+## document's content space (`source_pane.paintSourcePane`). The source pane
+## extends its `HorizontalView.contentCols` to cover the annotation
+## (`source_pane.maxAnnotationContentCols`, via `editing_core.followView`'s
+## `minContentCols`), so the user scrolls right to read the full value
+## instead of seeing it truncated at the viewport edge (#879).
+##
+## Viewport clipping (at the right edge) is still plain truncation, with no
+## `…` — the scroll position makes it obvious more text exists off-screen.
 
 import std/[strutils, unicode]
 

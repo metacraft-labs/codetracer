@@ -6117,6 +6117,14 @@ test-story-parity-report:
 test-story-parity-dom-determinism:
   bash ci/test/story-parity-dom-determinism-test.sh
 
+# When the DOM arm takes its capture (tools/story-parity/capture-dom.mjs),
+# shown working in a real Electron: a page whose `load` never fires is
+# captured, a story pending for a while is captured once it cleared, and one
+# that never clears fails within its deadline, naming what it waited for.
+# Needs the dev shell (node, Playwright, Electron, Xvfb).
+test-story-parity-capture:
+  bash ci/test/story-parity-capture-ready-test.sh
+
 # The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
 # concept of the debugger on zgui's retained document, through isonim-zgui.
 #

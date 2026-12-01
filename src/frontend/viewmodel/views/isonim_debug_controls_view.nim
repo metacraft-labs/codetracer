@@ -58,6 +58,7 @@ const
 # `ref = …` in the surrounding `ui()` block.
 
 proc reactiveDisabled[R, N](r: R; el: N; isDisabled: proc(): bool) =
+  mixin setAttribute, removeAttribute
   createRenderEffect proc() =
     if isDisabled():
       r.setAttribute(el, "disabled", "true")
@@ -65,6 +66,7 @@ proc reactiveDisabled[R, N](r: R; el: N; isDisabled: proc(): bool) =
       r.removeAttribute(el, "disabled")
 
 proc reactiveHidden[R, N](r: R; el: N; isHidden: proc(): bool) =
+  mixin setAttribute, removeAttribute
   ## Hide or show an element while keeping its DOM identity stable.
   createRenderEffect proc() =
     if isHidden():
@@ -375,6 +377,13 @@ proc renderDebugControlsPanel*[R, N](r: R; vm: DebugControlsVM): N =
     when N is isonim_dom.Element:
       discard attachControlMarks(panel)
       onCleanup containToolbarTooltips(panel)
+  else:
+    # A native renderer whose host draws an inline SVG built element by
+    # element (it says so with `drawsInlineSvg`, e.g. `zgui_view_support`)
+    # gets the same marks, built through the renderer.
+    mixin drawsInlineSvg
+    when compiles(drawsInlineSvg(r)):
+      discard attachControlMarksTo[R, N](r, panel)
 
   panel
 

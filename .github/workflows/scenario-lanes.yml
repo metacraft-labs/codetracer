@@ -25,6 +25,13 @@ jobs:
     # run every scenario of each lane exactly once.
     strategy:
       fail-fast: false
+      # AT MOST 3 AT ONCE. The generic metacraft-labs Linux pool is about 17
+      # slots, shared with infra's PR and helper jobs (the `kvm` label). On
+      # 2026-12-01 two codetracer.yml proof dispatches held all 16 busy `kvm`
+      # runners and infra CI queued for hours behind them. The three big
+      # matrices (scenario-lanes, TUI, GPUI captures) are each capped at 3,
+      # so one dispatch takes about half the pool and the rest keeps moving.
+      max-parallel: 3
       matrix:
         include:
           - {leg: electron-1-of-7, lane: electron, shard: 1/7}

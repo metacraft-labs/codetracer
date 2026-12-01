@@ -9,12 +9,26 @@
 ##     tab titled with the panel's name, the `.ct-storybook-panel-content`
 ##     host), element for element as `storybook/stories/lib/surfaces.js`
 ##     builds it;
+##   * the default debugging layout's caption bar, `#menu`, filled by the
+##     app's own views as `storybook_components.ctMountDebugCaptionBar` fills
+##     the DOM arm's: the menu shell, the debugger toolbar with its marks, the
+##     debug shell with the closed command palette, and one session tab. It
+##     used to be a hand-built copy of the bar the app had before the bar
+##     moved to IsoNim (a `#debug.ct-header` of fourteen buttons and the
+##     omnibox);
 ##   * the Event Log and Calltrace panels' production views
 ##     (`renderEventLogPanel` / `renderCalltracePanel`) over the story store,
 ##     instantiated with a renderer that is not `MockRenderer`. The Calltrace
 ##     view's rows used to bind `insertBefore` to `MockRenderer`'s at the
 ##     view's definition, so no other native renderer could instantiate the
-##     panel at all.
+##     panel at all;
+##   * the Editor story: the shared editor's DOM (`view_vocabulary
+##     /editor_frame_view`) in the IsoNim editor container, instantiated with
+##     `ZguiRenderer` — Monaco's layers, a `.view-line` per drawn line with a
+##     span per token, the app's gutter markup with the execution arrow on
+##     the stopped line, the stopped line's decoration and current-line box —
+##     and drawn again for its laid-out size and its font's measured width,
+##     as the desktop's shared editor draws for its host.
 ##
 ## The text the views show is read back out of zgui's document, and what the
 ## views' post-layout passes wrote (the Call Trace's fit, its row advance and
@@ -27,18 +41,20 @@
 ## stand-in the ViewModel testing architecture names for stories, which the
 ## StoryBook render of the same stories uses.
 
-import std/[options, strutils, unittest]
+import std/[math, options, strutils, unittest]
 
 import isonim_zgui/[bindings, renderer, testing]
 
 import ../../stories/[story_fixtures, story_frames, story_mount]
 import ../../viewmodel/viewmodels/calltrace_vm
+import ../../view_vocabulary/editor_frame_view
+import ../../viewmodel/views/debug_control_marks
 import ../zgui_view_support
 import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 51
+const ExpectedAssertions = 86
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -50,6 +66,17 @@ proc firstWithClass(node: ZguiNode; class: string): ZguiNode =
   for i in 0 ..< node.childCount:
     let found = firstWithClass(node.nthChild(i), class)
     if not found.isNil: return found
+
+proc byId(node: ZguiNode; id: string): ZguiNode =
+  if node.getAttribute("id") == id: return node
+  for i in 0 ..< node.childCount:
+    let found = byId(node.nthChild(i), id)
+    if not found.isNil: return found
+
+proc allWithAttribute(node: ZguiNode; name: string; found: var seq[ZguiNode]) =
+  if node.getAttribute(name).len > 0: found.add node
+  for i in 0 ..< node.childCount:
+    allWithAttribute(node.nthChild(i), name, found)
 
 proc allWithClass(node: ZguiNode; class: string; found: var seq[ZguiNode]) =
   if (" " & node.getAttribute("class") & " ").contains(" " & class & " "):
@@ -63,6 +90,13 @@ const CallRowsDoNotWrap = ".calltrace-call-line{white-space:nowrap}"
   ## the surface sheet alone a row wraps at the pane's edge, so its height
   ## depends on the widths the fit has just written, and the advance moves
   ## with every pass.
+
+proc withClass(node: ZguiNode; class: string): seq[ZguiNode] =
+  allWithClass(node, class, result)
+
+proc measured(node: ZguiNode): tuple[w, h: float] =
+  let b = borderBox(node)
+  (float(b.w), float(b.h))
 
 proc mountStory(surface, title: string; css = storySurfaceCss;
                 width = 1600.0'f32):
@@ -372,6 +406,60 @@ suite "a panel story mounted through ZguiRenderer":
       dispose()
       closeHeadless()
 
+  test "the Editor story draws the shared editor's DOM through ZguiRenderer":
+    var host: ZguiNode
+    var dispose: StoryDispose
+    openHeadless(1600, 1000, storySurfaceCss & "\n" & editorFrameStylesheet(),
+                 zrNowhere, proc(root: ZguiNode) =
+      let r = ZguiRenderer()
+      let surfaceEl = createSurface(r, root, "panel", "editor")
+      host = createAppShell(r, surfaceEl, "panel", "editor", "shield.nr")
+      dispose = mountPanelStory(r, host, "editor", "populated", measured))
+    try:
+      discard settle()
+      ck not panelStoryRelayout.isNil
+      let editor = firstWithClass(host, "monaco-editor")
+      ck not editor.isNil
+      ck editor.getAttribute(SharedEditorAttribute) == "1"
+      let firstLines = withClass(editor, "view-line")
+      # Before the layout pass the editor draws every line of the file.
+      ck firstLines.len == storyProgramSource(StoryStopPath).split('\n').len
+      panelStoryRelayout()
+      discard settle()
+      let lines = withClass(editor, "view-line")
+      # Drawn again for the container's laid-out height: the lines whose
+      # top is inside it (every line when the container is as tall as the
+      # text, as it is under this suite's sheet alone).
+      let boxH = measured(firstWithClass(host, "code-editor")).h
+      let lineH = defaultLineHeight(16, mac = defined(macosx))
+      let inView = if boxH <= 0: firstLines.len
+                   else: min(firstLines.len, int(ceil(boxH / float(lineH))))
+      ck lines.len == inView and lines.len > StoryStopLine
+      var stopped: ZguiNode
+      for l in lines:
+        if l.getAttribute("data-line") == $StoryStopLine: stopped = l
+      ck not stopped.isNil
+      ck stopped.textContent == "        remaining_shield -= damage;"
+      # A span per token, coloured by Monaco's token classes.
+      let spans = withClass(stopped, "mtk1")
+      ck spans.len >= 1
+      let outer = stopped.nthChild(0)
+      ck outer.childCount > 1 and
+         outer.nthChild(0).getAttribute("data-kind") == "skText"
+      # The app's gutter, from its markup: the arrow on the stopped line only.
+      let arrows = withClass(editor, "gutter-highlight-active")
+      ck arrows.len == 1
+      ck ZguiRenderer().parentNode(arrows[0]).getAttribute("data-line") == $StoryStopLine
+      ck withClass(editor, "gutter-line").len == lines.len
+      # The stopped line's whole-line decoration and the caret line's box.
+      let on = withClass(editor, "on-" & $StoryStopLine)
+      ck on.len == 1 and "cdr" in on[0].getAttribute("class")
+      ck withClass(editor, "current-line").len == 2
+    finally:
+      dispose()
+      closeHeadless()
+
+
   test "the frame's one tab is active and names the panel":
     var root: ZguiNode
     openHeadless(800, 600, storySurfaceCss, zrNowhere, proc(r0: ZguiNode) =
@@ -384,6 +472,97 @@ suite "a panel story mounted through ZguiRenderer":
       ck "lm_active" in tab.getAttribute("class")
       ck firstWithClass(tab, "lm_title").textContent == "Event Log"
     finally:
+      closeHeadless()
+
+  test "the default layout's caption bar is drawn by the app's views":
+    var surface: ZguiNode
+    var frame: DefaultDebugFrame[ZguiNode]
+    openHeadless(1600, 1000, storySurfaceCss, zrNowhere, proc(root: ZguiNode) =
+      let r = ZguiRenderer()
+      let body = r.createElement("body")
+      r.appendChild(root, body)
+      surface = createSurface(r, body, "layout", "default-debug")
+      frame = buildDefaultDebugFrame(r, surface, body, "populated"))
+    try:
+      discard settle()
+      let menu = byId(surface, "menu")
+      ck not menu.isNil and menu.getAttribute("class") == "menu"
+      # The menu shell's children, in the app's order.
+      var order: seq[string]
+      if not menu.isNil:
+        for i in 0 ..< menu.childCount:
+          let child = menu.nthChild(i)
+          order.add(if child.getAttribute("id").len > 0: "#" & child.getAttribute("id")
+                    else: "." & child.getAttribute("class"))
+      checkpoint "#menu: " & $order
+      ck order == @["#navigation-menu", "#isonim-debug-controls", "#debug",
+                    "#session-tab-bar", ".window-menu"]
+      ck not byId(surface, "menu-root").isNil
+      # The debugger toolbar, in its host, as `renderTopbar` draws it.
+      let controls = byId(surface, "isonim-debug-controls")
+      let toolbar = if controls.isNil: controls else: controls.nthChild(0)
+      ck not toolbar.isNil and
+        "isonim-debug-controls" in toolbar.getAttribute("class").splitWhitespace
+      ck not toolbar.isNil and toolbar.getAttribute("data-session-mode") == "completedReplay"
+      ck not toolbar.isNil and toolbar.getAttribute("data-recording-head") == "0"
+      for id in ["next-image", "continue-image", "stop-image", "run-tests-image"]:
+        ck not controls.isNil and not byId(controls, id).isNil
+      # Its marks: one per control, each its button's first child, drawn
+      # once (the frame no longer adds its own).
+      var marks: seq[ZguiNode]
+      allWithAttribute(surface, "data-mark", marks)
+      ck marks.len == ControlMarkCount
+      var first = 0
+      for m in ControlMarks:
+        let button = if controls.isNil: controls else: byId(controls, m.buttonId)
+        if not button.isNil and button.childCount > 0 and
+            button.nthChild(0).getAttribute("data-mark") == m.action:
+          inc first
+      ck first == ControlMarkCount
+      # The debug shell, holding the command palette's host, the palette
+      # closed: the omnibox field.
+      let debug = byId(surface, "debug")
+      ck not debug.isNil and debug.getAttribute("class") == "ct-header"
+      let paletteHost = byId(surface, "commandPaletteComponent-3")
+      ck not paletteHost.isNil and not debug.isNil and
+        ZguiRenderer().parentNode(paletteHost) == debug
+      let palette = if paletteHost.isNil: paletteHost else: paletteHost.nthChild(0)
+      ck not palette.isNil and
+        "hidden" in palette.getAttribute("class").splitWhitespace
+      ck not byId(surface, "command-query-text").isNil and
+        not byId(surface, "command-view").isNil and
+        not palette.isNil and not byId(palette, "command-query-text").isNil
+      # One session: one tab, no close, the single-session bar.
+      let tabs = byId(surface, "session-tab-bar")
+      ck not tabs.isNil and tabs.getAttribute("class") == "session-tab-bar single-session"
+      var sessionTabs: seq[ZguiNode]
+      allWithClass(surface, "session-tab", sessionTabs)
+      if not tabs.isNil:
+        var kids: seq[string]
+        for i in 0 ..< tabs.childCount:
+          kids.add elementName(tabs.nthChild(i)) & "." & tabs.nthChild(i).getAttribute("class")
+        checkpoint "#session-tab-bar: " & $kids
+      ck sessionTabs.len == 1
+      ck sessionTabs.len == 1 and sessionTabs[0].textContent == "noir-space-ship"
+      ck firstWithClass(surface, "session-tab-close").isNil
+      # Nothing of the old transcription: no stray toolbar buttons outside
+      # the toolbar's host. The menu's own button (`#menu-root`) and the
+      # status bar's copy button are the app's.
+      var buttons: seq[ZguiNode]
+      allWithClass(surface, "ct-button-image-md-secondary", buttons)
+      var stray: seq[string]
+      for b in buttons:
+        var p = b
+        var owned = false
+        while not p.isNil:
+          if p == controls or p.getAttribute("id") in ["menu-root", "location-status"]:
+            owned = true
+          p = ZguiRenderer().parentNode(p)
+        if not owned: stray.add "#" & b.getAttribute("id")
+      checkpoint "stray buttons: " & $stray
+      ck stray.len == 0
+    finally:
+      if frame.dispose != nil: frame.dispose()
       closeHeadless()
 
   test "the suite ran every assertion":

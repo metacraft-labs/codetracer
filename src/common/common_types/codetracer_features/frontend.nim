@@ -380,6 +380,10 @@ type
     # then move by the formatted source's lines and the editor follows it.
     # Appended, for the same reason.
     aToggleFormattedSourceView,   # palette: View: Toggle Formatted Source View
+    # VIEW > VCS: open the VCS panel from the View menu (issue #907: the VCS
+    # panel was always present in layouts but had no menu entry to focus it).
+    # Appended at the end, for the reason every note above gives.
+    aVcs,                         # View > VCS
     # The active file's soft word wrap (`viewmodels/word_wrap_setting`):
     # View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
     # Appended, for the same reason.

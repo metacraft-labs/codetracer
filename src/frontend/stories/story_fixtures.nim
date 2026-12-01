@@ -18,6 +18,8 @@ import isonim/viewmodel
 import ../viewmodel/backend/mock_backend
 import ../viewmodel/backend/backend_service
 import ../viewmodel/store/[replay_data_store, types]
+from ../viewmodel/views/isonim_menu_shell_view import MenuShellModel,
+  MenuNodeRecord, MenuNodeRecordKind, MenuRecordElement, MenuRecordFolder
 import ../viewmodel/viewmodels/[
   agent_activity_vm, agent_workspace_vm, build_vm, calltrace_vm,
   command_palette_vm, errors_vm, event_log_vm, filesystem_vm, flow_vm,
@@ -796,3 +798,21 @@ proc applyShell*(vm: ShellVM) =
                                "outputFolder": "/tmp/noir_space_ship"}})
   vm.receiveOutput("recordingId:" & recordingId & "\r\n")
   vm.receiveOutput("$ ")
+
+proc storyMenuShellModel*(active: bool): MenuShellModel =
+  ## The caption bar's menu: "Open File" and a Debug menu, open (`active`)
+  ## or closed, with the window controls. The DOM arm's caption bar
+  ## (`storybook_components.fillDebugCaptionBar`) and the native arms'
+  ## (`story_mount.mountDebugCaptionBar`) both draw it.
+  let fileNode = MenuNodeRecord(kind: MenuRecordElement, name: "Open File",
+                                shortcut: "Ctrl+P", enabled: true,
+                                nodeClass: "", path: @[0], nameWidth: 16)
+  let debugNode = MenuNodeRecord(kind: MenuRecordFolder, name: "Debug",
+                                 enabled: true, nodeClass: "", path: @[1],
+                                 nameWidth: 16, children: @[
+    MenuNodeRecord(kind: MenuRecordElement, name: "Start Debugging",
+                   shortcut: "F5", enabled: true, path: @[1, 0],
+                   nameWidth: 18),
+  ])
+  MenuShellModel(showNavigation: true, active: active, searchQuery: "",
+                 rootNodes: @[fileNode, debugNode], showWindowMenu: true)

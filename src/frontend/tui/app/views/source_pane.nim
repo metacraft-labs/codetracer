@@ -397,6 +397,24 @@ proc largestGutterNumber*(model: SourcePaneModel): int =
 proc paneGutterWidth*(model: SourcePaneModel): int =
   gutterWidth(gutterNumberWidth(largestGutterNumber(model)))
 
+proc maxAnnotationContentCols*(model: SourcePaneModel): int =
+  ## The widest `rawLineWidth + AnnotationGap + annotationWidth` across all
+  ## held lines, or 0 when none carry annotations.
+  ##
+  ## Used by the runtime to extend `hview.contentCols` so the horizontal
+  ## scrollbar covers the annotation text too (#879). Only the held window
+  ## is measured; lines outside it are not reachable with the current
+  ## viewport and do not need to be covered now.
+  for i, raw in model.heldLines:
+    let line = model.firstHeldLine + i
+    let annotations = model.annotationsAt(line, raw)
+    if annotations.len > 0:
+      let text = annotationText(annotations)
+      if text.len > 0:
+        let width = cellWidthOf(raw) + AnnotationGap + cellWidthOf(text)
+        if width > result:
+          result = width
+
 # ---------------------------------------------------------------------------
 # Cell arithmetic over a line of text
 # ---------------------------------------------------------------------------
@@ -730,13 +748,33 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       # step, so not a value from another moment), and the names in scope on
       # the execution line where the flow has none (`annotationsAt`).
       # Under wrap, the values follow the line's LAST row, after its text.
+      #
+      # #879: The annotation is part of the SCROLL CONTENT, not confined to
+      # the viewport's remaining space. Its document-space start column is
+      # `rawWidth + AnnotationGap`; subtract `left` to get the viewport
+      # column. This lets the user scroll right to read the full annotation
+      # instead of seeing it truncated with `…` at the pane edge.
       let annotations = if pr.isLast: model.annotationsAt(line, raw)
                         else: @[]
       if annotations.len > 0:
-        let span = shownAnnotationSpan(annotations, codeW, shown, g.glyphs)
-        if span.text.len > 0:
-          inc result.annotatedLines
-          g.paint(row, codeCol + shown + AnnotationGap, span.text, span.style)
+        let rawWidth = cellWidthOf(raw)
+        let visAnnotCol = rawWidth + AnnotationGap - left
+        if visAnnotCol < codeW:
+          let leftHidden = max(0, -visAnnotCol)
+          let room = codeW - max(0, visAnnotCol)
+          # When the annotation starts inside the current viewport (leftHidden == 0),
+          # require MinAnnotationCells of visible space so we never show a useless
+          # `/* ` stub at the right edge. When the user has scrolled past the source
+          # (leftHidden > 0), we are in the middle of the annotation and always show it.
+          if leftHidden > 0 or room >= MinAnnotationCells:
+            let annotText = annotationText(annotations)
+            let visAnnot = cellSlice(annotText, leftHidden, cellWidthOf(annotText))
+            if visAnnot.len > 0:
+              let fitted = truncateToCells(visAnnot, room)
+              if fitted.len > 0:
+                inc result.annotatedLines
+                g.paint(row, codeCol + max(0, visAnnotCol), fitted,
+                        AnnotationStyle)
       if model.overflowMarkers and not wrapped:
         paintOverflowMarkers(g, row, codeCol, cellWidthOf(raw), view)
 
@@ -927,20 +965,24 @@ proc sourceClickTargetAt*(model: SourcePaneModel; area: CellArea;
   result.lineText = raw
   let annotations = if pr.isLast: model.annotationsAt(line, raw) else: @[]
   if annotations.len > 0:
-    let shown =
-      if plan.len > 0:
-        cellWidthOf(cellSlice(raw[min(pr.startByte, raw.len) ..< min(pr.endByte, raw.len)],
-                              0, codeW))
-      else: cellWidthOf(cellSlice(raw, view.leftCol, view.leftCol + codeW))
-    let start = codeCol + shown + AnnotationGap
-    let targets = shownAnnotationTargets(annotations, codeW, shown)
-    for t in targets:
-      result.values.add t.value
-    for i, t in targets:
-      if col >= start + t.startCell and col < start + t.endCell:
-        result.value = i
-        result.column = 0
-        break
+    let left = view.leftCol
+    let rawWidth = cellWidthOf(raw)
+    let visAnnotCol = rawWidth + AnnotationGap - left
+    if visAnnotCol < codeW:
+      let leftHidden = max(0, -visAnnotCol)
+      let start = codeCol + max(0, visAnnotCol)
+      let room = codeW - max(0, visAnnotCol)
+      let targets = shownAnnotationTargets(annotations, room + leftHidden, 0)
+      for t in targets:
+        result.values.add t.value
+      for i, t in targets:
+        let adjStart = t.startCell - leftHidden
+        let adjEnd = t.endCell - leftHidden
+        if adjEnd > 0 and col >= start + max(0, adjStart) and
+           col < start + min(room, adjEnd):
+          result.value = i
+          result.column = 0
+          break
 
 proc sourcePaneScreen*(model: SourcePaneModel; width, height: int;
                        cache: HighlighterCache = nil): SourcePaneScreen =

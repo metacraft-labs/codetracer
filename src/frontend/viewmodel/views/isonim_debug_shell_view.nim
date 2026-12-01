@@ -38,6 +38,27 @@ proc renderDebugChromePanel*[R, N](
             class = DebugCommandPaletteHostClass):
           discard
 
+proc renderDebugChromeInto*[R, N](
+    r: R;
+    container: N;
+    commandPaletteComponentId: int) =
+  ## Fill the menu shell's `#debug` host with the debug shell, for a renderer
+  ## other than the browser's: the host is emptied and given the shell's
+  ## class, and the shell's children are moved into it, as the browser's
+  ## overload below does with the DOM's own calls. A zgui story host draws
+  ## the default layout's caption bar with it.
+  mixin clearChildren, setAttribute, firstChild, nextSibling, isNilNode,
+    appendChild
+  r.clearChildren(container)
+  r.setAttribute(container, "class", DebugShellClass)
+  let shell = renderDebugChromePanel[R, N](r, commandPaletteComponentId)
+  var child = r.firstChild(shell)
+  while not r.isNilNode(child):
+    # Read before the move: `appendChild` detaches `child` from the shell.
+    let next = r.nextSibling(child)
+    r.appendChild(container, child)
+    child = next
+
 when defined(js):
   proc renderDebugChromeInto*(
       r: WebRenderer;
