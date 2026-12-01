@@ -400,16 +400,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     result.omnibarField = omniW > 0
   elif take(4):
     omniW = 3
-  # 2. The header at its narrowest detail, leaving room for three controls.
-  let firstThree = controlsWidth(result.effectiveIcons,
-                                 controlsSubset(result.effectiveIcons, 1000)[0 ..< 3])
-  var headerText = headerFields(m.header, hdTickOnly).join(" | ")
-  var headerBudget = avail - used - firstThree - 2
-  var headerW = 0
-  if headerBudget >= 10:
-    headerW = min(textCells(headerText), headerBudget)
-    discard take(headerW + 1)
-  # 3. The controls — in Edit mode, its buttons instead, each whole or not
+  # 2. The controls — in Edit mode, its buttons instead, each whole or not
   # at all, in order. Outside Edit mode, omitted while the Welcome screen
   # is shown (issue #833).
   let controlBudget = avail - used - 1
