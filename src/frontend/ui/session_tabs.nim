@@ -21,6 +21,7 @@ import
 
 when defined(js):
   import isonim/web/web_renderer
+  from isonim/core/owner import runWithOwner
   import isonim/web/dom_api as isonim_dom
   import ./measured_width
   from ../lib/jslib import windowSetTimeout
@@ -230,7 +231,7 @@ when defined(js):
     ## The strip the last draw went into, and what it showed
     ## (`renderIsoNimSessionTabs`).
 
-  proc renderIsoNimSessionTabs*(data: Data) =
+  proc drawIsoNimSessionTabs(data: Data) =
     ## Build the session tab bar DOM using IsoNim WebRenderer and
     ## render directly into `#session-tab-bar`.
     ##
@@ -338,6 +339,20 @@ when defined(js):
       # The strip is the `topBar` press scope (scope_path.TopBarScope).
       isonim_dom.setAttribute(container, cstring"data-ct-pane", cstring TopBarScope)
       installOpenInNewWindowMenu(data)
+
+  proc renderIsoNimSessionTabs*(data: Data) =
+    ## Draws the strip (`drawIsoNimSessionTabs`) with no reactive owner.
+    ##
+    ## The strip is not reactive: every draw replaces its nodes, and their
+    ## listeners go with them. But IsoNim ties a listener to the owner current
+    ## when it is added, and disposes of it when that owner is cleaned up
+    ## (`nondet.listen`). A draw asked for from inside an effect (the Agent
+    ## Harbor strip's or the inbox's, through `startAgentHarborSessions`'s
+    ## redraw) would hand every press handler on the strip to that effect,
+    ## and the effect's next run would remove them: the strip stayed drawn,
+    ## and its buttons, Previous and Next among them, answered nothing. With
+    ## no owner, nothing removes a listener but its node.
+    runWithOwner(nil, proc() = drawIsoNimSessionTabs(data))
 
   proc requestSessionTabsRender*(data: Data) =
     ## Refresh the direct IsoNim tab-bar mount after explicit session state
