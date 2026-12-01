@@ -800,8 +800,6 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/fronten
 # The stop loader retries a failed flow when a move is reported at the stop it is already at
 # (stop_loader.nim, replay_data_store.nim stopReported, test_stop_loader.nim), unledgered.
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	43b0b28bbf77392fd9f30cfef7b08e6ea6fe6e51bd2ee94398bcfdf304524c39
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	5ae3b32a7f7e2e0d7ebe7de7ff9a4e02f1cc5a8a9b44440fdd321fa6a47ea2db	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	9f904fb8f31643914cf531aa512b89b334d4c74fa72e7cb1277f4d19ad671c18	43b0b28bbf77392fd9f30cfef7b08e6ea6fe6e51bd2ee94398bcfdf304524c39
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/views/list_scrubber_dom.nim	586759be9758b374ae9cd35e26cf90484f399fef18d5816aee1bead2bd489413	60af71d936d4487f76b3ffa4e1f702db0dcb87fb0ddd9b2caf3bb2f8eaf88533
 # ci/lib/test-lane-files.sh moved again: the ct-providers lane lists
 # src/ct_test/ct_test_collects_own_unittest_test.nim; these two re-grades stay owed.
@@ -818,7 +816,6 @@ src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c
 # A flow the transport timed out is not retried at the same stop (flow_vm.nim, dap.nim,
 # dap_backend.nim, stop_loader.nim, test_stop_loader.nim), unledgered.
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/dap.nim	04c62b2afc836d3cd871970f23f169119f6fdf53216469d8a9a7aebb44ab31c8	46dcf9297ac8962871b95b4463c0f92a97fcdaf95bd2f86b5ed0c358b46ce657
 
 # The cli-record-native lane (the ct record CLI suites that need the native backend,
 # run by the rr job) moves ci/lib/test-lane-files.sh and the justfile; plat33-collab
@@ -865,7 +862,6 @@ src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/fronten
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/tests/test_plugin_relayed_moves.nim	7bf4d62ce2d09048475ff5cc05670b79d8a6934d209740cb8293e07ea18cc980	ab5458f5f486a45a2b47ae8853a98a7ee14a61cabadb561640b2ea41c50efa4c
 
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat81_plugin_processes_pty.nim	923b6cde87ca811dcc0db964289c00bfb06c7594dcf32de8f7350f8ee4830873	738032fdc2558dc6c7a5b6f168e9fff9d8741d6f1727dd8d5233672ada019d39
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/headless_session.nim	2bfeb15974bcfcd2ae75897a9c9a7c1d1626b25a266f47b2d47c1483319a5274	50cbd359a8a91ae7a2b878d4abfed0ae54c86d6676b8ab6061c1e01c65dc8c7c
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/db-backend/src/dap_handler.rs	737b7ac17a5e208819b4dc13ec10b550e5987ad9908de9980ff1d427ccdfd019	877b08eff297d04a3c01bcb1f63b2c61e1a653dcc2423536d5de8068926dfa45
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/db-backend/src/dap_handler.rs	67fe6a943d6ceef4e79b1aa750128af830f3e26222cd96119ee00a7e0d9884c2	877b08eff297d04a3c01bcb1f63b2c61e1a653dcc2423536d5de8068926dfa45
 src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/db-backend/src/dap_handler.rs	737b7ac17a5e208819b4dc13ec10b550e5987ad9908de9980ff1d427ccdfd019	877b08eff297d04a3c01bcb1f63b2c61e1a653dcc2423536d5de8068926dfa45
@@ -927,7 +923,6 @@ src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/ap
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat51b_parity.nim	cd566c76077969bb1f2ddbf26748fbf5f8c300a7b949992319b92f64a6c34d19	e02d306982e166461dd1c3aec89ca50ef88b0c821c1da392ee6af95037bc1a3a
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat68_layers.nim	528e2e39e94e1916d2d0cefdbe5544dc2ecc73003a91c0612821cee65c606d84	1f3b5587671f4554d04b0687a61284344b840f8c5d0b930f47b065f570cac443
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/viewmodel/editor/word_classifier.nim	e6cdc103a1fc0b971d912da4ce31c991d66909b381c5b80b72bd350627ac767f	98d3eb7d8d24bb625c67a08493b8a7ac4891c03df6b4e4fd1f26ed6f988f90a8
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/editor/editor_state.nim	206ff017be27d709689782d4472387eed8007d46387ec08910e42141212c69c8	d7928b9cb8fb58746f9f4e662e01b6645b393885407eadff9c956ecabd93288d
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/app/theme/roles.nim	bd4768a43ab21b91aebff34c3ac2de9a5f512c46898cbedeb1f4580a56367dd3	222fe0b9a4facaccacc3855cb63cb4c696a47b3ad3c13a87387afaef537e9b3e
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat68_layers.nim	528e2e39e94e1916d2d0cefdbe5544dc2ecc73003a91c0612821cee65c606d84	1f3b5587671f4554d04b0687a61284344b840f8c5d0b930f47b065f570cac443
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/test_plat51b_parity.nim	cd566c76077969bb1f2ddbf26748fbf5f8c300a7b949992319b92f64a6c34d19	e02d306982e166461dd1c3aec89ca50ef88b0c821c1da392ee6af95037bc1a3a
