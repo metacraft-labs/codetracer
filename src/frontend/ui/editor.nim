@@ -3477,7 +3477,13 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
   tabInfo.monacoEditor.onDidScrollChange(proc(e: js) =
     let leftPos = fmt"{e.scrollLeft}px".cstring
     for trace in self.traces:
-      trace.viewZone.domNode.style.toJs.left = leftPos
+      # A tracepoint's zone is created after the reveal that brings its line
+      # on screen (`trace.nim`), and the shared editor reports that reveal's
+      # scroll synchronously, before the zone exists: reading its node then
+      # threw and the tracepoint never opened.
+      if not trace.viewZone.isNil and not trace.viewZone.isUndefined and
+         not trace.viewZone.domNode.isNil:
+        trace.viewZone.domNode.style.toJs.left = leftPos
     if not self.flow.isNil and not self.flow.flowLoops.isNil:
       for flowLoop in self.flow.flowLoops:
         if not flowLoop.flowZones.isNil:

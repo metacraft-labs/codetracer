@@ -102,8 +102,8 @@ ARMS = [
      "FS-2: the session keeps its own copy of the pattern after close"),
     ("C3", [(FINDVM, "  f.current = noSpan()\n  if st.pattern.len > 0:",
              "  if st.pattern.len > 0:"),
-            (FINDVM, "                        f.origin.searchFrom,\n                        forward = f.direction == sdForward)",
-             "                        (if f.hasCurrent: f.current.a + 1 else: f.origin.searchFrom),\n                        forward = f.direction == sdForward)")],
+            (FINDVM, "                        f.origin.searchFrom,\n                        forward = f.direction == sdForward, scope = f.scope)",
+             "                        (if f.hasCurrent: f.current.a + 1 else: f.origin.searchFrom),\n                        forward = f.direction == sdForward, scope = f.scope)")],
      [(VMU, None)],
      "§3.3 step 2: the first match taken after the previous current match, not after the origin"),
     ("C4", [(VIM, "    BaseMacro(id: VimStarMacro, steps: @[\"select-inner-word\",\n      \"search-selection-whole-word\", \"search-forward\", \"flip-selections\",",
@@ -178,8 +178,10 @@ ARMS = [
      [(VMU, None)],
      "§4.5: Emacs's C-g keeps instead of restoring"),
     # ---- the terminal -------------------------------------------------------------
-    ("T1", [(SOURCE_PANE, "        paintCellBand(g, row, codeCol, codeW, left, m.fromColumn, m.toColumn,",
-             "        paintCellBand(g, row, codeCol, codeW, 0, m.fromColumn, m.toColumn,")],
+    # Re-aimed 2026-12-01: soft wrap (`4b7c433c6`) paints each display row
+    # from its own left column (`rowLeft`) over the band's width (`bandW`).
+    ("T1", [(SOURCE_PANE, "        paintCellBand(g, row, codeCol, bandW, rowLeft, m.fromColumn, m.toColumn,",
+             "        paintCellBand(g, row, codeCol, bandW, 0, m.fromColumn, m.toColumn,")],
      [(TBL, None)],
      "the source pane draws a mark ignoring the view's left column"),
     ("T2", [(RUNTIME, "  let reveal = rt.app.find.setQuery(buf.doc, rt.prompt.buffer,\n                                    rt.prompt.cursor)",

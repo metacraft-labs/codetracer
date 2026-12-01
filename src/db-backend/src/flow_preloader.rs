@@ -654,6 +654,10 @@ impl<'a> CallFlowPreloader<'a> {
                     kind: FlowUpdateStateKind::FlowFinished,
                     steps: 0,
                 };
+                // The walk is complete, and `finished` says so. It used to stay
+                // `false` here (only `FlowUpdate::error` set it), so no client
+                // could tell a finished window from one still loading.
+                flow_update.finished = true;
                 flow_update
             }
             Err(e) => {

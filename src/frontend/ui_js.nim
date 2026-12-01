@@ -314,7 +314,7 @@ from ui/key_router import userBindsKey   # a key a user row binds is the user's,
 from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
-from viewmodel/sdk/stop_loader import claimLocalsLoading
+from viewmodel/sdk/stop_loader import claimLocalsLoading, paneSettled, spFlow
 import viewmodel/sync/[mirror_session, socket_transport]
 from viewmodel/platform/deployment_descriptor import SessionPlacement,
   spServer, decodePlacement, DescriptorError
@@ -3370,6 +3370,17 @@ proc attachLoadedTrace(session: ReplaySession; folder: string) =
      debuggerSession.trace.folder == folder:
     return
   debuggerSession.attach(localFolderTrace(folder))
+
+proc ctFlowSettled*(): bool {.exportc.} =
+  ## Whether the active session's flow window is the CURRENT stop's: its load
+  ## was issued for this stop and answered (`StopLoader.paneSettled`). A
+  ## capture waits on it before taking a frame that draws the inline flow,
+  ## which can arrive seconds after the move. A tab with no debugger session
+  ## of its own (a mirror, edit mode) has nothing to wait for.
+  let vms = viewModelsOf(data.activeSession)
+  if vms.isNil or vms.debuggerSession.isNil or vms.debuggerSession.stops.isNil:
+    return true
+  vms.debuggerSession.stops.paneSettled(spFlow)
 
 proc onTraceLoaded(
   sender: js,
