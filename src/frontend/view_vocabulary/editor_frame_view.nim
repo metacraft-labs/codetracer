@@ -105,6 +105,8 @@ type
     glyphPx*, decoPx*, foldPx*: int
     width*: int
       ## The editor's width (the gutter included).
+    viewportHeight*: int
+      ## Positive viewport height when clipped vertically (0 draws every line).
     scrollTop*, scrollLeft*: int
     layerHeightPx*, layerWidthPx*: int
       ## The text and overlay layers' box (see `layerBox`).
@@ -313,6 +315,9 @@ proc editorFrameStylesheet*(): string =
 .ct-shared-editor .squiggly-info, .ct-shared-editor .squiggly-hint {
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
 .ct-shared-editor .ct-fold-toggle { cursor: pointer; text-align: center; }
+.ct-shared-editor .monaco-scrollable-element { z-index: 1; }
+.ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
+.ct-shared-editor .scrollbar { z-index: 10; }
 .ct-shared-editor .scrollbar .slider { background: rgba(121,121,121,0.4); }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
@@ -553,7 +558,7 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
   r.setAttribute(sc, "class", "monaco-scrollable-element editor-scrollable")
   r.setAttribute(sc, "role", "presentation")
   styleBox[R, N](r, sc, [("position", "absolute"), ("top", "0"), ("height", "100%"),
-               ("overflow", "hidden")])
+               ("overflow", "hidden"), ("z-index", "1")])
   r.appendChild(guard, sc)
   result.scrollable = sc
   let lc = r.createElement("div")
@@ -604,7 +609,8 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
   r.setAttribute(vbar, "class", "scrollbar vertical")
   r.setAttribute(vbar, "data-ct-target", "scrollbar")
   styleBox[R, N](r, vbar, [("position", "absolute"), ("right", "0"), ("top", "0"),
-                 ("width", $ScrollbarPx & "px"), ("height", "100%")])
+                 ("width", $ScrollbarPx & "px"), ("height", "100%"),
+                 ("z-index", "10")])
   let vs = r.createElement("div")
   r.setAttribute(vs, "class", "slider")
   styleBox[R, N](r, vs, [("position", "absolute"), ("left", "0"), ("width", "100%")])
@@ -615,7 +621,7 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
   let owl = r.createElement("div")
   r.setAttribute(owl, "class", "overlayWidgets")
   styleBox[R, N](r, owl, [("position", "absolute"), ("top", "0"), ("left", "0"),
-                ("width", "100%")])
+                ("width", "100%"), ("z-index", "4")])
   r.appendChild(root, owl)
   result.overlayWidgets = owl
   let ms = r.createElement("span")
@@ -751,10 +757,14 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   mixin createElement, createTextNode, setAttribute, setStyle, appendChild,
     clearChildren
   let g = frame.geometry
+  let vbarW = if g.contentHeight > g.viewportHeight and g.viewportHeight > 0:
+                ScrollbarPx
+              else:
+                0
   r.setStyle(layers.margin, "width", $g.gutterPx & "px")
   r.setStyle(layers.glyphLayer, "display", if g.glyphPx == 0: "none" else: "block")
   r.setStyle(layers.scrollable, "left", $g.gutterPx & "px")
-  r.setStyle(layers.scrollable, "width", $(max(0, g.width - g.gutterPx)) & "px")
+  r.setStyle(layers.scrollable, "width", $(max(0, g.width - g.gutterPx - vbarW)) & "px")
   r.setStyle(layers.linesContent, "top", $(-g.scrollTop) & "px")
   r.setStyle(layers.linesContent, "left", $(-g.scrollLeft) & "px")
   r.setStyle(layers.marginOverlays, "top", $(-g.scrollTop) & "px")
@@ -975,7 +985,7 @@ proc editorFrameOfText*(text: string; decos: DecorationTable;
                      gutter, contentWidth)
   result.geometry = EditorFrameGeometry(lineHeight: inputs.lineHeight,
     gutterPx: gutter, glyphPx: g0, decoPx: LineDecorationsPx, foldPx: FoldingPx,
-    width: inputs.width, scrollTop: inputs.scrollTop,
+    width: inputs.width, viewportHeight: inputs.height, scrollTop: inputs.scrollTop,
     layerHeightPx: box.h, layerWidthPx: box.w,
     contentHeight: lay.contentHeight, foldGlyphText: inputs.foldGlyphText)
   result.tokenColours = tokenColours(inputs.darkTheme)
