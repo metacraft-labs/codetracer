@@ -145,8 +145,12 @@ export PRECEDENCE_ENVS="$ENVS"
 # RunQuota lease build-siblings puts its width-passing `nim` shim first on PATH
 # (it forwards to the same next `nim`, so the toolchain is unchanged, but
 # `command -v nim` would name the shim), and whether a lease is granted depends
-# on the host having a daemon. RQ= keeps the bridge out of this test.
+# on the host having a daemon. RQ= keeps the bridge out of this test, and a
+# lease the caller already holds (RUNQUOTA_RUN_WIDTH, e.g. from running this
+# test under `runquota run`) would size the build the same way, so it is
+# dropped too.
 export RQ=
+unset RUNQUOTA_RUN_WIDTH RUNQUOTA_JOBSERVER_FIFO RUNQUOTA_JOBSERVER_TREE RUNQUOTA_PARENT_LEASE MAKEFLAGS CARGO_MAKEFLAGS
 command -v nim >/dev/null && die "a nim is still on the ambient PATH: $(command -v nim)"
 
 seed_repo() { # <repo>
