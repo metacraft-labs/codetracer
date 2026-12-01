@@ -3668,7 +3668,7 @@ jobs:
             # at the rev flake.lock locks (ci/test/sibling-input-branch-test.sh).
             # Move these lines with the lock.
             nim-entrypoints=d7edafaa9df1c7ae77d469754a463d4a512ec928
-            reprobuild=cae68bb54963962d85d3a07c75e6579b68f5540b
+            reprobuild=99824dd9c6527ef78ea8783d2714aeffc116d872
 
       - name: Allow direnv in the cloned recorder siblings
         # scripts/build-siblings.sh runs every sibling build as
