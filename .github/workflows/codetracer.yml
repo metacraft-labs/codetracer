@@ -38,6 +38,7 @@ permissions:
 
 jobs:
   windows-bootstrap-smoke:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/windows-bootstrap-smoke.yml.
     permissions:
       contents: read
@@ -46,6 +47,7 @@ jobs:
     secrets: inherit
 
   origin-dap-windows:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/origin-dap-windows.yml.
     permissions:
       contents: read
@@ -55,7 +57,7 @@ jobs:
 
   origin-dap-windows-toolchain:
     # The job is in .github/workflows/origin-dap-windows-toolchain.yml.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: false  # ci/ branch: job filter, not for landing
     permissions:
       contents: read
       id-token: write
@@ -65,7 +67,7 @@ jobs:
   origin-dap-windows-nightly:
     # The job is in .github/workflows/origin-dap-windows-nightly.yml.
     needs: origin-dap-windows-toolchain
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: false  # ci/ branch: job filter, not for landing
     permissions:
       contents: read
       id-token: write
@@ -73,6 +75,7 @@ jobs:
     secrets: inherit
 
   windows-named-pipe-tests:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/windows-named-pipe-tests.yml.
     permissions:
       contents: read
@@ -81,6 +84,7 @@ jobs:
     secrets: inherit
 
   windows-rust-components:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/windows-rust-components.yml.
     permissions:
       contents: read
@@ -89,6 +93,7 @@ jobs:
     secrets: inherit
 
   windows-headless-test:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/windows-headless-test.yml.
     needs:
       - windows-rust-components
@@ -99,6 +104,7 @@ jobs:
     secrets: inherit
 
   lint-bash:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window (2026-09-03..05): 22 green, median 2.8m, max 3.1m.
     # No longer one linter: ci/lint/bash.sh also runs ~46 contract suites.
@@ -181,6 +187,7 @@ jobs:
           GH_TOKEN: ${{ steps.ci_token.outputs.token }}
 
   lint-nim:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 45m, RE-MEASURED 2026-09-24. The 15m bound came from a 200-run window
     # (25 green, median 3.3m, max 3.7m) taken when this stage was a handful of
@@ -318,6 +325,7 @@ jobs:
           CT_VSCODE_SRC_CACHE: ${{ github.workspace }}/../ct-vscode-src-cache
 
   wasm-recordings:
+    if: false  # ci/ branch: job filter, not for landing
     name: WebAssembly boundary recording fixtures
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 120
@@ -370,6 +378,7 @@ jobs:
         run: nix develop .#ci --command just verify-wasm-recordings
 
   dev-shell-hygiene:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]
     # NEW, NO SAMPLE YET. Three gates that `shell-gate-coverage.sh` reported as
     # reachable from no lane, each a `just` recipe already written: two enter
@@ -450,6 +459,7 @@ jobs:
         run: nix develop .#ci --command just test-web-front-door-local
 
   lint-nix:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 42 green, median 5.4m, max 7.2m -- measured when this lane
     # only evaluated the flake. Since 7ab073a22 it also BUILDS the backend-manager
@@ -513,6 +523,7 @@ jobs:
       - run: "nix develop .#devShells.x86_64-linux.default -c ./ci/lint/nix.sh"
 
   lint-rust:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 40 green, median 8.5m, max 10.7m, on warm runners;
     # clippy over the whole workspace is the longest of the four lints. A cold
@@ -632,6 +643,7 @@ jobs:
         run: nix develop .#devShells.x86_64-linux.default -c ./ci/lint/rust.sh
 
   reprobuild-macos-smoke:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
     # 200-run window: 48 green, median 6.5m, max 19.1m. The spread is cache
     # warmth, not work, so the bound is set off the MAX (~2.1x), not the median.
@@ -738,6 +750,7 @@ jobs:
         run: nix develop . --command just test-reprobuild-hcr-in-codetracer
 
   reprobuild-linux-smoke:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 48 green, median 1.8m, max 5.1m -- measured before the
     # smoke's `nix develop .` had to build the dev shell on cold runners. Since:
@@ -829,6 +842,7 @@ jobs:
   # §M12. The CT_TEST_LANGS env var is read by the just test-origin-dap
   # target as a comma-separated allowlist (default 'all').
   origin-dap-macos:
+    if: false  # ci/ branch: job filter, not for landing
     name: origin-DAP (materialized Python, macOS)
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
     # 200-run window: 50 green, median 4.2m, max 15.8m. Set off the max (~2.2x):
@@ -894,7 +908,7 @@ jobs:
   # so the guarded job remains inactive until a scheduled or manual trigger
   # is added deliberately.
   origin-dap-macos-nightly:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
     # NO GREEN SAMPLE. This job is `workflow_dispatch`-only and has never run
     # green in the window; its 3 records are failures at 5.5m, which is a LOWER
@@ -965,6 +979,7 @@ jobs:
   # envelope rejects missing prerequisites, ignored/skipped tests, count
   # drift, and any Playwright skip result.
   cross-process-linux:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # NO GREEN SAMPLE: 0 success in 50 records. Every failure dies at step 7 of 9
     # ("Build frontend"), skipping the two Playwright steps the green path runs,
@@ -1087,6 +1102,7 @@ jobs:
         run: nix develop .#devShells.x86_64-linux.default --command just test-cross-process
 
   ct-host-container-gate:
+    if: false  # ci/ branch: job filter, not for landing
     # `ct host` SERVING FROM INSIDE A CONTAINER, REACHED FROM OUTSIDE IT — the
     # WD2 seam (`ci/SEAM-REGISTER.md`), graded here rather than only by hand.
     #
@@ -1150,6 +1166,7 @@ jobs:
     secrets: inherit
 
   viewmodel-tests-wasm:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/viewmodel-tests-wasm.yml.
     permissions:
       contents: read
@@ -1159,6 +1176,7 @@ jobs:
 
 
   viewmodel-tests-wasm-parity:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/viewmodel-tests-wasm-parity.yml.
     permissions:
       contents: read
@@ -1173,6 +1191,7 @@ jobs:
     secrets: inherit
 
   visual-replay-tools:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in visual-replay-tools.yml: ct-native-replay, ct_gfx_player
     # and ct-mcr, once per run and in parallel with ct-build, for GPUI shard 1
     # and the TUI shard that opens a visual recording. The shards need it but
@@ -1210,6 +1229,7 @@ jobs:
     secrets: inherit
 
   isonim-editor-smoke:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; same label as `viewmodel-tests` and `tui-tests`
     # NEW, NO CI SAMPLE YET, so the bound is the sum of two measured parts with
     # room for a cold runner. The smoke step took 840 s with nothing built yet
@@ -1347,7 +1367,7 @@ jobs:
     # runner the shard could have used. It still runs when a GPUI shard
     # fails, and refuses on its own if shard 1 left no frames.
     needs: [ct-build, gpui-window-captures]
-    if: ${{ !cancelled() && needs.ct-build.result == 'success' }}
+    if: false  # ci/ branch: job filter, not for landing
     permissions:
       contents: read
       id-token: write
@@ -1362,7 +1382,7 @@ jobs:
     # shard back until the tools job ended, 43 minutes after ct-build in run
     # 44384977215.
     needs: [ct-build]
-    if: ${{ !cancelled() && needs.ct-build.result == 'success' }}
+    if: false  # ci/ branch: job filter, not for landing
     permissions:
       contents: read
       id-token: write
@@ -1371,6 +1391,7 @@ jobs:
     secrets: inherit
 
   push-gpg-public-key:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 42 green, median 1.4m, max 5.7m. 15m is ~2.6x the slowest
     # green; the tail is the keyserver round trip.
@@ -1439,6 +1460,7 @@ jobs:
           nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp CodeTracer.pub.asc s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer.pub.asc
 
   push-install-script:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 43 green, median 1.3m, max 5.6m. As above (~2.7x max).
     timeout-minutes: 15
@@ -1496,6 +1518,7 @@ jobs:
           nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp install-on-distributions.sh s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/install.sh
 
   dev-build:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 14 green, median 7.3m, max 8.0m. Very tight distribution,
     # so 30m is ~3.8x the slowest green -- headroom is for a cold Nix cache,
@@ -1621,6 +1644,7 @@ jobs:
         run: "nix develop .#devShells.x86_64-linux.default --command bash ci/test/products-parity.sh"
 
   nix-build:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 7 green, median 8.7m, max 10.9m. Only 7 greens, so the bound
     # is set wide (~3.2x max) rather than trusting a small sample's tail.
@@ -1662,6 +1686,7 @@ jobs:
       - run: "nix develop .#devShells.x86_64-linux.default --command ./ci/build/nix.sh"
 
   appimage-build:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 13 green, median 9.7m, max 18.8m. Set off the max (~2.1x);
     # the p90 of 17.0m shows the cold-cache arm is a normal outcome, not a fluke.
@@ -1770,6 +1795,7 @@ jobs:
           nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp CodeTracer.AppImage.asc s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-amd64.AppImage.asc
 
   dmg-build:
+    if: false  # ci/ branch: job filter, not for landing
     # CIP-5 Wave 4: migrated to the self-hosted nix-darwin runner. The DIY
     # `dtolnay/rust-toolchain` + `./ci/build/dmg.sh` (-> Homebrew-native
     # `./non-nix-build/build.sh`) and `brew install awscli` steps are gone.
@@ -1975,7 +2001,7 @@ jobs:
     # branch name -- but that starts publishing a Windows artefact, which is a
     # release decision, so the gate is left in place and reported rather than
     # flipped here.
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: false  # ci/ branch: job filter, not for landing
     steps:
       # See the eph-win-x64 note at the top of this file: actions/checkout needs
       # a real git for `submodules: recursive`, provisioned by this bootstrap.
@@ -2115,7 +2141,7 @@ jobs:
     # same dead `refs/heads/main` gate. This leg is signing + upload only, so it
     # needs far less headroom than the build.
     timeout-minutes: 30
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: false  # ci/ branch: job filter, not for landing
     needs: [ windows-installer-build ]
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -2199,6 +2225,7 @@ jobs:
           done
 
   dmg-lib-check:
+    if: false  # ci/ branch: job filter, not for landing
     # CIP-5 Wave 4: migrated to the self-hosted nix-darwin runner. The DIY
     # `brew install awscli` / `brew install sevenzip` steps are gone; `aws`
     # comes from `nixpkgs#awscli2` and 7-Zip from `nixpkgs#p7zip` (the `7z`
@@ -2357,6 +2384,7 @@ jobs:
         run: bash scripts/test-packaged-record-replay.sh
 
   appimage-lib-check:
+    if: false  # ci/ branch: job filter, not for landing
     # CIP-5 Wave 4: migrated to the self-hosted NixOS runner. The DIY
     # `sudo snap install aws-cli` step is gone (`aws` now comes from
     # `nixpkgs#awscli2` via `nix shell`), and the `sudo apt-get install fuse
@@ -2451,6 +2479,7 @@ jobs:
   # don't need FUSE in the runner.  See
   # scripts/test-appimage-cross-distro.sh.
   appimage-cross-distro:
+    if: false  # ci/ branch: job filter, not for landing
     # Self-hosted: this job's core is a 5-distro Docker matrix
     # (scripts/test-appimage-cross-distro.sh pulls ubuntu/debian/fedora/arch
     # images and runs the AppImage inside each), so it needs an in-guest Docker
@@ -2565,6 +2594,7 @@ jobs:
             ./CodeTracer.AppImage
 
   test-non-gui:
+    if: false  # ci/ branch: job filter, not for landing
     strategy:
       fail-fast: false
       matrix:
@@ -3111,6 +3141,7 @@ jobs:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
 
   test-ui-tests:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/test-ui-tests.yml.
     permissions:
       contents: read
@@ -3119,6 +3150,7 @@ jobs:
     secrets: inherit
 
   test-ui-tests-rr:
+    if: false  # ci/ branch: job filter, not for landing
     # The job is in .github/workflows/test-ui-tests-rr.yml.
     permissions:
       contents: read
@@ -3127,6 +3159,7 @@ jobs:
     secrets: inherit
 
   visual-replay-regression-gate:
+    if: false  # ci/ branch: job filter, not for landing
     # Visual-replay specs cross-validate HW rasterisation (gfx-real, the
     # Vulkan / OpenGL output the user actually sees) against SW
     # rasterisation (lavapipe), then diff at the pixel level.  Without
@@ -3725,6 +3758,7 @@ jobs:
           if-no-files-found: ignore
 
   ct-test-certificates:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job
     # The bound is dominated by Nix setup and sibling provisioning, the same
     # setup `viewmodel-tests` does; the lane itself compiles and runs six small
@@ -3901,7 +3935,7 @@ jobs:
     # 200-run window: 53 green, median 0.1m, max 0.7m. Pure path filtering.
     # 15m is the floor and is ~20x the slowest green.
     timeout-minutes: 15
-    if: ${{ !github.event['codetracer-ci'] }}
+    if: false  # ci/ branch: job filter, not for landing
     permissions:
       # Read-only: this job only asks which files a pull request touches.
       contents: read
@@ -4000,14 +4034,7 @@ jobs:
     # change" gate: on a pull request it is false unless the diff touches
     # `docs/` or the deploy script, so such a run publishes nothing AND
     # comments nothing. On a branch push it is always true.
-    if: >-
-      ${{ !github.event['codetracer-ci'] &&
-          needs.docs-scope.outputs.publish == 'true' && (
-            github.ref == 'refs/heads/stable' ||
-            github.ref == 'refs/heads/dev' ||
-            (github.event_name == 'pull_request' &&
-             github.event.pull_request.head.repo.full_name == github.repository)
-          ) }}
+    if: false  # ci/ branch: job filter, not for landing
     # PER-CHANNEL concurrency groups, not one shared group.
     #
     # All channels commit to the same `gh-pages` branch, so a single shared
@@ -4171,6 +4198,7 @@ jobs:
             "$PR_NUMBER" "https://docs.codetracer.com/pr/${PR_NUMBER}/" "$HEAD_SHA"
 
   push-tag:
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: only 2 green (1.5m, 1.6m) -- a thin sample, but the job is a
     # single annotated-tag push. 15m is ~9x the slower of the two.
@@ -4271,7 +4299,7 @@ jobs:
     # ancestors already built.
     timeout-minutes: 30
     needs: [ push-tag ]
-    if: ${{ ((startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')) || needs.push-tag.outputs.tag != '') && !github.event['codetracer-ci'] }}
+    if: false  # ci/ branch: job filter, not for landing
     permissions:
       contents: "write"
     steps:
@@ -4485,7 +4513,7 @@ jobs:
     #
     # When fleet capacity is restored, removing this line is the whole of the
     # work needed to put the alarm back on `dev`.
-    if: github.event_name == 'pull_request'
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -4563,7 +4591,7 @@ jobs:
     # jobs-by-a-retired-runner-label.md). Gated on the checkout, because with
     # no checkout every suite would fail for that one reason. A new step here
     # takes the same `if:`.
-    if: always()
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: ubuntu-latest
     # 200-run window: 20 green, median 0.6m, max 0.8m. Shell self-tests only.
     # 15m is the floor, ~19x the slowest green.
@@ -5074,7 +5102,7 @@ jobs:
       - origin-dap-macos
       - reprobuild-linux-smoke
       - reprobuild-macos-smoke
-    if: always()
+    if: false  # ci/ branch: job filter, not for landing
     runs-on: ubuntu-latest
     # NO GREEN SAMPLE: 0 success in 52 records -- but this is the one job in this
     # group whose failure duration is honest. It is a pure aggregator over `needs:`
@@ -5167,7 +5195,7 @@ jobs:
     # Stock ubuntu-latest, bash + git only: like `ci-verdict`, a watchdog must
     # not share the failure mode it watches for.
     runs-on: ubuntu-latest
-    if: always()
+    if: false  # ci/ branch: job filter, not for landing
     # Committed mode is one shallow fetch per declared sibling. Record-store
     # mode gives a missing record a bounded 300s grace window (see the script
     # header). This ceiling is far above either on purpose: it is the backstop
