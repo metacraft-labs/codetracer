@@ -649,6 +649,9 @@ const
     op("session-activity.toggle", SessionActivityTable, "Activity: Open or Close",
        oaTarget),
     op("session-activity.copy", SessionActivityTable, "Activity: Copy", oaTarget),
+    # The composer under an opened Agent Harbor session's activity (CTF-M13):
+    # its field takes the focus (`agent_harbor_session_composer_words`).
+    op("session-composer.focus", SessionActivityTable, "Activity: Write an Instruction"),
     op("session-activity.jump-to-latest", SessionActivityTable,
        "Activity: Jump to Latest"),
     op("session-activity.retry", SessionActivityTable, "Activity: Retry"),

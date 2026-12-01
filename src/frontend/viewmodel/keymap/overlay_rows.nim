@@ -87,6 +87,10 @@ const
     BaseRow(chords: "-", operation: "session-activity.collapse-all", table: SessionActivityTable),
     BaseRow(chords: "Down", operation: "session-activity.focus-next", table: SessionActivityTable),
     BaseRow(chords: "Up", operation: "session-activity.focus-previous", table: SessionActivityTable),
+    # `a` gives the composer under the activity its field's focus (CTF-M13,
+    # Agent-Harbor-Front-End.md "Driving a session from its tab"). Not `i`:
+    # INSPECT's entry under the Vim and Kakoune bases (CodeTracer-TUI.md §4.1).
+    BaseRow(chords: "a", operation: "session-composer.focus", table: SessionActivityTable),
 
     # --- The omnibox composer: `Enter` sends the instruction where the
     # sheet's bar marks, `Down` / `Up` move that mark (the omnibox's own

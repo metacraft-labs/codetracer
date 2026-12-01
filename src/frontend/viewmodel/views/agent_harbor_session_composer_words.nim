@@ -23,6 +23,15 @@ const
   SessionComposerStopOperation* = "session-composer.stop"
   SessionComposerOperations* = [SessionComposerSendOperation,
                                 SessionComposerStopOperation]
+  SessionComposerFocusOperation* = "session-composer.focus"
+    ## `a` in the session's activity: the composer's field takes the focus
+    ## (not `i`, INSPECT's entry under the Vim and Kakoune bases).
+  SessionComposerFieldInput* = "composer-instruction"
+    ## The composer's field as an input on the focus path, while it has the
+    ## focus: printable keys type into it, Enter (`input.commit`) sends,
+    ## Escape (`input.cancel`) gives the focus back to the activity.
+  InboxAnswerFieldInput* = "inbox-answer"
+    ## The held card's answer field, likewise; Enter submits the answer.
   SessionSendLabel* = "Send"
   SessionStopLabel* = "Stop"
   HeldCardHead* = "Waiting for you"
