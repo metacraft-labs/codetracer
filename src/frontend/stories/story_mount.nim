@@ -28,7 +28,7 @@ import ../viewmodel/views/[isonim_agent_activity_view, isonim_build_view,
   isonim_menu_shell_view, isonim_debug_controls_view, isonim_debug_shell_view,
   isonim_session_tabs_view, debug_control_marks]
 import ../lib/monaco_appearance
-import ../view_vocabulary/editor_frame_view
+import ../view_vocabulary/editor_frame_model
 from ../viewmodel/editor/document_version import DocumentVersion
 from ../viewmodel/viewmodels/diff_document import editorLanguageForPath
 import ./story_fixtures

@@ -35,7 +35,7 @@ import std/[strutils, tables, unittest]
 import isonim/testing/mock_dom
 
 import ../../editor/document_version
-import ../../../view_vocabulary/editor_frame_view
+import ../../../view_vocabulary/editor_frame_model
 import ../../../lib/monaco_appearance
 
 var countedAssertions = 0
@@ -145,7 +145,7 @@ suite "a frame's first write":
     ck fnSpan.styles["color"] == tokenColour(tcKeyword, true)
     ck fnSpan.attributes["data-col"] == "0"
     # The value chip: injected content after the line's text.
-    let chips = byClass(nodes.lineElements[1], "ct-value-chip")
+    let chips = byClass(nodes.lineElements[1][0], "ct-value-chip")
     ck chips.len == 1
     ck chips[0].attributes["data-kind"] == "skInjected" and chips[0].textContent == "x = 1"
     ck chips[0].attributes["data-col"] == $"    let x = 1;".len
@@ -158,7 +158,7 @@ suite "a frame's first write":
     ck row2.children[2].cls == "line-numbers active-line-number"
     ck row2.children[2].textContent == "2"
     ck nodes.gutterRows[0].children[0].cls == "line-numbers"
-    let ov2 = nodes.overlayRows[1]
+    let ov2 = nodes.overlayRows[1][0]
     ck ov2.children.len == 2
     ck ov2.children[0].cls == "cdr on on-2" and ov2.children[1].cls == "current-line"
     # The fold control where a block starts.
@@ -181,11 +181,11 @@ suite "a frame's first write":
     ck layers.marginOverlays.children.len == 6
     ck layers.glyphLayer.children.len == 6
     ck layers.overlays.children.len == 6
-    let ifLine = nodes.lineElements[2]
+    let ifLine = nodes.lineElements[2][0]
     ck byClass(ifLine, "inline-folded").len == 1
     ck byClass(nodes.gutterRows[2], "codicon-folding-collapsed").len == 1
-    ck nodes.lineElements[3].attributes["data-line"] == "5"
-    ck nodes.lineElements[3].styles["top"] == "60px"
+    ck nodes.lineElements[3][0].attributes["data-line"] == "5"
+    ck nodes.lineElements[3][0].styles["top"] == "60px"
 
   test "the second write's pieces: a rectangle, the carets, a zone":
     let r = MockRenderer()
@@ -260,8 +260,8 @@ suite "a frame's first write":
     ck "mtk-tcTag" in asmNodes.spanElements[0][0].cls
     ck "mtk-tcType" in asmNodes.spanElements[1][1].cls
     ck "mtk-tcKeyword" in asmNodes.spanElements[2][1].cls
-    ck byClass(asmNodes.lineElements[3], "mtk-tcNumber").len == 1 and
-       byClass(asmNodes.lineElements[3], "mtk-tcVariable").len == 1
+    ck byClass(asmNodes.lineElements[3][0], "mtk-tcNumber").len == 1 and
+       byClass(asmNodes.lineElements[3][0], "mtk-tcVariable").len == 1
 
   test "overview ruler ticks, VCS gutter bars, and chrome config attributes":
     let r = MockRenderer()

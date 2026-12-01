@@ -33,9 +33,8 @@
 ## nothing here diffs. A view zone's node is the caller's: it is made, sized
 ## and removed by its owner, and only placed here.
 ##
-## `editorFrameOfText` derives a whole frame from a text, its decorations and
-## its carets with no browser at all (a fixed cell width stands in for the
-## measured one); the story hosts draw the editor story with it.
+## The frame itself is derived in `editor_frame_model`, once for every front
+## end that draws this DOM.
 ##
 ## ## RENDERER OPERATIONS ARE `mixin`
 ##
@@ -88,6 +87,9 @@ type
       ## The line's top in the content, zones and folds included.
     spans*: seq[FrameSpan]
     deco*: LineDecorations
+    rowStarts*: seq[int]
+      ## Soft wrap: the byte column each display row starts at (`@[0]`, or
+      ## empty, for one row); no span crosses a row (`lineSpans`' `breaks`).
     active*: bool
       ## The primary caret's line (the number is the active one).
     highlighted*: bool
@@ -146,13 +148,13 @@ type
   EditorFrameNodes*[N] = object
     ## What a frame wrote that the measurement and the second write need,
     ## parallel to `EditorFrame.lines`.
-    lineElements*: seq[N]
-      ## Each line's `.view-line`.
+    lineElements*: seq[seq[N]]
+      ## Each line's `.view-line`s, one per display row.
     spanElements*: seq[seq[N]]
       ## Each line's span elements, parallel to its `spans` (the text of a
       ## span is its element's only child).
-    overlayRows*: seq[N]
-      ## Each line's row in `.view-overlays`.
+    overlayRows*: seq[seq[N]]
+      ## Each line's rows in `.view-overlays`, one per display row.
     gutterRows*: seq[N]
     glyphCells*: seq[N]
 
@@ -1019,53 +1021,68 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   r.clearChildren(layers.marginOverlays)
   r.clearChildren(layers.glyphLayer)
   r.clearChildren(layers.overlays)
-  result.lineElements = newSeqOfCap[N](frame.lines.len)
+  result.lineElements = newSeqOfCap[seq[N]](frame.lines.len)
   result.spanElements = newSeqOfCap[seq[N]](frame.lines.len)
-  result.overlayRows = newSeqOfCap[N](frame.lines.len)
+  result.overlayRows = newSeqOfCap[seq[N]](frame.lines.len)
   for l in frame.lines:
-    let vl = r.createElement("div")
-    r.setAttribute(vl, "class", "view-line")
-    r.setAttribute(vl, "data-line", $l.line1)
-    r.setStyle(vl, "top", $l.top & "px")
-    r.setStyle(vl, "height", $g.lineHeight & "px")
-    r.setStyle(vl, "line-height", $g.lineHeight & "px")
-    let outer = r.createElement("span")
+    # Soft wrap: one `.view-line` per display row (Monaco's structure), each
+    # holding the spans that start in its row.
+    let rowCount = max(1, l.rowStarts.len)
     var spans = newSeqOfCap[N](l.spans.len)
-    for s in l.spans:
-      let el = spanElement[R, N](r, s, frame.tokenColours)
-      spans.add el
-      r.appendChild(outer, el)
-    if l.folded and l.foldable:
-      let ell = r.createElement("span")
-      r.setAttribute(ell, "class", "inline-folded")
-      r.appendChild(ell, r.createTextNode(FoldedEllipsis))
-      r.appendChild(outer, ell)
-    r.appendChild(vl, outer)
-    r.appendChild(layers.linesLayer, vl)
+    var rowEls = newSeqOfCap[N](rowCount)
+    var nextSpan = 0
+    for k in 0 ..< rowCount:
+      let vl = r.createElement("div")
+      r.setAttribute(vl, "class", "view-line")
+      r.setAttribute(vl, "data-line", $l.line1)
+      r.setAttribute(vl, "data-row", $k)
+      r.setStyle(vl, "top", $(l.top + k * g.lineHeight) & "px")
+      r.setStyle(vl, "height", $g.lineHeight & "px")
+      r.setStyle(vl, "line-height", $g.lineHeight & "px")
+      let outer = r.createElement("span")
+      let last = k == rowCount - 1
+      while nextSpan < l.spans.len and
+            (last or l.spans[nextSpan].fromCol < l.rowStarts[k + 1]):
+        let el = spanElement[R, N](r, l.spans[nextSpan], frame.tokenColours)
+        spans.add el
+        r.appendChild(outer, el)
+        inc nextSpan
+      if last and l.folded and l.foldable:
+        let ell = r.createElement("span")
+        r.setAttribute(ell, "class", "inline-folded")
+        r.appendChild(ell, r.createTextNode(FoldedEllipsis))
+        r.appendChild(outer, ell)
+      r.appendChild(vl, outer)
+      r.appendChild(layers.linesLayer, vl)
+      rowEls.add vl
     let row = gutterRow[R, N](r, g, l)
     r.appendChild(layers.marginOverlays, row)
     let cell = glyphCell[R, N](r, g, l)
     r.appendChild(layers.glyphLayer, cell)
-    let ov = r.createElement("div")
-    r.setStyle(ov, "position", "absolute")
-    r.setStyle(ov, "top", $l.top & "px")
-    r.setStyle(ov, "width", "100%")
-    r.setStyle(ov, "height", $g.lineHeight & "px")
-    r.setAttribute(ov, "data-line", $l.line1)
-    for c in l.deco.lineClasses:
-      let cd = r.createElement("div")
-      r.setAttribute(cd, "class", "cdr " & c)
-      fillBox[R, N](r, cd)
-      r.appendChild(ov, cd)
-    if l.currentLine:
-      let cl = r.createElement("div")
-      r.setAttribute(cl, "class", "current-line")
-      fillBox[R, N](r, cl)
-      r.appendChild(ov, cl)
-    r.appendChild(layers.overlays, ov)
-    result.lineElements.add vl
+    var ovs = newSeqOfCap[N](rowCount)
+    for k in 0 ..< rowCount:
+      let ov = r.createElement("div")
+      r.setStyle(ov, "position", "absolute")
+      r.setStyle(ov, "top", $(l.top + k * g.lineHeight) & "px")
+      r.setStyle(ov, "width", "100%")
+      r.setStyle(ov, "height", $g.lineHeight & "px")
+      r.setAttribute(ov, "data-line", $l.line1)
+      r.setAttribute(ov, "data-row", $k)
+      for c in l.deco.lineClasses:
+        let cd = r.createElement("div")
+        r.setAttribute(cd, "class", "cdr " & c)
+        fillBox[R, N](r, cd)
+        r.appendChild(ov, cd)
+      if l.currentLine:
+        let cl = r.createElement("div")
+        r.setAttribute(cl, "class", "current-line")
+        fillBox[R, N](r, cl)
+        r.appendChild(ov, cl)
+      r.appendChild(layers.overlays, ov)
+      ovs.add ov
+    result.lineElements.add rowEls
     result.spanElements.add spans
-    result.overlayRows.add ov
+    result.overlayRows.add ovs
     result.gutterRows.add row
     result.glyphCells.add cell
   let rulerVh = if g.viewportHeight > 0: g.viewportHeight else: g.contentHeight
@@ -1141,95 +1158,3 @@ proc placeEditorZoneMargin*[R, N](r: R; node: N; p: EditorZonePlacement) =
   r.setStyle(node, "position", "absolute")
   r.setStyle(node, "top", $p.top & "px")
   r.setStyle(node, "height", $p.heightPx & "px")
-
-# ---------------------------------------------------------------------------
-# A frame from a text, with no browser
-# ---------------------------------------------------------------------------
-
-type
-  TextFrameInputs* = object
-    ## What `editorFrameOfText` derives a frame from, besides the text.
-    path*, languageId*: string
-    lineHeight*: int
-    charWidth*: float
-      ## The font's cell width (the browser measures it; a fixed width
-      ## stands in where nothing measures).
-    width*, height*: int
-      ## The editor's size; `height` <= 0 draws every line.
-    scrollTop*, scrollLeft*: int
-    lineNumbersMinChars*: int
-      ## -1: not set.
-    caretOffsets*: seq[int]
-      ## The carets' byte offsets, the primary first.
-    hasSelection*: bool
-    highlightCurrentLine*: bool
-    folded*: seq[int]
-      ## The folded heads (0-based lines).
-    darkTheme*: bool
-    foldGlyphText*: bool
-    numberLabel*: proc(line1: int): tuple[label: string; markup: bool]
-      ## The number cell of a line (nil: the line's number).
-
-proc editorFrameOfText*(text: string; decos: DecorationTable;
-                        inputs: TextFrameInputs): EditorFrame =
-  ## The frame the shared editor draws for `text` at `inputs`, derived as its
-  ## `render` derives it: the line index, the folds' hidden lines, the visible
-  ## lines from the scroll position, each line's decorations and Monarch
-  ## tokens (carried from the first line's state), the caret lines' highlight.
-  let ix = buildLineIndex(text, decos.version)
-  let lexer = editorLexerFor(inputs.path, inputs.languageId)
-  let hidden = hiddenRanges(ix, text, inputs.folded)
-  let lay = verticalLayout(ix.lineCount, inputs.lineHeight, hidden, [])
-  let g0 = GlyphMarginPx
-  let gutter = gutterWidthPx(inputs.charWidth, ix.lineCount, g0,
-    LineDecorationsPx, FoldingPx, inputs.lineNumbersMinChars)
-  let height = if inputs.height > 0: inputs.height else: lay.contentHeight
-  let lines = lay.visibleLines(inputs.scrollTop, height)
-  let firstL0 = if lines.len > 0: lines[0] - 1 else: 0
-  let lastL0 = if lines.len > 0: lines[^1] - 1 else: 0
-  let byLine = decos.decorationsByLine(ix, firstL0, lastL0)
-  let caretLine0 = if inputs.caretOffsets.len > 0: ix.lineOfOffset(inputs.caretOffsets[0])
-                   else: 0
-  var caretLines0: seq[int] = @[caretLine0]
-  for o in inputs.caretOffsets:
-    let l0 = ix.lineOfOffset(o)
-    if l0 notin caretLines0: caretLines0.add l0
-  var ctx = ""
-  var tokenLine0 = 0
-  var widest = 0
-  for line1 in lines:
-    let line0 = line1 - 1
-    let lt = ix.lineText(text, line0)
-    widest = max(widest, lt.len)
-    var runs: seq[TokenRun]
-    if lexer != lxNone and lt.len > 0:
-      while tokenLine0 < line0:
-        discard tokenRuns(lexer, ix.lineText(text, tokenLine0), ctx)
-        inc tokenLine0
-      runs = tokenRuns(lexer, lt, ctx)
-      inc tokenLine0
-    else:
-      runs = @[TokenRun(text: lt, class: tcPlain)]
-    let deco = byLine.getOrDefault(line0)
-    var label = ($line1, false)
-    if not inputs.numberLabel.isNil:
-      label = inputs.numberLabel(line1)
-    result.lines.add EditorFrameLine(line1: line1, top: lay.topOfLine(line1),
-      spans: lineSpans(lt, runs, deco), deco: deco,
-      active: line0 == caretLine0, highlighted: line0 in caretLines0,
-      currentLine: line0 in caretLines0 and not inputs.hasSelection and
-                   inputs.highlightCurrentLine,
-      foldable: isFoldable(ix, text, line0), folded: line0 in inputs.folded,
-      numberLabel: label[0], numberMarkup: label[1])
-  let contentWidth = int(float(widest + 2) * inputs.charWidth)
-  let contentLeft = gutter + GutterTextGapPx
-  let box = layerBox(lay.contentHeight, inputs.scrollTop, height, inputs.width,
-                     contentLeft, contentWidth)
-  result.geometry = EditorFrameGeometry(lineHeight: inputs.lineHeight,
-    gutterPx: gutter, gutterGapPx: GutterTextGapPx,
-    glyphPx: g0, decoPx: LineDecorationsPx, foldPx: FoldingPx,
-    width: inputs.width, viewportHeight: inputs.height,
-    scrollTop: inputs.scrollTop, scrollLeft: inputs.scrollLeft,
-    layerHeightPx: box.h, layerWidthPx: box.w,
-    contentHeight: lay.contentHeight, foldGlyphText: inputs.foldGlyphText)
-  result.tokenColours = tokenColours(inputs.darkTheme)
