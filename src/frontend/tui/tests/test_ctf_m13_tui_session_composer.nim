@@ -142,3 +142,26 @@ suite "the tab body":
       check SessionComposerPlaceholder in field
       check newTuiSessionComposers(nil).composerOf(Session).isNil
       disposeRoot()
+
+  test "the held item, found through the source's inbox, between the activity and the composer":
+    createRoot proc(disposeRoot: proc()) =
+      # The invented inbox's source serves both the inbox and the item's
+      # page, as the live source does.
+      let f = itemFixture("permission")
+      let composers = newTuiSessionComposers(f.source)
+      check composers.inbox.items.len > 0
+      let page = composers.heldPageOf(f.sessionId)
+      check not page.isNil
+      check page.kind == ikPermissionGate
+      check composers.heldPageOf(f.sessionId) == page       # same item: kept
+      check composers.heldPageOf("a-session-nothing-holds").isNil
+      let vm = composers.composerOf(f.sessionId)
+      var c = newAhCanvas(Width, 60, ahPalette(dmDark))
+      let activityRows = c.drawSessionTabBody(composers, f.sessionId, nil, Width, 60)
+      check activityRows == 0                                # no timeline
+      let held = c.root.first("held")
+      check held.attr("held") == $ikPermissionGate
+      let composerTop = 60 - vm.sessionComposerRows(Width)
+      check held.row + held.height < composerTop             # above the composer
+      check c.root.first("session-composer").row == composerTop
+      disposeRoot()
