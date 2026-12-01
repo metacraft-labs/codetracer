@@ -1,0 +1,24 @@
+# PROOF BRANCH ONLY (ci/pinmove-macos): never landed. Three macOS build-once
+# runs of the reprobuild 99824dd9c pin move, each followed by `repro exec`
+# three times, for the daemon "Broken pipe".
+name: pinmove macOS proof
+on:
+  push:
+    branches: [ci/pinmove-macos]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  build-once-1:
+    uses: ./.github/workflows/test-ui-tests.yml
+    secrets: inherit
+  build-once-2:
+    needs: build-once-1
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/test-ui-tests.yml
+    secrets: inherit
+  build-once-3:
+    needs: build-once-2
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/test-ui-tests.yml
+    secrets: inherit
