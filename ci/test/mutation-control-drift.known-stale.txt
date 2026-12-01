@@ -855,7 +855,7 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 
 # The cli-record-native lane (the ct record CLI suites that need the native backend,
 # run by the rr job) moves ci/lib/test-lane-files.sh and the justfile; plat33-collab
-# and plat34-front-end owe re-grades.
+# owes a re-grade.
 # f8e4e7d830a adds the path-based find-owner case C9 needed (its single-arm check killed C9 with a green baseline); plat68 owes a re-grade.
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat68c_pty.nim	82b320c14bc9b60163dc9f96c12778f3b3835179d5e9105e5dd7d5bf8562effc	cacc7b5e540c1385883cb827cb8ff9c482b813a00e9e66a32e9c6553b8979896
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/views/table_fit_dom.nim	0fd53ce9c61d8543685d191d913182151814cd62a41c8315ece7615a1ca4d8c0	deb78b18254dac38dbe2fbddc642d5782ef8ff3a423655b232739b583a5e3e0f
@@ -1085,8 +1085,7 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/te
 src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/ui/constraints.nim	bbff22ea4878b2f2a0b7ced2f0d39cbe5578ea58fb40b7f8db924bc55d765dc3	6c0cb6e27f5a61c6cd774dffb74d46a6d715a763460d5b5768d26e7a05f3d4a9
 src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/ui/verification.nim	c6fdb4b996b55148531ae75a98726a0bc81f8929c1957356020d3759d7275ac2	c5b53839ba9ff5ee3cc49bee69cf6aa428db5e73b0e876d29be1888ca26f2ae1
 # a1b577e92 (test(ui): a pane keeps following its ViewModel after a re-render) moved
-# ci/lib/test-lane-files.sh without the gate; plat17-wasm, plat33-collab and plat34-front-end owe re-grades.
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	e0cf706b276bb5052c067bbe8fd76eee3e7876af26a05e517fb2e9363c6f071c	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9
+# ci/lib/test-lane-files.sh without the gate; plat33-collab owes a re-grade (plat17-wasm and plat34-front-end are paid).
 src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	e0cf706b276bb5052c067bbe8fd76eee3e7876af26a05e517fb2e9363c6f071c	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9
 # PD4: a completed flow says it is finished; the stop line stays on screen (flow, editor, stop loader):
 src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	0720264b91fafb84a68ba5858bbd551b7ed443ed6c1e945c9604129d8893314f	a50b1f508b498c49a8140de01a6b8f6fad4ab4a5ca8ea1e9af11bf73d84ddb49
