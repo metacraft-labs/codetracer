@@ -18,6 +18,8 @@ retention: { runs: 5, failure-days: 7 }
 applicable:
   - ../tracing/trace-macro-at-caret.yaml
   - ../tracing/trace-macro-rebound.yaml
+  # a Nim package's tests, listed in the tab of a trace made in it
+  - ../tests-pane/nim-package-tests-in-its-trace-tab.yaml
   # a whole debugging session, the one every front-end renders into a video
   - ../tour/calc-debugging-session.yaml
   # Nim at three altitudes (the source, the generated C, the machine code),

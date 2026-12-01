@@ -208,6 +208,7 @@ applicable:
   - ../value-origin/menu-key-opens-the-row-menu.yaml
   - ../tests-pane/context-menu-re-record-opens-a-new-tab.yaml
   - ../tests-pane/editor-run-test-opens-a-new-tab.yaml
+  - ../tests-pane/nim-package-tests-in-its-trace-tab.yaml
   - ../tests-pane/open-without-a-recording-records-and-enters.yaml
   - ../tests-pane/palette-open-recordings-in-the-current-tab.yaml
   - ../tests-pane/palette-project-run-in-current-tab-opens-a-new-tab.yaml

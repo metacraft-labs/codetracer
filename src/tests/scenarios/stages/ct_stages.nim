@@ -498,7 +498,8 @@ proc recordProgram*(s: StageState; program, backend: string; lang = "";
                        missingPrereqMessage(spec, resolved.detail))
   resolved.tracePath
 
-proc nimProject*(s: StageState; program = ""; staticLine = 0) =
+proc nimProject*(s: StageState; program = ""; staticLine = 0; folder = "";
+                 file = "") =
   ## The Nim compile-time tracing project (`plat65_nim_project`), written into
   ## this run's root, and a trace of its `static:` block made by the product's
   ## own route (`NativeNimTracer`, as `Ctrl+K T S` makes it). The window opens
@@ -508,27 +509,57 @@ proc nimProject*(s: StageState; program = ""; staticLine = 0) =
   ## `program` (a path under `test-programs/`) puts that program in the
   ## project instead, under its own file name, and `staticLine` is the first
   ## statement of the `static:` block the starting trace is made of.
+  ##
+  ## `folder` (a directory under `test-programs/`, or absolute) is a whole
+  ## Nim package instead — its `.nimble` file, `nim.cfg`, `src/` and `tests/`
+  ## — copied into a folder named after its `.nimble` file; `file` (relative
+  ## to the package) is the source whose static block at `staticLine` is
+  ## traced. The language server runs in the package root
+  ## (`CODETRACER_NIM_LS_CWD`), where the package's `nim.cfg` paths hold.
   let missing = plat65_nim_project.missingPrereq()
   if missing.len > 0:
     raise newException(IOError, "nim-project: prerequisite missing: " & missing)
-  if program.len > 0 and staticLine <= 0:
-    raise newException(ValueError, "nim-project: `program` needs `static-line`, " &
-                       "the first statement of the static block to trace")
-  let root = s.root / "nim-project"
-  removeDir(root)
-  createDir(root)
+  if program.len > 0 and folder.len > 0:
+    raise newException(ValueError, "nim-project: give `program` or `folder`, not both")
+  if (program.len > 0 or folder.len > 0) and staticLine <= 0:
+    raise newException(ValueError, "nim-project: `program` and `folder` need " &
+                       "`static-line`, the first statement of the static block to trace")
+  if folder.len > 0 and file.len == 0:
+    raise newException(ValueError, "nim-project: `folder` needs `file`, the " &
+                       "source (relative to the package) whose static block is traced")
+  var root = s.root / "nim-project"
   var source = root / "tracing.nim"
   var line = StaticLines.a
-  if program.len > 0:
-    let full = repo() / "test-programs" / program
-    if not fileExists(full):
-      raise newException(IOError, "nim-project: no program at " & full)
-    source = root / full.extractFilename
-    copyFile(full, source)
+  if folder.len > 0:
+    let package = if folder.isAbsolute: folder else: repo() / "test-programs" / folder
+    if not dirExists(package):
+      raise newException(IOError, "nim-project: no package at " & package)
+    var name = package.lastPathPart
+    for kind, entry in walkDir(package, relative = true):
+      if kind in {pcFile, pcLinkToFile} and entry.endsWith(".nimble"):
+        name = entry.splitFile.name
+        break
+    root = s.root / name
+    removeDir(root)
+    copyDir(package, root)
+    source = root / file
+    if not fileExists(source):
+      raise newException(IOError, "nim-project: no " & file & " in " & package)
     line = staticLine
+    s.launch.env["CODETRACER_NIM_LS_CWD"] = root
   else:
-    writeFile(source, TracingNim)
-  writeFile(root / "build.nims", BuildNims)
+    removeDir(root)
+    createDir(root)
+    if program.len > 0:
+      let full = repo() / "test-programs" / program
+      if not fileExists(full):
+        raise newException(IOError, "nim-project: no program at " & full)
+      source = root / full.extractFilename
+      copyFile(full, source)
+      line = staticLine
+    else:
+      writeFile(source, TracingNim)
+    writeFile(root / "build.nims", BuildNims)
   let folder = s.root / "nim-start"
   removeDir(folder)
   const StateVar = "CODETRACER_TUI_LAYOUT_DIR"
@@ -1562,7 +1593,8 @@ proc runStage*(s: StageState; use: string; args: JsonNode) =
       s.launch.recording = s.recordProgram(program, argStr(args, "backend"), argStr(args, "lang"),
                                            argStr(args, "stylus-trace"), argStr(args, "nim"))
   of "nim-project":
-    s.nimProject(argStr(args, "program"), argInt(args, "static-line", 0))
+    s.nimProject(argStr(args, "program"), argInt(args, "static-line", 0),
+                 argStr(args, "folder"), argStr(args, "file"))
   of "open-recording":
     let rec = argStr(args, "recording")
     if rec.len > 0:

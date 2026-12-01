@@ -1,0 +1,24 @@
+scenario: 1
+name: tests-pane/nim-package-tests-in-its-trace-tab
+pack: codetracer
+summary: >-
+  A multi-file Nim package (a .nimble file, nim.cfg, src/ and tests/) opened
+  on a trace of its static block: the trace tab's Tests pane lists the
+  package's std/unittest tests, read from tests/test_framecodec.nim, not yet
+  run, with the ▶ live.
+
+stage:
+  - use: nim-project
+    with: { folder: nim_framecodec, file: src/framecodec.nim, static-line: 19 }
+  - use: open-recording
+
+steps:
+  - wait: { until: replay-idle, timeout: 120s }
+  - wait: { until: { at: 'editor[file="framecodec.nim"]', assert: "stopped-within(19, 21)" }, timeout: 60s }
+  - wait: { until: { at: 'pane-tab[label="TESTS"]', present: true }, timeout: 120s }
+  - click: 'pane-tab[label="TESTS"]'
+  - wait: { until: { at: test-results, count: 2 }, timeout: 120s }
+  - expect: { at: test-results, headline: "2 tests, not run yet" }
+  - expect: { at: 'test-results/test-row[name="decodes positive sensor deltas"]', present: true }
+  - expect: { at: 'test-results/test-row[name="reconstructs mixed telemetry batch"]', present: true }
+  - wait: { until: { at: 'test-results/panel-button[label="Run"]', enabled: true }, timeout: 60s }

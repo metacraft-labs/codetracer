@@ -2017,8 +2017,11 @@ stages:
       recording the next `open-recording` opens, with the project folder as
       its working directory. `program` (a path under test-programs/) is
       the project's program instead, under its own file name, and
-      `static-line` the first statement of its static block.
-    params: { program: text, static-line: int }
+      `static-line` the first statement of its static block. `folder` (a
+      directory under test-programs/) is a whole Nim package instead, copied
+      into a folder named after its .nimble file, and `file` the source in it
+      whose static block at `static-line` is traced.
+    params: { program: text, static-line: int, folder: text, file: text }
   open-recording:
     summary: >-
       Start the front-end on the recording the stage prepared (or on
