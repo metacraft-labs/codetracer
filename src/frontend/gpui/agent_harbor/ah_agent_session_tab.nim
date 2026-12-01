@@ -22,8 +22,7 @@ import ./[ah_theme, ah_session_activity]
 from nim_agents_isonim_viewmodels/agent_harbor/session_composer_vm import SessionComposerVM
 from nim_agents_isonim_viewmodels/agent_harbor/inbox_item_vm import InboxItemVM
 from ../../viewmodel/views/agent_harbor_changes_inbox_words import AgentHarborInboxItemContext
-from ./ah_session_composer import sessionComposerPx, heldCardPx, drawHeldCard,
-  drawSessionComposer
+from ./ah_session_composer import sessionFootPx, drawHeldCard, drawSessionComposer
 from ./ah_changes_inbox_parts import PanelPress
 
 export agent_session_model, ah_theme
@@ -66,6 +65,12 @@ proc activitySizeOf*(v: AgentSessionView; bodyWidthPx, bodyHeightPx: int;
                  (if footPx > 0: footPx + SectionGapPx else: 0)
   if widthPx > 0 and heightPx >= MinActivityPx: (widthPx, heightPx)
   else: (0, 0)
+
+proc footPxOf*(p: AhPalette; bodyWidthPx: int; composer: SessionComposerVM;
+               held: InboxItemVM; heldCtx = AgentHarborInboxItemContext()): int =
+  ## How tall the tab's foot (the held card over the composer) draws in a
+  ## body `bodyWidthPx` wide; the activity is given the rest.
+  sessionFootPx(p, composer, held, bodyWidthPx - 4 * SectionGapPx, SectionGapPx, heldCtx)
 
 proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
                           v: AgentSessionView; p: AhPalette;
@@ -124,11 +129,7 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
 
   # The foot: the held card over the composer, as tall as they draw.
   let footWidthPx = bodyWidthPx - 4 * SectionGapPx
-  var footPx = 0
-  if footWidthPx > 0:
-    footPx = sessionComposerPx(composer, footWidthPx)
-    let heldPx = heldCardPx(p, held, footWidthPx, heldCtx)
-    if heldPx > 0: footPx += heldPx + (if footPx > 0: SectionGapPx else: 0)
+  let footPx = footPxOf(p, bodyWidthPx, composer, held, heldCtx)
 
   if not timeline.isNil:
     let (widthPx, heightPx) = v.activitySizeOf(bodyWidthPx, bodyHeightPx, footPx)

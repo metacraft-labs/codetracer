@@ -182,7 +182,7 @@ from ./host/agent_harbor_window import AgentHarborWindow,
 from ./agent_harbor/ah_inbox_popover import drawInboxPopover
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
-from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab
+from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab, footPxOf
 from ./host/agent_harbor_session_composers import SessionComposers,
   newSessionComposers, shownComposer, shownHeld
 from ./agent_harbor/ah_changes_inbox_parts import panelPresses
@@ -4924,9 +4924,12 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
     # (down) is a negative `dy`.
     if agentHarborTabShown() and gGeom.area.contains(x, y) and dy != 0.0:
       let rows = int(round(-dy / float(GpuiWheelLinePx)))
+      let footPx = footPxOf(ahPalette(dmDark), gGeom.area.w,
+        gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
+        gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs))
       if gAgentHarbor.wheelActivity(gWelcomeTabs, gGeom.area.w, gGeom.area.h,
                                     (if rows != 0: rows
-                                     elif dy < 0.0: 1 else: -1)):
+                                     elif dy < 0.0: 1 else: -1), footPx):
         traceGesture("agent harbor activity wheel " & $rows)
         discard drawArrangement(r)
       return

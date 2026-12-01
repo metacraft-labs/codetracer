@@ -160,13 +160,15 @@ proc runActivityKey*(w: AgentHarborWindow; tabs: WelcomeTabs;
   w.shownTimeline(tabs).runActivityKey(res)
 
 proc wheelActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
-                    bodyWidthPx, bodyHeightPx, lines: int): bool =
+                    bodyWidthPx, bodyHeightPx, lines: int; footPx = 0): bool =
   ## The wheel over the shown session's tab, `bodyWidthPx` x `bodyHeightPx`
   ## (the window's body, as the tab is drawn in it), `lines` lines (negative:
-  ## up): the activity scrolls. False while no session's activity is shown.
+  ## up): the activity scrolls, in the height the tab's foot (`footPx`, the
+  ## held card and the composer) leaves it. False while no session's
+  ## activity is shown.
   let timeline = w.shownTimeline(tabs)
   if timeline.isNil or lines == 0: return false
-  let size = w.shownView(tabs).activitySizeOf(bodyWidthPx, bodyHeightPx)
+  let size = w.shownView(tabs).activitySizeOf(bodyWidthPx, bodyHeightPx, footPx)
   if size.widthPx <= 0: return false
   timeline.scrollSessionActivity(size.widthPx, size.heightPx, lines)
   true
