@@ -127,12 +127,23 @@ proc appSheets(opts: HostOptions): seq[PageSheet] =
         " (build the tree with `just build-once`)")
     result.add (served, readFile(path), expandFilename(path).parentDir)
 
+proc editorSheets(opts: HostOptions): seq[PageSheet] =
+  ## The sheets the DOM arm's page gains when the story makes the editor, in
+  ## the order it gains them; none for a story without the editor.
+  for served in editorStorySheets(opts.kind, opts.surface):
+    let path = onDisk(opts, served)
+    if path.len == 0 or not fileExists(path):
+      raise newException(IOError, "the editor's stylesheet " & served & " is not at " &
+        path & " (build the tree with `just build-once`)")
+    result.add (served, readFile(path), expandFilename(path).parentDir)
+
 # ---------------------------------------------------------------------------
 # The document
 # ---------------------------------------------------------------------------
 
 var gOpts: HostOptions
 var gSheets: seq[PageSheet]
+var gEditorSheets: seq[PageSheet]
 var gReadRoot: string
 var gDispose: StoryDispose
 var gSurface: ZguiNode
@@ -182,6 +193,10 @@ proc buildStory(root: ZguiNode) =
     let root = if sheet.dir.startsWith(gReadRoot & DirSep): gReadRoot else: ""
     installStylesheet(sheet.name, sheet.css, dir = sheet.dir, root = root)
   installStylesheet("story", storySurfaceCss & "\n" & PreviewSizing & "\n")
+  # Monaco's sheet, which the editor story adds to the page when it mounts.
+  for sheet in gEditorSheets:
+    let root = if sheet.dir.startsWith(gReadRoot & DirSep): gReadRoot else: ""
+    installStylesheet(sheet.name, sheet.css, dir = sheet.dir, root = root)
   # The shared editor's own sheet, which the desktop's editor installs in
   # the page when it is first made (`ui/shared_editor`).
   installStylesheet("shared-editor", editorFrameStylesheet())
@@ -246,6 +261,7 @@ proc main() =
     quit(e.msg, 2)
   gReadRoot = readRoot(gOpts)
   gSheets = appSheets(gOpts)
+  gEditorSheets = editorSheets(gOpts)
   openHeadless(float32(gOpts.width), float32(gOpts.height), "", zrOffscreen, buildDocument)
   try:
     if gBuildError.len > 0:

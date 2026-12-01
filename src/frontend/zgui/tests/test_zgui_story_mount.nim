@@ -41,7 +41,7 @@
 ## stand-in the ViewModel testing architecture names for stories, which the
 ## StoryBook render of the same stories uses.
 
-import std/[math, options, strutils, unittest]
+import std/[math, options, os, strutils, unittest]
 
 import isonim_zgui/[bindings, renderer, testing]
 
@@ -58,7 +58,7 @@ import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 92
+const ExpectedAssertions = 94
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -487,6 +487,37 @@ suite "a panel story mounted through ZguiRenderer":
       ck longCut
       ck numbersKept
       ck marksAgree
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Editor story's sheets lay its margin out as the DOM arm's page does":
+    # The DOM arm's page has Monaco's stylesheet when the editor story mounts
+    # (`editorStorySheets`). Without it the gutter's current-line box had no
+    # height, so zgui drew its 2 px borders as one line across the margin
+    # where Electron draws a box a line tall (story-parity, the default
+    # layout's editor pane at 1600x1000 and 1920x1080).
+    var css = storySurfaceCss
+    for served in editorStorySheets("panel", "editor"):
+      css.add "\n" & readFile(currentSourcePath().parentDir / "../../../public" /
+                              served["/public/".len .. ^1])
+    css.add "\n" & editorFrameStylesheet()
+    var host: ZguiNode
+    var dispose: StoryDispose
+    openHeadless(1600, 1000, css, zrNowhere, proc(root: ZguiNode) =
+      let r = ZguiRenderer()
+      let surfaceEl = createSurface(r, root, "panel", "editor")
+      host = createAppShell(r, surfaceEl, "panel", "editor", "shield.nr")
+      dispose = mountPanelStory(r, host, "editor", "populated", measured))
+    try:
+      discard settle()
+      panelStoryRelayout()
+      discard settle()
+      let lineH = float(defaultLineHeight(16, mac = defined(macosx)))
+      let box = withClass(host, "current-line-margin-both")
+      ck box.len == 1
+      checkpoint "the gutter's current-line box is " & $measured(box[0]).h & " px tall"
+      ck abs(measured(box[0]).h - lineH) < 0.5
     finally:
       dispose()
       closeHeadless()

@@ -72,6 +72,26 @@ template panelStory(r, container, createVm, applyFixture, renderCall: untyped): 
     r.appendChild(container, renderCall)
     result = proc() = vm.dispose())
 
+const MonacoStorySheet* = "/public/third_party/monaco-editor/min/vs/editor/editor.main.css"
+  ## Monaco's stylesheet, as the page serves it. StoryBook's editor story
+  ## loads it into the page before it makes the editor
+  ## (`storybook_components.whenStoryMonacoLoaded`), as the app has it: its
+  ## rules lay out the editor's margin (the current line's box, the line
+  ## numbers) and draw the folding chevrons with the codicon font it embeds.
+
+proc storyMountsEditor*(kind, surface: string): bool =
+  ## Whether the story draws the editor: its own panel story, or the default
+  ## debugging layout, whose editor tab holds it.
+  (kind == "panel" and surface == "editor") or
+    (kind == "layout" and surface == "default-debug")
+
+proc editorStorySheets*(kind, surface: string): seq[string] =
+  ## The stylesheets the DOM arm's page gains when the story makes the
+  ## editor, as the page serves them, in the order it gains them (after the
+  ## app's own); none for a story without the editor. A native host
+  ## installs them after its story sheet and before `editorFrameStylesheet`.
+  if storyMountsEditor(kind, surface): @[MonacoStorySheet] else: @[]
+
 var panelStoryRelayout*: proc() = nil
   ## Set by a story whose drawing depends on its laid-out size (the editor:
   ## the browser's shared editor draws for its host's size and its font's
