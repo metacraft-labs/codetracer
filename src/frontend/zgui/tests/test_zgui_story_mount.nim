@@ -9,6 +9,13 @@
 ##     tab titled with the panel's name, the `.ct-storybook-panel-content`
 ##     host), element for element as `storybook/stories/lib/surfaces.js`
 ##     builds it;
+##   * the default debugging layout's caption bar, `#menu`, filled by the
+##     app's own views as `storybook_components.ctMountDebugCaptionBar` fills
+##     the DOM arm's: the menu shell, the debugger toolbar with its marks, the
+##     debug shell with the closed command palette, and one session tab. It
+##     used to be a hand-built copy of the bar the app had before the bar
+##     moved to IsoNim (a `#debug.ct-header` of fourteen buttons and the
+##     omnibox);
 ##   * the Event Log and Calltrace panels' production views
 ##     (`renderEventLogPanel` / `renderCalltracePanel`) over the story store,
 ##     instantiated with a renderer that is not `MockRenderer`. The Calltrace
@@ -41,12 +48,13 @@ import isonim_zgui/[bindings, renderer, testing]
 import ../../stories/[story_fixtures, story_frames, story_mount]
 import ../../viewmodel/viewmodels/calltrace_vm
 import ../../view_vocabulary/editor_frame_view
+import ../../viewmodel/views/debug_control_marks
 import ../zgui_view_support
 import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 65
+const ExpectedAssertions = 86
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -58,6 +66,17 @@ proc firstWithClass(node: ZguiNode; class: string): ZguiNode =
   for i in 0 ..< node.childCount:
     let found = firstWithClass(node.nthChild(i), class)
     if not found.isNil: return found
+
+proc byId(node: ZguiNode; id: string): ZguiNode =
+  if node.getAttribute("id") == id: return node
+  for i in 0 ..< node.childCount:
+    let found = byId(node.nthChild(i), id)
+    if not found.isNil: return found
+
+proc allWithAttribute(node: ZguiNode; name: string; found: var seq[ZguiNode]) =
+  if node.getAttribute(name).len > 0: found.add node
+  for i in 0 ..< node.childCount:
+    allWithAttribute(node.nthChild(i), name, found)
 
 proc allWithClass(node: ZguiNode; class: string; found: var seq[ZguiNode]) =
   if (" " & node.getAttribute("class") & " ").contains(" " & class & " "):
@@ -453,6 +472,97 @@ suite "a panel story mounted through ZguiRenderer":
       ck "lm_active" in tab.getAttribute("class")
       ck firstWithClass(tab, "lm_title").textContent == "Event Log"
     finally:
+      closeHeadless()
+
+  test "the default layout's caption bar is drawn by the app's views":
+    var surface: ZguiNode
+    var frame: DefaultDebugFrame[ZguiNode]
+    openHeadless(1600, 1000, storySurfaceCss, zrNowhere, proc(root: ZguiNode) =
+      let r = ZguiRenderer()
+      let body = r.createElement("body")
+      r.appendChild(root, body)
+      surface = createSurface(r, body, "layout", "default-debug")
+      frame = buildDefaultDebugFrame(r, surface, body, "populated"))
+    try:
+      discard settle()
+      let menu = byId(surface, "menu")
+      ck not menu.isNil and menu.getAttribute("class") == "menu"
+      # The menu shell's children, in the app's order.
+      var order: seq[string]
+      if not menu.isNil:
+        for i in 0 ..< menu.childCount:
+          let child = menu.nthChild(i)
+          order.add(if child.getAttribute("id").len > 0: "#" & child.getAttribute("id")
+                    else: "." & child.getAttribute("class"))
+      checkpoint "#menu: " & $order
+      ck order == @["#navigation-menu", "#isonim-debug-controls", "#debug",
+                    "#session-tab-bar", ".window-menu"]
+      ck not byId(surface, "menu-root").isNil
+      # The debugger toolbar, in its host, as `renderTopbar` draws it.
+      let controls = byId(surface, "isonim-debug-controls")
+      let toolbar = if controls.isNil: controls else: controls.nthChild(0)
+      ck not toolbar.isNil and
+        "isonim-debug-controls" in toolbar.getAttribute("class").splitWhitespace
+      ck not toolbar.isNil and toolbar.getAttribute("data-session-mode") == "completedReplay"
+      ck not toolbar.isNil and toolbar.getAttribute("data-recording-head") == "0"
+      for id in ["next-image", "continue-image", "stop-image", "run-tests-image"]:
+        ck not controls.isNil and not byId(controls, id).isNil
+      # Its marks: one per control, each its button's first child, drawn
+      # once (the frame no longer adds its own).
+      var marks: seq[ZguiNode]
+      allWithAttribute(surface, "data-mark", marks)
+      ck marks.len == ControlMarkCount
+      var first = 0
+      for m in ControlMarks:
+        let button = if controls.isNil: controls else: byId(controls, m.buttonId)
+        if not button.isNil and button.childCount > 0 and
+            button.nthChild(0).getAttribute("data-mark") == m.action:
+          inc first
+      ck first == ControlMarkCount
+      # The debug shell, holding the command palette's host, the palette
+      # closed: the omnibox field.
+      let debug = byId(surface, "debug")
+      ck not debug.isNil and debug.getAttribute("class") == "ct-header"
+      let paletteHost = byId(surface, "commandPaletteComponent-3")
+      ck not paletteHost.isNil and not debug.isNil and
+        ZguiRenderer().parentNode(paletteHost) == debug
+      let palette = if paletteHost.isNil: paletteHost else: paletteHost.nthChild(0)
+      ck not palette.isNil and
+        "hidden" in palette.getAttribute("class").splitWhitespace
+      ck not byId(surface, "command-query-text").isNil and
+        not byId(surface, "command-view").isNil and
+        not palette.isNil and not byId(palette, "command-query-text").isNil
+      # One session: one tab, no close, the single-session bar.
+      let tabs = byId(surface, "session-tab-bar")
+      ck not tabs.isNil and tabs.getAttribute("class") == "session-tab-bar single-session"
+      var sessionTabs: seq[ZguiNode]
+      allWithClass(surface, "session-tab", sessionTabs)
+      if not tabs.isNil:
+        var kids: seq[string]
+        for i in 0 ..< tabs.childCount:
+          kids.add elementName(tabs.nthChild(i)) & "." & tabs.nthChild(i).getAttribute("class")
+        checkpoint "#session-tab-bar: " & $kids
+      ck sessionTabs.len == 1
+      ck sessionTabs.len == 1 and sessionTabs[0].textContent == "noir-space-ship"
+      ck firstWithClass(surface, "session-tab-close").isNil
+      # Nothing of the old transcription: no stray toolbar buttons outside
+      # the toolbar's host. The menu's own button (`#menu-root`) and the
+      # status bar's copy button are the app's.
+      var buttons: seq[ZguiNode]
+      allWithClass(surface, "ct-button-image-md-secondary", buttons)
+      var stray: seq[string]
+      for b in buttons:
+        var p = b
+        var owned = false
+        while not p.isNil:
+          if p == controls or p.getAttribute("id") in ["menu-root", "location-status"]:
+            owned = true
+          p = ZguiRenderer().parentNode(p)
+        if not owned: stray.add "#" & b.getAttribute("id")
+      checkpoint "stray buttons: " & $stray
+      ck stray.len == 0
+    finally:
+      if frame.dispose != nil: frame.dispose()
       closeHeadless()
 
   test "the suite ran every assertion":

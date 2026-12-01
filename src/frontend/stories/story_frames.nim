@@ -11,8 +11,16 @@
 ## `storySurfaceCss` is the stylesheet `surfaces.js` injects with every story
 ## (`injectSurfaceStyles`), read out of that file at compile time so the two
 ## cannot drift apart.
+##
+## The default debugging layout's caption bar is not transcribed: the DOM arm
+## fills its `#menu` with the app's own views (`ctMountDebugCaptionBar`), and
+## this frame fills it with the same views through the native renderer
+## (`story_mount.mountDebugCaptionBar`).
 
 import std/[math, strutils]
+
+import ../viewmodel/views/[debug_control_marks, isonim_session_tabs_view]
+import ./story_mount
 
 const
   SurfacesJsPath = "../../../storybook/stories/lib/surfaces.js"
@@ -132,10 +140,10 @@ type
     mounts*: seq[LayoutMount[N]]
     commandOverlay*: N
       ## The command palette's overlay, for `command-palette-open`.
-    debugHeader*: N
-      ## `#debug`, whose buttons the transport marks fill.
-    debugButtons*: seq[tuple[id: string; el: N]]
-      ## Its buttons by id, for the marks (`debug_control_marks.ControlMarks`).
+    menu*: N
+      ## The caption bar, `#menu`, filled by the app's views.
+    dispose*: StoryDispose
+      ## Disposes the caption bar's views and their store.
 
 const
   buildTabs: seq[LayoutTab] = @[("BUILD", "build")]
@@ -274,42 +282,13 @@ proc appendOpenViewMenu[R, N](r: R; navigation: N) =
                        "Scratchpad", "Agent Activity"]:
     appendMenuNode(r, nested, label, "menu-element", index = index)
 
-const DebugItems = ["history-back-image", "history-forward-image", "reverse-next-image",
-  "next-image", "reverse-step-in-image", "step-in-image", "reverse-step-out-image",
-  "step-out-image", "reverse-continue-image", "continue-image", "reset-operation-image",
-  "stop-image", "run-tests-image", "run-to-entry-image"]
-
 proc createKaraxReferenceShell[R, N](r: R; f: var DefaultDebugFrame[N]; container, body: N;
                                      variant: DefaultDebugVariant): N =
-  ## `surfaces.js` `createKaraxReferenceShell`: the caption bar, the panels
-  ## area and the status bar. Returns `#ROOT`.
+  ## `surfaces.js` `createKaraxReferenceShell`: the caption bar, left empty
+  ## for the app's views (`fillCaptionBar`), the panels area and the status
+  ## bar. Returns `#ROOT`.
   r.setAttribute(body, "class", "monaco-workbench linux web enable-motion")
-  let menu = el(r, container, "div", id = "menu")
-  let navigation = el(r, menu, "div", id = "navigation-menu")
-  r.setAttribute(navigation, "tabindex", "0")
-  let menuRoot = el(r, navigation, "div", id = "menu-root")
-  discard el(r, menuRoot, "div", id = "menu-logo-img")
-  if variant.menuOpen: appendOpenViewMenu(r, navigation)
-  let debug = el(r, menu, "div", id = "debug", class = "ct-header")
-  f.debugHeader = debug
-  var children = 0
-  for id in DebugItems:
-    if children mod 5 == 0:
-      discard el(r, debug, "div", class = "separate-bar")
-      inc children
-    f.debugButtons.add (id, el(r, debug, "button", id = id,
-                              class = "ct-button-image-md-secondary ct-button-no-border"))
-    inc children
-  let commandView = el(r, debug, "div", id = "command-view", class = "command-view")
-  let commandSurface = el(r, commandView, "div", class = "command-surface")
-  let input = el(r, commandSurface, "input", id = "command-query-text",
-                 class = "mousetrap ct-input-com-pal ct-input-search-image")
-  r.setAttribute(input, "type", "text")
-  r.setAttribute(input, "name", "command-query")
-  r.setAttribute(input, "placeholder", "Navigate to file or run a :command")
-  let windowMenu = el(r, menu, "div", class = "window-menu")
-  for cls in ["minimize", "maximize", "close"]:
-    discard el(r, windowMenu, "div", class = "menu-button-svg " & cls)
+  f.menu = el(r, container, "div", id = "menu", class = "menu")
   discard el(r, container, "div", id = "welcomeScreen")
   discard el(r, container, "div", id = "deepreview")
   let rootContainer = el(r, container, "div", id = "root-container",
@@ -405,10 +384,21 @@ proc appendDefaultDebugLayout[R, N](r: R; f: var DefaultDebugFrame[N]; shellRoot
   r.appendChild(row, rightColumn)
   discard shellRoot
 
+proc fillCaptionBar[R, N](r: R; f: var DefaultDebugFrame[N]; variant: DefaultDebugVariant) =
+  ## `renderDefaultDebugLayout`'s caption bar, once the components load: the
+  ## app's views (`ctMountDebugCaptionBar`, one session, as a window opened
+  ## on one recording has), then the open View menu for `menu-view-open`.
+  f.dispose = mountDebugCaptionBar(r, f.menu,
+    @[SessionTabRecord(label: "noir-space-ship")])
+  if variant.menuOpen:
+    let navigation = findDescendantById(r, f.menu, "navigation-menu")
+    if not r.isNilNode(navigation): appendOpenViewMenu(r, navigation)
+
 proc buildDefaultDebugFrame*[R, N](r: R; container, body: N; fixture: string): DefaultDebugFrame[N] =
   ## The default debugging layout's frame for `fixture`, as
-  ## `surfaces.js` `renderDefaultDebugLayout` builds it, before its geometry
-  ## (`syncDefaultLayoutGeometry`) and its panels.
+  ## `surfaces.js` `renderDefaultDebugLayout` builds it, caption bar
+  ## included, before its geometry (`syncDefaultLayoutGeometry`) and its
+  ## panels. `dispose` releases the caption bar's views.
   let variant = defaultDebugVariant(fixture)
   var f: DefaultDebugFrame[N]
   let root = createKaraxReferenceShell(r, f, container, body, variant)
@@ -417,6 +407,7 @@ proc buildDefaultDebugFrame*[R, N](r: R; container, body: N; fixture: string): D
   var session = r.firstChild(root)
   while not r.nextSibling(session).isNil: session = r.nextSibling(session)
   appendDefaultDebugLayout(r, f, root, session, variant)
+  fillCaptionBar(r, f, variant)
   if variant.commandPaletteOpen:
     f.commandOverlay = el(r, root, "div", class = "ct-storybook-command-overlay")
   f

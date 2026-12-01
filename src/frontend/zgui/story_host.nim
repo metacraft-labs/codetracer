@@ -32,7 +32,6 @@ import ../stories/[story_frames, story_mount]
 import ../view_vocabulary/editor_frame_view
 import ./zgui_view_support
 import ./story_options
-import ../viewmodel/views/debug_control_marks
 
 const
   IndexHtml = staticRead("../index.html")
@@ -193,9 +192,12 @@ proc buildStory(root: ZguiNode) =
   let surface = createSurface(r, body, gOpts.kind, gOpts.surface)
   gSurface = surface
   if gOpts.kind == "layout" and gOpts.surface == "default-debug":
-    # `surfaces.js` `renderDefaultDebugLayout`: the reference shell, its
-    # GoldenLayout geometry (`syncDefaultLayoutGeometry`, once `#ROOT` has
-    # been laid out: see `main`), then a panel story in every tab.
+    # `surfaces.js` `renderDefaultDebugLayout`: the reference shell with
+    # its caption bar drawn by the app's views (the toolbar's marks
+    # included: the toolbar attaches them, `zgui_view_support` saying zgui
+    # draws inline SVG), its GoldenLayout geometry
+    # (`syncDefaultLayoutGeometry`, once `#ROOT` has been laid out: see
+    # `main`), then a panel story in every tab.
     gLayout = buildDefaultDebugFrame(r, surface, body, gOpts.fixture)
     return
   let frame = createAppShell(r, surface, gOpts.kind, gOpts.surface, gOpts.title)
@@ -214,14 +216,8 @@ proc finishDefaultDebugLayout() =
   let box = borderBox(gLayout.root)
   syncDefaultLayoutGeometry(r, gLayout, float(box.w) / gOpts.scale,
                             float(box.h) / gOpts.scale)
-  # The transport marks on the reference shell's buttons (the browser's
-  # frame draws its caption bar with the app's own toolbar view, marks
-  # included: `ctMountDebugCaptionBar`).
-  for mark in ControlMarks:
-    for (id, button) in gLayout.debugButtons:
-      if id == mark.buttonId:
-        r.appendChild(button, renderControlMark[ZguiRenderer, ZguiNode](r, mark))
   var disposers: seq[StoryDispose]
+  if gLayout.dispose != nil: disposers.add gLayout.dispose
   for m in gLayout.mounts:
     if m.name in nativePanelSurfaces:
       disposers.add mountPanelStory(r, m.mount, m.name,

@@ -7,6 +7,8 @@
 ## opens the menu the element carries. Under `MockRenderer` there is no pointer
 ## listener, so a suite's right press reaches the menu directly — the stand-in
 ## for the router a mock has not got, and the only place a press is wired here.
+## A native host that has a right press of its own answers
+## `bindNativePressMenu` for its renderer.
 
 import isonim/testing/mock_dom
 when defined(js):
@@ -37,4 +39,10 @@ proc bindPressMenu*[R, N](r: R; node: N; open: ElementMenu) =
       else:
         {.error: "bindPressMenu: no press menu for this renderer".}
     else:
-      {.error: "bindPressMenu: no press menu for this renderer".}
+      # A native renderer whose host routes a right press to the element's
+      # menu says so with `bindNativePressMenu` (e.g. `zgui_view_support`).
+      mixin bindNativePressMenu
+      when compiles(bindNativePressMenu(r, node, open)):
+        bindNativePressMenu(r, node, open)
+      else:
+        {.error: "bindPressMenu: no press menu for this renderer".}
