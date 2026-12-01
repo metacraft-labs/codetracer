@@ -21,12 +21,15 @@
 # WHAT IS STUBBED, AND WHY (the real recipes take hours and a shared machine
 # must not be asked to run them; the thing under test is which commands reach
 # the bridge and what width they run at, not what a compiler does)
-#   * `cargo` is a stub that stands in for cargo and for `cargo nextest`. It
-#     does what the real tools do with a width: nextest runs as many parallel
-#     "tests" as its `-j` says (8 when it is not told, standing in for the
-#     machine's core count); cargo test/build runs 1 + the number of tokens it
-#     can take from the GNU make jobserver in MAKEFLAGS (8 when there is none).
-#     Each "test" is `sleep $RQB_SLEEP`, a duration unique to this run (0.2
+#   * `cargo` is a stub that stands in for cargo, `cargo test` and `cargo
+#     nextest`, and models their two phases. The COMPILE (every build, every
+#     `--no-run`, and a test run whose targets `--no-run` has not built for
+#     the session) runs 1 + the number of tokens it can take from the GNU make
+#     jobserver in MAKEFLAGS, else CARGO_BUILD_JOBS, else 8 jobs (the
+#     machine's cores); nextest's `-j` does not reach it, as it does not reach
+#     the real compile. The TESTS run nextest's `-j`, else
+#     NEXTEST_TEST_THREADS (`cargo test`: RUST_TEST_THREADS), else 8 at once.
+#     Each job is `sleep $RQB_SLEEP`, a duration unique to this run (0.2
 #     followed by seven digits of the run's pid) that nothing else on a
 #     host runs, so counting processes with exactly that command line counts
 #     concurrent work. `cargo build --message-format=json-render-diagnostics`
@@ -64,15 +67,23 @@
 #      RQ=<prefix> replaces the prefix, no `runquota` runs the command as
 #      before, and a command's standard output through the real `runquota` is
 #      exactly its own;
-#   7. NEGATIVE CONTROL (--mutate): the prefixes are deleted from a copy of the
-#      real justfile, and the same measurement must then exceed the budget.
-#      Prints "MUTATION KILLED" when it does.
+#   7. NEGATIVE CONTROLS, each on a copy of the real justfile, where the same
+#      measurement must then exceed the budget ("MUTATION KILLED"):
+#        --mutate           every prefix deleted;
+#        --mutate-plain-run the test recipes back on one plain `runquota run`
+#                           lease (the bridge before its `test` verb), whose
+#                           nextest adapter sizes the tests but not the compile
+#                           nextest and cargo test start first.
 #
-# Usage: ci/test/runquota-bridge-test.sh [--mutate]      (or: just test-runquota-bridge [--mutate])
+# Usage: ci/test/runquota-bridge-test.sh [--mutate|--mutate-plain-run]
+#        (or: just test-runquota-bridge [--mutate|--mutate-plain-run])
 set -uo pipefail
 
 MUTATE=0
-[ "${1:-}" = "--mutate" ] && MUTATE=1
+case "${1:-}" in
+--mutate) MUTATE=1 ;;
+--mutate-plain-run) MUTATE=2 ;;
+esac
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
@@ -126,7 +137,7 @@ for _ in $(seq 100); do runquota status >/dev/null 2>&1 && break; sleep 0.1; don
 runquota status >/dev/null 2>&1 || die "the private runquotad did not answer: $(tail -3 "${S}/rqd.log" "${S}/rqd.out" 2>/dev/null)"
 
 # --- the fixture tree: the real justfile and scripts, empty crate directories --------------------
-make_project() { # <dir> <mutate:0|1>
+make_project() { # <dir> <mutate:0|1|2>
 	local p="$1"
 	mkdir -p "${p}/scripts" "${p}/ci/lib" "${p}/src/db-backend" "${p}/src/backend-manager" "${p}/src/tests/gui"
 	local d
@@ -136,61 +147,99 @@ make_project() { # <dir> <mutate:0|1>
 	printf '#!/usr/bin/env bash\nexit 0\n' >"${p}/ci/lib/npm-install.sh"
 	if [ "$2" = 1 ]; then
 		# Delete every prefix from the recipe bodies (the definitions have no `{{`).
-		sed -E 's/\{\{(rq|rq1|rqj)\}\} //g' "${REPO_ROOT}/justfile" >"${p}/justfile"
+		sed -E 's/\{\{(rqt|rq1|rqj)\}\} //g' "${REPO_ROOT}/justfile" >"${p}/justfile"
 		cmp -s "${REPO_ROOT}/justfile" "${p}/justfile" && die "the mutation changed nothing"
+	elif [ "$2" = 2 ]; then
+		# The test recipes back on the plain `run` verb, as they were before `test`.
+		sed -E -e 's/\{\{rqt\}\} /{{rq}} /g' \
+			-e "s|^rqt := (.*)/scripts/runquota-bridge.sh\" test --'\$|rq := \\1/scripts/runquota-bridge.sh\" run --'|" \
+			"${REPO_ROOT}/justfile" >"${p}/justfile"
+		grep -q '^rq := .*runquota-bridge.sh" run --' "${p}/justfile" || die "the plain-run mutation did not define rq"
+		grep -q '{{rqt}}' "${p}/justfile" && die "the plain-run mutation left a {{rqt}}"
 	else
 		cp "${REPO_ROOT}/justfile" "${p}/justfile"
 	fi
 }
 
-mkdir -p "${S}/bin" "${S}/home/.local/state/codetracer" "${S}/home/.config/codetracer" \
+mkdir -p "${S}/bin" "${S}/built" "${S}/home/.local/state/codetracer" "${S}/home/.config/codetracer" \
 	"${S}/home/.local/share/codetracer" "${S}/home/.cache/codetracer" "${S}/tmp"
 : >"${S}/fake-exe"; chmod +x "${S}/fake-exe"
 
 cat >"${S}/bin/cargo" <<'EOF'
 #!/usr/bin/env -S python3 -I
-# test stub for `cargo` and `cargo nextest`; see ci/test/runquota-bridge-test.sh
-import json, os, subprocess, sys
+# test stub for `cargo`, `cargo test` and `cargo nextest`; see ci/test/runquota-bridge-test.sh
+import hashlib, json, os, subprocess, sys
 args = sys.argv[1:]
 kind = "nextest" if args[:1] == ["nextest"] else (args[0] if args else "")
-n, tokens = 8, []
-if kind == "nextest":
-    for i, a in enumerate(args):
-        if a == "-j" and i + 1 < len(args):
-            n = int(args[i + 1])
-else:
-    mf = os.environ.get("MAKEFLAGS", "")
-    for w in mf.split():
+no_run = "--no-run" in args
+SLEEP = os.environ["RQB_SLEEP"]          # no default: a session that lost it fails
+
+def hold(n):                             # n jobs at once, each one `sleep $RQB_SLEEP`
+    procs = [subprocess.Popen(["sleep", SLEEP]) for _ in range(n)]
+    for p in procs:
+        p.wait()
+
+def fifo():
+    for w in os.environ.get("MAKEFLAGS", "").split():
         if w.startswith("--jobserver-auth=fifo:"):
-            import fcntl
-            fd = os.open(w.split(":", 1)[1], os.O_RDWR | os.O_NONBLOCK)
-            while len(tokens) < 7:
-                try:
-                    t = os.read(fd, 1)
-                except BlockingIOError:
-                    break
-                if not t:
-                    break
-                tokens.append(t)
-            n = 1 + len(tokens)
-rec = {"kind": kind, "args": args, "n": n,
-       "jobserver": "--jobserver-auth=" in os.environ.get("MAKEFLAGS", ""),
+            return w.split(":", 1)[1]
+    return None
+
+def compile_phase():
+    """cargo's compile: one implicit job plus a token per extra job from the
+    jobserver; without one, CARGO_BUILD_JOBS or every core (8). nextest's -j
+    does not reach it, as it does not reach the real one."""
+    path, tokens = fifo(), []
+    if path:
+        fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        while len(tokens) < 7:
+            try:
+                t = os.read(fd, 1)
+            except BlockingIOError:
+                break
+            if not t:
+                break
+            tokens.append(t)
+        n = 1 + len(tokens)
+    else:
+        cj = os.environ.get("CARGO_BUILD_JOBS", "")
+        n = int(cj) if cj.isdigit() and int(cj) > 0 else 8
+    hold(n)
+    if tokens:
+        os.write(fd, b"".join(tokens))
+    return n, path is not None
+
+def flag(name):
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return int(args[i + 1])
+    return None
+
+rec = {"kind": kind, "args": args, "no_run": no_run,
        "width_env": os.environ.get("RUNQUOTA_RUN_WIDTH")}
+# A test run compiles only what `--no-run` has not already built for this
+# session, as the real cargo skips fresh targets.
+key = hashlib.sha256(json.dumps([os.environ.get("RQB_SESSION", ""), os.getcwd(),
+                                 [a for a in args if a != "--no-run"]]).encode()).hexdigest()
+built = os.path.join(os.environ["RQB_BUILT"], key)
+if kind == "build" or no_run or not os.path.exists(built):
+    rec["compile_n"], rec["compile_jobserver"] = compile_phase()
+if no_run:
+    open(built, "w").close()
+elif kind == "nextest":
+    rec["tests_n"] = flag("-j") or int(os.environ.get("NEXTEST_TEST_THREADS") or 8)
+elif kind == "test":
+    rec["tests_n"] = int(os.environ.get("RUST_TEST_THREADS") or 8)
 fd = os.open(os.environ["RQB_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 os.write(fd, (json.dumps(rec) + "\n").encode())
 os.close(fd)
+if no_run or kind == "build":
+    if kind == "build" and any(a.startswith("--message-format=json") for a in args):
+        print(json.dumps({"reason": "compiler-artifact", "executable": os.environ["RQB_FAKE_EXE"]}))
+    sys.exit(0)
 if kind == "nextest" and "ignored-only" in args:
     sys.exit(4)              # "no tests to run", which the recipes tolerate
-procs = [subprocess.Popen(["sleep", os.environ["RQB_SLEEP"]]) for _ in range(n)]
-for p in procs:
-    p.wait()
-if tokens:
-    for w in os.environ["MAKEFLAGS"].split():
-        if w.startswith("--jobserver-auth=fifo:"):
-            wfd = os.open(w.split(":", 1)[1], os.O_RDWR | os.O_NONBLOCK)
-            os.write(wfd, b"".join(tokens))
-if kind == "build" and any(a.startswith("--message-format=json") for a in args):
-    print(json.dumps({"reason": "compiler-artifact", "executable": os.environ["RQB_FAKE_EXE"]}))
+hold(rec["tests_n"])
 if kind == "nextest" and "--test" in args and os.environ.get("RQB_FAIL_NEXTEST") == "1":
     sys.exit(1)
 EOF
@@ -216,7 +265,8 @@ chmod +x "${S}/bin/cargo" "${S}/bin/npx"
 # bridge test, running on the host at the same time: an unbridged --mutate run
 # beside a clean one made the clean one report 6 of 3. The stubs read the
 # variable without a default, so a session that lost it fails instead of passing.
-export RQB_SLEEP="0.2$(printf '%07d' "$(($$ % 10000000))")"
+RQB_SLEEP="0.2$(printf '%07d' "$(($$ % 10000000))")"
+export RQB_SLEEP
 cat >"${S}/sample.py" <<'EOF'
 import os, sys, time
 stop, out = sys.argv[1], sys.argv[2]
@@ -241,7 +291,7 @@ EOF
 run_recipe() { # <project> <outfile> <recipe> [args...]
 	local p="$1" out="$2"; shift 2
 	( cd "${p}" && env HOME="${S}/home" TMPDIR="${S}/tmp" PATH="${S}/bin:${PATH}" \
-		RQB_LOG="${S}/calls.log" RQB_FAKE_EXE="${S}/fake-exe" DISPLAY=:99 \
+		RQB_LOG="${S}/calls.log" RQB_FAKE_EXE="${S}/fake-exe" RQB_BUILT="${S}/built" DISPLAY=:99 \
 		CODETRACER_REPO_ROOT_PATH="${p}" \
 		just --justfile "${p}/justfile" --working-directory "${p}" "$@" ) >"${out}" 2>&1
 }
@@ -252,7 +302,7 @@ measure() {
 	rm -f "${S}/stop" "${S}/peak.${label}" "${S}/calls.log"; : >"${S}/calls.log"
 	python3 -I "${S}/sample.py" "${S}/stop" "${S}/peak.${label}" "${RQB_SLEEP}" & sp=$!
 	for i in $(seq "${RUST_SESSIONS}"); do
-		CT_USER_STATE_SANDBOX=0 run_recipe "${p}" "${S}/out.${label}.rust.${i}" test-rust & pids+=($!)
+		RQB_SESSION="${label}.${i}" CT_USER_STATE_SANDBOX=0 run_recipe "${p}" "${S}/out.${label}.rust.${i}" test-rust & pids+=($!)
 	done
 	for i in $(seq "${E2E_SESSIONS}"); do
 		run_recipe "${p}" "${S}/out.${label}.e2e.${i}" test-e2e tests/some.spec.ts & pids+=($!)
@@ -266,10 +316,12 @@ measure() {
 	PEAK="$(cat "${S}/peak.${label}")"
 }
 
-if [ "${MUTATE}" = 1 ]; then
-	make_project "${S}/mut" 1
+if [ "${MUTATE}" != 0 ]; then
+	make_project "${S}/mut" "${MUTATE}"
 	measure mutated "${S}/mut"
-	echo "mutated (every prefix deleted from a copy of the real justfile): peak concurrent work = ${PEAK}, budget = ${BUDGET}, sessions failing = ${RC_FAILS}"
+	what="every prefix deleted"
+	[ "${MUTATE}" = 2 ] && what="the test recipes on a plain runquota run lease"
+	echo "mutated (${what}, in a copy of the real justfile): peak concurrent work = ${PEAK}, budget = ${BUDGET}, sessions failing = ${RC_FAILS}"
 	if [ "${PEAK}" -gt "${BUDGET}" ]; then echo "MUTATION KILLED"; exit 0; fi
 	echo "MUTATION SURVIVED: the measurement does not depend on the bridge"; exit 1
 fi
@@ -285,21 +337,21 @@ recipe_body() { # <recipe> : the recipe's lines, comments and echo lines removed
 body="$({ recipe_body test-rust; recipe_body test-e2e; recipe_body dev-tools-test-e2e; })"
 [ -n "${body}" ] || die "could not extract the recipe bodies"
 # A heavy command, wherever it sits on a line: cargo test / build, cargo nextest, npx playwright.
-missing_j="$(printf '%s\n' "${body}" | grep -E 'cargo (test|build)( |$)' | grep -vE '\{\{rqj\}\} cargo (test|build)' || true)"
-missing_r="$(printf '%s\n' "${body}" | grep -E 'cargo nextest run' | grep -vE '\{\{rq\}\} cargo nextest run' || true)"
+missing_j="$(printf '%s\n' "${body}" | grep -E 'cargo build( |$)' | grep -vE '\{\{rqj\}\} cargo build' || true)"
+missing_r="$(printf '%s\n' "${body}" | grep -E 'cargo (nextest run|test)( |$)' | grep -vE '\{\{rqt\}\} cargo (nextest run|test)( |$)' || true)"
 missing_p="$(printf '%s\n' "${body}" | grep -E 'npx playwright test' | grep -vE '\{\{rq1\}\} npx playwright test' || true)"
-assert_eq "no cargo test/build line lacks {{rqj}}" "" "${missing_j}"
-assert_eq "no cargo nextest line lacks {{rq}}" "" "${missing_r}"
+assert_eq "no cargo build line lacks {{rqj}}" "" "${missing_j}"
+assert_eq "no cargo nextest / cargo test line lacks {{rqt}}" "" "${missing_r}"
 assert_eq "no playwright line lacks {{rq1}}" "" "${missing_p}"
-assert_eq "cargo test/build sites carrying {{rqj}} (4 test crates, 2 builds)" 6 "$(printf '%s\n' "${body}" | grep -cE '\{\{rqj\}\} cargo (test|build)')"
-assert_eq "cargo nextest sites carrying {{rq}}" 7 "$(printf '%s\n' "${body}" | grep -cE '\{\{rq\}\} cargo nextest run')"
+assert_eq "cargo build sites carrying {{rqj}}" 2 "$(printf '%s\n' "${body}" | grep -cE '\{\{rqj\}\} cargo build')"
+assert_eq "cargo nextest (7) and cargo test (4) sites carrying {{rqt}}" 11 "$(printf '%s\n' "${body}" | grep -cE '\{\{rqt\}\} cargo (nextest run|test)( |$)')"
 assert_eq "playwright sites carrying {{rq1}}" 2 "$(printf '%s\n' "${body}" | grep -cE '\{\{rq1\}\} npx playwright test')"
 assert_eq "the prefix follows VAR=value words, never precedes them" "" \
-	"$(printf '%s\n' "${body}" | grep -E '\{\{rq[1j]?\}\} [A-Za-z_]+=' || true)"
+	"$(printf '%s\n' "${body}" | grep -E '\{\{rq[1jt]?\}\} [A-Za-z_]+=' || true)"
 assert_eq "test-gui-prebuilt and test-gui-visible each reach test-e2e, the one bridged playwright line" "1 1" \
 	"$(for r in test-gui-prebuilt test-gui-visible; do grep -q 'just test-e2e' <<<"$(recipe_body "${r}")" && printf 1 || printf 0; done | sed 's/./& /;s/ $//')"
 assert_eq "the three prefixes are defined once, naming the bridge script" 3 \
-	"$(grep -cE "^(rq|rq1|rqj) := '\"' \\+ justfile_directory\\(\\) \\+ '/scripts/runquota-bridge.sh\" (run|jobserver) " "${REPO_ROOT}/justfile")"
+	"$(grep -cE "^(rqt|rq1|rqj) := '\"' \\+ justfile_directory\\(\\) \\+ '/scripts/runquota-bridge.sh\" (test|run|jobserver) " "${REPO_ROOT}/justfile")"
 
 echo "== 2. $((RUST_SESSIONS + E2E_SESSIONS + DEVTOOLS_SESSIONS)) sessions of the real recipes, one budget =="
 make_project "${S}/proj" 0
@@ -309,37 +361,45 @@ assert_ge "more than one unit of work ran at once (not met by running nothing)" 
 if [ "${PEAK}" -le "${BUDGET}" ]; then pass "peak concurrent work ${PEAK} <= budget ${BUDGET}"; else fail "peak concurrent work ${PEAK} exceeds budget ${BUDGET}"; fi
 note "measured peak ${PEAK} of budget ${BUDGET} across $((RUST_SESSIONS + E2E_SESSIONS + DEVTOOLS_SESSIONS)) sessions"
 cp "${S}/calls.log" "${S}/calls.bridged.log"
-verdict="$(python3 -I - "${S}/calls.bridged.log" "${BUDGET}" "${RUST_SESSIONS}" "${E2E_SESSIONS}" "${DEVTOOLS_SESSIONS}" <<'PY'
+verdict="$(python3 -I - "${S}/calls.bridged.log" "${BUDGET}" <<'PY'
 import json, sys
-log, budget, rs, es, ds = sys.argv[1], int(sys.argv[2]), *map(int, sys.argv[3:6])
-rows = [json.loads(l) for l in open(log) if l.strip()]
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+budget = int(sys.argv[2])
 out = []
-nx_all = [r for r in rows if r["kind"] == "nextest"]
-js = [r for r in rows if r["kind"] in ("test", "build")]
+cargo = [r for r in rows if r["kind"] in ("nextest", "test", "build")]
 pw = [r for r in rows if r["kind"] == "playwright"]
-out.append("calls %d %d %d" % (len(nx_all), len(js), len(pw)))
-def j_of(r):
-    a = r["args"]
-    return int(a[a.index("-j") + 1]) if "-j" in a else None
-out.append("nextest_without_j %d" % sum(1 for r in nx_all if j_of(r) is None))
-out.append("nextest_j_over_budget %d" % sum(1 for r in nx_all if (j_of(r) or 0) > budget))
-out.append("jobserver_missing %d" % sum(1 for r in js if not r["jobserver"]))
-out.append("jobserver_over_budget %d" % sum(1 for r in js if r["n"] > budget))
+runs = [r for r in cargo if r["kind"] in ("nextest", "test") and not r["no_run"]]
+compiles = [r for r in cargo if "compile_n" in r]
+out.append("calls %d %d %d %d %d" % (
+    sum(1 for r in cargo if r["kind"] == "nextest" and r["no_run"]),
+    sum(1 for r in cargo if r["kind"] == "nextest" and not r["no_run"]),
+    sum(1 for r in cargo if r["kind"] == "test" and r["no_run"]),
+    sum(1 for r in cargo if r["kind"] == "test" and not r["no_run"]),
+    sum(1 for r in cargo if r["kind"] == "build")))
+out.append("compile_in_test_phase %d" % sum(1 for r in runs if "compile_n" in r))
+out.append("compile_without_jobserver %d" % sum(1 for r in compiles if not r["compile_jobserver"]))
+out.append("compile_over_budget %d" % sum(1 for r in compiles if r["compile_n"] > budget))
+out.append("tests_unsized %d" % sum(1 for r in runs if r.get("width_env") is None))
+out.append("tests_over_budget %d" % sum(1 for r in runs if r.get("tests_n", 0) > budget))
+out.append("nextest_adapter_j %d" % sum(1 for r in runs if r["kind"] == "nextest" and "-j" in r["args"]))
 out.append("pw_workers_flags %s" % sorted(set(sum(1 for a in r["args"] if a.startswith("--workers")) for r in pw)))
 out.append("pw_workers_value %s" % sorted(set(a for r in pw for a in r["args"] if a.startswith("--workers"))))
 out.append("pw_width_env %s" % sorted(set(str(r["width_env"]) for r in pw)))
 out.append("pw_dev_tools %s" % sorted(set(str(r["dev_tools"]) for r in pw)))
-out.append("quoted_filter_kept %d" % sum(1 for r in nx_all if "--test" in r["args"] and r["args"][r["args"].index("--test") + 1] == "*"))
+out.append("quoted_filter_kept %d" % sum(1 for r in runs if "--test" in r["args"] and r["args"][r["args"].index("--test") + 1] == "*"))
 print("\n".join(out))
 PY
 )"
 field() { printf '%s\n' "${verdict}" | sed -n "s/^$1 //p"; }
-assert_eq "calls: nextest x$((RUST_SESSIONS * 7)), cargo test/build x$((RUST_SESSIONS * 6)), playwright x$((E2E_SESSIONS + DEVTOOLS_SESSIONS))" \
-	"$((RUST_SESSIONS * 7)) $((RUST_SESSIONS * 6)) $((E2E_SESSIONS + DEVTOOLS_SESSIONS))" "$(field calls)"
-assert_eq "every running nextest was handed an -j by the adapter" 0 "$(field nextest_without_j)"
-assert_eq "no nextest was given an -j above the budget" 0 "$(field nextest_j_over_budget)"
-assert_eq "every cargo test/build ran with a jobserver" 0 "$(field jobserver_missing)"
-assert_eq "no jobserver was wider than the budget" 0 "$(field jobserver_over_budget)"
+R="${RUST_SESSIONS}"
+assert_eq "calls per kind: nextest --no-run / run, cargo test --no-run / run, cargo build" \
+	"$((R * 7)) $((R * 7)) $((R * 4)) $((R * 4)) $((R * 2))" "$(field calls)"
+assert_eq "every test run's compile happened in its --no-run phase, none in the tests' lease" 0 "$(field compile_in_test_phase)"
+assert_eq "every compile ran with a jobserver" 0 "$(field compile_without_jobserver)"
+assert_eq "no compile was wider than the budget" 0 "$(field compile_over_budget)"
+assert_eq "every test phase ran under a lease (RUNQUOTA_RUN_WIDTH is set)" 0 "$(field tests_unsized)"
+assert_eq "no test phase ran more tests at once than the budget" 0 "$(field tests_over_budget)"
+assert_eq "the tests are sized by NEXTEST_TEST_THREADS, not by an adapter's -j" 0 "$(field nextest_adapter_j)"
 assert_eq "playwright kept exactly its own --workers=1, the adapter added none" "[1]" "$(field pw_workers_flags)"
 assert_eq "playwright's worker flag is untouched" "['--workers=1']" "$(field pw_workers_value)"
 assert_eq "playwright ran under a lease (RUNQUOTA_RUN_WIDTH is set)" "['1']" "$(field pw_width_env)"
@@ -351,7 +411,7 @@ echo "== 3. captured output and exit statuses =="
 no_op="$(cat "${S}"/out.bridged.rust.* | grep -c 'treating as no-op')"
 assert_eq "nextest's exit 4 passed through the bridge: the recipe tolerated it ($((RUST_SESSIONS * 2)) times)" "$((RUST_SESSIONS * 2))" "${no_op}"
 : >"${S}/calls.log"
-RQB_FAIL_NEXTEST=1 CT_USER_STATE_SANDBOX=0 run_recipe "${S}/proj" "${S}/out.fail" test-rust; rc=$?
+RQB_SESSION=fail RQB_FAIL_NEXTEST=1 CT_USER_STATE_SANDBOX=0 run_recipe "${S}/proj" "${S}/out.fail" test-rust; rc=$?
 assert_eq "a failing nextest (exit 1) fails the recipe" 1 "$([ "${rc}" -ne 0 ] && echo 1 || echo 0)"
 
 echo "== 4. the escape hatch and its control =="
@@ -364,18 +424,19 @@ echo "== 5. the recipe's own sandbox re-execution =="
 probe_out="$(cd "${S}/proj" && HOME="${S}/home" TMPDIR="${S}/tmp" bash -c '. ci/lib/codetracer-home.sh; ct_user_state_sandbox_enable && echo yes || echo no' 2>/dev/null | tail -1)"
 if [ "${probe_out}" = yes ]; then
 	: >"${S}/calls.log"
-	run_recipe "${S}/proj" "${S}/out.sandbox" test-rust; rc=$?
+	RQB_SESSION=sandbox run_recipe "${S}/proj" "${S}/out.sandbox" test-rust; rc=$?
 	assert_eq "test-rust exited 0 inside its sandbox" 0 "${rc}"
 	assert_eq "the run really was sandboxed" 1 "$(grep -c 'running in a sandbox' "${S}/out.sandbox")"
 	sb="$(python3 -I - "${S}/calls.log" <<'PY'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-nx = [r for r in rows if r["kind"] == "nextest"]
-js = [r for r in rows if r["kind"] in ("test", "build")]
-print(len(nx), len(js), sum(1 for r in nx if "-j" in r["args"]), sum(1 for r in js if r["jobserver"]))
+compiles = [r for r in rows if "compile_n" in r]
+runs = [r for r in rows if r["kind"] in ("nextest", "test") and not r["no_run"]]
+print(len(compiles), sum(1 for r in compiles if r["compile_jobserver"]),
+      len(runs), sum(1 for r in runs if r.get("width_env") is not None and "compile_n" not in r))
 PY
 )"
-	assert_eq "inside the sandbox every command was still leased (nextest -j, cargo jobserver)" "7 6 7 6" "${sb}"
+	assert_eq "inside the sandbox every compile had a jobserver and every test phase a lease (compiles, with jobserver, test runs, leased)" "13 13 11 11" "${sb}"
 else
 	note "SKIPPED: this host has no usable user-state sandbox (ct_user_state_sandbox_enable failed), so the recipe does not re-execute itself"
 fi
@@ -401,6 +462,28 @@ assert_eq "RQ=<prefix> replaces the prefix" yes "${out}"
 RQ='' "${B}" active run; assert_eq "RQ= reports inactive" 1 "$?"
 out="$(PATH="$(dirname "$(command -v bash)"):$(dirname "$(command -v env)")" "${B}" run -- echo plain 2>&1)"
 assert_eq "with no runquota on PATH the command runs unchanged" plain "${out}"
+
+# The `test` verb's own contract, through the real runquota and the private daemon.
+mkdir -p "${S}/failc"
+printf '#!/usr/bin/env bash\ncase " $* " in *" --no-run "*) echo compile-failed >&2; exit 101 ;; esac\necho tests-ran\n' >"${S}/failc/cargo"
+chmod +x "${S}/failc/cargo"
+out="$(PATH="${S}/failc:${PATH}" "${B}" test -- cargo test 2>/dev/null)"; rc=$?
+assert_eq "test: a failing compile is the command's status (101) and no tests run" "101 []" "${rc} [${out}]"
+# shellcheck disable=SC2016 # expanded by the stand-in, not here
+printf '#!/usr/bin/env bash\ncase " $* " in *" --no-run "*) echo compiled >&2; exit 0 ;; esac\necho "tests-ran w=${RUNQUOTA_RUN_WIDTH:-} t=${RUST_TEST_THREADS:-}"\n' >"${S}/failc/cargo"
+out="$(PATH="${S}/failc:${PATH}" "${B}" test -- cargo test 2>/dev/null)"
+case "${out}" in
+"tests-ran w="[1-3]" t="[1-3]) pass "test: \$(...) captures only the tests' output, run under a lease with RUST_TEST_THREADS from it (${out})" ;;
+*) fail "test: captured [${out}]" ;;
+esac
+# shellcheck disable=SC2016 # expanded by the stand-in, not here
+out="$(RQ='env RUNQUOTA_RUN_WIDTH=2' "${B}" test -- sh -c 'echo "$NEXTEST_TEST_THREADS $RUST_TEST_THREADS $CARGO_BUILD_JOBS $*"' sh nextest run -j 8 --test-threads=9 -- -j 7)"
+assert_eq "test: the grant caps -j / --test-threads after nextest run, not after --, and sets the thread variables" \
+	"2 2 2 nextest run -j 2 --test-threads=2 -- -j 7" "${out}"
+# shellcheck disable=SC2016 # expanded by the stand-in, not here
+out="$(RQ='env RUNQUOTA_RUN_WIDTH=4' NEXTEST_TEST_THREADS=1 "${B}" test -- sh -c 'echo "$NEXTEST_TEST_THREADS $*"' sh nextest run -j 3)"
+assert_eq "test: a smaller value the caller chose is kept" "1 nextest run -j 3" "${out}"
+"${B}" active test; assert_eq "the real runquota is reported active (test)" 0 "$?"
 
 # `just test-gui` also builds the sibling recorders and backends first (its
 # `build-siblings` prerequisite), and those builds are the heavier half of it.

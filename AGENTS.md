@@ -352,10 +352,16 @@ The heavy commands of `just test-rust` (its `cargo test`, `cargo build` and
 is installed. Several checkouts or sessions on one machine then draw from one
 CPU budget and run at the width they are granted, instead of each assuming every
 core is theirs. Without RunQuota, or when no daemon answers, the commands run as
-before. The prefixes are the `rq`, `rq1` and `rqj` variables at the top of the
+before. The prefixes are the `rqt`, `rq1` and `rqj` variables at the top of the
 `justfile`, which go through `scripts/runquota-bridge.sh`. Set `RQ=` to run a
 recipe without the bridge, or `RQ="runquota run --width 2 --"` to pin a width.
-Playwright stays at `--workers=1`; its lease only records the slot. The sibling
+A `cargo nextest run` or `cargo test` (`rqt`) takes two leases: the compile runs
+first as `--no-run` under a jobserver lease, which cargo and rustc follow
+(nextest's own `-j` counts only tests, not compile jobs), then the tests run
+under a fixed-width lease that sets `NEXTEST_TEST_THREADS` and
+`RUST_TEST_THREADS` from the grant and caps an explicit `-j`. `cargo build`
+(`rqj`) takes a jobserver lease. Playwright stays at `--workers=1`; its lease
+only records the slot. The sibling
 builds `just test-gui` runs first (`just build-siblings`) take a jobserver lease
 each, inside the sibling's `repro exec` environment, and `go build` gets the
 granted width as `-p` through `GOFLAGS`. After

@@ -189,7 +189,8 @@ make_ws() { # <ws> <mutate:0|1>
 	seed_repo "$ws" codetracer-wasm-recorder
 }
 
-export BSRQ_SLEEP="0.2$(printf '%07d' "$(($$ % 10000000))")"
+BSRQ_SLEEP="0.2$(printf '%07d' "$(($$ % 10000000))")"
+export BSRQ_SLEEP
 cat >"$S/sample.py" <<'EOF'
 import os, sys, time
 stop, out = sys.argv[1], sys.argv[2]
@@ -251,10 +252,13 @@ fi
 
 echo "== 1. static, over the real scripts/build-siblings.sh =="
 script="$SRC_ROOT/scripts/build-siblings.sh"
+# shellcheck disable=SC2016 # the pattern matches the script's literal `$` text
 assert_eq "both repro exec build lines run the build through the bridge" 2 \
 	"$(grep -cE '^[[:space:]]*repro exec "\$env_dir" -- "\$\{rq_bridge\[@\]\}" bash -c' "$script")"
+# shellcheck disable=SC2016 # the pattern matches the script's literal `$` text
 assert_eq "no repro exec build line skips it" 0 \
 	"$(grep -E '^[[:space:]]*repro exec "\$env_dir" -- bash -c' "$script" | grep -c .)"
+# shellcheck disable=SC2016 # the pattern matches the script's literal `$` text
 assert_eq "the bridge is the jobserver verb of scripts/runquota-bridge.sh" 1 \
 	"$(grep -cE 'local -a rq_bridge=\("\$CT_ROOT/scripts/runquota-bridge.sh" jobserver ' "$script")"
 

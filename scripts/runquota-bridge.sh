@@ -6,7 +6,32 @@
 #                                                          playwright --workers, nim, nix, ...)
 #   runquota-bridge.sh jobserver [FLAGS] -- CMD [ARG...]   CMD follows a GNU make jobserver
 #                                                          (plain `cargo`, make, ninja)
+#   runquota-bridge.sh test      [FLAGS] -- cargo nextest run ... | cargo test ...
+#                                                          two leases: the compile under `jobserver`,
+#                                                          then the tests under `run` at a fixed width
+#   runquota-bridge.sh test-serial [FLAGS] -- cargo nextest run --profile single ...
+#                                                          the same, with the tests' lease at width 1
 #   runquota-bridge.sh active VERB                         exit 0 if VERB would take a lease
+#
+# WHY A TEST RUN TAKES TWO LEASES. `cargo nextest run` and `cargo test` compile first and then run
+# tests, and the two phases need different bridges:
+#   * The compile follows a jobserver: cargo and rustc take a token per job, so a `jobserver` lease
+#     bounds it, including while the lease NARROWS (the daemon narrows a jobserver lease towards its
+#     grant when other work waits, by keeping the tokens the command returns). The `run` verb's
+#     nextest adapter cannot bound it: nextest's `-j` is the number of TESTS at once, and the compile
+#     nextest starts gets no width from it (one rustc per core under a lease of N).
+#   * The tests take no tokens: nextest's test processes and libtest's threads run at a fixed
+#     count. Under a narrowing jobserver lease they would keep running at the old width on a
+#     narrower lease. A `run` lease does not resize, so its width holds for the whole run.
+# So `test` runs `CMD` with `--no-run` inserted (after `nextest run`, or after cargo's `test`) under
+# `runquota jobserver FLAGS`, then `CMD` under `runquota run FLAGS` (`test-serial`: `--width 1`),
+# where an in-lease step sets, from the grant (RUNQUOTA_RUN_WIDTH):
+#   * NEXTEST_TEST_THREADS, RUST_TEST_THREADS and CARGO_BUILD_JOBS (anything the second phase still
+#     compiles), each unless the caller already set a smaller number;
+#   * an explicit -j / --test-threads after `nextest run` (which outranks the variable) capped at the
+#     grant, as the `run` adapter caps it; a smaller explicit value is kept.
+# The compile's exit status is the command's when the compile fails. A command of neither shape runs
+# as one `run` lease.
 #
 # It `exec`s either `runquota VERB FLAGS -- CMD` or plain `CMD`, so the command's standard output
 # and exit status are untouched (a caller may capture the output with `$(...)`, or test `$?`), and
@@ -15,7 +40,7 @@
 # WHY. Several checkouts, agent sessions and CI jobs on one machine each assume every core is
 # theirs, so together they oversubscribe it. Under a lease the command takes its slots from the
 # host's shared budget, waits its turn, and runs at the width it was granted. The recipes in the
-# justfile reach this through the `rq`, `rq1` and `rqj` variables defined at its top.
+# justfile reach this through the `rq`, `rq1`, `rqj` and `rqt` variables defined at its top.
 #
 # CONTROL (environment of whoever runs the recipe).
 #   RQ unset     automatic: take a lease when the installed `runquota` has the verb
@@ -63,20 +88,96 @@ _rq_active() { # <verb>
 	fi
 }
 
+# _rq_cap_var NAME WIDTH: set NAME to WIDTH unless it already holds a positive number <= WIDTH.
+_rq_cap_var() {
+	local c="${!1:-}"
+	case "${c}" in
+	'' | *[!0-9]* | 0) export "$1=$2" ;;
+	*) [ "${c}" -le "$2" ] || export "$1=$2" ;;
+	esac
+}
+
+# _rq_cap_value VALUE WIDTH: VALUE capped at WIDTH; a value that is not a positive number (nextest's
+# `num-cpus`, a negative count) becomes WIDTH.
+_rq_cap_value() {
+	case "$1" in
+	'' | *[!0-9]* | 0) printf '%s' "$2" ;;
+	*) if [ "$1" -le "$2" ]; then printf '%s' "$1"; else printf '%s' "$2"; fi ;;
+	esac
+}
+
+# _rq_no_run CMD...: print CMD with `--no-run` inserted after `nextest run` or after cargo's `test`
+# subcommand, NUL-separated; print nothing when CMD is neither.
+_rq_no_run() {
+	local i=1 a=("$@")
+	case "${a[0]##*/}" in cargo) ;; *) return 0 ;; esac
+	[ $# -gt 1 ] && case "${a[1]}" in +*) i=2 ;; esac
+	if [ "${a[$i]:-}" = nextest ] && [ "${a[$((i + 1))]:-}" = run ]; then
+		i=$((i + 2))
+	elif [ "${a[$i]:-}" = test ]; then
+		i=$((i + 1))
+	else
+		return 0
+	fi
+	printf '%s\0' "${a[@]:0:$i}" --no-run "${a[@]:$i}"
+}
+
+# _test-width -- CMD...: runs inside the tests' lease. Sizes the test runner by the grant.
+_rq_test_width() {
+	local w="${RUNQUOTA_RUN_WIDTH:-}"
+	case "${w}" in '' | *[!0-9]* | 0) exec "$@" ;; esac # no grant (RQ override without runquota): unchanged
+	_rq_cap_var NEXTEST_TEST_THREADS "${w}"
+	_rq_cap_var RUST_TEST_THREADS "${w}"
+	_rq_cap_var CARGO_BUILD_JOBS "${w}"
+	# Cap an explicit -j / --test-threads, from `nextest run` up to a `--` (what follows `--` is the
+	# test binaries' own arguments).
+	local out=() seen_run=0 done_opts=0 pend="" prev="" a
+	for a in "$@"; do
+		if [ -n "${pend}" ]; then
+			out+=("$(_rq_cap_value "${a}" "${w}")")
+			pend=""
+			prev="${a}"
+			continue
+		fi
+		if [ "${seen_run}" = 1 ] && [ "${done_opts}" = 0 ]; then
+			case "${a}" in
+			--) done_opts=1 ;;
+			-j | --test-threads | --jobs) pend=1 ;;
+			-j=* | --test-threads=* | --jobs=*) a="${a%%=*}=$(_rq_cap_value "${a#*=}" "${w}")" ;;
+			-j?*) a="-j$(_rq_cap_value "${a#-j}" "${w}")" ;;
+			esac
+		fi
+		[ "${prev}" = nextest ] && [ "${a}" = run ] && seen_run=1
+		prev="${a}"
+		out+=("${a}")
+	done
+	exec "${out[@]}"
+}
+
+if [ "${1:-}" = _test-width ]; then
+	shift
+	[ "${1:-}" = "--" ] && shift
+	[ $# -gt 0 ] || {
+		echo "runquota-bridge.sh: missing command" >&2
+		exit 2
+	}
+	_rq_test_width "$@"
+fi
+
 if [ "${1:-}" = active ]; then
 	[ $# -eq 2 ] || {
 		echo "usage: runquota-bridge.sh active VERB" >&2
 		exit 2
 	}
-	_rq_active "$2"
+	case "$2" in test | test-serial) _rq_active run ;; *) _rq_active "$2" ;; esac
 	exit $?
 fi
 
 verb="${1:-}"
 case "${verb}" in
-jobserver | run) shift ;;
+jobserver | run | test | test-serial) shift ;;
 *)
-	echo "usage: runquota-bridge.sh {run|jobserver} [FLAGS] -- CMD [ARG...]" >&2
+	echo "usage: runquota-bridge.sh {run|jobserver|test|test-serial} [FLAGS] -- CMD [ARG...]" >&2
 	exit 2
 	;;
 esac
@@ -96,14 +197,53 @@ shift
 	exit 2
 }
 
+self="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")"
+
 if [ "${RQ+set}" = set ]; then
 	if [ -n "${RQ}" ]; then
 		# shellcheck disable=SC2086 # the prefix is a command line on purpose
-		exec ${RQ} "$@"
+		case "${verb}" in
+		test | test-serial) exec ${RQ} "${self}" _test-width -- "$@" ;;
+		*) exec ${RQ} "$@" ;;
+		esac
 	fi
 	exec "$@"
 fi
-if _rq_verb_available "${verb}"; then
-	exec runquota "${verb}" ${flags[@]+"${flags[@]}"} -- "$@"
+
+case "${verb}" in
+run | jobserver)
+	if _rq_verb_available "${verb}"; then
+		exec runquota "${verb}" ${flags[@]+"${flags[@]}"} -- "$@"
+	fi
+	exec "$@"
+	;;
+esac
+
+# test / test-serial: the compile under a jobserver lease, then the tests under a fixed one.
+if _rq_verb_available jobserver; then
+	no_run=()
+	while IFS= read -r -d '' a; do no_run+=("${a}"); done < <(_rq_no_run "$@")
+	if [ ${#no_run[@]} -gt 0 ]; then
+		# The compile's output is the build's own: cargo writes it to stderr, as the single command
+		# would, so a `$(...)` capture of the recipe still sees only the test run's stdout.
+		runquota jobserver ${flags[@]+"${flags[@]}"} -- "${no_run[@]}" >&2 || exit $?
+	fi
+fi
+if _rq_verb_available run; then
+	run_flags=(${flags[@]+"${flags[@]}"})
+	if [ "${verb}" = test-serial ]; then
+		# Serial tests: width 1 whatever the compile's flags asked for.
+		run_flags=()
+		skip=0
+		for a in ${flags[@]+"${flags[@]}"}; do
+			if [ "${skip}" = 1 ]; then
+				skip=0
+				continue
+			fi
+			case "${a}" in --width) skip=1 ;; --width=*) ;; *) run_flags+=("${a}") ;; esac
+		done
+		run_flags+=(--width 1)
+	fi
+	exec runquota run ${run_flags[@]+"${run_flags[@]}"} --adapter none -- "${self}" _test-width -- "$@"
 fi
 exec "$@"
