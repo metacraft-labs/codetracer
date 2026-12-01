@@ -31,7 +31,8 @@
 #   * an explicit -j / --test-threads after `nextest run` (which outranks the variable), cargo
 #     test's -j, and libtest's `--test-threads` after a `cargo test ... --`, capped at the grant, as
 #     the `run` adapter caps it; a smaller explicit value is kept.
-# `test-serial` sizes the tests at 1 even under an RQ override. The compile's exit status is the
+# `test-serial` sizes the tests at 1 even under an RQ override. Inside an outer lease no verb takes a
+# second `run` lease (see NESTED below). The compile's exit status is the
 # command's when the compile fails. A command of neither shape, or `cargo test --doc`, runs as one
 # `run` lease.
 #
@@ -269,6 +270,43 @@ shift
 }
 
 self="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")"
+
+# RQ= turns the bridge off, nested or not.
+if [ "${RQ+set}" = set ] && [ -z "${RQ}" ]; then
+	exec "$@"
+fi
+
+# NESTED: an outer bridge already holds a lease for this process tree (`run` and `jobserver` both
+# export RUNQUOTA_RUN_WIDTH; without a daemon neither does). A second `run` lease inside it waits on
+# the host behind its own parent: measured with runquota 0.1.3 on a 2-slot daemon, `run` inside
+# `run` and `run` inside `jobserver` both hang, while a `jobserver` inside either joins it (a
+# jobserver) or takes a sub-lease of it (a run). So, inside a lease, whatever RQ says:
+#   run          runs the command in the outer lease, with its RUNQUOTA_RUN_WIDTH;
+#   jobserver    `runquota jobserver`, which joins or sub-leases the outer lease;
+#   test         the compile likewise under `runquota jobserver`, then the tests sized by the outer
+#                width (test-serial: 1) without a lease of their own.
+if [ -n "${RUNQUOTA_RUN_WIDTH:-}" ]; then
+	case "${verb}" in
+	run) exec "$@" ;;
+	jobserver)
+		if _rq_verb_available jobserver; then
+			exec runquota jobserver ${flags[@]+"${flags[@]}"} -- "$@"
+		fi
+		exec "$@"
+		;;
+	esac
+	if _rq_verb_available jobserver; then
+		no_run=()
+		while IFS= read -r -d '' a; do no_run+=("${a}"); done < <(_rq_no_run "$@")
+		if [ ${#no_run[@]} -gt 0 ]; then
+			runquota jobserver ${flags[@]+"${flags[@]}"} -- "${no_run[@]}" >&2 || exit $?
+		fi
+	fi
+	if [ "${verb}" = test-serial ]; then
+		exec "${self}" _test-width --serial -- "$@"
+	fi
+	exec "${self}" _test-width -- "$@"
+fi
 
 if [ "${RQ+set}" = set ]; then
 	if [ -n "${RQ}" ]; then

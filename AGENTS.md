@@ -366,8 +366,13 @@ tests and never the `--no-run` step, which nextest would refuse. `cargo build`
 (`rqj`) takes a jobserver lease. Playwright stays at `--workers=1`; its lease
 only records the slot. The sibling
 builds `just test-gui` runs first (`just build-siblings`) take a jobserver lease
-each, inside the sibling's `repro exec` environment, and `go build` gets the
-granted width as `-p` through `GOFLAGS`. After
+each, inside the sibling's `repro exec` environment. `go build` gets the granted
+width as `-p` through `GOFLAGS`, nim (under nimble) as `--parallelBuild`, and
+node-gyp as `npm_config_jobs`. Inside that lease the sibling's own recipes see
+`RQ=` and take no lease of their own. An `RQ` that names a prefix is not applied
+to the sibling builds, which always take a jobserver lease; `RQ=` still turns
+them off. Inside any lease the bridge never asks for a second `run` lease,
+which would wait behind its own parent. After
 adding a cargo or Playwright command to one of these recipes, give it the same
 prefix: `just test-runquota-bridge` fails when a line has lost it.
 

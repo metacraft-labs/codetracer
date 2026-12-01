@@ -91,6 +91,7 @@ die() {
 WS="$WORK/ws"
 mkdir -p "$WS/codetracer/scripts" "$WS/stub-bin"
 cp "$SRC_ROOT/scripts/build-siblings.sh" "$WS/codetracer/scripts/"
+cp "$SRC_ROOT/scripts/runquota-bridge.sh" "$WS/codetracer/scripts/"
 STAMP_DIR="$WS/codetracer/.tools/build-siblings-stamps"
 
 # --- stubs -----------------------------------------------------------------

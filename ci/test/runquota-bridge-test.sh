@@ -105,7 +105,12 @@ assert_ge() { # <what> <min> <actual>
 	if [ "$3" -ge "$2" ] 2>/dev/null; then pass "$1 ($3 >= $2)"; else fail "$1: expected >= $2, got [$3]"; fi
 }
 
-for tool in runquota runquotad just jq python3; do
+# A private world: nothing a caller's own lease or jobserver exported may reach the recipes (the
+# bridge treats an inherited RUNQUOTA_RUN_WIDTH as an outer lease), and RQ is this test's to set.
+unset RQ RUNQUOTA_RUN_WIDTH RUNQUOTA_JOBSERVER_FIFO RUNQUOTA_JOBSERVER_TREE RUNQUOTA_PARENT_LEASE \
+	RUNQUOTA_RUN_STATS_KEY MAKEFLAGS CARGO_MAKEFLAGS MFLAGS NEXTEST_TEST_THREADS RUST_TEST_THREADS CARGO_BUILD_JOBS
+
+for tool in runquota runquotad just jq python3 timeout; do
 	command -v "${tool}" >/dev/null 2>&1 || die "${tool} is required on PATH"
 done
 # `runquota` must have both verbs, or every bridged call would silently run bare.
@@ -543,6 +548,19 @@ case "${out}" in
 "0 | nextest run --no-run | tests w=1 nt=1 rt=1 args=nextest run --profile single") pass "test-serial: the tests' lease is width 1 under the real runquota" ;;
 *) fail "test-serial under the real runquota: [${out}]" ;;
 esac
+
+# Inside an outer lease that holds the whole budget, no verb may ask the host for a `run` lease: it
+# would wait behind its own parent for ever (runquota 0.1.3: `run` inside `run` or `jobserver`).
+out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" run -- sh -c 'echo "ran w=$RUNQUOTA_RUN_WIDTH"' 2>/dev/null)"; rc=$?
+assert_eq "nested: run inside a run lease runs in it, without a second lease" "0 ran w=${BUDGET}" "${rc} ${out}"
+out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- env PATH="${S}/argc:${PATH}" RQB_PHASES="${S}/phases" "${B}" test -- cargo nextest run -j 9 2>/dev/null)"; rc=$?
+assert_eq "nested: test inside a jobserver lease compiles in it and sizes the tests by its width" \
+	"0 tests w=${BUDGET} nt=${BUDGET} rt=${BUDGET} args=nextest run -j ${BUDGET}" "${rc} ${out}"
+out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- env PATH="${S}/argc:${PATH}" RQB_PHASES="${S}/phases" RQ='runquota run --' "${B}" test-serial -- cargo nextest run 2>/dev/null)"; rc=$?
+assert_eq "nested: an RQ override is not applied inside a lease; test-serial still runs at 1" \
+	"0 tests w=1 nt=1 rt=1 args=nextest run" "${rc} ${out}"
+out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" jobserver -- sh -c 'echo "js w=$RUNQUOTA_RUN_WIDTH"' 2>/dev/null)"; rc=$?
+assert_eq "nested: jobserver inside a run lease takes a sub-lease of it" "0 js w=${BUDGET}" "${rc} ${out}"
 
 # `just test-gui` also builds the sibling recorders and backends first (its
 # `build-siblings` prerequisite), and those builds are the heavier half of it.

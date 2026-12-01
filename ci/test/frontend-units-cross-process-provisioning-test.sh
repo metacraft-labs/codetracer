@@ -98,6 +98,8 @@ WS="$TMP/ws"
 BIN="$TMP/bin"
 mkdir -p "$WS/codetracer/scripts" "$WS/codetracer/src/backend-manager" "$BIN"
 [[ -f $BUILD_SIBLINGS_SRC ]] && cp "$BUILD_SIBLINGS_SRC" "$WS/codetracer/scripts/"
+# build-siblings runs each build through the RunQuota bridge beside it.
+cp "$ROOT_DIR/scripts/runquota-bridge.sh" "$WS/codetracer/scripts/"
 [[ -f $PROVISION_SRC ]] && cp "$PROVISION_SRC" "$WS/codetracer/scripts/"
 
 # make_sibling <name>: a committed throwaway git repository.

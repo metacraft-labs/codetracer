@@ -41,10 +41,15 @@
 #     clean one over its budget. The stub reads the variable without a
 #     default, so a session that lost it fails instead of passing. It
 #     writes the entry's artifact, as the real build does.
-#   * `go` stands in for the wasm recorder's `go build`, and records GOFLAGS:
-#     the only width the real `go build` takes from its environment.
-#   * `nim` / `nimble` / `pkg-config` answer the script's up-front toolchain
-#     lookup and nothing else.
+#     When RQ is not empty it also runs `$RQ true`, as a sibling recipe's own
+#     bridge would (native-backend's `{{rqj}} cargo build`), bounded by a
+#     timeout so a second lease that hangs is reported.
+#   * `go` stands in for the wasm recorder's `go build`, and records GOFLAGS,
+#     npm_config_jobs and JOBS: the widths `go build` and node-gyp take from
+#     their environment.
+#   * `nimble` runs `nim c` by name from PATH, as the real build tasks do, and
+#     `nim` records its arguments: the `--parallelBuild` build-siblings' shim
+#     passes is what is under test. `pkg-config` answers the up-front lookup.
 # The peak is read from /proc every few milliseconds, never from a log.
 #
 # WHAT IT ASSERTS
@@ -55,6 +60,11 @@
 #      and every build succeeded (artifact written, row PASS);
 #   3. `go build` under the lease gets `-p=<granted width>` in GOFLAGS, and a
 #      GOFLAGS the caller already set is kept;
+#      node-gyp gets it as npm_config_jobs and JOBS, and both nimble tasks'
+#      `nim c` get `--parallelBuild:<width>`;
+#   3c. with the documented override RQ="runquota run --width 2 --", the
+#      builds still take a jobserver lease, finish (none hang), stay within
+#      the budget, see RQ= themselves, and take no second lease inside it;
 #   4. RQ= (the escape hatch): the same three builds exceed the budget, so the
 #      bound is the bridge's doing, and `go` gets no -p;
 #   5. NEGATIVE CONTROL (--mutate): the bridge is deleted from a copy of the
@@ -77,7 +87,12 @@ note() { echo "  note $*"; }
 die() { echo "build-siblings-runquota-test: $*" >&2; exit 2; }
 assert_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: expected [$2], got [$3]"; fi; }
 
-for tool in runquota runquotad just python3 git; do
+# A private world: nothing a caller's own lease or jobserver exported may reach the builds (the
+# bridge treats an inherited RUNQUOTA_RUN_WIDTH as an outer lease), and RQ is this test's to set.
+unset RQ RUNQUOTA_RUN_WIDTH RUNQUOTA_JOBSERVER_FIFO RUNQUOTA_JOBSERVER_TREE RUNQUOTA_PARENT_LEASE \
+	RUNQUOTA_RUN_STATS_KEY MAKEFLAGS CARGO_MAKEFLAGS MFLAGS GOFLAGS npm_config_jobs JOBS
+
+for tool in runquota runquotad just python3 git timeout; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool is required on PATH"
 done
 [ "$(runquota jobserver 2>&1 </dev/null | grep -c 'runquota jobserver: missing command')" -ge 1 ] ||
@@ -137,8 +152,14 @@ if fifo:
             break
         tokens.append(t)
     n = 1 + len(tokens)
+rq = os.environ.get("RQ")
 rec = {"kind": "cargo", "n": n, "jobserver": fifo is not None,
-       "width_env": os.environ.get("RUNQUOTA_RUN_WIDTH")}
+       "width_env": os.environ.get("RUNQUOTA_RUN_WIDTH"),
+       "rq": "unset" if rq is None else ("empty" if rq == "" else rq)}
+if rq:
+    # A sibling recipe's own bridge, which reads RQ, as native-backend's `{{rqj}}` does: a second
+    # lease taken inside this build's. Bounded, so a hang is reported rather than waited out.
+    rec["nested_rc"] = subprocess.run(["timeout", "20"] + rq.split() + ["true"]).returncode
 lf = os.open(os.environ["BSRQ_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 os.write(lf, (json.dumps(rec) + "\n").encode())
 os.close(lf)
@@ -156,13 +177,28 @@ cat >"$BIN/go" <<'STUB'
 # Stands in for `go build -o wazero ...`: records GOFLAGS, writes the artifact.
 import json, os, sys
 lf = os.open(os.environ["BSRQ_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT)
-os.write(lf, (json.dumps({"kind": "go", "goflags": os.environ.get("GOFLAGS")}) + "\n").encode())
+os.write(lf, (json.dumps({"kind": "go", "goflags": os.environ.get("GOFLAGS"),
+                          "npm_jobs": os.environ.get("npm_config_jobs"),
+                          "jobs": os.environ.get("JOBS")}) + "\n").encode())
 os.close(lf)
 a = sys.argv[1:]
 out = a[a.index("-o") + 1] if "-o" in a else "a.out"
 open(out, "w").write("built\n")
 STUB
-for t in nim nimble pkg-config; do printf '#!/usr/bin/env bash\nexit 0\n' >"$BIN/$t"; done
+cat >"$BIN/nimble" <<'STUB'
+#!/usr/bin/env bash
+# Stands in for nimble: its build tasks start `nim c` by name from PATH, as the real tasks do.
+case "${1:-}" in
+buildSharedLib) nim c -d:release --app:lib src/x.nim && echo built >libcodetracer_trace_writer.so ;;
+buildCtPrint) nim c -d:release -o:ct-print src/x.nim && echo built >ct-print ;;
+esac
+STUB
+cat >"$BIN/nim" <<'STUB'
+#!/usr/bin/env bash
+# Stands in for nim: records the arguments it was started with.
+printf '{"kind": "nim", "args": "%s"}\n' "$*" >>"${BSRQ_LOG:?}"
+STUB
+printf '#!/usr/bin/env bash\nexit 0\n' >"$BIN/pkg-config"
 chmod +x "$BIN"/*
 
 # --- throwaway workspaces ----------------------------------------------------
@@ -215,7 +251,7 @@ EOF
 build() {
 	local ws="$1" out="$2" entry="$3"
 	shift 3
-	(cd "$ws/codetracer" && env PATH="$BIN:$PATH" BSRQ_LOG="$S/calls.log" \
+	(cd "$ws/codetracer" && timeout 300 env PATH="$BIN:$PATH" BSRQ_LOG="$S/calls.log" \
 		just --justfile "$ws/codetracer/justfile" --working-directory "$ws/codetracer" \
 		build-siblings --only "$entry" --force "$@") >"$out" 2>&1
 }
@@ -259,8 +295,8 @@ assert_eq "both repro exec build lines run the build through the bridge" 2 \
 assert_eq "no repro exec build line skips it" 0 \
 	"$(grep -E '^[[:space:]]*repro exec "\$env_dir" -- bash -c' "$script" | grep -c .)"
 # shellcheck disable=SC2016 # the pattern matches the script's literal `$` text
-assert_eq "the bridge is the jobserver verb of scripts/runquota-bridge.sh" 1 \
-	"$(grep -cE 'local -a rq_bridge=\("\$CT_ROOT/scripts/runquota-bridge.sh" jobserver ' "$script")"
+assert_eq "the bridge is the jobserver verb of scripts/runquota-bridge.sh, with the caller's RQ removed" 1 \
+	"$(grep -cE 'rq_bridge=\(env -u RQ "\$CT_ROOT/scripts/runquota-bridge.sh" jobserver ' "$script")"
 
 echo "== 2. $SESSIONS workspaces build a cargo sibling at once, budget $BUDGET =="
 measure ok 0
@@ -300,6 +336,39 @@ rm -f "$S/calls.log"
 (export GOFLAGS=-mod=mod; build "$S/go" "$S/out.go2" codetracer-wasm-recorder)
 g="$(python3 -I -c 'import json,sys; print([json.loads(l)["goflags"] for l in open(sys.argv[1]) if "go" in l])' "$S/calls.log" 2>/dev/null)"
 case "$g" in "['-mod=mod -p="?"']") ok "a GOFLAGS the caller set is kept: $g" ;; *) bad "caller's GOFLAGS: $g" ;; esac
+
+g="$(python3 -I -c 'import json,sys; print([(json.loads(l)["npm_jobs"], json.loads(l)["jobs"]) for l in open(sys.argv[1]) if "go" in l])' "$S/calls.log" 2>/dev/null)"
+case "$g" in "[('"[1-3]"', '"[1-3]"')]") ok "node-gyp gets the granted width as npm_config_jobs and JOBS: $g" ;; *) bad "npm_config_jobs / JOBS: $g" ;; esac
+
+echo "== 3b. nim (nimble's tasks) gets the granted width as --parallelBuild =="
+make_ws "$S/nim" 0
+mkdir -p "$S/nim/codetracer-trace-format-nim/src"
+rm -f "$S/calls.log"
+build "$S/nim" "$S/out.nim" codetracer-trace-format-nim || bad "the nim sibling build failed: $(tail -5 "$S/out.nim" | tr '\n' ' ')"
+n="$(python3 -I -c 'import json,sys; print([json.loads(l)["args"] for l in open(sys.argv[1]) if "\"nim\"" in l])' "$S/calls.log" 2>/dev/null)"
+case "$n" in
+"['c --parallelBuild:"[1-3]" -d:release --app:lib src/x.nim', 'c --parallelBuild:"[1-3]" -d:release -o:ct-print src/x.nim']")
+	ok "both nimble tasks' nim c ran with --parallelBuild within the budget" ;;
+*) bad "nim's arguments: $n" ;;
+esac
+assert_eq "both nim entries are PASS" 2 "$(grep -cE '^[[:space:]]*PASS[[:space:]]+codetracer-trace-format-nim' "$S/out.nim")"
+
+echo "== 3c. an RQ override neither hangs nor takes a second lease inside the build's =="
+export RQ="runquota run --width 2 --"
+measure rqo 0
+assert_eq "RQ=<run prefix> : every session exited 0 (none hung)" 0 "$RC_FAILS"
+if [ "$PEAK" -le "$BUDGET" ]; then ok "RQ=<run prefix> : peak $PEAK <= budget $BUDGET"; else bad "RQ=<run prefix> : peak $PEAK exceeds budget $BUDGET"; fi
+verdict="$(python3 -I - "$S/calls.log" <<'EOF'
+import json, sys
+c = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+c = [r for r in c if r["kind"] == "cargo"]
+print(len(c), sum(1 for r in c if r["jobserver"]), sorted(set(r["rq"] for r in c)),
+      sum(1 for r in c if "nested_rc" in r))
+EOF
+)"
+assert_eq "RQ=<run prefix> : the builds still ran in a jobserver lease, saw RQ= and nested no lease" \
+	"$SESSIONS $SESSIONS ['empty'] 0" "$verdict"
+unset RQ
 
 echo "== 4. RQ= turns the bridge off =="
 export RQ=
