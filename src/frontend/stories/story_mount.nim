@@ -29,6 +29,7 @@ import ../viewmodel/views/[isonim_agent_activity_view, isonim_build_view,
   isonim_session_tabs_view, debug_control_marks]
 import ../lib/monaco_appearance
 import ../view_vocabulary/editor_frame_model
+from ../view_vocabulary/editor_replay_classes import executionLineClass
 from ../viewmodel/editor/document_version import DocumentVersion
 from ../viewmodel/viewmodels/diff_document import editorLanguageForPath
 import ./story_fixtures
@@ -119,7 +120,7 @@ proc editorStoryFrame*(width, height: int; charWidth: float;
   let lineStart = ix.lineStart(StoryStopLine - 1)
   discard decos.deltaDecorations([], [DecoRequest(fromOffset: lineStart,
     toOffset: lineStart, options: DecoOptions(isWholeLine: true,
-      className: "on on-" & $StoryStopLine))])
+      className: executionLineClass(StoryStopLine)))])
   let lineHeight = defaultLineHeight(DefaultEditorFontSize, mac = defined(macosx))
   # Monaco's `revealLineInCenter` without `scrollBeyondLastLine`.
   let content = ix.lineCount * lineHeight

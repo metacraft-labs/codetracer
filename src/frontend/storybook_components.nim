@@ -21,6 +21,7 @@ import isonim/web/dom_api as isonim_dom
 import isonim/web/web_renderer
 
 import viewmodel/backend/mock_backend
+from view_vocabulary/editor_replay_classes import executionLineClass
 import viewmodel/backend/backend_service
 import viewmodel/store/[replay_data_store, types]
 import viewmodel/viewmodels/[
@@ -408,7 +409,7 @@ proc mountEditor(container: isonim_dom.Element; fixture: string;
       discard editor.deltaDecorationOffsets(@[], @[DecoRequest(
         fromOffset: lineStart, toOffset: lineStart,
         options: DecoOptions(isWholeLine: true,
-                             className: "on on-" & $StoryStopLine))])
+                             className: executionLineClass(StoryStopLine)))])
       let caret = editor.offsetAt(StoryStopLine, 9)
       editor.setSelectionOffsets(caret, caret)
       editor.revealLines(StoryStopLine, StoryStopLine, rkCenter)

@@ -54,6 +54,7 @@ import ../viewmodel/store/replay_data_store
 from ../viewmodel/viewmodels/editor_vm import
   EditorVM, createEditorVM
 import ./editor_points
+import ../view_vocabulary/editor_replay_classes
 import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
@@ -483,12 +484,8 @@ proc toDeltaDecorations(
     result.add(DeltaDecoration(
       `range`: newMonacoRange(line.line, startIndex, line.line, endIndex),
       options: js{
-        isWholeLine: line.class.isNil or
-                     ui_imports.jslib.startsWith(line.class, "on") or
-                     line.class == "diff-added" or
-                     ui_imports.jslib.startsWith(line.class, "line-diff-") or
-                     line.class == "flow-taken" or
-                     line.class == "flow-not-taken",
+        isWholeLine: isWholeLineStyle(if line.class.isNil: "" else: $line.class,
+                                      classSet = not line.class.isNil),
         className: line.class,
         inlineClassName: line.inlineClass}))
 
@@ -700,29 +697,29 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
       if stop.line > 0 and cstring(stop.path) == tabInfo.name:
         # e.g. 2 - 1 + 1 -> 2. 2 - 2 + 1 -> 1
         let line = stop.line - stop.expansionFirstLine + 1
-        lines.add(MonacoLineStyle(line: line, class: cstring(fmt"on on-{line}")))
+        lines.add(MonacoLineStyle(line: line, class: cstring(executionLineClass(line))))
     else:
       let line = webEditorSurface($tabInfo.name, 1, 0, nil).executionLine
       if line > 0:
-        lines.add(MonacoLineStyle(line: line, class: cstring(fmt"on on-{line}")))
+        lines.add(MonacoLineStyle(line: line, class: cstring(executionLineClass(line))))
 
   of ViewTargetSource:
     if stop.cLine > 0 and cstring(stop.cPath) == tabInfo.name:
       let mappedLine = targetSourceFormattedLine(tabInfo.name, stop.cLine)
-      lines.add(MonacoLineStyle(line: mappedLine, class: cstring(fmt"on on-{mappedLine}")))
+      lines.add(MonacoLineStyle(line: mappedLine, class: cstring(executionLineClass(mappedLine))))
 
   of ViewInstructions:
     if self.data.trace.lang in {LangC, LangCpp, LangRust, LangGo} and cstring(stop.asmName) == self.name or
        self.data.trace.lang == LangNim and cstring(stop.cAsmName) == self.name:
       var position = self.position()
       if position != NO_POSITION:
-        lines.add(MonacoLineStyle(line: position, class: cstring(fmt"on on-{position}")))
+        lines.add(MonacoLineStyle(line: position, class: cstring(executionLineClass(position))))
 
   of ViewCalltrace:
       let currentLocationName = cstring(stop.path & ":" & stop.functionName & "-" & stop.key)
       if currentLocationName == self.name:
         if stop.line > 0 and stop.line in stop.functionFirst .. stop.functionLast:
-          lines.add(MonacoLineStyle(line: stop.line - stop.functionFirst + 1, class: cstring"on"))
+          lines.add(MonacoLineStyle(line: stop.line - stop.functionFirst + 1, class: cstring(ExecutionLineCallClass)))
 
   else:
     discard

@@ -18,6 +18,7 @@ from ./editor_points import gutterMarkFor, breakpointsInFile, EditorMark, emNone
 import ./presented_value
 from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
 import ./editor_surface
+import ../view_vocabulary/editor_replay_classes
 import ../viewmodel/input/element_operations
 from ../lib/monaco_appearance import editorGutterLineHtml
 import ../viewmodel/store/replay_data_store
@@ -1253,16 +1254,7 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
     seen.add realLine
     let line = realLine - firstLine + 1
     let traced = self.traces.hasKey(realLine)
-    let class: cstring =
-      case gutterMarkFor($self.path, realLine)
-      of emBreakpoint:
-        if traced: cstring"gutter-glyph-breakpoint-tracepoint"
-        else: cstring"gutter-glyph-breakpoint"
-      of emBreakpointTracepoint: cstring"gutter-glyph-breakpoint-tracepoint"
-      of emBreakpointDisabled: cstring"gutter-glyph-breakpoint-disabled"
-      of emTracepoint: cstring"gutter-glyph-tracepoint"
-      of emNone:
-        if traced: cstring"gutter-glyph-tracepoint" else: cstring""
+    let class = glyphMarginClassOf(gutterMarkFor($self.path, realLine), traced)
     if class.len > 0:
       # A breakpoint with a condition says so, in the mark and on hover
       # (Breakpoints-And-Tracepoints.md § Conditional breakpoints).
@@ -1270,17 +1262,18 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
       for sp in held:
         if sp.line == realLine and sp.condition.len > 0:
           condition = sp.condition
-      if condition.len > 0 and class != cstring"gutter-glyph-tracepoint":
+      let glyph = conditionalGlyphClass(class, condition)
+      if glyph != class:
         decorations.add(DeltaDecoration(
           `range`: newMonacoRange(line, 1, line, 1),
           options: js{
-            glyphMarginClassName: class & cstring" gutter-glyph-conditional",
-            glyphMarginHoverMessage: js{value: cstring("Breakpoint condition: " & condition)},
+            glyphMarginClassName: cstring(glyph),
+            glyphMarginHoverMessage: js{value: cstring(conditionHover(condition))},
             stickiness: 1}))
       else:
         decorations.add(DeltaDecoration(
           `range`: newMonacoRange(line, 1, line, 1),
-          options: js{glyphMarginClassName: class, stickiness: 1}))
+          options: js{glyphMarginClassName: cstring(class), stickiness: 1}))
   for sp in held:
     mark(sp.line)
   # A `JsAssoc[int, _]`'s keys come back as JavaScript strings.
