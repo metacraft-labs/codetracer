@@ -423,15 +423,23 @@ else:
     ## was built over — a change set applied to the wrong document is the defect
     ## `length` exists to make visible (`LAW-A8`).
     refuseWrongDocument(cs, doc)
-    result = newStringOfCap(cs.newLen)
+    # One allocation and one block copy per section. `result.add doc[a ..< b]`
+    # built each kept run as a temporary string first and copied it twice,
+    # and a keystroke's kept runs are the whole document.
+    result = newString(cs.newLen)
     var pos = 0
+    var at = 0
     for s in cs.sections:
       case s.kind
       of skKeep:
-        result.add doc[pos ..< pos + s.keep]
+        if s.keep > 0:
+          copyMem(addr result[at], unsafeAddr doc[pos], s.keep)
+        at += s.keep
         pos += s.keep
       of skReplace:
-        result.add s.insert
+        if s.insert.len > 0:
+          copyMem(addr result[at], unsafeAddr s.insert[0], s.insert.len)
+        at += s.insert.len
         pos += s.delete
 
 proc invert*(cs: ChangeSet; doc: string): ChangeSet =

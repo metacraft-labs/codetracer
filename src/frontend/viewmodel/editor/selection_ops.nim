@@ -102,7 +102,9 @@ type
     ## every boundary of the document cost a pass over the whole document per
     ## keystroke to keep (millions of entries at 200,000 lines); `boundaries`
     ## still answers the whole table, for a law that quantifies over it.
-    doc*: string
+    text*: SharedText
+      ## The document, by reference (`text_store.SharedText`); read it as
+      ## `doc`.
     store*: TextStore
     policy*: ColumnPolicy
     inserted*: string     ## what `opInsertText` puts in
@@ -140,9 +142,18 @@ proc clusterBoundariesOf*(s: string): seq[int] =
     if c.stop > result[^1]: result.add c.stop
   if result[^1] != s.len: result.add s.len
 
+when defined(js):
+  func doc*(c: OpCtx): string {.importjs: "#.text.text".}
+    ## The document: the handle's bytes, not a copy (the JS backend copies a
+    ## string into a routine's result).
+else:
+  func doc*(c: OpCtx): lent string = c.text.text
+    ## The document: the handle's bytes, not a copy.
+
 proc initOpCtx*(doc: string; policy = DefaultColumnPolicy;
                 inserted = "X"): OpCtx =
-  OpCtx(doc: doc, store: toTextStore(doc), policy: policy, inserted: inserted)
+  OpCtx(text: sharedText(doc), store: toTextStore(doc), policy: policy,
+        inserted: inserted)
 
 # ---------------------------------------------------------------------------
 # Cluster boundaries, answered locally

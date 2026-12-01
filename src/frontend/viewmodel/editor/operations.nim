@@ -224,7 +224,7 @@ type
   DerivedDocument = object
     ## What `initOpEnv` derives from a document and its settings alone —
     ## shared, never mutated once built (see `lastDerived`).
-    doc: string
+    text: SharedText
     settings: WrapSettings
     ctx: OpCtx
     display: DisplayCtx
@@ -609,7 +609,7 @@ type
   CommitHint = ref object
     ## The last edit `commitChange` made: the document it read, the one it
     ## installed, and the change set between them.
-    before, after: string
+    before, after: SharedText
     cs: ChangeSet
 
 var lastCommit: CommitHint
@@ -638,18 +638,19 @@ var derivationSpanBytes* = 0
   ## holds a keystroke's derivation to — the span of the edit, not the
   ## length of the document.
 
-proc fullDerivation(doc: string; settings: WrapSettings): ref DerivedDocument =
+proc fullDerivation(text: SharedText; settings: WrapSettings):
+                   ref DerivedDocument =
   ## Everything, from the text. The line index is computed ONCE and shared by
   ## both contexts — `initOpCtx` and `initDisplayCtx` each computed it,
   ## identically.
-  derivationSpanBytes = doc.len
-  let store = toTextStore(doc)
+  derivationSpanBytes = text.text.len
+  let store = toTextStore(text.text)
   (ref DerivedDocument)(
-    doc: shared(doc), settings: settings,
-    ctx: OpCtx(doc: shared(doc), store: shared(store),
+    text: text, settings: settings,
+    ctx: OpCtx(text: text, store: shared(store),
                policy: settings.policy, inserted: "X"),
-    display: DisplayCtx(doc: shared(doc), store: shared(store),
-                        cache: initWrapCache(doc, settings),
+    display: DisplayCtx(text: text, store: shared(store),
+                        cache: initWrapCache(text.text, settings),
                         settings: settings))
 
 func isContinuationByte(c: char): bool {.inline.} =
@@ -677,12 +678,24 @@ proc editBetween(a, b: string): tuple[prefix, suffix: int] =
   ## onto code point starts (`onCodePoints`).
   let m = min(a.len, b.len)
   var p = 0
-  while p < m and a[p] == b[p]: inc p
   var q = 0
+  when not defined(js):
+    # Whole blocks first, with `equalMem` (memcmp): the byte loops below then
+    # finish inside the first block that differs. A keystroke's two
+    # documents share everything but the edit, so the scan is all but the
+    # whole document; at 1,000,000 lines it was a tenth of the keystroke.
+    const Block = 4096
+    while p + Block <= m and equalMem(unsafeAddr a[p], unsafeAddr b[p], Block):
+      p += Block
+    while q + Block <= m - p and
+          equalMem(unsafeAddr a[a.len - q - Block],
+                   unsafeAddr b[b.len - q - Block], Block):
+      q += Block
+  while p < m and a[p] == b[p]: inc p
   while q < m - p and a[a.len - 1 - q] == b[b.len - 1 - q]: inc q
   onCodePoints(a, b, p, q)
 
-proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
+proc incrementalDerivation(prev: ref DerivedDocument; text: SharedText;
                            hint: CommitHint = nil): ref DerivedDocument =
   ## `prev`'s document moved onto `doc` by the edit between them, touching
   ## only what the edit touched: the line index is the previous one with the
@@ -693,7 +706,8 @@ proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
   ## answered from the bytes around a position (`selection_ops`). Nothing
   ## here is proportional to the document but the scan for the edit itself.
   ## `test_op_env_memo.nim` holds the whole of this to `fullDerivation`.
-  let old = shared(prev.doc)
+  let old = shared(prev.text.text)
+  let doc = shared(text.text)
   var (p, q) = (0, 0)
   if hint.isNil:
     (p, q) = editBetween(old, doc)
@@ -719,7 +733,7 @@ proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
       refused = true
       WrapCache())
   if refused:
-    return fullDerivation(doc, prev.settings)
+    return fullDerivation(text, prev.settings)
   var store = prev.ctx.store
   try:
     store.replaceRange(store.posOf(p), store.posOf(old.len - q), inserted)
@@ -728,27 +742,35 @@ proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
     # document that is not valid UTF-8 has: index it whole.
     store = toTextStore(doc)
   (ref DerivedDocument)(
-    doc: shared(doc), settings: prev.settings,
-    ctx: OpCtx(doc: shared(doc), store: shared(store),
+    text: text, settings: prev.settings,
+    ctx: OpCtx(text: text, store: shared(store),
                policy: prev.settings.policy, inserted: "X"),
-    display: DisplayCtx(doc: shared(doc), store: shared(store),
+    display: DisplayCtx(text: text, store: shared(store),
                         cache: shared(cache), settings: prev.settings))
 
-when defined(js):
-  func sameArray(a, b: string): bool {.importjs: "(# === #)".}
-else:
-  func sameArray(a, b: string): bool = false
-
-proc derivedFor(doc: string; settings: WrapSettings): ref DerivedDocument =
+proc derivedFor(text: SharedText; settings: WrapSettings): ref DerivedDocument =
+  ## The memo, asked by HANDLE. The same handle is the same document (a
+  ## handle is never written); the handle the last commit installed, asked
+  ## right after the memo derived the one it replaced, moves by that
+  ## commit's change set; anything else is compared by content and, when it
+  ## differs, spliced from the edit between the two.
   if lastDerived.isNil or lastDerived.settings != settings:
-    lastDerived = fullDerivation(doc, settings)
-  elif not sameArray(lastDerived.doc, doc):
-    if not lastCommit.isNil and sameArray(lastDerived.doc, lastCommit.before) and
-       sameArray(doc, lastCommit.after):
-      lastDerived = incrementalDerivation(lastDerived, doc, lastCommit)
-    elif lastDerived.doc != doc:
-      lastDerived = incrementalDerivation(lastDerived, doc)
+    lastDerived = fullDerivation(text, settings)
+  elif lastDerived.text != text:
+    if not lastCommit.isNil and lastDerived.text == lastCommit.before and
+       text == lastCommit.after:
+      lastDerived = incrementalDerivation(lastDerived, text, lastCommit)
+    elif lastDerived.text.text != text.text:
+      lastDerived = incrementalDerivation(lastDerived, text)
   lastDerived
+
+proc initOpEnv*(text: SharedText; settings: WrapSettings; viewportRows = 20;
+                nowMs: int64 = 0): OpEnv =
+  ## `initOpEnv` over a document handle: the state's own
+  ## (`EditorState.docText`), so the derivation shares its bytes.
+  OpEnv(derived: derivedFor(text, settings),
+        settings: settings, viewportRows: max(1, viewportRows),
+        nowMs: nowMs)
 
 proc initOpEnv*(doc: string; settings: WrapSettings; viewportRows = 20;
                 nowMs: int64 = 0): OpEnv =
@@ -758,7 +780,7 @@ proc initOpEnv*(doc: string; settings: WrapSettings; viewportRows = 20;
   ## whether it reads the wrap column, and a timing signal is a side channel a
   ## suite can accidentally assert through. Both come from `lastDerived`,
   ## which is what keeps a motion from re-deriving an unchanged document.
-  OpEnv(derived: derivedFor(doc, settings),
+  OpEnv(derived: derivedFor(sharedText(doc), settings),
         settings: settings, viewportRows: max(1, viewportRows),
         nowMs: nowMs)
 
@@ -1276,8 +1298,7 @@ proc commitChange*(st: EditorState; cs: ChangeSet;
       result.selection = newSelection.get
     return
   let newDoc = cs.apply(st.doc)
-  if newDoc != st.doc:
-    lastCommit = CommitHint(before: shared(st.doc), after: shared(newDoc), cs: cs)
+  if newDoc.len != st.doc.len or newDoc != st.doc:
     let selBefore = st.selection
     let selAfter = if newSelection.isSome: newSelection.get
                    else: mapSelection(selBefore, cs)
@@ -1288,6 +1309,7 @@ proc commitChange*(st: EditorState; cs: ChangeSet;
       st.doc, selBefore)
     result.mapPositionTables(st, cs)
     result.doc = newDoc
+    lastCommit = CommitHint(before: st.docText, after: result.docText, cs: cs)
   if newSelection.isSome:
     result.selection = newSelection.get
 
@@ -3204,7 +3226,7 @@ proc applyOperationAt*(st: EditorState; index: int; args: OpArgs;
     return refused(st, rrRecursionLimit)
   let op = OperationTable[index]
   let d = VocabularyTable[op.decl]
-  let env = initOpEnv(st.doc, settings, viewportRows, nowMs)
+  let env = initOpEnv(st.docText, settings, viewportRows, nowMs)
 
   var res = case op.category
     of ocMotion:
