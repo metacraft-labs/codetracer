@@ -4078,6 +4078,10 @@ proc adoptWindows*(self: FlowComponent, windows: seq[FlowLayoutWindow]): bool =
       cerror "flow: editorView index out of bounds: " & $ord(editorView) & " views: " & $windows.len
       return false
 
+    # The window's state, kept on the component: `FlowFinished` once the
+    # engine finished computing the window it adopts.
+    self.status = FlowUpdateState(
+      kind: if source.finished: FlowFinished else: FlowLoading)
     if cstring(source.key) != self.key or self.flow.isNil:
       # Full rebuild required when:
       #   * the location key changed (different file/function/loop structure), OR

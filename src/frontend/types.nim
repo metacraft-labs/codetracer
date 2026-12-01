@@ -1588,6 +1588,8 @@ type
     service*: FlowService
     shrinkedLoopColumnMinWidth*: int
     status*: FlowUpdateState
+      ## The last adopted window's state: `FlowFinished` once the engine has
+      ## finished computing it (`adoptWindows`).
     statusDom*: kdom.Node
     statusWidget*: js
     stepNodes*: JsAssoc[int, kdom.Node]

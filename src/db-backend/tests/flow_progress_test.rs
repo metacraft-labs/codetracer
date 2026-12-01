@@ -28,7 +28,7 @@ use db_backend::dap_handler::flow_progress_event;
 use db_backend::db::{Db, DbCall, DbStep, EndOfProgram, MaterializedReplaySession};
 use db_backend::flow_preloader::{FlowPreloader, FlowProgress};
 use db_backend::in_memory_trace_reader::InMemoryTraceReader;
-use db_backend::task::{FlowMode, Location, RRTicks, TraceKind};
+use db_backend::task::{FlowMode, FlowUpdateStateKind, Location, RRTicks, TraceKind};
 use db_backend::trace_reader::TraceReader;
 
 /// A three-line function: the walk visits one step per line.
@@ -204,4 +204,39 @@ fn the_progress_event_names_the_steps_and_the_time() {
     };
     assert_eq!(event.event, "ct/flow-progress");
     assert_eq!(event.body, serde_json::json!({ "stepsWalked": 120, "elapsedMs": 4100 }));
+}
+
+/// A completed walk's update says it is finished, in both of the places a
+/// client can read: `finished` and `status.kind`. `finished` used to stay
+/// `false` on success (only an error set it), so the desktop's flow window
+/// never reported itself finished and a wait on it could only time out.
+#[test]
+fn a_completed_walk_says_it_finished() {
+    let dir = PathBuf::from(format!(
+        "{}/test-traces/flow_finished_{}",
+        env!("CARGO_MANIFEST_DIR"),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let recorded = dir.join("main.py");
+    std::fs::write(&recorded, SOURCE).expect("write source");
+    let reader = build_reader(&dir, &recorded);
+    let path = recorded.display().to_string();
+    let location = Location {
+        path: path.clone(),
+        high_level_path: path,
+        line: ASSIGN_LINE,
+        high_level_line: ASSIGN_LINE,
+        rr_ticks: RRTicks(0),
+        ..Location::default()
+    };
+    let mut flow_preloader = FlowPreloader::new();
+    let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
+    let flow = flow_preloader.load(location, FlowMode::Call, TraceKind::Materialized, &mut replay);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!flow.error, "the walk itself must succeed: {}", flow.error_message);
+    assert!(!flow.view_updates.is_empty(), "the walk produced a window");
+    assert!(flow.finished, "a completed walk's update must say finished");
+    assert_eq!(flow.status.kind, FlowUpdateStateKind::FlowFinished);
 }

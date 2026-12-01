@@ -404,6 +404,19 @@ proc loadStop*(l: StopLoader; sameStopReport = false) =
     of spDiffFlow: l.loadDiffFlow(key)
     of spLowLevelCode: l.loadLowLevelCode(key)
 
+proc paneSettled*(l: StopLoader; pane: StopPane): bool =
+  ## Whether `pane` holds its answer for the stop the store is at NOW: its load
+  ## was issued for this stop and answered (applied, dropped or failed), or
+  ## the stop has nothing to load for it, or the pane is closed. A capture
+  ## waits on this before reading a frame that draws the pane, since a flow
+  ## window can take seconds to arrive after the move.
+  if l.isNil or pane notin l.openPanes.val:
+    return true
+  let key = l.stopKey(pane)
+  if l.sentFor[pane] != key:
+    return false          # not yet issued for this stop
+  key.len == 0 or l.status[pane].val in {plsApplied, plsDropped, plsFailed}
+
 proc reload*(l: StopLoader; pane: StopPane) =
   ## Load `pane` for the current stop even if it was already loaded there —
   ## for a host that knows the answer may have changed without the stop
