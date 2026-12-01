@@ -150,6 +150,9 @@ proc dumpBoxes(path: string) =
   proc walk(n: ZguiNode; depth: int) =
     let tag = elementName(n)
     if tag.len == 0 or tag.startsWith("#"): return # a text node
+    # `charPxOf`'s hidden probe stands for the browser's canvas measure, which
+    # is no element: the DOM arm has nothing to pair it with.
+    if n.getAttribute(CharProbeAttribute).len > 0: return
     let b = borderBox(n)
     var label = ""
     let id = n.getAttribute("id")
