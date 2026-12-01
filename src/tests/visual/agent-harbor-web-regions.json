@@ -22049,6 +22049,314 @@
         }
       }
     },
+    "agent-harbor-inbox-prev-wrap-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 860
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "rows": {
+          "x": 4,
+          "y": 108,
+          "w": 416,
+          "h": 792
+        },
+        "inbox-stepper": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 35
+        },
+        "inbox-row-first": {
+          "x": 4,
+          "y": 108,
+          "w": 415,
+          "h": 72,
+          "index": 0
+        },
+        "inbox-row-last": {
+          "x": 4,
+          "y": 396,
+          "w": 415,
+          "h": 74,
+          "index": 4
+        },
+        "inbox-current-row": {
+          "x": 4,
+          "y": 396,
+          "w": 415,
+          "h": 74,
+          "fill": "#333333"
+        },
+        "item-page": {
+          "x": 420,
+          "y": 134,
+          "w": 1016,
+          "h": 344
+        },
+        "item-head": {
+          "x": 544,
+          "y": 142,
+          "w": 768,
+          "h": 24
+        },
+        "priority-menu": {
+          "x": 1245.578125,
+          "y": 142,
+          "w": 66.421875,
+          "h": 24
+        }
+      }
+    },
+    "agent-harbor-inbox-prev-wrap-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 860
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 1432,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 1432,
+          "h": 33
+        },
+        "rows": {
+          "x": 4,
+          "y": 108,
+          "w": 416,
+          "h": 792
+        },
+        "inbox-stepper": {
+          "x": 4,
+          "y": 73,
+          "w": 1432,
+          "h": 35
+        },
+        "inbox-row-first": {
+          "x": 4,
+          "y": 108,
+          "w": 415,
+          "h": 72,
+          "index": 0
+        },
+        "inbox-row-last": {
+          "x": 4,
+          "y": 396,
+          "w": 415,
+          "h": 74,
+          "index": 4
+        },
+        "inbox-current-row": {
+          "x": 4,
+          "y": 396,
+          "w": 415,
+          "h": 74,
+          "fill": "#c8c2b5"
+        },
+        "item-page": {
+          "x": 420,
+          "y": 134,
+          "w": 1016,
+          "h": 344
+        },
+        "item-head": {
+          "x": 544,
+          "y": 142,
+          "w": 768,
+          "h": 24
+        },
+        "priority-menu": {
+          "x": 1245.578125,
+          "y": 142,
+          "w": 66.421875,
+          "h": 24
+        }
+      }
+    },
+    "agent-harbor-inbox-prev-wrap-sidebar-dark": {
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 860
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "rows": {
+          "x": 4,
+          "y": 134,
+          "w": 352,
+          "h": 434
+        },
+        "inbox-stepper": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 35
+        },
+        "inbox-row-first": {
+          "x": 4,
+          "y": 134,
+          "w": 352,
+          "h": 108,
+          "index": 0
+        },
+        "inbox-row-last": {
+          "x": 4,
+          "y": 494,
+          "w": 352,
+          "h": 74,
+          "index": 4
+        },
+        "inbox-current-row": {
+          "x": 4,
+          "y": 494,
+          "w": 352,
+          "h": 74,
+          "fill": "#333333"
+        },
+        "item-page": {
+          "x": 4,
+          "y": 594,
+          "w": 352,
+          "h": 368
+        },
+        "item-head": {
+          "x": 12,
+          "y": 602,
+          "w": 336,
+          "h": 24
+        },
+        "priority-menu": {
+          "x": 281.578125,
+          "y": 602,
+          "w": 66.421875,
+          "h": 24
+        }
+      }
+    },
+    "agent-harbor-inbox-prev-wrap-sidebar-light": {
+      "viewport": {
+        "width": 360,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 860
+        },
+        "frame-header": {
+          "x": 4,
+          "y": 0,
+          "w": 352,
+          "h": 32
+        },
+        "head": {
+          "x": 4,
+          "y": 40,
+          "w": 352,
+          "h": 59
+        },
+        "rows": {
+          "x": 4,
+          "y": 134,
+          "w": 352,
+          "h": 434
+        },
+        "inbox-stepper": {
+          "x": 4,
+          "y": 99,
+          "w": 352,
+          "h": 35
+        },
+        "inbox-row-first": {
+          "x": 4,
+          "y": 134,
+          "w": 352,
+          "h": 108,
+          "index": 0
+        },
+        "inbox-row-last": {
+          "x": 4,
+          "y": 494,
+          "w": 352,
+          "h": 74,
+          "index": 4
+        },
+        "inbox-current-row": {
+          "x": 4,
+          "y": 494,
+          "w": 352,
+          "h": 74,
+          "fill": "#c8c2b5"
+        },
+        "item-page": {
+          "x": 4,
+          "y": 594,
+          "w": 352,
+          "h": 368
+        },
+        "item-head": {
+          "x": 12,
+          "y": 602,
+          "w": 336,
+          "h": 24
+        },
+        "priority-menu": {
+          "x": 281.578125,
+          "y": 602,
+          "w": 66.421875,
+          "h": 24
+        }
+      }
+    },
     "agent-harbor-inbox-question-confirmation-laptop-dark": {
       "viewport": {
         "width": 1440,
