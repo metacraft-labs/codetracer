@@ -1301,11 +1301,11 @@
     "codetracer-native-backend": {
       "flake": false,
       "locked": {
-        "lastModified": 1795957794,
-        "narHash": "sha256-Mhx+QLvmPB89DIIv+sfmwFr3XGGjrK5ymIz53uIGHDg=",
+        "lastModified": 1796095163,
+        "narHash": "sha256-XUaeWxnTDdy3oE3knlb/jdYL2eySrDjv+C6CQ/ldZPk=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-backend",
-        "rev": "7411b00bc0dff57b359e60bce9d71e03df83d815",
+        "rev": "70b217a64f7b35eeea69fd16a2ffedfa1775b4a8",
         "type": "github"
       },
       "original": {
@@ -1557,11 +1557,11 @@
         "standard-hooks-src": "standard-hooks-src"
       },
       "locked": {
-        "lastModified": 1794992562,
-        "narHash": "sha256-pRsdnbkAQxaxdukDnjquIgXoIP0OSnV7s/pSKOWuMWc=",
+        "lastModified": 1796066921,
+        "narHash": "sha256-H65lsMLqS+naERRkUdXfFXVDyABwg8CKnKvaI8BqCY0=",
         "owner": "metacraft-labs",
         "repo": "codetracer-trace-format-nim",
-        "rev": "3e50ca3f2bf6316e8f764952a84078cf59b11023",
+        "rev": "3baa6ff303a2aafbe490563e58eb659ba52576e2",
         "type": "github"
       },
       "original": {
@@ -7699,7 +7699,9 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "spectrum": "spectrum_2"
+        "spectrum": [
+          "codetracer-trace-format-nim"
+        ]
       },
       "locked": {
         "lastModified": 1773018425,
@@ -7722,7 +7724,7 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "spectrum": "spectrum_3"
+        "spectrum": "spectrum_2"
       },
       "locked": {
         "lastModified": 1778369133,
@@ -7747,7 +7749,7 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "spectrum": "spectrum_4"
+        "spectrum": "spectrum_3"
       },
       "locked": {
         "lastModified": 1776340739,
@@ -14667,22 +14669,6 @@
       }
     },
     "spectrum_3": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1772189877,
-        "narHash": "sha256-i1p90Rgssb//aNiTDFq46ZG/fk3LmyRLChtp/9lddyA=",
-        "ref": "refs/heads/main",
-        "rev": "fe39e122d898f66e89ffa17d4f4209989ccb5358",
-        "revCount": 1255,
-        "type": "git",
-        "url": "https://spectrum-os.org/git/spectrum"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://spectrum-os.org/git/spectrum"
-      }
-    },
-    "spectrum_4": {
       "flake": false,
       "locked": {
         "lastModified": 1772189877,

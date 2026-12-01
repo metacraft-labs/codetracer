@@ -389,8 +389,10 @@ ARMS = [
         "    CellArea(col: inner.col, row: inner.row,\n",
         T_REVEAL,
         "a pane revealed from the bottom strip is drawn against the top"),
+    # RV2 and TC1 RE-AIMED 2026-12-01: paintPane answers the editor's caret
+    # (`discard`), and the Edit-mode toolbar's press follows the controls'.
     Arm("RV2", SHELL,
-        "  paintPane(g, region, model, a)\n",
+        "  discard paintPane(g, region, model, a)\n",
         "  discard (region, a)\n",
         T_REVEAL,
         "the reveal overlay is an empty box, not the pane itself"),
@@ -456,9 +458,9 @@ ARMS = [
     Arm("TC1", RUNTIME,
         "      rt.runOperation(EditingResolution(kind: erOperation, operation: name,\n"
         "                                        argument: arg), 0, outcome)\n"
-        "  of thOmnibar:",
+        "  of thEditCommand:",
         "      discard (name, arg)\n"
-        "  of thOmnibar:",
+        "  of thEditCommand:",
         P_CLICK,
         "a click on an enabled control does nothing"),
     # TF1 RE-AIMED 2026-10-27: PLAT-71 (`4ea31ecc4`) also holds a hover-only

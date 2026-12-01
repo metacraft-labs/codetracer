@@ -206,8 +206,11 @@ ARMS = [
               "      discard value")],
      [browser("caseFindAndReplace")],
      "find: typing into the field does not search"),
-    ("R12", [(EDITOR, "    edits.add Edit(fromPos: m.a, toPos: m.b, insert: replacement)",
-              "    discard m")],
+    # Re-aimed 2026-12-01: Replace All moved into the shared session
+    # (`find_vm.replaceAll`, codetracer ceb66876e); the desktop's arm now drops
+    # the session's answer, so nothing is replaced, as the arm did before.
+    ("R12", [(EDITOR, "    n = ed.find.replaceAll(d, int64(nowMs()))",
+              "    n = 0")],
      [browser("caseFindAndReplace")],
      "replace: Replace All replaces nothing"),
     ("R13", [(EDITOR, "  ed.setScroll(ed.scrollTop + int(dy), ed.scrollLeft + int(dx))",

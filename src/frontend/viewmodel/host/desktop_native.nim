@@ -44,6 +44,7 @@ import ../platform/shell
 import ../platform/platform
 import ./native_vcs
 import ../../../ct_test/certificate_store_roots_native
+import ../../../common/config_file_write
 
 # ---------------------------------------------------------------------------
 # Filesystem
@@ -414,23 +415,23 @@ proc desktopSettings(profile: PlatformProfile): SettingsFacade =
 
   result.set = proc(scope: SettingsScope; key,
                     value: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    try:
-      createDir(scopeDir(scope))
-      writeFile(keyPath(scope, key), value)
+    # Through `config_file_write`: a setting under the user's configuration
+    # directory may be a link into their dotfiles, and stays one.
+    let written = writeConfigFile(keyPath(scope, key), value)
+    if written.ok:
       resolvedOk()
-    except CatchableError as err:
-      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed", err.msg)
+    else:
+      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed",
+                           written.message)
 
   result.delete = proc(scope: SettingsScope;
                        key: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let path = keyPath(scope, key)
-    if not fileExists(path):
-      return resolvedOk()
-    try:
-      removeFile(path)
+    let removed = removeConfigFile(keyPath(scope, key))
+    if removed.ok:
       resolvedOk()
-    except CatchableError as err:
-      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed", err.msg)
+    else:
+      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed",
+                           removed.message)
 
   result.keys = proc(scope: SettingsScope;
                      prefix: string): PlatformFuture[PlatformOutcome[seq[string]]] =

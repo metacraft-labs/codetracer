@@ -811,9 +811,11 @@ ARMS = [
         "  let shown = model.columns.order\n  for k, col in shown:\n",
         S2_LOGHEAD,
         "the terminal's rows draw every column, hidden ones included"),
+    # EL6 RE-AIMED 2026-12-01: the columns are saved right after they are
+    # set, before they are described.
     Arm("EL6", RUNTIME,
-        "  rt.app.eventLog.columns = c\n  describeColumns(c)\n",
-        "  describeColumns(c)\n",
+        "  rt.app.eventLog.columns = c\n  if not rt.saveEventLogLayout.isNil:\n",
+        "  if not rt.saveEventLogLayout.isNil:\n",
         P2_LOG,
         "`:column-show` reports a change it never makes"),
     # EL7 RE-AIMED 2026-10-17: the GPUI event log is drawn natively by
