@@ -14,7 +14,9 @@
 ##     arm of the ▶'s title;
 ##   * THE CATALOG RULE (`test_catalog_answer`), every arm in the desktop's
 ##     order — no folder, no `Nargo.toml`, a discovery that raised, a catalog
-##     — over real Noir source text (the parser is the `ct test` provider's);
+##     — over real Noir source text (the parser is the `ct test` provider's),
+##     and its Nim arm over real `std/unittest` source text, with the file
+##     rules the hosts walk by;
 ##   * THE NATIVE LIST (`displayRows`): each test, its message's lines under
 ##     it, the failure block, the absence, the empty state, in the desktop's
 ##     order;
@@ -25,7 +27,7 @@
 ##   * the open title's last clause where Shift cannot arm `⏵`.
 ##
 ## NO MOCKS: the ViewModel and the catalog parser run for real. The one
-## stand-in is the `sources` reader handed to `testCatalogAnswer` — a closure
+## stand-in is the `sources` (and `nimSources`) reader handed to `testCatalogAnswer` — a closure
 ## returning source text this suite wrote, which is exactly the argument the
 ## desktop's and the native hosts' filesystem walks pass, so it is the input
 ## the rule is defined over rather than a mock of a collaborator. The walks
@@ -47,7 +49,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 60
+const ExpectedAssertions = 60 + 20
 
 const MainNr = """
 fn main(x: Field, y: pub Field) {
@@ -148,6 +150,75 @@ suite "PLAT-53: the catalog rule, shared by every host":
     ck selectors == @["test_passes", "test_fails"]
     ck crate.catalog.items[0].file == "src/main.nr"
     ck crate.catalog.items[0].range.startLine == 5   # the `#[test]` line
+
+const FrameCodecTest = """
+import std/unittest
+import ../src/framecodec
+
+suite "frame codec":
+  test "decodes a positive delta":
+    check decode(@[1'u8]) == 1
+
+  test "decodes a negative delta":
+    check decode(@[252'u8]) == -4
+
+test "outside any suite":
+  check true
+"""
+
+suite "the catalog rule's Nim arm":
+  test "a Nim project gets the catalog ct test reads; Noir is asked first":
+    var nimRead = 0
+    let nimReader = proc(): seq[NimSourceFile] =
+      inc nimRead
+      @[NimSourceFile(path: "tests/test_framecodec.nim",
+                      content: FrameCodecTest)]
+    let noirReader = proc(): seq[NoirSourceFile] =
+      @[NoirSourceFile(path: "src/main.nr", content: MainNr)]
+    # A folder with neither marker: the absence names both languages, and no
+    # source is read.
+    let neither = testCatalogAnswer("/p", false, noirReader,
+                                    hasNimMarker = false, nimSources = nimReader)
+    ck neither.absence == NoTestProviderText and nimRead == 0
+    # A Nim project: its tests are the items (a suite is not a row), each
+    # parented to its suite, with `ct test`'s selectors (`<suite>::<test>`,
+    # `::<test>` outside any suite).
+    let nim = testCatalogAnswer("/p", false, noirReader,
+                                hasNimMarker = true, nimSources = nimReader)
+    ck nim.hasCatalog and nim.absence == "" and nimRead == 1
+    var selectors: seq[string] = @[]
+    for item in nim.catalog.items:
+      selectors.add item.selector
+    ck selectors == @["frame codec::decodes a positive delta",
+                      "frame codec::decodes a negative delta",
+                      "::outside any suite"]
+    ck nim.catalog.provider.id == "nim-unittest"
+    ck nim.catalog.items[0].parentId.len > 0 and
+       nim.catalog.items[1].parentId == nim.catalog.items[0].parentId
+    ck nim.catalog.items[1].file == "tests/test_framecodec.nim"
+    ck nim.catalog.items[1].range.startLine == 8   # the `test` line
+    ck nim.catalog.items[2].parentId == ""
+    # A folder that is both: the crate wins and the Nim sources are not read.
+    let both = testCatalogAnswer("/p", true, noirReader,
+                                 hasNimMarker = true, nimSources = nimReader)
+    ck both.catalog.provider.id != "nim-unittest" and nimRead == 1
+    # A walk that raises is a sentence, as for Noir.
+    let failed = testCatalogAnswer("/p", false, noirReader, hasNimMarker = true,
+      nimSources = proc(): seq[NimSourceFile] =
+        raise newException(IOError, "disk gone"))
+    ck failed.absence == DiscoveryFailedStem & "disk gone"
+
+  test "the folders and files the hosts read":
+    ck isNimProjectMarker("framecodec.nimble")
+    ck isNimProjectMarker("nim.cfg") and isNimProjectMarker("config.nims")
+    ck not isNimProjectMarker("Nargo.toml")
+    ck isNimTestSourcePath("tests/test_framecodec.nim")
+    ck isNimTestSourcePath("tests/codec/roundtrip.nim")   # anything under tests/
+    ck isNimTestSourcePath("test_top.nim")
+    ck isNimTestSourcePath("codec_test.nim")
+    ck not isNimTestSourcePath("src/framecodec.nim")
+    ck not isNimTestSourcePath("tests/README.md")
+    ck not isNimTestSourcePath("contests/a.nim")   # a folder that only ends in tests
 
 suite "PLAT-53: the native list":
   test "each test, its message lines, the failure block, the absence":

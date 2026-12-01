@@ -165,8 +165,14 @@ proc callInitLayoutSafe(config: GoldenLayoutResolvedConfig,
 proc switchSession*(data: Data, targetIndex: int)
   ## Forward declaration — defined below, called by createNewSession.
 
-proc createNewSession*(data: Data) =
+proc createNewSession*(data: Data; folder: cstring = cstring"") =
   ## Create a new, empty ReplaySession and switch to it.
+  ##
+  ## `folder` is the project folder the new tab belongs to: "" (the "+" tab,
+  ## a trace opened from a dialog) is a session with no project folder; a
+  ## recording opened from a project's Test Results, or a compile-time trace
+  ## made from one of its files, passes that project's folder, so the new
+  ## tab's Test Results list the same project (`ui_js.askForFolderTests`).
   ##
   ## The new session is a blank slate: it has default services, an empty
   ## editor, and inherits the current session's GL layout config so that
@@ -311,6 +317,7 @@ proc createNewSession*(data: Data) =
     inTest: false,
     record: false,
     edit: false,
+    folder: folder,
     name: cstring"",
     frontendSocket: SocketAddressInfo(),
     backendSocket: SocketAddressInfo(),

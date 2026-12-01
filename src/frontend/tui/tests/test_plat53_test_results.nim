@@ -33,6 +33,8 @@
 ##     test pair waits), and hand the recording to the window under the
 ##     project's key at the command's destination; a re-run says it reuses the
 ##     run's tab; a folder with no project runs nothing and says why;
+##   * A NIM PROJECT's `std/unittest` tests listed from its folder (with or
+##     without a `.nimble` file), each at its `test` line;
 ##   * §5 — A RUN KILLED MID-WAY SETTLES: `ct test run` killed with SIGKILL
 ##     (its whole process group) leaves no "running…", says it was ended by a
 ##     signal, and the ▶ is live again; a host with no `ct` refuses with a
@@ -67,7 +69,7 @@ from ../../view_vocabulary/pane_views import testResultsPaneView,
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 191
+const ExpectedAssertions = 191 + 7
 
 var countedAssertions = 0
 
@@ -490,6 +492,45 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     ck rt.app.tests.run.enabled
     src.close()
     removeDir(plain)
+    removeDir(project)
+
+  test "a Nim project lists its std/unittest tests, read from its folder":
+    # A real package on disk: a `.nimble` file, the code under `src/`, and a
+    # test file under `tests/` with a suite of two tests and one outside any
+    # suite. Nothing is built or run: the catalog is the source scan.
+    let project = createTempDir("ct-plat53-nim-", "")
+    writeFile(project / "framecodec.nimble", "srcDir = \"src\"\n")
+    createDir(project / "src")
+    writeFile(project / "src" / "framecodec.nim", "proc decode*(): int = 1\n")
+    createDir(project / "tests")
+    writeFile(project / "tests" / "test_framecodec.nim",
+      "import std/unittest\nimport framecodec\n\n" &
+      "suite \"framecodec\":\n" &
+      "  test \"decodes positive deltas\":\n    check decode() == 1\n\n" &
+      "  test \"reconstructs a mixed batch\":\n    check decode() == 2\n\n" &
+      "test \"standalone\":\n  check true\n")
+    let app = newTuiApp()
+    app.projectRoot = project
+    let rt = newTuiRuntime(app, caps(), Cols, Rows)
+    let src = newTestsSource(
+      projectRoot = proc(): string = app.projectRoot,
+      ctBinary = proc(): string = ctBin,
+      resolveFolder = proc(id: string): string = "",
+      openFolder = proc(testId, recordingId, folder: string;
+                        policy: TraceOpenPolicy): string = "")
+    src.refresh(rt)
+    ck rt.app.tests.headline == "3 tests, not run yet"
+    ck rt.app.tests.rows.len == 3
+    ck rt.app.tests.rows[0].where == "tests/test_framecodec.nim:5"
+    ck rt.app.tests.rows[1].where == "tests/test_framecodec.nim:8"
+    ck rt.app.tests.rows[2].where == "tests/test_framecodec.nim:11"
+    ck rt.app.tests.run.enabled
+    # The same folder without its `.nimble` file is still a Nim project:
+    # `ct test` reads the tests under `tests/` either way.
+    removeFile(project / "framecodec.nimble")
+    src.refresh(rt, force = true)
+    ck rt.app.tests.rows.len == 3
+    src.close()
     removeDir(project)
 
 suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":

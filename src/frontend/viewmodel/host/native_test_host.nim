@@ -44,7 +44,7 @@
 ## a spawn error) — refused, which the desktop host settles at once. There is
 ## no fourth.
 
-import std/[algorithm, monotimes, os, osproc, strutils, times]
+import std/[algorithm, monotimes, os, osproc, sequtils, strutils, times]
 when defined(posix):
   import std/posix
 
@@ -176,11 +176,55 @@ proc noirSourcesUnder*(root: string): seq[NoirSourceFile] =
     except CatchableError:
       discard
 
+proc nimTestPathsUnder*(root: string): seq[string] =
+  ## The Nim test sources `ct test` reads in `root` and under its `tests`
+  ## folder (`isNimTestSourcePath`), by project-relative path with `/`
+  ## separators, sorted — what `index/ns9_panes`' walk finds with node's `fs`.
+  if root.len == 0 or not dirExists(root):
+    return
+  try:
+    for kind, name in walkDir(root, relative = true):
+      if kind in {pcFile, pcLinkToFile} and isNimTestSourcePath(name):
+        result.add name
+    let tests = root / NimTestsDir
+    if dirExists(tests):
+      for path in walkDirRec(tests, yieldFilter = {pcFile, pcLinkToFile}):
+        let rel = relativePath(path, root).replace('\\', '/')
+        if not rel.split('/').anyIt(it.startsWith(".")) and
+            isNimTestSourcePath(rel):
+          result.add rel
+  except CatchableError:
+    discard
+  result.sort(system.cmp)
+
+proc hasNimProject*(root: string): bool =
+  ## A Nim project file in the root (`isNimProjectMarker`), or a Nim test
+  ## source where `ct test` looks for one.
+  if root.len == 0 or not dirExists(root):
+    return false
+  try:
+    for kind, name in walkDir(root, relative = true):
+      if kind in {pcFile, pcLinkToFile} and isNimProjectMarker(name):
+        return true
+  except CatchableError:
+    discard
+  nimTestPathsUnder(root).len > 0
+
+proc nimSourcesUnder*(root: string): seq[NimSourceFile] =
+  ## The Nim test sources, read; an unreadable file is skipped.
+  for rel in nimTestPathsUnder(root):
+    try:
+      result.add NimSourceFile(path: rel, content: readFile(root / rel))
+    except CatchableError:
+      discard
+
 proc catalogAnswerFor*(root: string): TestCatalogAnswer =
   ## The shared rule (`test_catalog_answer`) over the filesystem.
   testCatalogAnswer(root,
     root.len > 0 and fileExists(root / NoirProjectMarker),
-    proc(): seq[NoirSourceFile] = noirSourcesUnder(root))
+    proc(): seq[NoirSourceFile] = noirSourcesUnder(root),
+    hasNimMarker = hasNimProject(root),
+    nimSources = proc(): seq[NimSourceFile] = nimSourcesUnder(root))
 
 proc refreshCatalog*(h: NativeTestHost; force = false): bool =
   ## Read the project's catalog into the pane when the project changed (or

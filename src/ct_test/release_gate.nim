@@ -1217,6 +1217,7 @@ const ProviderGateEntries*: array[38, ProviderGateEntry] = [
     researchDoc: "src/ct_test/framework_research/nim-unittest.md",
     providerTest: "src/ct_test/nim_unittest_provider_test.nim",
     sourceFiles: @["src/ct_test/frameworks/nim_unittest.nim",
+      "src/ct_test/frameworks/nim_test_syntax.nim",
       "src/ct_test/nim_lexer.nim"]),
   ProviderGateEntry(providerId: "noir-nargo",
     fixturePath: "src/ct_test/fixtures/noir_nargo_project",

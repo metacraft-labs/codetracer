@@ -103,7 +103,9 @@ proc sendNimTrace*(data: Data; vm: NimTracingVM) {.async.} =
   # sources of the file the request was made in), then starts its replay.
   let placed = traceOpenRequestOf(tracePath)
   if placed.policy == topNewTab:
-    createNewSession(data)
+    # The trace is of a file in this tab's project: the new tab keeps the
+    # project folder (its Test Results list the same tests).
+    createNewSession(data, folder = data.startOptions.folder)
   data.ipc.send(cstring"CODETRACER::load-nim-trace-file",
                 js{tracePath: cstring(placed.tracePath),
                    sourcePath: cstring(request.path)})

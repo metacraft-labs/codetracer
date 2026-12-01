@@ -122,6 +122,7 @@ from ../../ct_test/frameworks/noir_test_syntax import
 from ../../common/noir_constraints import
   ConstraintReport, parseNargoInfoJson, absentReport
 from ../../ct_test/contracts import toJson
+from ../viewmodel/viewmodels/test_catalog_answer import TestsOnlyAsk
 
 when defined(js):
   # THE LOCATION IS READ ONCE, IN ONE PLACE, and that place is
@@ -722,11 +723,13 @@ proc installTemplatePaneHost*() =
   ## about, and it says so on the pane rather than only here.
   data.ipc.respond(cstring"CODETRACER::ns9-panes",
     proc(sender: js, payload: JsObject) =
-      # A tab holding a recording asks about the circuit alone
-      # (`index/ns9_panes.onNs9Panes`).
-      let onlyConstraints =
-        not payload.isNil and not payload["only"].isUndefined and
-        not payload["only"].isNull
+      # A tab holding a recording asks about the circuit alone, or about the
+      # folder's tests alone (`index/ns9_panes.onNs9Panes`).
+      let onlyWord =
+        if payload.isNil or payload["only"].isUndefined or
+           payload["only"].isNull: ""
+        else: $payload["only"].to(cstring)
+      let onlyConstraints = onlyWord.len > 0 and onlyWord != TestsOnlyAsk
       if not onlyConstraints:
         data.ipc.deliver(cstring"CODETRACER::ns9-panes-catalog", js{
           catalog: cstring(pretty(templateTestCatalog(currentProject()).toJson())),
@@ -737,6 +740,8 @@ proc installTemplatePaneHost*() =
           # The asking tab, echoed (`ui_js.ns9PanesTarget`).
           tab: (if payload.isNil: jsUndefined else: payload["tab"])
         })
+      if onlyWord == TestsOnlyAsk:
+        return
       # ALL THREE FIELDS NOW COME FROM ONE PROJECT. Two of them used to be
       # module constants while `absence` was derived from `currentProject()`,
       # so a template without counts produced an absence string sitting beside

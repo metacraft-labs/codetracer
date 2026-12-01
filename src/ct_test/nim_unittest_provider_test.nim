@@ -518,6 +518,40 @@ suite "ct-test Nim unittest detection diagnostics":
     check "and 8 more" in messages
     check "mod19" notin messages
 
+suite "the pane's Nim catalog is the provider's":
+  # `nimCatalogFromSources` (the Test Results pane's reading, over source text
+  # a host read) and `nimUnittestFileCatalog` (`ct test`'s, over the
+  # filesystem) share one scan. A test must carry the same id, selector,
+  # parent, range and tags in both, or a verdict `ct test run` reports could
+  # not find its row in the pane.
+  test "every test of every fixture file, field for field":
+    var sources: seq[NimSourceFile] = @[]
+    var expected: seq[TestItem] = @[]
+    for file in [sampleFile(), moreFile(),
+                 fixtureRoot() / "tests/test_lexical_edge_cases.nim"]:
+      sources.add NimSourceFile(
+        path: relativePath(file, fixtureRoot()).replace('\\', '/'),
+        content: readFile(file))
+      for item in nimUnittestFileCatalog(fixtureRoot(), file).value.items:
+        if item.kind == tikCase:
+          expected.add item
+    let pane = nimCatalogFromSources(sources)
+    check expected.len > 3
+    check pane.items.len == expected.len
+    for i in 0 ..< min(pane.items.len, expected.len):
+      check pane.items[i].id == expected[i].id
+      check pane.items[i].selector == expected[i].selector
+      check pane.items[i].parentId == expected[i].parentId
+      check pane.items[i].range == expected[i].range
+      check pane.items[i].tags == expected[i].tags
+      check pane.items[i].kind == tikCase
+    check pane.provider.id == "nim-unittest"
+
+  test "a file that imports no unittest flavour contributes nothing":
+    let pane = nimCatalogFromSources(@[NimSourceFile(path: "tests/helper.nim",
+      content: "proc helper*(): int = 1\ntest \"not a test\":\n  discard\n")])
+    check pane.items.len == 0
+
 suite "ct-test CLI surface":
   test "the usage string documents the scoping escape hatch":
     ## `--scope`/`--unscoped` change which files discovery is even allowed to

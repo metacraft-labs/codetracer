@@ -20,26 +20,33 @@
 ## a second front-end could only have copied it.
 ##
 ## The ORDER of the arms is the desktop's, and it is the order a user can act
-## on: no folder at all, a folder that is not a Noir crate, a crate whose
-## discovery failed, a catalog.
+## on: no folder at all, a Noir crate (its catalog, or why discovery failed),
+## a Nim project (the same), and a folder that is neither.
 ##
 ## Pure; C and JavaScript backends.
 
 import ../../../ct_test/contracts
 import ../../../ct_test/frameworks/noir_test_syntax
+import ../../../ct_test/frameworks/nim_test_syntax
 from ./no_project_folder import NoProjectFolderText
 
-export contracts, NoirSourceFile, NoirProjectMarker
+export contracts, NoirSourceFile, NoirProjectMarker, NimSourceFile,
+  isNimProjectMarker, isNimTestSourcePath, NimTestsDir
 
 const
   NoTestProviderText* =
-    "This project has no " & NoirProjectMarker & ", so CodeTracer has no " &
-    "test provider for it yet. Noir is the first language wired into this " &
-    "pane; the `ct test` framework already has providers for many more."
-    ## A folder that is not a Noir crate. Not an error: a statement about
-    ## which languages this pane has a provider for.
+    "This project has no " & NoirProjectMarker & " and no Nim tests, so " &
+    "CodeTracer has no test provider for it yet. Noir and Nim are wired into " &
+    "this pane; the `ct test` framework already has providers for many more."
+    ## A folder that is neither a Noir crate nor a Nim project. Not an
+    ## error: a statement about which languages this pane has a provider for.
+  TestsOnlyAsk* = "tests"
+    ## `CODETRACER::ns9-panes`' `only` for a tab that holds a recording made
+    ## in a project folder: it asks for the folder's tests and nothing about
+    ## the circuit, whose numbers in that tab are the recording's
+    ## (`constraints_answer.ConstraintsOnlyAsk` is the other half).
   DiscoveryFailedStem* = "Test discovery failed for this project: "
-    ## A crate whose sources could not be read into a catalog; the reason
+    ## A project whose sources could not be read into a catalog; the reason
     ## follows.
 
 type
@@ -55,17 +62,34 @@ type
     ## project-relative path with `/` separators. The host's walk; called only
     ## once the folder is known to be a crate.
 
+  NimSourcesReader* = proc(): seq[NimSourceFile]
+    ## Every readable Nim test source (`isNimTestSourcePath`) the host found
+    ## in the project's root and under its `tests` folder, named by its
+    ## project-relative path with `/` separators. Called only once the folder
+    ## is known to be a Nim project.
+
 proc testCatalogAnswer*(folder: string; hasMarker: bool;
-                        sources: NoirSourcesReader): TestCatalogAnswer =
-  ## The answer for `folder` (`hasMarker`: whether `<folder>/Nargo.toml`
-  ## exists).
+                        sources: NoirSourcesReader;
+                        hasNimMarker = false;
+                        nimSources: NimSourcesReader = nil): TestCatalogAnswer =
+  ## The answer for `folder`. `hasMarker`: whether `<folder>/Nargo.toml`
+  ## exists; `hasNimMarker`: whether the folder's root holds a Nim project
+  ## file (`isNimProjectMarker`) or a Nim test source. A Noir crate wins: a
+  ## folder that is both is answered as the crate it says it is.
   if folder.len == 0:
     return TestCatalogAnswer(absence: NoProjectFolderText)
-  if not hasMarker:
-    return TestCatalogAnswer(absence: NoTestProviderText)
-  try:
-    result = TestCatalogAnswer(hasCatalog: true,
+  if hasMarker:
+    try:
+      return TestCatalogAnswer(hasCatalog: true,
                                catalog: noirCatalogFromSources(sources()))
-  except CatchableError:
-    result = TestCatalogAnswer(absence: DiscoveryFailedStem &
+    except CatchableError:
+      return TestCatalogAnswer(absence: DiscoveryFailedStem &
                                         getCurrentExceptionMsg())
+  if hasNimMarker and not nimSources.isNil:
+    try:
+      return TestCatalogAnswer(hasCatalog: true,
+                               catalog: nimCatalogFromSources(nimSources()))
+    except CatchableError:
+      return TestCatalogAnswer(absence: DiscoveryFailedStem &
+                                        getCurrentExceptionMsg())
+  TestCatalogAnswer(absence: NoTestProviderText)

@@ -32,7 +32,7 @@
 ## is the PRODUCER, and a project with no `Nargo.toml` gets a stated absence
 ## rather than a pane that spins.
 
-import std/[asyncjs, json, jsffi, os, strutils]
+import std/[algorithm, asyncjs, json, jsffi, os, strutils]
 
 import electron_vars
 import ../lib/[jslib, electron_lib]
@@ -138,6 +138,72 @@ proc nodeReadText(path: cstring): cstring {.importjs: """
   })(#)""".}
   ## The text of `path`, "" when it cannot be read.
 
+proc nodeRootFileNames(root: cstring): seq[cstring] {.importjs: """
+  (function (root) {
+    try {
+      return require('fs').readdirSync(root, { withFileTypes: true })
+        .filter((e) => !e.isDirectory()).map((e) => e.name);
+    } catch (e) { return []; }
+  })(#)""".}
+  ## The names of the files (not folders) directly in `root`.
+
+proc nodeNimFilesUnder(root, dir: cstring): seq[cstring] {.importjs: """
+  (function (root, dir) {
+    const out = [];
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      const walk = (d) => {
+        let entries = [];
+        try { entries = fs.readdirSync(d, { withFileTypes: true }); }
+        catch (e) { return; }
+        for (const entry of entries) {
+          if (entry.name.startsWith('.')) continue;
+          const full = path.join(d, entry.name);
+          if (entry.isDirectory()) { walk(full); continue; }
+          if (entry.name.endsWith('.nim')) {
+            out.push(path.relative(root, full).split(path.sep).join('/'));
+          }
+        }
+      };
+      walk(path.join(root, dir));
+    } catch (e) {}
+    return out;
+  })(#, #)""".}
+  ## Every `.nim` under `<root>/<dir>`, by its `/`-separated path relative to
+  ## `root`.
+
+proc nimTestPathsUnder(projectRoot: string): seq[string] =
+  ## The Nim test sources `ct test` reads in the project's root and under its
+  ## `tests` folder (`isNimTestSourcePath`), sorted.
+  for name in nodeRootFileNames(cstring(projectRoot)):
+    if isNimTestSourcePath($name):
+      result.add $name
+  for rel in nodeNimFilesUnder(cstring(projectRoot), cstring(NimTestsDir)):
+    if isNimTestSourcePath($rel):
+      result.add $rel
+  result.sort()
+
+proc hasNimProject(projectRoot: string): bool =
+  ## A Nim project file in the root (`isNimProjectMarker`), or a Nim test
+  ## source where `ct test` looks for one.
+  if projectRoot.len == 0:
+    return false
+  for name in nodeRootFileNames(cstring(projectRoot)):
+    if isNimProjectMarker($name):
+      return true
+  nimTestPathsUnder(projectRoot).len > 0
+
+proc nimSourcesUnder(projectRoot: string): seq[NimSourceFile] =
+  ## The Nim test sources, read with node's `fs`; which declarations are
+  ## tests is `nimCatalogFromSources`'s, shared with `ct test`. An unreadable
+  ## file is skipped, as for Noir.
+  for rel in nimTestPathsUnder(projectRoot):
+    let text = nodeReadText(cstring(projectRoot & "/" & rel))
+    if text.len > 0:
+      result.add NimSourceFile(path: rel, content: $text)
+
+
 proc nodeNargoInfo(projectRoot: cstring; args: JsObject): JsObject {.importjs: """
   (function (root, args) {
     try {
@@ -200,10 +266,18 @@ proc onNs9Panes*(sender: js, response: jsobject(folder=cstring)) =
   ## A tab holding a recording asks only about the circuit (`only:
   ## "constraints"`, `ui/constraints.askToMeasure`), the first time it shows the
   ## pane: it is not a test session, and its Test Results must not change.
+  ## A tab holding a recording made in a project folder asks only about the
+  ## tests (`only: "tests"`, `ui_js.askForFolderTests`), so its Test Results
+  ## list the folder's tests while its Constraints stay the recording's.
   let folder = $response.folder
   let onlyField = response.toJs["only"]
-  let onlyConstraints = not onlyField.isUndefined and not onlyField.isNull and
-                        $onlyField.to(cstring) == ConstraintsOnlyAsk
+  let onlyWord =
+    if onlyField.isUndefined or onlyField.isNull: ""
+    else: $onlyField.to(cstring)
+  let onlyConstraints = onlyWord == ConstraintsOnlyAsk
+  # A recording's tab in a project folder asks for the folder's tests alone
+  # (`TestsOnlyAsk`): its Constraints pane is about the recording.
+  let onlyTests = onlyWord == TestsOnlyAsk
 
   # `tab` is the asking renderer tab, echoed on both answers so each reaches
   # that tab's panes (`ui_js.ns9PanesTarget`); undefined from a sender that
@@ -216,7 +290,9 @@ proc onNs9Panes*(sender: js, response: jsobject(folder=cstring)) =
     # says whether the marker exists and reads the sources, with node's `fs`.
     let answer = testCatalogAnswer(folder,
       folder.len > 0 and fileExistsIn(folder, NoirProjectMarker),
-      proc(): seq[NoirSourceFile] = noirSourcesUnder(folder))
+      proc(): seq[NoirSourceFile] = noirSourcesUnder(folder),
+      hasNimMarker = hasNimProject(folder),
+      nimSources = proc(): seq[NimSourceFile] = nimSourcesUnder(folder))
     var catalogJson = ""
     let catalogAbsence = answer.absence
     if answer.hasCatalog:
@@ -227,6 +303,9 @@ proc onNs9Panes*(sender: js, response: jsobject(folder=cstring)) =
       replayOpenIn: cstring($replayOpenInFor(folder)),
       tab: tab
     }
+
+  if onlyTests:
+    return
 
   let measured = nargoInfoAnswer(folder)
   # PLAT-62: the sources the rows are placed against, read where the circuit

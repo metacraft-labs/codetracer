@@ -115,6 +115,7 @@ from viewmodel/viewmodels/omnibar_sources import ShowDetailLabel,
   WidenColumnLabel, NarrowColumnLabel, ScrollLeftLabel, ScrollRightLabel,
   FindCancelLabel
 from viewmodel/viewmodels/table_overflow import ColumnStepCells
+from viewmodel/viewmodels/test_catalog_answer import TestsOnlyAsk
 from viewmodel/viewmodels/build_vm as build_vm import shownSnapshot
 from viewmodel/viewmodels/build_tasks import hasProjectFolder,
   NoProjectFolderBuildText
@@ -3382,6 +3383,20 @@ proc ctFlowSettled*(): bool {.exportc.} =
     return true
   vms.debuggerSession.stops.paneSettled(spFlow)
 
+proc askForFolderTests(data: Data) =
+  ## A recording opened in a project folder lists that project's tests in its
+  ## Test Results, as the folder's edit session does, so a test can be run and
+  ## its recording opened from the tab that is debugging it. Only the tests are
+  ## asked for (`TestsOnlyAsk`): the tab's Constraints pane is about the
+  ## recording, and asks for itself (`ui/constraints.askToMeasure`).
+  let folder = data.startOptions.folder
+  if data.startOptions.edit or folder.isNil or folder.toJs.isUndefined or
+     folder.len == 0:
+    return
+  data.ipc.send "CODETRACER::ns9-panes",
+    js{ folder: folder, tab: int(data.activeSession.id),
+        only: cstring(TestsOnlyAsk) }
+
 proc onTraceLoaded(
   sender: js,
   response: jsobject(
@@ -3472,6 +3487,7 @@ proc onTraceLoaded(
   frame_viewer.syncVisualReplaySessionIntoVM()
   video_player.syncVisualReplaySessionIntoPlayerVM()
   applyVisualReplayTabsToResolvedConfig(data)
+  askForFolderTests(data)
 
   if data.trace.lang in {LangC, LangCpp, LangRust, LangGo}:
     data.startOptions.loading = false
@@ -5020,7 +5036,8 @@ proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
         js{"replayId": replaced.replayId}
     data.openRecordingById(recordingId)
   of ttpNewTab:
-    createNewSession(data)
+    # The test's recording is a view of the project whose test it is.
+    createNewSession(data, folder = data.startOptions.folder)
     data.ipc.send cstring"CODETRACER::load-recent-trace",
       js{traceId: cstring(recordingId)}
   vm.noteTestTab(testId, int(data.activeSession.id), recordingId)
@@ -8606,9 +8623,10 @@ if inElectron:
       # spawning anything.
       desktopTestRunHost.installDesktopSuiteRun(
         workspaceRoot = proc(): string =
+          # The project folder of an edit session, or of a recording opened
+          # in one (`askForFolderTests`): its Test Results run the same suite.
           let folder = data.startOptions.folder
-          if not data.startOptions.edit or folder.isNil or
-             folder.toJs.isUndefined:
+          if folder.isNil or folder.toJs.isUndefined:
             ""
           else:
             $folder,
