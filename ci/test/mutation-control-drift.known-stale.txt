@@ -343,8 +343,8 @@ src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/fronten
 # capture wait for the state they read`); the Agent Harbor worktree session fix (a7cf578ecb6), the
 # flow walk's worker report (382a437dfb0) and the scenario lanes' stage limit (66ba50a203e) moved
 # the subjects below. Re-grade the arms whose needles sit in them.
-src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/index/config.nim	7a9152b61252d17d42b4a1850fc0b0455678dd56e54123cfa0a5971afcba5c8b	dadb45b8a55f14a772fed3f1fb40a0bc0e1b7252e9f86e83a1b94655b77956da
-src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/index/config.nim	7a9152b61252d17d42b4a1850fc0b0455678dd56e54123cfa0a5971afcba5c8b	dadb45b8a55f14a772fed3f1fb40a0bc0e1b7252e9f86e83a1b94655b77956da
+src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/index/config.nim	7a9152b61252d17d42b4a1850fc0b0455678dd56e54123cfa0a5971afcba5c8b	2f0bf5601d1700ec4b41a9058b5cc3cee6e9dd4e207d00bd8c0b8d05465382dd
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/index/config.nim	7a9152b61252d17d42b4a1850fc0b0455678dd56e54123cfa0a5971afcba5c8b	2f0bf5601d1700ec4b41a9058b5cc3cee6e9dd4e207d00bd8c0b8d05465382dd
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/viewmodel/viewmodels/agent_activity_vm.nim	80b3aa4958b57d10113c413798e3d5a1181114c8e5d2c7f8ff88745226c884cd	8930b08711acf6825dde6e8e9cf4583559eea68826067637c7e243b85ee19a21
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/ui/agent_activity.nim	60985af34f2457a1b980bbed2959d9c6697aa8fbcc16173b33a64fe978130f64	ce644c8989be16fd28f7929caead098319fffdd721937a48c14ca1daa761d7cf
 # src/frontend/tui/app/runtime.nim: plugin status items are drawn beside the status
@@ -1122,3 +1122,12 @@ src/frontend/viewmodel/tests/unit/plat4-layout-mutation-control.sha256	src/front
 # process_link.nim refuses a -d:ctWeb build (renderer-host-reach-budget.sh counts its three Node
 # requires as webexcluded): a guard before the imports; no code the plat81 arms aim at moved.
 src/frontend/tui/tests/plat81-node-plugin-host-mutation-control.sha256	src/frontend/viewmodel/plugin_host/process_link.nim	1ce14b4423f7711ba59f747192e4e19607f8b89a96fa62b6efa00e47ed3620ee	f7b71b2abcdd832adc2fd7967c6c708dea988d1bbafc5c93c72f2791691634d5
+# 2026-12-01, the one configuration writer (common/config_file_write): the
+# desktop's layout loaders and savers (src/frontend/index/config.nim), the GPUI
+# layout reset and restore (gpui/layout_memory.nim) and the main-process lane
+# (ci/lib/test-lane-files.sh) moved; lines for already-stale entries above were
+# updated in place. These re-grades are owed.
+src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/layout_memory.nim	05c496653e1d4d88e2fceae9378ced06983d6989cf3a0851cb37c3c9eccb1d78	e55808c686ddebc7e5a316a38597452d8b19d8df27f1fdcfc07fbe216f0ac4ee
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8

@@ -1219,7 +1219,10 @@ suite "PLAT-6: the persistence decision, enumerated":
       createDir(box.document.parentDir)
       writeFile(box.document, documentText(dCurrent))
       let planted = readFile(box.document)
-      let temp = box.document & LayoutDocumentTempSuffix
+      # The staging path is the journal `common/config_file_write` writes
+      # before it rewrites the document in place (it was `<path>.new`, renamed
+      # onto the document, until the write stopped replacing linked files).
+      let temp = layoutDocumentTempPath(box.document)
 
       createDir(temp)
       ck dirExists(temp)
