@@ -355,7 +355,10 @@ core is theirs. Without RunQuota, or when no daemon answers, the commands run as
 before. The prefixes are the `rq`, `rq1` and `rqj` variables at the top of the
 `justfile`, which go through `scripts/runquota-bridge.sh`. Set `RQ=` to run a
 recipe without the bridge, or `RQ="runquota run --width 2 --"` to pin a width.
-Playwright stays at `--workers=1`; its lease only records the slot. After
+Playwright stays at `--workers=1`; its lease only records the slot. The sibling
+builds `just test-gui` runs first (`just build-siblings`) take a jobserver lease
+each, inside the sibling's `repro exec` environment, and `go build` gets the
+granted width as `-p` through `GOFLAGS`. After
 adding a cargo or Playwright command to one of these recipes, give it the same
 prefix: `just test-runquota-bridge` fails when a line has lost it.
 

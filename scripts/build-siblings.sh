@@ -743,6 +743,29 @@ build_sibling() {
 		wrapped_cmd='export PATH="$PATH:$EXTRA_NIM_PATH"; '"$cmd"
 	fi
 
+	# The build runs under a RunQuota lease (`just test-gui` reaches it through
+	# its `build-siblings` prerequisite).  Each entry is a cargo, nimble, npm or
+	# go build that otherwise assumes every core of the machine is its own, so
+	# several checkouts or sessions on one host oversubscribed it.  The bridge
+	# (scripts/runquota-bridge.sh, the justfile's `rqj`) serves a GNU make
+	# jobserver whose tokens are the lease's slots: cargo and the rustc it
+	# starts, make and ninja follow it, and a sibling recipe's own
+	# `runquota jobserver` joins it instead of asking the host again.  `go
+	# build` does not read a jobserver, so the granted width reaches it as
+	# `-p` through GOFLAGS.  Without RunQuota, or with RQ=, the command runs
+	# exactly as before.
+	#
+	# The bridge goes INSIDE `repro exec`, around the build alone: activating
+	# a sibling's environment can take minutes on a cold host, and a lease
+	# taken outside would hold its slots through that wait.  `repro exec`
+	# keeps the caller's environment (RQ, RUNQUOTA_SOCKET) and PATH, so the
+	# bridge finds the same `runquota` there; ci/test/build-siblings-runquota-test.sh
+	# checks the bound.  The stamp hashes `$cmd`, not this wrapper, so the
+	# change does not invalidate existing sibling builds.
+	# shellcheck disable=SC2016
+	wrapped_cmd='if [ -n "${RUNQUOTA_RUN_WIDTH:-}" ]; then export GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=$RUNQUOTA_RUN_WIDTH"; fi; '"$wrapped_cmd"
+	local -a rq_bridge=("$CT_ROOT/scripts/runquota-bridge.sh" jobserver --stats-key "build-siblings/$key" --)
+
 	local rc=0
 	# Where this build's output can be read.  In verbose mode no log is
 	# written, so naming $log would point at whatever an EARLIER run left
@@ -753,11 +776,11 @@ build_sibling() {
 		see="output streamed above"
 		# Expand positional arguments in the activated child shell.
 		# shellcheck disable=SC2016
-		repro exec "$env_dir" -- bash -c 'cd "$1" && eval "$2"' build-sibling "$repo_dir" "$wrapped_cmd" || rc=$?
+		repro exec "$env_dir" -- "${rq_bridge[@]}" bash -c 'cd "$1" && eval "$2"' build-sibling "$repo_dir" "$wrapped_cmd" || rc=$?
 	else
 		# Expand positional arguments in the activated child shell.
 		# shellcheck disable=SC2016
-		repro exec "$env_dir" -- bash -c 'cd "$1" && eval "$2"' build-sibling "$repo_dir" "$wrapped_cmd" >"$log" 2>&1 || rc=$?
+		repro exec "$env_dir" -- "${rq_bridge[@]}" bash -c 'cd "$1" && eval "$2"' build-sibling "$repo_dir" "$wrapped_cmd" >"$log" 2>&1 || rc=$?
 		RESULT_LOG[$key]="$log"
 	fi
 

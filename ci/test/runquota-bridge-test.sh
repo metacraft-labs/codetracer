@@ -394,6 +394,14 @@ RQ='' "${B}" active run; assert_eq "RQ= reports inactive" 1 "$?"
 out="$(PATH="$(dirname "$(command -v bash)"):$(dirname "$(command -v env)")" "${B}" run -- echo plain 2>&1)"
 assert_eq "with no runquota on PATH the command runs unchanged" plain "${out}"
 
+# `just test-gui` also builds the sibling recorders and backends first (its
+# `build-siblings` prerequisite), and those builds are the heavier half of it.
+# Their bound is the companion gate's; it starts its own private daemon. Its
+# negative control is `ci/test/build-siblings-runquota-test.sh --mutate`.
+echo "== build-siblings, the prerequisite of test-gui (ci/test/build-siblings-runquota-test.sh) =="
+env -u RQ bash "${HERE}/build-siblings-runquota-test.sh"
+assert_eq "the sibling builds behind test-gui stay within their budget" 0 "$?"
+
 echo
 if [ "${FAILED}" -eq 0 ]; then echo "runquota-bridge-test: all assertions passed"; exit 0; fi
 echo "runquota-bridge-test: ${FAILED} assertion(s) FAILED"; exit 1

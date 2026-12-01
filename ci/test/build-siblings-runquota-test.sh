@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Contract: each sibling build of `scripts/build-siblings.sh` (the
+# `build-siblings` prerequisite of `just test-gui`) runs under a RunQuota
+# lease, at the width it was granted, instead of assuming every core of the
+# machine is its own.
+#
+#   bash ci/test/build-siblings-runquota-test.sh [--mutate]
+#   (or: just test-build-siblings-runquota [--mutate])
+#
+# A build that lost the bridge still PASSES -- it just runs wider -- so nothing
+# but a test of the bound itself notices. This is that test.
+#
+# WHAT IS REAL
+#   * a private `runquotad` (3 CPU slots; its socket in a 0700 scratch
+#     directory, RUNQUOTA_SOCKET + RUNQUOTA_ENDPOINT_SCOPE=private, so no other
+#     daemon is touched);
+#   * the real `just`, the real justfile's `build-siblings` recipe, the real
+#     scripts/build-siblings.sh and scripts/runquota-bridge.sh (copied
+#     byte-for-byte into throwaway workspaces: the script derives the workspace
+#     root from its own location);
+#   * the real `runquota` and its jobserver.
+#
+# WHAT IS STUBBED, AND WHY (a real sibling build is a cold `cargo build
+# --release` of minutes to hours per repo, and the thing under test is which
+# command reaches the bridge and at what width, not what a compiler does)
+#   * `repro exec <dir> -- CMD...` runs CMD unchanged, with the caller's
+#     environment and PATH. That is the property of the real `repro exec` the
+#     bridge relies on (it finds `runquota`, RQ and RUNQUOTA_SOCKET inside the
+#     activated environment); it was measured against the real `repro` (see
+#     the commit that added this test). The real one would provision a Nix dev
+#     shell per sibling, minutes each.
+#   * `cargo` stands in for a sibling's `cargo build`: like the real one it
+#     runs 1 + the number of tokens it can take from the GNU make jobserver in
+#     MAKEFLAGS, or 8 jobs (the machine's cores) when there is none. Each job
+#     is `sleep 0.2539`, a duration nothing else on a host runs, so counting
+#     processes with exactly that command line counts concurrent work. It
+#     writes the entry's artifact, as the real build does.
+#   * `go` stands in for the wasm recorder's `go build`, and records GOFLAGS:
+#     the only width the real `go build` takes from its environment.
+#   * `nim` / `nimble` / `pkg-config` answer the script's up-front toolchain
+#     lookup and nothing else.
+# The peak is read from /proc every few milliseconds, never from a log.
+#
+# WHAT IT ASSERTS
+#   1. static: both `repro exec` build lines of the real script run the build
+#      through the bridge, and the bridge is the jobserver verb;
+#   2. three workspaces build the same cargo sibling at once: the peak of
+#      concurrent jobs is <= the budget and > 1, every cargo saw a jobserver,
+#      and every build succeeded (artifact written, row PASS);
+#   3. `go build` under the lease gets `-p=<granted width>` in GOFLAGS, and a
+#      GOFLAGS the caller already set is kept;
+#   4. RQ= (the escape hatch): the same three builds exceed the budget, so the
+#      bound is the bridge's doing, and `go` gets no -p;
+#   5. NEGATIVE CONTROL (--mutate): the bridge is deleted from a copy of the
+#      real script, and the measurement must then exceed the budget. Prints
+#      "MUTATION KILLED" when it does.
+# =============================================================================
+set -uo pipefail
+
+MUTATE=0
+[ "${1:-}" = "--mutate" ] && MUTATE=1
+
+SRC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUDGET=3
+SESSIONS=3
+PASSED=0
+FAILED=0
+ok() { PASSED=$((PASSED + 1)); echo "  ok   $*"; }
+bad() { FAILED=$((FAILED + 1)); echo "  FAIL $*"; }
+note() { echo "  note $*"; }
+die() { echo "build-siblings-runquota-test: $*" >&2; exit 2; }
+assert_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: expected [$2], got [$3]"; fi; }
+
+for tool in runquota runquotad just python3 git; do
+	command -v "$tool" >/dev/null 2>&1 || die "$tool is required on PATH"
+done
+[ "$(runquota jobserver 2>&1 </dev/null | grep -c 'runquota jobserver: missing command')" -ge 1 ] ||
+	die "the installed runquota has no jobserver verb"
+
+# A Unix socket path is limited to ~100 bytes: keep the scratch directory short.
+S="$(mktemp -d /tmp/bsrq.XXXXXX)" || die "mktemp failed"
+chmod 700 "$S"
+DAEMON_PID=""
+cleanup() {
+	[ -n "${BSRQ_KEEP:-}" ] && { echo "kept $S" >&2; return; }
+	if [ -n "$DAEMON_PID" ] && grep -q -- "--socket $S/rq.sock" <<<"$(ps -o args= -p "$DAEMON_PID" 2>/dev/null)"; then
+		kill "$DAEMON_PID" 2>/dev/null
+		sleep 0.3
+	fi
+	rm -rf "$S"
+}
+trap cleanup EXIT
+
+export RUNQUOTA_SOCKET="$S/rq.sock" RUNQUOTA_ENDPOINT_SCOPE=private
+runquotad --socket "$S/rq.sock" --cpu-milli $((BUDGET * 1000)) --memory-bytes 68719476736 \
+	--no-write-stats --estimate-db "$S/est.db" --observation-db "$S/obs.db" --log-file "$S/rqd.log" \
+	>"$S/rqd.out" 2>&1 &
+DAEMON_PID=$!
+for _ in $(seq 100); do runquota status >/dev/null 2>&1 && break; sleep 0.1; done
+runquota status >/dev/null 2>&1 || die "the private runquotad did not answer: $(tail -3 "$S/rqd.log" "$S/rqd.out" 2>/dev/null)"
+
+# --- stubs -------------------------------------------------------------------
+BIN="$S/bin"
+mkdir -p "$BIN"
+cat >"$BIN/repro" <<'STUB'
+#!/usr/bin/env bash
+# `repro exec <dir> -- CMD...`: run CMD with the caller's environment and PATH.
+if [ "${1:-}" = "exec" ]; then
+  shift 2
+  [ "${1:-}" = "--" ] && shift
+  exec "$@"
+fi
+exit 0
+STUB
+cat >"$BIN/cargo" <<'STUB'
+#!/usr/bin/env -S python3 -I
+# Stands in for a sibling's `cargo build`; see ci/test/build-siblings-runquota-test.sh.
+import json, os, subprocess, sys
+n, tokens, fifo = 8, [], None
+for w in os.environ.get("MAKEFLAGS", "").split():
+    if w.startswith("--jobserver-auth=fifo:"):
+        fifo = w.split(":", 1)[1]
+if fifo:
+    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    while len(tokens) < 7:
+        try:
+            t = os.read(fd, 1)
+        except BlockingIOError:
+            break
+        if not t:
+            break
+        tokens.append(t)
+    n = 1 + len(tokens)
+rec = {"kind": "cargo", "n": n, "jobserver": fifo is not None,
+       "width_env": os.environ.get("RUNQUOTA_RUN_WIDTH")}
+lf = os.open(os.environ["BSRQ_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+os.write(lf, (json.dumps(rec) + "\n").encode())
+os.close(lf)
+procs = [subprocess.Popen(["sleep", "0.2539"]) for _ in range(n)]
+for p in procs:
+    p.wait()
+if tokens:
+    os.write(fd, b"".join(tokens))
+art = "target/release/libcodetracer_trace_writer_ffi.so"
+os.makedirs(os.path.dirname(art), exist_ok=True)
+open(art, "w").write("built\n")
+STUB
+cat >"$BIN/go" <<'STUB'
+#!/usr/bin/env -S python3 -I
+# Stands in for `go build -o wazero ...`: records GOFLAGS, writes the artifact.
+import json, os, sys
+lf = os.open(os.environ["BSRQ_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+os.write(lf, (json.dumps({"kind": "go", "goflags": os.environ.get("GOFLAGS")}) + "\n").encode())
+os.close(lf)
+a = sys.argv[1:]
+out = a[a.index("-o") + 1] if "-o" in a else "a.out"
+open(out, "w").write("built\n")
+STUB
+for t in nim nimble pkg-config; do printf '#!/usr/bin/env bash\nexit 0\n' >"$BIN/$t"; done
+chmod +x "$BIN"/*
+
+# --- throwaway workspaces ----------------------------------------------------
+seed_repo() { # <ws> <repo>
+	mkdir -p "$1/$2"
+	git -C "$1/$2" init -q
+	git -C "$1/$2" -c user.email=t@e.invalid -c user.name=T -c commit.gpgsign=false \
+		commit -q --allow-empty -m one
+}
+make_ws() { # <ws> <mutate:0|1>
+	local ws="$1"
+	mkdir -p "$ws/codetracer/scripts"
+	cp "$SRC_ROOT/justfile" "$ws/codetracer/justfile" || die "cannot copy the justfile"
+	cp "$SRC_ROOT/scripts/runquota-bridge.sh" "$ws/codetracer/scripts/" || die "cannot copy the bridge"
+	if [ "$2" = 1 ]; then
+		sed -E 's/ "\$\{rq_bridge\[@\]\}"//' "$SRC_ROOT/scripts/build-siblings.sh" >"$ws/codetracer/scripts/build-siblings.sh"
+		cmp -s "$SRC_ROOT/scripts/build-siblings.sh" "$ws/codetracer/scripts/build-siblings.sh" &&
+			die "the mutation changed nothing"
+	else
+		cp "$SRC_ROOT/scripts/build-siblings.sh" "$ws/codetracer/scripts/"
+	fi
+	seed_repo "$ws" codetracer-trace-format
+	seed_repo "$ws" codetracer-trace-format-nim
+	seed_repo "$ws" codetracer-wasm-recorder
+}
+
+cat >"$S/sample.py" <<'EOF'
+import os, sys, time
+stop, out = sys.argv[1], sys.argv[2]
+peak = 0
+while not os.path.exists(stop):
+    n = 0
+    for p in os.listdir('/proc'):
+        if p.isdigit():
+            try:
+                with open('/proc/%s/cmdline' % p, 'rb') as f:
+                    if f.read() == b'sleep\x000.2539\x00':
+                        n += 1
+            except OSError:
+                pass
+    peak = max(peak, n)
+    time.sleep(0.004)
+open(out, 'w').write(str(peak))
+EOF
+
+# build <ws> <out> <entry> [args...] : one `just build-siblings --only <entry> --force` run.
+build() {
+	local ws="$1" out="$2" entry="$3"
+	shift 3
+	(cd "$ws/codetracer" && env PATH="$BIN:$PATH" BSRQ_LOG="$S/calls.log" \
+		just --justfile "$ws/codetracer/justfile" --working-directory "$ws/codetracer" \
+		build-siblings --only "$entry" --force "$@") >"$out" 2>&1
+}
+
+# measure <tag> <mutate> : SESSIONS concurrent cargo-sibling builds; sets PEAK and RC_FAILS.
+measure() {
+	local tag="$1" i
+	rm -f "$S/stop" "$S/peak" "$S/calls.log"
+	python3 "$S/sample.py" "$S/stop" "$S/peak" &
+	local sampler=$! pids=()
+	for i in $(seq "$SESSIONS"); do
+		make_ws "$S/$tag$i" "$2"
+		build "$S/$tag$i" "$S/out.$tag$i" codetracer-trace-format --skip trace-format-nim &
+		pids+=($!)
+	done
+	RC_FAILS=0
+	for i in "${pids[@]}"; do wait "$i" || RC_FAILS=$((RC_FAILS + 1)); done
+	touch "$S/stop"
+	wait "$sampler"
+	PEAK="$(cat "$S/peak")"
+}
+
+if [ "$MUTATE" = 1 ]; then
+	echo "== NEGATIVE CONTROL: the bridge deleted from a copy of the real script =="
+	measure mut 1
+	echo "mutated: peak concurrent jobs = $PEAK, budget = $BUDGET, sessions failing = $RC_FAILS"
+	if [ "$PEAK" -gt "$BUDGET" ]; then
+		echo "MUTATION KILLED: without the bridge the sibling builds exceed the budget"
+		exit 0
+	fi
+	echo "MUTATION SURVIVED: the test cannot tell the bridge is gone" >&2
+	exit 1
+fi
+
+echo "== 1. static, over the real scripts/build-siblings.sh =="
+script="$SRC_ROOT/scripts/build-siblings.sh"
+assert_eq "both repro exec build lines run the build through the bridge" 2 \
+	"$(grep -cE '^[[:space:]]*repro exec "\$env_dir" -- "\$\{rq_bridge\[@\]\}" bash -c' "$script")"
+assert_eq "no repro exec build line skips it" 0 \
+	"$(grep -E '^[[:space:]]*repro exec "\$env_dir" -- bash -c' "$script" | grep -c .)"
+assert_eq "the bridge is the jobserver verb of scripts/runquota-bridge.sh" 1 \
+	"$(grep -cE 'local -a rq_bridge=\("\$CT_ROOT/scripts/runquota-bridge.sh" jobserver ' "$script")"
+
+echo "== 2. $SESSIONS workspaces build a cargo sibling at once, budget $BUDGET =="
+measure ok 0
+assert_eq "every session exited 0" 0 "$RC_FAILS"
+if [ "$PEAK" -ge 2 ]; then ok "more than one job ran at once ($PEAK)"; else bad "peak $PEAK: the bound is met by running nothing"; fi
+if [ "$PEAK" -le "$BUDGET" ]; then ok "peak concurrent jobs $PEAK <= budget $BUDGET"; else bad "peak $PEAK exceeds budget $BUDGET"; fi
+verdict="$(python3 -I - "$S/calls.log" "$BUDGET" <<'EOF'
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+c = [r for r in recs if r["kind"] == "cargo"]
+print(len(c), sum(1 for r in c if not r["jobserver"]), sum(1 for r in c if r["n"] > int(sys.argv[2])))
+EOF
+)"
+assert_eq "cargo calls / without a jobserver / wider than the budget" "$SESSIONS 0 0" "$verdict"
+built=0
+for i in $(seq "$SESSIONS"); do
+	if [ -f "$S/ok$i/codetracer-trace-format/target/release/libcodetracer_trace_writer_ffi.so" ] &&
+		grep -qE '^[[:space:]]*PASS[[:space:]]+codetracer-trace-format[[:space:]]' "$S/out.ok$i"; then
+		built=$((built + 1))
+	else
+		note "session $i: $(tail -5 "$S/out.ok$i" | tr '\n' ' ')"
+	fi
+done
+assert_eq "every session's row is PASS and its artifact exists" "$SESSIONS" "$built"
+note "measured peak $PEAK of budget $BUDGET across $SESSIONS sessions"
+
+echo "== 3. go build gets the granted width through GOFLAGS =="
+make_ws "$S/go" 0
+rm -f "$S/calls.log"
+build "$S/go" "$S/out.go" codetracer-wasm-recorder || bad "the go sibling build failed: $(tail -5 "$S/out.go" | tr '\n' ' ')"
+g="$(python3 -I -c 'import json,sys; print([json.loads(l)["goflags"] for l in open(sys.argv[1]) if "go" in l])' "$S/calls.log" 2>/dev/null)"
+case "$g" in
+"['-p=1']" | "['-p=2']" | "['-p=3']") ok "go build ran with GOFLAGS $g, within the budget" ;;
+*) bad "go build's GOFLAGS: $g" ;;
+esac
+rm -f "$S/calls.log"
+(export GOFLAGS=-mod=mod; build "$S/go" "$S/out.go2" codetracer-wasm-recorder)
+g="$(python3 -I -c 'import json,sys; print([json.loads(l)["goflags"] for l in open(sys.argv[1]) if "go" in l])' "$S/calls.log" 2>/dev/null)"
+case "$g" in "['-mod=mod -p="?"']") ok "a GOFLAGS the caller set is kept: $g" ;; *) bad "caller's GOFLAGS: $g" ;; esac
+
+echo "== 4. RQ= turns the bridge off =="
+export RQ=
+measure off 0
+assert_eq "RQ= : every session still exited 0" 0 "$RC_FAILS"
+if [ "$PEAK" -gt "$BUDGET" ]; then ok "RQ= : the same builds exceed the budget ($PEAK > $BUDGET)"; else bad "RQ= : peak $PEAK did not exceed the budget"; fi
+rm -f "$S/calls.log"
+build "$S/go" "$S/out.go3" codetracer-wasm-recorder
+g="$(python3 -I -c 'import json,sys; print([json.loads(l)["goflags"] for l in open(sys.argv[1]) if "go" in l])' "$S/calls.log" 2>/dev/null)"
+assert_eq "RQ= : go gets no -p" "[None]" "$g"
+unset RQ
+
+echo ""
+if [ "$FAILED" -ne 0 ]; then
+	echo "FAIL: $FAILED of $((PASSED + FAILED)) checks failed" >&2
+	exit 1
+fi
+echo "PASS: sibling builds run within the RunQuota budget ($PASSED checks)"
