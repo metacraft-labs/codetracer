@@ -3,6 +3,14 @@ name: scenario-lanes
 # concurrency group, the job's `needs:` (ct-build) and ci-verdict's view of it.
 on:
   workflow_call:
+    inputs:
+      legs:
+        # A filtered dispatch (codetracer.yml's `jobs` input, ci/ci-job-select.sh):
+        # a comma list of runs (electron, electron-monaco, firefox) or legs
+        # (electron-3-of-7). Empty: every leg.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -10,7 +18,51 @@ permissions:
   actions: read
 
 jobs:
+  legs:
+    # The leg table, and the legs this run takes: all of them, or the ones a
+    # filtered dispatch names (inputs.legs). ci/test/scenario-lane-shard-test.sh
+    # reads the table here, and fails unless the legs run every scenario of each
+    # lane exactly once.
+    name: scenario-lanes legs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.legs.outputs.include }}
+    steps:
+      - id: legs
+        env:
+          LEGS: ${{ inputs.legs }}
+        run: |
+          cat >legs.yml <<'TABLE'
+          - {leg: electron-1-of-7, lane: electron, shard: 1/7}
+          - {leg: electron-2-of-7, lane: electron, shard: 2/7}
+          - {leg: electron-3-of-7, lane: electron, shard: 3/7}
+          - {leg: electron-4-of-7, lane: electron, shard: 4/7}
+          - {leg: electron-5-of-7, lane: electron, shard: 5/7}
+          - {leg: electron-6-of-7, lane: electron, shard: 6/7}
+          - {leg: electron-7-of-7, lane: electron, shard: 7/7}
+          - {leg: electron-monaco-1-of-7, lane: electron, shard: 1/7, shared-editor: "0"}
+          - {leg: electron-monaco-2-of-7, lane: electron, shard: 2/7, shared-editor: "0"}
+          - {leg: electron-monaco-3-of-7, lane: electron, shard: 3/7, shared-editor: "0"}
+          - {leg: electron-monaco-4-of-7, lane: electron, shard: 4/7, shared-editor: "0"}
+          - {leg: electron-monaco-5-of-7, lane: electron, shard: 5/7, shared-editor: "0"}
+          - {leg: electron-monaco-6-of-7, lane: electron, shard: 6/7, shared-editor: "0"}
+          - {leg: electron-monaco-7-of-7, lane: electron, shard: 7/7, shared-editor: "0"}
+          - {leg: firefox-1-of-1, lane: firefox, shard: ""}
+          TABLE
+          include="$(yq -o=json -I0 '.' legs.yml | jq -c --arg sel "$LEGS" '
+            ($sel | gsub(" "; "") | split(",") | map(select(. != ""))) as $want
+            | map(select(. as $l | ($want | length) == 0
+                or any($want[]; . as $w | $w == $l.leg or ($l.leg | test("^" + $w + "-[0-9]+-of-[0-9]+$")))))')"
+          if [ "$(jq length <<<"$include")" -eq 0 ]; then
+            echo "::error::scenario-lanes: no leg matches '$LEGS' (runs: electron, electron-monaco, firefox; legs: electron-3-of-7 and the like)"
+            exit 1
+          fi
+          echo "legs: $(jq -r 'map(.leg) | join(" ")' <<<"$include")"
+          echo "include=$include" >>"$GITHUB_OUTPUT"
+
   scenario-lanes:
+    needs: legs
     # The scenario lanes, one leg per shard: the desktop lane run twice (the
     # shared editor, the default, and Monaco) and the web deployment in Firefox.
     # A leg builds no ct and no native tool: it restores ct from ct-build and
@@ -33,22 +85,7 @@ jobs:
       # so one dispatch takes about half the pool and the rest keeps moving.
       max-parallel: 3
       matrix:
-        include:
-          - {leg: electron-1-of-7, lane: electron, shard: 1/7}
-          - {leg: electron-2-of-7, lane: electron, shard: 2/7}
-          - {leg: electron-3-of-7, lane: electron, shard: 3/7}
-          - {leg: electron-4-of-7, lane: electron, shard: 4/7}
-          - {leg: electron-5-of-7, lane: electron, shard: 5/7}
-          - {leg: electron-6-of-7, lane: electron, shard: 6/7}
-          - {leg: electron-7-of-7, lane: electron, shard: 7/7}
-          - {leg: electron-monaco-1-of-7, lane: electron, shard: 1/7, shared-editor: "0"}
-          - {leg: electron-monaco-2-of-7, lane: electron, shard: 2/7, shared-editor: "0"}
-          - {leg: electron-monaco-3-of-7, lane: electron, shard: 3/7, shared-editor: "0"}
-          - {leg: electron-monaco-4-of-7, lane: electron, shard: 4/7, shared-editor: "0"}
-          - {leg: electron-monaco-5-of-7, lane: electron, shard: 5/7, shared-editor: "0"}
-          - {leg: electron-monaco-6-of-7, lane: electron, shard: 6/7, shared-editor: "0"}
-          - {leg: electron-monaco-7-of-7, lane: electron, shard: 7/7, shared-editor: "0"}
-          - {leg: firefox-1-of-1, lane: firefox, shard: ""}
+        include: ${{ fromJSON(needs.legs.outputs.include) }}
     name: scenario-lanes (${{ matrix.leg }})
     runs-on: [self-hosted, linux, x64]
     # About 45 minutes of setup (90 on a loaded host) and a shard of about 70
