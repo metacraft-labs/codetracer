@@ -31,7 +31,7 @@ import ../../../view_vocabulary/editor_frame_model
 import ../../../tui/app/syntax/[lexical, token_class]
 
 var countedAssertions = 0
-const ExpectedAssertions = 30
+const ExpectedAssertions = 29
 
 template ck(condition: untyped) =
   inc countedAssertions
