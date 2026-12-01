@@ -1072,3 +1072,8 @@ src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/
 
 src/frontend/viewmodel/tests/unit/plat7-boundary-mutation-control.sha256	ci/test/plugin-reactive-boundary.sh	80987fdfec08ede87826699cef3508cdb66e67b4d0073f52da0cfe5038f54044	dd2f5901b1f2e7c01f41e1357a2e3e58d69000568723ee2d4f85444e77596bff
 src/frontend/viewmodel/tests/unit/plat8-io-mutation-control.sha256	ci/test/plugin-reactive-boundary.sh	80987fdfec08ede87826699cef3508cdb66e67b4d0073f52da0cfe5038f54044	dd2f5901b1f2e7c01f41e1357a2e3e58d69000568723ee2d4f85444e77596bff
+# 2026-12-02, test_sdk_facade_boundary timing out under load: the SDK facade
+# guard memoizes resolve_module and nim_imports per run (file-backed, so the
+# subshell walks share them) and matches its forbidden patterns with [[ =~ ]]
+# instead of a grep per module per pattern. PLAT-8's arm on it owes a re-grade.
+src/frontend/viewmodel/tests/unit/plat8-io-mutation-control.sha256	ci/test/sdk-facade-boundary.sh	4a28a103b0e533a98ea344e67e1bd151cb22e06297e6d25d2442e33ffc923548	778a7bf0ac698a4a8abd835f9da72d5b3fdbaea1474d482697409713b515c55d

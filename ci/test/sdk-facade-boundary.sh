@@ -580,7 +580,12 @@ resolve_module() {
 	std/* | system | macros | unittest) return 0 ;;
 	esac
 	local dir candidate
-	dir="$(dirname "${importer}")"
+	# `dirname` by parameter expansion: the same answer for every importer
+	# this walk sees (a path with no `/` is in `.`, `/x.nim` is in `/`), and
+	# no fork, which on a loaded host cost more than the rest of the call.
+	dir="${importer%/*}"
+	[ "${dir}" != "${importer}" ] || dir="."
+	dir="${dir:-/}"
 	candidate="$(normpath "${dir}/${spec}.nim")"
 	if [ -f "${candidate}" ]; then
 		printf '%s' "${candidate}"
@@ -620,6 +625,61 @@ resolve_module() {
 		fi
 	done
 	return 0
+}
+
+# resolve_cached SPEC IMPORTER_PATH — `resolve_module`'s answer, in REPLY.
+# imports_cached FILE — `nim_imports`' answer, in the array IMPORTS.
+#
+# THE SAME RESOLVER AND THE SAME EXTRACTOR, EACH ASKED ONCE PER QUESTION PER
+# RUN. This guard walks the SDK facade's graph, then the views facade's (which
+# shares most of it), reads every module of both again for its external specs,
+# and reads every declared consumer; each of those walks is a subshell, and
+# each asked `$(resolve_module …)` and `nim_imports` afresh — a fork for every
+# import of every module, several for every resolution. On this repository
+# with its siblings that took a guard run to 558-679 s at load ~80-90 and
+# timed out `test_sdk_facade_boundary`'s "the guard passes on this
+# repository" (codetracer-pm, the agents reds of 2026-12-01).
+#
+# The memo is FILES, not an associative array, because the walks run in
+# subshells and an array filled in one is gone in the next. A hit is read
+# with `read`/`mapfile`, which do not fork. A resolution depends on the spec
+# and on the importer's DIRECTORY (the relative candidate, and whether the
+# search roots apply, which is a property of an absolute path), so that pair
+# is its key; an extraction depends on the file alone. Nothing else changes:
+# a miss calls the one resolver and the one extractor, and an unanalysable
+# import is still logged (once per file now; the log is read `sort -u`).
+MEMO_DIR="$(mktemp -d)"
+# shellcheck disable=SC2064
+trap "rm -f '${IMPORT_UNANALYSABLE_LOG}'; rm -rf '${MEMO_DIR}'" EXIT
+mkdir -p "${MEMO_DIR}/resolve" "${MEMO_DIR}/imports"
+
+memo_key() {
+	local k="$1"
+	k="${k//'%'/%25}"
+	REPLY="${k//\//%2F}"
+}
+
+resolve_cached() {
+	local dir memo
+	dir="${2%/*}"
+	[ "${dir}" != "$2" ] || dir="."
+	dir="${dir:-/}"
+	memo_key "${1}|${dir}"
+	memo="${MEMO_DIR}/resolve/${REPLY}"
+	if [ -f "${memo}" ]; then
+		IFS= read -r REPLY <"${memo}" || true
+	else
+		REPLY="$(resolve_module "$1" "$2")"
+		printf '%s\n' "${REPLY}" >"${memo}"
+	fi
+}
+
+imports_cached() {
+	local memo
+	memo_key "$1"
+	memo="${MEMO_DIR}/imports/${REPLY}"
+	[ -f "${memo}" ] || nim_imports "$1" >"${memo}"
+	mapfile -t IMPORTS <"${memo}"
 }
 
 # resolve_sibling_roots — populate SIBLING_ROOTS / SIBLING_ROOT_NAMES /
@@ -662,15 +722,17 @@ closure_of() {
 		cur="${queue[0]}"
 		queue=("${queue[@]:1}")
 		printf '%s\n' "${cur}"
-		while read -r spec; do
+		imports_cached "${cur}"
+		for spec in "${IMPORTS[@]}"; do
 			[ -n "${spec}" ] || continue
-			resolved="$(resolve_module "${spec}" "${cur}")"
+			resolve_cached "${spec}" "${cur}"
+			resolved="${REPLY}"
 			[ -n "${resolved}" ] || continue
 			if [ -z "${seen[${resolved}]+x}" ]; then
 				seen["${resolved}"]=1
 				queue+=("${resolved}")
 			fi
-		done < <(nim_imports "${cur}")
+		done
 	done
 }
 
@@ -680,12 +742,14 @@ closure_of() {
 external_specs_of() {
 	local f spec
 	for f in "$@"; do
-		while read -r spec; do
+		imports_cached "${f}"
+		for spec in "${IMPORTS[@]}"; do
 			[ -n "${spec}" ] || continue
-			if [ -z "$(resolve_module "${spec}" "${f}")" ]; then
+			resolve_cached "${spec}" "${f}"
+			if [ -z "${REPLY}" ]; then
 				printf '%s\n' "${spec}"
 			fi
-		done < <(nim_imports "${f}")
+		done
 	done | sort -u
 }
 
@@ -824,7 +888,11 @@ if [ "${facade_ok}" -eq 1 ]; then
 		pattern="${entry%%;*}"
 		reason="${entry#*;}"
 		for item in "${sdk_closure[@]}" "${sdk_externals[@]}"; do
-			if grep -qE "${pattern}" <<<"${item}"; then
+			# `[[ =~ ]]`, not `grep -qE <<<`: the same POSIX extended regex
+			# (bash hands an unquoted right-hand side to regcomp(3) with
+			# REG_EXTENDED, as grep -E does), without a fork per module per
+			# pattern — several thousand of them on this repository.
+			if [[ ${item} =~ ${pattern} ]]; then
 				ui_path_exempt "${pattern}" "${item}" && continue
 				render_violations=$((render_violations + 1))
 				violation_detail "${item} — ${reason}"
@@ -887,7 +955,8 @@ if [ -f "${VIEWS_FACADE_REL}" ]; then
 			pattern="${entry%%;*}"
 			reason="${entry#*;}"
 			for item in "${views_closure[@]}" "${views_externals[@]}"; do
-				if grep -qE "${pattern}" <<<"${item}"; then
+				# The same match as the SDK graph's, above.
+				if [[ ${item} =~ ${pattern} ]]; then
 					allowed=0
 					for ok in "${VIEWS_ALLOWLIST[@]}"; do
 						[ "${item}" = "${ok}" ] && allowed=1
@@ -932,9 +1001,11 @@ mapfile -t consumers < <(consumer_files)
 consumer_violations=0
 plugin_io_edge_seen=0
 for c in "${consumers[@]}"; do
-	while read -r spec; do
+	imports_cached "${c}"
+	for spec in "${IMPORTS[@]}"; do
 		[ -n "${spec}" ] || continue
-		resolved="$(resolve_module "${spec}" "${c}")"
+		resolve_cached "${spec}" "${c}"
+		resolved="${REPLY}"
 		[ -n "${resolved}" ] || continue
 		case "${resolved}" in
 		"${SDK_SUBTREE}"/*) ;;
@@ -960,7 +1031,7 @@ for c in "${consumers[@]}"; do
 		violation_detail "  '${PLUGIN_SURFACE_MODULE}' if it is a plugin, and nothing else here."
 		violation_detail "  Spec §7: anything not exported from the facade is private, and an"
 		violation_detail "  internal refactor that does not change the facade is not a breaking change."
-	done < <(nim_imports "${c}")
+	done
 done
 
 if [ "${#consumers[@]}" -eq 0 ]; then
