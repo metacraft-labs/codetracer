@@ -1792,6 +1792,9 @@ test_lane_files() {
 		# a real state directory, and reads it back as the next start does.
 		echo src/frontend/tests/word_wrap_state_test.nim
 		echo src/frontend/tests/config_file_write_node_test.nim
+		# `config_defaults_test.nim` lays a partial `.config.yaml` over the
+		# shipped one with js-yaml, as `index/config.loadConfig` does.
+		echo src/frontend/tests/config_defaults_test.nim
 		#
 		# `index_serves_deployment_cache_classes_test.nim` asks the running
 		# server for two files and compares the `Cache-Control` it sends with

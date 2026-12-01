@@ -4,6 +4,7 @@ import
   ../[ config, types, lang ],
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
+  ./config_defaults,
   ./mode_default_layout,
   ../ui/layout_renderer_flag,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
@@ -474,7 +475,13 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
     errorPrint "read config file error: ", err
     quit(1)
   try:
-    let config = cast[Config](yaml.load(s))
+    # The shipped configuration under the user's, so a key the user did not
+    # write takes its default (`config_defaults.withShippedDefaults`). The
+    # shipped file is the one compiled in (`config.defaultConfigYaml`), so a
+    # missing or edited copy on disk cannot take the defaults away.
+    let loaded = withShippedDefaults(yaml.load(s),
+                                     yaml.load(cstring(defaultConfigYaml)))
+    let config = cast[Config](loaded)
     config.shortcutMap = initShortcutMap(config.bindings)
     # The developer setting's per-launch override (`common/config.nim`,
     # `sharedEditor`): `1` turns the shared editor on, `0` off.
