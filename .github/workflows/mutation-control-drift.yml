@@ -10,6 +10,10 @@ name: Mutation control drift
 #                ledger line records;
 #   Step 6       repro.lock and locks/arm64-macosx.lock pin different source
 #                revisions (scripts/check-platform-lock-pins.sh).
+#   Step 7       an arm of a harness whose subjects moved points at code that
+#                no longer exists (its `--needle-scan`, no build), and no line
+#                of ci/test/mutation-needle-drift.known-lost.txt owns the
+#                re-aim (ci/lib/needle_gate.py).
 #
 # On a failure the gate prints its own remedy: the ledger line to add or
 # replace, the harness arms the subject owes, or the commands that move the
@@ -22,7 +26,8 @@ name: Mutation control drift
 # no CI on the shared self-hosted runners, because a run per push queued ahead
 # of real work there (scenario-inventory.yml). This job does not touch them: it
 # needs bash, git, sha256sum, awk and a stdlib python3, so it runs on a
-# GitHub-hosted runner in well under a minute. Landing on `agents` with
+# GitHub-hosted runner in a few minutes (step 7 runs one needle scan per stale
+# control). Landing on `agents` with
 # `--no-verify` skips the local gate, and lint-nim, which also runs it, does not
 # run on `agents` pushes at all, so before this job nothing on `agents` ran the
 # gate after the fact.

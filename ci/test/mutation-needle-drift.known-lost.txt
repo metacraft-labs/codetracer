@@ -1,0 +1,25 @@
+# Arms whose needles no longer occur in the code they mutate: an owed RE-AIM,
+# one line per arm, <control><TAB><arm id>. Read by ci/lib/needle_gate.py
+# (step 7 of ci/test/mutation-control-drift.sh), which fails a lost needle that
+# no line names, and a line whose needle is found again.
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	RV2
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	TC1
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	EL6
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	SH1
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	B14
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	B3
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	H4
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	H5
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	T15
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	C3
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E3
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E5
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F1
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F5
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F6
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F7
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X1
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X2
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X3
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X5
+src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	T1
