@@ -217,6 +217,8 @@ class Call(DictAccessMixin):
         id:             Unique call identifier within the call trace.
         children_count: Number of direct child calls made by this function.
         depth:          Nesting depth in the call tree (0 = top-level).
+        ticks:          The call's moment, for ``Trace.goto_ticks`` (None when
+                        the recording does not say).
     """
 
     # Allow ``call['function']`` as shorthand for ``call.function_name``.
@@ -229,6 +231,7 @@ class Call(DictAccessMixin):
     id: int = 0
     children_count: int = 0
     depth: int = 0
+    ticks: Optional[int] = None
 
 
 @dataclass(frozen=True)

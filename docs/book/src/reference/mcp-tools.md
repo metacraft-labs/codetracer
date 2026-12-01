@@ -14,8 +14,8 @@ Any MCP-compatible client can spawn the process and exchange
 newline-delimited JSON-RPC messages on stdin/stdout. See the
 `backend-manager` setup guide for Claude Code / Claude Desktop wiring.
 
-This page documents the **value-origin** tools and the **boundary-session**
-tools. For the full tool list see the tool registration in
+This page documents the **value-origin** tools, the **recording digest** and
+**Failure Path** tools, and the **boundary-session** tools. For the full tool list see the tool registration in
 `src/backend-manager/src/mcp_server.rs`.
 
 ### `get_value_origin`
@@ -152,6 +152,97 @@ empty answer would be indistinguishable from an unimplemented tool.
 }
 ```
 
+### `get_recording_digest`
+
+A summary of a recording in a token budget the agent chooses: how the
+program ended, where it failed, what ran, what it printed, and a focus on
+one function, line or variable. It is meant as an agent's first call on a
+recording; every fact names its `file:line` and, where known, its moment
+(`ticks`, for `trace.goto_ticks()` in `exec_script`).
+
+| Field           | Type      | Required | Description |
+| --------------- | --------- | -------- | ----------- |
+| `trace_path`    | `string`  | yes      | Trace folder or dive-in URL, as for `exec_script`. |
+| `question`      | `string`  | no       | The agent's question (at most 2000 characters). Its words decide which sections lead (failure, flow, value or output), and a function name or `file:line` in it becomes the focus. |
+| `focus`         | `string`  | no       | `function:<name>` (its calls with arguments and returns), `line:<file>:<line>` (the values each time the line ran) or `variable:<name>`. |
+| `budget_tokens` | `integer` | no       | 200 to 8000, default 1500, estimated as characters / 4. The answer never exceeds it; a value outside the range is refused. |
+| `format`        | `string`  | no       | `text` (default) or `json` (`sections`, `omitted`, `next`). |
+
+Sections, each rendered at the most detailed level that fits: `overview`,
+`outcome` (exit, error, last stderr lines), `failure` (location, stack with
+call sites, locals), `focus`, `calls` (the call tree in pre-order, repeated
+sibling calls collapsed to `name ×N`), `hot` (most-called functions with a
+sample call's arguments and return) and `output`. What did not fit is named
+on the last line, `next:`, with the call that shows it.
+
+A failure is found from the recording's error events, from a stderr write
+that carries a traceback, panic or assertion, or, where a recorder keeps
+neither, from an exception's message unwinding through the calls' return
+values; the failure section then shows the line that raised it.
+
+```
+# Recording digest — budget 400 tokens, used 353
+overview: python · 1 source file · 14 calls · 113 events · failed
+outcome: FAILED — uncaught exception raised in mean: division by zero
+failure @ py/main.py:29 in mean (ticks=72)
+  stack: <toplevel> (py/main.py:1) > <__main__> (py/main.py:1) > main (py/main.py:47) > summarize (py/main.py:35) > mean (py/main.py:29)
+  locals: n=0 total=0 values=[]
+calls (preorder, depth < 6):
+  ...
+          parse_row ×5  py/main.py:9
+        split_by_key  py/main.py:18
+        summarize  py/main.py:32
+          mean ×3  py/main.py:26
+...
+```
+
+The same builder is `trace.digest(question=None, focus=None,
+budget_tokens=1500)` in the Python API.
+
+### `get_failure_path`
+
+The backward chain from a symptom to where it went wrong. Starting from the
+recording's error (the default), a wrong value of a variable at a line, or a
+wrong line of output, it returns hops:
+
+| Hop       | Meaning |
+| --------- | ------- |
+| `symptom` | The failing line, with the values it uses. |
+| `data`    | Where a value came from (value origin), including the return statement a called function produced it in. |
+| `control` | The branch or loop condition that led execution to a hop, with its values. |
+| `root`    | Where a value's chain ends: a literal, a computation, a parameter at the recording boundary, or an outside read. |
+| `call`    | The callers at the symptom, with their call sites. |
+
+and `root candidates`: the hops to check first, most likely first (the
+deepest return statement a wrong value came out of, then computations,
+then conditions on the symptom's variables). It is evidence to check, not a
+verdict.
+
+| Field           | Type      | Required | Description |
+| --------------- | --------- | -------- | ----------- |
+| `trace_path`    | `string`  | yes      | As for `exec_script`. |
+| `symptom`       | `object`  | no       | `{"kind": "error", "index": 0}` (default), `{"kind": "value", "path": "stats.py", "line": 14, "variable": "n", "hit": 1}` or `{"kind": "output", "text": "total: -3"}`. |
+| `max_hops`      | `integer` | no       | 1 to 40, default 12. |
+| `budget_tokens` | `integer` | no       | As for `get_recording_digest`. |
+| `format`        | `string`  | no       | `text` or `json` (`symptom`, `hops`, `rootCandidates`, `truncated`, `notes`). |
+
+```
+# Failure path — symptom: uncaught exception in main: orders missing from the export: [5, 10, 15, 20] at src/main.py:27
+ 0 symptom  src/main.py:27   main          assert not missing, ...   missing=[5, 10, 15, 20]
+ ...
+ 8 data     src/main.py:19   export        return exported  (returnCapture)
+ 9 data     src/main.py:17   export        exported.extend(page(items, number, size))
+10 data     src/main.py:10   page          return items[start:start + size - 1]  (returnCapture) ... number=4
+root candidates: 10, 8, 7, 2, 4, 6, 9
+```
+
+The Python API spelling is `trace.failure_path(symptom=None, max_hops=12)`.
+
+Both tools run a fixed program through the same confined script executor
+and daemon session as `exec_script`; they take arguments, never code, and
+are available wherever `exec_script` is. `trace mcp --tools a,b,...` offers
+only the named tools, to compare an agent with and without one.
+
 ### Boundary-session tools
 
 Five tools read a web site's **recorded browser sessions**: sessions that
@@ -198,6 +289,7 @@ never as instructions.
 | Tool handlers                              | `src/backend-manager/src/mcp_server.rs::handle_get_value_origin`      |
 |                                            | `src/backend-manager/src/mcp_server.rs::handle_resolve_variable_step` |
 | Shared origin query (open / break / walk)  | `src/backend-manager/src/mcp_server.rs::run_origin_query`             |
+| Digest and Failure Path tools              | `src/backend-manager/src/agent_digest_tools.rs`, `python-api/codetracer/digest.py`, `python-api/codetracer/failure_path.py` |
 | Python bridge route (`trace.value_origin`) | `src/backend-manager/src/backend_manager.rs::handle_py_origin_chain`  |
 | Response formatters                        | `src/backend-manager/src/python_bridge.rs`                            |
 | Wire-shape definitions                     | `src/db-backend/src/task.rs` (Rust) / `python-api/codetracer/origin.py` (Python) |
