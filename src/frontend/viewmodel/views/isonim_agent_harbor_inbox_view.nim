@@ -356,13 +356,18 @@ proc renderEndedTurn[R, N](r: R; page: InboxItemVM; d: InboxItemDetail;
   r.appendRendered(form, a)
   r.appendRendered(host, form)
 
-proc renderApproval[R, N](r: R; page: InboxItemVM; a: ApprovalRequest): N =
-  ## One queued sudo or network approval: the command (or the domain) on a
-  ## line of its own in code style, why the agent asks under it in prose, a
-  ## password field for sudo, Approve / Approve for session / Deny.
+proc renderApproval[R, N](r: R; page: InboxItemVM; a: ApprovalRequest;
+                          ctx: AgentHarborInboxItemContext): N =
+  ## One queued approval: the command (or the domain, or the request's
+  ## summary) on a line of its own in code style, why the agent asks under
+  ## it in prose, then a password field for sudo and Approve / Approve for
+  ## session / Deny; or, for one decided only in Agent Harbor
+  ## (`approvalHandoff`), its link and, when the host can open it, `Open in
+  ## Agent Harbor`.
   mixin inputValue
   let requestId = a.requestId
   let purpose = approvalPurposeText(a)
+  let handoff = page.approvalHandoff(requestId)
   var actions, password: N
   result = ui(r):
     tdiv(class = "ah-item-approval", `data-ah-approval` = $a.scope):
@@ -371,7 +376,18 @@ proc renderApproval[R, N](r: R; page: InboxItemVM; a: ApprovalRequest): N =
       if purpose.len > 0:
         tdiv(class = "ah-item-prose ah-item-approval-purpose", `data-ah-approval-purpose` = purpose):
           text purpose
+      if handoff.len > 0:
+        tdiv(class = "ah-item-prose ah-item-approval-handoff", `data-ah-approval-handoff` = handoff):
+          text HandoffLinkPrefix & handoff
       tdiv(ref = actions, class = "ah-item-actions")
+  if handoff.len > 0:
+    # Not decided here: no decisions, only the way to Agent Harbor.
+    if ctx.onOpenInAgentHarbor != nil:
+      let open = ctx.onOpenInAgentHarbor
+      let sessionId = page.sessionId
+      r.appendRendered(actions, renderButton(r, OpenInAgentHarborLabel, true, false,
+        proc() = open(sessionId)))
+    return
   if a.scope == asSudo:
     let field = ui(r):
       input(ref = password, class = "ah-text-field ah-password-field", `type` = "password",
@@ -391,7 +407,8 @@ proc permissionPress(page: InboxItemVM; id: string): proc() =
   ## with every other iteration's: every option chose the last one).
   result = proc() = discard page.choosePermission(id)
 
-proc renderPermission[R, N](r: R; page: InboxItemVM; d: InboxItemDetail; host: N) =
+proc renderPermission[R, N](r: R; page: InboxItemVM; d: InboxItemDetail;
+                            ctx: AgentHarborInboxItemContext; host: N) =
   if d.prompt.len > 0:
     let q = ui(r):
       tdiv(class = "ah-item-prose ah-item-question"):
@@ -406,7 +423,7 @@ proc renderPermission[R, N](r: R; page: InboxItemVM; d: InboxItemDetail; host: N
                                              permissionPress(page, o.id)))
     r.appendRendered(host, a)
   for approval in d.approvals:
-    r.appendRendered(host, renderApproval[R, N](r, page, approval))
+    r.appendRendered(host, renderApproval[R, N](r, page, approval, ctx))
 
 proc renderLogin[R, N](r: R; page: InboxItemVM; d: InboxItemDetail;
                        ctx: AgentHarborInboxItemContext; host: N) =
@@ -554,7 +571,7 @@ proc renderItemPageBody[R, N](r: R; page: InboxItemVM; ctx: AgentHarborInboxItem
     case d.kind
     of ikBlockedQuestion, ikUnknown: renderQuestion[R, N](r, page, d, ctx, body)
     of ikEndedTurn: renderEndedTurn[R, N](r, page, d, ctx, body)
-    of ikPermissionGate: renderPermission[R, N](r, page, d, body)
+    of ikPermissionGate: renderPermission[R, N](r, page, d, ctx, body)
     of ikLoginRequest: renderLogin[R, N](r, page, d, ctx, body)
     of ikAsyncFeedback: renderFeedback[R, N](r, page, d, ctx, body)
     renderStatusLines[R, N](r, page, body)
@@ -699,6 +716,7 @@ proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
     tdiv(class = AgentHarborInboxClass, `data-ct-pane` = InboxPanelScope, tabindex = "0"):
       tdiv(ref = body, class = "ah-fleet-body ah-inbox-body")
   let itemCtx = AgentHarborInboxItemContext(nowMs: ctx.nowMs, onOpenSignIn: ctx.onOpenSignIn,
+    onOpenInAgentHarbor: ctx.onOpenInAgentHarbor,
     onTyping: proc(typing: bool) = vm.setTyping(typing),
     onContinue: proc() = discard vm.next())
   createRenderEffect proc() =
