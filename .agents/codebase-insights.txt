@@ -8894,3 +8894,22 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - Browser build's wrap runs in a real tab in ci/test/word-wrap-in-browser.sh
   (`just test-word-wrap-in-browser`); the /noir page's editor is Monaco, so
   "wraps" is read from `getTopForLineNumber` deltas, not the option alone.
+- The shared editor's DOM is written through any IsoNim renderer by `view_vocabulary/editor_frame_view` (2026-11-25): `buildEditorSkeleton` (Monaco's layers, minus the text area, the find widget and the listeners), `renderEditorFrame` (the FIRST write of a frame: layer geometry, `.view-line` + span per token, gutter rows, glyph cells, overlay rows; returns the line/span/overlay-row nodes the measure phase and the second write need) and the second write's pieces (`renderOverlayRect`, `renderEditorCarets`, `placeEditorZone`). Non-obvious: (1) the desktop's line numbers are MARKUP (`lineNumbers` answers `monaco_appearance.editorGutterLineMarkup`) and renderers have no innerHTML, so the module parses it (`parseMarkup`) into the tree innerHTML builds — attribute values verbatim (the gutter's class keeps a trailing space, `data-line=7` is bare); (2) it also holds the rules `ui/shared_editor` still has its own copies of (`defaultLineHeight`, `massagedFontFamily`, the stylesheet as `editorFrameStylesheet`, the lexer choice as `editorLexerFor`, the gutter width as `gutterWidthPx`) until the shared editor draws through it; (3) a native story host has no stylesheet the editor installed: `zgui/story_host` adds `editorFrameStylesheet()` to the page's CSS, and the editor story draws twice (`story_mount.panelStoryRelayout`: once unmeasured, once for its host's laid-out box and the measured width of 100 `x`).
+- A generic view (`viewmodel/views/*`) that only `MockRenderer` and `WebRenderer` ever instantiated may not compile for a native renderer (zgui) even though it is "generic": in the C build only `mock_dom`'s overload of `setAttribute`, `appendChild`, `firstElementChild`, ... is visible where the view is defined, so the call binds closed to `MockRenderer`. Add a `mixin` line for the renderer ops in every generic proc a native renderer reaches (the menu shell's rebuild helpers, the session tabs, the edit-mode toolbar, `reactiveDisabled`). `nim check` then reports cascaded "expression '...' has no type (or is ambiguous)" errors in views that compile fine on their own (the Event Log, the palette); fix the first "type mismatch ... Expected one of [1] proc ...(r: MockRenderer ...)" and they go. Host-specific needs go through `when compiles(...)` hooks the host answers (`drawsInlineSvg`, `bindNativePressMenu`), as `zgui/zgui_view_support.nim` does.
+- Config/preference writes (2026-12-01): every file a user may manage — the
+  config dir (`.config.yaml`, `keybindings.json`, desktop layouts, settings
+  keys, `remote.config`, `license.dat`) and the native state root (tui/gpui
+  layouts, `word-wrap`, `keymap`, column widths, …) — is written ONLY by
+  `src/common/config_file_write.nim` (C and Node). It resolves the symlink
+  chain (relative targets against the link's REAL dir) and rewrites the final
+  inode in place behind a journal `.<name>.ct-journal` beside the
+  destination, so Stow links, hardlinks, mode and owner survive; never
+  `moveFile`/`renameSync` over such a file. `native_state.writeStaged` now
+  delegates to it. Removing a LINKED file empties it instead of unlinking,
+  and the layout loaders read an empty linked file as "no document" (an
+  empty PLAIN tui/gpui layout is still `EmptyDocument`). Pass the read's
+  `stamp` to `writeConfigFile` to get `cwoConflict` on a concurrent hand
+  edit (content compare, not mtime). `ci/test/config-write-boundary.sh`
+  (in `ci/lint/nim.sh`) fails a raw write in any product file naming a
+  config/state location unless it is in `ci/test/config-write-boundary.allow`.
+  Spec: codetracer-pm spec/Configuration/CodeTracer-Configuration.md §4.

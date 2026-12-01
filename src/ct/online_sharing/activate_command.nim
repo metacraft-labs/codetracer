@@ -13,6 +13,7 @@
 
 import std/[os, strformat]
 import remote_config, api_client
+import ../../common/config_file_write
 
 const
   LicenseDatFileName = "license.dat"
@@ -39,11 +40,12 @@ proc activateCommand*(remoteConfig: RemoteConfig, cliToken = "",
 
     # Save to the same directory as the config file.
     let licensePath = remoteConfig.configDir() / LicenseDatFileName
-    let dir = parentDir(licensePath)
-    if not dirExists(dir):
-      createDir(dir)
-
-    writeFile(licensePath, licenseBlob)
+    # `config_file_write`: `license.dat` is often a link the user manages
+    # (a secrets mount, dotfiles); the licence lands where it points, and a
+    # read-only target is reported instead of being replaced.
+    let written = writeConfigFile(licensePath, licenseBlob)
+    if not written.ok:
+      raise newException(IOError, written.message)
     echo fmt"License activated successfully."
     echo fmt"  Saved to: {licensePath}"
     echo fmt"  Size: {licenseBlob.len} bytes"

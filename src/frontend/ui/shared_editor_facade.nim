@@ -31,6 +31,17 @@ import ./monaco_operations
 proc jsNew(): JsObject {.importjs: "({})@".}
 proc jsArray(): JsObject {.importjs: "([])@".}
 proc jsPush(a, v: JsObject) {.importjs: "#.push(#)".}
+proc monacoRegistersLanguage(id: cstring): bool {.importjs: """((id) => {
+    const ls = globalThis.monaco && globalThis.monaco.languages;
+    if (!ls || typeof ls.getLanguages !== 'function') return true;
+    return ls.getLanguages().some((l) => l.id === id);
+  })(#)""".}
+
+proc monacoLanguageId(id: string): cstring =
+  ## The language id Monaco reports for a model created in `id`: an id no
+  ## language registered is Monaco's `plaintext`.
+  if id.len == 0 or not monacoRegistersLanguage(cstring(id)): cstring"plaintext"
+  else: cstring(id)
 proc jsLen(a: JsObject): int {.importjs: "(#.length|0)".}
 proc jsNum(v: JsObject): float {.importjs: "Number(#)".}
 proc jsStr(v: JsObject): cstring {.importjs: "String(#)".}
@@ -162,8 +173,8 @@ proc buildModel(ed: SharedEditor): JsObject =
   m["getVersionId"] = proc(): int = ordinal(ed.doc.timeline.version) + 1
   m["getAlternativeVersionId"] = proc(): int = ordinal(ed.doc.timeline.version) + 1
   m["getEOL"] = proc(): cstring = cstring("\n")
-  m["getLanguageId"] = proc(): cstring = cstring(ed.languageId)
-  m["getModeId"] = proc(): cstring = cstring(ed.languageId)
+  m["getLanguageId"] = proc(): cstring = monacoLanguageId(ed.languageId)
+  m["getModeId"] = proc(): cstring = monacoLanguageId(ed.languageId)
   m["isDisposed"] = proc(): bool = ed.disposed
   m["getOffsetAt"] = proc(p: JsObject): int =
     let off = ed.offsetAt(int(jsNum(p["lineNumber"])), int(jsNum(p["column"])))
@@ -720,6 +731,8 @@ proc installMonacoGlobals*() =
       if not ed.disposed:
         discard facadeOf(ed)
         result.jsPush(ed.model)
+  let tokenizeShared = proc(text, language: cstring): JsObject =
+    monacoTokenize($text, $language)
   let markers = proc(model, owner, ms: JsObject): bool =
     for ed in sharedEditors:
       if not ed.model.isNil and ed.model == model:
@@ -732,6 +745,16 @@ proc installMonacoGlobals*() =
     const me = globalThis.monaco.editor = globalThis.monaco.editor || {};
     const origGet = me.getEditors ? me.getEditors.bind(me) : (() => []);
     me.getEditors = function() { return origGet().concat(""", listEditors, """()); };
+    // Monaco's tokenizer for a text in a language, answered by the tokenizer
+    // the shared editors colour with, which Monaco's own only matches once
+    // Monaco has loaded that language (it loads one when a Monaco model of it
+    // is made, which a page of shared editors never does).
+    const origTokenize = me.tokenize ? me.tokenize.bind(me) : null;
+    me.tokenize = function(text, language) {
+      const t = """, tokenizeShared, """(String(text), String(language));
+      if (t !== null && t !== undefined) return t;
+      return origTokenize ? origTokenize(text, language) : String(text).split(/\r\n|\r|\n/).map(() => []);
+    };
     const origModels = me.getModels ? me.getModels.bind(me) : (() => []);
     me.getModels = function() { return origModels().concat(""", listModels, """()); };
     const origMarkers = me.setModelMarkers ? me.setModelMarkers.bind(me) : null;

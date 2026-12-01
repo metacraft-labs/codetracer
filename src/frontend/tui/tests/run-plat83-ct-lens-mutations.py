@@ -123,7 +123,12 @@ ARMS = [
      # decoration note, so the case reads green with the status items hidden.
      # The watch plugin's status item (`changed: ...`), which F7_WATCH reads
      # after every `next`, has no such second route and goes red.
-     [(PTY, STATUS_ITEM), (PTY, F7_WATCH)],
+     # 2026-11-29: graded by F7_WATCH alone. Whether STATUS_ITEM also goes red
+     # depends on whether the decoration note is on the line when it reads
+     # (it was red in that day's re-grade, named before F7_WATCH), so it
+     # cannot be the arm's first suite without making the named killer a
+     # matter of timing.
+     [(PTY, F7_WATCH)],
      "the terminal: a note hides the plugins' status items"),
 ]
 

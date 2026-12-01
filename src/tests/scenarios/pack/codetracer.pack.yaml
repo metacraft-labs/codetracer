@@ -1527,8 +1527,11 @@ roles:
     # `pointer-index`: its place in the listing (0 the first instruction, -1
     # none) — where the program is loaded moves the offsets from one
     # recording and machine to the next, and leaves the places.
+    # `font-family`: the face the listing's rows are drawn in, as loaded —
+    # its family, or `fallback` when the face the stylesheet names did not
+    # load (the rows are then in the browser's default font).
     properties: { count: int, sync: text, stepping: text, address: text, focused: bool, pointer: text,
-                  pointer-index: int, error: text }
+                  pointer-index: int, error: text, font-family: text }
     children: { instruction: many, source-line: many }
     affordances: [click, focusable]
     # `header`: the header's stepping note; `pointer`: the instruction the
@@ -1541,11 +1544,16 @@ roles:
       active-row-shows(re): "some instruction: instruction.active and instruction.name matches re"
       # A row is anchored to the line asked about (marked active).
       has-active-row: "some instruction: instruction.active"
+      # Every row's offset fits its column (a native address is 15+ digits).
+      offsets-fit: "none instruction: instruction.offset-overflows"
       executing-shows(re): "some instruction: instruction.executing and instruction.args matches re"
 
   instruction:
     keys: [offset]
-    properties: { offset: text, name: text, args: text, source: text, active: bool, executing: bool, focused: bool }
+    # `offset-overflows`: the offset's text runs over the mnemonic beside it,
+    # or right up against it (read where the pane draws columns).
+    properties: { offset: text, name: text, args: text, source: text, active: bool, executing: bool, focused: bool,
+                  offset-overflows: bool }
     affordances: [click, context-click]
 
   source-line:

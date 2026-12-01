@@ -288,9 +288,11 @@ proc desktopFacts(): SessionFacts =
     let sel = monaco.toJs.getSelection()
     if not sel.isNil:
       editor.hasSelection = not sel.isEmpty().to(bool)
+  let finding = focusedSharedEditor()
   SessionFacts(product: (if editMode: pmEdit else: pmDebug),
                replayLoaded: not data.isNil and not data.trace.isNil,
                editor: editor,
+               findWidgetVisible: not finding.isNil and finding.find.open,
                paletteVisible: not data.isNil and not data.ui.isNil and
                                not data.ui.commandPalette.isNil and
                                data.ui.commandPalette.active)
@@ -303,6 +305,24 @@ proc syncPaletteLayer() =
     discard deskRouter.pushLayer(PaletteTable, "window", "PALETTE")
   elif not open and at >= 0:
     discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
+
+proc syncFindLayer() =
+  ## The find widget's table (CUA-Keymap.md §3.5) is pushed exactly while
+  ## the focused shared editor's find session is open, owned by that editor
+  ## element, as the terminal and GPUI push theirs: `Alt+C` / `Alt+W` /
+  ## `Alt+R` / `Alt+L` / `Alt+P`, `Ctrl+Shift+1`, `Ctrl+Alt+Enter`,
+  ## `Alt+Enter` reach the session rather than the menus.
+  let ed = focusedSharedEditor()
+  var owner = ""
+  if not ed.isNil and ed.find.open:
+    for e in desktopScopePath():
+      if e.kind == ekEditor: owner = e.id
+  for i in countdown(deskRouter.stack.layers.high, 0):
+    let l = deskRouter.stack.layers[i]
+    if l.table == FindTable and l.owner != owner:
+      discard deskRouter.popLayer(l.token)
+  if owner.len > 0 and deskRouter.stack.indexOfLayer(FindTable, owner) < 0:
+    discard deskRouter.pushLayer(FindTable, owner, "FIND")
 
 proc syncMenuLayer() =
   ## The program menu's rows (`overlay_rows`) are a pushed layer, on the stack
@@ -750,6 +770,11 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
   # element under the focus would move its highlight, choose or close it.
   if contextMenuIsOpen() and contextMenuOperation(res.operation):
     return nkHandled
+  # Up / Down in an open find widget's field walk its remembered queries.
+  if res.operation in ["input.history-previous", "input.history-next"]:
+    let ed = focusedSharedEditor()
+    if not ed.isNil and ed.findCommand(res.operation):
+      return nkHandled
   # The DOM element's own operations stay its own.
   if res.isNativeBaseOperation:
     return nkLeaveToElement
@@ -945,6 +970,7 @@ proc routeKey(name: string; ev: JsObject) =
   syncContextMenuLayer()
   syncMenuLayer()
   syncVideoPickerLayer()
+  syncFindLayer()
   # EXTENSIBILITY-MODEL §11.7: THE PLUGINS, DECIDED IN THIS TURN from what
   # they pushed (`plugin_panes.decideKey`). Every `Esc` is observed for the
   # recovery chord; host modal layers — the palette, the program menu, a

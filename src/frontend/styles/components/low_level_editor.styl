@@ -10,7 +10,7 @@
   flex-direction: column
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  overflow: scroll
+  overflow: auto
   flex-basis: 25%
   height: 100vh
   white-space: pre
@@ -108,7 +108,7 @@
     // height: 40%
     width: 100%
     background-color: colors-ui-surface-input-default
-    border-radius: 0.375rem
+    border-radius: 0.25rem
     // border-right: 3px solid #5a595c
 
     // .line-numbers
@@ -139,7 +139,7 @@
     width: calc(100% - 3.5625rem)
     height: 0.5rem
     background-color: colors-ui-surface-input-default
-    border-radius: 0.375rem
+    border-radius: 0.25rem
 
   .editor-traces
     margin-top: 0.24em
@@ -150,7 +150,7 @@
     position: relative
     display: flex
     flex-direction: column
-    border-radius: 0.325em
+    border-radius: calc(max(0rem, 0.325em - 0.125rem))
     min-height: 0
 
     .dt-scroll-body::-webkit-scrollbar-thumb
@@ -239,7 +239,10 @@
   // Seven columns, not five: the fidelity badge and the executed count are
   // per-row facts (Generated-Code-Listing.md §4, §2) and a listing whose rows
   // all look alike cannot show that its middle is exact and its tail unmapped.
-  grid-template-columns: 5em 6em 18em 14em 7em auto 1fr
+  // The first column grows to its text: a native listing's offset is the
+  // instruction's runtime address, 15 to 20 digits, which ran over the
+  // mnemonic beside it in a fixed 5em column.
+  grid-template-columns: minmax(5em, max-content) 6em 18em 14em 7em auto 1fr
   min-height: 1.55em
   line-height: 1.55em
   padding: 0 0.5em
@@ -255,6 +258,12 @@
 
 .low-level-code-instruction-offset
   opacity: 0.65
+
+// A fitted address column has no room of its own after the address, so the
+// mnemonic would start where the address ends. The Constraints pane's opcode
+// rows share this class but lay out as flex with their own gap; they keep it.
+.low-level-code-instruction:not(.constraints-opcode) > .low-level-code-instruction-offset
+  padding-right: 1em
 
 .low-level-code-instruction-name
   color: colors-ui-text-primary-body
@@ -305,7 +314,7 @@
   padding: 0.1em 0.55em
   margin-right: 0.6em
   border: 0.0625rem solid colors-ui-border-secondary
-  border-radius: 0.1875rem
+  border-radius: 0.0625rem
 
   &.sync-on
     opacity: 0.9

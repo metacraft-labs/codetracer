@@ -123,8 +123,10 @@ ARMS = [
      [(VMU, None)],
      "a document that is not valid UTF-8 is searched as if it were (undefined)"),
     # ---- OQ-F5: the session and the vocabulary ------------------------------------
-    ("S1", [(FINDVM, "  d.state.search.options.regex = not d.state.search.options.regex\n  f.recompute(d)",
-             "  d.state.search.options.regex = not d.state.search.options.regex")],
+    # Re-aimed 2026-12-01: the toggle re-searches through `pickFromOrigin`
+    # (codetracer ceb66876e); the arm leaves the old match set in place.
+    ("S1", [(FINDVM, "  d.state.search.options.regex = not d.state.search.options.regex\n  f.pickFromOrigin(d)",
+             "  d.state.search.options.regex = not d.state.search.options.regex\n  f.revealOf(d, f.current)")],
      [(VMU, None)],
      "Alt+R flips the toggle and leaves the old highlights"),
     ("S2", [(FINDVM, "    if b > a and doc[b - 1] == '\\n':",
@@ -143,8 +145,10 @@ ARMS = [
              "    regex: false)")],
      [(VMU, None)],
      "the regular-expression toggle does not outlive the session"),
-    ("S6", [(FINDVM, "                      scope = f.scope)\n  f.wrapped = w.wrapped",
-             "                      )\n  f.wrapped = w.wrapped")],
+    # Re-aimed 2026-12-01: the walk checks wrap-around before it records the
+    # wrap (codetracer ceb66876e); the same defect — the walk leaves the scope.
+    ("S6", [(FINDVM, "                      scope = f.scope)\n  if w.found and w.wrapped and not f.defaults.wrap:",
+             "                      )\n  if w.found and w.wrapped and not f.defaults.wrap:")],
      [(VMU, None)],
      "the walk (Enter / F3) leaves the scope"),
     # ---- OQ-F5: nim-regex's admission into the core -----------------------------------

@@ -903,6 +903,7 @@
             mkdir -p ci/lib
             cp ${../../ci/lib/web-core-build.sh} ci/lib/web-core-build.sh
             cp ${../../ci/lib/nim-cache-root.sh} ci/lib/nim-cache-root.sh
+            cp ${../../ci/lib/em-cache.sh} ci/lib/em-cache.sh
             export HOME="$TMPDIR"
             # Emscripten writes its system-library cache beside itself
             # unless told otherwise; the store copy is read-only.

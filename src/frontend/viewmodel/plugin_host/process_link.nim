@@ -83,6 +83,15 @@
 ## is stuck in a handler at that moment never returns to its loop and outlives
 ## the main process, as do any processes the plugin started itself.
 
+when defined(ctWeb):
+  {.error: "process_link.nim starts plugin processes: fork/execve natively, " &
+           "Node's child_process under JavaScript. " &
+           "It is absent from a web build because the capability is absent: " &
+           "a browser tab cannot start a process. The renderer reaches plugins " &
+           "through plugin_host/protocol over the sync transport, never through " &
+           "this module, whose JavaScript arm runs in the Electron main process " &
+           "(index/plugin_sessions.nim).".}
+
 import std/[json, strutils]
 when defined(js):
   import std/jsffi

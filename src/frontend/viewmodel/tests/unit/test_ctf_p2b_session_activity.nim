@@ -187,6 +187,42 @@ suite "the keys are keymap rows":
       vm.dispose()
       disposeRoot()
 
+suite "the blocking waits and spend are drawn in the warning role":
+  test "an approval and a spend warning carry the warning class; a finished turn does not":
+    const WarningLines = ["Approval required (publication.approve)",
+                          "Spend warning: $4.00 of the $5.00 daily limit (branch)"]
+    const QuietLine = "Turn complete (end turn; 800 tokens in, 120 out)"
+    createRoot proc(disposeRoot: proc()) =
+      let vm = newSessionTimelineVM(sourceWith(
+        @[stamp(1, %*{"type": "approval_required", "request": "appr-7",
+                       "category": "publication.approve",
+                       "summary": "Publish release 2.0"}),
+          stamp(2, %*{"type": "spend_warning", "scope": "branch",
+                       "window": "daily", "unit": "usd", "limit": 5_000_000,
+                       "spent": 4_000_000, "soft_warn_percent": 80}),
+          stamp(3, %*{"type": "turn_complete", "stop_reason": "end_turn",
+                       "input_tokens": 800, "output_tokens": 120})]), Session)
+      vm.load()
+      let panel = vm.render
+      var seen: seq[string]
+      for line in panel.all("line"):
+        let text = line.attr("text")
+        var parts: seq[MockNode]
+        proc walk(n: MockNode) =
+          if "ah-activity-part" in n.classOf: parts.add n
+          for ch in n.children: walk(ch)
+        walk(line)
+        check parts.len > 0
+        if text in WarningLines:
+          seen.add text
+          check parts.allIt("ah-activity-role-warning" in it.classOf)
+        elif text == QuietLine:
+          seen.add text
+          check parts.allIt("ah-activity-role-quiet" in it.classOf)
+      check seen.len == 3
+      vm.dispose()
+      disposeRoot()
+
 suite "the web view draws what the viewmodel publishes":
   test "every line, in order, with its facts":
     createRoot proc(disposeRoot: proc()) =

@@ -38,6 +38,7 @@
  * draws.
  */
 import type { Page } from "@playwright/test";
+import { revealRowIfHiddenSource } from "./editor-reveal";
 
 export type ScenarioStep =
   | { kind: "observe"; label: string }
@@ -82,21 +83,23 @@ export async function activeEditorIsShared(page: Page): Promise<boolean> {
 }
 
 async function pointOf(page: Page, line: number, column: number) {
-  return page.evaluate(({ line, column }) => {
+  return page.evaluate(({ line, column, src }) => {
     const d = (globalThis as any).data;
     const e = d.ui.editors[d.services.editor.active].monacoEditor;
-    e.revealLineInCenterIfOutsideViewport(line);
+    const lh = e.getOption((globalThis as any).monaco.editor.EditorOption.lineHeight);
+    new Function(`return (${src})`)()(e, line, lh);
     const box = e.getDomNode().getBoundingClientRect();
     const v = e.getScrolledVisiblePosition({ lineNumber: line, column });
     return { x: box.left + v.left + 2, y: box.top + v.top + v.height / 2 };
-  }, { line, column });
+  }, { line, column, src: revealRowIfHiddenSource });
 }
 
 async function glyphPoint(page: Page, line: number) {
-  return page.evaluate((line) => {
+  return page.evaluate(({ line, src }) => {
     const d = (globalThis as any).data;
     const e = d.ui.editors[d.services.editor.active].monacoEditor;
-    e.revealLineInCenterIfOutsideViewport(line);
+    new Function(`return (${src})`)()(
+      e, line, e.getOption((globalThis as any).monaco.editor.EditorOption.lineHeight));
     const box = e.getDomNode().getBoundingClientRect();
     const l = e.getLayoutInfo();
     const lh = e.getOption((globalThis as any).monaco.editor.EditorOption.lineHeight);
@@ -104,7 +107,7 @@ async function glyphPoint(page: Page, line: number) {
       x: box.left + l.glyphMarginLeft + l.glyphMarginWidth / 2,
       y: box.top + e.getTopForLineNumber(line) - e.getScrollTop() + lh / 2,
     };
-  }, line);
+  }, { line, src: revealRowIfHiddenSource });
 }
 
 /** Read what the editor shows now. */

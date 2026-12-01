@@ -178,6 +178,7 @@ proc renderSessionTab[R, N](
     active: bool;
     multiSession: bool;
     callbacks: SessionTabsCallbacks): N =
+  mixin createElement, createTextNode, setAttribute, appendChild
   var closeBtn: N
   result = ui(r):
     tdiv(class = tabClass(tab, active),
@@ -200,6 +201,7 @@ proc renderSessionTab[R, N](
 proc renderAddButton[R, N](
     r: R;
     callbacks: SessionTabsCallbacks): N =
+  mixin createElement, createTextNode, setAttribute, appendChild
   ui(r):
     button(class = "ct-button-image-sm-secondary ct-button-no-border session-tab-add",
            title = SessionTabAddTitle,
@@ -220,6 +222,7 @@ proc renderOverflowMenu[R, N](
     tabs: seq[SessionTabRecord];
     activeIndex: int;
     callbacks: SessionTabsCallbacks): N =
+  mixin createElement, createTextNode, setAttribute, appendChild
   result = ui(r):
     tdiv(class = SessionTabOverflowMenuClass):
       discard
@@ -235,10 +238,13 @@ proc renderOverflowMenu[R, N](
 proc renderOverflowButton[R, N](
     r: R;
     callbacks: SessionTabsCallbacks): N =
+  mixin createElement, createTextNode, setAttribute, appendChild
   ui(r):
     tdiv(class = SessionTabOverflowClass, title = "Show all tabs",
          onclick = proc() = callbacks.invokeToggleOverflow()):
-      text "⌄"
+      # Empty: the Design System's chevron-down is painted by the stylesheet
+      # (`.session-tab-overflow::before`), not typed as a character.
+      discard
 
 proc renderSessionTabsPanel*[R, N](
     r: R;
@@ -252,6 +258,7 @@ proc renderSessionTabsPanel*[R, N](
   ## by a factory (`tabSelectHandler`), so every row's closure owns its index.
   ## `agentHarbor` is the Agent Harbor item after the "+" (none when its
   ## text is empty).
+  mixin createElement, createTextNode, setAttribute, appendChild
   let multiSession = tabs.len > 1
   let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
   let visibleIndexes = visibleTabIndexes(tabs.len, activeIndex, visibleCount)
@@ -266,6 +273,34 @@ proc renderSessionTabsPanel*[R, N](
   if agentHarbor.text.len > 0:
     r.appendChild(result, renderAgentHarborItem[R, N](r, agentHarbor, callbacks))
   r.appendChild(result, renderOverflowMenu[R, N](r, tabs, activeIndex, callbacks))
+
+proc renderSessionTabsInto*[R, N](
+    r: R;
+    container: N;
+    tabs: seq[SessionTabRecord];
+    activeIndex: int;
+    visibleTabCount: int = -1;
+    callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
+    agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()) =
+  ## Redraw the tab bar into the menu shell's `#session-tab-bar` host, for a
+  ## renderer other than the browser's: the host is emptied and given the
+  ## bar's class, and the bar's children are moved into it, as the browser's
+  ## overload below does with the DOM's own calls. Like it, the class counts
+  ## an Agent Harbor tab (`tabBarClass(tabs, …)`) and the bar carries the
+  ## Agent Harbor item.
+  mixin clearChildren, setAttribute, firstChild, nextSibling, isNilNode,
+    appendChild
+  r.clearChildren(container)
+  let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
+  r.setAttribute(container, "class", tabBarClass(tabs, visibleCount))
+  let panel = renderSessionTabsPanel[R, N](
+    r, tabs, activeIndex, visibleCount, callbacks, agentHarbor)
+  var child = r.firstChild(panel)
+  while not r.isNilNode(child):
+    # Read before the move: `appendChild` detaches `child` from the panel.
+    let next = r.nextSibling(child)
+    r.appendChild(container, child)
+    child = next
 
 when defined(js):
   proc renderSessionTabsInto*(

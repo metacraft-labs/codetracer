@@ -36,6 +36,7 @@ import std/[asyncjs, jsffi, strutils, json, math]
 import ../ui/[shared_editor, shared_editor_facade, shared_diff_editor, editor_surface]
 from ../types import Config
 import ../viewmodel/editing_core
+import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/keymap/[base_keymaps, context_keys, keymap_router, user_keymap]
 import ../viewmodel/input/[dom_pointer, element_press]
 import ../viewmodel/viewmodels/product_mode
@@ -140,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 209
+  ExpectedChecks = 231
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -582,6 +583,68 @@ proc caseFindAndReplace() {.async.} =
   discard ed.applyKeyName("Ctrl+z")
   ck ed.text == Source, "one undo restores every replacement"
   endCase("find highlights incrementally and walks; replace all is one undoable change")
+
+proc caseFindSessionOperations() {.async.} =
+  ## The widget's operations all run the shared `FindVM`: backward open,
+  ## Ctrl+F3, Replace as one undo step each, Preserve Case, the remembered
+  ## queries on Up / Down, and the scope ids the router reads.
+  beginCase()
+  let ed = fresh()
+  ed.focusEditor()
+  # `find.open-backward` opens a BACKWARD search: the current match is the
+  # one before the caret (it opened forward before).
+  discard facadeOf(ed).setPosition(js{lineNumber: 6, column: 5})
+  discard ed.findCommand("find.open-backward")
+  await settle()
+  ck ed.find.direction == sdBackward
+  ed.findInput.value = cstring"x"
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  await settle()
+  ck ed.find.countText(ed.doc) == "2 of 3", "count `" & ed.find.countText(ed.doc) & "`"
+  ck str(ed.findInput.getAttribute(cstring"data-scope-id")) == "find-query"
+  ck str(ed.replaceInput.getAttribute(cstring"data-scope-id")) == "replace-query"
+  # Enter remembers the query; Escape closes.
+  await ctPress("", "Enter")
+  await ctPress("", "Escape")
+  await settle()
+  ck ed.find.memory.history.entries == @["x"]
+  # Up in the reopened field gives the remembered query back.
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 1})
+  discard ed.findCommand("find.open")
+  await settle()
+  ed.findInput.value = cstring""
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  ck ed.findCommand("input.history-previous")
+  await settle()
+  ck str(ed.findInput.value) == "x", "history gave `" & str(ed.findInput.value) & "`"
+  ed.closeFindWidget(restore = false)
+  # Ctrl+F3: the word at the caret's next occurrence, the widget closed.
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 5})
+  ck ed.findCommand("find.next-selection-match")
+  await settle()
+  ck ed.selectedText == "x" and ed.doc.caretLine == 3,
+    "Ctrl+F3 selected `" & ed.selectedText & "` on line " & $ed.doc.caretLine
+  ck str(ed.root.getAttribute(cstring"data-ct-find")) == "closed"
+  # Replace: each one its own undo step; Preserve Case shapes the text.
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 1})
+  discard ed.findCommand("find.open-replace")
+  ed.findInput.value = cstring"MAIN"
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  ed.replaceInput.value = cstring"entry"
+  discard ed.replaceInput.dispatchEvent(newInputEvent())
+  ck ed.findCommand("find.toggle-preserve-case")
+  ck ed.find.memory.preserveCase
+  ck ed.replaceCurrent()
+  ck ed.replaceCurrent()
+  await settle()
+  ck ed.lineText(1) == "def entry():" and ed.lineText(7) == "print(entry())",
+    "lines 1, 7: `" & ed.lineText(1) & "` / `" & ed.lineText(7) & "`"
+  ed.closeFindWidget(restore = false)
+  discard ed.applyKeyName("Ctrl+z")
+  ck ed.lineText(1) == "def entry():" and ed.lineText(7) == "print(main())",
+    "one undo takes back one replacement"
+  discard ed.findCommand("find.toggle-preserve-case")
+  endCase("the find widget runs the shared session: backward, Ctrl+F3, replace, history")
 
 proc textModel(text: cstring): JsObject {.importjs: """
   ((t) => ({ getValue: () => t, onDidChangeContent: () => ({ dispose() {} }) }))(#)""".}
@@ -1290,6 +1353,44 @@ proc caseJumpLaysOutOnce() {.async.} =
     "the text area still sits at the caret"
   endCase("a jump's frame reads the layout once, between its writes")
 
+
+proc monacoTokenizeJs(text, language: cstring): JsObject {.importjs:
+  "globalThis.monaco.editor.tokenize(#, #)".}
+proc stubMonacoLanguages(ids: JsObject) {.importjs: """((ids) => {
+    globalThis.monaco.languages = { getLanguages: () => ids.map((id) => ({ id })) };
+  })(#)""".}
+proc unstubMonacoLanguages() {.importjs: "(delete globalThis.monaco.languages)".}
+
+proc caseTokenizeAndLanguageAsMonaco() {.async.} =
+  beginCase()
+  # The page's `monaco.editor.tokenize(text, languageId)` answers from the
+  # tokenizer the shared editors colour with: per line `{offset, type,
+  # language}`, Monaco's scope names, the state carried across lines, and no
+  # token for an empty line. Monaco's own answers only once it has loaded the
+  # language, which a page of shared editors never makes it do, so a capture
+  # reading it would read nothing. A model made in a language no language
+  # registered reports Monaco's `plaintext`.
+  discard fresh("x = 1")
+  let lines = monacoTokenizeJs(cstring("# note\n\nname = 'quoted'"), cstring"python")
+  ck num(lines.length) == 3.0, "one entry per line"
+  let first = lines[0]
+  ck num(first.length) >= 1.0 and str(first[0]["type"]).startsWith("comment") and
+     str(first[0]["type"]).endsWith(".python"), "a comment line is Monaco's comment.python"
+  ck num(lines[1].length) == 0.0, "an empty line has no token"
+  var strings = 0
+  for i in 0 ..< int(num(lines[2].length)):
+    if str(lines[2][i]["type"]).startsWith("string"): inc strings
+  ck strings >= 1 and num(lines[2][0]["offset"]) == 0.0, "the string is a string token, offsets from 0"
+  stubMonacoLanguages(toJs(@[cstring"python", cstring"plaintext"]))
+  let plain = fresh("a = b")
+  plain.languageId = "nosuchlanguage"
+  ck str(facadeOf(plain).getModel().getLanguageId()) == "plaintext",
+    "an unregistered language is plaintext"
+  plain.languageId = "python"
+  ck str(facadeOf(plain).getModel().getLanguageId()) == "python", "a registered one is kept"
+  unstubMonacoLanguages()
+  endCase("Monaco's tokenizer and language id answer from the shared editor")
+
 proc caseRevealsAsMonaco() {.async.} =
   beginCase()
   # The editor API's reveals put the view where Monaco 0.54's
@@ -1568,6 +1669,7 @@ proc main() {.async.} =
   await guarded(caseFolding, "caseFolding")
   await guarded(caseMultipleCursorsAndClipboard, "caseMultipleCursorsAndClipboard")
   await guarded(caseFindAndReplace, "caseFindAndReplace")
+  await guarded(caseFindSessionOperations, "caseFindSessionOperations")
   await guarded(caseUnifiedDiff, "caseUnifiedDiff")
   await guarded(caseUnifiedDiffRegions, "caseUnifiedDiffRegions")
   await guarded(caseUnifiedDiffBandPresses, "caseUnifiedDiffBandPresses")
@@ -1580,6 +1682,7 @@ proc main() {.async.} =
   await guarded(caseContentHeightAsMonaco, "caseContentHeightAsMonaco")
   await guarded(caseHorizontalRangeAsMonaco, "caseHorizontalRangeAsMonaco")
   await guarded(caseJumpLaysOutOnce, "caseJumpLaysOutOnce")
+  await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   beginCase()

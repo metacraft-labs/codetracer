@@ -295,7 +295,9 @@ H_PROXY = "the drag proxy lifts the pane out before anything is measured"
 H_HEADER = "left of a tab's middle before it, right of it after it; past the last, the end"
 X_IDENTICAL = "GoldenLayout's algorithm (no centre): IDENTICAL at every sample"
 B_STRIP = "the focused pane's active tab takes the focus tint; F6 moves tab and ring"
-B_TOKEN = "the subtler token, its contrasts, and a strip told apart on every rung"
+# Renamed 2026-12-01 with the suite (2d29c2f8a: the focus is the active
+# tab's ground, measured against the ring token).
+B_TOKEN = "the subtler ring token, its contrasts, and a strip told apart on every rung"
 B_FLAGS = "the flags parse; a bare flag needs a value"
 B_PREF = "the preference is a file beside the remembered layout, and is read back"
 B_LIVE = "mid-drag every pane is drawn at its proposed size; one commit, one undo"
@@ -485,9 +487,11 @@ ARMS = [
     # alone when the router resolves it to nothing.
     # T15 RE-AIMED 2026-11-13: the bare key is now handed to
     # `handleTokenUnwatched` (the screen-reader mode's split); same defect.
+    # T15 RE-AIMED 2026-12-01: a plugin's Alt chord is now checked after
+    # the router's probe, so the probe is a line of its own.
     Arm("T15", RUNTIME,
-        "     rt.probeKey(rt.lastKey).kind == erNothing:\n    return rt.handleTokenUnwatched(token[1 .. 1], nowMs)\n",
-        "     false:\n    return rt.handleTokenUnwatched(token[1 .. 1], nowMs)\n",
+        "     rt.probeKey(rt.lastKey).kind == erNothing and\n",
+        "     false and\n",
         P_CARET, "an unbound Alt+<char> is swallowed instead of being the character"),
     Arm("T9", RUNTIME,
         "    if isMouse and event.shift:\n",
@@ -632,12 +636,14 @@ ARMS += [
         "  NativeCentreShare* = 1.0 / 3.0\n",
         "  NativeCentreShare* = 1.0 / 2.0\n",
         H_MIDDLE, "the joining middle is half the body, not the smaller third"),
+    # H4 and H5 RE-AIMED 2026-12-01: the drag removes a builtin or an
+    # extension's pane through one `cmd` (f594351d5).
     Arm("H4", LINTER,
-        "  let o = apply(layout, cmdRemovePane(source))\n  if o.kind == loApplied: o.layout else: layout\n",
+        "  let o = apply(layout, cmd)\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         H_PROXY, "the drag measures the arrangement with the dragged pane still in it"),
     Arm("H5", LINTER,
-        "  let o = apply(layout, cmdRemovePane(source))\n  if o.kind == loApplied: o.layout else: layout\n",
+        "  let o = apply(layout, cmd)\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         B_LIFT, "the terminal draws and hit-tests the drag with the pane still in place"),
     Arm("H6", GLHITS,
@@ -661,9 +667,11 @@ ARMS += [
         "          return b.previewDivider(geom, event.row, event.col)\n",
         "          return b.dropDivider(geom, event.row, event.col)\n",
         B_LIVE, "every motion of a held divider commits (one undo step per motion)"),
+    # B3 and B14 RE-AIMED 2026-12-01: the call now reads the editor's caret
+    # back and spans three lines (6492eb2cc).
     Arm("B3", TSHELL,
-        "              focusedStrip = highlight and region.pane == model.focused,\n",
-        "              focusedStrip = false,\n",
+        "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
+        "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
         B_STRIP, "the focused pane's strip keeps the unfocused ground"),
     Arm("B4", TROLES,
         "    srBorderFocused: fgOnly(dgBorder, dtColorsUiBorderSecondary,\n",
@@ -711,8 +719,8 @@ ARMS += [
         "    not (flags.forceTrueColor and flags.themePinned)\n",
         B_PROBE, "colour flags that decide everything skip the start-up round"),
     Arm("B14", TSHELL,
-        "              focusedStrip = highlight and region.pane == model.focused,\n",
-        "              focusedStrip = false,\n",
+        "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
+        "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
         Z_FOCUS, "the shipped binary paints no focused strip"),
     # The user, 2026-10-09: the focused strip's ground leaked one cell into
     # the next pane, and the divider line was drawn in its own ground.

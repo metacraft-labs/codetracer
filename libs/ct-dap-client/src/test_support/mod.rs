@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub use comparison::{
-    assert_tracepoint_results_match, parse_trace_output, terminal_events_to_string, ExpectedTrace,
+    ExpectedTrace, assert_tracepoint_results_match, parse_trace_output, terminal_events_to_string,
 };
 pub use flow_runner::{
     BreakpointCheck, CallStackTestConfig, FlowData, FlowTestConfig, FlowTestRunner,
@@ -110,9 +110,11 @@ fn canonical(path: &Path) -> PathBuf {
 /// override names one, has just built), so a test records and replays with
 /// one binary. Search order:
 /// 1. The override environment variables in [`CT_NATIVE_REPLAY_OVERRIDE_VARS`]
-/// 2. The consumer's own `target/debug`, which exists only when the package
-///    under test is codetracer-native-backend itself: its tests replay with
-///    the build they test, never with another `ct-native-replay` on `PATH`
+/// 2. The consumer's own build, which exists only when the package under test
+///    is codetracer-native-backend itself: its tests replay with the build
+///    they test, never with another `ct-native-replay` on `PATH`. That is
+///    `debug/` under `CARGO_TARGET_DIR` when it is set (cargo builds there
+///    instead), else the consumer's `target/debug`
 /// 3. `ct-native-replay` on `PATH`, unless the hit is the workspace sibling's
 ///    own build (step 4 finds that)
 /// 4. The `codetracer-native-backend` sibling of the workspace this crate is
@@ -127,11 +129,13 @@ pub(crate) fn find_ct_native_replay() -> Result<PathBuf, BoxError> {
         .iter()
         .filter_map(|var| std::env::var_os(var).map(PathBuf::from));
     let consumer_manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let cargo_target_dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     resolve_ct_native_replay(
         overrides,
         std::env::var_os("PATH").as_deref(),
         source_workspace_root().as_deref(),
         consumer_manifest_dir.as_deref(),
+        cargo_target_dir.as_deref(),
     )
     .ok_or_else(|| {
         format!(
@@ -143,13 +147,15 @@ pub(crate) fn find_ct_native_replay() -> Result<PathBuf, BoxError> {
 
 /// The search [`find_ct_native_replay`] performs, over explicit inputs so it
 /// can be tested against a scratch workspace: the override paths in priority
-/// order, the `PATH` value, the workspace whose sibling to use, and the
-/// manifest directory of the package under test.
+/// order, the `PATH` value, the workspace whose sibling to use, the manifest
+/// directory of the package under test, and `CARGO_TARGET_DIR` (relative to
+/// that manifest directory when relative).
 fn resolve_ct_native_replay(
     overrides: impl IntoIterator<Item = PathBuf>,
     path_var: Option<&OsStr>,
     workspace_root: Option<&Path>,
     consumer_manifest_dir: Option<&Path>,
+    cargo_target_dir: Option<&Path>,
 ) -> Option<PathBuf> {
     let exe_name = format!("ct-native-replay{}", std::env::consts::EXE_SUFFIX);
     let build_output = |repo_dir: &Path| repo_dir.join("target/debug").join(&exe_name);
@@ -159,10 +165,15 @@ fn resolve_ct_native_replay(
         return Some(p);
     }
 
-    // 2. The consumer's own build: codetracer-native-backend testing itself.
-    if let Some(own) = consumer_manifest_dir
-        .map(build_output)
-        .filter(|p| p.is_file())
+    // 2. The consumer's own build: codetracer-native-backend testing itself,
+    //    in CARGO_TARGET_DIR when one is set.
+    let own_target_build = consumer_manifest_dir
+        .zip(cargo_target_dir)
+        .map(|(manifest, target)| manifest.join(target).join("debug").join(&exe_name));
+    if let Some(own) = own_target_build
+        .into_iter()
+        .chain(consumer_manifest_dir.map(build_output))
+        .find(|p| p.is_file())
     {
         return Some(own);
     }
@@ -240,6 +251,7 @@ mod tests {
                 path_var,
                 Some(&self.root),
                 Some(&self.db_backend_manifest()),
+                None,
             )
         }
     }
@@ -295,6 +307,7 @@ mod tests {
             None,
             Some(&ws.root),
             Some(&ws.db_backend_manifest()),
+            None,
         );
         assert_eq!(found, Some(custom));
     }
@@ -329,8 +342,29 @@ mod tests {
     fn the_backend_repo_finds_its_own_build() {
         let ws = ScratchWorkspace::new("backend-itself");
         let backend = ws.root.join(NATIVE_BACKEND_REPO);
-        let found = resolve_ct_native_replay(Vec::new(), None, None, Some(&backend));
+        let found = resolve_ct_native_replay(Vec::new(), None, None, Some(&backend), None);
         assert_eq!(found, Some(ws.sibling_build()));
+    }
+
+    /// With `CARGO_TARGET_DIR` set, cargo builds the backend there, and its
+    /// tests replay with that build, absolute or relative to the backend. A
+    /// `target/debug` left from before still loses to it.
+    #[test]
+    fn the_backend_repo_finds_its_build_in_cargo_target_dir() {
+        let ws = ScratchWorkspace::new("backend-target-dir");
+        let backend = ws.root.join(NATIVE_BACKEND_REPO);
+        let elsewhere = ws.root.join("builds/native");
+        touch(&elsewhere.join("debug").join(exe()));
+        for target in [elsewhere.clone(), PathBuf::from("../builds/native")] {
+            let found =
+                resolve_ct_native_replay(Vec::new(), None, None, Some(&backend), Some(&target));
+            assert_eq!(
+                found.map(|p| canonical(&p)),
+                Some(canonical(&elsewhere.join("debug").join(exe()))),
+                "CARGO_TARGET_DIR={}",
+                target.display()
+            );
+        }
     }
 
     /// The backend's tests test the build they sit next to: a different
@@ -350,6 +384,7 @@ mod tests {
                 Some(&path_var),
                 workspace_root.as_deref(),
                 Some(&backend),
+                None,
             );
             assert_eq!(found, Some(ws.sibling_build()));
         }

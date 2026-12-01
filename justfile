@@ -1066,10 +1066,43 @@ storybook-deps:
 storybook-styles:
   bash scripts/build-storybook-styles.sh
 
-storybook: build-storybook-components storybook-styles storybook-deps
+# Build the public resources StoryBook mounts (`src/build-debug-repro/public`,
+# a `staticDirs` entry in storybook/.storybook/main.ts) through repro.nim's
+# `frontend-public-resources` target. `storybook build` refuses a missing static
+# directory (exit 7), and nothing but `just build-once` built this one. Its own
+# recipe, not a step of `storybook-styles`: the two build different targets
+# for different mounts, and `storybook-styles` stamps the stylesheets it
+# compiles, a stamp the public tree has no part in. See
+# scripts/build-storybook-public.sh.
+storybook-public:
+  bash scripts/build-storybook-public.sh
+
+# Both of the above in ONE `repro build`: what `storybook` and
+# `storybook-build` need. A `repro build` spends about 45 s on a warm tree
+# loading the recipe and every sibling recipe it reaches, whatever the target,
+# and the two targets' own cache checks take a fraction of a second, so two
+# recipes paid that twice per StoryBook build. Same targets, same stamp. See
+# scripts/build-storybook-recipe-outputs.sh.
+storybook-recipe-outputs:
+  bash scripts/build-storybook-recipe-outputs.sh styles public
+
+# THE STYLES AND THE PUBLIC RESOURCES COME FIRST because the components compile
+# reads one of their outputs. Their build runs `scripts/build-once.sh`, which
+# regenerates isonim's Tailwind map (`scripts/build-tailwind.sh` -> isonim's
+# `build/tailwind-styles.json`) on every run, and
+# `src/frontend/storybook_components.nim` embeds that map at compile time
+# through isonim's `dsl/tailwind.nim` (`staticRead`, or `{}` when the file is
+# missing). Compiled first, the bundle embedded the map from before this
+# build, or none at all on a tree that never had one, and the freshness check
+# then refused it, rightly, for a map written after its compile. Nothing flows
+# the other way: the extract scans isonim's `src` and this repo's
+# `src/frontend`, which the compile does not write (it writes
+# `storybook/dist`). See tools/visual-review/storybook-freshness.mjs
+# (`RECIPE_OUTPUTS`) for a styles run after the compile.
+storybook: storybook-recipe-outputs build-storybook-components storybook-deps
   cd storybook && npm run storybook
 
-storybook-build: build-storybook-components storybook-styles storybook-deps
+storybook-build: storybook-recipe-outputs build-storybook-components storybook-deps
   chmod -R u+w storybook/storybook-static 2>/dev/null || true
   rm -rf storybook/storybook-static
   cd storybook && npm run build-storybook
@@ -6083,6 +6116,14 @@ test-story-parity-report:
 # component bundle once (or reuses STORY_PARITY_BUILD_TREE).
 test-story-parity-dom-determinism:
   bash ci/test/story-parity-dom-determinism-test.sh
+
+# When the DOM arm takes its capture (tools/story-parity/capture-dom.mjs),
+# shown working in a real Electron: a page whose `load` never fires is
+# captured, a story pending for a while is captured once it cleared, and one
+# that never clears fails within its deadline, naming what it waited for.
+# Needs the dev shell (node, Playwright, Electron, Xvfb).
+test-story-parity-capture:
+  bash ci/test/story-parity-capture-ready-test.sh
 
 # The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
 # concept of the debugger on zgui's retained document, through isonim-zgui.

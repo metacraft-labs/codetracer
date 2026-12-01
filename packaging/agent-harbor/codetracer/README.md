@@ -2,16 +2,16 @@
 
 `extension.toml` packages CodeTracer's MCP server (`session-manager trace mcp`,
 see `docs/book/src/reference/mcp-tools.md`) as an Agent Harbor Extension named
-`codetracer`. A task that attaches it (`extras.with: ["codetracer"]`) gets the
+`codetracer`. A task that attaches it (`extensions.with: ["codetracer"]`) gets the
 server under the name `codetracer`, so a tool allow-list names its tools
 `mcp__codetracer__trace_info`, `mcp__codetracer__exec_script`, and so on.
 
 ## Installing
 
 ```sh
-ah extras install codetracer --from packaging/agent-harbor/codetracer --yes
-ah extras remove codetracer   # only from the default set; the copy stays installed
-ah extras options codetracer --scope org \
+ah extensions install codetracer --from packaging/agent-harbor/codetracer --yes
+ah extensions remove codetracer   # only from the default set; the copy stays installed
+ah extensions options codetracer --scope org \
   --set session_manager=/abs/path/to/session-manager \
   --set replay_server=/abs/path/to/replay-server
 ```

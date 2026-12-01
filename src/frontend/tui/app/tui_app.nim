@@ -820,6 +820,7 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         editCommands: (if app.modes.product == pmEdit:
                                          app.editCommandsOf()
                                        else: @[]),
+                        hideControls: not app.shownWelcome().isNil,
                         hoveredControl: app.hoveredControl,
                         stopEnabled: app.hasDebugSession,
                         hoveredStop: app.hoveredStop,

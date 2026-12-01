@@ -342,6 +342,36 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value (Split-Path -Parent $just)
           & $just --version
 
+      - name: Build the locked JavaScript recorder adjacent to CodeTracer
+        # The test harness provisions a sibling recorder through
+        # scripts/build-siblings.sh, which runs each build in the sibling's
+        # Repro environment, and this job has no `repro` (env.ps1 does not
+        # install it): every JavaScript test failed "build-siblings.sh: ERROR:
+        # repro not found on PATH" (run 46627378393). Build the recorder here
+        # with the Node, Rust and just env.ps1 installed, with the commands
+        # build-siblings.sh runs for it, and point the harness at the CLI, as
+        # the steps above do for the Python recorder.
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The sibling setup above does not check this recorder out: clone
+          # it at the revision repro.lock pins (the repository is public).
+          rev="$(sed -n 's/.*name = "codetracer-js-recorder".*revision = "\([0-9a-f]\{40\}\)".*/\1/p' repro.lock | head -1)"
+          [ -n "$rev" ] || { echo "repro.lock pins no codetracer-js-recorder revision" >&2; exit 1; }
+          if [ ! -d ../codetracer-js-recorder/.git ]; then
+            git clone --quiet --filter=blob:none https://github.com/metacraft-labs/codetracer-js-recorder.git ../codetracer-js-recorder
+          fi
+          cd ../codetracer-js-recorder
+          git fetch --quiet origin "$rev" 2>/dev/null || true
+          git -c advice.detachedHead=false checkout --quiet "$rev"
+          git log --oneline -1
+          npm install
+          just build
+          npm install
+          cli="$PWD/packages/cli/dist/index.js"
+          test -f "$cli" || { echo "the JavaScript recorder build left no CLI at $cli" >&2; exit 1; }
+          echo "CODETRACER_JS_RECORDER_PATH=$(cygpath -w "$cli")" >> "$GITHUB_ENV"
+
       - name: Run routed materialized origin-DAP matrix
         shell: bash
         env:
@@ -352,7 +382,18 @@ jobs:
           # profile compiles db-backend's own crates incrementally.
           CARGO_INCREMENTAL: "0"
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
-          CT_TEST_LANGS: all
+          # Python and JavaScript: the languages whose interpreters this job
+          # provisions (UV, NODE above). Not Ruby: env.ps1 has no Ruby
+          # component, so `all` failed every Ruby test at
+          # origin_ruby_dap_test.rs:22 ("ruby is not available on PATH") in
+          # run 46568972886 and earlier. Windows Ruby provisioning is the
+          # proposed, unapproved "Windows SDK provisioning amendment" of
+          # codetracer-pm spec/Testing/Ruby-Repro-Graph-Equivalence.md
+          # (blocker: issues/2026-11-06-ruby-recorder-sdk-has-no-windows-
+          # provisioning-so-the-windows-repro-graph-cannot-resolve.md). Add
+          # `ruby` here with the component that provides it.
+          # ci/test/origin-dap-route-provisioning-test.sh holds the two in step.
+          CT_TEST_LANGS: python,javascript
           # The gate's own shell contract tests (ci/test/origin-dap-gate.sh)
           # took 28 of this job's 75 minutes on a Windows GARM runner (run
           # 45775567755). They test the script, not the languages, and the

@@ -1,4 +1,5 @@
 import ../utils, ../communication, ../../common/ct_event, value, ui_imports, shell, editor, times, std/[strformat, jsconsole]
+import ../viewmodel/page_lifetime
 import ./session_viewmodels
 from unified_diff import registerAgentDiffEntry
 from git_cli import gitWorkingDirectory, gitExec, isGitRepository,
@@ -333,7 +334,7 @@ proc ensureAgentActivityVM(self: AgentActivityComponent;
     else: nil
   if store.isNil:
     return nil
-  result = createAgentActivityVM(store)
+  result = createPageLived(proc(): AgentActivityVM = createAgentActivityVM(store))
   agentActivityVMInstances[data.tabScopedId(self)] = result
   # AA-2: a panel created after `ui_js` installed the service still opens
   # recordings; one created before is back-filled by the installer.

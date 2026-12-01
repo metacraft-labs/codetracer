@@ -45,6 +45,11 @@ impl From<CtLoadLocalsArguments> for WireLoadLocalsArguments {
 #[serde(tag = "kind")]
 pub enum ReplayQuery {
     SupportsInstructionStepping,
+    /// Whether the worker interrupts a motion in flight when it receives
+    /// `SIGUSR1` (a DAP `pause`), answering the motion from where it got to.
+    /// Answered `true` by a worker that installs the handler; an older one
+    /// refuses the query, and is never signalled.
+    SupportsMotionInterrupt,
     RunToEntry,
     LoadLocation,
     /// Load the current location with Nim sourcemap translation applied.

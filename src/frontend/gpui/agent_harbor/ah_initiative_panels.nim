@@ -55,6 +55,12 @@ const
   MilestoneIdPx = 72       ## `.ah-milestone-id` min-width: 4.5rem
   MilestoneIdNarrowPx = 56 ## at most 30rem wide: 3.5rem
   NarrowProgressPx = 480   ## `@container ah-initiatives (max-width: 30rem)`
+  SummaryLinePx = 24       ## `.ah-progress-summary`: `type-ui-lineheight-body-md`
+  SummaryMaxPx = 768       ## `.ah-progress-summary` max-width: 48rem
+  ProgressSummaryLines* = 4
+    ## `.ah-progress-summary`'s `-webkit-line-clamp`: a summary is prose,
+    ## kept to four lines; the plan holds the rest. The initiative bar's
+    ## popup clamps its summary to the same four (`.ah-popup-summary`).
 
 proc bandOf(p: AhPalette): string =
   ## The even rows' quiet band: `by-mode(secondary-hover, base-card)`.
@@ -603,13 +609,12 @@ proc drawProgressPanel*(r: GpuiRenderer; host: GpuiElement; vm: InitiativeProgre
     let summaryText = if initiative.executiveSummary.len > 0: initiative.executiveSummary
                       else: "The plan states no executive summary."
     # `.ah-progress-summary`: body text on 24px lines (`type-ui-lineheight-
-    # body-md`), at most 48rem wide; the "no summary" line upright in the
-    # caption role (`.ah-progress-summary-none`).
-    let summary = r.text(summaryText, BodyPx,
-                         if initiative.executiveSummary.len > 0: p.textBody else: p.textCaption,
-                         shrink = false, pairs = [("white-space", "normal"),
-                                                  ("line-height", "24px"),
-                                                  ("max-width", "768px")])
+    # body-md`), at most 48rem wide, kept to four lines with "…" on the last
+    # (`-webkit-line-clamp: 4`, `clampedText`); the "no summary" line
+    # upright in the caption role (`.ah-progress-summary-none`).
+    let (summary, _) = r.clampedText(summaryText, BodyPx, SummaryLinePx,
+      if initiative.executiveSummary.len > 0: p.textBody else: p.textCaption,
+      min(widthPx - 2 * InsetPx, SummaryMaxPx), ProgressSummaryLines)
     r.tag(summary, "executive-summary", summaryText)
     r.appendChild(summaryBlock, summary)
     let current = currentMilestoneText(initiative.progress)

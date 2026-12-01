@@ -57,8 +57,10 @@ proc buttonOf(bar: MockNode; control: PlaybackControl): MockNode =
   found[0]
 
 proc press(router: KeymapRouter; button: MockNode; mods: KeyModifiers = {};
-           gesture = "Click"): PressOutcome =
+           gesture = "Click"): element_press.PressOutcome =
   ## What the page's pointer listener resolves a press on `button` to.
+  ## (Qualified: the playback view's imports also reach nim-agents' inbox
+  ## cursor, whose `PressOutcome` is a different thing of the same name.)
   resolveElementPress(routerResolver(router, SessionFacts(product: pmDebug)),
                       @[element(ekWindow, "window"), pane(StoryPlaybackScope)],
                       ButtonElementKind,

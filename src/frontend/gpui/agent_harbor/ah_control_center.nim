@@ -187,46 +187,10 @@ proc caption(r: GpuiRenderer; s, ink: string; widthPx: int; maxLines = 0): (Gpui
                            ("overflow", "hidden")])
   (el, 16 * lines)
 
-proc wrapWords(s: string; sizePx, availPx: int): seq[string] =
-  ## `s` broken into the lines `wrappedRows` counts at `availPx` (word by
-  ## word at the face's kerned widths, each of its own lines apart), never
-  ## after a lone separator (`breakableWords`).
-  for para in s.splitLines:
-    var line = ""
-    var used = 0.0
-    for word in breakableWords(para):
-      let w = textWidth(word, sizePx)
-      let space = if used > 0: textWidth(" ", sizePx) else: 0.0
-      if used > 0 and used + space + w > float(availPx):
-        result.add line
-        line = word
-        used = w
-      else:
-        line = if line.len > 0: line & " " & word else: word
-        used += space + w
-    result.add line
-  if result.len == 0: result.add ""
-
 proc clampedCaption(r: GpuiRenderer; s, ink: string; widthPx, maxLines: int): (GpuiElement, int) =
-  ## A caption of at most `maxLines` lines, each line its own one-line text
-  ## (GPUI review: a pre-wrapped caption the text system broke onto one
-  ## more line than measured lost its last word under the clip, with no
-  ## `…`). The text past the last line rides on it, so that line ends in
-  ## `…` by the views' one cut rule (`r.text`'s elision) instead of being
-  ## cut silently; a line the face draws a little wider than measured is
-  ## elided the same way.
-  let lines = wrapWords(s, CaptionPx, widthPx)
-  let shown = max(1, min(lines.len, maxLines))
-  let el = r.box(column = true, pairs = [("width", $widthPx & "px"),
-                                         ("height", $(16 * shown) & "px"),
-                                         ("overflow", "hidden"), ("flex-shrink", "0")])
-  for i in 0 ..< shown:
-    let words = if i == shown - 1 and lines.len > shown: lines[i .. ^1].join(" ")
-                else: lines[i]
-    r.appendChild(el, r.text(words, CaptionPx, ink,
-                             pairs = [("width", $widthPx & "px"), ("height", "16px"),
-                                      ("line-height", "16px")]))
-  (el, 16 * shown)
+  ## A caption (12px on 16px lines) of at most `maxLines` lines, broken
+  ## between words only and its last line cut with "…" (`clampedText`).
+  r.clampedText(s, CaptionPx, CaptionLinePx, ink, widthPx, maxLines)
 
 proc launchColumn(r: GpuiRenderer; p: AhPalette; vm: ControlCenterVM;
                   widthPx: int; press: ControlCenterPress;

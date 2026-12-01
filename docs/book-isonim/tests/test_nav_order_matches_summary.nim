@@ -19,9 +19,10 @@
 ## `test_deep_review_section.nim`; what stays here is the book-wide structure
 ## every section shares.
 
-import std/[unittest, os, tables, sequtils, sets, strutils]
+import std/[unittest, os, tables, sequtils, sets, strutils, algorithm]
 import core/[content, routes, navigation_vm]
 import ../src/docs_config
+import ./book_inventory
 
 proc contentDir(): string =
   currentSourcePath().parentDir().parentDir() / "content"
@@ -140,31 +141,20 @@ suite "book nav matches the book's four-section organization":
   let entries = loadContentEntries(dir)
 
   test "every page survives the fold (nothing dropped)":
-    # 46 folded pages + the M5 `getting_started/introduction` article the home
-    # landing links to (the Introduction prose lifted out of the old root
-    # `index.md` when it became the WebFlow-parity landing) + the three
-    # WebFlow-parity utility pages (faq / support / sign-in) = 50, plus the
-    # nine live-request-tracking pages, plus the `sign-up` page = 60.  The
-    # sign-up page existed only as a LINK from `sign-in` (pinned by
-    # test_support_pages) until the link-resolution test below caught that
-    # nothing was on the other end of it.
-    #
-    # The nine: `usage_guide/live-request-tracking` (the overview that routes
-    # a reader to their language) + one `usage_guide/live-requests-<lang>`
-    # page for each of the six languages whose recorders publish request
-    # spans (python, ruby, php, elixir, javascript, native) + the
-    # `getting_started/php` and `getting_started/elixir` basics pages, which
-    # were the only supported languages with no getting-started page at all.
-    #
-    # +5 = the `deep_review` section (DS-1), which is the single RV-8
-    # `usage_guide/deep_review` article split into an Introduction that argues
-    # why the feature exists plus four articles: collecting, reading, the agent
-    # workflow, and the deferrals.
-    #
-    # +2 = `reference/watchpoints` (the watchpoints reference) and
-    # `usage_guide/terminal-setup` (PLAT-71: setting up your terminal for the
-    # terminal front-end; its own contract is `test_terminal_setup_page`).
-    check entries.len == 67
+    # Every `.md` file under `content/` is exactly one loaded entry: the files
+    # are counted by walking the directory here (book_inventory), not by the
+    # loader under test, so a page the loader drops, or a draft it filters
+    # out, is a mismatch. The count is not pinned: a page added to `content/`
+    # is a page the book must carry, and needs no edit here.
+    let files = contentPageFiles(dir)
+    check files.len >= MinContentPages
+    check entries.len == files.len
+    var loaded: seq[string] = @[]
+    for e in entries:
+      loaded.add e.source.path.replace('\\', '/')
+    check loaded.sorted() == files
+    # ...and no two pages claim one route, which would publish only one.
+    check entries.mapIt(it.routePath).toHashSet.len == entries.len
 
   test "content collapses to exactly the four sections":
     var sections: seq[string] = @[]
