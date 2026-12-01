@@ -28,6 +28,7 @@ from isonim_gpui/bindings import gpui_reset_tree
 
 import ../../headless_app/agent_session_model
 import ../agent_harbor/[ah_agent_session_tab, ah_session_composer]
+import ../host/agent_harbor_session_composers
 import ../../viewmodel/input/element_press
 
 const Session = "5ca1ab1e-0b09-4b00-8000-00000000b009"
@@ -180,3 +181,27 @@ suite "CTF-M13: the tab's foot":
       feet = host.all("session-foot").len
       disposeRoot()
     check feet == 0
+
+suite "CTF-M13: the window's held item, from the inbox":
+  test "the item holding the session, found through the inbox, kept while it holds":
+    var none, same = false
+    var kind = ""
+    var sessionOf = ""
+    var composerTracked = false
+    createRoot proc(disposeRoot: proc()) =
+      let f = itemFixture("permission")
+      let set = newSessionComposers()
+      none = set.heldPageOf(f.source, "no-such-session").isNil
+      let page = set.heldPageOf(f.source, f.sessionId)
+      if not page.isNil:
+        kind = $page.kind
+        sessionOf = page.sessionId
+        same = set.heldPageOf(f.source, f.sessionId) == page
+      composerTracked = set.composerOf(f.source, f.sessionId).tracker ==
+                        set.composerOf(f.source, "another-session").tracker
+      disposeRoot()
+    check none
+    check kind == $ikPermissionGate
+    check sessionOf == itemFixture("permission").sessionId
+    check same
+    check composerTracked

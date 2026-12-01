@@ -74,6 +74,15 @@ proc heldCardPx*(p: AhPalette; page: InboxItemVM; widthPx: int;
   if page.isNil: return 0
   HeldHeadPx + LineGapPx + max(itemPagePx(p, page, ctx, widthPx), HeldMinPagePx)
 
+proc sessionFootPx*(p: AhPalette; composer: SessionComposerVM; held: InboxItemVM;
+                    widthPx, gapPx: int; heldCtx = AgentHarborInboxItemContext()): int =
+  ## How tall a session tab's foot draws, `widthPx` wide: the held card over
+  ## the composer, `gapPx` apart (0 with neither).
+  if widthPx <= 0: return 0
+  result = sessionComposerPx(composer, widthPx)
+  let heldPx = heldCardPx(p, held, widthPx, heldCtx)
+  if heldPx > 0: result += heldPx + (if result > 0: gapPx else: 0)
+
 proc composerButton(r: GpuiRenderer; p: AhPalette; vm: SessionComposerVM;
                     label, operation: string; primary, disabled: bool): GpuiElement =
   let target = vm
