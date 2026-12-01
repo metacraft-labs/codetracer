@@ -95,9 +95,11 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       let timeline = source.timelineOf(id)
       if timeline.isNil or width <= 0 or height <= 0:
         return newStyledGrid(0, 0)
-      drawnSizes[id] = (width, height)
       var canvas = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
-      canvas.drawSessionTabBody(composers, id, timeline, width, height)
+      # The wheel scrolls the activity in the rows it was given, above the
+      # held card and the composer.
+      drawnSizes[id] = (width, canvas.drawSessionTabBody(composers, id, timeline,
+                                                         width, height))
       canvas.grid,
     activityOperation: proc(id, operation: string): bool =
       let timeline = source.timelineOf(id)
