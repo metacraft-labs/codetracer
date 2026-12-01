@@ -184,7 +184,7 @@ from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab
 from ./host/agent_harbor_session_composers import SessionComposers,
-  newSessionComposers, shownComposer
+  newSessionComposers, shownComposer, shownHeld
 from ./agent_harbor/ah_changes_inbox_parts import panelPresses
 from ../viewmodel/keymap/scope_path import SessionComposerScope
 from ../viewmodel/views/agent_harbor_palette import ahPalette
@@ -7404,6 +7404,7 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
                         bodyWidthPx = gGeom.area.w, bodyHeightPx = gGeom.area.h,
                         press = press,
                         composer = gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
+                        held = gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs),
                         footPress = footPress)
 
 proc openAgentHarborSession(r: GpuiRenderer; id: string) =
