@@ -39,7 +39,7 @@ import ../../../view_vocabulary/editor_frame_view
 import ../../../lib/monaco_appearance
 
 var countedAssertions = 0
-const ExpectedAssertions = 55
+const ExpectedAssertions = 59
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -209,6 +209,22 @@ suite "a frame's first write":
     # Placed, and its width is still its owner's.
     ck zone.styles["top"] == "60px" and zone.styles["height"] == "30px" and
        zone.styles["width"] == "640px" and zone.styles["display"] == "block"
+
+  test "scrollable clips before vbar when content overflows, and vbar stacks above scrollable":
+    let r = MockRenderer()
+    let decos = initDecorationTable(DocumentVersion(0))
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      lineHeight: 20, fontSize: 14))
+    ck layers.scrollable.styles["z-index"] == "1"
+    ck layers.vbar.styles["z-index"] == "10"
+    let clipped = frameOf(Source, decos, 0, height = 60)
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, clipped)
+    ck layers.scrollable.styles["width"] ==
+       $(800 - clipped.geometry.gutterPx - ScrollbarPx) & "px"
+    let fits = frameOf(Source, decos, 0, height = 200)
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, fits)
+    ck layers.scrollable.styles["width"] ==
+       $(800 - fits.geometry.gutterPx) & "px"
 
   test "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

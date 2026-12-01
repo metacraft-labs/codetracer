@@ -1284,11 +1284,17 @@ proc render*(ed: SharedEditor) =
   if ch > vh and vh > 0:
     let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
     let sliderTop = (float(vh) - sliderH) * float(ed.scrollTop) / float(max(1, ch - vh))
+    ed.vbar.setClass("visible scrollbar vertical")
     ed.vbar.setStyle("display", "block")
     ed.vslider.setStyle("height", cstring($sliderH & "px"))
     ed.vslider.setStyle("top", cstring($sliderTop & "px"))
+    ed.scrollable.setStyle("width",
+      cstring($(max(0, ed.width - ed.gutterPx - ScrollbarPx)) & "px"))
   else:
+    ed.vbar.setClass("invisible scrollbar vertical")
     ed.vbar.setStyle("display", "none")
+    ed.scrollable.setStyle("width",
+      cstring($(max(0, ed.width - ed.gutterPx)) & "px"))
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.updateTextarea(textareaX)
   ed.root.setAttr("data-ct-caret", cstring($(caretLine0 + 1)))
@@ -2392,6 +2398,9 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .squiggly-info, .ct-shared-editor .squiggly-hint {
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
 .ct-shared-editor .ct-fold-toggle { cursor: pointer; text-align: center; }
+.ct-shared-editor .monaco-scrollable-element { z-index: 1; }
+.ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
+.ct-shared-editor .scrollbar { z-index: 10; }
 .ct-shared-editor .scrollbar .slider { background: rgba(121,121,121,0.4); }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
@@ -2481,7 +2490,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   sc.setClass("monaco-scrollable-element editor-scrollable")
   sc.setAttr("role", "presentation")
   sc.styleBox([("position", "absolute"), ("top", "0"), ("height", "100%"),
-               ("overflow", "hidden")])
+               ("overflow", "hidden"), ("z-index", "1")])
   guard.appendChild(sc)
   ed.scrollable = sc
   let lc = createEl("div")
@@ -2554,7 +2563,8 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   vbar.setClass("scrollbar vertical")
   vbar.setAttr("data-ct-target", "scrollbar")
   vbar.styleBox([("position", "absolute"), ("right", "0"), ("top", "0"),
-                 ("width", $ScrollbarPx & "px"), ("height", "100%")])
+                 ("width", $ScrollbarPx & "px"), ("height", "100%"),
+                 ("z-index", "10")])
   let vs = createEl("div")
   vs.setClass("slider")
   vs.styleBox([("position", "absolute"), ("left", "0"), ("width", "100%")])
@@ -2565,7 +2575,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   let owl = createEl("div")
   owl.setClass("overlayWidgets")
   owl.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
-                ("width", "100%")])
+                ("width", "100%"), ("z-index", "4")])
   root.appendChild(owl)
   ed.overlayWidgetsLayer = owl
   let ms = createEl("span")

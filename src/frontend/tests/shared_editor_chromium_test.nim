@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 231
+  ExpectedChecks = 238
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1641,6 +1641,74 @@ proc caseSoftWrap() {.async.} =
   ck countOf(".view-line[data-line=\"2\"]") == 1, "unwrapped again: one row"
   endCase("soft wrap: rows at word boundaries, one number, caret, selection and clicks on the rows")
 
+proc elementAt(x, y: float): JsObject {.importjs: "document.elementFromPoint(#, #)".}
+
+proc caseFlowWidgetsClipBeforeScrollbar() {.async.} =
+  ## Inline Omniscience / Flow widgets (`.flow-content-widget` at `z-index: 5`
+  ## holding `.flow-parallel` with `position: fixed` inside `.lines-content`
+  ## whose `overflow` and `contain` are unset by `text_editor.styl`) clip at
+  ## the text viewport boundary before `.scrollbar.vertical` and never paint or
+  ## hit-test over the scrollbar.
+  beginCase()
+  var longLines: seq[string] = @[]
+  for i in 1 .. 60:
+    longLines.add "    shield_remaining_" & $i & " = compute_damage(" & $i & ")"
+  let ed = fresh(longLines.join("\n"))
+  await settle()
+  let linesContent = ed.root.querySelector(cstring".lines-content")
+  # Reproduce `text_editor.styl`'s `.monaco-editor-background` rules.
+  linesContent.style.overflow = cstring"visible"
+  linesContent.style.contain = cstring"unset"
+  let chipNode = newDivEl()
+  chipNode.className = cstring"flow-content-widget"
+  chipNode.style.cssText =
+    cstring"position:relative;z-index:5;display:flex;align-items:center;"
+  let parallelNode = newDivEl()
+  parallelNode.className = cstring"flow-parallel"
+  parallelNode.style.cssText =
+    cstring"position:fixed;overflow:visible;width:2000px;height:18px;background:rgb(30,90,60);"
+  parallelNode.textContent = cstring"shield_remaining = 7650"
+  discard chipNode.appendChild(parallelNode)
+  let f = facadeOf(ed)
+  let widget = js{
+    getId: proc(): cstring = cstring"ct-flow-scrollbar-probe",
+    getDomNode: proc(): JsObject = chipNode,
+    getPosition: proc(): JsObject =
+      js{position: js{lineNumber: 2, column: 8}, preference: toJs(@[0])}
+  }
+  discard f.addContentWidget(widget)
+  await settle()
+  let scrollable = ed.root.querySelector(cstring".monaco-scrollable-element")
+  let vbar = ed.root.querySelector(cstring".scrollbar.vertical")
+  let vslider = ed.root.querySelector(cstring".scrollbar.vertical .slider")
+  ck not isNull(vbar) and $styleOf(vbar, "display") == "block",
+    "vertical scrollbar is visible on overflowing content"
+  ck parseInt($styleOf(vbar, "z-index")) > parseInt($styleOf(scrollable, "z-index")),
+    "scrollbar stacks above scrollable (" & $styleOf(vbar, "z-index") & " vs " &
+    $styleOf(scrollable, "z-index") & ")"
+  let scRect = rectOf(scrollable)
+  let vbRect = rectOf(vbar)
+  ck num(scRect.right) <= num(vbRect.left) + 0.5,
+    "scrollable right (" & $num(scRect.right) & ") stops at vbar left (" &
+    $num(vbRect.left) & ")"
+  let pRect = rectOf(parallelNode)
+  let probeY = num(pRect.top) + num(pRect.height) / 2.0
+  let hitInside = elementAt(num(vbRect.left) - 6.0, probeY)
+  ck hitInside == parallelNode,
+    "positive control: Flow widget reaches right up to the viewport edge"
+  let hitOnBar = elementAt(num(vbRect.left) + num(vbRect.width) / 2.0, probeY)
+  ck hitOnBar == vbar or hitOnBar == vslider,
+    "hit-test over scrollbar lands on scrollbar, never on the Flow widget"
+  # Shrinking the document without `scrollBeyondLastLine` hides `vbar` and
+  # restores full width to `scrollable`.
+  updateOptions(f, js{scrollBeyondLastLine: false})
+  discard f.setValue(cstring(Source))
+  await settle()
+  ck $styleOf(vbar, "display") == "none", "scrollbar hides when content fits"
+  ck abs(num(rectOf(scrollable).width) - float(800 - ed.gutterPx)) < 0.5,
+    "scrollable reclaims full width when scrollbar is hidden"
+  endCase("inline Flow widgets clip before the vertical scrollbar and never paint over it")
+
 proc guarded(c: proc(): Future[void]; name: string) {.async.} =
   ## A case that raises fails, by name, with the exception's message and the
   ## Nim stack, and the suite goes on to the next case. A case a harness did
@@ -1685,6 +1753,7 @@ proc main() {.async.} =
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
+  await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
   beginCase()
   inc checks
   echo "CHECKS: " & $checks
