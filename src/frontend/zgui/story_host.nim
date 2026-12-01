@@ -275,7 +275,14 @@ proc main() =
     refreshScrubbers(gOpts.scale)
     for _ in 0 ..< 4: discard settle(512)
     if gOpts.boxesPath.len > 0: dumpBoxes(gOpts.boxesPath)
-    let c = testing.capture()
+    var c = testing.capture()
+    # PLANT (proof branch only, never landed): a solid 64x64 red block in the
+    # zgui arm's capture, which the DOM reference does not have.
+    if c.width >= 64 and c.height >= 64:
+      for y in 0 ..< 64:
+        for x in 0 ..< 64:
+          let o = (y * c.width + x) * 4
+          c.pixels[o] = 255; c.pixels[o + 1] = 0; c.pixels[o + 2] = 0; c.pixels[o + 3] = 255
     if c.width == 0: quit("zgui presented no frame to capture", 1)
     createDir(parentDir(absolutePath(gOpts.outPath)))
     writePng(gOpts.outPath, c.width, c.height, c.pixels)
