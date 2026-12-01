@@ -1110,7 +1110,6 @@ src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/f
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/runtime.nim	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/viewmodel/editing_core.nim	2b0a79b47517b8ab99eb0013fadff4170a0d7624e69fac07e5dec061a465eafe	91baf8e2220b778e7910ec7d00d1cea8c145efa30ab102da74547d2e85bb1805
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/app/runtime.nim	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0
-src/frontend/viewmodel/tests/unit/plat4-layout-mutation-control.sha256	src/frontend/tui/app/tui_app.nim	b221b924c3d4d9a7fe61b43193dc4ee807c2c83372da2faeb26742c964e4002b	36b44e02e4573c8d7fbdf7c73e78017ebf7aa329abc206d5619ae1643fc97c32
 # process_link.nim refuses a -d:ctWeb build (renderer-host-reach-budget.sh counts its three Node
 # requires as webexcluded): a guard before the imports; no code the plat81 arms aim at moved.
 src/frontend/tui/tests/plat81-node-plugin-host-mutation-control.sha256	src/frontend/viewmodel/plugin_host/process_link.nim	1ce14b4423f7711ba59f747192e4e19607f8b89a96fa62b6efa00e47ed3620ee	f7b71b2abcdd832adc2fd7967c6c708dea988d1bbafc5c93c72f2791691634d5
