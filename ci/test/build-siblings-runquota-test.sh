@@ -33,8 +33,13 @@
 #   * `cargo` stands in for a sibling's `cargo build`: like the real one it
 #     runs 1 + the number of tokens it can take from the GNU make jobserver in
 #     MAKEFLAGS, or 8 jobs (the machine's cores) when there is none. Each job
-#     is `sleep 0.2539`, a duration nothing else on a host runs, so counting
-#     processes with exactly that command line counts concurrent work. It
+#     is `sleep $BSRQ_SLEEP`, a duration unique to this run (0.2 followed by
+#     seven digits of the run's pid), so counting processes with exactly that
+#     command line counts this run's concurrent work and nobody else's: a fixed
+#     duration also counted the stand-ins of any other bridge test running on
+#     the host, and an unbridged --mutate run beside a clean one pushed the
+#     clean one over its budget. The stub reads the variable without a
+#     default, so a session that lost it fails instead of passing. It
 #     writes the entry's artifact, as the real build does.
 #   * `go` stands in for the wasm recorder's `go build`, and records GOFLAGS:
 #     the only width the real `go build` takes from its environment.
@@ -137,7 +142,7 @@ rec = {"kind": "cargo", "n": n, "jobserver": fifo is not None,
 lf = os.open(os.environ["BSRQ_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 os.write(lf, (json.dumps(rec) + "\n").encode())
 os.close(lf)
-procs = [subprocess.Popen(["sleep", "0.2539"]) for _ in range(n)]
+procs = [subprocess.Popen(["sleep", os.environ["BSRQ_SLEEP"]]) for _ in range(n)]
 for p in procs:
     p.wait()
 if tokens:
@@ -184,9 +189,11 @@ make_ws() { # <ws> <mutate:0|1>
 	seed_repo "$ws" codetracer-wasm-recorder
 }
 
+export BSRQ_SLEEP="0.2$(printf '%07d' "$(($$ % 10000000))")"
 cat >"$S/sample.py" <<'EOF'
 import os, sys, time
 stop, out = sys.argv[1], sys.argv[2]
+marker = b'sleep\x00' + sys.argv[3].encode() + b'\x00'
 peak = 0
 while not os.path.exists(stop):
     n = 0
@@ -194,7 +201,7 @@ while not os.path.exists(stop):
         if p.isdigit():
             try:
                 with open('/proc/%s/cmdline' % p, 'rb') as f:
-                    if f.read() == b'sleep\x000.2539\x00':
+                    if f.read() == marker:
                         n += 1
             except OSError:
                 pass
@@ -216,7 +223,7 @@ build() {
 measure() {
 	local tag="$1" i
 	rm -f "$S/stop" "$S/peak" "$S/calls.log"
-	python3 "$S/sample.py" "$S/stop" "$S/peak" &
+	python3 -I "$S/sample.py" "$S/stop" "$S/peak" "$BSRQ_SLEEP" &
 	local sampler=$! pids=()
 	for i in $(seq "$SESSIONS"); do
 		make_ws "$S/$tag$i" "$2"

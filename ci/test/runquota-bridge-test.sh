@@ -26,7 +26,8 @@
 #     "tests" as its `-j` says (8 when it is not told, standing in for the
 #     machine's core count); cargo test/build runs 1 + the number of tokens it
 #     can take from the GNU make jobserver in MAKEFLAGS (8 when there is none).
-#     Each "test" is `sleep 0.2537`, an unusual duration that nothing else on a
+#     Each "test" is `sleep $RQB_SLEEP`, a duration unique to this run (0.2
+#     followed by seven digits of the run's pid) that nothing else on a
 #     host runs, so counting processes with exactly that command line counts
 #     concurrent work. `cargo build --message-format=json-render-diagnostics`
 #     prints the one JSON line the recipe's `jq` reads, so the recipe's `$(...)`
@@ -35,7 +36,7 @@
 #     recipes tolerate, so the exit-status path through the bridge is exercised.
 #   * `npx` is a stub: `npx tsc` succeeds at once (it is a type-check, not a
 #     width), `npx playwright test` records its arguments and holds one
-#     `sleep 0.2537`, as the real runner does for its single worker.
+#     `sleep $RQB_SLEEP`, as the real runner does for its single worker.
 #   * ci/lib/npm-install.sh is a stub in the fixture tree: the real one installs
 #     node packages from the network, which has nothing to do with the bridge.
 #   * HOME and TMPDIR are scratch directories, so the recipes' guard over the
@@ -180,7 +181,7 @@ os.write(fd, (json.dumps(rec) + "\n").encode())
 os.close(fd)
 if kind == "nextest" and "ignored-only" in args:
     sys.exit(4)              # "no tests to run", which the recipes tolerate
-procs = [subprocess.Popen(["sleep", "0.2537"]) for _ in range(n)]
+procs = [subprocess.Popen(["sleep", os.environ["RQB_SLEEP"]]) for _ in range(n)]
 for p in procs:
     p.wait()
 if tokens:
@@ -205,14 +206,21 @@ rec = {"kind": "playwright", "args": args, "dev_tools": os.environ.get("CODETRAC
 fd = os.open(os.environ["RQB_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 os.write(fd, (json.dumps(rec) + "\n").encode())
 os.close(fd)
-subprocess.Popen(["sleep", "0.2537"]).wait()
+subprocess.Popen(["sleep", os.environ["RQB_SLEEP"]]).wait()
 EOF
 chmod +x "${S}/bin/cargo" "${S}/bin/npx"
 
-# --- the sampler: peak number of concurrent `sleep 0.2537` ----------------------------------------
+# --- the sampler: peak number of concurrent `sleep $RQB_SLEEP` -----------------------------------
+# The duration is unique to this run. A fixed one (0.2537, until 2026-12-01) also
+# counted the stand-ins of any other copy of this gate, or of another repository's
+# bridge test, running on the host at the same time: an unbridged --mutate run
+# beside a clean one made the clean one report 6 of 3. The stubs read the
+# variable without a default, so a session that lost it fails instead of passing.
+export RQB_SLEEP="0.2$(printf '%07d' "$(($$ % 10000000))")"
 cat >"${S}/sample.py" <<'EOF'
 import os, sys, time
 stop, out = sys.argv[1], sys.argv[2]
+marker = b'sleep\x00' + sys.argv[3].encode() + b'\x00'
 peak = 0
 while not os.path.exists(stop):
     n = 0
@@ -220,7 +228,7 @@ while not os.path.exists(stop):
         if p.isdigit():
             try:
                 with open('/proc/%s/cmdline' % p, 'rb') as f:
-                    if f.read() == b'sleep\x000.2537\x00':
+                    if f.read() == marker:
                         n += 1
             except OSError:
                 pass
@@ -242,7 +250,7 @@ run_recipe() { # <project> <outfile> <recipe> [args...]
 measure() {
 	local label="$1" p="$2" pids=() sp i
 	rm -f "${S}/stop" "${S}/peak.${label}" "${S}/calls.log"; : >"${S}/calls.log"
-	python3 -I "${S}/sample.py" "${S}/stop" "${S}/peak.${label}" & sp=$!
+	python3 -I "${S}/sample.py" "${S}/stop" "${S}/peak.${label}" "${RQB_SLEEP}" & sp=$!
 	for i in $(seq "${RUST_SESSIONS}"); do
 		CT_USER_STATE_SANDBOX=0 run_recipe "${p}" "${S}/out.${label}.rust.${i}" test-rust & pids+=($!)
 	done
