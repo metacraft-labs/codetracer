@@ -970,7 +970,6 @@ src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/
 # a1b577e92 (test(ui): a pane keeps following its ViewModel after a re-render) moved
 # ci/lib/test-lane-files.sh without the gate; plat33-collab owes a re-grade (plat17-wasm and plat34-front-end are paid).
 # PD4: a completed flow says it is finished; the stop line stays on screen (flow, editor, stop loader):
-src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	0720264b91fafb84a68ba5858bbd551b7ed443ed6c1e945c9604129d8893314f	a50b1f508b498c49a8140de01a6b8f6fad4ab4a5ca8ea1e9af11bf73d84ddb49
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	b2232a3726b21a6b0792b8aa3535bbc5aa683c8fdd365744d68e67f29cb0cc8d	43b0b28bbf77392fd9f30cfef7b08e6ea6fe6e51bd2ee94398bcfdf304524c39
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	0720264b91fafb84a68ba5858bbd551b7ed443ed6c1e945c9604129d8893314f	a50b1f508b498c49a8140de01a6b8f6fad4ab4a5ca8ea1e9af11bf73d84ddb49
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_stop_loader.nim	6981677664494c0031fa40c0286a4e9724a1ba9658fd8a5cbdd0f4d499a30d2e	6e2eedb1765d337b93c2afe181f6a088d4ada2b0b2b961e950c99b5f18d004a4
