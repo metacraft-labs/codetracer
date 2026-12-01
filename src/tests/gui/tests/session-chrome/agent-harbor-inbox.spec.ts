@@ -121,7 +121,7 @@ test.describe("CTF-M7: the inbox group in the desktop caption bar", () => {
 
     await ctPage.locator(bell).click();
     await expect(ctPage.locator(popover)).toBeVisible();
-    await expect(ctPage.locator(`${popover} [data-ah-position]`)).toHaveText("1 of 3");
+    await expect(ctPage.locator(`${popover} .ah-step-position[data-ah-position]`)).toHaveText("1 of 3");
     await expect(ctPage.locator(`${popover} [data-ah-auto-switch]`)).toHaveCount(1);
     await expect(ctPage.locator(`${popover} .ah-inbox-stepper`)).toHaveCount(0);
     await expect(ctPage.locator(`${popover} .ah-inbox-list > *`)).toHaveCount(3);
