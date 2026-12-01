@@ -21,6 +21,7 @@ import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette,
                               agent_harbor_changes_inbox_words]
 import ../app/theme/capabilities
 import ../../viewmodel/views/agent_harbor_sessions_bar_words
+import ./agent_harbor_session_composers
 import isonim/core/signals
 import nim_agents_isonim_viewmodels
 
@@ -80,6 +81,8 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
         rtRef.openAgentSessionTab(id, tab.title, tab.tooltip, outcome)
         return ""
     "the Agent Harbor session " & id & " is not listed"
+  # CTF-M13: each opened session's composer, at the foot of its tab.
+  let composers = newTuiSessionComposers(source.live)
   rt.app.agentHarbor = AgentHarborHooks(
     menu: proc(): ContextMenuModel = source.sessionsMenu(),
     open: openTab,
@@ -94,7 +97,7 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
         return newStyledGrid(0, 0)
       drawnSizes[id] = (width, height)
       var canvas = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
-      canvas.drawSessionActivity(timeline, 0, 0, width, height)
+      canvas.drawSessionTabBody(composers, id, timeline, width, height)
       canvas.grid,
     activityOperation: proc(id, operation: string): bool =
       let timeline = source.timelineOf(id)
