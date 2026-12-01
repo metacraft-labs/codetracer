@@ -210,7 +210,7 @@ proc massagedFontFamily*(family: string): string =
   else: family & ", " & fallback
 
 proc gutterWidthPx*(charWidth: float; lineCount, glyphPx, decoPx, foldPx: int;
-                    minChars = -1; monacoGutter = false): int =
+                    minChars = -1; monacoGutter = false; numbers = true): int =
   ## The gutter as wide as the largest line number needs, plus compact room for
   ## the pointer lane and the glyph, decoration and folding lanes.
   ##
@@ -219,8 +219,13 @@ proc gutterWidthPx*(charWidth: float; lineCount, glyphPx, decoPx, foldPx: int;
   ## editor, size directly from the document's digit count + `GutterPointerPadPx`
   ## so 2-digit files stay compact instead of carrying inflated Monaco custom-HTML
   ## padding.
+  ##
+  ## Without `numbers` (`editor.lineNumbers: off`) there is no number field:
+  ## the lanes and the pointer's pad alone, as Monaco drops the field.
   let chars = max(2, len($lineCount))
   let lanes = glyphPx + decoPx + foldPx
+  if not numbers:
+    return (if glyphPx > 0 or foldPx > 0: GutterPointerPadPx else: 4) + lanes
   if monacoGutter:
     let digits = if minChars >= 0: max(minChars, len($lineCount)) else: chars
     return int(round(charWidth * float(digits))) + lanes
@@ -384,6 +389,13 @@ proc editorFrameStylesheet*(): string =
   border: 2px solid var(--vscode-editor-lineHighlightBorder, rgba(128,128,128,0.15)); }
 .ct-shared-editor .bracket-match { box-sizing: border-box;
   border: 1px solid var(--vscode-editorBracketMatch-border, #888); }
+.ct-shared-editor .ct-occurrence {
+  background: var(--vscode-editor-wordHighlightBackground, rgba(87,87,87,0.72)); }
+.ct-shared-editor .ct-whitespace { position: relative; }
+.ct-shared-editor .ct-whitespace::before { position: absolute; left: 0;
+  color: var(--vscode-editorWhitespace-foreground, rgba(227,228,226,0.16)); }
+.ct-shared-editor .ct-whitespace-space::before { content: '\00b7'; }
+.ct-shared-editor .ct-whitespace-tab::before { content: '\2192'; }
 .ct-shared-editor:not(.focused) .cursor { visibility: hidden; }
 .ct-shared-editor.focused .cursor { animation: ct-shared-editor-blink 1s step-end infinite; }
 @keyframes ct-shared-editor-blink { 50% { visibility: hidden; } }

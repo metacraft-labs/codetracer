@@ -34,6 +34,7 @@ import ../../viewmodel/editor/[document_version, selection]
 from ../../viewmodel/viewmodels/diff_document import editorLanguageForPath
 from ../../viewmodel/viewmodels/word_wrap_setting import rowOfByte
 from ../../viewmodel/editor/selection import columnAt
+import ../../viewmodel/viewmodels/[editor_settings, editor_display]
 import ../../../common/view_vocabulary/editor_rows
 
 type
@@ -57,16 +58,27 @@ type
       ## A frame has been written into the layers (a later one updates it).
     written*: int
       ## The lines the last draw wrote (the rest kept their elements).
+    display*: EditorSettings
+      ## The editor settings the frame draws with (`setDisplay`): the
+      ## document's tab size and indentation, `editor.lineNumbers` in the
+      ## gutter and `editor.renderWhitespace`'s marks (`editor_display`).
+    caretLine*: int
+      ## The caret's 1-based line for relative line numbers; 0: no caret
+      ## (every line its own number).
 
 const FallbackCellEm = 0.6
   ## The shared editor's cell width, in ems, until it has measured its font.
+
+const DisplayDecorationLayer* = "editor-display"
+  ## The decoration layer `editor.renderWhitespace`'s marks are drawn in.
 
 proc lineHeightPx*(): int =
   defaultLineHeight(DefaultEditorFontSize, mac = defined(macosx))
 
 proc newZguiEditorFrame*(r: ZguiRenderer; host: ZguiNode; dark: bool): ZguiEditorFrame =
   ## The editor's skeleton, in `host`, as the shared editor builds it.
-  result = ZguiEditorFrame(renderer: r, dark: dark)
+  result = ZguiEditorFrame(renderer: r, dark: dark,
+                           display: defaultEditorSettings())
   result.layers = buildEditorSkeleton[ZguiRenderer, ZguiNode](r, EditorSkeletonSpec(
     languageId: "", path: "", darkTheme: dark, fontSize: DefaultEditorFontSize,
     lineHeight: lineHeightPx(), fontFamily: massagedFontFamily(CodeFontFamily)))
@@ -90,12 +102,18 @@ proc showFile*(f: ZguiEditorFrame; path, text: string) =
   f.text = text
   var doc = initEditingDocument(path, text)
   doc.setReadOnly(true)
+  # The tab size and indentation (`editor.tabSize`, `editor.insertSpaces`,
+  # `editor.detectIndentation`), detected from the text as Monaco does.
+  f.display.configureDocument(doc)
   let exec = proc(line1: int): tuple[label: string; markup: bool] =
-    (editorGutterLineMarkup($line1, executionLine = line1 == f.executionLine), true)
+    # `editor.lineNumbers` (`editor_display.lineNumberLabel`): "" while off.
+    let label = lineNumberLabel(f.display.lineNumbers, line1, f.caretLine)
+    (editorGutterLineMarkup(label, executionLine = line1 == f.executionLine), true)
   f.model = newEditorFrameModel(doc, editorLexerFor(path, editorLanguageForPath(path, "")),
     FrameOptions(lineHeight: lineHeightPx(), glyphPx: GlyphMarginPx,
       decoPx: LineDecorationsPx, foldPx: FoldingPx,
       lineNumbersMinChars: max(4, len($(text.count('\n') + 1)) + 2),
+      numbersHidden: f.display.lineNumbers == lnOff,
       highlightCurrentLine: true, darkTheme: f.dark, numberLabel: exec),
     if f.charWidth > 0: f.charWidth else: FallbackCellEm * float(DefaultEditorFontSize))
   f.factIds = @[]
@@ -121,6 +139,49 @@ proc setDecorationLayer*(f: ZguiEditorFrame; name: string;
   if f.model.isNil: return
   f.layerIds[name] = f.model.decos.deltaDecorations(
     f.layerIds.getOrDefault(name), reqs)
+
+proc setDisplay*(f: ZguiEditorFrame; display: EditorSettings) =
+  ## The editor settings to draw with. A change of the tab size or the
+  ## indentation rules makes the next `showFile` build the document again
+  ## under them; the line numbers and the whitespace marks are read at draw.
+  if display.tabSize != f.display.tabSize or
+     display.insertSpaces != f.display.insertSpaces or
+     display.detectIndentation != f.display.detectIndentation:
+    f.text = ""
+  f.display = display
+  # `editor.lineNumbers: off` drops the gutter's number field, as the
+  # terminal's and GPUI's do; the width is read at every frame.
+  if not f.model.isNil:
+    f.model.options.numbersHidden = display.lineNumbers == lnOff
+
+proc setDisplayMarks*(f: ZguiEditorFrame; height: int) =
+  ## `editor.renderWhitespace`'s marks (`editor_display.whitespaceMarks`) on
+  ## the lines about to be drawn, as the desktop's shared editor draws them:
+  ## one `ct-whitespace` mark per blank, its glyph the stylesheet's
+  ## (`editor_frame_view.editorFrameStylesheet`).
+  if f.model.isNil: return
+  var reqs: seq[DecoRequest] = @[]
+  let mode = f.display.renderWhitespace
+  if mode != rwNone:
+    f.model.ensureIndex()
+    template ix: untyped = f.model.index
+    let lay = f.model.layout
+    let first = max(1, lay.lineAtY(f.model.scrollTop))
+    let bottom = lay.lineAtY(f.model.scrollTop + max(0, height))
+    let last = min(ix.lineCount, max(first, bottom) + 1)
+    let sel = f.model.doc.selectionCells
+    for line1 in first .. last:
+      var cols: seq[tuple[a, b: int]] = @[]
+      for c in sel:
+        if c.line == line1: cols.add (c.fromColumn - 1, c.toColumn - 1)
+      let start = ix.lineStart(line1 - 1)
+      for m in whitespaceMarks(ix.lineText(f.model.doc.state.doc, line1 - 1),
+                               f.model.doc.viewPolicy, mode, cols):
+        reqs.add DecoRequest(fromOffset: start + m.byteInLine,
+          toOffset: start + m.byteInLine + 1,
+          options: DecoOptions(inlineClassName: "ct-whitespace " &
+            (if m.tab: "ct-whitespace-tab" else: "ct-whitespace-space")))
+  f.setDecorationLayer(DisplayDecorationLayer, reqs)
 
 proc setCaret*(f: ZguiEditorFrame; line, column: int) =
   ## The caret at `line`:`column` (1-based; line 0 leaves it where it is).

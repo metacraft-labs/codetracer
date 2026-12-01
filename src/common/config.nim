@@ -148,6 +148,23 @@ type
     lowLevel* {.defaultVal: EditorLowLevelConfigObj(
       demangleNimIdentifiers: true
     ).}: EditorLowLevelConfigObj
+    # The approved editor options (codetracer-pm
+    # GUI/Editor-Configuration-Options.md §8.1; every key is documented in
+    # Configuration/CodeTracer-Configuration.md §5.3). Parsed by
+    # `viewmodels/editor_settings.applyEditorEntry`; declared here so the
+    # strict NimYAML load accepts them.
+    tabSize* {.defaultVal: 4.}: int
+    insertSpaces* {.defaultVal: true.}: bool
+    detectIndentation* {.defaultVal: true.}: bool
+    cursorSurroundingLines* {.defaultVal: 0.}: int
+    lineNumbers* {.defaultVal: "on".}: string
+      ## on | off | relative
+    renderWhitespace* {.defaultVal: "selection".}: string
+      ## none | boundary | selection | trailing | all
+    matchBrackets* {.defaultVal: "always".}: string
+      ## always | near | never
+    occurrencesHighlight* {.defaultVal: "singleFile".}: string
+      ## off | singleFile
 
   AgentHarborConfigObj* = object
     ## The `agentHarbor:` block (codetracer-pm
@@ -249,7 +266,11 @@ type
       ),
       lowLevel: EditorLowLevelConfigObj(
         demangleNimIdentifiers: true
-      )
+      ),
+      tabSize: 4, insertSpaces: true, detectIndentation: true,
+      cursorSurroundingLines: 0, lineNumbers: "on",
+      renderWhitespace: "selection", matchBrackets: "always",
+      occurrencesHighlight: "singleFile"
     ).}:                                                  EditorConfigObj
 
     ## PLAT-69: how the window opens (`window_policy`).

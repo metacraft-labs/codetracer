@@ -479,6 +479,11 @@ proc facadeOf*(ed: SharedEditor): JsObject =
     if not isNilOrUndef(o["lineNumbers"]):
       ed.setLineNumbers(o["lineNumbers"])
     ed.applyChromeFromOptions(o)
+    if not isNilOrUndef(o["tabSize"]) or not isNilOrUndef(o["insertSpaces"]) or
+       not isNilOrUndef(o["detectIndentation"]):
+      # The editor settings' tab size and indentation (`ui/editor_options`):
+      # the document re-measured at them.
+      ed.reconfigureIndentation()
     if not isNilOrUndef(o["fontSize"]) or not isNilOrUndef(o["fontFamily"]):
       ed.setFont(if isNilOrUndef(o["fontSize"]): ed.fontSize
                  else: int(jsNum(o["fontSize"])),

@@ -159,6 +159,16 @@ type
       ## file — their editor decorations (a glyph and a text after a line's
       ## code) and their declared marker surfaces (a glyph in the gutter's
       ## mark column, never over a breakpoint). Data, never plugin code.
+    lineNumbers*: LineNumbersMode
+      ## `editor.lineNumbers` (`editor_display.lineNumberLabel`).
+    whitespace*: seq[tuple[line: int; marks: seq[WhitespaceMark]]]
+      ## `editor.renderWhitespace`'s marks for the rows shown, by 1-based line
+      ## (`editor_display.whitespaceMarks`, over the line's own text: a row's
+      ## `text` has its tabs expanded already).
+    bracketCells*: seq[tuple[line, column: int]]
+      ## The matching-bracket highlight's two cells.
+    occurrences*: seq[tuple[line, fromColumn, toColumn: int]]
+      ## The occurrence highlight's ranges.
     diagnostics*: seq[EditorDiagnostic]
       ## Build-Output-Pane.md §3.9: the build's diagnostics in this file
       ## (`editor_diagnostics.diagnosticsForFile`, from the Problems pane's
@@ -565,7 +575,8 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
                        budget: Budget; medium: string;
                        points: openArray[EditorPoint] = [];
                        inspectionLine = 0;
-                       policy = ViewColumnPolicy): EditorSurface =
+                       policy = ViewColumnPolicy;
+                       display = defaultEditorSettings()): EditorSurface =
   ## **The editor's surface for the CURRENT frame, on any medium.** Its rows
   ## are drawn at `policy` (the file's tab size, `editor_settings`).
   ##
@@ -673,6 +684,14 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
                   values, flowVisible, flowFacts, condSpans))
+  # THE DISPLAY OPTIONS a surface without a document carries
+  # (`applyDisplay` does the rest where there is one): the line-number mode
+  # and the rendered whitespace of the recording's own lines.
+  result.lineNumbers = display.lineNumbers
+  if display.renderWhitespace notin {rwNone, rwSelection}:
+    for i, text in windowLines:
+      let marks = whitespaceMarks(text, policy, display.renderWhitespace)
+      if marks.len > 0: result.whitespace.add (reads[0].line + i, marks)
   # THE FLOW'S VALUES, on every line it has values for (`flowValuesByLine`);
   # a line it has nothing for — the execution line included — keeps the rule
   # above. Set on the projected rows rather than through the decoration codec
@@ -781,13 +800,49 @@ proc followAndRequest*(vm: SourceVM): seq[SourceLineRequest] =
   vm.followExecutionPointer()
   vm.requestMissing()
 
+proc applyDisplay*(surface: var EditorSurface; d: EditingDocument;
+                   display: EditorSettings; showCaret = true) =
+  ## THE DISPLAY OPTIONS (`editor_display`) on a surface of `d` — decided
+  ## here once for every window front end: the line-number mode, the rendered
+  ## whitespace of the rows shown, and (with a caret) the matching brackets
+  ## and the occurrences of the word at it. A read-only Debug-mode surface,
+  ## which is built from the recording's rows, takes them from its document
+  ## the same way.
+  # One line's text per row shown (`displayLineText`), not the document split.
+  let lineCount = d.lineCount
+  surface.lineNumbers = display.lineNumbers
+  surface.whitespace = @[]
+  if display.renderWhitespace != rwNone:
+    let selection = d.selectionCells
+    for row in surface.rows:
+      if row.line >= 1 and row.line <= lineCount:
+        var cols: seq[tuple[a, b: int]] = @[]
+        for c in selection:
+          if c.line == row.line: cols.add (c.fromColumn - 1, c.toColumn - 1)
+        let marks = whitespaceMarks(d.displayLineText(row.line - 1),
+                                    d.viewPolicy, display.renderWhitespace,
+                                    cols)
+        if marks.len > 0: surface.whitespace.add (row.line, marks)
+  surface.bracketCells = @[]
+  surface.occurrences = @[]
+  if showCaret:
+    surface.bracketCells = d.bracketCellsOf(display.matchBrackets)
+    let first = if surface.rows.len > 0: surface.rows[0].line else: 1
+    surface.occurrences = d.occurrenceCellsOf(display.occurrencesHighlight,
+                                              max(1, first),
+                                              max(1, surface.rows.len))
+
 proc editorSurfaceForDocument*(d: EditingDocument; medium: string;
                                mutableHere: bool;
                                viewportTop = 1; viewportHeight = 0;
                                points: openArray[EditorPoint] = [];
                                trailing = tlpKeep;
-                               showCaret = true): EditorSurface =
+                               showCaret = true;
+                               display = defaultEditorSettings()):
+                               EditorSurface =
   ## **THE EDIT-MODE SURFACE, DERIVED FROM THE EDITING CORE (PLAT-34).**
+  ## `display` holds the editor's display options (`editor_display`): line
+  ## numbers, rendered whitespace, the bracket and occurrence highlights.
   ##
   ## This is the function that makes "one editing core, two front-ends" a
   ## thing a source scan can check rather than a claim. Its input is an
@@ -899,6 +954,7 @@ proc editorSurfaceForDocument*(d: EditingDocument; medium: string;
                mark: markFor(pts, path, line), flow: efsUnknown))
   result.totalLineCount = ls.len
   result.viewportTop = viewportTop
+  result.applyDisplay(d, display, showCaret)
 
 proc editorSurfaceForProject*(path, text: string; medium: string;
                               mutableHere: bool;

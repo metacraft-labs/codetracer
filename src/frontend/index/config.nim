@@ -5,6 +5,7 @@ import
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
   ./config_defaults,
+  ./editor_setting_state,
   ./mode_default_layout,
   ../ui/layout_renderer_flag,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
@@ -470,6 +471,7 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
   # made 0600.
   discard tightenConfigFileMode($file)
   infoPrint "index: load config ", file
+  editorSettingsFile = $file
   let (s, err) = await fsreadFileWithErr(file)
   if not err.isNil:
     errorPrint "read config file error: ", err

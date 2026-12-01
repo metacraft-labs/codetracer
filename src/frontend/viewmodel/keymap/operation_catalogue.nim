@@ -182,6 +182,7 @@ const
     op("editor.scroll-half-page-up", EditorTable, "Scroll Half Page Up"),
     op("editor.scroll-half-page-down", EditorTable, "Scroll Half Page Down"),
     op("editor.toggle-word-wrap", EditorTable, "Toggle Word Wrap"),
+    op("editor.toggle-render-whitespace", EditorTable, "Toggle Render Whitespace"),
     op("editor.toggle-tab-moves-focus", EditorTable, "Toggle Tab Moves Focus"),
     op("editor.toggle-read-only", GlobalTable, "Toggle Read-Only"),
     op("editor.toggle-macro-expansion", EditorTable, "Toggle Macro Expansion"),

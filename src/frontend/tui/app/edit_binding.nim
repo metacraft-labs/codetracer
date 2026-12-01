@@ -209,6 +209,13 @@ type
       ## re-walk the filesystem on every single `Ctrl+F5`. It also keeps the
       ## §6 property the register has by construction — the *n*th transition
       ## behaves as the first — from being bought back with a filesystem walk.
+    editorSettings*: EditorSettings
+      ## The editor settings (`viewmodels/editor_settings`) every buffer of
+      ## this session is configured from (`configureDocument`): its tab size
+      ## and indentation (detected or configured), its word separators and
+      ## its undo grouping window. Set by the runtime; a file opened after a
+      ## change is opened under it, and `reconfigure` re-applies it to the
+      ## buffers already open.
     shown*: seq[string]
       ## The paths of the buffers made active, oldest first, each once (a path
       ## shown again moves to the end) — what *File › Switch File* reads, the
@@ -493,7 +500,8 @@ proc newEditSession*(model = bkCua;
                      delivery = TerminalLegacyDelivery): EditSession =
   EditSession(buffers: @[], active: NoBuffer, points: @[], editedPaths: @[],
               staleNoticeShown: false, furnished: false, model: model,
-              delivery: delivery)
+              delivery: delivery,
+              editorSettings: defaultEditorSettings())
 
 proc selectModel*(s: EditSession; model: BaseKeymap) =
   ## PLAT-43. Make `model` this session's keymap: every OPEN buffer is re-keyed
@@ -703,6 +711,13 @@ proc reopenCandidate*(s: EditSession): string =
       return s.closed[i]
   ""
 
+proc reconfigure*(s: EditSession) =
+  ## `editorSettings` changed: every open buffer takes it again (a new tab
+  ## size re-measures each document).
+  if s.isNil: return
+  for b in s.buffers:
+    s.editorSettings.configureDocument(b.doc)
+
 proc openFile*(s: EditSession; path, text: string; viewportHeight = 20): int =
   ## Open `path`, or activate it if it is already open.
   ##
@@ -717,6 +732,7 @@ proc openFile*(s: EditSession; path, text: string; viewportHeight = 20): int =
     s.activateBuffer(existing)
     return existing
   s.buffers.add newEditBuffer(path, text, viewportHeight, s.model, s.delivery)
+  s.editorSettings.configureDocument(s.buffers[^1].doc)
   inc s.nextSerial
   s.buffers[^1].serial = s.nextSerial
   if not s.imported.isNil:
@@ -943,6 +959,15 @@ proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
   # The document's column policy: the tab stops the pane draws the text at,
   # which are the columns `caretViewColumn` and the selection cells use.
   result.wrapPolicy = buf.doc.settings.policy
+  # The editor's display options (`editor_display`), from the session's
+  # settings: line numbers, rendered whitespace, the matching brackets and
+  # the occurrences of the word at the caret.
+  let es = if s.isNil: defaultEditorSettings() else: s.editorSettings
+  result.lineNumbers = es.lineNumbers
+  result.renderWhitespace = es.renderWhitespace
+  result.bracketCells = buf.doc.bracketCellsOf(es.matchBrackets)
+  result.occurrences = buf.doc.occurrenceCellsOf(es.occurrencesHighlight,
+                                                 max(1, buf.viewportTop), rows)
   # The caret's shape, as vim draws it: a block while typing would replace
   # (overwrite mode) or while keys are commands (a modal keymap's normal
   # mode), a bar while typing inserts.

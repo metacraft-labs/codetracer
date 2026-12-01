@@ -66,7 +66,11 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3757
+const ExpectedAssertions = 3789
+  ## +32 on 2026-12-29, computed from the change on 2026-12-03 (confirm by
+  ## running): the role `srEditorWhitespace` (`editor.renderWhitespace`) and
+  ## its per-tier and per-palette sweep (+28), its two-glyph mapping row, and
+  ## its three named merges.
   ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
   ## (only the focused pane's active tab shows the focus now), and its
   ## per-tier and per-palette sweep with it.
@@ -93,7 +97,9 @@ const
   AllModes = [dmDark, dmLight]
   AllPalettes = [pkDesign, pkTerminal]
 
-  ExpectedRoleCount = 139
+  ExpectedRoleCount = 140
+    ## 2026-12-29: +1, the rendered-whitespace glyphs' role
+    ## (`srEditorWhitespace`, `editor.renderWhitespace`).
     ## 2026-11-30: -1, the focused pane's strip ground (`srTabBarFocused`):
     ## the focused strip is now on an unfocused strip's ground, and only its
     ## active tab (`srTabActiveFocused`) shows the focus.
@@ -130,7 +136,9 @@ const
   ExpectedGroupCount = 22
     ## PLAT-70 Part H: +1, `dgScrollbar`.
     ## PLAT-52: `dgScrubber`.
-  ExpectedMergeCount = 25
+  ExpectedMergeCount = 28
+    ## 2026-12-29: + rendered whitespace with syntax-plain, -identifier and
+    ## -variable, the three inks it shares on a monochrome rung.
     ## PLAT-51: + (chrome-text, editor-text), the omnibox's editor foreground.
     ## `degradation.PermittedMerges`'s size, asserted so a second merge cannot
     ## be added without the number moving in a diff a reviewer reads.
@@ -597,8 +605,9 @@ suite "CTUI-11 Tier 1: degraded style tables":
     # PLAT-61: the Shell pane's working mark `◌` (`~`) (83); 2026-11-09: the
     # tracepoint glyph `◉` (`@`) `ffec0f79a` added (84); 2026-12-05: the
     # Agent Harbor status marks `✗`, `■` and `⟳` that the progress pie
-    # replaced, dropped with their roles in `b95bb1e33` (81).
-    ck mapped == 81
+    # replaced, dropped with their roles in `b95bb1e33` (81); 2026-12-29: the
+    # rendered-whitespace tab arrow `→` (`>`) (82).
+    ck mapped == 82
     # A rune that is NOT chrome passes through unchanged, in both modes — the
     # rule that keeps a Python identifier or a recorded path out of the
     # substitution table.

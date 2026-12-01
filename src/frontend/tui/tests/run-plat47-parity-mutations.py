@@ -600,8 +600,10 @@ ARMS += [
         "the wheel over the call trace's body scrolls nothing"),
     # --- every language, tokenised as the desktop's Monaco tokenizer ----------
     Arm("Y1", LEXER,
-        "                       endCell: cellOffsetAtByte(line, min(stop, line.len)),\n",
-        "                       endCell: cellOffsetAtByte(line, t.start + 1),\n",
+        "                       endCell: cellOffsetAtByte(line, min(stop, line.len),\n"
+        "                                                 tabSize),\n",
+        "                       endCell: cellOffsetAtByte(line, t.start + 1,\n"
+        "                                                 tabSize),\n",
         C_CHARS,
         "a token's span ends after its first character: the rest of every "
         "token is drawn in the default colour"),

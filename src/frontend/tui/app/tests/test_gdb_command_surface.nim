@@ -339,7 +339,11 @@ const
     ## parse, requested and reconciled off the render path). Their threads are
     ## `host/`'s, so nothing else under `app/` moved.
 
-  ExpectedStyleLiterals = 445
+  ExpectedStyleLiterals = 446
+    ## 2026-12-29: 445 → 446, counted by the test's rule (the suite reads
+    ## codetracer-pm; it was run on arch before landing) — the
+    ## rendered-whitespace mark's `CellStyle` in `views/source_pane.nim`
+    ## (`editor.renderWhitespace`).
     ## 2026-12-28: 404 → 445, measured, by file: the agent session view (5),
     ## the CI panel (6) and the extensions tab (6), all new files; the frame
     ## viewer (7), the top bar's inbox group (5), the visual replay panes (4),

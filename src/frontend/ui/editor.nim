@@ -63,6 +63,7 @@ import ./editor_points
 import ../view_vocabulary/editor_replay_classes
 from ../lib/monaco_appearance import installMonacoGutterSeparator
 import ./word_wrap
+import ./editor_options
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
 from ../viewmodel/viewmodels/flow_layout import textOf, FlowValueDisplayFilter,
@@ -2644,6 +2645,10 @@ proc createSourceEditorIn(self: EditorViewComponent; host: JsObject;
     # Soft wrap at the file's mode (`ui/word_wrap`: the configured default,
     # or the file's toggle).
     applyWordWrapToEditor(self.data, result.toJs, $self.path)
+    # The editor settings (`ui/editor_options`): tab size, indentation,
+    # rendered whitespace, the bracket and occurrence highlights, the scroll
+    # margin.
+    applyEditorOptionsTo(self.data, result.toJs)
   applyEditorChromeToEditor(self.data, result.toJs)
 
 proc updateMonacoGutterWidth(editor: MonacoEditor, fontSize: int) =
@@ -4035,7 +4040,11 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     if not editorCursorMovedHook.isNil:
       editorCursorMovedHook(self.name, line)
     if not editorStatusCursorHook.isNil:
-      editorStatusCursorHook(self.name, line, col))
+      editorStatusCursorHook(self.name, line, col)
+    # `editor.lineNumbers: relative` numbers every line from the caret's, so
+    # a caret move redraws the gutter (`ui/editor_options`).
+    if windowEditorSettings.lineNumbers == lnRelative:
+      self.updateLineNumbersOnly())
 
   # PLAT-68: the instance is a scope element of the one router's path.
   self.markEditorScope(self.monacoEditor)

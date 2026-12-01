@@ -758,8 +758,11 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
   test "EditSession module 3 of 3 — the runtime, which routes the keystroke":
     let src = codeOnly(RuntimeSource)
     # `newEditSession(rt.keymapModel)` since PLAT-43: a session opens under
-    # the keymap the user chose (the stored preference, or `:keymap`).
-    counted "newEditSession(rt.keymapModel, rt.keyDelivery)" in src
+    # the keymap the user chose (the stored preference, or `:keymap`). The
+    # runtime opens it through `newEditSessionHere`, which also hands it the
+    # editor settings; the key delivery is still the runtime's.
+    counted "newEditSession(model, rt.keyDelivery)" in src and
+            "rt.newEditSessionHere(rt.keymapModel)" in src
     # AND IT PASSES THE CLOCK. The last step of PLAT-32's residual: the
     # runtime has threaded `nowMs` through `handleToken` since CTUI-2 and the
     # editing path never asked for it.

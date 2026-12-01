@@ -108,7 +108,9 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3194
+const ExpectedAssertions = 3209
+  ## +15 on 2026-12-07: `indent_detect.nim` (detectIndentation) joined the
+  ## editor directory, so the §35 scan covers one more module.
   ## +270 on 2026-12-06: each of the 90 bijection cells also gives its own
   ## verdict on `LAW-C1`, `LAW-C2` and `LAW-C3` (three checks a cell), so a
   ## cell run alone, as `ct test` runs every case, fails on a violation it
@@ -1200,6 +1202,7 @@ const
   FindMatchSource = staticRead("../../editor/find_match.nim")
   BracketsSource = staticRead("../../editor/brackets.nim")
   FoldingSource = staticRead("../../editor/folding.nim")
+  IndentDetectSource = staticRead("../../editor/indent_detect.nim")
     ## **PLAT-28's FIVE, AND THE FOURTH TIME §35's ENUMERATION HAS PAID.** This
     ## case went red by name when `viewmodel/editor/` grew from eight modules to
     ## thirteen, before PLAT-28's own suites existed. `inlay.nim` is the one
@@ -1209,7 +1212,7 @@ const
     ## wrap in exactly one module" surviving a milestone that moves the wrap
     ## point.
 
-const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
+const ScannedModules = ["brackets.nim", "folding.nim", "indent_detect.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
                         "decoration.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim", "history.nim",
@@ -1278,6 +1281,7 @@ const OtherModules = block:
   xs.add ("word_classifier.nim", WordClassifierSource)
   xs.add ("brackets.nim", BracketsSource)
   xs.add ("folding.nim", FoldingSource)
+  xs.add ("indent_detect.nim", IndentDetectSource)
   xs
 
 proc codeOnly(src: string): string =
@@ -1366,7 +1370,7 @@ suite "PLAT-27 — the suite's own non-vacuity":
     for name in EditorDirModules:
       checkpoint(name)
       counted name in ScannedModules
-    counted ScannedModules.len == 23
+    counted ScannedModules.len == 24
     counted OtherModules.len == ScannedModules.len - 1
 
   test "NO MODULE OF THE CORE REACHES A RENDERER — the dependency does not invert":

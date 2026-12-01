@@ -40,9 +40,12 @@ import ../../view_vocabulary/zgui_binding
 import ../../../common/view_vocabulary
 import ../../../common/value_presentation
 import ../../viewmodel/viewmodels/low_level_code_vm
+from ../../viewmodel/viewmodels/editor_settings import EditorSettings,
+  defaultEditorSettings
 import ./zgui_low_level
 from ./zgui_editor_frame import ZguiEditorFrame, newZguiEditorFrame, showFile,
-  showFacts, revealLine, draw, positionAt, setCaret
+  showFacts, revealLine, draw, positionAt, setCaret, setDisplay,
+  setDisplayMarks
 from ./zgui_editor_keys import hookBeforeDraw
 import ../../styles/generated/design_tokens
 import ct_docking_layout/layout_model
@@ -177,6 +180,9 @@ type
       ## The whole text of a file the source service holds; `ok` false while
       ## it has not arrived. The editor shows the whole document, as the
       ## desktop's does (Viewport-Driven-Loading VDL-AREQ2).
+    display*: EditorSettings
+      ## The window's editor settings (`viewmodels/editor_settings`), set by
+      ## the host: the editor's frame draws with them (`setDisplay`).
 
   RowPressKind* = enum
     rpOption  ## a list's option, by its `data-option-id`
@@ -225,6 +231,8 @@ proc drawFrame(z: ZguiLeaves; surface: EditorSurface): bool =
     r.setStyle(e.frame.layers.root, "display", "block")
   z.showPath(surface.path)
   let f = e.frame
+  f.setDisplay(z.display)
+  f.caretLine = z.caret.line
   f.showFile(surface.path, ft.text)
   f.model.wrapCols = z.wrapColumns
   f.showFacts(surface.rows)
@@ -236,6 +244,7 @@ proc drawFrame(z: ZguiLeaves; surface: EditorSurface): bool =
     # The stopped line, revealed in the centre, as the desktop reveals it.
     f.revealLine(f.executionLine, h)
     e.revealedExec = f.executionLine
+  f.setDisplayMarks(h)
   hookBeforeDraw(f)
   f.draw(w, h)
   if f.charWidth > 0: z.charPx = f.charWidth
@@ -525,7 +534,8 @@ proc renderDockStrip(z: ZguiLeaves; dock: JsonNode; bottom: bool): ZguiNode =
 proc renderLeaves*(r: ZguiRenderer; leafSet: GpuiLeafSet;
                    projection: DockProjection; topBar: ZguiNode): ZguiLeaves =
   ## The window's whole tree: the top bar, then the projected arrangement.
-  result = ZguiLeaves(renderer: r, leafSet: leafSet, focusedPane: $paneEditor)
+  result = ZguiLeaves(renderer: r, leafSet: leafSet, focusedPane: $paneEditor,
+                      display: defaultEditorSettings())
   result.root = r.createElement("div")
   r.setAttribute(result.root, "class", "ct-window")
   r.setAttribute(result.root, "data-ct-window", $int(leafSet.windowId))

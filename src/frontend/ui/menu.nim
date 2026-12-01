@@ -8,6 +8,7 @@ import ./word_wrap
 from ./code_font import isCodeFontAction, isCodeFontChecked
 from ./theme_menu import isThemeAction, isThemeChecked
 from ./panel_menu import isPanelAction, isPanelChecked
+import ./editor_options
 
 # NS1 / Noir-Studio.md §1a.2. Three decisions below used to be build checks
 # (`defined(ctmacos)`, `electron_lib.inElectron`); they are now capability
@@ -386,6 +387,7 @@ when defined(js):
     elif isThemeAction(node): isThemeChecked(node, data.config.theme)
     # View's panel rows: ticked while the panel is open (D-107).
     elif isPanelAction(node): isPanelChecked(data, node)
+    elif isEditorMenuAction($node.action): isEditorItemChecked(node.action)
     else: node.checked
 
   proc menuItemOf(node: MenuNode): MenuItem =

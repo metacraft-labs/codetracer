@@ -88,12 +88,16 @@ const
     ## KEYS, not bytes, so every chord can be typed (`native`).
 
 proc newGpuiEditArm*(root, path, text: string;
-                     model = bkCua): GpuiEditArm =
-  GpuiEditArm(root: root, path: path,
-              doc: initEditingDocument(path, text, model,
-                                       delivery = GpuiDelivery),
-              loadedText: text, status: "", viewportTop: 1,
-              viewportRows: DefaultViewportRows)
+                     model = bkCua;
+                     settings = defaultEditorSettings()): GpuiEditArm =
+  ## `settings`: the window's editor settings, which the document is
+  ## configured from (`configureDocument`: its tab size and indentation).
+  result = GpuiEditArm(root: root, path: path,
+                       doc: initEditingDocument(path, text, model,
+                                                delivery = GpuiDelivery),
+                       loadedText: text, status: "", viewportTop: 1,
+                       viewportRows: DefaultViewportRows)
+  settings.configureDocument(result.doc)
 
 proc newGpuiVirtualReadOnlyArm*(uri, text: string;
                                 model = bkCua): GpuiEditArm =
@@ -196,7 +200,8 @@ proc setPointEnabled*(arm: GpuiEditArm; line: int) =
       p.enabled = not p.enabled
 
 proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
-                find: var FindVM): EditorSurface =
+                find: var FindVM;
+                display = defaultEditorSettings()): EditorSurface =
   ## The editor surface for the CURRENT document — writable, so no read-only
   ## notice — with the caret shown, scrolled to keep it visible. `status`,
   ## when set, is the notice. `find` is the window's find session: its
@@ -204,11 +209,11 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
   ## window's `/`), the closed session's otherwise.
   arm.viewportRows = viewportHeight
   arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
-                                        viewportHeight)
+                                        viewportHeight, display.scrollMarginOf)
   result = editorSurfaceForDocument(
     d = arm.doc, medium = GpuiMedium, mutableHere = not arm.readOnly,
     viewportTop = arm.viewportTop, viewportHeight = viewportHeight,
-    points = arm.points, showCaret = true)
+    points = arm.points, showCaret = true, display = display)
   if arm.status.len > 0 and result.notice.len == 0:
     result.notice = arm.status
   # PLAT-70 Part C (Find-And-Incremental-Search.md §4.3): after Vim's `*` /
@@ -220,7 +225,8 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
   for m in find.marksInWindow(arm.doc, arm.viewportTop, viewportHeight):
     result.findMarks.add (m.line, m.fromColumn, m.toColumn, m.current)
 
-proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int): EditorSurface =
+proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
+                display = defaultEditorSettings()): EditorSurface =
   ## `surfaceOf` with no session open: the closed session's highlights.
   var closed: FindVM
-  arm.surfaceOf(viewportHeight, closed)
+  arm.surfaceOf(viewportHeight, closed, display)

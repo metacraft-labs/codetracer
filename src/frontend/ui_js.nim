@@ -68,6 +68,7 @@ import
   ui/theme_menu,
   ui/panel_menu,
   ui/about_dialog,
+  ui/editor_options,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
   # the server describes; `browser_tab` supplies the ten operations that are
@@ -2018,6 +2019,18 @@ proc configure(data: Data) =
       markWordWrapChecked(data.ui.menuNode, activeWraps(data))
       registerMenu(data.ui.menuNode)
     if not data.redraw.isNil: data.redraw()
+  # The editor settings' items (`ui/editor_options`): every open editor takes
+  # the new settings, its line numbers redrawn; the menu re-ticks.
+  onEditorSettingsChanged = proc() =
+    if not data.ui.editors.isNil:
+      for _, editor in data.ui.editors:
+        if not editor.monacoEditor.isNil:
+          applyEditorOptionsTo(data, editor.monacoEditor.toJs)
+          editor.updateLineNumbersOnly()
+    if not data.ui.menuNode.isNil:
+      markEditorItemsChecked(data.ui.menuNode)
+      registerMenu(data.ui.menuNode)
+    if not data.redraw.isNil: data.redraw()
   toggleMacroExpansionHook = proc(editor: EditorViewComponent) =
     # The line under the pointer is in `pointerEditor`; `editor` (the active
     # one) only when the pointer has not been over an editor yet.
@@ -2189,6 +2202,8 @@ proc refreshCommandPaletteMenuIndex*(data: Data) =
                           # The editor's soft wrap (the natives'
                           # `omnibar_sources.wordWrapCommands`).
                           (ToggleWordWrapLabel, aToggleWordWrap),
+                          # The palette's View: Toggle Render Whitespace.
+                          (ToggleRenderWhitespaceLabel, aToggleRenderWhitespace),
                           # Test-Results-Pane.md §9.3 (the natives'
                           # `omnibar_sources.replayOpenCommands`).
                           (OpenRecordingsInNewTabLabel, aTestsOpenInNewTab),
@@ -7556,6 +7571,24 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aCodeFont6: proc(actionData: JsObject) = data.selectCodeFont(6),
   aCodeFont7: proc(actionData: JsObject) = data.selectCodeFont(7),
   aExtensions: proc(actionData: JsObject) = openExtensionsVirtualTab(data),
+  # The editor settings' items (`viewmodels/editor_menu`, `ui/editor_options`):
+  # View › Render Whitespace, View › Line Numbers, View › Indentation and
+  # File › Preferences › Editor.
+  aToggleRenderWhitespace: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleRenderWhitespace),
+  aLineNumbersOn: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersOn),
+  aLineNumbersRelative: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersRelative),
+  aLineNumbersOff: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersOff),
+  aToggleInsertSpaces: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleInsertSpaces),
+  aToggleDetectIndentation: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleDetectIndentation),
+  aTabWidth2: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth2),
+  aTabWidth4: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth4),
+  aTabWidth8: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth8),
+  aCursorSurroundingLines0: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines0),
+  aCursorSurroundingLines3: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines3),
+  aCursorSurroundingLines5: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines5),
+  aCursorSurroundingLines10: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines10),
+  aToggleMatchBrackets: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleMatchBrackets),
+  aToggleOccurrencesHighlight: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleOccurrencesHighlight)
 ]
 
 data.actions = actions

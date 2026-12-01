@@ -17,19 +17,27 @@ import ../../keymap/vim_import
 
 suite "recognised vimrc options are counted as ignored":
 
-  test "each recognised option is ignored, and says why":
-    let imp = importVimConfig("set tabstop=8\nset number\nset scrolloff=5\n")
+  test "a recognised option no setting applies is ignored, and says why":
+    let imp = importVimConfig("set shiftwidth=8\nset ignorecase\nset wrap\n")
     check recognisedOptionLines(imp) == 3
     check ignoredOptionLines(imp) == 3
     check reportedOptionLines(imp) == 0
     let rows = ignoredOptions(imp)
     check rows.len == 3
     check rows[0].line == 1
-    check "tabstop" in rows[0].detail
+    check "shiftwidth" in rows[0].detail
     check "ignored" in rows[0].detail
     check rows[2].line == 3
     # The value is still parsed, for the day a setting reads it.
-    check imp.options[voTabstop].number == 8
+    check imp.options[voShiftwidth].number == 8
+
+  test "the approved options are applied, as :set items":
+    let imp = importVimConfig("set tabstop=8\nset noexpandtab\nset rnu\nset so=3\nset ic\n")
+    check ignoredOptionLines(imp) == 1
+    check appliedOptions(imp) == @[(word: "tabstop", value: "8"),
+                                   (word: "noexpandtab", value: ""),
+                                   (word: "relativenumber", value: ""),
+                                   (word: "scrolloff", value: "3")]
 
   test "an unknown option is reported, not ignored":
     let imp = importVimConfig("set frobnitz=3\n")
@@ -38,12 +46,14 @@ suite "recognised vimrc options are counted as ignored":
 
   test "the status line names the ignored options":
     let c = sourceVimConfig("~/.vimrc",
-                            "nnoremap Q D\nset tabstop=4\nset relativenumber\n")
+                            "nnoremap Q D\nset tabstop=4\nset ignorecase\nset wrap\n")
     check c.ignoredOptions.len == 2
+    check c.settingItems == @[(word: "tabstop", value: "4")]
     let line = sourcedSummary(c)
     check "1 of 1 mapping line(s) translated" in line
+    check "1 option setting(s) applied" in line
     check "2 option setting(s) ignored" in line
-    check "first at line 2" in line
+    check "first at line 3" in line
 
   test "a vimrc with no options says nothing about options":
     let c = sourceVimConfig("~/.vimrc", "nnoremap Q D\n")

@@ -20,6 +20,7 @@ import ./trace_table_cells
 from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
 import ./editor_surface
 import ../view_vocabulary/editor_replay_classes
+import ./editor_options
 from ../view_vocabulary/markdown_text import markdownText
 import ../viewmodel/input/element_operations
 from ../lib/monaco_appearance import editorGutterLineHtml
@@ -1390,7 +1391,14 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
       toCString(realLine) & cstring"' title='" & runTitle &
       cstring"' onmousedown='event.stopPropagation()'></div>"  # ir1-gate: propagation
 
-  let trueLineNumber = if not isDeleteChunk: toCString(realLine) else: toCString(line + lineNumber - 1)
+  # `editor.lineNumbers` (`ui/editor_options.lineNumberText`): off, or each
+  # line's distance from the caret's.
+  let caretLine =
+    if self.monacoEditor.isNil: 0
+    else: self.monacoEditor.getPosition().lineNumber
+  let trueLineNumber =
+    if not isDeleteChunk: lineNumberText(realLine, caretLine)
+    else: toCString(line + lineNumber - 1)
   let klass = if isDeleteChunk: cstring"diff-deleted-gutter" elif line in self.diffAddedLines: cstring"diff-added-gutter" else: cstring""
 
   result = editorGutterLineHtml(trueLineNumber, klass, runTestHtml,

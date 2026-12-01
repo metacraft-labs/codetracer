@@ -23,6 +23,8 @@ import ../store/[replay_data_store, types]
 import ./[filesystem_vm, layout_settings, menu_vm, omnibar_vm]
 import ./replay_open_setting
 from ./word_wrap_setting import ToggleWordWrapLabel, ToggleWordWrapOperation
+from ./editor_menu import ToggleRenderWhitespaceLabel,
+  ToggleRenderWhitespaceOperation
 import ./nim_tracing_vm
 import ../keymap/keymap_selection
 
@@ -179,6 +181,14 @@ proc wordWrapCommands*(): seq[OmnibarEntry] =
                           target: OperationCommandPrefix &
                                   ToggleWordWrapOperation)
 
+proc renderWhitespaceCommands*(): seq[OmnibarEntry] =
+  ## **View: Toggle Render Whitespace** (`editor.toggle-render-whitespace`):
+  ## `editor.renderWhitespace` between `none` and `all` (`editor_menu`), VS
+  ## Code's title — the menu's View › Render Whitespace runs the same item.
+  result.add OmnibarEntry(kind: omCommand, label: ToggleRenderWhitespaceLabel,
+                          target: OperationCommandPrefix &
+                                  ToggleRenderWhitespaceOperation)
+
 proc nimTraceCommands*(): seq[OmnibarEntry] =
   ## NIM'S COMPILE-TIME TRACING (`nim_tracing_vm`): **Nim: Trace Macro at
   ## Cursor**, **… Static Block …**, **… Constant …** and **Nim: Trace
@@ -230,6 +240,7 @@ proc omnibarIndexOf*(fs: FilesystemVM; store: ReplayDataStore;
   result.add viewScrollCommands()
   result.add findCommands()
   result.add wordWrapCommands()
+  result.add renderWhitespaceCommands()
   result.add nimTraceCommands()
   result.add layoutSettingCommands(terminalSettings)
   result.add baseKeymapCommands()

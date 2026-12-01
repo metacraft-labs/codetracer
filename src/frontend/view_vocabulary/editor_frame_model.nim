@@ -54,6 +54,9 @@ type
     glyphPx*, decoPx*, foldPx*: int
     lineNumbersMinChars*: int
       ## -1: not set.
+    numbersHidden*: bool
+      ## `editor.lineNumbers: off`: the gutter has no number field, as
+      ## Monaco's has none (a native host's; the desktop reads Monaco's).
     monacoGutter*: bool
       ## Monaco's own gutter width rule and range `className`s drawn over
       ## their columns (the unified diff's editors).
@@ -309,7 +312,8 @@ proc gutterPx*(m: EditorFrameModel): int =
   m.ensureIndex()
   let o = m.options
   gutterWidthPx(m.charWidth, m.index.lineCount, o.glyphPx, o.decoPx, o.foldPx,
-                o.lineNumbersMinChars, o.monacoGutter)
+                o.lineNumbersMinChars, o.monacoGutter,
+                numbers = not o.numbersHidden)
 
 func visualColumns(s: string; tabSize = 4): int =
   ## The columns a line draws in: one per code point, a tab to its next stop.

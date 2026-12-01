@@ -90,7 +90,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 2376
+const ExpectedAssertions = 2378
+  ## +2 on 2026-12-29, measured: `indent_detect.nim`
+  ## (detectIndentation) joined the editor directory, so the §35 scan covers
+  ## one more module.
   ## +296 for a sixth producer, `pkPluginDecorations` (Extensibility-Model.md
   ## §11.4.5). The per-producer laws and the schedule are derived from
   ## `ProducerKindCount`, so every producer-quantified check runs once more
@@ -265,7 +268,7 @@ const
   VersionSource = staticRead("../../editor/document_version.nim")
   GeneratorSource = staticRead("../generators/async_generator.nim")
 
-const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
+const ScannedModules = ["brackets.nim", "folding.nim", "indent_detect.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
                     "decoration.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim", "history.nim",

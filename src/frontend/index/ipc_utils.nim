@@ -3,6 +3,7 @@ import
   electron_vars, traces, files, source_reads, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
   review_dataset, keybindings, table_columns, replay_open_in, word_wrap_state,
   ci_bridge,
+  editor_setting_state,
   content_id_service, renderer_fs_watch, agent_harbor_follower,
   ns9_panes,
   shell_sessions,
@@ -463,6 +464,9 @@ proc configureIpcMain* =
     # `persistent`.
     "word-wrap-request"
     "word-wrap-save"
+    # A changed editor setting (`index/editor_setting_state`): one `editor:`
+    # key, persisted through the configuration writer.
+    "editor-setting"
     # Auto-hide (pinned panel) state.  It is persisted separately from the
     # GoldenLayout config because pinning a panel REMOVES it from the
     # GoldenLayout tree — see `onSaveAutoHideState` in `index/window.nim`.
