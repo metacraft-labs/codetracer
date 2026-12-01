@@ -3901,8 +3901,6 @@ proc onUpdatePathContent(
     nodeId=cstring,
     nodeIndex=int,
     nodeParentIndices=seq[int])) =
-  response.content.changeIcons()
-
   # Keep the old jstree path alive for any remaining legacy hosts, but
   # do not let its absence abort the service-cache update that feeds the
   # IsoNim filesystem renderer.
