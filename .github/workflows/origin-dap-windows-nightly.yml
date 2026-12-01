@@ -342,6 +342,27 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value (Split-Path -Parent $just)
           & $just --version
 
+      - name: Build the locked JavaScript recorder adjacent to CodeTracer
+        # The test harness provisions a sibling recorder through
+        # scripts/build-siblings.sh, which runs each build in the sibling's
+        # Repro environment, and this job has no `repro` (env.ps1 does not
+        # install it): every JavaScript test failed "build-siblings.sh: ERROR:
+        # repro not found on PATH" (run 46627378393). Build the recorder here
+        # with the Node, Rust and just env.ps1 installed, with the commands
+        # build-siblings.sh runs for it, and point the harness at the CLI, as
+        # the steps above do for the Python recorder.
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ../codetracer-js-recorder
+          git log --oneline -1
+          npm install
+          just build
+          npm install
+          cli="$PWD/packages/cli/dist/index.js"
+          test -f "$cli" || { echo "the JavaScript recorder build left no CLI at $cli" >&2; exit 1; }
+          echo "CODETRACER_JS_RECORDER_PATH=$(cygpath -w "$cli")" >> "$GITHUB_ENV"
+
       - name: Run routed materialized origin-DAP matrix
         shell: bash
         env:
