@@ -1,0 +1,15 @@
+# Arms whose needles no longer occur in the code they mutate: an owed RE-AIM,
+# one line per arm, <control><TAB><arm id>. Read by ci/lib/needle_gate.py
+# (step 7 of ci/test/mutation-control-drift.sh), which fails a lost needle that
+# no line names, and a line whose needle is found again.
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	C3
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E3
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E5
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F1
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F5
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F6
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	F7
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X1
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X2
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X3
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X5

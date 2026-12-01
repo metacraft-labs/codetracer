@@ -90,9 +90,13 @@ ARMS = [
      "  if contract.mutable and not mutableHere:",
      [LAWS], "a producerless gutter reported as absent instead of degraded"),
     # --- LAW-E2's killer: the inline value as an overlay -------------------
+    # E2 RE-AIMED 2026-12-01: #879 (`aa65626bc`) paints the values at their
+    # document column less the view's left (`visAnnotCol`), so they scroll
+    # with the source. The defect is unchanged: the value at the code's own
+    # column, over the code.
     ("E2", PANE,
-     "          g.paint(row, codeCol + shown + AnnotationGap, span.text, span.style)",
-     "          g.paint(row, codeCol, span.text, span.style)",
+     "                g.paint(row, codeCol + max(0, visAnnotCol), fitted,",
+     "                g.paint(row, codeCol, fitted,",
      [LAWS], "the terminal paints the value at a fixed column over the code"),
     # E3 RE-AIMED 2026-10-17: the redesign places the chips ABSOLUTELY, as
     # the desktop's flow does (`calc(<line length>ch + 1ch)`), so "made
