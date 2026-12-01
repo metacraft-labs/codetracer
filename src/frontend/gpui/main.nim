@@ -183,6 +183,10 @@ from ./agent_harbor/ah_inbox_popover import drawInboxPopover
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab
+from ./host/agent_harbor_session_composers import SessionComposers,
+  newSessionComposers, shownComposer
+from ./agent_harbor/ah_changes_inbox_parts import panelPresses
+from ../viewmodel/keymap/scope_path import SessionComposerScope
 from ../viewmodel/views/agent_harbor_palette import ahPalette
 import headless_app/auto_hide_hover
 import headless_app/footer_info
@@ -1681,6 +1685,8 @@ var
     ## CTF-M3: the Agent Harbor server this window follows, its sessions in
     ## the caption bar's item and the tabs opened from it; nil when none was
     ## found (nothing of Agent Harbor is drawn then).
+  gSessionComposers: SessionComposers = newSessionComposers()
+    ## CTF-M13: the composer of each opened Agent Harbor session's tab.
   gWelcomeLayout: WelcomeLayoutPx
     ## Where the shown Welcome Screen's rows were drawn (the press hit-test).
   gRecentFolders: seq[string] = @[]
@@ -7385,11 +7391,20 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
       proc(text: string) = copyToClipboard(text, "agent harbor activity"))
     traceGesture("agent harbor activity press " & operation & " -> " & ran)
     if ran.len > 0: discard drawArrangement(r)
+  # A press on the composer at the tab's foot runs there, and the tab is
+  # drawn again with what it changed.
+  let composerRoute = panelPresses(SessionComposerScope)
+  let footPress = proc(operation: string; run: proc()) =
+    composerRoute(operation, run)
+    traceGesture("agent harbor composer press " & operation)
+    discard drawArrangement(r)
   r.drawAgentSessionTab(result, gAgentHarbor.shownView(gWelcomeTabs),
                         ahPalette(dmDark),
                         timeline = gAgentHarbor.shownTimeline(gWelcomeTabs),
                         bodyWidthPx = gGeom.area.w, bodyHeightPx = gGeom.area.h,
-                        press = press)
+                        press = press,
+                        composer = gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
+                        footPress = footPress)
 
 proc openAgentHarborSession(r: GpuiRenderer; id: string) =
   ## An entry of the session list, chosen: the session's tab, added and

@@ -19,6 +19,12 @@ import std/math
 import ../../headless_app/agent_session_model
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 import ./[ah_theme, ah_session_activity]
+from nim_agents_isonim_viewmodels/agent_harbor/session_composer_vm import SessionComposerVM
+from nim_agents_isonim_viewmodels/agent_harbor/inbox_item_vm import InboxItemVM
+from ../../viewmodel/views/agent_harbor_changes_inbox_words import AgentHarborInboxItemContext
+from ./ah_session_composer import sessionComposerPx, heldCardPx, drawHeldCard,
+  drawSessionComposer
+from ./ah_changes_inbox_parts import PanelPress
 
 export agent_session_model, ah_theme
 
@@ -49,13 +55,15 @@ proc headerHeightPx*(v: AgentSessionView): int =
   if v.note.len > 0:
     result += lineHeightPx(CaptionPx) + SectionGapPx
 
-proc activitySizeOf*(v: AgentSessionView; bodyWidthPx, bodyHeightPx: int):
-    tuple[widthPx, heightPx: int] =
+proc activitySizeOf*(v: AgentSessionView; bodyWidthPx, bodyHeightPx: int;
+                     footPx = 0): tuple[widthPx, heightPx: int] =
   ## The size the session's activity is drawn at in a body of
   ## `bodyWidthPx` x `bodyHeightPx`: the width inside the padding, the height
-  ## the facts leave. (0, 0) when that is too small to draw it.
+  ## the facts leave, less `footPx` (and its gap) drawn under the activity.
+  ## (0, 0) when that is too small to draw it.
   let widthPx = bodyWidthPx - 4 * SectionGapPx
-  let heightPx = bodyHeightPx - v.headerHeightPx - SectionGapPx
+  let heightPx = bodyHeightPx - v.headerHeightPx - SectionGapPx -
+                 (if footPx > 0: footPx + SectionGapPx else: 0)
   if widthPx > 0 and heightPx >= MinActivityPx: (widthPx, heightPx)
   else: (0, 0)
 
@@ -63,11 +71,18 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
                           v: AgentSessionView; p: AhPalette;
                           timeline: SessionTimelineVM = nil;
                           bodyWidthPx = 0; bodyHeightPx = 0;
-                          press: ActivityPress = nil) =
+                          press: ActivityPress = nil;
+                          composer: SessionComposerVM = nil;
+                          held: InboxItemVM = nil;
+                          heldCtx = AgentHarborInboxItemContext();
+                          footPress: PanelPress = nil) =
   ## Draws `v` into `host`, replacing whatever `host` held, and below it
   ## `timeline` (the session's activity) in the body's `bodyWidthPx` x
   ## `bodyHeightPx` the facts leave, a press on its elements reported to
-  ## `press` (which routes it). Draws nothing when `v` is not shown.
+  ## `press` (which routes it). At the foot, the card of `held` (the inbox
+  ## item that holds the session) over `composer` (the session's composer,
+  ## `ah_session_composer`, CTF-M13), their presses through `footPress` (each
+  ## part's base route when nil). Draws nothing when `v` is not shown.
   r.clearChildren(host)
   if not v.shown: return
   let root = r.box(column = true, [
@@ -107,11 +122,27 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
     r.tag(note, "session-note", "true")
     r.appendChild(root, note)
 
+  # The foot: the held card over the composer, as tall as they draw.
+  let footWidthPx = bodyWidthPx - 4 * SectionGapPx
+  var footPx = 0
+  if footWidthPx > 0:
+    footPx = sessionComposerPx(composer, footWidthPx)
+    let heldPx = heldCardPx(p, held, footWidthPx, heldCtx)
+    if heldPx > 0: footPx += heldPx + (if footPx > 0: SectionGapPx else: 0)
+
   if not timeline.isNil:
-    let (widthPx, heightPx) = v.activitySizeOf(bodyWidthPx, bodyHeightPx)
+    let (widthPx, heightPx) = v.activitySizeOf(bodyWidthPx, bodyHeightPx, footPx)
     if widthPx > 0:
       let activity = r.box(column = true, [("flex-grow", "1"), ("min-height", "0"),
                                            ("overflow", "hidden")])
       r.tag(activity, "session-activity", "true")
       r.appendChild(root, activity)
       r.drawSessionActivity(activity, timeline, p, widthPx, heightPx, press)
+
+  if footPx > 0:
+    let foot = r.box(column = true, [("gap", $SectionGapPx & "px"),
+                                     ("flex-shrink", "0"), ("min-width", "0")])
+    r.tag(foot, "session-foot", "true")
+    r.appendChild(root, foot)
+    r.drawHeldCard(foot, held, p, footWidthPx, heldCtx, footPress)
+    r.drawSessionComposer(foot, composer, p, footWidthPx, footPress)
