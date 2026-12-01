@@ -326,7 +326,7 @@ suite "the session: Alt+L, Find in Selection":
     ck f.scope == @[MatchSpan(a: 29, b: 41)]
     ck f.matches == @[MatchSpan(a: 31, b: 33), MatchSpan(a: 38, b: 40)]
     discard f.accept(d)
-    ck f == FindVM()
+    ck f.isClosedSession
     var g: FindVM
     discard g.openFind(d, bkCua, "e", false, fsNone, 1, 0)
     ck not g.hasScope

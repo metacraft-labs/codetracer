@@ -476,8 +476,8 @@ src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/gpui/a
 # 2026-11-21, the find decisions (Find-And-Incremental-Search.md OQ-F5 – OQ-F7):
 # regular expressions and Find in Selection in the editor core's matcher, the
 # find tokens and the folder window's find leave these harnesses owing a re-grade.
-ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/editor/find_match.nim	085731b1ac292e06d6947610ed9dd8a4035c8a21ae1b6e65c68df8bee222b31e	bafa5a0329c8f63e24cbb42453112ba36a3bb2aa4fe6794b2249fab4aa255ae2
-ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/viewmodels/find_vm.nim	33cb0de4b03e05d45c1df0d9b59ee5f25915d440b8525f885eac9bce68769154	1cad990d3cbab9c394997f9928a226035d43661fe670e4ce46e725ed99d6853b
+ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/editor/find_match.nim	085731b1ac292e06d6947610ed9dd8a4035c8a21ae1b6e65c68df8bee222b31e	039adff565d4c2a3f71f202edc5cad1d25cc7a54dfccdee543dd1910b8152283
+ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/viewmodels/find_vm.nim	33cb0de4b03e05d45c1df0d9b59ee5f25915d440b8525f885eac9bce68769154	4296a346187f648071b72d879d0dd253d90648944c78d39b6882e0b26c27ca8b
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/lib/monaco_appearance.nim	ee334caf04f3219a690810a56ea89020f7ac29aaeaba9913c23e37d09fb96716	0b5d205238d7bf9b69a850c7ec02c0d0418b9f544d453faac78348b518182966
 
 # 2026-11-21, every panel-host pane drawn by the WebAssembly core: twelve
@@ -810,12 +810,12 @@ src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmo
 # `ESC` of a pair before a key or a late `ESC` (`droppedPresses`): it moved
 # src/frontend/tui/host/terminal_driver.nim and test_esc_delay.nim.
 # The session strip suite in the renderer-dom lane moves ci/lib/test-lane-files.sh.
-src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor.nim	8c103739af48ca2c5a9c8a62e4946e75f40f273eba55d8091974f414afc44662	69ee3b6fc283b88083fb23498c9039151e236ec16d1c6b859c55ab6aed5735ae
-src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	55b771c0e2339716d212e7668fb46f04d6bb5163c6db436cab44ce558f894ee3	e33028f5562c072ba80e2fd079f9552509673afa6dfd6a811c48493f64b9695c
-ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a61b22f4f3fb98ad22761413c0cba36ed158e424156c905f7bc1d944f789f2a5
-src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a61b22f4f3fb98ad22761413c0cba36ed158e424156c905f7bc1d944f789f2a5
-src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a61b22f4f3fb98ad22761413c0cba36ed158e424156c905f7bc1d944f789f2a5
-src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a61b22f4f3fb98ad22761413c0cba36ed158e424156c905f7bc1d944f789f2a5
+src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor.nim	8c103739af48ca2c5a9c8a62e4946e75f40f273eba55d8091974f414afc44662	ec1c2631fad373f49232867fee530c1595499317ab9974c7d71ac334255c23b9
+src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	55b771c0e2339716d212e7668fb46f04d6bb5163c6db436cab44ce558f894ee3	2cba07f78a508597512ce648ef10eaededcb5ad939b53166a54168dde0664656
+ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c
+src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c
 # A flow the transport timed out is not retried at the same stop (flow_vm.nim, dap.nim,
 # dap_backend.nim, stop_loader.nim, test_stop_loader.nim), unledgered.
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/dap.nim	04c62b2afc836d3cd871970f23f169119f6fdf53216469d8a9a7aebb44ab31c8	46dcf9297ac8962871b95b4463c0f92a97fcdaf95bd2f86b5ed0c358b46ce657
@@ -975,8 +975,8 @@ src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/v
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	0720264b91fafb84a68ba5858bbd551b7ed443ed6c1e945c9604129d8893314f	a50b1f508b498c49a8140de01a6b8f6fad4ab4a5ca8ea1e9af11bf73d84ddb49
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_stop_loader.nim	6981677664494c0031fa40c0286a4e9724a1ba9658fd8a5cbdd0f4d499a30d2e	6e2eedb1765d337b93c2afe181f6a088d4ada2b0b2b961e950c99b5f18d004a4
 # 2026-11-23, a keystroke in a large file and the shared editor as the default:
-src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/ui/shared_editor.nim	e66e7b5d28a75b5e600d262cac92b250904f53f64ee529b62c6b10639436022d	69ee3b6fc283b88083fb23498c9039151e236ec16d1c6b859c55ab6aed5735ae
-src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	396ab943494b060fa093352abf32339a30c91a42c18f28c4366dc6a2d6a56ef9	e33028f5562c072ba80e2fd079f9552509673afa6dfd6a811c48493f64b9695c
+src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/ui/shared_editor.nim	e66e7b5d28a75b5e600d262cac92b250904f53f64ee529b62c6b10639436022d	ec1c2631fad373f49232867fee530c1595499317ab9974c7d71ac334255c23b9
+src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	396ab943494b060fa093352abf32339a30c91a42c18f28c4366dc6a2d6a56ef9	2cba07f78a508597512ce648ef10eaededcb5ad939b53166a54168dde0664656
 # The editor gutter markup became a string builder both backends share (editorGutterLineMarkup; the
 # shared editor frame view and the native story hosts draw it): the find colours are untouched.
 ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/lib/monaco_appearance.nim	0262f19d18ad626ae0d6d1c69d60248e3e7bd4aceda6492bcbba06c5d21ceb27	0b5d205238d7bf9b69a850c7ec02c0d0418b9f544d453faac78348b518182966
@@ -1131,3 +1131,12 @@ src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/l
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8
 src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8
+
+# 2026-12-01, find and replace in the shared find session: FindVM's replace,
+# history, defaults and bounded scan (find_vm.nim, find_match.nim) and the
+# suites that grade the session; plat70c and plat70-find-decisions owe a
+# re-grade for those bytes.
+ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/viewmodel/editor/find_match.nim	bafa5a0329c8f63e24cbb42453112ba36a3bb2aa4fe6794b2249fab4aa255ae2	039adff565d4c2a3f71f202edc5cad1d25cc7a54dfccdee543dd1910b8152283
+ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/viewmodel/viewmodels/find_vm.nim	1cad990d3cbab9c394997f9928a226035d43661fe670e4ce46e725ed99d6853b	4296a346187f648071b72d879d0dd253d90648944c78d39b6882e0b26c27ca8b
+ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat70_find_regex.nim	0cca447d5af967d351987eac268572f2b196efdb8dde56d0a76821553dd879b1	9df4455339cbbf0add1024df299be6a52f26d7dc4049f4be8c90ea26e891fd55
+ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat70c_find_vm.nim	68a60b45242b173c137db2fcebd04185c808db5303c83fef175a53d5464c8c83	5b3afe929eda6e5f62ece34a00ec16f104211c39ec99666c2a752c9f84ad9ffe
