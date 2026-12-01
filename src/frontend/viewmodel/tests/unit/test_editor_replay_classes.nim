@@ -13,7 +13,8 @@
 import std/[os, strutils, tables, unittest]
 
 import ../../../../common/view_vocabulary/editor_rows
-import ../../../view_vocabulary/editor_replay_classes
+import ../../../view_vocabulary/[editor_dom_frame, editor_replay_classes]
+import ../../editor/document_version
 
 const FrontendDir = currentSourcePath().parentDir / "../../.."
 const Guarded = ["ui/editor.nim", "ui/trace.nim", "ui/flow.nim",
@@ -67,6 +68,37 @@ suite "the replay facts' class names":
     check flowRowInlineClass(efsTaken) == "line-flow-hit"
     check flowRowInlineClass(efsNotTaken) == "line-flow-skip"
     check flowRowInlineClass(efsUnknown) == ""
+
+  test "a row's facts become the desktop's decorations":
+    let text = "fn main() {\n    let x = 1;\n\n}\n"
+    let ix = buildLineIndex(text, DocumentVersion(0))
+    let rows = @[
+      EditorRow(line: 2, held: true, text: "    let x = 1;", pointer: eptExecution,
+                mark: emBreakpoint, flow: efsTaken),
+      EditorRow(line: 3, held: true, pointer: eptInspection, mark: emNone,
+                flow: efsNotTaken),
+      EditorRow(line: 9, held: true, pointer: eptExecution)]   # past the end
+    let reqs = replayRowRequests(rows, ix, text)
+    check reqs.len == 4
+    # The execution line: whole-line, from the first non-blank column.
+    check reqs[0].options.className == "on on-2"
+    check reqs[0].options.isWholeLine
+    check reqs[0].fromOffset == ix.lineStart(1) + 4
+    check reqs[0].toOffset == ix.lineEnd(1)
+    # The breakpoint: an empty range at the line's start, in the glyph margin.
+    check reqs[1].options.glyphMarginClassName == "gutter-glyph-breakpoint"
+    check reqs[1].fromOffset == ix.lineStart(1) and reqs[1].toOffset == ix.lineStart(1)
+    # The flow: an inline class with no class, so whole-line.
+    check reqs[2].options.inlineClassName == "line-flow-hit"
+    check reqs[2].options.className == "" and reqs[2].options.isWholeLine
+    # The blank line not taken: no execution class for the inspection cursor.
+    check reqs[3].options.inlineClassName == "line-flow-skip"
+    check reqs[3].fromOffset == ix.lineStart(2)
+    var t = initDecorationTable(DocumentVersion(0))
+    discard t.deltaDecorations([], reqs)
+    let byLine = t.decorationsByLine(ix, 0, ix.lineCount - 1)
+    check "on on-2" in byLine[1].lineClasses
+    check "gutter-glyph-breakpoint" in byLine[1].glyphClasses
 
   test "the desktop takes the names from the shared module":
     # The literals as the desktop spelled them before the module named them.

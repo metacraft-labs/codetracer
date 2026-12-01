@@ -15,6 +15,7 @@ import std/strutils
 
 import ../../common/view_vocabulary/editor_rows
 from ../ui/flow_line_styles import FlowLineHitClass, FlowLineSkipClass
+import ./editor_dom_frame
 
 func executionLineClass*(line: int): string =
   ## The whole-line class of the line the replay is stopped on, `line` as the
@@ -71,3 +72,52 @@ func flowRowInlineClass*(flow: EditorFlowState): string =
   of efsTaken: FlowLineHitClass
   of efsNotTaken: FlowLineSkipClass
   of efsUnknown: ""
+
+# ---------------------------------------------------------------------------
+# A row's facts as the desktop's decorations
+# ---------------------------------------------------------------------------
+
+func firstNonBlank(lineText: string): int =
+  ## Monaco's `getLineFirstNonWhitespaceColumn`, as a byte column (0 for a
+  ## blank line, whose range Monaco clamps to the line's start).
+  for i, c in lineText:
+    if c notin {' ', '\t'}: return i
+  0
+
+proc lineStyleRequest*(ix: LineIndex; text: string; line1: int;
+                       className, inlineClassName: string;
+                       classSet: bool): DecoRequest =
+  ## One of the desktop's line styles as a decoration
+  ## (`ui/editor.lineStyleDecorations`): the line's text from its first
+  ## non-blank column to its end, whole-line by `isWholeLineStyle`.
+  let line0 = line1 - 1
+  let start = ix.lineStart(line0)
+  let lt = ix.lineText(text, line0)
+  DecoRequest(fromOffset: start + firstNonBlank(lt), toOffset: start + lt.len,
+    options: DecoOptions(className: className, inlineClassName: inlineClassName,
+      isWholeLine: isWholeLineStyle(className, classSet)))
+
+proc glyphRequest*(ix: LineIndex; line1: int; glyphClass: string): DecoRequest =
+  ## A glyph-margin mark on a line (`ui/trace`): an empty range at its start.
+  let start = ix.lineStart(line1 - 1)
+  DecoRequest(fromOffset: start, toOffset: start,
+    options: DecoOptions(glyphMarginClassName: glyphClass, stickiness: 1))
+
+proc replayRowRequests*(rows: openArray[EditorRow]; ix: LineIndex;
+                        text: string): seq[DecoRequest] =
+  ## The decorations the desktop's editor gives the facts the rows carry:
+  ## the execution line's whole-line class, each line's glyph-margin mark
+  ## and the loaded flow's line class. The inspection pointer and the
+  ## inline values are not decorations on the desktop (the call stack's
+  ## cursor and the flow layer's widgets), so they make none here.
+  for row in rows:
+    if row.line < 1 or row.line > ix.lineCount: continue
+    if row.pointer == eptExecution:
+      result.add lineStyleRequest(ix, text, row.line, executionLineClass(row.line), "",
+                                  classSet = true)
+    let glyph = glyphMarginClassOf(row.mark, traced = false)
+    if glyph.len > 0:
+      result.add glyphRequest(ix, row.line, glyph)
+    let flow = flowRowInlineClass(row.flow)
+    if flow.len > 0:
+      result.add lineStyleRequest(ix, text, row.line, "", flow, classSet = false)
