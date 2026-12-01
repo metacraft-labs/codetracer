@@ -12,9 +12,11 @@ name: Mutation control drift
 #                revisions (scripts/check-platform-lock-pins.sh).
 #
 # On a failure the gate prints its own remedy: the ledger line to add or
-# replace, the harness arms the subject owes, or `bash
-# scripts/sync-platform-lock-pins.sh`. The log carries it, and the job summary
-# repeats the failing blocks, so the remedy is one click from the red check.
+# replace, the harness arms the subject owes, or the commands that move the
+# native lock to repro.lock's revisions. This job adds no remedy text of its
+# own, so it prints whatever the gate on the pushed tree says. The log carries
+# it, and the job summary repeats the failing blocks, so the remedy is one
+# click from the red check.
 #
 # WHY `agents`, WHEN THE OTHER NARROW WORKFLOWS SKIP IT. Pushes to `agents` run
 # no CI on the shared self-hosted runners, because a run per push queued ahead
