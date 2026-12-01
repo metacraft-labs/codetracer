@@ -243,3 +243,56 @@ suite "CTF-M3: the hub routes each window's session follows (D92)":
     hub.followerStopped()
     check hub.route(sessionFrame("s-a", follow)).len == 0
     check hub.takeStoppedFollows().len == 0
+
+proc actionAnswer(id: int; ok = true; text = "accepted by Agent Harbor";
+                  missing = false): HostMessage =
+  HostMessage(kind: hmActionAnswer, loadId: id, ok: ok, text: text,
+              missing: missing)
+
+suite "CTF-M13: the operator's actions through the hub (D92)":
+  # An action's answer reaches only the window that sent the action, under
+  # the id that window used, as a listing's does.
+
+  test "an action's answer reaches only the window that sent it, under its own id":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    discard hub.subscribe(2)
+    let first = hub.requestAction(1, actionId = 1)
+    let second = hub.requestAction(2, actionId = 1)   # the same window id
+    check first > 0 and second > 0 and first != second
+    let got = hub.route(actionAnswer(second, ok = false, text = "refused",
+                                     missing = true))
+    check got.windowsOf == @[2]
+    check got.messagesOf == @[actionAnswer(1, ok = false, text = "refused",
+                                           missing = true)]
+    check hub.route(actionAnswer(first)).messagesOf == @[actionAnswer(1)]
+
+  test "an action is answered once; an id the hub did not give reaches no one":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    let id = hub.requestAction(1, actionId = 7)
+    check hub.route(actionAnswer(id)).len == 1
+    check hub.route(actionAnswer(id)).len == 0
+    check hub.route(actionAnswer(id + 100)).len == 0
+
+  test "a window that has not subscribed cannot send an action":
+    let hub = newAgentHarborHub()
+    check hub.requestAction(4, actionId = 1) < 0
+
+  test "a window that leaves, or reloads, is not answered for its actions":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    let left = hub.requestAction(1, actionId = 1)
+    hub.unsubscribe(1)
+    check hub.route(actionAnswer(left)).len == 0
+    discard hub.subscribe(2)
+    let reloaded = hub.requestAction(2, actionId = 1)
+    discard hub.subscribe(2)                # the page reloaded
+    check hub.route(actionAnswer(reloaded)).len == 0
+
+  test "a stopped follower's actions are forgotten":
+    let hub = newAgentHarborHub()
+    discard hub.subscribe(1)
+    let id = hub.requestAction(1, actionId = 1)
+    hub.followerStopped()
+    check hub.route(actionAnswer(id)).len == 0

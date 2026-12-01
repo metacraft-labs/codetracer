@@ -88,6 +88,12 @@ const
     ## Renderer -> main: `{postId, cursorName, direction, expectedVersion,
     ## landedOn}`: one press, `direction` "next" or "prev", `landedOn` ""
     ## when the press waits for its answer.
+  AgentHarborActionChannel* = "CODETRACER::agent-harbor-action"
+    ## Renderer -> main: `{text}`, one operator action's request as
+    ## `encodeActionRequest` writes it (CTF-M13): built by the window with no
+    ## server and no key, under the window's own id. Main sends it with the
+    ## server's key and answers that window alone with `hmActionAnswer` on
+    ## `AgentHarborMessageChannel`.
 
   OpContentId* = "content-id"
   OpDeclaredScopes* = "declared-scopes"

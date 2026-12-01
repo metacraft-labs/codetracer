@@ -39,6 +39,9 @@
 ##   * a window that unfollows a session, leaves or reloads has its follows
 ##     stopped: the glue takes them (`takeStoppedFollows`) and stops them in
 ##     the follower, and nothing more of them is delivered;
+##   * an operator's action (CTF-M13) answers only the window that sent it,
+##     under the id that window used, as a listing does (`requestAction`);
+##     a window that leaves or reloads is not answered for its actions;
 ##   * a window that leaves receives nothing more and its listings are
 ##     dropped; when the last one leaves no follower is needed
 ##     (`needsFollower`), and once the glue stops it (`followerStopped`) the
@@ -78,6 +81,8 @@ type
     nextFollow: int
     stoppedFollows: seq[(string, int)]
       ## Follows to stop in the follower: (session, the hub's follow id).
+    actions: Table[int, PendingLoad]   ## the hub's action id -> who sent it
+    nextAction: int
 
 proc newAgentHarborHub*(): AgentHarborHub =
   AgentHarborHub(loads: initTable[int, PendingLoad]())
@@ -95,6 +100,12 @@ proc dropLoadsOf(hub: AgentHarborHub; window: int) =
     if pending.window == window: dropped.add id
   for id in dropped: hub.loads.del id
 
+proc dropActionsOf(hub: AgentHarborHub; window: int) =
+  var dropped: seq[int]
+  for id, pending in hub.actions:
+    if pending.window == window: dropped.add id
+  for id in dropped: hub.actions.del id
+
 proc stopFollowsOf(hub: AgentHarborHub; window: int) =
   var dropped: seq[int]
   for id, follow in hub.follows:
@@ -111,6 +122,7 @@ proc subscribe*(hub: AgentHarborHub; window: int): seq[HubDelivery] =
   ## is told the state again.
   if window in hub.windows:
     hub.dropLoadsOf(window)
+    hub.dropActionsOf(window)
     hub.stopFollowsOf(window)
   else:
     hub.windows.add window
@@ -124,6 +136,7 @@ proc unsubscribe*(hub: AgentHarborHub; window: int) =
   let at = hub.windows.find(window)
   if at >= 0: hub.windows.delete(at)
   hub.dropLoadsOf(window)
+  hub.dropActionsOf(window)
   hub.stopFollowsOf(window)
 
 proc followerStopped*(hub: AgentHarborHub) =
@@ -133,6 +146,7 @@ proc followerStopped*(hub: AgentHarborHub) =
     hub.hasState[stream] = false
     hub.state[stream] = HostMessage()
   hub.loads.clear()
+  hub.actions.clear()
   hub.follows.clear()
   hub.stoppedFollows = @[]
 
@@ -158,6 +172,14 @@ proc requestCursorPost*(hub: AgentHarborHub; window, postId: int): int =
   ## The id to pass to the follower's `postCursor` for `window`'s press
   ## `postId`; -1 when `window` has not subscribed.
   hub.request(window, postId, hmCursorAnswer)
+
+proc requestAction*(hub: AgentHarborHub; window, actionId: int): int =
+  ## The id to give the follower's `sendAction` for `window`'s action
+  ## `actionId`; -1 when `window` has not subscribed (it is then not sent).
+  if window notin hub.windows: return -1
+  inc hub.nextAction
+  hub.actions[hub.nextAction] = PendingLoad(window: window, loadId: actionId)
+  hub.nextAction
 
 proc findFollow(hub: AgentHarborHub; window: int; session: string;
                 follow: int): int =
@@ -200,7 +222,7 @@ proc takeStoppedFollows*(hub: AgentHarborHub): seq[(string, int)] =
 proc route*(hub: AgentHarborHub; message: HostMessage): seq[HubDelivery] =
   ## Who receives `message`, and as what text.
   if message.stream == hsSession and message.kind notin
-      {hmFleet, hmInboxRead, hmCursorAnswer}:
+      {hmFleet, hmInboxRead, hmCursorAnswer, hmActionAnswer}:
     if not hub.follows.hasKey(message.follow): return
     let follow = hub.follows[message.follow]
     if follow.session != message.session or follow.window notin hub.windows:
@@ -214,6 +236,14 @@ proc route*(hub: AgentHarborHub; message: HostMessage): seq[HubDelivery] =
     if not hub.loads.pop(message.loadId, pending): return
     if pending.answer != message.kind or pending.window notin hub.windows:
       return
+    var answer = message
+    answer.loadId = pending.loadId
+    result.add HubDelivery(window: pending.window,
+                           text: encodeHostMessage(answer))
+  of hmActionAnswer:
+    var pending: PendingLoad
+    if not hub.actions.pop(message.loadId, pending): return
+    if pending.window notin hub.windows: return
     var answer = message
     answer.loadId = pending.loadId
     result.add HubDelivery(window: pending.window,

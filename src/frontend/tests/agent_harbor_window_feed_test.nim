@@ -34,6 +34,10 @@
 ##      loading. The `ah` this suite starts walks no cursor yet, so a cursor
 ##      walk through the same source is held by nim-agents-isonim-viewmodels'
 ##      `test_node_follower_inbox` against a server that walks one.
+##   7. The operator's actions go through the main process (CTF-M13): the
+##      window builds each request with no key, the main process sends it
+##      with the server's key, and the answer comes back to that window; a
+##      refusal is a failure with the server's reason, a 404 is missing.
 ##
 ## ## What is real, and the stand-in
 ##
@@ -61,8 +65,10 @@ import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed, main_proce
 import ../index/[window_routing, agent_harbor_follower]
 import ../headless_app/agent_harbor_timelines
 import nim_agents_isonim_viewmodels/agent_harbor/host_fed_source
+import nim_agents/agent_harbor/operator_actions
 
 proc exitProcess(code: int) {.importjs: "process.exit(#)".}
+proc JSON_stringify(value: JsObject): cstring {.importjs: "JSON.stringify(#)".}
 proc sleepMs(ms: int): Future[void] {.importjs:
   "new Promise(function (resolve) { setTimeout(resolve, #); })".}
 proc makeTempDir(): cstring {.importjs:
@@ -101,6 +107,9 @@ proc lookup(pairs: openArray[(string, string)]): EnvLookup =
       if k == name: return v
     ""
 
+var sentByWindows: seq[string]
+  ## Every payload a window sent, as text: no window may hold the key.
+
 proc loopback(windowId: int): RendererIpc =
   ## One window's IPC, joined to the main process's modules in this process.
   var listeners = initTable[string, seq[proc(payload: JsObject)]]()
@@ -109,6 +118,7 @@ proc loopback(windowId: int): RendererIpc =
       for handler in listeners.getOrDefault($channel): handler(payload))
   result = RendererIpc(
     send: proc(channel: cstring; payload: JsObject) =
+      sentByWindows.add $JSON_stringify(payload)
       runAsWindow(w, proc() =
         case $channel
         of AgentHarborSubscribeChannel:
@@ -119,6 +129,8 @@ proc loopback(windowId: int): RendererIpc =
           discard onAgentHarborSessionFollow(nil, payload)
         of AgentHarborUnfollowChannel:
           discard onAgentHarborSessionUnfollow(nil, payload)
+        of AgentHarborActionChannel:
+          discard onAgentHarborAction(nil, payload)
         of AgentHarborUnsubscribeChannel:
           discard onAgentHarborUnsubscribe(nil, payload)
         of AgentHarborInboxFollowChannel:
@@ -234,6 +246,34 @@ proc run() {.async.} =
      "as the server's inbox, or its words for why not"
   inbox.dispose()
   endInbox()
+
+  echo "[Suite] the operator's actions, sent by the main process (CTF-M13)"
+  # The session `before` has ended (its probe agent fails at once), so the
+  # server accepts the viewing heartbeat and refuses an answer to a question
+  # it is not held on; an unknown session is a 404.
+  var answers: seq[DataResult[ActionReceipt]]
+  proc submit(action: OperatorAction) =
+    feed.source.submitAction(action, proc(answer: DataResult[ActionReceipt]) =
+      answers.add answer)
+  submit(markViewing(before))
+  ck await waitFor(proc(): bool = answers.len == 1),
+     "the viewing heartbeat is answered through the main process"
+  ck answers.len == 1 and answers[0].ok and
+       answers[0].value.action.kind == oaMarkViewing,
+     "and accepted"
+  submit(answerQuestion(before, before & ":native-question:1", text = "yes"))
+  ck await waitFor(proc(): bool = answers.len == 2),
+     "an answer to a question the session is not held on is answered"
+  ck answers.len == 2 and not answers[1].ok and
+       "question_not_held" in answers[1].error,
+     "as a failure carrying the server's reason, never as accepted"
+  submit(stopSession("no-such-session"))
+  ck await waitFor(proc(): bool = answers.len == 3),
+     "a stop of a session the server does not have is answered"
+  ck answers.len == 3 and not answers[2].ok and answers[2].missing,
+     "as missing"
+  ck sentByWindows.len > 0 and not sentByWindows.anyIt(ApiKey in it),
+     "no window sent the key: the main process adds it"
 
   vm.dispose()
   endRoot()

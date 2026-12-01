@@ -10,7 +10,10 @@
 ## `CODETRACER::agent-harbor-message`. A window asks for listings with its
 ## own load ids (`CODETRACER::agent-harbor-load`), follows an opened Agent
 ## Harbor tab's session with its own follow ids
-## (`CODETRACER::agent-harbor-session-follow` and `-unfollow`), and leaves with
+## (`CODETRACER::agent-harbor-session-follow` and `-unfollow`), sends the
+## operator's actions with its own action ids (`CODETRACER::agent-harbor-action`,
+## CTF-M13: the window builds each request with no key, the follower sends it
+## with the server's), and leaves with
 ## `CODETRACER::agent-harbor-unsubscribe` or by closing
 ## (`agentHarborWindowClosed`). When the last window leaves the follower
 ## stops, and the next subscriber starts a new one, choosing the server
@@ -235,6 +238,34 @@ proc onAgentHarborInboxPost*(sender: JsObject; request: JsObject) {.async.} =
                  if request[cstring"expectedVersion"].isUndefined: -1'i64
                  else: request[cstring"expectedVersion"].to(float).int64,
                landedOn: request.stringField(cstring"landedOn")))
+
+proc onAgentHarborAction*(sender: JsObject; request: JsObject) {.async.} =
+  ## `CODETRACER::agent-harbor-action` {text}: one operator action of the
+  ## asking window, its request as `encodeActionRequest` writes it. The
+  ## follower sends it with the server's key and the answer goes to that
+  ## window alone, under the window's own id. A request the main process
+  ## must not send (`decodeActionRequest` refuses any but POST or PUT under
+  ## `/api/v1/`), or one that comes while no server is followed, is answered
+  ## at once as refused.
+  let window = currentWindowKey()
+  var action: HostActionRequest
+  try:
+    action = decodeActionRequest($request[cstring"text"].to(cstring))
+  except ValueError as refused:
+    # Nothing names the window's id in a request that cannot be read, so it
+    # cannot be answered; its action stays unanswered, as a lost IPC would.
+    echo "agent-harbor-action: refused a request: ", refused.msg
+    return
+  if follower.isNil or not hub.subscribed(window):
+    deliver(@[HubDelivery(window: window, text: encodeHostMessage(HostMessage(
+      kind: hmActionAnswer, loadId: action.id,
+      text: "the " & action.what & " was not sent: no Agent Harbor server " &
+            "is followed for this window")))])
+    return
+  let id = hub.requestAction(window, action.id)
+  if id < 0: return
+  action.id = id
+  follower.sendAction(action)
 
 proc onAgentHarborUnsubscribe*(sender: JsObject; request: JsObject) {.async.} =
   ## `CODETRACER::agent-harbor-unsubscribe` {}: the asking window stops

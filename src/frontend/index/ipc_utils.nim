@@ -557,6 +557,8 @@ proc configureIpcMain* =
     "agent-harbor-inbox-follow"
     "agent-harbor-inbox-read"
     "agent-harbor-inbox-post"
+    # The operator's actions, sent with the followed server's key (CTF-M13).
+    "agent-harbor-action"
 
     # H6 — launching a target UNDER hot code reload, which is the half of the
     # Scene-1 loop the product did not have: the session coordinator, the target

@@ -7,7 +7,9 @@
 ## which server it follows (`CODETRACER::agent-harbor-server`), the feed makes
 ## the window's data source, a `HostFedDataSource` that asks for listings over
 ## IPC (`CODETRACER::agent-harbor-load`) and follows an opened tab's session
-## over IPC (`CODETRACER::agent-harbor-session-follow` and `-unfollow`), and
+## over IPC (`CODETRACER::agent-harbor-session-follow` and `-unfollow`),
+## sends the operator's actions over IPC (`CODETRACER::agent-harbor-action`,
+## CTF-M13: each request built here with no key), and
 ## hands it to the caller, which puts the session strip, and each opened
 ## tab's activity, over it. Every message the main process forwards
 ## (`CODETRACER::agent-harbor-message`) is delivered to that source. The
@@ -104,7 +106,10 @@ proc start*(feed: AgentHarborWindowFeed;
                    JsObject{loadId: loadId, pageSize: pageSize}),
         label = target.label,
         sessions = SessionRequests(follow: follow, unfollow: unfollow),
-        inbox = inboxRequests(ipc))
+        inbox = inboxRequests(ipc),
+        actions = proc(request: HostActionRequest) =
+          ipc.send(cstring(AgentHarborActionChannel),
+                   JsObject{text: cstring(encodeActionRequest(request))}))
       onSource(target.source))
   feed.ipc.listen(cstring(AgentHarborMessageChannel), proc(payload: JsObject) =
     if target.closed or target.source.isNil: return
