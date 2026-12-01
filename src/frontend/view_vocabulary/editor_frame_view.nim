@@ -65,11 +65,14 @@ const
   GlyphMarginPx* = 18
   LineDecorationsPx* = 10
   FoldingPx* = 16
-  ScrollbarPx* = 14
+  GutterTextGapPx* = 10
+  ScrollbarPx* = 10
   SharedEditorAttribute* = "data-ct-shared-editor"
     ## On the editor's root: present on the shared editor, never on Monaco's.
   FoldedEllipsis* = " ⋯ "
     ## Monaco's folded-line ellipsis.
+  FoldChevronCollapsedPath* = "M6.25 4.5L9.75 8L6.25 11.5"
+  FoldChevronExpandedPath* = "M4.5 6.25L8 9.75L11.5 6.25"
 
 # ---------------------------------------------------------------------------
 # Values
@@ -102,6 +105,7 @@ type
   EditorFrameGeometry* = object
     lineHeight*: int
     gutterPx*: int
+    gutterGapPx*: int
     glyphPx*, decoPx*, foldPx*: int
     width*: int
       ## The editor's width (the gutter included).
@@ -113,8 +117,8 @@ type
     contentHeight*: int
       ## The document's height, zones and folds included.
     foldGlyphText*: bool
-      ## Draw the folding control as a character: the page has no codicon
-      ## font for its chevron.
+      ## Draw the folding control as an inline SVG chevron: the page has no
+      ## codicon font for its chevron.
 
   EditorFrame* = object
     geometry*: EditorFrameGeometry
@@ -199,6 +203,10 @@ proc gutterWidthPx*(charWidth: float; lineCount, glyphPx, decoPx, foldPx: int;
       # the line count's, if more) at the font's digit width.
       result = int(round(charWidth * float(max(minChars, len($lineCount))))) + lanes
 
+proc contentLeftPx*(g: EditorFrameGeometry): int =
+  ## Left x-offset of the scrollable text viewport (`gutterPx + gutterGapPx`).
+  g.gutterPx + g.gutterGapPx
+
 proc layerBox*(contentHeight, scrollTop, height, width, gutterPx,
                contentWidthPx: int): tuple[h, w: int] =
   ## Monaco's text and overlay layers have a box: a page that asks whether
@@ -242,6 +250,8 @@ proc editorLexerFor*(path, language: string): LexerId =
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
     return lxNim
+  if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
+    return lxAsm
   result = lexerForPath(path)
   if result == lxNone and language.len > 0:
     result = lexerForPath("x." & (case language
@@ -285,6 +295,7 @@ proc editorStyleThemeRules(dark: bool): string =
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
   scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
+  scope & " .scrollbar.vertical .slider { background: " & fg & "; }\n" &
   scope & " .inputarea.ime-input { color: inherit; background: var(--vscode-editor-background, " & ground & ");\n" &
   "  border-bottom: 1px solid " & pointer & "; }\n" &
   scope & " .findMatch { background: var(--vscode-editor-findMatchHighlightBackground, " & findAll & "); }\n" &
@@ -300,7 +311,14 @@ proc editorFrameStylesheet*(): string =
   ## selection, the caret and the current line, as Monaco's `hc-black` does.
   editorStyleThemeRules(true) & editorStyleThemeRules(false) & """
 .ct-shared-editor { cursor: text; }
-.ct-shared-editor .line-numbers { text-align: right; box-sizing: border-box; padding-right: 4px; cursor: default; }
+.ct-shared-editor .margin.margin-scrolled {
+  border-right: 1px solid var(--vscode-editorGroup-border, rgba(128,128,128,0.22));
+  box-sizing: border-box; }
+.ct-shared-editor .line-numbers {
+  text-align: right; box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+  padding-left: 2px; padding-right: 4px;
+  user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
 .ct-shared-editor .current-line { box-sizing: border-box;
@@ -314,11 +332,30 @@ proc editorFrameStylesheet*(): string =
 .ct-shared-editor .squiggly-warning { border-bottom: 2px wavy var(--vscode-editorWarning-foreground, #cca700); }
 .ct-shared-editor .squiggly-info, .ct-shared-editor .squiggly-hint {
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
-.ct-shared-editor .ct-fold-toggle { cursor: pointer; text-align: center; }
+.ct-shared-editor .ct-fold-toggle {
+  cursor: pointer; text-align: center;
+  display: flex; align-items: center; justify-content: center;
+  transition: opacity 120ms ease; }
+.ct-shared-editor .ct-fold-toggle[data-folded="false"] { opacity: 0; }
+.ct-shared-editor .margin:hover .ct-fold-toggle[data-folded="false"],
+.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
+.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
+.ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
+.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
 .ct-shared-editor .monaco-scrollable-element { z-index: 1; }
 .ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
-.ct-shared-editor .scrollbar { z-index: 10; }
-.ct-shared-editor .scrollbar .slider { background: rgba(121,121,121,0.4); }
+.ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
+.ct-shared-editor .scrollbar.vertical { cursor: default; }
+.ct-shared-editor .scrollbar.vertical .slider {
+  position: absolute; right: 3px; width: 4px; border-radius: 999px;
+  opacity: 0.20;
+  transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
+.ct-shared-editor:hover .scrollbar.vertical .slider,
+.ct-shared-editor .scrollbar.vertical:hover .slider {
+  right: 2px; width: 6px; opacity: 0.48; }
+.ct-shared-editor .scrollbar.vertical.dragging .slider,
+.ct-shared-editor .scrollbar.vertical .slider:active {
+  right: 2px; width: 6px; opacity: 0.68; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 @media (forced-colors: active) {
@@ -329,6 +366,7 @@ proc editorFrameStylesheet*(): string =
   .ct-shared-editor .current-line { border-color: Highlight; }
   .ct-shared-editor .line-numbers { color: GrayText !important; }
   .ct-shared-editor .line-numbers.active-line-number { color: CanvasText !important; }
+  .ct-shared-editor .scrollbar.vertical .slider { background: GrayText !important; opacity: 1 !important; }
 }
 """
 
@@ -613,7 +651,7 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
                  ("z-index", "10")])
   let vs = r.createElement("div")
   r.setAttribute(vs, "class", "slider")
-  styleBox[R, N](r, vs, [("position", "absolute"), ("left", "0"), ("width", "100%")])
+  styleBox[R, N](r, vs, [("position", "absolute")])
   r.appendChild(vbar, vs)
   r.appendChild(guard, vbar)
   result.vbar = vbar
@@ -657,6 +695,42 @@ proc lineContentElement*[R, N](r: R; spans: openArray[FrameSpan];
   result = r.createElement("span")
   for sp in spans:
     r.appendChild(result, spanElement[R, N](r, sp, colours))
+
+when defined(js):
+  import isonim/web/dom_api as isonim_dom
+  proc createSvgDomNode(tag: cstring): isonim_dom.Element
+    {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
+
+proc createSvgNode[R, N](r: R; tag: string): N =
+  mixin createElement
+  when defined(js):
+    when N is isonim_dom.Element:
+      createSvgDomNode(cstring(tag))
+    else:
+      r.createElement(tag)
+  else:
+    r.createElement(tag)
+
+proc appendFoldChevron*[R, N](r: R; parent: N; folded: bool) =
+  ## Crisp 1.2px-stroke geometric inline SVG chevron for pages without the
+  ## codicon font.
+  mixin setAttribute, appendChild
+  let svg = createSvgNode[R, N](r, "svg")
+  r.setAttribute(svg, "class", "ct-fold-chevron")
+  r.setAttribute(svg, "viewBox", "0 0 16 16")
+  r.setAttribute(svg, "width", "12")
+  r.setAttribute(svg, "height", "12")
+  r.setAttribute(svg, "aria-hidden", "true")
+  let path = createSvgNode[R, N](r, "path")
+  r.setAttribute(path, "d",
+    if folded: FoldChevronCollapsedPath else: FoldChevronExpandedPath)
+  r.setAttribute(path, "fill", "none")
+  r.setAttribute(path, "stroke", "currentColor")
+  r.setAttribute(path, "stroke-width", "1.2")
+  r.setAttribute(path, "stroke-linecap", "round")
+  r.setAttribute(path, "stroke-linejoin", "round")
+  r.appendChild(svg, path)
+  r.appendChild(parent, svg)
 
 proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
   mixin createElement, createTextNode, setAttribute, setStyle, appendChild
@@ -718,9 +792,9 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
       else: "cldr codicon codicon-folding-expanded ct-fold-toggle")
     r.setAttribute(fold, "data-folded", if l.folded: "true" else: "false")
     # The chevron is the codicon font's where the page has Monaco's styles;
-    # a page without them gets a character.
+    # a page without them gets a geometric inline SVG chevron.
     if g.foldGlyphText:
-      r.appendChild(fold, r.createTextNode(if l.folded: "›" else: "˅"))
+      appendFoldChevron[R, N](r, fold, l.folded)
     r.appendChild(row, fold)
   row
 
@@ -762,9 +836,11 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
               else:
                 0
   r.setStyle(layers.margin, "width", $g.gutterPx & "px")
+  r.setAttribute(layers.margin, "class",
+    if g.scrollLeft > 0: "margin margin-scrolled" else: "margin")
   r.setStyle(layers.glyphLayer, "display", if g.glyphPx == 0: "none" else: "block")
-  r.setStyle(layers.scrollable, "left", $g.gutterPx & "px")
-  r.setStyle(layers.scrollable, "width", $(max(0, g.width - g.gutterPx - vbarW)) & "px")
+  r.setStyle(layers.scrollable, "left", $g.contentLeftPx & "px")
+  r.setStyle(layers.scrollable, "width", $(max(0, g.width - g.contentLeftPx - vbarW)) & "px")
   r.setStyle(layers.linesContent, "top", $(-g.scrollTop) & "px")
   r.setStyle(layers.linesContent, "left", $(-g.scrollLeft) & "px")
   r.setStyle(layers.marginOverlays, "top", $(-g.scrollTop) & "px")
@@ -915,7 +991,7 @@ type
       ## stands in where nothing measures).
     width*, height*: int
       ## The editor's size; `height` <= 0 draws every line.
-    scrollTop*: int
+    scrollTop*, scrollLeft*: int
     lineNumbersMinChars*: int
       ## -1: not set.
     caretOffsets*: seq[int]
@@ -981,11 +1057,14 @@ proc editorFrameOfText*(text: string; decos: DecorationTable;
       foldable: isFoldable(ix, text, line0), folded: line0 in inputs.folded,
       numberLabel: label[0], numberMarkup: label[1])
   let contentWidth = int(float(widest + 2) * inputs.charWidth)
+  let contentLeft = gutter + GutterTextGapPx
   let box = layerBox(lay.contentHeight, inputs.scrollTop, height, inputs.width,
-                     gutter, contentWidth)
+                     contentLeft, contentWidth)
   result.geometry = EditorFrameGeometry(lineHeight: inputs.lineHeight,
-    gutterPx: gutter, glyphPx: g0, decoPx: LineDecorationsPx, foldPx: FoldingPx,
-    width: inputs.width, viewportHeight: inputs.height, scrollTop: inputs.scrollTop,
+    gutterPx: gutter, gutterGapPx: GutterTextGapPx,
+    glyphPx: g0, decoPx: LineDecorationsPx, foldPx: FoldingPx,
+    width: inputs.width, viewportHeight: inputs.height,
+    scrollTop: inputs.scrollTop, scrollLeft: inputs.scrollLeft,
     layerHeightPx: box.h, layerWidthPx: box.w,
     contentHeight: lay.contentHeight, foldGlyphText: inputs.foldGlyphText)
   result.tokenColours = tokenColours(inputs.darkTheme)
