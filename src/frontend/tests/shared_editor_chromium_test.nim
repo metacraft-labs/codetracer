@@ -36,6 +36,7 @@ import std/[asyncjs, jsffi, strutils, json, math]
 import ../ui/[shared_editor, shared_editor_facade, shared_diff_editor, editor_surface]
 from ../types import Config
 import ../viewmodel/editing_core
+import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/keymap/[base_keymaps, context_keys, keymap_router, user_keymap]
 import ../viewmodel/input/[dom_pointer, element_press]
 import ../viewmodel/viewmodels/product_mode
@@ -140,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 215
+  ExpectedChecks = 231
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -582,6 +583,68 @@ proc caseFindAndReplace() {.async.} =
   discard ed.applyKeyName("Ctrl+z")
   ck ed.text == Source, "one undo restores every replacement"
   endCase("find highlights incrementally and walks; replace all is one undoable change")
+
+proc caseFindSessionOperations() {.async.} =
+  ## The widget's operations all run the shared `FindVM`: backward open,
+  ## Ctrl+F3, Replace as one undo step each, Preserve Case, the remembered
+  ## queries on Up / Down, and the scope ids the router reads.
+  beginCase()
+  let ed = fresh()
+  ed.focusEditor()
+  # `find.open-backward` opens a BACKWARD search: the current match is the
+  # one before the caret (it opened forward before).
+  discard facadeOf(ed).setPosition(js{lineNumber: 6, column: 5})
+  discard ed.findCommand("find.open-backward")
+  await settle()
+  ck ed.find.direction == sdBackward
+  ed.findInput.value = cstring"x"
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  await settle()
+  ck ed.find.countText(ed.doc) == "2 of 3", "count `" & ed.find.countText(ed.doc) & "`"
+  ck str(ed.findInput.getAttribute(cstring"data-scope-id")) == "find-query"
+  ck str(ed.replaceInput.getAttribute(cstring"data-scope-id")) == "replace-query"
+  # Enter remembers the query; Escape closes.
+  await ctPress("", "Enter")
+  await ctPress("", "Escape")
+  await settle()
+  ck ed.find.memory.history.entries == @["x"]
+  # Up in the reopened field gives the remembered query back.
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 1})
+  discard ed.findCommand("find.open")
+  await settle()
+  ed.findInput.value = cstring""
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  ck ed.findCommand("input.history-previous")
+  await settle()
+  ck str(ed.findInput.value) == "x", "history gave `" & str(ed.findInput.value) & "`"
+  ed.closeFindWidget(restore = false)
+  # Ctrl+F3: the word at the caret's next occurrence, the widget closed.
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 5})
+  ck ed.findCommand("find.next-selection-match")
+  await settle()
+  ck ed.selectedText == "x" and ed.doc.caretLine == 3,
+    "Ctrl+F3 selected `" & ed.selectedText & "` on line " & $ed.doc.caretLine
+  ck str(ed.root.getAttribute(cstring"data-ct-find")) == "closed"
+  # Replace: each one its own undo step; Preserve Case shapes the text.
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 1})
+  discard ed.findCommand("find.open-replace")
+  ed.findInput.value = cstring"MAIN"
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  ed.replaceInput.value = cstring"entry"
+  discard ed.replaceInput.dispatchEvent(newInputEvent())
+  ck ed.findCommand("find.toggle-preserve-case")
+  ck ed.find.memory.preserveCase
+  ck ed.replaceCurrent()
+  ck ed.replaceCurrent()
+  await settle()
+  ck ed.lineText(1) == "def entry():" and ed.lineText(7) == "print(entry())",
+    "lines 1, 7: `" & ed.lineText(1) & "` / `" & ed.lineText(7) & "`"
+  ed.closeFindWidget(restore = false)
+  discard ed.applyKeyName("Ctrl+z")
+  ck ed.lineText(1) == "def entry():" and ed.lineText(7) == "print(main())",
+    "one undo takes back one replacement"
+  discard ed.findCommand("find.toggle-preserve-case")
+  endCase("the find widget runs the shared session: backward, Ctrl+F3, replace, history")
 
 proc textModel(text: cstring): JsObject {.importjs: """
   ((t) => ({ getValue: () => t, onDidChangeContent: () => ({ dispose() {} }) }))(#)""".}
@@ -1606,6 +1669,7 @@ proc main() {.async.} =
   await guarded(caseFolding, "caseFolding")
   await guarded(caseMultipleCursorsAndClipboard, "caseMultipleCursorsAndClipboard")
   await guarded(caseFindAndReplace, "caseFindAndReplace")
+  await guarded(caseFindSessionOperations, "caseFindSessionOperations")
   await guarded(caseUnifiedDiff, "caseUnifiedDiff")
   await guarded(caseUnifiedDiffRegions, "caseUnifiedDiffRegions")
   await guarded(caseUnifiedDiffBandPresses, "caseUnifiedDiffBandPresses")

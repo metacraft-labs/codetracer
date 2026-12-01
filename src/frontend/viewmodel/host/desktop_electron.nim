@@ -44,6 +44,7 @@ import ../platform/platform
 import ../platform/paths
 import ./node_certificate_host
 import ./main_process_wire
+import ../../../common/config_file_write
 
 # ---------------------------------------------------------------------------
 # Node and Electron bindings
@@ -869,23 +870,23 @@ proc electronSettings(profile: PlatformProfile): SettingsFacade =
 
   result.set = proc(scope: SettingsScope; key,
                     value: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    jsGuard:
-      nodeMkdirRecursive(scopeDir(scope).cstring)
-      nodeWriteFileSync(keyPath(scope, key).cstring, value.cstring)
+    # Through `config_file_write`: a setting under the user's configuration
+    # directory may be a link into their dotfiles, and stays one.
+    let written = writeConfigFile(keyPath(scope, key), value)
+    if written.ok:
       resolvedOk()
-    do:
-      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed", errorText())
+    else:
+      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed",
+                           written.message)
 
   result.delete = proc(scope: SettingsScope;
                        key: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let path = keyPath(scope, key)
-    if not nodeExistsSync(path.cstring):
-      return resolvedOk()
-    jsGuard:
-      nodeRm(path.cstring, false)
+    let removed = removeConfigFile(keyPath(scope, key))
+    if removed.ok:
       resolvedOk()
-    do:
-      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed", errorText())
+    else:
+      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed",
+                           removed.message)
 
   result.keys = proc(scope: SettingsScope;
                      prefix: string): PlatformFuture[PlatformOutcome[seq[string]]] =

@@ -255,8 +255,9 @@ type
     find*: FindVM
       ## The editor's find session — the shared one the terminal and GPUI
       ## run (`viewmodels/find_vm`, Find-And-Incremental-Search.md).
+    findScanQueued: bool
+      ## A frame of the session's bounded scan is queued (`pumpFindScan`).
     findWidget*, findInput*, replaceInput*, findCount: JsObject
-    replaceShown*: bool
     keyInterceptor*: proc(name: string): bool
       ## A widget that owns some keys while it is open (the suggestion list):
       ## asked first, by the key router, for a key in the text area.
@@ -1185,7 +1186,11 @@ proc render*(ed: SharedEditor) =
   # The find session's matches on the drawn lines (Monaco's `findMatch`
   # and `currentFindMatch`), the shared session's own spans.
   if ed.find.open and ed.doc.state.search.pattern.len > 0:
-    for m in ed.find.matches:
+    # The drawn lines' matches (`spansIn`): the session's set once its
+    # bounded scan has finished, the lines' own matches while it runs.
+    let winB = if lastL0 + 1 < ed.index.lineCount: ed.index.lineStart(lastL0 + 1)
+               else: ed.doc.state.doc.len
+    for m in ed.find.spansIn(ed.doc, ed.index.lineStart(max(0, firstL0)), winB):
       let l0 = ed.index.lineOfOffset(m.a)
       if l0 < firstL0: continue
       if l0 > lastL0: break
@@ -1950,7 +1955,9 @@ proc refreshFindWidget(ed: SharedEditor) =
   if not isNilOrUndef(sb): sb.setAttr("aria-pressed", cstring($ed.find.hasScope))
   let rp = ed.findWidget.querySelector(cstring".ct-replace-part")
   if not isNilOrUndef(rp):
-    rp.setStyle("display", cstring(if ed.replaceShown: "flex" else: "none"))
+    rp.setStyle("display", cstring(if ed.find.replaceShown: "flex" else: "none"))
+
+proc pumpFindScan(ed: SharedEditor)
 
 proc afterFindMove(ed: SharedEditor; r: FindReveal) =
   if r.line > 0:
@@ -1959,19 +1966,46 @@ proc afterFindMove(ed: SharedEditor; r: FindReveal) =
   ed.refreshFindWidget()
   ed.fireCursor("find")
   ed.render()
+  ed.pumpFindScan()
 
-proc openFindWidget*(ed: SharedEditor; replace: bool) =
-  ## `find.open` / `find.open-replace`: the session opens seeded from the
-  ## selection or the word at the caret (CUA's rule), the widget shows and
-  ## its field takes the keyboard with the seed selected.
+proc pumpFindScan(ed: SharedEditor) =
+  ## The session's bounded scan of a large document, one frame at a time
+  ## (`find_vm.continueScan`): the count and highlights follow it, and a
+  ## current match it decides is revealed as a typed character's would be.
+  if not ed.find.scanning or ed.findScanQueued: return
+  ed.findScanQueued = true
+  rafLater(proc() =
+    ed.findScanQueued = false
+    if not ed.find.scanning: return
+    var step: FindScanStep
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      step = ed.find.continueScan(d)
+      eoMoved)
+    if step.changed: ed.afterFindMove(step.reveal)
+    elif step.more: ed.pumpFindScan())
+
+proc openFindWidget*(ed: SharedEditor; replace: bool; backward = false) =
+  ## `find.open` / `find.open-backward` / `find.open-replace`: the session
+  ## opens seeded from the selection or the word at the caret (CUA's rule),
+  ## searching forward or backward, the widget shows and its field takes the
+  ## keyboard with the seed selected. `find.open-replace` on an open widget
+  ## shows the replace row and gives its field the keyboard (VS Code's
+  ## Ctrl+H).
+  if ed.find.open and replace:
+    ed.find.replaceShown = true
+    ed.find.focusField(ffReplace)
+    ed.refreshFindWidget()
+    discard ed.replaceInput.focus()
+    discard ed.replaceInput.select()
+    return
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.openFind(d, d.model, ed.findOwner, backward = false,
+    r = ed.find.openFind(d, d.model, ed.findOwner, backward = backward,
                          seed = fsSelectionOrWord, top = ed.scrollTop,
-                         leftCol = ed.scrollLeft)
+                         leftCol = ed.scrollLeft, replace = replace)
     eoMoved)
-  ed.replaceShown = replace
   ed.findInput.value = cstring(ed.find.field)
+  ed.replaceInput.value = cstring(ed.find.memory.replaceText)
   ed.afterFindMove(r)
   discard ed.findInput.focus()
   discard ed.findInput.select()
@@ -1990,47 +2024,66 @@ proc closeFindWidget*(ed: SharedEditor; restore: bool) =
   ed.render()
   ed.focusEditor()
 
+proc syncReplaceField(ed: SharedEditor) =
+  ## The replace field's DOM text into the session (an `input` event can be
+  ## missed by a programmatic value change).
+  if not isNilOrUndef(ed.replaceInput):
+    ed.find.setReplace($ed.replaceInput.value.to(cstring))
+
 proc replaceCurrent*(ed: SharedEditor): bool =
-  ## Replace the current match with the replace field's text and move on.
-  if not ed.find.open or not ed.find.hasCurrent or ed.readOnly: return false
-  let span = ed.find.current
-  let replacement = $ed.replaceInput.value.to(cstring)
-  discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    d.selectSpan(span.a, span.b)
-    d.applyNamed("insert-text", OpArgs(text: replacement), int64(nowMs())))
+  ## Replace the current match with the replace field's text and move on
+  ## (`find_vm.replaceOne`, one undo step).
+  if not ed.find.open or ed.readOnly: return false
+  ed.syncReplaceField()
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.setQuery(d, ed.find.field)
-    eoMoved)
+    let before = d.state.doc
+    r = ed.find.replaceOne(d, int64(nowMs()))
+    if d.state.doc != before: eoChanged else: eoMoved)
   ed.afterFindMove(r)
   true
 
 proc replaceAllMatches*(ed: SharedEditor): int =
-  ## Every match replaced, as ONE change (one undo), as Monaco's Replace All.
+  ## Every match replaced, as ONE change (one undo), as Monaco's Replace All
+  ## (`find_vm.replaceAll`).
   if not ed.find.open or ed.readOnly: return 0
-  let replacement = $ed.replaceInput.value.to(cstring)
-  var edits: seq[Edit] = @[]
-  for m in ed.find.matches:
-    edits.add Edit(fromPos: m.a, toPos: m.b, insert: replacement)
-  if edits.len == 0: return 0
+  ed.syncReplaceField()
+  var n = 0
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    if d.applyChangeSet(changeSetOrdered(d.state.doc.len, edits),
-                        int64(nowMs())): eoChanged
-    else: eoIgnored)
-  var r: FindReveal
-  discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.setQuery(d, ed.find.field)
-    eoMoved)
-  ed.afterFindMove(r)
-  edits.len
+    n = ed.find.replaceAll(d, int64(nowMs()))
+    if n > 0: eoChanged else: eoIgnored)
+  ed.afterFindMove(FindReveal())
+  n
 
 proc findCommand*(ed: SharedEditor; op: string): bool =
   ## The `find.*` operations on this editor (the router's resolution, or a
   ## Monaco find command id read backwards by the facade).
   var r: FindReveal
   case op
-  of "find.open", "find.open-backward": ed.openFindWidget(replace = false)
+  of "find.open": ed.openFindWidget(replace = false)
+  of "find.open-backward": ed.openFindWidget(replace = false, backward = true)
   of "find.open-replace": ed.openFindWidget(replace = true)
+  of "find.next-selection-match", "find.previous-selection-match":
+    # VS Code's Ctrl+F3 / Ctrl+Shift+F3 (§4.2): the widget stays closed.
+    var ran: tuple[reveal: FindReveal; message: string]
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      ran = nextSelectionMatch(d, op == "find.previous-selection-match",
+                               int64(nowMs()))
+      eoMoved)
+    ed.afterFindMove(ran.reveal)
+  of "find.toggle-preserve-case":
+    if not ed.find.open: return false
+    ed.find.togglePreserveCase()
+    ed.refreshFindWidget()
+  of "input.history-previous", "input.history-next":
+    # Up / Down in the find field: the remembered queries.
+    if not ed.find.open or docActive() != ed.findInput: return false
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      r = if op == "input.history-previous": ed.find.historyPrevious(d)
+          else: ed.find.historyNext(d)
+      eoMoved)
+    ed.findInput.value = cstring(ed.find.field)
+    ed.afterFindMove(r)
   of "find.next", "find.previous":
     let next = op == "find.next"
     if ed.find.open:
@@ -2061,12 +2114,12 @@ proc findCommand*(ed: SharedEditor; op: string): bool =
   of "find.replace-all": discard ed.replaceAllMatches()
   of "find.select-all-matches":
     if not ed.find.open or ed.find.matches.len == 0: return false
-    var ranges: seq[SelectionRange] = @[]
-    for m in ed.find.matches: ranges.add spanRange(m.a, m.b)
     discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-      d.state.selection = editorSelection(ranges)
+      discard ed.find.selectAllMatches(d)
       eoMoved)
-    ed.closeFindWidget(restore = false)
+    ed.refreshFindWidget()
+    ed.render()
+    ed.focusEditor()
   else: return false
   true
 
@@ -2080,6 +2133,11 @@ proc buildFindWidget(ed: SharedEditor) =
   w.setAttr("role", "dialog")
   w.setAttr("aria-label", "Find / Replace")
   w.setAttr("data-ct-target", "overlay-widget")
+  # The widget and its fields are scope elements, so the router's path ends
+  # in `find-query` / `replace-query` (`findInputFocus`,
+  # `replaceInputFocus`) and the pushed find layer's rows apply.
+  w.setAttr("data-scope-kind", "overlay")
+  w.setAttr("data-scope-id", "find")
   w.setStyle("position", "absolute")
   w.setStyle("top", "0px")
   w.setStyle("right", cstring($(ScrollbarPx + 4) & "px"))
@@ -2105,6 +2163,15 @@ proc buildFindWidget(ed: SharedEditor) =
   ed.findInput = w.querySelector(cstring".ct-find-input")
   ed.replaceInput = w.querySelector(cstring".ct-replace-input")
   ed.findCount = w.querySelector(cstring".ct-find-count")
+  for (field, id, which) in [(ed.findInput, "find-query", ffFind),
+                             (ed.replaceInput, "replace-query", ffReplace)]:
+    field.setAttr("data-scope-kind", "input")
+    field.setAttr("data-scope-id", cstring(id))
+    let theField = which
+    field.addListener("focus", proc(ev: JsObject) =
+      ed.find.focusField(theField))
+  ed.replaceInput.addListener("input", proc(ev: JsObject) =
+    ed.find.setReplace($ed.replaceInput.value.to(cstring)))
   ed.findInput.addListener("input", proc(ev: JsObject) =
     var r: FindReveal
     let value = $ed.findInput.value.to(cstring)
