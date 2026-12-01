@@ -201,6 +201,24 @@ func addKeep(b: var ChangeBuilder; n: int) =
   else:
     b.secs.add Section(kind: skKeep, keep: n)
 
+func appendText*(dst: var string; src: string) =
+  ## `dst.add src`, for a `src` of any length, on every backend. Stock Nim
+  ## 2.2.4 (the desktop's JavaScript build) compiles `dst.add src` to
+  ## `dst.push.apply(dst, src)`, whose argument list is every byte of `src`,
+  ## and V8 refuses one of more than about 100,000 arguments with
+  ## `RangeError: Maximum call stack size exceeded`. A change set carries
+  ## inserts of any size — a paste, or the whole other document when the
+  ## core moves between two files — so every append of an insert here goes
+  ## through this. (`plugin_host/byte_append.appendBytes` is the same rule
+  ## for the plugin wire, which the editor core may not import.)
+  when defined(js):
+    let start = dst.len
+    dst.setLen(start + src.len)
+    for i in 0 ..< src.len:
+      dst[start + i] = src[i]
+  else:
+    dst.add src
+
 func addReplace(b: var ChangeBuilder; delete: int; insert: string;
                 forceJoin = false) =
   if delete <= 0 and insert.len == 0: return
@@ -210,11 +228,11 @@ func addReplace(b: var ChangeBuilder; delete: int; insert: string;
       b.secs[last].delete += delete
       return
     if delete == 0 and b.secs[last].delete == 0:
-      b.secs[last].insert.add insert
+      b.secs[last].insert.appendText insert
       return
     if forceJoin:
       b.secs[last].delete += delete
-      b.secs[last].insert.add insert
+      b.secs[last].insert.appendText insert
       return
   elif forceJoin and b.secs.len > 0:
     raise newException(ChangeSetError,
@@ -467,7 +485,7 @@ iterator changedRanges*(cs: ChangeSet; individual = false): ChangedRange =
       while true:
         endA += cs.sections[i].delete
         endB += cs.sections[i].insert.len
-        text.add cs.sections[i].insert
+        text.appendText cs.sections[i].insert
         inc i
         if individual or i >= cs.sections.len or cs.sections[i].kind == skKeep:
           break
