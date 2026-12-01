@@ -352,7 +352,18 @@ jobs:
           # profile compiles db-backend's own crates incrementally.
           CARGO_INCREMENTAL: "0"
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
-          CT_TEST_LANGS: all
+          # Python and JavaScript: the languages whose interpreters this job
+          # provisions (UV, NODE above). Not Ruby: env.ps1 has no Ruby
+          # component, so `all` failed every Ruby test at
+          # origin_ruby_dap_test.rs:22 ("ruby is not available on PATH") in
+          # run 46568972886 and earlier. Windows Ruby provisioning is the
+          # proposed, unapproved "Windows SDK provisioning amendment" of
+          # codetracer-pm spec/Testing/Ruby-Repro-Graph-Equivalence.md
+          # (blocker: issues/2026-11-06-ruby-recorder-sdk-has-no-windows-
+          # provisioning-so-the-windows-repro-graph-cannot-resolve.md). Add
+          # `ruby` here with the component that provides it.
+          # ci/test/origin-dap-route-provisioning-test.sh holds the two in step.
+          CT_TEST_LANGS: python,javascript
           # The gate's own shell contract tests (ci/test/origin-dap-gate.sh)
           # took 28 of this job's 75 minutes on a Windows GARM runner (run
           # 45775567755). They test the script, not the languages, and the

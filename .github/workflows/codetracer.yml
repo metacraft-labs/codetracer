@@ -4600,6 +4600,14 @@ jobs:
         # for the months this went unnoticed.
         run: bash ci/test/windows-runner-bootstrap-test.sh
 
+      - name: Assert the Windows origin-DAP jobs route only provisioned languages
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        # The Windows nightly routed Ruby, which env.ps1 does not install, and
+        # every Ruby test failed "ruby is not available on PATH" (run
+        # 46568972886). A static contract over the workflows, like the one
+        # above.
+        run: bash ci/test/origin-dap-route-provisioning-test.sh
+
       - name: Assert the Windows dev-deps root degrades to somewhere writable
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         # Every eph-win-x64 job died in Ensure-Ttd with "Access to the path
