@@ -49,7 +49,7 @@ help-delegate
 # `noext` and `known-extensions` are routing tokens, not file types.  Rule and
 # rationale: codetracer-specs/Planned-Features/Native-Target-Recognition.md §4.
 record .py .rb .js .mjs .ts .php .ex .exs .erl .hrl .sh .bash .zsh .nim .nims .nr .wasm .sol .masm .sw .move .cairo .circom .leo .tolk .ak .cdc noext
-record-test .py
+record-test .py .nim
 run .py .rb .js .mjs .ts .php .ex .exs .erl .hrl .sh .bash .zsh .nim .nims .nr .wasm .sol .masm .sw .move .cairo .circom .leo .tolk .ak .cdc noext
 # `.gd` is KNOWN, not recorded: the core refuses GDScript by name (its patched
 # Godot engine is unpublished).  On `record` it would advertise a missing tool.

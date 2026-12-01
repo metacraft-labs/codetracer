@@ -637,10 +637,62 @@ proc record*(lang: string,
         echo "  " & line
       quit(1)
 
+proc nimPackageRoot*(sourcePath: string): string =
+  ## The Nim package `sourcePath` belongs to: the nearest folder at or above
+  ## its own that holds a `.nimble` file, `nim.cfg` or `config.nims`. "" when
+  ## there is none (a lone file, compiled where it is).
+  var dir = sourcePath.parentDir
+  while dir.len > 0:
+    if fileExists(dir / "nim.cfg") or fileExists(dir / "config.nims"):
+      return dir
+    try:
+      for kind, entry in walkDir(dir, relative = true):
+        if kind in {pcFile, pcLinkToFile} and entry.endsWith(".nimble"):
+          return dir
+    except OSError:
+      discard
+    let parent = dir.parentDir
+    if parent == dir:
+      break
+    dir = parent
+  ""
+
 proc recordTest*(testName: string, path: string, line: int, column: int, withDiff: string, storeTraceFolderForPid: int) =
   # TODO: not sure about wasm, for now not supported for tests
   let fullPath = expandFileName(expandTilde(path))
   let lang = detectLangFromPath(fullPath)
+  if lang == LangNim:
+    # NIM `std/unittest`: the test file is a program whose arguments select
+    # the tests it runs (`<suite>::<test>`, the selector the Test Results
+    # pane and `ct test` give it). So a single test is recorded exactly as
+    # `ct record <file> -- <selector>` records it: the same compile (in
+    # `db-backend-record`), the same native backend choice, the same import.
+    # Nothing about how a Nim program is built or recorded is copied here.
+    #
+    # The compile runs in the package root (the nearest folder above the
+    # file with a `.nimble` file, `nim.cfg` or `config.nims`), where the
+    # package's paths are written relative to. A failing test is still a
+    # recording: that is the recording a user opens to see why it failed.
+    let projectRoot = nimPackageRoot(fullPath)
+    let previousDir = getCurrentDir()
+    if projectRoot.len > 0:
+      setCurrentDir(projectRoot)
+    if getEnv("CODETRACER_WRAPPER_PID", "").len == 0:
+      putEnv("CODETRACER_WRAPPER_PID", $getCurrentProcessId())
+    let selectorArgs = if testName.len > 0: @[testName] else: @[]
+    let trace = record(lang = "nim", outputFolder = "", exportFile = "",
+                       stylusTrace = "", address = "", socketPath = "",
+                       recordBackend = "", withDiff = withDiff,
+                       storeTraceFolderForPid = storeTraceFolderForPid,
+                       upload = false, useInterpose = false,
+                       program = fullPath, args = selectorArgs)
+    setCurrentDir(previousDir)
+    if trace.isNil:
+      echo "error: the Nim test " & testName & " in " & fullPath &
+        " was not recorded."
+      quit(1)
+    echo fmt"recordingId:{trace.recordingId}"
+    quit(0)
   # Same route question as `record` above, asked of the same assessment.
   if not recorderToolFor(assessedSelector(fullPath, lang)).isDeclared:
     let ctConfig = loadConfig(folder=getCurrentDir(), inTest=false)

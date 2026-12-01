@@ -351,7 +351,7 @@ mutate_and_expect_failure \
 
 mutate_and_expect_failure \
 	"adding 'noext' to 'record-test' is rejected" \
-	's/^record-test \.py$/record-test .py noext/' \
+	's/^record-test \(.*\)$/record-test \1 noext/' \
 	'noext'
 
 mutate_and_expect_failure \

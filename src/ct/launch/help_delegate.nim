@@ -116,10 +116,11 @@ const
     ## that routes but never completes is just as wrong as one that
     ## completes but never routes.
 
-  recordTestFileTypes* = [".py"]
+  recordTestFileTypes* = [".py", ".nim"]
     ## `ct record-test` is narrower than `ct record`: for a
     ## materialized-trace language only the Python arm exists
-    ## (src/ct/trace/record.nim, `recordTest`), every other one falls
+    ## (src/ct/trace/record.nim, `recordTest`), and a Nim `std/unittest` file
+    ## is recorded as `ct record <file> -- <selector>`; every other one falls
     ## through to "currently `ct record-test` not supported for this
     ## db-based language" and exits 1.  Non-materialized languages are
     ## handled by the separate commercial rr-backend component, which
