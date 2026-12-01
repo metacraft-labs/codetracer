@@ -354,7 +354,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The sibling setup above does not check this recorder out: clone
+          # it at the revision repro.lock pins (the repository is public).
+          rev="$(sed -n 's/.*name = "codetracer-js-recorder".*revision = "\([0-9a-f]\{40\}\)".*/\1/p' repro.lock | head -1)"
+          [ -n "$rev" ] || { echo "repro.lock pins no codetracer-js-recorder revision" >&2; exit 1; }
+          if [ ! -d ../codetracer-js-recorder/.git ]; then
+            git clone --quiet --filter=blob:none https://github.com/metacraft-labs/codetracer-js-recorder.git ../codetracer-js-recorder
+          fi
           cd ../codetracer-js-recorder
+          git fetch --quiet origin "$rev" 2>/dev/null || true
+          git -c advice.detachedHead=false checkout --quiet "$rev"
           git log --oneline -1
           npm install
           just build
