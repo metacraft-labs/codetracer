@@ -378,11 +378,13 @@ proc splitLines(name: string; d: ref EditingDocument): Scenario =
     doAssert ls.len > 0
     1)
 
-proc caretReads(name: string; d: ref EditingDocument; reps = 20): Scenario =
+proc caretReads(name: string; d: ref EditingDocument; reps = 20;
+                line = -1; column = 4): Scenario =
   ## What a front end reads after every key to place the caret and the
   ## selection: its line, column, view column and the selection's cells.
+  ## The caret sits on `line` (the middle line when negative).
   Scenario(name: name, run: proc (sw: var Stopwatch): int =
-    d.middle()
+    if line < 0: d.middle(column) else: d[].moveCaretTo(line, column)
     var acc = 0
     sw.start()
     for i in 0 ..< reps:
@@ -456,7 +458,7 @@ proc hugeLineGroup(): Group =
            setup = proc (d: ref EditingDocument) = d[].moveCaretTo(0, 500_000)),
       keys("word-right/line-1MB", d, "Ctrl+Right", 20,
            setup = proc (d: ref EditingDocument) = d[].moveCaretTo(0, 500_000)),
-      caretReads("caret-reads/line-1MB", d)])
+      caretReads("caret-reads/line-1MB", d, line = 0, column = 500_000)])
 
 # ---------------------------------------------------------------------------
 # Budgets
@@ -498,7 +500,6 @@ const
   Open = 1_000_000.0
   Issues = "codetracer-pm issues/2026-12-01-"
   KnownLinear = Issues & "editor-core-keystroke-cost-grows-with-the-document"
-  KnownCaret = Issues & "per-frame-caret-reads-scan-the-whole-document"
   KnownLong = Issues &
     "long-lines-make-word-motion-typing-and-the-wrapped-viewport-slow"
 
@@ -529,9 +530,9 @@ const Budgets* = [
   b("type-char-1k-cursors/100k", Instant / 4, 600_000, KnownLinear), # 258 ms
   # What a front end reads every frame: a quarter of a key's share.
   b("viewport-after-key/100k", Read, 5_000, KnownLinear),  # 2.2 ms
-  b("caret-reads/100k", Read, 50_000, KnownCaret),         # 21 ms
-  b("caret-reads/long-lines-10kB", Read, 25_000, KnownCaret), # 9.6 ms
-  b("caret-reads/line-1MB", Read, 12_000, KnownCaret),     # 5.0 ms
+  b("caret-reads/100k", Read),                             # 0.01 ms
+  b("caret-reads/long-lines-10kB", Read, 4_000, KnownLong), # 1.8 ms
+  b("caret-reads/line-1MB", Read, 600_000, KnownLong),     # 238 ms
   b("viewport-wrap-80/100k", Read),                        # 0.3 ms
   b("viewport-wrap-80/long-lines-10kB", Read, 220_000, KnownLong), # 95 ms
   # Started once and watched: the "instant" threshold.

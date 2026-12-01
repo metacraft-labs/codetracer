@@ -764,6 +764,16 @@ proc derivedFor(text: SharedText; settings: WrapSettings): ref DerivedDocument =
       lastDerived = incrementalDerivation(lastDerived, text)
   lastDerived
 
+proc derivedPosOf*(text: SharedText; offset: int; pos: var TextPos): bool =
+  ## The line and byte column of `offset` from the derived line index, when
+  ## the core's memo holds `text`'s derivation (it does right after any
+  ## operation on that document): O(log n) instead of a scan from the
+  ## document's start. False when the memo is of another document; the
+  ## caller then answers from the text.
+  if lastDerived.isNil or lastDerived.text != text: return false
+  pos = lastDerived.ctx.store.posOf(offset)
+  true
+
 proc initOpEnv*(text: SharedText; settings: WrapSettings; viewportRows = 20;
                 nowMs: int64 = 0): OpEnv =
   ## `initOpEnv` over a document handle: the state's own

@@ -796,7 +796,13 @@ func caretPosOf*(doc: string; head: int): TextPos =
   TextPos(line: line, column: off - lineStart)
 
 proc caretPos(d: EditingDocument): TextPos =
-  caretPosOf(d.state.doc, d.state.primaryHead)
+  ## Every front end reads the caret's line and column several times a
+  ## frame. Scanning the document from its start for each read cost 20 ms a
+  ## frame at 100,000 lines; the core's derived line index answers in
+  ## O(log n) whenever it is of this document.
+  let head = clamp(d.state.primaryHead, 0, d.state.doc.len)
+  if derivedPosOf(d.state.docText, head, result): return
+  caretPosOf(d.state.doc, head)
 
 proc caretLine*(d: EditingDocument): int =
   ## **1-BASED**, because the gutter, the pane and every message a user reads
@@ -972,6 +978,12 @@ proc selectionCells*(d: EditingDocument): SelectionCells =
   ## range that continues past a line's end covers one cell for the line
   ## break, as Monaco's selection does.
   result = @[]
+  var any = false
+  for r in d.state.selection.ranges:
+    if not r.isEmpty: any = true
+  if not any: return
+    # Nothing selected: no cells, and no split of the whole document into
+    # lines, which every front end paid for on every frame.
   let text = d.text
   let ls = d.lines
   for r in d.state.selection.ranges:
