@@ -61,6 +61,7 @@ import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 import ../headless_app/agent_harbor_activity_input
 import isonim/web/web_renderer
 from ./key_router import registerHostOperation
+from ./agent_harbor_session_composer import drawSessionComposer
 from ../stories/dom_activity_presses import copyToClipboard
 
 export agent_harbor_tab_records
@@ -193,6 +194,8 @@ proc drawSessionView() =
   let info = host.childOf(AgentHarborSessionInfoId, "agent-harbor-session-info")
   info.clear()
   host.drawActivity()
+  # Under the activity, the composer of the shown session (CTF-M13).
+  host.drawSessionComposer(if feed.isNil: nil else: feed.source, shown)
   if shown.len == 0 or strip.isNil:
     isonim_dom.setAttribute(host, cstring"hidden", cstring"")
     return
