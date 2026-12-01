@@ -2454,10 +2454,14 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     rt.app.viewedFile = c.path
     s.showViewedFile(rt)
     if rt.app.viewedFile.len > 0:
-      # M102 (#877): the editor that shows it is brought forward — re-added
-      # when its tab was closed, activated when it is behind another tab.
+      # M102 (#877): file loaded from the recording — bring the editor forward.
       rt.revealEditor()
       rt.app.notification = "opened " & c.path
+    elif c.path == s.source.path.val:
+      # M102 (#877): clicked the stop's own file — showViewedFile returned early
+      # because the source pane already shows it. Focus the editor without
+      # reloading the content.
+      rt.revealEditor()
   of pcToggleFolder:
     # K18: the desktop's `FilesystemVM.toggleExpanded`.
     let vm = session.session.fileTreeVM

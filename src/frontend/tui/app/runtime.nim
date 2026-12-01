@@ -783,6 +783,9 @@ type
       ## PLAT-70 Part B: the HOST's write of a table's column widths
       ## (`host/table_column_widths`, the one document every front-end reads),
       ## "" on success. Nil in a host that keeps no state.
+    saveEventLogLayout*: proc(): string {.closure.}
+      ## Issue #854: the HOST's write of the event log column layout (order +
+      ## hidden), "" on success. Nil in a host that keeps no state.
     autoHide*: AutoHideHover
       ## PLAT-49 part B (finding 9): the pointer's timing over the auto-hide
       ## labels — the desktop's hover preview and leave dismissal
@@ -1578,6 +1581,8 @@ proc runColumnVerb*(rt: TuiRuntime; verb, arg: string): string =
        else: (if not c.isVisible(col): "hidden; show it first"
               else: "already at that end"))
   rt.app.eventLog.columns = c
+  if not rt.saveEventLogLayout.isNil:
+    discard rt.saveEventLogLayout()
   describeColumns(c)
 
 proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
@@ -3076,7 +3081,11 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
     # it already is; after that only a caret move does (§4.5).
     if buf.hview.viewportCols == 0 and cols > 0:
       buf.follow.armed = false
-    discard buf.doc.followView(buf.hview, buf.follow, cols)
+    # #879: for the source pane, extend the scroll range to cover inline
+    # annotations — they sit after the source text in content space and the
+    # bar must reach them.
+    let annotMinCols = if editShown: 0 else: model.source.maxAnnotationContentCols
+    discard buf.doc.followView(buf.hview, buf.follow, cols, annotMinCols)
   let markers = not rt.app.overflowMarkersOff
   # PLAT-70 Part C (Find-And-Incremental-Search.md §3.3 step 4): the find
   # session's highlights on the lines this frame draws, from the shared
