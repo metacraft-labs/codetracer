@@ -198,3 +198,30 @@ suite "FlowVM adopts every view of a window":
       check vm.styledLines.val == flowLineFacts(fixtureView())
       check vm.loops.val.len == 2
       dispose()
+
+suite "the engine's finished state reaches the window":
+  # db-backend's completed flow says `status.kind == FlowFinished` (3), and
+  # until it also set `finished` that was the only place it said so: no
+  # window ever reported itself finished, and the desktop capture's wait on
+  # it timed out on every run.
+
+  test "a status of FlowFinished is finished, even with finished false":
+    let window = flowLayoutWindowOf(fixtureView(),
+      %*{"finished": false, "status": {"kind": FlowFinishedKind, "steps": 0}})
+    check window.finished
+
+  test "a status still loading, with finished false, is not finished":
+    let window = flowLayoutWindowOf(fixtureView(),
+      %*{"finished": false, "status": {"kind": 2, "steps": 120}})
+    check not window.finished
+
+  test "the VM reports the adopted window finished":
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
+      vm.applyFlowUpdate(%*{"finished": false,
+        "status": {"kind": FlowFinishedKind, "steps": 0},
+        "location": fixtureView()["location"],
+        "viewUpdates": [fixtureView()]})
+      check vm.layoutWindow.val.finished
+      dispose()

@@ -34,6 +34,8 @@
 import std/jsffi
 
 import ../viewmodel/keymap/scope_path
+import ../lib/monaco_lib
+import ./execution_line_reveal
 
 proc activeElementOrNil(): JsObject {.importjs: "(document.activeElement)".}
 
@@ -107,7 +109,9 @@ proc revealLineAndFocus*(monacoEditor: JsObject; line, col: int) =
   ## https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor.ICodeEditor.html
   if monacoEditor.isNil or monacoEditor.isUndefined:
     return
-  discard monacoEditor.revealLineInCenter(line)
+  # Kept at that result while the content height settles (`PLAT35-PD4`):
+  # the scrollbar and the flow's view zone grow the content after the jump.
+  keepLineRevealed(monacoEditor, line, center = true, Smooth)
   discard monacoEditor.setPosition(js{lineNumber: line, column: max(col, 1)})
   if not focusIsTypingOutside(monacoEditor.getDomNode()) and
      not focusInLowLevelListing():

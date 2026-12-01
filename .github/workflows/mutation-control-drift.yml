@@ -1,0 +1,80 @@
+name: Mutation control drift
+
+# `ci/test/mutation-control-drift.sh`, the gate every landing on `agents` is
+# meant to run, on every push to `agents`. It refuses three things:
+#
+#   NEW DRIFT    a digested subject of a mutation harness changed and no line of
+#                ci/test/mutation-control-drift.known-stale.txt records the
+#                re-grade it now owes;
+#   MOVED AGAIN  a ledgered subject (or its record) moved past the digests its
+#                ledger line records;
+#   Step 6       repro.lock and locks/arm64-macosx.lock pin different source
+#                revisions (scripts/check-platform-lock-pins.sh).
+#
+# On a failure the gate prints its own remedy: the ledger line to add or
+# replace, the harness arms the subject owes, or the commands that move the
+# native lock to repro.lock's revisions. This job adds no remedy text of its
+# own, so it prints whatever the gate on the pushed tree says. The log carries
+# it, and the job summary repeats the failing blocks, so the remedy is one
+# click from the red check.
+#
+# WHY `agents`, WHEN THE OTHER NARROW WORKFLOWS SKIP IT. Pushes to `agents` run
+# no CI on the shared self-hosted runners, because a run per push queued ahead
+# of real work there (scenario-inventory.yml). This job does not touch them: it
+# needs bash, git, sha256sum, awk and a stdlib python3, so it runs on a
+# GitHub-hosted runner in well under a minute. Landing on `agents` with
+# `--no-verify` skips the local gate, and lint-nim, which also runs it, does not
+# run on `agents` pushes at all, so before this job nothing on `agents` ran the
+# gate after the fact.
+#
+# The contract suite runs first, so a gate that stopped being able to fail is
+# caught before its green verdict is believed.
+
+on:
+  push:
+    branches: [agents]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutation-control-drift:
+    runs-on: ubuntu-latest
+    # A hang bound: the gate hashes ~1400 files and the contract suite builds a
+    # few throwaway repositories; both together take seconds.
+    timeout-minutes: 10
+    name: Mutation control digests and the committed locks agree with the tree
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The drift gate's contract suite
+        run: bash ci/test/mutation-control-drift-test.sh
+
+      - name: Mutation control drift, and the two committed locks
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/mutation-control-drift.out"
+          rc=0
+          bash ci/test/mutation-control-drift.sh 2>&1 | tee "$out" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "## Mutation control drift: FAILED"
+              echo
+              echo "Each block names the control, its harness and the subject, then the remedy."
+              echo
+              echo '```'
+              # Every failing block, from its [FAILED] line up to the next
+              # passing or step line, then the verdict.
+              awk '/\[FAILED\]/ { on = 1 }
+                   /^Step [0-9]/ || /\[OK\]/ || /^$/ { on = 0 }
+                   on { print }
+                   /^RESULT:/ { print }' "$out"
+              echo '```'
+            } >>"$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
