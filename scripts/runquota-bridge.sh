@@ -14,15 +14,19 @@
 #   runquota-bridge.sh active VERB                         exit 0 if VERB would take a lease
 #
 # WHY A TEST RUN TAKES TWO LEASES. `cargo nextest run` and `cargo test` compile first and then run
-# tests, and the two phases need different bridges:
+# tests, and the two phases are bounded by different means:
 #   * The compile follows a jobserver: cargo and rustc take a token per job, so a `jobserver` lease
-#     bounds it, including while the lease NARROWS (the daemon narrows a jobserver lease towards its
-#     grant when other work waits, by keeping the tokens the command returns). The `run` verb's
-#     nextest adapter cannot bound it: nextest's `-j` is the number of TESTS at once, and the compile
-#     nextest starts gets no width from it (one rustc per core under a lease of N).
-#   * The tests take no tokens: nextest's test processes and libtest's threads run at a fixed
-#     count. Under a narrowing jobserver lease they would keep running at the old width on a
-#     narrower lease. A `run` lease does not resize, so its width holds for the whole run.
+#     bounds it. The `run` verb's nextest adapter cannot: nextest's `-j` is the number of TESTS at
+#     once, and the compile nextest starts gets no width from it (one rustc per core under a lease
+#     of N).
+#   * The tests take no tokens: nextest's test processes and libtest's threads run at a fixed count,
+#     so they are bounded only when that count comes from the grant. Without one they run one per
+#     core whatever bridge holds the lease.
+# One jobserver lease whose granted width also sets the test thread counts would be bounded too:
+# the daemon never narrows a lease below its grant, and RUNQUOTA_RUN_WIDTH is that grant. Two leases
+# are used because each phase can then be sized on its own (`test-serial` compiles at the granted
+# width and holds a single slot while its tests run serially), and because it is the same design
+# as the native backend's bridge, which keeps the two repositories' recipes alike.
 # So `test` runs the compile phase of `CMD` (`--no-run` and only CMD's build and filter options, see
 # _rq_no_run) under `runquota jobserver FLAGS`, then `CMD` under `runquota run FLAGS`
 # (`test-serial`: `--width 1`), where an in-lease step sets, from the grant (RUNQUOTA_RUN_WIDTH):
