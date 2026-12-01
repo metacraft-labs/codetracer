@@ -38,7 +38,7 @@ import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 30
+const ExpectedAssertions = 31
   ## +5: M71 (#838), the State pane's track read back with a long history open.
 
 var countedAssertions = 0
@@ -216,7 +216,24 @@ suite "PLAT-51 on a real terminal: no Timeline; the Event Log's scrubber":
   test "no Timeline; a press at the track's end shows the last of 70 events":
     var sess = open("noir_space_ship")
     defer: sess.quit()
+    # THE LOG IS LOADED BEFORE THE PRESS: the Event Log fills from the engine
+    # after the debugger's first frame, and a press on the track of a log
+    # with no rows yet scrolls nothing (the plat51 harness's control run on a
+    # loaded host pressed too early). Its first event, index 0, on screen is
+    # the state the press is about to change.
+    proc logLoaded(m: Snapshot): bool =
+      let pane = m.eventLogPane()
+      if pane.strip < 0 or pane.track <= pane.left: return false
+      for r in pane.strip + 1 ..< Rows:
+        if m.text(r).runeSubStr(pane.left, pane.track - pane.left)
+            .contains("    0 "):
+          return true
     var s = sess.snap()
+    let loadDeadline = getMonoTime() + initDuration(seconds = 30)
+    while not s.logLoaded() and getMonoTime() < loadDeadline:
+      sleep(40)
+      s = sess.snap()
+    ck s.logLoaded()
     var all = ""
     for r in 0 ..< Rows: all.add s.text(r) & "\n"
     ck not all.contains("Timeline")
@@ -234,12 +251,22 @@ suite "PLAT-51 on a real terminal: no Timeline; the Event Log's scrubber":
     let before = sess.tick()
     ck before >= 0
     sess.press(bottom, pane.track)
-    sleep(400)
-    let after = sess.snap()
-    var shown = ""
-    for r in pane.strip + 1 .. bottom:
-      shown.add after.text(r).runeSubStr(pane.left, pane.track - pane.left) &
-                "\n"
+    # WAITED FOR BY WHAT IS ASSERTED: the view showing the log's last event,
+    # up to a deadline. A fixed sleep before the read raced the scroll's frame
+    # on a loaded host (the plat51 harness's control run read the old view).
+    proc shownOf(m: Snapshot): string =
+      for r in pane.strip + 1 .. bottom:
+        result.add m.text(r).runeSubStr(pane.left, pane.track - pane.left) &
+                   "\n"
+    var shown = sess.snap().shownOf()
+    let deadline = getMonoTime() + initDuration(seconds = 15)
+    # The WHOLE new view, not its first rows: a frame read mid-draw showed
+    # 55..69 under rows 0..6 still left from the old view.
+    while not (shown.contains(" " & $(Events - 1) & " ") and
+               not shown.contains("    0 ")) and
+          getMonoTime() < deadline:
+      sleep(40)
+      shown = sess.snap().shownOf()
     checkpoint(shown)
     # Index 69 — the LAST of the whole log — is on screen, 0 is not.
     ck shown.contains(" " & $(Events - 1) & " ")
