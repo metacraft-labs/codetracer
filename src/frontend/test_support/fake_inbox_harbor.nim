@@ -5,7 +5,9 @@
 ## Harbor build serves the inbox stream or the cursor routes yet (`ah` 0.6.17
 ## answers both 404), so nothing real can answer a step. It serves
 ## `GET /api/v1/sessions` (three sessions, one per item, so the session strip
-## lists them), the lifecycle stream, `GET /api/v1/inbox?cursor=`,
+## lists them), each session's event history (empty) and event stream (no
+## events), so an opened session's tab loads, the lifecycle stream,
+## `GET /api/v1/inbox?cursor=`,
 ## `GET /api/v1/inbox/events` and `POST /api/v1/inbox/cursors/{name}/next|prev`
 ## in the REST contract's shapes, keeping the cursor by nim-agents' rules
 ## (`walkNext`, `walkPrev`, `aheadOf`). It can hold a post back
@@ -105,6 +107,14 @@ proc stream(req: Request; first: string; inbox: bool) {.async.} =
     await sleepAsync(10)
     quietMs += 10
 
+proc knownSession(path: string): bool =
+  ## Whether `/api/v1/sessions/{id}/…` names one of the fake's sessions.
+  let parts = path.split('/')
+  parts.len >= 5 and parts[4] in (block:
+    var ids: seq[string]
+    for id in Ids: ids.add sessionOf(id)
+    ids)
+
 proc handle(req: Request) {.async, gcsafe.} =
   {.cast(gcsafe).}:
     let path = req.url.path
@@ -113,6 +123,16 @@ proc handle(req: Request) {.async, gcsafe.} =
       var items = newJArray()
       for id in Ids: items.add sessionJson(id)
       await req.respond(Http200, $(%*{"items": items, "total": Ids.len}), json)
+    elif req.reqMethod == HttpGet and path.startsWith("/api/v1/sessions/") and
+        path.endsWith("/events/history") and knownSession(path):
+      # An opened session's tab reads its history first (`eventHistoryJsonOf`'s
+      # page): these sessions have written nothing yet.
+      await req.respond(Http200,
+        $(%*{"events": newJArray(), "total_count": 0, "has_more": false}), json)
+    elif req.reqMethod == HttpGet and path.startsWith("/api/v1/sessions/") and
+        path.endsWith("/events") and knownSession(path):
+      # Then it follows the session's stream, which stays open and quiet.
+      await stream(req, ":connected\n\n", inbox = false)
     elif req.reqMethod == HttpGet and path == "/api/v1/session-lifecycle/events":
       await stream(req, "event: resync\nid: " & Epoch & ":0\ndata: {\"reason\":\"connected\"}\n\n",
                    inbox = false)
