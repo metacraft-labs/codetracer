@@ -189,8 +189,10 @@ ARMS = [
              '  window.bindOp("build.run", ask(false))')],
      [(PLAN, None)],
      "§3.11: GPUI's Ctrl+Shift+B opens nothing"),
-    ("G2", [(GPUI_MAIN, "  if res.kind == erOperation and res.operation in EditWindowRoutedOperations:",
-             "  if false:")],
+    # G2 RE-AIMED 2026-12-01: the window also routes `find.*` (and Escape
+    # while browsing find results) through the same gate.
+    ("G2", [(GPUI_MAIN, "  if res.kind == erOperation and (res.operation in EditWindowRoutedOperations or",
+             "  if false and (res.operation in EditWindowRoutedOperations or")],
      [(PLAN, None)],
      "the Edit window's keys never reach the window"),
     ("G3", [(GPUI_MAIN, "  if not gProblems.isNil and gEditorSurface.path.len > 0:",

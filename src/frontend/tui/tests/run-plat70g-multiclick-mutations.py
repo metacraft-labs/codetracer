@@ -180,8 +180,10 @@ ARMS = [
     ("D1", [(EDITOR, "        of poToggleBreakpoint:\n          toggleBreakpoint(editorPointStore(), $self.name, line)",
              "        of poToggleBreakpoint:\n          discard setTimeout(proc() = toggleBreakpoint(editorPointStore(), $self.name, line), 15000)")],
      [(SPEC, SPEC_GLYPH)], "the desktop's glyph toggle moved off the press"),
-    ("D2", [(APPEARANCE, "    let lineHtml = cstring\"<div class='gutter-line'>\" & lineText & cstring\"</div>\"",
-             "    let lineHtml = cstring\"<div class='gutter-line' onmousedown='event.stopPropagation()'>\" & lineText & cstring\"</div>\"")],
+    # D2 RE-AIMED 2026-12-01: fd57fd49d writes the shared editor's DOM
+    # through an IsoNim renderer, so the gutter line is a plain string now.
+    ("D2", [(APPEARANCE, "  let lineHtml = \"<div class='gutter-line'>\" & lineText & \"</div>\"",
+             "  let lineHtml = \"<div class='gutter-line' onmousedown='event.stopPropagation()'>\" & lineText & \"</div>\"")],
      [(SPEC, SPEC_GLYPH)], "the desktop's stopPropagation guard left on the number"),
     ("D3", [(EDITOR, "    elif pressed in {poLineJump, poCallJump} and not e.target.position.isNil:",
              "    elif cast[bool](e.event.altKey) and not cast[bool](e.event.ctrlKey) and not e.target.position.isNil:\n      toggleBreakpoint(editorPointStore(), $self.name, cast[int](e.target.position.lineNumber))\n    elif pressed in {poLineJump, poCallJump} and not e.target.position.isNil:")],
