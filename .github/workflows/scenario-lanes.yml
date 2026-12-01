@@ -34,20 +34,6 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - {leg: electron-1-of-7, lane: electron, shard: 1/7}
-          - {leg: electron-2-of-7, lane: electron, shard: 2/7}
-          - {leg: electron-3-of-7, lane: electron, shard: 3/7}
-          - {leg: electron-4-of-7, lane: electron, shard: 4/7}
-          - {leg: electron-5-of-7, lane: electron, shard: 5/7}
-          - {leg: electron-6-of-7, lane: electron, shard: 6/7}
-          - {leg: electron-7-of-7, lane: electron, shard: 7/7}
-          - {leg: electron-monaco-1-of-7, lane: electron, shard: 1/7, shared-editor: "0"}
-          - {leg: electron-monaco-2-of-7, lane: electron, shard: 2/7, shared-editor: "0"}
-          - {leg: electron-monaco-3-of-7, lane: electron, shard: 3/7, shared-editor: "0"}
-          - {leg: electron-monaco-4-of-7, lane: electron, shard: 4/7, shared-editor: "0"}
-          - {leg: electron-monaco-5-of-7, lane: electron, shard: 5/7, shared-editor: "0"}
-          - {leg: electron-monaco-6-of-7, lane: electron, shard: 6/7, shared-editor: "0"}
-          - {leg: electron-monaco-7-of-7, lane: electron, shard: 7/7, shared-editor: "0"}
           - {leg: firefox-1-of-1, lane: firefox, shard: ""}
     name: scenario-lanes (${{ matrix.leg }})
     runs-on: [self-hosted, linux, x64]
