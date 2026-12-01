@@ -4013,6 +4013,8 @@ proc recalculateAndRedrawFlow*(self: FlowComponent) =
     return
   if not self.flow.isNil:
     self.reloadGate.reset()
+    self.recalculateMaxFlowLineWidth()
+    self.recalculateFlowViewWidth()
     self.createFlowLines()
     self.calculateLineHeight()
     self.renderFlowLines()

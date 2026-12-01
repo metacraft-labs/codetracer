@@ -820,14 +820,19 @@ proc contentCols*(d: var EditingDocument): int =
   d.widths.widest
 
 proc followView*(d: var EditingDocument; v: var HorizontalView;
-                 f: var CaretFollow; viewportCols: int): bool =
+                 f: var CaretFollow; viewportCols: int;
+                 minContentCols = 0): bool =
   ## THE EDITOR'S HORIZONTAL VIEW before a frame, one rule for every
   ## front-end: the content width and the view's width brought up to date,
   ## then §4.5's caret-follow when the caret moved since it was last
   ## followed (`horizontal_scroll.followCaret`). Answers whether the view
   ## moved.
+  ##
+  ## `minContentCols`: floor for content width; callers that know the content
+  ## extends beyond the document (e.g. inline annotations, #879) pass the
+  ## true minimum so the scrollbar covers the full range.
   let before = v.leftCol
-  v.setContent(d.contentCols)
+  v.setContent(max(d.contentCols, minContentCols))
   v.setViewport(viewportCols)
   let (text, byteCol) = d.caretLineText
   discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, ViewColumnPolicy),

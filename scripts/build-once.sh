@@ -159,19 +159,57 @@ fi
 # print-trace-against-a-trace-format-copy-without-formarkerevent). So an
 # unset variable is pinned here to the sibling, and a value the caller set is
 # left alone.
+#
+# CLI_SPEC_SRC is not read by config.nims (which hard-codes libs/nim-cli-spec/src
+# directly), but it IS read by reprobuild's bootstrapSiblingPackagePathFlags
+# during interface extraction. Without the override here, reprobuild falls back
+# to its baked-in nix store clispec, which predates config_check.nim; that path
+# then gets reasserted to the front of the Nim search path by
+# protectSdkCompilePaths, while the checkout clispec stays behind it. The result
+# is two distinct clispec/model compilation units → CliModel type mismatch at
+# cli_extension.nim:639. nim-cli-spec is a library inside this repo (libs/), not
+# a direct workspace sibling, so the path uses codetracer/libs/nim-cli-spec.
 _ct_workspace_root="$(cd "$CT_ROOT/.." && pwd)"
 for _ct_pair in \
 	CODETRACER_TRACE_FORMAT_NIM_SRC:codetracer-trace-format-nim \
 	IO_MON_SRC:io-mon \
 	SHM_GSET_SRC:nim-shm-gset \
 	SHM_QUEUE_SRC:nim-shm-queue \
-	TEST_CERTIFICATES_TOOLS_SRC:test-certificates-tools; do
+	TEST_CERTIFICATES_TOOLS_SRC:test-certificates-tools \
+	CLI_SPEC_SRC:codetracer/libs/nim-cli-spec; do
 	_ct_var="${_ct_pair%%:*}"
 	_ct_dir="$_ct_workspace_root/${_ct_pair#*:}/src"
 	if [ -z "${!_ct_var:-}" ] && [ -d "$_ct_dir" ]; then
 		export "$_ct_var=$_ct_dir"
 	fi
 done
+
+# CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS is set by the nix dev shell
+# (ci-base.nix exports it from inputs'.codetracer-trace-format-nim.packages.repro-tool-paths).
+# Outside the dev shell, derive it by building the tool-paths package from the
+# sibling checkout. The nix build result is content-addressed, so subsequent
+# runs just do a path lookup with no compilation. The nixos-modules registry
+# entry bridges the transitive input the codetracer-toolchains flake resolves
+# from the registry (direct nix build without this override fails with
+# 'cannot find flake:nixos-modules in the flake registries').
+if [ -z "${CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS:-}" ]; then
+	_ct_tfn_root="$_ct_workspace_root/codetracer-trace-format-nim"
+	if [ -d "$_ct_tfn_root" ] && command -v nix >/dev/null 2>&1; then
+		_ct_nixos_mods="$(nix registry list 2>/dev/null |
+			awk '/^system flake:nixos-modules /{print $3}' |
+			sed 's/path:\([^?]*\).*/\1/')"
+		if [ -n "$_ct_nixos_mods" ]; then
+			_ct_tool_paths="$(cd "$_ct_tfn_root" && nix build --no-link --print-out-paths \
+				--override-input "codetracer-toolchains/nixos-modules" "path:$_ct_nixos_mods" \
+				".#repro-tool-paths" 2>/dev/null)"
+			if [ -n "$_ct_tool_paths" ] && [ -f "$_ct_tool_paths" ]; then
+				export CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS="$_ct_tool_paths"
+			fi
+		fi
+		unset _ct_nixos_mods _ct_tool_paths
+	fi
+	unset _ct_tfn_root
+fi
 unset _ct_pair _ct_var _ct_dir _ct_workspace_root
 
 "$SCRIPT_DIR/build-tailwind.sh"
@@ -264,6 +302,14 @@ if [ -n "$ct_reprobuild_host" ]; then
 		if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
 			[ "$ct_reprobuild_host" = darwin ]; then
 			ct_repro_targets=(".#macos-app")
+		elif [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
+			[ "$ct_reprobuild_host" = linux ] &&
+			[ -z "${CI:-}" ]; then
+			# On Linux dev machines (non-CI), use the `codetracer` aggregate which
+			# builds the core app without docs-book-assets. That target requires a
+			# full Playwright/display environment and belongs to CI only.
+			# CI sets $CI and falls through to `.` which includes docs-book-assets.
+			ct_repro_targets=("codetracer")
 		fi
 	fi
 	ct_lock_args=()
@@ -462,6 +508,40 @@ PY
 	if [ -z "$repro_bin" ]; then
 		repro_bin="$(command -v repro || true)"
 		ct_repro_origin="first repro on PATH"
+	fi
+
+	# If the repro_bin version is older than 0.2.30 (the first release supporting
+	# interface envelope version 35), search the nix store for a newer one.
+	# This is a fallback for stale cached direnv profiles that put an older repro on
+	# PATH. REPROBUILD_BIN (explicit choice) is taken as given and never upgraded.
+	# Version is extracted from the nix store path name (e.g. reprobuild-0.2.31)
+	# rather than by running the binary, since older store binaries may fail to
+	# load libclingo.so and produce no output.
+	if [ -z "${REPROBUILD_BIN:-}" ] && [ -n "$repro_bin" ] &&
+		[ "$ct_reprobuild_host" != "windows" ]; then
+		_ct_repro_minor="$("$repro_bin" --version 2>/dev/null | awk '{split($2, v, "."); print v[3]+0}')"
+		if [ "${_ct_repro_minor:-0}" -lt 30 ] 2>/dev/null; then
+			_ct_newest_rb="" _ct_newest_minor=-1
+			for _ct_rb_dir in /nix/store/*-reprobuild-0.2.*/bin; do
+				[ -d "$_ct_rb_dir" ] || continue
+				_ct_rb_bin="$_ct_rb_dir/repro"
+				[ -x "$_ct_rb_bin" ] || continue
+				_ct_rb_ver="${_ct_rb_dir%*/bin}"
+				_ct_rb_ver="${_ct_rb_ver##*-reprobuild-}"
+				_ct_rb_minor="${_ct_rb_ver##*.}"
+				if [ -n "$_ct_rb_minor" ] && [ "$_ct_rb_minor" -gt "$_ct_newest_minor" ] 2>/dev/null; then
+					_ct_newest_minor="$_ct_rb_minor"
+					_ct_newest_rb="$_ct_rb_bin"
+				fi
+			done
+			if [ -n "$_ct_newest_rb" ] && [ "$_ct_newest_minor" -ge 30 ] 2>/dev/null; then
+				echo "build-once: repro on PATH is 0.2.${_ct_repro_minor:-?}, too old for envelope v35 (need >=0.2.30); using nix store $_ct_newest_rb" >&2
+				repro_bin="$_ct_newest_rb"
+				ct_repro_origin="nix store reprobuild (PATH version too old for interface envelope v35)"
+			fi
+			unset _ct_newest_rb _ct_newest_minor _ct_rb_dir _ct_rb_bin _ct_rb_ver _ct_rb_minor
+		fi
+		unset _ct_repro_minor
 	fi
 
 	if [ -z "$repro_bin" ]; then
