@@ -1301,11 +1301,11 @@
     "codetracer-native-backend": {
       "flake": false,
       "locked": {
-        "lastModified": 1795957794,
-        "narHash": "sha256-Mhx+QLvmPB89DIIv+sfmwFr3XGGjrK5ymIz53uIGHDg=",
+        "lastModified": 1796095163,
+        "narHash": "sha256-XUaeWxnTDdy3oE3knlb/jdYL2eySrDjv+C6CQ/ldZPk=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-backend",
-        "rev": "7411b00bc0dff57b359e60bce9d71e03df83d815",
+        "rev": "70b217a64f7b35eeea69fd16a2ffedfa1775b4a8",
         "type": "github"
       },
       "original": {
