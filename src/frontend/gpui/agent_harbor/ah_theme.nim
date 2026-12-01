@@ -24,6 +24,7 @@
 import ../../../common/pointer_shape
 import ../../../common/content_file_cache
 import std/[base64, strutils]
+from std/math import ceil
 
 import isonim_gpui/renderer
 import isonim/viewmodel
@@ -32,6 +33,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/[data_source, session_items]
 import ../../styles/generated/design_tokens
 import ../../viewmodel/views/agent_harbor_palette
 from ../../viewmodel/views/agent_harbor_words import CutSeparators, PathSeparator
+from ../../viewmodel/views/agent_harbor_control_center_words import breakableWords
 import ../chrome
 import ../design_font_metrics
 
@@ -146,6 +148,69 @@ proc pathText*(r: GpuiRenderer; path: string; sizePx: int; colour: string;
   result = r.text(path, sizePx, colour, bold = bold)
   r.setAttribute(result, EllipsisAtAttribute, "middle")
   r.setAttribute(result, EllipsisSegmentsAttribute, $PathSeparator)
+
+proc wrapWords(s: string; sizePx, availPx: int): seq[string] =
+  ## `s` broken into lines at `availPx`: word by word at the face's kerned
+  ## widths, each of its own lines apart, never after a lone separator
+  ## (`breakableWords`), the words of a line joined by one space.
+  for para in s.splitLines:
+    var line = ""
+    var used = 0.0
+    for word in breakableWords(para):
+      let w = textWidth(word, sizePx)
+      let space = if used > 0: textWidth(" ", sizePx) else: 0.0
+      if used > 0 and used + space + w > float(availPx):
+        result.add line
+        line = word
+        used = w
+      else:
+        line = if line.len > 0: line & " " & word else: word
+        used += space + w
+    result.add line
+  if result.len == 0: result.add ""
+
+proc clampedLines*(s: string; sizePx, availPx, maxLines: int): seq[string] =
+  ## The lines a box `availPx` wide that clamps its text to `maxLines` lines
+  ## draws `s` on (`-webkit-line-clamp: <maxLines>` with `display:
+  ## -webkit-box`; https://developer.mozilla.org/en-US/docs/Web/CSS/line-clamp,
+  ## https://www.w3.org/TR/css-overflow-4/#line-clamp): `s` wrapped by
+  ## `wrapWords`, at most `maxLines` of its lines. The words past the last
+  ## line ride on it, so the one-line text that draws it is cut with "…" at
+  ## the box's edge, where the browser puts the clamp's ellipsis, instead of
+  ## losing them silently. `maxLines <= 0` clamps nothing.
+  let lines = wrapWords(s, sizePx, availPx)
+  let shown = if maxLines > 0: max(1, min(lines.len, maxLines)) else: lines.len
+  for i in 0 ..< shown:
+    result.add(if i == shown - 1 and lines.len > shown: lines[i .. ^1].join(" ")
+               else: lines[i])
+
+proc clampedText*(r: GpuiRenderer; s: string; sizePx, linePx: int; ink: string;
+                  widthPx, maxLines: int): (GpuiElement, int) =
+  ## `s` at `sizePx` on `linePx` lines, wrapped at `widthPx` and clamped to
+  ## `maxLines` of them (`clampedLines`), and the height it takes. Each line
+  ## is a one-line text of its own: a text pre-wrapped by GPUI's text system
+  ## can break onto one more line than measured, and its last words then go
+  ## under the clip with no "…". The last line, carrying the words past it,
+  ## ends in "…" by the views' one cut rule (`text`'s elision); a line the
+  ## face sets a little wider than measured is elided the same way.
+  ##
+  ## Every line but the last keeps the space that follows it, so the texts
+  ## the box draws read back, joined, as `s` (a reader of the render plan
+  ## compares a tagged text with what is drawn under it). The line's box is
+  ## widened by that space, which draws nothing, so a line is cut exactly
+  ## where it would be without it; the clamp's own box clips the overhang.
+  let lines = clampedLines(s, sizePx, widthPx, maxLines)
+  let spacePx = int(ceil(textWidth(" ", sizePx)))
+  let el = r.box(column = true, pairs = [("width", $widthPx & "px"),
+                                         ("height", $(linePx * lines.len) & "px"),
+                                         ("overflow", "hidden"), ("flex-shrink", "0")])
+  for i, line in lines:
+    let last = i == lines.high
+    r.appendChild(el, r.text(if last: line else: line & " ", sizePx, ink,
+                             pairs = [("width", $(if last: widthPx else: widthPx + spacePx) & "px"),
+                                      ("height", $linePx & "px"),
+                                      ("line-height", $linePx & "px")]))
+  (el, linePx * lines.len)
 
 proc tracked*(r: GpuiRenderer; el: GpuiElement): GpuiElement =
   ## `el`, an uppercase label, spaced as the stylesheet spaces those

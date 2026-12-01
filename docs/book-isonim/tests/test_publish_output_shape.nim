@@ -5,8 +5,8 @@
 ## docs.codetracer.com -- has the shape GitHub Pages must serve:
 ##
 ##   * the real home page `index.html` (a rendered page, NOT a redirect stub),
-##   * all 67 rendered section/utility pages (one `<route>/index.html` per
-##     content page), incl. a representative spread across every top-level
+##   * every rendered section/utility page (one `<route>/index.html` per
+##     content file), incl. a representative spread across every top-level
 ##     section and the WebFlow-parity faq/support/sign-in utility pages,
 ##   * the hashed, cache-busted theme stylesheet under `assets/` plus the
 ##     `assets/{fonts,img}` the CSS and content reference,
@@ -23,6 +23,7 @@
 import std/[unittest, os, strutils]
 import core/content
 import ../src/redirects
+import ./book_inventory
 
 proc consumerDir(): string =
   currentSourcePath().parentDir().parentDir()
@@ -56,16 +57,11 @@ suite "the gh-pages publish output has the expected shape":
     check html.contains("<html")
     check html.toLowerAscii.contains("codetracer")
 
-  test "all 67 rendered pages are present as clean-route index.html files":
+  test "every content page is present as a clean-route index.html file":
     # The SSG emits every content page at `<route>/index.html`; the count must
-    # match the ported content set exactly (46 M1 pages + the M5
-    # `getting_started/introduction` article split out of the old root
-    # `index.md` when it became the WebFlow-parity landing + the three
-    # WebFlow-parity utility pages faq/support/sign-in = 50, + the nine
-    # live-request-tracking pages + the `sign-up` page = 60, + the five
-    # `deep_review` section pages DS-1 split the single DeepReview article
-    # into = 65, + the watchpoints reference and the terminal setup guide =
-    # 67).
+    # match the content files exactly. They are counted by walking `content/`
+    # (book_inventory), so the expected number follows the content instead of
+    # being pinned here, and the floor keeps an empty tree from passing.
     #
     # `index.html` is no longer a sufficient test for "a rendered page". DS-1's
     # moved-route redirects are stubs at `<old route>/index.html` -- that is the
@@ -78,9 +74,21 @@ suite "the gh-pages publish output has the expected shape":
       if path.lastPathPart == "index.html":
         if isRedirectStub(readFile(path)): inc stubsAtPagePaths
         else: inc pageCount
-    check pageCount == 67
-    # Cross-check against the content source of truth.
-    check loadContentEntries(contentDir()).len == 67
+    let files = contentPageFiles(contentDir())
+    check files.len >= MinContentPages
+    check pageCount == files.len
+    # Cross-check against the content source of truth, page by page: each
+    # entry's own route holds a rendered page, so a count that matches by
+    # accident (one page missing, one stray page left from an earlier build)
+    # still fails.
+    let entries = loadContentEntries(contentDir())
+    check entries.len == files.len
+    for e in entries:
+      let page = pub / e.routePath.strip(chars = {'/'}) / "index.html"
+      checkpoint e.routePath
+      check fileExists(page)
+      if fileExists(page):
+        check not isRedirectStub(readFile(page))
     # ...and the moved-route stubs are all accounted for, none of them shadowing
     # a route the site still serves.
     check stubsAtPagePaths == movedRoutes.len
@@ -144,10 +152,13 @@ suite "the gh-pages publish output has the expected shape":
       let stub = pub / rel
       check fileExists(stub)
       check isMetaRefresh(readFile(stub))
-    # And there are many of them (M2 emits 45, plus the watchpoints reference the old book gained since).
+    # And there is one per page the old book's SUMMARY lists, counted line by
+    # line in book_inventory rather than by the generator under test.
     var stubCount = 0
     for path in walkDirRec(pub, yieldFilter = {pcFile}):
       if path.endsWith(".html") and path.lastPathPart != "index.html" and
          isMetaRefresh(readFile(path)):
         inc stubCount
-    check stubCount == 46
+    let listed = summaryListedPages(legacySummaryPath())
+    check listed >= MinSummaryPages
+    check stubCount == listed
