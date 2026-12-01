@@ -2595,8 +2595,8 @@ pub struct Ctx {
     /// Set by a DAP `pause` request, which the dispatcher answers at once
     /// rather than queue behind the move it is meant to stop; read by the
     /// move running on the `stable` thread at its next cancellation point
-    /// (`Replay::set_move_cancel`), and cleared there once that move has
-    /// been answered.
+    /// (`move_cancel::requested`; an rr move signals its worker), and
+    /// cleared there once that move has been answered.
     pub move_cancel: Arc<AtomicBool>,
 }
 
@@ -3726,21 +3726,24 @@ fn next_task_request(
 fn is_cancellable_move(command: &str) -> bool {
     matches!(
         command,
-        "continue" | "reverseContinue" | "next" | "stepBack" | "stepIn" | "stepOut"
-            | "ct/reverseStepIn" | "ct/reverseStepOut"
+        "continue"
+            | "reverseContinue"
+            | "next"
+            | "stepBack"
+            | "stepIn"
+            | "stepOut"
+            | "ct/reverseStepIn"
+            | "ct/reverseStepOut"
     )
 }
 
-/// Put every handler of `session` under the move cancellation flag (or
-/// take them out from under it, `None`).
-fn set_move_cancel(session: &mut SessionHandler, cancel: Option<Arc<AtomicBool>>) {
-    for slot in 0..session.trace_count() {
-        if let Ok(slot) = TraceSlot::try_from(slot)
-            && let Some(handler) = session.handler_for_slot_mut(slot)
-        {
-            handler.replay.set_move_cancel(cancel.clone());
-        }
-    }
+/// Put the move about to run on this thread under the cancellation flag (or
+/// take it out from under it, `None`): every engine's walks read it where
+/// they run (`move_cancel::requested`) — the materialized engine's step
+/// walks, and the rr session's wait for the native worker's answer, which
+/// signals the worker to interrupt the replay.
+fn set_move_cancel(_session: &mut SessionHandler, cancel: Option<Arc<AtomicBool>>) {
+    crate::move_cancel::set(cancel);
 }
 
 /// Put every handler of `session` under `cancel`, the token of the
