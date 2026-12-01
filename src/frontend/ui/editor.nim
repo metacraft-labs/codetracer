@@ -43,6 +43,7 @@ from ../viewmodel/viewmodels/run_control_ownership import rollbackRunSpinner
 # is still drawn by `ui/flow.nim`'s FlowComponent (D7.4 (b) is open).
 # ---------------------------------------------------------------------------
 import std/[json, tables]
+import ../viewmodel/page_lifetime
 from ../viewmodel/input/editor_pointer import PointerElement, PointerButton,
   PointerOperation, pointerOperation, pointerModsOf
 from ./chord_display import displayedChord
@@ -195,8 +196,9 @@ proc initEditorVM() =
     disconnectProc: proc() = discard,
   )
 
-  editorVMStore = createReplayDataStore(stubBackend)
-  editorVMInstance = createEditorVM(editorVMStore)
+  editorVMStore = createPageLived(proc(): ReplayDataStore =
+    createReplayDataStore(stubBackend))
+  editorVMInstance = createPageLived(proc(): EditorVM = createEditorVM(editorVMStore))
   clog "EditorVM: parallel ViewModel instance created (stub backend)"
 
 proc ownPaneStore(self: EditorViewComponent): ReplayDataStore =

@@ -178,7 +178,7 @@ const ROLES: Record<string, { affordances: string[]; properties: string[] }> = {
   "dialog-button": { affordances: ["click"], properties: ["label", "enabled"] },
   "low-level-code": { affordances: ["click", "focusable"], properties: ["count", "sync", "stepping", "address", "focused", "pointer", "pointer-index", "error"] },
   instruction: { affordances: ["click", "context-click"],
-                 properties: ["offset", "name", "args", "source", "active", "executing", "focused"] },
+                 properties: ["offset", "name", "args", "source", "active", "executing", "focused", "offset-overflows"] },
   "source-line": { affordances: [], properties: ["number", "active"] },
   "h-scrubber": { affordances: ["click", "drag-source", "drop-target"],
                   properties: ["pane", "content", "viewport", "left", "thumb-px", "track-px", "overflows", "at-end", "centre", "left-columns",
@@ -2871,6 +2871,15 @@ export function readSurfacePw4(root: any): void {
     // executing rows wherever they are; `count` still counts every
     // instruction, from the class alone.
     const LLC_ALL_ROWS = 300;
+    const offsetCrowds = (cell: HTMLElement | null, next: HTMLElement | null): boolean => {
+      if (!cell || !next || !cell.textContent) return false;
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const textRight = range.getBoundingClientRect().right;
+      const nextLeft = next.getBoundingClientRect().left;
+      const halfChar = parseFloat(getComputedStyle(cell).fontSize || "16") * 0.3;
+      return textRight > nextLeft - halfChar;
+    };
     const rows = Array.from(llc.querySelectorAll(".low-level-code-instructions > div")) as HTMLElement[];
     const pane = llc.getBoundingClientRect();
     const margin = Math.max(pane.height, 200);
@@ -2887,7 +2896,8 @@ export function readSurfacePw4(root: any): void {
         v.children.push(node("source-line", row, { number: n, active: row.classList.contains("active-source-line") },
                              [["number", String(n)]]));
       } else if (row.classList.contains("low-level-code-instruction")) {
-        const offset = text(row.querySelector(".low-level-code-instruction-offset"));
+        const offsetCell = row.querySelector(".low-level-code-instruction-offset") as HTMLElement | null;
+        const offset = text(offsetCell);
         v.children.push(node("instruction", row, {
           offset, name: text(row.querySelector(".low-level-code-instruction-name")),
           args: text(row.querySelector(".low-level-code-instruction-args")),
@@ -2895,6 +2905,10 @@ export function readSurfacePw4(root: any): void {
           active: row.classList.contains("active-instruction"),
           executing: row.classList.contains("execution-pointer"),
           focused: within(row),
+          // the offset's text runs over the mnemonic beside it, or right up
+          // against it: its text ends less than half a character before the
+          // mnemonic starts
+          "offset-overflows": offsetCrowds(offsetCell, row.querySelector(".low-level-code-instruction-name") as HTMLElement | null),
         }, [["offset", offset]]));
       }
     }

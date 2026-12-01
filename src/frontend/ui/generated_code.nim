@@ -69,6 +69,7 @@ from ../viewmodel/store/replay_data_store import ReplayDataStore
 from ../viewmodel/store/stop_timeline import stopIdentityOf
 from ../viewmodel/viewmodels/nim_c_producer import NimCTargetId
 import ../viewmodel/viewmodels/generated_code_presenter as presenter
+import ../viewmodel/page_lifetime
 from ../../common/trace_source_paths import selfContainedSourcePayloadCandidates
 
 from ../viewmodel/viewmodels/noir_anchor_producer import
@@ -131,7 +132,8 @@ proc initGeneratedCodeVM*() =
   ## does not keep.
   if generatedCodeVMInstance != nil:
     return
-  generatedCodeVMInstance = createGeneratedCodeVM()
+  generatedCodeVMInstance = createPageLived(proc(): typeof(generatedCodeVMInstance) =
+    createGeneratedCodeVM())
   clog "GeneratedCodeVM: instance created"
 
 proc noteCompileArtefact*(listing: string; artefactJson: string;

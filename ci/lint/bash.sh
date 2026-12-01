@@ -284,6 +284,13 @@ lint_step "shellcheck: cross-process recording provisioning" \
 lint_step "contract suite: existence is not freshness" \
 	bash ci/test/stale-artefact-guards-test.sh
 
+# The WebAssembly core's build hands emcc an EM_CACHE with no symlink in its
+# path (ci/lib/em-cache.sh: emcc's /tmp default broke the system-library
+# builds on macOS, where /tmp is a symlink). Bash and coreutils over stub
+# emcc and nim, under a second, so it belongs on this stock runner.
+lint_step "contract suite: the wasm core's EM_CACHE is a physical path" \
+	bash ci/test/em-cache-physical-test.sh
+
 # scripts/test-flake-pin-alignment.sh is the static guard on the `runquota` /
 # `reprobuild` lockstep. It is not under ci/, so the glob at the top does not
 # reach it.

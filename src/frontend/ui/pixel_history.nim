@@ -8,6 +8,7 @@ import
   visual_replay_client_factory
 
 import std/options
+import ../viewmodel/page_lifetime
 import isonim/core/signals
 import isonim/web/dom_api as dom_api
 import isonim/web/web_renderer
@@ -30,12 +31,11 @@ proc initPixelHistoryVM(store: ReplayDataStore = nil) =
     pixelHistoryVMInstance.bindReplayStore(store)
     return
   if not pixelHistoryVMProvider.isNil:
-    pixelHistoryVMInstance = pixelHistoryVMProvider()
+    pixelHistoryVMInstance = createPageLived(pixelHistoryVMProvider)
     pixelHistoryVMInstance.bindReplayStore(store)
     return
-  pixelHistoryVMInstance = createPixelHistoryVM(
-    createInactiveVisualReplayClient(""),
-    store)
+  pixelHistoryVMInstance = createPageLived(proc(): PixelHistoryVM =
+    createPixelHistoryVM(createInactiveVisualReplayClient(""), store))
   pixelHistoryVMInstance.onEntrySelected =
     proc(entry: VisualReplayPixelHistoryEntry) =
       if pixelHistoryVMInstance.selectedPixel.val.isSome:

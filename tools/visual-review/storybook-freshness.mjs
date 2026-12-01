@@ -19,9 +19,19 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 // firstNewerThan(paths, referenceMs) -> the first file found newer than the
 // reference, or null. Early-exits, so a large tree costs one walk and stops at
@@ -134,6 +144,12 @@ export function componentsCompiledAt(bundle) {
 //            `build/tailwind-styles.json`), which no git state shows. This
 //            over-approximates on purpose: a false refusal costs a rebuild,
 //            a false acceptance a review of a design that no longer exists.
+//   dirFiles for each `dirs` entry, the content digest (`entryDigest`) of
+//            every file the walk sees there that was last written no later
+//            than the compile started, keyed by its path relative to the
+//            directory: what the compile could have read. It is what lets the
+//            recipe chain tell a file it rewrote with the same bytes from one
+//            whose bytes changed (see `RECIPE_OUTPUTS`).
 //   repos    every git checkout other than this one that holds a module, and
 //            this one when it is in `dirs`: its HEAD and whether it had
 //            uncommitted changes to tracked files. A checkout that moved, or
@@ -146,7 +162,9 @@ export function componentsCompiledAt(bundle) {
 // The record is written beside the bundle and the stamp, and like the stamp it
 // is not a source of `storybook-static`: every recompile rewrites it.
 export const INPUTS_RECORD = "components.js.inputs.json";
-export const INPUTS_RECORD_VERSION = 1;
+// Version 2 added `dirFiles`. A version-1 record is refused as another format,
+// so a bundle built by the older recipe is rebuilt once.
+export const INPUTS_RECORD_VERSION = 2;
 
 const REBUILD_REMEDY =
   "Rebuild with `just storybook-build` (or `just build-storybook-components` for the bundle alone), then run this again.";
@@ -305,23 +323,30 @@ function isTestCompileOutput(path, stat) {
   return isCompiledNimProgram(path, stat);
 }
 
-// firstNewerInCheckout(dir, referenceMs) -> the first file under `dir` newer
-// than the reference, or null. Symbolic links are compared by their own mtime
-// and not followed, so a link into another tree (or a cycle) is not walked.
-export function firstNewerInCheckout(dir, referenceMs) {
+// walkCheckout(dir, visit): calls `visit(path, lstat)` for every file the
+// `dirs` walk compares under `dir`, and stops at the first call that returns
+// a value other than undefined, which it returns. Symbolic links are passed
+// with their own lstat and not followed, so a link into another tree (or a
+// cycle) is not walked. The directories in `WALK_SKIPPED`, `storybook/dist`
+// and the outputs of test compiles beside their sources are passed over.
+// It is the one definition of what the walk sees: the check, the compile-time
+// snapshot (`snapshotCheckout`) and the recipe-output record
+// (`collectRecipeOutputs`) all walk through it, so the three cannot disagree
+// about which files exist.
+export function walkCheckout(dir, visit) {
   const walk = (target) => {
     let entries;
     try {
       entries = readdirSync(target, { withFileTypes: true });
     } catch {
-      return null;
+      return undefined;
     }
     for (const entry of entries) {
       const path = join(target, entry.name);
       if (entry.isDirectory()) {
         if (WALK_SKIPPED.has(entry.name) || path.endsWith(join("storybook", "dist"))) continue;
         const found = walk(path);
-        if (found) return found;
+        if (found !== undefined) return found;
         continue;
       }
       let stat;
@@ -330,11 +355,56 @@ export function firstNewerInCheckout(dir, referenceMs) {
       } catch {
         continue;
       }
-      if (stat.mtimeMs > referenceMs && !isTestCompileOutput(path, stat)) return path;
+      if (isTestCompileOutput(path, stat)) continue;
+      const found = visit(path, stat);
+      if (found !== undefined) return found;
     }
-    return null;
+    return undefined;
   };
   return walk(dir);
+}
+
+// firstNewerInCheckout(dir, referenceMs, isExempt) -> the first file under
+// `dir` newer than the reference, or null. `isExempt(path, stat)`, when given,
+// names newer files that are not evidence of a change (the recorded recipe
+// outputs, see `RECIPE_OUTPUTS`).
+export function firstNewerInCheckout(dir, referenceMs, isExempt = () => false) {
+  const found = walkCheckout(dir, (path, stat) =>
+    stat.mtimeMs > referenceMs && !isExempt(path, stat) ? path : undefined,
+  );
+  return found ?? null;
+}
+
+// entryDigest(path, stat) -> what a file the walk sees holds, as a string, or
+// null when it cannot be read: a sha256 of a regular file's bytes, or the
+// target a symbolic link names (the walk compares links, it does not follow
+// them).
+export function entryDigest(path, stat) {
+  try {
+    if (stat.isSymbolicLink()) return `link:${readlinkSync(path)}`;
+    if (!stat.isFile()) return null;
+    return `sha256:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
+  } catch {
+    return null;
+  }
+}
+
+// snapshotCheckout(dir, cutoffMs) -> { <path relative to dir>: digest } for
+// every file the walk sees under `dir` whose mtime is not later than
+// `cutoffMs`. Taken after the compile with the compile's start as the cutoff,
+// so every file in it is one that was not written after the compile started:
+// its bytes are the bytes the compile could have read. A file written while
+// the compile ran is left out, and so can never be accepted later as
+// unchanged.
+export function snapshotCheckout(dir, cutoffMs) {
+  const out = {};
+  walkCheckout(dir, (path, stat) => {
+    if (stat.mtimeMs > cutoffMs) return undefined;
+    const digest = entryDigest(path, stat);
+    if (digest !== null) out[relative(dir, path)] = digest;
+    return undefined;
+  });
+  return out;
 }
 
 // collectStorybookInputs({...}) -> the record described above.
@@ -344,7 +414,10 @@ export function firstNewerInCheckout(dir, referenceMs) {
 //   fixture      what the compile wrote for `-d:storybookFixtureInputsOut`
 //                ({ root, inputs, absent }), or null for a compile that
 //                embeds no fixture set
-export function collectStorybookInputs({ repoRoot, projectFile, depsText, fixture, env = process.env }) {
+//   compiledAt   when the compile STARTED (ms since the epoch): the cutoff of
+//                the `dirFiles` snapshot
+export function collectStorybookInputs({ repoRoot, projectFile, depsText, fixture, compiledAt, env = process.env }) {
+  if (!Number.isFinite(compiledAt)) throw new Error("collectStorybookInputs: compiledAt is not a time");
   const files = new Set();
   const absent = new Set();
   const checkouts = new Map(); // real path -> lexical path
@@ -389,18 +462,23 @@ export function collectStorybookInputs({ repoRoot, projectFile, depsText, fixtur
     return { path, ...state };
   });
   for (const f of files) absent.delete(f);
+  const walked = [...dirs.values()].sort();
+  const dirFiles = {};
+  for (const dir of walked) dirFiles[dir] = snapshotCheckout(dir, compiledAt);
   return {
     version: INPUTS_RECORD_VERSION,
     files: [...files].sort(),
     absent: [...absent].sort(),
-    dirs: [...dirs.values()].sort(),
+    dirs: walked,
+    dirFiles,
     repos,
     fixtures,
   };
 }
 
 // writeStorybookInputs(path, record): written whole or not at all, so a
-// recording that fails leaves no half record for the guard to trust.
+// recording that fails leaves no half record for the guard to trust. The
+// recipe-output record is written the same way.
 export function writeStorybookInputs(path, record) {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`);
@@ -427,7 +505,12 @@ export function checkStorybookInputs(components, componentsAt) {
     );
   }
   const lists = ["files", "absent", "dirs", "repos"];
-  if (record?.version !== INPUTS_RECORD_VERSION || !lists.every((key) => Array.isArray(record[key]))) {
+  if (
+    record?.version !== INPUTS_RECORD_VERSION ||
+    !lists.every((key) => Array.isArray(record[key])) ||
+    typeof record.dirFiles !== "object" ||
+    record.dirFiles === null
+  ) {
     refuse(`has an input record of another format (${recordPath}, version ${record?.version}).`);
   }
   // The recipe writes the record after the compile and then stamps the compile
@@ -466,8 +549,9 @@ export function checkStorybookInputs(components, componentsAt) {
     }
     if (mtimeMs > componentsAt) refuse(`is older than its input ${file}.`);
   }
+  const isRecipeOutput = recipeOutputsOf(components, componentsAt, refuse);
   for (const dir of record.dirs) {
-    const newer = firstNewerInCheckout(dir, componentsAt);
+    const newer = firstNewerInCheckout(dir, componentsAt, isRecipeOutput);
     if (newer) {
       refuse(
         `is older than ${newer}, in ${dir}, which the compile read from at compile time in a way the record cannot list file by file.`,
@@ -479,7 +563,114 @@ export function checkStorybookInputs(components, componentsAt) {
   }
 }
 
-// The stamp `just storybook-styles` (scripts/build-storybook-styles.sh) sets to
+// ---------------------------------------------------------------------------
+// FILES THE STORYBOOK RECIPES REWRITE AFTER THE COMPILE, WITH THE SAME BYTES.
+//
+// `just storybook-styles` runs `scripts/build-once.sh`, which regenerates
+// isonim's Tailwind files (`scripts/build-tailwind.sh` -> isonim's
+// `tools/tailwind-extract.mjs`, which rewrites `build/_input.generated.css`,
+// `build/tailwind.css` and `build/tailwind-styles.json` on every run). isonim
+// is a `dirs` checkout, so a styles run after the components compile made the
+// walk find those files newer than the compile. `just storybook-build` ran
+// the two in that order, so the bundle it had just built was refused, and
+// every render check after it stopped as stale. The recipe now runs the styles
+// and the public resources (both through `build-once.sh`) first, because the
+// compile reads the map they write (see the justfile); a run of either after
+// the compile, `just storybook-styles` or `just storybook-public` on its own,
+// is what this record covers. Both recipes run the recorder.
+//
+// Passing over isonim's `build/` would not be truthful: the compile READS
+// `build/tailwind-styles.json` (isonim's `dsl/tailwind.nim`), so a rewrite
+// that changes it does make the bundle stale. What makes the recipe's rewrite
+// harmless is that its bytes are the bytes the compile read. So the chain
+// RECORDS it: after `just storybook-styles` and `just storybook-public`,
+// `tools/visual-review/record-storybook-outputs.mjs` lists every file in a
+// `dirs` checkout that is newer than the compile and whose content digest is
+// the one the compile-time snapshot (`dirFiles` in the input record) holds
+// for it, with its mtime, size and digest, in
+// `storybook/dist/components.js.outputs.json`:
+//
+//   version      RECIPE_OUTPUTS_VERSION
+//   compiledAt   `componentsCompiledAt` of the bundle the outputs follow
+//   outputs      [{ path, mtimeMs, size, digest }]
+//
+// The walk then passes over a newer file only while its mtime, size and
+// digest are still the recorded ones. A file whose bytes differ from the
+// snapshot, or that the snapshot does not hold (it did not exist when the
+// compile started, or was written while it ran), is not recorded and is
+// refused, as is a recorded file that anything rewrites afterwards, even with
+// the same bytes. A record of another compile (its `compiledAt` differs) is
+// not used, and one that cannot be read is refused.
+//
+// Like the input record it sits beside the bundle and is not a source of the
+// corpus.
+export const RECIPE_OUTPUTS = "components.js.outputs.json";
+export const RECIPE_OUTPUTS_VERSION = 1;
+
+// collectRecipeOutputs(components) -> { record, changed } for the bundle at
+// `components`, or null when it has no bundle or no readable input record of
+// the current format (there is then nothing to vouch for, and the check
+// refuses it on its own). `record` is the recipe-output record above;
+// `changed` the newer files left out of it because their bytes are not the
+// ones the compile read.
+export function collectRecipeOutputs(components) {
+  if (!existsSync(components)) return null;
+  let inputs;
+  try {
+    inputs = JSON.parse(readFileSync(join(dirname(components), INPUTS_RECORD), "utf8"));
+  } catch {
+    return null;
+  }
+  if (inputs?.version !== INPUTS_RECORD_VERSION || !Array.isArray(inputs.dirs) || typeof inputs.dirFiles !== "object") {
+    return null;
+  }
+  const compiledAt = componentsCompiledAt(components);
+  const outputs = [];
+  const changed = [];
+  for (const dir of inputs.dirs) {
+    const snapshot = inputs.dirFiles?.[dir] ?? {};
+    walkCheckout(dir, (path, stat) => {
+      if (stat.mtimeMs <= compiledAt) return undefined;
+      const digest = entryDigest(path, stat);
+      if (digest !== null && snapshot[relative(dir, path)] === digest) {
+        outputs.push({ path, mtimeMs: stat.mtimeMs, size: stat.size, digest });
+      } else {
+        changed.push(path);
+      }
+      return undefined;
+    });
+  }
+  outputs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { record: { version: RECIPE_OUTPUTS_VERSION, compiledAt, outputs }, changed: changed.sort() };
+}
+
+// recipeOutputsOf(components, componentsAt, refuse) -> isExempt(path, stat)
+// for the `dirs` walk: true only for a file the recipe-output record beside
+// `components` lists with its current mtime and size and whose digest is
+// still the recorded one. No record, or one of another compile, exempts
+// nothing; an unreadable one is refused through `refuse`.
+function recipeOutputsOf(components, componentsAt, refuse) {
+  const path = join(dirname(components), RECIPE_OUTPUTS);
+  if (!existsSync(path)) return () => false;
+  let record;
+  try {
+    record = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    refuse(`has a recipe-output record that cannot be read (${path}).`);
+  }
+  if (record?.version !== RECIPE_OUTPUTS_VERSION || !Array.isArray(record.outputs)) {
+    refuse(`has a recipe-output record of another format (${path}, version ${record?.version}).`);
+  }
+  if (record.compiledAt !== componentsAt) return () => false;
+  const byPath = new Map(record.outputs.map((output) => [output.path, output]));
+  return (file, stat) => {
+    const output = byPath.get(file);
+    if (output === undefined || output.mtimeMs !== stat.mtimeMs || output.size !== stat.size) return false;
+    return entryDigest(file, stat) === output.digest;
+  };
+}
+
+// The stamp `just storybook-styles` (scripts/build-storybook-recipe-outputs.sh) sets to
 // the START of every successful compile of the stylesheets StoryBook draws,
 // `src/build-debug-repro/frontend/styles/*.css`. It sits beside the
 // `frontend` directory, not in it, so `storybook build` does not copy it into
@@ -552,7 +743,7 @@ export function requireFreshStorybookStatic(repoRoot) {
     join(storybookDir, "dist"),
     join(repoRoot, "src/frontend/index.html"),
     // The stylesheet sources. `just storybook-build` compiles them into the
-    // build tree below before it builds (`just storybook-styles`), so a corpus
+    // build tree below before it builds (`just storybook-recipe-outputs`), so a corpus
     // older than a `.styl` file shows CSS from before that edit. The
     // components rule further down does not catch it: a `.styl` edit leaves
     // `components.js` byte-identical, so `just build-storybook-components`
@@ -565,7 +756,9 @@ export function requireFreshStorybookStatic(repoRoot) {
 
   // Neither the compile stamp nor the input record is a source of the corpus:
   // every recompile rewrites both, even one that leaves the bundle unchanged.
-  const isStamp = (path) => basename(path) === COMPONENTS_STAMP || basename(path) === INPUTS_RECORD;
+  // Nor is the recipe-output record, which every `just storybook-styles` and
+  // `just storybook-public` rewrites.
+  const isStamp = (path) => [COMPONENTS_STAMP, INPUTS_RECORD, RECIPE_OUTPUTS].includes(basename(path));
   const newer = firstNewerThan(sources, builtAt, isStamp);
   if (newer) {
     throw new Error(
