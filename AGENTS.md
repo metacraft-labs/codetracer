@@ -359,7 +359,10 @@ A `cargo nextest run` or `cargo test` (`rqt`) takes two leases: the compile runs
 first as `--no-run` under a jobserver lease, which cargo and rustc follow
 (nextest's own `-j` counts only tests, not compile jobs), then the tests run
 under a fixed-width lease that sets `NEXTEST_TEST_THREADS` and
-`RUST_TEST_THREADS` from the grant and caps an explicit `-j`. `cargo build`
+`RUST_TEST_THREADS` from the grant and caps an explicit `-j` or
+`--test-threads`. The compile is given only the command's build and filter
+options, so runner options such as `--no-fail-fast` and `--max-fail` reach the
+tests and never the `--no-run` step, which nextest would refuse. `cargo build`
 (`rqj`) takes a jobserver lease. Playwright stays at `--workers=1`; its lease
 only records the slot. The sibling
 builds `just test-gui` runs first (`just build-siblings`) take a jobserver lease

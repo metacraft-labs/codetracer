@@ -23,15 +23,17 @@
 #   * The tests take no tokens: nextest's test processes and libtest's threads run at a fixed
 #     count. Under a narrowing jobserver lease they would keep running at the old width on a
 #     narrower lease. A `run` lease does not resize, so its width holds for the whole run.
-# So `test` runs `CMD` with `--no-run` inserted (after `nextest run`, or after cargo's `test`) under
-# `runquota jobserver FLAGS`, then `CMD` under `runquota run FLAGS` (`test-serial`: `--width 1`),
-# where an in-lease step sets, from the grant (RUNQUOTA_RUN_WIDTH):
+# So `test` runs the compile phase of `CMD` (`--no-run` and only CMD's build and filter options, see
+# _rq_no_run) under `runquota jobserver FLAGS`, then `CMD` under `runquota run FLAGS`
+# (`test-serial`: `--width 1`), where an in-lease step sets, from the grant (RUNQUOTA_RUN_WIDTH):
 #   * NEXTEST_TEST_THREADS, RUST_TEST_THREADS and CARGO_BUILD_JOBS (anything the second phase still
 #     compiles), each unless the caller already set a smaller number;
-#   * an explicit -j / --test-threads after `nextest run` (which outranks the variable) capped at the
-#     grant, as the `run` adapter caps it; a smaller explicit value is kept.
-# The compile's exit status is the command's when the compile fails. A command of neither shape runs
-# as one `run` lease.
+#   * an explicit -j / --test-threads after `nextest run` (which outranks the variable), cargo
+#     test's -j, and libtest's `--test-threads` after a `cargo test ... --`, capped at the grant, as
+#     the `run` adapter caps it; a smaller explicit value is kept.
+# `test-serial` sizes the tests at 1 even under an RQ override. The compile's exit status is the
+# command's when the compile fails. A command of neither shape, or `cargo test --doc`, runs as one
+# `run` lease.
 #
 # It `exec`s either `runquota VERB FLAGS -- CMD` or plain `CMD`, so the command's standard output
 # and exit status are untouched (a caller may capture the output with `$(...)`, or test `$?`), and
@@ -106,62 +108,131 @@ _rq_cap_value() {
 	esac
 }
 
-# _rq_no_run CMD...: print CMD with `--no-run` inserted after `nextest run` or after cargo's `test`
-# subcommand, NUL-separated; print nothing when CMD is neither.
-_rq_no_run() {
+# _rq_sub CMD...: the index of CMD's test subcommand and its kind, "INDEX KIND" with KIND `nextest`
+# (`cargo [+tc] nextest run`, INDEX at `run`) or `test` (`cargo [+tc] test`); nothing for any other
+# command.
+_rq_sub() {
 	local i=1 a=("$@")
 	case "${a[0]##*/}" in cargo) ;; *) return 0 ;; esac
 	[ $# -gt 1 ] && case "${a[1]}" in +*) i=2 ;; esac
 	if [ "${a[$i]:-}" = nextest ] && [ "${a[$((i + 1))]:-}" = run ]; then
-		i=$((i + 2))
+		echo "$((i + 1)) nextest"
 	elif [ "${a[$i]:-}" = test ]; then
-		i=$((i + 1))
-	else
-		return 0
+		echo "${i} test"
 	fi
-	printf '%s\0' "${a[@]:0:$i}" --no-run "${a[@]:$i}"
 }
 
-# _test-width -- CMD...: runs inside the tests' lease. Sizes the test runner by the grant.
-_rq_test_width() {
+# _rq_no_run CMD...: print the compile phase of CMD, NUL-separated: CMD up to its test subcommand,
+# `--no-run`, and of CMD's options only those that choose WHAT is built or which tests are selected
+# (cargo's package, target, feature, profile and manifest options; nextest's filtersets). Runner
+# options are left out: nextest rejects `--no-run` with `--no-fail-fast`, `--fail-fast` and
+# `--max-fail` (exit 2, measured with nextest 0.9.114 and 0.9.143) and warns about others such as
+# `-j` and `--retries`. Positional test-name filters and everything after `--` belong to the test
+# run. An option this list does not know is left out too: whatever it changes is then compiled in
+# the tests' lease, which CARGO_BUILD_JOBS bounds. Prints nothing when CMD is neither shape, or is
+# `cargo test --doc` (doc tests compile as they run, and `--doc --no-run` exits 101).
+_rq_no_run() {
+	local sub idx kind
+	sub="$(_rq_sub "$@")"
+	[ -n "${sub}" ] || return 0
+	idx="${sub% *}"
+	kind="${sub#* }"
+	local a=("$@") out=() i n=$# pend=0 opt
+	out=("${a[@]:0:$((idx + 1))}" --no-run)
+	# Options that take a value (`--opt V`, `--opt=V`, short ones also `-oV`), and bare flags.
+	local takes=' -p --package --exclude --bin --example --test --bench -F --features --target --target-dir --manifest-path --config -Z --color --lockfile-path --artifact-dir '
+	local flags=' --workspace --all --lib --bins --examples --tests --benches --all-targets --all-features --no-default-features --release --frozen --locked --offline --ignore-rust-version --timings -v --verbose -q --quiet --keep-going '
+	if [ "${kind}" = nextest ]; then
+		takes="${takes}--cargo-profile --build-jobs -E --filterset --filter-expr --run-ignored --partition "
+		flags="${flags}--cargo-quiet --cargo-verbose --ignore-default-filter "
+	else
+		takes="${takes}--profile -j --jobs "
+		flags="${flags}-r "
+	fi
+	for ((i = idx + 1; i < n; i++)); do
+		opt="${a[$i]}"
+		if [ "${pend}" = 1 ]; then
+			out+=("${opt}")
+			pend=0
+			continue
+		fi
+		[ "${opt}" = -- ] && break
+		[ "${kind}" = test ] && [ "${opt}" = --doc ] && return 0
+		case "${opt}" in
+		--*=*) case "${takes}" in *" ${opt%%=*} "*) out+=("${opt}") ;; esac ;;
+		-[pFZEj]?*) case "${takes}" in *" ${opt:0:2} "*) out+=("${opt}") ;; esac ;;
+		-*)
+			case "${takes}" in
+			*" ${opt} "*)
+				out+=("${opt}")
+				pend=1
+				;;
+			*) case "${flags}" in *" ${opt} "*) out+=("${opt}") ;; esac ;;
+			esac
+			;;
+		esac
+	done
+	printf '%s\0' "${out[@]}"
+}
+
+# _test-width [--serial] -- CMD...: runs inside the tests' lease. Sizes the test runner by the grant,
+# or at 1 for `--serial` (test-serial), whatever the lease or an RQ override granted.
+_rq_test_width() { # <serial:0|1> CMD...
 	local w="${RUNQUOTA_RUN_WIDTH:-}"
+	if [ "$1" = 1 ]; then
+		w=1
+		export RUNQUOTA_RUN_WIDTH=1
+	fi
+	shift
 	case "${w}" in '' | *[!0-9]* | 0) exec "$@" ;; esac # no grant (RQ override without runquota): unchanged
 	_rq_cap_var NEXTEST_TEST_THREADS "${w}"
 	_rq_cap_var RUST_TEST_THREADS "${w}"
 	_rq_cap_var CARGO_BUILD_JOBS "${w}"
-	# Cap an explicit -j / --test-threads, from `nextest run` up to a `--` (what follows `--` is the
-	# test binaries' own arguments).
-	local out=() seen_run=0 done_opts=0 pend="" prev="" a
+	# Cap an explicit width: before a `--`, nextest's -j / --test-threads and cargo test's -j (its
+	# build jobs); after it, libtest's --test-threads for `cargo test` (nextest's binaries get what
+	# follows `--` as their own arguments, and nextest sets their threads itself).
+	local sub idx=-1 kind=""
+	sub="$(_rq_sub "$@")"
+	if [ -n "${sub}" ]; then
+		idx="${sub% *}"
+		kind="${sub#* }"
+	fi
+	local out=() i=0 after=0 pend="" a
 	for a in "$@"; do
 		if [ -n "${pend}" ]; then
-			out+=("$(_rq_cap_value "${a}" "${w}")")
+			a="$(_rq_cap_value "${a}" "${w}")"
 			pend=""
-			prev="${a}"
-			continue
+		elif [ -n "${kind}" ] && [ "${i}" -gt "${idx}" ]; then
+			if [ "${after}" = 0 ]; then
+				case "${a}" in
+				--) after=1 ;;
+				-j | --test-threads | --jobs) pend=1 ;;
+				-j=* | --test-threads=* | --jobs=*) a="${a%%=*}=$(_rq_cap_value "${a#*=}" "${w}")" ;;
+				-j?*) a="-j$(_rq_cap_value "${a#-j}" "${w}")" ;;
+				esac
+			elif [ "${kind}" = test ]; then
+				case "${a}" in
+				--test-threads) pend=1 ;;
+				--test-threads=*) a="--test-threads=$(_rq_cap_value "${a#*=}" "${w}")" ;;
+				esac
+			fi
 		fi
-		if [ "${seen_run}" = 1 ] && [ "${done_opts}" = 0 ]; then
-			case "${a}" in
-			--) done_opts=1 ;;
-			-j | --test-threads | --jobs) pend=1 ;;
-			-j=* | --test-threads=* | --jobs=*) a="${a%%=*}=$(_rq_cap_value "${a#*=}" "${w}")" ;;
-			-j?*) a="-j$(_rq_cap_value "${a#-j}" "${w}")" ;;
-			esac
-		fi
-		[ "${prev}" = nextest ] && [ "${a}" = run ] && seen_run=1
-		prev="${a}"
 		out+=("${a}")
+		i=$((i + 1))
 	done
 	exec "${out[@]}"
 }
 
 if [ "${1:-}" = _test-width ]; then
 	shift
+	serial=0
+	[ "${1:-}" = --serial ] && serial=1 && shift
 	[ "${1:-}" = "--" ] && shift
 	[ $# -gt 0 ] || {
 		echo "runquota-bridge.sh: missing command" >&2
 		exit 2
 	}
-	_rq_test_width "$@"
+	_rq_test_width "${serial}" "$@"
 fi
 
 if [ "${1:-}" = active ]; then
@@ -203,7 +274,8 @@ if [ "${RQ+set}" = set ]; then
 	if [ -n "${RQ}" ]; then
 		# shellcheck disable=SC2086 # the prefix is a command line on purpose
 		case "${verb}" in
-		test | test-serial) exec ${RQ} "${self}" _test-width -- "$@" ;;
+		test) exec ${RQ} "${self}" _test-width -- "$@" ;;
+		test-serial) exec ${RQ} "${self}" _test-width --serial -- "$@" ;;
 		*) exec ${RQ} "$@" ;;
 		esac
 	fi
@@ -244,6 +316,8 @@ if _rq_verb_available run; then
 		done
 		run_flags+=(--width 1)
 	fi
-	exec runquota run ${run_flags[@]+"${run_flags[@]}"} --adapter none -- "${self}" _test-width -- "$@"
+	serial=()
+	[ "${verb}" = test-serial ] && serial=(--serial)
+	exec runquota run ${run_flags[@]+"${run_flags[@]}"} --adapter none -- "${self}" _test-width ${serial[@]+"${serial[@]}"} -- "$@"
 fi
 exec "$@"

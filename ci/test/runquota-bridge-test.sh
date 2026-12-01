@@ -173,6 +173,18 @@ args = sys.argv[1:]
 kind = "nextest" if args[:1] == ["nextest"] else (args[0] if args else "")
 no_run = "--no-run" in args
 SLEEP = os.environ["RQB_SLEEP"]          # no default: a session that lost it fails
+# What the real tools refuse (measured with nextest 0.9.114 and 0.9.143, cargo 1.96):
+# nextest exits 2 for --no-run with a runner option, cargo exits 101 for `test --doc --no-run`.
+RUNNER_ONLY = ("--no-fail-fast", "--nff", "--fail-fast", "--ff", "--max-fail", "--retries",
+               "-j", "--test-threads", "--profile", "--no-tests", "--message-format")
+if no_run and kind == "nextest":
+    bad = [a for a in args if a.split("=", 1)[0] in RUNNER_ONLY]
+    if bad:
+        sys.stderr.write("error: the argument '--no-run' cannot be used with %r\n" % bad[0])
+        sys.exit(2)
+if no_run and kind == "test" and "--doc" in args:
+    sys.stderr.write("error: can't skip running doc tests with --no-run\n")
+    sys.exit(101)
 
 def hold(n):                             # n jobs at once, each one `sleep $RQB_SLEEP`
     procs = [subprocess.Popen(["sleep", SLEEP]) for _ in range(n)]
@@ -476,14 +488,61 @@ case "${out}" in
 "tests-ran w="[1-3]" t="[1-3]) pass "test: \$(...) captures only the tests' output, run under a lease with RUST_TEST_THREADS from it (${out})" ;;
 *) fail "test: captured [${out}]" ;;
 esac
-# shellcheck disable=SC2016 # expanded by the stand-in, not here
-out="$(RQ='env RUNQUOTA_RUN_WIDTH=2' "${B}" test -- sh -c 'echo "$NEXTEST_TEST_THREADS $RUST_TEST_THREADS $CARGO_BUILD_JOBS $*"' sh nextest run -j 8 --test-threads=9 -- -j 7)"
-assert_eq "test: the grant caps -j / --test-threads after nextest run, not after --, and sets the thread variables" \
-	"2 2 2 nextest run -j 2 --test-threads=2 -- -j 7" "${out}"
-# shellcheck disable=SC2016 # expanded by the stand-in, not here
-out="$(RQ='env RUNQUOTA_RUN_WIDTH=4' NEXTEST_TEST_THREADS=1 "${B}" test -- sh -c 'echo "$NEXTEST_TEST_THREADS $*"' sh nextest run -j 3)"
-assert_eq "test: a smaller value the caller chose is kept" "1 nextest run -j 3" "${out}"
 "${B}" active test; assert_eq "the real runquota is reported active (test)" 0 "$?"
+
+# The compile phase gets only build and filter options. A stand-in that records each phase's
+# arguments and, like the real nextest, refuses --no-run with a runner option (exit 2).
+mkdir -p "${S}/argc"
+cat >"${S}/argc/cargo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${RQB_PHASES:?}"
+case " $* " in
+*" --no-run "*)
+	for a in "$@"; do
+		case "${a%%=*}" in --no-fail-fast | --nff | --fail-fast | --ff | --max-fail | --retries | -j | --test-threads) exit 2 ;; esac
+	done
+	case " $* " in *" test "*" --doc "*) exit 101 ;; esac
+	;;
+*) echo "tests w=${RUNQUOTA_RUN_WIDTH:-} nt=${NEXTEST_TEST_THREADS:-} rt=${RUST_TEST_THREADS:-} args=$*" ;;
+esac
+EOF
+chmod +x "${S}/argc/cargo"
+phases() { # <cmd...> : run CMD through the bridge's test verb; prints "rc | compile phase | test phase output"
+	: >"${S}/phases"
+	local o rc
+	o="$(PATH="${S}/argc:${PATH}" RQB_PHASES="${S}/phases" "${B}" "$@" 2>/dev/null)"
+	rc=$?
+	printf '%s | %s | %s' "${rc}" "$(grep -e '--no-run' "${S}/phases" || true)" "${o}"
+}
+out="$(phases test -- cargo nextest run --release --no-fail-fast --max-fail 3 -j 8 --retries 2 -p ct --bin replay-server -E 'test(x)' --run-ignored=all name_filter -- --nocapture)"
+case "${out}" in
+"0 | nextest run --no-run --release -p ct --bin replay-server -E test(x) --run-ignored=all | tests w="[1-3]" nt="[1-3]" "*"args=nextest run --release --no-fail-fast --max-fail 3 -j "[1-3]" --retries 2 -p ct --bin replay-server -E test(x) --run-ignored=all name_filter -- --nocapture")
+	pass "test: --no-fail-fast, --max-fail, -j and --retries stay out of the compile and reach the tests (-j capped)" ;;
+*) fail "test: runner options: [${out}]" ;;
+esac
+out="$(phases test -- cargo test --doc -p ct)"
+case "${out}" in
+"0 |  | tests w="[1-3]*"args=test --doc -p ct") pass "test: cargo test --doc skips the --no-run phase and runs under one lease" ;;
+*) fail "test: cargo test --doc: [${out}]" ;;
+esac
+out="$(RQ='env RUNQUOTA_RUN_WIDTH=2' phases test -- cargo nextest run -j 8 --test-threads=9 -- -j 7)"
+assert_eq "test: the grant caps -j / --test-threads after nextest run, not after --, and sets the thread variables" \
+	"0 |  | tests w=2 nt=2 rt=2 args=nextest run -j 2 --test-threads=2 -- -j 7" "${out}"
+out="$(RQ='env RUNQUOTA_RUN_WIDTH=4' NEXTEST_TEST_THREADS=1 phases test -- cargo nextest run -j 3)"
+assert_eq "test: a smaller value the caller chose is kept" "0 |  | tests w=4 nt=1 rt=4 args=nextest run -j 3" "${out}"
+out="$(RQ='env RUNQUOTA_RUN_WIDTH=2' phases test -- cargo test -j 9 --release name -- --test-threads=9 --nocapture)"
+assert_eq "test: cargo test's -j and libtest's --test-threads after -- are capped at the grant" \
+	"0 |  | tests w=2 nt=2 rt=2 args=test -j 2 --release name -- --test-threads=2 --nocapture" "${out}"
+out="$(RQ='env RUNQUOTA_RUN_WIDTH=2' phases test -- cargo test -- --test-threads 9)"
+assert_eq "test: ... and in its two-word form" "0 |  | tests w=2 nt=2 rt=2 args=test -- --test-threads 2" "${out}"
+out="$(RQ='env RUNQUOTA_RUN_WIDTH=4' phases test-serial -- cargo nextest run --profile single -j 4)"
+assert_eq "test-serial: the tests run at width 1 even under an RQ override" \
+	"0 |  | tests w=1 nt=1 rt=1 args=nextest run --profile single -j 1" "${out}"
+out="$(phases test-serial -- cargo nextest run --profile single)"
+case "${out}" in
+"0 | nextest run --no-run | tests w=1 nt=1 rt=1 args=nextest run --profile single") pass "test-serial: the tests' lease is width 1 under the real runquota" ;;
+*) fail "test-serial under the real runquota: [${out}]" ;;
+esac
 
 # `just test-gui` also builds the sibling recorders and backends first (its
 # `build-siblings` prerequisite), and those builds are the heavier half of it.
