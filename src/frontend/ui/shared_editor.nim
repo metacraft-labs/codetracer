@@ -2165,7 +2165,7 @@ const DesktopMonarchDefinitions =
     ## `ci/test/monarch-languages-fresh.sh`.
 var desktopLanguagesAdded = false
 
-proc lexerForLanguage(path, language: string): LexerId =
+proc lexerForLanguage*(path, language: string): LexerId =
   # Nim, which the terminal colours with its grammar, is coloured here with
   # the desktop's own Monarch definition (`languages/nimLanguage.js`), as
   # Monaco colours it.
@@ -2190,6 +2190,35 @@ proc lexerForLanguage(path, language: string): LexerId =
       of "yaml": "yaml"
       of "nim": "nim"
       else: language))
+
+
+proc monacoTokenize*(text, language: string): JsObject =
+  ## Monaco's `monaco.editor.tokenize(text, languageId)`, answered by the
+  ## tokenizer the shared editor colours with: per line, its tokens as
+  ## `{offset, type, language}`, offsets in UTF-16 code units, the state
+  ## carried from line to line, and none for an empty line, as Monaco gives
+  ## them. `nil` for a language the shared editor does not colour, which the
+  ## caller leaves to Monaco.
+  let lexer = lexerForLanguage("", language)
+  if lexer == lxNone: return nil
+  result = jsArray()
+  var context = ""
+  for line in text.splitLines:
+    let tokens = jsArray()
+    for t in monacoLineTokens(lexer, line, context):
+      if line.len == 0: break
+      let tok = jsNew()
+      tok["offset"] = monacoColumnOf(line, min(t.start, line.len)) - 1
+      tok["type"] = cstring(t.tokenType)
+      tok["language"] = cstring(language)
+      tokens.jsPush(tok)
+    if line.len > 0 and jsLen(tokens) == 0:
+      let tok = jsNew()
+      tok["offset"] = 0
+      tok["type"] = cstring""
+      tok["language"] = cstring(language)
+      tokens.jsPush(tok)
+    result.jsPush(tokens)
 
 proc styleBox(e: JsObject; css: openArray[(string, string)]) =
   for (k, v) in css: e.setStyle(cstring(k), cstring(v))
