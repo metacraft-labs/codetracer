@@ -209,6 +209,15 @@ type
       ## kind of thing.
     resolution*: EditingResolutionKind
     timedOut*: bool
+    productOperation*: string
+      ## The key resolved, through the document's own keymap, to an operation
+      ## of the PRODUCT rather than of the editing vocabulary: a namespaced
+      ## name from `operation_catalogue` (`editor.scroll-line-up` on Ctrl+Up,
+      ## `editor.toggle-breakpoint` on F9, `find.open` on Ctrl+F), with its
+      ## argument when it has one (`layout.focus-pane(editor)`). The document
+      ## does not perform it: `outcome` is `eoIgnored`, the state is
+      ## untouched, and the caller runs it the way it runs a router's answer.
+      ## Empty for every other key.
 
 const
   DefaultViewportRows* = 20
@@ -531,13 +540,26 @@ proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
     return KeyApplication(outcome: eoIgnored, operations: @[],
                           resolution: erNothing, timedOut: false)
   let docBefore = d.state.doc
-  let step =
-    if d.imported.isNil:
-      editing_keymap.applyKey(d.state, keymapOf(d.model).keymap, scope,
-                              key, d.keySettings, nowMs, d.viewportRows)
-    else:
-      editing_keymap.applyKey(d.state, d.imported.keymap, scope,
-                              key, d.keySettings, nowMs, d.viewportRows)
+  let km = if d.imported.isNil: keymapOf(d.model).keymap
+           else: d.imported.keymap
+  # A base's editor table carries the PRODUCT's editor rows too (Ctrl+Up
+  # scrolls the pane, F9 toggles a breakpoint, Ctrl+F opens find). Those
+  # name catalogued operations the vocabulary does not have; executing one
+  # here raised `OperationError` out of the key handler of every front end
+  # that sends a key straight to the document. They are handed back.
+  let res = resolveKey(d.state, km, scope, key, nowMs)
+  if res.kind == erOperation and '.' in res.operation:
+    d.state.pending = res.pending
+    let full = if res.argument.len > 0:
+                 res.operation & "(" & res.argument & ")"
+               else: res.operation
+    return KeyApplication(outcome: eoIgnored, operations: @[],
+                          resolution: erNothing, timedOut: res.timedOut,
+                          productOperation: full)
+  let (next, ops) = applyResolution(d.state, res, d.keySettings, nowMs,
+                                    d.viewportRows)
+  let step = KeyStep(state: next, operations: ops, kind: res.kind,
+                     timedOut: res.timedOut)
   d.state = step.state
   d.drainJournal()
   let outcome =
