@@ -1301,11 +1301,11 @@
     "codetracer-native-backend": {
       "flake": false,
       "locked": {
-        "lastModified": 1796095163,
-        "narHash": "sha256-XUaeWxnTDdy3oE3knlb/jdYL2eySrDjv+C6CQ/ldZPk=",
+        "lastModified": 1796227557,
+        "narHash": "sha256-aXlFNfp0aCLAQYMa63QbKEu8j2iVdSHRZfVGxA8ai40=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-backend",
-        "rev": "70b217a64f7b35eeea69fd16a2ffedfa1775b4a8",
+        "rev": "f77457eb1817368829f8750dd46500dadfda5ad2",
         "type": "github"
       },
       "original": {
@@ -1318,11 +1318,11 @@
     "codetracer-native-recorder": {
       "flake": false,
       "locked": {
-        "lastModified": 1796000150,
-        "narHash": "sha256-qbLc3eyPTDGTwlaQlolgjA334RtPUTfYwRJBVOfWm6g=",
+        "lastModified": 1796227165,
+        "narHash": "sha256-bcJTwnpo8UaFVAE6KhrBxVltUfhRCqtM/+/HddHPV5o=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-recorder",
-        "rev": "2c6ad94504ce21ece06c1fdb5c57c0040f726561",
+        "rev": "d53a6c7c0e3b9fc8d9c3dde73738b6c6fec1eedd",
         "type": "github"
       },
       "original": {
