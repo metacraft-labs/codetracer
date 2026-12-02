@@ -54,6 +54,10 @@
 //                the control's own background that it reads as none (below
 //                2:1; an inert control needs only to show a mark), measured
 //                on the rendered pixels.
+//   pie-ink      A progress pie of a session list row under the pointer
+//                whose ink falls below the 3.3:1 ink floor against the
+//                fill the hovered row is drawn on (`probeHoveredPies`),
+//                measured on the browser's computed colours.
 //   name-cut     A variable's name (`.value-name`, the Variables pane, the
 //                Scratchpad, a value popup) drawn cut, with no ellipsis: the
 //                name is a fixed part of the row and the value is what gives
@@ -125,6 +129,7 @@ export const MESSAGE_WORDING = {
 // existed can be told from one judged under it.
 export const JUDGE_RULES = [
   "placeholder", "empty", "error", "type-size", "missing-glyph", "icon-ink", "name-cut", "cut-edge",
+  "pie-ink",
 ];
 export const MISSING_TEXT = "No structure story registered";
 export const MISSING_CLASS = "ct-storybook-missing";
@@ -287,7 +292,12 @@ function inspectStory({ statePatterns, stateText, messageWording, missingText, m
     if (input.value.trim()) contentText += input.value.trim() + " ";
     else if (input.placeholder?.trim()) chromeText += input.placeholder.trim() + " ";
   }
-  const media = [...content.querySelectorAll("img,svg,canvas,video")].filter((m) => {
+  // An element that says it is an image (`role="img"`) is one: a progress
+  // pie draws its ring with an inset shadow and its wedge with a gradient,
+  // so it paints neither a background colour nor a border, and an unknown
+  // pie holds its dot -- a rail of pies (a collapsed session list) is
+  // nothing else.
+  const media = [...content.querySelectorAll('img,svg,canvas,video,[role="img"]')].filter((m) => {
     const box = m.getBoundingClientRect();
     return visible(m) && box.width >= 8 && box.height >= 8;
   });
@@ -719,6 +729,14 @@ export function judge(story, observed) {
       add("icon-ink", `the caption bar's ${icon.name} control paints its mark at ${icon.contrast.toFixed(2)}:1 against its background, below ${ICON_MIN_CONTRAST}:1`);
     }
   }
+  for (const h of page.hoveredPies ?? []) {
+    if (h.problem === "none-hovered") {
+      add("pie-ink", `the session list has ${h.rows} row(s) off the active one, and none was measured under the pointer`);
+    } else {
+      add("pie-ink", `a hovered session list row's ${h.role} pie paints ${h.ink} at ${h.ratio.toFixed(2)}:1 on its hover fill ${h.fill}, below the ${PIE_INK_FLOOR}:1 ink floor` +
+        (h.hovered ? "" : " (the row did not take the pointer)"));
+    }
+  }
   for (const n of page.cutNames ?? []) {
     add("name-cut", `the variable name "${n.text}" is cut to ${n.shown} of its ${n.full}px with no ellipsis`);
   }
@@ -900,6 +918,80 @@ export async function inspectRenderedStory(page, story, observed) {
   });
   await measureIconInk(page, observed);
   return observed.page;
+}
+
+// The least contrast of a progress pie's ink against the fill drawn under
+// it (the palette's `PieInkFloor`, CodeTracer's design floor; a ring-only
+// pie's 3:1 is WCAG 2.2 SC 1.4.11,
+// https://www.w3.org/TR/WCAG22/#non-text-contrast).
+export const PIE_INK_FLOOR = 3.3;
+
+// probeHoveredPies(page) -> problems (verdict `pie-ink`). Each row of a
+// session list other than the active one (which keeps its own fill when
+// hovered) is hovered in turn with the real mouse: the browser then fills
+// it with the hover surface (`.ah-session-row:hover`), and its pie's ink
+// (`--ah-pie-wedge`, as the generated sheet sets it for a hovered row) must
+// hold the ink floor against the fill computed under the pie then: the
+// first opaque background from the pie's holder up. The contrast is WCAG
+// 2.2's (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio). A list with
+// such rows of which none could be measured fails (`none-hovered`), so the
+// probe cannot pass by checking nothing. It moves the pointer, so only the
+// render check runs it, after its screenshot; it moves it away again.
+export async function probeHoveredPies(page) {
+  const problems = [];
+  const rows = await page.$$(".ah-session-list .ah-session-row:not(.ah-session-row-active)");
+  let measured = 0;
+  for (const row of rows) {
+    if (!(await row.isVisible())) continue;
+    if (!(await row.$(":scope > .ah-line-pie > .ah-pie"))) continue;
+    // A row the pointer cannot reach (covered, or clipped by its list) is
+    // not measured; the floor below still needs one that is.
+    try {
+      await row.hover({ timeout: 5000 });
+    } catch {
+      continue;
+    }
+    const m = await row.evaluate(async (el) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const pie = el.querySelector(":scope > .ah-line-pie > .ah-pie");
+      const rgb = (v) => {
+        const s = String(v).trim();
+        let h = /^#([0-9a-f]{6})$/i.exec(s);
+        if (h) return [0, 2, 4].map((i) => parseInt(h[1].slice(i, i + 2), 16)).concat(1);
+        h = /^rgba?\(([^)]*)\)$/.exec(s);
+        if (!h) return null;
+        const parts = h[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+        return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
+      };
+      const lum = (c) => {
+        const lin = c.slice(0, 3).map((v) => {
+          const x = v / 255;
+          return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      let fill = null;
+      for (let n = pie.parentElement; n && !fill; n = n.parentElement) {
+        const c = rgb(getComputedStyle(n).backgroundColor);
+        if (c && c[3] >= 0.999) fill = c;
+      }
+      const ink = rgb(getComputedStyle(pie).getPropertyValue("--ah-pie-wedge"));
+      if (!fill || !ink) return null;
+      const [a, b] = [lum(ink), lum(fill)];
+      const hex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+      return {
+        role: pie.getAttribute("data-ah-pie-role") ?? "",
+        ink: hex(ink), fill: hex(fill), hovered: el.matches(":hover"),
+        ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+      };
+    });
+    if (!m) continue;
+    measured += 1;
+    if (m.ratio < PIE_INK_FLOOR || !m.hovered) problems.push({ problem: "under-floor", ...m });
+  }
+  await page.mouse.move(0, 0);
+  if (rows.length > 0 && measured === 0) problems.push({ problem: "none-hovered", rows: rows.length });
+  return problems;
 }
 
 // probeCutTexts(page) -> problems, in the shape of `inspectStory`'s

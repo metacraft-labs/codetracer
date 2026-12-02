@@ -178,6 +178,17 @@ suite "CTF-P1b: the GPUI captures lay the stories out as the web does":
            " popup header pies read off the frames"
       check lines > 0
       if family == "initiative-tabs-popup": check headers > 0
+    # The session list's pies (CTF-P1d): its rows' (the collapsed rail's
+    # too) and its initiative nodes'.
+    var listRows, listNodes = 0
+    for j in judgements:
+      if j.id.startsWith(ViewPrefix & "session-list-"):
+        listRows += j.listRowPies
+        listNodes += j.listNodePies
+    echo "  session-list: ", listRows, " row pies and ", listNodes,
+         " initiative node pies read off the frames"
+    check listRows > 0
+    check listNodes > 0
 
 suite "CTF-P2b: a static timeline story's list cuts no line at its top edge":
   # The session activity timeline's static stories open with the list at its

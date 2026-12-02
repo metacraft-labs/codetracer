@@ -62,9 +62,11 @@ from ../../../frontend/viewmodel/views/agent_harbor_words import danglesBeforeEl
 from ../../../frontend/viewmodel/views/agent_harbor_palette import AhPalette, ahPalette,
   DesignMode, PieGround, PieRole, pieGroundColour, pieInks, inkContrast, PieInkFloor,
   PieRingFloor, PieTabPx, PieLinePx
-# A dropdown item's padding, where its pie starts: the GPUI view's own
-# constant, so the judge reads the pie where the view draws it.
-from ../../../frontend/gpui/agent_harbor/ah_session_views import MenuItemPadPx
+# A dropdown item's padding, where its pie starts, a session list row's
+# inset and the collapsed rail's width: the GPUI views' own constants, so the
+# judge reads each pie where the view draws it.
+from ../../../frontend/gpui/agent_harbor/ah_session_views import MenuItemPadPx, RailPx
+from ../../../frontend/gpui/agent_harbor/ah_theme import InsetPx
 import ./ctf_held_expectation
 
 export layout_questions, codetracer_stories, emit_storybook_stories, ctf_held_expectation
@@ -183,11 +185,13 @@ type
       ## GPUI's capture says it folded the launch form at the sidebar
       ## size, and the fold is not the accepted one (`launchFoldOf`).
     vInk = "ink"
-      ## A `+N` chip's, a dropdown item's, a session line's or the
-      ## initiative popup header's pie, read off the frame, is not drawn in
-      ## the inks of the fill the frame shows under it (`chipPieInkProblems`,
-      ## `menuPieInkProblems`, `linePieInkProblems`, `popupPieInkProblems`),
-      ## or an item, a line or the header draws no pie.
+      ## A `+N` chip's, a dropdown item's, a session line's, the
+      ## initiative popup header's, a session list row's or a session list
+      ## initiative node's pie, read off the frame, is not drawn in the inks
+      ## of the fill the frame shows under it (`chipPieInkProblems`,
+      ## `menuPieInkProblems`, `linePieInkProblems`, `popupPieInkProblems`,
+      ## `listRowPieInkProblems`), or an item, a line, a row or a header
+      ## draws no pie.
 
   RegionDelta* = object
     name*: string
@@ -214,11 +218,13 @@ type
     foldExempt*: seq[string]
       ## The regions the fold left out of the comparison, each with why
       ## (`foldedWebRegions`).
-    chipPies*, menuPies*, linePies*, popupPies*: int
-      ## How many `+N` chip pies, dropdown item pies, session line pies and
-      ## popup header pies the judge read off the frame (`compareChipPies`,
-      ## `compareMenuPies`, `compareLinePies`): the suites' floors, so a run
-      ## whose pies went away cannot pass by measuring none.
+    chipPies*, menuPies*, linePies*, popupPies*, listRowPies*, listNodePies*: int
+      ## How many `+N` chip pies, dropdown item pies, session line pies,
+      ## popup header pies, session list row pies and session list
+      ## initiative node pies the judge read off the frame
+      ## (`compareChipPies`, `compareMenuPies`, `compareLinePies`,
+      ## `compareListPies`): the suites' floors, so a run whose pies went
+      ## away cannot pass by measuring none.
 
 # ---------------------------------------------------------------------------
 # Reading the captures
@@ -1104,6 +1110,14 @@ const
     ## 8px past it.
   PopupPieRegion* = "popup-pie"
     ## The initiative popup's header pie, the region of the pie itself.
+  ListRowRegions* = ["session-row-first", "session-row-last", "active-row"]
+    ## The session list's rows whose pie is read off the frame (the
+    ## collapsed rail's rows among them). A row starts with its pie,
+    ## `InsetPx` in, centred on its title's first 20px line; a rail row
+    ## (`RailPx` wide) centres its pie.
+  ListNodePieRegion* = "list-node-pie"
+    ## The first initiative node's pie in the session list, the region of
+    ## the pie itself.
   LinePieGapPx* = 8
     ## The gap between a line's pie and its title (`column-gap: 0.5rem`;
     ## GPUI's `drawSessionLine`): the line's fill is read in it.
@@ -1244,15 +1258,46 @@ proc linePieInkProblems*(frame: Frame; line: Rect; theme: string; what: string;
 
 proc popupPieInkProblems*(frame: Frame; pie: Rect; theme: string; what: string;
                           measured: var int): seq[string] =
-  ## The initiative popup's header pie as the frame shows it (CTF-P1d): the
-  ## region is the pie itself; the fill is the popup's pixel 4px left of it,
-  ## in the popup's padding, half way down. Held by `pieInkRuleProblems`.
+  ## A pie whose region is the pie itself, as the frame shows it (CTF-P1d):
+  ## the initiative popup's header pie, and a session list initiative
+  ## node's. The fill is the pixel 4px left of it (the popup's padding; the
+  ## node's gap after its fold control), half way down. Held by
+  ## `pieInkRuleProblems`.
   let x = int(floor(pie.x))
   let (fx, fy) = (x - 4, int(floor(pie.y + pie.h / 2)))
   if fx < 0 or fy < 0 or fx >= frame.width or fy >= frame.height: return
   let fill = hexOf(frame, fx, fy)
   let read = readPie(frame, x - 1, int(floor(pie.y)) - 1, x + PieLinePx + 1,
                      int(ceil(pie.y + pie.h)) + 1, fill)
+  if not read.found:
+    return @[what & " draws no pie on its fill " & fill]
+  inc measured
+  pieInkRuleProblems(read, fill, theme, what, PieLinePx)
+
+proc listRowPieInkProblems*(frame: Frame; row: Rect; theme: string; what: string;
+                            measured: var int): seq[string] =
+  ## A session list row's pie as the frame shows it (CTF-P1d), against the
+  ## fill the frame shows under the row. A row of the list: the pie is the
+  ## box of the pixels that differ from the fill in the row's columns from
+  ## `InsetPx` to `InsetPx + PieLinePx` and a pixel either side, clear of the
+  ## in-focus bar at its left edge; the fill is the row's pixel in the gap
+  ## between the pie and the title, 4px past the pie, on the pie's middle
+  ## row (10px into the row's 20px first line, past its 5px padding). A rail
+  ## row (`RailPx` wide or less): the pie is centred, read between 6px in
+  ## from either edge, and the fill is the row's pixel 4px in from its left
+  ## edge, half way down. Every row draws one, `PieLinePx` across, held by
+  ## `pieInkRuleProblems`.
+  let x = int(floor(row.x))
+  let y = int(floor(row.y))
+  let rail = row.w <= float(RailPx) + 1.0
+  let (fx, fy) = if rail: (x + 4, int(floor(row.y + row.h / 2)))
+                 else: (x + InsetPx + PieLinePx + 4, y + 5 + 10)
+  if fx < 0 or fy < 0 or fx >= frame.width or fy >= frame.height: return
+  let fill = hexOf(frame, fx, fy)
+  let read = if rail: readPie(frame, x + 6, y, int(ceil(row.x + row.w)) - 6,
+                              int(ceil(row.y + row.h)), fill)
+             else: readPie(frame, x + InsetPx - 1, y, x + InsetPx + PieLinePx + 1,
+                           int(ceil(row.y + row.h)), fill)
   if not read.found:
     return @[what & " draws no pie on its fill " & fill]
   inc measured
@@ -1280,6 +1325,21 @@ proc compareLinePies(gpuiDoc: JsonNode; gpui: RegionSet; frame: Frame;
   if PopupPieRegion in gpui:
     for problem in popupPieInkProblems(frame, gpui[PopupPieRegion], theme,
                                        "region " & PopupPieRegion, judgement.popupPies):
+      if judgement.verdict == vPass: judgement.verdict = vInk
+      judgement.problems.add problem
+
+proc compareListPies(gpuiDoc: JsonNode; gpui: RegionSet; frame: Frame;
+                     judgement: var CaptureJudgement) =
+  let theme = gpuiDoc{"theme"}.getStr
+  for name in ListRowRegions:
+    if name notin gpui: continue
+    for problem in listRowPieInkProblems(frame, gpui[name], theme, "region " & name,
+                                         judgement.listRowPies):
+      if judgement.verdict == vPass: judgement.verdict = vInk
+      judgement.problems.add problem
+  if ListNodePieRegion in gpui:
+    for problem in popupPieInkProblems(frame, gpui[ListNodePieRegion], theme,
+                                       "region " & ListNodePieRegion, judgement.listNodePies):
       if judgement.verdict == vPass: judgement.verdict = vInk
       judgement.problems.add problem
 
@@ -1381,6 +1441,7 @@ proc judgeCapture*(id: string; dir: string; webCapture: JsonNode;
   compareChipPies(gpuiDoc, gpui, frame, result)
   compareMenuPies(gpuiDoc, gpui, frame, result)
   compareLinePies(gpuiDoc, gpui, frame, result)
+  compareListPies(gpuiDoc, gpui, frame, result)
   for problem in drawnCutProblems(gpuiDoc):
     if result.verdict == vPass: result.verdict = vCut
     result.problems.add problem

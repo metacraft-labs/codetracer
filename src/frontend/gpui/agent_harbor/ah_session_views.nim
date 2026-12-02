@@ -2,7 +2,7 @@
 ## Agent Harbor sessions as CodeTracer's session tabs, over
 ## `SessionTabStripVM` (nim-agents-isonim-viewmodels): the strip in the
 ## caption bar, on one line or several, and the same tabs as a list, in the
-## sidebar (collapsible to a rail of marks) or docked as a panel.
+## sidebar (collapsible to a rail of progress pies) or docked as a panel.
 ##
 ## The web prototype is `viewmodel/views/isonim_agent_harbor_session_tabs_view.nim`
 ## (styled by `agent_harbor.styl` and `session_tabs.styl`); this module draws
@@ -24,7 +24,7 @@ import ../../../common/pointer_shape
 import isonim/core/[signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/session_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import
-  tabLabelOf, countsText, metaOf, AgentHarborTabsLoadingText,
+  tabLabelOf, countsText, metaOf, groupTooltip, AgentHarborTabsLoadingText,
   AgentHarborTabsErrorText, AgentHarborTabsEmptyText, HiddenSummary, HiddenSeverity,
   hiddenSessions, chipTitle, chipPie, countsFloor
 
@@ -545,7 +545,12 @@ proc mountSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;
 
 proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                  tab: SessionItem; collapsed, columns: bool; widthPx = 0): GpuiElement =
+  ## One session of the list: its progress pie (`SessionItem.pie`,
+  ## `PieLinePx` across, in the inks of the fill drawn under the row:
+  ## `sessionRowPieGround`), then its title, status word, meta, detail and
+  ## age; on the collapsed rail, the pie alone.
   let id = tab.id
+  let ground = p.pieGroundColour(sessionRowPieGround(tab.active))
   result = r.box(pairs = [("gap", "8px"), ("padding-top", "5px"),
                           ("padding-bottom", "5px"), ("padding-left", $InsetPx & "px"),
                           ("padding-right", $InsetPx & "px"), ("items", "start"),
@@ -554,7 +559,7 @@ proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   # (`.ah-session-row-active`). The focused initiative's rows: a 2px bar in
   # the action role down the left edge (`.ah-session-row.ah-tab-in-focus`),
   # never a fill.
-  if tab.active: r.setStyle(result, "background", p.activeRow)
+  if tab.active: r.setStyle(result, "background", ground)
   r.setStyle(result, "position", "relative")
   if vm.isInFocus(tab) and not collapsed:
     r.appendChild(result, r.insetBar(p.borderAction, 2))
@@ -565,15 +570,17 @@ proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   r.tag(result, "tooltip", tab.tooltip)
   r.addEventListener(result, "click", proc() = discard vm.activate(id))
   if collapsed:
-    # A rail row (`.ah-session-row-rail`): the mark alone, 8px above and
-    # below it -- 24px.
+    # A rail row (`.ah-session-row-rail`): the pie alone, 8px above and
+    # below it -- 28px.
     r.styles(result, [("justify", "center"), ("padding-top", "8px"),
                       ("padding-bottom", "8px")])
-    r.appendChild(result, r.mark(p.markOf(tab.attention)))
+    r.appendChild(result, r.drawPie(p, tab.pie, ground, PieLinePx))
     return
-  let markHolder = r.box(pairs = [("height", "20px"), ("items", "center")])
-  r.appendChild(markHolder, r.mark(p.markOf(tab.attention)))
-  r.appendChild(result, markHolder)
+  # The pie centred on the title's first line (20px), as the web's
+  # `margin-top: 0.25rem`.
+  let pieHolder = r.box(pairs = [("height", "20px"), ("items", "center")])
+  r.appendChild(pieHolder, r.drawPie(p, tab.pie, ground, PieLinePx))
+  r.appendChild(result, pieHolder)
   let detail = if tab.failureText.len > 0: tab.failureText
                elif tab.activity.len > 0: tab.activity[0].lineText
                else: ""
@@ -611,11 +618,11 @@ proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   r.tag(age, "age", tab.ageLabel)
   if columns:
     # Docked along the bottom of a wide window, a grid (`.ah-session-list-
-    # docked .ah-session-row`): the mark, the title, the status and its meta,
+    # docked .ah-session-row`): the pie, the title, the status and its meta,
     # then the age at the end of a 4rem column, 8px apart -- title and meta
     # columns sharing what is left equally -- and the activity under the
     # title, with no gap: 5px, two 16px lines, 5px.
-    let column = max(0, (widthPx - 2 * InsetPx - MarkPx - DockedAgePx - 3 * 8) div 2)
+    let column = max(0, (widthPx - 2 * InsetPx - PieLinePx - DockedAgePx - 3 * 8) div 2)
     let main = r.box(column = true, pairs = [("width", $column & "px"),
                                              ("flex-shrink", "0"), ("min-width", "0px")])
     r.appendChild(main, title)
@@ -643,15 +650,15 @@ type
     ## counts' least and most.
     titleMin*, countsMin*, countsMax*: int
 
-proc groupHeaderWidths*(widthPx: int; counts, progress: string;
-                        marked: bool): GroupHeaderWidths =
+proc groupHeaderWidths*(widthPx: int; counts: string;
+                        pied: bool): GroupHeaderWidths =
   ## The limits `drawGroupHeader` gives a node `widthPx` wide. The counts
   ## take at most half the line. Their least is their floor (CTF-P1c D7):
   ## the first count's number and its "…" (`countsFloor`, `1…`), its box a
   ## pixel wider than its words, since GPUI keeps a glyph only while the
   ## glyphs and the "…" sum to less than the box
   ## (`LineWrapper::should_truncate_line`). The title's least is half the
-  ## line or what the line leaves it beside the fold, the mark, `n/m`, the
+  ## line or what the line leaves it beside the fold, the pie (`pied`), the
   ## counts' floor and the 8px gaps, whichever is less: the title gives way
   ## before the counts go below their floor.
   let lineW = widthPx - 2 * InsetPx
@@ -659,11 +666,8 @@ proc groupHeaderWidths*(widthPx: int; counts, progress: string;
                     textPx(counts, CaptionPx)) + 1
   var others = 12 + floorPx       # the fold's 12px and the counts' floor
   var parts = 3                   # fold, title, counts
-  if marked:
-    others += MarkPx
-    inc parts
-  if progress.len > 0:
-    others += textPx(progress, CaptionPx, tabular = true)
+  if pied:
+    others += PieLinePx
     inc parts
   others += 8 * (parts - 1)
   GroupHeaderWidths(titleMin: max(0, min(lineW div 2, lineW - others)),
@@ -671,9 +675,15 @@ proc groupHeaderWidths*(widthPx: int; counts, progress: string;
 
 proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                      group: SessionTabGroup; widthPx: int): GpuiElement =
-  ## An initiative's node of the tree: fold control, state mark, name,
-  ## `n/m` milestones and its sessions' counts.
+  ## An initiative's node of the tree: fold control, the initiative's
+  ## progress pie (`SessionTabGroup.pie`, in the inks of the fill drawn
+  ## under the node: `sessionGroupPieGround`), name and its sessions'
+  ## counts. Its milestones are the pie's words, in its accessible name and
+  ## the node's tooltip (`groupTooltip`), not on the line. The node of the
+  ## sessions launched for no initiative has no pie.
   let planId = group.planId
+  let focused = planId.len > 0 and planId == vm.focusedPlan.val
+  let ground = p.pieGroundColour(p.sessionGroupPieGround(focused))
   # `.ah-session-group-header`: 6px above, 4px below a 24px line, over a
   # hairline.
   result = r.box(pairs = [("gap", "8px"), ("items", "center"), ("height", "35px"),
@@ -682,9 +692,11 @@ proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                           ("padding-right", $InsetPx & "px"),
                           ("cursor", cursorOf(hkControl)), ("flex-shrink", "0")])
   r.rule(result, p.borderSecondary)
-  if planId.len > 0 and planId == vm.focusedPlan.val:
-    r.setStyle(result, "background", p.tertiary)
+  # The focused initiative's node on the tertiary surface; its pie takes
+  # that fill's inks.
+  if focused: r.setStyle(result, "background", ground)
   r.tag(result, "group", planId)
+  r.tag(result, "tooltip", groupTooltip(group))
   r.tag(result, "folded", $group.collapsed)
   r.tag(result, "state", $group.state)
   # `.ah-session-group-fold` (12px) and `.ah-session-group-title` in the
@@ -692,7 +704,10 @@ proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   r.appendChild(result, r.text(if group.collapsed: "\xE2\x96\xB8" else: "\xE2\x96\xBE",
                                CaptionPx, p.textLabel, shrink = false,
                                pairs = [("width", "12px")]))
-  if planId.len > 0: r.appendChild(result, r.mark(p.markOf(group.state)))
+  if planId.len > 0:
+    let pie = r.drawPie(p, group.pie, ground, PieLinePx)
+    r.tag(pie, "group-pie", "true")
+    r.appendChild(result, pie)
   let countWords = countsText(group.counts)
   # The title and the counts share the line as the stylesheet has them
   # share it, and GPUI's flex layout (Taffy, CSS Flexbox §9.7,
@@ -702,19 +717,12 @@ proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   # An overfull line shrinks each in proportion to factor times content, so
   # the counts give way a hundred times faster, down to their floor; the
   # title gives way after them (`groupHeaderWidths` has the limits).
-  let widths = groupHeaderWidths(widthPx, countWords, group.progressText,
-                                 marked = planId.len > 0)
+  let widths = groupHeaderWidths(widthPx, countWords, pied = planId.len > 0)
   let title = r.text(group.title, CaptionPx, p.textLabel, bold = true,
                      pairs = [("flex-grow", "1"), ("flex-shrink", "1"),
                               ("min-width", $widths.titleMin & "px")])
   r.tag(title, "title", group.title)
   r.appendChild(result, title)
-  if group.progressText.len > 0:
-    # `n/m` (`.ah-tab-progress`): tabular figures.
-    let progress = r.text(group.progressText, CaptionPx, p.textCaption,
-                          shrink = false, tabular = true)
-    r.tag(progress, "progress", group.progressText)
-    r.appendChild(result, progress)
   let counts = r.text(countWords, CaptionPx, p.textCaption,
                       pairs = [("flex-shrink", "100"),
                                ("min-width", $widths.countsMin & "px"),

@@ -2,7 +2,7 @@
 ## of the Agent Harbor sessions as CodeTracer's session tabs, over
 ## `SessionTabStripVM` (nim-agents-isonim-viewmodels): the strip on one line or
 ## several, and the same tabs as a list — in the sidebar (collapsible to a
-## rail of marks) or docked as a panel.
+## rail of progress pies) or docked as a panel.
 ##
 ## The same parts, order and words as the web prototype
 ## (`viewmodel/views/isonim_agent_harbor_session_tabs_view.nim`) and the GPUI
@@ -21,7 +21,7 @@ import std/[options, strutils]
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/session_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import
-  tabLabelOf, countsText, metaOf, AgentHarborTabsLoadingText,
+  tabLabelOf, countsText, metaOf, groupTooltip, AgentHarborTabsLoadingText,
   AgentHarborTabsErrorText, AgentHarborTabsEmptyText, HiddenSummary, HiddenSeverity,
   hiddenSessions, chipTitle, chipPie, countsFloor
 
@@ -403,8 +403,11 @@ proc mountSessionTabStrip*(vm: SessionTabStripVM; cols: int) =
 proc drawListRow(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
                  tab: SessionItem; row, col, width: int;
                  collapsed, columns: bool): int =
-  ## One session; returns the rows it takes. A row below the panel's foot is
-  ## drawn into the tree and clipped off the grid, as the web's
+  ## One session; returns the rows it takes: its progress pie
+  ## (`SessionItem.pie`, in the inks of the cell it is drawn on: the list's
+  ## ground, or the active row's), then its title, status word, meta, detail
+  ## and age; on the collapsed rail, the pie alone. A row below the panel's
+  ## foot is drawn into the tree and clipped off the grid, as the web's
   ## `overflow: hidden` clips it.
   let id = tab.id
   let detail = if tab.failureText.len > 0: tab.failureText
@@ -420,12 +423,12 @@ proc drawListRow(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
     c.area("active-row", row, col, width, height, c.p.activeRow)
   c.target(row, col, width, height, proc() = discard vm.activate(id))
   if collapsed:
-    discard c.mark(n, row, col + width div 2, c.p.markOf(tab.attention))
+    discard c.pie(n, row, col + width div 2, tab.pie, c.bgAt(row, col + width div 2))
     return 1
   if vm.isInFocus(tab):
     n.tag("in-focus", "true")
     for r in row ..< row + height: discard c.put(r, col, BarGlyph, c.p.borderAction)
-  discard c.mark(n, row, col + 1, c.p.markOf(tab.attention))
+  discard c.pie(n, row, col + 1, tab.pie, c.bgAt(row, col + 1))
   let quiet = if tab.active: c.p.activeRowQuiet else: c.p.textCaption
   let ageW = widthOf(tab.ageLabel)
   # Where the age's text starts: a title or meta cut before it keeps its gap.
@@ -466,10 +469,10 @@ proc drawListRow(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
 type
   GroupHeaderPlace* = object
     ## One group header's parts, in absolute columns: where the title starts
-    ## and how many cells it gets, where `n/m` starts, and where the counts
-    ## start and how many cells they are drawn in (right-aligned, ending
-    ## flush with the rows' ages).
-    titleAt*, titleW*, progressAt*, countsAt*, countsW*: int
+    ## and how many cells it gets, and where the counts start and how many
+    ## cells they are drawn in (right-aligned, ending flush with the rows'
+    ## ages).
+    titleAt*, titleW*, countsAt*, countsW*: int
     countsShown*: string     ## the counts as drawn: whole, or cut with "…"
 
 const
@@ -483,84 +486,78 @@ const
     ## `GroupCountsMin`, down to their floor (`countsFloor`, `1…`), and only
     ## then does the title give way further.
   GroupGap = 1
-    ## Between a whole title and `n/m`, and between `n/m` and the counts
-    ## (`.ah-session-group-header`'s 0.5rem gap).
+    ## Between a whole title and the counts (`.ah-session-group-header`'s
+    ## 0.5rem gap).
   GroupTitleAt = 5
-    ## The title's first cell: the fold, a space, the mark, a space.
+    ## The title's first cell: the fold, a space, the pie, a space.
 
-proc groupHeaderPlace*(col, width: int; title, progress, counts: string): GroupHeaderPlace =
+proc groupHeaderPlace*(col, width: int; title, counts: string): GroupHeaderPlace =
   ## One header's layout, the web's rule (`.ah-session-group-title`
   ## `flex: 1 1 auto`, `.ah-session-group-counts` `flex: 0 100 auto`, which
   ## gives way a hundred times faster): the counts end flush with the rows'
-  ## ages, `n/m` one cell before them, the title from the left. On a line
-  ## too short for all of it the counts give up their room first, cut with
-  ## an ellipsis inside a part where needed (`1 needs…`), down to
-  ## `GroupCountsMin` cells; only then is the title cut, keeping
-  ## `StatusWordGap` cells before `n/m`. Below a `GroupTitleMin`-cell title
-  ## the counts shrink further, but never below their floor, the first
-  ## count's number and its "…" (`countsFloor`, `1…`): on a line too short
-  ## even for that, the title gives way (CTF-P1c D7).
+  ## ages, the title from the left. On a line too short for all of it the
+  ## counts give up their room first, cut with an ellipsis inside a part
+  ## where needed (`1 needs…`), down to `GroupCountsMin` cells; only then is
+  ## the title cut, keeping `StatusWordGap` cells before the counts. Below a
+  ## `GroupTitleMin`-cell title the counts shrink further, but never below
+  ## their floor, the first count's number and its "…" (`countsFloor`,
+  ## `1…`): on a line too short even for that, the title gives way. The
+  ## node's milestones are its pie's words, not on the line.
   result.titleAt = col + GroupTitleAt
   let lineEnd = col + width - 1             # exclusive: one cell of inset
   let room = lineEnd - result.titleAt
-  let pw = widthOf(progress)
-  let pg = if pw > 0: pw + GroupGap else: 0  # n/m and its gap before the counts
   let tw = widthOf(title)
   let cw = widthOf(counts)
   let least = min(cw, GroupCountsMin)
   var countsW = cw
-  if tw + GroupGap + pg + cw > room:
+  if tw + GroupGap + cw > room:
     # The counts give way first, down to their least.
-    countsW = max(least, room - tw - GroupGap - pg)
-    if tw + GroupGap + pg + countsW > room:
+    countsW = max(least, room - tw - GroupGap)
+    if tw + GroupGap + countsW > room:
       # Then the title, keeping its gap before what follows; below its
       # least, the counts again (never to nothing).
-      let titleW = room - StatusWordGap - pg - countsW
+      let titleW = room - StatusWordGap - countsW
       if titleW < GroupTitleMin:
         countsW = max(widthOf(countsFloor(counts)),
-                      room - StatusWordGap - pg - GroupTitleMin)
+                      room - StatusWordGap - GroupTitleMin)
   result.countsShown = elide(counts, countsW)
   result.countsW = widthOf(result.countsShown)
   result.countsAt = lineEnd - result.countsW
-  result.progressAt = result.countsAt - (if cw > 0: GroupGap else: 0) - pw
-  let next = if pw > 0: result.progressAt else: result.countsAt
-  result.titleW = max(1, if tw + GroupGap <= next - result.titleAt: tw
-                         else: next - StatusWordGap - result.titleAt)
+  result.titleW = max(1, if tw + GroupGap <= result.countsAt - result.titleAt: tw
+                         else: result.countsAt - StatusWordGap - result.titleAt)
 
 proc drawGroupHeader(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
                      group: SessionTabGroup; index, row, col, width: int) =
-  ## An initiative's node of the tree: ▸/▾ (a click folds it), its mark,
-  ## title, `n/m` and counts, on the group band, laid out by
-  ## `groupHeaderPlace`. The focused initiative's node carries the action
-  ## role's bar at its left edge (the web fills it; a fill here would
-  ## collide with the band's two grounds).
+  ## An initiative's node of the tree: ▸/▾ (a click folds it), its progress
+  ## pie (`SessionTabGroup.pie`, in the inks of the group band it is drawn
+  ## on), title and counts, laid out by `groupHeaderPlace`. Its milestones
+  ## are the pie's words (its `pie-label` fact, and the node's `tooltip`),
+  ## not on the line. The node of the sessions launched for no initiative
+  ## has no pie. The focused initiative's node carries the action role's bar
+  ## at its left edge (a fill here would collide with the band's two
+  ## grounds).
   let planId = group.planId
   let focused = planId.len > 0 and planId == vm.focusedPlan.val
   c.area("group", row, col, width, 1, c.tone.group[index mod 2])
   if focused: discard c.put(row, col, BarGlyph, c.p.borderAction)
   let n = c.node(parent, row, col, width, 1, [("group", planId),
                                               ("folded", $group.collapsed),
-                                              ("state", $group.state)])
+                                              ("state", $group.state),
+                                              ("tooltip", groupTooltip(group))])
   let target = vm
   c.target(row, col, width, 1, proc() = target.toggleGroup(planId))
   discard c.put(row, col + 1, if group.collapsed: FoldedGlyph else: UnfoldedGlyph,
                 c.p.textLabel)
   if planId.len > 0:
-    discard c.mark(n, row, col + 3, c.p.markOf(group.state))
+    let pie = c.pie(n, row, col + 3, group.pie, c.bgAt(row, col + 3))
+    pie.tag("group-pie", "true")
   let counts = countsText(group.counts)
-  let progress = group.progressText
-  let place = groupHeaderPlace(col, width, group.title, progress, counts)
-  # A cut title keeps `StatusWordGap` cells before what follows it (`n/m`,
-  # else the counts), as every cut text on a line does; one cell read as one
-  # phrase (`…storage lay… 1/4`).
-  let next = if progress.len > 0: place.progressAt
-             elif counts.len > 0: place.countsAt
-             else: -1
+  let place = groupHeaderPlace(col, width, group.title, counts)
+  # A cut title keeps `StatusWordGap` cells before the counts, as every cut
+  # text on a line does; one cell read as one phrase (`…storage lay… 1 idle`).
+  let next = if counts.len > 0: place.countsAt else: -1
   discard c.text(n, row, place.titleAt, place.titleW, group.title, c.p.textLabel,
                  bold = true, fact = "title", before = next)
-  if progress.len > 0:
-    discard c.text(n, row, place.progressAt, widthOf(progress), progress,
-                   c.p.textCaption, fact = "progress")
   if counts.len > 0:
     discard c.text(n, row, place.countsAt, place.countsW, counts, c.p.textCaption,
                    fact = "counts", alignRight = true)

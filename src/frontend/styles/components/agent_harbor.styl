@@ -872,17 +872,19 @@ AH_MARK = 0.5rem
 .ah-session-group-focus .ah-session-group-title
   color: colors-ui-text-primary-body
 
-// A session row: the fleet row's shape, smaller.
+// A session row: the fleet row's shape, smaller. Its first column is the
+// session's progress pie (`.ah-line-pie`), centred on the title's first
+// line (a 20px line), as the fleet row's.
 .ah-session-row
   display: grid
-  grid-template-columns: AH_MARK minmax(0, 1fr) auto
+  grid-template-columns: AH_PIE_LINE minmax(0, 1fr) auto
   column-gap: 0.5rem
   align-items: start
   padding: 0.3125rem PANEL_INSET
   user-select: none
 
-  .ah-tab-mark
-    margin-top: 0.375rem
+  .ah-line-pie
+    margin-top: 0.25rem
 
   &:hover
     background: colors-ui-surface-primary-secondary-hover
@@ -982,7 +984,7 @@ AH_MARK = 0.5rem
 .ah-session-list-overlay
   flex: 1 1 auto
 
-// Collapsed: a rail of marks, as wide as a control.
+// Collapsed: a rail of progress pies, as wide as a control.
 .ah-session-list-collapsed
   width: 2.5rem
   border-right: 0.0625rem solid colors-ui-border-secondary
@@ -999,7 +1001,7 @@ AH_MARK = 0.5rem
   justify-content: center
   padding: 0.5rem 0
 
-  .ah-tab-mark
+  .ah-line-pie
     margin-top: 0
 
 // Docked: when the panel is wide (docked along the bottom of a laptop
@@ -1012,7 +1014,7 @@ AH_MARK = 0.5rem
 // row's meta and the eye lost the row.
 @container ah-session-list (min-width: 48rem)
   .ah-session-list-docked .ah-session-row
-    grid-template-columns: AH_MARK minmax(0, 32rem) minmax(0, 1fr) 4rem
+    grid-template-columns: AH_PIE_LINE minmax(0, 32rem) minmax(0, 1fr) 4rem
     grid-template-areas: "mark title meta age" ". detail . ."
     max-width: 64rem
 
@@ -1030,7 +1032,7 @@ AH_MARK = 0.5rem
     order: 1
     margin-left: 0.5rem
 
-  .ah-session-list-docked .ah-session-row > .ah-tab-mark
+  .ah-session-list-docked .ah-session-row > .ah-line-pie
     grid-area: mark
 
   .ah-session-list-docked .ah-session-row-main
@@ -1179,7 +1181,8 @@ AH_MARK = 0.5rem
   line-height: ah-rem(type-ui-lineheight-body-sm)
 
 // A line's progress pie (the palette's `PieLinePx`): a session line's, under
-// an initiative or in its popup, and the popup header's.
+// an initiative or in its popup, and the popup header's; a session list
+// row's (the collapsed rail's too) and an initiative node's of that list.
 .ah-line-pie
   display: flex
   flex-shrink: 0
@@ -1693,10 +1696,11 @@ AH_MARK = 0.5rem
   padding-top: 0.375rem
   border-top: 0.0625rem solid colors-ui-border-secondary
 
-// The initiatives tree in the session list: a fold control per node.
+// The initiatives tree in the session list: a fold control per node, and
+// the initiative's progress pie beside it.
 .ah-session-group-header
 
-  .ah-tab-mark
+  .ah-line-pie
     align-self: center
 
 .ah-session-group-fold
@@ -2588,7 +2592,7 @@ AH_MARK = 0.5rem
 // header and node headers ending there with the rows.
 @container ah-session-list (min-width: 48rem)
   .ah-session-list-docked .ah-session-row
-    grid-template-columns: AH_MARK minmax(16rem, 1fr) minmax(0, 1fr) 4rem
+    grid-template-columns: AH_PIE_LINE minmax(16rem, 1fr) minmax(0, 1fr) 4rem
     max-width: none
 
   .ah-session-list-docked .ah-session-group-header,

@@ -34,7 +34,15 @@
 ## the fill drawn under the line (the row's: the panel, the band of every
 ## other row, or the selected row; the popup's: the window's surface), the
 ## status word still drawn, no old mark; the popup's header one pie, its
-## initiative tab's (`StripTab.pie`), on the popup's ground. The GPUI and
+## initiative tab's (`StripTab.pie`), on the popup's ground; and the session
+## list (the sidebar, the docked panel and the collapsed rail): each row one
+## pie, its session's, on the fill drawn under it (the panel, or the
+## selected-row ground for the active row; under the pointer, the hover
+## fill, whose inks the generated sheet gives a hovered row's pie), no old
+## mark; each initiative's
+## node one pie, its group's (`SessionTabGroup.pie`), on the panel, its
+## line printing no `n/m` or `%` and its tooltip saying its milestones;
+## the node of the sessions launched for no initiative no pie. The GPUI and
 ## terminal hosts hold the same rules in their cover tests
 ## (`test_ctf_p1b_gpui_views_cover_web_states`,
 ## `test_ctf_p1b_tui_views_cover_web_states`).
@@ -56,6 +64,14 @@ import ../../views/isonim_agent_harbor_initiatives_view
 import ../../views/isonim_agent_harbor_control_center_view
 import ../../views/isonim_agent_harbor_pie_view
 import ../../../stories/agent_harbor_control_center_stories
+
+const
+  AgentHarborSheet = staticRead("../../../styles/components/agent_harbor.styl")
+    ## The stylesheet the browser draws the session list with: the fill a
+    ## hovered row takes is read off it.
+  PieInksSheet = staticRead("../../../styles/components/agent_harbor_pie_inks.styl")
+    ## The committed pie inks sheet (`pieStylesheet`, written by
+    ## `tools/stories/emit_pie_inks.nim`).
 
 proc classes(n: MockNode): seq[string] =
   if n.kind != mnkElement or not n.attributes.hasKey("class"): return @[]
@@ -374,6 +390,112 @@ proc popupProblems(view: MockNode; vm: InitiativeTabStripVM; tabs: seq[StripTab]
     if found.len == 0 and lines[k].byClass("ah-pie").len == 1: inc linesCompared.popup
     result.add found
 
+type ListCount = object
+  ## How many session list pies were compared: rows (on the panel and on
+  ## the selected-row ground), rail rows (likewise) and initiative nodes;
+  ## and the nodes of no initiative, which draw none. The suite's floor.
+  rowPanel, rowSelected, railPanel, railSelected, nodes, bareNodes: int
+
+var listCompared: ListCount
+
+proc listRowProblems(row: MockNode; tab: SessionItem; collapsed: bool; at: string): seq[string] =
+  ## One row of the list against its session: one pie in its pie holder
+  ## (`.ah-line-pie`, its first child), the session's (`SessionItem.pie`),
+  ## on the fill drawn under the row, written out here: the active row on
+  ## the selected-row ground (`.ah-session-row-active`), every other on the
+  ## panel (`.ah-session-list`); drawn active exactly when its session is;
+  ## on the rail, the pie alone; else its status word still drawn (the
+  ## row's layout changes in a later step); never the old status mark.
+  if row.byClass("ah-tab-mark").len > 0:
+    result.add at & ": the row still draws a status mark"
+  if row.hasClass("ah-session-row-rail") != collapsed:
+    result.add at & ": drawn " & (if collapsed: "off" else: "on") & " the rail"
+  if row.hasClass("ah-session-row-active") != tab.active:
+    result.add at & ": drawn " & (if tab.active: "inactive" else: "active") &
+               ", its session is " & (if tab.active: "active" else: "not")
+  if not collapsed:
+    let words = row.byClass("ah-session-row-status")
+    if words.len != 1 or words[0].textContent != tab.statusLabel:
+      result.add at & ": its status word '" & tab.statusLabel & "' is not drawn"
+  if row.children.len == 0 or not row.children[0].hasClass("ah-line-pie"):
+    return result & @[at & ": no pie holder first in the row"]
+  let ground = if tab.active: pgSelectedRow else: pgPanel
+  result.add pieProblems(row.children[0], tab.pie, $ground, at)
+  if row.byClass("ah-pie").len != 1:
+    result.add at & ": " & $row.byClass("ah-pie").len & " pies in the row"
+
+proc groupNodeProblems(node: MockNode; group: SessionTabGroup; at: string): seq[string] =
+  ## One initiative's node of the list against its group: no old mark and no
+  ## `n/m` or `%` on its line; one pie, the group's (`SessionTabGroup.pie`),
+  ## on the panel the node is drawn on, in the pie holder after its fold
+  ## control; its tooltip its name and its pie's words, which say its
+  ## milestones (`3 of 19 milestones, 16%`). The node of the sessions
+  ## launched for no initiative draws no pie, its tooltip its name.
+  if node.byClass("ah-tab-mark").len > 0:
+    result.add at & ": the node still draws a status mark"
+  if node.byClass("ah-tab-progress").len > 0:
+    result.add at & ": the node still prints its progress"
+  if saysShare(node.textContent):
+    result.add at & ": the node says a count or a share: " & node.textContent.strip
+  if group.planId.len == 0:
+    if node.byClass("ah-pie").len > 0:
+      result.add at & ": the node of no initiative draws a pie"
+    if node.attr("title") != group.title:
+      result.add at & ": its tooltip is '" & node.attr("title") & "', not its name"
+    return
+  let want = group.title & " \xC2\xB7 " & group.pie.label
+  if node.attr("title") != want:
+    result.add at & ": its tooltip is '" & node.attr("title") & "', not '" & want & "'"
+  if group.pie.known and ($group.pie.done & " of " & $group.pie.total) notin node.attr("title"):
+    result.add at & ": its tooltip does not say its milestones"
+  let hosts = node.children.filterIt(it.hasClass("ah-line-pie"))
+  if hosts.len != 1 or node.children.len < 2 or node.children[1] != hosts[0]:
+    return result & @[at & ": no pie holder after the fold control"]
+  result.add pieProblems(hosts[0], group.pie, $pgPanel, at)
+
+proc sessionListProblems(fixture: string): seq[string] =
+  ## The session list story `fixture` mounted, its rows and nodes against
+  ## its groups.
+  let r = MockRenderer()
+  var problems: seq[string]
+  createRoot proc(done: proc()) =
+    let vm = createSessionListStoryVM(fixture)
+    let view = renderAgentHarborSessionList[MockRenderer, MockNode](r, vm)
+    if vm.state.val == asReady and vm.tabs.len > 0:
+      let collapsed = vm.mode.val == tsmSidebar and vm.collapsed.val
+      let headers = vm.grouped.val and not collapsed
+      var wantRows: seq[SessionItem]
+      var wantNodes: seq[SessionTabGroup]
+      for g in vm.groups:
+        if headers: wantNodes.add g
+        if not (g.collapsed and headers): wantRows.add g.tabs
+      let rows = view.byClass("ah-session-row")
+      if rows.len != wantRows.len:
+        problems.add fixture & ": " & $rows.len & " rows drawn, " & $wantRows.len & " shown"
+      for i in 0 ..< min(rows.len, wantRows.len):
+        let found = listRowProblems(rows[i], wantRows[i], collapsed,
+                                    fixture & " row " & wantRows[i].shortId)
+        if found.len == 0:
+          if collapsed and wantRows[i].active: inc listCompared.railSelected
+          elif collapsed: inc listCompared.railPanel
+          elif wantRows[i].active: inc listCompared.rowSelected
+          else: inc listCompared.rowPanel
+        problems.add found
+      let nodes = view.byClass("ah-session-group-header")
+      if nodes.len != wantNodes.len:
+        problems.add fixture & ": " & $nodes.len & " initiative nodes drawn, " &
+                     $wantNodes.len & " groups"
+      for i in 0 ..< min(nodes.len, wantNodes.len):
+        let found = groupNodeProblems(nodes[i], wantNodes[i],
+                                      fixture & " node " & wantNodes[i].title)
+        if found.len == 0:
+          if wantNodes[i].planId.len > 0: inc listCompared.nodes
+          else: inc listCompared.bareNodes
+        problems.add found
+    vm.dispose()
+    done()
+  problems
+
 proc sessionTabsProblems(fixture: string): (seq[string], int) =
   ## The session strip story `fixture`, each drawn tab against its session.
   let r = MockRenderer()
@@ -557,6 +679,94 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
          linesCompared.headers, " popup headers)"
     check linesCompared.panel > 0 and linesCompared.band > 0 and linesCompared.selected > 0
     check linesCompared.popup > 0 and linesCompared.headers > 0
+
+  test "every row, rail row and initiative node of every session list story":
+    var problems: seq[string]
+    var stories = 0
+    for story in agentHarborSection().stories:
+      if story.surface != "agent-harbor-session-list" or
+         isPlaybackStory(story.surface, story.fixture):
+        continue
+      problems.add sessionListProblems(story.fixture)
+      inc stories
+    for p in problems: echo "  ", p
+    check problems.len == 0
+    check stories == sessionListFixtures.len
+    # Pies were compared on each ground a row is drawn on, on the rail, and
+    # on the initiative nodes: a story set whose rows lost their pies, or no
+    # longer drew a row on one ground, cannot pass by comparing none.
+    echo "  session list pies compared: ", listCompared.rowPanel, " rows on the panel, ",
+         listCompared.rowSelected, " on the selected row, ", listCompared.railPanel,
+         " rail rows on the panel, ", listCompared.railSelected, " on the selected row, ",
+         listCompared.nodes, " initiative nodes (", listCompared.bareNodes,
+         " nodes of no initiative, without one)"
+    check listCompared.rowPanel > 0 and listCompared.rowSelected > 0
+    check listCompared.railPanel > 0 and listCompared.railSelected > 0
+    check listCompared.nodes > 0
+
+  test "a session list pie takes the inks of the fill drawn under it, in each theme":
+    # Written out here: the list is the panel's surface
+    # (`colors-ui-surface-base-panel`), the active row the selected-row
+    # ground (`by-mode(#3c3c3c, surface-primary-secondary-hover)`), an
+    # initiative's node the panel; GPUI's focused node the tertiary surface.
+    # Those are the grounds the views name, and every role's ink on them
+    # holds the 3.3:1 ink floor (`PieInkFloor`).
+    for mode in DesignMode:
+      let p = ahPalette(mode)
+      let panel = DesignTokenHex[dtColorsUiSurfaceBasePanel][mode]
+      let selected = if mode == dmDark: "#3c3c3c"
+                     else: DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+      let tertiary = DesignTokenHex[dtColorsUiSurfacePrimaryTertiary][mode]
+      check p.pieGroundColour(sessionRowPieGround(false)) == panel
+      check p.pieGroundColour(sessionRowPieGround(true)) == selected
+      check p.pieGroundColour(SessionGroupPieGround) == panel
+      check p.pieGroundColour(p.sessionGroupPieGround(false)) == panel
+      check p.pieGroundColour(p.sessionGroupPieGround(true)) == tertiary
+      for (g, fill) in [(sessionRowPieGround(false), panel), (sessionRowPieGround(true), selected),
+                        (p.sessionGroupPieGround(true), tertiary)]:
+        for role in PieRole:
+          check inkContrast(p.pieInks(role, g).wedge, fill) >= PieInkFloor
+
+  test "a hovered session list row's pie takes the inks of the hover fill, in each theme":
+    # The fill a hovered row draws is read off the stylesheet the browser
+    # draws (`.ah-session-row`'s `&:hover` background), so a change of that
+    # fill shows here; its colour must be the ground the palette names for
+    # a hovered row (`hoveredSessionRowPieGround`), and every role's ink on
+    # it holds the 3.3:1 ink floor (`PieInkFloor`). The committed sheet the
+    # browser loads carries those inks for the hovered row's pie
+    # (`HoveredSessionRowPieSelector`): the StoryBook render check reads the
+    # same off the browser's computed colours under a real pointer. GPUI and
+    # the terminal draw no hover fill under a row; their cover tests hold that.
+    let rowRule = AgentHarborSheet.find("\n.ah-session-row\n")
+    check rowRule >= 0
+    const HoverFill = "\n  &:hover\n    background: "
+    let hoverAt = AgentHarborSheet.find(HoverFill, rowRule)
+    let nextRule = AgentHarborSheet.find("\n.", rowRule + 1)
+    check hoverAt > rowRule and hoverAt < nextRule
+    let tokenAt = hoverAt + HoverFill.len
+    let token = AgentHarborSheet[tokenAt ..< AgentHarborSheet.find('\n', tokenAt)]
+    check token == "colors-ui-surface-primary-secondary-hover"
+    let sheet = pieStylesheet()
+    for role in PieRole:
+      var inks: array[DesignMode, string]
+      for mode in DesignMode:
+        let p = ahPalette(mode)
+        let fill = DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+        let g = p.hoveredSessionRowPieGround
+        check p.pieGroundColour(g) == fill
+        inks[mode] = p.pieInks(role, g).wedge
+        let ratio = inkContrast(inks[mode], fill)
+        echo "  hovered row, ", mode, ", ", role, ": ", inks[mode], " on ", fill, " ",
+             formatFloat(ratio, ffDecimal, 2), ":1"
+        check ratio >= PieInkFloor
+      let rule = HoveredSessionRowPieSelector & ".ah-pie-" & $role & "\n" &
+        "  --ah-pie-wedge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n" &
+        "  --ah-pie-edge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n"
+      check rule in sheet
+      check rule in PieInksSheet
+    # The rule names the ground a row rests on, so it overrides that ground's
+    # inks only under the pointer.
+    check HoveredSessionRowPieSelector.endsWith(".ah-pie-on-" & $sessionRowPieGround(false))
 
   test "a session line's pie takes the inks of the fill drawn under it, in each theme":
     # Written out here: an initiative's row is the panel's surface

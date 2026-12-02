@@ -23,7 +23,8 @@
 ##     tabs a strip draws (one line: the viewmodel's `singleLine.visible`,
 ##     the `+N` chip its `overflow`; several lines: every tab), their order,
 ##     labels, attention and the active one; the list's groups, folded nodes
-##     and rows; the initiative bar's tabs, recording buttons, popup,
+##     and rows, each row's and initiative node's progress pie (CTF-P1d) on
+##     the fill drawn under it; the initiative bar's tabs, recording buttons, popup,
 ##     sessions started elsewhere and inbox position; the initiatives' rows,
 ##     selection and session lines; the progress panel's milestones by
 ##     group; the fleet's filters, counts, rows, selection and unfolded
@@ -54,7 +55,7 @@ import ../agent_harbor/ah_fleet_panel
 import ../agent_harbor/ah_composer
 import ../agent_harbor/ah_session_activity
 import ./ctf_p3_gpui_cover
-from ../agent_harbor/ah_theme import textWidth, textPx, CaptionPx, InsetPx, MarkPx
+from ../agent_harbor/ah_theme import textWidth, CaptionPx, InsetPx
 from ../chrome import contrastRatio
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 from ../../viewmodel/views/agent_harbor_activity_words import runningLineId,
@@ -67,7 +68,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, data_source, fixture_source]
 from ../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   activityLineIsError, countsFloor, HiddenSummary, HiddenSeverity, hiddenSessions,
-  hiddenBarTabs, chipTitle, chipPie
+  hiddenBarTabs, chipTitle, chipPie, groupTooltip
 
 const
   AgentHarborSectionTitle = "CodeTracer/Agent Harbor"
@@ -407,7 +408,15 @@ proc checkSessionTabs(view: GpuiElement; vm: SessionTabStripVM; mode = dmDark): 
           if item.all("pie").len == 1: inc menuPies.strip
           result.add menuPieProblems(item, t.pie, t.active, p, "menu item " & t.shortId)
 
-proc checkSessionList(view: GpuiElement; vm: SessionTabStripVM): seq[string] =
+type ListPieCount = object
+  ## The session list's pies compared: rows on the panel and on the
+  ## selected row, rail rows likewise, and initiative nodes. The suite's
+  ## floor.
+  rowPanel, rowSelected, railPanel, railSelected, nodes: int
+
+var listPies: ListPieCount
+
+proc checkSessionList(view: GpuiElement; vm: SessionTabStripVM; mode = dmDark): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
   result.expect("layout", view.attr("mode"), $vm.mode.val)
   let collapsed = vm.mode.val == tsmSidebar and vm.collapsed.val
@@ -419,12 +428,17 @@ proc checkSessionList(view: GpuiElement; vm: SessionTabStripVM): seq[string] =
     return
   let headers = vm.grouped.val and not collapsed
   var groups, folded, rows: seq[string]
+  var shownTabs: seq[SessionItem]
+  var shownGroups: seq[SessionTabGroup]
   for g in vm.groups:
     if headers:
       groups.add g.planId
       folded.add $g.collapsed
+      shownGroups.add g
     if not (g.collapsed and headers):
-      for t in g.tabs: rows.add t.id
+      for t in g.tabs:
+        rows.add t.id
+        shownTabs.add t
   var drawnFolded: seq[string]
   for e in view.all("folded"): drawnFolded.add e.attr("folded")
   # `data-ah-group` of the no-initiative node is "", which `all` skips: count
@@ -440,6 +454,52 @@ proc checkSessionList(view: GpuiElement; vm: SessionTabStripVM): seq[string] =
   for e in view.all("row"):
     if e.attr("active") == "true":
       result.expect("active row", e.attr("row"), vm.activeId.val)
+  # CTF-P1d: each row's pie, its session's, on the fill drawn under it,
+  # written out here: the active row on the selected-row ground
+  # (`.ah-session-row-active`), every other on the list's panel; never the
+  # old mark; a row off the rail keeps its status word.
+  let p = ahPalette(mode)
+  let drawnRows = view.all("row")
+  for i in 0 ..< min(drawnRows.len, shownTabs.len):
+    let tab = shownTabs[i]
+    let at = "row " & tab.shortId
+    var found: seq[string]
+    if drawnRows[i].all("mark").len > 0: found.add at & " still draws a status mark"
+    if not collapsed:
+      found.expect("status word at " & at, drawnRows[i].values("status"), @[tab.statusLabel])
+    found.add fillPieProblems(drawnRows[i], tab.pie,
+                              if tab.active: p.activeRow else: p.panel, p, at)
+    if found.len == 0:
+      if collapsed and tab.active: inc listPies.railSelected
+      elif collapsed: inc listPies.railPanel
+      elif tab.active: inc listPies.rowSelected
+      else: inc listPies.rowPanel
+    result.add found
+  # Each initiative's node: one pie, its group's, on the panel (or, for the
+  # focused node, the tertiary fill GPUI draws under it); no `n/m` on its
+  # line; its milestones in its tooltip. The node of no initiative draws
+  # none.
+  let nodes = view.all("folded")
+  for i in 0 ..< min(nodes.len, shownGroups.len):
+    let g = shownGroups[i]
+    let at = "node " & g.title
+    var found: seq[string]
+    if nodes[i].all("mark").len > 0: found.add at & " still draws a status mark"
+    if nodes[i].all("progress").len > 0: found.add at & " still prints its progress"
+    for t in nodes[i].values("title"):
+      if saysShare(t): found.add at & "'s title says a share: " & t
+    if g.planId.len == 0:
+      if nodes[i].all("pie").len > 0: found.add at & " (no initiative) draws a pie"
+      result.add found
+      continue
+    found.expect("tooltip at " & at, nodes[i].attr("tooltip"),
+                 g.title & " \xC2\xB7 " & g.pie.label)
+    if nodes[i].all("group-pie").len != 1:
+      found.add at & " draws " & $nodes[i].all("group-pie").len & " node pies"
+    let fill = if g.planId == vm.focusedPlan.val: p.tertiary else: p.panel
+    found.add fillPieProblems(nodes[i], g.pie, fill, p, at)
+    if found.len == 0: inc listPies.nodes
+    result.add found
 
 proc checkInitiativeTabs(view: GpuiElement; vm: InitiativeTabStripVM; mode = dmDark): seq[string] =
   let tabs = vm.tabs
@@ -1179,7 +1239,7 @@ proc checkStory(m: AhStoryMount; mode = dmDark): seq[string] =
     return @["the view's root says surface '" & view.attr("surface") & "'"]
   case m.surface
   of "agent-harbor-session-tabs": checkSessionTabs(view, m.sessions, mode)
-  of "agent-harbor-session-list": checkSessionList(view, m.sessions)
+  of "agent-harbor-session-list": checkSessionList(view, m.sessions, mode)
   of "agent-harbor-initiative-tabs": checkInitiativeTabs(view, m.initiativeTabs, mode)
   of "agent-harbor-initiatives": checkInitiatives(view, m.initiatives, mode)
   of "agent-harbor-initiative-progress": checkProgress(view, m.progress)
@@ -1305,6 +1365,14 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
          " in a popup (", linePies.headers, " popup headers)"
     ck linePies.panel > 0 and linePies.band > 0 and linePies.selected > 0 and
        linePies.popup > 0 and linePies.headers > 0
+    # The session list drew pies on its rows on each ground, on the rail, and
+    # on its initiative nodes.
+    echo "  session list pies compared: ", listPies.rowPanel, " rows on the panel, ",
+         listPies.rowSelected, " on the selected row, ", listPies.railPanel,
+         " rail rows on the panel, ", listPies.railSelected, " on the selected row, ",
+         listPies.nodes, " initiative nodes"
+    ck listPies.rowPanel > 0 and listPies.rowSelected > 0 and listPies.railPanel > 0 and
+       listPies.railSelected > 0 and listPies.nodes > 0
     echo "  rendered ", rendered, " story renderings (", section.stories.len,
       " stories × ", Sizes.len, " sizes × ", Modes.len, " modes)"
 
@@ -1329,6 +1397,70 @@ suite "CTF-P1b: the comparison can fail":
     drawSessionTabStrip(r, host, vm, ahPalette(dmDark), 1440)
     ck checkSessionTabs(host, vm).len == 0
     vm.dispose()
+
+  test "the focused initiative's node draws its pie on the tertiary fill under it":
+    # GPUI fills the focused initiative's node with the tertiary surface (the
+    # web marks it by its title's ink), so its pie takes that fill's inks;
+    # the comparison above holds every node's pie to its fill, and reports a
+    # focused node drawn on the panel's inks.
+    for mode in Modes:
+      gpui_reset_tree()
+      let p = ahPalette(mode)
+      let host = r.createElement("div")
+      let vm = createSessionListStoryVM("sidebar")
+      var plan = ""
+      for g in vm.groups:
+        if g.planId.len > 0 and plan.len == 0: plan = g.planId
+      vm.focusInitiative(plan)
+      drawSessionList(r, host, vm, p, 360)
+      ck checkSessionList(host, vm, mode).len == 0
+      var focusedPie = ""
+      for e in host.all("folded"):
+        if e.attr("group") == plan:
+          for d in e.all("pie"): focusedPie = d.attr("pie-ground")
+      ck focusedPie == p.tertiary
+      # Drawn for the other theme, the fills differ and the comparison says so.
+      drawSessionList(r, host, vm, ahPalette(if mode == dmDark: dmLight else: dmDark), 360)
+      ck checkSessionList(host, vm, mode).len > 0
+      vm.dispose()
+
+  test "a session list row under the pointer draws no other fill, and its pie holds the floor on it":
+    # The web fills a hovered row with the hover surface and gives its pie
+    # that fill's inks (`hoveredSessionRowPieGround`). GPUI draws no hover
+    # state on a row: the pointer's `hover` reaches every row and changes
+    # nothing the list draws, so the fill under a hovered row's pie is the
+    # one it rests on (the panel, or the selected-row ground of the active
+    # row), and its pie's ink, read after the hover, holds the 3.3:1 ink
+    # floor (`PieInkFloor`) on that fill. A host that gains a hover fill
+    # fails here until its pie takes that fill's inks.
+    var hovered = 0
+    for mode in Modes:
+      let p = ahPalette(mode)
+      var least = Inf
+      var held = true
+      for fixture in ["sidebar", "sidebar-collapsed", "docked"]:
+        gpui_reset_tree()
+        let host = r.createElement("div")
+        let vm = createSessionListStoryVM(fixture)
+        drawSessionList(r, host, vm, p, if fixture == "docked": 1440 else: 360)
+        let before = $snapshotTree(host)
+        for row in host.all("row"): fireEvent(row, "hover")
+        ck $snapshotTree(host) == before
+        for row in host.all("row"):
+          let fill = if row.attr("active") == "true": p.activeRow else: p.panel
+          for d in row.all("pie"):
+            let ratio = contrastRatio(d.attr("pie-wedge"), fill)
+            least = min(least, ratio)
+            if d.attr("pie-ground") != fill or ratio < PieInkFloor:
+              held = false
+              echo "  ", mode, " ", fixture, " row ", row.attr("row"), ": ",
+                   d.attr("pie-wedge"), " on ", fill, " ", formatFloat(ratio, ffDecimal, 2), ":1"
+            inc hovered
+        vm.dispose()
+      echo "  ", mode, ": hovered rows' pies on the fill drawn under them, least ",
+           formatFloat(least, ffDecimal, 2), ":1"
+      ck held
+    ck hovered > 0
 
   test "the drawn tree follows the viewmodel through its own render effect":
     var story: CodeTracerStory
@@ -1525,21 +1657,20 @@ suite "CTF-P1b: the fleet's and the inbox's inks follow the shared rules":
 suite "CTF-P1c D7: a tree node's counts keep their floor":
   test "the counts never go below their floor, and the title gives way first":
     # The limits `drawGroupHeader` hands GPUI's flex layout. At a laptop's
-    # and a sidebar's width the title keeps half the line; on a node about
-    # 20 terminal cells (200px) wide the title's least drops below half,
-    # and the counts' least stays their floor, `1…`, a pixel over its
-    # words.
+    # and a sidebar's width the title keeps half the line; on a node 120px
+    # wide (the node's `n/m` gone to its pie's words, a 200px node still
+    # leaves the title half) the title's least drops below half, and the
+    # counts' least stays their floor, `1…`, a pixel over its words.
     const counts = "1 needs input \xC2\xB7 2 running"
     let floorPx = int(ceil(textWidth(countsFloor(counts), CaptionPx))) + 1
     for widthPx in [1440, 360]:
-      let w = groupHeaderWidths(widthPx, counts, "1/4", marked = true)
+      let w = groupHeaderWidths(widthPx, counts, pied = true)
       ck w.titleMin == (widthPx - 2 * InsetPx) div 2
       ck w.countsMin == floorPx
-    let narrow = groupHeaderWidths(200, counts, "10/12", marked = true)
+    let narrow = groupHeaderWidths(120, counts, pied = true)
     ck narrow.countsMin == floorPx
-    ck narrow.titleMin < (200 - 2 * InsetPx) div 2
-    ck narrow.titleMin + narrow.countsMin + 12 + MarkPx +
-       textPx("10/12", CaptionPx, tabular = true) + 4 * 8 <= 200 - 2 * InsetPx
+    ck narrow.titleMin < (120 - 2 * InsetPx) div 2
+    ck narrow.titleMin + narrow.countsMin + 12 + PieLinePx + 3 * 8 <= 120 - 2 * InsetPx
 
 suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
   test "no GPUI Agent Harbor view imports a web view or the web renderer":
@@ -1563,4 +1694,4 @@ suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
 
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 77
+    check countedAssertions == 93

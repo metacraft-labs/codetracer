@@ -251,6 +251,52 @@ async function linePiesDrawn(el, least = 1) {
   }
 }
 
+// The session list under `el` (`.ah-session-list`): every row (the
+// collapsed rail's too) draws one pie in its pie holder, of its session's
+// role, named by its words, no old mark, in the ink of the fill painted
+// under the row (the panel, or the selected-row ground of the active row);
+// every initiative node draws one pie of its state's role, in the panel's
+// ink, no old mark and no `n/m` or `%` on its line, its tooltip ending in
+// the pie's words (its milestones); the node of no initiative draws none.
+// `least` is what the story must draw: rows, and nodes with a pie.
+async function listPiesDrawn(el, least = { rows: 1, nodes: 0 }) {
+  const rows = el.querySelectorAll(".ah-session-row");
+  expect(rows.length).toBeGreaterThanOrEqual(least.rows);
+  for (const row of rows) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => row.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(row.querySelector(".ah-tab-mark")).toBeNull();
+    const pies = row.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(row.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(row, pies[0], role, "a session list row");
+  }
+  let pied = 0;
+  for (const node of el.querySelectorAll(".ah-session-group-header")) {
+    expect(node.querySelector(".ah-tab-mark, .ah-tab-progress")).toBeNull();
+    expect(node.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = node.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(node.querySelectorAll(".ah-pie").length).toBe(pies.length);
+    if (pies.length === 0) {
+      expect(node.getAttribute("title")).not.toContain(" \u00b7 ");
+      continue;
+    }
+    expect(pies.length).toBe(1);
+    pied += 1;
+    const role = Object.entries(ITEM_ROLES).find(([c]) => node.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    const label = pies[0].getAttribute("aria-label");
+    expect(label).toMatch(/milestone|unknown/);
+    expect(node.getAttribute("title").endsWith(` \u00b7 ${label}`)).toBe(true);
+    await pieInkOnFill(node, pies[0], role, "a session list node");
+  }
+  expect(pied).toBeGreaterThanOrEqual(least.nodes);
+}
+
 // The initiative popup's header: one pie, the pie of the tab the popup
 // hangs from (its role, share and words), no old mark, in the ink of the
 // popup's fill; then its session lines (`linePiesDrawn`).
@@ -2091,16 +2137,22 @@ export const plays = {
     // Folded nodes keep their header and drop their rows.
     const groups = [...el.querySelectorAll(".ah-session-group")];
     expect(groups.filter((g) => !g.querySelector(".ah-session-group-rows")).length).toBe(2);
+    await listPiesDrawn(el, { rows: 1, nodes: 2 });
   }),
   "agent-harbor-session-list": listCheck(async (el) => {
     await waitFor(el, ".ah-session-row");
     expect(el.querySelectorAll(".ah-session-row-active").length).toBe(1);
     for (const row of el.querySelectorAll(".ah-session-row")) expect(attentionOf(row)).toBeTruthy();
+    // A grouped list draws its initiative nodes' pies; an ungrouped one none.
+    const grouped = el.querySelector(".ah-session-group-header") !== null;
+    await listPiesDrawn(el, { rows: 2, nodes: grouped ? 1 : 0 });
   }),
   "agent-harbor-session-list-collapsed": listCheck(async (el) => {
     await waitFor(el, ".ah-session-row-rail");
     expect(el.querySelector(".ah-session-list-collapsed")).toBeTruthy();
     expect(el.querySelectorAll(".ah-session-row-title").length).toBe(0);
+    // The rail's rows: the pie alone, the active one's on the selected row.
+    await listPiesDrawn(el, { rows: 2, nodes: 0 });
   }),
   "agent-harbor-session-list-empty": listCheck(async (el) => {
     expect(el.querySelector(".ah-session-list-overlay")?.textContent).toContain("No sessions");
@@ -2488,7 +2540,7 @@ export const plays = {
     await plays["agent-harbor-playback"](context);
     await activityChecks(context.canvasElement);
   },
-  "agent-harbor-playback": async () => {
+  "agent-harbor-playback": async (context) => {
     const bar = await waitFor(document, ".ah-playback");
     // Each button's accessible name is its word, whichever of its word and
     // its glyph the bar's width shows (`.ah-playback-glyph` under 720px).
@@ -2521,6 +2573,10 @@ export const plays = {
     expect(moment()).not.toBe("between moments");
     document.querySelector(back).click();
     await waitUntil(() => moment() === before, "the seek back to " + before);
+    // The session list's playback: its rows' and initiative nodes' pies at
+    // the moment it was left on.
+    const list = context?.canvasElement?.querySelector(".ah-session-list");
+    if (list) await listPiesDrawn(list, { rows: 1, nodes: 1 });
   },
 
   "terminal-output-populated": terminalCheck((el) => {

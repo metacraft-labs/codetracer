@@ -81,6 +81,10 @@
     "its state mark: compared in pixels too, and read off the GPUI frame for its",
     "inks against the popup's fill (the layout check's `ink` verdict), as the",
     "session lines' pies are in `session-line-first` and `session-line-last`.",
+    "`list-node-pie` is the session list's first initiative node's pie, which takes",
+    "the place of its state mark and its `n/m`: compared in pixels and read off the",
+    "GPUI frame for its inks against the node's fill, as the list rows' pies are in",
+    "`session-row-first`, `session-row-last` and `active-row`.",
     "",
     "A region with `elision` is a line of text, and each side also reports whether",
     "it is cut (`cut`: its words wider than its box; the browser measures them",
@@ -595,6 +599,20 @@
       "gpui": {
         "data-ah-popup-pie": "true"
       },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "list-node-pie",
+      "web": ".ah-session-group-header > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-group-pie": "true"
+      },
+      "pick": "first",
       "px": [
         "x",
         "y",

@@ -22,7 +22,8 @@
 ## fleet's rows (`isonim_agent_harbor_fleet_view`), the tabs of both
 ## strips (`tabPie`), their `+N` chips (`chipPieIndicator`), the items
 ## of their dropdowns (`menuPie`), and the session lines of the Initiatives
-## panel and of an initiative's popup, and that popup's header (`linePie`).
+## panel and of an initiative's popup, that popup's header, and the rows and
+## initiative nodes of the session list (`linePie`).
 
 import std/strutils
 when defined(js):
@@ -102,8 +103,10 @@ proc menuPie*[R](r: R; pie: ProgressPie; active: bool): auto =
 
 proc linePie*[R](r: R; pie: ProgressPie; ground: PieGround): auto =
   ## A line's pie (a session line under an initiative, the initiative
-  ## popup's header): `PieLinePx` across, with the inks of `ground`, the fill
-  ## drawn under the line (`initiativeLinePieGround`, `PopupPieGround`).
+  ## popup's header, a session list row or initiative node): `PieLinePx`
+  ## across, with the inks of `ground`, the fill drawn under the line
+  ## (`initiativeLinePieGround`, `PopupPieGround`, `sessionRowPieGround`,
+  ## `SessionGroupPieGround`).
   mixin createElement
   pieIndicator[R, typeof(r.createElement("span"))](r, pie, ground, PieLinePx)
 

@@ -45,7 +45,8 @@
 ## (the GPUI `data-ah-*` attributes, the terminal's `AhNode` facts, the web
 ## views' classes and text): which tabs a strip draws, their labels,
 ## attention and the active one, `+N`; the list's tree nodes with their
-## counts and its rows with their states; the initiative bar's tabs with
+## counts and its rows with their states (each node and row with its pie's
+## role and share, CTF-P1d); the initiative bar's tabs with
 ## their `n/m` and state, its recording buttons and their states, the
 ## sessions started elsewhere and the inbox; the Initiatives panel's rows,
 ## current milestones and session lines (each with its pie's role and
@@ -255,12 +256,15 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
     result.add drawnMenuFacts(view, ["overflow"])
   of "agent-harbor-session-list":
     result.add "summary " & view.fact("summary")
+    # CTF-P1d: a node's and a row's pie, by its role and share; a node's
+    # milestones are its pie's words, not on its line.
     for g in view.all("folded"):
-      result.add "group " & g.fact("title") & " | " & g.fact("progress") & " | " &
-                 g.fact("counts") & (if g.attr("folded") == "true": " folded" else: "")
+      result.add "group " & g.fact("title") & " | " & g.fact("counts") &
+                 (if g.attr("folded") == "true": " folded" else: "") & g.drawnPieFacts
     for row in view.all("row"):
       result.add "row " & row.fact("title") & " | " & row.fact("status") & " [" &
-                 row.attr("attention") & "]" & activeMark(row.attr("active"))
+                 row.attr("attention") & "]" & activeMark(row.attr("active")) &
+                 row.drawnPieFacts
   of "agent-harbor-initiative-tabs":
     for t in view.all("tab"):
       # A tab's pie, by its role and share; an initiative's `n/m` is in its
@@ -396,12 +400,13 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
     result.add "summary " & view.textOf("ah-session-list-summary")
     for g in view.byClass("ah-session-group-header"):
       result.add "group " & g.textOf("ah-session-group-title") & " | " &
-                 g.textOf("ah-tab-progress") & " | " & g.textOf("ah-session-group-counts") &
-                 (if g.textOf("ah-session-group-fold") == "\xE2\x96\xB8": " folded" else: "")
+                 g.textOf("ah-session-group-counts") &
+                 (if g.textOf("ah-session-group-fold") == "\xE2\x96\xB8": " folded" else: "") &
+                 g.pieFacts
     for row in view.byClass("ah-session-row"):
       result.add "row " & row.textOf("ah-session-row-title") & " | " &
                  row.textOf("ah-session-row-status") & " [" & row.tokenAfter("ah-att-") & "]" &
-                 (if row.hasClass("ah-session-row-active"): " active" else: "")
+                 (if row.hasClass("ah-session-row-active"): " active" else: "") & row.pieFacts
   of "agent-harbor-initiative-tabs":
     for t in view.byClass("ah-tab"):
       if t.hasClass("ah-tab-notice"): continue
@@ -706,13 +711,14 @@ let SpotChecks: seq[SpotCheck] = @[
   ("agent-harbor-session-tabs", "migration-fails", @[
     "tab " & Migration & " | pie error unknown", "tab " & Port & " | pie success unknown"]),
   # The tree: the route cache's node and the node of no initiative, their
-  # counts following the sessions; a row's status follows its session.
+  # counts following the sessions; a row's status and its pie (its role;
+  # its share unknown, as the fleet's below) follow its session.
   ("agent-harbor-session-list", "port-asks", @[
     "summary 5 sessions" & Dot & "2 need input" & Dot & "3 running",
-    "row " & Port & " | needs input [needs-input]"]),
+    "row " & Port & " | needs input [needs-input] | pie warning unknown"]),
   ("agent-harbor-session-list", "config-answered", @[
     "summary 5 sessions" & Dot & "4 running" & Dot & "1 failed",
-    "row " & Migration & " | failed [failed]"]),
+    "row " & Migration & " | failed [failed] | pie error unknown"]),
   ("agent-harbor-session-list", "importer-removed", @[
     "summary 4 sessions" & Dot & "1 running" & Dot & "1 failed" & Dot & "2 ended"]),
   # The initiative bar over initiative-run: its pie (its milestones' share)

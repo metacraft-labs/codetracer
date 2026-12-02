@@ -15,9 +15,11 @@
 ##   (`SessionTabStripVM.singleLine`, CodeTracer's rule); the multi-line
 ##   layout wraps onto as many lines as it needs.
 ## - `renderAgentHarborSessionList`: the same tabs as a vertical list -- the
-##   strip's sidebar layout, collapsible to a rail of marks, and its docked
-##   layout, a panel in the layout that spreads into columns when wide.
-##   Grouped by initiative when the viewmodel says so.
+##   strip's sidebar layout, collapsible to a rail of progress pies, and its
+##   docked layout, a panel in the layout that spreads into columns when
+##   wide. Each row leads with its session's progress pie. Grouped by
+##   initiative when the viewmodel says so, each initiative's node with its
+##   own pie.
 ##
 ## What a tab says, and in what order the tabs come, is the viewmodel's; the
 ## views only draw it, so the terminal and GPUI front-ends read the same words.
@@ -283,22 +285,31 @@ proc renderAgentHarborTabStrip*[R, N](r: R; vm: SessionTabStripVM;
 
 proc renderListRow[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallbacks;
                       tab: SessionItem; collapsed: bool): auto =
+  ## One session of the list: its progress pie (`SessionItem.pie`, in the
+  ## inks of the fill drawn under the row, `sessionRowPieGround`; under the
+  ## pointer the row takes the hover fill, and the generated pie sheet gives
+  ## the pie that fill's inks, `hoveredSessionRowPieGround`), then its
+  ## title, status word, meta, detail and age; collapsed to the rail, the
+  ## pie alone.
   let id = tab.id
   let cls = "ah-session-row " & attentionClass(tab.attention) &
     (if tab.active: " ah-session-row-active" else: "") &
     (if vm.isInFocus(tab): " ah-tab-in-focus" else: "")
+  var pieHost: typeof(r.createElement("span"))
   if collapsed:
-    return ui(r):
+    let rail = ui(r):
       tdiv(class = cls & " ah-session-row-rail", title = tab.tooltip,
            role = "button", tabindex = "0",
            onclick = proc() = vm.invokeActivate(cb, id)):
-        span(class = "ah-tab-mark"):
+        span(ref = pieHost, class = "ah-line-pie"):
           discard
+    r.appendRendered(pieHost, linePie(r, tab.pie, sessionRowPieGround(tab.active)))
+    return rail
   let detail = tab.lastActivityLine
-  ui(r):
+  let node = ui(r):
     tdiv(class = cls, title = tab.tooltip, role = "button", tabindex = "0",
          onclick = proc() = vm.invokeActivate(cb, id)):
-      span(class = "ah-tab-mark"):
+      span(ref = pieHost, class = "ah-line-pie"):
         discard
       tdiv(class = "ah-session-row-main"):
         tdiv(`data-ah-cut` = "line", class = "ah-session-row-title"):
@@ -314,33 +325,40 @@ proc renderListRow[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallbacks;
             text detail
       span(class = "ah-session-row-age"):
         text tab.ageLabel
+  r.appendRendered(pieHost, linePie(r, tab.pie, sessionRowPieGround(tab.active)))
+  node
 
 proc renderGroupHeader[R](r: R; vm: SessionTabStripVM; group: SessionTabGroup): auto =
-  ## An initiative's node of the tree: a fold control, the initiative's state
-  ## mark, its name, `n/m` milestones and its sessions' counts.
+  ## An initiative's node of the tree: a fold control, the initiative's
+  ## progress pie (`SessionTabGroup.pie`, on the panel the node is drawn on),
+  ## its name and its sessions' counts. Its milestones (`3 of 19
+  ## milestones, 16%`) are the pie's words, in its accessible name and the
+  ## node's tooltip (`groupTooltip`), not on the line. The node of the
+  ## sessions launched for no initiative has no pie.
   let planId = group.planId
   let target = vm
   let chevron = if group.collapsed: "\xE2\x96\xB8" else: "\xE2\x96\xBE"
   let foldTitle = if group.collapsed: "Show its sessions" else: "Hide its sessions"
-  ui(r):
+  var pieHost: typeof(r.createElement("span"))
+  let node = ui(r):
     tdiv(class = "ah-session-group-header ah-ist-" & $group.state &
                  (if group.planId.len > 0 and group.planId == vm.focusedPlan.val:
                     " ah-session-group-focus" else: ""),
-         title = group.title, role = "treeitem",
+         title = groupTooltip(group), role = "treeitem",
          onclick = proc() = target.toggleGroup(planId)):
       span(class = "ah-session-group-fold", title = foldTitle):
         text chevron
       if group.planId.len > 0:
-        span(class = "ah-tab-mark"):
+        span(ref = pieHost, class = "ah-line-pie"):
           discard
       span(`data-ah-cut` = "line", class = "ah-session-group-title"):
         text group.title
-      if group.progressText.len > 0:
-        span(class = "ah-tab-progress"):
-          text group.progressText
       span(`data-ah-cut` = "line", `data-ah-floor` = countsFloor(countsText(group.counts)),
            class = "ah-session-group-counts", title = countsText(group.counts)):
         text countsText(group.counts)
+  if group.planId.len > 0:
+    r.appendRendered(pieHost, linePie(r, group.pie, SessionGroupPieGround))
+  node
 
 proc renderAgentHarborSessionList*[R, N](r: R; vm: SessionTabStripVM;
     cb: AgentHarborTabCallbacks = AgentHarborTabCallbacks()): N =

@@ -17,7 +17,8 @@
 ##      facts (`AhNode`, the terminal's `data-ah-*`) are compared with that
 ##      viewmodel value by value — which tabs a strip draws and in what
 ##      order, their labels, attention and the active one, `+N` and its menu;
-##      the list's tree nodes and rows; the initiative bar's tabs, recording
+##      the list's tree nodes and rows, each with its progress pie in the
+##      ink of the cell under it (CTF-P1d); the initiative bar's tabs, recording
 ##      buttons, popup, sessions started elsewhere and inbox; the
 ##      initiatives' rows, selection and session lines; the progress panel's
 ##      milestones by group; the fleet's filters, counts, rows, selection and
@@ -112,10 +113,10 @@ import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, fixture_source, data_source]
 from ../../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   countsText, activityLineIsError, countsFloor, danglesBeforeEllipsis, HiddenSummary,
-  HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie
+  HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie, groupTooltip
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 180
+const ExpectedAssertions = 184
 
 const CountsLeast = 8
   ## The least room a tree node's counts give up to before its title is
@@ -375,10 +376,8 @@ proc sessionHeaderProblems(m: AhTuiMount): seq[string] =
                    "' end at column " & $(counts.col + counts.width) & ", the ages at " & $e
         break
     if drawn != value:
-      let progress = g.first("progress")
-      let progressCells = if progress.isNil: 0 else: widthOf(progress.attr("progress")) + 1
       let lineEnd = g.col + g.width - 1
-      if t.col + widthOf(t.attr("title")) + 1 + progressCells + widthOf(value) <= lineEnd:
+      if t.col + widthOf(t.attr("title")) + 1 + widthOf(value) <= lineEnd:
         result.add "the counts '" & value & "' of '" & t.attr("title") & "' are cut to '" &
                    drawn & "', though the line holds the header whole"
 
@@ -778,7 +777,20 @@ proc checkSessionTabs(view: AhNode; vm: SessionTabStripVM; m: AhTuiMount): seq[s
           if item.all("pie").len == 1: inc menuPies.strip
           result.add menuPieProblems(m, item, t.pie, "menu item " & t.shortId)
 
-proc checkSessionList(view: AhNode; vm: SessionTabStripVM): seq[string] =
+var listPieFills: seq[string]
+  ## Every session list pie compared, as `<site> <mode> <the fill under
+  ## it>` (`row`, `rail` or `node`): the suite's floor is one of each site on
+  ## each ground it is drawn on, in each mode.
+
+proc listPieFill(m: AhTuiMount; e: AhNode; site: string) =
+  ## Records the fill under `e`'s pie, as the screen shows it.
+  let pies = e.all("pie")
+  if pies.len != 1 or pies[0].row >= m.canvas.rows: return
+  let fill = site & " " & themeOf(m.mode) & " " &
+             styleAt(m.canvas.grid, pies[0].row, pies[0].col).bg
+  if fill notin listPieFills: listPieFills.add fill
+
+proc checkSessionList(view: AhNode; vm: SessionTabStripVM; m: AhTuiMount): seq[string] =
   result.expect("state", view.attr("state"), stateName(vm.state.val))
   result.expect("layout", view.attr("mode"), $vm.mode.val)
   let collapsed = vm.mode.val == tsmSidebar and vm.collapsed.val
@@ -790,12 +802,17 @@ proc checkSessionList(view: AhNode; vm: SessionTabStripVM): seq[string] =
     return
   let headers = vm.grouped.val and not collapsed
   var groups, folded, rows: seq[string]
+  var shownTabs: seq[SessionItem]
+  var shownGroups: seq[SessionTabGroup]
   for g in vm.groups:
     if headers:
       groups.add g.planId
       folded.add $g.collapsed
+      shownGroups.add g
     if not (g.collapsed and headers):
-      for t in g.tabs: rows.add t.id
+      for t in g.tabs:
+        rows.add t.id
+        shownTabs.add t
   var drawnFolded: seq[string]
   for e in view.all("folded"): drawnFolded.add e.attr("folded")
   result.expect("tree nodes", drawnFolded, folded)
@@ -821,6 +838,43 @@ proc checkSessionList(view: AhNode; vm: SessionTabStripVM): seq[string] =
   for e in view.all("row"):
     if e.attr("active") == "true":
       result.expect("active row", e.attr("row"), vm.activeId.val)
+  # CTF-P1d: each row's pie, its session's, in the ink of the cell it is
+  # drawn on (the list's ground, or the active row's); never the old mark; a
+  # row off the rail keeps its status word.
+  let drawnRows = view.all("row")
+  for i in 0 ..< min(drawnRows.len, shownTabs.len):
+    let tab = shownTabs[i]
+    let at = "row " & tab.shortId
+    var found: seq[string]
+    if drawnRows[i].all("mark").len > 0: found.add at & " still draws a status mark"
+    if not collapsed:
+      found.expect("status word at " & at, drawnRows[i].values("status"), @[tab.statusLabel])
+    found.add cellPieProblems(m, drawnRows[i], tab.pie, at)
+    if found.len == 0: m.listPieFill(drawnRows[i], if collapsed: "rail" else: "row")
+    result.add found
+  # Each initiative's node: one pie, its group's, in the ink of its group
+  # band; no `n/m` on its line; its milestones in its tooltip. The node of
+  # no initiative draws none.
+  let nodes = view.all("folded")
+  for i in 0 ..< min(nodes.len, shownGroups.len):
+    let g = shownGroups[i]
+    let at = "node " & g.title
+    var found: seq[string]
+    if nodes[i].all("mark").len > 0: found.add at & " still draws a status mark"
+    if nodes[i].all("progress").len > 0: found.add at & " still prints its progress"
+    for t in nodes[i].values("title"):
+      if saysShare(t): found.add at & "'s title says a share: " & t
+    if g.planId.len == 0:
+      if nodes[i].all("pie").len > 0: found.add at & " (no initiative) draws a pie"
+      result.add found
+      continue
+    found.expect("tooltip at " & at, nodes[i].attr("tooltip"),
+                 g.title & " \xC2\xB7 " & g.pie.label)
+    if nodes[i].all("group-pie").len != 1:
+      found.add at & " draws " & $nodes[i].all("group-pie").len & " node pies"
+    found.add cellPieProblems(m, nodes[i], g.pie, at)
+    if found.len == 0: m.listPieFill(nodes[i], "node")
+    result.add found
 
 proc checkInitiativeTabs(view: AhNode; vm: InitiativeTabStripVM; m: AhTuiMount): seq[string] =
   let tabs = vm.tabs
@@ -1436,7 +1490,7 @@ proc checkStory(m: AhTuiMount): seq[string] =
     return @["the view's root says surface '" & view.attr("surface") & "'"]
   case m.surface
   of "agent-harbor-session-tabs": checkSessionTabs(view, m.sessions, m)
-  of "agent-harbor-session-list": checkSessionList(view, m.sessions)
+  of "agent-harbor-session-list": checkSessionList(view, m.sessions, m)
   of "agent-harbor-initiative-tabs": checkInitiativeTabs(view, m.initiativeTabs, m)
   of "agent-harbor-initiatives": checkInitiatives(view, m.initiatives, m)
   of "agent-harbor-initiative-progress": checkProgress(view, m.progress)
@@ -2007,6 +2061,20 @@ suite "CTF-P1b: every Agent Harbor story has a terminal rendering":
          linePies.popup, " in a popup (", linePies.headers, " popup headers); fills under them: ",
          linePies.fills.join(", ")
     ck linePies.panel > 0 and linePies.popup > 0 and linePies.headers > 0
+    # The session list's pies on every ground they are drawn on, in each
+    # mode: its rows and rail rows on the list's ground and on the active
+    # row's, its initiative nodes on both group bands.
+    echo "  session list pies compared on each fill; fills under them: ", listPieFills.join(", ")
+    var missingFills: seq[string]
+    for mode in Modes:
+      let p = ahPalette(mode)
+      let bands = tone(p).group
+      for want in ["row " & themeOf(mode) & " " & p.panel, "row " & themeOf(mode) & " " & p.activeRow,
+                   "rail " & themeOf(mode) & " " & p.panel, "rail " & themeOf(mode) & " " & p.activeRow,
+                   "node " & themeOf(mode) & " " & bands[0], "node " & themeOf(mode) & " " & bands[1]]:
+        if want notin listPieFills: missingFills.add want
+    if missingFills.len > 0: echo "  no session list pie measured on: ", missingFills.join(", ")
+    ck missingFills.len == 0
     echo "  rendered ", rendered, " story renderings on a terminal (",
       section.stories.len, " stories at their sizes × ", Modes.len, " modes)"
 
@@ -2058,6 +2126,48 @@ suite "CTF-P1b: the comparisons can fail":
     for e in m.view.all("initiative"):
       if e.attr("initiative") == id: ck e.all("session").len == 0
     m.dispose()
+
+  test "a session list row under the pointer draws no other fill, and its pie holds the floor on it":
+    # The web fills a hovered row with the hover surface and gives its pie
+    # that fill's inks (`hoveredSessionRowPieGround`). The terminal draws no
+    # hover state on a row: motion over a row's pie (SGR 1006 with the
+    # motion bit of 1003, as a terminal reports it) moves the hover, the row
+    # answers nothing, and the list drawn again shows the same cells. So the
+    # cell under a hovered row's pie keeps the ground the row rests on, and
+    # its glyph's ink, read off the screen after the motion, is that
+    # ground's ink at the 3.3:1 ink floor (`PieInkFloor`) or more
+    # (`cellPieProblems`). A host that gains a hover fill fails here until
+    # its pie takes that fill's inks.
+    var hovered = 0
+    for mode in [dmDark, dmLight]:
+      var least = Inf
+      var held = true
+      for fixture in ["sidebar", "sidebar-collapsed", "docked"]:
+        let m = mountStory(storyOf("agent-harbor-session-list", fixture), 180, 56, mode)
+        for row in m.view.all("row"):
+          let pies = row.all("pie")
+          if pies.len != 1 or pies[0].row >= m.canvas.rows: continue
+          let d = pies[0]
+          let before = styleAt(m.canvas.grid, d.row, d.col)
+          discard m.handleInput("\x1b[<35;" & $(d.col + 1) & ";" & $(d.row + 1) & "M")
+          m.draw()
+          var tab: SessionItem
+          for t in m.sessions.tabs:
+            if t.id == row.attr("row"): tab = t
+          let after = styleAt(m.canvas.grid, d.row, d.col)
+          let ratio = contrastRatio(after.fg, after.bg)
+          least = min(least, ratio)
+          let found = cellPieProblems(m, row, tab.pie, "hovered row " & tab.shortId)
+          if after.bg != before.bg or after.fg != before.fg or found.len > 0:
+            held = false
+            echo "  ", mode, " ", fixture, " row ", tab.shortId, ": ", before.fg, " on ",
+                 before.bg, " -> ", after.fg, " on ", after.bg, " ", found.join("; ")
+          inc hovered
+        m.dispose()
+      echo "  ", themeOf(mode), ": hovered rows' pies on the cell drawn under them, least ",
+           formatFloat(least, ffDecimal, 2), ":1"
+      ck held
+    ck hovered > 0
 
   test "a fact that names a word the cells do not show is a mismatch":
     let m = mountStory(storyOf("agent-harbor-session-tabs", "single-line"), 180, 56, dmDark)
@@ -2823,33 +2933,34 @@ suite "CTF-P1b: the terminal views share the viewmodels, not the web views":
     ck offenders.len == 0
 
 suite "CTF-P1c D7: a tree node's counts keep their floor":
-  # On a line too short for the title, `n/m` and the counts, the counts
+  # On a line too short for the title and the counts, the counts
   # give way down to their floor, the first count's number and its "…"
   # (`1…`), and the title gives way after that: the counts never shrink to
   # a bare "…".
 
-  test "a tree node about 20 cells wide keeps its counts' floor":
-    # The pure layout, at every width around 20 cells: the counts drawn are
-    # never narrower than their floor, and at 20 cells with a long title
-    # they are at it while the title is cut.
+  test "a tree node about 14 cells wide keeps its counts' floor":
+    # The pure layout, at every width from 14 to 30 cells: the counts drawn
+    # are never narrower than their floor, and at 14 cells with a long title
+    # they are at it while the title is cut. (The node's `n/m` is its pie's
+    # words now, so the floor is reached on a line 14 cells wide, where it
+    # was reached at 20 beside `n/m`.)
     const
       title = "Route cache warmup for the importer"
-      progress = "1/4"
       counts = "1 needs input \xC2\xB7 2 running"
     var belowFloor: seq[string]
     for width in 14 .. 30:
-      let place = groupHeaderPlace(0, width, title, progress, counts)
+      let place = groupHeaderPlace(0, width, title, counts)
       if widthOf(place.countsShown) < widthOf(countsFloor(counts)):
         belowFloor.add $width & " cells: '" & place.countsShown & "'"
     ck belowFloor.len == 0
-    let at20 = groupHeaderPlace(0, 20, title, "10/12", counts)
-    ck at20.countsShown == countsFloor(counts)
-    ck at20.titleW < widthOf(title)
-    # The stories, drawn 20 cells wide: every node's counts at least at
+    let at14 = groupHeaderPlace(0, 14, title, counts)
+    ck at14.countsShown == countsFloor(counts)
+    ck at14.titleW < widthOf(title)
+    # The stories, drawn 14 cells wide: every node's counts at least at
     # their floor, and some node there.
-    let m = mountStory(storyOf("agent-harbor-session-list", "sidebar"), 20, 56, dmDark)
+    let m = mountStory(storyOf("agent-harbor-session-list", "sidebar"), 14, 56, dmDark)
     let problems = cutTextProblems(m)
-    if problems.len > 0: echo "  20 cells: ", problems.join("\n  20 cells: ")
+    if problems.len > 0: echo "  14 cells: ", problems.join("\n  14 cells: ")
     ck problems.len == 0
     var atFloor = 0
     for g in m.view.all("group"):

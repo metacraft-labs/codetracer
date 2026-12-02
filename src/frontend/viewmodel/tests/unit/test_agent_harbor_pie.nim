@@ -21,7 +21,7 @@
 ## production ones; nothing is drawn (the wedge's pixels are counted from the
 ## pie's own geometry, `pieWedgeInsetPx`, by supersampling).
 
-import std/[math, options, sequtils, strutils, tables, unittest]
+import std/[algorithm, math, options, sequtils, strutils, tables, unittest]
 import isonim/testing/mock_dom
 import ../../views/agent_harbor_palette
 import ../../views/isonim_agent_harbor_pie_view
@@ -102,11 +102,13 @@ suite "the pie's inks hold the floors":
     check p.pieInks(prError, pgPanel).wedge != p.iconError
     check ratio(p.pieInks(prError, pgPanel).wedge, p.iconWarning) >= 1.3
 
-  test "Light's warning on the active tab is darkened to hold 3.3:1":
+  test "Light's warning keeps its own ink on the active tab, where it holds 3.3:1":
+    # Light's warning icon (orange/800) holds 3.3:1 on the active tab's
+    # tertiary surface (#d9d6d1), so no ground darkens it.
     let p = ahPalette(dmLight)
-    check ratio(p.iconWarning, p.activeTab) < 3.3
+    check ratio(p.iconWarning, p.activeTab) >= 3.3
     let inks = p.pieInks(prWarning, pgActiveTab)
-    check inks.wedge != p.iconWarning
+    check inks.wedge == p.iconWarning
     check ratio(inks.wedge, p.activeTab) >= 3.3
 
   test "the band ground: Dark's hover surface, Light's card":
@@ -138,13 +140,15 @@ suite "the pie's inks hold the floors":
         let ink = p.pieInks(role, pgBand).wedge
         line.add " " & $role & " " & ink & " " & formatFloat(ratio(ink, g), ffDecimal, 2) & ":1"
       echo "    ", p.mode, " band ", g, ":", line
-    # The story shows it: a band of its own in Dark, the menu's band in
-    # Light, titled with both, as Dark's active tab and selected row are.
+    # The story shows it: a band of its own in Dark; in Light the card is
+    # the window's colour (#f7f6f4), so the band is the window's band, titled
+    # with every ground of that colour.
     check bandShown(pgBand, dmDark)
     check not bandShown(pgBand, dmLight)
+    check l.pieGroundColour(pgBand) == l.pieGroundColour(pgWindow)
     check bandOf(pgBand, dmDark).grounds == @[pgBand]
-    check bandOf(pgBand, dmLight).grounds == @[pgMenu, pgBand]
-    check bandOf(pgBand, dmLight).bandTitle == "Menu / Band"
+    check bandOf(pgBand, dmLight).grounds == @[pgWindow, pgMenu, pgBand]
+    check bandOf(pgBand, dmLight).bandTitle == "Window / Menu / Band"
 
   test "a mix is per sRGB channel, rounded":
     check mixInk("#000000", "#ffffff", 50) == "#808080"
@@ -204,25 +208,20 @@ suite "two roles are told apart on every ground":
         check abs(inkLab(inks[prIdle])[0] - inkLab(inks[prEnded])[0]) >
           max(inkChroma(inks[prIdle]), inkChroma(inks[prEnded]))
 
-  test "Light's idle and ended: idle gives way to ended where 3.3:1 leaves them no room":
+  test "Light's idle and ended: idle keeps its ink and ended moves, on every ground":
+    # Light's darkest ground is the tertiary surface (#d9d6d1): a grey that
+    # holds 3.3:1 there still stands 20 from idle, so no ground makes idle
+    # give way; ended moves to the lighter grey everywhere.
     let p = ahPalette(dmLight)
     check deltaE2000(p.iconDefault, p.endedMark) < 20.0
     for ground in PieGround:
       let g = p.pieGroundColour(ground)
       let inks = p.roleInks(g)
       checkpoint $ground
-      if ground notin [pgActiveTab, pgSelectedRow]:
-        # Room for both: idle keeps its ink and ended moves.
-        check p.roleInkReport(g).gaveWay.len == 0
-        check inks[prIdle] == p.iconDefault
-        check inks[prEnded] != p.endedMark
-      else:
-        # The two darkest grounds: a grey that holds 3.3:1 there is too near
-        # idle's own lightness to stand 20 from it, so idle darkens and
-        # ended is the lighter grey.
-        check p.roleInkReport(g).gaveWay == @[prIdle]
-        check inks[prIdle] != p.iconDefault
-        check inkLab(inks[prEnded])[0] > inkLab(inks[prIdle])[0]
+      check p.roleInkReport(g).gaveWay.len == 0
+      check inks[prIdle] == p.iconDefault
+      check inks[prEnded] != p.endedMark
+      check inkLab(inks[prEnded])[0] > inkLab(inks[prIdle])[0]
 
   test "Light's error gives way to its warning on the active tab":
     let p = ahPalette(dmLight)
@@ -306,14 +305,17 @@ suite "the pie's shapes":
         if "ah-pie-title-light" in cls: light = c.children[0].text
       titles.add (band.attributes["data-ah-pie-ground"], dark, light)
     check titles.len == 6
-    check ("active-tab", "Active tab / Selected row", "Active tab") in titles
-    check ("selected-row", "Active tab / Selected row", "Selected row") in titles
-    check ("menu", "Menu", "Menu / Band") in titles
-    check ("band", "Band", "Menu / Band") in titles
-    # The selected row's band is shown in Light only; Dark's active-tab band
-    # stands for it.
-    check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #c8c2b5)\n" in PieInksSheet
-    check "display: by-mode(none, block)" in PieInksSheet
+    check ("active-tab", "Active tab / Selected row", "Active tab / Selected row") in titles
+    check ("selected-row", "Active tab / Selected row", "Active tab / Selected row") in titles
+    check ("window", "Window", "Window / Menu / Band") in titles
+    check ("menu", "Menu", "Window / Menu / Band") in titles
+    check ("band", "Band", "Window / Menu / Band") in titles
+    # The selected row has the active tab's colour in both modes (#3c3c3c,
+    # #d9d6d1), so its band is never shown; Light's menu and band are the
+    # window's colour, so theirs is shown in Dark only.
+    check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n" in PieInksSheet
+    check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(none, none)\n" in PieInksSheet
+    check ".ah-pie-band-band\n  background: by-mode(#333333, #f7f6f4)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(block, none)\n" in PieInksSheet
 
   test "the unknown dot is well short of the wedge's disc":
     # At native size (12 px): the dot a quarter (3 px), the wedge's disc
@@ -421,17 +423,18 @@ suite "the story's data":
     check dark[2].bandTitle == "Active tab / Selected row"
     check dark[4].bandTitle == "Band"
     let light = pieStoryBands("every-state", dmLight)
-    check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgSelectedRow, pgMenu]
-    check light[3].bandTitle == "Selected row"
-    check light[4].grounds == @[pgMenu, pgBand]
-    check light[4].bandTitle == "Menu / Band"
+    check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab]
+    check light[0].grounds == @[pgWindow, pgMenu, pgBand]
+    check light[0].bandTitle == "Window / Menu / Band"
+    check light[2].grounds == @[pgActiveTab, pgSelectedRow]
+    check light[2].bandTitle == "Active tab / Selected row"
     for mode in [dmDark, dmLight]:
       var colours: seq[string]
       for band in pieStoryBands("every-state", mode):
         colours.add ahPalette(mode).pieGroundColour(band.ground)
       check colours.deduplicate.len == colours.len
     check not bandShown(pgSelectedRow, dmDark)
-    check bandShown(pgSelectedRow, dmLight)
+    check not bandShown(pgSelectedRow, dmLight)
 
   test "the rows name the operator's words for each role":
     check pieStoryRows().mapIt(it.word) == @["needs input", "running/working", "queued",
@@ -439,14 +442,15 @@ suite "the story's data":
 
   test "every role at each share and unknown, on every ground":
     # Every ground is in a band in both modes: its own, or the band of an
-    # earlier ground of its colour (Dark's selected row, Light's band).
+    # earlier ground of its colour (the selected row in both modes, Light's
+    # menu and band). The bands come in story order, not the grounds' own.
     for mode in [dmDark, dmLight]:
       let bands = pieStoryBands("every-state", mode)
       var covered: seq[PieGround]
       for band in bands: covered.add band.grounds
       var every: seq[PieGround]
       for ground in PieGround: every.add ground
-      check covered == every
+      check covered.sorted == every
       for band in bands:
         var roles: seq[PieRole]
         for row in band.rows:

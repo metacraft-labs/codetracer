@@ -71,6 +71,16 @@ proc countsText*(counts: array[SessionAttention, int]): string =
   if counts[saFailed] > 0: parts.add $counts[saFailed] & " failed"
   parts.join(" \xC2\xB7 ")
 
+proc groupTooltip*(group: SessionTabGroup): string =
+  ## An initiative's node of the session list, as its tooltip says it: its
+  ## name, then its pie's words (`SessionTabGroup.pie`: its state, `3 of 19
+  ## milestones, 16%`, or that its progress is unknown). The node's line
+  ## draws the pie and no longer prints `n/m`, so the milestones are told
+  ## here and in the pie's accessible name. The node of the sessions launched
+  ## for no initiative draws no pie: its tooltip is its name.
+  if group.planId.len == 0: group.title
+  else: group.title & " \xC2\xB7 " & group.pie.label
+
 proc metaOf*(tab: SessionItem): string =
   ## The row's meta line after its status word: origin, agent, host.
   var parts: seq[string]
