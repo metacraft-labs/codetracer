@@ -36,6 +36,10 @@ type
     mnemonic*: string
       ## A folder's access key, one letter (`Alt+<letter>` opens it,
       ## CUA-Keymap.md §3.8), drawn underlined; "" for none.
+    checkable*: bool
+      ## A toggle item: drawn with a check before its label, `role` and
+      ## `aria-checked` set (View > Word Wrap).
+    checked*: bool
     children*: seq[MenuNodeRecord]
 
   MenuSearchResultRecord* = object
@@ -311,6 +315,14 @@ proc renderMenuShell*[R, N](
                           # twice per click, so a toggle (View > Notifications)
                           # opened and closed again
                           # (menu_item_click_runs_once_test.nim).
+                          if node.checkable:
+                            span(class = (if node.checked:
+                                            "ct-menu-item-check ct-menu-item-checked"
+                                          else: "ct-menu-item-check"),
+                                 role = "menuitemcheckbox",
+                                 `aria-checked` = (if node.checked: "true"
+                                                   else: "false")):
+                              text (if node.checked: "\u2713" else: "")
                           span(class = "ct-menu-item-label"):
                             text node.name
                           if node.shortcut.len > 0:
@@ -360,6 +372,14 @@ proc renderMenuShell*[R, N](
                           # twice per click, so a toggle (View > Notifications)
                           # opened and closed again
                           # (menu_item_click_runs_once_test.nim).
+                          if node.checkable:
+                            span(class = (if node.checked:
+                                            "ct-menu-item-check ct-menu-item-checked"
+                                          else: "ct-menu-item-check"),
+                                 role = "menuitemcheckbox",
+                                 `aria-checked` = (if node.checked: "true"
+                                                   else: "false")):
+                              text (if node.checked: "\u2713" else: "")
                           span(class = "ct-menu-item-label"):
                             text node.name
                           if node.shortcut.len > 0:
@@ -475,6 +495,8 @@ proc renderMenuShell*[R, N](
 # previous render moved into it.
 
 proc menuShellFindChild[R, N](r: R; parent: N; id: string): N =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   ## The host is a DIRECT child of the shell root, so this deliberately does
   ## not recurse: a nested element that happened to share the id must not be
   ## mistaken for it. Nil when there is none.
@@ -483,6 +505,8 @@ proc menuShellFindChild[R, N](r: R; parent: N; id: string): N =
     result = r.nextElementSibling(result)
 
 proc menuShellClearExcept[R, N](r: R; container, keep: N) =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   var child = r.firstElementChild(container)
   while not r.isNilNode(child):
     let next = r.nextElementSibling(child)
@@ -491,6 +515,8 @@ proc menuShellClearExcept[R, N](r: R; container, keep: N) =
     child = next
 
 proc menuShellMoveChildren[R, N](r: R; destination, source: N) =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   ## The next sibling is read before the move: `appendChild` detaches the
   ## node from `source` first.
   var child = r.firstElementChild(source)
@@ -500,6 +526,8 @@ proc menuShellMoveChildren[R, N](r: R; destination, source: N) =
     child = next
 
 proc menuShellMoveChildrenAround[R, N](r: R; destination, source, anchor: N) =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   ## Move `source`'s children into `destination` around `anchor`: those
   ## before the new render's own (empty) host placeholder go before `anchor`,
   ## those after it after, and the placeholder itself is dropped.
@@ -523,6 +551,8 @@ proc renderMenuShellInto*[R, N](
     callbacks: MenuShellCallbacks = MenuShellCallbacks()) =
   ## Render the menu shell into `container`, keeping the debugger toolbar's
   ## host (`DebugControlsHostId`) in the document if it is already there.
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   let preservedHost = menuShellFindChild(r, container, DebugControlsHostId)
   let hasPreserved = not r.isNilNode(preservedHost)
   if hasPreserved:

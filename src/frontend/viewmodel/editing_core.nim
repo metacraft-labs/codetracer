@@ -255,10 +255,14 @@ func searchCaseSensitiveFor*(model: BaseKeymap): bool =
 
 proc installBaseDefaults(d: var EditingDocument) =
   ## What a document takes from its base when it opens under one (or is
-  ## re-keyed to one): the search's Match Case default, and the base's
+  ## re-keyed to one): the search's Match Case default, the motion
+  ## conventions (`EditorState.monacoMotions`), and the base's
   ## macro rows' bodies (`KeymapDefinition.macros`), which the rows replay
   ## from `EditorState.macros` as PLAT-36's imported macros are replayed.
   d.state.search.options.caseSensitive = searchCaseSensitiveFor(d.model)
+  # The CUA base is the desktop editor's keymap, so its collapsing moves
+  # follow the desktop editor's conventions too (`EditorState.monacoMotions`).
+  d.state.monacoMotions = d.model == bkCua
   for m in keymapOf(d.model).macros:
     d.state.macros[m.id] = m.steps
 
@@ -494,6 +498,14 @@ func sourcedSummary*(c: SourcedConfig): string =
     result.add "; " & $c.report.len & " not translated, first at line " &
                $first.line & ": " & $first.reason
 
+func keySettings(d: EditingDocument): WrapSettings =
+  ## The settings a KEY runs at: the document's, with Up and Down moving by
+  ## display row while it wraps under a base that moves by what is drawn
+  ## (CUA, Emacs — `WrapSettings.displayVertical`). Under Vim and Kakoune `j`
+  ## and `k` stay logical; their `gj` / `gk` are the display motions.
+  result = d.settings
+  result.displayVertical = result.wrapColumn > 0 and not isModal(d.model)
+
 proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
                nowMs: int64): KeyApplication =
   ## **ONE KEY, THROUGH THE KEYMAP LAYER, ONTO THE MODEL.** This is the whole
@@ -522,10 +534,10 @@ proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
   let step =
     if d.imported.isNil:
       editing_keymap.applyKey(d.state, keymapOf(d.model).keymap, scope,
-                              key, d.settings, nowMs, d.viewportRows)
+                              key, d.keySettings, nowMs, d.viewportRows)
     else:
       editing_keymap.applyKey(d.state, d.imported.keymap, scope,
-                              key, d.settings, nowMs, d.viewportRows)
+                              key, d.keySettings, nowMs, d.viewportRows)
   d.state = step.state
   d.drainJournal()
   let outcome =
@@ -577,7 +589,7 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
   var local = res
   local.pending = PendingChords()
   let docBefore = d.state.doc
-  let (next, ops) = applyResolution(d.state, local, d.settings, nowMs,
+  let (next, ops) = applyResolution(d.state, local, d.keySettings, nowMs,
                                     d.viewportRows)
   d.state = next
   d.drainJournal()
@@ -606,6 +618,28 @@ func followedViewportTop*(top, caretLine, rows: int): int =
     result = caretLine - rows + 1
   if result < 1:
     result = 1
+
+const PageOperations* = ["move-page-up", "move-page-down", "extend-page-up",
+                          "extend-page-down", "select-page-up",
+                          "select-page-down"]
+  ## The page motions' generated forms: the operations after which a
+  ## front-end scrolls its view by the caret's move (`pagedViewportTop`).
+
+func pagedViewportTop*(top, caretBefore, caretAfter, rows,
+                       lineCount: int): int =
+  ## The first visible line after a PAGE move took the caret from line
+  ## `caretBefore` to `caretAfter` in a `rows`-high window starting at `top`:
+  ## the view scrolls by the lines the caret moved, so the caret keeps its row
+  ## on the screen, as a desktop editor's PageUp / PageDown scroll the page
+  ## under the caret. Clamped so the window neither starts above the first
+  ## line nor leaves rows empty below the last one; near either end of the
+  ## document the caret moves inside a view that cannot scroll further.
+  ## 1-based lines. A front-end still applies `followedViewportTop` after it,
+  ## for a caret that was off-screen before the move.
+  if rows <= 0:
+    return top
+  let last = max(1, lineCount - rows + 1)
+  clamp(top + caretAfter - caretBefore, 1, max(last, 1))
 
 func editScopeOf*(d: EditingDocument): EditingScope =
   ## **THE SCOPE A FRONT-END'S EDITOR PANE RESOLVES KEYS IN**, for a focused
@@ -786,14 +820,19 @@ proc contentCols*(d: var EditingDocument): int =
   d.widths.widest
 
 proc followView*(d: var EditingDocument; v: var HorizontalView;
-                 f: var CaretFollow; viewportCols: int): bool =
+                 f: var CaretFollow; viewportCols: int;
+                 minContentCols = 0): bool =
   ## THE EDITOR'S HORIZONTAL VIEW before a frame, one rule for every
   ## front-end: the content width and the view's width brought up to date,
   ## then §4.5's caret-follow when the caret moved since it was last
   ## followed (`horizontal_scroll.followCaret`). Answers whether the view
   ## moved.
+  ##
+  ## `minContentCols`: floor for content width; callers that know the content
+  ## extends beyond the document (e.g. inline annotations, #879) pass the
+  ## true minimum so the scrollbar covers the full range.
   let before = v.leftCol
-  v.setContent(d.contentCols)
+  v.setContent(max(d.contentCols, minContentCols))
   v.setViewport(viewportCols)
   let (text, byteCol) = d.caretLineText
   discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, ViewColumnPolicy),

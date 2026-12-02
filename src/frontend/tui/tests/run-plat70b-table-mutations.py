@@ -195,12 +195,14 @@ ARMS = [
     ("G4", [(GPUI_MAIN, "  if x != gColumnDrag.startX:", "  if true:")],
      [(PLAN, None)],
      "§5.2: a press and release in place on a separator resizes the column"),
-    ("G5", [(GPUI_MAIN, "          return (fullValueText(row.presented, row.whole),",
+    # G5 and G6 RE-AIMED 2026-12-01: the value's presenters are passed now,
+    # and the Event Log's cells are fitted per column (`fits[ci]`).
+    ("G5", [(GPUI_MAIN, "          return (fullValueText(row.presented, row.whole, statePresenters()),",
              "          return (row.whole,")],
      [(PLAN, None)],
      "§5.3: list.copy copies the drawn value, not the whole one"),
-    ("G6", [(GPUI_LEAVES, "        if fitted.truncated:\n          r.setAttribute(c, TableCutAttribute, $col)",
-             "        if true:\n          r.setAttribute(c, TableCutAttribute, $col)")],
+    ("G6", [(GPUI_LEAVES, "          if fits[ci].truncated:\n            r.setAttribute(c, TableCutAttribute, $col)",
+             "          if true:\n            r.setAttribute(c, TableCutAttribute, $col)")],
      [(PLAN, None)],
      "HO-8: the window marks every Event Log cell cut"),
     # ---- the desktop -----------------------------------------------------------------

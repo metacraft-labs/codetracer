@@ -102,6 +102,48 @@ suite "the terminal timeline draws what the viewmodel publishes":
       vm.dispose()
       disposeRoot()
 
+suite "the blocking waits and spend are drawn in the warning ink":
+  test "an approval and a spend warning in the warning ink; a finished turn in the caption ink":
+    const WarningLines = ["Approval required (publication.approve)",
+                          "Spend warning: $4.00 of the $5.00 daily limit (branch)"]
+    const QuietLine = "Turn complete (end turn; 800 tokens in, 120 out)"
+    for mode in [dmDark, dmLight]:
+      createRoot proc(disposeRoot: proc()) =
+        let vm = newSessionTimelineVM(sourceWith(
+          @[stamp(1, %*{"type": "approval_required", "request": "appr-7",
+                         "category": "publication.approve",
+                         "summary": "Publish release 2.0"}),
+            stamp(2, %*{"type": "spend_warning", "scope": "branch",
+                         "window": "daily", "unit": "usd", "limit": 5_000_000,
+                         "spent": 4_000_000, "soft_warn_percent": 80}),
+            stamp(3, %*{"type": "turn_complete", "stop_reason": "end_turn",
+                         "input_tokens": 800, "output_tokens": 120})]), Session)
+        vm.load()
+        let c = vm.draw(95, 40, mode)
+        let p = ahPalette(mode)
+        var seen = 0
+        for n in c.lineNodes:
+          let text = n.attr("text")
+          if text in WarningLines or text == QuietLine:
+            inc seen
+            # The column of the text's first cell: a leading glyph takes a
+            # cell but more than one byte, so it is found cell by cell.
+            var at = -1
+            for k in 0 ..< c.cols - 8:
+              var head = ""
+              for j in k ..< k + 8: head.add c.grid.runeAt(n.row, j)
+              if head == text[0 .. 7]:
+                at = k
+                break
+            check at >= 0
+            if at >= 0:
+              let ink = c.grid.styleAt(n.row, at).fg
+              if text in WarningLines: check ink == p.timelineWarning
+              else: check ink == p.textCaption
+        check seen == 3
+        vm.dispose()
+        disposeRoot()
+
 suite "cardless: the panel's ground under every line, no rule, no frame":
   test "in both modes, at the panel and sidebar sizes, every line open":
     for mode in [dmDark, dmLight]:

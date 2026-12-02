@@ -50,7 +50,7 @@ import ../views/shell
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 368
+const ExpectedAssertions = 421
 
 const
   Geometries = [(cols: 80, rows: 24), (cols: 120, rows: 40),
@@ -120,11 +120,10 @@ proc writeGolden(h: TerminalTestHarness; dir: string) =
   writeFile(dir / GoldenFiles[5], encodeTreeDump(h.compositor, h.root))
 
 proc demoModel(width, height: int): ShellModel =
-  ## One header for every geometry, so a difference between two screens is a
-  ## difference in LAYOUT rather than in content.
-  newShellModel(width, height, initHeaderModel(
-    traceName = "demo.ct", targetArch = "x86_64", recordingKind = "native",
-    status = esPaused, tick = 1420, totalTicks = 8950))
+  ## One status line for every geometry, so a difference between two screens
+  ## is a difference in LAYOUT rather than in content.
+  result = newShellModel(width, height)
+  result.status.location = "/work/demo/src/main.c:42#1420"
 
 proc rowText(h: TerminalTestHarness; row, width: int): string =
   result = ""
@@ -356,28 +355,17 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
     ck standard[^1].startsWith("NORMAL [DEBUG] ")
     ck not standard[^1].startsWith("NORMAL [DEBUG] [folded")
 
-  test "the header and the status bar are exactly `width` cells at every width":
-    # A SWEEP, not three sizes. Both rows are built by fitting several fields
+  test "the status bar is exactly `width` cells at every width":
+    # A SWEEP, not three sizes. The row is built by fitting several fields
     # into a budget, and that arithmetic is off by one at ONE width in a
     # hundred rather than at all of them — a defect three geometries cannot
     # find. (It found one: at a width where the notification's room came to a
-    # single cell, `statusBarText` returned `width + 1` cells.)
-    let hdr = initHeaderModel(
-      traceName = "a-rather-long-trace-name.ct", targetArch = "aarch64",
-      recordingKind = "native", status = esReversing, tick = 987654,
-      totalTicks = 1234567)
-    var withTabs = hdr
-    withTabs.sessions = @[SessionTab(title: "demo.ct", active: true),
-                          SessionTab(title: "calc.ct", active: false)]
+    # single cell, `statusBarText` returned `width + 1` cells.) Since the
+    # session header went (2026-11-29) the row also carries the desktop's
+    # busy state and location, swept as a third dimension.
     var checkedWidths = 0
-    var wrongHeader: seq[string] = @[]
     var wrongStatus: seq[string] = @[]
     for width in 1 .. 240:
-      for model in [hdr, withTabs]:
-        inc checkedWidths
-        let line = headerText(model, width)
-        if textCells(line) != width:
-          wrongHeader.add $width & " -> " & $textCells(line)
       # PLAT-16: THE SWEEP GAINED A SECOND DIMENSION AND DID NOT GAIN MEMBERS.
       #
       # CodeTracer-TUI-Edit-Mode.md §1.2's risk is that Edit and Debug get
@@ -389,17 +377,19 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
       for mode in UiMode:
         for product in ProductMode:
           for note in ["", "n", "trace reloaded from disk"]:
-            inc checkedWidths
-            let bar = statusBarText(
-              initStatusBarModel(mode = mode, profile = lpStandard,
-                                 notification = note, product = product),
-              width)
-            if textCells(bar) != width:
-              wrongStatus.add $mode & "/" & $product & " note='" & note &
-                "' " & $width & " -> " & $textCells(bar)
+            for (busy, location) in [("", ""),
+                                     ("reverse-next",
+                                      "/work/a-rather-long/trace/main.c:42#987654")]:
+              inc checkedWidths
+              var m = initStatusBarModel(mode = mode, profile = lpStandard,
+                                         notification = note, product = product)
+              m.busy = busy
+              m.location = location
+              let bar = statusBarText(m, width)
+              if textCells(bar) != width:
+                wrongStatus.add $mode & "/" & $product & " note='" & note &
+                  "' busy='" & busy & "' " & $width & " -> " & $textCells(bar)
     checkpoint("widths checked: " & $checkedWidths)
-    if wrongHeader.len > 0:
-      checkpoint("header: " & wrongHeader[0 .. min(4, wrongHeader.high)].join(", "))
     if wrongStatus.len > 0:
       checkpoint("status: " & wrongStatus[0 .. min(4, wrongStatus.high)].join(", "))
     # `6` is `UiMode`'s cardinality: CTUI-9 added `umInspect`, §4.1's fourth
@@ -412,28 +402,54 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
     # PRODUCT of two literals rather than as one number, so the arithmetic
     # itself records that these are two dimensions. `6 * 2` and `12` are the
     # same integer and not the same claim.
-    ck checkedWidths == 240 * (2 + 6 * 2 * 3)
-    ck wrongHeader.len == 0
+    ck checkedWidths == 240 * (6 * 2 * 3 * 2)
     ck wrongStatus.len == 0
     # The positive twin: at a width that fits everything, the fields are all
-    # present. Without it, a `headerText` that returned `width` spaces would
-    # satisfy every assertion above.
-    let wide = headerText(withTabs, 200)
-    ck wide.contains("[ct]")
-    ck wide.contains("a-rather-long-trace-name.ct")
-    ck wide.contains("aarch64")
-    ck wide.contains("987,654 / 1,234,567")
-    # PLAT-47: the session tabs are padded labels, the active one told apart
-    # by its role on the painted row (`shell` restyles `sessionTabSpans`).
-    ck wide.contains(" demo.ct  calc.ct ")
-    ck not wide.contains("[demo.ct]")
-    let spans = sessionTabSpans(withTabs, 200)
-    ck spans.len == 2 and spans[0].active and not spans[1].active
-    ck wide.runeSubStr(spans[0].col, spans[0].width) == " demo.ct "
-    ck wide.contains("[REVERSING]")
-    # And the badge is the LAST thing dropped: at a width that fits nothing
-    # else, the state is still readable.
-    ck headerText(withTabs, 12).contains("[REVERSING]")
+    # present — the busy state after the indicators, the location at the
+    # row's right end. Without it, a `statusBarText` that returned `width`
+    # spaces would satisfy every assertion above.
+    var full = initStatusBarModel(profile = lpStandard,
+                                  notification = "stepped")
+    full.busy = "reverse-next"
+    full.location = "/work/a-rather-long/trace/main.c:42#987654"
+    let wide = statusBarText(full, 200)
+    ck wide.startsWith("NORMAL [DEBUG]  stable: reverse-next ")
+    ck wide.endsWith("  /work/a-rather-long/trace/main.c:42#987654")
+    ck wide.contains("stepped")
+    # Narrower, the location gives way to the note: its directories first,
+    # its file name, line and ticks kept; then the whole of it.
+    let narrow = statusBarText(full, 72)
+    ck narrow.contains("stepped")
+    ck narrow.endsWith("main.c:42#987654")
+    ck not narrow.contains("a-rather-long")
+    ck not statusBarText(full, 50).contains("main.c")
+    ck statusBarText(full, 50).contains("stable: reverse-next")
+
+  test "a note keeps every word over the location":
+    # The location yields to the note, never the reverse: `:theme neon`'s
+    # refusal was cut to `… not` behind `…/main.py:1#1` on a 120-column
+    # terminal when the location's floor took the note's last cells.
+    var refused = initStatusBarModel(profile = lpStandard, notification =
+      "bad-argument: :theme takes dark or light, not neon")
+    refused.location = "/work/demo/main.py:1#1"
+    let row = statusBarText(refused, 82)
+    ck row.contains("bad-argument: :theme takes dark or light, not neon")
+    ck not row.contains("main.py")
+
+  test "row 0 carries no session header, in Debug or Edit mode":
+    # The user, 2026-11-29: the strip at the top bar's right end —
+    # `[ct] | trace: … | tick: … [PAUSED]` — is gone, as no other front-end
+    # has it. Asserted on the composed screen at every geometry and in both
+    # product modes, with a trace name and a tick the old strip would have
+    # drawn, so a strip that came back in one mode or at one width is caught.
+    for g in Geometries:
+      for product in ProductMode:
+        var model = newShellModel(g.cols, g.rows, product = product)
+        let top = model.shellRows(g.cols, g.rows)[0]
+        checkpoint($product & " " & $g.cols & "x" & $g.rows & ": '" & top & "'")
+        for gone in ["[ct]", "trace:", "tick:", "[PAUSED]", "STEPPING",
+                     "REVERSING", "SEEKING", "TERMINATED", "arch:"]:
+          ck not top.contains(gone)
 
   test "a degraded projection is drawn as degraded, not as a single pane":
     # CTUI-3: "never a silently misdrawn screen". The release policy's fallback

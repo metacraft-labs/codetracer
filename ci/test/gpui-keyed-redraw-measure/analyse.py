@@ -1,3 +1,5 @@
+# NOT-A-CI-GATE: the summary half of run.sh, itself a declared measurement; it prints
+# numbers and asserts nothing.
 """Summarise run.sh's frame reports: per run and per mode, the shim's work per
 step frame and the front-end's redraw per step.
 

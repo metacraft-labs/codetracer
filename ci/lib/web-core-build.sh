@@ -15,6 +15,9 @@
 # to every compile, for a build whose siblings are not beside this checkout
 # (the Nix package passes its staged sources' --path flags). Used by ci/test/web-core-browser.sh
 # and by `just build-wasm-panes`. Exit 1 on a failed build, 2 on a missing tool.
+#
+# EM_CACHE is set by ci/lib/em-cache.sh: the caller's, resolved, or a cache
+# under CT_EM_CACHE_ROOT (or the checkout's .repro/build) for this Emscripten.
 
 set -uo pipefail
 
@@ -38,6 +41,12 @@ applier="${isonim_src}/isonim/web/frame_applier.js"
 	echo "ERROR: ${applier} is missing; IsoNim is too old or not beside this checkout." >&2
 	exit 2
 }
+# An EM_CACHE with no symlink in its path: emcc's default under /tmp breaks
+# the system-library builds on macOS (see ci/lib/em-cache.sh).
+# shellcheck source=ci/lib/em-cache.sh
+# shellcheck disable=SC1091 # resolved at runtime from the checkout root
+source "${repo_root}/ci/lib/em-cache.sh"
+ct_em_cache_prepare "${repo_root}" || exit 2
 build_label=debug
 opt_flags=()
 if [ "${CT_WEB_CORE_RELEASE:-0}" = "1" ]; then
@@ -60,7 +69,7 @@ iife() { {
 echo "--- building the wasm32 core (${build_label}) ---"
 exports="_main,_ctwBoot,_ctwPump,_ctwDeliver,_ctwOpenFolder,_ctwAttach,_ctwMountPane,_ctwPress,_ctwMenu,_ctwMenuChoose,_ctwMeasured,_ctwExpire,_ctwPhase,_ctwFailure,_ctwStep,_ctwStepping,_ctwPosition"
 exports="${exports},_ctwReadCrossings,_ctwSetViewport,_ctwMounted,_ctwPending"
-exports="${exports},_ctwFullValueOf,_ctwEventLogMetrics,_ctwEventLogSearch,_ctwEventLogTotal,_ctwEventLogCurrent,_ctwEventLogRowPx,_ctwShellMirror,_ctwTerminalWindow,_ctwCalltraceMeasured"
+exports="${exports},_ctwFullValueOf,_ctwEventLogMetrics,_ctwEventLogSearch,_ctwEventLogTotal,_ctwEventLogCurrent,_ctwEventLogRowPx,_ctwEventLogFooterStart,_ctwShellMirror,_ctwTerminalWindow,_ctwCalltraceMeasured"
 exports="${exports},_isonimFrameBase,_isonimFrameLen,_isonimFrameOps,_isonimFrameReset,_isonimFrameManifest,_isonimFrameDispatch,_isonimFrameForget"
 if ! nim c "${nim_common[@]}" "${opt_flags[@]}" \
 	--cpu:wasm32 --os:linux -d:emscripten \
@@ -100,6 +109,12 @@ mv "${out}/core_wasm.js" "${out}/core_wasm.unwrapped.js"
 	echo "})(undefined);"
 } >"${out}/core_wasm.js"
 rm -f "${out}/core_wasm.unwrapped.js"
+
+# Which Emscripten linked the core, for `ci/test/emscripten-agreement-test.sh`:
+# build-once's action and the dev shell must link it with the same one, or a
+# difference between their versions reaches users unseen (the 4.0.21 renderer
+# refusal that 4.0.12 did not have; codetracer-pm 944e1823).
+emcc --version | head -1 >"${out}/emcc-version.txt"
 
 if [ "${with_js}" = "js" ]; then
 	echo "--- building the nim js core (${build_label}) ---"

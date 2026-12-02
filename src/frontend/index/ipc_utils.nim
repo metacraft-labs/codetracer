@@ -1,7 +1,7 @@
 import
   std / [ async, jsffi, strutils, sequtils, jsconsole, sugar, json, os, strformat ],
   electron_vars, traces, files, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
-  review_dataset, keybindings, table_columns, replay_open_in,
+  review_dataset, keybindings, table_columns, replay_open_in, word_wrap_state,
   content_id_service, renderer_fs_watch,
   ns9_panes,
   shell_sessions,
@@ -481,9 +481,18 @@ proc configureIpcMain* =
     # document with the terminal and GPUI (`index/table_columns`).
     "table-columns-request"
     "table-columns-save"
+    # Issue #854: event log column order and visibility, persisted alongside
+    # the widths (`index/table_columns`).
+    "event-log-columns-request"
+    "event-log-columns-save"
     # Test-Results-Pane.md §9.3: the workspace's `replay-open-in`, one
     # document with the terminal and GPUI (`index/replay_open_in`).
     "replay-open-in-save"
+    # The editor's remembered word wrap, one document with the terminal, GPUI
+    # and zgui (`index/word_wrap_state`), while `wordWrapPersistence` is
+    # `persistent`.
+    "word-wrap-request"
+    "word-wrap-save"
     # Auto-hide (pinned panel) state.  It is persisted separately from the
     # GoldenLayout config because pinning a panel REMOVES it from the
     # GoldenLayout tree — see `onSaveAutoHideState` in `index/window.nim`.

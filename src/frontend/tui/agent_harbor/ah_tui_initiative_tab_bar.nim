@@ -88,24 +88,22 @@ proc tabMinCellsOf(vm: InitiativeTabStripVM; tab: StripTab): int =
 
 proc buttonStateInk*(p: AhPalette; state: RecordingState): string =
   ## A recording button's number (and `+N`'s, and its mark) in its state's
-  ## role, on the buttons' ground (the panel's), by the palette's one rule
-  ## for a status word on a ground (`statusTextInk`, 4.5:1). Dark keeps the
+  ## role, on the buttons' ground (the panel's), held to a status word's
+  ## 4.5:1 there (WCAG 2.2 SC 1.4.3). Dark keeps the
   ## roles themselves (7:1 or more there). Light's roles fall under the text
   ## floor on its warm panel (#e6e2db; terminal review of the process
   ## switcher, 2026-11-25: the warning role 2.76:1, the error role 3.74:1,
-  ## the caption role 3.55:1), so Light takes the rule's readable steps: a
-  ## failed one the error role's 700 step (its hover step, red/700, 5.0:1); a
-  ## missing one the warning role's 700 step taken a quarter toward the body
-  ## text (#9b3a12, about orange/800: the design system's alias
-  ## `colors-warning-800` is #9a3412, but it is a Stylus primitive with no
-  ## semantic token, so `DesignTokenHex` does not carry it; 5.4:1;
-  ## orange/700 alone is 4.0:1); a loading one the label role,
-  ## as the web's `.ah-rec-loading` (9.7:1), its `…` saying it loads.
+  ## the caption role 3.55:1), so Light takes readable steps: a failed one
+  ## the error role's 700 step (its hover step, red/700, 5.0:1, by the
+  ## rule); a missing one the design system's orange/800 (#9a3412, 5.66:1;
+  ## `recordingMissingInk`, which also keeps Dark's role); a loading one the
+  ## label role, as the web's `.ah-rec-loading` (9.7:1), its `…` saying it
+  ## loads.
   case state
   of rsReady: p.textLabel
   of rsLoading: (if p.mode == dmDark: p.textCaption else: p.textLabel)
   of rsFailed: p.statusTextInk(prError, p.panel)
-  of rsMissing: p.statusTextInk(prWarning, p.panel)
+  of rsMissing: p.recordingMissingInk
 
 proc ringUnderlineInk*(p: AhPalette): string =
   ## The correlation ring's underline: the action colour's ring step

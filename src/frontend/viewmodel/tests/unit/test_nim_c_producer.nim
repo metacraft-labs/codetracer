@@ -25,7 +25,9 @@ when not defined(js):
 
 import ../../viewmodels/generated_code_vm
 import ../../viewmodels/generated_code_anchors
+import ../../viewmodels/c_formatter
 import ../../viewmodels/nim_c_producer
+import ../../store/types
 
 const Excerpt = """#define FX_0 "/nix/store/x-nim/lib/system.nim"
 #define FX_1 "/home/u/project/flow_test.nim"
@@ -60,8 +62,13 @@ suite "the Nim producer reads the generated C's line directives":
     let l = nimCListing(Excerpt, "/home/u/project/flow_test.nim")
     check l.targetId == NimCTargetId
     check l.producer == NimCProducer
+    check l.formattedC
     check l.rows.len == 14
-    check l.rows[5].text == "\tNI result = 0;"
+    check l.rows[5].text == "  NI result = 0;"
+    check l.rows[9].text == "    result += i * i;"
+    let raw = nimCListing(Excerpt, "/home/u/project/flow_test.nim", autoFormat = false)
+    check not raw.formattedC
+    check raw.rows[5].text == "\tNI result = 0;"
     check l.rows.len == 14 and l.rows[13].index == 13
     check l.anchors.len == 4
     # `#line 6` opens rows 4..5; `#line 7` rows 6..7; `#line 8` rows 8..10;
@@ -140,6 +147,90 @@ suite "the Nim producer reads the generated C's line directives":
     check nimCFileFor("/nowhere.nim", [(path: "b.nim.c", text: own)]) == ""
     check isGeneratedNimC("/c/@mflow_test.nim.c")
     check not isGeneratedNimC("/c/flow_test.nim")
+
+  test "formatGeneratedC splits multi-statement Nim C lines, keeps for-headers and macros intact, and preserves tokens":
+    proc nonWs(s: string): string =
+      for ch in s:
+        if ch notin {' ', '\t', '\r', '\n'}: result.add ch
+    let rawC =
+      "#define nimfr_(proc, file) \\\n" &
+      "\tTFrame FR_; \\\n" &
+      "\tFR_.procname = proc;\n" &
+      "N_LIB_PRIVATE N_NIMCALL(void, demo)(NI n) {\n" &
+      "\tNI i_1;\n" &
+      "\t\tnimlf_(2, \"/s.nim\");i_1 = ((NI) 0);\n" &
+      "\tfor (NI k = 0; k < n; ++k) {\n" &
+      "\t\tnimln_(4);if (k > 1) { goto LA3_; }\n" &
+      "\t}\n" &
+      "\tLA3_: ;\n" &
+      "\tpopFrame();\n" &
+      "}\n"
+    let fmt = formatGeneratedC(rawC)
+    # Every non-whitespace token is preserved byte-for-byte in exact order.
+    var joined = ""
+    for r in fmt.rows: joined.add r.text & "\n"
+    check nonWs(joined) == nonWs(rawC)
+    # Multi-line `#define ... \` stays intact (rows 0..2).
+    check fmt.rows[0].text == "#define nimfr_(proc, file) \\"
+    check fmt.rows[1].text == "  TFrame FR_; \\"
+    check fmt.rows[2].text == "  FR_.procname = proc;"
+    # Raw line 6 (1-based) `\t\tnimlf_(2, "/s.nim");i_1 = ((NI) 0);` splits into
+    # two formatted rows, with `primaryFormattedRow` selecting the assignment.
+    let rowsOf6 = fmt.rawToFormatted[6]
+    check rowsOf6.len == 2
+    check fmt.rows[rowsOf6[0]].text == "  nimlf_(2, \"/s.nim\");"
+    check fmt.rows[rowsOf6[0]].span.isBookkeeping
+    check fmt.rows[rowsOf6[1]].text == "  i_1 = ((NI) 0);"
+    check not fmt.rows[rowsOf6[1]].span.isBookkeeping
+    check fmt.primaryFormattedRow(6) == rowsOf6[1]
+    check fmt.rawLine1OfFormattedRow(rowsOf6[1]) == 6
+    # Negative control: `for (NI k = 0; k < n; ++k) {` semicolons inside `(...)`
+    # NEVER split the header across rows!
+    let rowsOf7 = fmt.rawToFormatted[7]
+    check rowsOf7.len == 1
+    check fmt.rows[rowsOf7[0]].text == "  for (NI k = 0; k < n; ++k) {"
+    # Label `LA3_: ;` outdents cleanly by one level relative to body statements.
+    let rowsOf10 = fmt.rawToFormatted[10]
+    check fmt.rows[rowsOf10[0]].text == "LA3_: ;"
+
+  test "column-level Source Map v3 VLQ segments compose onto split formatted C rows and validate":
+    # Raw line 0: `nimln_(10);x = y + 1;`
+    # Segment 1 at col 0 (`AAAA` -> source 0, line 1, col 0; wait: +9 lines = `AASA` -> line 10):
+    # Segment 2 at col 11 (`WACA` -> genCol +11, source +0, origLine +1 -> line 11, origCol +0):
+    # VLQ check: 11 -> (11 << 1) = 22 -> base64[22] = 'W'; 0 -> 'A'; +1 -> (1 << 1) = 2 -> 'C'; 0 -> 'A'.
+    let c = "N_LIB_PRIVATE void f(void) {\n\tnimln_(10);x = y + 1;\n}\n"
+    # Raw line 0 unmapped; raw line 1: col 1 (`CASA` -> genCol=1, src=0, line=0+9+1=10, col=0),
+    # then col 12 (`WACA` -> genCol=1+11=12, src=0, line=10+1=11, col=0).
+    let map = """{"version": 3, "sources": ["/p.nim"], "names": [],
+                  "mappings": ";CASA,WACA;"}"""
+    let groups = mapColumnGroupsOf(map)
+    check groups.len == 3
+    check groups[1].len == 2
+    check groups[1][0].col == 1 and groups[1][0].positions == @[(path: "/p.nim", line: 10)]
+    check groups[1][1].col == 12 and groups[1][1].positions == @[(path: "/p.nim", line: 11)]
+    let l = nimCListing(c, "/p.nim", map, autoFormat = true)
+    # Raw line 1 split into formatted rows 1 (`  nimln_(10);`) and 2 (`  x = y + 1;`).
+    check l.rows.len == 4
+    check l.rows[1].text == "  nimln_(10);"
+    check l.rows[2].text == "  x = y + 1;"
+    check l.anchors.len == 2
+    check l.anchors[0].generatedFirst == 1 and l.anchors[0].generatedLast == 1
+    check l.anchors[0].sources == @[SourceRegion(path: "/p.nim", startLine: 10, endLine: 10)]
+    check l.anchors[1].generatedFirst == 2 and l.anchors[1].generatedLast == 2
+    check l.anchors[1].sources == @[SourceRegion(path: "/p.nim", startLine: 11, endLine: 11)]
+    check validate(l.anchors, l.support).len == 0
+    # Bidirectional StopLocation.cLine (raw 1-based line 2 -> primary row 2) and
+    # DWARF assembly instruction linkage (`highLevelPath` ending in `@mp.nim.c`, `highLevelLine = 2`).
+    check l.formattedRowForRawLine(2) == 2
+    check l.rawLineOfFormattedRow(1) == 2
+    check l.rawLineOfFormattedRow(2) == 2
+    let asmHighLevel = @[
+      (path: "/cache/@mp.nim.c", line: 1),
+      (path: "/cache/@mp.nim.c", line: 2),
+      (path: "/cache/@mp.nim.c", line: 3)]
+    check formattedRowForAsmInstruction("/cache/@mp.nim.c", 2, l, "/cache/@mp.nim.c") == 2
+    check asmInstructionIndicesForFormattedRow(asmHighLevel, l, 2, "/cache/@mp.nim.c") == @[1]
+    check asmInstructionIndicesForFormattedRow(asmHighLevel, l, 1, "/cache/@mp.nim.c") == @[1]
 
   when not defined(js):
    test "the example recording's bundled generated C":
@@ -250,9 +341,9 @@ suite "the Nim producer reads the generated C's line directives":
            check covers2
            if cand.map.len > 0:
              # The fork's form: the row whose call names line 2 leads with it.
-             let rows = cand.text.splitLines()
              for a in ll.anchors:
-               if "nimln_(2)" in rows[a.generatedFirst]:
+               if "nimln_(2)" in ll.rows[a.generatedFirst].text or
+                  "nimlf_(2," in ll.rows[a.generatedFirst].text:
                  check a.sources[0] == SourceRegion(path: literal,
                                                     startLine: 2, endLine: 2)
            check validate(ll.anchors, ll.support).len == 0

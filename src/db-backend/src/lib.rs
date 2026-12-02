@@ -115,6 +115,7 @@ pub mod event_db;
 pub mod expr_loader;
 pub mod flow_preloader;
 pub mod flow_supersession;
+pub mod move_cancel;
 pub mod in_memory_trace_reader;
 pub mod lang;
 pub mod macro_sourcemap;

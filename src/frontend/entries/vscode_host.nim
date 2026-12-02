@@ -29,6 +29,7 @@ when not defined(js):
 import std/[asyncjs, json, jsffi, options, strutils, tables]
 
 import isonim/core/[signals, computation, owner, async_compat]
+from isonim/core/batch import untrack
 
 import ../viewmodel/backend/backend_service
 import ../viewmodel/sdk/[debugger_session, trace_source, expression_eval]
@@ -40,6 +41,11 @@ import ../viewmodel/viewmodels/[calltrace_vm, debug_controls_vm,
                                 filesystem_vm, flow_vm, flow_line_values,
                                 scratchpad_vm, state_vm, trace_log_vm]
 import ../viewmodel/viewmodels/[origin_chain_vm, origin_chain_bridges]
+import ../viewmodel/viewmodels/[low_level_code_vm, generated_code_presenter,
+                                nim_tracing_vm]
+from ../viewmodel/viewmodels/nim_c_producer import isGeneratedNimC, NimCTargetId
+from ../viewmodel/store/stop_timeline import stopIdentityOf
+from ../viewmodel/sdk/stop_loader import spLowLevelCode, reload
 import ../../common/lang as common_lang
 
 # A tracepoint row's detail when `ct/run-tracepoints` was refused — the one
@@ -59,6 +65,13 @@ type
       ## is applied for all of them (`applyTracepointResults`).
     sourceFiles: seq[string]
       ## The recording's source files, for the file tree once it exists.
+    traceFolder: string
+      ## The recording's folder: a Nim recording keeps its generated C in
+      ## `<folder>/nimcache/`, which View Generated C Source lists.
+    followingGeneratedC: bool
+      ## The generated C listing follows this session's stops
+      ## (`followStopWithGeneratedC`); `followDispose` ends that.
+    followDispose: proc()
 
   VsCodeHost* = ref object
     sync: SyncHost
@@ -72,6 +85,15 @@ type
     openFileListener: proc(path: string)
       ## Opens a file in VS Code's editor: the file tree's "open" (the source
       ## editor role is always the editor's, Shared-DOM-Front-Ends D9).
+    lowLevelShown: bool
+      ## A Low Level Code panel is open: every hosted session's stop loader
+      ## asks for the listing of its stop (`LowLevelCodeVM.shown`).
+    noticeListener: proc(message: string)
+      ## Says what a Low Level Code gesture could not do (VS Code's
+      ## notification): a generated C listing that could not be built.
+    nimTrace: NimTracingVM
+      ## The editor's Nim compile-time trace, in flight or settled; the
+      ## extension runs nimsuggest (`ctHostNimTraceBegin` / `…Settle`).
 
 proc stringify(o: JsObject): cstring {.importjs: "JSON.stringify(#)".}
 proc jsParse(s: cstring): JsObject {.importjs: "JSON.parse(#)".}
@@ -141,7 +163,8 @@ proc sourceFileTree*(paths: openArray[string]): FilesystemEntryNode =
 
 proc newVsCodeHost*(): VsCodeHost =
   let host = VsCodeHost(sync: newSyncHost(),
-                        sessions: initTable[string, HostedDebugSession]())
+                        sessions: initTable[string, HostedDebugSession](),
+                        nimTrace: newNimTracingVM())
   createRoot proc(dispose: proc()) =
     host.disposeRoot = dispose
     host.active = createSignal("")
@@ -161,7 +184,7 @@ proc openSession*(host: VsCodeHost; id, traceFolder: string;
   ## reports, and published to the panels then.
   if host.sessions.hasKey(id):
     return
-  let hosted = HostedDebugSession()
+  let hosted = HostedDebugSession(traceFolder: traceFolder)
   let backend = newCustomRequestBackend(hosted, send)
   let debugger = newDebuggerSession(backend)
   hosted.debugger = debugger
@@ -221,6 +244,8 @@ proc openSession*(host: VsCodeHost; id, traceFolder: string;
         files.onOpenFile = proc(path: string) =
           if not theHost.openFileListener.isNil:
             theHost.openFileListener(path)
+      if not session.lowLevelCodeVM.isNil and theHost.lowLevelShown:
+        session.lowLevelCodeVM.setShown(true)
       theHost.sync.addPrimary(id, debugger.session)
       if theHost.active.val == id or theHost.active.val.len == 0:
         theHost.activate(id)
@@ -266,6 +291,8 @@ proc closeSession*(host: VsCodeHost; id: string) =
   if not host.sessions.hasKey(id):
     return
   host.sync.removePrimary(id)
+  if not host.sessions[id].followDispose.isNil:
+    host.sessions[id].followDispose()
   host.sessions[id].debugger.dispose()
   host.sessions.del(id)
   if host.active.val == id:
@@ -408,6 +435,245 @@ proc moveInHistory*(host: VsCodeHost; back: bool) =
     return
   if back: s.debugControlsVM.goBack() else: s.debugControlsVM.goForward()
 
+# ---------------------------------------------------------------------------
+# The Low Level Code panel (Shared-DOM-Front-Ends D7.2): the session's
+# `LowLevelCodeVM`, mirrored into the panel's webview like every other
+# panel's ViewModel. The host decides what the pane lists: the stop's
+# machine code (the stop loader's `ct/load-asm-function`, while a panel is
+# open), or the generated C of a Nim recording (View Generated C Source, the
+# shared presenter `generated_code_presenter.showGeneratedCode`).
+# ---------------------------------------------------------------------------
+
+proc nodeReadText(path: cstring): JsObject {.importjs: """
+  (function (p) {
+    try { return { ok: true, text: require('fs').readFileSync(p, 'utf8') }; }
+    catch (e) { return { ok: false, text: '', message: String(e && e.message || e) }; }
+  })(#)""".}
+proc nodeListDir(path: cstring): seq[cstring] {.importjs: """
+  (function (p) {
+    try {
+      var fs = require('fs'), path = require('path');
+      return fs.readdirSync(p).map(function (n) { return path.join(p, n); })
+        .filter(function (f) { try { return fs.statSync(f).isFile(); } catch (e) { return false; } })
+        .sort();
+    } catch (e) { return []; }
+  })(#)""".}
+
+proc readRecordedText*(traceFolder, path: string): RecordedText =
+  ## A file of the recording, from disk: the path itself (a Nim recording's
+  ## nimcache, the sources a local recording names), else the recording's
+  ## own copy under `files/` (an imported or self-contained recording).
+  var tried: seq[string] = @[path]
+  if traceFolder.len > 0:
+    tried.add traceFolder & "/files/" & path.strip(leading = true,
+                                                   trailing = false,
+                                                   chars = {'/'})
+  var message = ""
+  for p in tried:
+    let r = nodeReadText(cstring(p))
+    if r["ok"].to(bool):
+      return (ok: true, text: $r["text"].to(cstring), message: "")
+    if message.len == 0:
+      message = $r["message"].to(cstring)
+  (ok: false, text: "", message: message)
+
+proc recordingNimcacheFiles*(traceFolder: string): seq[string] =
+  ## The generated C files of a recording's `nimcache/` folder: where
+  ## `ct record` keeps a Nim program's C and source maps.
+  if traceFolder.len == 0:
+    return
+  for f in nodeListDir(cstring(traceFolder & "/nimcache")):
+    if isGeneratedNimC($f):
+      result.add $f
+
+proc anyGeneratedNimC(files: openArray[string]): bool =
+  for f in files:
+    if isGeneratedNimC(f):
+      return true
+
+proc notice(host: VsCodeHost; message: string) =
+  if message.len > 0 and not host.noticeListener.isNil:
+    host.noticeListener(message)
+
+proc onNotice*(host: VsCodeHost; listener: proc(message: string)) =
+  ## Where the host says what a Low Level Code gesture could not do.
+  host.noticeListener = listener
+
+proc setLowLevelShown*(host: VsCodeHost; shown: bool) =
+  ## A Low Level Code panel was opened (or the last one closed): every hosted
+  ## session's stop loader asks for its stop's listing while one is open.
+  host.lowLevelShown = shown
+  for id in host.sessions.keys:
+    let s = host.sync.primary(id)
+    if not s.isNil and not s.lowLevelCodeVM.isNil:
+      s.lowLevelCodeVM.setShown(shown)
+
+proc markStopCRow(pane: LowLevelCodeVM; cLine: int) =
+  ## A listing of the stop's own C file marks the stop's C line, which the
+  ## engine names: a Nim line maps to several C rows, and the first of them
+  ## is often not where the program is stopped (as the desktop marks it).
+  if pane.isNil or cLine <= 0:
+    return
+  for row in pane.instructions.val:
+    if row.offset == int64(cLine):
+      pane.setActiveOffset(int64(cLine))
+      return
+
+proc showGeneratedCIn(host: VsCodeHost; hosted: HostedDebugSession;
+                      session: SessionViewModel; path: string; line: int;
+                      stopCLine: int): string
+
+proc followStopWithGeneratedC(host: VsCodeHost; hosted: HostedDebugSession;
+                              session: SessionViewModel) =
+  ## A generated C listing follows the stop (Generated-Code-Listing GCL-D28,
+  ## as the desktop's `ui/generated_code` does): at each new stop in a Nim
+  ## source the listing is shown again for the stop's line, the row of the
+  ## stop's C line marked. View Disassembly clears the listing
+  ## (`showDisassembly`), and with it this follower's reason to act.
+  if hosted.followingGeneratedC:
+    return
+  hosted.followingGeneratedC = true
+  let store = session.store
+  let pane = session.lowLevelCodeVM
+  let theHost = host
+  createRoot proc(dispose: proc()) =
+    hosted.followDispose = dispose
+    createEffect proc() =
+      let stop = store.stop.val
+      let identity = stopIdentityOf(store.debugger.val)
+      untrack(proc() =
+        let shownAt = pane.generatedAtStop.val
+        if shownAt.len == 0 or shownAt == identity or
+           not generated_code_presenter.isNimSource(stop.path) or stop.line <= 0:
+          return
+        discard theHost.showGeneratedCIn(hosted, session, stop.path, stop.line,
+          (if stop.cPath.len > 0: stop.cLine else: 0)))
+
+proc showGeneratedCIn(host: VsCodeHost; hosted: HostedDebugSession;
+                      session: SessionViewModel; path: string; line: int;
+                      stopCLine: int): string =
+  var files: seq[string] = @[]
+  if not session.fileTreeVM.isNil:
+    recordedPathsOf(session.fileTreeVM.rootEntry.val, files)
+  let nimcache = recordingNimcacheFiles(hosted.traceFolder)
+  if not files.anyGeneratedNimC:
+    files.add nimcache
+  let folder = hosted.traceFolder
+  let pane = session.lowLevelCodeVM
+  let theHost = host
+  host.followStopWithGeneratedC(hosted, session)
+  showGeneratedCode(session.generatedCodeVM, pane, NimCTargetId, path, line,
+    session.store.stop.val, files,
+    proc(p: string; done: proc(r: RecordedText)) =
+      done(readRecordedText(folder, p)),
+    proc(failure: string) =
+      if failure.len > 0:
+        theHost.notice(failure)
+      else:
+        markStopCRow(pane, stopCLine))
+
+proc showGeneratedC*(host: VsCodeHost; path: string; line: int): string =
+  ## View Generated C Source at `path:line` (the editor's caret): the C the
+  ## Nim compiler generated for it, from the active session's recording, in
+  ## the Low Level Code pane, the caret's rows marked. "" when it is shown
+  ## (or being built), else why it cannot be.
+  let id = host.active.val
+  let session = host.sync.primary(id)
+  if session.isNil or not host.sessions.hasKey(id) or
+     session.lowLevelCodeVM.isNil:
+    return "View Generated C Source: there is no recording to read it from"
+  if not generated_code_presenter.isNimSource(path):
+    return "View Generated C Source works in Nim files; " &
+      (if path.len == 0: "the editor has no file" else: path & " is not one")
+  let stop = session.store.stop.val
+  let cLine = if stop.cPath.len > 0 and stop.path == path and
+                 stop.line == line: stop.cLine
+              else: 0
+  host.showGeneratedCIn(host.sessions[id], session, path, line, cLine)
+
+proc showDisassembly*(host: VsCodeHost) =
+  ## View Disassembly: the stop's machine code in the Low Level Code pane.
+  ## The pane is where a generated C listing is shown too, and the stop loader
+  ## leaves a listing painted at the stop alone, so one on screen is cleared
+  ## and the stop's code asked for again.
+  let id = host.active.val
+  let session = host.sync.primary(id)
+  if session.isNil or session.lowLevelCodeVM.isNil:
+    return
+  let vm = session.lowLevelCodeVM
+  if vm.generatedAtStop.val.len > 0:
+    vm.clearInstructions()
+  if host.sessions.hasKey(id):
+    host.sessions[id].debugger.stops.reload(spLowLevelCode)
+
+proc instructionStep*(host: VsCodeHost; operation: string): InstructionStepRequest =
+  ## A step pressed while the Low Level Code panel has the focus: the DAP
+  ## request that steps by instruction when the active session's engine does
+  ## (`LowLevelCodeVM.instructionStepRequest`), else not offered, with the
+  ## words that say so.
+  let session = host.activeSession
+  if session.isNil or session.lowLevelCodeVM.isNil:
+    return InstructionStepRequest(offered: false)
+  session.lowLevelCodeVM.instructionStepRequest(operation)
+
+# ---------------------------------------------------------------------------
+# Nim compile-time tracing (`viewmodels/nim_tracing_vm`): what the caret
+# offers, the nimsuggest query, and what its answer means are the shared
+# ViewModel's; the extension runs codetracer-nim's nimsuggest (`--v3
+# --stdin`, as the terminal and GPUI do) and opens the recording as a debug
+# session of its own.
+# ---------------------------------------------------------------------------
+
+proc nimTraceBegin*(host: VsCodeHost; action: NimTraceAction; path: string;
+                    line, column: int; text: string): JsonNode =
+  ## Start tracing `action` at the caret: `{ok, command, line, message}` —
+  ## the line to type to nimsuggest when it started, else why not.
+  let lines = text.splitLines()
+  let ok = host.nimTrace.begin(NimTraceRequest(action: action, path: path,
+                                               line: line, column: column),
+                               lines)
+  %*{"ok": ok,
+     "command": (if ok: nimsuggestCommandOf(host.nimTrace.request) else: ""),
+     "line": host.nimTrace.request.line,
+     "message": host.nimTrace.message}
+
+proc nimTraceAnswered*(output: string): bool =
+  ## nimsuggest has printed the trace query's answer (the recording, when
+  ## there is one, is closed before it prints it).
+  nimsuggestAnswered(output)
+
+proc nimTraceSettle*(host: VsCodeHost; output: string;
+                     exists: proc(path: string): bool): JsonNode =
+  ## nimsuggest answered (or exited) with `output`: `{tracePath, message}`,
+  ## the recording it wrote, or "" and why there is none.
+  let vm = host.nimTrace
+  if not vm.running:
+    return %*{"tracePath": "", "message": vm.message}
+  let produced = nimsuggestTracePath(output)
+  if produced.len == 0 or not exists(produced):
+    var why = ""
+    var last = ""
+    for raw in output.splitLines():
+      let l = raw.strip(chars = Whitespace + {'>'})
+      if "Error:" in l and why.len == 0:
+        why = l
+      if l.len > 0:
+        last = l
+    if why.len > 0:
+      vm.refuse(why)
+    elif produced.len > 0:
+      vm.fail(ntfNoRecording, produced & " is not there")
+    else:
+      vm.refuse("No trace result at this position")
+    return %*{"tracePath": "", "message": vm.message}
+  vm.succeed(produced)
+  %*{"tracePath": produced, "message": vm.message}
+
+proc nimTraceFail*(host: VsCodeHost; failure: NimTraceFailure; detail: string): string =
+  ## The trace could not run (no nimsuggest, a timeout): the words to say.
+  host.nimTrace.fail(failure, detail)
+  host.nimTrace.message
+
 proc attachWebview*(host: VsCodeHost; post: proc(message: JsObject)):
     SyncChannel =
   ## Serve a webview panel whose `postMessage` is `post`; it mirrors the
@@ -515,6 +781,56 @@ proc ctHostHistory(host: VsCodeHost; back: bool) {.exportc.} =
 proc ctHostDispose(host: VsCodeHost) {.exportc.} =
   host.dispose()
 
+proc ctHostSetLowLevelShown(host: VsCodeHost; shown: bool) {.exportc.} =
+  host.setLowLevelShown(shown)
+
+proc ctHostOnNotice(host: VsCodeHost; listener: proc(message: cstring))
+    {.exportc.} =
+  host.onNotice(proc(message: string) = listener(cstring(message)))
+
+proc ctHostShowGeneratedC(host: VsCodeHost; path: cstring; line: int): cstring
+    {.exportc.} =
+  ## "" when the listing is shown (or being built), else why it cannot be.
+  cstring(host.showGeneratedC($path, line))
+
+proc ctHostShowDisassembly(host: VsCodeHost) {.exportc.} =
+  host.showDisassembly()
+
+proc ctHostInstructionStep(host: VsCodeHost; operation: cstring): JsObject
+    {.exportc.} =
+  ## `{offered, command, args, note}`: the DAP request a step pressed in the
+  ## Low Level Code panel sends (`offered`), or why it goes by line.
+  let r = host.instructionStep($operation)
+  jsOf(%*{"offered": r.offered, "command": r.command,
+          "args": (if r.args.isNil: newJObject() else: r.args),
+          "note": r.note})
+
+proc ctHostNimTraceBegin(host: VsCodeHost; action, path: cstring;
+                         line, column: int; text: cstring): JsObject
+    {.exportc.} =
+  ## `action`: `macro`, `static-block`, `constant` (`NimTraceAction`).
+  var a = ntaMacro
+  for candidate in NimTraceAction:
+    if $candidate == $action:
+      a = candidate
+  jsOf(host.nimTraceBegin(a, $path, line, column, $text))
+
+proc ctHostNimTraceAnswered(output: cstring): bool {.exportc.} =
+  nimTraceAnswered($output)
+
+proc ctHostNimTraceSettle(host: VsCodeHost; output: cstring;
+                          exists: proc(path: cstring): bool): JsObject
+    {.exportc.} =
+  jsOf(host.nimTraceSettle($output,
+    proc(p: string): bool = exists(cstring(p))))
+
+proc ctHostNimTraceFail(host: VsCodeHost; noTool: bool; detail: cstring): cstring
+    {.exportc.} =
+  ## `noTool`: there is no nimsuggest to run; else the run failed (a
+  ## timeout, a crash).
+  cstring(host.nimTraceFail(if noTool: ntfNoLanguageServer else: ntfCompileError,
+                            $detail))
+
 {.emit: """
 module.exports.ctHostCreate = ctHostCreate;
 module.exports.ctHostOpenSession = ctHostOpenSession;
@@ -533,4 +849,13 @@ module.exports.ctHostRevealFile = ctHostRevealFile;
 module.exports.ctHostAddToScratchpad = ctHostAddToScratchpad;
 module.exports.ctHostHistory = ctHostHistory;
 module.exports.ctHostDispose = ctHostDispose;
+module.exports.ctHostSetLowLevelShown = ctHostSetLowLevelShown;
+module.exports.ctHostOnNotice = ctHostOnNotice;
+module.exports.ctHostShowGeneratedC = ctHostShowGeneratedC;
+module.exports.ctHostShowDisassembly = ctHostShowDisassembly;
+module.exports.ctHostInstructionStep = ctHostInstructionStep;
+module.exports.ctHostNimTraceBegin = ctHostNimTraceBegin;
+module.exports.ctHostNimTraceAnswered = ctHostNimTraceAnswered;
+module.exports.ctHostNimTraceSettle = ctHostNimTraceSettle;
+module.exports.ctHostNimTraceFail = ctHostNimTraceFail;
 """.}

@@ -16,7 +16,10 @@ NATIVE_WINDOW_CONTROLS_INSET = "calc(%s + %s)" % (NATIVE_WINDOW_CONTROLS_EDGE NA
 FULLSCREEN_EDGE_GAP = 0.5rem
 
 // Command prompt: floor, viewport-tracking middle, ceiling.
-COMMAND_PROMPT_WIDTH = unquote("clamp(24em, 24vw, 40em)")
+// Rounded to an even number of pixels: the viewport term made it fractional,
+// which put the prompt's edges and the new-tab button on part pixels, and an
+// even width splits the space left over for its two neighbours evenly.
+COMMAND_PROMPT_WIDTH = unquote("round(clamp(24em, 24vw, 40em), 0.125rem)")
 
 // The caption bar's vertical padding: 6px above its row; below it, 2px in the
 // working area and 6px while a welcome / new-trace screen is showing — the
@@ -54,9 +57,10 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   user-select: none
   // Spacing between the caption bar's three regions — the debug toolbar, the
   // command prompt and the session tabs, so this is also the gap between the
-  // prompt and the new-tab button.  In rem, not em: it should stay 8px whatever
-  // font size the bar inherits, rather than scaling with it.
-  gap: 0.5rem
+  // prompt and the new-tab button: the control gap (CONTROL_GAP, 6px —
+  // button.styl), a rem constant, so it stays 6px whatever font size the bar
+  // inherits.
+  gap: CONTROL_GAP
   // Must equal `#root-container`'s `top` (shared_widgets.styl) — the content
   // below starts there, so any shortfall leaves an unpainted strip between the
   // two.  Because the strip shows the body background, which is the same colour
@@ -190,7 +194,8 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   margin-right: 0
   -webkit-app-region: no-drag
   z-index: 50
-  align-items: center
+  align-items: flex-end
+  gap: 0
 
   // The three marks are stencils painted in the theme's icon colour
   // (`icon/primary/default`), as `.value-history-button` and the origin badge
@@ -210,13 +215,18 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     mask-position: center
     -webkit-mask-repeat: no-repeat
     mask-repeat: no-repeat
+    // Fixed 0.5em icon within the 1.5em circle: the mark is small relative to
+    // the button, giving breathing room inside each circle.
+    -webkit-mask-size: 0.5em
+    mask-size: 0.5em
 
     &.minimize
       -webkit-mask-image: url('../../public/resources/window/minimize_window_dark.svg')
       mask-image: url('../../public/resources/window/minimize_window_dark.svg')
       opacity: 1
-      -webkit-mask-position: center 65%
-      mask-position: center 65%
+      // Centre the minimize line vertically, same as the other icons.
+      -webkit-mask-position: center 50%
+      mask-position: center 50%
 
     // The restore button shows the maximize mark, so the button looks the
     // same whichever state the window is in.
@@ -238,13 +248,14 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
 #menu
   /* based on design : psd file and krita color selector */
   /* TODO move to light theme */
-  background-color: colors-ui-surface-primary-default
+  // D-46: the top bar is part of the frame, `surface/base/canvas` in light.
+  background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
   position: fixed
   width: 100vw
   top: 0
   z-index: 20
-  border-top-left-radius: 0.375em
-  border-top-right-radius: 0.375em
+  border-top-left-radius: calc(max(0rem, 0.375em - 0.125rem))
+  border-top-right-radius: calc(max(0rem, 0.375em - 0.125rem))
 
   #navigation-menu
     font-size: inherit
@@ -263,6 +274,14 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
 
     &:focus
       outline: 0 !important
+
+  // An empty trace tab (`menu-shell--no-trace`, ui/session_tabs.nim): the
+  // debugger controls have no trace to drive, so they are hidden (Nikolay,
+  // 2026-11-03; D-34).  `visibility`, not `display`, so they keep their
+  // share of the bar and the prompt and tabs stay put when switching tabs.
+  &.menu-shell--no-trace #isonim-debug-controls
+    visibility: hidden
+    pointer-events: none
 
   #isonim-debug-controls
     order: 2
@@ -302,16 +321,18 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     // unable to see where focus is (WCAG 2.4.7).  If the ring is the wrong
     // shape here, restyle it; do not remove it.
 
-    // The logo is a stencil in the theme's icon colour, like the window
-    // buttons above: its artwork is a near-white (`#F3F3F3`) drawing, and as a
-    // `background-image` it vanished into the light caption bar, leaving the
-    // logo button an empty box.
+    // Canonical CodeTracer brand mark: `ct_logo_dark.svg` has a `0 0 20 21`
+    // viewBox with vertical arrow tips reaching y=0 and y=20.2593, so `contain`
+    // preserves both tips uncropped inside the square icon box. Dark mode keeps
+    // the asset's `#F3F3F3` (`colors-grey-50`) luminance matching noirstudio.dev;
+    // light mode paints `colors-ui-icon-primary-default` so the symbol stays
+    // crisp on the light caption bar.
     #menu-logo-img
       width: 1.25em
       height: 1.25em
-      background-color: colors-ui-icon-primary-default
-      -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / cover no-repeat
-      mask: url('../../public/resources/menu/ct_logo_dark.svg') center / cover no-repeat
+      background-color: by-mode(colors-grey-50, colors-ui-icon-primary-default)
+      -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / contain no-repeat
+      mask: url('../../public/resources/menu/ct_logo_dark.svg') center / contain no-repeat
       display: inline-block
       position: relative
 
@@ -377,7 +398,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     margin-left: 0.25rem
     margin-right: 0.25rem
     align-items: center
-    border-radius: 0.25rem
+    border-radius: 0.125rem
 
   .menu-node-container
     display: block
@@ -405,7 +426,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
       padding-right: 0.5rem
       color: colors-ui-text-primary-body
       font-size: inherit
-      border-radius: 0.3125rem
+      border-radius: 0.1875rem
       display: flex
       align-items: center
       font-weight: 400
@@ -416,7 +437,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
       width: fit-content !important
       // min-width: MENU_NODE_SHORTCUT_MIN_WIDTH
       background-color: colors-ui-surface-primary-secondary-hover
-      border-radius: 0.375rem
+      border-radius: 0.25rem
       color: colors-ui-text-primary-body
       // overflow: hidden
       font-size: inherit
@@ -441,7 +462,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
       padding-right: 0.5rem
       color: colors-ui-text-primary-body
       font-size: inherit
-      border-radius: 0.3125rem
+      border-radius: 0.1875rem
       display: flex
       align-items: center
       font-weight: 400
@@ -591,7 +612,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     width: 100% //MENU_SEARCH_INPUT_WIDTH
     // min-width: MENU_SEARCH_INPUT_MIN_WIDTH
     border: 0.03125rem solid colors-ui-border-primary
-    border-radius: 0.375rem
+    border-radius: 0.25rem
     background-color: colors-ui-surface-base-panel
     color: colors-ui-text-primary-body
     margin: 0 !important
@@ -617,9 +638,10 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     color: colors-ui-text-primary-body
     background-color: colors-ui-surface-input-default
 
-    // The list hover (LIST_HOVER_BG, button.styl); these rows had none.
+    // The list hover (LIST_HOVER_BG, button.styl); these rows had none.  In
+    // light they are a dropdown's rows and take its hover (D-30).
     &:hover
-      background-color: LIST_HOVER_BG
+      background-color: by-mode(LIST_HOVER_BG, DROPDOWN_HOVER_BG)
 
   .menu-sub-group-separator
     display: none
@@ -652,6 +674,21 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
 // every other icon button carries (button.styl).
 #menu #menu-root [class*="ct-button-image-"]
   border: none !important
+
+// D-47: the caption bar's buttons sit on the frame, so they take the frame's
+// colours (Figma: ❖ Button / main-menu-buttons, type=primary).  At rest the
+// fill is the canvas, so a button reads as part of the bar; on hover, and while
+// it is open or switched on, the fill is the panel colour.  Open / on also
+// carries the action border where the button has one.  Disabled stays on the
+// canvas with a dimmed icon (D-20).  The logo is not a button here (above).
+#menu button[class*="ct-button-image-"]:not(:where(#menu-root *))
+  background-color: colors-ui-surface-base-canvas !important
+
+  &:hover:not(:disabled)
+  &.open
+  &.active
+  &[aria-expanded="true"]
+    background-color: colors-ui-surface-base-panel !important
 
 // The debugger toolbar's navigation buttons are a category of their own: they
 // keep the behaviour they had before the shared button changes in button.styl.

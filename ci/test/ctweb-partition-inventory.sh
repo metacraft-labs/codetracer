@@ -83,13 +83,27 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                bridge, not product surface
 #   frontend/subwindow.nim                    1  {.error.}: a second window
 #   frontend/lib/electron_lib.nim             1  {.error.}: Electron itself
+#   frontend/viewmodel/plugin_host/process_link.nim
+#                                             1  {.error.}: starting a process.
+#                                                RECORDED 2026-12-01: the module
+#                                                never was in a web build (the
+#                                                renderer imports only the
+#                                                plugin protocol; this arm runs
+#                                                in the Electron main process),
+#                                                and the refusal is what lets
+#                                                renderer-host-reach-budget.sh
+#                                                count its three Node requires
+#                                                as `webexcluded`. A refusal,
+#                                                not a fork: nothing compiles
+#                                                differently on either side.
 expected="frontend/lib/electron_lib.nim 1
 frontend/platform_host.nim 2
 frontend/subwindow.nim 1
 frontend/ui/agentic_worktree_test_hooks.nim 1
 frontend/ui/layout.nim 2
 frontend/ui/panel_transfer.nim 1
-frontend/ui_js.nim 8"
+frontend/ui_js.nim 8
+frontend/viewmodel/plugin_host/process_link.nim 1"
 
 actual="$(
 	grep -rn 'defined(ctWeb)' src/ |

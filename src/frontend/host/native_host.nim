@@ -605,6 +605,48 @@ proc openLocalTrace*(traceFolder: string;
     result = newRefusedDebugSession(resolved, bin, e.msg)
   result.installNativeStop()
 
+type
+  OpeningLocalTrace* = ref object
+    ## `openLocalTrace`, driven from a host's own loop
+    ## (`headless_session.OpeningDebugSession`): the terminal keeps
+    ## answering while the engine reads the recording.
+    opening*: OpeningDebugSession
+    resolved*: string
+    bin: string
+
+proc beginOpenLocalTrace*(traceFolder: string;
+                          bound: DapReadBound = DapReadBound(interruptFd: -1)
+                         ): OpeningLocalTrace =
+  ## `openLocalTrace`'s checks, then the handshake's first request.
+  let resolved = resolveTraceFolder(traceFolder)
+  let problem = traceFolderProblem(resolved)
+  if problem.len > 0:
+    raiseHost(resolved & ": " & problem)
+  let bin = findReplayServer()
+  if bin.len == 0:
+    raiseHost(replayServerRemedy())
+  OpeningLocalTrace(opening: beginOpening(resolved, bin, bound),
+                    resolved: resolved, bin: bin)
+
+proc advanceOpenLocalTrace*(o: OpeningLocalTrace): bool =
+  ## `advanceOpening`; true once the session can be built.
+  o.opening.advanceOpening()
+
+proc finishOpenLocalTrace*(o: OpeningLocalTrace): HeadlessDebugSession =
+  ## The session `openLocalTrace` returns.
+  result = o.opening.finishOpening()
+  result.installNativeStop()
+
+proc refusedLocalTrace*(o: OpeningLocalTrace;
+                        refusal: string): HeadlessDebugSession =
+  ## `openLocalTrace`'s answer to a refused recording that carries graphics
+  ## (the session opens for them); nil when it carries none, so the refusal
+  ## ends the open.
+  if not recordingHasGraphics(o.resolved):
+    return nil
+  result = newRefusedDebugSession(o.resolved, o.bin, refusal)
+  result.installNativeStop()
+
 # ---------------------------------------------------------------------------
 # The panes' producers — ONE set, called by both native front-ends
 # ---------------------------------------------------------------------------

@@ -53,6 +53,9 @@ import ../host/[native_host, session_driver]
 import ../view_vocabulary/[editor_surface, zgui_binding]
 import ../viewmodel/viewmodels/[menu_vm, product_menu]
 import ../viewmodel/host/keymap_preference
+import ../viewmodel/host/word_wrap_preference
+from ../../common/window_policy import findUserConfigFile
+from ../../common/ct_home import ctConfigDir
 import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
                             scope_path]
 import ../../common/key_names
@@ -175,6 +178,10 @@ var
   gCaptureIndex = 0
   gInKey = false
     ## Headless: inside a key's dispatch, where the frames run after it.
+  gWordWrap: WordWrapState
+    ## The window's soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md):
+    ## the configuration's `editor:` block and the files toggled away from
+    ## it, loaded at start (`loadWordWrap`).
 
 const ZguiDelivery = KeyDelivery(frontEnd: feGpui, platform: hostPlatform(),
                                  keyProtocol: kpNative)
@@ -234,7 +241,47 @@ proc parseCommand(args: seq[string]): Command =
 # What the window shows, from the session
 # ---------------------------------------------------------------------------
 
+const ZguiGutterCols = 8
+  ## The gutter's width in code columns (pointer, mark, number, padding).
+
+proc paneWidth(paneId: string): int
+
+proc loadWordWrap() =
+  ## The configuration file the desktop reads, and in a persistent session
+  ## the toggles remembered in the native state root.
+  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let (setting, problems) = wordWrapSettingOfConfigFile(file)
+  for p in problems: stderr.writeLine("codetracer-zgui: " & file & ": " & p)
+  let load = loadWordWrapState(setting)
+  gWordWrap = load.state
+  if load.message.len > 0: stderr.writeLine("codetracer-zgui: " & load.message)
+
+proc wrapKey(path: string): string =
+  ## The remembered `word-wrap` document's key for `path`: its absolute,
+  ## normalized path, as the desktop, the terminal and GPUI write it.
+  if path.len == 0: ""
+  elif path.isAbsolute: normalizedPath(path)
+  else: normalizedPath(absolutePath(path))
+
+proc syncWordWrap(path: string) =
+  ## The editor's wrap columns for `path` at the pane's width, and View >
+  ## Word Wrap's checkmark.
+  let path = wrapKey(path)
+  if gLeaves.isNil: return
+  let px = if gLeaves.charPx > 0: gLeaves.charPx else: DefaultCharPx
+  let cols = max(1, int(float(paneWidth($paneEditor)) / px) - ZguiGutterCols)
+  gLeaves.wrapColumns = if path.len == 0: 0
+                        else: gWordWrap.wrapColumnsFor(path, cols)
+  if not gMenu.isNil:
+    gMenu.setChecked(ToggleWordWrapAction, gLeaves.wrapColumns > 0)
+
+proc currentSurfaceRaw(): EditorSurface
+
 proc currentSurface(): EditorSurface =
+  result = currentSurfaceRaw()
+  syncWordWrap(result.path)
+
+proc currentSurfaceRaw(): EditorSurface =
   editorSurfaceFor(
     source = gSource.vm, editor = gSession.session.editorVM,
     state = gSession.session.stateVM, flow = gSession.session.flowVM,
@@ -773,7 +820,24 @@ proc runNimTrace(action: NimTraceAction) =
           clearTimer(gNimTraceTimer)
           gNimTraceTimer = 0, repeat = true)
 
+proc toggleWordWrap() =
+  ## `editor.toggle-word-wrap` (`Alt+Z` under CUA, View > Word Wrap): the
+  ## shown file's soft wrap flipped, remembered when the configuration says
+  ## so, the editor's rows drawn again.
+  let path = if gLeaves.isNil or gLeaves.editor.isNil: "" else: gLeaves.editor.path
+  if path.len == 0:
+    note("word wrap: there is no file in the editor")
+    return
+  let mode = gWordWrap.toggle(wrapKey(path))
+  let saved = saveWordWrapState(gWordWrap)
+  note("word wrap " & $mode & " " & wrapKey(path) &
+       (if saved.len > 0: " (" & saved & ")" else: ""))
+  gLeaves.updateEditor(currentSurface())
+
 proc runOperation(operation, argument: string) =
+  if operation == ToggleWordWrapOperation:
+    toggleWordWrap()
+    return
   let control = controlForOperation(operation)
   if control.len > 0:
     if lowLevelStep(operation): return
@@ -849,6 +913,7 @@ proc onAction(action: string) =
     runControl(control, action)
     return
   case action
+  of ToggleWordWrapAction: toggleWordWrap()
   of "aViewGeneratedCSource": viewGeneratedC()
   of "aViewDisassembly": viewDisassembly()
   of "aLowLevel1": viewLowLevelCode()
@@ -1247,6 +1312,7 @@ proc run(cmd: Command): int =
   gSession.selectCurrentCall()
 
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
+  loadWordWrap()
   # The base every native host starts under: the flag, else the remembered
   # preference, else CUA (`keymap_preference.sessionKeymap`).
   let preference = sessionKeymap(cmd.keymap)

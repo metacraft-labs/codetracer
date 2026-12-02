@@ -36,7 +36,7 @@
 ## slave into raw mode first (`cfmakeraw` clears `OPOST`), so nothing is
 ## translated on the way.
 
-import std/[monotimes, posix, strutils, times, unittest]
+import std/[monotimes, os, posix, strutils, times, unittest]
 
 import nim_pty
 
@@ -163,6 +163,12 @@ suite "focus reports: the driver's event, over a real pipe":
     # focus, not as a token handed to the keymap after the trace opens.
     let (d, w) = inPipe()
     w.put("\e[I")
+    # As its caller does (`stdio_backend.DapReadBound`): only once the input
+    # is readable. The bytes reach the driver through its input reader.
+    var waited = 0
+    while not d.inputPending() and waited < 2_000:
+      os.sleep(10)
+      waited += 10
     var interrupted = false
     for _ in 0 ..< 3:
       interrupted = interrupted or d.absorbInterruptByte()

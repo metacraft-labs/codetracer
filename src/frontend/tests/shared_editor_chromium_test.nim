@@ -36,6 +36,7 @@ import std/[asyncjs, jsffi, strutils, json, math]
 import ../ui/[shared_editor, shared_editor_facade, shared_diff_editor, editor_surface]
 from ../types import Config
 import ../viewmodel/editing_core
+import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/keymap/[base_keymaps, context_keys, keymap_router, user_keymap]
 import ../viewmodel/input/[dom_pointer, element_press]
 import ../viewmodel/viewmodels/product_mode
@@ -140,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 188
+  ExpectedChecks = 255
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -197,7 +198,7 @@ proc caseRendersTheDocument() {.async.} =
   # The light theme's ground and keyword colour, from the same tokens.
   let light = fresh(dark = false)
   await settle()
-  ck $styleOf(light.root, "background-color") == hexToRgb("#e6e2db"),
+  ck $styleOf(light.root, "background-color") == hexToRgb("#efeeec"),
     "light ground " & $styleOf(light.root, "background-color")
   let lkw = light.root.querySelector(cstring(".view-line[data-line=\"1\"] span.mtk-tcKeyword"))
   ck not isNull(lkw) and $styleOf(lkw, "color") == hexToRgb(light.tokenColour(tcKeyword))
@@ -582,6 +583,68 @@ proc caseFindAndReplace() {.async.} =
   discard ed.applyKeyName("Ctrl+z")
   ck ed.text == Source, "one undo restores every replacement"
   endCase("find highlights incrementally and walks; replace all is one undoable change")
+
+proc caseFindSessionOperations() {.async.} =
+  ## The widget's operations all run the shared `FindVM`: backward open,
+  ## Ctrl+F3, Replace as one undo step each, Preserve Case, the remembered
+  ## queries on Up / Down, and the scope ids the router reads.
+  beginCase()
+  let ed = fresh()
+  ed.focusEditor()
+  # `find.open-backward` opens a BACKWARD search: the current match is the
+  # one before the caret (it opened forward before).
+  discard facadeOf(ed).setPosition(js{lineNumber: 6, column: 5})
+  discard ed.findCommand("find.open-backward")
+  await settle()
+  ck ed.find.direction == sdBackward
+  ed.findInput.value = cstring"x"
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  await settle()
+  ck ed.find.countText(ed.doc) == "2 of 3", "count `" & ed.find.countText(ed.doc) & "`"
+  ck str(ed.findInput.getAttribute(cstring"data-scope-id")) == "find-query"
+  ck str(ed.replaceInput.getAttribute(cstring"data-scope-id")) == "replace-query"
+  # Enter remembers the query; Escape closes.
+  await ctPress("", "Enter")
+  await ctPress("", "Escape")
+  await settle()
+  ck ed.find.memory.history.entries == @["x"]
+  # Up in the reopened field gives the remembered query back.
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 1})
+  discard ed.findCommand("find.open")
+  await settle()
+  ed.findInput.value = cstring""
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  ck ed.findCommand("input.history-previous")
+  await settle()
+  ck str(ed.findInput.value) == "x", "history gave `" & str(ed.findInput.value) & "`"
+  ed.closeFindWidget(restore = false)
+  # Ctrl+F3: the word at the caret's next occurrence, the widget closed.
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 5})
+  ck ed.findCommand("find.next-selection-match")
+  await settle()
+  ck ed.selectedText == "x" and ed.doc.caretLine == 3,
+    "Ctrl+F3 selected `" & ed.selectedText & "` on line " & $ed.doc.caretLine
+  ck str(ed.root.getAttribute(cstring"data-ct-find")) == "closed"
+  # Replace: each one its own undo step; Preserve Case shapes the text.
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 1})
+  discard ed.findCommand("find.open-replace")
+  ed.findInput.value = cstring"MAIN"
+  discard ed.findInput.dispatchEvent(newInputEvent())
+  ed.replaceInput.value = cstring"entry"
+  discard ed.replaceInput.dispatchEvent(newInputEvent())
+  ck ed.findCommand("find.toggle-preserve-case")
+  ck ed.find.memory.preserveCase
+  ck ed.replaceCurrent()
+  ck ed.replaceCurrent()
+  await settle()
+  ck ed.lineText(1) == "def entry():" and ed.lineText(7) == "print(entry())",
+    "lines 1, 7: `" & ed.lineText(1) & "` / `" & ed.lineText(7) & "`"
+  ed.closeFindWidget(restore = false)
+  discard ed.applyKeyName("Ctrl+z")
+  ck ed.lineText(1) == "def entry():" and ed.lineText(7) == "print(main())",
+    "one undo takes back one replacement"
+  discard ed.findCommand("find.toggle-preserve-case")
+  endCase("the find widget runs the shared session: backward, Ctrl+F3, replace, history")
 
 proc textModel(text: cstring): JsObject {.importjs: """
   ((t) => ({ getValue: () => t, onDidChangeContent: () => ({ dispose() {} }) }))(#)""".}
@@ -1016,6 +1079,53 @@ proc caseEditorSurfaces() {.async.} =
      "a string `lineNumbers` numbers the lines"
   endCase("every other editor surface is the shared editor under the setting")
 
+proc caseNestedEditorKeepsItsPress() {.async.} =
+  ## A shared editor placed in a zone of another (the tracepoint editor's
+  ## expression field under its source line) takes a click on it, and keeps
+  ## the focus: the press bubbles on to the outer editor, which used to
+  ## hit-test it as its own text and take the focus back, so the field could
+  ## not be clicked into and what was typed next went to the source editor.
+  beginCase()
+  let outer = fresh()
+  let zone = newDivEl()
+  zone.style.height = cstring"60px"
+  let field = newDivEl()
+  field.style.width = cstring"300px"
+  field.style.height = cstring"40px"
+  field.style.position = cstring"relative"
+  discard zone.appendChild(field)
+  discard facadeOf(outer).changeViewZones(proc(acc: JsObject) =
+    discard acc.addZone(js{afterLineNumber: 2, heightInPx: 60, domNode: zone}))
+  await settle()
+  let config = cast[Config](js{sharedEditor: true})
+  discard createEditorSurface(field, js{value: cstring"log(x)",
+    language: cstring"python", readOnly: false, theme: cstring"codetracerDark",
+    lineNumbers: cstring"on"}, config, "", 14, "monospace", true,
+    embeddedField = true)
+  await settle()
+  let inner = sharedEditors[^1]
+  ck inner != outer and field.contains(inner.root).to(bool),
+    "the field is a second shared editor inside the zone"
+  # The click a user makes into the field: on its text, then past it.
+  let r = rectOf(inner.root.querySelector(cstring".lines-content"))
+  let y = num(r.top) + float(inner.lineHeight) / 2
+  await ctMouse("click", num(r.left) + inner.xOfByteCol(1, 2), y, "left", 1)
+  await settle()
+  ck inner.hasTextFocus, "a click on the field's text focuses the field"
+  ck not outer.hasTextFocus, "and leaves the source editor unfocused"
+  await ctMouse("click", num(r.left) + inner.xOfByteCol(1, 6) + 40.0, y, "left", 1)
+  await settle()
+  ck inner.hasTextFocus and not outer.hasTextFocus,
+    "a click past the field's text keeps the focus in the field"
+  # A click on the outer editor's own text still focuses it (line 4: the
+  # field has a line 1 of its own, which `pointOf` would find first).
+  let p = outer.pointOf(4, 2)
+  await ctMouse("click", p.x, p.y, "left", 1)
+  await settle()
+  ck outer.hasTextFocus and not inner.hasTextFocus,
+    "a click on the source editor's text focuses the source editor"
+  endCase("a click into an editor nested in another's zone is the nested editor's")
+
 proc caseBracketsAndWheel() {.async.} =
   beginCase()
   var lines: seq[string] = @[]
@@ -1161,16 +1271,16 @@ proc caseHorizontalRangeAsMonaco() {.async.} =
   let f = facadeOf(ed)
   await settle()
   let lineW = ceil(160.0 * ed.charWidth)
-  let view = ed.width - ed.gutterPx - 14
+  let view = ed.width - ed.contentLeftPx - ScrollbarPx
   discard f.setScrollLeft(100_000)
   await settle()
-  ck ed.scrollLeft == int(lineW + 4.0 * ed.charWidth + 14.0) - view,
+  ck ed.scrollLeft == int(lineW + 4.0 * ed.charWidth + float(ScrollbarPx)) - view,
     "the default: four columns past the widest line (" & $ed.scrollLeft & ")"
   ed.options[cstring"scrollBeyondLastColumn"] = 40
   ed.render()
   discard f.setScrollLeft(100_000)
   await settle()
-  ck ed.scrollLeft == int(lineW + 40.0 * ed.charWidth + 14.0) - view,
+  ck ed.scrollLeft == int(lineW + 40.0 * ed.charWidth + float(ScrollbarPx)) - view,
     "scrollBeyondLastColumn 40: forty columns past it (" & $ed.scrollLeft & ")"
   ck float(ed.scrollLeft + view) >= lineW + 30.0 * ed.charWidth,
     "a value drawn thirty columns past the line's end can be scrolled into view"
@@ -1242,6 +1352,44 @@ proc caseJumpLaysOutOnce() {.async.} =
      ed.textarea.style.left.to(cstring) != cstring"",
     "the text area still sits at the caret"
   endCase("a jump's frame reads the layout once, between its writes")
+
+
+proc monacoTokenizeJs(text, language: cstring): JsObject {.importjs:
+  "globalThis.monaco.editor.tokenize(#, #)".}
+proc stubMonacoLanguages(ids: JsObject) {.importjs: """((ids) => {
+    globalThis.monaco.languages = { getLanguages: () => ids.map((id) => ({ id })) };
+  })(#)""".}
+proc unstubMonacoLanguages() {.importjs: "(delete globalThis.monaco.languages)".}
+
+proc caseTokenizeAndLanguageAsMonaco() {.async.} =
+  beginCase()
+  # The page's `monaco.editor.tokenize(text, languageId)` answers from the
+  # tokenizer the shared editors colour with: per line `{offset, type,
+  # language}`, Monaco's scope names, the state carried across lines, and no
+  # token for an empty line. Monaco's own answers only once it has loaded the
+  # language, which a page of shared editors never makes it do, so a capture
+  # reading it would read nothing. A model made in a language no language
+  # registered reports Monaco's `plaintext`.
+  discard fresh("x = 1")
+  let lines = monacoTokenizeJs(cstring("# note\n\nname = 'quoted'"), cstring"python")
+  ck num(lines.length) == 3.0, "one entry per line"
+  let first = lines[0]
+  ck num(first.length) >= 1.0 and str(first[0]["type"]).startsWith("comment") and
+     str(first[0]["type"]).endsWith(".python"), "a comment line is Monaco's comment.python"
+  ck num(lines[1].length) == 0.0, "an empty line has no token"
+  var strings = 0
+  for i in 0 ..< int(num(lines[2].length)):
+    if str(lines[2][i]["type"]).startsWith("string"): inc strings
+  ck strings >= 1 and num(lines[2][0]["offset"]) == 0.0, "the string is a string token, offsets from 0"
+  stubMonacoLanguages(toJs(@[cstring"python", cstring"plaintext"]))
+  let plain = fresh("a = b")
+  plain.languageId = "nosuchlanguage"
+  ck str(facadeOf(plain).getModel().getLanguageId()) == "plaintext",
+    "an unregistered language is plaintext"
+  plain.languageId = "python"
+  ck str(facadeOf(plain).getModel().getLanguageId()) == "python", "a registered one is kept"
+  unstubMonacoLanguages()
+  endCase("Monaco's tokenizer and language id answer from the shared editor")
 
 proc caseRevealsAsMonaco() {.async.} =
   beginCase()
@@ -1415,6 +1563,244 @@ proc caseHugeFile() {.async.} =
   ck not isNull(viewLine(150_000)), "line 150,000 is drawn after a reveal"
   endCase("a 200,000-line file opens, scrolls and edits at the cost of the edit")
 
+
+proc updateOptions(facade, o: JsObject) {.importjs: "#.updateOptions(#)".}
+proc rowEl(line1, row: int): JsObject =
+  qs(cstring(".view-line[data-line=\"" & $line1 & "\"][data-row=\"" & $row & "\"]"))
+proc countOf(sel: string): int =
+  let all = qsa(qs("#host"), cstring(sel))
+  int(num(all["length"]))
+
+proc caseSoftWrap() {.async.} =
+  ## Soft word wrap (`wordWrap` / `wordWrapColumn`, the options
+  ## `ui/word_wrap` gives every source editor): a long line on several
+  ## `.view-line` rows broken at word boundaries, its number on the first
+  ## row only, the lines below pushed down, the caret and a selection on the
+  ## rows they fall in, a click on a continuation row landing in it, and the
+  ## option turned off again giving one row.
+  beginCase()
+  let text = "x = 1\ns = \"alpha bravo charlie delta echo foxtrot golf\"\ny = 2\n"
+  let ed = fresh(text)
+  await settle()
+  ck countOf(".view-line[data-line=\"2\"]") == 1, "unwrapped: one row"
+  let o = jsNew()
+  o["wordWrap"] = cstring"wordWrapColumn"
+  o["wordWrapColumn"] = 20
+  updateOptions(facadeOf(ed), o)
+  await settle()
+  ck ed.wrapCols == 20, "wrap columns " & $ed.wrapCols
+  # `s = "alpha bravo ` | `charlie delta echo ` | `foxtrot golf"`.
+  ck countOf(".view-line[data-line=\"2\"]") == 3,
+    "three rows, not " & $countOf(".view-line[data-line=\"2\"]")
+  ck not isNull(rowEl(2, 1)) and $textOf(rowEl(2, 1)) == "charlie delta echo ",
+    "row 2 reads `" & (if isNull(rowEl(2, 1)): "" else: $textOf(rowEl(2, 1))) & "`"
+  ck not isNull(rowEl(2, 2)) and $textOf(rowEl(2, 2)) == "foxtrot golf\"",
+    "row 3 reads `" & (if isNull(rowEl(2, 2)): "" else: $textOf(rowEl(2, 2))) & "`"
+  ck countOf(".margin-view-overlays div[data-line=\"2\"] .line-numbers") == 1,
+    "one number for the wrapped line"
+  let lh = float(ed.lineHeight)
+  if not isNull(rowEl(2, 0)) and not isNull(rowEl(2, 1)) and not isNull(rowEl(3, 0)):
+    ck abs(num(rectOf(rowEl(2, 1)).top) - num(rectOf(rowEl(2, 0)).top) - lh) < 0.5
+    ck abs(num(rectOf(rowEl(3, 0)).top) - num(rectOf(rowEl(2, 0)).top) - 3 * lh) < 0.5,
+      "line 3 is three rows below line 2"
+  # A click on the second row, on `delta`'s `d` (byte 25 of the line).
+  let base = rectOf(ed.root.querySelector(cstring".lines-content"))
+  let dx = num(base.left) + ed.xOfByteCol(2, 25) + ed.charWidth / 4
+  let dy = num(rectOf(rowEl(2, 1)).top) + lh / 2
+  await ctMouse("click", dx, dy, "left", 1)
+  await settle()
+  ck ed.doc.state.primaryHead == ed.offsetAt(2, 26),
+    "the click on the continuation row put the caret at " &
+    $ed.positionAt(ed.doc.state.primaryHead)
+  let cursor = ed.root.querySelector(cstring".cursor.ct-primary-cursor")
+  ck not isNull(cursor) and
+     abs(num(rectOf(cursor).top) - num(rectOf(rowEl(2, 1)).top)) < 0.5,
+    "the caret is drawn on the second row"
+  # A drag from `bravo` (row 1) to `delta` (row 2): a rectangle on each.
+  let a = (x: num(base.left) + ed.xOfByteCol(2, 11) + ed.charWidth / 4,
+           y: num(rectOf(rowEl(2, 0)).top) + lh / 2)
+  let b = (x: num(base.left) + ed.xOfByteCol(2, 30) + ed.charWidth / 4,
+           y: dy)
+  await ctMouse("down", a.x, a.y, "left", 1)
+  await ctMouse("move", b.x, b.y, "left", 1)
+  await ctMouse("up", b.x, b.y, "left", 1)
+  await settle()
+  ck ed.selectedText == "bravo charlie delta", "selected `" & ed.selectedText & "`"
+  ck not isNull(ed.root.querySelector(cstring(".view-overlays div[data-line=\"2\"][data-row=\"0\"] .selected-text"))),
+    "the selection is drawn on the first row"
+  ck not isNull(ed.root.querySelector(cstring(".view-overlays div[data-line=\"2\"][data-row=\"1\"] .selected-text"))),
+    "and on the second"
+  ck isNull(ed.root.querySelector(cstring(".view-overlays div[data-line=\"2\"][data-row=\"2\"] .selected-text"))),
+    "but not on the third"
+  # Off again: one row, nothing below moved.
+  let off = jsNew()
+  off["wordWrap"] = cstring"off"
+  updateOptions(facadeOf(ed), off)
+  await settle()
+  ck ed.wrapCols == 0
+  ck countOf(".view-line[data-line=\"2\"]") == 1, "unwrapped again: one row"
+  endCase("soft wrap: rows at word boundaries, one number, caret, selection and clicks on the rows")
+
+proc elementAt(x, y: float): JsObject {.importjs: "document.elementFromPoint(#, #)".}
+
+proc caseFlowWidgetsClipBeforeScrollbar() {.async.} =
+  ## Inline Omniscience / Flow widgets (`.flow-content-widget` at `z-index: 5`
+  ## holding `.flow-parallel` with `position: fixed` inside `.lines-content`
+  ## whose `overflow` and `contain` are unset by `text_editor.styl`) clip at
+  ## the text viewport boundary before `.scrollbar.vertical` and never paint or
+  ## hit-test over the scrollbar.
+  beginCase()
+  var longLines: seq[string] = @[]
+  for i in 1 .. 60:
+    longLines.add "    shield_remaining_" & $i & " = compute_damage(" & $i & ")"
+  let ed = fresh(longLines.join("\n"))
+  await settle()
+  let linesContent = ed.root.querySelector(cstring".lines-content")
+  # Reproduce `text_editor.styl`'s `.monaco-editor-background` rules.
+  linesContent.style.overflow = cstring"visible"
+  linesContent.style.contain = cstring"unset"
+  let chipNode = newDivEl()
+  chipNode.className = cstring"flow-content-widget"
+  chipNode.style.cssText =
+    cstring"position:relative;z-index:5;display:flex;align-items:center;"
+  let parallelNode = newDivEl()
+  parallelNode.className = cstring"flow-parallel"
+  parallelNode.style.cssText =
+    cstring"position:fixed;overflow:visible;width:2000px;height:18px;background:rgb(30,90,60);"
+  parallelNode.textContent = cstring"shield_remaining = 7650"
+  discard chipNode.appendChild(parallelNode)
+  let f = facadeOf(ed)
+  let widget = js{
+    getId: proc(): cstring = cstring"ct-flow-scrollbar-probe",
+    getDomNode: proc(): JsObject = chipNode,
+    getPosition: proc(): JsObject =
+      js{position: js{lineNumber: 2, column: 8}, preference: toJs(@[0])}
+  }
+  discard f.addContentWidget(widget)
+  await settle()
+  let scrollable = ed.root.querySelector(cstring".monaco-scrollable-element")
+  let vbar = ed.root.querySelector(cstring".scrollbar.vertical")
+  let vslider = ed.root.querySelector(cstring".scrollbar.vertical .slider")
+  ck not isNull(vbar) and $styleOf(vbar, "display") == "block",
+    "vertical scrollbar is visible on overflowing content"
+  ck parseInt($styleOf(vbar, "z-index")) > parseInt($styleOf(scrollable, "z-index")),
+    "scrollbar stacks above scrollable (" & $styleOf(vbar, "z-index") & " vs " &
+    $styleOf(scrollable, "z-index") & ")"
+  let scRect = rectOf(scrollable)
+  let vbRect = rectOf(vbar)
+  ck num(scRect.right) <= num(vbRect.left) + 0.5,
+    "scrollable right (" & $num(scRect.right) & ") stops at vbar left (" &
+    $num(vbRect.left) & ")"
+  let pRect = rectOf(parallelNode)
+  let probeY = num(pRect.top) + num(pRect.height) / 2.0
+  let hitInside = elementAt(num(vbRect.left) - 6.0, probeY)
+  ck hitInside == parallelNode,
+    "positive control: Flow widget reaches right up to the viewport edge"
+  let hitOnBar = elementAt(num(vbRect.left) + num(vbRect.width) / 2.0, probeY)
+  ck hitOnBar == vbar or hitOnBar == vslider,
+    "hit-test over scrollbar lands on scrollbar, never on the Flow widget"
+  # Shrinking the document without `scrollBeyondLastLine` hides `vbar` and
+  # restores full width to `scrollable`.
+  updateOptions(f, js{scrollBeyondLastLine: false})
+  discard f.setValue(cstring(Source))
+  await settle()
+  ck $styleOf(vbar, "display") == "none", "scrollbar hides when content fits"
+  ck abs(num(rectOf(scrollable).width) - float(800 - ed.contentLeftPx)) < 0.5,
+    "scrollable reclaims full width when scrollbar is hidden"
+  endCase("inline Flow widgets clip before the vertical scrollbar and never paint over it")
+
+proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
+  beginCase()
+  var lines: seq[string] = @["def outer():", "    if True:", "        val = " & repeat('a', 140)]
+  for i in 4 .. 80: lines.add "    line_" & $i & " = " & $i
+  let ed = fresh(lines.join("\n"))
+  let f = facadeOf(ed)
+  let noTrans = newDivEl()
+  {.emit: ["{ const st = document.createElement('style'); st.id = 'ct-test-no-trans'; st.textContent = '.ct-shared-editor *, .ct-shared-editor *::before { transition: none !important; }'; document.head.appendChild(st); }"].}
+  discard noTrans
+  # Move pointer outside the editor so resting state is measured cleanly.
+  let beforeBtn = rectOf(qs("#before"))
+  await ctMouse("move", num(beforeBtn.left) + 2.0, num(beforeBtn.top) + 2.0, "left", 1)
+  await settle()
+  let margin = ed.root.querySelector(cstring".margin")
+  let scrollable = ed.root.querySelector(cstring".monaco-scrollable-element")
+  let vbar = ed.root.querySelector(cstring".scrollbar.vertical")
+  let vslider = ed.root.querySelector(cstring".scrollbar.vertical .slider")
+  ck ScrollbarPx == 10 and GutterTextGapPx == 10, "compact 10px lane and 10px gutter-to-code gap"
+  ck abs(num(rectOf(vbar).width) - 10.0) < 0.5, "vertical scrollbar hit lane is 10px"
+  ck $styleOf(vbar, "background-color") in ["rgba(0, 0, 0, 0)", "transparent"],
+    "discreet scrollbar track is transparent (" & $styleOf(vbar, "background-color") & ")"
+  ck abs(num(rectOf(vslider).width) - 4.0) < 0.5,
+    "resting pill slider is 4px wide (" & $num(rectOf(vslider).width) & ")"
+  ck abs(parseFloat($styleOf(vslider, "opacity")) - 0.20) < 0.05,
+    "resting pill slider opacity is ~0.20 (" & $styleOf(vslider, "opacity") & ")"
+  ck $styleOf(vslider, "border-radius") == "999px", "pill border-radius"
+  # Hovering the editor widens the discreet thumb to 6px at ~0.48 opacity.
+  let scRect = rectOf(scrollable)
+  await ctMouse("move", num(scRect.left) + 60.0, num(scRect.top) + 60.0, "left", 1)
+  await settle()
+  ck abs(num(rectOf(vslider).width) - 6.0) < 0.5,
+    "hover widens pill slider to 6px (" & $num(rectOf(vslider).width) & ")"
+  ck abs(parseFloat($styleOf(vslider, "opacity")) - 0.48) < 0.05,
+    "hover raises pill slider opacity to ~0.48 (" & $styleOf(vslider, "opacity") & ")"
+  # Dragging the vertical scrollbar thumb scrolls the document smoothly.
+  let slRect = rectOf(vslider)
+  let dragX = num(slRect.left) + num(slRect.width) / 2.0
+  let dragY0 = num(slRect.top) + num(slRect.height) / 2.0
+  await ctMouse("move", dragX, dragY0, "left", 1)
+  await ctMouse("down", dragX, dragY0, "left", 1)
+  await ctMouse("move", dragX, dragY0 + 120.0, "left", 1)
+  await ctMouse("up", dragX, dragY0 + 120.0, "left", 1)
+  await settle()
+  ck ed.scrollTop > 100, "dragging the vertical scrollbar thumb scrolled to " & $ed.scrollTop
+  discard f.setScrollTop(0)
+  await ctMouse("move", num(beforeBtn.left) + 2.0, num(beforeBtn.top) + 2.0, "left", 1)
+  await settle()
+  # Refined gutter: 10px breathing room, tabular-nums, crisp inline SVG fold chevron.
+  ck abs(num(rectOf(scrollable).left) - num(rectOf(margin).right) - 10.0) < 0.5,
+    "10px horizontal gap between gutter and code column"
+  let numCell = ed.root.querySelector(cstring".margin-view-overlays .line-numbers")
+  ck "tabular-nums" in $styleOf(numCell, "font-variant-numeric"),
+    "line numbers use tabular-nums (" & $styleOf(numCell, "font-variant-numeric") & ")"
+  let foldToggle = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"2\"] .ct-fold-toggle"))
+  let svgEl = foldToggle.querySelector(cstring"svg.ct-fold-chevron")
+  ck not isNull(svgEl) and $textOf(foldToggle) == "",
+    "fallback fold control is an inline SVG chevron, never a text character"
+  ck abs(parseFloat($styleOf(foldToggle, "opacity"))) < 0.05,
+    "expanded fold chevron auto-hides at rest (" & $styleOf(foldToggle, "opacity") & ")"
+  # Hovering `.margin` reveals expanded fold chevrons; collapsed chevrons stay visible at rest.
+  let mRect = rectOf(margin)
+  await ctMouse("move", num(mRect.left) + 12.0, num(mRect.top) + 30.0, "left", 1)
+  await settle()
+  ck parseFloat($styleOf(foldToggle, "opacity")) > 0.7,
+    "hovering the gutter reveals expanded fold chevrons (" & $styleOf(foldToggle, "opacity") & ")"
+  let fRect = rectOf(foldToggle)
+  await ctMouse("click", num(fRect.left) + num(fRect.width) / 2.0,
+                num(fRect.top) + num(fRect.height) / 2.0, "left", 1)
+  await ctMouse("move", num(beforeBtn.left) + 2.0, num(beforeBtn.top) + 2.0, "left", 1)
+  await settle()
+  let foldedToggle = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"2\"] .ct-fold-toggle[data-folded=\"true\"]"))
+  ck not isNull(foldedToggle) and parseFloat($styleOf(foldedToggle, "opacity")) > 0.8,
+    "collapsed fold chevron remains discoverable at rest"
+  discard ed.applyNamedOp("unfold-all")
+  discard f.setScrollLeft(24)
+  await settle()
+  ck "margin-scrolled" in str(margin.className) and
+     parseFloat(($styleOf(margin, "border-right-width")).replace("px", "")) >= 1.0,
+    "horizontal scroll adds 1px hairline separator on .margin"
+  # Assembly SharedEditor (`ViewInstructions`) highlights mnemonics, jumps, registers, and hex immediates.
+  let asmEd = newSharedEditor(qs("#host"),
+    "main:\n  push %rbp\n  je .L2\n  mov $0x2a, %eax ; answer\n",
+    "/tmp/disasm.s", "assembly", true, 14, "monospace", true, jsNew(), bkCua)
+  asmEd.render()
+  await settle()
+  ck num(qsa(asmEd.root, ".mtk-tcKeyword").length) >= 1 and
+     num(qsa(asmEd.root, ".mtk-tcVariable").length) >= 1 and
+     num(qsa(asmEd.root, ".mtk-tcNumber").length) >= 1,
+    "assembly SharedEditor highlights control-flow mnemonics, registers, and hex immediates"
+  {.emit: ["{ const st = document.getElementById('ct-test-no-trans'); if (st) st.remove(); }"].}
+  endCase("discreet pill scrollbar, refined SVG gutter chevrons, and assembly highlighting")
+
 proc guarded(c: proc(): Future[void]; name: string) {.async.} =
   ## A case that raises fails, by name, with the exception's message and the
   ## Nim stack, and the suite goes on to the next case. A case a harness did
@@ -1443,18 +1829,24 @@ proc main() {.async.} =
   await guarded(caseFolding, "caseFolding")
   await guarded(caseMultipleCursorsAndClipboard, "caseMultipleCursorsAndClipboard")
   await guarded(caseFindAndReplace, "caseFindAndReplace")
+  await guarded(caseFindSessionOperations, "caseFindSessionOperations")
   await guarded(caseUnifiedDiff, "caseUnifiedDiff")
   await guarded(caseUnifiedDiffRegions, "caseUnifiedDiffRegions")
   await guarded(caseUnifiedDiffBandPresses, "caseUnifiedDiffBandPresses")
   await guarded(caseNimColours, "caseNimColours")
   await guarded(caseEditorSurfaces, "caseEditorSurfaces")
+  await guarded(caseNestedEditorKeepsItsPress, "caseNestedEditorKeepsItsPress")
   await guarded(caseBracketsAndWheel, "caseBracketsAndWheel")
   await guarded(caseScrollRangeAndViewState, "caseScrollRangeAndViewState")
   await guarded(caseRevealsAsMonaco, "caseRevealsAsMonaco")
   await guarded(caseContentHeightAsMonaco, "caseContentHeightAsMonaco")
   await guarded(caseHorizontalRangeAsMonaco, "caseHorizontalRangeAsMonaco")
   await guarded(caseJumpLaysOutOnce, "caseJumpLaysOutOnce")
+  await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseHugeFile, "caseHugeFile")
+  await guarded(caseSoftWrap, "caseSoftWrap")
+  await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
+  await guarded(caseRefinedGutterAndDiscreetScrollbar, "caseRefinedGutterAndDiscreetScrollbar")
   beginCase()
   inc checks
   echo "CHECKS: " & $checks

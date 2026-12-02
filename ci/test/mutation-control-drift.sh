@@ -195,14 +195,19 @@ is_sibling() {
 # `<stem>-mutation-control.sha256`, so `run-<stem>-mutations.py` is the owner.
 declare -A harness_of=()
 harness_for() {
-	local c="$1" dir base stem h found=""
-	dir="$(dirname "${c}")"
-	base="$(basename "${c}")"
+	local c="$1" dir base stem h found="" naming
+	dir="${c%/*}"
+	[ "${dir}" = "${c}" ] && dir="."
+	base="${c##*/}"
 	stem="${base%-mutation-control.sha256}"
+	# ONE grep over the directory's harnesses, not one per harness: with
+	# ~90 controls and ~90 harnesses that was 8000 processes, minutes of the
+	# gate on a loaded host. Same answer, same order (the glob's).
+	naming=$'\n'"$(grep -lF -- "${base}" "${dir}"/run-*-mutations.py 2>/dev/null)"$'\n'
 	for h in "${dir}"/run-*-mutations.py; do
 		[ -f "${h}" ] || continue
-		if [ "$(basename "${h}")" = "run-${stem}-mutations.py" ] ||
-			grep -qF -- "${base}" "${h}"; then
+		if [ "${h##*/}" = "run-${stem}-mutations.py" ] ||
+			[[ ${naming} == *$'\n'"${h}"$'\n'* ]]; then
 			found="${found:+${found}, }${h}"
 		fi
 	done
@@ -234,8 +239,43 @@ current_digest() {
 			digest_cache["${p}"]="absent"
 		fi
 	fi
-	printf '%s' "${digest_cache["${p}"]}"
+	CD_OUT="${digest_cache["${p}"]}"
 }
+
+# THE DIGESTS, IN ONE PASS. Every plain subject any control names is hashed
+# by one process before step 2 reads the controls, instead of one
+# `sha256sum` per subject: about an hour of the gate at a load of 100 went to
+# process start-up. `current_digest` reads the same cache it always filled; a
+# view (`<path>#<view>`) and an absent file are still decided there, as before.
+prefill_digests() {
+	local path hash
+	while IFS=$'\t' read -r -d '' path hash; do
+		digest_cache["${path}"]="${hash}"
+	done < <(
+		python3 - "${controls[@]}" <<'PY'
+import hashlib, os, re, sys
+seen = set()
+entry = re.compile(r"^([0-9a-f]{64})[ \t\n\r\f\v]+(.*[^ \t\n\r\f\v])[ \t\n\r\f\v]*$")
+for control in sys.argv[1:]:
+    try:
+        text = open(control, encoding="utf-8", errors="surrogateescape").read()
+    except OSError:
+        continue
+    for line in text.splitlines():
+        m = entry.match(line.rstrip("\r"))
+        if not m:
+            continue
+        path = m.group(2)
+        if "#" in path or path in seen or not os.path.isfile(path):
+            continue
+        seen.add(path)
+        with open(path, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        sys.stdout.write(f"{path}\t{digest}\0")
+PY
+	)
+}
+prefill_digests
 
 # ---------------------------------------------------------------------------
 # STEP 2: read every control file.
@@ -287,7 +327,10 @@ for c in "${controls[@]}"; do
 			continue
 		fi
 		entry_recorded["${key}"]="${recorded}"
-		entry_current["${key}"]="$(current_digest "${subject}")"
+		# Into a variable, not through `$(…)`: a subshell per entry was ~1400
+		# forks of this whole shell.
+		current_digest "${subject}"
+		entry_current["${key}"]="${CD_OUT}"
 		entry_keys+=("${key}")
 	done <"${c}"
 done
@@ -364,11 +407,19 @@ echo "Step 4: every in-repo entry is current, or its owed re-grade is ledgered"
 
 n_ledgered=0
 declare -A ledgered_controls=()
+declare -A stale_controls=()
 for key in "${entry_keys[@]}"; do
 	recorded="${entry_recorded["${key}"]}"
 	current="${entry_current["${key}"]}"
 	[ "${recorded}" = "${current}" ] && continue
+	stale_controls["${key%%"${TAB}"*}"]=1
 	want="${key}${TAB}${recorded}${TAB}${current}"
+	# The arms a subject owes, by name (`ci/lib/harness_guard.py`'s
+	# `--subject`): every harness takes it and grades only those arms.
+	owed_control="${key%%"${TAB}"*}"
+	owed_base="${owed_control##*/}"
+	owed_harness="${owed_control%/*}/run-${owed_base%-mutation-control.sha256}-mutations.py"
+	owed_regrade="python3 ${owed_harness} --subject ${key#*"${TAB}"}"
 	if [ -z "${ledger_line["${key}"]+x}" ]; then
 		report "NEW DRIFT" "${key}"
 		detail "recorded ${recorded}"
@@ -376,13 +427,15 @@ for key in "${entry_keys[@]}"; do
 		detail "This change leaves that harness owing a re-grade. Either its owner re-grades"
 		detail "it in §39b's order, or add this line to ${LEDGER}:"
 		printf '%s\n' "${want}"
+		detail "The arms it owes, alone: ${owed_regrade}"
 		detail "Do NOT run --record-control-hashes to clear this (§39a)."
 		n_new=$((n_new + 1))
 	elif [ "${ledger_recorded["${key}"]}" != "${recorded}" ] ||
 		[ "${ledger_current["${key}"]}" != "${current}" ]; then
 		report "MOVED AGAIN" "${key}"
 		detail "The ledgered subject (or its record) moved since the line was written."
-		detail "A re-grade must re-run the arms whose needles sit in it. Replace the line"
+		detail "A re-grade must re-run the arms whose needles sit in it"
+		detail "(${owed_regrade}). Replace the line"
 		detail "in ${LEDGER}:"
 		printf -- '- %s\n' "${ledger_line["${key}"]}"
 		printf -- '+ %s\n' "${want}"
@@ -421,6 +474,56 @@ if [ "${n_paid}" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# STEP 6: the two committed solve files pin the same source.
+#
+# Not a mutation-control question, but this is the gate every landing on
+# `agents` runs, and nothing else refuses that landing. reprobuild maintains
+# only repro.lock: its commit-time re-pin, `repro lock update` and the
+# pre-push gate never touch locks/arm64-macosx.lock (reprobuild-pm
+# issues/2026-11-03-codetracers-two-committed-locks-pin-different-source-revisions-because-nothing-maintains-the-second.md).
+# So any pin move reopens the drift, and on 2026-11-30 four pins drifted
+# within a day of a re-solve. A revision is the same on every host, so the
+# remedy runs on this one.
+# ---------------------------------------------------------------------------
+echo "Step 6: the committed solve files pin the same source revisions"
+
+n_pins=0
+gate_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pins_check="${gate_dir}/../../scripts/check-platform-lock-pins.sh"
+if [ ! -f repro.lock ] || [ ! -f locks/arm64-macosx.lock ]; then
+	ok "no second committed solve file here; nothing to compare"
+elif pins_out="$(bash "${pins_check}" locks/arm64-macosx.lock repro.lock 2>&1)"; then
+	ok "repro.lock and locks/arm64-macosx.lock pin the same revisions"
+else
+	printf '  [FAILED] %s\n' "the two committed locks pin different revisions"
+	printf '%s\n' "${pins_out}" | grep -E '^ +(repro|arm64-macosx)\.lock:' | sed 's/^ */             /'
+	detail "Copy repro.lock's revisions into the native lock (any host), then commit it:"
+	detail "  bash scripts/sync-platform-lock-pins.sh"
+	n_pins=1
+	failures=$((failures + 1))
+fi
+
+# ---------------------------------------------------------------------------
+# STEP 7: the arms of every stale control still point at code that exists.
+# A subject that moved can take an arm's needle with it, and the harness then
+# refuses to grade, so the line it owes cannot be paid (`ci/lib/needle_gate.py`,
+# which runs each such harness's `--needle-scan`: no build). Lost needles are
+# ledgered in ${NEEDLE_LEDGER}, in both directions, as above.
+# ---------------------------------------------------------------------------
+echo "Step 7: every stale control's arms still find their needles"
+NEEDLE_LEDGER="ci/test/mutation-needle-drift.known-lost.txt"
+n_needles=0
+stale_list="$(mktemp)"
+for c in "${!stale_controls[@]}"; do printf '%s\n' "${c}"; done >"${stale_list}"
+# The gate's own copy, as for the views: a rule is a definition, like the gate.
+NEEDLE_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)/needle_gate.py"
+if ! python3 "${NEEDLE_PY}" "${PWD}" "${stale_list}" "${NEEDLE_LEDGER}"; then
+	n_needles=1
+	failures=$((failures + 1))
+fi
+rm -f "${stale_list}"
+
+# ---------------------------------------------------------------------------
 echo
 if [ "${failures}" -eq 0 ]; then
 	echo "RESULT: OK — ${#controls[@]} control file(s), ${#entry_keys[@]} in-repo entries," \
@@ -429,5 +532,6 @@ if [ "${failures}" -eq 0 ]; then
 	exit 0
 fi
 echo "RESULT: FAILED — ${n_new} new drift, ${n_moved} moved again, ${n_paid} paid," \
-	"${n_format} unparseable/malformed/duplicate line(s)"
+	"${n_format} unparseable/malformed/duplicate line(s), ${n_pins} platform-lock pin drift," \
+	"${n_needles} lost-needle failure(s)"
 exit 1

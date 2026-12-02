@@ -83,6 +83,15 @@
 ## is stuck in a handler at that moment never returns to its loop and outlives
 ## the main process, as do any processes the plugin started itself.
 
+when defined(ctWeb):
+  {.error: "process_link.nim starts plugin processes: fork/execve natively, " &
+           "Node's child_process under JavaScript. " &
+           "It is absent from a web build because the capability is absent: " &
+           "a browser tab cannot start a process. The renderer reaches plugins " &
+           "through plugin_host/protocol over the sync transport, never through " &
+           "this module, whose JavaScript arm runs in the Electron main process " &
+           "(index/plugin_sessions.nim).".}
+
 import std/[json, strutils]
 when defined(js):
   import std/jsffi
@@ -179,6 +188,15 @@ type
       ## which sets it itself.
     oversize*: bool
       ## The process sent a frame larger than the cap.
+    readUpToMs*: int64
+      ## Everything the child wrote before this moment (the supervisor's
+      ## clock) has been read into this link (`readTurn`). A deadline may
+      ## expire only once this is past it: "nothing arrived in time" is a
+      ## verdict about the child, so it needs a read made after the deadline,
+      ## not one the host's own lateness postponed or reordered. 0: no read
+      ## turn yet.
+    readTurnAtMs: int64
+      ## JS only: the moment of the read turn in flight (`readTurn`).
     writeFailed*: bool
 
 when defined(js):
@@ -497,6 +515,25 @@ when defined(js):
     if not ok:
       p.writeBlocked = true
 
+  proc jsSetImmediate(cb: proc()) {.importjs: "setImmediate(#)".}
+
+  proc readTurn*(p: ProcessLink; t: int64) =
+    ## Called by the supervisor right after `readMessages`, with the time the
+    ## poll began. On Node the bytes reach this link only through I/O
+    ## callbacks, and after the event loop was blocked its next turn runs the
+    ## expired TIMERS FIRST and the I/O callbacks after them: the poll that
+    ## timer runs finds nothing although the answer is sitting in the pipe.
+    ## So "everything before `t` is read" becomes true only after one I/O
+    ## phase has run: a `setImmediate` marker, which Node runs after the poll
+    ## (I/O) phase of the same loop iteration, moves `readUpToMs` to `t`.
+    if p.isNil or p.readTurnAtMs != 0:
+      return
+    p.readTurnAtMs = t
+    let link = p
+    jsSetImmediate(proc() =
+      link.readUpToMs = max(link.readUpToMs, link.readTurnAtMs)
+      link.readTurnAtMs = 0)
+
   proc readMessages*(p: ProcessLink; maxFrames = 4096): seq[string] =
     ## Every whole frame Node has delivered so far (at most `maxFrames`; the
     ## rest stay buffered for the next call). Stderr was taken as it came.
@@ -694,6 +731,22 @@ else:
         continue
       else:
         return
+
+  proc readFds*(p: ProcessLink): seq[cint] =
+    ## The descriptors the child writes to that are still open: its protocol
+    ## output, its `pong`s and its stderr. A front-end whose loop waits in
+    ## `select` adds them, so a frame wakes it rather than waiting for its
+    ## next turn.
+    if p.isNil: return
+    for fd in [p.fromChild, p.pongFrom, p.errFromChild]:
+      if fd >= 0: result.add fd
+
+  proc readTurn*(p: ProcessLink; t: int64) =
+    ## Called by the supervisor right after `readMessages`, with the time the
+    ## poll began. Here the read is synchronous and drains every descriptor,
+    ## so whatever the child wrote before `t` has been read.
+    if not p.isNil:
+      p.readUpToMs = max(p.readUpToMs, t)
 
   proc readMessages*(p: ProcessLink; maxFrames = 4096): seq[string] =
     ## Every whole frame the child has written so far (at most `maxFrames`;

@@ -8,7 +8,7 @@ d3e128f8bb192ddfeb59825c747e8821d82798b1265f2fcf9042f3fb95437264  src/frontend/t
 9dce6ddf2027ab26ba85d8841af05c76c56351bc05ca5639f79c0cd16f81e061  src/frontend/tui/app/theme/degradation.nim
 1401d5b4cf40ba3ad68794ff1fe38ca34887bf337dac87d553a0eb86f3867e1c  src/frontend/tui/app/views/gutter.nim
 39ec24369108878de5042030e08c8c9374891605c424fba71949fbebed1ff6fa  src/frontend/tui/app/views/call_trace.nim
-52edab8c1f994db57a0a4a49f070d3601beb860a69e730542d592ef25fd63341  src/frontend/tui/app/views/top_bar.nim
+3ac860005a9014b9b162e81a30c4281b47518fba7e03208e9230c71e06a5b019  src/frontend/tui/app/views/top_bar.nim
 cea5e87290fe0bd8d9b1e17af26779d7634d100d11ceb64cd147da36dbae0351  src/frontend/tui/host/ssh_tuning.nim
 aac0db5d3efaf494bd1da75fd17cf7c3210c35430ea8a02d9f2ce2e55ea9d0e4  src/frontend/tui/app/views/event_log.nim
 9d018cd51a134de40d25c4643fde417c9c72e21d229204952b08cc9557356602  src/frontend/tui/app/views/tree_node.nim

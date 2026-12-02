@@ -1588,6 +1588,8 @@ type
     service*: FlowService
     shrinkedLoopColumnMinWidth*: int
     status*: FlowUpdateState
+      ## The last adopted window's state: `FlowFinished` once the engine has
+      ## finished computing it (`adoptWindows`).
     statusDom*: kdom.Node
     statusWidget*: js
     stepNodes*: JsAssoc[int, kdom.Node]
@@ -1898,6 +1900,11 @@ type
     mnemonic*:              char
       ## A top-level folder's access key (`menu_vm.MenuItem.mnemonic`),
       ## `'\0'` for none.
+    checkable*:             bool
+      ## A toggle item (`menu_vm.toggleItem`): drawn with a check column.
+    checked*:               bool
+      ## Its state, kept current by the state it toggles (View > Word Wrap:
+      ## `ui/word_wrap.activeWraps`).
 
   StatusComponent* = ref object of Component
     build*: BuildComponent

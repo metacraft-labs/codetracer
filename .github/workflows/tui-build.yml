@@ -107,6 +107,13 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
+      - name: Assert every sibling the terminal front-end imports is staged for its Nix package
+        # Static over the imports, repro.lock and nix/packages/default.nix.
+        # nim-agents-isonim-viewmodels was imported but not staged, so the
+        # `codetracer-tui` package (and the Cache push workflow) failed while
+        # `just build-tui` beside a full workspace passed.
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/nix-tui-siblings-staged-test.sh
+
       - name: Build the terminal front-end
         run: nix develop .#devShells.x86_64-linux.default --command just build-tui
 

@@ -256,7 +256,9 @@ for path, platform in (("repro.lock", "amd64-linux"),
                        ("locks/arm64-macosx.lock", "arm64-macosx")):
     text = (root / path).read_text()
     assert re.search(r'^platform = "' + platform + r'"$', text, re.M), path + " has the wrong platform"
-    deps_line = re.search(r'^deps\s*=\s*\[(.*)\]\s*$', text, re.M)
+    # From `deps = [` to the `]` that closes it: one line in a lock written
+    # before reprobuild 39e6f6bb0, one record per line after it.
+    deps_line = re.search(r'^deps\s*=\s*\[(.*?)\]\s*$', text, re.M | re.S)
     assert deps_line, path + " has no dependency pins"
     deps = {}
     for entry in re.findall(r'\{([^{}]*)\}', deps_line.group(1)):

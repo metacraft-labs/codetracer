@@ -43,6 +43,7 @@ from ../viewmodel/viewmodels/run_control_ownership import rollbackRunSpinner
 # is still drawn by `ui/flow.nim`'s FlowComponent (D7.4 (b) is open).
 # ---------------------------------------------------------------------------
 import std/[json, tables]
+import ../viewmodel/page_lifetime
 from ../viewmodel/input/editor_pointer import PointerElement, PointerButton,
   PointerOperation, pointerOperation, pointerModsOf
 from ./chord_display import displayedChord
@@ -52,6 +53,7 @@ import ../viewmodel/store/replay_data_store
 from ../viewmodel/viewmodels/editor_vm import
   EditorVM, createEditorVM
 import ./editor_points
+import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
 # The developer setting `sharedEditor`: the source editor is the shared
@@ -194,8 +196,9 @@ proc initEditorVM() =
     disconnectProc: proc() = discard,
   )
 
-  editorVMStore = createReplayDataStore(stubBackend)
-  editorVMInstance = createEditorVM(editorVMStore)
+  editorVMStore = createPageLived(proc(): ReplayDataStore =
+    createReplayDataStore(stubBackend))
+  editorVMInstance = createPageLived(proc(): EditorVM = createEditorVM(editorVMStore))
   clog "EditorVM: parallel ViewModel instance created (stub backend)"
 
 proc ownPaneStore(self: EditorViewComponent): ReplayDataStore =
@@ -680,7 +683,8 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
 
   of ViewTargetSource:
     if stop.cLine > 0 and cstring(stop.cPath) == tabInfo.name:
-      lines.add(MonacoLineStyle(line: stop.cLine, class: cstring(fmt"on on-{stop.cLine}")))
+      let mappedLine = targetSourceFormattedLine(tabInfo.name, stop.cLine)
+      lines.add(MonacoLineStyle(line: mappedLine, class: cstring(fmt"on on-{mappedLine}")))
 
   of ViewInstructions:
     if self.data.trace.lang in {LangC, LangCpp, LangRust, LangGo} and cstring(stop.asmName) == self.name or
@@ -1205,13 +1209,14 @@ proc sourceCallJump(self: EditorViewComponent, path: cstring, line: int, targetT
 
 proc editorLineJump(self: EditorViewComponent, line: int, behaviour: JumpBehaviour) =
   if self.editorView == ViewTargetSource and self.data.trace.lang == LangNim:
-    # For ViewTargetSource (C code view), use the sourcemap to find the
-    # corresponding Nim line and highlight it in the Nim source editor.
+    # For ViewTargetSource (C code view), resolve formatted editor line -> raw C
+    # line first, then use the sourcemap to find the corresponding Nim line.
+    let rawCLine = targetSourceRawLine(self.name, line)
     let sm = self.data.sourcemap
     if not sm.isNil and sm.loaded and sm.cToNim.hasKey(self.name):
       let cLineMap = sm.cToNim[self.name]
-      if cLineMap.hasKey(line):
-        let nimMapping = cLineMap[line]
+      if cLineMap.hasKey(rawCLine):
+        let nimMapping = cLineMap[rawCLine]
         let nimPathID = nimMapping[0]
         let nimLine = nimMapping[1]
         if sm.nimSources.hasKey(nimPathID):
@@ -1220,7 +1225,7 @@ proc editorLineJump(self: EditorViewComponent, line: int, behaviour: JumpBehavio
           highlightLine(nimPath, nimLine)
           return
     # Fall through to normal line jump if no mapping found
-    self.sourceLineJump(self.name, line, behaviour)
+    self.sourceLineJump(self.name, rawCLine, behaviour)
   elif self.tabInfo.lang != LangAsm:
     self.sourceLineJump(self.name, line, behaviour)
   elif 0 <= line - 1 and line - 1 <= self.tabInfo.instructions.instructions.len():
@@ -2319,8 +2324,13 @@ proc createSourceEditorIn(self: EditorViewComponent; host: JsObject;
         proc(): tuple[kind, uri: string] = lspDocumentOf(editorId),
         proc(path: string; line, column: int) =
           discard data.openLocation(cstring(path), line, column))
-    return cast[MonacoEditor](facadeOf(ed))
-  createMonacoEditorIn(host, options)
+    result = cast[MonacoEditor](facadeOf(ed))
+  else:
+    result = createMonacoEditorIn(host, options)
+  if self.editorView == ViewSource and not self.isExpansion:
+    # Soft wrap at the file's mode (`ui/word_wrap`: the configured default,
+    # or the file's toggle).
+    applyWordWrapToEditor(self.data, result.toJs, $self.path)
 
 proc updateMonacoGutterWidth(editor: MonacoEditor, fontSize: int) =
   let options = cast[MonacoEditorOptions](editor.getOptions())
@@ -3469,7 +3479,13 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
   tabInfo.monacoEditor.onDidScrollChange(proc(e: js) =
     let leftPos = fmt"{e.scrollLeft}px".cstring
     for trace in self.traces:
-      trace.viewZone.domNode.style.toJs.left = leftPos
+      # A tracepoint's zone is created after the reveal that brings its line
+      # on screen (`trace.nim`), and the shared editor reports that reveal's
+      # scroll synchronously, before the zone exists: reading its node then
+      # threw and the tracepoint never opened.
+      if not trace.viewZone.isNil and not trace.viewZone.isUndefined and
+         not trace.viewZone.domNode.isNil:
+        trace.viewZone.domNode.style.toJs.left = leftPos
     if not self.flow.isNil and not self.flow.flowLoops.isNil:
       for flowLoop in self.flow.flowLoops:
         if not flowLoop.flowZones.isNil:
@@ -4458,7 +4474,8 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
   if self.editorView == ViewTargetSource and self.data.trace.lang == LangNim and
      response.cLocation.path == self.name:
     if not self.monacoEditor.isNil:
-      self.monacoEditor.revealLineInCenterIfOutsideViewport(response.cLocation.line, Immediate)
+      let mappedLine = targetSourceFormattedLine(self.name, response.cLocation.line)
+      self.monacoEditor.revealLineInCenterIfOutsideViewport(mappedLine, Immediate)
 
   discard setTimeout(proc() = self.updateLineNumbersOnly(), 100)
 

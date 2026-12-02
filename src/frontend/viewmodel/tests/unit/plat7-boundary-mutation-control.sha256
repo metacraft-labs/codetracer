@@ -11,6 +11,6 @@
 # or the API changes on purpose.
 
 06f6971f954275d74f35121ce4284c3d95b14adad2a0c2d49ebd8f65564ce1a8  src/frontend/viewmodel/plugin_host/plugin_api.nim
-0d8c5f494f33e2900362aa0077e633b9ccaac4c84d92fa9f3f5ef4ec6d1573ba  src/frontend/viewmodel/codetracer_plugin.nim
+3ce9791b470286d6212b2677224b226fae3d5a41b44a00ebc7f45bb2935832db  src/frontend/viewmodel/codetracer_plugin.nim
 80987fdfec08ede87826699cef3508cdb66e67b4d0073f52da0cfe5038f54044  ci/test/plugin-reactive-boundary.sh
 05f39b61011e038710d1d84f6a14e2156c783813a74149458bc417033a603cbc  ci/lib/nim-imports.sh

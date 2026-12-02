@@ -5,7 +5,8 @@ import
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
   ./mode_default_layout,
-  ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths ]
+  ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
+                 config_file_write ]
 
 type
   ServerData* = object
@@ -143,11 +144,8 @@ proc selfContainedReadPathCandidates(trace: Trace, filename: cstring): seq[cstri
 
 let helpers* {.exportc: "helpers".} = require("./helpers")
 var
-  fsWriteFileWithErr*  {.  importcpp: "helpers.fsWriteFileWithErr(#, #)"                   .}:  proc(f: cstring, s: cstring):                    Future[js]
-  fsCopyFileWithErr    {.  importcpp: "helpers.fsCopyFileWithErr(#, #)"                    .}:  proc(a: cstring, b: cstring):                    Future[js]
   fsMkdirWithErr       {.  importcpp: "helpers.fsMkdirWithErr(#, #)"                       .}:  proc(a: cstring, options: JsObject):             Future[JsObject]
   fsReadFileWithErr*   {.  importcpp: "helpers.fsReadFileWithErr(#)"                       .}:  proc(f: cstring):                                Future[(cstring, js)]
-  fsUnlinkWithErr*     {.  importcpp: "helpers.fsUnlinkWithErr(#)"                         .}:  proc(f: cstring):                                Future[js]
 
 proc readFirstAvailable(pathCandidates: seq[cstring]):
     Future[tuple[source: cstring, err: js, openedPath: cstring]] {.async.} =
@@ -446,13 +444,11 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       errorPrint "mkdir for config folder error: exiting: ", errMkdir
       quit(1)
 
-    let errCopy = await fsCopyFileWithErr(
-      cstring(fmt"{configDir / defaultConfigPath}"),
-      cstring(fmt"{userConfigDir / configPath}")
-    )
+    let installed = copyIntoConfigFile($configDir / defaultConfigPath,
+                                       $userConfigDir / configPath)
 
-    if not errCopy.isNil:
-      errorPrint "can't copy .config.yaml to user config dir:"
+    if not installed.ok:
+      errorPrint "can't copy .config.yaml to user config dir: ", installed.message
       errorPrint "  tried to copy from: ", cstring(fmt"{configDir / defaultConfigPath}")
       errorPrint "  to: ", fmt"{userConfigDir / configPath}"
       quit(1)
@@ -663,7 +659,9 @@ proc loadAutoHideState*(): Future[js] {.async.} =
   ## A missing file is the normal first-run case and is not an error.
   var state: js = nil
   let (raw, err) = await fsReadFileWithErr(cstring(autoHideStatePath()))
-  if err.isNil:
+  # Empty is "none", as missing is: a reset empties a linked file
+  # (`config_file_write.removeConfigFile`) rather than deleting it.
+  if err.isNil and raw.len > 0:
     state = parseLayoutJson(raw, "Auto-hide state JSON parse error")
   return state
 
@@ -728,12 +726,12 @@ proc installModeDefault(filename: string; mode: LayoutMode;
   let errMkdir = await fsMkdirWithErr(cstring(directory), mkdirOpts)
   if not errMkdir.isNil:
     warnPrint "mkdir for layout config folder error: ", errMkdir
-  let errWrite = await fsWriteFileWithErr(cstring(filename),
-                                          stringifyJson(derived))
-  if not errWrite.isNil:
+  let written = writeConfigFile(filename, $stringifyJson(derived))
+  if not written.ok:
     # The layout is still usable for this session; only its persistence
     # failed, and the next save will try again.
-    warnPrint "Could not write the default layout to ", filename, ": ", errWrite
+    warnPrint "Could not write the default layout to ", filename, ": ",
+              written.message
   return derived
 
 proc resetLayoutToDefault*(filename: string;
@@ -750,16 +748,18 @@ proc resetLayoutToDefault*(filename: string;
   # was a warning in the log.  `.broken` makes the loss recoverable and gives
   # a bug report something to attach.
   let brokenCopy = filename & ".broken"
-  let errBackup = await fsCopyFileWithErr(cstring(filename), cstring(brokenCopy))
-  if errBackup.isNil:
+  let backup = copyIntoConfigFile(filename, brokenCopy)
+  if backup.ok:
     warnPrint "Previous layout kept for inspection at: ", brokenCopy
   else:
-    warnPrint "Could not preserve the previous layout file: ", errBackup
+    warnPrint "Could not preserve the previous layout file: ", backup.message
 
-  # Try to delete the corrupt file
-  let errUnlink = await fsUnlinkWithErr(cstring(filename))
-  if not errUnlink.isNil:
-    warnPrint "Could not delete corrupt layout file (may not exist): ", errUnlink
+  # Clear the corrupt file. Through `config_file_write`: a plain file is
+  # deleted, a linked one (a layout kept in dotfiles) emptied in place, so
+  # the default installed next lands where the link points.
+  let removed = removeConfigFile(filename)
+  if not removed.ok:
+    warnPrint "Could not clear corrupt layout file: ", removed.message
 
   return await installModeDefault(filename, mode, hiddenOverride,
                                   overrideHidden)
@@ -789,15 +789,17 @@ proc repairAndPersistLayout(config: js; filename: string;
     warnPrint context, ": repaired layout config: ", filename
     for issue in repair.issues:
       warnPrint "  ", issue
-    let errWrite = await fsWriteFileWithErr(
-      cstring(filename), stringifyJson(repair.config))
-    if not errWrite.isNil:
-      warnPrint context, ": could not rewrite the repaired layout: ", errWrite
+    let written = writeConfigFile(filename, $stringifyJson(repair.config))
+    if not written.ok:
+      warnPrint context, ": could not rewrite the repaired layout: ",
+                written.message
   return repair.config
 
 proc loadLayoutConfig*(main: js, filename: string): Future[js] {.async.} =
   let (data, err) = await fsreadFileWithErr(cstring(filename))
-  if err.isNil:
+  # An EMPTY file is a first run too: a reset empties a linked layout
+  # (`config_file_write.removeConfigFile`) instead of deleting the link.
+  if err.isNil and data.len > 0:
     let parsed = parseLayoutJson(data, "Layout config JSON parse error")
     if parsed.isNil:
       return await resetLayoutToDefault(filename)
@@ -855,7 +857,7 @@ proc loadEditLayoutConfig*(main: js, filename: string;
   ## pillars.  The two modes share this loader rather than a copy of it so a
   ## fix to one (the reset paths above, say) cannot reach only one of them.
   let (data, err) = await fsreadFileWithErr(cstring(filename))
-  if err.isNil:
+  if err.isNil and data.len > 0:   # empty = reset, as in `loadLayoutConfig`
     let parsed = parseLayoutJson(data, "Edit layout config JSON parse error")
     if parsed.isNil:
       return await resetHiddenPanelLayoutToDefault(filename, hiddenContents)

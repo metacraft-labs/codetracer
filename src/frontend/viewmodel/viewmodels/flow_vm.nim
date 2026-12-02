@@ -491,6 +491,10 @@ proc intList(node: JsonNode): seq[int] =
   for n in node:
     if n.kind == JInt: result.add n.getInt
 
+const FlowFinishedKind* = 3
+  ## The wire's `FlowUpdateStateKind::FlowFinished` (db-backend `task.rs`:
+  ## `FlowNotLoading`, `FlowWaitingForStart`, `FlowLoading`, `FlowFinished`).
+
 proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
     FlowLayoutWindow
 
@@ -645,7 +649,12 @@ proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
       functionFirst: jsonInt(viewLocation{"functionFirst"}, 0),
       functionLast: jsonInt(viewLocation{"functionLast"}, 0))
   if not envelope.isNil and envelope.kind == JObject:
-    result.finished = envelope{"finished"}.getBool(false)
+    # `finished`, or the engine's own `status.kind == FlowFinished` (3): an
+    # engine before db-backend set `finished` on success said it only there.
+    let status = envelope{"status"}
+    result.finished = envelope{"finished"}.getBool(false) or
+      (not status.isNil and status.kind == JObject and
+       status{"kind"}.getInt(-1) == FlowFinishedKind)
   result.commentLines = intList(view{"commentLines"})
   result.relevantStepCount = intList(view{"relevantStepCount"})
   let branches = view{"branchesTaken"}

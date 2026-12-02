@@ -334,7 +334,7 @@ proc setupDropdownDismissListeners() =
           open: '.ct-picker-trigger--open',
           trigger: '.ct-picker-trigger--open' },
         { container: '.hamburger-dropdown-container',
-          open: '.dropdown-list.active',
+          open: '.hamburger-dropdown-container > .dropdown-list:not(.hidden)',
           trigger: null }
       ];
 
@@ -490,7 +490,7 @@ proc setupSelectedPanelOutline() =
           var v = parseFloat(window.getComputedStyle(probe).borderTopLeftRadius);
           if (isFinite(v) && v > 0) { return v; }
         }
-        return 6;
+        return 4;
       }
 
       function clearOutlines(except) {
@@ -572,7 +572,7 @@ proc setupSelectedPanelOutline() =
           radiusOf(items, null, 'borderTopRightRadius'),
           radiusOf(items, null, 'borderBottomRightRadius'),
           radiusOf(items, null, 'borderBottomLeftRadius'),
-          radiusOf(tab, '::before', 'borderBottomRightRadius') || 10,
+          radiusOf(tab, '::before', 'borderBottomRightRadius') || 4,
           strokeWidth / 2,
           tab.parentElement !== null && tab.parentElement.firstElementChild === tab,
           tab.parentElement !== null && tab.parentElement.lastElementChild === tab));
@@ -2602,8 +2602,9 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     # panels have no instance and need no work here.
     discard renderer.redrawLegacyRendererInstance(label)
 
-  autoHideState.onChanged = proc() =
-    # Re-render the side strip tabs whenever the auto-hide state changes.
+  auto_hide.autoHideRenderStrips = proc() =
+    # Re-render the side strip tabs whenever the auto-hide state changes,
+    # and when a session tab switch swaps in another tab's strips.
     # Left and right strip hosts are static DOM nodes in the layout row; their
     # contents and sizing classes are now refreshed through IsoNim directly.
     requestAutoHideSideStripRender(
@@ -2625,6 +2626,9 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     # Each edge owns its footer directory; status-shell rebuilds remount both.
     requestCollapsedIconZoneRender(cstring"auto-hide-collapsed-icon-zone")
     requestCollapsedIconZoneRender(cstring"auto-hide-collapsed-icon-zone-right", AutoHideEdge.Right)
+
+  autoHideState.onChanged = proc() =
+    auto_hide.autoHideRenderStrips()
     # Persist here rather than only from the `stateChanged` handler below.
     # Pinning is a REPARENT, and `itemDestroyed` deliberately returns early
     # while `data.ui.isReparenting` is set, so a pin can complete without

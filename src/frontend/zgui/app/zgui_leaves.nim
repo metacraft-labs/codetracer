@@ -44,6 +44,8 @@ import ../../tui/app/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
 import headless_app/layout_model
+from codetracer_embed import wrapRowsOf, ColumnPolicy
+from isonim_tui/text/width import awNarrow
 
 const
   ZguiMedium* = "zgui"
@@ -134,6 +136,11 @@ type
     rowEls*: seq[ZguiNode]
     carets*: seq[int]
       ## The caret's column drawn in each row, 0 for none.
+    parts*: seq[tuple[part, parts, startCol: int]]
+      ## Soft wrap: which display row of its line each drawn row is (0 of 1
+      ## for a line that does not wrap) and the line's column it starts at.
+    wrapColumns*: int
+      ## The columns the rows were wrapped at (0: no wrap).
     path*: string
     surface*: EditorSurface
       ## The surface last shown, so a caret move redraws from it.
@@ -172,6 +179,10 @@ type
       ## call, the event log's to the event).
     caret*: EditorCaret
       ## The editor's caret, drawn on its row as a bar before its column.
+    wrapColumns*: int
+      ## Soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md): the code
+      ## columns a display row holds while the shown file wraps, 0 when it
+      ## does not — set by the host from its `WordWrapState`.
     charPx*: float
       ## The code font's advance, measured off a drawn row (0 before one).
     onEditorPress*: proc(line, column: int) {.closure.}
@@ -235,7 +246,8 @@ const DefaultCharPx* = 7.8
 
 proc renderEditorRow*(r: ZguiRenderer; row: EditorRow;
                       runs: seq[TokenRun]; caretColumn = 0;
-                      charPx = DefaultCharPx): ZguiNode =
+                      charPx = DefaultCharPx;
+                      part = 0; parts = 1; startCol = 0): ZguiNode =
   ## One row of the source editor. Every attribute is the row model's own
   ## field stringified; the look is the stylesheet's, chosen by class.
   result = r.createElement("div")
@@ -249,13 +261,28 @@ proc renderEditorRow*(r: ZguiRenderer; row: EditorRow;
   r.setAttribute(result, EditorFlowAttribute, $row.flow)
   r.setAttribute(result, EditorHeldAttribute, $row.held)
   r.setAttribute(result, EditorValuesAttribute, structuredValues(row.values))
+  if parts > 1:
+    # A display row of a wrapped line: `<row>/<rows>`, and the line's column
+    # its text starts at (the press reads it back).
+    r.setAttribute(result, "data-ct-wrap-row", $part & "/" & $parts)
+    r.setAttribute(result, "data-ct-wrap-start", $startCol)
+    if part < parts - 1:
+      # A continued row's last column: a press past its text lands before
+      # its last character's end, not on the next row's first.
+      var cols = 0
+      for _ in row.text.runes: inc cols
+      r.setAttribute(result, "data-ct-wrap-end", $(startCol + cols))
 
   let gutter = r.createElement("div")
   r.setAttribute(gutter, "class", "ct-gutter")
+  # The pointer, the mark and the number are the line's FIRST row's; a
+  # continuation row's gutter is blank, its cells kept so the code lines up.
+  let first = part == 0
   r.appendChild(gutter, span(r, "ct-ptr",
-    if row.pointer == eptExecution: "▶" else: " "))
-  r.appendChild(gutter, span(r, "ct-mark", markGlyph(row.mark)))
-  r.appendChild(gutter, span(r, "ct-num", $row.line))
+    if first and row.pointer == eptExecution: "▶" else: " "))
+  r.appendChild(gutter, span(r, "ct-mark",
+                             if first: markGlyph(row.mark) else: ""))
+  r.appendChild(gutter, span(r, "ct-num", if first: $row.line else: ""))
   r.appendChild(result, gutter)
 
   let code = r.createElement("div")
@@ -301,6 +328,41 @@ proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
     if lexer == lxNone or not row.held: result.add @[]
     else: result.add tokenRuns(lexer, row.text, context)
 
+const ZguiWrapPolicy = ColumnPolicy(tabSize: 1, ambiguous: awNarrow)
+
+func slicedRuns(runs: seq[TokenRun]; a, b: int): seq[TokenRun] =
+  ## The runs of a line cut to its bytes `[a, b)`.
+  var at = 0
+  for run in runs:
+    let s = max(a, at)
+    let t = min(b, at + run.text.len)
+    if t > s: result.add TokenRun(text: run.text[s - at ..< t - at], class: run.class)
+    at += run.text.len
+
+proc wrappedSurface*(surface: EditorSurface; cols: int):
+    tuple[rows: seq[EditorRow]; runs: seq[seq[TokenRun]];
+          parts: seq[tuple[part, parts, startCol: int]]] =
+  ## The rows the editor draws: each surface row whole when nothing wraps,
+  ## else one per display row (`word_wrap_setting.wrapRowsOf`), its text the
+  ## piece's bytes and the inline values on the line's last row.
+  let runs = editorRunsOf(surface)
+  for i, row in surface.rows:
+    if cols <= 0 or not row.held:
+      result.rows.add row
+      result.runs.add runs[i]
+      result.parts.add (0, 1, 0)
+      continue
+    let pieces = wrapRowsOf(row.text, cols, ZguiWrapPolicy, row.line - 1)
+    for k, p in pieces:
+      var piece = row
+      piece.text = row.text[p.startByte ..< p.endByte]
+      if k < pieces.len - 1: piece.values = @[]
+      result.rows.add piece
+      result.runs.add slicedRuns(runs[i], p.startByte, p.endByte)
+      var startCol = 0
+      for _ in row.text[0 ..< p.startByte].runes: inc startCol
+      result.parts.add (k, pieces.len, startCol)
+
 proc updateEditor*(z: ZguiLeaves; surface: EditorSurface) =
   ## Show `surface`'s rows, creating only the rows that differ from what is
   ## drawn.
@@ -308,25 +370,35 @@ proc updateEditor*(z: ZguiLeaves; surface: EditorSurface) =
   if e.isNil: return
   let r = z.renderer
   e.surface = surface
-  let runs = editorRunsOf(surface)
+  let wrapped = wrappedSurface(surface, z.wrapColumns)
+  let runs = wrapped.runs
   if surface.path != e.path:
     # Another file: no row of the old one says anything about the new one.
     for el in e.rowEls: el.release()
     e.rowEls = @[]
     e.rows = @[]
     e.carets = @[]
+    e.parts = @[]
     e.path = surface.path
     let file = surface.path.rsplit({'/', '\\'}, maxsplit = 1)[^1]
     if file.len > 0 and file != z.editorFile:
       z.editorFile = file
       if not z.editorTab.isNil: r.setTextContent(z.editorTab, file)
-  for i, row in surface.rows:
-    let caret = if z.caret.line > 0 and row.line == z.caret.line:
-                  max(1, z.caret.column) else: 0
-    if i < e.rows.len and sameRow(e.rows[i], row) and e.carets[i] == caret:
+  for i, row in wrapped.rows:
+    let part = wrapped.parts[i]
+    let last = part.part == part.parts - 1
+    # The caret is on the display row holding its column, at the column
+    # within that row.
+    let within = max(1, z.caret.column) - part.startCol
+    let caret = if z.caret.line > 0 and row.line == z.caret.line and
+                   within >= 1 and (last or within <= row.text.len):
+                  within else: 0
+    if i < e.rows.len and sameRow(e.rows[i], row) and e.carets[i] == caret and
+       e.parts[i] == part:
       continue
     let fresh = renderEditorRow(r, row, runs[i], caret,
-                                if z.charPx > 0: z.charPx else: DefaultCharPx)
+                                if z.charPx > 0: z.charPx else: DefaultCharPx,
+                                part.part, part.parts, part.startCol)
     inc z.rowsWritten
     if i < e.rowEls.len:
       r.insertBefore(e.rowsEl, fresh, e.rowEls[i])
@@ -334,16 +406,20 @@ proc updateEditor*(z: ZguiLeaves; surface: EditorSurface) =
       e.rowEls[i] = fresh
       e.rows[i] = row
       e.carets[i] = caret
+      e.parts[i] = part
     else:
       r.appendChild(e.rowsEl, fresh)
       e.rowEls.add fresh
       e.rows.add row
       e.carets.add caret
-  while e.rowEls.len > surface.rows.len:
+      e.parts.add part
+  while e.rowEls.len > wrapped.rows.len:
     e.rowEls[^1].release()
     e.rowEls.setLen(e.rowEls.len - 1)
     e.rows.setLen(e.rows.len - 1)
     e.carets.setLen(e.carets.len - 1)
+    e.parts.setLen(e.parts.len - 1)
+  e.wrapColumns = z.wrapColumns
   if surface.rows.len == 0 and surface.report.len > 0:
     r.setAttribute(e.el, StateAttribute, "editor-report")
   else:
@@ -382,7 +458,7 @@ proc codeLeftOf(z: ZguiLeaves; row: ZguiNode): float =
   let box = code.borderBox()
   if box.ok: float(box.x) else: -1.0
 
-proc editorPressAt(z: ZguiLeaves; ev: ZguiEvent): bool =
+proc editorPressAt*(z: ZguiLeaves; ev: ZguiEvent): bool =
   ## A press on an editor row: the caret goes to the line and column under
   ## the pointer (the gutter's press puts it at the line's start).
   let r = z.renderer
@@ -398,8 +474,18 @@ proc editorPressAt(z: ZguiLeaves; ev: ZguiEvent): bool =
       if measured > 0: z.charPx = measured
       let px = if z.charPx > 0: z.charPx else: DefaultCharPx
       let left = z.codeLeftOf(n)
-      let column = if left < 0 or ev.x <= left: 1
+      var column = if left < 0 or ev.x <= left: 1
                    else: int(round((ev.x - left) / px)) + 1
+      # A display row of a wrapped line: its columns start where its piece
+      # does, so a press on a continuation row lands in that row's text.
+      let start = getAttribute(n, "data-ct-wrap-start")
+      if start.len > 0:
+        try: column += parseInt(start)
+        except ValueError: discard
+      let stop = getAttribute(n, "data-ct-wrap-end")
+      if stop.len > 0:
+        try: column = min(column, parseInt(stop))
+        except ValueError: discard
       if not z.onEditorPress.isNil: z.onEditorPress(number, column)
       return true
     n = r.parentNode(n)

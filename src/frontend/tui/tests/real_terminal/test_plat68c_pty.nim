@@ -37,6 +37,7 @@ import nim_libvterm
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -155,15 +156,9 @@ proc quit(sess: var TuiTestSession) =
   sess.close()
 
 proc tick(s: Snapshot): int =
-  let line = s.text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(s.text(Rows - 1))
 
 proc executionLine(s: Snapshot): int =
   ## The source line the execution pointer (`▸`) is drawn on, read off its
@@ -296,6 +291,12 @@ suite "PLAT-68 on a real terminal: the letters under CUA (OQ-1)":
     sess.send("n")
     sess.waitUntil("n in the query", proc(s: Snapshot): bool =
       s.text(StatusRow).strip().startsWith("/n"))
+    # The find field takes the status row, location and all: the tick is
+    # read once it is closed (the location went there from the session
+    # header, 2026-11-29), and `n` did not step.
+    sess.send(Esc)
+    sess.waitUntil("the find field closed", proc(s: Snapshot): bool =
+      not s.text(StatusRow).startsWith("/") and s.tick >= 0)
     ck sess.snap().tick == t0
     sess.quit()
 

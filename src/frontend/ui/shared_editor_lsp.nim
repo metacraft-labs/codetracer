@@ -156,8 +156,8 @@ proc showHover(st: LspState; text: string; line1, byteCol: int) =
     st.hover.setStyle("padding", "4px 8px")
     discard ed.root.appendChild(st.hover)
   st.hover.textContent = cstring(text)
-  let x = ed.xOfByteCol(line1, byteCol) + float(ed.gutterPx) - float(ed.scrollLeft)
-  let top = ed.topForLine(line1) - ed.scrollTop
+  let x = ed.xOfByteCol(line1, byteCol) + float(ed.contentLeftPx) - float(ed.scrollLeft)
+  let top = ed.topForByteCol(line1, byteCol) - ed.scrollTop
   st.hover.setStyle("display", "block")
   st.hover.setStyle("left", cstring($max(0.0, x) & "px"))
   st.hover.setStyle("top", cstring($top & "px"))
@@ -251,7 +251,7 @@ proc drawSuggest(st: LspState) =
     discard st.suggest.appendChild(row)
   let p = ed.positionAt(st.replaceFrom)
   let x = ed.xOfByteCol(p.lineNumber, st.replaceFrom - ed.offsetAt(p.lineNumber, 1)) +
-          float(ed.gutterPx) - float(ed.scrollLeft)
+          float(ed.contentLeftPx) - float(ed.scrollLeft)
   st.suggest.setStyle("display", "block")
   st.suggest.setStyle("left", cstring($x & "px"))
   st.suggest.setStyle("top", cstring($(ed.topForLine(p.lineNumber) - ed.scrollTop +
@@ -422,7 +422,7 @@ proc showRenameField*(st: LspState) =
   field.setStyle("position", "absolute")
   field.setStyle("z-index", "30")
   field.setStyle("left", cstring($(ed.xOfByteCol(p.lineNumber, (if w.found: w.a else: 0)) +
-                                   float(ed.gutterPx) - float(ed.scrollLeft)) & "px"))
+                                   float(ed.contentLeftPx) - float(ed.scrollLeft)) & "px"))
   field.setStyle("top", cstring($(ed.topForLine(p.lineNumber) - ed.scrollTop +
                                   ed.lineHeight) & "px"))
   discard ed.root.appendChild(field)

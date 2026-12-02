@@ -327,6 +327,11 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
       "delimited), a different concept this vocabulary does not publish"),
     FiledDeclaration(decl: "subword-backward", forms: {}, reason:
       "as `subword-forward`"),
+    FiledDeclaration(decl: "word-start-left", forms: {}, reason:
+      "VS Code's `Ctrl+Left` (`cursorWordLeft`), for the CUA base; Kakoune's " &
+      "word motions are `w`/`b`, the `group-` pair"),
+    FiledDeclaration(decl: "word-end-right", forms: {}, reason:
+      "as `word-start-left`: VS Code's `Ctrl+Right` (`cursorWordEndRight`)"),
     FiledDeclaration(decl: "insert-blank-line-below", forms: {}, reason:
       "`<a-o>` upstream — add an empty line below and stay in normal mode. " &
       "`keyName` produces no `Alt+<letter>` (see `group-backward`), so there " &

@@ -85,13 +85,12 @@ proc stateFor*(step: int): TransientState =
   ## silently going back to the first one and comparing the wrong screens.
   TransientState(max(0, min(step, ord(high(TransientState)))))
 
-proc baseHeader(): HeaderModel =
-  ## The same constant header `apps/app_shell.nim` uses, for the same reason:
+proc withStatus(m: var ShellModel) =
+  ## The same status line `apps/app_shell.nim` paints, for the same reason:
   ## a model that differed between the two runs would make the comparison a
   ## statement about the model rather than about the renderer.
-  initHeaderModel(traceName = "demo.ct", targetArch = "x86_64",
-                  recordingKind = "native", status = esStepping,
-                  tick = 1420, totalTicks = 8950)
+  m.status.busy = "next"
+  m.status.location = "/work/demo/src/main.c:42#1420"
 
 proc modelFor*(state: TransientState; cols, rows: int): ShellModel =
   ## The shell, with `state`'s gesture in flight.
@@ -102,7 +101,8 @@ proc modelFor*(state: TransientState; cols, rows: int): ShellModel =
   ## `proposeShare`, and the reveal from `beginReveal`. Nothing here writes an
   ## `Interaction` field by hand, so what is painted is a state the product can
   ## actually be in.
-  result = newShellModel(cols, rows, baseHeader())
+  result = newShellModel(cols, rows)
+  result.withStatus()
   var l = initLayout(result.layout)
   let body = bodyArea(cols, rows)
   case state

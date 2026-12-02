@@ -353,6 +353,23 @@ export class EditorPane {
         const monacoEditor = editor?.monacoEditor ?? tab?.monacoEditor;
         data?.ui?.layout?.updateSize?.();
         monacoEditor?.layout?.();
+        // A row already wholly on screen is left where it is
+        // (`lib/editor-reveal`): moving the view under the test changes the
+        // state it is about to read.
+        const lineHeight = monacoEditor?.getOption?.(
+          w?.monaco?.editor?.EditorOption?.lineHeight,
+        );
+        const rowTop =
+          typeof monacoEditor?.getTopForLineNumber === "function"
+            ? monacoEditor.getTopForLineNumber(lineNumber) - monacoEditor.getScrollTop()
+            : -1;
+        const onScreen =
+          typeof lineHeight === "number" && rowTop >= 0 &&
+          rowTop + lineHeight <= (monacoEditor?.getLayoutInfo?.()?.height ?? 0);
+        if (onScreen) {
+          monacoEditor?.setPosition?.({ lineNumber, column: 1 });
+          return;
+        }
         if (typeof monacoEditor?.setScrollTop === "function") {
           monacoEditor.setScrollTop(Math.max(0, (lineNumber - 3) * 20));
         }

@@ -788,6 +788,16 @@ jobs:
         # exactly its own check.
         run: nix develop .#devShells.x86_64-linux.default --command just test-menu-and-context-menu
 
+      - name: Soft word wrap in the browser build
+        if: ${{ !cancelled() }}
+        # The browser build's editor wraps a long line by its configured
+        # default (off), by Alt+Z, by View > Word Wrap (which is then ticked)
+        # and by the palette's View: Toggle Word Wrap, and a reload forgets
+        # the toggle (ephemeral, the default) without writing to the page's
+        # storage. Read from the line's height in Monaco's own layout, in a
+        # real tab over the same assembled bundle as the menu gate above.
+        run: nix develop .#devShells.x86_64-linux.default --command just test-word-wrap-in-browser
+
       - name: Editor context menu is the mode's
         if: ${{ !cancelled() }}
         # The CONTENT of the editor's right-click menu, entry by entry, per

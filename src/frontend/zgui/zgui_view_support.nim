@@ -17,7 +17,9 @@
 ##     cells, run by `runLayoutPasses` once laid out, from zgui's layout;
 ##   * `onNativePointer`, `afterMs` and `tooltipLayerOf`
 ##     (`views/table_overflow_native`): a table cell's hover tooltip, its
-##     row's detail and the press on its `…`.
+##     row's detail and the press on its `…`;
+##   * `bindNativePressMenu` (`input/press_menu`): an element's own right-press
+##     menu (the toolbar's history buttons), opened from zgui's `contextmenu`.
 ##
 ## The host runs both post-layout hooks after a frame is laid out:
 ## `runLayoutPasses` first (it changes the layout, so settle again), then
@@ -51,6 +53,21 @@ proc setFieldValue*(r: ZguiRenderer; n: ZguiNode; value: string) =
   r.setAttribute(n, "value", value)
 
 proc isNil*(ev: ZguiDomEvent): bool {.inline.} = system.isNil(ev)
+
+const
+  ModShift = 1'u32
+  ModCtrl = 2'u32
+    ## zgui's modifier bits (`ZguiEvent.modifiers`).
+
+proc bindNativePressMenu*(r: ZguiRenderer; node: ZguiNode;
+                          open: proc(x, y: int; ctrl, shift: bool): bool {.closure.}) =
+  ## `node` opens `open`'s menu on a right press, as the browser's pointer
+  ## listener opens the menu an element carries; a menu that opened takes the
+  ## press (`preventDefault` and `stopPropagation`).
+  discard addListener(node, "contextmenu", proc(ev: ZguiEvent): uint32 =
+    if open(int(ev.x), int(ev.y), (ev.modifiers and ModCtrl) != 0,
+            (ev.modifiers and ModShift) != 0): 3'u32
+    else: 0'u32)
 
 # ---------------------------------------------------------------------------
 # The list scrubber (`views/list_scrubber_native`)

@@ -142,6 +142,10 @@ applicable:
   - ../terminal/tables-show-detail.yaml
   - ../terminal/test-results-run-the-tests.yaml
   - ../terminal/top-bar-menu-shows-a-rebinding.yaml
+  # soft word wrap: the toggle (key, menu, palette), the configured default,
+  # a restart (ephemeral and persistent)
+  - ../terminal/word-wrap-toggles-for-the-session.yaml
+  - ../terminal/word-wrap-persists-when-configured.yaml
   - ../terminal/top-bar-omnibox-goes-to-a-tick.yaml
   - ../terminal/verification-run-lists-findings.yaml
   - ../terminal/visual-replay-video-player.yaml

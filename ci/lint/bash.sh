@@ -284,6 +284,13 @@ lint_step "shellcheck: cross-process recording provisioning" \
 lint_step "contract suite: existence is not freshness" \
 	bash ci/test/stale-artefact-guards-test.sh
 
+# The WebAssembly core's build hands emcc an EM_CACHE with no symlink in its
+# path (ci/lib/em-cache.sh: emcc's /tmp default broke the system-library
+# builds on macOS, where /tmp is a symlink). Bash and coreutils over stub
+# emcc and nim, under a second, so it belongs on this stock runner.
+lint_step "contract suite: the wasm core's EM_CACHE is a physical path" \
+	bash ci/test/em-cache-physical-test.sh
+
 # scripts/test-flake-pin-alignment.sh is the static guard on the `runquota` /
 # `reprobuild` lockstep. It is not under ci/, so the glob at the top does not
 # reach it.
@@ -373,6 +380,11 @@ lint_step "a visual-recording scenario lands on a shard that builds the player" 
 # those suites skipped every case in CI (shards 2/8 and 8/8, run 45471393785).
 lint_step "a Visual Replay Nim suite runs on a shard that has the player first" \
 	bash ci/test/nim-shard-uses-visual-fixture-test.sh
+
+# A scenario-lanes leg builds the HCR demo and the blockchain recorders only
+# when its shard needs them; every scenario that needs one must be on such a shard.
+lint_step "an HCR or blockchain scenario lands on a shard that builds what it needs" \
+	bash ci/test/scenario-lane-needs-test.sh
 
 # A git fetch late in a job gets a recently minted token: the refresher renews
 # by age and on request, and the credential helper asks before handing out an

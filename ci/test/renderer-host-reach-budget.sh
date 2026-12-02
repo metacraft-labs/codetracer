@@ -149,6 +149,14 @@ budget_for() {
 	src/frontend/ui_js.nim) echo "2 facade" ;;
 	src/frontend/ui/agentic_worktree_test_hooks.nim) echo "3 webexcluded" ;;
 	src/frontend/ui/panel_transfer.nim) echo "7 webexcluded" ;;
+	# Not renderer code at all: it sits under viewmodel/ beside the plugin
+	# protocol, but the renderer imports only plugin_host/protocol and
+	# key_snapshot. Its JavaScript arm starts plugin processes from the
+	# Electron main process (index/plugin_sessions.nim): the signal table
+	# (`os`), the setpriv probe (`fs`, `path`) and the probe's run
+	# (`child_process`). A tab cannot start a process, so the module refuses
+	# a web build.
+	src/frontend/viewmodel/plugin_host/process_link.nim) echo "3 webexcluded" ;;
 	*) echo "0 none" ;;
 	esac
 }

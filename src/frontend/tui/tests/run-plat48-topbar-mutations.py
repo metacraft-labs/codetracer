@@ -180,7 +180,7 @@ C_PRIORITY = "text mode keeps exactly a priority prefix, in toolbar order"
 C_FOOTER = "the desktop's four footer panels, docked at the bottom, in order"
 C_TABS = "activate, step, reorder and close"
 C_SQUARE = "a filled square covers exactly its area"
-T_NARROW = ("at 80 columns: the menu collapses to ≡, the omnibar to ⌕, "
+T_NARROW = ("at 30 columns: the menu collapses to ≡, the omnibar to ⌕, "
             "controls by priority")
 T_GLYPHS = "each icons mode draws its own glyph set"
 T_F12 = ("F12 opens it; keys walk the first level and into a folder; the "
@@ -389,8 +389,10 @@ ARMS = [
         "    CellArea(col: inner.col, row: inner.row,\n",
         T_REVEAL,
         "a pane revealed from the bottom strip is drawn against the top"),
+    # RV2 and TC1 RE-AIMED 2026-12-01: paintPane answers the editor's caret
+    # (`discard`), and the Edit-mode toolbar's press follows the controls'.
     Arm("RV2", SHELL,
-        "  paintPane(g, region, model, a)\n",
+        "  discard paintPane(g, region, model, a)\n",
         "  discard (region, a)\n",
         T_REVEAL,
         "the reveal overlay is an empty box, not the pane itself"),
@@ -456,9 +458,9 @@ ARMS = [
     Arm("TC1", RUNTIME,
         "      rt.runOperation(EditingResolution(kind: erOperation, operation: name,\n"
         "                                        argument: arg), 0, outcome)\n"
-        "  of thOmnibar:",
+        "  of thEditCommand:",
         "      discard (name, arg)\n"
-        "  of thOmnibar:",
+        "  of thEditCommand:",
         P_CLICK,
         "a click on an enabled control does nothing"),
     # TF1 RE-AIMED 2026-10-27: PLAT-71 (`4ea31ecc4`) also holds a hover-only
@@ -477,9 +479,9 @@ ARMS = [
     # token collected by a helper that silently loops through idle events.
     Arm("DR1", DRIVER,
         "  while not complete and d.framer.pending.len > 0:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         "  while false:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         E_QUEUED,
         "a fully queued mouse report returns idle and needs another event-loop "
         "turn instead of being delivered immediately"),

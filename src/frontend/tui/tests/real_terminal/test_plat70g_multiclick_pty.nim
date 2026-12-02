@@ -15,6 +15,7 @@ import term_assert
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -84,6 +85,15 @@ proc text(s: Snapshot; r: int): string =
 proc cellFind(line, needle: string): int =
   let at = line.find(needle)
   if at < 0: -1 else: line[0 ..< at].runeLen
+
+proc waitAtTick(sess: var TuiTestSession; tick: int) =
+  ## Until the status line's location says the debugger is at `tick`.
+  let deadline = getMonoTime() + initDuration(seconds = 30)
+  while getMonoTime() < deadline:
+    if locationTick(sess.snap().text(StatusRow)) == tick: return
+    sleep(40)
+  raise newException(AssertionFailedError, "the location never reached tick " &
+    $tick & ": " & sess.snap().text(StatusRow))
 
 proc waitFor(sess: var TuiTestSession; needle: string): (int, int) =
   let deadline = getMonoTime() + initDuration(seconds = 30)
@@ -344,9 +354,8 @@ suite "Debug mode, a real recording":
     discard result.waitFor(" ▸  def add(")
 
   proc tickNow(sess: var TuiTestSession): string =
-    let line = sess.snap().text(0)
-    let at = line.find("tick: ")
-    if at < 0: "" else: line[at .. min(at + 12, line.high)]
+    ## The status line's location tick (`screen_tick`), as text.
+    $locationTick(sess.snap().text(StatusRow))
 
   test ":set multi-click-interval=600 makes 450 ms a double click":
     var sess = openCalc()
@@ -432,9 +441,9 @@ suite "Debug mode, a real recording":
     # `calc` records one step per statement: a breakpoint anchored past its
     # first column is never reached, so continuing runs to the end.
     sess.send(":goto 0\r")
-    discard sess.waitFor("tick: 0 ")
+    sess.waitAtTick(0)
     sess.send("c")
-    discard sess.waitFor("tick: 171")
+    sess.waitAtTick(171)
     ck true
     sess.send(":goto 32\r")
     discard sess.waitFor(" ▸  def add(")

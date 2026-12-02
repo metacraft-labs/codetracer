@@ -72,7 +72,7 @@ import ../../editor/operations
 import ../generators/vocabulary_generator
 import ../../../test_support/spec_documents
 
-const ExpectedAssertions = 1082
+const ExpectedAssertions = 1096
   ## +5 on 2026-11-05: the pointer's `select-word-at`, `select-line-at`,
   ## `extend-by-unit-to` and `column-select-to`,
   ## and `toggle-inline-breakpoint`.
@@ -98,14 +98,16 @@ const
   SectionStart = "### 2.2 The four categories"
   SectionEnd = "### 2.3 "
 
-  ExpectedDeclarations = 167
+  ExpectedDeclarations = 169
     ## 161 until PLAT-70 Part C added `search-selection-whole-word` to D's
-    ## Search row (and the census, both parsers, re-taken).
-  ExpectedOperations = 251
+    ## Search row (and the census, both parsers, re-taken); +2 when A took
+    ## VS Code's `word-start-left` / `word-end-right` (CUA's Ctrl+Left /
+    ## Ctrl+Right).
+  ExpectedOperations = 257
   ExpectedDisplayDependent = 24
-  ExpectedDisplayIndependent = 227
-  ExpectedPerCategory = [34, 16, 21, 96]      ## A, B, C, D
-  ExpectedDisplayColumnRows = 50              ## A's 34 and B's 16 carry one
+  ExpectedDisplayIndependent = 233
+  ExpectedPerCategory = [36, 16, 21, 96]      ## A, B, C, D
+  ExpectedDisplayColumnRows = 52              ## A's 36 and B's 16 carry one
 
   # The forms each category generates. §2.2 A and §2.2 B state them; this is
   # the parser's side of the same rule, written from the DOCUMENT rather than

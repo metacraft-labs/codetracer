@@ -126,7 +126,9 @@ fi
 	echo ""
 	echo "  $(basename "$canonical_lock") is the one the commit hook and the"
 	echo "  pre-push gate keep current, so it is normally the right side."
-	echo "  Re-solve the native file ON an arm64 darwin host:"
+	echo "  To copy repro.lock's revisions into the native file, on any host:"
+	echo "    bash scripts/sync-platform-lock-pins.sh"
+	echo "  To re-solve the native file as a whole (packages too), on an arm64 darwin host:"
 	# One line, so it can be copied as it stands -- and a trailing backslash
 	# inside a quoted echo is what shellcheck SC1003 reads as a mis-escaped
 	# quote.

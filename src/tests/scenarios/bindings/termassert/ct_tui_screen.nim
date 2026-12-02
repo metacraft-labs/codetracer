@@ -302,6 +302,10 @@ proc readEditor(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
     if candidates.len == 1: reversedRow = candidates[0]
   let focused = cursorIn or reversedRow >= 0
   let caretRow = if cursorIn: g.cursorRow else: reversedRow
+  # Soft word wrap: a line's continuation rows carry no number, so a line
+  # takes the rows from its numbered one to the next numbered one (the last
+  # line, to the first blank row).
+  var numbered: seq[(SurfaceNode, int)]
   for r in b.strip + 1 ..< b.bottom:
     let line = g.rowText(r, b.left, b.right)
     # breakpoint lane, the number right-aligned, two blanks, the pointer lane,
@@ -369,7 +373,18 @@ proc readEditor(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
                   @[("number", $n)])
     if not focused:
       ln.unreadable["caret"] = "the editor does not hold the focus, so no caret is drawn"
+    numbered.add (ln, r)
     t.add(ed, ln)
+  for k, (ln, r) in numbered:
+    var rows = 1
+    if k + 1 < numbered.len:
+      rows = numbered[k + 1][1] - r
+    else:
+      var r2 = r + 1
+      while r2 < b.bottom and g.rowText(r2, b.left, b.right).strip.len > 0:
+        inc rows
+        inc r2
+    ln.props["rows"] = %rows
   ed.props = %*{"file": file, "active": true, "focused": focused, "read-only": true,
                 "current-line": current, "caret-line": caret, "first-visible": first,
                 "last-visible": last, "text": texts}
@@ -446,54 +461,57 @@ proc readList*(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode;
   pane.props = %*{"count": n, "focused": false}
 
 proc readTopBar(g: ScreenGrid; t: var Tree; root: SurfaceNode) =
-  let top = g.rowText(0)
-  let ct = g.findCol(0, "[ct]")
-  # the trace summary: `[ct] | trace: <name> | tick: …`
-  var activeTitle = ""
-  let tr = top.find("trace: ")
-  if tr >= 0:
-    let rest = top[tr + 7 .. ^1]
-    let bar = rest.find(" |")
-    activeTitle = (if bar >= 0: rest[0 ..< bar] else: rest).strip
-  # the session tabs: between the omnibox's right edge and `[ct]`, `<title> ×`
+  # The session tabs: after the omnibox's right edge, `<title> ×`, the
+  # active one bold. (Until 2026-11-29 a session header — `[ct] | trace:
+  # <name> | tick: …` — closed the row and named the active session; it is
+  # gone, as no other front-end has it.)
   let om = g.findCol(0, BoxEdge, max(0, g.findCol(0, "⌕")))
-  var titles: seq[tuple[title: string, col: int]] = @[]
-  if om >= 0 and ct > om:
+  var titles: seq[tuple[title: string, col: int, active: bool]] = @[]
+  if om >= 0:
     var c = om + 1
     var cur = ""
     var start = -1
-    while c < ct:
-      let ch = g.rows[0][c].text
+    var bold = false
+    while c < g.width:
+      let cell = g.rows[0][c]
+      let ch = cell.text
       if ch == "×":
-        if cur.strip.len > 0: titles.add (cur.strip, start)
+        if cur.strip.len > 0: titles.add (cur.strip, start, bold)
         cur = ""
         start = -1
+        bold = false
       elif ch in ["+", "‹", "›"]:
         discard
       else:
         if start < 0 and ch notin ["", " "]: start = c
-        if start >= 0: cur.add(if ch.len == 0: "" else: ch)
+        if start >= 0:
+          cur.add(if ch.len == 0: "" else: ch)
+          if ch notin ["", " "] and cell.bold: bold = true
       inc c
   # The strip is drawn with its `+` (open a new session tab); a top bar too
   # narrow for it draws neither, and then how many sessions there are is not
   # on the screen.
   var plus = false
-  if om >= 0 and ct > om:
-    for c in om + 1 ..< ct:
+  if om >= 0:
+    for c in om + 1 ..< g.width:
       if g.rows[0][c].text == "+": plus = true
-  if titles.len == 0 and activeTitle.len > 0 and plus:
-    # one session: the strip is the summary's
-    titles.add (activeTitle, max(0, ct))
-  let strip = node("session-strip", fl(max(0, om)), 0, fl(max(1, ct - om)), 1,
-                   %*{"count": titles.len, "active": activeTitle})
+  var activeTitle = ""
+  for (title, col, active) in titles:
+    if active: activeTitle = title
+  # One session draws no tab (as the desktop hides its single tab): the
+  # strip's `+` alone says there is one.
+  let count = if titles.len == 0 and plus: 1 else: titles.len
+  let strip = node("session-strip", fl(max(0, om)), 0, fl(max(1, g.width - om)), 1,
+                   %*{"count": count, "active": activeTitle})
   if not plus:
     strip.unreadable["count"] = "the top bar is too narrow to draw the session tabs"
     strip.unreadable["active"] = "the top bar is too narrow to draw the session tabs"
+  elif titles.len == 0:
+    strip.unreadable["active"] = "one session draws no tab, so its title is not on the screen"
   t.add(root, strip)
-  for (title, col) in titles:
+  for (title, col, active) in titles:
     t.add(strip, node("session-tab", fl(col), 0, fl(title.runeLen), 1,
-                      %*{"title": title, "active": activeTitle.startsWith(title) or
-                                                    title.startsWith(activeTitle)},
+                      %*{"title": title, "active": active},
                       @[("title", title)]))
   # the omnibox
   let lens = g.findCol(0, "⌕")
@@ -505,14 +523,30 @@ proc readTopBar(g: ScreenGrid; t: var Tree; root: SurfaceNode) =
     t.add(root, node("omnibox", fl(lens), 0, fl(max(1, edge - lens)), 1,
                      %*{"query": (if placeholder: "" else: q), "focused": focused, "count": 0}))
 
+proc locationWord(w: string): bool =
+  ## `…<path>:<line>#<ticks>`: the status line's location (the desktop's
+  ## `.location-path`).
+  let h = w.rfind('#')
+  let c = w.rfind(':', 0, max(0, h))
+  h > 0 and c > 0 and c + 1 < h and h + 1 < w.len and
+    w[c + 1 ..< h].allCharsInSet(Digits) and w[h + 1 .. ^1].allCharsInSet(Digits)
+
+proc statusLocation*(g: ScreenGrid): string =
+  ## The status line's location, `<file>:<line>#<ticks>`, or "" for none.
+  for w in g.rowText(g.height - 1).strip.splitWhitespace():
+    if w.locationWord: result = w.baseName
+
 proc readStatus(g: ScreenGrid; t: var Tree; root: SurfaceNode) =
   let r = g.height - 1
   let text = g.rowText(r).strip
-  var location = ""
-  for w in text.splitWhitespace():
-    let c = w.rfind(':')
-    if c > 0 and c < w.len - 1 and w[c + 1 .. ^1].allCharsInSet(Digits) and w.contains('/'):
-      location = w.baseName
+  # The location: the row's `<file>:<line>#<ticks>` (drawn at its right end),
+  # else a note's `<path>:<line>`.
+  var location = g.statusLocation
+  if location.len == 0:
+    for w in text.splitWhitespace():
+      let c = w.rfind(':')
+      if c > 0 and c < w.len - 1 and w[c + 1 .. ^1].allCharsInSet(Digits) and w.contains('/'):
+        location = w.baseName
   var mode = ""
   for m in ["[DEBUG]", "[EDIT]", "[NORMAL]", "[INSERT]"]:
     if text.contains(m): mode = m[1 .. ^2]
@@ -683,9 +717,17 @@ proc readOverlays(g: ScreenGrid; t: var Tree; root: SurfaceNode; menus: bool) =
         if label.endsWith(" ›"):
           folder = true
           label = label[0 ..< ^4].strip
+        # A toggle item's check (View > Word Wrap) precedes its label: `✓`,
+        # or `+` in the ASCII glyph tier.
+        var checked = false
+        for mark in ["✓ ", "+ "]:
+          if label.startsWith(mark):
+            checked = true
+            label = label[mark.len .. ^1].strip
         inc n
         t.add(dd, node("dropdown-item", fl(o.left + 1), fl(x.row), w - 2, 1,
                        %*{"label": label, "shortcut": shortcut, "folder": folder,
+                          "checked": checked,
                           "selected": g.rowSelected(x.row, o.left + 1, o.right, usual)},
                        @[("label", label)]))
       dd.props = %*{"level": level, "count": n}
@@ -1002,26 +1044,22 @@ proc readWelcome(g: ScreenGrid; t: var Tree; root: SurfaceNode) =
                       %*{"label": label}, @[("label", label)]))
         break
 
+proc busyOf*(g: ScreenGrid): bool =
+  ## The status line carries the desktop's busy state, `stable: <operation>`:
+  ## a move is in flight.
+  g.rowText(g.height - 1).contains("stable: ")
+
 proc readReplayPosition(g: ScreenGrid; t: var Tree; root: SurfaceNode) =
-  ## The top bar's trace summary: `tick: <n> / <total>`.
-  let top = g.rowText(0)
-  let at = top.find("tick: ")
-  if at < 0: return
-  var i = at + 6
-  var n = ""
-  while i < top.len and top[i] in Digits:
-    n.add top[i]
-    inc i
-  var total = ""
-  if top.continuesWith(" / ", i):
-    i += 3
-    while i < top.len and top[i] in Digits:
-      total.add top[i]
-      inc i
-  if n.len == 0: return
-  t.add(root, node("replay-position", fl(g.findCol(0, "tick: ")), 0, 12, 1,
-                   %*{"tick": parseInt(n), "total": (if total.len > 0: parseInt(total) else: 0),
-                      "paused": top.contains("[PAUSED]")}))
+  ## The status line's location, `<file>:<line>#<ticks>` — the tick, as the
+  ## GPUI binding reads it from its footer.
+  let loc = g.statusLocation
+  let hash = loc.rfind('#')
+  if hash < 0: return
+  let r = g.height - 1
+  let rp = node("replay-position", fl(max(0, g.findCol(r, loc))), fl(r), fl(loc.runeLen), 1,
+                %*{"tick": parseInt(loc[hash + 1 .. ^1]), "paused": not g.busyOf})
+  rp.unreadable["total"] = "the terminal does not draw the recording's last tick"
+  t.add(root, rp)
 
 proc readTerminalBatch*(g: ScreenGrid; t: var Tree) =
   readDockLabels(g, t, t.root)

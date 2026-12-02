@@ -101,11 +101,19 @@ proc rowClass*(active: bool): string =
 
 proc rowClass*(row: LowLevelRowView): string =
   ## An instruction row's classes: the debugger's line, the execution
-  ## pointer, the cross-reference, the listing's cursor.
+  ## pointer, the cross-reference, the listing's cursor, and generated-source
+  ## layout mode.
   result = rowClass(row.active)
   if row.executing: result.add " execution-pointer"
   if row.linked: result.add " cross-referenced"
   if row.selected: result.add " selected-instruction"
+  if row.listingKind == llkGeneratedC: result.add " generated-source-row"
+
+proc containerClass*(vm: LowLevelCodeVM): string =
+  if vm.listingKind.val == llkGeneratedC:
+    LowLevelCodeContainerClass & " low-level-code--generated-source"
+  else:
+    LowLevelCodeContainerClass
 
 proc sourceRowClass*(active: bool): string =
   if active:
@@ -178,10 +186,29 @@ when defined(js):
   # A right press is the pointer row `context-menu.open`, performed by the
   # front-end (`input/dom_pane_presses`) with the items below.
 
+proc renderTokenSpans[R, N](r: R; host: N;
+                            spans: openArray[LowLevelTokenSpan];
+                            fallback: string) =
+  mixin createElement, createTextNode, setAttribute, appendChild
+  if spans.len == 0:
+    if fallback.len > 0:
+      r.appendChild(host, r.createTextNode(fallback))
+    return
+  for sp in spans:
+    if sp.text.len == 0:
+      continue
+    if sp.cls == tcPlain and not sp.muted:
+      r.appendChild(host, r.createTextNode(sp.text))
+    else:
+      let tok = r.createElement("span")
+      r.setAttribute(tok, "class", tokenCssClass(sp))
+      r.appendChild(tok, r.createTextNode(sp.text))
+      r.appendChild(host, tok)
+
 proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
                               row: LowLevelRowView): N =
   ## One row of the listing (see the structure above).
-  mixin appendChild
+  mixin createElement, createTextNode, setAttribute, appendChild
   case row.kind
   of lrkSource:
     result = ui(r):
@@ -191,20 +218,23 @@ proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
         span(class = "low-level-code-source-line-text"):
           text row.text
   of lrkInstruction:
-    var item: N
+    var item, nameEl, argsEl, otherEl: N
     result = ui(r):
       tdiv(role = "button", tabindex = "0", ref = item, class = rowClass(row),
            `data-low-level-row` = $row.index):
         span(class = "low-level-code-instruction-offset"):
           text row.offsetText
-        span(class = "low-level-code-instruction-name"):
-          text row.name
-        span(class = "low-level-code-instruction-args"):
-          text row.args
-        span(class = "low-level-code-instruction-other"):
-          text row.other
+        span(ref = nameEl, class = "low-level-code-instruction-name"):
+          discard
+        span(ref = argsEl, class = "low-level-code-instruction-args"):
+          discard
+        span(ref = otherEl, class = "low-level-code-instruction-other"):
+          discard
         span(class = fidelityClass(row.fidelity)):
           text row.fidelityText
+    renderTokenSpans[R, N](r, nameEl, row.nameTokens, row.name)
+    renderTokenSpans[R, N](r, argsEl, row.argsTokens, row.args)
+    renderTokenSpans[R, N](r, otherEl, row.otherTokens, row.other)
     if row.crossRef.len > 0:
       let crossSpan = ui(r):
         span(class = "low-level-code-instruction-source"):
@@ -224,7 +254,7 @@ proc renderLowLevelCodePanel*[R, N](r: R; vm: LowLevelCodeVM): N =
   ## The Low Level Code panel (see the structure above).
   var errorSlot, addressSlot, emptySlot, listContainer: N
   let panel = ui(r):
-    tdiv(class = LowLevelCodeContainerClass):
+    tdiv(class = containerClass(vm)):
       tdiv(class = "low-level-code-header"):
         tdiv(ref = errorSlot, class = "low-level-code-error-slot"):
           discard

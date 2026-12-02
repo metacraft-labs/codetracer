@@ -850,6 +850,12 @@ func panelsSection(): CodeTracerStorySection =
       story("DebugControls", "Debug Controls", "view", "debug-controls"),
       story("LiveMcrDebugControls", "Live MCR Debug Controls", "view",
             "debug-controls", "live-mcr"),
+      story("DebugControlsTransportComparison",
+            "Debug Controls: Transport Marks Comparison", "view",
+            "debug-controls", "transport-comparison",
+            description = "Side-by-side review group comparing the production " &
+              "noirstudio.dev debugger control marks above the experimental " &
+              "1.1px directional transport marks"),
       story("DeepReview", "Deep Review", "layout", "deepreview", check = "deep-review",
             description = "A review with src/shield.nr selected: the VCS panel in " &
               "DeepReview mode and the file's diff tab, with the values the " &

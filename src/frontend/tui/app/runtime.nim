@@ -57,6 +57,7 @@ import ./views/command_line
 import ./views/shell
 import ./views/focus_locator
 import ./views/welcome_view
+import ./views/wrap_rows   # soft word wrap (`word_wrap_setting`)
 import headless_app/welcome_tabs
 import ./views/event_log
 import ./views/vcs_pane
@@ -506,9 +507,10 @@ type
     takeNote*: proc(): string {.closure.}
       ## A sentence for the status line the host has not shown yet (a key a
       ## plugin dropped, a refusal, a fault), or "".
-    observeEscape*: proc(): bool {.closure.}
-      ## §11.7.6: called for EVERY `Escape` before resolution; true on the
-      ## third within a second (the recovery chord).
+    observeEscape*: proc(arrivedMs: int64): bool {.closure.}
+      ## §11.7.6: called for EVERY `Escape` before resolution, with when it
+      ## arrived (-1: now); true on the third within a second (the recovery
+      ## chord).
     routeLayerKey*: proc(key: string): PluginRoute {.closure.}
       ## §11.7.3: the plugin layers' answer, top first.
     routeStaticKey*: proc(key: string): PluginRoute {.closure.}
@@ -567,11 +569,23 @@ type
   TerminalAction = OperationAction[ContextTarget, RuntimeOutcome]
 
   TuiRuntime* = ref object
+    escapeCounted*: bool
+      ## The `Esc` being handled was already counted towards the recovery
+      ## chord when it was pressed: the loop held it behind a move in flight
+      ## and counted it then (`observeEscapePress`), so replaying it through
+      ## `handleToken` must not count it a second time.
+    keyArrivedMs*: int64
+      ## When the token being handled was READ from the terminal
+      ## (`terminal_driver.TerminalDriver.lastByteMs`), set by the loop around
+      ## `handleToken`; 0 for a token that did not come from the terminal
+      ## (a replayed journal, a test). The recovery chord is timed on it
+      ## (Extensibility-Model §11.7.6), so three Escapes the user pressed
+      ## together are the chord however slowly the loop handles them.
     ## The running front-end's state, minus the terminal and minus the process.
     app*: TuiApp
     moveStarting*: proc(action: KeyAction) {.closure.}
       ## Called just before a move is sent to the replay (the host paints the
-      ## move in flight: `TuiApp.replayStatus`); nil for none.
+      ## move in flight: `TuiApp.busyOperation`); nil for none.
     imageCapability*: ImageCapability
       ## PLAT-59: the image decision for this terminal
       ## (`image_capability.resolveImageCapability`), resolved by the host —
@@ -679,6 +693,16 @@ type
       ## PLAT-68: VS Code's `Ctrl+M` mode (`editor.toggle-tab-moves-focus`):
       ## while on, `Tab` in a buffer is not indentation. The `tabMovesFocus`
       ## context key reads it.
+    wordWrap*: WordWrapState
+      ## Soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md): the
+      ## configuration's default and the files toggled this session (or
+      ## remembered, when persistent). The host loads it
+      ## (`host/word_wrap_preference.loadWordWrapState`); a runtime built
+      ## without one runs the default, off.
+    wordWrapSaver*: proc(state: WordWrapState): string
+      ## The host's writer of the remembered toggles (`saveWordWrapState`),
+      ## called after every toggle; "" or why it could not save. Nil: nothing
+      ## is remembered.
     keyCheck*: KeyCheck
       ## PLAT-68: `:keys check` (Help: Check Key Delivery) while it runs.
     clipboardRead*: ClipboardRead
@@ -759,6 +783,9 @@ type
       ## PLAT-70 Part B: the HOST's write of a table's column widths
       ## (`host/table_column_widths`, the one document every front-end reads),
       ## "" on success. Nil in a host that keeps no state.
+    saveEventLogLayout*: proc(): string {.closure.}
+      ## Issue #854: the HOST's write of the event log column layout (order +
+      ## hidden), "" on success. Nil in a host that keeps no state.
     autoHide*: AutoHideHover
       ## PLAT-49 part B (finding 9): the pointer's timing over the auto-hide
       ## labels — the desktop's hover preview and leave dismissal
@@ -1357,6 +1384,81 @@ proc resize*(rt: TuiRuntime; width, height: int) =
 proc note(rt: TuiRuntime; message: string) =
   rt.app.notification = message
 
+const NoWrapFileReason* = "no file is shown"
+  ## View > Word Wrap with no file in the editor pane.
+
+proc wrapKey*(rt: TuiRuntime; path: string): string =
+  ## The name a file's wrap is kept under: its ABSOLUTE path, so the Edit
+  ## pane's project-relative buffer and the Debug pane's recorded path name
+  ## one file, and the remembered document matches the desktop's and GPUI's.
+  if path.len == 0 or path.isAbsolute: return path
+  let dir = if not rt.editServices.projectDir.isNil: rt.editServices.projectDir()
+            else: rt.app.projectRoot
+  try:
+    normalizedPath(if dir.len > 0: dir / path else: absolutePath(path))
+  except OSError:
+    path
+
+proc wordWrapPath*(rt: TuiRuntime): string =
+  ## The file a toggle acts on: the Edit pane's buffer in Edit mode, else the
+  ## Debug-mode pane's source (Editor-Word-Wrap.md §3: per file), named by
+  ## `wrapKey`.
+  if rt.app.modes.product == pmEdit:
+    if rt.app.editSession.isNil: return ""
+    let buf = rt.app.editSession.activeBuffer()
+    return (if buf.isNil: "" else: rt.wrapKey(buf.path))
+  rt.wrapKey(rt.app.source.path)
+
+proc syncWordWrapCheck*(rt: TuiRuntime) =
+  ## View > Word Wrap's checkmark: the shown file's wrap.
+  if rt.isNil or rt.app.isNil or rt.app.menu.isNil: return
+  let path = rt.wordWrapPath()
+  rt.app.menu.setChecked(ToggleWordWrapAction,
+                         path.len > 0 and rt.wordWrap.wrapsFor(path))
+
+proc toggleWordWrap*(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  ## `editor.toggle-word-wrap`: the shown file wraps, or stops wrapping
+  ## (`WordWrapState.toggle`, VS Code's direction), the menu's check follows,
+  ## and a persistent session remembers it.
+  let path = rt.wordWrapPath()
+  outcome.repaint = true
+  if path.len == 0:
+    rt.note("Toggle Word Wrap: " & NoWrapFileReason)
+    return
+  let mode = rt.wordWrap.toggle(path)
+  rt.syncWordWrapCheck()
+  var failure = ""
+  if not rt.wordWrapSaver.isNil:
+    failure = rt.wordWrapSaver(rt.wordWrap)
+  if failure.len > 0:
+    rt.note(failure)
+  else:
+    rt.note("word wrap " & (if mode.wraps: "on" else: "off") & ": " &
+            pathBaseName(path))
+
+proc wrapEditModel*(rt: TuiRuntime; m: var EditPaneModel; buf: EditBuffer) =
+  ## The file's wrap onto the Edit pane's model, with the document's column
+  ## policy (the rows its display motions move over).
+  m.wrapMode = rt.wordWrap.modeFor(rt.wrapKey(m.path))
+  m.wrapColumn = rt.wordWrap.setting.column
+  if not buf.isNil:
+    m.wrapPolicy = buf.doc.settings.policy
+
+proc wrapSourceModel*(rt: TuiRuntime; m: var SourcePaneModel) =
+  m.wrapMode = rt.wordWrap.modeFor(rt.wrapKey(m.path))
+  m.wrapColumn = rt.wordWrap.setting.column
+
+proc wrappedEditPaneModel*(rt: TuiRuntime): EditPaneModel =
+  ## The Edit pane's model as a frame paints it, wrap included — what a press
+  ## or a hover is read back against.
+  result = rt.app.editPaneModel()
+  let buf = if rt.app.editSession.isNil: nil
+            else: rt.app.editSession.activeBuffer()
+  rt.wrapEditModel(result, buf)
+  if not buf.isNil:
+    result.hview = buf.hview
+    result.caretViewColumn = buf.doc.caretViewColumn
+
 proc noteFocus(rt: TuiRuntime; pane: PaneKind) =
   ## A focus move's status-line word. In the screen-reader mode the frame's
   ## focus announcement says it (Terminal-Adaptation §9.4 SR-D7), with the
@@ -1395,19 +1497,24 @@ proc movesTheDebugger*(action: KeyAction): bool =
      kaValueOrigin, kaReverseOrigin: true
   else: false
 
-proc statusWhileMoving*(action: KeyAction): ExecutionStatus =
-  ## The top bar's badge while the move `action` sent is in flight
-  ## (§3.3.1's statuses): a step backwards is REVERSING, a jump to a tick, a
-  ## call or a history entry is SEEKING, any other move STEPPING.
+proc operationWhileMoving*(action: KeyAction): string =
+  ## The operation the status line names while the move `action` sent is in
+  ## flight (`stable: <operation>`), in the desktop's words: the toolbar's
+  ## step ids (`transport_icons.TransportControls`, which the desktop's
+  ## `dapStep` puts in `NewOperation.name`), `history-jump` for a history
+  ## move (`event_helpers.HISTORY_JUMP_VALUE`), and the action's own name for
+  ## the moves the desktop's toolbar does not have.
   case action
-  of kaReverseStepOver, kaReverseStepInto, kaReverseStepOut, kaReverseContinue,
-     kaReverseOrigin:
-    esReversing
-  of kaPrevCall, kaNextCall, kaPrevMutation, kaNextMutation, kaJumpToStart,
-     kaJumpToEnd, kaSeekToTick, kaHistoryBack, kaHistoryForward, kaValueOrigin:
-    esSeeking
-  else:
-    esStepping
+  of kaStepOver: "next"
+  of kaReverseStepOver: "reverse-next"
+  of kaStepInto: "step-in"
+  of kaReverseStepInto: "reverse-step-in"
+  of kaStepOut: "step-out"
+  of kaReverseStepOut: "reverse-step-out"
+  of kaContinue: "continue"
+  of kaReverseContinue: "reverse-continue"
+  of kaHistoryBack, kaHistoryForward: "history-jump"
+  else: $action
 
 proc refreshMenuForKeymap*(rt: TuiRuntime)
   ## FORWARD-DECLARED for `:keys`; defined with the top bar below.
@@ -1474,6 +1581,8 @@ proc runColumnVerb*(rt: TuiRuntime; verb, arg: string): string =
        else: (if not c.isVisible(col): "hidden; show it first"
               else: "already at that end"))
   rt.app.eventLog.columns = c
+  if not rt.saveEventLogLayout.isNil:
+    discard rt.saveEventLogLayout()
   describeColumns(c)
 
 proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
@@ -2916,6 +3025,8 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
      rt.paneAreaOf(paneLowLevelCode).width > 0 and
      sameRecordedPath(ll.crossRefPath, model.source.path):
     model.source.crossRefLine = ll.crossRefLine
+  # Soft word wrap: the shown file's mode on both panes' models.
+  rt.wrapSourceModel(model.source)
   if rt.app.modes.product == pmDebug and not rt.app.editSession.isNil:
     let at = rt.app.editSession.indexOfPath(rt.app.source.path)
     if at >= 0:
@@ -2935,6 +3046,28 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
   if not editShown and model.source.path != buf.path:
     return
   let area = rt.paintedAreaOf(paneEditor)
+  if editShown:
+    rt.wrapEditModel(model.edit, buf)
+  # Soft word wrap: the document's display motions and paging move over the
+  # rows the pane draws (`wrapSettingsFor`), and 0 columns while it does not
+  # wrap. The Edit pane's window then starts where its row plan starts, so
+  # the caret's row stays on screen as it moves (by display rows).
+  block:
+    let wrapCols =
+      if area.width <= 0: 0
+      elif editShown: model.edit.editWrapColumns(area)
+      else: wrapColumnsFor(model.source.wrapMode,
+                           model.source.sourceCodeWidth(area),
+                           model.source.wrapColumn)
+    if wrapCols != buf.doc.settings.wrapColumn:
+      buf.doc.settings =
+        if wrapCols > 0: wrapSettingsFor(wrapCols, buf.doc.settings.policy)
+        else: WrapSettings(wrapColumn: 0, policy: buf.doc.settings.policy)
+    if editShown and wrapCols > 0:
+      let plan = model.edit.editRowPlan(area)
+      if plan.len > 0 and plan[0].line > 0 and plan[0].line != buf.viewportTop:
+        buf.viewportTop = plan[0].line
+        model.edit.viewportTop = plan[0].line
   # M73: the read-only pane's code columns are the painter's own
   # (`sourceCodeWidth`), one fewer while its vertical bar is shown — so the
   # view is measured against the cells the code is really drawn in.
@@ -2948,7 +3081,11 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
     # it already is; after that only a caret move does (§4.5).
     if buf.hview.viewportCols == 0 and cols > 0:
       buf.follow.armed = false
-    discard buf.doc.followView(buf.hview, buf.follow, cols)
+    # #879: for the source pane, extend the scroll range to cover inline
+    # annotations — they sit after the source text in content space and the
+    # bar must reach them.
+    let annotMinCols = if editShown: 0 else: model.source.maxAnnotationContentCols
+    discard buf.doc.followView(buf.hview, buf.follow, cols, annotMinCols)
   let markers = not rt.app.overflowMarkersOff
   # PLAT-70 Part C (Find-And-Incremental-Search.md §3.3 step 4): the find
   # session's highlights on the lines this frame draws, from the shared
@@ -4655,7 +4792,7 @@ proc cellHoverPointer(rt: TuiRuntime; event: MouseEvent; nowMs: int64;
       let area = rt.paintedAreaOf(paneEditor)
       let over = if rt.app.modes.product == pmEdit and
                     area.contains(event.row, event.col):
-                   rt.app.editPaneModel().diagnosticHoverAt(area, event.row,
+                   rt.wrappedEditPaneModel().diagnosticHoverAt(area, event.row,
                                                             event.col)
                  else: (line: 0, text: "")
       if over.text.len > 0:
@@ -5040,6 +5177,7 @@ proc sourceWithView(rt: TuiRuntime): SourcePaneModel =
   let buf = rt.debugBuffer()
   if not buf.isNil and buf.path == result.path:
     result.hview = buf.hview
+  rt.wrapSourceModel(result)
 
 proc placeCaret(rt: TuiRuntime; path: string; line, column: int) =
   ## The read-only editor's caret onto `line:column` (1-based) of `path`:
@@ -5471,7 +5609,7 @@ type
 proc editorPressAt(rt: TuiRuntime; under: CellArea; row, col: int):
     tuple[press: EditorPress; target: SourceClickTarget] =
   if rt.app.modes.product == pmEdit:
-    let h = rt.app.editPaneModel().editPaneHitAt(under, row, col)
+    let h = rt.wrappedEditPaneModel().editPaneHitAt(under, row, col)
     result.press = EditorPress(line: h.line, gutterCell: h.gutterCell,
                                gutterWidth: h.gutterWidth, column: h.column,
                                pixelColumn: h.pixelColumn)
@@ -7322,6 +7460,8 @@ type
     mrPoint
       ## M76: a Debug-menu breakpoint or tracepoint item (`point`, the shared
       ## `point_menu_ops` table GPUI's menu reads too), at the editor caret.
+    mrWordWrap
+      ## View > Word Wrap: the shown file's soft wrap (`toggleWordWrap`).
 
   MenuBufferOp* = enum
     mboClose, mboReopen, mboNext, mboPrevious, mboSwitch
@@ -7460,6 +7600,10 @@ proc menuRouteOf*(rt: TuiRuntime; action: string): MenuRoute =
              else: mboSwitch
     result = MenuRoute(kind: mrBuffer, buffer: op)
     result.reason = rt.menuBufferReason(op)
+  of ToggleWordWrapAction:
+    result = MenuRoute(kind: mrWordWrap)
+    if rt.wordWrapPath().len == 0:
+      result.reason = NoWrapFileReason
   of StopMenuAction:
     # M76: Stop ends the session behind the tab; with none, it is disabled
     # and says so.
@@ -7488,6 +7632,7 @@ proc refreshMenuAvailability*(rt: TuiRuntime) =
     return
   rt.app.menu.setAvailability(proc(action: string): MenuAvailability =
     rt.menuAvailability(action))
+  rt.syncWordWrapCheck()
 
 proc chordOf*(rt: TuiRuntime; action: KeyAction): string =
   ## The chord that RUNS `action` where the focus is now — what the menu
@@ -7563,8 +7708,7 @@ proc performAction(rt: TuiRuntime; action: KeyAction;
 
 proc omnibarHit(rt: TuiRuntime; screen: ShellScreen;
                 event: MouseEvent): (bool, int) =
-  var bar = rt.app.shellModel(rt.width, rt.height).topBar
-  bar.header = rt.app.shellModel(rt.width, rt.height).header
+  let bar = rt.app.shellModel(rt.width, rt.height).topBar
   omnibarHitAt(bar, screen.topBarLayout, rt.width, rt.height, event.row,
                event.col)
 
@@ -8025,6 +8169,9 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
       # PLAT-70 Part C: **Find: Cancel and Return**.
       if rt.app.find.open: rt.cancelFind(outcome)
       else: rt.note("find: there is no find to cancel")
+    of ToggleWordWrapOperation:
+      # **View: Toggle Word Wrap** (`omnibar_sources.wordWrapCommands`).
+      rt.toggleWordWrap(outcome)
     else: rt.note(operation.operation & " is not available in the terminal")
     outcome.repaint = true
     return
@@ -8103,6 +8250,8 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
     rt.openWelcomeOption(route.option, route.newTab, outcome)
   of mrBuffer:
     rt.runBufferOp(route.buffer, outcome)
+  of mrWordWrap:
+    rt.toggleWordWrap(outcome)
   of mrNone:
     # Unreachable: `menuRouteOf` gives `mrNone` a reason.
     rt.note(action & " is not available in the terminal")
@@ -8882,6 +9031,11 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
       return
     rt.offerClipboardTo(buf)
   let caretBefore = (buf.caretLine, buf.caretColumn)
+  # A page is the pane's height NOW: the document was opened with the height
+  # of the pane at that moment, and the terminal (or the layout) may have
+  # resized it since.
+  let paneRows = max(1, rt.sourcePaneRows())
+  buf.doc.viewportRows = paneRows
   # Overwrite mode (the Insert key): a typed character takes the place of
   # the one under the caret.
   if res.kind == erCharacter and not rt.app.editSession.isNil and
@@ -8895,7 +9049,13 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     let copied = buf.doc.clipboardText
     if copied.len > 0:
       rt.copyToClipboard(copied, $copied.countLines & " line(s)")
-  buf.followCaret(max(1, rt.sourcePaneRows()))
+  if res.kind == erOperation and res.operation in PageOperations:
+    # PageUp / PageDown scroll the view with the caret, which keeps its row
+    # on the screen; the follow below then only acts on a caret that was
+    # off-screen.
+    buf.viewportTop = pagedViewportTop(buf.viewportTop, caretBefore[0],
+                                       buf.caretLine, paneRows, buf.lineCount)
+  buf.followCaret(paneRows)
   if rt.app.modes.product == pmDebug:
     rt.syncCaretFrom(buf)
     # M73 (#840): and the window the Debug pane DRAWS follows the caret too.
@@ -10064,6 +10224,8 @@ proc buildOperationTables(rt: TuiRuntime) =
                    else: operationDisabled("Stop: " & NoDebugSessionReason))
   # The toolbar's run-to-entry: this terminal's jump to the recording's start.
   session.bindOp("debugger.run-to-entry", act(rt.performAction(kaJumpToStart, outcome)))
+  # Soft word wrap: `Alt+Z` under CUA, View > Word Wrap, the palette.
+  session.bindOp(ToggleWordWrapOperation, act(rt.toggleWordWrap(outcome)))
   session.bindOp("editor.toggle-tab-moves-focus", act do:
     rt.tabMovesFocus = not rt.tabMovesFocus
     rt.note(if rt.tabMovesFocus: "Tab moves the focus (Ctrl+M again to indent)"
@@ -10587,8 +10749,9 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
   var recovery = false
   if not rt.plugins.isNil and name.len > 0:
     let lower = name.toLowerAscii
-    if lower in ["escape", "esc"]:
-      recovery = rt.plugins.observeEscape()
+    if lower in ["escape", "esc"] and not rt.escapeCounted:
+      recovery = rt.plugins.observeEscape(
+        if rt.keyArrivedMs > 0: rt.keyArrivedMs else: -1'i64)
     if not recovery and not rt.prompt.open and not rt.app.omnibar.isOpen and
        not rt.app.content.open:
       # THE CANONICAL NAME, NOT ITS LOWER CASE: `J` and `j` are two keys
@@ -10636,7 +10799,7 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
     rt.showContent(title, body, false, result)
     result.repaint = true
 
-proc observeEscapePress*(rt: TuiRuntime): RuntimeOutcome =
+proc observeEscapePress*(rt: TuiRuntime; arrivedMs = -1'i64): RuntimeOutcome =
   ## An `Escape` press that is not a key (`terminal_driver.dekEscapePress`):
   ## the second `ESC` of a pair read in one burst, which the keymap reads as
   ## one `Esc`. Counted towards the plugins' recovery chord, as every `Esc`
@@ -10644,7 +10807,7 @@ proc observeEscapePress*(rt: TuiRuntime): RuntimeOutcome =
   ## while the loop was busy are still the chord.
   if rt.plugins.isNil or rt.plugins.observeEscape.isNil:
     return
-  if rt.plugins.observeEscape():
+  if rt.plugins.observeEscape(arrivedMs):
     let (title, body) = rt.plugins.control(@["recovery-dialog"])
     rt.showContent(title, body, false, result)
     result.repaint = true

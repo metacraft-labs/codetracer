@@ -3,7 +3,7 @@
 
 import std / [ strutils, sequtils, streams, strformat, os ]
 import json_serialization/std/tables, yaml
-import .. / common / [paths, types]
+import .. / common / [paths, types, config_file_write]
 
 type
   RRBackendConfig* = object
@@ -44,6 +44,18 @@ type
     ## when a build shows and puts away the Build Output pane.
     autoReveal* {.defaultVal: true.}: bool
     autoDismissOnSuccess* {.defaultVal: true.}: bool
+
+  EditorConfigObj* = object
+    ## The `editor:` block (codetracer-pm GUI/Editor-Word-Wrap.md): soft word
+    ## wrap. The front ends read it through
+    ## `viewmodels/word_wrap_setting.wordWrapSettingOfConfigText`; it is
+    ## declared here so that NimYAML's strict load accepts it.
+    wordWrap* {.defaultVal: "off".}: string
+      ## off | on | wordWrapColumn | bounded
+    wordWrapColumn* {.defaultVal: 80.}: int
+    wordWrapPersistence* {.defaultVal: "ephemeral".}: string
+      ## ephemeral | persistent: whether View > Word Wrap is remembered
+      ## across restarts.
 
   AgentHarborConfigObj* = object
     ## The `agentHarbor:` block (codetracer-pm
@@ -107,6 +119,10 @@ type
     build* {.defaultVal: BuildPaneConfigObj(
       autoReveal: true, autoDismissOnSuccess: true
     ).}:                                                  BuildPaneConfigObj
+
+    editor* {.defaultVal: EditorConfigObj(
+      wordWrap: "off", wordWrapColumn: 80, wordWrapPersistence: "ephemeral"
+    ).}:                                                  EditorConfigObj
 
     ## PLAT-69: how the window opens (`window_policy`).
     window* {.defaultVal: WindowConfigObj(
@@ -247,8 +263,13 @@ proc loadConfig*(folder: string, inTest: bool): Config =
   var file = findConfig(folder, configPath)
   if file.len == 0:
     file = userConfigDir / configPath
-    createDir(userConfigDir)
-    copyFile(configDir / defaultConfigPath, file)
+    # `config_file_write`: a `.config.yaml` the user links from dotfiles but
+    # has not created yet (a dangling link into an existing directory) gets
+    # the default THERE, and the link is kept.
+    let installed = copyIntoConfigFile(configDir / defaultConfigPath, file)
+    if not installed.ok:
+      echo "error: ", installed.message
+      quit(1)
   # if inTest:
   #   file = codetracerTestDir / testConfigPath
   var raw = ""
@@ -274,11 +295,15 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     # echo "  you can manually adapt your config file or"
     # echo "  you can reset it by deleting $HOME/.config/codetracer/.config.yaml"
     let backupFilePath = userConfigDir / "backup_config.yaml"
-    createDir(userConfigDir)
-    try:
-      copyFile(file, backupFilePath)
+    let backup = copyIntoConfigFile(file, backupFilePath)
+    if backup.ok:
       echo fmt"   for now we now have directly copied your existing config file to {backupFilePath}"
-    except Exception as copyError:
-      echo "ERROR: couldn't backup your existing config file; error: ", copyError.msg
-    copyFile(configDir / defaultConfigPath, file)
-    echo "  REPLACED with new up to date default config file"
+    else:
+      echo "ERROR: couldn't backup your existing config file; error: ", backup.message
+    # In place, through any symlink: a stowed `.config.yaml` gets the default
+    # content in its dotfiles copy and stays linked.
+    let replaced = copyIntoConfigFile(configDir / defaultConfigPath, file)
+    if replaced.ok:
+      echo "  REPLACED with new up to date default config file"
+    else:
+      echo "ERROR: couldn't replace the config file: ", replaced.message

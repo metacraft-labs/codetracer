@@ -31,6 +31,17 @@ import ./monaco_operations
 proc jsNew(): JsObject {.importjs: "({})@".}
 proc jsArray(): JsObject {.importjs: "([])@".}
 proc jsPush(a, v: JsObject) {.importjs: "#.push(#)".}
+proc monacoRegistersLanguage(id: cstring): bool {.importjs: """((id) => {
+    const ls = globalThis.monaco && globalThis.monaco.languages;
+    if (!ls || typeof ls.getLanguages !== 'function') return true;
+    return ls.getLanguages().some((l) => l.id === id);
+  })(#)""".}
+
+proc monacoLanguageId(id: string): cstring =
+  ## The language id Monaco reports for a model created in `id`: an id no
+  ## language registered is Monaco's `plaintext`.
+  if id.len == 0 or not monacoRegistersLanguage(cstring(id)): cstring"plaintext"
+  else: cstring(id)
 proc jsLen(a: JsObject): int {.importjs: "(#.length|0)".}
 proc jsNum(v: JsObject): float {.importjs: "Number(#)".}
 proc jsStr(v: JsObject): cstring {.importjs: "String(#)".}
@@ -162,8 +173,8 @@ proc buildModel(ed: SharedEditor): JsObject =
   m["getVersionId"] = proc(): int = ordinal(ed.doc.timeline.version) + 1
   m["getAlternativeVersionId"] = proc(): int = ordinal(ed.doc.timeline.version) + 1
   m["getEOL"] = proc(): cstring = cstring("\n")
-  m["getLanguageId"] = proc(): cstring = cstring(ed.languageId)
-  m["getModeId"] = proc(): cstring = cstring(ed.languageId)
+  m["getLanguageId"] = proc(): cstring = monacoLanguageId(ed.languageId)
+  m["getModeId"] = proc(): cstring = monacoLanguageId(ed.languageId)
   m["isDisposed"] = proc(): bool = ed.disposed
   m["getOffsetAt"] = proc(p: JsObject): int =
     let off = ed.offsetAt(int(jsNum(p["lineNumber"])), int(jsNum(p["column"])))
@@ -310,20 +321,20 @@ proc layoutInfoJs(ed: SharedEditor): JsObject =
   result["lineNumbersWidth"] = max(0, ed.gutterPx - 18 - 26)
   result["decorationsLeft"] = max(0, ed.gutterPx - 26)
   result["decorationsWidth"] = 26
-  result["contentLeft"] = ed.gutterPx
+  result["contentLeft"] = ed.contentLeftPx
   # Monaco's diff editors report the content as reaching the editor's right
   # edge (measured on the review's inline diff: width 426, contentLeft 37,
   # contentWidth 389); its source editors leave the scrollbar out.
   result["contentWidth"] =
-    if ed.monacoGutter: max(0, ed.width - ed.gutterPx)
-    else: max(0, ed.width - ed.gutterPx - 14)
+    if ed.monacoGutter: max(0, ed.width - ed.contentLeftPx)
+    else: max(0, ed.width - ed.contentLeftPx - ScrollbarPx)
   # Monaco's `EditorLayoutInfo.minimap` (the desktop reads `minimapWidth`
   # and `minimapLeft` from here: the tracepoint editor's and the flow
   # slider's widths). No minimap is drawn: width 0, at the right edge.
   let mm = jsNew()
   mm["renderMinimap"] = 0
   mm["minimapWidth"] = 0
-  mm["minimapLeft"] = max(0, ed.width - 14)
+  mm["minimapLeft"] = max(0, ed.width - ScrollbarPx)
   mm["minimapHeightIsEditorHeight"] = false
   mm["minimapIsSampling"] = false
   mm["minimapScale"] = 1
@@ -334,8 +345,8 @@ proc layoutInfoJs(ed: SharedEditor): JsObject =
   mm["minimapCanvasOuterHeight"] = 0
   result["minimap"] = mm
   result["minimapWidth"] = 0
-  result["minimapLeft"] = max(0, ed.width - 14)
-  result["verticalScrollbarWidth"] = 14
+  result["minimapLeft"] = max(0, ed.width - ScrollbarPx)
+  result["verticalScrollbarWidth"] = ScrollbarPx
   result["horizontalScrollbarHeight"] = 10
 
 proc optionValue(ed: SharedEditor; id: int): JsObject =
@@ -568,7 +579,8 @@ proc facadeOf*(ed: SharedEditor): JsObject =
   f["getContentHeight"] = proc(): int = ed.contentHeight
   f["getScrollWidth"] = proc(): int = ed.width
   f["getTopForLineNumber"] = proc(line: int): int = ed.topForLine(line)
-  f["getTopForPosition"] = proc(line, col: int): int = ed.topForLine(line)
+  f["getTopForPosition"] = proc(line, col: int): int =
+    ed.topForByteCol(line, byteColumnOf(ed.lineText(line), col))
   f["getOffsetForColumn"] = proc(line, col: int): int =
     ed.flushRender()
     let t = ed.lineText(line)
@@ -577,9 +589,10 @@ proc facadeOf*(ed: SharedEditor): JsObject =
     let line = int(jsNum(p["lineNumber"]))
     let t = ed.lineText(line)
     result = jsNew()
-    result["top"] = ed.topForLine(line) - ed.scrollTop
-    result["left"] = int(ed.xOfByteCol(line, byteColumnOf(t, int(jsNum(p["column"]))))) +
-                     ed.gutterPx - ed.scrollLeft
+    let bc = byteColumnOf(t, int(jsNum(p["column"])))
+    result["top"] = ed.topForByteCol(line, bc) - ed.scrollTop
+    result["left"] = int(ed.xOfByteCol(line, bc)) +
+                     ed.contentLeftPx - ed.scrollLeft
     result["height"] = ed.lineHeight
   f["getVisibleRanges"] = proc(): JsObject =
     result = jsArray()
@@ -718,6 +731,8 @@ proc installMonacoGlobals*() =
       if not ed.disposed:
         discard facadeOf(ed)
         result.jsPush(ed.model)
+  let tokenizeShared = proc(text, language: cstring): JsObject =
+    monacoTokenize($text, $language)
   let markers = proc(model, owner, ms: JsObject): bool =
     for ed in sharedEditors:
       if not ed.model.isNil and ed.model == model:
@@ -730,6 +745,16 @@ proc installMonacoGlobals*() =
     const me = globalThis.monaco.editor = globalThis.monaco.editor || {};
     const origGet = me.getEditors ? me.getEditors.bind(me) : (() => []);
     me.getEditors = function() { return origGet().concat(""", listEditors, """()); };
+    // Monaco's tokenizer for a text in a language, answered by the tokenizer
+    // the shared editors colour with, which Monaco's own only matches once
+    // Monaco has loaded that language (it loads one when a Monaco model of it
+    // is made, which a page of shared editors never does).
+    const origTokenize = me.tokenize ? me.tokenize.bind(me) : null;
+    me.tokenize = function(text, language) {
+      const t = """, tokenizeShared, """(String(text), String(language));
+      if (t !== null && t !== undefined) return t;
+      return origTokenize ? origTokenize(text, language) : String(text).split(/\r\n|\r|\n/).map(() => []);
+    };
     const origModels = me.getModels ? me.getModels.bind(me) : (() => []);
     me.getModels = function() { return origModels().concat(""", listModels, """()); };
     const origMarkers = me.setModelMarkers ? me.setModelMarkers.bind(me) : null;

@@ -295,6 +295,11 @@ jobs:
       - name: The story-parity floor gate refuses what it must
         run: nix develop . --command just test-story-parity-report
 
+      # The DOM arm's capture waits for what a story needs, not a load state:
+      # the default layout never reports `load`. A real Electron, seconds.
+      - name: The DOM arm captures a page whose load never fires
+        run: nix develop . --command just test-story-parity-capture
+
       # The story-parity harness (scripts/story-parity.sh): every story in
       # tools/story-parity/stories.txt drawn by the DOM arm (CodeTracer's
       # Electron, on its own Xvfb) and by zgui, compared pixel by pixel. It
@@ -310,6 +315,18 @@ jobs:
           CT_NIM_CACHE_ROOT: ${{ runner.temp }}/ct-nim-cache
         run: nix develop . --command just story-parity
 
+      # The DOM arm the floors are held to draws the same bytes every time,
+      # whatever fontconfig the runner has: one story, four times, two
+      # ambient fontconfigs, byte-identical (the harness above built the
+      # stylesheets and the component bundle it reuses).
+      - name: The story-parity DOM arm draws the same bytes every time
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_NIM_CACHE_ROOT: ${{ runner.temp }}/ct-nim-cache
+          STORY_PARITY_REUSE_COMPONENTS: "1"
+          STORY_PARITY_SKIP_STYLES: "1"
+        run: nix develop . --command just test-story-parity-dom-determinism
+
       - name: Upload the story-parity captures and report
         if: always()
         uses: actions/upload-artifact@v4
@@ -320,6 +337,8 @@ jobs:
             build/story-parity/*/*/*.png
             build/story-parity/*/*/*.json
             build/story-parity/*/*/*.log
+            build/story-parity-determinism/captures/*/*.png
+            build/story-parity-determinism/*.log
           retention-days: 30
 
   macos:

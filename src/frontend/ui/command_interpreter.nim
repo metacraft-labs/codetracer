@@ -6,6 +6,7 @@ from ../viewmodel/viewmodels/omnibar_vm import classifyOmnibarQuery,
   desktopKindOf, OmnibarMode, omCommand, omProgram, omSymbol, omAgent, omFile,
   omRecording, omBuildTask,
   omTick
+from ../viewmodel/viewmodels/fuzzy_marks import markMatches
 
 let
   COMMAND_FUZZY_OPTIONS = FuzzyOptions(
@@ -122,24 +123,12 @@ proc highlightResult(fuzzyResult: FuzzyResult, open: cstring = cstring("<b>"), c
   ##
   ## This avoids using ``fuzzysort.highlight`` directly which mutates the
   ## ``FuzzyResult`` instance, leading to stale highlight ranges when the same
-  ## prepared result is reused across searches.
-
-  if fuzzyResult.target.len == 0 or fuzzyResult.`"_indexes"`.len == 0:
+  ## prepared result is reused across searches. A multi-word query's indexes
+  ## come word by word, out of order (``viewmodels/fuzzy_marks``).
+  if fuzzyResult.target.len == 0:
     return fuzzyResult.target
-
-  var result = newStringOfCap(fuzzyResult.target.len +
-                              fuzzyResult.`"_indexes"`.len * (open.len + close.len))
-  var last = 0
-  for idx in fuzzyResult.`"_indexes"`:
-    if idx < 0 or idx >= fuzzyResult.target.len:
-      continue
-    result.add(($fuzzyResult.target)[last ..< idx])
-    result.add($open)
-    result.add(($fuzzyResult.target)[idx])
-    result.add($close)
-    last = idx + 1
-  result.add(($fuzzyResult.target)[last ..< fuzzyResult.target.len])
-  return result.cstring
+  cstring(markMatches($fuzzyResult.target, fuzzyResult.`"_indexes"`,
+                      $open, $close))
 
 proc prepareCommandPanelResults(self: CommandInterpreter, kind: QueryKind, results: seq[FuzzyResult]): seq[CommandPanelResult] =
   var queryResults: seq[CommandPanelResult] = @[]

@@ -127,7 +127,7 @@ jobs:
           attic-token: ${{ secrets.ATTIC_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
-            codetracer-native-backend=${{ github.event.inputs.rr_backend_ref || '7347eed380659c3970b31ce7ae8964ad3f70f3a2' }}
+            codetracer-native-backend=${{ github.event.inputs.rr_backend_ref || '7411b00bc0dff57b359e60bce9d71e03df83d815' }}
             # codetracer-trace-format{,-nim} BY COMMIT, not `=dev`: the two halves of
             # the FFI pair are `/agents` inputs in flake.nix, and trace-format's `dev`
             # tip (051a298, 2026-09-30) predates the FileTable / PathTableKind API that
@@ -135,8 +135,8 @@ jobs:
             # sibling cloned at `dev` fails to compile. Full account and the refresh
             # rule: .github/actions/setup-db-backend-siblings/action.yml.
             codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
-            codetracer-trace-format-nim=3e50ca3f2bf6316e8f764952a84078cf59b11023
-            codetracer-native-recorder=95da3c1397cd62b9940ca91ce9109b7a61b228a9
+            codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
+            codetracer-native-recorder=2a1a1c4e4e796008c077d90b79773f79258dcf5c
 
       - name: Unfold native-backend submodules into parent index
         # codetracer-native-backend's flake.nix has
