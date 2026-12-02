@@ -294,7 +294,7 @@ ci/test/plat70c-find-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279d
 src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	6ebadebb4627df2602552d496eda2ca3c9be2e21d2b95371d82c6ce795cb107c
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/ui/editor.nim	86d697eaff217cdde77e51da1433f850081b315422e9c533035a505af56f0426	6ebadebb4627df2602552d496eda2ca3c9be2e21d2b95371d82c6ce795cb107c
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	scripts/plat61-capture-electron.sh	ddf8eb29ee05d8338a6ae75d6b760fd8e97e93b9d305e91b23edec85ebc78f31	29ffb9b9c2b989f03e4c56fdcc77ede40448ee3c85ed688dcab66897d59a93c6
-src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	24dc3ef9f4b8708e9310c7e259d7ce16ecee48eaddc239b74ba98a47c7d377c8
+src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	c68abcdd6e880a41cd85e9dd1dcfcd7ef3a313a6c0fca153dc180f43c949d172
 # The Agent Harbor session timeline's story hosts (`feat(agent-harbor): the session activity timeline in every story host`)
 # moved test_plat64_reachability.nim: the timeline's four press operations count as offered.
 # Re-grade the plat64 arms whose needles sit in it.
