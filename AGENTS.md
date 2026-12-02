@@ -367,12 +367,14 @@ tests and never the `--no-run` step, which nextest would refuse. `cargo build`
 only records the slot. The sibling
 builds `just test-gui` runs first (`just build-siblings`) take a jobserver lease
 each, inside the sibling's `repro exec` environment. `go build` gets the granted
-width as `-p` through `GOFLAGS`, nim (under nimble) as `--parallelBuild`, and
-node-gyp as `npm_config_jobs`. Inside that lease the sibling's own recipes see
+width as `-p` through `GOFLAGS` and nim (under nimble) as `--parallelBuild`;
+node-gyp's make follows the jobserver as long as nothing gives it a `--jobs`. Inside that lease the sibling's own recipes see
 `RQ=` and take no lease of their own. An `RQ` that names a prefix is not applied
 to the sibling builds, which always take a jobserver lease; `RQ=` still turns
 them off. Inside any lease the bridge never asks for a second `run` lease,
-which would wait behind its own parent. After
+which would wait behind its own parent: a nested `run` applies the outer
+width itself (Playwright `--workers`, nim `--parallelBuild`, nextest and
+`cargo test` thread counts), and a nested `jobserver` joins the outer lease. After
 adding a cargo or Playwright command to one of these recipes, give it the same
 prefix: `just test-runquota-bridge` fails when a line has lost it.
 

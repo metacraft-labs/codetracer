@@ -45,8 +45,8 @@
 #     bridge would (native-backend's `{{rqj}} cargo build`), bounded by a
 #     timeout so a second lease that hangs is reported.
 #   * `go` stands in for the wasm recorder's `go build`, and records GOFLAGS,
-#     npm_config_jobs and JOBS: the widths `go build` and node-gyp take from
-#     their environment.
+#     npm_config_jobs and JOBS (node-gyp's --jobs, which must stay unset so its
+#     make keeps following the jobserver).
 #   * `nimble` runs `nim c` by name from PATH, as the real build tasks do, and
 #     `nim` records its arguments: the `--parallelBuild` build-siblings' shim
 #     passes is what is under test. `pkg-config` answers the up-front lookup.
@@ -60,8 +60,8 @@
 #      and every build succeeded (artifact written, row PASS);
 #   3. `go build` under the lease gets `-p=<granted width>` in GOFLAGS, and a
 #      GOFLAGS the caller already set is kept;
-#      node-gyp gets it as npm_config_jobs and JOBS, and both nimble tasks'
-#      `nim c` get `--parallelBuild:<width>`;
+#      node-gyp gets no --jobs (its make follows the jobserver), and both
+#      nimble tasks' `nim c` get `--parallelBuild:<width>`;
 #   3c. with the documented override RQ="runquota run --width 2 --", the
 #      builds still take a jobserver lease, finish (none hang), stay within
 #      the budget, see RQ= themselves, and take no second lease inside it;
@@ -81,10 +81,19 @@ BUDGET=3
 SESSIONS=3
 PASSED=0
 FAILED=0
-ok() { PASSED=$((PASSED + 1)); echo "  ok   $*"; }
-bad() { FAILED=$((FAILED + 1)); echo "  FAIL $*"; }
+ok() {
+	PASSED=$((PASSED + 1))
+	echo "  ok   $*"
+}
+bad() {
+	FAILED=$((FAILED + 1))
+	echo "  FAIL $*"
+}
 note() { echo "  note $*"; }
-die() { echo "build-siblings-runquota-test: $*" >&2; exit 2; }
+die() {
+	echo "build-siblings-runquota-test: $*" >&2
+	exit 2
+}
 assert_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: expected [$2], got [$3]"; fi; }
 
 # A private world: nothing a caller's own lease or jobserver exported may reach the builds (the
@@ -103,7 +112,10 @@ S="$(mktemp -d /tmp/bsrq.XXXXXX)" || die "mktemp failed"
 chmod 700 "$S"
 DAEMON_PID=""
 cleanup() {
-	[ -n "${BSRQ_KEEP:-}" ] && { echo "kept $S" >&2; return; }
+	[ -n "${BSRQ_KEEP:-}" ] && {
+		echo "kept $S" >&2
+		return
+	}
 	if [ -n "$DAEMON_PID" ] && grep -q -- "--socket $S/rq.sock" <<<"$(ps -o args= -p "$DAEMON_PID" 2>/dev/null)"; then
 		kill "$DAEMON_PID" 2>/dev/null
 		sleep 0.3
@@ -117,7 +129,10 @@ runquotad --socket "$S/rq.sock" --cpu-milli $((BUDGET * 1000)) --memory-bytes 68
 	--no-write-stats --estimate-db "$S/est.db" --observation-db "$S/obs.db" --log-file "$S/rqd.log" \
 	>"$S/rqd.out" 2>&1 &
 DAEMON_PID=$!
-for _ in $(seq 100); do runquota status >/dev/null 2>&1 && break; sleep 0.1; done
+for _ in $(seq 100); do
+	runquota status >/dev/null 2>&1 && break
+	sleep 0.1
+done
 runquota status >/dev/null 2>&1 || die "the private runquotad did not answer: $(tail -3 "$S/rqd.log" "$S/rqd.out" 2>/dev/null)"
 
 # --- stubs -------------------------------------------------------------------
@@ -303,7 +318,8 @@ measure ok 0
 assert_eq "every session exited 0" 0 "$RC_FAILS"
 if [ "$PEAK" -ge 2 ]; then ok "more than one job ran at once ($PEAK)"; else bad "peak $PEAK: the bound is met by running nothing"; fi
 if [ "$PEAK" -le "$BUDGET" ]; then ok "peak concurrent jobs $PEAK <= budget $BUDGET"; else bad "peak $PEAK exceeds budget $BUDGET"; fi
-verdict="$(python3 -I - "$S/calls.log" "$BUDGET" <<'EOF'
+verdict="$(
+	python3 -I - "$S/calls.log" "$BUDGET" <<'EOF'
 import json, sys
 recs = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 c = [r for r in recs if r["kind"] == "cargo"]
@@ -333,12 +349,17 @@ case "$g" in
 *) bad "go build's GOFLAGS: $g" ;;
 esac
 rm -f "$S/calls.log"
-(export GOFLAGS=-mod=mod; build "$S/go" "$S/out.go2" codetracer-wasm-recorder)
+(
+	export GOFLAGS=-mod=mod
+	build "$S/go" "$S/out.go2" codetracer-wasm-recorder
+)
 g="$(python3 -I -c 'import json,sys; print([json.loads(l)["goflags"] for l in open(sys.argv[1]) if "go" in l])' "$S/calls.log" 2>/dev/null)"
 case "$g" in "['-mod=mod -p="?"']") ok "a GOFLAGS the caller set is kept: $g" ;; *) bad "caller's GOFLAGS: $g" ;; esac
 
 g="$(python3 -I -c 'import json,sys; print([(json.loads(l)["npm_jobs"], json.loads(l)["jobs"]) for l in open(sys.argv[1]) if "go" in l])' "$S/calls.log" 2>/dev/null)"
-case "$g" in "[('"[1-3]"', '"[1-3]"')]") ok "node-gyp gets the granted width as npm_config_jobs and JOBS: $g" ;; *) bad "npm_config_jobs / JOBS: $g" ;; esac
+# node-gyp's make follows the jobserver only while nothing gives it a --jobs (`make -jN` leaves
+# jobserver mode), so neither variable may be set for it.
+assert_eq "npm install's node-gyp gets no npm_config_jobs or JOBS (its make follows the jobserver)" "[(None, None)]" "$g"
 
 echo "== 3b. nim (nimble's tasks) gets the granted width as --parallelBuild =="
 make_ws "$S/nim" 0
@@ -348,17 +369,72 @@ build "$S/nim" "$S/out.nim" codetracer-trace-format-nim || bad "the nim sibling 
 n="$(python3 -I -c 'import json,sys; print([json.loads(l)["args"] for l in open(sys.argv[1]) if "\"nim\"" in l])' "$S/calls.log" 2>/dev/null)"
 case "$n" in
 "['c --parallelBuild:"[1-3]" -d:release --app:lib src/x.nim', 'c --parallelBuild:"[1-3]" -d:release -o:ct-print src/x.nim']")
-	ok "both nimble tasks' nim c ran with --parallelBuild within the budget" ;;
+	ok "both nimble tasks' nim c ran with --parallelBuild within the budget"
+	;;
 *) bad "nim's arguments: $n" ;;
 esac
 assert_eq "both nim entries are PASS" 2 "$(grep -cE '^[[:space:]]*PASS[[:space:]]+codetracer-trace-format-nim' "$S/out.nim")"
+
+shim="$S/nim/codetracer/.tools/build-siblings-logs/rq-nim-shim/nim"
+if [ -x "$shim" ]; then
+	# Two copies of the shim and a directory named `nim` ahead of the real one: the call reaches the
+	# real nim once, with one --parallelBuild, instead of passing between the copies.
+	mkdir -p "$S/shim2" "$S/dirnim/nim"
+	cp "$shim" "$S/shim2/nim"
+	rm -f "$S/calls.log"
+	(PATH="$(dirname "$shim"):$S/shim2:$S/dirnim:$BIN:$PATH" CT_SIBLING_NIM_WIDTH=2 BSRQ_LOG="$S/calls.log" \
+		timeout 20 nim c y.nim)
+	rc=$?
+	n="$(python3 -I -c 'import json,sys; print([json.loads(l)["args"] for l in open(sys.argv[1]) if "\"nim\"" in l])' "$S/calls.log" 2>/dev/null)"
+	assert_eq "the nim shim reaches the real nim past a second copy and a directory named nim" "0 ['c --parallelBuild:2 y.nim']" "$rc $n"
+else
+	bad "the nim shim was not written at $shim"
+fi
+
+echo "== 3d. the native backend's dev-shell setup runs under its own lease, before the build's =="
+# The entry's real recipe (`just ensure-ct-native-replay`, run by the real just) evaluates the
+# backend's dev shell with `nix develop`; a stub nix records which lease each call ran in and fails
+# the recipe's later steps, which are not under test (the build's FAIL row is expected).
+mkdir -p "$S/nixstub"
+cat >"$S/nixstub/nix" <<'STUB'
+#!/usr/bin/env bash
+printf '{"kind": "nix", "args": "%s", "parent": "%s", "fifo": "%s"}\n' "$*" \
+	"${RUNQUOTA_PARENT_LEASE:+set}" "${RUNQUOTA_JOBSERVER_FIFO:+set}" >>"${BSRQ_LOG:?}"
+exit 1
+STUB
+chmod +x "$S/nixstub/nix"
+nb_ws() { # <ws>
+	make_ws "$1" 0
+	seed_repo "$1" codetracer-native-backend
+	echo '{}' >"$1/codetracer-native-backend/flake.nix"
+	mkdir -p "$1/codetracer-native-backend/libs/rr" "$1/codetracer-native-backend/libs/delve"
+	: >"$1/codetracer-native-backend/libs/rr/.git"
+	: >"$1/codetracer-native-backend/libs/delve/.git"
+}
+nb_calls() {
+	# How many `nix develop` calls ran, and the lease markers of the first (the setup's, when it ran).
+	python3 -I -c 'import json,sys; d=[(r["parent"], r["fifo"]) for r in map(json.loads, open(sys.argv[1])) if r["kind"] == "nix" and r["args"].startswith("develop")]; print(len(d), d[:1])' "$S/calls.log" 2>/dev/null
+}
+nb_ws "$S/nb"
+rm -f "$S/calls.log"
+(PATH="$S/nixstub:$PATH" build "$S/nb" "$S/out.nb" codetracer-native-backend)
+# The setup's two calls (`.?submodules=1`, then `.`), then the recipe's own two.
+assert_eq "the setup's nix develop ran first, in a run lease of its own, not in the build's jobserver" "4 [('set', '')]" "$(nb_calls)"
+nb_ws "$S/nb2"
+rm -f "$S/calls.log"
+mkdir -p "$S/norq"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$S/norq/runquota"
+chmod +x "$S/norq/runquota"
+(PATH="$S/norq:$S/nixstub:$PATH" build "$S/nb2" "$S/out.nb2" codetracer-native-backend)
+assert_eq "without a runquota that has the verbs the setup is skipped: only the recipe's own two calls ran" "2 [('', '')]" "$(nb_calls)"
 
 echo "== 3c. an RQ override neither hangs nor takes a second lease inside the build's =="
 export RQ="runquota run --width 2 --"
 measure rqo 0
 assert_eq "RQ=<run prefix> : every session exited 0 (none hung)" 0 "$RC_FAILS"
 if [ "$PEAK" -le "$BUDGET" ]; then ok "RQ=<run prefix> : peak $PEAK <= budget $BUDGET"; else bad "RQ=<run prefix> : peak $PEAK exceeds budget $BUDGET"; fi
-verdict="$(python3 -I - "$S/calls.log" <<'EOF'
+verdict="$(
+	python3 -I - "$S/calls.log" <<'EOF'
 import json, sys
 c = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 c = [r for r in c if r["kind"] == "cargo"]

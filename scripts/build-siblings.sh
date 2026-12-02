@@ -601,32 +601,43 @@ record_failure() {
 #   $6 — optional smoke argument.  When given, the built artifact is run with
 #        it in an empty environment and must exit 0 before the row is PASS.
 # ---------------------------------------------------------------------------
-# rq_nim_shim_dir: print a directory holding a `nim` that runs the next `nim`
-# on PATH with `--parallelBuild:$CT_SIBLING_NIM_WIDTH` after a compile
-# subcommand, written once per run beside the logs.  nim reads no width from
-# its environment and nimble's tasks start it by name, so this is the one
-# place a lease's width can reach it.  A command that sets its own
-# --parallelBuild later on the line still wins.
+# rq_nim_shim_dir: set RQ_NIM_SHIM_DIR to a directory holding a `nim` that
+# runs the next `nim` on PATH with `--parallelBuild:$CT_SIBLING_NIM_WIDTH`
+# after a compile subcommand, written once per run beside the logs (written
+# to a temporary file and renamed, so a concurrent reader never sees half of
+# it).  nim reads no width from its environment and nimble's tasks start it
+# by name, so this is the one place a lease's width can reach it.  An explicit
+# --parallelBuild later on the command line wins over the shim's, including
+# `--parallelBuild:0` (every core).  Called in the current shell, not in
+# `$(...)`, so the directory is written once and remembered.
 RQ_NIM_SHIM_DIR=""
 rq_nim_shim_dir() {
-	if [ -z "$RQ_NIM_SHIM_DIR" ]; then
-		local dir="$LOG_DIR/rq-nim-shim"
-		mkdir -p "$dir" || return 1
-		cat >"$dir/nim" <<'SHIM' || return 1
+	[ -z "$RQ_NIM_SHIM_DIR" ] || return 0
+	local dir="$LOG_DIR/rq-nim-shim" tmp
+	mkdir -p "$dir" || return 1
+	tmp="$(mktemp "$dir/.nim.XXXXXX")" || return 1
+	cat >"$tmp" <<'SHIM' || {
 #!/usr/bin/env bash
-# Written by codetracer's scripts/build-siblings.sh: nim at the RunQuota
-# lease's width (CT_SIBLING_NIM_WIDTH), else unchanged.
+# CT_RQ_NIM_SHIM: written by codetracer's scripts/build-siblings.sh: nim at the
+# RunQuota lease's width (CT_SIBLING_NIM_WIDTH), else unchanged.
+# The next `nim` on PATH that is a regular executable file and not a copy of
+# this shim (a second copy elsewhere on PATH would otherwise hand the call back
+# and forth for ever); CT_RQ_NIM_SHIM_SEEN says a shim already ran, and a shim
+# started under it only forwards.
 self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 real=""
 IFS=: read -ra dirs <<<"$PATH"
 for d in "${dirs[@]}"; do
-	[ -n "$d" ] && [ -x "$d/nim" ] || continue
+	[ -n "$d" ] && [ -f "$d/nim" ] && [ -x "$d/nim" ] || continue
 	[ "$(cd "$d" 2>/dev/null && pwd -P)" = "$self_dir" ] && continue
+	grep -q '^# CT_RQ_NIM_SHIM:' "$d/nim" 2>/dev/null && continue
 	real="$d/nim"
 	break
 done
 [ -n "$real" ] || { echo "nim: command not found" >&2; exit 127; }
 w="${CT_SIBLING_NIM_WIDTH:-}"
+[ -n "${CT_RQ_NIM_SHIM_SEEN:-}" ] && w=""
+export CT_RQ_NIM_SHIM_SEEN=1
 case "${1:-}" in
 c | cc | cpp | objc | js | compile | compileToC | compileToCpp | compileToOC)
 	case "$w" in
@@ -641,10 +652,14 @@ c | cc | cpp | objc | js | compile | compileToC | compileToCpp | compileToOC)
 esac
 exec "$real" "$@"
 SHIM
-		chmod +x "$dir/nim" || return 1
-		RQ_NIM_SHIM_DIR="$dir"
+		rm -f "$tmp"
+		return 1
+	}
+	if ! chmod +x "$tmp" || ! mv -f "$tmp" "$dir/nim"; then
+		rm -f "$tmp"
+		return 1
 	fi
-	printf '%s\n' "$RQ_NIM_SHIM_DIR"
+	RQ_NIM_SHIM_DIR="$dir"
 }
 
 build_sibling() {
@@ -801,9 +816,10 @@ build_sibling() {
 	# through GOFLAGS; nim (nimble's tasks run `nim c` from PATH, which
 	# otherwise compiles with one C compiler per core) as `--parallelBuild`,
 	# through a `nim` shim placed first on PATH that runs the next `nim` on it
-	# (rq_nim_shim_dir); node-gyp under `npm install` as `--jobs`, through
-	# npm_config_jobs and JOBS.  Without RunQuota, or with RQ=, the command
-	# runs exactly as before.
+	# (rq_nim_shim_dir).  npm install's native modules build through node-gyp,
+	# whose make follows the jobserver as long as it is not given a --jobs
+	# (`make -jN` leaves jobserver mode), so it is left to the jobserver.
+	# Without RunQuota, or with RQ=, the command runs exactly as before.
 	#
 	# ONE LEASE PER BUILD. The sibling's own recipes may bridge their commands
 	# too (codetracer-native-backend's `{{rqj}} cargo build`), and they read RQ.
@@ -824,10 +840,10 @@ build_sibling() {
 	# the same `runquota` there; ci/test/build-siblings-runquota-test.sh
 	# checks the bound.  The stamp hashes `$cmd`, not this wrapper, so the
 	# wrapper does not invalidate existing sibling builds.
-	local shim_dir
-	shim_dir="$(rq_nim_shim_dir)" || shim_dir=""
+	local shim_dir=""
+	rq_nim_shim_dir && shim_dir="$RQ_NIM_SHIM_DIR"
 	# shellcheck disable=SC2016 # expanded in the sibling's shell
-	local width_env='if [ -n "${RUNQUOTA_RUN_WIDTH:-}" ]; then export GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=$RUNQUOTA_RUN_WIDTH" npm_config_jobs="$RUNQUOTA_RUN_WIDTH" JOBS="$RUNQUOTA_RUN_WIDTH"'
+	local width_env='if [ -n "${RUNQUOTA_RUN_WIDTH:-}" ]; then export GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=$RUNQUOTA_RUN_WIDTH"'
 	if [ -n "$shim_dir" ]; then
 		# shellcheck disable=SC2016 # expanded in the sibling's shell
 		width_env="$width_env"'; export CT_SIBLING_NIM_WIDTH="$RUNQUOTA_RUN_WIDTH" PATH='"$(printf '%q' "$shim_dir")"':"$PATH"'
@@ -1095,16 +1111,24 @@ sibling_entry \
 prepare_native_backend() {
 	ensure_submodules codetracer-native-backend libs/rr libs/delve
 }
-# Setup, outside the lease: `just ensure-ct-native-replay` first checks that
-# the backend's Nix dev shell evaluates (`nix develop ... --command true`),
-# which on a cold host realizes the whole LLVM/LLDB toolchain. Doing that here
-# leaves the recipe's own check a cache hit inside the lease.
+# Setup, before the build's lease: `just ensure-ct-native-replay` first checks
+# that the backend's Nix dev shell evaluates (`nix develop ... --command true`),
+# which on a cold host evaluates and realizes the whole LLVM/LLDB toolchain.
+# That is CPU work too, so it runs under a lease of its own (the bridge's
+# `run`), one after the other with the build's, leaving the recipe's check a
+# cache hit inside the build's lease.  It runs in codetracer's environment
+# through `repro exec`, as the recipe does, so it is the same `nix`.  Where no
+# lease is possible (no RunQuota with the `run` verb, as in CI) it is skipped:
+# the recipe's own check does the work there, once.
 # shellcheck disable=SC2329 # invoked indirectly, as the entry's setup step
 setup_native_backend_shell() {
-	local dir="$1"
-	command -v nix >/dev/null 2>&1 && [ -f "$dir/flake.nix" ] || return 0
-	(cd "$dir" && { nix develop '.?submodules=1' --command true >/dev/null 2>&1 ||
-		nix develop '.' --command true >/dev/null 2>&1; })
+	local dir="$1" bridge="$CT_ROOT/scripts/runquota-bridge.sh"
+	[ -f "$dir/flake.nix" ] || return 0
+	env -u RQ "$bridge" active run || return 0
+	# shellcheck disable=SC2016 # expanded by the shell repro exec starts
+	repro exec "$CT_ROOT" -- env -u RQ "$bridge" run --stats-key build-siblings/native-backend-shell -- \
+		bash -c 'command -v nix >/dev/null 2>&1 || exit 0; cd "$1" && { nix develop ".?submodules=1" --command true >/dev/null 2>&1 || nix develop . --command true >/dev/null 2>&1; }' \
+		setup "$dir"
 }
 native_backend_cmd="CT_CODETRACER_NATIVE_BACKEND_SIBLING=\"\$PWD\" just --justfile '$CT_ROOT/justfile' --working-directory '$CT_ROOT' ensure-ct-native-replay"
 sibling_entry \
