@@ -201,10 +201,13 @@ const target = rows.nth(2);
 const box = await target.boundingBox();
 check('the target row has a real hit-testable box', !!box && box.width > 0 && box.height > 0, JSON.stringify(box));
 
+// Only what the click asks counts: the story's store makes its own requests
+// while it is built (its call trace section), before any click.
+const sentAtMount = (await sentCommands()).length;
 await target.click(); // centre of the element, with a real hit test
 await page.waitForTimeout(300);
 
-const sent = await sentCommands();
+const sent = (await sentCommands()).slice(sentAtMount);
 check('exactly one backend request resulted from the click', sent.length === 1, JSON.stringify(sent));
 if (sent.length === 1) {
   check('the click asked for a source-line jump', sent[0].command === 'ct/source-line-jump', `got ${sent[0].command}`);
