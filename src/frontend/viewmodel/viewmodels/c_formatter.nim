@@ -46,6 +46,229 @@ func isCIdentStart(c: char): bool =
 func isCIdentChar(c: char): bool =
   c in {'a'..'z', 'A'..'Z', '0'..'9', '_'}
 
+func isAsciiAlpha(c: char): bool =
+  c in {'a'..'z', 'A'..'Z'}
+
+func isAsciiAlnum(c: char): bool =
+  c in {'a'..'z', 'A'..'Z', '0'..'9'}
+
+func allDigits(s: string): bool =
+  if s.len == 0:
+    return false
+  for c in s:
+    if c notin {'0'..'9'}:
+      return false
+  true
+
+func isNimTypeHash(s: string): bool =
+  ## Nim C codegen appends an alphanumeric type hash after `__` (typically
+  ## 20+ base58/alnum chars, or shorter hashes in unit fixtures).
+  if s.len < 4:
+    return false
+  for c in s:
+    if not isAsciiAlnum(c):
+      return false
+  true
+
+func cleanNimTypeName(raw: string): string =
+  ## Strip Nim's `colonObjectType_` ref-object suffix and trailing `_` from a
+  ## generated type base name (`NodecolonObjectType_` -> `Node`).
+  var s = raw.replace("colonObjectType_", "")
+  if "colonObjectType" in s:
+    s = s.replace("colonObjectType", "")
+  while s.len > 0 and s[^1] == '_':
+    s.setLen(s.len - 1)
+  if s.len > 0 and isCIdentStart(s[0]):
+    s
+  else:
+    ""
+
+func demangleNimOperatorName(base: string): string =
+  ## Map Nim compiler mangled operator/anonymous base names to crisp, valid
+  ## C-like identifiers so C syntax highlighting continues to tokenize them
+  ## cleanly.
+  case base
+  of "X5BX5D": "index"
+  of "X5BX5Deq": "indexAssign"
+  of "X7BX7D": "braceIndex"
+  of "X7BX7Deq": "braceIndexAssign"
+  of "eqeq": "eq"
+  of "colonanonymous": "anonymous"
+  else: base
+
+func demangleNimCIdentifier*(ident: string): string =
+  ## Display-only demangling for a single Nim-generated C identifier token.
+  ## Conservative by design: never touches C/POSIX reserved identifiers
+  ## (`__LINE__`, `__builtin_*`), Nim runtime macros/types (`NIM_*`, `N_*`,
+  ## `NI`, `NimStringV2`, `nimAddInt`), constant/RTTI tables (`TM__*`,
+  ## `NTIv2__*`), or trace-bookkeeping calls (`nimln_`, `nimlf_`, `nimfr_`,
+  ## `popFrame`).
+  if ident.len == 0 or ident[0] == '_':
+    return ident
+  for protected in ["TM__", "NTIv2__", "NTI__", "Dl_", "NIM_", "N_"]:
+    if ident.startsWith(protected):
+      return ident
+
+  # 1. Nim compiler temporaries: `colontmpD_` / `colontmpD__2` -> `tmp` / `tmp2`.
+  if ident == "colontmpD_" or ident == "colontmp_":
+    return "tmp"
+  for tmpPrefix in ["colontmpD__", "colontmp__"]:
+    if ident.startsWith(tmpPrefix):
+      let digits = ident[tmpPrefix.len .. ^1]
+      if allDigits(digits):
+        return "tmp" & digits
+
+  # 2. Nim generated struct/enum/container types (`ty*__<hash>`).
+  if ident.startsWith("tySequence__"):
+    let rest = ident["tySequence__".len .. ^1]
+    if rest.endsWith("_Content"):
+      let h = rest[0 ..< rest.len - "_Content".len]
+      if isNimTypeHash(h):
+        return "seq_Content"
+    elif isNimTypeHash(rest):
+      return "seq"
+
+  for entry in [
+    ("tyTuple__", "tuple"),
+    ("tyRef__", "ref"),
+    ("tyPtr__", "ptr"),
+    ("tyProc__", "proc"),
+    ("tyArray__", "array"),
+    ("tyOpenArray__", "openArray"),
+    ("tyUncheckedArray__", "UncheckedArray"),
+    ("tyRange__", "range"),
+  ]:
+    if ident.startsWith(entry[0]):
+      let h = ident[entry[0].len .. ^1]
+      if isNimTypeHash(h):
+        return entry[1]
+
+  if ident.startsWith("tySet_"):
+    var rest = ident["tySet_".len .. ^1]
+    for sub in ["tyEnum_", "tyObject_", "tyRange_"]:
+      if rest.startsWith(sub):
+        rest = rest[sub.len .. ^1]
+        break
+    let sep = rest.rfind("__")
+    if sep > 0 and isNimTypeHash(rest[sep + 2 .. ^1]):
+      let clean = cleanNimTypeName(rest[0 ..< sep])
+      if clean.len > 0:
+        return "set_" & clean
+
+  for tyPrefix in ["tyObject_", "tyEnum_", "tyDistinct_",
+                   "tyGenericInst_", "tyGenericBody_"]:
+    if ident.startsWith(tyPrefix):
+      let rest = ident[tyPrefix.len .. ^1]
+      let sep = rest.rfind("__")
+      if sep > 0 and isNimTypeHash(rest[sep + 2 .. ^1]):
+        let clean = cleanNimTypeName(rest[0 ..< sep])
+        if clean.len > 0:
+          return clean
+
+  # 3. Module/uniqueness suffixes on procs & globals:
+  #    `<name>__<modulePath>_u<digits>` (Nim 2.x) or `<name>__<modulePath>_<digits>`,
+  #    including `___` when Nim appended a trailing `_` to hooks/operators
+  #    (`eqdestroy___system_u2597`, `X5BX5D___mod_u12`, `dollar___pureZjson_u20`).
+  let dbl = ident.rfind("__")
+  if dbl > 0 and dbl + 2 < ident.len:
+    let suffix = ident[dbl + 2 .. ^1]
+    let uPos = suffix.rfind('_')
+    if uPos > 0 and uPos + 1 < suffix.len:
+      let modPart = suffix[0 ..< uPos]
+      let numPart = suffix[uPos + 1 .. ^1]
+      let validNum =
+        (numPart.len >= 2 and numPart[0] == 'u' and allDigits(numPart[1 .. ^1])) or
+        allDigits(numPart)
+      if validNum and isAsciiAlpha(modPart[0]):
+        var base = ident[0 ..< dbl]
+        if base.endsWith("_"):
+          base.setLen(base.len - 1)
+        if base.len > 0 and isCIdentStart(base[0]):
+          return demangleNimOperatorName(base)
+
+  # 4. Nim 2.x parameter suffixes: `result_p0` / `n_p0` / `x_p1` -> `result` / `n` / `x`.
+  let pPos = ident.rfind("_p")
+  if pPos > 0 and pPos + 2 < ident.len:
+    let digits = ident[pPos + 2 .. ^1]
+    if allDigits(digits):
+      let base = ident[0 ..< pPos]
+      if base.len > 0 and isCIdentStart(base[0]):
+        return base
+
+  ident
+
+proc demangleNimCIdentifiers*(cLine: string): string =
+  ## Pure, deterministic, display-only pass that strips Nim C codegen mangling
+  ## from identifier tokens in `cLine` while leaving string literals, character
+  ## literals, `//` and `/* ... */` comments, numeric literals, and preprocessor
+  ## directives (`#include`, `#line`, `#define`, `#undef`, ...) untouched.
+  if cLine.len == 0:
+    return ""
+  var firstNonWs = 0
+  while firstNonWs < cLine.len and isHorizWs(cLine[firstNonWs]):
+    inc firstNonWs
+  if firstNonWs < cLine.len and cLine[firstNonWs] == '#':
+    return cLine
+
+  result = newStringOfCap(cLine.len)
+  var i = 0
+  let n = cLine.len
+  while i < n:
+    let ch = cLine[i]
+
+    # String or character literal: copy verbatim.
+    if ch in {'"', '\''}:
+      let quote = ch
+      let start = i
+      inc i
+      while i < n:
+        if cLine[i] == '\\' and i + 1 < n:
+          i += 2
+        elif cLine[i] == quote:
+          inc i
+          break
+        else:
+          inc i
+      result.add cLine[start ..< i]
+      continue
+
+    # `//` line comment: copy remainder verbatim.
+    if ch == '/' and i + 1 < n and cLine[i + 1] == '/':
+      result.add cLine[i .. ^1]
+      break
+
+    # `/* ... */` block comment: copy verbatim through `*/` (or EOL).
+    if ch == '/' and i + 1 < n and cLine[i + 1] == '*':
+      let closeAt = cLine.find("*/", i + 2)
+      if closeAt < 0:
+        result.add cLine[i .. ^1]
+        break
+      result.add cLine[i .. closeAt + 1]
+      i = closeAt + 2
+      continue
+
+    # Numeric literal (`0x1p0`, `123ULL`, etc.): copy verbatim so suffixes like
+    # hex exponents or `0x...` are never confused with identifiers.
+    if ch in {'0'..'9'}:
+      let start = i
+      inc i
+      while i < n and isCIdentChar(cLine[i]):
+        inc i
+      result.add cLine[start ..< i]
+      continue
+
+    # C identifier token: demangle safely.
+    if isCIdentStart(ch):
+      let start = i
+      inc i
+      while i < n and isCIdentChar(cLine[i]):
+        inc i
+      result.add demangleNimCIdentifier(cLine[start ..< i])
+      continue
+
+    result.add ch
+    inc i
+
 func isSingleIdentifier(s: string): bool =
   if s.len == 0 or not isCIdentStart(s[0]):
     return false
@@ -134,25 +357,36 @@ func isInlineAggregateBrace(line: string; openIdx: int; segStart: int): bool =
   afterAssignOrComma
 
 proc emitRow(res: var FormattedCResult; rawLine1, startCol, endCol: int;
-             indentLevel: int; rawSlice: string; forceBookkeeping = false) =
+             indentLevel: int; rawSlice: string; forceBookkeeping = false;
+             demangleNim = false) =
   let trimmed = rawSlice.strip()
-  let text = if trimmed.len == 0: ""
-             else: repeat(' ', max(0, indentLevel) * IndentSpaces) & trimmed
+  # Evaluate bookkeeping strictly on the raw unmangled statement so display-only
+  # demangling can never alter `isBookkeeping` or provenance spans.
+  let isBk = forceBookkeeping or isBookkeepingStatement(trimmed)
+  let display = if demangleNim and trimmed.len > 0:
+                  demangleNimCIdentifiers(trimmed)
+                else:
+                  trimmed
+  let text = if display.len == 0: ""
+             else: repeat(' ', max(0, indentLevel) * IndentSpaces) & display
   let span = FormattedCSpan(
     rawLine1: rawLine1,
     rawStartCol: startCol,
     rawEndCol: max(startCol, endCol),
-    isBookkeeping: forceBookkeeping or isBookkeepingStatement(trimmed))
+    isBookkeeping: isBk)
   let idx = res.rows.len
   res.rows.add FormattedCRow(text: text, span: span)
   res.formattedToRaw.add span
   if rawLine1 >= 1 and rawLine1 < res.rawToFormatted.len:
     res.rawToFormatted[rawLine1].add idx
 
-proc formatGeneratedC*(rawText: string): FormattedCResult =
+proc formatGeneratedC*(rawText: string; demangleNim = true): FormattedCResult =
   ## Format `rawText` (a generated `.nim.c` file) into clean 2-space-indented,
   ## single-statement-per-line rows while recording exact raw `(line, col)`
-  ## provenance in `formattedToRaw` and `rawToFormatted`.
+  ## provenance in `formattedToRaw` and `rawToFormatted`. When `demangleNim` is
+  ## true (default), applies the display-only `demangleNimCIdentifiers` pass to
+  ## emitted C code rows without altering raw provenance spans, bookkeeping
+  ## classification, strings, comments, or preprocessor directives.
   let split = rawText.splitLines()
   let rawCount = if split.len > 0 and split[^1].len == 0: split.len - 1
                  else: split.len
@@ -179,11 +413,11 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
       let closeAt = line.find("*/")
       if closeAt < 0:
         emitRow(result, rawLine1, firstNonWs, line.len, braceDepth,
-                line[firstNonWs .. ^1])
+                line[firstNonWs .. ^1], demangleNim = false)
         continue
       let afterComment = skipWs(line, closeAt + 2)
       emitRow(result, rawLine1, firstNonWs, closeAt + 2, braceDepth,
-              line[firstNonWs .. closeAt + 1])
+              line[firstNonWs .. closeAt + 1], demangleNim = false)
       inBlockComment = false
       if afterComment >= line.len:
         continue
@@ -193,14 +427,15 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
     if inMacroContinuation:
       prevBlank = false
       emitRow(result, rawLine1, firstNonWs, line.len, 1,
-              line[firstNonWs .. ^1], forceBookkeeping = false)
+              line[firstNonWs .. ^1], forceBookkeeping = false,
+              demangleNim = false)
       inMacroContinuation = endsWithBackslashContinuation(line)
       continue
 
     # 3. Blank raw line (collapse consecutive blanks inside `{...}` to one).
     if firstNonWs >= line.len:
       if not (prevBlank and braceDepth > 0):
-        emitRow(result, rawLine1, 0, 0, 0, "")
+        emitRow(result, rawLine1, 0, 0, 0, "", demangleNim = false)
       prevBlank = true
       continue
 
@@ -209,7 +444,8 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
     # 4. Preprocessor directive (`#define`, `#include`, `#line`, `#undef`, ...).
     if line[firstNonWs] == '#':
       let slice = line[firstNonWs .. ^1]
-      emitRow(result, rawLine1, firstNonWs, line.len, 0, slice)
+      emitRow(result, rawLine1, firstNonWs, line.len, 0, slice,
+              demangleNim = false)
       inMacroContinuation = endsWithBackslashContinuation(line)
       continue
 
@@ -290,7 +526,8 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
               # Keep Nim's `LA3_: ;` empty label statement together on one row.
               endCol = afterColon + 1
             emitRow(result, rawLine1, segStart, endCol,
-                    max(0, braceDepth - 1), line[segStart ..< endCol])
+                    max(0, braceDepth - 1), line[segStart ..< endCol],
+                    demangleNim = demangleNim)
             i = skipWs(line, endCol)
             segStart = i
             continue
@@ -299,7 +536,7 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
         if ch == ';':
           let endCol = i + 1
           emitRow(result, rawLine1, segStart, endCol, braceDepth,
-                  line[segStart ..< endCol])
+                  line[segStart ..< endCol], demangleNim = demangleNim)
           i = skipWs(line, endCol)
           segStart = i
           ternaryDepth = 0
@@ -326,7 +563,7 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
             continue
           let endCol = i + 1
           emitRow(result, rawLine1, segStart, endCol, braceDepth,
-                  line[segStart ..< endCol])
+                  line[segStart ..< endCol], demangleNim = demangleNim)
           inc braceDepth
           i = skipWs(line, endCol)
           segStart = i
@@ -338,7 +575,7 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
           if i > segStart and line[segStart ..< i].strip().len > 0:
             let preEnd = trimRightCol(line, segStart, i)
             emitRow(result, rawLine1, segStart, preEnd, braceDepth,
-                    line[segStart ..< preEnd])
+                    line[segStart ..< preEnd], demangleNim = demangleNim)
           braceDepth = max(0, braceDepth - 1)
           var endCol = i + 1
           let afterBrace = skipWs(line, endCol)
@@ -346,7 +583,7 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
             # Keep `};` and `},` intact on one row.
             endCol = afterBrace + 1
             emitRow(result, rawLine1, i, endCol, braceDepth,
-                    line[i ..< endCol])
+                    line[i ..< endCol], demangleNim = false)
             i = skipWs(line, endCol)
             segStart = i
             ternaryDepth = 0
@@ -359,7 +596,8 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
             segStart = i
             inc i
             continue
-          emitRow(result, rawLine1, i, endCol, braceDepth, "}")
+          emitRow(result, rawLine1, i, endCol, braceDepth, "}",
+                  demangleNim = false)
           i = afterBrace
           segStart = i
           ternaryDepth = 0
@@ -371,7 +609,7 @@ proc formatGeneratedC*(rawText: string): FormattedCResult =
       let tailEnd = trimRightCol(line, segStart, line.len)
       if tailEnd > segStart:
         emitRow(result, rawLine1, segStart, tailEnd, braceDepth,
-                line[segStart ..< tailEnd])
+                line[segStart ..< tailEnd], demangleNim = demangleNim)
 
 proc primaryFormattedRow*(f: FormattedCResult; rawLine1: int): int =
   ## Primary 0-based formatted row for 1-based `rawLine1`:

@@ -37,6 +37,7 @@ suite "editor chrome configuration parsing":
     check s.gutter.highlightActiveLineNumber
     check s.statusBar.visible
     check not s.statusBar.compact
+    check s.lowLevel.demangleNimIdentifiers
 
   test "shipped default_config.yaml parses cleanly and matches defaults":
     const shipped = staticRead("../../../../config/default_config.yaml")
@@ -77,6 +78,8 @@ editor:
     showLineEndings: false
     showWordWrap: false
     showKeymapMode: false
+  lowLevel:
+    demangleNimIdentifiers: false
 build:
   autoReveal: true
 """
@@ -106,6 +109,7 @@ build:
     check not s.statusBar.showLineEndings
     check not s.statusBar.showWordWrap
     check not s.statusBar.showKeymapMode
+    check not s.lowLevel.demangleNimIdentifiers
 
   test "dotted keys under editor and lane aliases are accepted":
     let yaml = """
@@ -114,6 +118,7 @@ editor:
   scrollbar.overviewRuler.lanes: two-lane
   gutter.showFoldControls: never
   statusBar.compact: true
+  lowLevel.demangleNimIdentifiers: false
 """
     let (s, probs) = editorChromeSettingsOfConfigText(yaml)
     check probs.len == 0
@@ -121,6 +126,7 @@ editor:
     check s.scrollbar.overviewRuler.lanes == 2
     check s.gutter.showFoldControls == fcmNever
     check s.statusBar.compact
+    check not s.lowLevel.demangleNimIdentifiers
 
   test "invalid values are reported by name and leave defaults intact":
     let yaml = """
@@ -134,15 +140,18 @@ editor:
     showFoldControls: sometimes
   statusBar:
     compact: huge
+  lowLevel:
+    demangleNimIdentifiers: sometimes
 """
     let (s, probs) = editorChromeSettingsOfConfigText(yaml)
     check s == DefaultEditorChromeSettings
-    check probs.len == 5
+    check probs.len == 6
     check "blinking" in probs[0]
     check "9" in probs[1]
     check "maybe" in probs[2]
     check "sometimes" in probs[3]
     check "huge" in probs[4]
+    check "demangleNimIdentifiers" in probs[5]
 
 suite "overview ruler lane assignment & proportional projection":
   test "3-lane assignment separates git, debug/search, and diagnostics/cursor":

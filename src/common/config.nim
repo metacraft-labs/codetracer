@@ -93,6 +93,12 @@ type
     showWordWrap* {.defaultVal: true.}: bool
     showKeymapMode* {.defaultVal: true.}: bool
 
+  EditorLowLevelConfigObj* = object
+    ## Low-level and generated-code listing display options.
+    demangleNimIdentifiers* {.defaultVal: true.}: bool
+      ## Strip Nim compiler C-codegen mangling during display-only formatting
+      ## of generated `.nim.c` listings without altering raw source mappings.
+
   EditorConfigObj* = object
     ## The `editor:` block: soft word wrap, scrollbar overview ruler, gutter,
     ## and status bar preferences. Every field carries a default so older config
@@ -135,6 +141,9 @@ type
       showWordWrap: true,
       showKeymapMode: true
     ).}: EditorStatusBarConfigObj
+    lowLevel* {.defaultVal: EditorLowLevelConfigObj(
+      demangleNimIdentifiers: true
+    ).}: EditorLowLevelConfigObj
 
   AgentHarborConfigObj* = object
     ## The `agentHarbor:` block (codetracer-pm
@@ -221,6 +230,9 @@ type
         showLanguage: true, showEncoding: true,
         showIndentation: true, showLineEndings: true,
         showWordWrap: true, showKeymapMode: true
+      ),
+      lowLevel: EditorLowLevelConfigObj(
+        demangleNimIdentifiers: true
       )
     ).}:                                                  EditorConfigObj
 

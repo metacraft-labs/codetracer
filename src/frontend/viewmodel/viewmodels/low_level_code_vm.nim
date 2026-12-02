@@ -153,6 +153,9 @@ type
       ## compiler circuit/IR opcodes.
     formatC*: Signal[bool]
       ## Whether generated C (`nim.c`) is auto-formatted (defaults to `true`).
+    demangleNimIdentifiers*: Signal[bool]
+      ## Whether display-only Nim C-identifier demangling runs during C
+      ## formatting (`editor.lowLevel.demangleNimIdentifiers`, defaults to `true`).
     cSourcePath*: Signal[string]
       ## Path of the generated `.nim.c` file currently shown, "" otherwise.
     rawLineByRow*: Signal[seq[int]]
@@ -317,6 +320,12 @@ proc setFormatC*(vm: LowLevelCodeVM; enabled: bool) =
   ## Enable or disable automatic C formatting for generated C listings.
   if vm.formatC.val != enabled:
     vm.formatC.val = enabled
+
+proc setDemangleNimIdentifiers*(vm: LowLevelCodeVM; enabled: bool) =
+  ## Enable or disable display-only Nim C-identifier demangling during
+  ## generated C formatting.
+  if vm.demangleNimIdentifiers.val != enabled:
+    vm.demangleNimIdentifiers.val = enabled
 
 proc setGeneratedCMapping*(vm: LowLevelCodeVM; cPath: string;
                            rawLineByRow: seq[int];
@@ -1177,6 +1186,7 @@ proc createLowLevelCodeVM*(store: ReplayDataStore): LowLevelCodeVM =
     let syncSettings = createSignal(DefaultSyncSettings)
     let listingKind = createSignal(llkDisassembly)
     let formatC = createSignal(true)
+    let demangleNimIdentifiers = createSignal(true)
     let cSourcePath = createSignal("")
     let rawLineByRow = createSignal(newSeq[int]())
     let bookkeepingByRow = createSignal(newSeq[bool]())
@@ -1213,6 +1223,7 @@ proc createLowLevelCodeVM*(store: ReplayDataStore): LowLevelCodeVM =
       syncSettings: syncSettings,
       listingKind: listingKind,
       formatC: formatC,
+      demangleNimIdentifiers: demangleNimIdentifiers,
       cSourcePath: cSourcePath,
       rawLineByRow: rawLineByRow,
       bookkeepingByRow: bookkeepingByRow,

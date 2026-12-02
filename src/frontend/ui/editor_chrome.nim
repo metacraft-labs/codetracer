@@ -68,6 +68,11 @@ proc chromeSettingsOfConfig*(config: Config): tuple[
                   "showEncoding", "showIndentation", "showLineEndings",
                   "showWordWrap", "showKeymapMode"], result.problems)
 
+  let lowLevelObj = readSub(editorBlock, cstring"lowLevel")
+  if not isNilOrUndef(lowLevelObj):
+    applySection(result.settings, lowLevelObj, "lowLevel.",
+                 ["demangleNimIdentifiers"], result.problems)
+
   # Also accept dotted overrides directly under `editor:`.
   for dotted in [
     "scrollbar.visibility",
@@ -93,7 +98,8 @@ proc chromeSettingsOfConfig*(config: Config): tuple[
     "statusBar.showIndentation",
     "statusBar.showLineEndings",
     "statusBar.showWordWrap",
-    "statusBar.showKeymapMode"
+    "statusBar.showKeymapMode",
+    "lowLevel.demangleNimIdentifiers"
   ]:
     let v = readSub(editorBlock, cstring(dotted))
     if not isNilOrUndef(v):
@@ -101,6 +107,9 @@ proc chromeSettingsOfConfig*(config: Config): tuple[
 
 proc statusBarSettingsOfConfig*(config: Config): StatusBarConfig =
   chromeSettingsOfConfig(config).settings.statusBar
+
+proc demangleNimIdentifiersOfConfig*(config: Config): bool =
+  chromeSettingsOfConfig(config).settings.lowLevel.demangleNimIdentifiers
 
 proc chromeOptionsJs*(settings: EditorChromeSettings): JsObject =
   ## Encode `settings` into the options payload accepted by `SharedEditor` and

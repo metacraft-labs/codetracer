@@ -81,10 +81,14 @@ type
     showWordWrap*: bool
     showKeymapMode*: bool
 
+  LowLevelEditorConfig* = object
+    demangleNimIdentifiers*: bool
+
   EditorChromeSettings* = object
     scrollbar*: ScrollbarConfig
     gutter*: GutterConfig
     statusBar*: StatusBarConfig
+    lowLevel*: LowLevelEditorConfig
 
   OverviewMarkerKind* = enum
     omError = "error"
@@ -163,10 +167,15 @@ const
     showKeymapMode: true
   )
 
+  DefaultLowLevelEditorConfig* = LowLevelEditorConfig(
+    demangleNimIdentifiers: true
+  )
+
   DefaultEditorChromeSettings* = EditorChromeSettings(
     scrollbar: DefaultScrollbarConfig,
     gutter: DefaultGutterConfig,
-    statusBar: DefaultStatusBarConfig
+    statusBar: DefaultStatusBarConfig,
+    lowLevel: DefaultLowLevelEditorConfig
   )
 
 # ---------------------------------------------------------------------------
@@ -349,6 +358,11 @@ proc applyChromeEntry*(s: var EditorChromeSettings; pathKey, value: string;
     let (ok, v) = parseBoolSetting(value)
     if ok: s.statusBar.showKeymapMode = v
     else: problems.add "editor.statusBar.showKeymapMode is true or false, not '" &
+                       value & "'"
+  of "lowLevel.demangleNimIdentifiers":
+    let (ok, v) = parseBoolSetting(value)
+    if ok: s.lowLevel.demangleNimIdentifiers = v
+    else: problems.add "editor.lowLevel.demangleNimIdentifiers is true or false, not '" &
                        value & "'"
   else:
     discard

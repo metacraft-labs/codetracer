@@ -124,6 +124,8 @@ editor:
     showLineEndings: true
     showWordWrap: true
     showKeymapMode: true
+  lowLevel:
+    demangleNimIdentifiers: true
 
 # # you can use KEY+OTHER
 # # use PageUp, PageDown, CTRL, ALT, SHIFT
