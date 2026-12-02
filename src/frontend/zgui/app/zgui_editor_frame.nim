@@ -1,0 +1,167 @@
+## zgui/app/zgui_editor_frame.nim — the zgui app's source editor, drawn as the
+## desktop's shared editor draws it.
+##
+## The desktop's replay editor holds the whole file (Electron's editor is the
+## reference where front ends disagree, Viewport-Driven-Loading VDL-AREQ2), and
+## the shared editor draws a viewport of it as Monaco's DOM
+## (`view_vocabulary/editor_frame_view`). This module does the same over zgui:
+##
+##   * the DOCUMENT is the whole file the source service fetched (the provider's
+##     `fileLines`), read-only, as the desktop's replay tab is;
+##   * the FRAME is `editor_frame_model.frameOf`, the derivation the desktop's
+##     shared editor and the zgui story host use;
+##   * the REPLAY FACTS (the execution line, the gutter marks, the flow's line
+##     classes) are the editor surface's rows turned into the desktop's
+##     decorations (`editor_replay_classes.replayRowRequests`);
+##   * the GUTTER is the app's (`monaco_appearance.editorGutterLineMarkup`),
+##     with the execution arrow on the stopped line.
+##
+## What stays the host's, as on the desktop: the editor's size, the font's
+## cell width (measured in the skeleton's own measuring span), the scroll
+## position and where a press lands.
+##
+## Run-test slots and the diff gutter classes are not drawn: the zgui app has
+## no test runner or review data to put in them.
+
+import std/[strutils, tables]
+
+import isonim_zgui/[bindings, renderer]
+
+import ../../lib/monaco_appearance
+import ../../view_vocabulary/[editor_frame_model, editor_replay_classes]
+import ../../viewmodel/editing_core
+import ../../viewmodel/editor/[document_version, selection]
+from ../../viewmodel/viewmodels/diff_document import editorLanguageForPath
+import ../../../common/view_vocabulary/editor_rows
+
+type
+  ZguiEditorFrame* = ref object
+    renderer*: ZguiRenderer
+    layers*: EditorLayers[ZguiNode]
+    model*: EditorFrameModel
+    nodes*: EditorFrameNodes[ZguiNode]
+    last*: FrameResult
+    path*: string
+    text*: string
+    executionLine*: int
+      ## The line the surface's rows put the execution pointer on (0: none).
+    factIds: seq[string]
+    dark: bool
+    charWidth*: float
+      ## The code font's cell, measured; 0 until measured.
+
+const FallbackCellEm = 0.6
+  ## The shared editor's cell width, in ems, until it has measured its font.
+
+proc lineHeightPx*(): int =
+  defaultLineHeight(DefaultEditorFontSize, mac = defined(macosx))
+
+proc newZguiEditorFrame*(r: ZguiRenderer; host: ZguiNode; dark: bool): ZguiEditorFrame =
+  ## The editor's skeleton, in `host`, as the shared editor builds it.
+  result = ZguiEditorFrame(renderer: r, dark: dark)
+  result.layers = buildEditorSkeleton[ZguiRenderer, ZguiNode](r, EditorSkeletonSpec(
+    languageId: "", path: "", darkTheme: dark, fontSize: DefaultEditorFontSize,
+    lineHeight: lineHeightPx(), fontFamily: massagedFontFamily(CodeFontFamily)))
+  r.appendChild(host, result.layers.root)
+
+proc measureCell*(f: ZguiEditorFrame): float =
+  ## The font's cell width, measured as the shared editor measures it: 100
+  ## cells of `x` in the skeleton's measuring span.
+  let r = f.renderer
+  r.setTextContent(f.layers.measureSpan, repeat('x', 100))
+  let box = borderBox(f.layers.measureSpan)
+  r.setTextContent(f.layers.measureSpan, "")
+  if box.ok and box.w > 0: f.charWidth = float(box.w) / 100.0
+  if f.charWidth > 0: f.charWidth else: FallbackCellEm * float(DefaultEditorFontSize)
+
+proc showFile*(f: ZguiEditorFrame; path, text: string) =
+  ## Show `text` as `path`'s whole document; the same text again keeps the
+  ## model (its token cache and line index).
+  if not f.model.isNil and path == f.path and text == f.text: return
+  f.path = path
+  f.text = text
+  var doc = initEditingDocument(path, text)
+  doc.setReadOnly(true)
+  let exec = proc(line1: int): tuple[label: string; markup: bool] =
+    (editorGutterLineMarkup($line1, executionLine = line1 == f.executionLine), true)
+  f.model = newEditorFrameModel(doc, editorLexerFor(path, editorLanguageForPath(path, "")),
+    FrameOptions(lineHeight: lineHeightPx(), glyphPx: GlyphMarginPx,
+      decoPx: LineDecorationsPx, foldPx: FoldingPx,
+      lineNumbersMinChars: max(4, len($(text.count('\n') + 1)) + 2),
+      highlightCurrentLine: true, darkTheme: f.dark, numberLabel: exec),
+    if f.charWidth > 0: f.charWidth else: FallbackCellEm * float(DefaultEditorFontSize))
+  f.factIds = @[]
+
+proc showFacts*(f: ZguiEditorFrame; rows: openArray[EditorRow]) =
+  ## The replay's facts the surface's rows carry, as the desktop's decorations,
+  ## replacing the ones shown before.
+  if f.model.isNil: return
+  f.executionLine = 0
+  for row in rows:
+    if row.pointer == eptExecution: f.executionLine = row.line
+  f.model.ensureIndex()
+  let reqs = replayRowRequests(rows, f.model.index, f.model.doc.state.doc)
+  f.factIds = f.model.decos.deltaDecorations(f.factIds, reqs)
+
+proc setCaret*(f: ZguiEditorFrame; line, column: int) =
+  ## The caret at `line`:`column` (1-based; line 0 leaves it where it is).
+  if f.model.isNil or line <= 0: return
+  f.model.doc.moveCaretTo(line, max(1, column))
+
+proc revealLine*(f: ZguiEditorFrame; line1, height: int) =
+  ## Scroll so `line1` is in the centre, as the desktop reveals the stopped
+  ## line (`revealLineInCenter`, no scrolling past the last line).
+  if f.model.isNil or line1 <= 0: return
+  let lh = lineHeightPx()
+  let content = f.model.layout.contentHeight
+  f.model.scrollTop = clamp(f.model.layout.topOfLine(line1) - (height - lh) div 2,
+                            0, max(0, content - height))
+
+proc draw*(f: ZguiEditorFrame; width, height: int) =
+  ## The frame for the editor's size: the first write, then the caret and the
+  ## scrollbar.
+  if f.model.isNil: return
+  let r = f.renderer
+  f.model.charWidth = f.measureCell()
+  f.model.width = width
+  f.model.height = height
+  f.last = frameOf(f.model)
+  f.nodes = renderEditorFrame[ZguiRenderer, ZguiNode](r, f.layers, f.last.frame)
+  let g = f.last.frame.geometry
+  let line1 = f.model.doc.caretLine()
+  let col = f.model.doc.caretViewColumn()
+  renderEditorCarets[ZguiRenderer, ZguiNode](r, f.layers, [EditorCaret(line1: line1,
+    x: float(col - 1) * f.model.charWidth, top: f.model.layout.topOfLine(line1),
+    primary: true)], g.lineHeight)
+  renderEditorScroll[ZguiRenderer, ZguiNode](r, f.layers, g.contentHeight, height, g.scrollTop)
+
+proc drawnLines*(f: ZguiEditorFrame): seq[int] =
+  ## The 1-based lines the last frame drew.
+  f.last.visible
+
+proc lineElementsOf*(f: ZguiEditorFrame; line1: int): seq[ZguiNode] =
+  ## The `.view-line`s the last frame drew for `line1` (one per display row).
+  for i, l in f.last.frame.lines:
+    if l.line1 == line1 and i < f.nodes.lineElements.len:
+      return f.nodes.lineElements[i]
+
+proc positionAt*(f: ZguiEditorFrame; x, y: float): tuple[line, column: int] =
+  ## The line and column under a point, read off the spans the frame drew:
+  ## the line whose row box holds `y`, the column from the span under `x`
+  ## (its first column plus the cells into it). Line 0: no line there.
+  for i, l in f.last.frame.lines:
+    if i >= f.nodes.lineElements.len: break
+    for row in f.nodes.lineElements[i]:
+      let b = borderBox(row)
+      if not b.ok or y < float(b.y) or y >= float(b.y + b.h): continue
+      var column = 1
+      for k, sp in l.spans:
+        if sp.kind != skText or k >= f.nodes.spanElements[i].len: continue
+        let sb = borderBox(f.nodes.spanElements[i][k])
+        if not sb.ok: continue
+        if x >= float(sb.x) and x < float(sb.x + sb.w) and sp.text.len > 0:
+          let cell = float(sb.w) / float(sp.text.len)
+          return (l.line1, sp.fromCol + int((x - float(sb.x)) / cell) + 1)
+        if x >= float(sb.x + sb.w): column = sp.fromCol + sp.text.len + 1
+      return (l.line1, column)
+  (0, 0)
