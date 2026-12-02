@@ -4651,6 +4651,18 @@ proc onWelcomeScreen(
   # never appear while the welcome screen is the only view (issue #884).
   if data.ui.menu.isNil:
     discard data.makeMenuComponent()
+  # THE NAVIGATION MENU'S MODEL, which the component above draws from. The
+  # menu shell shows the navigation menu (the logo and its folders) only for a
+  # non-nil `menuNode` (`ui/menu.buildMenuShellModel`, `showNavigation`), and
+  # every other entry sets one: a trace (`onTraceLoaded`), Edit mode
+  # (`onNoTrace`), the shell (`onStartShellUi`). Without it the launch screen
+  # drew the window buttons and no navigation menu, where the "+" welcome tab
+  # of a window that had opened a trace draws both
+  # (`GUI/Welcome-And-Sessions/Welcome-Screen.md` § "The caption bar over a
+  # welcome screen"; issue #884). A "+" tab opened from here inherits it
+  # (`session_switch.createNewSession`). On macOS this is also what hands the
+  # program menu to the OS menu bar (`webTechMenu` -> `registerMenu`).
+  data.ui.menuNode = data.webTechMenu(cstring"CodeTracer")
 
   data.ui.initEventReceived = true
   data.tryInitLayout()

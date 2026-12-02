@@ -15,6 +15,9 @@
 ##   welcome surface and shared chrome are mounted.
 ## - initLayout installs shared chrome renderers before taking the welcome
 ##   screen early return.
+## - the welcome screen a LAUNCH opens on (``ui_js.onWelcomeScreen``) makes the
+##   menu component and the navigation menu's model before its first layout,
+##   as the "+" tab's ``createNewSession`` does (issue #884).
 ## - switchSession fills the debug toolbar's host for the target tab, and the
 ##   toolbar's replay routes read the tab on screen when they are dispatched
 ##   rather than capturing one. That the routes then really reach the tab on
@@ -249,6 +252,65 @@ when defined(js):
       check not layoutContainsContentId(sanitized, ContentEditorView)
       check stackActiveItemIndexInRange(sanitized)
 else:
+  proc nimCodeOnly(source: string): string =
+    ## `source` with its Nim comments blanked out, line by line: from a `#`
+    ## that is not inside a string or character literal to the end of its line
+    ## (doc comments `##` included). The line breaks are kept, so offsets keep
+    ## their order.
+    ##
+    ## This is what makes a scan read CODE: a handler whose comment explains a
+    ## call keeps a comment-matching scan satisfied after the call is deleted
+    ## (Verification-Harness-Traps.md §4d). It is a scanner, not Nim's lexer:
+    ## it knows `"…"` with `\` escapes and `'x'` / `'\x'` literals, and not
+    ## raw or triple-quoted strings or `#[ … ]#` blocks — none of which the
+    ## handlers it is used on contain. A `#` inside such a literal would blank
+    ## the rest of its line, which can only remove code and so fail a case, not
+    ## pass one.
+    for line in source.splitLines(keepEol = true):
+      var inString = false
+      var i = 0
+      var cut = line.len
+      while i < line.len:
+        let c = line[i]
+        if inString:
+          if c == '\\':
+            inc i
+          elif c == '"':
+            inString = false
+        elif c == '"':
+          inString = true
+        elif c == '\'' and i + 2 < line.len and
+            (line[i + 2] == '\'' or (line[i + 1] == '\\' and i + 3 < line.len and
+                                     line[i + 3] == '\'')):
+          i += (if line[i + 1] == '\\': 3 else: 2)
+        elif c == '#':
+          cut = i
+          break
+        inc i
+      result.add line[0 ..< cut]
+      if cut < line.len and line.endsWith("\n"):
+        result.add "\n"
+
+  proc requiredIndex(source, needle: string): int =
+    ## The offset of `needle` in `source`, RAISING when it is absent.
+    ## `indexOfRequired` above reports a missing needle with a `check` inside a
+    ## plain proc, which sets unittest's global status and not the running
+    ## test's (Verification-Harness-Traps.md §29), and then returns -1, which
+    ## an ordering check `-1 < later` accepts. A raise fails the test that
+    ## called it.
+    result = source.find(needle)
+    if result < 0:
+      raise newException(ValueError, "required code not found: " & needle)
+
+  proc launchWelcomeHandlerCode(): string =
+    ## The code of `ui_js.onWelcomeScreen`, the renderer's handler for the
+    ## launch into a welcome screen (`CODETRACER::welcome-screen`), comments
+    ## removed. Bounded by the handler that follows it in the file, so it
+    ## RAISES if the handler moves or is renamed rather than reading the rest
+    ## of the module.
+    nimCodeOnly(sectionBetween(readFile(UiJsPath),
+      "proc onWelcomeScreen(", "proc onRecentItems("))
+
   suite "New Trace session chrome contract":
 
     test "createNewSession creates a welcome-screen session":
@@ -684,6 +746,45 @@ else:
 
       check sharedIndex < welcomeIndex
       check welcomeIndex < mountIndex
+
+    # ISSUE #884: THE WELCOME SCREEN A LAUNCH OPENS ON. `ui_js.onWelcomeScreen`
+    # (`CODETRACER::welcome-screen`, sent by `index/startup.nim` when nothing
+    # is to be opened) is the only route into a welcome screen that neither
+    # `createUIComponents` (`onInit`, `onNoTrace`) nor `createNewSession` (the
+    # "+" tab) runs before, so it has to make the caption bar's model itself.
+    # Its first `tryInitLayout` runs `ensureSharedRenderers` ONCE
+    # (`sharedRenderersInitialised`), and that renders the menu shell — the
+    # navigation menu, `#isonim-debug-controls`, `#debug`, the session tabs'
+    # host and (Linux, Windows) the window buttons — only
+    # `if not data.ui.menu.isNil`. Before codetracer 73c7a1b09 nothing made the
+    # menu component on this route: the launch screen showed the session tabs'
+    # "+" in a host `session_tabs.ensureSessionTabBarHost` made for itself, and
+    # no window buttons, until "+" ran `createNewSession`.
+    #
+    # What these two cases read is the handler's CODE, comments removed
+    # (`nimCodeOnly`), because the handler's own comment names both calls
+    # (Verification-Harness-Traps.md §4d). They are source contracts: they
+    # show that the handler makes the model before the first layout, not that
+    # Electron draws it. What is drawn is the menu shell view's
+    # (`views/isonim_views_test.nim`) and, on a desktop build, the scenario
+    # `session-chrome/new-tab-opens-welcome-under-intact-caption.yaml`'s.
+    test "the launch welcome screen creates the menu component before its first layout":
+      let code = launchWelcomeHandlerCode()
+      let menuIndex = requiredIndex(code, "discard data.makeMenuComponent()")
+      let layoutIndex = requiredIndex(code, "data.tryInitLayout()")
+      check menuIndex < layoutIndex
+
+    test "the launch welcome screen builds the navigation menu's model before its first layout":
+      # `menu.buildMenuShellModel`: `showNavigation` is false while
+      # `data.ui.menuNode` is nil, so a menu component alone draws the window
+      # buttons and no navigation menu (logo). Every other entry point sets
+      # `menuNode`; a "+" tab inherits it (`createNewSession`, the case
+      # "createNewSession inherits menu state for welcome tab chrome").
+      let code = launchWelcomeHandlerCode()
+      let menuNodeIndex =
+        requiredIndex(code, "data.ui.menuNode = data.webTechMenu(")
+      let layoutIndex = requiredIndex(code, "data.tryInitLayout()")
+      check menuNodeIndex < layoutIndex
 
     test "the desktop start-option arms and DesktopHandledStartOptions name the same keys":
       ## ISSUE #735 — THE HUMAN OBLIGATION M52 RECORDED, MADE STRUCTURAL.
