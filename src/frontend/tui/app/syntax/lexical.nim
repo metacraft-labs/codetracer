@@ -22,6 +22,7 @@ import std/[strutils]
 import ./token_class
 import ./monarch
 import ./json_tokens
+import ./asm_tokens
 import ../theme/editor_theme
 
 export token_class
@@ -68,6 +69,8 @@ type
     lxNim          ## CodeTracer's own Monarch definition, the desktop's Nim
                    ## colouring (the desktop's shared editor; no extension
                    ## selects it here — the terminal has the Nim grammar)
+    lxAsm          ## Assembly / disassembly (`ViewInstructions`, `.low-level-code`,
+                   ## `.asm` / `.s` files in the shared editor)
 
 const GrammarExtensions*: seq[(string, GrammarId)] = @[
   (".nim", giNim), (".nims", giNim), (".nimble", giNim),
@@ -229,11 +232,14 @@ func monacoLanguageOf*(lexer: LexerId): string =
   of lxMarkdown: "markdown"
   of lxIni: "ini"
   of lxNim: "nim"
+  of lxAsm: "assembly"
 
 proc initialContext*(lexer: LexerId): string =
   ## The tokenizer state a file starts in, as the opaque context string.
   if lexer == lxJson:
     encodeJsonState(JsonLineState())
+  elif lexer == lxAsm:
+    encodeAsmState(AsmLineState())
   elif lexer == lxNone:
     ""
   else:
@@ -251,6 +257,10 @@ proc monacoLineTokens*(lexer: LexerId; line: string;
     var s = if context.len == 0: JsonLineState() else: decodeJsonState(context)
     result = jsonTokenizeLine(line, s)
     context = encodeJsonState(s)
+  of lxAsm:
+    var s = if context.len == 0: AsmLineState() else: decodeAsmState(context)
+    result = asmTokenizeLine(line, s)
+    context = encodeAsmState(s)
   else:
     let lang = monarchLanguage(monacoLanguageOf(lexer))
     if lang.isNil:

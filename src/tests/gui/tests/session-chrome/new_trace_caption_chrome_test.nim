@@ -741,3 +741,17 @@ else:
         "proc getMonacoOfActiveEditor(data: Data): MonacoEditor =")
       check body.contains("data.makeEditorViewDetailed(path, ViewSource, tabInfo, location)")
       check not body.contains("data.openTab(path, ViewSource)")
+
+    test "caption-bar CodeTracer logo preserves uncropped contain mask and #F3F3F3 dark luminance":
+      let menuStyles = readFile("src/frontend/styles/components/menu_bar.styl")
+      let logoRule = sectionBetween(menuStyles,
+        "    #menu-logo-img",
+        "    #menu-root-name")
+      check logoRule.contains(
+        "background-color: by-mode(colors-grey-50, colors-ui-icon-primary-default)")
+      check logoRule.contains("center / contain no-repeat")
+      check not logoRule.contains("center / cover")
+
+      let logoSvg = readFile("src/public/resources/menu/ct_logo_dark.svg")
+      check logoSvg.contains("viewBox=\"0 0 20 21\"")
+      check logoSvg.contains("fill=\"#F3F3F3\"")

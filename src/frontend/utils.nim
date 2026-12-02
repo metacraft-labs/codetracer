@@ -1,5 +1,5 @@
 import
-  async, strutils, strformat, sequtils, algorithm, jsffi, jsconsole,
+  async, strutils, strformat, sequtils, algorithm, tables, jsffi, jsconsole,
   kdom, dom,
   types, lang,
   lib / [ logging, monaco_lib, monaco_appearance, jslib ],
@@ -7,6 +7,9 @@ import
 
 import viewmodel / viewmodels / editor_gutter_lanes
 from viewmodel / viewmodels / menu_vm import newMenuVM
+from viewmodel / viewmodels / c_formatter import FormattedCResult,
+  formatGeneratedC, primaryFormattedRow, rawLine1OfFormattedRow
+from viewmodel / viewmodels / nim_c_producer import isGeneratedNimC
 
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 
@@ -519,6 +522,32 @@ proc sourceRevisionSource*(self: EditorService; location: types.Location): cstri
   else:
     cstring""
 
+var formattedTargetSources* = initTable[string, FormattedCResult]()
+
+proc targetSourceFormattedLine*(cPath: cstring; rawCLine1: int): int =
+  ## Map a 1-based raw `.nim.c` line to its 1-based line in a formatted
+  ## `ViewTargetSource` editor tab.
+  if cPath.isNil or rawCLine1 <= 0:
+    return rawCLine1
+  let key = $cPath
+  if formattedTargetSources.hasKey(key):
+    let fRow = formattedTargetSources[key].primaryFormattedRow(rawCLine1)
+    if fRow >= 0:
+      return fRow + 1
+  rawCLine1
+
+proc targetSourceRawLine*(cPath: cstring; formattedLine1: int): int =
+  ## Map a 1-based line in a formatted `ViewTargetSource` editor tab back to
+  ## its 1-based raw `.nim.c` line.
+  if cPath.isNil or formattedLine1 <= 0:
+    return formattedLine1
+  let key = $cPath
+  if formattedTargetSources.hasKey(key):
+    let rLine = formattedTargetSources[key].rawLine1OfFormattedRow(formattedLine1 - 1)
+    if rLine > 0:
+      return rLine
+  formattedLine1
+
 proc forgetSourceRevisions*(self: EditorService; previous, loaded: cstring) =
   ## A different recording was loaded into this tab: drop the source
   ## revisions kept for the one it replaces.
@@ -536,6 +565,7 @@ proc forgetSourceRevisions*(self: EditorService; previous, loaded: cstring) =
     return
   self.sourceRevisionCache = JsAssoc[cstring, cstring]{}
   self.pendingDiskSourceByPath = JsAssoc[cstring, cstring]{}
+  formattedTargetSources.clear()
 
 # lowLevel: enum TODO
 proc tabLoad*(self: EditorService, location: types.Location, editorView: EditorView, lang: Lang, forceReload: bool = false): Future[TabInfo] {.async.} =
@@ -594,6 +624,13 @@ proc tabLoad*(self: EditorService, location: types.Location, editorView: EditorV
     tabInfo.source = self.sourceRevisionSource(location)
     tabInfo.sourceLines = tabInfo.source.split(jsNl)
   else:
+    if editorView == ViewTargetSource and not tabInfo.source.isNil and
+       isGeneratedNimC($name):
+      let formatted = formatGeneratedC($tabInfo.source)
+      if formatted.rows.len > 0:
+        formattedTargetSources[$name] = formatted
+        tabInfo.sourceLines = formatted.rows.mapIt(cstring(it.text))
+        tabInfo.source = tabInfo.sourceLines.join(jsNl) & jsNl
     self.cacheSourceRevision(location, tabInfo.source)
   if tabInfo.lastSyncedSource.isNil:
     tabInfo.lastSyncedSource = tabInfo.source

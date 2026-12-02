@@ -58,6 +58,7 @@ import viewmodel/viewmodels/[
   welcome_screen_vm,
 ]
 import viewmodel/views/[
+  debug_control_marks,
   isonim_agent_activity_view,
   isonim_agent_workspace_view,
   isonim_auto_hide_bottom_strip_view,
@@ -1029,6 +1030,47 @@ proc mountDebugControls(container: isonim_dom.Element; fixture: string): Dispose
       if store != nil: store.dispose()
       if rootDisposer != nil: rootDisposer()
       container.innerHTML = ""
+
+  if fixture == "transport-comparison":
+    return mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+      let r = WebRenderer()
+      let group = r.createElement("div")
+      r.setAttribute(group, "data-ct-review-group", "debug-control-marks")
+      r.setAttribute(group, "style",
+        "display:flex;flex-direction:column;gap:0.875rem;padding:0.75rem;")
+      discard isonim_dom.appendChild(isonim_dom.Node(container),
+                                     isonim_dom.Node(group))
+
+      proc mountRow(label, variant: string;
+                    marks: openArray[ControlMark]): DebugControlsVM =
+        let row = r.createElement("div")
+        r.setAttribute(row, "data-ct-mark-variant", variant)
+        r.setAttribute(row, "style",
+          "display:flex;flex-direction:column;gap:0.375rem;")
+        let caption = r.createElement("div")
+        r.setAttribute(caption, "style",
+          "font-size:0.75rem;opacity:0.8;letter-spacing:0.02em;")
+        r.setTextContent(caption, label)
+        discard isonim_dom.appendChild(isonim_dom.Node(row),
+                                       isonim_dom.Node(caption))
+        let menuBar = createHost(row, "div", "menu")
+        r.setAttribute(menuBar, "style",
+          "position:relative;inset:auto;width:100%;")
+        let host = createHost(menuBar, "div", DebugControlsHostId)
+        discard isonim_dom.appendChild(isonim_dom.Node(group),
+                                       isonim_dom.Node(row))
+        result = createDebugControlsVM(store)
+        renderTopbar[WebRenderer, isonim_dom.Element](r, host, result)
+        discard attachControlMarks(host, marks)
+
+      let prodVm = mountRow("Production (noirstudio.dev / 1b898556)",
+                            "production", ProductionControlMarks)
+      let expVm = mountRow(
+        "Experimental Transport Marks (1.1px stroke — StoryBook & IsoNim Editor)",
+        "experimental", ExperimentalTransportControlMarks)
+      return proc() =
+        expVm.dispose()
+        prodVm.dispose())
 
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createDebugControlsVM(store)
