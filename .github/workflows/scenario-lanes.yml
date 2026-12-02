@@ -146,13 +146,13 @@ jobs:
             # rule: .github/actions/setup-db-backend-siblings/action.yml.
             codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
             codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
-            codetracer-native-recorder=2a1a1c4e4e796008c077d90b79773f79258dcf5c
+            codetracer-native-recorder=2c6ad94504ce21ece06c1fdb5c57c0040f726561
             # codetracer-native-backend and codetracer-visual-replay BY COMMIT as well: both are
             # `/agents` inputs in flake.nix (7ab073a22), so `=dev` cloned a different tree than the
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
-            codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
-            codetracer-native-backend=7411b00bc0dff57b359e60bce9d71e03df83d815
+            codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
+            codetracer-native-backend=70b217a64f7b35eeea69fd16a2ffedfa1775b4a8
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their

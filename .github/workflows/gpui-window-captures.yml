@@ -350,7 +350,7 @@ jobs:
         if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.native == 'true' }}
         env:
           GH_TOKEN: ${{ steps.rr_token.outputs.token }}
-          RR_BACKEND_REF: 7411b00bc0dff57b359e60bce9d71e03df83d815
+          RR_BACKEND_REF: 70b217a64f7b35eeea69fd16a2ffedfa1775b4a8
         run: |
           ./ci/setup-rr-backend.sh
           # The fixture looks for ct-native-replay by variable or at the
