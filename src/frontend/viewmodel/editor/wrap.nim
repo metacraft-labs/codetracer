@@ -153,6 +153,20 @@ export selection, selection_ops, text_store
 export widthMod.AmbiguousWidth   ## the enum, and with it `awNarrow`/`awWide`
 
 type
+  WrapIndent* = enum
+    ## Where a CONTINUATION row's text starts (VS Code's `wrappingIndent`,
+    ## Vim's `breakindent`, Helix's `max-indent-retain`). The cells before it
+    ## belong to the row and hold no text; the first row of a line is never
+    ## indented.
+    wiNone = "none"
+      ## Column 0. The default, and the only behaviour before this existed.
+    wiSame = "same"
+      ## The column the line's own text starts at (its leading blanks).
+    wiIndent = "indent"
+      ## That, plus one tab stop (`policy.tabSize`).
+    wiDeepIndent = "deepIndent"
+      ## That, plus two tab stops.
+
   WrapSettings* = object
     ## **THE PER-RENDERER SETTINGS, AND THEY ARE A PARAMETER.** See the header:
     ## this object is never a field of `EditorState`.
@@ -177,6 +191,13 @@ type
       ## row while `wrapColumn > 0` — VS Code's and Emacs's behaviour. Set by
       ## `editing_core` for the bases that move by what is drawn; Vim and
       ## Kakoune keep `j` / `k` logical and have `gj` / `gk`.
+    wrapIndent*: WrapIndent
+      ## How far continuation rows are indented (`continuationIndentOf`).
+      ## **IT IS GEOMETRY, SO IT IS HERE**: the cells of the indent are cells
+      ## a row cannot use for text, which moves every later row boundary, and
+      ## a display column counts them, so `gj` from column 10 of a line's
+      ## first row lands under column 10 of the continuation row as drawn.
+      ## `wiNone` (the zero value) leaves every row exactly as before.
 
   ClusterCell* = object
     ## One grapheme cluster of one logical line, with the cells it occupies and
@@ -202,7 +223,12 @@ type
     line*: int
     startByte*, endByte*: int
     startColumn*: int   ## logical-line column this row begins at
-    width*: int         ## cells
+    width*: int
+      ## Cells, the continuation indent included.
+    indent*: int
+      ## Leading cells of a continuation row that hold no text (`wrapIndent`);
+      ## 0 on a line's first row and whenever `wrapIndent` is `wiNone`. A
+      ## display column below it names the row's first text position.
 
   DisplayPos* = object
     row*: int       ## GLOBAL display row index, 0-based
@@ -323,11 +349,13 @@ func `$`*(op: DisplayOp): string =
 
 func `==`*(a, b: DisplayRow): bool =
   a.line == b.line and a.startByte == b.startByte and a.endByte == b.endByte and
-    a.startColumn == b.startColumn and a.width == b.width
+    a.startColumn == b.startColumn and a.width == b.width and
+    a.indent == b.indent
 
 func `$`*(r: DisplayRow): string =
   "row(line " & $r.line & " bytes [" & $r.startByte & "," & $r.endByte &
-    ") col " & $r.startColumn & " w " & $r.width & ")"
+    ") col " & $r.startColumn & " w " & $r.width &
+    (if r.indent > 0: " indent " & $r.indent else: "") & ")"
 
 func `==`*(a, b: DisplayPos): bool = a.row == b.row and a.column == b.column
 
@@ -372,8 +400,31 @@ proc lineMetrics*(line: string; policy: ColumnPolicy): LineMetrics =
     col += w
   result.width = col
 
+func continuationIndentOf*(m: LineMetrics; wrapColumn: int;
+                           wrapIndent: WrapIndent; tabStop: int): int =
+  ## The cells a continuation row of the line `m` measures is indented by.
+  ##
+  ## The base is the column the line's text starts at (its leading blank
+  ## clusters); `wiIndent` and `wiDeepIndent` add one and two tab stops. VS
+  ## Code's guard is kept: when the indent would leave a row no room for a
+  ## full-width character (two cells), continuation rows are not indented at
+  ## all, rather than wrapping one cell at a time.
+  if wrapIndent == wiNone or wrapColumn <= 0: return 0
+  var base = m.width
+  for cl in m.clusters:
+    if not cl.blank:
+      base = cl.column
+      break
+  let step = max(0, tabStop)
+  result = case wrapIndent
+    of wiNone: 0
+    of wiSame: base
+    of wiIndent: base + step
+    of wiDeepIndent: base + 2 * step
+  if result + 2 > wrapColumn: result = 0
+
 func wrapLine*(m: LineMetrics; line, wrapColumn: int;
-               breakAtWords = false): seq[DisplayRow] =
+               breakAtWords = false; indent = 0): seq[DisplayRow] =
   ## One logical line's display rows, greedily.
   ##
   ## **A CLUSTER IS NEVER SPLIT**, which is the whole reason this is written
@@ -386,16 +437,20 @@ func wrapLine*(m: LineMetrics; line, wrapColumn: int;
   ## With `breakAtWords` a row that would overflow ends after the last blank
   ## it holds (the blank stays on the row it ends, as VS Code keeps it), and
   ## only a row with no blank past its first cluster breaks mid-word.
+  ##
+  ## `indent` (`continuationIndentOf`) is the cells every row after the first
+  ## starts with: such a row holds `wrapColumn - indent` cells of text.
   result = @[]
   var startByte = 0
   var startColumn = 0
   var cells = 0
   var startIndex = 0
+  var rowIndent = 0
   if wrapColumn > 0:
     var i = 0
     while i < m.clusters.len:
       let c = m.clusters[i]
-      if cells > 0 and cells + c.cells > wrapColumn:
+      if cells > 0 and cells + c.cells > wrapColumn - rowIndent:
         var cut = i
         if breakAtWords and not c.blank:
           var j = i - 1
@@ -406,11 +461,13 @@ func wrapLine*(m: LineMetrics; line, wrapColumn: int;
         let cc = m.clusters[cut]
         result.add DisplayRow(line: line, startByte: startByte,
                               endByte: cc.startByte, startColumn: startColumn,
-                              width: cc.column - startColumn)
+                              width: rowIndent + cc.column - startColumn,
+                              indent: rowIndent)
         startByte = cc.startByte
         startColumn = cc.column
         startIndex = cut
         cells = 0
+        rowIndent = max(0, indent)
         i = cut
         continue
       cells += c.cells
@@ -422,8 +479,17 @@ func wrapLine*(m: LineMetrics; line, wrapColumn: int;
   # rows, which is `LAW-C4`'s partition holding at its degenerate end.
   result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,
                         startColumn: startColumn,
-                        width: (if wrapColumn > 0: m.width - startColumn
-                                else: cells))
+                        width: (if wrapColumn > 0:
+                                  rowIndent + m.width - startColumn
+                                else: cells),
+                        indent: rowIndent)
+
+func wrapLineWith*(m: LineMetrics; line: int; settings: WrapSettings): seq[DisplayRow] =
+  ## `wrapLine` at `settings`: its wrap column, word breaking and
+  ## continuation indent.
+  wrapLine(m, line, settings.wrapColumn, settings.breakAtWords,
+           continuationIndentOf(m, settings.wrapColumn, settings.wrapIndent,
+                                cellsOf("\t", 0, settings.policy)))
 
 # ===========================================================================
 # THE CACHE
@@ -565,8 +631,7 @@ proc wrapCacheOfMetrics*(doc: string; settings: WrapSettings;
   var lines = newSeq[EntryRef](metrics.len)
   for i in 0 ..< metrics.len:
     lines[i] = EntryRef(metrics: metrics[i])
-    lines[i].rows = wrapLine(lines[i].metrics, i, settings.wrapColumn,
-                             settings.breakAtWords)
+    lines[i].rows = wrapLineWith(lines[i].metrics, i, settings)
     for cl in lines[i].metrics.clusters:
       if cl.startByte == cl.stopByte and cl.cells > 0:
         result.hasWidgets = true
@@ -603,8 +668,7 @@ proc rewrap*(c: WrapCache; wrapColumn: int): WrapCache =
   var lines = newSeq[EntryRef](c.lineCount)
   for i in 0 ..< c.lineCount:
     lines[i] = EntryRef(metrics: c.entryAt(i).metrics)
-    lines[i].rows = wrapLine(lines[i].metrics, i, wrapColumn,
-                             c.settings.breakAtWords)
+    lines[i].rows = wrapLineWith(lines[i].metrics, i, result.settings)
   result.installChunks(chunked(lines))
 
 func settings*(c: WrapCache): WrapSettings = c.settings
@@ -801,8 +865,7 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
     lines.add chA.lines[j]
   for k in 0 ..< touched.len:
     let e = EntryRef(metrics: lineMetrics(touched[k], c.settings.policy))
-    e.rows = wrapLine(e.metrics, firstLine + k, c.settings.wrapColumn,
-                      c.settings.breakAtWords)
+    e.rows = wrapLineWith(e.metrics, firstLine + k, c.settings)
     lines.add e
   let chB = c.chunks[cb]
   for j in lastOldLine - c.chunkLine[cb] + 1 ..< chB.lines.len:
@@ -874,10 +937,11 @@ proc toDisplay*(c: WrapCache; pos: TextPos): DisplayPos =
   let rs = c.entryAt(pos.line).rows
   var idx = rs.len - 1
   for k in 0 ..< rs.len:
-    if col < rs[k].startColumn + rs[k].width:
+    if col < rs[k].startColumn + rs[k].width - rs[k].indent:
       idx = k
       break
-  DisplayPos(row: c.rowBaseAt(pos.line) + idx, column: col - rs[idx].startColumn)
+  DisplayPos(row: c.rowBaseAt(pos.line) + idx,
+             column: rs[idx].indent + col - rs[idx].startColumn)
 
 proc toLogical*(c: WrapCache; d: DisplayPos): TextPos =
   ## Display → logical, and **it always returns a cluster boundary**.
@@ -902,7 +966,9 @@ proc toLogical*(c: WrapCache; d: DisplayPos): TextPos =
       "wrap: display column " & $d.column & " outside row " & $d.row &
       " of width " & $r.width)
   let m = c.entryAt(r.line).metrics
-  let target = r.startColumn + d.column
+  # A column inside a continuation row's indent names the row's first text
+  # position, as a click in the indent does in every editor that indents.
+  let target = r.startColumn + max(0, d.column - r.indent)
   for cl in m.clusters:
     if cl.startByte < r.startByte: continue
     if cl.startByte >= r.endByte: break
@@ -933,11 +999,11 @@ func lastColumnOf*(c: WrapCache; row: int): int =
   let r = c.rowAt(row)
   if c.isLastRowOfLine(row): return r.width
   let m = c.entryAt(r.line).metrics
-  var best = 0
+  var best = r.indent
   for cl in m.clusters:
     if cl.startByte < r.startByte: continue
     if cl.startByte >= r.endByte: break
-    best = cl.column - r.startColumn
+    best = r.indent + cl.column - r.startColumn
   best
 
 func isCanonicalDisplayPos*(c: WrapCache; d: DisplayPos): bool =
@@ -947,6 +1013,9 @@ func isCanonicalDisplayPos*(c: WrapCache; d: DisplayPos): bool =
   if d.row < 0 or d.row >= c.rowCount: return false
   let r = c.rowAt(d.row)
   if d.column < 0 or d.column > r.width: return false
+  # The indent's cells are not positions of their own: they all name the
+  # row's first text position, whose representative is the indent's end.
+  if d.column < r.indent: return false
   if d.column < r.width: return true
   let line = c.lineOfRow(d.row)
   d.row == c.rowBaseAt(line) + c.rowsInLine(line) - 1
@@ -958,9 +1027,10 @@ proc isDisplayClusterBoundary*(c: WrapCache; d: DisplayPos): bool =
   ## about the thing the round trip exists to check.
   let r = c.rowAt(d.row)
   if d.column < 0 or d.column > r.width: return false
+  if d.column < r.indent: return false
   let p = c.toLogical(d)
   let m = c.entryAt(r.line).metrics
-  columnOfByte(m, p.column) == r.startColumn + d.column
+  columnOfByte(m, p.column) == r.startColumn + d.column - r.indent
 
 func columnCanonical*(m: LineMetrics; byteInLine: int): int =
   ## The logical space's own representative of the point `byteInLine` sits at:

@@ -74,6 +74,8 @@ import ./editor/change_set
 import ./editor/document_version
 import ./editor/reconcile
 import ./editor/transaction
+import ./editor/folding
+import ./editor/brackets
 import ./viewmodels/horizontal_scroll
 
 import ./keymap/editing_keymap
@@ -85,15 +87,17 @@ import ./keymap/vim_keymap
 import ./keymap/kakoune_keymap
 import ./keymap/keymap_selection
 from ./keymap/vim_import import VimImport, ImportReportEntry, ImportReason,
-  importVimConfig, coverageFraction, describeReport
+  importVimConfig, coverageFraction, describeReport, ignoredOptionLines,
+  ignoredOptions
 
 export editor_state, selection, wrap, horizontal_scroll
 export editing_keymap, base_rows, base_keymaps, cua_keymap, emacs_keymap,
   vim_keymap, kakoune_keymap
 export keymap_selection
 export document_version, reconcile
+export folding, brackets
 export VimImport, ImportReportEntry, ImportReason, importVimConfig,
-  coverageFraction, describeReport
+  coverageFraction, describeReport, ignoredOptionLines, ignoredOptions
 
 # `Annotation` IS WITHHELD, and the reason is a name collision rather than a
 # boundary. `operations` re-exports `editor/transaction`, whose `Annotation` is
@@ -480,6 +484,10 @@ type
       ## Every mapping line — the partition law's denominator.
     report*: seq[ImportReportEntry]
       ## Every line that could not be translated, with its reason.
+    ignoredOptions*: seq[ImportReportEntry]
+      ## Every `set` line naming an option the import recognises and nothing
+      ## applies (`vim_import.ignoredOptions`): counted as ignored, never as
+      ## handled.
 
 proc sourceVimConfig*(source, text: string): SourcedConfig =
   ## Import `text` (a `.vimrc` / `init.vim`) ON TOP OF the shipped Vim
@@ -492,7 +500,8 @@ proc sourceVimConfig*(source, text: string): SourcedConfig =
   SourcedConfig(
     imported: ImportedKeymap(source: source, keymap: imp.keymap,
                              macros: imp.macros),
-    translated: translated, mappings: mappings, report: imp.report)
+    translated: translated, mappings: mappings, report: imp.report,
+    ignoredOptions: ignoredOptions(imp))
 
 func sourcedSummary*(c: SourcedConfig): string =
   ## One status line: §6.3's *"a count, not a list"* — N of M — and, when
@@ -506,6 +515,10 @@ func sourcedSummary*(c: SourcedConfig): string =
     let first = c.report[0]
     result.add "; " & $c.report.len & " not translated, first at line " &
                $first.line & ": " & $first.reason
+  if c.ignoredOptions.len > 0:
+    result.add "; " & $c.ignoredOptions.len & " option setting(s) ignored " &
+               "(no CodeTracer setting for them yet), first at line " &
+               $c.ignoredOptions[0].line
 
 func keySettings(d: EditingDocument): WrapSettings =
   ## The settings a KEY runs at: the document's, with Up and Down moving by
@@ -635,20 +648,29 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
   KeyApplication(outcome: outcome, operations: ops, resolution: res.kind,
                  timedOut: res.timedOut)
 
-func followedViewportTop*(top, caretLine, rows: int): int =
+func followedViewportTop*(top, caretLine, rows: int; margin = 0): int =
   ## The first visible line after the minimal scroll that brings `caretLine`
   ## into a `rows`-high window starting at `top` — ONE rule for every
   ## front-end (the terminal's `edit_binding.followCaret` and GPUI's edit arm
   ## both call it). MINIMAL: the caret entering from the bottom moves the
   ## window by one line, not to the middle, because a jump on every keystroke
   ## near an edge is what makes an editor feel broken. 1-based lines.
+  ##
+  ## `margin` is the scroll margin (Vim's `scrolloff`, VS Code's
+  ## `cursorSurroundingLines`, Emacs's `scroll-margin`): how many lines the
+  ## window keeps between the caret and its top and bottom edges. It is
+  ## capped at `(rows - 1) div 2` — Vim's rule, the largest margin a window
+  ## can keep on both sides at once — and at the document's first line the
+  ## window cannot scroll further up, so the caret may sit inside the top
+  ## margin there. `0` is the minimal follow above.
   result = top
   if rows <= 0 or caretLine <= 0:
     return
-  if caretLine < result:
-    result = caretLine
-  elif caretLine > result + rows - 1:
-    result = caretLine - rows + 1
+  let m = max(0, min(margin, (rows - 1) div 2))
+  if caretLine < result + m:
+    result = caretLine - m
+  elif caretLine > result + rows - 1 - m:
+    result = caretLine - rows + 1 + m
   if result < 1:
     result = 1
 

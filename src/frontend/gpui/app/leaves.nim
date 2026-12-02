@@ -468,27 +468,31 @@ proc foldChevronPath*(): string =
   ## The fold chevron as a file the shim's `img` can load.
   contentFile(IconArea, "fold-expanded.svg", FoldChevronSvg)
 
-func indentOf(text: string): int =
-  for c in text:
-    if c == ' ': inc result
-    elif c == '\t': result += 4
-    else: return
-  -1
+func heldRuns(rows: openArray[EditorRow]): seq[tuple[first, last: int]] =
+  ## The maximal runs of rows the window holds text for: a fold or a guide
+  ## is decided within one run, as the window knows nothing past a gap.
+  var i = 0
+  while i < rows.len:
+    if not rows[i].held:
+      inc i
+      continue
+    var j = i
+    while j + 1 < rows.len and rows[j + 1].held: inc j
+    result.add (i, j)
+    i = j + 1
 
-func foldableRows*(rows: openArray[EditorRow]): seq[bool] =
-  ## Which rows open an indented block — Monaco's indentation folding: a
-  ## non-blank line whose next non-blank line is indented deeper.
+func foldableRows*(rows: openArray[EditorRow];
+                   policy = DefaultColumnPolicy): seq[bool] =
+  ## Which rows open an indented block — the editing core's indentation
+  ## folding (`editor/folding.opensScope`, Monaco's rule): a non-blank line
+  ## whose next non-blank line is indented deeper.
   result = newSeq[bool](rows.len)
-  for i in 0 ..< rows.len:
-    if not rows[i].held: continue
-    let own = indentOf(rows[i].text)
-    if own < 0: continue
-    for j in i + 1 ..< rows.len:
-      if not rows[j].held: break
-      let next = indentOf(rows[j].text)
-      if next < 0: continue
-      result[i] = next > own
-      break
+  for (first, last) in heldRuns(rows):
+    var lines: seq[string] = @[]
+    for i in first .. last: lines.add rows[i].text
+    let scopes = indentScopesOf(lines, policy)
+    for i in first .. last:
+      result[i] = scopes.opensScope(i - first)
 
 proc executionMarkPath*(): string =
   ## The desktop's mark written once to a file the shim's `img` can load.
@@ -1534,32 +1538,16 @@ func bracketDepths*(rows: openArray[EditorRow];
           if ch in {'(', '[', '{'}: inc depth
           elif ch in {')', ']', '}'}: depth = max(0, depth - 1)
 
-func indentGuides*(rows: openArray[EditorRow]): seq[int] =
-  ## How many indent guides each row draws: its indentation levels, a blank
-  ## line taking the smaller of its neighbours' (Monaco runs a block's guide
-  ## through the blank lines inside it).
-  var own = newSeq[int](rows.len)
+func indentGuides*(rows: openArray[EditorRow];
+                   policy = DefaultColumnPolicy): seq[int] =
+  ## How many indent guides each row draws (`editor/folding.guideLevels`):
+  ## its indentation levels, a blank line taking the smaller of its
+  ## neighbours' (Monaco runs a block's guide through the blank lines inside
+  ## it). A row the window holds no text for counts as blank.
+  var lines = newSeq[string](rows.len)
   for i, row in rows:
-    var n = 0
-    var blank = true
-    for c in row.text:
-      if c == ' ': inc n
-      elif c == '\t': n += IndentUnitCols
-      else:
-        blank = false
-        break
-    own[i] = if blank or not row.held: -1 else: n div IndentUnitCols
-  result = newSeq[int](rows.len)
-  for i in 0 ..< rows.len:
-    if own[i] >= 0:
-      result[i] = own[i]
-    else:
-      var above, below = 0
-      for j in countdown(i - 1, 0):
-        if own[j] >= 0: above = own[j]; break
-      for j in i + 1 ..< rows.len:
-        if own[j] >= 0: below = own[j]; break
-      result[i] = min(above, below)
+    if row.held: lines[i] = row.text
+  guideLevels(indentScopesOf(lines, policy), IndentUnitCols)
 
 const
   EditorDiagnosticAttribute* = "data-ct-diagnostic"
@@ -2119,7 +2107,8 @@ proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
       result.add tokenRuns(lexer, row.text, context)
 
 func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
-                       maxLines = 5): seq[tuple[line, top: int]] =
+                       maxLines = 5;
+                       policy = DefaultColumnPolicy): seq[tuple[line, top: int]] =
   ## **MONACO'S STICKY SCROLL** (`editor.stickyScroll`, on by default in the
   ## desktop's editor): the first lines of the indentation scopes around the
   ## line under the headers already pinned, outermost first, each answered
@@ -2131,24 +2120,9 @@ func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
   ## it (Monaco's `StickyScrollController`). Its scopes are its indentation
   ## folds, which read no strings: an indented run inside a docstring is a
   ## scope too. `file` is the whole text.
-  let file = @lines
-  func indent(s: string): int =
-    for c in s:
-      if c == ' ': inc result
-      elif c == '\t': result += 4
-      else: return
-    -1
-  func scopeEnd(start: int): int =
-    let own = indent(file[start - 1])
-    result = start
-    for j in start + 1 .. file.len:
-      let n = indent(file[j - 1])
-      if n < 0: continue
-      if n <= own: break
-      result = j
-  func opens(j: int): bool =
-    j >= 1 and j <= file.len and indent(file[j - 1]) >= 0 and
-      scopeEnd(j) > j
+  let scopes = indentScopesOf(lines, policy)
+  func indent(line: int): int = scopes.indentOf(line - 1)
+  func scopeEnd(start: int): int = scopes.scopeEnd(start - 1) + 1
   func lineAtY(y: int): int =
     firstRow + int(floor(float(y - offset) / float(EditorLinePx)))
   func lineTop(line: int): int = (line - firstRow) * EditorLinePx + offset
@@ -2157,29 +2131,14 @@ func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
   while result.len < maxLines:
     let natural = result.len * EditorLinePx
     let under = lineAtY(natural)
-    if under < 1 or under > file.len: break
+    if under < 1 or under > scopes.lineCount: break
     # The scopes around `under`, innermost first (one starting at it too).
     var around: seq[int] = @[]
-    var limit = high(int)
-    if opens(under):
-      around.add under
-      limit = indent(file[under - 1])
-    else:
-      var probe = under
-      while probe >= 1 and indent(file[probe - 1]) < 0: dec probe
-      if probe >= 1: limit = indent(file[probe - 1])
-      if probe >= 1 and opens(probe) and probe == under: around.add probe
-    for j in countdown(under - 1, 1):
-      let n = indent(file[j - 1])
-      if n < 0 or n >= limit: continue
-      if opens(j) and scopeEnd(j) >= under:
-        around.add j
-        limit = n
-      if n == 0: break
+    for head in scopes.enclosingScopes(under - 1): around.add head + 1
     # The outermost of them deeper than what is pinned.
     var next = -1
     for k in countdown(around.high, 0):
-      if indent(file[around[k] - 1]) > deepest:
+      if indent(around[k]) > deepest:
         next = around[k]
         break
     if next < 0: break
@@ -2188,7 +2147,7 @@ func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
     let top = min(natural, lineTop(last + 1) - EditorLinePx)
     if top + EditorLinePx <= 0: break
     result.add (next, top)
-    deepest = indent(file[next - 1])
+    deepest = indent(next)
 
 proc stateIconPath*(name, svg, ink: string): string
   ## Forward-declared: an icon written once in `ink` (defined with the state
