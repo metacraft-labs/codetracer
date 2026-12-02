@@ -318,6 +318,22 @@ while read -r name ct_rev rb_input rb_rev key; do
 	for rev in "$ct_rev" "$rb_rev"; do
 		git -C "$dir" cat-file -e "${rev}^{commit}" 2>/dev/null || missing="$missing $rev"
 	done
+	# A CI sibling checkout is usually provisioned at THIS repo's pin only, so
+	# reprobuild's revision is missing and the comparison used to end as a SKIP
+	# that `just test` reports as success. Codetracer agents 1897accdb went red
+	# in two jobs that way: the engine refused nim-shm-queue 0d6049997d77
+	# because it lacks reprobuild's 8dff4ad2, and nothing had compared them
+	# first. The missing revisions are fetched from the repository itself
+	# (commits only, no blobs) before the comparison;
+	# CT_REPROBUILD_DEPENDENCY_PINS_NO_FETCH=1 leaves the checkout alone.
+	if [ -n "$missing" ] && [ "${CT_REPROBUILD_DEPENDENCY_PINS_NO_FETCH:-0}" != "1" ]; then
+		# shellcheck disable=SC2086
+		git -C "$dir" fetch -q --filter=blob:none "https://$key" $missing 2>/dev/null || true
+		missing=""
+		for rev in "$ct_rev" "$rb_rev"; do
+			git -C "$dir" cat-file -e "${rev}^{commit}" 2>/dev/null || missing="$missing $rev"
+		done
+	fi
 	if [ -n "$missing" ]; then
 		skips+=("$label: checkout at $dir lacks revision(s)$missing. Run: git -C '$dir' fetch origin$missing")
 		continue

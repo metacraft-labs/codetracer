@@ -1,7 +1,7 @@
 """Type stubs for codetracer.trace -- Trace navigation and inspection API."""
 
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from codetracer.connection import DaemonConnection
 from codetracer.types import (
@@ -248,6 +248,19 @@ class Trace:
 
     # --- Lifecycle ---
 
+    def digest(
+        self,
+        question: Optional[str] = ...,
+        focus: Optional[str] = ...,
+        budget_tokens: int = ...,
+        fmt: str = ...,
+    ) -> Any: ...
+    def failure_path(
+        self,
+        symptom: Optional[dict] = ...,
+        max_hops: int = ...,
+        budget_tokens: int = ...,
+    ) -> Any: ...
     def close(self) -> None:
         """Release resources associated with this trace."""
         ...

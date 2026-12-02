@@ -7604,6 +7604,25 @@ impl Handler {
     /// The DAP frame for `call_record`. `Err` when the replay's current step
     /// is not one the trace records, which `stackTrace` answers as a named
     /// failure rather than a panic.
+    /// The caller's last step before `callee` began: the step that made
+    /// the call, or the nearest earlier step of the caller when the
+    /// recorder kept steps of unrecorded calls in between.  `None` when
+    /// none of the 64 steps before the callee's first step belongs to the
+    /// caller.
+    fn caller_step_before(&self, callee: &DbCall, caller_key: CallKey) -> Option<StepId> {
+        let mut step = callee.step_id.0;
+        for _ in 0..64 {
+            if step <= 0 {
+                return None;
+            }
+            step -= 1;
+            if self.reader.step(StepId(step)).is_some_and(|s| s.call_key == caller_key) {
+                return Some(StepId(step));
+            }
+        }
+        None
+    }
+
     pub fn produce_stack_frame(&mut self, call_record: &DbCall) -> Result<dap_types::StackFrame, Box<dyn Error>> {
         // for this simplified scenario:
         // step 1: call 1
@@ -7893,15 +7912,28 @@ impl Handler {
 
                 stack_frames
             } else {
-                let frames = self
-                    .calltrace
-                    .load_callstack(self.step_id, &*self.reader)
-                    .iter()
-                    .map(|call_record| {
-                        // expanded children count not relevant in raw callstack
-                        self.produce_stack_frame(call_record)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let callstack = self.calltrace.load_callstack(self.step_id, &*self.reader);
+                let mut frames = Vec::with_capacity(callstack.len());
+                for (i, call_record) in callstack.iter().enumerate() {
+                    // expanded children count not relevant in raw callstack
+                    let mut frame = self.produce_stack_frame(call_record)?;
+                    // A caller's frame shows where it is: the line that made
+                    // the call below it, not its function-entry line.
+                    if i > 0
+                        && let Some(step) = self.caller_step_before(&callstack[i - 1], call_record.key)
+                    {
+                        let location = self.reader.load_location(step, call_record.key, &mut self.expr_loader);
+                        let column = self.reader.step(step).and_then(|s| s.column).map(|c| c.0).unwrap_or(1);
+                        let (path, line, column) =
+                            self.apply_sourcemap_translation(&location.path, location.line, column);
+                        if let Some(source) = frame.source.as_mut() {
+                            source.path = Some(path);
+                        }
+                        frame.line = if line >= 0 { line } else { 0 };
+                        frame.column = column;
+                    }
+                    frames.push(frame);
+                }
                 if frames.is_empty() && self.reader.step(self.step_id).is_some() {
                     // A step outside every recorded call (a Nim `static:`
                     // block's trace, code before a trace's first call): one

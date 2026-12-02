@@ -95,7 +95,10 @@ function M.surface()
       local b = vim.api.nvim_win_get_buf(w)
       local name = vim.api.nvim_buf_get_name(b)
       table.insert(out.windows, {
-        buf = name, file = (vim.bo[b].buftype == "" and name or ""),
+        -- a source not on this disk is a `nofile` buffer codetracer.nvim
+        -- fills from the recording; its file is the recorded one
+        buf = name, file = (vim.bo[b].buftype == "" and name
+          or (vim.b[b].codetracer_recorded or {}).file or ""),
         row = i.winrow - 1 + (i.winbar or 0), col = i.wincol - 1,
         width = i.width, height = i.height, textoff = i.textoff,
         topline = i.topline, botline = i.botline,

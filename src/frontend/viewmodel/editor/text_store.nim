@@ -85,6 +85,14 @@ type
     line*: int
     column*: int
 
+  SharedText* = ref object
+    ## A document's bytes, by reference, NEVER WRITTEN after they are
+    ## installed. The editor state, the derived contexts and the commit hint
+    ## all hold the same one, so a keystroke copies the document once (the
+    ## edit's `apply`) instead of once per holder, and "is this the document
+    ## the last edit produced?" is a pointer comparison instead of a scan.
+    text*: string
+
   TextStore* = object
     ## The editor ViewModel's document storage. A value: assignment copies,
     ## and the rope's nodes are shared structurally until one side writes.
@@ -98,6 +106,10 @@ func `<`*(a, b: TextPos): bool =
 
 func `<=`*(a, b: TextPos): bool =
   not (b < a)
+
+func sharedText*(text: sink string): SharedText =
+  ## A new handle over `text`, which is taken, not copied.
+  SharedText(text: text)
 
 proc toTextStore*(text: string): TextStore =
   ## Construction. Not one of the seven.

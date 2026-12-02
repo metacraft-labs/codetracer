@@ -197,14 +197,15 @@ type
     chords*: seq[string]
     startedMs*: int64
 
-  DocumentText = ref object
+  DocumentText = SharedText
     ## The document's bytes, never written after they are installed: a
     ## state holds them by reference, so a copy of the state — and every
     ## operation returns one — shares them rather than copying the document.
-    ## `doc=` installs new bytes in a new `DocumentText`, which is what keeps
-    ## the state a value. On the JS backend a copied string is a copied array,
+    ## `doc=` installs new bytes in a new handle, which is what keeps the
+    ## state a value. On the JS backend a copied string is a copied array,
     ## a document's worth of work per copy and several copies per keystroke.
-    text: string
+    ## The handle is `text_store.SharedText`, the one the derived contexts
+    ## hold too (`docText`).
 
   EditorState* = object
     ## **THE VALUE EVERY OPERATION IS PURE OVER.**
@@ -382,6 +383,12 @@ else:
   proc `doc=`*(st: var EditorState; text: sink string) =
     ## Install `text` as the document.
     st.docText = DocumentText(text: text)
+
+func docText*(st: EditorState): SharedText =
+  ## The document's handle: what `operations.initOpEnv` derives from, so the
+  ## derivation shares the state's bytes and recognises them by identity.
+  {.cast(noSideEffect).}:
+    result = if st.docText.isNil: emptyDocumentText else: st.docText
 
 proc initEditorState*(doc: string; selection = default(EditorSelection);
                       comments = defaultComments();
