@@ -770,7 +770,18 @@ proc derivedPosOf*(text: SharedText; offset: int; pos: var TextPos): bool =
   ## operation on that document): O(log n) instead of a scan from the
   ## document's start. False when the memo is of another document; the
   ## caller then answers from the text.
-  if lastDerived.isNil or lastDerived.text != text: return false
+  if lastDerived.isNil: return false
+  if lastDerived.text != text:
+    # An edit derives from the document it READ, so right after an edit the
+    # memo is of the previous handle and the commit hint names this one.
+    # Move the memo across that one edit (O(edit)) rather than answering
+    # from a scan of the whole text: a front end reads the caret after
+    # every keystroke, and the scan cost 6 ms a read at 100,000 lines.
+    if not lastCommit.isNil and lastDerived.text == lastCommit.before and
+       text == lastCommit.after:
+      lastDerived = incrementalDerivation(lastDerived, text, hint = lastCommit)
+    else:
+      return false
   pos = lastDerived.ctx.store.posOf(offset)
   true
 

@@ -433,6 +433,12 @@ proc caretReads(name: string; d: ref EditingDocument; reps = 20;
   ## The caret sits on `line` (the middle line when negative).
   Scenario(name: name, run: proc (sw: var Stopwatch): int =
     if line < 0: d.middle(column) else: d[].moveCaretTo(line, column)
+    # The reads a front end makes after a KEYSTROKE: one untimed edit, so
+    # the reads meet the core in the state an edit leaves it in (its
+    # derivation is of the document the edit read), whichever scenario ran
+    # before this one.
+    d.key("z")
+    d.key("Backspace")
     var acc = 0
     sw.start()
     for i in 0 ..< reps:
