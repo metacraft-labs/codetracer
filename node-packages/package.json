@@ -43,7 +43,7 @@
     "remove": "^0.1.5",
     "selenium-webdriver": "^4.38.0",
     "socket.io": "^4.8.1",
-    "tar": "^7.5.2",
+    "tar": "^8.0.0",
     "tippy.js": "^6.3.7",
     "vex-dialog": "^1.1.0",
     "vex-js": "^4.1.0",
