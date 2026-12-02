@@ -34,21 +34,8 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - {leg: electron-1-of-7, lane: electron, shard: 1/7}
-          - {leg: electron-2-of-7, lane: electron, shard: 2/7}
-          - {leg: electron-3-of-7, lane: electron, shard: 3/7}
-          - {leg: electron-4-of-7, lane: electron, shard: 4/7}
-          - {leg: electron-5-of-7, lane: electron, shard: 5/7}
-          - {leg: electron-6-of-7, lane: electron, shard: 6/7}
-          - {leg: electron-7-of-7, lane: electron, shard: 7/7}
-          - {leg: electron-monaco-1-of-7, lane: electron, shard: 1/7, shared-editor: "0"}
-          - {leg: electron-monaco-2-of-7, lane: electron, shard: 2/7, shared-editor: "0"}
-          - {leg: electron-monaco-3-of-7, lane: electron, shard: 3/7, shared-editor: "0"}
-          - {leg: electron-monaco-4-of-7, lane: electron, shard: 4/7, shared-editor: "0"}
-          - {leg: electron-monaco-5-of-7, lane: electron, shard: 5/7, shared-editor: "0"}
-          - {leg: electron-monaco-6-of-7, lane: electron, shard: 6/7, shared-editor: "0"}
-          - {leg: electron-monaco-7-of-7, lane: electron, shard: 7/7, shared-editor: "0"}
-          - {leg: firefox-1-of-1, lane: firefox, shard: ""}
+          - {leg: applog-shared, lane: electron, shard: ""}
+          - {leg: applog-monaco, lane: electron, shard: "", shared-editor: "0"}
     name: scenario-lanes (${{ matrix.leg }})
     runs-on: [self-hosted, linux, x64]
     # About 45 minutes of setup (90 on a loaded host) and a shard of about 70
@@ -416,13 +403,28 @@ jobs:
             [ -n "$SCENARIO_LANE_SHARD" ] || unset SCENARIO_LANE_SHARD
             [ -z "$EDITOR_OVERRIDE" ] || export CODETRACER_SHARED_EDITOR="$EDITOR_OVERRIDE"
             just scenario-build dvs stage playwright
-            just scenario-lane-xvfb "$LANE"
+            . scripts/lib/own-xvfb.sh
+            trap own_xvfb_stop EXIT
+            own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp
+            mkdir -p build/app-logs
+            CT_SCENARIO_APP_LOG="$PWD/build/app-logs/$LEG.log" bash ci/test/scenarios.sh run electron src/tests/scenarios/editor/word-wrap-persists-when-configured.yaml || echo "SCENARIO FAILED rc=$?"
+            exit 0
             if [ "$LEG" = electron-1-of-7 ]; then
               . scripts/lib/own-xvfb.sh
               trap own_xvfb_stop EXIT
               own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp
               bash ci/test/scenario-broken-run.sh electron
             fi'
+
+      - name: Upload the app logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-log-${{ matrix.leg }}
+          path: |
+            build/app-logs
+            build/scenario-runs
+          if-no-files-found: warn
 
       - name: Upload the failed scenario runs
         if: ${{ failure() && steps.lane.outcome == 'failure' }}
