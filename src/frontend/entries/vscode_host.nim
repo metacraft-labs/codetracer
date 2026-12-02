@@ -25,6 +25,9 @@
 
 when not defined(js):
   {.error: "entries/vscode_host runs in the VS Code extension host (JS).".}
+when defined(ctWeb):
+  {.error: "entries/vscode_host runs in the VS Code extension host, a Node " &
+    "context that reads files with `fs`; a web build has no extension host.".}
 
 import std/[asyncjs, json, jsffi, options, strutils, tables]
 
