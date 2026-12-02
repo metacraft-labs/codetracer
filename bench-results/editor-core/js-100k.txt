@@ -1,0 +1,38 @@
+backend js, 3 interleaved rounds, CPU microseconds per operation
+scenario                                  median         min         max      budget     ceiling
+type-char/100k                           79208.1     37249.0    120068.7        4175       12000  OVER CEILING
+undo/100k                                95603.2     62440.6    162160.1        4175       12000  OVER CEILING
+page-down/100k                           28215.4      3241.7     51560.7        4175        8350  OVER CEILING
+extend-page-down/100k                    28360.8      4777.9     54100.9        4175        8350  OVER CEILING
+extend-page-up/100k                      30067.6      2576.7     56591.2        4175        8350  OVER CEILING
+line-down/100k                           29740.4      3085.3     56136.2        4175        8350  OVER CEILING
+extend-doc-end/100k                      24900.0      2257.0     56110.0        4175        8350  OVER CEILING
+select-all/100k                          30561.0      3646.0     63568.0        4175        8350  OVER CEILING
+select-all-matches/100k                 903216.0    839719.0   1204245.0      100000      200000  OVER CEILING
+add-cursor-each-line-1k/100k             34098.0      3350.0     65213.0      100000      200000
+type-char-1k-cursors/100k              7381335.6   7060436.0   7405204.6       25000      600000  OVER CEILING
+find-all/100k                           100154.0     94335.0    125423.0      100000      200000  over budget (known: )
+find-next/100k                           20128.6     18320.5     21113.8        4175        8350  OVER CEILING
+viewport-after-key/100k                  10286.3      9012.8     15494.0        1044        5000  OVER CEILING
+split-lines/100k                        184403.0    164200.0    192277.0      100000      200000  over budget (known: )
+caret-reads/100k                        236424.3    229265.0    239435.7        1044       50000  OVER CEILING
+viewport-wrap-80/100k                    14013.0      2783.0     15822.0        1044        2088  OVER CEILING
+find-all-regex/100k                    2583302.0   2390253.0   2619821.0      100000      200000  OVER CEILING
+reflow-40/100k                         8154843.0   7247015.0   9185303.0      100000     2000000  OVER CEILING
+reflow-80/100k                         7434906.0   6787953.0   7578959.0      100000     2000000  OVER CEILING
+reflow-120/100k                        7709537.0   7450703.0   8027694.0      100000     2000000  OVER CEILING
+open/100k                              5872462.0   5579424.0   7097926.0     1000000     2000000  OVER CEILING
+type-char-wrap80/100k                    32473.9     32018.2     34093.0        4175        8350  OVER CEILING
+page-down-wrap80/100k                     2319.7      2069.5      2567.7        4175        8350
+line-down-wrap80/100k                     2007.1      1834.5      2042.8        4175        8350
+type-char/long-lines-10kB                31563.0     30235.8     32642.2        4175        8350  OVER CEILING
+word-right/long-lines-10kB               13823.1     12121.9     13915.4        4175        8350  OVER CEILING
+line-end/long-lines-10kB                  1597.0      1531.0      1649.0        4175        8350
+caret-reads/long-lines-10kB             105980.6     94238.1    109739.8        1044       25000  OVER CEILING
+reflow-80/long-lines-10kB              4722057.0   4181097.0   4774579.0      100000     1000000  OVER CEILING
+viewport-wrap-80/long-lines-10kB       1004308.0    978222.0   1123846.0        1044      220000  OVER CEILING
+type-char/line-1MB                      962854.6    892495.8    980132.0        4175      330000  OVER CEILING
+word-right/line-1MB                    1109757.6   1099324.1   1130208.9        4175      400000  OVER CEILING
+caret-reads/line-1MB                     47905.8     42079.6     49995.2        1044       12000  OVER CEILING
+
+

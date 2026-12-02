@@ -175,9 +175,9 @@ proc selected(s: Snapshot; row, col: int): bool =
   row >= 0 and col >= 0 and s[row][col].bgHex == selectionHex
 
 proc tick(s: Snapshot): int =
-  ## The debugger's tick, as the status line's location says it
-  ## (`…:<line>#<ticks>`, `screen_tick`).
-  locationTick(s.text(Rows - 1))
+  ## The debugger's tick, as the status line says it: its location
+  ## (`…:<line>#<ticks>`), else a note's (`screen_tick.statusTick`).
+  statusTick(s.text(Rows - 1))
 
 proc hopTick(line: string): int =
   ## The tick a hop row names: `⇠ tick N  kind  …`.

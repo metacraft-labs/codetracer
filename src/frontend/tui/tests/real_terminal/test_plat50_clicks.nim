@@ -202,8 +202,9 @@ proc fgHex(c: Cell): string =
   if c.fg.kind == ckRgb: hexOf((c.fg.r.int, c.fg.g.int, c.fg.b.int)) else: ""
 
 proc tickOf(line: string): int =
-  ## The status row's location tick (`…:<line>#<ticks>`, `screen_tick`).
-  locationTick(line)
+  ## The status row's tick: its location's (`…:<line>#<ticks>`), else the
+  ## move's note's (`screen_tick.statusTick`).
+  statusTick(line)
 
 proc waitTick(sess: var TuiTestSession; changedFrom: int;
               timeoutMs = 20000): int =

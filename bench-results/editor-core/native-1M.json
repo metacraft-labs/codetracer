@@ -1,0 +1,264 @@
+{
+  "backend": "native",
+  "rounds": 3,
+  "sizes": [
+    "1M"
+  ],
+  "results": [
+    {
+      "name": "type-char/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 29261.16219999995,
+      "min_us": 28667.999300000072,
+      "max_us": 29574.813099999727,
+      "samples_us": [
+        29261.16219999995,
+        28667.999300000072,
+        29574.813099999727
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "undo/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 43984.22730000019,
+      "min_us": 33818.38790000007,
+      "max_us": 45209.59299999997,
+      "samples_us": [
+        45209.59299999997,
+        43984.22730000019,
+        33818.38790000007
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "page-down/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 17903.31270000003,
+      "min_us": 15960.081199999899,
+      "max_us": 21055.601799999924,
+      "samples_us": [
+        15960.081199999899,
+        17903.31270000003,
+        21055.601799999924
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "extend-page-down/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 18185.627100000158,
+      "min_us": 17209.5186999999,
+      "max_us": 20219.963499999976,
+      "samples_us": [
+        20219.963499999976,
+        18185.627100000158,
+        17209.5186999999
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "extend-page-up/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 18662.002699999884,
+      "min_us": 17336.60069999993,
+      "max_us": 20126.94539999999,
+      "samples_us": [
+        20126.94539999999,
+        18662.002699999884,
+        17336.60069999993
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "line-down/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 19039.641750000046,
+      "min_us": 18090.809100000002,
+      "max_us": 20387.75775000006,
+      "samples_us": [
+        18090.809100000002,
+        19039.641750000046,
+        20387.75775000006
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "extend-doc-end/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 19129.905000001192,
+      "min_us": 17265.88300000131,
+      "max_us": 19528.177000001073,
+      "samples_us": [
+        17265.88300000131,
+        19129.905000001192,
+        19528.177000001073
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "select-all/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 20163.709000006318,
+      "min_us": 18342.791000001132,
+      "max_us": 21870.326000005007,
+      "samples_us": [
+        18342.791000001132,
+        21870.326000005007,
+        20163.709000006318
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "select-all-matches/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 314474.4079999998,
+      "min_us": 310822.96200000495,
+      "max_us": 337543.0420000013,
+      "samples_us": [
+        337543.0420000013,
+        310822.96200000495,
+        314474.4079999998
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "add-cursor-each-line-1k/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 20095.29200000316,
+      "min_us": 18056.6259999983,
+      "max_us": 22441.726000003517,
+      "samples_us": [
+        18056.6259999983,
+        22441.726000003517,
+        20095.29200000316
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "type-char-1k-cursors/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 247746.7047999993,
+      "min_us": 229899.5286000006,
+      "max_us": 259754.11420000048,
+      "samples_us": [
+        229899.5286000006,
+        247746.7047999993,
+        259754.11420000048
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "find-all/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 29097.08100000024,
+      "min_us": 28859.6969999969,
+      "max_us": 30194.188000001013,
+      "samples_us": [
+        30194.188000001013,
+        28859.6969999969,
+        29097.08100000024
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "find-next/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 4620.652800000086,
+      "min_us": 4528.768850000202,
+      "max_us": 5410.119799999893,
+      "samples_us": [
+        4620.652800000086,
+        5410.119799999893,
+        4528.768850000202
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "viewport-after-key/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 23086.224100001156,
+      "min_us": 22204.748700000346,
+      "max_us": 24186.538799999653,
+      "samples_us": [
+        24186.538799999653,
+        23086.224100001156,
+        22204.748700000346
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "split-lines/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 134918.09600000083,
+      "min_us": 134033.79099999368,
+      "max_us": 155971.94999999925,
+      "samples_us": [
+        155971.94999999925,
+        134918.09600000083,
+        134033.79099999368
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "caret-reads/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 220939.19834999964,
+      "min_us": 220238.41154999993,
+      "max_us": 222022.83719999978,
+      "samples_us": [
+        220238.41154999993,
+        220939.19834999964,
+        222022.83719999978
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    },
+    {
+      "name": "viewport-wrap-80/1M",
+      "group": "1M",
+      "backend": "native",
+      "median_us": 386.75100000202656,
+      "min_us": 336.83799999952316,
+      "max_us": 420.39299999922514,
+      "samples_us": [
+        420.39299999922514,
+        336.83799999952316,
+        386.75100000202656
+      ],
+      "budget_us": null,
+      "ceiling_us": null
+    }
+  ]
+}

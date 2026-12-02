@@ -208,17 +208,43 @@ type
     row*: int       ## GLOBAL display row index, 0-based
     column*: int    ## cells from the row's left edge
 
+  LineEntry = object
+    ## One logical line: its cluster metrics and its display rows.
+    metrics: LineMetrics
+    rows: seq[DisplayRow]
+
+  EntryRef = ref LineEntry
+    ## By reference inside its chunk too: a splice that rebuilds a chunk
+    ## copies its lines' references, not their clusters (one 10 kB line
+    ## holds 10,000 of them).
+
+  Chunk = ref object
+    ## Up to `ChunkLines` consecutive lines and their local prefix sums. A
+    ## chunk is never written after the cache holding it is built, so a
+    ## splice shares every chunk the edit did not touch.
+    lines: seq[EntryRef]
+    rowOff: seq[int]    ## len == lines.len + 1: rows before line j
+    byteOff: seq[int]   ## len == lines.len + 1: bytes (with '\n') before line j
+
   WrapCache* = object
     ## The projection of one document at one renderer's settings.
     ##
     ## **It is invalidated by change set, never recomputed** — Editor-ViewModel
     ## §9 names the cost it exists to remove: `allDisplayRows` re-wraps the
     ## whole document on every call and five entry points call it.
+    ##
+    ## **THE LINES ARE STORED IN CHUNKS** of up to `ChunkLines`, with prefix
+    ## sums per chunk and over the chunks. A splice rebuilds the chunks the
+    ## edit touched and the per-chunk sums, and shares every other chunk by
+    ## reference, so a keystroke costs the edited chunk plus one entry per
+    ## chunk, not one per line. Per-line storage cost a keystroke a pass over
+    ## every line (a deep copy of every line's clusters until 2026-12-01:
+    ## ~150 ms at 100,000 lines and seconds at 1,000,000).
     settings: WrapSettings
-    metrics: seq[LineMetrics]
-    rows: seq[seq[DisplayRow]]
-    rowBase: seq[int]     ## len == metrics.len + 1; rowBase[i] is line i's first global row
-    lineStart: seq[int]   ## len == metrics.len; the DOCUMENT offset each line begins at
+    chunks: seq[Chunk]
+    chunkLine: seq[int]   ## len == chunks.len + 1: the first line of chunk k
+    chunkRow: seq[int]    ## len == chunks.len + 1: the first global row of chunk k
+    chunkByte: seq[int]   ## len == chunks.len + 1: the document offset of chunk k
     docLen: int
     lineCount: int
     hasWidgets: bool
@@ -260,7 +286,9 @@ type
 
   DisplayCtx* = object
     ## Everything a display motion needs that is not the range.
-    doc*: string
+    text*: SharedText
+      ## The document, by reference (`text_store.SharedText`); read it as
+      ## `doc`.
     store*: TextStore
     cache*: WrapCache
     settings*: WrapSettings
@@ -415,31 +443,70 @@ proc documentLines*(doc: string): seq[string] =
       start = i + 1
   result.add doc[start .. ^1]
 
-when defined(js):
-  proc installBases(c: var WrapCache; rowBase, lineStart: seq[int]) {.importjs:
-    "((c, r, l) => { c.rowBase = r; c.lineStart = l; })(#, #, #)".}
-    ## Installed, not assigned: the JS backend copies an assigned `seq`, an
-    ## element at a time, and these have one entry per line.
-else:
-  proc installBases(c: var WrapCache; rowBase, lineStart: sink seq[int]) =
-    c.rowBase = rowBase
-    c.lineStart = lineStart
+const ChunkLines* = 256
+  ## Lines per chunk of a `WrapCache`. A splice re-chunks the touched chunks
+  ## and rebuilds one prefix entry per chunk, so the cost of a keystroke is
+  ## about `ChunkLines + lineCount / ChunkLines` entries.
 
-proc rebuildBase(c: var WrapCache) =
-  ## The two prefix sums, derived from the per-line data rather than carried
-  ## alongside it. Derived, because a counter maintained beside a splice is the
-  ## bookkeeping §36a's second rule is about.
-  var rowBase = newSeq[int](c.rows.len + 1)
-  var lineStart = newSeq[int](c.rows.len)
-  var acc = 0
-  var off = 0
-  for i in 0 ..< c.rows.len:
-    rowBase[i] = acc
-    acc += c.rows[i].len
-    lineStart[i] = off
-    off += c.metrics[i].byteLen + 1   # the terminating '\n'
-  rowBase[^1] = acc
-  installBases(c, rowBase, lineStart)
+func newChunk(lines: sink seq[EntryRef]): Chunk =
+  result = Chunk(lines: lines)
+  result.rowOff = newSeq[int](result.lines.len + 1)
+  result.byteOff = newSeq[int](result.lines.len + 1)
+  for j in 0 ..< result.lines.len:
+    result.rowOff[j + 1] = result.rowOff[j] + result.lines[j].rows.len
+    result.byteOff[j + 1] = result.byteOff[j] +
+                            result.lines[j].metrics.byteLen + 1
+
+func chunked(lines: openArray[EntryRef]): seq[Chunk] =
+  var i = 0
+  while i < lines.len:
+    let j = min(lines.len, i + ChunkLines)
+    result.add newChunk(@(lines[i ..< j]))
+    i = j
+
+proc installChunks(c: var WrapCache; chunks: sink seq[Chunk]) =
+  ## The chunks, and the prefix sums over them: one entry per chunk.
+  c.chunks = chunks
+  c.chunkLine = newSeq[int](c.chunks.len + 1)
+  c.chunkRow = newSeq[int](c.chunks.len + 1)
+  c.chunkByte = newSeq[int](c.chunks.len + 1)
+  for k in 0 ..< c.chunks.len:
+    let ch = c.chunks[k]
+    c.chunkLine[k + 1] = c.chunkLine[k] + ch.lines.len
+    c.chunkRow[k + 1] = c.chunkRow[k] + ch.rowOff[^1]
+    c.chunkByte[k + 1] = c.chunkByte[k] + ch.byteOff[^1]
+  c.lineCount = c.chunkLine[^1]
+
+func chunkOfLine(c: WrapCache; line: int): int {.inline.} =
+  c.chunkLine.upperBound(line) - 1
+
+template entryAt(c: WrapCache; line: int): untyped =
+  ## The line's entry, in place (a location, not a copy).
+  c.chunks[c.chunkOfLine(line)].lines[line - c.chunkLine[c.chunkOfLine(line)]][]
+
+func rowBaseAt(c: WrapCache; line: int): int =
+  ## The first global row of `line`; `rowBaseAt(lineCount)` is the row count.
+  if line >= c.lineCount: return c.chunkRow[^1]
+  let k = c.chunkOfLine(line)
+  c.chunkRow[k] + c.chunks[k].rowOff[line - c.chunkLine[k]]
+
+func lineStartAt(c: WrapCache; line: int): int =
+  ## The document offset `line` begins at.
+  let k = c.chunkOfLine(line)
+  c.chunkByte[k] + c.chunks[k].byteOff[line - c.chunkLine[k]]
+
+func lineOfGlobalRow(c: WrapCache; row: int): int =
+  let k = c.chunkRow.upperBound(row) - 1
+  c.chunkLine[k] + c.chunks[k].rowOff.upperBound(row - c.chunkRow[k]) - 1
+
+func lineAtOffset(c: WrapCache; offset: int): int =
+  ## The line holding document offset `offset` (the last line whose start is
+  ## at or before it).
+  var k = c.chunkByte.upperBound(offset) - 1
+  if k >= c.chunks.len: k = c.chunks.len - 1
+  c.chunkLine[k] + c.chunks[k].byteOff.upperBound(offset - c.chunkByte[k]) - 1
+
+
 
 func lineStartOffsetsOf*(doc: string): seq[int] =
   ## The DOCUMENT offset each logical line begins at, derived from
@@ -495,23 +562,15 @@ proc wrapCacheOfMetrics*(doc: string; settings: WrapSettings;
         "length moved is measuring a different document.")
   result.settings = settings
   result.docLen = doc.len
-  # The metrics are stored first and then read back from `result`, and the
-  # parameter is not named again below. A NEUTRAL REFACTOR, and recorded as one:
-  # `metrics[i]` and `result.metrics[i]` are the same value here, on every
-  # backend this tree builds — C, `nim js` and wasm32 through `emcc` were each
-  # measured saying so. Deriving the rows from the field they are stored beside
-  # is simply the shorter thing to read: the loop below and `result.metrics`
-  # then name one object rather than two that happen to be equal.
-  result.metrics = metrics
-  result.rows = @[]
-  for i in 0 ..< result.metrics.len:
-    result.rows.add wrapLine(result.metrics[i], i, settings.wrapColumn,
+  var lines = newSeq[EntryRef](metrics.len)
+  for i in 0 ..< metrics.len:
+    lines[i] = EntryRef(metrics: metrics[i])
+    lines[i].rows = wrapLine(lines[i].metrics, i, settings.wrapColumn,
                              settings.breakAtWords)
-    for cl in result.metrics[i].clusters:
+    for cl in lines[i].metrics.clusters:
       if cl.startByte == cl.stopByte and cl.cells > 0:
         result.hasWidgets = true
-  result.lineCount = result.metrics.len
-  result.rebuildBase()
+  result.installChunks(chunked(lines))
 
 var linesRewrapped* = 0
   ## How many logical lines the last wrap cache built or moved recomputed:
@@ -541,19 +600,20 @@ proc rewrap*(c: WrapCache; wrapColumn: int): WrapCache =
   ## benefit has no call site is a decision nobody can price.
   result = c
   result.settings.wrapColumn = wrapColumn
-  result.rows = @[]
-  for i in 0 ..< c.metrics.len:
-    result.rows.add wrapLine(c.metrics[i], i, wrapColumn,
+  var lines = newSeq[EntryRef](c.lineCount)
+  for i in 0 ..< c.lineCount:
+    lines[i] = EntryRef(metrics: c.entryAt(i).metrics)
+    lines[i].rows = wrapLine(lines[i].metrics, i, wrapColumn,
                              c.settings.breakAtWords)
-  result.rebuildBase()
+  result.installChunks(chunked(lines))
 
 func settings*(c: WrapCache): WrapSettings = c.settings
 func lineCount*(c: WrapCache): int = c.lineCount
-func rowCount*(c: WrapCache): int = c.rowBase[^1]
-func firstRowOf*(c: WrapCache; line: int): int = c.rowBase[line]
-func rowsInLine*(c: WrapCache; line: int): int = c.rows[line].len
-func metricsOf*(c: WrapCache; line: int): LineMetrics = c.metrics[line]
-func lineStartOffset*(c: WrapCache; line: int): int = c.lineStart[line]
+func rowCount*(c: WrapCache): int = c.chunkRow[^1]
+func firstRowOf*(c: WrapCache; line: int): int = c.rowBaseAt(line)
+func rowsInLine*(c: WrapCache; line: int): int = c.entryAt(line).rows.len
+func metricsOf*(c: WrapCache; line: int): LineMetrics = c.entryAt(line).metrics
+func lineStartOffset*(c: WrapCache; line: int): int = c.lineStartAt(line)
 
 proc refuseStaleCache*(c: WrapCache; doc: string) =
   ## **A GUARD THAT RAISES, BECAUSE THE ALTERNATIVE IS A SILENT REPAIR**
@@ -580,22 +640,22 @@ func rowAt*(c: WrapCache; row: int): DisplayRow =
   ## The global row. Raises by name rather than clamping: every caller here
   ## derives the index from the cache itself, so an out-of-range value is a
   ## bookkeeping defect and a clamp would hide it (§36a).
-  if row < 0 or row >= c.rowBase[^1]:
+  if row < 0 or row >= c.rowCount:
     raise newException(WrapError,
       "wrap cache: display row " & $row & " outside a document of " &
-      $c.rowBase[^1] & " row(s)")
-  let line = c.rowBase.upperBound(row) - 1
-  result = c.rows[line][row - c.rowBase[line]]
+      $c.rowCount & " row(s)")
+  let line = c.lineOfGlobalRow(row)
+  result = c.entryAt(line).rows[row - c.rowBaseAt(line)]
   # The line is the one the row is stored under: `updateWrapCache` carries
   # the rows of the lines below an edit without re-stamping them.
   result.line = line
 
 func lineOfRow*(c: WrapCache; row: int): int =
-  if row < 0 or row >= c.rowBase[^1]:
+  if row < 0 or row >= c.rowCount:
     raise newException(WrapError,
       "wrap cache: display row " & $row & " outside a document of " &
-      $c.rowBase[^1] & " row(s)")
-  c.rowBase.upperBound(row) - 1
+      $c.rowCount & " row(s)")
+  c.lineOfGlobalRow(row)
 
 func gutterFacts*(c: WrapCache; row: int): GutterFacts =
   ## §9's gutter deliverable. The model says which logical line a row belongs
@@ -604,8 +664,8 @@ func gutterFacts*(c: WrapCache; row: int): GutterFacts =
   ## model that took a view would make the TUI's `softWrap = false` a constraint
   ## again instead of a choice.
   let line = c.lineOfRow(row)
-  let idx = row - c.rowBase[line]
-  GutterFacts(line: line, rowInLine: idx, rowsInLine: c.rows[line].len,
+  let idx = row - c.rowBaseAt(line)
+  GutterFacts(line: line, rowInLine: idx, rowsInLine: c.rowsInLine(line),
               isContinuation: idx > 0)
 
 proc rowText*(c: WrapCache; doc: string; row: int): string =
@@ -616,7 +676,7 @@ proc rowText*(c: WrapCache; doc: string; row: int): string =
   ## corpus document and an O(n) split per row would make the law a benchmark.
   c.refuseStaleCache(doc)
   let r = c.rowAt(row)
-  let base = c.lineStart[r.line]
+  let base = c.lineStartAt(r.line)
   doc[base + r.startByte ..< base + r.endByte]
 
 # ===========================================================================
@@ -642,25 +702,6 @@ when defined(js):
     ## them is the value semantics the copy was paying for.
 else:
   template shared[T](x: T): T = x
-
-when defined(js):
-  proc sliceSeq[T](s: seq[T]; a, b: int): seq[T] {.importjs: "#.slice(#, #)".}
-  proc joinSeqs[T](a, b, c: seq[T]): seq[T] {.importjs: "#.concat(#, #)".}
-    ## The engine's array copies: the elements are shared, as `shared` shares
-    ## them — the carried lines' values are never written after the cache
-    ## that holds them is built.
-  proc setCarried(c: WrapCache; metrics: seq[LineMetrics];
-                  rows: seq[seq[DisplayRow]]) {.importjs:
-    "((c, m, r) => { c.metrics = m; c.rows = r; })(#, #, #)".}
-    ## The cache under construction takes the joined arrays as they are: an
-    ## assignment would deep-copy every line's metrics again.
-else:
-  proc sliceSeq[T](s: seq[T]; a, b: int): seq[T] = s[a ..< b]
-  proc joinSeqs[T](a, b, c: seq[T]): seq[T] = a & b & c
-  proc setCarried(c: var WrapCache; metrics: sink seq[LineMetrics];
-                  rows: sink seq[seq[DisplayRow]]) =
-    c.metrics = metrics
-    c.rows = rows
 
 proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
                       newDoc: string): WrapCache =
@@ -721,9 +762,9 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
   # by splitting the document: the line holding `loA` starts at the same
   # offset in both documents, and the new document's lines from there run
   # to the line holding `hiB`.
-  let firstLine = max(0, c.lineStart.upperBound(loA) - 1)
-  let lastOldLine = max(0, c.lineStart.upperBound(hiA) - 1)
-  let firstStart = c.lineStart[firstLine]
+  let firstLine = max(0, c.lineAtOffset(loA))
+  let lastOldLine = max(0, c.lineAtOffset(hiA))
+  let firstStart = c.lineStartAt(firstLine)
   var touched: seq[string] = @[]
   var lineBegin = firstStart
   var i = firstStart
@@ -739,40 +780,46 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
   # describing other lines than the document's, so it RAISES rather than
   # carrying on (the same rule as the line count below).
   let delta = newDoc.len - oldDoc.len
-  if lastOldLine + 1 < c.lineStart.len and
-     c.lineStart[lastOldLine + 1] + delta != i + 1:
+  if lastOldLine + 1 < c.lineCount and
+     c.lineStartAt(lastOldLine + 1) + delta != i + 1:
     raise newException(WrapError,
       "wrap cache: the line after the edit starts at " & $(i + 1) &
-      " and the carried line at " & $(c.lineStart[lastOldLine + 1] + delta))
+      " and the carried line at " & $(c.lineStartAt(lastOldLine + 1) + delta))
 
   result.settings = c.settings
   result.docLen = newDoc.len
   # Above and below the edit: carried over, the rows unchanged — a row's
   # line is the index it is stored at (`rowAt` stamps it), so lines that
-  # move need no re-stamping. On the JS backend the engine's `slice` and
-  # `concat` move the carried runs in one copy each.
-  var mid: seq[LineMetrics] = @[]
-  var midRows: seq[seq[DisplayRow]] = @[]
+  # move need no re-stamping. The chunks the edit touched are rebuilt from
+  # their untouched lines and the recomputed ones; every other chunk is
+  # shared.
+  let ca = c.chunkOfLine(firstLine)
+  let cb = c.chunkOfLine(lastOldLine)
+  var lines: seq[EntryRef] = @[]
+  let chA = c.chunks[ca]
+  for j in 0 ..< firstLine - c.chunkLine[ca]:
+    lines.add chA.lines[j]
   for k in 0 ..< touched.len:
-    let m = lineMetrics(touched[k], c.settings.policy)
-    mid.add m
-    midRows.add wrapLine(m, firstLine + k, c.settings.wrapColumn,
-                         c.settings.breakAtWords)
+    let e = EntryRef(metrics: lineMetrics(touched[k], c.settings.policy))
+    e.rows = wrapLine(e.metrics, firstLine + k, c.settings.wrapColumn,
+                      c.settings.breakAtWords)
+    lines.add e
+  let chB = c.chunks[cb]
+  for j in lastOldLine - c.chunkLine[cb] + 1 ..< chB.lines.len:
+    lines.add chB.lines[j]
   linesRewrapped = touched.len
-  setCarried(result,
-    joinSeqs(sliceSeq(c.metrics, 0, firstLine), mid,
-             sliceSeq(c.metrics, lastOldLine + 1, c.metrics.len)),
-    joinSeqs(sliceSeq(c.rows, 0, firstLine), midRows,
-             sliceSeq(c.rows, lastOldLine + 1, c.rows.len)))
-  result.lineCount = result.metrics.len
-  if lastOldLine + 1 >= c.lineStart.len and i != newDoc.len:
+  var chunks = newSeqOfCap[Chunk](c.chunks.len + 2)
+  for k in 0 ..< ca: chunks.add c.chunks[k]
+  for ch in chunked(lines): chunks.add ch
+  for k in cb + 1 ..< c.chunks.len: chunks.add c.chunks[k]
+  result.installChunks(chunks)
+  if lastOldLine + 1 >= c.lineCount and i != newDoc.len:
     # Unreachable by construction, and it RAISES rather than truncating: a
     # cache that quietly held a different number of lines from its document
     # would answer every question plausibly and every one of them wrongly.
     raise newException(WrapError,
       "wrap cache: the splice produced " & $result.lineCount &
       " lines and ended at byte " & $i & " of a document of " & $newDoc.len)
-  result.rebuildBase()
 
 # ===========================================================================
 # THE TWO MAPPINGS
@@ -814,23 +861,23 @@ proc toDisplay*(c: WrapCache; pos: TextPos): DisplayPos =
   ## canonical display position, and `isCanonicalDisplayPos` says so — which is
   ## what keeps `LAW-C2` a statement about a bijection rather than about a
   ## set with a duplicated member.
-  if pos.line < 0 or pos.line >= c.metrics.len:
+  if pos.line < 0 or pos.line >= c.lineCount:
     raise newException(WrapError,
       "wrap: line " & $pos.line & " outside a document of " &
-      $c.metrics.len & " line(s)")
-  let m = c.metrics[pos.line]
+      $c.lineCount & " line(s)")
+  let m = c.entryAt(pos.line).metrics
   if pos.column < 0 or pos.column > m.byteLen:
     raise newException(WrapError,
       "wrap: byte column " & $pos.column & " outside line " & $pos.line &
       " of " & $m.byteLen & " byte(s)")
   let col = columnOfByte(m, pos.column)
-  let rs = c.rows[pos.line]
+  let rs = c.entryAt(pos.line).rows
   var idx = rs.len - 1
   for k in 0 ..< rs.len:
     if col < rs[k].startColumn + rs[k].width:
       idx = k
       break
-  DisplayPos(row: c.rowBase[pos.line] + idx, column: col - rs[idx].startColumn)
+  DisplayPos(row: c.rowBaseAt(pos.line) + idx, column: col - rs[idx].startColumn)
 
 proc toLogical*(c: WrapCache; d: DisplayPos): TextPos =
   ## Display → logical, and **it always returns a cluster boundary**.
@@ -854,7 +901,7 @@ proc toLogical*(c: WrapCache; d: DisplayPos): TextPos =
     raise newException(WrapError,
       "wrap: display column " & $d.column & " outside row " & $d.row &
       " of width " & $r.width)
-  let m = c.metrics[r.line]
+  let m = c.entryAt(r.line).metrics
   let target = r.startColumn + d.column
   for cl in m.clusters:
     if cl.startByte < r.startByte: continue
@@ -865,7 +912,7 @@ proc toLogical*(c: WrapCache; d: DisplayPos): TextPos =
 
 func isLastRowOfLine*(c: WrapCache; row: int): bool =
   let line = c.lineOfRow(row)
-  row == c.rowBase[line] + c.rows[line].len - 1
+  row == c.rowBaseAt(line) + c.rowsInLine(line) - 1
 
 func lastColumnOf*(c: WrapCache; row: int): int =
   ## **THE LAST COLUMN A CARET CAN OCCUPY ON `row`**, which is NOT always the
@@ -885,7 +932,7 @@ func lastColumnOf*(c: WrapCache; row: int): int =
   ## thing for the same reason — `g$` lands ON the last character.
   let r = c.rowAt(row)
   if c.isLastRowOfLine(row): return r.width
-  let m = c.metrics[r.line]
+  let m = c.entryAt(r.line).metrics
   var best = 0
   for cl in m.clusters:
     if cl.startByte < r.startByte: continue
@@ -897,12 +944,12 @@ func isCanonicalDisplayPos*(c: WrapCache; d: DisplayPos): bool =
   ## Whether `d` is the display space's own representative of its point. The
   ## end-of-row column of a NON-FINAL row is the same point as column 0 of the
   ## next row and is not canonical; every other `0 <= column <= width` is.
-  if d.row < 0 or d.row >= c.rowBase[^1]: return false
+  if d.row < 0 or d.row >= c.rowCount: return false
   let r = c.rowAt(d.row)
   if d.column < 0 or d.column > r.width: return false
   if d.column < r.width: return true
   let line = c.lineOfRow(d.row)
-  d.row == c.rowBase[line] + c.rows[line].len - 1
+  d.row == c.rowBaseAt(line) + c.rowsInLine(line) - 1
 
 proc isDisplayClusterBoundary*(c: WrapCache; d: DisplayPos): bool =
   ## Whether a cluster begins exactly at `d`. `LAW-C2` is the identity only
@@ -912,7 +959,7 @@ proc isDisplayClusterBoundary*(c: WrapCache; d: DisplayPos): bool =
   let r = c.rowAt(d.row)
   if d.column < 0 or d.column > r.width: return false
   let p = c.toLogical(d)
-  let m = c.metrics[r.line]
+  let m = c.entryAt(r.line).metrics
   columnOfByte(m, p.column) == r.startColumn + d.column
 
 func columnCanonical*(m: LineMetrics; byteInLine: int): int =
@@ -984,8 +1031,13 @@ func displayGoalOf(ctx: DisplayCtx; r: SelectionRange; at: DisplayPos): int =
   ## `DisplayPos.column`.
   if r.goalColumn.isSome: r.goalColumn.get else: at.column
 
+when defined(js):
+  func doc*(c: DisplayCtx): string {.importjs: "#.text.text".}
+else:
+  func doc*(c: DisplayCtx): lent string = c.text.text
+
 proc initDisplayCtx*(doc: string; settings: WrapSettings): DisplayCtx =
-  DisplayCtx(doc: doc, store: toTextStore(doc),
+  DisplayCtx(text: sharedText(doc), store: toTextStore(doc),
              cache: initWrapCache(doc, settings), settings: settings)
 
 proc boundaries*(ctx: DisplayCtx): seq[int] =

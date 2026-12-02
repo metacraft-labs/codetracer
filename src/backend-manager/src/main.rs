@@ -1,6 +1,7 @@
 #[macro_use]
 extern crate log;
 
+pub mod agent_digest_tools;
 mod backend_manager;
 pub mod boundary_log;
 pub mod boundary_tools;
@@ -430,6 +431,11 @@ enum TraceAction {
         /// other people's traffic produced.
         #[arg(long)]
         allow_unconfined_scripts: bool,
+        /// Offer only these tools (comma-separated names), for example to
+        /// compare an agent with and without a tool.  A name this server
+        /// does not have is an error.  Default: every tool.
+        #[arg(long, value_delimiter = ',')]
+        tools: Option<Vec<String>>,
     },
 }
 
@@ -3595,7 +3601,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             TraceAction::Mcp {
                 allow_host_source_reads,
                 allow_unconfined_scripts,
+                tools,
             } => {
+                if let Some(names) = tools
+                    && let Err(e) = mcp_server::check_tool_names(names)
+                {
+                    eprintln!("trace mcp --tools: {e}");
+                    std::process::exit(2);
+                }
                 // MCP server: redirect all logging to stderr only.
                 // stdout is reserved exclusively for JSON-RPC transport.
                 if let Err(e) = flexi_logger::Logger::try_with_str("info")
@@ -3612,6 +3625,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         mcp_server::HostSourceReads::Refused
                     },
                     unconfined_scripts: *allow_unconfined_scripts,
+                    tool_allow_list: tools.clone(),
                 };
                 return mcp_server::run_mcp_server(config).await;
             }
