@@ -43,8 +43,8 @@
 # it copied carries a RUNPATH or needs anything but the C runtime.
 #
 # Runs after build_appimage.sh has bundled glibc into the AppDir, and copies the
-# loader and libc itself when they are not there yet (the AppDir the test
-# `ci/test/appimage-io-mon.sh` stages has nothing else in it).
+# loader and libc itself when they are not there yet (the AppDir that
+# ci/test/packaged-io-mon-capture.sh stages has nothing else in it).
 # =============================================================================
 set -euo pipefail
 

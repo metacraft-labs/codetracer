@@ -1900,11 +1900,24 @@ package codeTracer:
     # `macos-app` and `windows-app` then refuse to stage a bundle without the
     # monitor, naming what is missing, rather than ship one whose
     # `ct test run` silently captures nothing.
+    var ioMonMissingSiblings: seq[string]
+    for sibling in ["io-mon", "nim-stackable-hooks", "nim-shm-queue",
+                    "nim-shm-gset"]:
+      if siblingPath(workspaceRootPath, sibling).len == 0:
+        ioMonMissingSiblings.add(sibling)
+    # What `macos-app` and `windows-app` say when the tree has no monitor:
+    # the siblings this checkout lacks, by name, or (when none is missing) the
+    # action that builds it.
+    let ioMonRefusalReason =
+      if ioMonMissingSiblings.len > 0:
+        "not checked out beside this repository: " &
+          ioMonMissingSiblings.join(", ") &
+          "; the ct-io-mon action builds the monitor from them"
+      else:
+        "the ct-io-mon action did not build it"
     block ctIoMonMonitor:
-      for sibling in ["io-mon", "nim-stackable-hooks", "nim-shm-queue",
-                      "nim-shm-gset"]:
-        if siblingPath(workspaceRootPath, sibling).len == 0:
-          break ctIoMonMonitor
+      if ioMonMissingSiblings.len > 0:
+        break ctIoMonMonitor
       const
         ioMonShimFile =
           when defined(windows): "librepro_monitor_shim.dll"
@@ -2013,10 +2026,8 @@ package codeTracer:
           "if [ ! -x \"$MACOS/bin/io-mon\" ] || " &
             "[ ! -f \"$MACOS/lib/librepro_monitor_shim.dylib\" ]; then\n" &
           "  echo 'macos-app: the build tree has no io-mon monitor " &
-            "(bin/io-mon, lib/librepro_monitor_shim.dylib). The ct-io-mon " &
-            "action builds it when io-mon, nim-stackable-hooks, " &
-            "nim-shm-queue and nim-shm-gset are checked out beside this " &
-            "repository.' >&2\n" &
+            "(bin/io-mon, lib/librepro_monitor_shim.dylib): " &
+            ioMonRefusalReason & ".' >&2\n" &
           "  exit 1\n" &
           "fi\n" &
           "mkdir -p \"$MACOS/bin\" \"$MACOS/src\"\n" &
@@ -2329,9 +2340,7 @@ package codeTracer:
           "for(const p of ['bin/io-mon.exe','lib/librepro_monitor_shim.dll']){" &
             "if(!fs.existsSync(path.join(APP_ROOT,p)))" &
               "throw new Error('windows-app: the build tree has no io-mon " &
-                "monitor ('+p+'). The ct-io-mon action builds it when " &
-                "io-mon, nim-stackable-hooks, nim-shm-queue and nim-shm-gset " &
-                "are checked out beside this repository.');" &
+                "monitor ('+p+'): " & ioMonRefusalReason & ".');" &
           "}" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'src/helpers.js'));" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'helpers.js'));" &
