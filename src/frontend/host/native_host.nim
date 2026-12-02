@@ -719,20 +719,6 @@ proc storedSourcePaths(store: string): seq[string] =
     result.add path.replace('\\', '/')
   result.sort()
 
-proc outermostRoots(roots: seq[string]): seq[string] =
-  ## The roots no OTHER root contains. `listedEntry` lists a folder
-  ## recursively, so a root inside another one (a package's `pkg/` beside
-  ## its parent's modules) would be drawn twice — once as its own root and
-  ## once inside its parent's. Order kept.
-  for r in roots:
-    var inside = false
-    for o in roots:
-      if o != r and r.startsWith(o & "/"):
-        inside = true
-        break
-    if not inside and r notin result:
-      result.add r
-
 proc recordedSourcePaths(traceFolder: string): seq[string] =
   ## The recording's source paths: its `paths.json`, else its `files/`
   ## store's own listing (the desktop's `loadFilenames` fallback).
@@ -757,13 +743,37 @@ const
   MinLiveRootDepth* = 2
     ## The fewest path components a live root may have (`/usr` has one,
     ## `/opt/project` two): a recording that names a folder right below the
-    ## disk's root names a system folder, not its sources.
+    ## disk's root names a system folder, not its sources. Counted on the
+    ## path `liveComparablePath` gives, so macOS's `/private/tmp` counts as
+    ## the `/tmp` it is.
+  MaxLiveRoots* = 16
+    ## The most live roots one recording is listed from. Rule 5's roots are
+    ## a program's source folders, a handful; the metadata naming them is
+    ## untrusted, and every root costs a `realpath`, a `stat` and a walk
+    ## while the recording opens. The roots past it are not listed, and the
+    ## last listed row says so (`LiveListingLimitNote`).
+  MaxLiveRootCandidates* = 512
+    ## The most distinct recorded FOLDERS the roots are derived from. The
+    ## recorded paths are reduced to one path per folder first (a set, linear
+    ## in the paths), and the derivation (`importedTraceTreeRoots`) sees at
+    ## most this many: its own steps are not all linear, and a recording can
+    ## name 100,000 folders. The folders past it are dropped, in recording
+    ## order, and the cut is reported like `MaxLiveRoots`'.
   LiveListingLimitNote* = " (listing stopped at the limit)"
     ## Appended to a live root's row when its walk stopped at the file cap
-    ## or a budget: the cap is REPORTED, not silent (`edit_host`'s header),
-    ## because a tree missing files without saying so is a tree a user will
-    ## conclude does not contain them. The terminal and GPUI both draw a
-    ## row's `text`, so both say it.
+    ## or a budget, or to the last root's row when roots were cut: the cap
+    ## is REPORTED, not silent (`edit_host`'s header), because a tree missing
+    ## files without saying so is a tree a user will conclude does not
+    ## contain them. The terminal and GPUI both draw a row's `text`, so both
+    ## say it.
+
+var liveWalkProbe*: proc(root: string; bounds: ListingBounds) {.nimcall, gcsafe.} = nil
+  ## TEST SEAM, nil in the product: called with each live walk's root and
+  ## the bounds it is handed, right before `listProjectFiles` runs. It lets
+  ## `test_recording_file_tree_live` see that the walk gets the production
+  ## budgets (`liveListingBounds`: a zeroed `MaxLiveListingEntries` or a
+  ## `default(MonoTime)` deadline means "no bound", which no listing result
+  ## shows) and that every root shares one deadline.
 
 proc realPathOf(path: string): string =
   ## `path` with every symlink resolved, without a trailing separator; ""
@@ -775,40 +785,117 @@ proc realPathOf(path: string): string =
   while result.len > 1 and result[^1] in {'/', '\\'}:
     result.setLen(result.len - 1)
 
+proc liveComparablePath*(path: string; darwin = defined(macosx)): string =
+  ## `path` (absolute, symlinks already resolved) spelled the way the
+  ## refusals compare it. On macOS one folder has two spellings that
+  ## resolving symlinks does not unify:
+  ##
+  ## - the Data volume is FIRMLINKED at `/System/Volumes/Data`, so
+  ##   `/System/Volumes/Data/Users/me` is `/Users/me` (a firmlink is not a
+  ##   symlink: `realpath` keeps either spelling);
+  ## - `/etc`, `/tmp` and `/var` are symlinks to `/private/etc`,
+  ##   `/private/tmp` and `/private/var`, so after `realpath` the system's
+  ##   `/tmp` is two levels deep and would pass `MinLiveRootDepth`.
+  ##
+  ## So on macOS a leading `/System/Volumes/Data` is dropped, and then a
+  ## leading `/private` before `etc`, `tmp` or `var`. Elsewhere the path is
+  ## returned as it is. A pure function (`darwin` is a parameter) so both
+  ## forms are tested on every platform.
+  result = path
+  if not darwin:
+    return
+  const data = "/System/Volumes/Data"
+  if result == data:
+    return "/"
+  if result.startsWith(data & "/"):
+    result = result[data.len .. ^1]
+  for system in ["etc", "tmp", "var"]:
+    let aliased = "/private/" & system
+    if result == aliased or result.startsWith(aliased & "/"):
+      return result["/private".len .. ^1]
+
+proc liveHomeFolder(): string =
+  ## The user's home folder, resolved and spelled as `liveRootRefusal`
+  ## compares roots; "" when it cannot be resolved.
+  let home = realPathOf(getHomeDir())
+  if home.len > 0: liveComparablePath(home) else: ""
+
+proc liveRootCheck(root, home: string): tuple[refusal, real: string] =
+  ## `liveRootRefusal`, with the resolved folder it accepted: the walk runs
+  ## THERE (`liveEntry`), not at `root`, which can be a symlink re-pointed
+  ## between this check and the walk. `home` is `liveHomeFolder()`, resolved
+  ## once per tree.
+  # POSIX only: a root must start at "/". `C:/x` is "absolute" to
+  # `isAbsoluteTraceSourcePath` (a Windows recording's path), and here it
+  # would resolve against the current folder, as `../x` would.
+  if root.len == 0 or root[0] != '/':
+    return ("not an absolute path on this system", "")
+  let real = realPathOf(root)
+  if real.len == 0 or not (dirExists(real) or fileExists(real)):
+    return ("not an existing folder or file here", "")
+  if fileExists(real):
+    return ("", real)
+  let compared = liveComparablePath(real)
+  if compared == "/":
+    return ("the disk's root", "")
+  if home.len > 0 and (compared == home or home.startsWith(compared & "/")):
+    return ("the home folder or a folder above it", "")
+  var depth = 0
+  for part in compared.split('/'):
+    if part.len > 0: inc depth
+  if depth < MinLiveRootDepth:
+    return ("fewer than " & $MinLiveRootDepth & " levels below the disk's root", "")
+  ("", real)
+
 proc liveRootRefusal*(root: string): string =
   ## Why `root`, a folder the RECORDING's metadata names, is not walked;
   ## "" when it may be. The metadata is untrusted input, and the walk runs
   ## synchronously while the recording opens, so a root is refused when it
   ## is:
   ##
-  ## - not absolute (it would resolve against whatever folder the front-end
-  ##   was started in: `../../..`);
-  ## - not an existing folder or file on this disk;
+  ## - not absolute on this POSIX system (`../../..` or `C:/x` would
+  ##   resolve against whatever folder the front-end was started in);
+  ## - not an existing folder or file here (a `stat`: nothing checks that
+  ##   it is on the same disk or a local one);
   ## - the disk's root, the user's home folder or a folder above it, or a
   ##   folder fewer than `MinLiveRootDepth` levels deep — after symlinks
-  ##   are resolved, so a link to `/` is `/`.
+  ##   are resolved (a link to `/` is `/`) and macOS's second spellings are
+  ##   unified (`liveComparablePath`: `/private/tmp` is `/tmp`,
+  ##   `/System/Volumes/Data/Users/me` is `/Users/me`).
   ##
   ## A lone existing FILE (rule 5's "program") is one row and is not walked.
-  if not isAbsoluteTraceSourcePath(root):
-    return "not an absolute path"
-  let real = realPathOf(root)
-  if real.len == 0 or not (dirExists(real) or fileExists(real)):
-    return "not on this disk"
-  if fileExists(real):
-    return ""
-  if real == "/":
-    return "the disk's root"
-  let home = realPathOf(getHomeDir())
-  if home.len > 0 and (real == home or home.startsWith(real & "/")):
-    return "the home folder or a folder above it"
-  var depth = 0
-  for part in real.split({'/', '\\'}):
-    if part.len > 0 and not part.endsWith(":"): inc depth
-  if depth < MinLiveRootDepth:
-    return "fewer than " & $MinLiveRootDepth & " levels below the disk's root"
-  ""
+  liveRootCheck(root, liveHomeFolder()).refusal
 
-proc liveSourceRoots(traceFolder: string): seq[string] =
+type
+  LiveRoot = object
+    root: string   ## the recording's spelling: the rows' paths
+    real: string   ## the resolved folder or file that was checked: walked
+
+proc reducedTracePaths(paths: seq[string]; deadline: MonoTime;
+                       cut: var bool): seq[string] =
+  ## `paths` reduced to the first path of each distinct folder, at most
+  ## `MaxLiveRootCandidates` folders, in recording order. Every step of the
+  ## root derivation reads a path only for its folder (and whether that
+  ## folder lies in the working directory), so the roots it derives are the
+  ## same — but the untrusted list it is handed is bounded. Linear in
+  ## `paths`; stops at `deadline` too. Sets `cut` when it dropped a folder.
+  var folders = initHashSet[string]()
+  for i, path in paths:
+    if (i and 4095) == 4095 and getMonoTime() > deadline:
+      cut = true
+      return
+    let resolved = resolveDotSegments(path)
+    let slash = resolved.rfind('/')
+    let folder = if slash < 0: "" else: resolved[0 ..< slash]
+    if folders.containsOrIncl(folder):
+      continue
+    if folders.len > MaxLiveRootCandidates:
+      cut = true
+      return
+    result.add path
+
+proc liveSourceRoots(traceFolder: string; recorded: seq[string];
+                     deadline: MonoTime; cut: var bool): seq[LiveRoot] =
   ## **Filesystem-Pane.md §Roots, rule 5**: the folders on THIS disk a
   ## recording whose payload holds nothing at all is listed from —
   ## `trace_source_paths.importedTraceTreeRoots`, the desktop's rule, fed
@@ -828,14 +915,21 @@ proc liveSourceRoots(traceFolder: string): seq[string] =
   ## only roots `liveRootRefusal` accepts: the metadata is untrusted, and a
   ## root at `/`, at the home folder or relative to the current folder is
   ## not walked.
+  ##
+  ## BOUNDED: the paths are reduced first (`reducedTracePaths`), at most
+  ## `MaxLiveRoots` roots are kept, and the per-root `realpath` and `stat`
+  ## stop at `deadline`, the one the walks share. Any of those cuts sets
+  ## `cut`. NOT bounded, and said here rather than implied: reading and
+  ## parsing the metadata (linear in its size), and one blocking `stat` or
+  ## `realpath` — a root on a hung network or FUSE mount blocks in the
+  ## kernel, and the deadline is checked between calls, not during one.
   var meta: CtfsMetaDat
   try:
     meta = readTraceFolderMeta(traceFolder)
   except CatchableError:
     return
-  var tracePaths = recordedSourcePaths(traceFolder)
-  if tracePaths.len == 0:
-    tracePaths = meta.paths
+  let tracePaths = reducedTracePaths(
+    if recorded.len > 0: recorded else: meta.paths, deadline, cut)
   var input = ImportedTraceTreeInputs(workdir: meta.workdir,
                                       tracePathsRead: tracePaths.len > 0,
                                       tracePaths: tracePaths)
@@ -857,25 +951,45 @@ proc liveSourceRoots(traceFolder: string): seq[string] =
   var resolved: seq[string] = @[]
   for root in roots:
     resolved.add resolveDotSegments(root)
+  let home = liveHomeFolder()
   for root in outermostSourceRoots(resolved):
-    if liveRootRefusal(root).len == 0:
-      result.add root
+    if result.len >= MaxLiveRoots or getMonoTime() > deadline:
+      cut = true
+      break
+    let checked = liveRootCheck(root, home)
+    if checked.refusal.len == 0:
+      result.add LiveRoot(root: root, real: checked.real)
 
-proc liveEntry(root: string; deadline: MonoTime): FilesystemEntryNode =
+proc liveEntry(live: LiveRoot; deadline: MonoTime): FilesystemEntryNode =
   ## One live root: a folder walked with the live limits
   ## (`project_listing.liveListingBounds`: the skipped directories, the file
-  ## cap, no symlinked folder entered, the entry and time budgets), every
-  ## path absolute; or a lone file. A walk that stopped at a limit says so
-  ## on the root's own row (`LiveListingLimitNote`).
-  if fileExists(root):
-    return FilesystemEntryNode(text: root.extractFilename, path: root)
-  let listing = listProjectFiles(root, liveListingBounds(deadline))
-  result = projectTreeOf(root, listing.files)
+  ## cap, no symlinked folder entered, the entry and time budgets); or a lone
+  ## file. A walk that stopped at a limit says so on the root's own row
+  ## (`LiveListingLimitNote`).
+  ##
+  ## The walk starts at `live.real`, the folder `liveRootCheck` accepted:
+  ## walking `live.root` would resolve its symlinks a second time, and a
+  ## link re-pointed after the check (at `/`, at the home folder) would be
+  ## walked. The rows keep the recording's spelling (`live.root`), the paths
+  ## the recording and its debugger name the files by. What this does NOT
+  ## close: a folder ON the resolved path swapped for a symlink after the
+  ## check is still followed when the walk opens it (that needs an
+  ## `openat(O_NOFOLLOW)` per component, which `listProjectFiles` does not
+  ## do); the walk inside it still enters no symlinked folder and stops at
+  ## the shared deadline.
+  if fileExists(live.real):
+    return FilesystemEntryNode(text: live.root.extractFilename, path: live.root)
+  let bounds = liveListingBounds(deadline)
+  if not liveWalkProbe.isNil:
+    liveWalkProbe(live.real, bounds)
+  let listing = listProjectFiles(live.real, bounds)
+  result = projectTreeOf(live.root, listing.files)
   result.isExpanded = true
   if listing.truncated:
     result.text.add LiveListingLimitNote
 
-proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
+proc recordingFileTree*(traceFolder: string;
+                        liveBudget = LiveListingBudget): FilesystemEntryNode =
   ## **The replay session's file tree**: the recording's own source folders,
   ## derived from its `paths.json` by the rule the desktop's Files pane uses
   ## (`trace_source_paths.sourceFolderRootsOf`), each listed from the trace's
@@ -894,22 +1008,41 @@ proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
   ## disk, by Filesystem-Pane.md §Roots rule 5 (`liveSourceRoots`). The tree
   ## stays empty only when none of those folders exists here — the pane then
   ## reports rather than guessing at a disk.
+  ##
+  ## `liveBudget` is the live phase's time budget; the product never passes
+  ## it (`LiveListingBudget`). A test passes a spent one to see that the
+  ## roots' own checks stop at the deadline, not only the walks.
   result = FilesystemEntryNode(text: "source folders", isFolder: true,
                                isExpanded: true)
   let store = traceFolder / "files"
   let recorded = recordedSourcePaths(traceFolder)
-  for root in outermostRoots(sourceFolderRootsOf(recorded)):
-    let dir = store / root
-    if dirExists(dir):
-      result.children.add listedEntry(dir, root)
-    elif fileExists(dir):
-      result.children.add FilesystemEntryNode(text: root.extractFilename,
-                                              path: "/" & root)
+  # Without a store there is nothing to look up: a `paths.json` of 100,000
+  # folders would otherwise cost 100,000 `stat`s of a folder that is not
+  # there before the live phase and its budget begin.
+  if dirExists(store):
+    for root in outermostSourceRoots(sourceFolderRootsOf(recorded)):
+      let dir = store / root
+      if dirExists(dir):
+        result.children.add listedEntry(dir, root)
+      elif fileExists(dir):
+        result.children.add FilesystemEntryNode(text: root.extractFilename,
+                                                path: "/" & root)
   if result.children.len == 0 and not payloadHoldsAnything(store):
-    # One time budget for every live root together: it bounds the open.
-    let deadline = getMonoTime() + LiveListingBudget
-    for root in liveSourceRoots(traceFolder):
-      result.children.add liveEntry(root, deadline)
+    # ONE time budget for the whole live phase — the roots' `realpath`s and
+    # `stat`s and every root's walk together: it bounds the open, which runs
+    # on the front-end's main thread (after the terminal's first frame).
+    let deadline = getMonoTime() + liveBudget
+    var cut = false
+    for live in liveSourceRoots(traceFolder, recorded, deadline, cut):
+      result.children.add liveEntry(live, deadline)
+    if cut:
+      # Roots were dropped: the last row says the list is partial, or, with
+      # no row at all, the container does.
+      if result.children.len > 0:
+        if not result.children[^1].text.endsWith(LiveListingLimitNote):
+          result.children[^1].text.add LiveListingLimitNote
+      else:
+        result.text.add LiveListingLimitNote
 
 
 # ---------------------------------------------------------------------------

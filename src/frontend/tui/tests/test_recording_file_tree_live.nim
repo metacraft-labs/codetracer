@@ -25,6 +25,16 @@
 ## row. Every case runs under a watchdog, so an unbounded walk FAILS BY NAME
 ## instead of hanging the run.
 ##
+## THE SECOND REVIEW (of 1042a3747): the walk is handed the PRODUCTION
+## budgets and one deadline for every root (seen through
+## `native_host.liveWalkProbe`); it walks the resolved folder that was
+## checked, not a link that can be re-pointed; the roots and the recorded
+## folders they come from are capped, and an untrusted list of 100,000
+## folders is answered in bounded time; the roots' own checks stop at the
+## deadline; a `C:/x` root is refused; and macOS's second spellings
+## (`/private/tmp`, `/System/Volumes/Data/...`) are refused like the folders
+## they are.
+##
 ## WHY THE TRACE FOLDER IS BUILT HERE rather than recorded: the subject is a
 ## pure function of the folder's bytes and of the disk, and the case needs a
 ## recording WITHOUT a payload next to source folders that DO exist, which
@@ -43,8 +53,10 @@ import ../../host/native_host
 import ../../host/project_listing   # the walk's own bounds, read directly
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
-# as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 47
+# as the suite's static assertion count when no `CHECKS:` line is printed
+# (this file prints one, which the lane prefers). The macOS-only cases
+# (`when defined(macosx)`) add their 19 there.
+const ExpectedAssertions = 105 + (when defined(macosx): 19 else: 0)
 
 var countedAssertions = 0
 
@@ -91,12 +103,21 @@ proc disarm() = watchDeadlineMs.store(0, moRelease)
 
 createThread(watchThread, watchdog)
 
+template withWatchdog(name: string; body: untyped) =
+  ## `body` under the watchdog, disarmed however it ends. A body that raises
+  ## (unittest reports the exception and goes on) must not leave the timer
+  ## armed: it would then fail a later, unguarded case under THIS name.
+  arm(name)
+  try:
+    body
+  finally:
+    disarm()
+
 template guarded(name: string; body: untyped) =
   ## A `test` whose body runs under the watchdog.
   test name:
-    arm(name)
-    body
-    disarm()
+    withWatchdog(name):
+      body
 
 proc scratch(tag: string): string =
   result = getTempDir() / ("ct_recording_file_tree_live_" & tag & "_" &
@@ -459,6 +480,340 @@ suite "#892 review: the payload-less recording's other shapes":
     ck files == @[project / "app dir" / "main.rb",
                   project / "Лабиринт" / "maze solver.rb"]
     ck tree.children.len == 2 and tree.children[1].text == "Лабиринт"
+
+# ---------------------------------------------------------------------------
+# THE SECOND REVIEW of 1042a3747 ("LAND WITH FIXES"). Each case below was
+# written before its fix and run red against 1042a3747; see Pxor-Bugs M110's
+# Verification entry for the excerpts.
+# ---------------------------------------------------------------------------
+
+var probed: seq[tuple[root: string; bounds: ListingBounds; at: MonoTime]]
+
+proc recordProbe(root: string; bounds: ListingBounds) {.nimcall, gcsafe.} =
+  ## `native_host.liveWalkProbe`'s test end: what the live walk was handed.
+  {.cast(gcsafe).}:
+    probed.add (root, bounds, getMonoTime())
+
+var repointLink, repointTo: string
+
+proc repointingProbe(root: string; bounds: ListingBounds) {.nimcall, gcsafe.} =
+  ## The race the walk must not lose, made deterministic: right after the
+  ## root was checked and right before it is walked, the recording's link
+  ## is re-pointed at another folder.
+  {.cast(gcsafe).}:
+    probed.add (root, bounds, getMonoTime())
+    removeFile(repointLink)
+    createSymlink(repointTo, repointLink)
+
+proc distinctFolderPaths(base: string; count: int; absolute: bool): seq[string] =
+  ## `count` recorded source paths, each in a folder of its own: the
+  ## untrusted-metadata shape whose root derivation was O(n²).
+  for i in 0 ..< count:
+    let rel = "d" & $i & "/x.rb"
+    result.add(if absolute: base / rel else: rel)
+
+suite "#892 second review: the bounds are the production bounds, and they hold":
+
+  guarded "the live walk is handed the production budgets, and every root one deadline":
+    let root = scratch("probe")
+    defer: removeDir(root)
+    let project = root / "proj"
+    multiRootProject(project)
+    let trace = root / "trace"
+    payloadlessRecording(trace, project / "app" / "main.py", project / "app",
+      [project / "app/main.py", project / "shared/helpers.py"])
+    when compiles(liveWalkProbe):
+      probed.setLen(0)
+      liveWalkProbe = recordProbe
+      defer: liveWalkProbe = nil
+      let tree = recordingFileTree(trace)
+      let finished = getMonoTime()
+      checkpoint($probed.len & " walk(s): " & $tree.rootLabels)
+      # Two roots, two walks: the probe sees every one.
+      ck probed.len == 2 and tree.children.len == 2
+      var deadlines: seq[MonoTime] = @[]
+      for p in probed:
+        checkpoint(p.root & ": maxEntries " & $p.bounds.maxEntries &
+                   ", deadline - now " & $(p.bounds.deadline - p.at))
+        # The budgets are ON: a zeroed `MaxLiveListingEntries` means "no
+        # bound", a `default(MonoTime)` deadline means "no deadline".
+        ck p.bounds.skipLinkedDirs and p.bounds.stopAtCap
+        ck p.bounds.maxEntries > 0 and p.bounds.maxEntries == MaxLiveListingEntries
+        ck p.bounds.deadline != default(MonoTime)
+        # Still in the future when the walk starts (a zero budget is in the
+        # past), and no later than one budget after the open.
+        ck p.bounds.deadline > p.at
+        ck p.bounds.deadline <= finished + LiveListingBudget
+        deadlines.add p.bounds.deadline
+      # ONE deadline for every root: the budget bounds the open, not each root.
+      ck deadlines.len == 2 and deadlines[0] == deadlines[1]
+    else:
+      checkpoint("no liveWalkProbe: the bounds the walk is handed cannot be seen")
+      ck false
+
+  guarded "a symlinked root is walked at the folder it resolves to, the one that was checked":
+    let root = scratch("toctou")
+    defer: removeDir(root)
+    let project = root / "proj"
+    writeSource(project / "main.rb")
+    let link = root / "link"
+    createSymlink(project, link)
+    let trace = root / "trace"
+    liveRecordingAt(trace, link)
+    when compiles(liveWalkProbe):
+      probed.setLen(0)
+      liveWalkProbe = recordProbe
+      defer: liveWalkProbe = nil
+      let tree = recordingFileTree(trace)
+      checkpoint($probed.len & " walk(s) at " & (if probed.len > 0: probed[0].root else: "-"))
+      ck probed.len == 1
+      # The walk's root is the resolved folder `liveRootRefusal` accepted,
+      # not the link, which could be re-pointed between the check and the
+      # walk.
+      ck probed.len == 1 and probed[0].root == expandFilename(project)
+      # The rows keep the recording's own spelling of the folder.
+      ck tree.children.len == 1 and tree.children[0].path == link
+      var files: seq[string] = @[]
+      filesUnder(tree, files)
+      ck files == @[link / "main.rb"]
+      # The race itself: the link is re-pointed between the check and the
+      # walk (at a folder that would have been refused). The walk still
+      # lists the checked folder, not the decoy.
+      let decoy = root / "decoy"
+      writeSource(decoy / "secret.txt")
+      repointLink = link
+      repointTo = decoy
+      liveWalkProbe = repointingProbe
+      let raced = recordingFileTree(trace)
+      var racedFiles: seq[string] = @[]
+      filesUnder(raced, racedFiles)
+      checkpoint("after the re-point: " & $racedFiles)
+      ck expandFilename(link) == expandFilename(decoy)   # non-vacuity
+      ck racedFiles == @[link / "main.rb"]
+    else:
+      checkpoint("no liveWalkProbe: the folder walked cannot be seen")
+      ck false
+
+  guarded "a symlinked root pointing at the disk's root or at the home folder is refused":
+    let root = scratch("linkroot")
+    defer: removeDir(root)
+    let savedHome = getEnv("HOME")
+    defer: putEnv("HOME", savedHome)
+    let home = root / "users" / "someone"
+    writeSource(home / "project" / "main.rb")
+    putEnv("HOME", home)
+    createSymlink("/", root / "to-slash")
+    createSymlink(home, root / "to-home")
+    createSymlink(root / "users", root / "to-above-home")
+    for link in ["to-slash", "to-home", "to-above-home"]:
+      let trace = root / ("trace-" & link)
+      liveRecordingAt(trace, root / link)
+      ck dirExists(root / link)   # non-vacuity: the link resolves here
+      let tree = recordingFileTree(trace)
+      checkpoint(link & ": " & $tree.rootLabels)
+      ck tree.children.len == 0
+
+  guarded "the number of live roots is capped, and the cut is said":
+    let root = scratch("manyroots")
+    defer: removeDir(root)
+    let project = root / "proj"
+    const roots = 40
+    var paths: seq[string] = @[]
+    for i in 0 ..< roots:
+      let p = project / ("p" & align($i, 2, '0')) / "main.rb"
+      writeSource(p)
+      paths.add p
+    let trace = root / "trace"
+    payloadlessRecording(trace, paths[0], project / "p00", paths)
+    let tree = recordingFileTree(trace)
+    checkpoint($tree.children.len & " root row(s); last: " &
+               (if tree.children.len > 0: tree.children[^1].text else: "-"))
+    ck tree.children.len < roots
+    when compiles(MaxLiveRoots):
+      ck tree.children.len == MaxLiveRoots
+    else:
+      ck false
+    ck tree.children.len > 0 and tree.children[^1].text.endsWith(LiveListingLimitNote)
+
+  guarded "untrusted absolute recorded paths in 100,000 folders: the roots are found in bounded time":
+    let root = scratch("manyabs")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    let absent = root / "absent"
+    payloadlessRecording(trace, absent / "d0" / "x.rb", absent,
+                         distinctFolderPaths(absent, 100_000, absolute = true))
+    let started = getMonoTime()
+    let tree = recordingFileTree(trace)
+    checkpoint("answered in " & $(getMonoTime() - started))
+    ck tree.children.len == 0   # none of them exists here
+
+  guarded "untrusted relative recorded paths in 100,000 folders: the roots are found in bounded time":
+    let root = scratch("manyrel")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    let absent = root / "absent"
+    payloadlessRecording(trace, "d0/x.rb", absent,
+                         distinctFolderPaths(absent, 100_000, absolute = false))
+    let started = getMonoTime()
+    let tree = recordingFileTree(trace)
+    checkpoint("answered in " & $(getMonoTime() - started))
+    ck tree.children.len == 0
+
+  guarded "an untrusted paths.json of 100,000 folders with no payload: bounded too":
+    let root = scratch("manypathsjson")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    let absent = root / "absent"
+    payloadlessRecording(trace, "d0/x.rb", absent, [])
+    var recorded = newJArray()
+    for p in distinctFolderPaths(absent, 100_000, absolute = false): recorded.add %p
+    writeFile(trace / "paths.json", $recorded)
+    let started = getMonoTime()
+    let tree = recordingFileTree(trace)
+    checkpoint("answered in " & $(getMonoTime() - started))
+    ck tree.children.len == 0
+
+  guarded "a deadline already spent: no root is resolved or walked, and the tree says it stopped":
+    let root = scratch("spent")
+    defer: removeDir(root)
+    let project = root / "proj"
+    multiRootProject(project)
+    let trace = root / "trace"
+    payloadlessRecording(trace, project / "app" / "main.py", project / "app",
+      [project / "app/main.py", project / "shared/helpers.py"])
+    when compiles(recordingFileTree(trace, liveBudget = DurationZero)) and
+         compiles(liveWalkProbe):
+      probed.setLen(0)
+      liveWalkProbe = recordProbe
+      defer: liveWalkProbe = nil
+      let tree = recordingFileTree(trace,
+        liveBudget = initDuration(milliseconds = -1))
+      checkpoint($probed.len & " walk(s); rows " & $tree.rootLabels &
+                 "; container '" & tree.text & "'")
+      # The deadline bounds the roots' `realpath`s and `stat`s too: past it,
+      # no root is even checked, so none is walked or listed.
+      ck probed.len == 0 and tree.children.len == 0
+      # And the empty tree is not presented as "nothing here".
+      ck tree.text.endsWith(LiveListingLimitNote)
+      # Control: the same recording with the product's budget.
+      ck recordingFileTree(trace).children.len == 2
+    else:
+      checkpoint("no liveBudget: the roots' checks cannot be shown to stop")
+      ck false
+
+  guarded "an untrusted paths.json of 250,000 folders beside an empty files/ store: bounded":
+    let root = scratch("manystore")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    let absent = root / "absent"
+    payloadlessRecording(trace, "d0/x.rb", absent, [])
+    createDir(trace / "files")   # a store, so the payload's own roots are looked up
+    var recorded = newJArray()
+    for p in distinctFolderPaths(absent, 250_000, absolute = false): recorded.add %p
+    writeFile(trace / "paths.json", $recorded)
+    let started = getMonoTime()
+    let tree = recordingFileTree(trace)
+    checkpoint("answered in " & $(getMonoTime() - started))
+    ck tree.children.len == 0
+
+suite "#892 second review: what a live root may be":
+
+  guarded "a Windows-style C:/x root is refused on this POSIX-only path":
+    let root = scratch("drive")
+    defer: removeDir(root)
+    let savedCwd = getCurrentDir()
+    defer: setCurrentDir(savedCwd)
+    createDir(root / "cwd")
+    writeSource(root / "cwd" / "C:" / "x" / "main.rb")
+    setCurrentDir(root / "cwd")
+    ck dirExists("C:/x")   # non-vacuity: it resolves against the current folder
+    checkpoint("refusal: '" & liveRootRefusal("C:/x") & "'")
+    ck liveRootRefusal("C:/x").len > 0
+    ck liveRootRefusal("C:\\x").len > 0
+    let trace = root / "trace"
+    liveRecordingAt(trace, "C:/x")
+    let tree = recordingFileTree(trace)
+    checkpoint($tree.rootLabels)
+    ck tree.children.len == 0
+
+  guarded "/etc, /tmp and /var are refused (one level below the disk's root)":
+    for p in ["/etc", "/tmp", "/var"]:
+      ck dirExists(p)   # non-vacuity: refused for its depth, not its absence
+      let why = liveRootRefusal(p)
+      checkpoint(p & ": '" & why & "'")
+      ck why.len > 0
+    # Control: a folder two levels below a temporary folder is accepted.
+    let root = scratch("tmpdepth")
+    defer: removeDir(root)
+    createDir(root / "proj")
+    ck liveRootRefusal(root / "proj") == ""
+
+  guarded "the macOS aliases of a path compare as the path (pure, every platform)":
+    when compiles(liveComparablePath("/", darwin = true)):
+      # On macOS `/etc`, `/tmp` and `/var` are links into `/private`, and the
+      # Data volume is firmlinked at `/System/Volumes/Data`.
+      ck liveComparablePath("/private/etc", darwin = true) == "/etc"
+      ck liveComparablePath("/private/tmp", darwin = true) == "/tmp"
+      ck liveComparablePath("/private/var/folders/x", darwin = true) == "/var/folders/x"
+      ck liveComparablePath("/System/Volumes/Data", darwin = true) == "/"
+      ck liveComparablePath("/System/Volumes/Data/Users/me", darwin = true) == "/Users/me"
+      ck liveComparablePath("/System/Volumes/Data/private/tmp", darwin = true) == "/tmp"
+      # Only those: a lookalike is left as it is.
+      ck liveComparablePath("/private/other", darwin = true) == "/private/other"
+      ck liveComparablePath("/private/tmpx", darwin = true) == "/private/tmpx"
+      ck liveComparablePath("/System/Volumes/DataX", darwin = true) == "/System/Volumes/DataX"
+      # Elsewhere the paths are what they say.
+      ck liveComparablePath("/private/tmp", darwin = false) == "/private/tmp"
+      ck liveComparablePath("/System/Volumes/Data/x", darwin = false) == "/System/Volumes/Data/x"
+    else:
+      checkpoint("no liveComparablePath: aliases are compared as spelled")
+      ck false
+
+  when defined(macosx):
+    guarded "macOS: /private/etc, /private/tmp and /private/var are refused like /etc, /tmp and /var":
+      for p in ["/private/etc", "/private/tmp", "/private/var",
+                "/System/Volumes/Data", "/System/Volumes/Data/private",
+                "/System/Volumes/Data/private/tmp"]:
+        ck dirExists(p)
+        let why = liveRootRefusal(p)
+        checkpoint(p & ": '" & why & "'")
+        ck why.len > 0
+
+    guarded "macOS: a firmlinked home folder is the home folder":
+      let root = scratch("firmhome")
+      defer: removeDir(root)
+      let savedHome = getEnv("HOME")
+      defer: putEnv("HOME", savedHome)
+      let home = expandFilename(root) / "users" / "someone"
+      writeSource(home / "project" / "main.rb")
+      putEnv("HOME", home)
+      # The same folders through the Data volume's firmlink: no symlink is
+      # involved, so resolving symlinks does not unify the spellings.
+      let firm = "/System/Volumes/Data" & home
+      ck dirExists(firm)
+      ck expandFilename(firm) == firm   # realpath leaves the firmlink spelling
+      for (p, refused) in [(firm, true), (firm.parentDir, true),
+                           (firm / "project", false)]:
+        let why = liveRootRefusal(p)
+        checkpoint(p & ": '" & why & "'")
+        ck (why.len > 0) == refused
+      # And the other way round: HOME spelled through the firmlink.
+      putEnv("HOME", firm)
+      ck liveRootRefusal(home).len > 0
+      ck liveRootRefusal(home / "project") == ""
+
+suite "#892 second review: the watchdog":
+
+  test "a guarded body that raises leaves the watchdog disarmed":
+    var raised = false
+    try:
+      withWatchdog("a body that raises"):
+        raise newException(ValueError, "the body raised")
+    except ValueError:
+      raised = true
+    ck raised
+    # Armed, a later unguarded case would be failed under THIS case's name.
+    ck watchDeadlineMs.load(moAcquire) == 0
 
 suite "#892: assertion count":
   test "every assertion ran":
