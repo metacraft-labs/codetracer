@@ -145,6 +145,10 @@ type
     capWindowFullscreen
     capNativeMenuBar
     capMultiWindow
+    capOpenAgentHarborTask
+      ## Open an Agent Harbor session in Agent Harbor's own UI through its
+      ## registered `agent-harbor://` link (`ShellFacade.openAgentHarborTask`).
+      ## Only the Electron desktop hands a handler scheme to the OS.
     capShareLink
       ## Publish the current project as a URL. The mirror image of
       ## `capWindowControls`: it appears where the platform supplies sharing —
@@ -244,7 +248,8 @@ const desktopCapabilities*: CapabilitySet = {
   capClipboardWrite, capClipboardRead,
   capDownloadFile, capOpenFileDialog, capSaveFileDialog, capDirectoryPicker,
   capOpenExternalUrl, capRevealInFileManager,
-  capWindowControls, capWindowFullscreen, capMultiWindow}
+  capWindowControls, capWindowFullscreen, capMultiWindow,
+  capOpenAgentHarborTask}
   ## `capNativeMenuBar` is deliberately NOT here, and getting this wrong would
   ## have been a shipped regression rather than a modelling quibble.
   ##
@@ -360,6 +365,9 @@ let webProfile* = PlatformProfile(
     DegradationRule(capability: capMultiWindow, behaviour:
       "a second window is a second browser tab with its own session. Panels " &
       "cannot be dragged out into one"),
+    DegradationRule(capability: capOpenAgentHarborTask, behaviour:
+      "a browser tab cannot open Agent Harbor; its link is shown to open " &
+      "where Agent Harbor is installed"),
   ])
 
 let containerProfile* = PlatformProfile(
@@ -383,6 +391,9 @@ let containerProfile* = PlatformProfile(
       "the in-page menu is the only menu"),
     DegradationRule(capability: capMultiWindow, behaviour:
       "a second window is a second tab against the same container session"),
+    DegradationRule(capability: capOpenAgentHarborTask, behaviour:
+      "Agent Harbor is not installed in the container; its link is shown to " &
+      "open where it is"),
   ])
 
 let headlessProfile* = PlatformProfile(
@@ -428,6 +439,8 @@ let headlessProfile* = PlatformProfile(
       "there is no window"),
     DegradationRule(capability: capShareLink, behaviour:
       "there is no sharing service configured for a headless run"),
+    DegradationRule(capability: capOpenAgentHarborTask, behaviour:
+      "there is no Agent Harbor to hand a link to; the link is shown instead"),
   ])
 
 proc withCaptionBarOverlay*(profile: PlatformProfile;

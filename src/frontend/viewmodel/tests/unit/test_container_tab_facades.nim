@@ -54,7 +54,7 @@ import ../../host/container_platform
 # now describe the SAME facades, and nothing else makes them say so together.
 import ../../platform/web_platform
 
-const ExpectedAssertions = 151
+const ExpectedAssertions = 152
 var counted = 0
 template ck(cond: untyped) =
   inc counted
