@@ -15,9 +15,11 @@
 ##   welcome surface and shared chrome are mounted.
 ## - initLayout installs shared chrome renderers before taking the welcome
 ##   screen early return.
-## - the welcome screen a LAUNCH opens on (``ui_js.onWelcomeScreen``) makes the
-##   menu component and the navigation menu's model before its first layout,
-##   as the "+" tab's ``createNewSession`` does (issue #884).
+## - the welcome-screen channel reaches ``ui_js.onWelcomeScreen``, the handler
+##   of the welcome screen a LAUNCH opens on, and that handler runs
+##   ``session_switch.ensureLaunchCaptionModel`` unconditionally, before its
+##   first layout (issue #884). What the helper builds is RUN, not grepped, in
+##   ``frontend/tests/launch_welcome_caption_model_test.nim`` (``renderer-dom``).
 ## - switchSession fills the debug toolbar's host for the target tab, and the
 ##   toolbar's replay routes read the tab on screen when they are dispatched
 ##   rather than capturing one. That the routes then really reach the tab on
@@ -253,43 +255,80 @@ when defined(js):
       check stackActiveItemIndexInRange(sanitized)
 else:
   proc nimCodeOnly(source: string): string =
-    ## `source` with its Nim comments blanked out, line by line: from a `#`
-    ## that is not inside a string or character literal to the end of its line
-    ## (doc comments `##` included). The line breaks are kept, so offsets keep
-    ## their order.
+    ## `source` with everything that is not Nim CODE blanked to spaces: line
+    ## comments (`#`, `##`), block comments (`#[ … ]#`, nested, and the
+    ## `##[ … ]##` doc form) and the contents of triple-quoted strings. Every
+    ## line break is kept, so line numbers and indentation keep their meaning.
+    ## Ordinary string literals are kept, since a contract may name one (a
+    ## channel, a menu title).
     ##
     ## This is what makes a scan read CODE: a handler whose comment explains a
     ## call keeps a comment-matching scan satisfied after the call is deleted
-    ## (Verification-Harness-Traps.md §4d). It is a scanner, not Nim's lexer:
-    ## it knows `"…"` with `\` escapes and `'x'` / `'\x'` literals, and not
-    ## raw or triple-quoted strings or `#[ … ]#` blocks — none of which the
-    ## handlers it is used on contain. A `#` inside such a literal would blank
-    ## the rest of its line, which can only remove code and so fail a case, not
-    ## pass one.
-    for line in source.splitLines(keepEol = true):
-      var inString = false
-      var i = 0
-      var cut = line.len
-      while i < line.len:
-        let c = line[i]
-        if inString:
-          if c == '\\':
-            inc i
-          elif c == '"':
-            inString = false
-        elif c == '"':
-          inString = true
-        elif c == '\'' and i + 2 < line.len and
-            (line[i + 2] == '\'' or (line[i + 1] == '\\' and i + 3 < line.len and
-                                     line[i + 3] == '\'')):
-          i += (if line[i + 1] == '\\': 3 else: 2)
-        elif c == '#':
-          cut = i
-          break
+    ## (Verification-Harness-Traps.md §4d), and a call parked in a block comment
+    ## or a `discard """…"""` keeps a line-matching scan satisfied after it no
+    ## longer runs. It is a scanner, not Nim's lexer: it knows `"…"` with `\`
+    ## escapes, raw and generalised raw literals (`r"…"`, `cstring"…"`, where
+    ## `\` is not an escape and `""` is a quote), `"""…"""`, and `'x'` / `'\x'`
+    ## character literals. An ordinary string ends at its line's end at the
+    ## latest, so a misread literal cannot swallow the lines after it.
+    var i = 0
+    var blockDepth = 0
+    result = newStringOfCap(source.len)
+    template blank(c: char) =
+      result.add(if c == '\n': '\n' else: ' ')
+    while i < source.len:
+      let c = source[i]
+      if blockDepth > 0:
+        if c == '#' and i + 1 < source.len and source[i + 1] == '[':
+          inc blockDepth
+          blank(c); blank(source[i + 1]); i += 2
+        elif c == ']' and i + 1 < source.len and source[i + 1] == '#':
+          dec blockDepth
+          blank(c); blank(source[i + 1]); i += 2
+        else:
+          blank(c); inc i
+      elif c == '#':
+        if i + 1 < source.len and source[i + 1] == '[':
+          blockDepth = 1
+          blank(c); blank(source[i + 1]); i += 2
+        elif i + 2 < source.len and source[i + 1] == '#' and source[i + 2] == '[':
+          blockDepth = 1
+          blank(c); blank(source[i + 1]); blank(source[i + 2]); i += 3
+        else:
+          while i < source.len and source[i] != '\n':
+            blank(source[i]); inc i
+      elif c == '"' and source.continuesWith("\"\"\"", i):
+        result.add "\"\"\""
+        i += 3
+        while i < source.len and not source.continuesWith("\"\"\"", i):
+          blank(source[i]); inc i
+        if i < source.len:
+          result.add "\"\"\""
+          i += 3
+      elif c == '"':
+        let raw = i > 0 and source[i - 1] in IdentChars
+        result.add c
         inc i
-      result.add line[0 ..< cut]
-      if cut < line.len and line.endsWith("\n"):
-        result.add "\n"
+        while i < source.len and source[i] != '\n':
+          let d = source[i]
+          if not raw and d == '\\' and i + 1 < source.len and source[i + 1] != '\n':
+            result.add d; result.add source[i + 1]; i += 2
+          elif raw and d == '"' and i + 1 < source.len and source[i + 1] == '"':
+            result.add "\"\""; i += 2
+          elif d == '"':
+            result.add d; inc i
+            break
+          else:
+            result.add d; inc i
+      elif c == '\'' and i + 2 < source.len and
+          (source[i + 2] == '\'' or (source[i + 1] == '\\' and i + 3 < source.len and
+                                     source[i + 3] == '\'')):
+        let n = (if source[i + 1] == '\\': 4 else: 3)
+        result.add source[i ..< i + n]
+        i += n
+      else:
+        result.add c
+        inc i
 
   proc requiredIndex(source, needle: string): int =
     ## The offset of `needle` in `source`, RAISING when it is absent.
@@ -302,14 +341,77 @@ else:
     if result < 0:
       raise newException(ValueError, "required code not found: " & needle)
 
-  proc launchWelcomeHandlerCode(): string =
+  proc topLevelProcLines(code, name: string): seq[string] =
+    ## The lines of the top-level definition `proc <name>(` in `code` (already
+    ## through `nimCodeOnly`): its header, through the line that ends in `=`
+    ## (a header may close its parameter list in column 0, `) =`), then every
+    ## line up to the next one that starts in column 0. Bounded by
+    ## INDENTATION, not by the name of the proc that follows it, so a helper
+    ## inserted after the handler is not read as the handler's code. A forward
+    ## declaration (no `=` before the next top-level item) is not the
+    ## definition. RAISES unless exactly one definition exists.
+    let header = "proc " & name & "("
+    let lines = code.splitLines()
+    var found = false
+    for at, line in lines:
+      if not line.startsWith(header):
+        continue
+      var bodyAt = -1
+      for j in at ..< lines.len:
+        if j > at and lines[j].len > 0 and lines[j][0] notin Whitespace and
+            lines[j][0] != ')':
+          break
+        if lines[j].strip(leading = false).endsWith("="):
+          bodyAt = j + 1
+          break
+      if bodyAt < 0:
+        continue
+      if found:
+        raise newException(ValueError,
+          "more than one top-level definition `" & header & "`")
+      found = true
+      result = lines[at ..< bodyAt]
+      for index in bodyAt ..< lines.len:
+        let bodyLine = lines[index]
+        if bodyLine.len > 0 and bodyLine[0] notin Whitespace:
+          break
+        result.add bodyLine
+    if not found:
+      raise newException(ValueError,
+        "no top-level definition `" & header & "`")
+
+  proc ownStatementLine(procLines: seq[string]; prefix: string): int =
+    ## The index in `procLines` of the proc's own statement that begins with
+    ## `prefix`: a line indented by exactly two spaces, so directly in the
+    ## proc's statement list — not under an `if`, `when`, `case`, `for`,
+    ## `while`, `block` or `try`, and not in a nested proc. A one-line
+    ## `when false: <call>` or `if x: <call>` begins with its keyword and
+    ## does not match. RAISES unless exactly one line matches.
+    result = -1
+    for index, line in procLines:
+      if line.startsWith("  " & prefix) and not line.startsWith("   "):
+        if result >= 0:
+          raise newException(ValueError,
+            "more than one statement beginning `" & prefix & "`")
+        result = index
+    if result < 0:
+      raise newException(ValueError,
+        "no statement of the proc's own begins `" & prefix & "`")
+
+  proc ipcHandlerNameFor(channel: string): string =
+    ## The handler `ui_js.uiIpcHandlers` calls for a channel listed by name:
+    ## `toCamelCase("on-" & channel)`, the rule in `types.toCamelCase` (split
+    ## on `-`, every token after the first capitalised).
+    let tokens = ("on-" & channel).split("-")
+    result = tokens[0]
+    for token in tokens[1 .. ^1]:
+      result.add token.capitalizeAscii
+
+  proc launchWelcomeHandlerLines(): seq[string] =
     ## The code of `ui_js.onWelcomeScreen`, the renderer's handler for the
     ## launch into a welcome screen (`CODETRACER::welcome-screen`), comments
-    ## removed. Bounded by the handler that follows it in the file, so it
-    ## RAISES if the handler moves or is renamed rather than reading the rest
-    ## of the module.
-    nimCodeOnly(sectionBetween(readFile(UiJsPath),
-      "proc onWelcomeScreen(", "proc onRecentItems("))
+    ## removed, one entry per line.
+    topLevelProcLines(nimCodeOnly(readFile(UiJsPath)), "onWelcomeScreen")
 
   suite "New Trace session chrome contract":
 
@@ -756,35 +858,59 @@ else:
     # (`sharedRenderersInitialised`), and that renders the menu shell — the
     # navigation menu, `#isonim-debug-controls`, `#debug`, the session tabs'
     # host and (Linux, Windows) the window buttons — only
-    # `if not data.ui.menu.isNil`. Before codetracer 73c7a1b09 nothing made the
-    # menu component on this route: the launch screen showed the session tabs'
-    # "+" in a host `session_tabs.ensureSessionTabBarHost` made for itself, and
-    # no window buttons, until "+" ran `createNewSession`.
+    # `if not data.ui.menu.isNil`, and shows the navigation menu only for a
+    # non-nil `data.ui.menuNode`.
     #
-    # What these two cases read is the handler's CODE, comments removed
-    # (`nimCodeOnly`), because the handler's own comment names both calls
-    # (Verification-Harness-Traps.md §4d). They are source contracts: they
-    # show that the handler makes the model before the first layout, not that
-    # Electron draws it. What is drawn is the menu shell view's
-    # (`views/isonim_views_test.nim`) and, on a desktop build, the scenario
-    # `session-chrome/new-tab-opens-welcome-under-intact-caption.yaml`'s.
-    test "the launch welcome screen creates the menu component before its first layout":
-      let code = launchWelcomeHandlerCode()
-      let menuIndex = requiredIndex(code, "discard data.makeMenuComponent()")
-      let layoutIndex = requiredIndex(code, "data.tryInitLayout()")
-      check menuIndex < layoutIndex
+    # WHAT THE MODEL IS, and that it is complete, is executed, on a fresh
+    # window `Data`, by `src/frontend/tests/launch_welcome_caption_model_test.nim`
+    # (`renderer-dom`): `session_switch.ensureLaunchCaptionModel`. These two
+    # cases hold what that suite cannot, because `ui_js` is the renderer's entry
+    # module and no suite imports it: that the welcome-screen channel reaches
+    # this handler, and that the handler runs the helper unconditionally and
+    # before its first layout. They read CODE (`nimCodeOnly`: comments, block
+    # comments and triple-quoted strings blanked), bound the handler by
+    # indentation, and accept only a statement of the handler's own (two-space
+    # indent), so a call under `if`/`when false:`, in a block comment, after
+    # `tryInitLayout`, or in a helper placed after the handler, fails them.
+    # They do not show that Electron draws the shell: that is the menu shell
+    # view's (`views/isonim_views_test.nim`) and, on a desktop build, the
+    # scenario `session-chrome/new-tab-opens-welcome-under-intact-caption.yaml`'s.
+    test "the welcome-screen channel is answered by the launch welcome screen's handler":
+      let code = nimCodeOnly(readFile(UiJsPath))
+      # The macro names a listed channel's handler by rule, not by a table.
+      let macroCode = sectionBetween(code,
+        "macro uiIpcHandlers*(", "\nproc ")
+      discard requiredIndex(macroCode,
+        "handler = ((\"on-\" & $message).toCamelCase).ident")
+      check ipcHandlerNameFor("welcome-screen") == "onWelcomeScreen"
+      # The window's one registration lists the channel by name.
+      let registration = topLevelProcLines(code, "configureIPC")
+      let listAt = ownStatementLine(registration,
+                                    "uiIpcHandlers(\"CODETRACER::\"):")
+      var listed = false
+      for line in registration[listAt + 1 .. ^1]:
+        if line.strip.len == 0:
+          continue
+        if not line.startsWith("    "):
+          break
+        if line.strip == "\"welcome-screen\"":
+          listed = true
+      check listed
+      # And the handler it names is one top-level proc (raises otherwise).
+      check launchWelcomeHandlerLines().len > 1
 
-    test "the launch welcome screen builds the navigation menu's model before its first layout":
-      # `menu.buildMenuShellModel`: `showNavigation` is false while
-      # `data.ui.menuNode` is nil, so a menu component alone draws the window
-      # buttons and no navigation menu (logo). Every other entry point sets
-      # `menuNode`; a "+" tab inherits it (`createNewSession`, the case
-      # "createNewSession inherits menu state for welcome tab chrome").
-      let code = launchWelcomeHandlerCode()
-      let menuNodeIndex =
-        requiredIndex(code, "data.ui.menuNode = data.webTechMenu(")
-      let layoutIndex = requiredIndex(code, "data.tryInitLayout()")
-      check menuNodeIndex < layoutIndex
+    test "the launch welcome screen builds its caption model before its first layout":
+      let handler = launchWelcomeHandlerLines()
+      let modelAt = ownStatementLine(handler,
+        "data.ensureLaunchCaptionModel(data.webTechMenu(cstring\"CodeTracer\"))")
+      let paletteAt = ownStatementLine(handler,
+                                       "data.refreshCommandPaletteMenuIndex()")
+      let layoutAt = ownStatementLine(handler, "data.tryInitLayout()")
+      check modelAt < paletteAt
+      check paletteAt < layoutAt
+      # Nothing of the handler's own leaves it before the model is made.
+      for line in handler[1 ..< modelAt]:
+        check not line.startsWith("  return")
 
     test "the desktop start-option arms and DesktopHandledStartOptions name the same keys":
       ## ISSUE #735 — THE HUMAN OBLIGATION M52 RECORDED, MADE STRUCTURAL.
