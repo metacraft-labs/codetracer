@@ -1947,10 +1947,66 @@ impl Handler {
         Ok((call, count))
     }
 
+    /// Step In: to the next source line, or into the call the current line
+    /// makes, whichever comes first (backwards: the previous one).
+    ///
+    /// A replay's `StepIn` moves one recorded step. On rr and MCR traces, and
+    /// on materialized traces recorded one step per line, that is already the
+    /// next line or the callee's first line. A column-aware materialized trace
+    /// records one step per statement or sub-expression on a line: the Nim VM
+    /// tracer writes `let name = counterName(prefix, i)` as five steps (the
+    /// `let`, the callee, each argument, the call) before the call's first
+    /// step. One recorded step there would leave the cursor on the same line,
+    /// and the user would have to press Step In once per column to enter the
+    /// call. So on those traces Step In keeps going while it stays on the same
+    /// line of the same frame, as Step Over ([`Self::next`]) does: it stops at
+    /// the first step on another line, in another call (the callee entered, or
+    /// the caller returned to), or at the end of the trace. A line without a
+    /// call therefore steps to the next line. The column-granular motions
+    /// (`StepI`, the statement step) are unchanged.
     pub fn step_in(&mut self, forward: bool) -> Result<(), Box<dyn Error>> {
+        let origin = self.step_id;
         self.replay.step(Action::StepIn, forward)?;
         self.step_id = self.replay.current_step_id();
+        if self.trace_kind == TraceKind::Materialized {
+            self.step_in_past_origin_line(origin, forward)?;
+        }
 
+        Ok(())
+    }
+
+    /// The column-aware half of [`Self::step_in`]: while the cursor is still
+    /// on `origin`'s line in `origin`'s call, take another recorded step. A
+    /// trace without columns (`column` is `None`) is left as the replay put it.
+    fn step_in_past_origin_line(&mut self, origin: StepId, forward: bool) -> Result<(), Box<dyn Error>> {
+        let Some(origin_step) = self.reader.step(origin).copied() else {
+            return Ok(());
+        };
+        if origin_step.column.is_none() {
+            return Ok(());
+        }
+        let mut count: usize = 0;
+        loop {
+            let Some(current) = self.reader.step(self.step_id).copied() else {
+                break;
+            };
+            if current.path_id != origin_step.path_id
+                || current.line != origin_step.line
+                || current.call_key != origin_step.call_key
+            {
+                break;
+            }
+            let before = self.step_id;
+            self.replay.step(Action::StepIn, forward)?;
+            self.step_id = self.replay.current_step_id();
+            count += 1;
+            if self.step_id == before
+                || count >= crate::db::NEXT_INTERNAL_STEP_OVERS_LIMIT
+                || crate::move_cancel::requested()
+            {
+                break;
+            }
+        }
         Ok(())
     }
 
