@@ -327,24 +327,30 @@ proc initEditingDocument*(path, text: string;
   result.state.mode = initialModeFor(model)
   result.installBaseDefaults()
 
-const ViewColumnPolicy* = ColumnPolicy(tabSize: 1, ambiguous: awNarrow)
+const ViewColumnPolicy* = DefaultColumnPolicy
   ## THE COLUMNS OF THE HORIZONTAL VIEW (Horizontal-Overflow.md §4): the
-  ## columns the native front-ends DRAW a line in. A tab is ONE column —
-  ## neither the terminal's grid (`styled_row.cellWidthOf`) nor GPUI's rows
-  ## (`leaves.dropColumns`, by rune) expand it — and a wide glyph two. The
-  ## editing settings' `policy` (tabs to the next multiple of 4) decides goal
-  ## columns; measuring the view with it would make a tabbed line's bar
-  ## promise columns the pane never draws, and put the caret-follow's caret
-  ## where the caret is not.
+  ## columns every front end DRAWS a line in, which are the columns the
+  ## editing core measures by — a tab to the next tab stop, a wide glyph two.
+  ## They used to differ: the terminal and GPUI drew a tab as one column
+  ## while motions, wrap rows and selection cells counted four, so on a
+  ## tab-indented line the caret jumped sideways on Down and a selection was
+  ## painted over the wrong characters (codetracer-pm issue 2026-12-01,
+  ## Editor-Configuration-Options.md G1). Renderers now draw
+  ## `wrap.expandTabs` of a line, so the two are one policy.
 
-func lineViewWidth*(line: string): int =
-  ## A line's width in view columns (`ViewColumnPolicy`): `selection.columnAt`
-  ## at its end. A line of printable ASCII is its length, without segmenting
-  ## it.
+func lineViewWidth*(line: string; policy = ViewColumnPolicy): int =
+  ## A line's width in view columns at `policy`: `selection.columnAt` at its
+  ## end. A line of printable ASCII is its length, without segmenting it.
   for c in line:
     if ord(c) >= 0x80 or ord(c) < 0x20:
-      return columnAt(line, line.len, ViewColumnPolicy)
+      return columnAt(line, line.len, policy)
   line.len
+
+func viewPolicy*(d: EditingDocument): ColumnPolicy =
+  ## The columns `d` is measured and DRAWN in: its own column policy, which
+  ## `editor_settings.configureDocument` sets from the tab size (detected or
+  ## configured). Every view column this module answers is at it.
+  if d.settings.policy.tabSize > 0: d.settings.policy else: ViewColumnPolicy
 
 proc recountWidest(w: var LineWidths) =
   w.widest = 0
@@ -356,14 +362,15 @@ proc recountWidest(w: var LineWidths) =
     elif x == w.widest:
       inc w.atWidest
 
-proc measureLines(text: string; first, count: int): seq[int] =
+proc measureLines(text: string; first, count: int;
+                  policy = ViewColumnPolicy): seq[int] =
   ## The widths of `count` lines of `text` from the line starting at byte
   ## `first`.
   var at = first
   for i in 0 ..< count:
     var stop = text.find('\n', at)
     if stop < 0: stop = text.len
-    result.add lineViewWidth(text[at ..< stop])
+    result.add lineViewWidth(text[at ..< stop], policy)
     at = stop + 1
 
 proc measureAll(d: var EditingDocument) =
@@ -371,7 +378,7 @@ proc measureAll(d: var EditingDocument) =
   var lines = 1
   for c in text:
     if c == '\n': inc lines
-  d.widths = LineWidths(widths: measureLines(text, 0, lines),
+  d.widths = LineWidths(widths: measureLines(text, 0, lines, d.viewPolicy),
                         valid: true, version: d.timeline.version,
                         docLen: text.len)
   d.widths.recountWidest()
@@ -396,7 +403,8 @@ proc remeasure(d: var EditingDocument; before, after: string; cs: ChangeSet) =
   var newLast = firstLine
   for i in aFrom ..< ranges[^1].toB:
     if after[i] == '\n': inc newLast
-  let fresh = measureLines(after, lineStart, newLast - firstLine + 1)
+  let fresh = measureLines(after, lineStart, newLast - firstLine + 1,
+                           d.viewPolicy)
   var w = d.widths
   if oldLast >= w.widths.len:
     d.widths.valid = false
@@ -869,7 +877,7 @@ proc caretViewColumn*(d: EditingDocument): int =
   ## The caret's 0-based column in the horizontal view (`ViewColumnPolicy`):
   ## the column the view follows and the bar's mark.
   let (text, byteCol) = d.caretLineText
-  columnAt(text, byteCol, ViewColumnPolicy)
+  columnAt(text, byteCol, d.viewPolicy)
 
 proc contentCols*(d: var EditingDocument): int =
   ## Horizontal-Overflow.md §4.1: the editor's content width — its widest
@@ -896,8 +904,8 @@ proc followView*(d: var EditingDocument; v: var HorizontalView;
   v.setContent(max(d.contentCols, minContentCols))
   v.setViewport(viewportCols)
   let (text, byteCol) = d.caretLineText
-  discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, ViewColumnPolicy),
-                        lineViewWidth(text))
+  discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, d.viewPolicy),
+                        lineViewWidth(text, d.viewPolicy))
   v.leftCol != before
 
 proc caretFollowOf*(d: EditingDocument): CaretFollow =
@@ -907,7 +915,7 @@ proc caretFollowOf*(d: EditingDocument): CaretFollow =
   ## next frame's caret-follow does not move the view off it again.
   let (text, byteCol) = d.caretLineText
   CaretFollow(line: d.caretLine,
-              column: columnAt(text, byteCol, ViewColumnPolicy), armed: true)
+              column: columnAt(text, byteCol, d.viewPolicy), armed: true)
 
 func offsetAt*(d: EditingDocument; line, column: int): int =
   ## The byte offset of the 0-based (line, cluster column), clamped into the
@@ -943,7 +951,7 @@ func offsetAtView*(d: EditingDocument; line, viewColumn: int): int =
     return 0
   let l = clamp(line, 0, ls.len - 1)
   toTextStore(d.state.doc).offsetOf(TextPos(
-    line: l, column: offsetAtColumn(ls[l], viewColumn, ViewColumnPolicy)))
+    line: l, column: offsetAtColumn(ls[l], viewColumn, d.viewPolicy)))
 
 func secondaryCarets*(d: EditingDocument): seq[tuple[line, column: int]] =
   ## The cursors other than the primary, as 1-based lines and view columns: an
@@ -955,7 +963,7 @@ func secondaryCarets*(d: EditingDocument): seq[tuple[line, column: int]] =
       continue
     let p = caretPosOf(text, r.head)
     if p.line < ls.len:
-      result.add (p.line + 1, columnAt(ls[p.line], p.column, ViewColumnPolicy) + 1)
+      result.add (p.line + 1, columnAt(ls[p.line], p.column, d.viewPolicy) + 1)
 
 proc extendSelectionTo*(d: var EditingDocument; line, column: int) =
   ## Keep the main selection's anchor and move its head to the 0-based
@@ -979,7 +987,7 @@ type
     ## display columns `[from, to)`.
 
 proc spanCellsIn(text: string; ls: openArray[string]; a, b: int;
-                 into: var SelectionCells) =
+                 into: var SelectionCells; policy = ViewColumnPolicy) =
   ## The bytes `[a, b)` of `text` as painted cells, per line — one rule for
   ## a selection and a find match (PLAT-70 Part C), so the two cannot be
   ## drawn over different columns.
@@ -987,9 +995,10 @@ proc spanCellsIn(text: string; ls: openArray[string]; a, b: int;
   let pb = caretPosOf(text, b)
   for line in pa.line .. min(pb.line, ls.len - 1):
     let lineText = ls[line]
-    let fromCol = if line == pa.line: columnAt(lineText, pa.column) else: 0
-    let toCol = if line == pb.line: columnAt(lineText, pb.column)
-                else: columnAt(lineText, lineText.len) + 1
+    let fromCol = if line == pa.line: columnAt(lineText, pa.column, policy)
+                  else: 0
+    let toCol = if line == pb.line: columnAt(lineText, pb.column, policy)
+                else: columnAt(lineText, lineText.len, policy) + 1
     if toCol > fromCol:
       into.add (line + 1, fromCol + 1, toCol + 1)
 
@@ -1010,7 +1019,7 @@ proc selectionCells*(d: EditingDocument): SelectionCells =
   let ls = d.lines
   for r in d.state.selection.ranges:
     if r.isEmpty: continue
-    spanCellsIn(text, ls, r.rangeFrom, r.rangeTo, result)
+    spanCellsIn(text, ls, r.rangeFrom, r.rangeTo, result, d.viewPolicy)
 
 proc selectedLines*(d: EditingDocument): tuple[first, last: int] =
   ## The 1-based lines the selection covers (every range's), or the caret's

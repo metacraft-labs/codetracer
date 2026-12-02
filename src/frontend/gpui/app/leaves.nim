@@ -1305,9 +1305,10 @@ type
       ## The same, in the face's columns (runes, as `dropColumns` counts
       ## them): `[startCol, endCol)`.
 
-const GpuiWrapPolicy = ColumnPolicy(tabSize: 1, ambiguous: awNarrow)
-  ## The columns the GPUI editor draws a line in: a tab is one column, as
-  ## `dropColumns` counts it.
+const GpuiWrapPolicy = ViewColumnPolicy
+  ## The columns the GPUI editor draws a line in: the editing core's. A row's
+  ## text arrives with its tabs already expanded (`row_projection`), so a
+  ## rune is a column, as `dropColumns` counts it.
 
 proc editorPaneRows*(): int =
   ## How many display rows the editor's body shows (0: unknown).

@@ -3472,7 +3472,7 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
         renderLineHighlight: if self.editorView == ViewLowLevelCode: "none".cstring else: "".cstring,
         glyphMargin: true,
         selectOnLineNumbers: true,
-        wordSeparators: cstring(UsualWordSeparators),
+        wordSeparators: cstring(desktopEditorSettings(self.data).wordSeparators),
         lineNumbers: proc(line: int): cstring = self.editorLineNumber(path, line),
         lineNumbersMinChars: monacoLineNumbersMinChars(lineCountForGutter(tabInfo.source)),
         lineDecorationsWidth: monacoLineDecorationsWidth(self.data.ui.fontSize),

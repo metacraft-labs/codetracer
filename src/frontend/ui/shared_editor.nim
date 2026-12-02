@@ -51,6 +51,7 @@ import ../view_vocabulary/editor_dom_frame
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/viewmodels/editor_chrome_settings
+import ../viewmodel/viewmodels/editor_settings
 import ../viewmodel/editor/find_match
 from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
   wrapColumnsFor, wrapRowsOf, rowOfByte, wrapSettingsFor, DefaultWordWrapColumn,
@@ -2801,6 +2802,12 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   inc nextEditorId
   ed.applyChromeFromOptions(options)
   ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)
+  # The editor's settings (`viewmodels/editor_settings`), with the word
+  # separators the caller's Monaco-shaped options carry.
+  var settings = defaultEditorSettings()
+  if not options.isNil and not isNilOrUndef(options["wordSeparators"]):
+    settings.wordSeparators = $options["wordSeparators"].to(cstring)
+  settings.applyTo(ed.doc.state)
   ed.doc.setReadOnly(readOnly)
   ed.lastVersionSeen = ed.doc.timeline.version
   ed.decos = initDecorationTable(ed.doc.timeline.version)

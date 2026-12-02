@@ -383,6 +383,36 @@ func cellsOf*(cluster: string; atColumn: int; policy: ColumnPolicy): int =
   else:
     clusterDisplayWidth(cluster, policy.ambiguous)
 
+func expandTabs*(text: string; policy: ColumnPolicy;
+                 startColumn = 0): string =
+  ## `text` as a renderer draws it: every tab replaced by the spaces that take
+  ## it to the next tab stop (`cellsOf`), counted from `startColumn` — the
+  ## logical-line column `text[0]` sits at, so a row cut out of the middle of
+  ## a line keeps the line's tab grid. Everything else is copied unchanged,
+  ## so a renderer that measures cells of the result measures the columns the
+  ## editing core's motions, wrap rows and selection cells are stated in.
+  ##
+  ## At `tabSize <= 0` (`TabsAsClusters`) a tab is not expanded and the text
+  ## is returned as it is. A text with no tab is returned without a copy.
+  if cellsOf("\t", 0, policy) <= 0:
+    return text   # `TabsAsClusters`: a tab is not expanded
+  var hasTab = false
+  for ch in text:
+    if ch == '\t':
+      hasTab = true
+      break
+  if not hasTab:
+    return text
+  result = newStringOfCap(text.len + 8)
+  var col = startColumn
+  for c in graphemeClusters(text):
+    let w = cellsOf(c.text, col, policy)
+    if c.text == "\t":
+      for _ in 0 ..< w: result.add ' '
+    else:
+      result.add c.text
+    col += w
+
 proc lineMetrics*(line: string; policy: ColumnPolicy): LineMetrics =
   ## Segment one logical line once and record every cluster's cells and column.
   ##
