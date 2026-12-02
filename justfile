@@ -4573,7 +4573,8 @@ test-release-recipes-ship-io-mon:
 # scripts/build-io-mon.sh (the tree the macOS app and the Windows installer
 # copy) captures its tests' reads with the monitor that tree ships, and
 # withholds for an untracked file a test read. Linux; needs nix, nim, git,
-# python3, patchelf, lddtree and readelf, and the io-mon siblings.
+# python3, patchelf, lddtree and readelf, dub and ldc (from PATH or nixpkgs),
+# and the io-mon siblings.
 test-packaged-io-mon-capture:
   bash ci/test/packaged-io-mon-capture.sh --all
 

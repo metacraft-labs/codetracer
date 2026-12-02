@@ -33,8 +33,9 @@
 #   --build-tree  scripts/build-io-mon.sh from the io-mon checkout beside this
 #                 repository (or `IO_MON_REPO`), into the tree.
 #
-# Then, on a scratch Python unittest project whose test reads
-# `scratch_input.txt` when it exists, with `$IO_MON` and
+# Then, on a copy of the D unittest fixture (src/ct_test/fixtures/
+# d_unittest_project) plus a unittest that reads `scratch_input.txt` when it
+# exists, with `$IO_MON` and
 # `$REPRO_MONITOR_SHIM_LIB` unset and every PATH directory holding an `io-mon`
 # removed, so only the package's monitor can answer:
 #
@@ -43,15 +44,23 @@
 #     alone (`unread.txt`, also untracked, was not read);
 #   * without it: `read_set = captured`, issued, `untracked = true`.
 #
-# CPython is dynamically linked and has no JIT, so its capture is complete
-# (a static `go test` or `node --test` would honestly read `not-captured`).
+# Why D: the run must reach a provider that EXECUTES the suite, or nothing is
+# captured and nothing is decided. `d unittest/dub` declares it can run a
+# project (`providerCapabilities`, src/ct_test/frameworks/d_unittest.nim);
+# Python's unittest and pytest providers declare they cannot, and a run of
+# them ends `nothing-executed`. dub, the compiler and the test binary are
+# dynamically linked and load no JIT, so the capture is complete, where a
+# static `go test` or a JIT `node --test` honestly reads `not-captured`. dub
+# and ldc come from PATH, else through `nix shell nixpkgs#dub nixpkgs#ldc`
+# (the provider's own fallback). Every case also requires `executed > 0`, so
+# a run that executes nothing can never pass this check.
 #
 # Mocks: none. The real ct-test, the real io-mon and shim, a real git
-# repository and a real Python. Touches no real state: CODETRACER_HOME and
-# TEST_CERTIFICATES_DIR are scratch.
+# repository and the real dub and ldc. Touches no real state:
+# CODETRACER_HOME and TEST_CERTIFICATES_DIR are scratch.
 #
 # Linux only. Needs nix, git, python3, patchelf, lddtree and readelf (the
-# default dev shell has all of them).
+# default dev shell has all of them), and dub and ldc on PATH or from nixpkgs.
 #
 # Run: bash ci/test/packaged-io-mon-capture.sh --appimage|--build-tree|--all
 #      (or: just test-packaged-io-mon-capture)
@@ -164,36 +173,30 @@ echo "ok   ${MODE#--}: bin/io-mon beside bin/ct-test, the shim in lib/"
 
 # ---- a project whose test reads an untracked file ---------------------------
 ws="${WORK}/workspace"
-mkdir -p "${ws}/tests"
-cat >"${ws}/tests/test_reads_input.py" <<'PY'
-import os
-import unittest
+cp -r "${ROOT_DIR}/src/ct_test/fixtures/d_unittest_project" "${ws}"
+chmod -R u+w "${ws}"
+cat >"${ws}/source/reads_input.d" <<'D'
+module reads_input;
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCRATCH = os.path.join(HERE, "..", "scratch_input.txt")
+import std.file : exists, read;
 
-
-class ReadsInputCase(unittest.TestCase):
-    def test_reads_scratch_input(self):
-        if os.path.exists(SCRATCH):
-            with open(SCRATCH) as handle:
-                handle.read()
-        self.assertTrue(True)
-PY
-printf '__pycache__/\n' >"${ws}/.gitignore"
+unittest {
+    if (exists("scratch_input.txt")) {
+        cast(void) read("scratch_input.txt");
+    }
+}
+D
+printf '.dub\n*-test-*\ndub.selections.json\n' >"${ws}/.gitignore"
 git -C "${ws}" init -q
 git -C "${ws}" add -A
 git -C "${ws}" -c user.email=ct@example.invalid -c user.name=ct \
 	-c commit.gpgsign=false commit -qm fixture
 
-# PATH without any io-mon, plus `python` (the unittest provider runs
-# `python -m unittest`).
-mkdir -p "${WORK}/python-bin"
-ln -s "$(command -v python3)" "${WORK}/python-bin/python"
-narrow_path="${WORK}/python-bin"
+# PATH without any io-mon.
+narrow_path=""
 IFS=: read -r -a path_dirs <<<"${PATH}"
 for dir in "${path_dirs[@]}"; do
-	[ -e "${dir}/io-mon" ] || narrow_path="${narrow_path}:${dir}"
+	[ -e "${dir}/io-mon" ] || narrow_path="${narrow_path:+${narrow_path}:}${dir}"
 done
 
 mkdir -p "${WORK}/home" "${WORK}/certificates"
@@ -202,7 +205,7 @@ mkdir -p "${WORK}/home" "${WORK}/certificates"
 run_case() {
 	local label="$1" code=0
 	(cd "${ws}" && env -u IO_MON -u REPRO_MONITOR_SHIM_LIB \
-		PATH="${narrow_path}" PYTHONDONTWRITEBYTECODE=1 \
+		PATH="${narrow_path}" \
 		CODETRACER_HOME="${WORK}/home" TEST_CERTIFICATES_DIR="${WORK}/certificates" \
 		"${root}/bin/ct-test" test run --workspace .) \
 		>"${WORK}/${label}.json" 2>"${WORK}/${label}.err" || code=$?
@@ -220,6 +223,7 @@ import json, sys
 summary = json.load(open(sys.argv[1]))
 cert = summary["certificate"]
 assert summary["verdict"] == "passed", summary
+assert summary["executed"] > 0 and summary["unrunnable"] == 0, summary
 assert cert["read_set"] == "captured", cert
 assert cert["issued"] is False, cert
 assert cert["withheld_reason"] == "wrUntrackedInput", cert
@@ -237,6 +241,7 @@ import json, sys
 summary = json.load(open(sys.argv[1]))
 cert = summary["certificate"]
 assert summary["verdict"] == "passed", summary
+assert summary["executed"] > 0 and summary["unrunnable"] == 0, summary
 assert cert["read_set"] == "captured", cert
 assert cert["issued"] is True, cert
 assert cert["untracked"] is True, cert
