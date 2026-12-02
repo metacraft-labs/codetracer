@@ -58,7 +58,7 @@ import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 91
+const ExpectedAssertions = 92
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -172,6 +172,19 @@ suite "a panel story mounted through ZguiRenderer":
       ck not panel.isNil
       ck "stdout: Positive Test Case" in panel.textContent
       ck "stdout: Damage: 100" in panel.textContent
+    finally:
+      dispose()
+      closeHeadless()
+
+  test "the Event Log footer's row field shows the first row on screen":
+    # As the browser's effect writes it (`decorateEventLogPanel`,
+    # `footerStart`): the view draws the field with a fixed "0", and the
+    # story's list starts at its first row.
+    let (host, dispose) = mountStory("event-log", "Event Log")
+    try:
+      let field = firstWithClass(host, "data-tables-footer-input")
+      checkpoint "field " & (if field.isNil: "missing" else: ZguiRenderer().fieldValueOf(field))
+      ck not field.isNil and ZguiRenderer().fieldValueOf(field) == "1"
     finally:
       dispose()
       closeHeadless()
