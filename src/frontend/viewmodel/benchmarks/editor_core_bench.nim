@@ -44,7 +44,7 @@ import ../editor/[change_set, document_version, editor_state, find_match,
                   operations, selection,
                   wrap]
 import ../keymap/context_keys
-import ../viewmodels/word_wrap_setting
+import ../viewmodels/[find_vm, word_wrap_setting]
 import ../../view_vocabulary/editor_dom_frame
 
 # ---------------------------------------------------------------------------
@@ -348,6 +348,54 @@ proc findNext(name: string; d: ref EditingDocument; pattern: string;
     sw.stop()
     reps)
 
+proc findOpen(name: string; d: ref EditingDocument): Scenario =
+  ## Opening the find widget (`find_vm.openFind`, Ctrl+F) with the caret in
+  ## the middle of the file: the session's line index is built here, once
+  ## per document version.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    d.middle()
+    var f: FindVM
+    sw.start()
+    discard f.openFind(d[], bkCua, "bench", false, fsNone, 1, 0)
+    sw.stop()
+    discard f.cancel(d[])
+    1)
+
+proc findTyping(name: string; d: ref EditingDocument): Scenario =
+  ## A keystroke in the find field — a character typed, then deleted —
+  ## with the session open from the middle of the file: the bounded scan's
+  ## keystroke (the probe around the origin and the keystroke's share of
+  ## the scan), not the count, which `continueScan` finishes over frames.
+  var f: FindVM
+  var opened = false
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if not opened:
+      d.middle()
+      discard f.openFind(d[], bkCua, "bench", false, fsNone, 1, 0)
+      discard f.setQuery(d[], "needl")
+      opened = true
+    sw.start()
+    discard f.typeText(d[], "e")
+    discard f.deleteBackward(d[])
+    sw.stop()
+    2)
+
+proc findScanFrame(name: string; d: ref EditingDocument): Scenario =
+  ## One frame of the bounded scan (`continueScan` at its default budget)
+  ## after a query was typed.
+  var f: FindVM
+  var opened = false
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if not opened:
+      d.middle()
+      discard f.openFind(d[], bkCua, "bench", false, fsNone, 1, 0)
+      opened = true
+    discard f.setQuery(d[], "needle")
+    sw.start()
+    discard f.continueScan(d[])
+    sw.stop()
+    1)
+
 proc viewportAfterKey(name: string; d: ref EditingDocument;
                       reps = 10): Scenario =
   ## The desktop shared editor's per-keystroke viewport work, after the
@@ -420,6 +468,9 @@ proc documentGroup(size: string; text: proc (): string;
       manyCursors("type-char-1k-cursors/" & size, d, 1_000),
       findAll("find-all/" & size, d, "needle"),
       findNext("find-next/" & size, d, "needle"),
+      findOpen("find-open/" & size, d),
+      findTyping("find-type/" & size, d),
+      findScanFrame("find-scan-frame/" & size, d),
       viewportAfterKey("viewport-after-key/" & size, d),
       splitLines("split-lines/" & size, d),
       caretReads("caret-reads/" & size, d),
@@ -518,6 +569,13 @@ const Budgets* = [
   b("extend-doc-end/100k", Key),                           # 1.5 ms
   b("select-all/100k", Key),                               # 1.7 ms
   b("find-next/100k", Key),                                # 0.3 ms
+  # The incremental find's keystroke and one frame of its bounded scan
+  # (find_vm, Find-And-Incremental-Search.md §3.11): a keystroke's share
+  # at any document size, the 1,000,000-line document included.
+  b("find-type/100k", Key),                                # 1.9 ms
+  b("find-type/1M", Key),                                  # 1.7 ms
+  b("find-scan-frame/100k", Key),                          # 1.9 ms
+  b("find-scan-frame/1M", Key),                            # 1.7 ms
   b("type-char-wrap80/100k", Key),                         # 3.6 ms
   b("page-down-wrap80/100k", Key),                         # 3.2 ms
   b("line-down-wrap80/100k", Key),                         # 1.5 ms
@@ -541,6 +599,8 @@ const Budgets* = [
   b("find-all/100k", Instant),                             # 23 ms
   b("find-all-regex/100k", Instant),                       # 66 ms
   b("split-lines/100k", Instant),                          # 13 ms
+  b("find-open/100k", Instant),                            # 1.4 ms
+  b("find-open/1M", Instant),                              # 13 ms
   b("reflow-40/100k", Instant, 2_000_000, KnownLinear),    # 0.70 s
   b("reflow-80/100k", Instant, 2_000_000, KnownLinear),    # 0.68 s
   b("reflow-120/100k", Instant, 2_000_000, KnownLinear),   # 0.70 s
