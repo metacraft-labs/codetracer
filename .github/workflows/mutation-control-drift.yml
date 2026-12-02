@@ -76,7 +76,9 @@ jobs:
       - name: The siblings the controls' arms point into, at their pins
         env:
           GH_TOKEN: ${{ steps.ci_token.outputs.token }}
-        run: bash ci/test/provision-needle-siblings.sh
+        run: |
+          bash ci/test/provision-needle-siblings.sh
+          rm -rf ../isonim-tui  # proof only: a sibling missing at the scan
 
       - name: The drift gate's contract suite
         run: bash ci/test/mutation-control-drift-test.sh
