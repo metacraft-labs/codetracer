@@ -54,9 +54,9 @@ from ../viewmodel/store/types as vmtypes import
   fdcNone, fdcAdded, fdcChanged, fdcDeleted
 from ../viewmodel/viewmodels/filesystem_vm import
   FilesystemVM, createFilesystemVM,
-  setRoot, clearRoot, toggleExpanded, expandPath, collapsePath,
-  setExpandedPaths, isExpanded, setDiffEntries, emptyEntry, failLoad,
-  showNoProjectFolder, FileTreeHostFacts, ToolbarMode
+  toggleExpanded, expandPath, collapsePath, isExpanded, setDiffEntries,
+  emptyEntry, FileTreeRootAnswer, applyRootAnswer, FileTreeHostFacts,
+  ToolbarMode
 from ../lib/electron_presence import inElectron
 from ../../common/trace_source_paths import isSamePath
 from git_cli import sessionHasNoProjectFolder, startOptionsHaveNoProjectFolder
@@ -582,32 +582,22 @@ proc syncLegacyFilesystemIntoVM*(self: FilesystemComponent) =
       sessionHasNoProjectFolder(if self.data.isNil: data else: self.data)
     else:
       startOptionsHaveNoProjectFolder(ownSession.startOptions)
-  if noProjectFolder:
-    # NEW FILE: the session has no project folder, so its tree is the empty
-    # "source folders" container and nothing will ever be loaded into it.
-    # Checked BEFORE the tree, because that empty container is a perfectly
-    # good tree to `setRoot`, and the pane would then show the generic
-    # "No filesystem loaded yet." — which reads as a load still to come and,
-    # with the hidden "Loading..." overlay beside it, was reported as a pane
-    # stuck loading (codetracer-pm issue 2026-10-21). `Welcome-Screen.md`
-    # §"New file, and what it creates": an empty project, not a tree.
-    ownVM.showNoProjectFolder()
-  elif not self.service.isNil and not self.service.filesystem.isNil:
-    var openedPaths = initHashSet[string]()
-    collectLegacyOpenedPaths(self.service.filesystem, openedPaths)
-    ownVM.setRoot(legacyFileToVm(self.service.filesystem))
-    var mergedPaths = ownVM.expandedPaths.val
-    for path in openedPaths:
-      mergedPaths.incl(path)
-    ownVM.setExpandedPaths(mergedPaths)
-  elif not self.service.isNil and not self.service.filesystemLoadError.isNil and
-      self.service.filesystemLoadError.len > 0:
-    # The root load answered with a failure: end the pane on it rather
-    # than on "Loading..." (GitHub #785).
-    ownVM.failLoad($self.service.filesystemLoadError)
-  else:
-    # No answer yet: the pane waits for ``filesystem-loaded``.
-    ownVM.clearRoot()
+  # Report what this tab has; the ViewModel decides the pane's state from
+  # it (`applyRootAnswer`), including that a folderless session wins over
+  # its empty "source folders" tree and that no answer means waiting for
+  # ``filesystem-loaded``.
+  var answer = FileTreeRootAnswer(noProjectFolder: noProjectFolder)
+  # A folderless session never shows its tree, so do not pay for walking
+  # whatever tree the service still holds.
+  if not noProjectFolder and not self.service.isNil and
+      not self.service.filesystem.isNil:
+    answer.hasTree = true
+    answer.tree = legacyFileToVm(self.service.filesystem)
+    collectLegacyOpenedPaths(self.service.filesystem, answer.openedPaths)
+  if not self.service.isNil and not self.service.filesystemLoadError.isNil:
+    # A failed root load (GitHub #785) ends the pane on its reason.
+    answer.loadError = $self.service.filesystemLoadError
+  ownVM.applyRootAnswer(answer)
   ownVM.setDiffEntries(legacyDiffEntries())
 
 proc refreshIsoNimFilesystemPanel*() =
