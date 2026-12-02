@@ -39,3 +39,24 @@ proc withoutLocation*(row: string): string =
   let last = result[sp + 1 .. ^1]
   if sp >= 0 and locationTick(last) >= 0:
     result = result[0 ..< sp].strip(leading = false)
+
+proc statusTick*(row: string): int =
+  ## The tick a STATUS ROW says: its location's (`locationTick`), else a
+  ## note's `tick <n>` (the opening note, a move's or a seek's). Since
+  ## 2026-11-30 the location gives way to a note that needs its cells
+  ## (`status_bar.locationCells`), so a row carrying a long note may show no
+  ## location at all; the note that a move leaves names the tick it landed
+  ## on. Only for one status row: on a whole screen a pane may show a `tick`
+  ## of its own. -1 for none.
+  result = locationTick(row)
+  if result >= 0:
+    return
+  let at = row.rfind(" tick ")
+  if at >= 0:
+    var digits = ""
+    var i = at + " tick ".len
+    while i < row.len and row[i] in Digits:
+      digits.add row[i]
+      inc i
+    if digits.len > 0:
+      return parseInt(digits)

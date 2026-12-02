@@ -665,10 +665,13 @@ copy path, unpin, the window controls, the call trace's end-of-program
 mark) are redrawn in the light theme only, by `light-icon()` (button.styl), as a
 mask in an icon token on a layer over the element, so the dark theme's output is
 unchanged. Swapping those pictures for Design System icons in both themes remains
-open. The menu logo is a mask in `icon/primary/default` in both themes, as the
-agents branch draws it: that branch removed the `ct-images-logo-dark` picture.
+open. The menu logo (`ct_logo_dark.svg`, `0 0 20 21` viewBox) is a `contain`
+mask (`center / contain no-repeat`, never `cover`, so both vertical arrow tips
+stay uncropped) painted with `by-mode(colors-grey-50, colors-ui-icon-primary-default)`
+— preserving the canonical `#F3F3F3` artwork luminance in dark mode and
+`icon/primary/default` in light mode.
 Kept on purpose: the Agent's Stop icon (white on its red fill, D-37).
-(2026-11-18; logo 2026-11-24)
+(2026-11-18; logo 2026-11-24; uncropped `contain` + `colors-grey-50` dark luminance approved by Zahary Karadjov, 2026-12-01)
 
 ```guard
 src/frontend/styles/components/filesystem.styl :: .filesystem.jstree-default
@@ -679,7 +682,8 @@ src/frontend/styles/components/history.styl :: light-icon(HISTORY_VALUE_VIEW_TOG
 src/frontend/styles/components/welcome_screen.styl :: light-icon(WELCOME_SCREEN_COPY_BUTTON, 1em 1em, colors-ui-icon-primary-subtle)
 src/frontend/styles/components/vcs.styl :: light-icon(url("../../public/resources/shared/vc-open-diff.svg"))
 src/frontend/styles/components/flow.styl :: light-icon(FLOW_HIDE_ICON, auto)
-src/frontend/styles/components/menu_bar.styl :: -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / cover no-repeat
+src/frontend/styles/components/menu_bar.styl :: background-color: by-mode(colors-grey-50, colors-ui-icon-primary-default)
+src/frontend/styles/components/menu_bar.styl :: -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / contain no-repeat
 ```
 
 ### D-43: In the light theme, every text field is `surface/input/default`

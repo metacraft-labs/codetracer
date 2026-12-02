@@ -47,6 +47,9 @@
 ## - ``showNoProjectFolder``  — the session has no project folder (New
 ##                             File): an empty project, not a load to
 ##                             wait for.
+## - ``applyRootAnswer``     — a host's whole knowledge of the root load
+##                             (``FileTreeRootAnswer``); picks one of the
+##                             four transitions above.
 ## - ``toggleExpanded``      — toggle a path's expansion state.  No-op
 ##                             when the path is not present in the
 ##                             tree.
@@ -151,6 +154,22 @@ type
       ## The name the field opened with, or the name last refused.
     error*: string
       ## Why the last name was refused; ``""`` when none was.
+
+  FileTreeRootAnswer* = object
+    ## What a host knows about the root load when it (re-)syncs the tree.
+    ## The host only reports these facts; ``applyRootAnswer`` decides which
+    ## state the pane ends in. The default value means "no answer yet".
+    noProjectFolder*: bool
+      ## The session has no project folder (New File), so nothing will ever
+      ## answer a root load.
+    hasTree*: bool
+      ## A root tree arrived; it is in ``tree``.
+    tree*: FilesystemEntryNode
+    openedPaths*: HashSet[string]
+      ## Folders the tree marks as open, expanded alongside the ones the
+      ## user already expanded.
+    loadError*: string
+      ## Why the root load failed; ``""`` when no failure was reported.
 
 type
   FilesystemVM* = ref object of ViewModel
@@ -435,6 +454,26 @@ proc setExpandedPaths*(vm: FilesystemVM; paths: HashSet[string]) =
   for p in paths:
     current.incl(p)
   vm.expandedPaths.val = current
+
+proc applyRootAnswer*(vm: FilesystemVM; answer: FileTreeRootAnswer) =
+  ## Bring the pane to the state ``answer`` calls for. One entry point, so
+  ## a host never chooses among the root transitions itself.
+  ##
+  ## The order matters. A folderless session comes first: its tree is the
+  ## empty "source folders" container, which would otherwise be a perfectly
+  ## good tree to show, and the pane would then read as a load still to
+  ## come. A tree beats a failure: a host that holds both shows what it
+  ## has. An empty failure message is no answer at all, so the pane keeps
+  ## waiting.
+  if answer.noProjectFolder:
+    vm.showNoProjectFolder()
+  elif answer.hasTree:
+    vm.setRoot(answer.tree)
+    vm.setExpandedPaths(answer.openedPaths)
+  elif answer.loadError.len > 0:
+    vm.failLoad(answer.loadError)
+  else:
+    vm.clearRoot()
 
 proc isExpanded*(vm: FilesystemVM; path: string): bool =
   ## Predicate the view uses to decide whether to render a folder's

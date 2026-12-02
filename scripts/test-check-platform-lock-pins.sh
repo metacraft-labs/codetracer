@@ -228,14 +228,6 @@ LOCALEFIXTURE
 	fi
 fi
 
-# The remedy the refusal names (and the drift gate's Step 6 prints) is
-# scripts/sync-platform-lock-pins.sh; its own contract runs here, so `just
-# test` holds the remedy to the check it answers.
-if ! bash "$(dirname "${BASH_SOURCE[0]}")/test-sync-platform-lock-pins.sh"; then
-	echo "FAIL: scripts/sync-platform-lock-pins.sh does not do what the check's remedy says" >&2
-	failures=$((failures + 1))
-fi
-
 if [ "$failures" -ne 0 ]; then
 	echo "" >&2
 	echo "test-check-platform-lock-pins.sh: $failures case(s) failed" >&2

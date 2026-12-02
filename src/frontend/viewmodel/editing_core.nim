@@ -209,6 +209,15 @@ type
       ## kind of thing.
     resolution*: EditingResolutionKind
     timedOut*: bool
+    productOperation*: string
+      ## The key resolved, through the document's own keymap, to an operation
+      ## of the PRODUCT rather than of the editing vocabulary: a namespaced
+      ## name from `operation_catalogue` (`editor.scroll-line-up` on Ctrl+Up,
+      ## `editor.toggle-breakpoint` on F9, `find.open` on Ctrl+F), with its
+      ## argument when it has one (`layout.focus-pane(editor)`). The document
+      ## does not perform it: `outcome` is `eoIgnored`, the state is
+      ## untouched, and the caller runs it the way it runs a router's answer.
+      ## Empty for every other key.
 
 const
   DefaultViewportRows* = 20
@@ -506,6 +515,17 @@ func keySettings(d: EditingDocument): WrapSettings =
   result = d.settings
   result.displayVertical = result.wrapColumn > 0 and not isModal(d.model)
 
+func docChangedFrom(st: EditorState; before: SharedText): bool =
+  ## Whether the document is no longer the one `before` names. A handle is
+  ## never written, so the same handle is the same document and the check
+  ## is a pointer comparison. Only when an operation installed a new handle
+  ## are the bytes compared. Holding the text itself here cost every key a
+  ## copy and a comparison of the whole document: about 15 ms a key at
+  ## 1,000,000 lines, motions included.
+  let now = st.docText
+  if now == before: false
+  else: now.text.len != before.text.len or now.text != before.text
+
 proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
                nowMs: int64): KeyApplication =
   ## **ONE KEY, THROUGH THE KEYMAP LAYER, ONTO THE MODEL.** This is the whole
@@ -530,14 +550,27 @@ proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
   if key.len == 0:
     return KeyApplication(outcome: eoIgnored, operations: @[],
                           resolution: erNothing, timedOut: false)
-  let docBefore = d.state.doc
-  let step =
-    if d.imported.isNil:
-      editing_keymap.applyKey(d.state, keymapOf(d.model).keymap, scope,
-                              key, d.keySettings, nowMs, d.viewportRows)
-    else:
-      editing_keymap.applyKey(d.state, d.imported.keymap, scope,
-                              key, d.keySettings, nowMs, d.viewportRows)
+  let docBefore = d.state.docText
+  let km = if d.imported.isNil: keymapOf(d.model).keymap
+           else: d.imported.keymap
+  # A base's editor table carries the PRODUCT's editor rows too (Ctrl+Up
+  # scrolls the pane, F9 toggles a breakpoint, Ctrl+F opens find). Those
+  # name catalogued operations the vocabulary does not have; executing one
+  # here raised `OperationError` out of the key handler of every front end
+  # that sends a key straight to the document. They are handed back.
+  let res = resolveKey(d.state, km, scope, key, nowMs)
+  if res.kind == erOperation and '.' in res.operation:
+    d.state.pending = res.pending
+    let full = if res.argument.len > 0:
+                 res.operation & "(" & res.argument & ")"
+               else: res.operation
+    return KeyApplication(outcome: eoIgnored, operations: @[],
+                          resolution: erNothing, timedOut: res.timedOut,
+                          productOperation: full)
+  let (next, ops) = applyResolution(d.state, res, d.keySettings, nowMs,
+                                    d.viewportRows)
+  let step = KeyStep(state: next, operations: ops, kind: res.kind,
+                     timedOut: res.timedOut)
   d.state = step.state
   d.drainJournal()
   let outcome =
@@ -545,7 +578,7 @@ proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
     of erNothing: eoIgnored
     of erPending: eoMoved
     of erOperation, erCharacter:
-      if d.state.doc != docBefore: eoChanged else: eoMoved
+      if d.state.docChangedFrom(docBefore): eoChanged else: eoMoved
   KeyApplication(outcome: outcome, operations: step.operations,
                  resolution: step.kind, timedOut: step.timedOut)
 
@@ -588,7 +621,7 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
   ## empty; everything else is `applyKey`'s reading of the answer.
   var local = res
   local.pending = PendingChords()
-  let docBefore = d.state.doc
+  let docBefore = d.state.docText
   let (next, ops) = applyResolution(d.state, local, d.keySettings, nowMs,
                                     d.viewportRows)
   d.state = next
@@ -598,7 +631,7 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
     of erNothing: eoIgnored
     of erPending: eoMoved
     of erOperation, erCharacter:
-      if d.state.doc != docBefore: eoChanged else: eoMoved
+      if d.state.docChangedFrom(docBefore): eoChanged else: eoMoved
   KeyApplication(outcome: outcome, operations: ops, resolution: res.kind,
                  timedOut: res.timedOut)
 
@@ -667,11 +700,11 @@ proc applyNamed*(d: var EditingDocument; name: string; args: OpArgs;
   ## collaboration and scripting layers cannot reach either"*. An unknown name
   ## RAISES, which is `applyOperation`'s published contract and is not
   ## softened here.
-  let docBefore = d.state.doc
+  let docBefore = d.state.docText
   let r = applyOperation(d.state, name, args, d.settings, d.viewportRows, nowMs)
   d.state = r.state
   d.drainJournal()
-  if d.state.doc != docBefore: eoChanged
+  if d.state.docChangedFrom(docBefore): eoChanged
   elif r.outcome == ooRefused: eoIgnored
   else: eoMoved
 
@@ -763,7 +796,13 @@ func caretPosOf*(doc: string; head: int): TextPos =
   TextPos(line: line, column: off - lineStart)
 
 proc caretPos(d: EditingDocument): TextPos =
-  caretPosOf(d.state.doc, d.state.primaryHead)
+  ## Every front end reads the caret's line and column several times a
+  ## frame. Scanning the document from its start for each read cost 20 ms a
+  ## frame at 100,000 lines; the core's derived line index answers in
+  ## O(log n) whenever it is of this document.
+  let head = clamp(d.state.primaryHead, 0, d.state.doc.len)
+  if derivedPosOf(d.state.docText, head, result): return
+  caretPosOf(d.state.doc, head)
 
 proc caretLine*(d: EditingDocument): int =
   ## **1-BASED**, because the gutter, the pane and every message a user reads
@@ -939,6 +978,12 @@ proc selectionCells*(d: EditingDocument): SelectionCells =
   ## range that continues past a line's end covers one cell for the line
   ## break, as Monaco's selection does.
   result = @[]
+  var any = false
+  for r in d.state.selection.ranges:
+    if not r.isEmpty: any = true
+  if not any: return
+    # Nothing selected: no cells, and no split of the whole document into
+    # lines, which every front end paid for on every frame.
   let text = d.text
   let ls = d.lines
   for r in d.state.selection.ranges:

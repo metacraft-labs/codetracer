@@ -95,12 +95,16 @@ const repoRoot = currentSourcePath().parentDir.parentDir.parentDir.parentDir
 
 const Gate = "ci/test/editor-import-closure.sh"
 
-const GateTimeoutSeconds = 180
-  ## EVERY WAIT IS BOUNDED. *"A test that hangs on the defect it detects
-  ## reports the defect as its absence."* The gate walks a closure with a
-  ## `while` loop in it; a resolver that started returning a path it had
-  ## already visited would spin, and a spinning gate must fail the case rather
-  ## than the lane.
+# NO WALL-CLOCK DEADLINE ON THE GATE. It used to run under `timeout 180`, and
+# on a loaded host the gate itself took longer than that (2:26 measured at
+# load 150, every check passing), so the case failed with code 124 over a
+# clean closure. What the deadline guarded against — a resolver that spins
+# on a path it already visited — cannot happen in the gate's walk: every
+# resolved module is entered into `seen` before it is queued
+# (`editor-import-closure.sh`, the closure loop), so each module is walked
+# once and the walk ends. A gate that hung anyway is still caught, by the
+# lane's per-file bound (`CT_LANE_TIMEOUT`, `ci/lib/run-nim-test-lane.sh`),
+# which reports the file rather than a case.
 
 type GateRun = object
   code: int
@@ -118,7 +122,7 @@ proc runGate(editorDir, searchRoot: string): GateRun =
     # `*keymap*` — which would match `src/common/key_names.nim` and make the
     # rule about a name instead of about a package. The real run uses the
     # default, and this is the only caller that overrides it.
-    "KEYMAP_PACKAGE=keymap timeout " & $GateTimeoutSeconds & " bash " &
+    "KEYMAP_PACKAGE=keymap bash " &
     quoteShell(Gate) &
     " --editor-dir=" & quoteShell(editorDir) &
     " --search-root=" & quoteShell(searchRoot),
@@ -301,7 +305,7 @@ suite "PLAT-29 — the import-closure check, on the real tree":
 
   test "THE EDITOR MODEL'S CLOSURE IS CLEAN, AND IT IS NOT A CLOSURE OF ONE":
     let (output, code) = execCmdEx(
-      "timeout " & $GateTimeoutSeconds & " bash " & quoteShell(Gate),
+      "bash " & quoteShell(Gate),
       workingDir = repoRoot)
     echo output.strip()
     counted code == 0

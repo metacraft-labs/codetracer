@@ -921,6 +921,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-vm
 
+      - name: The editing core keeps its speed budgets (native)
+        if: ${{ !cancelled() }}
+        # A keystroke, a page, a find, a reflow and the per-frame reads on a
+        # 100,000-line document, very long lines and 1,000 cursors: CPU-time
+        # medians over interleaved rounds, each held to its ceiling. The
+        # budgets and why each is what it is are in
+        # src/frontend/viewmodel/benchmarks/editor_core_bench.nim.
+        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core --check --rounds=5 --json=test-logs/editor-core-bench/native.json
+
+      - name: The editing core's speed on the desktop's JavaScript build (reported)
+        if: ${{ !cancelled() }}
+        # The same scenarios on the backend the desktop's shared editor runs.
+        # Reported, not gated: the ceilings in the suite are the native ones.
+        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --rounds=3 --json=test-logs/editor-core-bench/js.json
+
       - name: Editor-model conformance — every milestone's published case floor
         if: ${{ !cancelled() }}
         # THE GATE THIS STEP RUNS HAD NO CALLER FOR SIX MILESTONES.

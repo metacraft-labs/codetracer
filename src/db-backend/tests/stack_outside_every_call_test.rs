@@ -54,7 +54,12 @@ fn trace_static_block(tool: &Path, dir: &Path) -> PathBuf {
         .stderr(Stdio::null())
         .spawn()
         .expect("start nimsuggest");
-    writeln!(child.stdin.take().unwrap(), "tracestatic {}:2:2\nquit", source.display()).unwrap();
+    writeln!(
+        child.stdin.take().unwrap(),
+        "tracestatic {}:2:2\nquit",
+        source.display()
+    )
+    .unwrap();
     let output = child.wait_with_output().expect("nimsuggest output");
     let text = String::from_utf8_lossy(&output.stdout);
     let answer = text

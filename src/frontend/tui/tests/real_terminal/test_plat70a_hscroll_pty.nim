@@ -148,9 +148,9 @@ proc press(sess: var TuiTestSession; row, col: int) =
   sess.mouse(0, row, col, release = true)
 
 proc tick(sess: var TuiTestSession): int =
-  ## The debugger's tick, as the status line's location says it
-  ## (`…:<line>#<ticks>`, `screen_tick`).
-  locationTick(sess.snap().text(Rows - 1))
+  ## The debugger's tick, as the status line says it: its location
+  ## (`…:<line>#<ticks>`), else a note's (`screen_tick.statusTick`).
+  statusTick(sess.snap().text(Rows - 1))
 
 proc omnibox(sess: var TuiTestSession; line: string) =
   sess.send("\x10")  # Ctrl+P

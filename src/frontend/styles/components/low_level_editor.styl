@@ -223,6 +223,29 @@
   font-family: "SpaceGrotesk"
   font-size: 0.8125rem
   line-height: 1.25rem
+  scrollbar-width: thin
+  scrollbar-color: unquote("color-mix(in srgb, %s 55%, transparent)" % colors-ui-border-primary) transparent
+
+  &::-webkit-scrollbar
+    width: 0.5rem
+    height: 0.5rem
+    background: transparent
+
+  &::-webkit-scrollbar-track
+  &::-webkit-scrollbar-corner
+    background: transparent
+
+  &::-webkit-scrollbar-thumb
+    background-color: unquote("color-mix(in srgb, %s 55%, transparent)" % colors-ui-border-primary)
+    border-radius: 62.5rem
+    border: 0.125rem solid transparent
+    background-clip: content-box
+
+  &:hover::-webkit-scrollbar-thumb
+    background-color: unquote("color-mix(in srgb, %s 88%, transparent)" % colors-ui-border-primary-hover)
+
+  &::-webkit-scrollbar-thumb:active
+    background-color: colors-ui-border-primary-hover
 
 .low-level-code-header
   flex: 0 0 auto
@@ -256,8 +279,33 @@
     background-color: colors-ui-surface-primary-secondary-hover
     color: colors-ui-text-primary-body
 
+  &.generated-source-row
+    grid-template-columns: minmax(3.25em, max-content) minmax(max-content, 1fr) auto auto 7em auto auto
+    white-space: pre
+
+    > .low-level-code-instruction-offset
+      text-align: right
+      font-variant-numeric: tabular-nums
+      padding-right: 1.15em
+
+.low-level-code-source-line
+  display: flex
+  align-items: baseline
+  gap: 0.75em
+  padding: 0.15em 0.5em
+  font-family: "SpaceMono", "FiraMono", monospace
+  white-space: pre
+  opacity: 0.88
+
+.low-level-code-source-line-number
+  min-width: 2.5em
+  text-align: right
+  font-variant-numeric: tabular-nums
+  opacity: 0.65
+
 .low-level-code-instruction-offset
   opacity: 0.65
+  font-variant-numeric: tabular-nums
 
 // A fitted address column has no room of its own after the address, so the
 // mnemonic would start where the address ends. The Constraints pane's opcode
@@ -267,6 +315,53 @@
 
 .low-level-code-instruction-name
   color: colors-ui-text-primary-body
+
+.low-level-code-instruction-args
+.low-level-code-instruction-other
+  white-space: pre
+
+// Shared design-system syntax tokens (`colors-editor-syntax-*`) for C,
+// disassembly, and circuit opcode spans inside `.low-level-code`.
+.low-level-code
+  .ll-tok-muted
+    opacity: 0.52
+
+  .ll-tok-tcKeyword
+    color: colors-editor-syntax-keyword
+  .ll-tok-tcKeywordType
+    color: colors-editor-syntax-type
+  .ll-tok-tcType
+    color: colors-editor-syntax-type
+  .ll-tok-tcTypeIdentifier
+    color: colors-editor-syntax-function
+  .ll-tok-tcString
+    color: colors-editor-syntax-string
+  .ll-tok-tcStringEscape
+    color: colors-editor-syntax-parameter
+  .ll-tok-tcNumber
+    color: colors-editor-syntax-number
+  .ll-tok-tcComment
+    color: colors-editor-syntax-comment
+  .ll-tok-tcCommentDoc
+    color: colors-editor-syntax-comment
+  .ll-tok-tcOperator
+    color: colors-editor-syntax-punctuation
+  .ll-tok-tcPunctuation
+    color: colors-editor-syntax-punctuation
+  .ll-tok-tcBracket
+    color: colors-editor-syntax-secondary
+  .ll-tok-tcTag
+    color: colors-editor-syntax-keyword
+  .ll-tok-tcRegexp
+    color: colors-editor-syntax-error
+  .ll-tok-tcVariable
+    color: colors-editor-syntax-plain
+  .ll-tok-tcNamespace
+    color: colors-editor-syntax-parameter
+  .ll-tok-tcAttributeName
+    color: colors-editor-syntax-function
+  .ll-tok-tcMetatag
+    color: colors-editor-syntax-parameter
 
 .low-level-code-instruction-source
   opacity: 0.65

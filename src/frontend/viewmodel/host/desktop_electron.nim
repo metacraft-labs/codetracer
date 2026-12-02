@@ -960,6 +960,20 @@ proc electronShell(profile: PlatformProfile): ShellFacade =
     do:
       resolvedErr[Nothing](pkFailed, "cannot reveal " & path, errorText())
 
+  result.openAgentHarborTask = proc(sessionId: string): PlatformFuture[PlatformOutcome[Nothing]] =
+    # Not `openExternalUrl`: its allow-list refuses every handler scheme, and
+    # stays that way. This verb opens one link it builds itself, from an id
+    # checked against Agent Harbor's grammar (`platform/shell.agentHarborTaskUrl`),
+    # so `shell.openExternal` only ever sees `agent-harbor://task/<id>`.
+    let url = agentHarborTaskUrl(sessionId)
+    if url.len == 0:
+      return refuseAgentHarborTask(sessionId)
+    jsGuard:
+      electronOpenExternal(url.cstring)
+      resolvedOk()
+    do:
+      resolvedErr[Nothing](pkFailed, "cannot open Agent Harbor", errorText())
+
 # ---------------------------------------------------------------------------
 # The instantiation
 # ---------------------------------------------------------------------------

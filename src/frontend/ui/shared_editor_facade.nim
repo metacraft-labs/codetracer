@@ -321,20 +321,20 @@ proc layoutInfoJs(ed: SharedEditor): JsObject =
   result["lineNumbersWidth"] = max(0, ed.gutterPx - 18 - 26)
   result["decorationsLeft"] = max(0, ed.gutterPx - 26)
   result["decorationsWidth"] = 26
-  result["contentLeft"] = ed.gutterPx
+  result["contentLeft"] = ed.contentLeftPx
   # Monaco's diff editors report the content as reaching the editor's right
   # edge (measured on the review's inline diff: width 426, contentLeft 37,
   # contentWidth 389); its source editors leave the scrollbar out.
   result["contentWidth"] =
-    if ed.monacoGutter: max(0, ed.width - ed.gutterPx)
-    else: max(0, ed.width - ed.gutterPx - 14)
+    if ed.monacoGutter: max(0, ed.width - ed.contentLeftPx)
+    else: max(0, ed.width - ed.contentLeftPx - ScrollbarPx)
   # Monaco's `EditorLayoutInfo.minimap` (the desktop reads `minimapWidth`
   # and `minimapLeft` from here: the tracepoint editor's and the flow
   # slider's widths). No minimap is drawn: width 0, at the right edge.
   let mm = jsNew()
   mm["renderMinimap"] = 0
   mm["minimapWidth"] = 0
-  mm["minimapLeft"] = max(0, ed.width - 14)
+  mm["minimapLeft"] = max(0, ed.width - ScrollbarPx)
   mm["minimapHeightIsEditorHeight"] = false
   mm["minimapIsSampling"] = false
   mm["minimapScale"] = 1
@@ -345,8 +345,8 @@ proc layoutInfoJs(ed: SharedEditor): JsObject =
   mm["minimapCanvasOuterHeight"] = 0
   result["minimap"] = mm
   result["minimapWidth"] = 0
-  result["minimapLeft"] = max(0, ed.width - 14)
-  result["verticalScrollbarWidth"] = 14
+  result["minimapLeft"] = max(0, ed.width - ScrollbarPx)
+  result["verticalScrollbarWidth"] = ScrollbarPx
   result["horizontalScrollbarHeight"] = 10
 
 proc optionValue(ed: SharedEditor; id: int): JsObject =
@@ -592,7 +592,7 @@ proc facadeOf*(ed: SharedEditor): JsObject =
     let bc = byteColumnOf(t, int(jsNum(p["column"])))
     result["top"] = ed.topForByteCol(line, bc) - ed.scrollTop
     result["left"] = int(ed.xOfByteCol(line, bc)) +
-                     ed.gutterPx - ed.scrollLeft
+                     ed.contentLeftPx - ed.scrollLeft
     result["height"] = ed.lineHeight
   f["getVisibleRanges"] = proc(): JsObject =
     result = jsArray()
