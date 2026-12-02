@@ -486,7 +486,7 @@ proc newDesktopNativePlatform*(): Platform =
       capDownloadFile, capOpenFileDialog, capSaveFileDialog, capDirectoryPicker,
       capOpenExternalUrl, capRevealInFileManager,
       capWindowControls, capWindowFullscreen, capNativeMenuBar, capMultiWindow,
-      capSecretStore, capFilesystemWatch},
+      capSecretStore, capFilesystemWatch, capOpenAgentHarborTask},
     degradations: @[
       DegradationRule(capability: capClipboardRead, behaviour:
         "a native desktop process has no clipboard; the Electron renderer has"),
@@ -515,6 +515,9 @@ proc newDesktopNativePlatform*(): Platform =
         "there is no window"),
       DegradationRule(capability: capShareLink, behaviour:
         "a desktop project is a directory; the equivalent is an archive export"),
+      DegradationRule(capability: capOpenAgentHarborTask, behaviour:
+        "there is no window server to hand Agent Harbor's link to; the link " &
+        "is shown instead"),
       DegradationRule(capability: capSecretStore, behaviour:
         "no keychain binding exists in this tree yet, so nothing is stored " &
         "rather than something being stored badly"),
