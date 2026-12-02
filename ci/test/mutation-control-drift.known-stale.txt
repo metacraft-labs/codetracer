@@ -1077,3 +1077,7 @@ src/frontend/viewmodel/tests/unit/plat8-io-mutation-control.sha256	ci/test/plugi
 # subshell walks share them) and matches its forbidden patterns with [[ =~ ]]
 # instead of a grep per module per pattern. PLAT-8's arm on it owes a re-grade.
 src/frontend/viewmodel/tests/unit/plat8-io-mutation-control.sha256	ci/test/sdk-facade-boundary.sh	4a28a103b0e533a98ea344e67e1bd151cb22e06297e6d25d2442e33ffc923548	778a7bf0ac698a4a8abd835f9da72d5b3fdbaea1474d482697409713b515c55d
+# 2026-12-02, test_plat48_topbar_models follows badc0e929's regrouped View menu
+# (Theme found by label, the new type-to-select order). plat48-topbar owes a
+# re-grade for the suite's bytes.
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat48_topbar_models.nim	1f7eb952f21bfc1c9d96ef56a599b80ed694fead641f5e9808b6a2d95e138deb	9643e7702eb1dd3fa8d6c416bc3254df36853ddece073e5fb1dadc779ccdc07f
