@@ -80,6 +80,7 @@
 import std/[algorithm, json, strutils, tables]
 
 import ../../ui/flow_loop_math
+import ../json_ints
 export flow_loop_math
 
 # ---------------------------------------------------------------------------
@@ -584,7 +585,8 @@ type
     last*: int            ## the last source line of the body
     registeredLine*: int  ## the line the loop control is attached to
     stepCounts*: seq[int]
-    rrTicksForIterations*: seq[int]
+    rrTicksForIterations*: seq[Tick]
+      ## Whole past 2^31 on every backend (`json_ints.Tick`).
     iteration*: int
       ## How many passes the loop made (`Loop.iteration`).
     iterationSteps*: seq[seq[tuple[line: int, stepCount: int]]]

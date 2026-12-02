@@ -13,6 +13,7 @@
 ## `std/unicode` and on nothing in this repository. It is here because
 ## `Variable.presented` carries a `PValue` — see that field.
 
+import ../json_ints
 import ../../../common/value_presentation
 export value_presentation
 
@@ -805,7 +806,8 @@ type
     path*: string
     line*: int
     functionName*: string
-    rrTicks*: int
+    rrTicks*: Tick
+      ## Whole past 2^31 on every backend (`json_ints.Tick`).
 
   StepLine* = object
     ## One row in the Step List panel.
