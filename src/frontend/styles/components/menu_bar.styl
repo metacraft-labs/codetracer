@@ -321,16 +321,18 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     // unable to see where focus is (WCAG 2.4.7).  If the ring is the wrong
     // shape here, restyle it; do not remove it.
 
-    // The logo is a stencil in the theme's icon colour, like the window
-    // buttons above: its artwork is a near-white (`#F3F3F3`) drawing, and as a
-    // `background-image` it vanished into the light caption bar, leaving the
-    // logo button an empty box.
+    // Canonical CodeTracer brand mark: `ct_logo_dark.svg` has a `0 0 20 21`
+    // viewBox with vertical arrow tips reaching y=0 and y=20.2593, so `contain`
+    // preserves both tips uncropped inside the square icon box. Dark mode keeps
+    // the asset's `#F3F3F3` (`colors-grey-50`) luminance matching noirstudio.dev;
+    // light mode paints `colors-ui-icon-primary-default` so the symbol stays
+    // crisp on the light caption bar.
     #menu-logo-img
       width: 1.25em
       height: 1.25em
-      background-color: colors-ui-icon-primary-default
-      -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / cover no-repeat
-      mask: url('../../public/resources/menu/ct_logo_dark.svg') center / cover no-repeat
+      background-color: by-mode(colors-grey-50, colors-ui-icon-primary-default)
+      -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / contain no-repeat
+      mask: url('../../public/resources/menu/ct_logo_dark.svg') center / contain no-repeat
       display: inline-block
       position: relative
 

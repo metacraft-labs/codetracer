@@ -81,7 +81,8 @@ from ../viewmodel/viewmodels/generated_code_vm import
   noteCursorMoved, noteActiveTabChanged, noteSourceEdited
 
 from ../viewmodel/viewmodels/low_level_code_vm import LowLevelCodeVM,
-  showGeneratedListing, clearInstructions, setActiveOffset
+  showGeneratedListing, clearInstructions, setActiveOffset, markStopCLine,
+  llkGeneratedC
 from ../viewmodel/store/types import StopLocation
 from ../viewmodel/viewmodels/nim_c_producer import isGeneratedNimC
 
@@ -322,16 +323,12 @@ proc followStopWithGeneratedC(data: Data; store: ReplayDataStore;
 
 proc markStopCRow(pane: LowLevelCodeVM; cLine: int) =
   ## A listing of the stop's own C file marks the stop's C line, which the
-  ## engine names (`StopLocation.cLine`; a C listing's rows are numbered by
-  ## their line). A Nim line maps to several C rows — a loop's header, its
-  ## body, a block opener the source map also gives the line — and the first
-  ## of them is often not where the program is stopped.
+  ## engine names (`StopLocation.cLine`), resolved through the C formatter's
+  ## row mapping (`markStopCLine`) so an auto-formatted listing highlights
+  ## the executable C statement rather than an unformatted line offset.
   if pane.isNil or cLine <= 0:
     return
-  for row in pane.instructions.val:
-    if row.offset == int64(cLine):
-      pane.setActiveOffset(int64(cLine))
-      return
+  discard pane.markStopCLine(cLine)
 
 proc showRecordedGeneratedC(data: Data; t: GeneratedCodeTarget; path: string;
                             line: int; stopCLine = 0) =

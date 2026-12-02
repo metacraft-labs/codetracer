@@ -1355,10 +1355,18 @@ proc lowLevelModelOf*(vm: LowLevelCodeVM;
         linked: d.linked)
     of lrkInstruction:
       var instruction = d.name
-      if d.args.len > 0: instruction.add " " & d.args
-      if d.other.len > 0: instruction.add " " & d.other
+      var tokens = d.nameTokens
+      if d.args.len > 0:
+        instruction.add " " & d.args
+        tokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        tokens.add d.argsTokens
+      if d.other.len > 0:
+        instruction.add " " & d.other
+        tokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        tokens.add d.otherTokens
       result.rows.add LowLevelPaneRow(kind: lpInstruction, index: d.index,
-        offset: d.offsetText, instruction: instruction, crossRef: d.crossRef,
+        offset: d.offsetText, instruction: instruction, tokens: tokens,
+        crossRef: d.crossRef,
         fidelity: d.fidelityText, count: d.countText, active: d.active,
         linked: d.linked, executing: d.executing, selected: d.selected)
       if d.executing: result.executionRow = at

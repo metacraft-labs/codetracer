@@ -39,7 +39,7 @@ import ../../../view_vocabulary/editor_frame_view
 import ../../../lib/monaco_appearance
 
 var countedAssertions = 0
-const ExpectedAssertions = 55
+const ExpectedAssertions = 72
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -113,9 +113,10 @@ suite "a frame's first write":
     ck layers.linesContent.children[2] == layers.linesLayer
     let nodes = renderEditorFrame[MockRenderer, MockNode](r, layers, frame)
     let g = frame.geometry
+    ck g.gutterGapPx == GutterTextGapPx
     ck layers.margin.styles["width"] == $g.gutterPx & "px"
-    ck layers.scrollable.styles["left"] == $g.gutterPx & "px"
-    ck layers.scrollable.styles["width"] == $(800 - g.gutterPx) & "px"
+    ck layers.scrollable.styles["left"] == $g.contentLeftPx & "px"
+    ck layers.scrollable.styles["width"] == $(800 - g.contentLeftPx) & "px"
     ck layers.linesLayer.styles["height"] == $(7 * 20) & "px"
     # Every line of the file (no height: every line is drawn), each a
     # `.view-line` whose spans hold exactly its text.
@@ -209,6 +210,56 @@ suite "a frame's first write":
     # Placed, and its width is still its owner's.
     ck zone.styles["top"] == "60px" and zone.styles["height"] == "30px" and
        zone.styles["width"] == "640px" and zone.styles["display"] == "block"
+
+  test "scrollable clips before vbar when content overflows, and vbar stacks above scrollable":
+    let r = MockRenderer()
+    let decos = initDecorationTable(DocumentVersion(0))
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      lineHeight: 20, fontSize: 14))
+    ck layers.scrollable.styles["z-index"] == "1"
+    ck layers.vbar.styles["z-index"] == "10"
+    ck ScrollbarPx == 10 and GutterTextGapPx == 10
+    ck not layers.vslider.styles.hasKey("width")
+    let clipped = frameOf(Source, decos, 0, height = 60)
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, clipped)
+    ck layers.scrollable.styles["width"] ==
+       $(800 - clipped.geometry.contentLeftPx - ScrollbarPx) & "px"
+    let fits = frameOf(Source, decos, 0, height = 200)
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, fits)
+    ck layers.scrollable.styles["width"] ==
+       $(800 - fits.geometry.contentLeftPx) & "px"
+
+  test "fallback fold chevron is a crisp inline SVG, margin-scrolled tracks scrollLeft, and assembly highlights":
+    let r = MockRenderer()
+    let decos = initDecorationTable(DocumentVersion(0))
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      languageId: "assembly", path: "main.s", darkTheme: true, fontSize: 14, lineHeight: 20))
+    let foldedFrame = editorFrameOfText(Source, decos, TextFrameInputs(
+      path: "src/main.rs", languageId: "rust", lineHeight: 20, charWidth: 10.0,
+      width: 800, height: 200, scrollLeft: 24, lineNumbersMinChars: -1,
+      caretOffsets: @[0], highlightCurrentLine: true, folded: @[2],
+      darkTheme: true, foldGlyphText: true))
+    let nodes = renderEditorFrame[MockRenderer, MockNode](r, layers, foldedFrame)
+    ck "margin-scrolled" in layers.margin.cls.splitWhitespace
+    let expandedFold = byClass(nodes.gutterRows[0], "ct-fold-toggle")[0]
+    ck expandedFold.textContent == ""
+    ck expandedFold.children.len == 1 and expandedFold.children[0].tag == "svg"
+    ck expandedFold.children[0].children[0].attributes["d"] == FoldChevronExpandedPath
+    let collapsedFold = byClass(nodes.gutterRows[2], "ct-fold-toggle")[0]
+    ck collapsedFold.children.len == 1 and
+       collapsedFold.children[0].children[0].attributes["d"] == FoldChevronCollapsedPath
+    let asmText = "main:\n  push %rbp\n  je .L2\n  mov $0x2a, %eax ; answer\n"
+    let asmFrame = editorFrameOfText(asmText, decos, TextFrameInputs(
+      path: "main.s", languageId: "assembly", lineHeight: 20, charWidth: 8.0,
+      width: 800, height: 200, scrollLeft: 0, lineNumbersMinChars: -1,
+      caretOffsets: @[0], darkTheme: true))
+    let asmNodes = renderEditorFrame[MockRenderer, MockNode](r, layers, asmFrame)
+    ck "margin-scrolled" notin layers.margin.cls.splitWhitespace
+    ck "mtk-tcTag" in asmNodes.spanElements[0][0].cls
+    ck "mtk-tcType" in asmNodes.spanElements[1][1].cls
+    ck "mtk-tcKeyword" in asmNodes.spanElements[2][1].cls
+    ck byClass(asmNodes.lineElements[3], "mtk-tcNumber").len == 1 and
+       byClass(asmNodes.lineElements[3], "mtk-tcVariable").len == 1
 
   test "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions
