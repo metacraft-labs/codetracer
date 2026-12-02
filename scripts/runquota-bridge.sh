@@ -74,14 +74,24 @@
 # RUNQUOTA_PARENT_LEASE, `jobserver` exports RUNQUOTA_JOBSERVER_FIFO and clears the other) takes no
 # second `run` lease. Measured with runquota 0.1.3 on a 2-slot daemon: `run` inside `run` and `run`
 # inside `jobserver` wait behind their own parent for ever, while `jobserver` inside either joins
-# the outer jobserver or takes a sub-lease of the outer run. So inside a lease, whatever RQ says:
-#   run          applies the width itself: RUNQUOTA_RUN_WIDTH becomes the smaller of the outer
-#                grant and a --width the call asked for, and it is written into the command line
-#                of the shapes the adapters know (nextest and cargo test as for `test`, Playwright's
-#                --workers, nim's --parallelBuild); other commands get only the variable;
+# the outer jobserver or takes a sub-lease of the outer run. RQ= still turns the bridge off here;
+# an RQ prefix is not applied inside a lease. So:
 #   jobserver    `runquota jobserver`, which joins or sub-leases the outer lease;
-#   test         the compile under `runquota jobserver` likewise, then the tests at that width
-#                (test-serial: 1) without a lease of their own.
+#   run, test    inside an outer `run` lease, the same call again under a `runquota jobserver`
+#                sub-lease of it; inside a jobserver, a test's compile joins it, and the command
+#                (a test's tests) runs at 1 + the tokens it can take from it without waiting, up to
+#                its --width (test-serial: 1), returning them when it exits (_rq_with_tokens). The
+#                width is written into the command lines the adapters know (nextest and cargo test
+#                as for `test`, Playwright's --workers, nim's --parallelBuild) and is in
+#                RUNQUOTA_RUN_WIDTH for the others.
+# The limits, both measured with runquota 0.1.3: (1) the 1 is the slot of the job the call is, as in
+# GNU make's protocol, where the jobserver-aware parent (make, cargo, ninja) took a token to start
+# it; commands that a parent which takes no tokens (a shell's `a & b`) starts at once each count
+# that slot, so between them they can run wider than the grant. (2) Under an outer `run` lease each
+# call takes its own jobserver sub-lease, and the daemon granted two parallel sub-leases of a 3-slot
+# run 3 slots each: sub-leases do not divide their parent's grant, so calls started in parallel
+# under a `run` lease are bounded one by one, not between them.
+#
 set -uo pipefail
 
 _rq_verb_available() { # <verb>
@@ -330,23 +340,58 @@ _rq_test_width() {
 	exec "${out[@]}"
 }
 
+# _rq_with_tokens WANT CMD...: run CMD (not exec: the tokens are returned when it exits) at
+# 1 + the tokens it can take, up to WANT, from the jobserver it runs in (RUNQUOTA_JOBSERVER_FIFO),
+# with that width in RUNQUOTA_RUN_WIDTH, and exit with CMD's status. The 1 is the slot of the job
+# this call is, as in GNU make's jobserver protocol: the jobserver-aware parent that started it
+# (make, cargo, ninja) took a token for it, or used its own implicit one. Tokens are taken without
+# waiting, so a busy jobserver gives width 1, never a wait.
+_rq_with_tokens() {
+	local want="$1" fd="" toks="" t k=0 rc=0
+	shift
+	case "$want" in '' | *[!0-9]* | 0) want=1 ;; esac
+	if [ "$want" -gt 1 ] && [ -p "${RUNQUOTA_JOBSERVER_FIFO:-}" ] && exec {fd}<>"$RUNQUOTA_JOBSERVER_FIFO"; then
+		while [ $((k + 1)) -lt "$want" ] && IFS= read -r -N 1 -t 0.05 -u "$fd" t; do
+			toks+="$t"
+			k=$((k + 1))
+		done
+	fi
+	export RUNQUOTA_RUN_WIDTH=$((k + 1))
+	# shellcheck disable=SC2064 # the tokens and the fd are fixed when the trap is set
+	[ -n "$toks" ] && trap "printf '%s' '$toks' >&$fd; exit 143" TERM INT HUP
+	"$@" || rc=$?
+	[ -n "$toks" ] && printf '%s' "$toks" >&"$fd"
+	exit "$rc"
+}
+
 if [ "${1:-}" = _test-width ]; then
 	shift
 	_rq_test_width "$@"
 fi
 
 # _nested-width -- CMD...: a nested `run` (see NESTED): writes RUNQUOTA_RUN_WIDTH into the command
-# line of Playwright (`... playwright test`: --workers) and nim (`nim c|cpp|...`: --parallelBuild),
+# line of Playwright (`... playwright test`: --workers) and nim (`nim c|cpp|r|...`: --parallelBuild),
 # capping an explicit value, as `runquota run`'s adapters do; other commands run unchanged.
+# Playwright's width may be written --workers N, --workers=N, -j N or -jN. nim's options are
+# style-insensitive (--parallelBuild, --parallel_build and --PARALLELBUILD are one option) and end at
+# its first positional argument, the file: what follows belongs to the program `nim r` runs.
+_rq_nim_opt() { # <arg>: print `parallelbuild` when ARG is nim's --parallelBuild option
+	local name="${1#--}"
+	[ "$name" != "$1" ] || return 0
+	name="${name%%[:=]*}"
+	name="${name//_/}"
+	[ "${name,,}" = parallelbuild ] && printf parallelbuild
+	return 0
+}
 if [ "${1:-}" = _nested-width ]; then
 	shift
 	[ "${1:-}" = -- ] && shift
 	w="${RUNQUOTA_RUN_WIDTH:-1}"
 	a=("$@")
 	out=()
-	i=0
 	n=$#
 	at=-1
+	end=$n
 	kind=""
 	for ((i = 0; i < n - 1; i++)); do
 		if [ "${a[$i]##*/}" = playwright ] && [ "${a[$((i + 1))]}" = test ]; then
@@ -359,17 +404,26 @@ if [ "${1:-}" = _nested-width ]; then
 		case "${a[1]:-}" in c | cc | cpp | objc | js | r | compile*)
 			at=2
 			kind=nim
+			# The options end at the first argument that is not one.
+			for ((i = 2; i < n; i++)); do
+				case "${a[$i]}" in -*) ;; *)
+					end=$i
+					break
+					;;
+				esac
+			done
 			;;
 		esac
 	fi
 	[ -n "$kind" ] || exec "$@"
-	# An explicit width anywhere after the subcommand is capped in place; only without one is the
-	# flag added.
+	# An explicit width among the options is capped in place; only without one is the flag added,
+	# right after the subcommand.
 	seen=0
-	pend=0
-	for ((i = at; i < n; i++)); do
-		case "$kind:${a[$i]}" in pw:--workers | pw:-j | pw:--workers=* | nim:--parallelBuild:* | nim:--parallelBuild=*) seen=1 ;; esac
+	for ((i = at; i < end; i++)); do
+		case "$kind:${a[$i]}" in pw:--workers | pw:-j | pw:--workers=* | pw:-j?*) seen=1 ;; esac
+		[ "$kind" = nim ] && [ -n "$(_rq_nim_opt "${a[$i]}")" ] && seen=1
 	done
+	pend=0
 	for ((i = 0; i < n; i++)); do
 		opt="${a[$i]}"
 		if [ "$pend" = 1 ]; then
@@ -377,17 +431,25 @@ if [ "${1:-}" = _nested-width ]; then
 			pend=0
 			continue
 		fi
-		if [ "$i" -ge "$at" ]; then
+		if [ "$i" -ge "$at" ] && [ "$i" -lt "$end" ]; then
 			case "$kind:$opt" in
 			pw:--workers | pw:-j) pend=1 ;;
 			pw:--workers=*) opt="--workers=$(_rq_cap_value "${opt#*=}" "$w")" ;;
-			nim:--parallelBuild:* | nim:--parallelBuild=*) opt="--parallelBuild:$(_rq_cap_value "${opt#--parallelBuild?}" "$w")" ;;
+			pw:-j?*) opt="-j$(_rq_cap_value "${opt#-j}" "$w")" ;;
+			nim:*)
+				if [ -n "$(_rq_nim_opt "$opt")" ]; then
+					case "$opt" in
+					*[:=]*) opt="${opt%%[:=]*}:$(_rq_cap_value "${opt#*[:=]}" "$w")" ;;
+					*) opt="$opt:$w" ;;
+					esac
+				fi
+				;;
 			esac
 		fi
 		[ "$i" = "$at" ] && [ "$seen" = 0 ] && { case "$kind" in pw) out+=("--workers=$w") ;; nim) out+=("--parallelBuild:$w") ;; esac }
 		out+=("$opt")
 	done
-	# The flag goes right after the subcommand; a command that ends there gets it last.
+	# A command that ends at the subcommand gets the flag last.
 	[ "$at" = "$n" ] && [ "$seen" = 0 ] && { case "$kind" in pw) out+=("--workers=$w") ;; nim) out+=("--parallelBuild:$w") ;; esac }
 	exec "${out[@]}"
 fi
@@ -431,43 +493,68 @@ inner+=(--)
 if [ "${RQ+set}" = set ] && [ -z "$RQ" ]; then exec "$@"; fi
 
 if [ -n "${RUNQUOTA_PARENT_LEASE:-}" ] || [ -n "${RUNQUOTA_JOBSERVER_FIFO:-}" ]; then
-	# NESTED (see the header). The width: the outer grant, capped by a --width the call asked for
-	# (N, or MIN:PREF's PREF; test-serial: 1).
-	w="$(_rq_cap_value "${RUNQUOTA_RUN_WIDTH:-}" 1000000)"
-	case "${RUNQUOTA_RUN_WIDTH:-}" in '' | *[!0-9]* | 0) w=1 ;; esac
+	# NESTED (see the header). The width this call asks for: its --width (N, or MIN:PREF's PREF),
+	# else the outer grant; test-serial: 1.
+	# jf: the flags `runquota jobserver` also takes, with their values.
 	req=""
+	jf=()
 	skip=0
 	for a in ${flags[@]+"${flags[@]}"}; do
-		if [ "$skip" = 1 ]; then
-			req="$a"
+		if [ -n "$skip" ] && [ "$skip" != 0 ]; then
+			jf+=("$a")
+			[ "$skip" = width ] && req="$a"
 			skip=0
 			continue
 		fi
-		case "$a" in --width) skip=1 ;; --width=*) req="${a#--width=}" ;; esac
+		case "$a" in
+		--width)
+			jf+=("$a")
+			skip=width
+			;;
+		--stats-key | --mem | --project | --entry-point)
+			jf+=("$a")
+			skip=1
+			;;
+		--width=*)
+			jf+=("$a")
+			req="${a#--width=}"
+			;;
+		--stats-key=* | --mem=* | --project=* | --entry-point=* | --verbose) jf+=("$a") ;;
+		esac
 	done
 	case "$req" in *:*) req="${req#*:}" ;; esac
-	[ -n "$req" ] && w="$(_rq_cap_value "$req" "$w")"
-	case "$verb" in
-	jobserver)
-		_rq_verb_available jobserver && exec runquota jobserver ${flags[@]+"${flags[@]}"} -- "$@"
+	want="$(_rq_cap_value "$req" "$(_rq_cap_value "${RUNQUOTA_RUN_WIDTH:-}" 1000000)")"
+	case "${RUNQUOTA_RUN_WIDTH:-}" in '' | *[!0-9]* | 0) want="$(_rq_cap_value "$req" 1)" ;; esac
+	[ "$verb" = test-serial ] && want=1
+	if [ "$verb" = jobserver ]; then
+		_rq_verb_available jobserver && exec runquota jobserver ${jf[@]+"${jf[@]}"} -- "$@"
 		exec "$@"
-		;;
-	run)
-		export RUNQUOTA_RUN_WIDTH="$w"
-		# Commands that test like `test` (nextest, cargo test) get the width as `test` writes it.
-		[ -n "$(_rq_shape "$@")" ] && exec "$self" _test-width -- "$@"
-		exec "$self" _nested-width -- "$@"
-		;;
-	esac
-	if _rq_verb_available jobserver; then
+	fi
+	# Inside an outer `run` lease: a jobserver sub-lease of it, and this same call again inside that
+	# jobserver, where it takes its width from tokens. Parallel nested calls then share the outer
+	# grant instead of each taking all of it.
+	if [ -z "${RUNQUOTA_JOBSERVER_FIFO:-}" ] && _rq_verb_available jobserver; then
+		exec runquota jobserver ${jf[@]+"${jf[@]}"} -- "$self" "$verb" ${flags[@]+"${flags[@]}"} -- "$@"
+	fi
+	# Inside a jobserver. A test compiles first, joining it (cargo and rustc take its tokens).
+	if [ "$verb" != run ] && _rq_verb_available jobserver; then
 		compile=()
 		while IFS= read -r -d '' a; do compile+=("$a"); done < <(_rq_compile_argv "$@")
 		if [ ${#compile[@]} -gt 0 ]; then
-			runquota jobserver ${flags[@]+"${flags[@]}"} -- "${compile[@]}" >&2 || exit $?
+			runquota jobserver ${jf[@]+"${jf[@]}"} -- "${compile[@]}" >&2 || exit $?
 		fi
 	fi
-	export RUNQUOTA_RUN_WIDTH="$w"
-	exec "${inner[@]}" "$@"
+	case "$verb" in
+	test) _rq_with_tokens "$want" "$self" _test-width -- "$@" ;;
+	test-serial) _rq_with_tokens 1 "$self" _test-width --serial -- "$@" ;;
+	*)
+		# Commands that test like `test` (nextest, cargo test) get the width as `test` writes it.
+		if [ -n "$(_rq_shape "$@")" ]; then
+			_rq_with_tokens "$want" "$self" _test-width -- "$@"
+		fi
+		_rq_with_tokens "$want" "$self" _nested-width -- "$@"
+		;;
+	esac
 fi
 
 if [ "${RQ+set}" = set ]; then

@@ -372,9 +372,15 @@ node-gyp's make follows the jobserver as long as nothing gives it a `--jobs`. In
 `RQ=` and take no lease of their own. An `RQ` that names a prefix is not applied
 to the sibling builds, which always take a jobserver lease; `RQ=` still turns
 them off. Inside any lease the bridge never asks for a second `run` lease,
-which would wait behind its own parent: a nested `run` applies the outer
-width itself (Playwright `--workers`, nim `--parallelBuild`, nextest and
-`cargo test` thread counts), and a nested `jobserver` joins the outer lease. After
+which would wait behind its own parent. Inside a jobserver a nested `run` or
+`test` takes its width from the jobserver's tokens (one slot plus the tokens it
+can take), so parallel make or cargo jobs share the grant; inside a `run` lease
+it first takes a jobserver sub-lease. The width is written into Playwright's
+`--workers`, nim's `--parallelBuild` and the nextest and `cargo test` thread
+counts. Commands started in parallel by a plain shell (`a & b`) each count one
+slot, and under a `run` lease each takes a sub-lease up to the whole grant
+(runquota 0.1.3 does not divide a lease among its sub-leases), so those are
+not bounded between them. After
 adding a cargo or Playwright command to one of these recipes, give it the same
 prefix: `just test-runquota-bridge` fails when a line has lost it.
 

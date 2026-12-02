@@ -662,7 +662,7 @@ assert_eq "nested: test inside a jobserver lease compiles in it and sizes the te
 out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- env PATH="${S}/argc:${PATH}" RQB_PHASES="${S}/phases" RQ='runquota run --' "${B}" test-serial -- cargo nextest run 2>/dev/null)"
 rc=$?
 assert_eq "nested: an RQ override is not applied inside a lease; test-serial still runs at 1" \
-	"0 tests w=${BUDGET} args=nextest run --test-threads=1 --build-jobs=${BUDGET}" "${rc} ${out}"
+	"0 tests w=1 args=nextest run --test-threads=1 --build-jobs=1" "${rc} ${out}"
 # shellcheck disable=SC2016 # expanded by the inner shell
 out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" jobserver -- sh -c 'echo "js w=$RUNQUOTA_RUN_WIDTH"' 2>/dev/null)"
 rc=$?
@@ -678,6 +678,28 @@ out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- "${B}" run --width 1
 assert_eq "nested: run --width 1 inside a lease still runs Playwright at 1" "npx playwright test --workers=1" "${out}"
 out="$(timeout 30 runquota run --width "${BUDGET}" -- env PATH="${S}/nimstub:${PATH}" "${B}" run --width 1:2 -- nim c x.nim 2>/dev/null)"
 assert_eq "nested: run gives nim the smaller of the outer width and its own --width as --parallelBuild" "nim c --parallelBuild:2 x.nim" "${out}"
+
+# Nested runs started in parallel by a jobserver-aware parent share the outer jobserver's tokens
+# instead of each taking its whole width: two make jobs under a jobserver of the whole budget, each
+# a nested `run` that holds its width for a second, have widths that add up to the budget (make
+# takes a token for the second job; the one left goes to one of the runs).
+if command -v make >/dev/null 2>&1; then
+	mkdir -p "${S}/mk"
+	# Each job prints the width its nested run was given (the inner sh expands it) and holds it.
+	cat >"${S}/mk/Makefile" <<'MK'
+all: a b
+a b:
+	@"$(B)" run -- sh -c 'echo $$RUNQUOTA_RUN_WIDTH; sleep 1'
+MK
+	out="$(timeout 60 runquota jobserver --width "${BUDGET}" -- make -s -j -C "${S}/mk" B="${B}" 2>"${S}/mk/err")"
+	rc=$?
+	[ "${rc}" = 0 ] || note "make: $(tail -3 "${S}/mk/err" | tr '\n' ' ')"
+	sum=0
+	for x in ${out}; do sum=$((sum + x)); done
+	assert_eq "nested: two parallel make jobs' runs share the jobserver (widths add up to the budget)" "0 ${BUDGET}" "${rc} ${sum}"
+else
+	note "NOT RUN: nested runs sharing a jobserver under make -j (no make on PATH)"
+fi
 
 # `just test-gui` also builds the sibling recorders and backends first (its
 # `build-siblings` prerequisite), and those builds are the heavier half of it.

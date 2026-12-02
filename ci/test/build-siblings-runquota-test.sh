@@ -210,8 +210,10 @@ esac
 STUB
 cat >"$BIN/nim" <<'STUB'
 #!/usr/bin/env bash
-# Stands in for nim: records the arguments it was started with.
+# Stands in for nim: records the arguments it was started with. `nim e` runs a NimScript that
+# starts `nim c` by name, as a nimble task's build script does.
 printf '{"kind": "nim", "args": "%s"}\n' "$*" >>"${BSRQ_LOG:?}"
+if [ "${1:-}" = e ]; then nim c inner.nim; fi
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' >"$BIN/pkg-config"
 chmod +x "$BIN"/*
@@ -389,6 +391,15 @@ if [ -x "$shim" ]; then
 	assert_eq "the nim shim reaches the real nim past a second copy and a directory named nim" "0 ['c --parallelBuild:2 y.nim']" "$rc $n"
 else
 	bad "the nim shim was not written at $shim"
+fi
+
+if [ -x "$shim" ]; then
+	# A nim the real nim starts (a NimScript's `nim c`) goes through the shim again and is sized too.
+	rm -f "$S/calls.log"
+	(PATH="$(dirname "$shim"):$BIN:$PATH" CT_SIBLING_NIM_WIDTH=2 BSRQ_LOG="$S/calls.log" timeout 20 nim e build.nims)
+	rc=$?
+	n="$(python3 -I -c 'import json,sys; print([json.loads(l)["args"] for l in open(sys.argv[1]) if "\"nim\"" in l])' "$S/calls.log" 2>/dev/null)"
+	assert_eq "nim e's own nim c gets the width too" "0 ['e build.nims', 'c --parallelBuild:2 inner.nim']" "$rc $n"
 fi
 
 echo "== 3d. the native backend's dev-shell setup runs under its own lease, before the build's =="

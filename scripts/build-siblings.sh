@@ -606,8 +606,10 @@ record_failure() {
 # after a compile subcommand, written once per run beside the logs (written
 # to a temporary file and renamed, so a concurrent reader never sees half of
 # it).  nim reads no width from its environment and nimble's tasks start it
-# by name, so this is the one place a lease's width can reach it.  An explicit
-# --parallelBuild later on the command line wins over the shim's, including
+# by name, so this is the one place a lease's width can reach it.  The flag
+# goes right after the subcommand, so `nim r` gets it for its compile and the
+# program it then runs keeps its own arguments.  An explicit --parallelBuild
+# later on the command line wins over the shim's, including
 # `--parallelBuild:0` (every core).  Called in the current shell, not in
 # `$(...)`, so the directory is written once and remembered.
 RQ_NIM_SHIM_DIR=""
@@ -622,8 +624,9 @@ rq_nim_shim_dir() {
 # RunQuota lease's width (CT_SIBLING_NIM_WIDTH), else unchanged.
 # The next `nim` on PATH that is a regular executable file and not a copy of
 # this shim (a second copy elsewhere on PATH would otherwise hand the call back
-# and forth for ever); CT_RQ_NIM_SHIM_SEEN says a shim already ran, and a shim
-# started under it only forwards.
+# and forth for ever). Nothing marks the environment, so a nim started by the
+# real one (`nim e` running a nimble task's `nim c`, a program `nim r` starts)
+# reaches the shim again and is sized too.
 self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 real=""
 IFS=: read -ra dirs <<<"$PATH"
@@ -636,8 +639,6 @@ for d in "${dirs[@]}"; do
 done
 [ -n "$real" ] || { echo "nim: command not found" >&2; exit 127; }
 w="${CT_SIBLING_NIM_WIDTH:-}"
-[ -n "${CT_RQ_NIM_SHIM_SEEN:-}" ] && w=""
-export CT_RQ_NIM_SHIM_SEEN=1
 case "${1:-}" in
 c | cc | cpp | objc | js | compile | compileToC | compileToCpp | compileToOC)
 	case "$w" in
@@ -1118,12 +1119,14 @@ prepare_native_backend() {
 # `run`), one after the other with the build's, leaving the recipe's check a
 # cache hit inside the build's lease.  It runs in codetracer's environment
 # through `repro exec`, as the recipe does, so it is the same `nix`.  Where no
-# lease is possible (no RunQuota with the `run` verb, as in CI) it is skipped:
-# the recipe's own check does the work there, once.
+# lease is possible (no RunQuota with the `run` verb, as in CI) or the bridge
+# is turned off (RQ=) it is skipped: the recipe's own check does the work
+# there, once.  A caller's RQ prefix is not applied here, as for the build.
 # shellcheck disable=SC2329 # invoked indirectly, as the entry's setup step
 setup_native_backend_shell() {
 	local dir="$1" bridge="$CT_ROOT/scripts/runquota-bridge.sh"
 	[ -f "$dir/flake.nix" ] || return 0
+	if [ "${RQ+set}" = set ] && [ -z "${RQ}" ]; then return 0; fi
 	env -u RQ "$bridge" active run || return 0
 	# shellcheck disable=SC2016 # expanded by the shell repro exec starts
 	repro exec "$CT_ROOT" -- env -u RQ "$bridge" run --stats-key build-siblings/native-backend-shell -- \
