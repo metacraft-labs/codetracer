@@ -96,14 +96,18 @@ ARMS = [
              "  result = (f.origin.top, -1)")],
      [(VMU, None)],
      "FS-4: find.cancel restores the selection but not the horizontal scroll"),
-    ("C2", [(FINDVM, "  ## Popped: nothing of the session survives but the pattern in the store.\n  f = FindVM()",
-             "  ## Popped: nothing of the session survives but the pattern in the store.\n  f = FindVM(field: f.field)")],
+    # Re-aimed 2026-12-01: `close` keeps the session's memory (history,
+    # replace text, Preserve Case; codetracer ceb66876e); the arm still keeps
+    # the field's copy of the pattern too.
+    ("C2", [(FINDVM, "  f = FindVM(memory: memory)",
+             "  f = FindVM(memory: memory, field: f.field)")],
      [(VMU, None)],
      "FS-2: the session keeps its own copy of the pattern after close"),
-    ("C3", [(FINDVM, "  f.current = noSpan()\n  if st.pattern.len > 0:",
-             "  if st.pattern.len > 0:"),
-            (FINDVM, "                        f.origin.searchFrom,\n                        forward = f.direction == sdForward)",
-             "                        (if f.hasCurrent: f.current.a + 1 else: f.origin.searchFrom),\n                        forward = f.direction == sdForward)")],
+    # Re-aimed 2026-12-01: the pick from the origin moved into the bounded
+    # scan's `research` (codetracer ceb66876e); the same defect there — the
+    # search taken on from after the previous current match.
+    ("C3", [(FINDVM, "  f.restartScan(d)\n  f.wrapped = false\n  f.current = noSpan()",
+             "  f.restartScan(d)\n  f.wrapped = false\n  if f.current.a >= 0: f.origin.searchFrom = f.current.a + 1\n  f.current = noSpan()")],
      [(VMU, None)],
      "§3.3 step 2: the first match taken after the previous current match, not after the origin"),
     ("C4", [(VIM, "    BaseMacro(id: VimStarMacro, steps: @[\"select-inner-word\",\n      \"search-selection-whole-word\", \"search-forward\", \"flip-selections\",",
@@ -178,8 +182,10 @@ ARMS = [
      [(VMU, None)],
      "§4.5: Emacs's C-g keeps instead of restoring"),
     # ---- the terminal -------------------------------------------------------------
-    ("T1", [(SOURCE_PANE, "        paintCellBand(g, row, codeCol, codeW, left, m.fromColumn, m.toColumn,",
-             "        paintCellBand(g, row, codeCol, codeW, 0, m.fromColumn, m.toColumn,")],
+    # Re-aimed 2026-12-01: soft wrap (`4b7c433c6`) paints each display row
+    # from its own left column (`rowLeft`) over the band's width (`bandW`).
+    ("T1", [(SOURCE_PANE, "        paintCellBand(g, row, codeCol, bandW, rowLeft, m.fromColumn, m.toColumn,",
+             "        paintCellBand(g, row, codeCol, bandW, 0, m.fromColumn, m.toColumn,")],
      [(TBL, None)],
      "the source pane draws a mark ignoring the view's left column"),
     ("T2", [(RUNTIME, "  let reveal = rt.app.find.setQuery(buf.doc, rt.prompt.buffer,\n                                    rt.prompt.cursor)",
@@ -201,8 +207,10 @@ ARMS = [
      [(SPEC, None)],
      "FS-4 on the desktop: Find: Cancel and Return leaves the match selected"),
     # ---- the declared survivor ---------------------------------------------------------
-    ("N1", [(FINDVM, "  f.capped = f.matches.len >= MatchesLimit",
-             "  f.capped = f.matches.len > MatchesLimit - 1")],
+    # Re-aimed 2026-12-01: the cap is the session's `limitOf` inside the
+    # bounded scan (codetracer ceb66876e).
+    ("N1", [(FINDVM, "    f.capped = f.matches.len >= f.limitOf",
+             "    f.capped = f.matches.len > f.limitOf - 1")],
      [(VMU, None)],
      "behaviour-preserving: the DECLARED SURVIVOR (the same comparison over integers)"),
 ]

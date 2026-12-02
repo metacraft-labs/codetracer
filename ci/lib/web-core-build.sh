@@ -15,6 +15,9 @@
 # to every compile, for a build whose siblings are not beside this checkout
 # (the Nix package passes its staged sources' --path flags). Used by ci/test/web-core-browser.sh
 # and by `just build-wasm-panes`. Exit 1 on a failed build, 2 on a missing tool.
+#
+# EM_CACHE is set by ci/lib/em-cache.sh: the caller's, resolved, or a cache
+# under CT_EM_CACHE_ROOT (or the checkout's .repro/build) for this Emscripten.
 
 set -uo pipefail
 
@@ -38,6 +41,12 @@ applier="${isonim_src}/isonim/web/frame_applier.js"
 	echo "ERROR: ${applier} is missing; IsoNim is too old or not beside this checkout." >&2
 	exit 2
 }
+# An EM_CACHE with no symlink in its path: emcc's default under /tmp breaks
+# the system-library builds on macOS (see ci/lib/em-cache.sh).
+# shellcheck source=ci/lib/em-cache.sh
+# shellcheck disable=SC1091 # resolved at runtime from the checkout root
+source "${repo_root}/ci/lib/em-cache.sh"
+ct_em_cache_prepare "${repo_root}" || exit 2
 build_label=debug
 opt_flags=()
 if [ "${CT_WEB_CORE_RELEASE:-0}" = "1" ]; then

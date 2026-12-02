@@ -1330,6 +1330,12 @@ impl DapStdioTestClient {
     }
 
     /// Public wrapper around the private `send` helper.
+    /// Send `command` with `arguments` as the client's next request.
+    pub fn send_request(&mut self, command: &str, arguments: serde_json::Value) -> Result<(), String> {
+        let request = self.client.request(command, arguments);
+        self.send(&request)
+    }
+
     pub fn send_message(&mut self, msg: &DapMessage) -> Result<(), String> {
         self.send(msg)
     }

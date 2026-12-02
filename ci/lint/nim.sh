@@ -932,6 +932,16 @@ lint_step "Value presentation boundary: contract suite" \
 lint_step "Value presentation boundary: one pipeline, pure, with no surface bypassing it" \
 	bash ci/test/value-presentation-boundary.sh
 
+# Configuration files are the user's to manage (a GNU Stow symlink into
+# dotfiles, a hardlink): every write of one goes through
+# `src/common/config_file_write.nim`, which writes in place through the link
+# chain. The contract suite runs first, so the guard is seen to fire.
+lint_step "Config write boundary: contract suite" \
+	bash ci/test/config-write-boundary-test.sh
+
+lint_step "Config write boundary: configuration files are written only by config_file_write" \
+	bash ci/test/config-write-boundary.sh
+
 # PLAT-6's residue: the TUI's decide/perform split was a FACT and not an
 # ENFORCED one. `app/layout/persistence.nim`'s header says it imports no
 # `std/os` and nothing checked it — `test_tui_facade_boundary.nim` forbids

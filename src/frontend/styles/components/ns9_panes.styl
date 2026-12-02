@@ -176,7 +176,7 @@ ns9-row-padding = 0.125rem 0.5rem
 .test-results-open-btn
   padding: 0 0.25rem
   user-select: none
-  border-radius: 0.1875rem
+  border-radius: 0.0625rem
 
   &:hover
     background-color: colors-ui-surface-base-card
@@ -316,7 +316,8 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
 
 .test-results-failure-line
   font-size: 0.85em
-  line-height: 1.35
+  // 18px, a whole pixel (1.35 came to 18.36px).
+  line-height: 1.125rem
   white-space: pre-wrap
   color: colors-ui-text-error-primary
 

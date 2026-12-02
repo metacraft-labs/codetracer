@@ -474,7 +474,7 @@
     # at 0b2896a blocked every push. scripts/test-reprobuild-dependency-pins.sh
     # (`just test-reprobuild-dependency-pins`) enforces it.
     nim-shm-queue = {
-      url = "github:metacraft-labs/nim-shm-queue/0d6049997d77421b6e4748f819657cf6042e9508";
+      url = "github:metacraft-labs/nim-shm-queue/4ef19fef4ed433a1286b5b7f555dd70293d69191";
       flake = false;
     };
     nim-shm-gset = {
@@ -497,7 +497,7 @@
     # scripts/test-reprobuild-dependency-pins.sh checks that). Move it with
     # `repro lock update nim-cli-spec`, which moves this URL and both locks.
     nim-cli-spec = {
-      url = "github:metacraft-labs/nim-cli-spec/dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c";
+      url = "github:metacraft-labs/nim-cli-spec/4b25b3fda304a567be036dfadbe4ef42b0c93924";
       flake = false;
     };
 
@@ -575,7 +575,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/7559a1c9648c45117381d6ab38829dfa6177d701";
+      url = "github:metacraft-labs/reprobuild-packages/28243245d7c7cfe7f52d3bfc3d8e5a586f144b8e";
       flake = false;
     };
 

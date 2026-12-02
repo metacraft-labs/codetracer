@@ -89,13 +89,13 @@
       ]
     },
     "returned-calltrace": {
-      "reviewer": "claude-opus-5.5 (re-reading of the 2026-11-21 capture at codetracer agents 78b86c90681 plus this change: the transport marks redrawn, the breakpoint disc's selector repaired)",
+      "reviewer": "claude-opus-5.5 (re-reading of the 2026-11-27 capture at codetracer agents ed7395cc8b8 plus the PLAT35-PD4 change: the capture's glyph press no longer scrolls a visible row, a jump clamped to the bottom stays there while the content settles, the capture waits for this stop's flow)",
       "reviewerKind": "agent",
-      "reviewedAt": "2026-11-21",
+      "reviewedAt": "2026-11-27",
       "viewportPixels": "1440x900",
-      "againstUiBundleMtime": "2026-11-20T21:20:42.399Z",
+      "againstUiBundleMtime": "2026-11-26T11:29:53.744Z",
       "score": 8,
-      "summary": "Expected elements: present. `main #2` is current in the call trace with `evaluate #3` behind it; the editor shows main's body with the pointer on line 110; the state pane is populated and labelled, its cut values ending in `…`.",
+      "summary": "Expected elements: present. `main #2` is current in the call trace with `evaluate #3` behind it; the editor shows main's body down to the file's end (line 117) with the pointer and band on line 110, resting at the same window on every run now (rows=35;first=83;last=117); the state pane is populated and labelled, its cut values ending in `…`.",
       "findings": [
         {
           "kind": "design",
@@ -119,23 +119,24 @@
       ]
     },
     "breakpoint-editor": {
-      "reviewer": "claude-opus-5.5 (re-reading of the 2026-11-21 capture at codetracer agents 78b86c90681 plus this change: the transport marks redrawn, the breakpoint disc's selector repaired)",
+      "reviewer": "claude-opus-5.5 (re-reading of the 2026-11-27 capture at codetracer agents ed7395cc8b8 plus the PLAT35-PD4 change: the capture's glyph press no longer scrolls a visible row, a jump clamped to the bottom stays there while the content settles, the capture waits for this stop's flow)",
       "reviewerKind": "agent",
-      "reviewedAt": "2026-11-21",
+      "reviewedAt": "2026-11-27",
       "viewportPixels": "1440x900",
-      "againstUiBundleMtime": "2026-11-20T21:20:42.399Z",
-      "score": 3,
-      "summary": "Expected elements: MISSING — the execution pointer. The breakpoint disc is back on line 26 (its rule was scoped to a Monaco container the glyph is not drawn in, and painted nothing; repaired), but the editor shows lines 8-43 while the program stands on line 44: the DOM lists line 44 as the editor's last row (`editor-row-count` last=44) and it is under the pane's bottom edge. That is PLAT35-PD4 — the editor's scroll is not re-normalised after its content grows — and it removes one of the two marks this block exists to show.",
+      "againstUiBundleMtime": "2026-11-26T11:29:53.744Z",
+      "score": 7,
+      "summary": "Expected elements: present. Both marks this block exists to show are on screen: the breakpoint disc on line 26, at the editor's first full row, and the execution pointer with its row band on line 44, which sits mid-editor (lines 26-61 drawn; `editor-row-count` rows=38;first=25;last=62). PLAT35-PD4 is closed: the frame the earlier reading scored 3 had the stop under the editor's bottom edge because the capture's own glyph press re-centred the editor. The state pane is populated with cut values ending in `…`; the call trace marks `<__main__> #1` current.",
       "findings": [
         {
-          "kind": "missing-element",
-          "text": "No execution pointer or execution band on screen: line 44 is under the editor's bottom edge (PLAT35-PD4)."
+          "kind": "design",
+          "text": "Line 26, the breakpoint's line, is the first full row under the sticky-scroll header, so the disc sits close to the header's bottom edge."
         }
       ]
     }
   },
   "knownRed": {
     "_comment": [
+      "2026-11-27: PLAT35-PD4 (breakpoint-editor, the stop under the editor's bottom edge) is RESOLVED — the capture's glyph press no longer re-centres the editor, and the re-read scores 7 — and its entry is deleted. The quarantine is now empty; the rationale below still applies to the next entry.",
       "2026-11-21: PLAT35-PD1 (advanced-state, value text amputated at 1440) is RESOLVED — the desktop now ends cut state values and call-trace rows in `…` (Horizontal-Overflow.md §5.1) and the re-read scores 7 — and its entry is deleted. The quarantine now holds breakpoint-editor under PLAT35-PD4. The text below is the quarantine's original rationale and still applies.",
       "PLAT-35 — THE QUARANTINE, AND WHY IT IS NOT AN EXEMPTION LIST.",
       "",
@@ -200,16 +201,8 @@
       "    against an unestablished mechanism is the thing this campaign has",
       "    already shipped three times."
     ],
-    "declaredKnownRed": 1,
+    "declaredKnownRed": 0,
     "expiresOn": "2026-12-31",
-    "scenarios": {
-      "breakpoint-editor": {
-        "defect": "PLAT35-PD4",
-        "subject": "front-end",
-        "owner": "codetracer-specs/Front-Ends/Electron-GUI.md — the spec that owns this front-end; PLAT35-PD4 is filed in layout_questions.productDefectRegister() with the same owner and reviewBy 2026-12-31.",
-        "measurement": "AT 1440x900 THE EXECUTION LINE IS UNDER THE EDITOR'S BOTTOM EDGE. Measured 2026-11-21 off the capture at its declared viewport (codetracer agents 78b86c90681 plus this change): the program stands on line 44 (capture stoppedLine 44), the editor draws lines 8-43, and the DOM answers `editor-row-count rows=38;first=7;last=44` — the editor revealed line 44 as its last row and its content then grew. The pixel oracle (PLAT-39) reads no execution band in this frame for the same reason.",
-        "remedy": "re-normalise the editor's scroll when its content height changes after a move, so the execution line revealed by `revealLineInCenterIfOutsideViewport` stays inside the viewport (Monaco `onDidContentSizeChange`), then re-take this capture and its reading."
-      }
-    }
+    "scenarios": {}
   }
 }

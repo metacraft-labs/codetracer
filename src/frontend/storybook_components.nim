@@ -58,6 +58,7 @@ import viewmodel/viewmodels/[
   welcome_screen_vm,
 ]
 import viewmodel/views/[
+  debug_control_marks,
   isonim_agent_activity_view,
   isonim_agent_workspace_view,
   isonim_auto_hide_bottom_strip_view,
@@ -99,6 +100,8 @@ import viewmodel/views/[
 ]
 import viewmodel/app/isonim_app_shell
 import lib/monaco_appearance
+import ui/[shared_editor, shared_editor_facade]
+from view_vocabulary/editor_dom_frame import DecoRequest
 from ../common/types as ct import nil
 import ui/[review_diff_editor, review_flow_selection]
 import viewmodel/viewmodels/[diff_document, context_expansion, review_flow_overlay]
@@ -267,10 +270,13 @@ proc mountState(container: isonim_dom.Element; fixture: string): DisposeProc =
     store.locals.loadingState.val = lsIdle
     return proc() = vm.dispose())
 
-# The editor's body is Monaco, as in the app: the IsoNim view renders only the
-# container Monaco attaches to (`isonim_editor_view.nim`). The page loads the
-# vendored Monaco (`src/public/third_party/monaco-editor/min`, served at
-# `/public` by StoryBook and the IsoNim Editor instance alike) on first use.
+# The editor's body is the shared editor, as in the app (its default editor):
+# the IsoNim view renders only the container the editor attaches to
+# (`isonim_editor_view.nim`). The page loads the vendored Monaco
+# (`src/public/third_party/monaco-editor/min`, served at `/public` by
+# StoryBook and the IsoNim Editor instance alike) on first use, as the app
+# has it loaded: its stylesheet draws the gutter's codicons and its theme
+# service writes the editor colours the shared editor reads.
 proc whenStoryMonacoLoaded(onReady: proc()) {.importjs: """
   (function (onReady) {
     if (window.monaco && window.monaco.editor) { onReady(); return; }
@@ -307,23 +313,17 @@ proc storyAppTheme(): string =
   {.emit: "`key` = document.documentElement.dataset.codetracerTheme || 'dark';".}
   if key == cstring"light": "default_white" else: "default_dark"
 
-proc createStoryMonacoEditor(host: isonim_dom.Element; source, language,
-                             theme, fontFamily: cstring; fontSize,
-                             decorationsWidth, line, column: int;
-                             gutter: proc(line: int): cstring) {.importjs: """
-  (function (host, source, language, theme, fontFamily, fontSize, decorationsWidth, line, column, gutter) {
+proc storyEditorOptions(source, language, theme, fontFamily: cstring;
+                        fontSize, decorationsWidth: int;
+                        gutter: proc(line: int): cstring): JsObject {.importjs: """
+  (function (source, language, theme, fontFamily, fontSize, decorationsWidth, gutter) {
     // The options `ui/editor.nim` `initMonacoForEditor` gives a replay tab.
-    // The app builds them as a Nim object, whose unset fields reach Monaco
-    // as their zero values: `glyphMargin` and the scroll options are off
-    // there, so they are off here (Monaco's own default draws a glyph
-    // margin the app does not have). The line numbers are the app's custom
+    // The app builds them as a Nim object, whose unset fields reach the
+    // editor as their zero values: `glyphMargin` and the scroll options are
+    // off there, so they are off here. The line numbers are the app's custom
     // gutter (`gutter`), with the execution-pointer arrow on the stopped
     // line.
-    var overflow = document.createElement("div");
-    overflow.className = "monaco-editor";
-    document.body.appendChild(overflow);
-    host.__ctStoryMonacoOverflow = overflow;
-    var editor = monaco.editor.create(host, {
+    return {
       value: source, language: language, readOnly: true, theme: theme,
       automaticLayout: true, folding: true, fontSize: fontSize,
       fontFamily: fontFamily, fontLigatures: true, minimap: { enabled: false },
@@ -334,59 +334,93 @@ proc createStoryMonacoEditor(host: isonim_dom.Element; source, language,
       lineNumbers: gutter,
       lineNumbersMinChars: Math.max(4, String(source.split("\n").length).length + 2),
       lineDecorationsWidth: decorationsWidth, showFoldingControls: "always",
-      scrollBeyondLastColumn: 0, contextmenu: false,
-      overflowWidgetsDomNode: overflow, fixedOverflowWidgets: true
-    });
-    // The stopped line, decorated as the app does (`styleLines`: a whole-line
-    // `on on-<line>` decoration), with the cursor on it.
-    editor.createDecorationsCollection([{
-      range: new monaco.Range(line, 1, line, 1),
-      options: { isWholeLine: true, className: "on on-" + line }
-    }]);
-    editor.setPosition({ lineNumber: line, column: column });
-    editor.revealLineInCenter(line);
-    host.__ctStoryMonaco = editor;
-  })(#, #, #, #, #, #, #, #, #, #)
+      scrollBeyondLastColumn: 0, contextmenu: false
+    };
+  })(#, #, #, #, #, #, #)
 """.}
 
-proc disposeStoryMonacoEditor(host: isonim_dom.Element) {.importjs:
-  "(function (h) { if (h.__ctStoryMonaco) h.__ctStoryMonaco.dispose(); if (h.__ctStoryMonacoOverflow) h.__ctStoryMonacoOverflow.remove(); })(#)".}
+proc whenStoryEditorFontsLoaded(fontSize: int; family: cstring;
+                                onReady: proc()) {.importjs: """
+  (function (fontSize, family, onReady) {
+    // The shared editor measures its font's cell when it is made and asks
+    // once whether the codicon font draws the folding chevrons: both are
+    // read after the faces are in, or a capture depends on load timing.
+    var fonts = document.fonts;
+    if (!fonts || !fonts.load) { onReady(); return; }
+    var face = fontSize + "px ";
+    Promise.all([fonts.load(face + family), fonts.load(face + "codicon")])
+      .then(function () { return fonts.ready; })
+      .then(function () { onReady(); }, function () { onReady(); });
+  })(#, #, #)
+""".}
+
+proc afterNextFrame(f: proc()) {.importjs:
+  "requestAnimationFrame(() => requestAnimationFrame(#))".}
+
+proc setStoryMonacoTheme(name: cstring) {.importjs:
+  "(globalThis.monaco && globalThis.monaco.editor && globalThis.monaco.editor.setTheme && globalThis.monaco.editor.setTheme(#))".}
 
 proc mountEditor(container: isonim_dom.Element; fixture: string;
                  source = storyProgramSource(StoryStopPath)): DisposeProc =
   ## The editor tab of the file the replay is stopped in, at the stopped
-  ## line: the IsoNim container (`mountIsoNimEditor`) with Monaco in it over
-  ## the program's real source (`source`: the revision the replayed recording
-  ## was made of, the program's own by default).
+  ## line: the IsoNim container (`mountIsoNimEditor`) with the shared editor
+  ## in it over the program's real source (`source`: the revision the
+  ## replayed recording was made of, the program's own by default), made as
+  ## `ui/editor_surface.sharedSurfaceIn` makes the app's.
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEditorVM(store)
     vm.setCursor(StoryStopLine, 9)
     let host = mountIsoNimEditor(container, vm, 0, StoryStopPath, false, 0)
     var disposed = false
-    # Pending until Monaco is in: the render check waits for no
-    # `[data-story-pending]` before judging what a story shows.
+    var editor: SharedEditor = nil
+    # Pending until Monaco's page resources and the editor's fonts are in
+    # and its first frames are drawn: the render check and the story-parity
+    # capture wait for no `[data-story-pending]`.
     isonim_dom.setAttribute(host, cstring"data-story-pending", cstring"monaco")
-    whenStoryMonacoLoaded(proc() =
+    whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
+        DefaultEditorFontSize, cstring(CodeFontFamily), proc() =
       if disposed: return
       try:
         defineCodeTracerMonacoThemes()
       except:
         console.error(cstring("the editor story could not define CodeTracer's Monaco themes: " &
                               getCurrentExceptionMsg()))
-      createStoryMonacoEditor(host, cstring(source),
-        cstring(editorLanguageForPath(StoryStopPath, "rust")),
-        cstring(monacoThemeFor(storyAppTheme())), cstring(CodeFontFamily),
-        DefaultEditorFontSize, lineDecorationsWidthPx(DefaultEditorFontSize),
-        StoryStopLine, 9,
+      let theme = monacoThemeFor(storyAppTheme())
+      let language = editorLanguageForPath(StoryStopPath, "rust")
+      let options = storyEditorOptions(cstring(source), cstring(language),
+        cstring(theme), cstring(CodeFontFamily), DefaultEditorFontSize,
+        lineDecorationsWidthPx(DefaultEditorFontSize),
         proc(line: int): cstring =
           # The app's gutter for a replay tab (`editorLineNumber`): no
           # tracepoints or breakpoints in this story, the arrow on the
           # line the replay is stopped on.
           editorGutterLineHtml(cstring($line), executionLine = line == StoryStopLine))
-      isonim_dom.removeAttribute(host, cstring"data-story-pending"))
+      # What `monaco.editor.create(host, {theme})` does: the theme is the
+      # page's, and Monaco's colour variables follow it.
+      installMonacoGlobals()
+      setStoryMonacoTheme(cstring(theme))
+      editor = newSharedEditor(cast[JsObject](host), source, StoryStopPath,
+        language, true, DefaultEditorFontSize, CodeFontFamily,
+        theme != CodeTracerWhiteTheme, options)
+      editor.observeSize()
+      # The stopped line, decorated as the app does (`styleLines`: a
+      # whole-line `on on-<line>` decoration), with the cursor on it.
+      let lineStart = editor.lineStartOffset(StoryStopLine - 1)
+      discard editor.deltaDecorationOffsets(@[], @[DecoRequest(
+        fromOffset: lineStart, toOffset: lineStart,
+        options: DecoOptions(isWholeLine: true,
+                             className: "on on-" & $StoryStopLine))])
+      let caret = editor.offsetAt(StoryStopLine, 9)
+      editor.setSelectionOffsets(caret, caret)
+      editor.revealLines(StoryStopLine, StoryStopLine, rkCenter)
+      editor.flushRender()
+      # Ready once the frames its size observer asks for are drawn.
+      afterNextFrame(proc() =
+        if not disposed:
+          isonim_dom.removeAttribute(host, cstring"data-story-pending"))))
     return proc() =
       disposed = true
-      disposeStoryMonacoEditor(host)
+      if not editor.isNil: editor.dispose()
       vm.dispose())
 
 proc mountFilesystem(container: isonim_dom.Element; fixture: string): DisposeProc =
@@ -998,6 +1032,47 @@ proc mountDebugControls(container: isonim_dom.Element; fixture: string): Dispose
       if store != nil: store.dispose()
       if rootDisposer != nil: rootDisposer()
       container.innerHTML = ""
+
+  if fixture == "transport-comparison":
+    return mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+      let r = WebRenderer()
+      let group = r.createElement("div")
+      r.setAttribute(group, "data-ct-review-group", "debug-control-marks")
+      r.setAttribute(group, "style",
+        "display:flex;flex-direction:column;gap:0.875rem;padding:0.75rem;")
+      discard isonim_dom.appendChild(isonim_dom.Node(container),
+                                     isonim_dom.Node(group))
+
+      proc mountRow(label, variant: string;
+                    marks: openArray[ControlMark]): DebugControlsVM =
+        let row = r.createElement("div")
+        r.setAttribute(row, "data-ct-mark-variant", variant)
+        r.setAttribute(row, "style",
+          "display:flex;flex-direction:column;gap:0.375rem;")
+        let caption = r.createElement("div")
+        r.setAttribute(caption, "style",
+          "font-size:0.75rem;opacity:0.8;letter-spacing:0.02em;")
+        r.setTextContent(caption, label)
+        discard isonim_dom.appendChild(isonim_dom.Node(row),
+                                       isonim_dom.Node(caption))
+        let menuBar = createHost(row, "div", "menu")
+        r.setAttribute(menuBar, "style",
+          "position:relative;inset:auto;width:100%;")
+        let host = createHost(menuBar, "div", DebugControlsHostId)
+        discard isonim_dom.appendChild(isonim_dom.Node(group),
+                                       isonim_dom.Node(row))
+        result = createDebugControlsVM(store)
+        renderTopbar[WebRenderer, isonim_dom.Element](r, host, result)
+        discard attachControlMarks(host, marks)
+
+      let prodVm = mountRow("Production (noirstudio.dev / 1b898556)",
+                            "production", ProductionControlMarks)
+      let expVm = mountRow(
+        "Experimental Transport Marks (1.1px stroke — StoryBook & IsoNim Editor)",
+        "experimental", ExperimentalTransportControlMarks)
+      return proc() =
+        expVm.dispose()
+        prodVm.dispose())
 
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createDebugControlsVM(store)
@@ -1617,22 +1692,6 @@ proc mountAgentHarborProcessSwitcherStory(container: isonim_dom.Element;
     shownProcesses = nil
     dispose()
     container.innerHTML = ""
-
-proc storyMenuShellModel(active: bool): MenuShellModel =
-  ## The caption bar's menu: "Open File" and a Debug menu, open (`active`)
-  ## or closed, with the window controls.
-  let fileNode = MenuNodeRecord(kind: MenuRecordElement, name: "Open File",
-                                shortcut: "Ctrl+P", enabled: true,
-                                nodeClass: "", path: @[0], nameWidth: 16)
-  let debugNode = MenuNodeRecord(kind: MenuRecordFolder, name: "Debug",
-                                 enabled: true, nodeClass: "", path: @[1],
-                                 nameWidth: 16, children: @[
-    MenuNodeRecord(kind: MenuRecordElement, name: "Start Debugging",
-                   shortcut: "F5", enabled: true, path: @[1, 0],
-                   nameWidth: 18),
-  ])
-  MenuShellModel(showNavigation: true, active: active, searchQuery: "",
-                 rootNodes: @[fileNode, debugNode], showWindowMenu: true)
 
 proc fillDebugCaptionBar(r: WebRenderer; menuHost: isonim_dom.Element;
                          sessions: seq[SessionTabRecord];

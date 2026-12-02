@@ -6117,6 +6117,14 @@ test-story-parity-report:
 test-story-parity-dom-determinism:
   bash ci/test/story-parity-dom-determinism-test.sh
 
+# When the DOM arm takes its capture (tools/story-parity/capture-dom.mjs),
+# shown working in a real Electron: a page whose `load` never fires is
+# captured, a story pending for a while is captured once it cleared, and one
+# that never clears fails within its deadline, naming what it waited for.
+# Needs the dev shell (node, Playwright, Electron, Xvfb).
+test-story-parity-capture:
+  bash ci/test/story-parity-capture-ready-test.sh
+
 # The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
 # concept of the debugger on zgui's retained document, through isonim-zgui.
 #
@@ -7412,6 +7420,61 @@ bench-text-store *args:
     -o:build/bin/text-store-bench \
     src/frontend/viewmodel/benchmarks/text_store_bench.nim
   ./build/bin/text-store-bench {{args}} 2>&1 | tee test-logs/plat24/bench.log
+
+# The shared editing core's speed on the documents an editor has to stay
+# interactive on: 100,000 lines, 1,000,000 lines (`--sizes=100k,1M`, ~8 GB
+# of memory today), very long lines and 1,000 cursors. Per-operation CPU-time
+# medians over interleaved rounds; `--check` fails on any scenario over its
+# ceiling. The budgets, the ceilings and why each is what it is are in
+# `src/frontend/viewmodel/benchmarks/editor_core_bench.nim`; recorded runs are
+# in `bench-results/editor-core/`.
+#
+#   just bench-editor-core                          # native, 100k, 7 rounds
+#   just bench-editor-core --check --rounds=5       # what CI runs
+#   just bench-editor-core --sizes=100k,1M --rounds=3
+#   just bench-editor-core-js --rounds=3            # the desktop's build
+#   just bench-editor-core-wasm --rounds=3          # wasm32 under node
+bench-editor-core *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim c -d:release --hints:off --warnings:off \
+    --nimcache:build/nimcache/editor-core-bench \
+    -o:build/bin/editor-core-bench \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  ./build/bin/editor-core-bench {{args}} 2>&1 | tee test-logs/editor-core-bench/native.log
+
+# The same suite on the JavaScript backend, which is what the desktop's
+# shared editor runs, under node.
+bench-editor-core-js *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim js -d:nodejs -d:release --hints:off --warnings:off \
+    --nimcache:build/nimcache/editor-core-bench-js \
+    -o:build/bin/editor-core-bench.js \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  node --max-old-space-size=8192 build/bin/editor-core-bench.js {{args}} 2>&1 \
+    | tee test-logs/editor-core-bench/js.log
+
+# The same suite compiled to wasm32 with Emscripten (the flags the
+# `vm-unit-wasm` lane uses, optimised, with room for a 4 GB heap), under node.
+bench-editor-core-wasm *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim c -d:release --hints:off --warnings:off \
+    --cpu:wasm32 --os:linux -d:emscripten \
+    --cc:clang --clang.exe:emcc --clang.linkerexe:emcc \
+    --mm:orc --threads:off --passC:-O2 --passL:-O2 \
+    --passL:-sSTACK_SIZE=8388608 --passL:-sNODERAWFS=1 \
+    --passL:-sALLOW_MEMORY_GROWTH=1 --passL:-sMAXIMUM_MEMORY=4GB \
+    --passL:-sEXIT_RUNTIME=1 \
+    --nimcache:build/nimcache/editor-core-bench-wasm \
+    -o:build/bin/editor-core-bench-wasm.js \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  node build/bin/editor-core-bench-wasm.js {{args}} 2>&1 \
+    | tee test-logs/editor-core-bench/wasm.log
 
 # PLAT-24's COUNTED TARGET, gated.
 #

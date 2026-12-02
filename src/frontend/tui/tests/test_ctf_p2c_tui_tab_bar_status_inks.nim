@@ -25,6 +25,10 @@
 ## * the palette's rule itself: Dark keeps the roles, Light takes the
 ##   readable steps pinned below, and the roles they replace are under the
 ##   floors (the controls: each check here fails on the old inks);
+## * a missing recording's button and its `+N` mark: in Light the design
+##   system's orange/800 (`recordingMissingInk`, 5.66:1 on the panel), read
+##   off the canvas on the panel, the only ground they are drawn on; Dark
+##   keeps the warning role;
 ## * the popup's `needs input` header word is the session lines' ink on its
 ##   ground (`initiativeSessionWordColour`; round 3, 2026-11-26);
 ## * and one layout rule of the same bars: a cut session tab's label keeps
@@ -37,6 +41,8 @@ import std/[strutils, unittest]
 
 import ../agent_harbor/ah_tui_stories
 import ../agent_harbor/ah_tui_initiative_tab_bar
+import ../../stories/[agent_harbor_stories, agent_harbor_process_switcher_stories]
+import ../../viewmodel/views/agent_harbor_words
 
 const
   Sizes = [("laptop", 180, 56), ("sidebar", 45, 56)]
@@ -257,9 +263,10 @@ suite "CTF-P2c: the palette's status inks on a ground":
       for att in [saNeedsInput, saRunning, saFailed, saQueued]:
         check d.markOn(d.markOf(att), ground) == d.markOf(att)
     let l = ahPalette(dmLight)
-    # The recording buttons' failed and missing inks are this rule on the panel.
+    # The recording buttons' failed ink is this rule on the panel (red/700);
+    # their missing ink is orange/800 itself (`recordingMissingInk`, below).
     check l.statusTextInk(prError, l.panel) == "#b91c1c"      # red/700
-    check l.statusTextInk(prWarning, l.panel) == "#9b3a12"    # about orange/800
+    check buttonStateInk(l, rsFailed) == l.statusTextInk(prError, l.panel)
     # The error banner on the card: red/700 is 4.47:1 there, so a quarter
     # toward the body (5.84:1; about red/800 #991b1b, which this rule does
     # not name).
@@ -339,6 +346,67 @@ suite "CTF-P2c: the palette's status inks on a ground":
     # A mark with no status role is left as it is.
     let planned = l.markOf(mscPlanned)
     check l.markOn(planned, l.tertiary) == planned
+
+suite "CTF-P2c: a missing recording's ink":
+  test "Light draws orange/800, 4.5:1 on the buttons' ground; Dark keeps the role":
+    let l = ahPalette(dmLight)
+    let d = ahPalette(dmDark)
+    # Light: the design system's orange/800 from the Nim table, not a mix.
+    check l.recordingMissingInk == DesignPrimitiveHex[dpColorsWarning800][dmLight]
+    check l.recordingMissingInk == "#9a3412"
+    check buttonStateInk(l, rsMissing) == DesignPrimitiveHex[dpColorsWarning800][dmLight]
+    check abs(contrastOf(l.recordingMissingInk, l.panel) - 5.66) < 0.01
+    check contrastOf(buttonStateInk(l, rsMissing), l.panel) >= TextFloor
+    # Not amber: a missing recording is not `needs input`.
+    check buttonStateInk(l, rsMissing) != l.statusStep800(prWarning)
+    # Dark: unchanged, the warning role's text step.
+    check d.recordingMissingInk == d.textWarning
+    check buttonStateInk(d, rsMissing) == d.textWarning
+    check buttonStateInk(d, rsMissing) == d.statusTextInk(prWarning, d.panel)
+
+  test "every missing button and +N mark is drawn on the panel in that ink":
+    # Read off the real views' canvas: each cell drawn in a missing
+    # recording's ink sits on the panel, where it holds 4.5:1 (SC 1.4.3);
+    # it is drawn on no other ground, so no other ground has to hold it.
+    var problems: seq[string]
+    var buttons, marks = 0
+    var mounts: seq[(string, string)]
+    for fixture in processSwitcherFixtures:
+      mounts.add ("agent-harbor-process-switcher", fixture)
+    for fixture in initiativeTabsFixtures:
+      mounts.add ("agent-harbor-initiative-tabs", fixture)
+    for (surface, fixture) in mounts:
+      for (size, cols, rows) in Sizes:
+        for mode in [dmDark, dmLight]:
+          let m = mount(surface, fixture, cols, rows, mode)
+          let p = m.canvas.p
+          let ink = p.recordingMissingInk
+          let where = surface & " " & fixture & " " & size & " " & $mode & ": "
+          for b in m.view.all("recording"):
+            if b.attr("recording-state") != "missing" or b.attr("recording-active") == "true":
+              continue
+            if b.row >= m.rows: continue
+            inc buttons
+            for col in b.col ..< b.col + b.width:
+              if m.canvas.grid.runeAt(b.row, col).strip.len == 0: continue
+              let st = m.canvas.grid.styleAt(b.row, col)
+              if st.fg != ink or st.bg != p.panel:
+                problems.add where & "missing button '" & m.canvas.grid.runeAt(b.row, col) &
+                             "' " & st.fg & " on " & st.bg & ", not " & ink & " on " & p.panel
+          for chip in m.view.all("recordings-hidden"):
+            if chip.attr("recordings-hidden-severity") != $hsNeedsInput: continue
+            for mk in chip.all("mark"):
+              inc marks
+              let st = m.canvas.grid.styleAt(mk.row, mk.col)
+              let wanted = if mode == dmDark: p.markOf(saNeedsInput).colour else: ink
+              if st.fg != wanted or st.bg != p.panel:
+                problems.add where & "missing +N mark " & st.fg & " on " & st.bg &
+                             ", not " & wanted & " on " & p.panel
+          m.dispose()
+    check buttons > 0
+    echo "missing buttons read: ", buttons, ", missing +N marks read: ", marks
+    if problems.len > 0: echo problems.join("\n")
+    check problems.len == 0
 
 suite "CTF-P2c: a cut session tab's gap before its origin":
   test "a cut label keeps exactly StatusWordGap cells before the origin":

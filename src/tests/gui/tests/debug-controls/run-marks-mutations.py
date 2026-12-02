@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
-"""The mutation harness for the debugger toolbar's transport marks.
+"""The mutation harness for the debugger toolbar's production and experimental marks.
 
-`debug_control_marks_test.nim` asserts the marks' GRAMMAR: every reverse mark is
-its forward mark mirrored, step in points down at its dot and step out up away
-from it, forward marks point right and reverse marks left, and run-to-entry is
-two triangles pointing at a bar. Each arm below breaks ONE of those properties
-in the mark table and requires the suite to go RED.
-
-The discipline is `run-plat39-oracle-mutations.py`'s: control hashes recorded
-before any arm and verified after each, a needle scan (exactly one occurrence,
-ending at a line end) before anything is patched, a hang is not a kill, and
-every `because` is taken from the arm's own failing run.
+`debug_control_marks_test.nim` asserts both `ProductionControlMarks` (`ControlMarks`)
+and `ExperimentalTransportControlMarks`: rotational pairing and box/rule fidelity
+on the production strip, plus mirror symmetry, vertical depth cue, horizontal
+direction cue, skip-to-start composition, and `1.0..1.2` stroke-weight bounds on
+the experimental set. Each arm breaks ONE property and requires the suite to go RED.
 """
 import hashlib
 import os
@@ -32,35 +27,55 @@ def sha(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-# Each arm: (id, property, file, needle, replacement, because)
 ARMS = [
     (
-        "G1", "reverse = forward mirrored",
+        "P1", "production reverse-next 180-deg rotation",
         MARKS,
-        '  ReverseNextArcPath = "M13 9.5C13 3.5 3 3.5 3 9.5"',
-        '  ReverseNextArcPath = "M3 9.5C3 3.5 13 3.5 13 9.5"',
-        "reverse-next's arc runs left to right like next's; the arc alone is its own mirror as a point set, so the mirror case cannot see it, and 'forward marks point right, reverse marks left' fails on the arc's start.",
+        '  ReverseNextRulePath = "M1.5 1.65625H14.5"',
+        '  ReverseNextRulePath = "M1.5 14.3438H14.5"',
+        "reverse-next's rule sits at the bottom instead of rotating 180 degrees to the top.",
     ),
     (
-        "G2", "step out points up",
+        "P2", "production step-out box is filled",
         MARKS,
-        '  StepOutHeadPath = "M8.75 5.75L11 3.5L13.25 5.75"',
-        '  StepOutHeadPath = "M8.75 1.25L11 3.5L13.25 1.25"',
-        "step out's head points down; it is no longer the mirror of reverse step out's, so 'every reverse mark is its forward mark mirrored about x = 8' fails, and 'the step marks say in or out by where the arrow points' fails on the head.",
+        '              shapes: @[drawn(StepOutArrowPath), filled(StepOutBoxPath)]),',
+        '              shapes: @[drawn(StepOutArrowPath), drawn(StepOutBoxPath)]),',
+        "step-out's box becomes stroked instead of filled, breaking its distinction from reverse-step-in.",
     ),
     (
-        "G3", "a pair is not its own mirror",
+        "G1", "experimental reverse = forward mirrored",
         MARKS,
-        '  ContinueTrianglePath = "M6.5 3L13.5 8L6.5 13Z"',
-        '  ContinueTrianglePath = "M5 3L11 3L11 13L5 13Z"',
-        "continue's triangle becomes a box that reverse-continue's triangle no longer mirrors; 'every reverse mark is its forward mark mirrored about x = 8' fails.",
+        '  ExpReverseNextArcPath = "M13 9.5C13 3.5 3 3.5 3 9.5"',
+        '  ExpReverseNextArcPath = "M3 9.5C3 3.5 13 3.5 13 9.5"',
+        "experimental reverse-next's arc runs left to right like next's.",
     ),
     (
-        "G4", "run-to-entry is skip-to-start",
+        "G2", "experimental step out points up",
         MARKS,
-        '  RunToEntryTrianglePaths = ["M8.5 3L3.5 8L8.5 13Z", "M14 3L9 8L14 13Z"]',
-        '  RunToEntryTrianglePaths = ["M3.5 3L8.5 8L3.5 13Z", "M9 3L14 8L9 13Z"]',
-        "run-to-entry's triangles point right, away from the bar; 'run-to-entry is skip-to-start: two triangles pointing at a bar' fails.",
+        '  ExpStepOutHeadPath = "M8.75 5.75L11 3.5L13.25 5.75"',
+        '  ExpStepOutHeadPath = "M8.75 1.25L11 3.5L13.25 1.25"',
+        "experimental step out's head points down instead of up.",
+    ),
+    (
+        "G3", "experimental pair is not its own mirror",
+        MARKS,
+        '  ExpContinueTrianglePath = "M6.5 3.5L13 8L6.5 12.5Z"',
+        '  ExpContinueTrianglePath = "M5 3.5L11 3.5L11 12.5L5 12.5Z"',
+        "experimental continue's triangle becomes a symmetric box.",
+    ),
+    (
+        "G4", "experimental run-to-entry is skip-to-start",
+        MARKS,
+        '  ExpRunToEntryTrianglePaths = ["M8.5 3.5L4 8L8.5 12.5Z", "M13.5 3.5L9 8L13.5 12.5Z"]',
+        '  ExpRunToEntryTrianglePaths = ["M4 3.5L8.5 8L4 12.5Z", "M9 3.5L13.5 8L9 12.5Z"]',
+        "experimental run-to-entry's triangles point right, away from the bar.",
+    ),
+    (
+        "G5", "experimental stroke weight stays in 1.0..1.2",
+        MARKS,
+        '  ExperimentalStrokeWidth* = "1.1"',
+        '  ExperimentalStrokeWidth* = "1.5"',
+        "experimental transport marks revert to heavy 1.5px strokes instead of matching production line weight.",
     ),
 ]
 
@@ -83,7 +98,6 @@ def run_suite():
         return "HUNG", "timed out after %ds" % TIMEOUT
     out = (p.stdout or "") + (p.stderr or "")
     tail = "\n".join(out.strip().splitlines()[-4:])
-    # rc 124 is a hang and is NOT a kill.
     if p.returncode == 124:
         return "HUNG", tail
     return ("GREEN" if p.returncode == 0 else "RED"), tail
@@ -98,8 +112,6 @@ def scan_needles():
         n = text.count(needle)
         if n != 1:
             print(f"  NEEDLE FAIL {arm_id}: {n} occurrences in {path} (want 1)")
-            print(f"    A needle a later repair MOVED leaves this arm silently")
-            print(f"    unkillable — PLAT-33's refactor did this to PLAT-30's M4.")
             ok = False
             continue
         idx = text.index(needle)
@@ -111,9 +123,6 @@ def scan_needles():
 
 
 def main():
-    # THIS HARNESS TAKES NO ARGUMENT, and refuses one rather than ignoring it:
-    # an ignored flag (`--needle-scan`, `--only=…`) used to start a full,
-    # file-mutating grading run.
     if sys.argv[1:]:
         print(f"unknown argument(s): {sys.argv[1:]}; this harness takes none")
         return 2
@@ -150,8 +159,6 @@ def main():
             verdict, tail = run_suite()
         finally:
             shutil.move(backup, full)
-            # PER-ARM restore verification. A failed restore poisons every
-            # later arm, so it aborts rather than continuing.
             if sha(path) != CONTROL_HASHES[path]:
                 print(f"\nABORT: restore of {path} did not reproduce its hash "
                       f"after arm {arm_id}. The tree is poisoned; stopping.")
@@ -173,7 +180,7 @@ def main():
         else:
             misdirected.append(arm_id)
             mark = "MISDIRECTED (declared survivor went red)"
-        print(f"  {arm_id:<9} {law:<22} {mark}")
+        print(f"  {arm_id:<9} {law:<40} {mark}")
         if mark.startswith("SURVIVED — "):
             print(f"      because: {because}")
 

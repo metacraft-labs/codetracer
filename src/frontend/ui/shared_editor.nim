@@ -70,6 +70,7 @@ proc jsArray(): JsObject {.importjs: "([])@".}
 proc jsPush(a, v: JsObject) {.importjs: "#.push(#)".}
 proc jsLen(a: JsObject): int {.importjs: "(#.length|0)".}
 proc createEl(tag: cstring): JsObject {.importjs: "document.createElement(#)".}
+proc createSvgEl(tag: cstring): JsObject {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
 proc createText(s: cstring): JsObject {.importjs: "document.createTextNode(#)".}
 proc appendChild(p, c: JsObject) {.importjs: "#.appendChild(#)".}
 proc removeEl(e: JsObject) {.importjs: "((e) => e && e.parentNode && e.parentNode.removeChild(e))(#)".}
@@ -147,7 +148,10 @@ const
   GlyphMarginPx = 18
   LineDecorationsPx = 10
   FoldingPx = 16
-  ScrollbarPx = 14
+  GutterTextGapPx* = 10
+  ScrollbarPx* = 10
+  FoldChevronCollapsedPath = "M6.25 4.5L9.75 8L6.25 11.5"
+  FoldChevronExpandedPath = "M4.5 6.25L8 9.75L11.5 6.25"
   SharedEditorAttribute* = "data-ct-shared-editor"
     ## On the editor's root: present on the shared editor, never on Monaco's.
   DesktopDelivery* = KeyDelivery(frontEnd: feDesktop, platform: hostPlatform(),
@@ -230,6 +234,7 @@ type
       ## (`retokenizeChange`) — what the huge-file case holds a keystroke to.
     # input
     pointer*: EditorPointerState
+    scrollbarDragging: bool
     focused*: bool
     composing*: bool
     renderQueued: bool
@@ -255,8 +260,9 @@ type
     find*: FindVM
       ## The editor's find session — the shared one the terminal and GPUI
       ## run (`viewmodels/find_vm`, Find-And-Incremental-Search.md).
+    findScanQueued: bool
+      ## A frame of the session's bounded scan is queued (`pumpFindScan`).
     findWidget*, findInput*, replaceInput*, findCount: JsObject
-    replaceShown*: bool
     keyInterceptor*: proc(name: string): bool
       ## A widget that owns some keys while it is open (the suggestion list):
       ## asked first, by the key router, for a key in the text area.
@@ -600,9 +606,15 @@ proc topForByteCol*(ed: SharedEditor; line1, byteCol: int): int =
   ## top unwrapped.
   ed.topForLine(line1) + ed.rowOfByteCol(line1, byteCol) * ed.lineHeight
 
+proc gutterGapPx*(ed: SharedEditor): int =
+  if ed.monacoGutter: 0 else: GutterTextGapPx
+
+proc contentLeftPx*(ed: SharedEditor): int =
+  ed.gutterPx + ed.gutterGapPx
+
 proc textViewportHeight(ed: SharedEditor): int = max(0, ed.height)
 proc textViewportWidth(ed: SharedEditor): int =
-  max(0, ed.width - ed.gutterPx - ScrollbarPx)
+  max(0, ed.width - ed.contentLeftPx - ScrollbarPx)
 
 proc optionOr(ed: SharedEditor; group, key: cstring; default: JsObject): JsObject =
   ## `options[group][key]` (or `options[key]` with an empty group), else
@@ -636,7 +648,7 @@ proc scrollWidthPx(ed: SharedEditor): float =
   ## (`flow.adjustEditorWidth`), so this is what brings a value drawn past a
   ## long line into reach.
   let beyondColumns = jsNum(ed.optionOr("", "scrollBeyondLastColumn", toJs(4)))
-  let vertical = jsNum(ed.optionOr("scrollbar", "verticalScrollbarSize", toJs(14)))
+  let vertical = jsNum(ed.optionOr("scrollbar", "verticalScrollbarSize", toJs(ScrollbarPx)))
   float(ed.maxLineWidthPx) + beyondColumns * ed.charWidth + vertical
 
 proc horizontalScrollbarPx(ed: SharedEditor): int =
@@ -645,7 +657,7 @@ proc horizontalScrollbarPx(ed: SharedEditor): int =
   ## what scrolls (`scrollWidthPx`) is wider than the text area.
   if $jsStr(ed.optionOr("scrollbar", "horizontal", toJs(cstring"auto"))) == "hidden":
     return 0
-  if float(max(0, ed.width - ed.gutterPx)) >= ed.scrollWidthPx: return 0
+  if float(max(0, ed.width - ed.contentLeftPx)) >= ed.scrollWidthPx: return 0
   int(jsNum(ed.optionOr("scrollbar", "horizontalScrollbarSize", toJs(12))))
 
 proc contentHeight*(ed: SharedEditor): int =
@@ -829,6 +841,23 @@ proc decoPx(ed: SharedEditor): int =
 proc foldPx(ed: SharedEditor): int =
   if ed.monacoGutter: ed.optInt("folding", FoldingPx) else: FoldingPx
 
+proc appendFoldChevron(parent: JsObject; folded: bool) =
+  let svg = createSvgEl("svg")
+  svg.setAttr("class", "ct-fold-chevron")
+  svg.setAttr("viewBox", "0 0 16 16")
+  svg.setAttr("width", "12")
+  svg.setAttr("height", "12")
+  svg.setAttr("aria-hidden", "true")
+  let path = createSvgEl("path")
+  path.setAttr("d", cstring(if folded: FoldChevronCollapsedPath else: FoldChevronExpandedPath))
+  path.setAttr("fill", "none")
+  path.setAttr("stroke", "currentColor")
+  path.setAttr("stroke-width", "1.2")
+  path.setAttr("stroke-linecap", "round")
+  path.setAttr("stroke-linejoin", "round")
+  svg.appendChild(path)
+  parent.appendChild(svg)
+
 proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
                       active, foldable, folded: bool;
                       highlighted = false): JsObject =
@@ -885,9 +914,9 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
                           else: "cldr codicon codicon-folding-expanded ct-fold-toggle"))
     fold.setAttr("data-folded", cstring(if folded: "true" else: "false"))
     # The chevron is the codicon font's where the page has Monaco's styles;
-    # a page without them gets a character.
+    # a page without them gets a geometric inline SVG chevron.
     if not codiconFontPresent():
-      fold.textContent = cstring(if folded: "›" else: "˅")
+      appendFoldChevron(fold, folded)
     row.appendChild(fold)
   row
 
@@ -955,9 +984,10 @@ proc render*(ed: SharedEditor) =
     lay = ed.layoutNow
     ed.clampScroll()
   ed.margin.setStyle("width", cstring($ed.gutterPx & "px"))
+  ed.margin.setClass(cstring(if ed.scrollLeft > 0: "margin margin-scrolled" else: "margin"))
   ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: "none" else: "block")
-  ed.scrollable.setStyle("left", cstring($ed.gutterPx & "px"))
-  ed.scrollable.setStyle("width", cstring($(max(0, ed.width - ed.gutterPx)) & "px"))
+  ed.scrollable.setStyle("left", cstring($ed.contentLeftPx & "px"))
+  ed.scrollable.setStyle("width", cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
   ed.linesContent.setStyle("top", cstring($(-ed.scrollTop) & "px"))
   ed.linesContent.setStyle("left", cstring($(-ed.scrollLeft) & "px"))
   ed.marginOverlays.setStyle("top", cstring($(-ed.scrollTop) & "px"))
@@ -987,7 +1017,7 @@ proc render*(ed: SharedEditor) =
   # line, and from the document's start to the end of the text or of the
   # view, whichever comes first.
   let layerH = cstring($max(1, min(lay.contentHeight, ed.scrollTop + ed.height)) & "px")
-  let layerW = cstring($max(max(1, ed.width - ed.gutterPx), ed.contentWidthPx) & "px")
+  let layerW = cstring($max(max(1, ed.width - ed.contentLeftPx), ed.contentWidthPx) & "px")
   for layer in [ed.linesLayer, ed.overlays]:
     layer.setStyle("height", layerH)
     layer.setStyle("width", layerW)
@@ -1185,7 +1215,11 @@ proc render*(ed: SharedEditor) =
   # The find session's matches on the drawn lines (Monaco's `findMatch`
   # and `currentFindMatch`), the shared session's own spans.
   if ed.find.open and ed.doc.state.search.pattern.len > 0:
-    for m in ed.find.matches:
+    # The drawn lines' matches (`spansIn`): the session's set once its
+    # bounded scan has finished, the lines' own matches while it runs.
+    let winB = if lastL0 + 1 < ed.index.lineCount: ed.index.lineStart(lastL0 + 1)
+               else: ed.doc.state.doc.len
+    for m in ed.find.spansIn(ed.doc, ed.index.lineStart(max(0, firstL0)), winB):
       let l0 = ed.index.lineOfOffset(m.a)
       if l0 < firstL0: continue
       if l0 > lastL0: break
@@ -1279,11 +1313,18 @@ proc render*(ed: SharedEditor) =
   if ch > vh and vh > 0:
     let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
     let sliderTop = (float(vh) - sliderH) * float(ed.scrollTop) / float(max(1, ch - vh))
+    ed.vbar.setClass(cstring(if ed.scrollbarDragging: "visible scrollbar vertical dragging"
+                             else: "visible scrollbar vertical"))
     ed.vbar.setStyle("display", "block")
     ed.vslider.setStyle("height", cstring($sliderH & "px"))
     ed.vslider.setStyle("top", cstring($sliderTop & "px"))
+    ed.scrollable.setStyle("width",
+      cstring($(max(0, ed.width - ed.contentLeftPx - ScrollbarPx)) & "px"))
   else:
+    ed.vbar.setClass("invisible scrollbar vertical")
     ed.vbar.setStyle("display", "none")
+    ed.scrollable.setStyle("width",
+      cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.updateTextarea(textareaX)
   ed.root.setAttr("data-ct-caret", cstring($(caretLine0 + 1)))
@@ -1344,7 +1385,7 @@ proc updateTextarea(ed: SharedEditor; measuredX = NaN) =
             else: measuredX
     let top = ed.topForByteCol(l0 + 1, head - ed.index.lineStart(l0)) - ed.scrollTop
     ed.textarea.setStyle("top", cstring($top & "px"))
-    ed.textarea.setStyle("left", cstring($(ed.gutterPx.float + x - ed.scrollLeft.float) & "px"))
+    ed.textarea.setStyle("left", cstring($(ed.contentLeftPx.float + x - ed.scrollLeft.float) & "px"))
   ed.textarea.setStyle("height", cstring($ed.lineHeight & "px"))
 
 # ---------------------------------------------------------------------------
@@ -1950,7 +1991,9 @@ proc refreshFindWidget(ed: SharedEditor) =
   if not isNilOrUndef(sb): sb.setAttr("aria-pressed", cstring($ed.find.hasScope))
   let rp = ed.findWidget.querySelector(cstring".ct-replace-part")
   if not isNilOrUndef(rp):
-    rp.setStyle("display", cstring(if ed.replaceShown: "flex" else: "none"))
+    rp.setStyle("display", cstring(if ed.find.replaceShown: "flex" else: "none"))
+
+proc pumpFindScan(ed: SharedEditor)
 
 proc afterFindMove(ed: SharedEditor; r: FindReveal) =
   if r.line > 0:
@@ -1959,19 +2002,46 @@ proc afterFindMove(ed: SharedEditor; r: FindReveal) =
   ed.refreshFindWidget()
   ed.fireCursor("find")
   ed.render()
+  ed.pumpFindScan()
 
-proc openFindWidget*(ed: SharedEditor; replace: bool) =
-  ## `find.open` / `find.open-replace`: the session opens seeded from the
-  ## selection or the word at the caret (CUA's rule), the widget shows and
-  ## its field takes the keyboard with the seed selected.
+proc pumpFindScan(ed: SharedEditor) =
+  ## The session's bounded scan of a large document, one frame at a time
+  ## (`find_vm.continueScan`): the count and highlights follow it, and a
+  ## current match it decides is revealed as a typed character's would be.
+  if not ed.find.scanning or ed.findScanQueued: return
+  ed.findScanQueued = true
+  rafLater(proc() =
+    ed.findScanQueued = false
+    if not ed.find.scanning: return
+    var step: FindScanStep
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      step = ed.find.continueScan(d)
+      eoMoved)
+    if step.changed: ed.afterFindMove(step.reveal)
+    elif step.more: ed.pumpFindScan())
+
+proc openFindWidget*(ed: SharedEditor; replace: bool; backward = false) =
+  ## `find.open` / `find.open-backward` / `find.open-replace`: the session
+  ## opens seeded from the selection or the word at the caret (CUA's rule),
+  ## searching forward or backward, the widget shows and its field takes the
+  ## keyboard with the seed selected. `find.open-replace` on an open widget
+  ## shows the replace row and gives its field the keyboard (VS Code's
+  ## Ctrl+H).
+  if ed.find.open and replace:
+    ed.find.replaceShown = true
+    ed.find.focusField(ffReplace)
+    ed.refreshFindWidget()
+    discard ed.replaceInput.focus()
+    discard ed.replaceInput.select()
+    return
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.openFind(d, d.model, ed.findOwner, backward = false,
+    r = ed.find.openFind(d, d.model, ed.findOwner, backward = backward,
                          seed = fsSelectionOrWord, top = ed.scrollTop,
-                         leftCol = ed.scrollLeft)
+                         leftCol = ed.scrollLeft, replace = replace)
     eoMoved)
-  ed.replaceShown = replace
   ed.findInput.value = cstring(ed.find.field)
+  ed.replaceInput.value = cstring(ed.find.memory.replaceText)
   ed.afterFindMove(r)
   discard ed.findInput.focus()
   discard ed.findInput.select()
@@ -1990,47 +2060,66 @@ proc closeFindWidget*(ed: SharedEditor; restore: bool) =
   ed.render()
   ed.focusEditor()
 
+proc syncReplaceField(ed: SharedEditor) =
+  ## The replace field's DOM text into the session (an `input` event can be
+  ## missed by a programmatic value change).
+  if not isNilOrUndef(ed.replaceInput):
+    ed.find.setReplace($ed.replaceInput.value.to(cstring))
+
 proc replaceCurrent*(ed: SharedEditor): bool =
-  ## Replace the current match with the replace field's text and move on.
-  if not ed.find.open or not ed.find.hasCurrent or ed.readOnly: return false
-  let span = ed.find.current
-  let replacement = $ed.replaceInput.value.to(cstring)
-  discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    d.selectSpan(span.a, span.b)
-    d.applyNamed("insert-text", OpArgs(text: replacement), int64(nowMs())))
+  ## Replace the current match with the replace field's text and move on
+  ## (`find_vm.replaceOne`, one undo step).
+  if not ed.find.open or ed.readOnly: return false
+  ed.syncReplaceField()
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.setQuery(d, ed.find.field)
-    eoMoved)
+    let before = d.state.doc
+    r = ed.find.replaceOne(d, int64(nowMs()))
+    if d.state.doc != before: eoChanged else: eoMoved)
   ed.afterFindMove(r)
   true
 
 proc replaceAllMatches*(ed: SharedEditor): int =
-  ## Every match replaced, as ONE change (one undo), as Monaco's Replace All.
+  ## Every match replaced, as ONE change (one undo), as Monaco's Replace All
+  ## (`find_vm.replaceAll`).
   if not ed.find.open or ed.readOnly: return 0
-  let replacement = $ed.replaceInput.value.to(cstring)
-  var edits: seq[Edit] = @[]
-  for m in ed.find.matches:
-    edits.add Edit(fromPos: m.a, toPos: m.b, insert: replacement)
-  if edits.len == 0: return 0
+  ed.syncReplaceField()
+  var n = 0
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    if d.applyChangeSet(changeSetOrdered(d.state.doc.len, edits),
-                        int64(nowMs())): eoChanged
-    else: eoIgnored)
-  var r: FindReveal
-  discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.setQuery(d, ed.find.field)
-    eoMoved)
-  ed.afterFindMove(r)
-  edits.len
+    n = ed.find.replaceAll(d, int64(nowMs()))
+    if n > 0: eoChanged else: eoIgnored)
+  ed.afterFindMove(FindReveal())
+  n
 
 proc findCommand*(ed: SharedEditor; op: string): bool =
   ## The `find.*` operations on this editor (the router's resolution, or a
   ## Monaco find command id read backwards by the facade).
   var r: FindReveal
   case op
-  of "find.open", "find.open-backward": ed.openFindWidget(replace = false)
+  of "find.open": ed.openFindWidget(replace = false)
+  of "find.open-backward": ed.openFindWidget(replace = false, backward = true)
   of "find.open-replace": ed.openFindWidget(replace = true)
+  of "find.next-selection-match", "find.previous-selection-match":
+    # VS Code's Ctrl+F3 / Ctrl+Shift+F3 (§4.2): the widget stays closed.
+    var ran: tuple[reveal: FindReveal; message: string]
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      ran = nextSelectionMatch(d, op == "find.previous-selection-match",
+                               int64(nowMs()))
+      eoMoved)
+    ed.afterFindMove(ran.reveal)
+  of "find.toggle-preserve-case":
+    if not ed.find.open: return false
+    ed.find.togglePreserveCase()
+    ed.refreshFindWidget()
+  of "input.history-previous", "input.history-next":
+    # Up / Down in the find field: the remembered queries.
+    if not ed.find.open or docActive() != ed.findInput: return false
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      r = if op == "input.history-previous": ed.find.historyPrevious(d)
+          else: ed.find.historyNext(d)
+      eoMoved)
+    ed.findInput.value = cstring(ed.find.field)
+    ed.afterFindMove(r)
   of "find.next", "find.previous":
     let next = op == "find.next"
     if ed.find.open:
@@ -2061,12 +2150,12 @@ proc findCommand*(ed: SharedEditor; op: string): bool =
   of "find.replace-all": discard ed.replaceAllMatches()
   of "find.select-all-matches":
     if not ed.find.open or ed.find.matches.len == 0: return false
-    var ranges: seq[SelectionRange] = @[]
-    for m in ed.find.matches: ranges.add spanRange(m.a, m.b)
     discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-      d.state.selection = editorSelection(ranges)
+      discard ed.find.selectAllMatches(d)
       eoMoved)
-    ed.closeFindWidget(restore = false)
+    ed.refreshFindWidget()
+    ed.render()
+    ed.focusEditor()
   else: return false
   true
 
@@ -2080,6 +2169,11 @@ proc buildFindWidget(ed: SharedEditor) =
   w.setAttr("role", "dialog")
   w.setAttr("aria-label", "Find / Replace")
   w.setAttr("data-ct-target", "overlay-widget")
+  # The widget and its fields are scope elements, so the router's path ends
+  # in `find-query` / `replace-query` (`findInputFocus`,
+  # `replaceInputFocus`) and the pushed find layer's rows apply.
+  w.setAttr("data-scope-kind", "overlay")
+  w.setAttr("data-scope-id", "find")
   w.setStyle("position", "absolute")
   w.setStyle("top", "0px")
   w.setStyle("right", cstring($(ScrollbarPx + 4) & "px"))
@@ -2105,6 +2199,15 @@ proc buildFindWidget(ed: SharedEditor) =
   ed.findInput = w.querySelector(cstring".ct-find-input")
   ed.replaceInput = w.querySelector(cstring".ct-replace-input")
   ed.findCount = w.querySelector(cstring".ct-find-count")
+  for (field, id, which) in [(ed.findInput, "find-query", ffFind),
+                             (ed.replaceInput, "replace-query", ffReplace)]:
+    field.setAttr("data-scope-kind", "input")
+    field.setAttr("data-scope-id", cstring(id))
+    let theField = which
+    field.addListener("focus", proc(ev: JsObject) =
+      ed.find.focusField(theField))
+  ed.replaceInput.addListener("input", proc(ev: JsObject) =
+    ed.find.setReplace($ed.replaceInput.value.to(cstring)))
   ed.findInput.addListener("input", proc(ev: JsObject) =
     var r: FindReveal
     let value = $ed.findInput.value.to(cstring)
@@ -2165,7 +2268,7 @@ const DesktopMonarchDefinitions =
     ## `ci/test/monarch-languages-fresh.sh`.
 var desktopLanguagesAdded = false
 
-proc lexerForLanguage(path, language: string): LexerId =
+proc lexerForLanguage*(path, language: string): LexerId =
   # Nim, which the terminal colours with its grammar, is coloured here with
   # the desktop's own Monarch definition (`languages/nimLanguage.js`), as
   # Monaco colours it.
@@ -2174,6 +2277,8 @@ proc lexerForLanguage(path, language: string): LexerId =
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
     return lxNim
+  if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
+    return lxAsm
   result = lexerForPath(path)
   if result == lxNone and language.len > 0:
     result = lexerForPath("x." & (case language
@@ -2190,6 +2295,35 @@ proc lexerForLanguage(path, language: string): LexerId =
       of "yaml": "yaml"
       of "nim": "nim"
       else: language))
+
+
+proc monacoTokenize*(text, language: string): JsObject =
+  ## Monaco's `monaco.editor.tokenize(text, languageId)`, answered by the
+  ## tokenizer the shared editor colours with: per line, its tokens as
+  ## `{offset, type, language}`, offsets in UTF-16 code units, the state
+  ## carried from line to line, and none for an empty line, as Monaco gives
+  ## them. `nil` for a language the shared editor does not colour, which the
+  ## caller leaves to Monaco.
+  let lexer = lexerForLanguage("", language)
+  if lexer == lxNone: return nil
+  result = jsArray()
+  var context = ""
+  for line in text.splitLines:
+    let tokens = jsArray()
+    for t in monacoLineTokens(lexer, line, context):
+      if line.len == 0: break
+      let tok = jsNew()
+      tok["offset"] = monacoColumnOf(line, min(t.start, line.len)) - 1
+      tok["type"] = cstring(t.tokenType)
+      tok["language"] = cstring(language)
+      tokens.jsPush(tok)
+    if line.len > 0 and jsLen(tokens) == 0:
+      let tok = jsNew()
+      tok["offset"] = 0
+      tok["type"] = cstring""
+      tok["language"] = cstring(language)
+      tokens.jsPush(tok)
+    result.jsPush(tokens)
 
 proc styleBox(e: JsObject; css: openArray[(string, string)]) =
   for (k, v) in css: e.setStyle(cstring(k), cstring(v))
@@ -2263,6 +2397,7 @@ proc themeRules(dark: bool): string =
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
   scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
+  scope & " .scrollbar.vertical .slider { background: " & fg & "; }\n" &
   scope & " .inputarea.ime-input { color: inherit; background: var(--vscode-editor-background, " & ground & ");\n" &
   "  border-bottom: 1px solid " & pointer & "; }\n" &
   scope & " .findMatch { background: var(--vscode-editor-findMatchHighlightBackground, " & findAll & "); }\n" &
@@ -2281,7 +2416,14 @@ proc installSharedEditorStyles() =
   if present: return
   let css = themeRules(true) & themeRules(false) & """
 .ct-shared-editor { cursor: text; }
-.ct-shared-editor .line-numbers { text-align: right; box-sizing: border-box; padding-right: 4px; cursor: default; }
+.ct-shared-editor .margin.margin-scrolled {
+  border-right: 1px solid var(--vscode-editorGroup-border, rgba(128,128,128,0.22));
+  box-sizing: border-box; }
+.ct-shared-editor .line-numbers {
+  text-align: right; box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+  padding-left: 2px; padding-right: 4px;
+  user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
 .ct-shared-editor .current-line { box-sizing: border-box;
@@ -2295,8 +2437,30 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .squiggly-warning { border-bottom: 2px wavy var(--vscode-editorWarning-foreground, #cca700); }
 .ct-shared-editor .squiggly-info, .ct-shared-editor .squiggly-hint {
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
-.ct-shared-editor .ct-fold-toggle { cursor: pointer; text-align: center; }
-.ct-shared-editor .scrollbar .slider { background: rgba(121,121,121,0.4); }
+.ct-shared-editor .ct-fold-toggle {
+  cursor: pointer; text-align: center;
+  display: flex; align-items: center; justify-content: center;
+  transition: opacity 120ms ease; }
+.ct-shared-editor .ct-fold-toggle[data-folded="false"] { opacity: 0; }
+.ct-shared-editor .margin:hover .ct-fold-toggle[data-folded="false"],
+.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
+.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
+.ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
+.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .monaco-scrollable-element { z-index: 1; }
+.ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
+.ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
+.ct-shared-editor .scrollbar.vertical { cursor: default; }
+.ct-shared-editor .scrollbar.vertical .slider {
+  position: absolute; right: 3px; width: 4px; border-radius: 999px;
+  opacity: 0.20;
+  transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
+.ct-shared-editor:hover .scrollbar.vertical .slider,
+.ct-shared-editor .scrollbar.vertical:hover .slider {
+  right: 2px; width: 6px; opacity: 0.48; }
+.ct-shared-editor .scrollbar.vertical.dragging .slider,
+.ct-shared-editor .scrollbar.vertical .slider:active {
+  right: 2px; width: 6px; opacity: 0.68; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 @media (forced-colors: active) {
@@ -2307,6 +2471,7 @@ proc installSharedEditorStyles() =
   .ct-shared-editor .current-line { border-color: Highlight; }
   .ct-shared-editor .line-numbers { color: GrayText !important; }
   .ct-shared-editor .line-numbers.active-line-number { color: CanvasText !important; }
+  .ct-shared-editor .scrollbar.vertical .slider { background: GrayText !important; opacity: 1 !important; }
 }
 """
   let el = createEl("style")
@@ -2385,7 +2550,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   sc.setClass("monaco-scrollable-element editor-scrollable")
   sc.setAttr("role", "presentation")
   sc.styleBox([("position", "absolute"), ("top", "0"), ("height", "100%"),
-               ("overflow", "hidden")])
+               ("overflow", "hidden"), ("z-index", "1")])
   guard.appendChild(sc)
   ed.scrollable = sc
   let lc = createEl("div")
@@ -2458,10 +2623,11 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   vbar.setClass("scrollbar vertical")
   vbar.setAttr("data-ct-target", "scrollbar")
   vbar.styleBox([("position", "absolute"), ("right", "0"), ("top", "0"),
-                 ("width", $ScrollbarPx & "px"), ("height", "100%")])
+                 ("width", $ScrollbarPx & "px"), ("height", "100%"),
+                 ("z-index", "10")])
   let vs = createEl("div")
   vs.setClass("slider")
-  vs.styleBox([("position", "absolute"), ("left", "0"), ("width", "100%")])
+  vs.styleBox([("position", "absolute")])
   vbar.appendChild(vs)
   guard.appendChild(vbar)
   ed.vbar = vbar
@@ -2469,7 +2635,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   let owl = createEl("div")
   owl.setClass("overlayWidgets")
   owl.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
-                ("width", "100%")])
+                ("width", "100%"), ("z-index", "4")])
   root.appendChild(owl)
   ed.overlayWidgetsLayer = owl
   let ms = createEl("span")
@@ -2480,6 +2646,49 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   host.appendChild(root)
   ed.buildFindWidget()
   ed.measureFont()
+  vbar.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: gesture (vertical scrollbar scrub)
+    if int(jsNum(ev.button)) != 0: return
+    let vh = ed.textViewportHeight
+    let ch = max(1, ed.contentHeight)
+    if ch <= vh or vh <= 0: return
+    discard ev.preventDefault()
+    discard ev.stopPropagation()
+    let barRect = rectOf(vbar)
+    let sliderRect = rectOf(vs)
+    let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
+    let trackRange = max(1.0, float(vh) - sliderH)
+    let maxTop = float(max(1, ch - vh))
+    let clientY0 = jsNum(ev.clientY)
+    let hitThumb = ev.target == vs or
+      (clientY0 >= jsNum(sliderRect.top) and clientY0 <= jsNum(sliderRect.bottom))
+    var grabOffset = clientY0 - jsNum(sliderRect.top)
+    if not hitThumb:
+      grabOffset = sliderH / 2.0
+      let relY = clamp(clientY0 - jsNum(barRect.top) - grabOffset, 0.0, trackRange)
+      ed.setScroll(int(round(relY / trackRange * maxTop)), ed.scrollLeft)
+    ed.scrollbarDragging = true
+    discard vbar.classList.add(cstring"dragging")
+    var onMove: proc(mev: JsObject)
+    var onUp: proc(uev: JsObject)
+    onMove = proc(mev: JsObject) =
+      let curBarRect = rectOf(vbar)
+      let curVh = ed.textViewportHeight
+      let curCh = max(1, ed.contentHeight)
+      let curSliderH = max(20.0, float(curVh) * float(curVh) / float(curCh))
+      let curRange = max(1.0, float(curVh) - curSliderH)
+      let curMaxTop = float(max(1, curCh - curVh))
+      let relY = clamp(jsNum(mev.clientY) - jsNum(curBarRect.top) - grabOffset,
+                       0.0, curRange)
+      ed.setScroll(int(round(relY / curRange * curMaxTop)), ed.scrollLeft)
+    onUp = proc(uev: JsObject) =
+      ed.scrollbarDragging = false
+      discard vbar.classList.remove(cstring"dragging")
+      {.emit: ["window.removeEventListener('mousemove', ", onMove, ", true);"].}
+      {.emit: ["window.removeEventListener('mouseup', ", onUp, ", true);"].}
+    {.emit: ["window.addEventListener('mousemove', ", onMove, ", true);"].}
+    {.emit: ["window.addEventListener('mouseup', ", onUp, ", true);"].}
+    let h = ed.hitAt(jsNum(ev.clientX), clientY0, ev.target)
+    ed.fire("mouseDown", ed.mouseEventOf(ev, h)))
   # Listeners.
   # A press inside another shared editor placed in one of this editor's
   # zones (a tracepoint's expression field) is that editor's alone. It

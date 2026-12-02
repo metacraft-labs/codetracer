@@ -25,6 +25,7 @@ import
   ui_imports, session_viewmodels
 
 import git_cli
+import ../viewmodel/page_lifetime
 import agent_activity
 from unified_diff import requestDocumentScroll
 from ../viewmodel/viewmodels/diff_target import isWholeCommitTarget
@@ -500,7 +501,7 @@ proc ensureVCSVM(self: VCSComponent): VCSVM =
     return nil
   if vcsVMInstances.hasKey(data.tabScopedId(self)):
     return vcsVMInstances[data.tabScopedId(self)]
-  result = createVCSVM()
+  result = createPageLived(proc(): VCSVM = createVCSVM())
   vcsVMInstances[data.tabScopedId(self)] = result
 
 proc isDeepReviewMode(self: VCSComponent): bool =

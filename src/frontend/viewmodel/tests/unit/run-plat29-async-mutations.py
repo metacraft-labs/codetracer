@@ -911,11 +911,15 @@ ARMS = [
     # host's own is the hook that names a file's language, installed in
     # `newHeadlessDebugSession`; answering `c` there is the old request.
     Arm(
+        # RE-AIMED 2026-12-01: the refused-recording session installs the same
+        # hook, so the needle names the live session's, by the comment above it.
         "L6", HEADLESS,
-        "    store.sourceLanguageOf = proc(file: string): string =\n"
-        "      langWireName(toLangFromFilename(file))\n",
-        "    store.sourceLanguageOf = proc(file: string): string =\n"
-        "      LoadLocalsDefaultLang\n",
+        "  # stopped in.\n  let store = sdkSession.session.store\n"
+        "  store.sourceLanguageOf = proc(file: string): string =\n"
+        "    langWireName(toLangFromFilename(file))\n",
+        "  # stopped in.\n  let store = sdkSession.session.store\n"
+        "  store.sourceLanguageOf = proc(file: string): string =\n"
+        "    LoadLocalsDefaultLang\n",
         W_NATIVE_WIRE,
         "**THE NATIVE HOST'S REQUEST SAYS `c`** about every file, as it did: "
         "its language hook answers the default whatever the file",

@@ -42,13 +42,21 @@ CAPTURE_ATTEMPTS="${CODETRACER_BOOK_SCREENSHOT_TRACE_ATTEMPTS:-3}"
 # guessed from here — see `ctdr_require_sibling_binary_not_stale`. That is what
 # unblocks a fix that was reported and skipped once already, on the (correct)
 # grounds that neither sibling's layout is this repository's to assume.
+#
+# Agent instruction files (AGENTS.md, .agents/, CLAUDE.md) are excluded from
+# the stale check: they are workspace meta-files updated by agent sessions and
+# never compiled into the binaries. Without the exclusion, an agent updating
+# AGENTS.md in a sibling repo after the binary was last built causes a false
+# "stale" refusal that blocks `just build-once` for every developer.
 ctdr_require_sibling_binary_not_stale "the MCR command (ct_cli)" \
 	"${CT_MCR}" "${NATIVE_RECORDER_REPO}" \
-	"Set CODETRACER_CT_MCR_CMD or build codetracer-native-recorder."
+	"Set CODETRACER_CT_MCR_CMD or build codetracer-native-recorder." \
+	':(exclude)AGENTS.md' ':(exclude).agents' ':(exclude)CLAUDE.md'
 
 ctdr_require_sibling_binary_not_stale "the visual replay player (ct_gfx_player)" \
 	"${GFX_PLAYER}" "${VISUAL_REPLAY_REPO}" \
-	"Set CODETRACER_CT_GFX_PLAYER_CMD or build codetracer-visual-replay."
+	"Set CODETRACER_CT_GFX_PLAYER_CMD or build codetracer-visual-replay." \
+	':(exclude)AGENTS.md' ':(exclude).agents' ':(exclude)CLAUDE.md'
 
 run_capture() {
 	local trace_path="$1"

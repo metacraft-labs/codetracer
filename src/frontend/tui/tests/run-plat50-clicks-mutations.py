@@ -1202,8 +1202,13 @@ ARMS = [
         "  at >= 0 and at < label\n",
         "  at >= 0\n",
         S_LONE, "a lone pane's whole strip is its label, never the divider"),
+    # SH1 RE-AIMED 2026-12-01: the focused ring's own cell is now painted on
+    # the strip ground too; the arm names the strip row's divider beside a
+    # strip, as it always did.
     Arm("SH1", SHELL,
+        "    if stripBeside and not focusSide:\n      g.paint(row, col, g.glyphText(grDividerV),\n"
         "              CellStyle(role: srDividerStrip, surface: srTabBar))\n",
+        "    if stripBeside and not focusSide:\n      g.paint(row, col, g.glyphText(grDividerV),\n"
         "              CellStyle(role: srDividerStrip, surface: srSurfacePanel))\n",
         C_STRIPS, "a strip row's divider on the panel, breaking the bar"),
     Arm("SH2", SHELL,

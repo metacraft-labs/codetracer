@@ -1544,11 +1544,16 @@ roles:
       active-row-shows(re): "some instruction: instruction.active and instruction.name matches re"
       # A row is anchored to the line asked about (marked active).
       has-active-row: "some instruction: instruction.active"
+      # Every row's offset fits its column (a native address is 15+ digits).
+      offsets-fit: "none instruction: instruction.offset-overflows"
       executing-shows(re): "some instruction: instruction.executing and instruction.args matches re"
 
   instruction:
     keys: [offset]
-    properties: { offset: text, name: text, args: text, source: text, active: bool, executing: bool, focused: bool }
+    # `offset-overflows`: the offset's text runs over the mnemonic beside it,
+    # or right up against it (read where the pane draws columns).
+    properties: { offset: text, name: text, args: text, source: text, active: bool, executing: bool, focused: bool,
+                  offset-overflows: bool }
     affordances: [click, context-click]
 
   source-line:

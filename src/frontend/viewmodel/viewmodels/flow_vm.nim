@@ -131,7 +131,7 @@ type
     first*: int              ## First source line of the loop (its header).
     last*: int               ## Last source line of the loop body.
     registeredLine*: int     ## Line the loop control is attached to.
-    rrTicksForIterations*: seq[int]
+    rrTicksForIterations*: seq[Tick]
 
   FlowWindowReturn* = object
     ## A value a step of the window returned (its `return` expression), with
@@ -421,6 +421,17 @@ proc jsonInt(node: JsonNode; fallback: int = 0): int =
     try: parseInt(node.getStr) except ValueError: fallback
   else: fallback
 
+proc jsonTick(node: JsonNode; fallback: Tick): Tick =
+  ## A tick, as `jsonInt` reads an int, whole on every backend (`json_ints.Tick`).
+  if node.isNil:
+    return fallback
+  case node.kind
+  of JInt: wholeTick(node.getBiggestInt)
+  of JFloat: Tick(node.getFloat)
+  of JString:
+    try: Tick(parseBiggestInt(node.getStr)) except ValueError: fallback
+  else: fallback
+
 proc parseFlowLoop(node: JsonNode): FlowLoopInfo =
   result = FlowLoopInfo(first: -1, last: -1, registeredLine: -1)
   if node.isNil or node.kind != JObject:
@@ -431,7 +442,7 @@ proc parseFlowLoop(node: JsonNode): FlowLoopInfo =
   let ticks = node{"rrTicksForIterations"}
   if not ticks.isNil and ticks.kind == JArray:
     for tick in ticks:
-      result.rrTicksForIterations.add(jsonInt(tick, 0))
+      result.rrTicksForIterations.add(jsonTick(tick, 0))
 
 proc pickFocusedLoop(loops: seq[FlowLoopInfo]): int =
   ## Index of the loop whose control the user sees, or -1.
@@ -490,6 +501,10 @@ proc intList(node: JsonNode): seq[int] =
     return
   for n in node:
     if n.kind == JInt: result.add n.getInt
+
+const FlowFinishedKind* = 3
+  ## The wire's `FlowUpdateStateKind::FlowFinished` (db-backend `task.rs`:
+  ## `FlowNotLoading`, `FlowWaitingForStart`, `FlowLoading`, `FlowFinished`).
 
 proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
     FlowLayoutWindow
@@ -573,6 +588,9 @@ proc flowLayoutLoopOf(node, passes: JsonNode): FlowLayoutLoop =
   proc ints(n: JsonNode): seq[int] =
     if n.isNil or n.kind != JArray: return
     for item in n: result.add jsonInt(item, 0)
+  proc ticks(n: JsonNode): seq[Tick] =
+    if n.isNil or n.kind != JArray: return
+    for item in n: result.add jsonTick(item, 0)
   result.first = jsonInt(node{"first"}, -1)
   result.last = jsonInt(node{"last"}, -1)
   result.registeredLine = jsonInt(node{"registeredLine"}, -1)
@@ -580,7 +598,7 @@ proc flowLayoutLoopOf(node, passes: JsonNode): FlowLayoutLoop =
   result.baseIteration = jsonInt(node{"baseIteration"}, 0)
   result.internal = ints(node{"internal"})
   result.stepCounts = ints(node{"stepCounts"})
-  result.rrTicksForIterations = ints(node{"rrTicksForIterations"})
+  result.rrTicksForIterations = ticks(node{"rrTicksForIterations"})
   result.iteration = jsonInt(node{"iteration"}, 0)
   if passes.isNil or passes.kind != JArray: return
   for pass in passes:
@@ -645,7 +663,12 @@ proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
       functionFirst: jsonInt(viewLocation{"functionFirst"}, 0),
       functionLast: jsonInt(viewLocation{"functionLast"}, 0))
   if not envelope.isNil and envelope.kind == JObject:
-    result.finished = envelope{"finished"}.getBool(false)
+    # `finished`, or the engine's own `status.kind == FlowFinished` (3): an
+    # engine before db-backend set `finished` on success said it only there.
+    let status = envelope{"status"}
+    result.finished = envelope{"finished"}.getBool(false) or
+      (not status.isNil and status.kind == JObject and
+       status{"kind"}.getInt(-1) == FlowFinishedKind)
   result.commentLines = intList(view{"commentLines"})
   result.relevantStepCount = intList(view{"relevantStepCount"})
   let branches = view{"branchesTaken"}

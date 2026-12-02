@@ -31,6 +31,7 @@ import
 from isonim/web/dom_api import nil
 from ./pane_host_lookup import tabOfPaneHost
 import isonim/web/web_renderer
+import ../viewmodel/page_lifetime
 import ./panel_host
 from ../viewmodel/session_vm import SessionViewModel
 from ../viewmodel/viewmodels/test_results_vm import
@@ -94,7 +95,7 @@ proc initTestResultsVM*() =
   ## yet keeps one window-wide instance, as before tabs owned theirs.
   if data.sessions.len == 0:
     if testResultsVMInstance.isNil:
-      testResultsVMInstance = createTestResultsVM()
+      testResultsVMInstance = createPageLived(proc(): TestResultsVM = createTestResultsVM())
       applyHostInstallers(testResultsVMInstance)
       clog "TestResultsVM: instance created"
     return

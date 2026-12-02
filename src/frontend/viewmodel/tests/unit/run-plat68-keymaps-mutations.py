@@ -225,8 +225,13 @@ ARMS = [
      [(PTYB, "*::Enter opens the tracepoint editor*"),
       (GPUIK, "*::Enter opens the tracepoint editor*")],
      "Enter in the read-only editor no longer opens the tracepoint editor"),
-    ("B5", [(ROLES, "                             dtColorsUiSurfacePrimaryDefault, attrs = {raBold},",
-             "                             dtColorsUiBorderSecondary, attrs = {raBold},")],
+    # B5 RE-AIMED 2026-12-01: 2d29c2f8a dropped the focused strip's role; the
+    # focus is the focused strip's ACTIVE TAB's ground alone. The defect is
+    # that ground put back on the strip's own (`srTabBar`'s).
+    ("B5", [(ROLES, "    srTabActiveFocused: fgbg(dgTab, dtColorsUiTextPrimaryHeadings,\n"
+                    "                             dtColorsUiSurfacePrimaryTertiaryHover,",
+             "    srTabActiveFocused: fgbg(dgTab, dtColorsUiTextPrimaryHeadings,\n"
+                    "                             dtColorsUiSurfacePrimaryDefault,")],
      [(PTYB, "*::the selected tab's ground*")],
      "the focused strip's selected tab back on the strip's own ground"),
     # RE-AIMED 2026-10-19: since the window's redesign its strips draw the
