@@ -347,7 +347,7 @@ proc loadLowLevelCode(l: StopLoader; key: string) =
   let vm = l.session.lowLevelCodeVM
   let fn = l.session.store.asmFunction
   let loader = l
-  vm.clearInstructions()
+  vm.beginListingLoad()
   # Over the connection of the side that shows the pane: a mirror's own
   # (`MirrorLoadedPanes`), the session's backend everywhere else.
   onComplete(l.session.store.directBackend.send("ct/load-asm-function",
