@@ -701,6 +701,29 @@ else
 	note "NOT RUN: nested runs sharing a jobserver under make -j (no make on PATH)"
 fi
 
+# A call that re-entered through a jobserver which got no lease (no daemon answers) runs its
+# command once, at the outer width, instead of re-entering again.
+: >"${S}/reentry"
+# shellcheck disable=SC2016 # expanded by the inner shell
+out="$(RUNQUOTA_SOCKET="${S}/none.sock" RUNQUOTA_PARENT_LEASE=1 RUNQUOTA_RUN_WIDTH=3 \
+	timeout 20 "${B}" run -- sh -c 'echo x >>"$1"; echo "w=$RUNQUOTA_RUN_WIDTH"' sh "${S}/reentry" 2>/dev/null)"
+rc=$?
+assert_eq "nested: with no daemon a re-entered call runs its command once, at the outer width" "0 w=3 1" \
+	"${rc} ${out} $(wc -l <"${S}/reentry" | tr -d ' ')"
+# The tokens go back when the command ends, also after a TERM, and the command's own status stands.
+# shellcheck disable=SC2016 # expanded by the inner shells
+out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- bash -c '
+	"$1" run -- sh -c "echo held=\$RUNQUOTA_RUN_WIDTH; sleep 2; exit 5" & p=$!
+	sleep 0.5; kill -TERM "$p"; wait "$p"; echo "rc=$?"
+	"$1" run -- sh -c "echo again=\$RUNQUOTA_RUN_WIDTH"' sh "${B}" 2>/dev/null)"
+assert_eq "nested: after a TERM the command's status stands and its tokens are back for the next call" \
+	"held=${BUDGET} rc=5 again=${BUDGET}" "$(printf '%s' "${out}" | tr '\n' ' ' | sed 's/ $//')"
+# A `make -jN` between the lease and the call serves its own slots: the call takes none of them.
+# shellcheck disable=SC2016 # expanded by the inner shell
+out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- env MAKEFLAGS="-j8 --jobserver-auth=fifo:/tmp/other" \
+	"${B}" run -- sh -c 'echo "w=$RUNQUOTA_RUN_WIDTH"' 2>/dev/null)"
+assert_eq "nested: under another jobserver's MAKEFLAGS the call takes no tokens from the lease" "w=1" "${out}"
+
 # `just test-gui` also builds the sibling recorders and backends first (its
 # `build-siblings` prerequisite), and those builds are the heavier half of it.
 # Their bound is the companion gate's; it starts its own private daemon. Its

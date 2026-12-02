@@ -377,10 +377,11 @@ which would wait behind its own parent. Inside a jobserver a nested `run` or
 can take), so parallel make or cargo jobs share the grant; inside a `run` lease
 it first takes a jobserver sub-lease. The width is written into Playwright's
 `--workers`, nim's `--parallelBuild` and the nextest and `cargo test` thread
-counts. Commands started in parallel by a plain shell (`a & b`) each count one
-slot, and under a `run` lease each takes a sub-lease up to the whole grant
-(runquota 0.1.3 does not divide a lease among its sub-leases), so those are
-not bounded between them. After
+counts. Commands that a parent which takes no tokens starts at once (a
+shell's `a & b`, `xargs -P`, a test runner's workers, a `make -jN` or
+`ninja -jN` with its own width) each count one slot. Under a `run` lease each
+takes a sub-lease up to the whole grant (runquota 0.1.3 does not divide a lease
+among its sub-leases). Those cases are bounded one by one, not between them. After
 adding a cargo or Playwright command to one of these recipes, give it the same
 prefix: `just test-runquota-bridge` fails when a line has lost it.
 

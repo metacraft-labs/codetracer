@@ -86,11 +86,15 @@
 #                RUNQUOTA_RUN_WIDTH for the others.
 # The limits, both measured with runquota 0.1.3: (1) the 1 is the slot of the job the call is, as in
 # GNU make's protocol, where the jobserver-aware parent (make, cargo, ninja) took a token to start
-# it; commands that a parent which takes no tokens (a shell's `a & b`) starts at once each count
-# that slot, so between them they can run wider than the grant. (2) Under an outer `run` lease each
-# call takes its own jobserver sub-lease, and the daemon granted two parallel sub-leases of a 3-slot
-# run 3 slots each: sub-leases do not divide their parent's grant, so calls started in parallel
-# under a `run` lease are bounded one by one, not between them.
+# it; commands that a parent which takes no tokens starts at once (a shell's `a & b`, `xargs -P`, a
+# test runner's workers, a `make -jN` or `ninja -jN` with its own width) each count that slot, so
+# between them they can run wider than the grant. (2) Under an outer `run` lease each call takes its
+# own jobserver sub-lease, and the daemon granted two parallel sub-leases of a 3-slot run 3 slots
+# each: sub-leases do not divide their parent's grant, so calls started in parallel under a `run`
+# lease are bounded one by one, not between them.
+# Where it uses less than it could: a nested call inside another nested call gets the tokens the
+# outer one left, often none, so it runs at 1; and a call whose MAKEFLAGS no longer names the lease's
+# FIFO (a `make -jN` in between serves its own slots) runs at 1.
 #
 set -uo pipefail
 
@@ -345,22 +349,49 @@ _rq_test_width() {
 # with that width in RUNQUOTA_RUN_WIDTH, and exit with CMD's status. The 1 is the slot of the job
 # this call is, as in GNU make's jobserver protocol: the jobserver-aware parent that started it
 # (make, cargo, ninja) took a token for it, or used its own implicit one. Tokens are taken without
-# waiting, so a busy jobserver gives width 1, never a wait.
+# waiting, so a busy jobserver gives width 1, never a wait. Tokens are taken only while MAKEFLAGS
+# still names that FIFO, as runquota's own nested jobserver checks: a `make -jN` in between serves
+# its own slots, which are not the lease's, and the call then runs at width 1. The tokens go back
+# when CMD exits, and on INT (exit 130), HUP (129) or TERM, which waits for CMD and keeps its status
+# when CMD is still running; a SIGKILL of this script loses them until the jobserver ends. Taking
+# tokens needs bash 4 (`read -t` with a fraction); an older bash takes none and runs at width 1.
+# With no jobserver at all (a re-entered call whose jobserver got no lease) CMD runs at WANT.
+# Descriptor 7 holds the FIFO while tokens are held; the command does not inherit it.
+_RQ_TOKS=""
+_RQ_RUNNING=0
+_rq_return_tokens() {
+	if [ -n "$_RQ_TOKS" ]; then
+		printf '%s' "$_RQ_TOKS" 2>/dev/null >&7
+		_RQ_TOKS=""
+	fi
+}
 _rq_with_tokens() {
-	local want="$1" fd="" toks="" t k=0 rc=0
+	local want="$1" t k=0 rc=0 fifo="${RUNQUOTA_JOBSERVER_FIFO:-}"
 	shift
 	case "$want" in '' | *[!0-9]* | 0) want=1 ;; esac
-	if [ "$want" -gt 1 ] && [ -p "${RUNQUOTA_JOBSERVER_FIFO:-}" ] && exec {fd}<>"$RUNQUOTA_JOBSERVER_FIFO"; then
-		while [ $((k + 1)) -lt "$want" ] && IFS= read -r -N 1 -t 0.05 -u "$fd" t; do
-			toks+="$t"
-			k=$((k + 1))
-		done
+	trap '_rq_return_tokens; exit 130' INT
+	trap '_rq_return_tokens; exit 129' HUP
+	trap '_rq_return_tokens; [ "$_RQ_RUNNING" = 1 ] || exit 143' TERM
+	if [ "$want" -gt 1 ] && [ -p "$fifo" ] && [ "${BASH_VERSINFO[0]:-0}" -ge 4 ]; then
+		case " ${MAKEFLAGS:-} " in
+		*" --jobserver-auth=fifo:$fifo "*)
+			if exec 7<>"$fifo"; then
+				while [ $((k + 1)) -lt "$want" ] && IFS= read -r -n 1 -t 0.05 -u 7 t && [ -n "$t" ]; do
+					_RQ_TOKS="$_RQ_TOKS$t"
+					k=$((k + 1))
+				done
+			fi
+			;;
+		esac
 	fi
+	# No jobserver at all (the second pass of a call whose jobserver got no lease): the outer width.
+	[ -p "$fifo" ] || k=$((want - 1))
 	export RUNQUOTA_RUN_WIDTH=$((k + 1))
-	# shellcheck disable=SC2064 # the tokens and the fd are fixed when the trap is set
-	[ -n "$toks" ] && trap "printf '%s' '$toks' >&$fd; exit 143" TERM INT HUP
-	"$@" || rc=$?
-	[ -n "$toks" ] && printf '%s' "$toks" >&"$fd"
+	_RQ_RUNNING=1
+	"$@" 7<&- || rc=$?
+	_RQ_RUNNING=0
+	trap - INT HUP TERM
+	_rq_return_tokens
 	exit "$rc"
 }
 
@@ -380,7 +411,7 @@ _rq_nim_opt() { # <arg>: print `parallelbuild` when ARG is nim's --parallelBuild
 	[ "$name" != "$1" ] || return 0
 	name="${name%%[:=]*}"
 	name="${name//_/}"
-	[ "${name,,}" = parallelbuild ] && printf parallelbuild
+	[ "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" = parallelbuild ] && printf parallelbuild
 	return 0
 }
 if [ "${1:-}" = _nested-width ]; then
@@ -531,13 +562,17 @@ if [ -n "${RUNQUOTA_PARENT_LEASE:-}" ] || [ -n "${RUNQUOTA_JOBSERVER_FIFO:-}" ];
 		exec "$@"
 	fi
 	# Inside an outer `run` lease: a jobserver sub-lease of it, and this same call again inside that
-	# jobserver, where it takes its width from tokens. Parallel nested calls then share the outer
-	# grant instead of each taking all of it.
-	if [ -z "${RUNQUOTA_JOBSERVER_FIFO:-}" ] && _rq_verb_available jobserver; then
-		exec runquota jobserver ${jf[@]+"${jf[@]}"} -- "$self" "$verb" ${flags[@]+"${flags[@]}"} -- "$@"
+	# jobserver, where it takes its width from tokens. The second pass is marked
+	# (RUNQUOTA_BRIDGE_REENTERED): when the jobserver could not take a lease (no daemon answers, or it
+	# went away), it runs the call unbridged with RUNQUOTA_PARENT_LEASE still set and no FIFO, and the
+	# call must then run its command at the outer width instead of re-entering again.
+	if [ -z "${RUNQUOTA_JOBSERVER_FIFO:-}" ] && [ -z "${RUNQUOTA_BRIDGE_REENTERED:-}" ] && _rq_verb_available jobserver; then
+		exec runquota jobserver ${jf[@]+"${jf[@]}"} -- env RUNQUOTA_BRIDGE_REENTERED=1 "$self" "$verb" ${flags[@]+"${flags[@]}"} -- "$@"
 	fi
-	# Inside a jobserver. A test compiles first, joining it (cargo and rustc take its tokens).
-	if [ "$verb" != run ] && _rq_verb_available jobserver; then
+	unset RUNQUOTA_BRIDGE_REENTERED
+	# Inside a jobserver, a test compiles first, joining it (cargo and rustc take its tokens), before
+	# this call holds any tokens; a nested `run` of a test command (nextest, cargo test) does the same.
+	if { [ "$verb" != run ] || [ -n "$(_rq_shape "$@")" ]; } && _rq_verb_available jobserver; then
 		compile=()
 		while IFS= read -r -d '' a; do compile+=("$a"); done < <(_rq_compile_argv "$@")
 		if [ ${#compile[@]} -gt 0 ]; then

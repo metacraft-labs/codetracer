@@ -640,7 +640,7 @@ done
 [ -n "$real" ] || { echo "nim: command not found" >&2; exit 127; }
 w="${CT_SIBLING_NIM_WIDTH:-}"
 case "${1:-}" in
-c | cc | cpp | objc | js | compile | compileToC | compileToCpp | compileToOC)
+c | cc | cpp | objc | js | r | compile | compileToC | compileToCpp | compileToOC)
 	case "$w" in
 	'' | *[!0-9]* | 0) ;;
 	*)

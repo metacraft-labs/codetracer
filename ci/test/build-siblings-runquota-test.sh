@@ -400,6 +400,11 @@ if [ -x "$shim" ]; then
 	rc=$?
 	n="$(python3 -I -c 'import json,sys; print([json.loads(l)["args"] for l in open(sys.argv[1]) if "\"nim\"" in l])' "$S/calls.log" 2>/dev/null)"
 	assert_eq "nim e's own nim c gets the width too" "0 ['e build.nims', 'c --parallelBuild:2 inner.nim']" "$rc $n"
+	rm -f "$S/calls.log"
+	(PATH="$(dirname "$shim"):$BIN:$PATH" CT_SIBLING_NIM_WIDTH=2 BSRQ_LOG="$S/calls.log" timeout 20 nim r prog.nim -j9)
+	rc=$?
+	n="$(python3 -I -c 'import json,sys; print([json.loads(l)["args"] for l in open(sys.argv[1]) if "\"nim\"" in l])' "$S/calls.log" 2>/dev/null)"
+	assert_eq "nim r gets the width for its compile, and the program keeps its own arguments" "0 ['r --parallelBuild:2 prog.nim -j9']" "$rc $n"
 fi
 
 echo "== 3d. the native backend's dev-shell setup runs under its own lease, before the build's =="
