@@ -75,7 +75,9 @@ if (!existsSync(bundlePath)) {
   const vmPath = resolve(repoRoot, 'src/frontend/viewmodel/viewmodels/low_level_code_vm.nim');
   const vmSource = await readFile(vmPath, 'utf8');
   const jumpProc = vmSource.split('proc jumpToInstruction*')[1] ?? '';
-  const wanted = jumpProc.match(/backend\.send\("([^"]+)"/)?.[1];
+  // The VM sends through `store.backend` or `store.directBackend`; match
+  // both spellings, or the gate refuses every bundle.
+  const wanted = jumpProc.match(/[bB]ackend\.send\("([^"]+)"/)?.[1];
   if (!wanted) {
     console.error(`could not read the command sent by jumpToInstruction in ${vmPath}`);
     process.exit(2);
