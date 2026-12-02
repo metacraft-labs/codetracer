@@ -50,12 +50,33 @@ permissions:
 jobs:
   mutation-control-drift:
     runs-on: ubuntu-latest
-    # A hang bound: the gate hashes ~1400 files and the contract suite builds a
-    # few throwaway repositories; both together take seconds.
-    timeout-minutes: 10
+    # A hang bound: the gate hashes ~1400 files, the contract suite builds a
+    # few throwaway repositories and Step 7 runs each stale harness's
+    # --needle-scan (no build); the sibling clones are depth-1.
+    timeout-minutes: 15
     name: Mutation control digests and the committed locks agree with the tree
     steps:
+      - name: Generate CI token
+        # For the private sibling clones below (codetracer-pm, isonim-*).
+        id: ci_token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+
       - uses: actions/checkout@v5
+
+      # Step 7 (the needle scan) reads code in sibling repositories: the arms of
+      # several controls point into isonim-tui, isonim-gpui, nim-termctl,
+      # nim-everywhere, isonim and codetracer-pm. Without them every such
+      # control was reported NOT ASSESSED and the job passed anyway
+      # (2026-12-02, run 46815453231: 7 controls). The set is derived from the
+      # control files and each sibling is cloned at its pinned revision.
+      - name: The siblings the controls' arms point into, at their pins
+        env:
+          GH_TOKEN: ${{ steps.ci_token.outputs.token }}
+        run: bash ci/test/provision-needle-siblings.sh
 
       - name: The drift gate's contract suite
         run: bash ci/test/mutation-control-drift-test.sh
@@ -66,6 +87,13 @@ jobs:
           out="$RUNNER_TEMP/mutation-control-drift.out"
           rc=0
           bash ci/test/mutation-control-drift.sh 2>&1 | tee "$out" || rc=$?
+          # A control Step 7 could not assess is a FAILURE here, not a pass:
+          # the siblings are provisioned above, so NOT ASSESSED means a sibling
+          # or a harness is missing, and the needles went unchecked.
+          if grep -q '\[NOT ASSESSED\]' "$out"; then
+            echo "::error::Step 7 could not assess every stale control (see [NOT ASSESSED] above); its needles went unchecked."
+            [ "$rc" -ne 0 ] || rc=1
+          fi
           if [ "$rc" -ne 0 ]; then
             {
               echo "## Mutation control drift: FAILED"
@@ -75,7 +103,7 @@ jobs:
               echo '```'
               # Every failing block, from its [FAILED] line up to the next
               # passing or step line, then the verdict.
-              awk '/\[FAILED\]/ { on = 1 }
+              awk '/\[FAILED\]/ || /\[NOT ASSESSED\]/ { on = 1 }
                    /^Step [0-9]/ || /\[OK\]/ || /^$/ { on = 0 }
                    on { print }
                    /^RESULT:/ { print }' "$out"
