@@ -4562,6 +4562,21 @@ test-ct-test-certificates:
 test-nix-package-ct-test-run:
   bash ci/test/nix-package-ct-test-run.sh
 
+# Every release recipe that ships `ct-test` also ships the io-mon monitor it
+# captures its tests' reads with, where `ct-test` and io-mon look for it:
+# `bin/io-mon` and the shim in `lib/`. Reads the recipes and the two lookups'
+# source; needs python3 and the io-mon sibling (or IO_MON_REPO).
+test-release-recipes-ship-io-mon:
+  bash ci/test/release-recipes-ship-io-mon.sh
+
+# `ct test run` from an AppImage-shaped tree and from a build tree laid out by
+# scripts/build-io-mon.sh (the tree the macOS app and the Windows installer
+# copy) captures its tests' reads with the monitor that tree ships, and
+# withholds for an untracked file a test read. Linux; needs nix, nim, git,
+# python3, patchelf, lddtree and readelf, and the io-mon siblings.
+test-packaged-io-mon-capture:
+  bash ci/test/packaged-io-mon-capture.sh --all
+
 # Nim tracing from a packaged CodeTracer: the Nix package's `ct` wrapper and the
 # AppImage's AppRun each name the trace-enabled nimsuggest and the Nim language
 # server they ship, and that server traces a static block with nothing else on

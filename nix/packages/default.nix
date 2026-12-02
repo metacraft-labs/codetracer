@@ -2138,6 +2138,9 @@
         # default `reads` mode issues every certificate with
         # `untracked = true` and `read_set = not-captured` (conforming, but
         # it cannot withhold for an untracked input it never saw).
+        # The AppImage ships this same build (appimage-scripts/build_appimage.sh
+        # stages it with bundle_io_mon.sh); scripts/build-io-mon.sh builds the
+        # same pair, by the same recipe, for the trees Nix does not build.
         ct-io-mon = pkgs.stdenv.mkDerivation {
           pname = "ct-io-mon";
           version = "0";

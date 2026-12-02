@@ -2049,6 +2049,10 @@ jobs:
             test-certificates-tools
             nim-shm-queue
             nim-shm-gset
+            # The `io-mon` CLI's command-line library, at the revision repro.lock
+            # pins: repro.nim's `ct-io-mon` builds io-mon into the installer
+            # from these siblings, and reads nim-cli-spec from here when present.
+            nim-cli-spec
             # `ct shell-session` imports nim_pty (src/common/shell_session.nim).
             nim-pty
 
@@ -3855,6 +3859,27 @@ jobs:
         # server they name, with no Nim tool on PATH.
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-packaged-nim-tracing
+
+      - name: Every release recipe ships io-mon where ct test run looks
+        # The AppImage, the macOS app, the Windows installer and the Homebrew
+        # macOS build each put the io-mon CLI beside `ct-test` and its shim in
+        # `lib/`, the two places `ct-test` and io-mon's own discovery look
+        # (read from their source, and from the io-mon sibling provisioned
+        # above). A recipe that drops either still builds and still issues
+        # certificates, with `read_set = not-captured`.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-release-recipes-ship-io-mon
+
+      - name: "`ct test run` captures reads from the AppImage and build-tree layouts"
+        # `ci/test/packaged-io-mon-capture.sh --all`: a real ORC `ct-test` in an
+        # AppDir staged by the AppImage recipe's own io-mon stager and loader
+        # wrapper, and in a build tree laid out by scripts/build-io-mon.sh (the
+        # tree the macOS app and the Windows installer copy). In each, with
+        # no other io-mon reachable, a test that read an untracked file
+        # withholds the certificate and one that did not issues it. The macOS
+        # and Windows bundles themselves are checked only by their builds.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-packaged-io-mon-capture
 
       - name: Show the pinned conformance walk
         # The lane prints one headline per suite; this re-runs the walker the
