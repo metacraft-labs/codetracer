@@ -74,10 +74,10 @@ mod event_db;
 mod expr_loader;
 mod flow_preloader;
 mod flow_supersession;
-mod move_cancel;
 mod in_memory_trace_reader;
 mod lang;
 mod macro_sourcemap;
+mod move_cancel;
 // Mirror of the `lib.rs` declaration: `dap_server` refuses test-oracle
 // `trace.json` output with this module's wording.  The bin uses only that
 // part; the collector entry points are the library's.
