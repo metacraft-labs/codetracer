@@ -57,6 +57,8 @@ from viewmodels/calltrace_vm import selectEntry, currentCallInSectionOf   # PLAT
 from viewmodels/debug_controls_vm import invokeToolbarAction   # M76: the native Stop
 from viewmodels/omnibar_vm import OmnibarEntry, OmnibarMode   # `recordingsBeside`
 import ../../common/trace_source_paths   # the shared source-folder rule
+import ./project_listing   # #892: the live-disk walk, Edit mode's own
+from ../../ct/trace/trace_folder_meta import CtfsMetaDat, readTraceFolderMeta  # #892
 import ../../common/replay_server_path   # the one replay-server search order
 import ../viewmodel/host/find_in_files   # PLAT-57: the one search runner
 from ../viewmodel/host/native_visual_replay_host import recordingHasGraphics
@@ -742,12 +744,78 @@ proc recordedSourcePaths(traceFolder: string): seq[string] =
   if result.len == 0:
     result = storedSourcePaths(traceFolder / "files")
 
+proc payloadHoldsAnything(store: string): bool =
+  ## Whether the trace's `files/` store holds at least one file.
+  if not dirExists(store):
+    return false
+  for _ in walkDirRec(store):
+    return true
+  false
+
+proc liveSourceRoots(traceFolder: string): seq[string] =
+  ## **Filesystem-Pane.md §Roots, rule 5**: the folders on THIS disk a
+  ## recording whose payload holds nothing at all is listed from —
+  ## `trace_source_paths.importedTraceTreeRoots`, the desktop's rule, fed
+  ## from the recording's own metadata (`readTraceFolderMeta`: a container's
+  ## `meta.dat` and path table, or a materialized recording's sidecars):
+  ##
+  ## - the recorded paths' folders resolved against the working directory;
+  ## - else the recorded source folders: the outermost folders of the
+  ##   ABSOLUTE recorded paths (the folder set `ct` imports a recording's
+  ##   `source_folders` from, without its git-root widening, which would
+  ##   list a whole checkout — the GitHub #785 shape);
+  ## - else the program, or the working directory (the desktop's
+  ##   `fallbackLiveSourceFolders`).
+  ##
+  ## Only roots that exist here are kept: a recording made on another machine
+  ## still gets an empty tree, and the pane says so instead of guessing.
+  var meta: CtfsMetaDat
+  try:
+    meta = readTraceFolderMeta(traceFolder)
+  except CatchableError:
+    return
+  var tracePaths = recordedSourcePaths(traceFolder)
+  if tracePaths.len == 0:
+    tracePaths = meta.paths
+  var input = ImportedTraceTreeInputs(workdir: meta.workdir,
+                                      tracePathsRead: tracePaths.len > 0,
+                                      tracePaths: tracePaths)
+  var absoluteFolders: seq[string] = @[]
+  for path in tracePaths:
+    if isAbsoluteTraceSourcePath(path):
+      absoluteFolders.add resolveDotSegments(path).parentDir
+  input.recordedSourceFolders = outermostSourceRoots(absoluteFolders)
+  let program =
+    if meta.program.len == 0 or isAbsoluteTraceSourcePath(meta.program):
+      meta.program
+    elif meta.workdir.len > 0: meta.workdir / meta.program
+    else: ""
+  if program.len > 0 and fileExists(program):
+    input.liveFallback.add program
+  elif meta.workdir.len > 0 and dirExists(meta.workdir):
+    input.liveFallback.add meta.workdir
+  let roots = importedTraceTreeRoots(input, proc(root: string): bool = false)
+  var resolved: seq[string] = @[]
+  for root in roots:
+    resolved.add resolveDotSegments(root)
+  for root in outermostSourceRoots(resolved):
+    if dirExists(root) or fileExists(root):
+      result.add root
+
+proc liveEntry(root: string): FilesystemEntryNode =
+  ## One live root: a folder walked with Edit mode's own limits
+  ## (`project_listing.listProjectFiles`: the skipped directories, the file
+  ## ceiling), every path absolute; or a lone file.
+  if fileExists(root):
+    return FilesystemEntryNode(text: root.extractFilename, path: root)
+  result = projectTreeOf(root, listProjectFiles(root).files)
+  result.isExpanded = true
+
 proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
   ## **The replay session's file tree**: the recording's own source folders,
   ## derived from its `paths.json` by the rule the desktop's Files pane uses
   ## (`trace_source_paths.sourceFolderRootsOf`), each listed from the trace's
-  ## `files/` store. An empty tree when the recording lists no sources or
-  ## carries no store — the pane then reports rather than guessing at a disk.
+  ## `files/` store.
   ##
   ## A trace folder need not HAVE a `paths.json`: that sidecar is written
   ## when a container is materialised or imported, and a folder straight out
@@ -756,6 +824,12 @@ proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
   ## `loadFilenames` fallback — so a recording whose sources span several
   ## folders (a runner in one place, the package it imports in another)
   ## lists every one of them instead of an empty tree.
+  ##
+  ## A recording whose store holds NOTHING (GitHub #892: GPUI said "no source
+  ## files have been loaded for this recording") is listed from the live
+  ## disk, by Filesystem-Pane.md §Roots rule 5 (`liveSourceRoots`). The tree
+  ## stays empty only when none of those folders exists here — the pane then
+  ## reports rather than guessing at a disk.
   result = FilesystemEntryNode(text: "source folders", isFolder: true,
                                isExpanded: true)
   let store = traceFolder / "files"
@@ -767,6 +841,9 @@ proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
     elif fileExists(dir):
       result.children.add FilesystemEntryNode(text: root.extractFilename,
                                               path: "/" & root)
+  if result.children.len == 0 and not payloadHoldsAnything(store):
+    for root in liveSourceRoots(traceFolder):
+      result.children.add liveEntry(root)
 
 
 # ---------------------------------------------------------------------------
