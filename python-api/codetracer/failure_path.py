@@ -27,6 +27,7 @@ from codetracer.digest import (
     DEFAULT_BUDGET,
     EventFact,
     check_budget,
+    display_name,
     elide,
     estimate_tokens,
     failure_signal,
@@ -347,7 +348,7 @@ def _locals(trace) -> dict[str, str]:
 def _stack(trace) -> list[tuple[str, str, int]]:
     from codetracer.exceptions import TraceError
     try:
-        return [(f.function_name, f.location.path, f.location.line) for f in trace.stack_trace()]
+        return [(display_name(f.function_name), f.location.path, f.location.line) for f in trace.stack_trace()]
     except TraceError:
         return []
 
@@ -770,4 +771,3 @@ def failure_path(trace, symptom: Optional[dict] = None, max_hops: int = DEFAULT_
                      notes=notes, budget=budget)
     fp.text = fit_to_budget(fp, budget, "text")
     return fp
-

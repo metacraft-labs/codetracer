@@ -7873,7 +7873,13 @@ impl Handler {
                     can_restart: None,
                 });
 
-                let callstack_lines = self.replay.load_callstack()?;
+                let mut callstack_lines = self.replay.load_callstack()?;
+                // DAP frames go innermost first. The MCR emulator's unwinder
+                // already answers in that order; the rr worker answers the
+                // stack from its root (`main` first), so it is turned round.
+                if self.trace_kind == TraceKind::Recreator {
+                    callstack_lines.reverse();
+                }
                 for line in callstack_lines.into_iter() {
                     if line.content.kind != CallLineContentKind::Call {
                         continue;
