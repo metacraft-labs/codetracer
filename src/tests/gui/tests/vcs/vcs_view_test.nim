@@ -21,6 +21,7 @@ import isonim/testing/mock_dom
 import viewmodels/vcs_vm
 import views/isonim_vcs_view
 import views/isonim_unified_diff_view
+from input/pane_presses import pressVcs
 
 proc findByClass(node: MockNode; className: string): MockNode =
   if node.kind == mnkElement and
@@ -510,8 +511,15 @@ suite "VCS panel — diff targets name one file (#753)":
       var buttons: seq[MockNode] = @[]
       findAllByClass(panel, "diff-btn", buttons)
       check buttons.len == 2
+      # A press on these is the pointer row `vcs.open-file-diff`, which the
+      # front-end performs on the element's `data-ct-vcs-file-diff` (since
+      # 702190afb the view marks the element rather than binding a click),
+      # so the press goes through `pressVcs`, as the desktop's does.
+      proc attrsOf(node: MockNode): proc(name: string): string =
+        result = proc(name: string): string =
+          node.attributes.getOrDefault(name)
       for button in buttons:
-        button.fireEvent("click")
+        check pressVcs(vm, callbacks, "vcs.open-file-diff", attrsOf(button))
       check targets == @["commit:abc123:src/main.nim",
                          "commit:abc123:scripts/build.sh"]
       for target in targets:
@@ -527,7 +535,8 @@ suite "VCS panel — diff targets name one file (#753)":
       check toggled.len == 0
 
       # The expand control only toggles the expansion, as a Ctrl-click would.
-      findByClass(panel, "vcs-commit-toggle").fireEvent("click")
+      check pressVcs(vm, callbacks, "vcs.toggle-commit",
+                     attrsOf(findByClass(panel, "vcs-commit-toggle")))
       check toggled == @[(0, true, false)]
       check opened.len == 1
 
