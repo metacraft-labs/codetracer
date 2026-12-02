@@ -43,7 +43,8 @@
 when defined(js):
   {.error: "src/frontend/tui/host is native-only: it spawns replay-server.".}
 
-import std/[algorithm, json, os, osproc, posix, sets, streams, strutils]
+import std/[algorithm, json, monotimes, os, osproc, posix, sets, streams,
+            strutils]
 
 import isonim/core/signals   # `Signal.val`, for `PaneLoad`'s reads of the store
 import isonim/core/async_compat   # `drainPlatformCallbacks`: applies the answers
@@ -752,6 +753,61 @@ proc payloadHoldsAnything(store: string): bool =
     return true
   false
 
+const
+  MinLiveRootDepth* = 2
+    ## The fewest path components a live root may have (`/usr` has one,
+    ## `/opt/project` two): a recording that names a folder right below the
+    ## disk's root names a system folder, not its sources.
+  LiveListingLimitNote* = " (listing stopped at the limit)"
+    ## Appended to a live root's row when its walk stopped at the file cap
+    ## or a budget: the cap is REPORTED, not silent (`edit_host`'s header),
+    ## because a tree missing files without saying so is a tree a user will
+    ## conclude does not contain them. The terminal and GPUI both draw a
+    ## row's `text`, so both say it.
+
+proc realPathOf(path: string): string =
+  ## `path` with every symlink resolved, without a trailing separator; ""
+  ## when it does not exist.
+  try:
+    result = expandFilename(path)
+  except OSError:
+    return ""
+  while result.len > 1 and result[^1] in {'/', '\\'}:
+    result.setLen(result.len - 1)
+
+proc liveRootRefusal*(root: string): string =
+  ## Why `root`, a folder the RECORDING's metadata names, is not walked;
+  ## "" when it may be. The metadata is untrusted input, and the walk runs
+  ## synchronously while the recording opens, so a root is refused when it
+  ## is:
+  ##
+  ## - not absolute (it would resolve against whatever folder the front-end
+  ##   was started in: `../../..`);
+  ## - not an existing folder or file on this disk;
+  ## - the disk's root, the user's home folder or a folder above it, or a
+  ##   folder fewer than `MinLiveRootDepth` levels deep — after symlinks
+  ##   are resolved, so a link to `/` is `/`.
+  ##
+  ## A lone existing FILE (rule 5's "program") is one row and is not walked.
+  if not isAbsoluteTraceSourcePath(root):
+    return "not an absolute path"
+  let real = realPathOf(root)
+  if real.len == 0 or not (dirExists(real) or fileExists(real)):
+    return "not on this disk"
+  if fileExists(real):
+    return ""
+  if real == "/":
+    return "the disk's root"
+  let home = realPathOf(getHomeDir())
+  if home.len > 0 and (real == home or home.startsWith(real & "/")):
+    return "the home folder or a folder above it"
+  var depth = 0
+  for part in real.split({'/', '\\'}):
+    if part.len > 0 and not part.endsWith(":"): inc depth
+  if depth < MinLiveRootDepth:
+    return "fewer than " & $MinLiveRootDepth & " levels below the disk's root"
+  ""
+
 proc liveSourceRoots(traceFolder: string): seq[string] =
   ## **Filesystem-Pane.md §Roots, rule 5**: the folders on THIS disk a
   ## recording whose payload holds nothing at all is listed from —
@@ -768,7 +824,10 @@ proc liveSourceRoots(traceFolder: string): seq[string] =
   ##   `fallbackLiveSourceFolders`).
   ##
   ## Only roots that exist here are kept: a recording made on another machine
-  ## still gets an empty tree, and the pane says so instead of guessing.
+  ## still gets an empty tree, and the pane says so instead of guessing. And
+  ## only roots `liveRootRefusal` accepts: the metadata is untrusted, and a
+  ## root at `/`, at the home folder or relative to the current folder is
+  ## not walked.
   var meta: CtfsMetaDat
   try:
     meta = readTraceFolderMeta(traceFolder)
@@ -799,17 +858,22 @@ proc liveSourceRoots(traceFolder: string): seq[string] =
   for root in roots:
     resolved.add resolveDotSegments(root)
   for root in outermostSourceRoots(resolved):
-    if dirExists(root) or fileExists(root):
+    if liveRootRefusal(root).len == 0:
       result.add root
 
-proc liveEntry(root: string): FilesystemEntryNode =
-  ## One live root: a folder walked with Edit mode's own limits
-  ## (`project_listing.listProjectFiles`: the skipped directories, the file
-  ## ceiling), every path absolute; or a lone file.
+proc liveEntry(root: string; deadline: MonoTime): FilesystemEntryNode =
+  ## One live root: a folder walked with the live limits
+  ## (`project_listing.liveListingBounds`: the skipped directories, the file
+  ## cap, no symlinked folder entered, the entry and time budgets), every
+  ## path absolute; or a lone file. A walk that stopped at a limit says so
+  ## on the root's own row (`LiveListingLimitNote`).
   if fileExists(root):
     return FilesystemEntryNode(text: root.extractFilename, path: root)
-  result = projectTreeOf(root, listProjectFiles(root).files)
+  let listing = listProjectFiles(root, liveListingBounds(deadline))
+  result = projectTreeOf(root, listing.files)
   result.isExpanded = true
+  if listing.truncated:
+    result.text.add LiveListingLimitNote
 
 proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
   ## **The replay session's file tree**: the recording's own source folders,
@@ -842,8 +906,10 @@ proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
       result.children.add FilesystemEntryNode(text: root.extractFilename,
                                               path: "/" & root)
   if result.children.len == 0 and not payloadHoldsAnything(store):
+    # One time budget for every live root together: it bounds the open.
+    let deadline = getMonoTime() + LiveListingBudget
     for root in liveSourceRoots(traceFolder):
-      result.children.add liveEntry(root)
+      result.children.add liveEntry(root, deadline)
 
 
 # ---------------------------------------------------------------------------
