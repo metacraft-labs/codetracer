@@ -37,7 +37,7 @@ name: Mutation control drift
 
 on:
   push:
-    branches: [agents]
+    branches: [agents, "ci/drift-gate-proof/**"]
   workflow_dispatch:
 
 concurrency:
