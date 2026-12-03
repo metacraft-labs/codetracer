@@ -795,6 +795,9 @@ package codeTracer:
       "flock"
       "pgrep"
       "setsid"
+      # glibc's: io-mon's shim build under `ct-io-mon` probes the C library
+      # with it (see repro_support/linux_shell_tools.nim).
+      "getconf"
       "bpftrace >=0"
       "bpftool >=0"
       "dpkg >=0"
@@ -1941,7 +1944,13 @@ package codeTracer:
         extraEnvValue = @[("IO_MON_SHIM_ARGS", ioMonShimArgs)])
       # The tools io-mon's own repro.nim declares for these two builds: the
       # scripts run bash, Nim and its C backend inside the action's isolated
-      # PATH.
+      # PATH. On Linux the shim build also runs `getconf GNU_LIBC_VERSION` to
+      # decide whether to link with the version script that defines the
+      # shim's versioned `dlsym`; without it a glibc link fails with
+      # `version node not found for symbol dlsym@@GLIBC_2.34`. `getconf` must
+      # also be a package this recipe defines (repro_support/
+      # linux_shell_tools.nim): a reference to a name no package defines
+      # resolves to nothing, and the action runs without it.
       appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
         ["bash", "nim", ioMonBackendCompiler, "mkdir"])
       when defined(windows):
