@@ -118,7 +118,14 @@ proc tickShown(screen: string): int =
   ## The stop's tick as the screen reads it: the status line's location,
   ## `…:<line>#<ticks>` (`screen_tick`), on every stop, a module's too; -1
   ## when none is.
-  locationTick(screen)
+  result = locationTick(screen)
+  if result < 0:
+    # Since 71d2d2a0a the location gives way to a note that needs its
+    # cells; the status row (the screen's last) then names the tick in
+    # the note (`screen_tick.statusTick`, a status row only).
+    let rows = strutils.strip(screen, leading = false).splitLines
+    if rows.len > 0:
+      result = statusTick(rows[^1])
 
 proc annotatedAndPlain(line, needle: string): tuple[annotated, plain: bool] =
   ## Whether `needle` is on `line` inside an editor annotation (`/* … */`),

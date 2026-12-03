@@ -161,7 +161,11 @@ suite "M7 — codetracer-desktop help delegate":
     # the user-visible describe output.
     check "command ct-describe-commands" notin res.stdoutStr
     check "command ct-help" notin res.stdoutStr
-    check "command ct-complete" notin res.stdoutStr
+    # `completion <shell>` IS advertised: the launcher passes `ct
+    # completion` to the help delegate unchanged, so the help screen the
+    # launcher shows must list it.  Shell completion itself (`completion`
+    # and `__complete`) is tested in src/tests/cli/cs_m8d_ct_completion_test.nim.
+    check "command completion\n" in res.stdoutStr
 
   test "test_ct_help_installed_components":
     ## ct-help lists commands from all installed components with
@@ -297,55 +301,3 @@ note Requires active license
     check "Requires active license" in res.stdoutStr
     # The renderer wraps the note in square brackets per spec §2.6.
     check "[Requires active license]" in res.stdoutStr
-
-  test "test_ct_complete_top_level":
-    ## ct-complete with an empty partial returns every known
-    ## top-level command name -- at minimum, the codetracer-desktop
-    ## self-surface commands.
-    let env = runtimeEnv({
-      "CODETRACER_COMPONENTS_ROOT": getTempDir() / "m7-complete-empty",
-      "CODETRACER_REGISTRY_PATH":   getTempDir() / "m7-complete-empty-reg",
-    })
-    createDir(env["CODETRACER_COMPONENTS_ROOT"])
-    createDir(env["CODETRACER_REGISTRY_PATH"])
-    let res = runCt(@["ct-complete"], env)
-    check res.code == 0
-    let lines = res.stdoutStr.splitLines()
-    check "record" in lines
-    check "replay" in lines
-    check "run" in lines
-    check "list" in lines
-    # ct-* helpers must NOT appear in top-level completion.
-    check "ct-describe-commands" notin lines
-    check "ct-help" notin lines
-    check "ct-complete" notin lines
-
-  test "test_ct_complete_subcommand":
-    ## ct-complete <subcommand> filters file completions by the
-    ## subcommand's declared file-types. ``record`` supports
-    ## ``.py``/``.rb``/etc., so ``.txt`` should be filtered out.
-    let workdir = getTempDir() / "m7-complete-subcommand"
-    removeDir(workdir)
-    createDir(workdir)
-    writeFile(workdir / "foo.py", "")
-    writeFile(workdir / "foo.rb", "")
-    writeFile(workdir / "foo.txt", "")
-    let env = runtimeEnv({
-      "CODETRACER_COMPONENTS_ROOT": getTempDir() / "m7-complete-subcomp",
-      "CODETRACER_REGISTRY_PATH":   getTempDir() / "m7-complete-subreg",
-    })
-    createDir(env["CODETRACER_COMPONENTS_ROOT"])
-    createDir(env["CODETRACER_REGISTRY_PATH"])
-    let res = runCt(@["ct-complete", "record", "foo."], env, workdir = workdir)
-    check res.code == 0
-    let lines = res.stdoutStr.splitLines()
-    var hasPy = false
-    var hasRb = false
-    var hasTxt = false
-    for ln in lines:
-      if ln.endsWith("foo.py"): hasPy = true
-      if ln.endsWith("foo.rb"): hasRb = true
-      if ln.endsWith("foo.txt"): hasTxt = true
-    check hasPy
-    check hasRb
-    check not hasTxt

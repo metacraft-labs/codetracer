@@ -13,7 +13,7 @@
 # where a reviewer sees it; wiring one up means editing it downward, which the
 # both-directions rule already forces in the same commit.
 #
-# RECORDED-DARK-CEILING: 49
+# RECORDED-DARK-CEILING: 50
 #
 # TWO KINDS OF DARK, AND ONLY ONE OF THEM MAY BE ADDED HERE.
 #
@@ -786,3 +786,11 @@ ci/test/build-siblings-noir-fresh-checkout-test.sh
 # on PATH, give it a recipe call (`just test-runquota-bridge`) and delete this
 # line and lower the ceiling by one.
 ci/test/runquota-bridge-test.sh
+
+# BLOCKED, the same blocker as the line above: no CI image provides `runquota`
+# and `runquotad`. It checks that every sibling build of `build-siblings` (the
+# prerequisite of `just test-gui`) runs under a RunQuota jobserver lease within
+# its budget. `just test-runquota-bridge` runs it after its own checks, so it is
+# wired the moment that gate is: delete this line with the one above and lower
+# the ceiling by two.
+ci/test/build-siblings-runquota-test.sh

@@ -2,8 +2,8 @@
   "D1": "roleStyle(role, cdAnsi256, design).fg == \"indexed:\" & $nearestXterm256(c)",
   "D2": "roleStyle(role, cdAnsi16, design).fg == AnsiNames[nearestAnsi16Family(c)]",
   "D3": "term.bg == \"\"",
-  "G1": "STALE: src/frontend/styles/generated/design_tokens.nim differs from what e5c1b65631dd436f83f1f4b2cc920d35d25fe568 generates:",
-  "G2": "STALE: src/frontend/styles/generated/alias.styl differs from what e5c1b65631dd436f83f1f4b2cc920d35d25fe568 generates:",
+  "G1": "STALE: src/frontend/styles/generated/design_tokens.nim differs from what b59ee74e941e0cab2ebc1513a50a3fad142181e1 generates:",
+  "G2": "STALE: src/frontend/styles/generated/alias.styl differs from what b59ee74e941e0cab2ebc1513a50a3fad142181e1 generates:",
   "H1": "FAIL: hand-written #rrggbb in src/frontend/tui/app/views/gutter.nim:",
   "H2": "FAIL: ANSI colour name painted directly in src/frontend/tui/app/views/source_pane.nim (paint a role):",
   "P1": "after.colors == cdTrueColor",
@@ -14,6 +14,5 @@
   "S1": "blank > 0 and onPanel == blank",
   "S3": "activeBg == tokenHex(dtColorsUiSurfacePrimaryTertiary, dmDark)",
   "T1": "spec(role).hasFg and spec(role).fg == token",
-  "T2": "spec(role).hasFg and spec(role).fg == token",
-  "T3": "spec(role).hasBg and spec(role).bg == token"
+  "T2": "spec(role).hasFg and spec(role).fg == token"
 }

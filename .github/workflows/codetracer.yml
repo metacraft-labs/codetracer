@@ -3975,6 +3975,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-nix-package-ct-test-run
 
+      - name: "`ct` from the Nix package completes in fresh shells"
+        # The package installs `ct completion <shell>`'s scripts under its
+        # `share/`. `ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh`
+        # installs the same `bin/` slice as the step above (already built, so
+        # this costs no second build) into a scratch profile and requires
+        # `ct rec<Tab>` to complete in bash, zsh and fish that find the
+        # scripts only through that profile. The default dev shell has the
+        # three shells and bash-completion.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-nix-installed-ct-completes
+
       - name: Nim tracing from the Nix package and the AppImage layout
         # The desktop's Nim tracing needs a Nim language server and a
         # trace-enabled nimsuggest; the dev shell supplies both, an install

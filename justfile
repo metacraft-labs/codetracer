@@ -4,11 +4,16 @@
 # scripts/runquota-bridge.sh, which probes for RunQuota when it runs, so
 # loading this file costs nothing.
 #
-#   rq    `runquota run --`        tools that take a width flag
-#                                  (cargo nextest -j, playwright --workers)
-#   rq1   the same, at width 1     a command that is pinned to one worker
+#   rqt   two leases, for `cargo nextest run` and `cargo test`: the compile
+#         under `runquota jobserver` (cargo and rustc follow its tokens;
+#         nextest's own -j is only the number of tests at once), then the
+#         tests under a fixed-width `runquota run` that sets
+#         NEXTEST_TEST_THREADS / RUST_TEST_THREADS from the grant and caps an
+#         explicit -j
+#   rq1   `runquota run --width 1 --`  a command pinned to one worker
+#                                  (playwright --workers=1)
 #   rqj   `runquota jobserver --`  tools that follow a make jobserver
-#                                  (plain cargo test / cargo build)
+#                                  (cargo build)
 #
 # Where RunQuota is not installed (or lacks the verb), or no daemon answers,
 # the command runs exactly as it did without a prefix. The person running a
@@ -18,7 +23,7 @@
 # VAR=value words and in front of the program. Its exit status and standard
 # output are the command's own. `just test-runquota-bridge` checks that the
 # recipes below still carry it.
-rq := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" run --'
+rqt := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" test --'
 rq1 := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" run --width 1 --'
 rqj := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" jobserver --'
 
@@ -37,7 +42,9 @@ capture-dev-env output *nix_args:
 # `dev-tools-test-e2e` run under a RunQuota lease. Runs the real recipes with
 # stand-in cargo/npx tools against a private `runquotad` and checks the peak
 # concurrency stays within its budget; `--mutate` deletes the prefixes and
-# expects the check to fail. Needs `runquota` and `runquotad` on PATH.
+# `--mutate-plain-run` puts the test recipes back on one plain `runquota run`
+# lease, and each expects the check to fail. Needs `runquota` and `runquotad`
+# on PATH.
 [positional-arguments]
 test-runquota-bridge *args:
   bash ci/test/runquota-bridge-test.sh "$@"
@@ -1293,12 +1300,12 @@ test-rust:
   ct_export_scratch_codetracer_home rust-tests
   trap '_ct_rc=$?; report_skips; ct_remove_scratch_codetracer_home rust-tests; ct_user_state_guard_exit rust-tests "$_ct_rc"' EXIT
   # The resolver itself (both sides of the CODETRACER_HOME contract).
-  ( cd libs/ct-home && {{rqj}} cargo test )
+  ( cd libs/ct-home && {{rqt}} cargo test )
   # `libs/ct-dap-client` is a plain path dev-dependency of src/db-backend, so
   # db-backend's run never builds its test targets. Its own tests cover the
   # DAP runners' ct-native-replay finder, which must resolve the worker the
   # db-backend harness recorded with.
-  ( cd libs/ct-dap-client && {{rqj}} cargo test )
+  ( cd libs/ct-dap-client && {{rqt}} cargo test )
   # `libs/ct-data-breakpoints` holds the admission rules for DAP data
   # breakpoints (watchpoints) and is a plain path dependency of BOTH
   # src/db-backend and src/backend-manager -- neither of which builds a
@@ -1306,21 +1313,21 @@ test-rust:
   # its `conformance_cases()` table is exactly what the mock/real parity
   # tests in those two crates are anchored to. A dark anchor is not an
   # anchor. (ci/test/rust-test-crate-coverage.sh is the gate that says so.)
-  ( cd libs/ct-data-breakpoints && {{rq}} cargo nextest run --release )
+  ( cd libs/ct-data-breakpoints && {{rqt}} cargo nextest run --release )
   # `libs/ct-open-beneath` is the one rule both read sides (backend-manager's
   # MCP `read_source_file`, db-backend's reads of a recording's source copies)
   # open recorded paths through, without following a symlink below the base.
   # It is a path dependency of both, so for the reason above its tests --
   # the checks on that confinement -- run only here.
-  ( cd libs/ct-open-beneath && {{rqj}} cargo test )
+  ( cd libs/ct-open-beneath && {{rqt}} cargo test )
   # `libs/ct-flow-wire` elides and restores the default fields of a flow
   # update's step values (`valueEncoding: "elided-defaults-1"`), a path
   # dependency of src/db-backend, libs/ct-dap-client and
   # src/backend-manager; its round-trip tests run only here.
-  ( cd libs/ct-flow-wire && {{rqj}} cargo test )
+  ( cd libs/ct-flow-wire && {{rqt}} cargo test )
   pushd src/db-backend
   # Unit tests (inside the binary)
-  {{rq}} cargo nextest run --release --bin replay-server
+  {{rqt}} cargo nextest run --release --bin replay-server
   # Run ignored unit tests separately.  When the binary happens to
   # have no #[ignore]'d tests at all, nextest exits with code 4
   # ("no tests to run") which we don't want to surface as a failure
@@ -1331,7 +1338,7 @@ test-rust:
   # input nothing in the suite produces (e.g. `just test-valid-trace <dir>`);
   # they are ignored so they never count as passed, and fail if run without
   # their input, so they are left out of this sweep by name.
-  {{rq}} cargo nextest run --release --bin replay-server --run-ignored ignored-only -E 'not test(/::manual_/)' || \
+  {{rqt}} cargo nextest run --release --bin replay-server --run-ignored ignored-only -E 'not test(/::manual_/)' || \
     if [ "$?" = "4" ]; then \
       echo "  (no ignored tests in replay-server; treating as no-op)"; \
     else \
@@ -1381,7 +1388,7 @@ test-rust:
     not_provided="$(cd ../.. && realpath "$CODETRACER_TEST_LANE_NOT_PROVIDED")"
     filter="$filter and ($(bash ../../ci/lib/not-provided-filter.sh "$not_provided" "$PWD/tests"))"
   fi
-  {{rq}} cargo nextest run --release --test '*' -E "$filter"
+  {{rqt}} cargo nextest run --release --test '*' -E "$filter"
   # The replay-server path, reported by cargo for the same reason as the
   # session-manager's above: libs/jsbound's e2e test drives it.
   replay_server="$({{rqj}} cargo build --release --bin replay-server --message-format=json-render-diagnostics \
@@ -1397,7 +1404,7 @@ test-rust:
   # recording with `ct trace info`, i.e. the session-manager and
   # replay-server built above; it fails rather than skips without them.
   ( cd libs/jsbound && JSBOUND_E2E_SESSION_MANAGER="$session_manager" \
-      CODETRACER_REPLAY_SERVER_CMD="$replay_server" {{rq}} cargo nextest run --release )
+      CODETRACER_REPLAY_SERVER_CMD="$replay_server" {{rqt}} cargo nextest run --release )
   pushd src/backend-manager
   # The same list, for backend-manager's tests: real_recording_integration's
   # rr tests and the tests that record with ct-mcr fail without tools the
@@ -1410,7 +1417,7 @@ test-rust:
   if [ -n "$not_provided" ]; then
     bm_filter="$(bash ../../ci/lib/not-provided-filter.sh "$not_provided" "$PWD/tests")"
   fi
-  {{rq}} cargo nextest run --release -E "$bm_filter"
+  {{rqt}} cargo nextest run --release -E "$bm_filter"
   # mcp_dive_in_fetch_gateway_test needs a running codetracer-ci as its
   # gateway; it is excluded here, by name, and runs through
   # `just t_mcp_dive_in_fetch_sends_token_only_to_gateway` in the sibling
@@ -1431,7 +1438,7 @@ test-rust:
     echo "  t_mcp_daemon_answers_no_peer_of_another_user (needs \`sudo -n -u nobody\`; runs in"
     echo "  codetracer.yml test-non-gui, Linux leg, where ci/test/non-gui.sh declares it)"
   fi
-  {{rq}} cargo nextest run --release --run-ignored ignored-only -E "not binary(mcp_dive_in_fetch_gateway_test) and ($peer_filter) and ($bm_filter)" || \
+  {{rqt}} cargo nextest run --release --run-ignored ignored-only -E "not binary(mcp_dive_in_fetch_gateway_test) and ($peer_filter) and ($bm_filter)" || \
     if [ "$?" = "4" ]; then \
       echo "  (no ignored tests in backend-manager; treating as no-op)"; \
     else \
@@ -4561,6 +4568,15 @@ test-ct-test-certificates:
 # ci/test/nix-package-bin-slice.nix for why. Needs nix, git, go and python3.
 test-nix-package-ct-test-run:
   bash ci/test/nix-package-ct-test-run.sh
+
+# `ct` installed through its Nix package into a scratch profile completes in a
+# fresh bash, zsh and fish: the package installs `ct completion <shell>`'s
+# scripts under its `share/`, and the shells find them through the profile
+# alone. Builds the same slice as above unless `CT_NIX_PACKAGE` names the
+# package to test (e.g. `.#codetracer`). Needs nix, nim, bash, zsh, fish and
+# bash-completion (the CI dev shell has them).
+test-nix-installed-ct-completes:
+  bash ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh
 
 # Nim tracing from a packaged CodeTracer: the Nix package's `ct` wrapper and the
 # AppImage's AppRun each name the trace-enabled nimsuggest and the Nim language
