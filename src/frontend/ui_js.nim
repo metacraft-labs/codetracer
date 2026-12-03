@@ -1121,7 +1121,7 @@ proc closeAuxiliaryPanels(data: Data) =
         var containsContent = function(item, target) {
           if (!item) return false;
           var cfg = item.config || item;
-          var st = cfg.componentState || (item.component && item.component.state);
+          var st = cfg.componentState || (item.container && (item.container.state || item.container.initialState)) || (item.component && item.component.state);
           if (st && Number(st.content) === target) return true;
           var ch = item.contentItems;
           if (Array.isArray(ch)) {
