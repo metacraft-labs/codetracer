@@ -168,5 +168,5 @@ runs:
         siblings: |
           codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
           codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
-          codetracer-native-recorder=2c6ad94504ce21ece06c1fdb5c57c0040f726561
+          codetracer-native-recorder=d53a6c7c0e3b9fc8d9c3dde73738b6c6fec1eedd
           ${{ inputs.extra-siblings }}
