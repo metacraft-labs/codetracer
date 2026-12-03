@@ -38,6 +38,7 @@ for (const p of [replayServer, recording]) {
 const STEPS = Number(stepsArg || 4);
 // Every pane the desktop's panel host mounts beyond the three, drawn by the
 // core on request (`ctwMountPane`).
+const DECORATED_PANES = ['calltrace', 'event-log', 'state', 'terminal-output'].join(',');
 const EXTRA_PANES = ['build', 'command-palette', 'errors', 'filesystem', 'low-level-code',
   'point-list', 'repl', 'scratchpad', 'search-results', 'step-list', 'terminal-output',
   'trace-log'];
@@ -137,7 +138,8 @@ async function snapshot(page) {
     }
     out.stateRows = document.querySelectorAll('[data-pane=state] .value-expanded-name[data-variable-name]').length;
     out.callRows = document.querySelectorAll('[data-pane=calltrace] .calltrace-call-line').length;
-    out.decorated = document.querySelectorAll('.ct-web-core-pane[data-ctw-decorated="1"]').length;
+    out.decorated = [...document.querySelectorAll('.ct-web-core-pane[data-ctw-decorated="1"]')]
+      .map((el) => el.dataset.pane).sort().join(',');
     return out;
   });
 }
@@ -238,7 +240,12 @@ for (const arm of ['wasm', 'js']) {
   if (footer.start === null || footer.field === null) problems.push('the event log drew no footer range and row field');
   else if (footer.field !== footer.start) problems.push(`the event log's row field reads ${footer.field}, its range starts at ${footer.start}`);
   else if (footer.start === '0') console.log(`  note: ${engine}/${arm}: the event log is empty, so its row field reads 0 either way`);
-  if (phases[phases.length - 1].decorated !== 3) problems.push(`${phases[phases.length - 1].decorated} of 3 panes decorated by the host`);
+  // The panes the host's decoration bundle decorates (web_core_decorations.nim,
+  // `ctwDecoratePanes`): Terminal Output joined the first three with its scrubbers
+  // (589178783b3). Named, not counted, so a pane that drops out or joins says
+  // which.
+  const decorated = phases[phases.length - 1].decorated;
+  if (decorated !== DECORATED_PANES) problems.push(`the host decorated [${decorated}], not [${DECORATED_PANES}]`);
   const drawn = await page.evaluate((names) => names.filter((n) => {
     const el = document.querySelector(`.ct-web-core-pane[data-pane="${n}"]`);
     return !el || el.children.length === 0;
