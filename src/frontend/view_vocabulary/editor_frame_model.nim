@@ -65,6 +65,9 @@ type
       ## Monaco's `padding`, laid out as zones (`monacoGutter` editors).
     numberLabel*: proc(line1: int): tuple[label: string; markup: bool]
       ## The number cell of a line; nil: the line's number.
+    chrome*: EditorChromeSettings
+      ## The scrollbar's overview ruler and the gutter's chrome; the zero value
+      ## draws the defaults (`effectiveChrome`).
 
   EditorFrameModel* = ref object
     doc*: EditingDocument
@@ -77,6 +80,8 @@ type
       ## The editor's size (the gutter included; the text area's height).
     scrollTop*, scrollLeft*: int
     zones*: seq[ZoneSpec]
+    overviewMarkers*: seq[OverviewMarker]
+      ## The markers the scrollbar's overview ruler projects.
     hiddenAreas*: seq[tuple[first, last: int]]
     wrapCols*: int
       ## Columns a display row holds (0: no soft wrap).
@@ -374,10 +379,12 @@ proc frameOf*(m: EditorFrameModel; budget = unbounded();
     glyphPx: o.glyphPx, decoPx: o.decoPx, foldPx: o.foldPx, width: m.width,
     viewportHeight: m.height,
     scrollTop: m.scrollTop, scrollLeft: m.scrollLeft,
+    chrome: o.chrome, lineCount: m.index.lineCount,
     layerHeightPx: if layerHeightPx >= 0: layerHeightPx else: box.h,
     layerWidthPx: box.w, contentHeight: lay.contentHeight,
     foldGlyphText: o.foldGlyphText)
   result.frame.tokenColours = tokenColours(o.darkTheme)
+  result.frame.overviewMarkers = m.overviewMarkers
 
 # ---------------------------------------------------------------------------
 # A frame from a text, with no browser
@@ -406,6 +413,10 @@ type
     foldGlyphText*: bool
     numberLabel*: proc(line1: int): tuple[label: string; markup: bool]
       ## The number cell of a line (nil: the line's number).
+    chrome*: EditorChromeSettings
+      ## The overview ruler's and the gutter's chrome (zero: the defaults).
+    overviewMarkers*: seq[OverviewMarker]
+      ## The markers the overview ruler projects.
 
 proc editorFrameOfText*(text: string; decos: DecorationTable;
                         inputs: TextFrameInputs): EditorFrame =
@@ -424,7 +435,8 @@ proc editorFrameOfText*(text: string; decos: DecorationTable;
       lineNumbersMinChars: inputs.lineNumbersMinChars,
       highlightCurrentLine: inputs.highlightCurrentLine,
       foldGlyphText: inputs.foldGlyphText, darkTheme: inputs.darkTheme,
-      numberLabel: inputs.numberLabel), inputs.charWidth)
+      numberLabel: inputs.numberLabel, chrome: inputs.chrome), inputs.charWidth)
+  m.overviewMarkers = inputs.overviewMarkers
   m.decos = decos
   m.decos.version = doc.timeline.version
   m.width = inputs.width
