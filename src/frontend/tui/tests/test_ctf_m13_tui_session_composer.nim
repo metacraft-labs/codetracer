@@ -165,3 +165,26 @@ suite "the tab body":
       check held.row + held.height < composerTop             # above the composer
       check c.root.first("session-composer").row == composerTop
       disposeRoot()
+
+  test "the focused field shows its caret; an unfocused one none":
+    createRoot proc(disposeRoot: proc()) =
+      let source = newScriptedActionSource()
+      let composers = newTuiSessionComposers(source)
+      let vm = composers.composerOf(Session)
+      var c = canvas()
+      c.drawSessionTabBody(composers, Session, nil, Width, Height)
+      check c.root.first("focused").isNil
+      check composers.runFieldOperation(Session, SessionComposerFocusOperation)
+      check composers.typeInto(Session, "hello")
+      check composers.runFieldOperation(Session, InputMoveLeft)
+      check vm.text.val == "hello"
+      var c2 = canvas()
+      c2.drawSessionTabBody(composers, Session, nil, Width, Height)
+      let field = c2.root.first("focused")
+      check not field.isNil
+      check field.attr("caret") == "4"
+      check composers.focusedInput(Session) == SessionComposerFieldInput
+      check composers.runFieldOperation(Session, InputCancel)
+      check composers.focusedInput(Session) == ""
+      check vm.text.val == "hello"
+      disposeRoot()

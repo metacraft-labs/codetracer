@@ -22,10 +22,17 @@ import std/tables
 
 import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
+import ../../viewmodel/input/text_entry
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity, ah_tui_session_composer]
+
+export text_entry
 
 type
   HeldPage = tuple[itemId: string, page: InboxItemVM]
+
+  FieldFocus* = enum
+    ## Which of a session tab's fields has the focus; `ffNone`: its activity.
+    ffNone, ffComposer, ffAnswer
 
   TuiSessionComposers* = ref object
     source: AgentHarborDataSource
@@ -33,6 +40,9 @@ type
     inbox: InboxVM
     composers: Table[string, SessionComposerVM]
     held: Table[string, HeldPage]
+    focus: Table[string, FieldFocus]
+    entries: Table[string, TextEntry]       ## each session's composer field
+    answers: Table[string, TextEntry]       ## each held page's answer field
 
 const MinActivityRows = 3
   ## Below this the activity is not drawn: the composer and the held card
@@ -62,6 +72,8 @@ proc dropHeld(s: TuiSessionComposers; sessionId: string) =
   if sessionId in s.held:
     s.held[sessionId].page.dispose()
     s.held.del sessionId
+  s.answers.del sessionId
+  if s.focus.getOrDefault(sessionId) == ffAnswer: s.focus[sessionId] = ffNone
 
 proc heldPageOf*(s: TuiSessionComposers; sessionId: string): InboxItemVM =
   ## The page of the item that holds session `sessionId` on the operator
@@ -79,6 +91,105 @@ proc heldPageOf*(s: TuiSessionComposers; sessionId: string): InboxItemVM =
                           tracker = s.tracker)
   result.load()
   s.held[sessionId] = (item.id, result)
+
+# ---------------------------------------------------------------------------
+# Typing (Agent-Harbor-Front-End.md "Driving a session from its tab")
+# ---------------------------------------------------------------------------
+
+proc focusOf*(s: TuiSessionComposers; sessionId: string): FieldFocus =
+  ## Which of session `sessionId`'s fields has the focus.
+  if s.isNil: ffNone else: s.focus.getOrDefault(sessionId)
+
+proc focusedInput*(s: TuiSessionComposers; sessionId: string): string =
+  ## The focused field's input name on the focus path
+  ## (`SessionComposerFieldInput`, `InboxAnswerFieldInput`), "" for none.
+  case s.focusOf(sessionId)
+  of ffNone: ""
+  of ffComposer: SessionComposerFieldInput
+  of ffAnswer: InboxAnswerFieldInput
+
+proc composerEntry(s: TuiSessionComposers; sessionId: string): TextEntry =
+  ## The composer field's text and caret, following its viewmodel.
+  let vm = s.composerOf(sessionId)
+  if vm.isNil: return nil
+  result = s.entries.getOrDefault(sessionId)
+  if result.isNil:
+    result = newTextEntry(vm.text.val, proc(text: string) = vm.setText(text))
+    s.entries[sessionId] = result
+  result.follow(vm.text.val)
+
+proc answerEntry(s: TuiSessionComposers; sessionId: string): TextEntry =
+  ## The held page's answer field's text and caret, following the page.
+  let page = s.heldPageOf(sessionId)
+  if page.isNil: return nil
+  result = s.answers.getOrDefault(sessionId)
+  if result.isNil:
+    result = newTextEntry(page.text.val, proc(text: string) = page.setText(text))
+    s.answers[sessionId] = result
+  result.follow(page.text.val)
+
+proc entryOf(s: TuiSessionComposers; sessionId: string): TextEntry =
+  case s.focusOf(sessionId)
+  of ffNone: nil
+  of ffComposer: s.composerEntry(sessionId)
+  of ffAnswer: s.answerEntry(sessionId)
+
+proc focusField*(s: TuiSessionComposers; sessionId: string; field: FieldFocus): bool =
+  ## Gives session `sessionId`'s `field` the focus (`ffNone`: back to the
+  ## activity); false, and nothing changed, when it has no such field.
+  if s.isNil or sessionId.len == 0: return false
+  case field
+  of ffNone: discard
+  of ffComposer:
+    if s.composerEntry(sessionId).isNil: return false
+  of ffAnswer:
+    if s.answerEntry(sessionId).isNil: return false
+  s.focus[sessionId] = field
+  true
+
+proc typeInto*(s: TuiSessionComposers; sessionId, text: string): bool =
+  ## A typed character (or text) into the focused field; false with none.
+  let e = s.entryOf(sessionId)
+  if e.isNil: return false
+  e.typeText(text)
+  true
+
+proc pasteInto*(s: TuiSessionComposers; sessionId, clipboard: string): bool =
+  ## The clipboard's first line into the focused field; false with none.
+  let e = s.entryOf(sessionId)
+  if e.isNil: return false
+  e.paste(clipboard)
+  true
+
+proc runFieldOperation*(s: TuiSessionComposers; sessionId, operation: string;
+                        nowMs = -1'i64): bool =
+  ## An operation the keys resolved while session `sessionId`'s tab is shown:
+  ## `session-composer.focus` from its activity, or, while a field has the
+  ## focus, the input table's: `input.commit` sends the instruction (or
+  ## submits the answer), `input.cancel` gives the focus back to the
+  ## activity (nothing sent, the text kept), the moves and deletes edit the
+  ## field. False for any other, which the window's later layers take.
+  if s.isNil or sessionId.len == 0: return false
+  if operation == SessionComposerFocusOperation:
+    return s.focusField(sessionId, ffComposer)
+  let focus = s.focusOf(sessionId)
+  if focus == ffNone: return false
+  case operation
+  of InputCommit:
+    case focus
+    of ffComposer:
+      discard s.composerOf(sessionId).runSessionComposerOperation(SessionComposerSendOperation)
+    of ffAnswer:
+      let page = s.heldPageOf(sessionId)
+      if not page.isNil: discard page.submit(nowMs)
+    of ffNone: discard
+    true
+  of InputCancel:
+    s.focus[sessionId] = ffNone
+    true
+  else:
+    let e = s.entryOf(sessionId)
+    not e.isNil and e.applyInputOperation(operation)
 
 proc drawSessionTabBody*(c: var AhCanvas; s: TuiSessionComposers; sessionId: string;
                          timeline: SessionTimelineVM; width, height: int): int
@@ -102,9 +213,11 @@ proc drawSessionTabBody*(c: var AhCanvas; s: TuiSessionComposers; sessionId: str
   var heldRows = 0
   if not page.isNil and above > 0:
     heldRows = min(heldCardRows(page, width, c.p), above)
-    discard c.drawHeldCard(page, nil, above - heldRows, 0, width, heldRows)
+    let caret = if s.focusOf(sessionId) == ffAnswer: s.answerEntry(sessionId).caret else: -1
+    discard c.drawHeldCard(page, nil, above - heldRows, 0, width, heldRows, caret = caret)
     above -= heldRows + 1
   if not timeline.isNil and above >= MinActivityRows:
     c.drawSessionActivity(timeline, 0, 0, width, above)
     result = above
-  discard c.drawSessionComposer(composer, nil, height - composerRows, 0, width)
+  let caret = if s.focusOf(sessionId) == ffComposer: s.composerEntry(sessionId).caret else: -1
+  discard c.drawSessionComposer(composer, nil, height - composerRows, 0, width, caret)

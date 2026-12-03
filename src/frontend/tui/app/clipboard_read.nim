@@ -46,6 +46,8 @@ type
     ptEditor     ## the editor's document (`clipboard-paste`)
     ptPrompt     ## the command line or the find field (`input.paste`)
     ptPalette    ## the palette's field (`input.paste`)
+    ptAgentHarborField
+      ## an Agent Harbor session tab's focused field (`input.paste`)
 
   PendingPaste* = object
     ## A paste held while the terminal is asked for its clipboard.

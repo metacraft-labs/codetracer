@@ -25,6 +25,7 @@
 ## `composer-line` with its `role` on each line, `held` (the item's kind) on
 ## the card.
 
+import std/unicode except strip
 import nim_agents_isonim_viewmodels
 import ../../viewmodel/views/[agent_harbor_session_composer_words,
                               agent_harbor_changes_inbox_words,
@@ -60,14 +61,43 @@ proc composerPress(vm: SessionComposerVM; operation: string): proc() =
   ## A button's press: a proc of its own so each closure owns its operation.
   result = proc() = discard vm.runSessionComposerOperation(operation)
 
+proc drawCaret*(c: var AhCanvas; field: AhNode; text: string; caret: int) =
+  ## The caret of a focused field (`field`, as `drawTextField` drew it) at
+  ## byte `caret` of `text`: the cell it is on drawn in reverse (the body ink
+  ## as its ground), and the field's first column in the action ink, its
+  ## focused look. Tags the field `focused` and `caret`.
+  if field.isNil or field.width < 3: return
+  let inner = field.width - 2
+  let at = max(0, min(caret, text.len))
+  let before = wrapCells(text[0 ..< at], inner)
+  var line = if before.len == 0: 0 else: before.len - 1
+  var cell = if before.len == 0: 0 else: widthOf(before[^1])
+  if cell >= inner:
+    inc line
+    cell = 0
+  line = min(line, field.height - 1)
+  var under = " "
+  if at < text.len:
+    let next = text.runeLenAt(at)
+    under = text[at ..< min(text.len, at + next)]
+  let g = c.p3Grounds
+  discard c.put(field.row + line, field.col + 1 + cell, under, g.field, bg = c.p.textBody)
+  for r in 0 ..< field.height:
+    discard c.put(field.row + r, field.col, " ", c.p.action, bg = c.p.action)
+  field.tag("focused", "true")
+  field.tag("caret", $at)
+
 proc drawSessionComposer*(c: var AhCanvas; vm: SessionComposerVM; parent: AhNode;
-                          row, col, width: int): int =
-  ## The composer of `vm`'s session from (`row`, `col`), `width` cells wide.
-  ## Returns the rows it takes (`sessionComposerRows`).
+                          row, col, width: int; caret = -1): int =
+  ## The composer of `vm`'s session from (`row`, `col`), `width` cells wide;
+  ## with `caret` (a byte offset into the typed text), its field has the
+  ## focus and shows the caret there. Returns the rows it takes
+  ## (`sessionComposerRows`).
   let n = c.node(parent, row, col, width, vm.sessionComposerRows(width),
                  [("session-composer", vm.sessionId)])
   var r = row
   r += c.drawTextField(n, r, col, width, vm.text.val, SessionComposerPlaceholder, false)
+  if caret >= 0: c.drawCaret(n.children[^1], vm.text.val, caret)
   inc r
   r += c.drawButtons(n, r, col, width, @[
     AhButton(label: SessionSendLabel, primary: true, disabled: not vm.canSend,
@@ -91,12 +121,28 @@ proc heldCardRows*(page: InboxItemVM; width: int; p: AhPalette;
 
 proc drawHeldCard*(c: var AhCanvas; page: InboxItemVM; parent: AhNode;
                    row, col, width, height: int;
-                   ctx = AgentHarborInboxItemContext()): int =
+                   ctx = AgentHarborInboxItemContext(); caret = -1): int =
   ## The card of the item that holds the session: `Waiting for you`, then the
-  ## inbox's page of it, in at most `height` rows. Returns the rows it takes.
+  ## inbox's page of it, in at most `height` rows; with `caret`, its answer
+  ## field has the focus and shows the caret there. Returns the rows it
+  ## takes.
   if height <= 0: return 0
   let n = c.node(parent, row, col, width, height, [("held", $page.kind)])
   discard c.put(row, col, elide(HeldCardHead, width), c.p.textLabel, bold = true)
   discard c.node(n, row, col, width, 1, [("held-head", HeldCardHead)])
   if height == 1: return 1
-  1 + c.drawItemPageBody(page, ctx, n, row + 1, col, width, height - 1, c.p3Grounds.panel)
+  result = 1 + c.drawItemPageBody(page, ctx, n, row + 1, col, width, height - 1,
+                                  c.p3Grounds.panel)
+  if caret >= 0:
+    let answer = n.first("answer-field")
+    if not answer.isNil and answer.children.len > 0:
+      c.drawCaret(answer.children[^1], page.text.val, caret)
+
+proc hasAnswerField*(page: InboxItemVM; width: int; p: AhPalette): bool =
+  ## Whether the page, as the card draws it, has an answer field to type
+  ## into (a question's, a feedback request's); drawn once aside.
+  var scratch = newAhCanvas(width, 400, p)
+  let root = scratch.node(nil, 0, 0, width, 400)
+  discard scratch.drawItemPageBody(page, AgentHarborInboxItemContext(), root, 0, 0, width,
+                                   400, scratch.p3Grounds.panel)
+  not root.first("answer-field").isNil

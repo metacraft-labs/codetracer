@@ -47,5 +47,17 @@ type
       ## bar's group is the only one), as the host draws it.
     inboxPress*: proc(row, col: int): InboxPress {.closure.}
       ## A press at (`row`, `col`) of the last drawing.
+    fieldInput*: proc(id: string): string {.closure.}
+      ## CTF-M13: the input name of session `id`'s field that has the focus
+      ## (its composer's, or its held card's answer field), "" when its
+      ## activity has it.
+    fieldText*: proc(id, text: string): bool {.closure.}
+      ## Types `text` (a character, or a paste's first line) into session
+      ## `id`'s focused field; false when none has the focus.
+    fieldOperation*: proc(id, operation: string): bool {.closure.}
+      ## Runs `operation` on session `id`'s fields: the activity's
+      ## `session-composer.focus`, or, while a field has the focus, an
+      ## `input.*` operation (Enter sends, the cancel key leaves); false when
+      ## it is not theirs.
 
 func installed*(h: AgentHarborHooks): bool = not h.menu.isNil

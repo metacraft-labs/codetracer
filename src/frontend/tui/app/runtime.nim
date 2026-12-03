@@ -40,6 +40,8 @@ import std/[math, monotimes, options, os, strutils, tables]
 
 import codetracer_embed   # PLAT-43: `BaseKeymap`, `selectKeymap`
 from ../../viewmodel/keymap/scope_path import SessionActivityScope  # CTF-M3
+from ../../viewmodel/keymap/scope_path import SessionComposerScope, InboxPanelScope  # CTF-M13
+from ../../viewmodel/views/agent_harbor_session_composer_words import InboxAnswerFieldInput
 import headless_app/auto_hide_hover
 import headless_app/file_tree_menu   # K19: the Files pane's menu
 
@@ -8931,6 +8933,13 @@ proc shownAgentSession(rt: TuiRuntime): string =
     w.shownTab.agentSessionId
   else: ""
 
+proc agentFieldInput(rt: TuiRuntime): string =
+  ## CTF-M13: the input name of the shown Agent Harbor session's focused
+  ## field (its composer's, or its held card's answer field), "" for none.
+  let session = rt.shownAgentSession
+  if session.len == 0 or rt.app.agentHarbor.fieldInput.isNil: ""
+  else: rt.app.agentHarbor.fieldInput(session)
+
 proc scopePath*(rt: TuiRuntime): ScopePath =
   ## **THE TERMINAL'S SCOPE PATH**: window, session tab and focused pane
   ## from the focus tree, then what holds the focus inside — the editor and
@@ -8951,6 +8960,15 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
   # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
   # takes the keys (the `sessionActivity` table), the window's after it.
   if rt.shownAgentSession.len > 0 and not rt.prompt.open:
+    # CTF-M13: while one of the tab's fields has the focus, it is an input on
+    # the path (the composer's, or the held card's answer field on the
+    # inbox page's scope), as the command line's field is.
+    let input = rt.agentFieldInput()
+    if input.len > 0:
+      let scope = if input == InboxAnswerFieldInput: InboxPanelScope
+                  else: SessionComposerScope
+      return rt.focus.scopePathOf([element(ekPane, scope), element(ekInput, input)],
+                                  atWindow = true)
     return rt.focus.scopePathOf([element(ekPane, SessionActivityScope)],
                                 atWindow = true)
   # PLAT-55: a docked Problems pane a press gave the keys (`dockKeys`) is the
@@ -9188,6 +9206,10 @@ proc pasteIntoField(rt: TuiRuntime; target: PasteTarget) =
     if rt.app.omnibar.isOpen: rt.app.omnibar.typeText(text[0])
   of ptPrompt:
     if rt.prompt.open: discard rt.prompt.insert(text[0])
+  of ptAgentHarborField:
+    let session = rt.shownAgentSession
+    if session.len > 0 and not rt.app.agentHarbor.fieldText.isNil:
+      discard rt.app.agentHarbor.fieldText(session, text[0])
   of ptEditor: discard
 
 proc completePaste*(rt: TuiRuntime; answered: bool; text: string;
@@ -9214,7 +9236,7 @@ proc completePaste*(rt: TuiRuntime; answered: bool; text: string;
       var outcome = RuntimeOutcome()
       rt.runEditorOperation(buf, held.resolution, nowMs, outcome,
                             askTerminal = false)
-  of ptPrompt, ptPalette:
+  of ptPrompt, ptPalette, ptAgentHarborField:
     rt.pasteIntoField(held.target)
   true
 
@@ -10660,6 +10682,9 @@ proc runResolution(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
       rt.app.omnibar.typeText(res.character)
     elif rt.prompt.open:
       rt.runPromptKey(res.character, outcome)
+    elif rt.agentFieldInput().len > 0:
+      # CTF-M13: typed into the shown session's focused field.
+      discard rt.app.agentHarbor.fieldText(rt.shownAgentSession, res.character)
     else:
       let buf = rt.editorBuffer()
       if not buf.isNil and rt.editorFocused:
@@ -10667,6 +10692,18 @@ proc runResolution(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
   of erOperation:
     # CTF-M3: an operation of the shown session's activity runs on it.
     let session = rt.shownAgentSession
+    # CTF-M13: first its fields' (the composer's focus key, and while a
+    # field has the focus, the input table's: Enter sends, the cancel key
+    # leaves, a paste takes the clipboard's first line).
+    if session.len > 0 and not rt.app.agentHarbor.fieldOperation.isNil:
+      if res.operation == "input.paste" and rt.agentFieldInput().len > 0:
+        if not rt.holdPaste(ptAgentHarborField, res):
+          rt.pasteIntoField(ptAgentHarborField)
+        outcome.repaint = true
+        return
+      if rt.app.agentHarbor.fieldOperation(session, res.operation):
+        outcome.repaint = true
+        return
     if session.len > 0 and not rt.app.agentHarbor.activityOperation.isNil and
        rt.app.agentHarbor.activityOperation(session, res.operation):
       outcome.repaint = true

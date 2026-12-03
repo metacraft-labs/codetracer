@@ -101,6 +101,10 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       drawnSizes[id] = (width, canvas.drawSessionTabBody(composers, id, timeline,
                                                          width, height))
       canvas.grid,
+    fieldInput: proc(id: string): string = composers.focusedInput(id),
+    fieldText: proc(id, text: string): bool = composers.typeInto(id, text),
+    fieldOperation: proc(id, operation: string): bool =
+      composers.runFieldOperation(id, operation),
     activityOperation: proc(id, operation: string): bool =
       let timeline = source.timelineOf(id)
       not timeline.isNil and timeline.runActivityOperation(operation),
