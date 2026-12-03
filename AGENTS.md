@@ -381,7 +381,24 @@ counts. Commands that a parent which takes no tokens starts at once (a
 shell's `a & b`, `xargs -P`, a test runner's workers, a `make -jN` or
 `ninja -jN` with its own width) each count one slot. Under a `run` lease each
 takes a sub-lease up to the whole grant (runquota 0.1.3 does not divide a lease
-among its sub-leases). Those cases are bounded one by one, not between them. After
+among its sub-leases). Those cases are bounded one by one, not between them.
+Some cases run narrower than they could: a nested call inside another nested
+call gets only the tokens the outer one left, often none, and runs at 1; so does
+a call whose `MAKEFLAGS` no longer names the lease's FIFO (a `make -jN` in
+between serves its own slots); and taking tokens needs bash 4.3 or later
+(`{var}` descriptors, and a command in the background that can still be
+interrupted), so under an older bash every nested call runs at 1. A nested
+`run` of a jobserver client (`make`, `gmake`, `ninja`, or a `cargo` that is not
+a test run) takes no tokens, because the client takes them from the jobserver
+itself, and its recipes keep the outer width in `RUNQUOTA_RUN_WIDTH`. The client
+is recognised by the command's first word only, so one behind a wrapper (`env
+... make`, `nix develop -c make`, `just ...`) is not recognised and the bridge
+takes tokens for it. GNU make before 4.4 and ninja before 1.13 do not read a
+`fifo:` jobserver and run at their own width, which can be wider than the grant.
+A call that holds tokens runs its command as a child, forwards TERM, INT and HUP
+to it and gives the tokens back when it exits; when the command died of the
+forwarded signal, the bridge dies of it too, so a calling shell loop stops. A
+SIGKILL of the bridge loses the tokens until the jobserver ends. After
 adding a cargo or Playwright command to one of these recipes, give it the same
 prefix: `just test-runquota-bridge` fails when a line has lost it.
 

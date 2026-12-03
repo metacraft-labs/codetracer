@@ -676,14 +676,40 @@ out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" run -- echo npx pla
 assert_eq "nested: run caps Playwright's --workers at the outer width" "npx playwright test --workers=${BUDGET} a.spec" "${out}"
 out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- "${B}" run --width 1 -- echo npx playwright test 2>/dev/null)"
 assert_eq "nested: run --width 1 inside a lease still runs Playwright at 1" "npx playwright test --workers=1" "${out}"
+out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" run -- echo npx playwright test --grep -jx -j9 -- -j7 2>/dev/null)"
+assert_eq "nested: Playwright's option values and the words after -- are not widths" \
+	"npx playwright test --grep -jx -j${BUDGET} -- -j7" "${out}"
+out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" run -- echo npx playwright test -g -j5 -- -j7 2>/dev/null)"
+assert_eq "nested: ... and without a width of its own Playwright gets one, before --" \
+	"npx playwright test --workers=${BUDGET} -g -j5 -- -j7" "${out}"
+out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" run -- echo npx playwright test --grep -- -j8 2>/dev/null)"
+assert_eq "nested: ... and a value that is itself -- does not end Playwright's options" \
+	"npx playwright test --grep -- -j${BUDGET}" "${out}"
+# The one-word forms of the flags runquota takes only as two words are split, nested or not.
+# shellcheck disable=SC2016 # expanded by the inner shell
+out="$(timeout 30 runquota run --width "${BUDGET}" -- "${B}" run --width=1 --stats-key=rqb -- sh -c 'echo "w=$RUNQUOTA_RUN_WIDTH"' 2>/dev/null)"
+assert_eq "nested: run --width=1 --stats-key=k is read and passed on as runquota takes it" "w=1" "${out}"
+# shellcheck disable=SC2016 # expanded by the inner shell
+out="$("${B}" run --width=2 --stats-key=rqb -- sh -c 'echo "w=$RUNQUOTA_RUN_WIDTH"' 2>/dev/null)"
+assert_eq "run --width=2 --stats-key=k at top level takes a lease of 2" "w=2" "${out}"
 out="$(timeout 30 runquota run --width "${BUDGET}" -- env PATH="${S}/nimstub:${PATH}" "${B}" run --width 1:2 -- nim c x.nim 2>/dev/null)"
 assert_eq "nested: run gives nim the smaller of the outer width and its own --width as --parallelBuild" "nim c --parallelBuild:2 x.nim" "${out}"
+
+# The jobserver clients' cases need a make that reads a `fifo:` jobserver, which GNU make does from
+# 4.4; an older make runs at its own width, and these cases are then not run.
+make_reads_fifo=0
+if command -v make >/dev/null 2>&1; then
+	mv="$(make --version 2>/dev/null | sed -n '1s/^GNU Make \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
+	if [ -n "${mv}" ] && { [ "${mv% *}" -gt 4 ] || { [ "${mv% *}" -eq 4 ] && [ "${mv#* }" -ge 4 ]; }; }; then
+		make_reads_fifo=1
+	fi
+fi
 
 # Nested runs started in parallel by a jobserver-aware parent share the outer jobserver's tokens
 # instead of each taking its whole width: two make jobs under a jobserver of the whole budget, each
 # a nested `run` that holds its width for a second, have widths that add up to the budget (make
 # takes a token for the second job; the one left goes to one of the runs).
-if command -v make >/dev/null 2>&1; then
+if [ "${make_reads_fifo}" = 1 ]; then
 	mkdir -p "${S}/mk"
 	# Each job prints the width its nested run was given (the inner sh expands it) and holds it.
 	cat >"${S}/mk/Makefile" <<'MK'
@@ -698,7 +724,7 @@ MK
 	for x in ${out}; do sum=$((sum + x)); done
 	assert_eq "nested: two parallel make jobs' runs share the jobserver (widths add up to the budget)" "0 ${BUDGET}" "${rc} ${sum}"
 else
-	note "NOT RUN: nested runs sharing a jobserver under make -j (no make on PATH)"
+	note "NOT RUN: nested runs sharing a jobserver under make -j (no GNU make >= 4.4 on PATH)"
 fi
 
 # A call that re-entered through a jobserver which got no lease (no daemon answers) runs its
@@ -710,14 +736,175 @@ out="$(RUNQUOTA_SOCKET="${S}/none.sock" RUNQUOTA_PARENT_LEASE=1 RUNQUOTA_RUN_WID
 rc=$?
 assert_eq "nested: with no daemon a re-entered call runs its command once, at the outer width" "0 w=3 1" \
 	"${rc} ${out} $(wc -l <"${S}/reentry" | tr -d ' ')"
-# The tokens go back when the command ends, also after a TERM, and the command's own status stands.
+# A signal sent only to the bridge reaches the command it runs at once, and the command's own end
+# comes back: TERM, INT and HUP stop a command that would otherwise sleep 6 s (143, 130, 129), and a
+# command that traps TERM and exits 0 returns 0. That holds whether the bridge holds tokens (it
+# forwards the signal) or took none (it exec'd the command), and under an outer `run` lease through
+# its jobserver sub-lease. Afterwards the jobserver holds exactly its BUDGET-1 tokens again: one less
+# is a leak, one more a double return. `set -m` gives the bridge a signal disposition of its own (a
+# background job of a shell without job control ignores INT, and an ignored signal cannot be
+# trapped). Time is read from SECONDS, which every bash has.
+# shellcheck disable=SC2016 # expanded by the inner shells
+sig_case() { # <outer runquota verb> <bridge width> <signal> <command> [<how many signals>]
+	timeout 30 runquota "$1" --width "${BUDGET}" -- bash -c '
+	set -m
+	toks() { # the tokens in the jobserver FIFO, counted and put back
+		local f n=0 t s=""
+		[ -p "${RUNQUOTA_JOBSERVER_FIFO:-}" ] || return 0
+		exec {f}<>"${RUNQUOTA_JOBSERVER_FIFO}"
+		while IFS= read -r -n 1 -t 0.2 -u "$f" t; do n=$((n + 1)); s="$s$t"; done
+		printf "%s" "$s" >&"$f"
+		exec {f}<&-
+		echo " toks=$n"
+	}
+	"$1" run --width "$2" -- sh -c "$4" & p=$!
+	sleep 0.5; t0=$SECONDS
+	for ((i = 0; i < ${5:-1}; i++)); do kill -s "$3" "$p" 2>/dev/null; done
+	wait "$p"; rc=$?
+	if [ $((SECONDS - t0)) -lt 3 ]; then s=fast; else s=slow; fi
+	echo "rc=$rc $s$(toks)"
+	"$1" run -- sh -c "echo again=\$RUNQUOTA_RUN_WIDTH"' sh "${B}" "$2" "$3" "$4" "${5:-1}" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'
+}
+# shellcheck disable=SC2016 # expanded by the command's shell
+sleeper='echo held=$RUNQUOTA_RUN_WIDTH; exec sleep 6'
+# shellcheck disable=SC2016 # expanded by the command's shell
+trapper='trap "kill \$!; exit 0" TERM; echo held=$RUNQUOTA_RUN_WIDTH; sleep 6 & wait'
+spare=$((BUDGET - 1))
+assert_eq "nested: a TERM to a bridge that holds tokens stops its command at once (143), tokens back once" \
+	"held=${BUDGET} rc=143 fast toks=${spare} again=${BUDGET}" "$(sig_case jobserver "${BUDGET}" TERM "${sleeper}")"
+# A shell that started this test in the background without job control (`nohup ... &`) left INT
+# ignored, and an ignored signal is inherited and cannot be trapped or delivered: the command
+# ignores it with or without the bridge, so the case is not run.
+if [ "$(trap -p INT)" = "trap -- '' SIGINT" ]; then
+	note "NOT RUN: INT forwarding (this test was started with INT ignored: $(trap -p INT))"
+else
+	assert_eq "nested: ... an INT likewise (130)" \
+		"held=${BUDGET} rc=130 fast toks=${spare} again=${BUDGET}" "$(sig_case jobserver "${BUDGET}" INT "${sleeper}")"
+fi
+assert_eq "nested: ... a HUP likewise (129)" \
+	"held=${BUDGET} rc=129 fast toks=${spare} again=${BUDGET}" "$(sig_case jobserver "${BUDGET}" HUP "${sleeper}")"
+assert_eq "nested: ... and a command that traps the TERM and exits 0 returns 0" \
+	"held=${BUDGET} rc=0 fast toks=${spare} again=${BUDGET}" "$(sig_case jobserver "${BUDGET}" TERM "${trapper}")"
+assert_eq "nested: ... under an outer run lease, through its jobserver sub-lease" \
+	"held=${BUDGET} rc=143 fast again=${BUDGET}" "$(sig_case run "${BUDGET}" TERM "${sleeper}")"
+assert_eq "nested: a TERM to a bridge that took no tokens reaches its exec'd command (143)" \
+	"held=1 rc=143 fast toks=${spare} again=${BUDGET}" "$(sig_case jobserver 1 TERM "${sleeper}")"
+# A burst of signals must not end the bridge while its command runs: with five TERMs back to back to
+# a bridge that holds tokens, whose command ignores TERM and exits 7 after 2 s, the bridge waits for
+# it and returns 7. In a burst `wait` can return before the handler for the latest signal has run,
+# and a bridge that decided from its handlers whether to wait again left early, gave the tokens
+# back and died of the TERM while the command ran on (143, measured under bash 5.1, 5.2 and 5.3).
+# shellcheck disable=SC2016 # expanded by the command's shell
+ignorer='trap "" TERM; echo held=$RUNQUOTA_RUN_WIDTH; sleep 2; exit 7'
+assert_eq "nested: a burst of TERMs that the command ignores leaves the bridge waiting for it (7)" \
+	"held=${BUDGET} rc=7 fast toks=${spare} again=${BUDGET}" "$(sig_case jobserver "${BUDGET}" TERM "${ignorer}" 5)"
+# A signal that bash handles after the bridge's last look for one and just before its `wait` blocks
+# must still reach the command. A DEBUG trap, which `set -T` carries into the bridge's functions
+# (the bridge is sourced, so they run in the test's shell), sends the TERM at exactly that point.
+# A handler that only recorded the signal let the command run its 3 s and exit 5.
+cat >"${S}/prewait.sh" <<'EOF'
+set -T
+trap '[ -z "${__rq_sent:-}" ] && [[ ${BASH_COMMAND} == "wait \"\$_RQ_CHILD\"" ]] && { __rq_sent=1; kill -TERM $$; }' DEBUG
+# shellcheck disable=SC1090 # the bridge under test, named by the caller
+source "$1" run -- sh -c 'sleep 3; exit 5'
+EOF
+# shellcheck disable=SC2016 # expanded by the inner shell
+out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- bash -c '
+	t0=$SECONDS; bash "$1" "$2"; rc=$?
+	if [ $((SECONDS - t0)) -lt 2 ]; then s=fast; else s=slow; fi
+	echo "rc=$rc $s"' sh "${S}/prewait.sh" "${B}" 2>/dev/null)"
+assert_eq "nested: a TERM handled just before the bridge waits still stops its command (143)" "rc=143 fast" "${out}"
+# The bridge ends by the signal it forwarded, not by an exit status that imitates one: its parent
+# sees "killed by SIGTERM" (Python's returncode -15), so a caller that checks how its child ended
+# (a shell loop under Ctrl-C) stops. A bridge that exited 143 instead reads as a plain failure.
+# After several signals it dies of the one the command died of. A HUP and a TERM that are pending
+# together are handled HUP first (bash runs pending handlers in signal-number order), so the TERM is
+# forwarded last; the command ignores TERM and dies of the HUP, and so must the bridge (returncode
+# -1). A bridge that remembered only the last signal it forwarded did not recognise the HUP and
+# exited 129. The DEBUG trap of the pre-wait case sends both, so that both are pending at once:
+# sent from outside while the bridge is in `wait`, bash runs only the handler of the later one.
+if command -v python3 >/dev/null 2>&1; then
+	cat >"${S}/diesig.py" <<'EOF'
+import signal, subprocess, sys, time
+# diesig.py BRIDGE COMMAND SIGNAL...: start COMMAND through the bridge, send the signals back to back
+# after half a second, print how the bridge ended.
+p = subprocess.Popen([sys.argv[1], "run", "--", "sh", "-c", sys.argv[2]])
+time.sleep(0.5)
+for name in sys.argv[3:]:
+    p.send_signal(getattr(signal, "SIG" + name))
+print("returncode=%d" % p.wait())
+EOF
+	diesig() { # <command> <signal>...: "held=W returncode=N", under a jobserver of the whole budget
+		timeout 30 runquota jobserver --width "${BUDGET}" -- python3 -I "${S}/diesig.py" "${B}" "$@" 2>/dev/null |
+			tr '\n' ' ' | sed 's/ $//'
+	}
+	# held=BUDGET: the bridge took tokens, so the signals went through its forwarding path, not an exec.
+	assert_eq "nested: the bridge dies of the TERM it forwarded (returncode -15, not 143)" \
+		"held=${BUDGET} returncode=-15" "$(diesig "${sleeper}" TERM)"
+	cat >"${S}/endhow.py" <<'EOF'
+import subprocess, sys
+# endhow.py COMMAND...: run COMMAND and print how it ended (a negative returncode: killed by a signal).
+print("returncode=%d" % subprocess.Popen(sys.argv[1:]).wait())
+EOF
+	cat >"${S}/prewait-hup.sh" <<'EOF'
+set -T
+trap '[ -z "${__rq_sent:-}" ] && [[ ${BASH_COMMAND} == "wait \"\$_RQ_CHILD\"" ]] && { __rq_sent=1; kill -HUP $$; kill -TERM $$; }' DEBUG
+# shellcheck disable=SC1090 # the bridge under test, named by the caller
+source "$1" run -- sh -c 'trap "" TERM; exec sleep 6'
+EOF
+	out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- python3 -I "${S}/endhow.py" bash "${S}/prewait-hup.sh" "${B}" 2>/dev/null)"
+	assert_eq "nested: ... and of the HUP the command died of when a HUP and a TERM were pending together (returncode -1)" \
+		"returncode=-1" "${out}"
+else
+	note "NOT RUN: how the bridge ends after a forwarded signal (no python3 on PATH)"
+fi
+# A call that takes no tokens runs its command as it is: a descriptor the caller passed on (a
+# pipe-based jobserver's 7 and 8) reaches it. One that takes tokens holds the FIFO on a descriptor
+# of bash's choosing, which the command does not inherit, and leaves the caller's 7 alone.
 # shellcheck disable=SC2016 # expanded by the inner shells
 out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- bash -c '
-	"$1" run -- sh -c "echo held=\$RUNQUOTA_RUN_WIDTH; sleep 2; exit 5" & p=$!
-	sleep 0.5; kill -TERM "$p"; wait "$p"; echo "rc=$?"
-	"$1" run -- sh -c "echo again=\$RUNQUOTA_RUN_WIDTH"' sh "${B}" 2>/dev/null)"
-assert_eq "nested: after a TERM the command's status stands and its tokens are back for the next call" \
-	"held=${BUDGET} rc=5 again=${BUDGET}" "$(printf '%s' "${out}" | tr '\n' ' ' | sed 's/ $//')"
+	exec 7</dev/null 8</dev/null
+	"$1" run --width 1 -- sh -c "[ -e /proc/self/fd/7 ] && [ -e /proc/self/fd/8 ] && echo kept || echo closed"
+	"$1" run -- sh -c "echo w=\$RUNQUOTA_RUN_WIDTH; [ -e /proc/self/fd/7 ] && echo kept7 || echo closed7; ls /proc/self/fd | wc -l"
+	sh -c "ls /proc/self/fd | wc -l"
+	' sh "${B}" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+if [ -d /proc/self/fd ]; then
+	# The last number is the same `ls` run directly in the same place: the command sees no
+	# descriptor more than that (a leaked FIFO would be one more).
+	base="${out##* }"
+	assert_eq "nested: fds 7 and 8 of the caller reach the command; the token FIFO does not" \
+		"kept w=${BUDGET} kept7 ${base} ${base}" "${out}"
+else
+	note "NOT RUN: descriptor inheritance (no /proc)"
+fi
+# A jobserver client (make) under a nested run takes the tokens itself: the bridge holds none, so
+# the make below gets the whole budget (its own slot plus BUDGET-1 tokens) for its parallel jobs.
+# make has no -j of its own: it follows the jobserver in MAKEFLAGS (a bare -j would run unbounded
+# and pass whoever held the tokens). A bridge that held the tokens itself left make a peak of 1.
+# And RUNQUOTA_RUN_WIDTH stays the outer width in make's recipes, so a bridge call under that make
+# is sized as without this one (a bridge that set it to 1 for make sized every such call at 1).
+if [ "${make_reads_fifo}" = 1 ]; then
+	mkdir -p "${S}/mkc"
+	# Each of BUDGET+2 jobs records itself and holds its slot for a second; the peak is counted.
+	cat >"${S}/mkc/Makefile" <<'MK'
+J := $(shell seq 1 $(N))
+all: $(J)
+$(J):
+	@echo start >>"$(LOG)"; sleep 1; echo end >>"$(LOG)"
+MK
+	: >"${S}/mkc/log"
+	out="$(timeout 60 runquota jobserver --width "${BUDGET}" -- "${B}" run -- make -s -C "${S}/mkc" N=$((BUDGET + 2)) LOG="${S}/mkc/log" 2>&1)"
+	rc=$?
+	# make ran BUDGET jobs at once: it had every slot, and no more.
+	peak="$(awk '/start/{c++; if (c>m) m=c} /end/{c--} END{print m+0}' "${S}/mkc/log")"
+	assert_eq "nested: run of make leaves the tokens to make, which runs the budget's width" "0 ${BUDGET}" "${rc} ${peak}"
+	# shellcheck disable=SC2016 # expanded by make and its recipe's shell
+	out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- "${B}" run -- make -s -f /dev/null \
+		--eval 'all: ; @echo w=$$RUNQUOTA_RUN_WIDTH' 2>/dev/null)"
+	assert_eq "nested: ... and its recipes see the outer width in RUNQUOTA_RUN_WIDTH" "w=${BUDGET}" "${out}"
+else
+	note "NOT RUN: a nested run of a jobserver client (no GNU make >= 4.4 on PATH)"
+fi
 # A `make -jN` between the lease and the call serves its own slots: the call takes none of them.
 # shellcheck disable=SC2016 # expanded by the inner shell
 out="$(timeout 30 runquota jobserver --width "${BUDGET}" -- env MAKEFLAGS="-j8 --jobserver-auth=fifo:/tmp/other" \
