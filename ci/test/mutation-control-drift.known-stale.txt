@@ -865,7 +865,6 @@ src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/gpui/c
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/gpui/chrome.nim	0587764dba7f18066eeb0ff826504824bdad1db9b8e8ae07c3054fa3c7d90be8	5c87e8aabacc4622af77524b91633d103f4ae9b405f47db180c19ddfc3c4c059
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/chrome.nim	0587764dba7f18066eeb0ff826504824bdad1db9b8e8ae07c3054fa3c7d90be8	5c87e8aabacc4622af77524b91633d103f4ae9b405f47db180c19ddfc3c4c059
 
-src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_ct_lens_plugins.nim	a16375b9ebe2fddeb85b57f1a294c46ab567dbe1e287420eafda35a7217fb34a	e743d5fd9da474ad8f3cc438a2d66b32496b8146780119b4e95ebf57c32f748c
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_real_plat45_layout.nim	ea631ea326494ce7c9056ea2ac8c50ccdf84d1773fc25c3f6f403ed8eb6c8742	821b42d55146f6db4009a137a5f47a8728e260a6aef6c29a5008c8b932b689ea
 src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/ui/constraints.nim	bbff22ea4878b2f2a0b7ced2f0d39cbe5578ea58fb40b7f8db924bc55d765dc3	6c0cb6e27f5a61c6cd774dffb74d46a6d715a763460d5b5768d26e7a05f3d4a9
 # a1b577e92 (test(ui): a pane keeps following its ViewModel after a re-render) moved
@@ -960,7 +959,6 @@ src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui/b
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	a61d87c74a222b2ee626aa2e190a4f71781ea8dc0b0a313ddd630666688fb40a	4516fe52ccf711406ea86973ed275fd6b6dcc248a88d88c7a447212c4d7613b4
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/app/runtime.nim	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/main.nim	918a8651174471ad5dcd9a1066e690b1bd0683174a99954937da570441bc5f67	89efdea164a470cbe3d116eebe294684bd0fb2638f882868f2432a5dc42c8747
-src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/tui/app/runtime.nim	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0
 src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_state_view.nim	3e217945a60f6b1572aca36dacf9d24c1d0cacc2b903b7903901eeffc8e6e2d3	28585a8d9f882dd4fdb6dc4c1eb72110400973a373b1e0869aff4fae77b7c067
 # process_link.nim refuses a -d:ctWeb build (renderer-host-reach-budget.sh counts its three Node
 # requires as webexcluded): a guard before the imports; no code the plat81 arms aim at moved.
