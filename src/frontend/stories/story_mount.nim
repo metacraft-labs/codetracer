@@ -175,6 +175,8 @@ proc mountPanelStory*[R, N](r: R; container: N; surface, fixture: string;
   case surface
   of "event-log":
     panelStory(r, container, createEventLogVM):
+      # Set directly: no event log request marks the log loading while it
+      # waits, so a request held unanswered would not show the mark.
       if fixture == "loading": vm.loadingState.val = lsLoading
       else: vm.applyEventLog()
     do: renderEventLogPanel[R, N](r, vm)

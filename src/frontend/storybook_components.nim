@@ -230,6 +230,8 @@ proc mountEventLog(container: isonim_dom.Element; fixture: string): DisposeProc 
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEventLogVM(store)
     if fixture == "loading":
+      # Set directly: no event log request marks the log loading while it
+      # waits, so a request held unanswered would not show the mark.
       vm.loadingState.val = lsLoading
     else:
       vm.applyEventLog()

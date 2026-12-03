@@ -596,6 +596,10 @@ proc storyEventLine*(index: int; text: string): int =
     13
 
 proc storyEventRows*(): seq[EventLogRow] =
+  ## The event log rows of the story program, as the store holds them once
+  ## the stand-in backend's `ct/event-load` answer is decoded
+  ## (`storyEventLoad`): the program's prints, each a recorded write to
+  ## stdout, numbered from 0.
   result = @[]
   for index, text in noirTerminalTranscript:
     let rrTicks =
@@ -603,13 +607,69 @@ proc storyEventRows*(): seq[EventLogRow] =
       else: uint64(40 + index * 6)
     result.add EventLogRow(
       eventId: rrTicks,
-      kind: "",
+      eventIndex: index,
+      kind: "stdout",
+      stdout: true,
       line: storyEventLine(index, text),
-      value: "stdout: " & text)
+      value: text)
+
+proc eventLoadEntry(row: EventLogRow): JsonNode =
+  ## `row` as one `events[]` entry of a `ct/event-load` answer: the fields
+  ## the store's decoder (`replay_data_store.eventLogRowFromJson`) turns back
+  ## into this row.
+  # A row the answer cannot express would decode as a different row, and the
+  # story would show something its fixture does not say.
+  let label = eventKindLabel(row.kindId, row.stdout, "")
+  if row.eventId == 0'u64 or row.noPosition or
+      (row.kind != label and row.kind in ["stdout", "event", ""]):
+    raise newException(ValueError,
+      "an event load answer cannot carry the story row " & $row.eventIndex)
+  result = %*{
+    "kind": row.kindId, "stdout": row.stdout, "content": row.value,
+    "highLevelPath": row.file, "highLevelLine": row.line,
+    "directLocationRRTicks": row.rrTicks.int64,
+    "rrEventId": row.eventId.int64, "eventIndex": row.eventIndex,
+    "maxRRTicks": row.maxRRTicks.int64,
+    "sourceGeneration": row.sourceGeneration,
+    "sourceDigest": row.sourceDigest}
+  if row.kind != label:
+    result["semanticKind"] = %row.kind
+
+proc storyEventLoad*(): JsonNode =
+  ## The stand-in backend's answer to the event log story's `ct/event-load`
+  ## request: every row of `storyEventRows`, the whole log. The store decodes
+  ## it with its own decoder (`applyEventLogResponse`), as it decodes an
+  ## engine's answer.
+  let rows = storyEventRows()
+  var events = newJArray()
+  for row in rows:
+    events.add eventLoadEntry(row)
+  %*{"success": true, "body": {"events": events, "total": rows.len}}
+
+proc storyEventLoadArgs*(vm: EventLogVM): JsonNode =
+  ## The story's `ct/event-load` request: the whole log from its first row,
+  ## in the order the pane shows (`EventLogVM.order`), with no search, in the
+  ## shape the pane's own window request has.
+  let order = vm.order
+  %*{"start": 0, "count": storyEventRows().len,
+     "sortAscending": order.ascending, "sortKey": $order.column}
 
 proc applyEventLog*(vm: EventLogVM) =
-  vm.eventRows.val = storyEventRows()
-  vm.totalEventCount.val = vm.eventRows.val.len
+  ## The event log story's rows, ASKED OF THE STAND-IN BACKEND: the story
+  ## requests the log and the store decodes the canned answer with its own
+  ## decoder, so the pane shows what the store makes of an engine's answer.
+  ## The pane asks for its rows only once a host measures it, which no story
+  ## host does, so the story asks for the whole log itself. Needs the store
+  ## `makeStore` built (its backend is `lastStoryMock`).
+  let store = vm.store
+  lastStoryMock.expect("ct/event-load", storyEventLoad())
+  let future = store.backend.send("ct/event-load", storyEventLoadArgs(vm))
+  onComplete(future,
+    proc(response: JsonNode) =
+      store.applyEventLogResponse(response, 0),
+    proc(message: string) =
+      discard)
+  drainPlatformCallbacks()
   vm.selectRow(some(0))
 
 proc applyCalltrace*(vm: CalltraceVM) =
