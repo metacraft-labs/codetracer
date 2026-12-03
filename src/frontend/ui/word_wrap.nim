@@ -22,6 +22,7 @@ import std/[jsffi, tables]
 import ../types
 import ../lib/[jslib, electron_presence, logging]
 import ../viewmodel/viewmodels/word_wrap_setting
+import ../viewmodel/viewmodels/editor_settings
 
 export word_wrap_setting
 
@@ -127,6 +128,12 @@ proc settingOfConfig*(config: Config): tuple[setting: WordWrapSetting;
     var wordJs: cstring
     {.emit: [wordJs, " = String(", v, ");"].}
     applyEntry(result.setting, key, $wordJs, result.problems)
+
+proc desktopEditorSettings*(data: Data): EditorSettings =
+  ## The desktop's editor settings (`viewmodels/editor_settings`): the
+  ## defaults with the loaded configuration's `editor:` block over them.
+  result = defaultEditorSettings()
+  result.wordWrap = settingOfConfig(if data.isNil: nil else: data.config).setting
 
 proc restoreText(data: Data; text: string; source: string) =
   let decoded = decodeWordWrapState(text)

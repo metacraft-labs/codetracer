@@ -280,7 +280,12 @@ const
     "default_dark_theme_electron",
     "default_dark_theme_extension",
     "loader",
-    "subwindow"
+    "subwindow",
+    # The editor pane's rules alone (`editor_pane.styl`), for the zgui window,
+    # whose own chrome would be restyled by the whole bundle. Removed when the
+    # zgui window's chrome becomes the desktop's.
+    "editor_pane_dark_theme",
+    "editor_pane_white_theme"
   ]
 
 when defined(windows):

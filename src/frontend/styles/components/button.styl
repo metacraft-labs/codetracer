@@ -95,27 +95,32 @@ BUTTON_TRANSITION = background-color BUTTON_TRANSITION_TIMING, color BUTTON_TRAN
 // the element's text colour, so it follows the theme and the hover colour —
 // the way the session tabs' chevron is drawn (D-33).  For an empty element of
 // its own: the mask covers the whole box.
-ICON_CHEVRON_DOWN = url('../../public/resources/shared/build_chevron_down.svg')
-ICON_OPEN_DIFF = url('../../public/resources/shared/vc-open-diff.svg')
+//
+// Inlined with `embedurl(...)` (data:image/svg+xml;base64,...) rather than
+// external `url(...)`: Chromium fetches CSS `mask-image: url(...)` in CORS mode,
+// which fails on Electron's opaque `file://` origin and rendered the Files tree
+// folder/file/twisty icons and loop slider chevrons completely blank.
+ICON_CHEVRON_DOWN = embedurl('../../../public/resources/shared/build_chevron_down.svg')
+ICON_OPEN_DIFF = embedurl('../../../public/resources/shared/vc-open-diff.svg')
 // D-38: these replace the `ct-images-*` pictures that only the dark theme
 // defined, so the light theme drew nothing.  Names are the Figma variants.
-ICON_STOP = url('../../public/resources/shared/build_stop.svg') // icons-lg=stop
-ICON_REC_AND_REPLAY = url('../../public/resources/shared/run_test_img.svg') // nav-icons=rec-and-replay
-ICON_COPY = url('../../public/resources/shared/copy.svg') // icons-lg=copy
-ICON_CLOSE_SM = url('../../public/resources/shared/close_sm.svg') // icons-lg=close-sm
-ICON_CHEVRON_LEFT = url('../../public/resources/shared/chevron_left.svg') // icons-lg=chevron-left
-ICON_CHEVRON_RIGHT = url('../../public/resources/shared/chevron_right.svg') // icons-lg=chevron-right
-ICON_TAB_MENU = url('../../public/resources/shared/tab_menu.svg') // icons-lg=tab-menu
-ICON_FOLDER = url('../../public/resources/shared/folder.svg') // icons-lg=folder
-ICON_FILE = url('../../public/resources/shared/file.svg') // type=content-file
-ICON_PLUS_SM = url('../../public/resources/shared/plus_sm.svg') // icons-lg=plus-sm
-ICON_FOLDER_BLOCK = url('../../public/resources/shared/folder_block.svg') // type=folder-block
+ICON_STOP = embedurl('../../../public/resources/shared/build_stop.svg') // icons-lg=stop
+ICON_REC_AND_REPLAY = embedurl('../../../public/resources/shared/run_test_img.svg') // nav-icons=rec-and-replay
+ICON_COPY = embedurl('../../../public/resources/shared/copy.svg') // icons-lg=copy
+ICON_CLOSE_SM = embedurl('../../../public/resources/shared/close_sm.svg') // icons-lg=close-sm
+ICON_CHEVRON_LEFT = embedurl('../../../public/resources/shared/chevron_left.svg') // icons-lg=chevron-left
+ICON_CHEVRON_RIGHT = embedurl('../../../public/resources/shared/chevron_right.svg') // icons-lg=chevron-right
+ICON_TAB_MENU = embedurl('../../../public/resources/shared/tab_menu.svg') // icons-lg=tab-menu
+ICON_FOLDER = embedurl('../../../public/resources/shared/folder.svg') // icons-lg=folder
+ICON_FILE = embedurl('../../../public/resources/shared/file.svg') // type=content-file
+ICON_PLUS_SM = embedurl('../../../public/resources/shared/plus_sm.svg') // icons-lg=plus-sm
+ICON_FOLDER_BLOCK = embedurl('../../../public/resources/shared/folder_block.svg') // type=folder-block
 // alert-icons, size=lg (20px).  Painted in the status icon tokens, which the
 // light theme re-maps, so one file serves both themes.
-ICON_ALERT_INFO = url('../../public/resources/notifications/alert_info_lg.svg')
-ICON_ALERT_WARNING = url('../../public/resources/notifications/alert_warning_lg.svg')
-ICON_ALERT_ERROR = url('../../public/resources/notifications/alert_error_lg.svg')
-ICON_ALERT_SUCCESS = url('../../public/resources/notifications/alert_success_lg.svg')
+ICON_ALERT_INFO = embedurl('../../../public/resources/notifications/alert_info_lg.svg')
+ICON_ALERT_WARNING = embedurl('../../../public/resources/notifications/alert_warning_lg.svg')
+ICON_ALERT_ERROR = embedurl('../../../public/resources/notifications/alert_error_lg.svg')
+ICON_ALERT_SUCCESS = embedurl('../../../public/resources/notifications/alert_success_lg.svg')
 
 // The same, for a button that also holds a tooltip or text: the icon is a
 // `::before`, and the old background picture is switched off.  `h` defaults to
@@ -345,6 +350,7 @@ button
   background-size: auto 1em !important
   background-repeat: no-repeat
   border-radius: calc(max(0rem, 0.375em - 0.125rem)) !important
+  padding: 0
   // `button` is already `display: inline-flex`; these two centre an inline
   // SVG mark the way `background-position: center` centred the images that
   // some of these buttons still use.
@@ -492,21 +498,42 @@ button
   // The same × as the strip tabs and the tab list (D-01).
   button-icon(ICON_CLOSE_SM)
 
-#backward-loop
-  button-icon(ICON_CHEVRON_LEFT)
-  z-index: 10
-  height: 1.3em !important
-  width: 1.3em !important
-  max-width: 1.3em !important
-  max-height: 1.3em !important
-
+.flow-loop-button,
+#backward-loop,
 #forward-loop
-  button-icon(ICON_CHEVRON_RIGHT)
   z-index: 10
-  height: 1.3em !important
-  width: 1.3em !important
-  max-width: 1.3em !important
-  max-height: 1.3em !important
+  display: inline-flex !important
+  align-items: center
+  justify-content: center
+  padding: 0 !important
+  flex: 0 0 auto !important
+  height: 1.35em !important
+  width: 1.35em !important
+  min-width: 1.35em !important
+  max-width: 1.35em !important
+  max-height: 1.35em !important
+  border: 0.0625rem solid colors-ui-border-secondary !important
+  border-radius: 0.25rem !important
+  background-color: colors-ui-surface-primary-default
+  color: colors-ui-text-primary-body
+
+  &:hover:not(:disabled)
+    background-color: colors-ui-surface-primary-secondary-hover
+    border-color: colors-ui-border-primary-hover !important
+    color: colors-ui-text-primary-body
+
+  &:disabled
+    color: colors-ui-text-primary-disabled !important
+    border-color: colors-ui-border-disabled !important
+    opacity: 0.45
+
+#backward-loop,
+.flow-loop-button.backward
+  button-icon(ICON_CHEVRON_LEFT, 0.9em)
+
+#forward-loop,
+.flow-loop-button.forward
+  button-icon(ICON_CHEVRON_RIGHT, 0.9em)
 
 // The counterexample's loop iteration arrows: "‹ ›" typed as text in an
 // unstyled button until D-41.

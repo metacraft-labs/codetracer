@@ -342,9 +342,9 @@ suite "PLAT-49 part B: the GPUI window's event log columns":
       if t.attr("data-view-id") == "eventLog":
         for th in t{"children"}[0]{"children"}.getElems:
           headers.add th.textOf
-    # The kind column is the desktop's untitled icon column (its header
-    # cell is drawn, empty — `leaves.renderEventLog`).
-    ck headers == @["tick", "#", "", "output"]
+    # The kind column's header reads "kind", as the desktop's does since
+    # issue #885 (`leaves.renderEventLog`); its cells stay empty.
+    ck headers == @["tick", "#", "kind", "output"]
     var rowTexts: seq[string] = @[]
     for t in plan.nodesWith("data-view-kind"):
       if t.attr("data-view-id") == "eventLog":

@@ -478,7 +478,7 @@
       flake = false;
     };
     nim-shm-gset = {
-      url = "github:metacraft-labs/nim-shm-gset/803a4faa23f985ad9697437603436f2f784072be";
+      url = "github:metacraft-labs/nim-shm-gset/fbb5cf93abbb4f51fc10d9f1d5f67fd3c02bddf7";
       flake = false;
     };
 

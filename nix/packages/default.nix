@@ -2016,6 +2016,9 @@
               src/frontend/styles/default_dark_theme.css
             node $stylus src/frontend/styles/loader.styl
             node $stylus src/frontend/styles/subwindow.styl
+            # The editor pane's rules alone, for the zgui window (`editor_pane.styl`).
+            node $stylus src/frontend/styles/editor_pane_dark_theme.styl
+            node $stylus src/frontend/styles/editor_pane_white_theme.styl
 
             # The stylesheet guards' stamp (src/tests/gui/lib/built-theme-css.cjs):
             # a store path's mtime is the epoch, so the guards judge this CSS by

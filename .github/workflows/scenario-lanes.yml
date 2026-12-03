@@ -146,13 +146,13 @@ jobs:
             # rule: .github/actions/setup-db-backend-siblings/action.yml.
             codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
             codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
-            codetracer-native-recorder=2a1a1c4e4e796008c077d90b79773f79258dcf5c
+            codetracer-native-recorder=d53a6c7c0e3b9fc8d9c3dde73738b6c6fec1eedd
             # codetracer-native-backend and codetracer-visual-replay BY COMMIT as well: both are
             # `/agents` inputs in flake.nix (7ab073a22), so `=dev` cloned a different tree than the
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
-            codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
-            codetracer-native-backend=7411b00bc0dff57b359e60bce9d71e03df83d815
+            codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
+            codetracer-native-backend=f77457eb1817368829f8750dd46500dadfda5ad2
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their
@@ -242,7 +242,7 @@ jobs:
           # checkout, so all are cloned). Nothing else is
           # provisioned for the lanes: ct comes from ct-build and the native
           # tools from visual-replay-tools (below).
-          test-siblings: DemoVideoScript,DemoVideoScript-Playwright,codetracer-solana-recorder,codetracer-polkavm-recorder,codetracer-evm-recorder,codetracer-cairo-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-cardano-recorder,codetracer-flow-recorder,codetracer-move-recorder,codetracer-fuel-recorder,codetracer-ton-recorder
+          test-siblings: DemoVideoScript,DemoVideoScript-Playwright,codetracer-solana-recorder,codetracer-polkavm-recorder,codetracer-evm-recorder,codetracer-cairo-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-cardano-recorder,codetracer-flow-recorder,codetracer-move-recorder,codetracer-fuel-recorder,codetracer-ton-recorder,codetracer-circom-recorder
 
       - name: Restore ct and replay-server from the ct-build job
         # build-once's tree (src/build-debug-repro), where the lane's stages and
@@ -463,7 +463,7 @@ jobs:
 
       - name: Upload the failed scenario runs
         if: ${{ failure() && steps.lane.outcome == 'failure' }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b9652f14e7f7d645e72cfbc8995f36bf1cee429d
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@9d6abfa878da9c4e8adaad45c599fc9dd7012883
         with:
           build-dir: build
           name: scenario-runs-${{ matrix.leg }}

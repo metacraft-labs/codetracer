@@ -106,6 +106,8 @@ import ./text_store
 import ./transaction
 import ./word_classifier
 import ./wrap
+import ./brackets
+import ./folding
 
 export editor_state, selection, selection_ops, word_classifier, wrap
 
@@ -449,40 +451,6 @@ proc paragraphBackward(env: OpEnv; pos: int): int =
     dec line
   if line <= 0: 0 else: env.lineStartOf(line - 1)
 
-const
-  OpenBrackets = "([{<"
-  CloseBrackets = ")]}>"
-
-func partnerOf(c: char): char =
-  let i = OpenBrackets.find(c)
-  if i >= 0: return CloseBrackets[i]
-  let j = CloseBrackets.find(c)
-  if j >= 0: return OpenBrackets[j]
-  '\0'
-
-proc matchForward(doc: string; start: int; open, close: char): int =
-  ## The offset of the `close` matching the `open` at `start`, or -1.
-  var depth = 0
-  var i = start
-  while i < doc.len:
-    if doc[i] == open: inc depth
-    elif doc[i] == close:
-      dec depth
-      if depth == 0: return i
-    inc i
-  -1
-
-proc matchBackward(doc: string; start: int; open, close: char): int =
-  var depth = 0
-  var i = start
-  while i >= 0:
-    if doc[i] == close: inc depth
-    elif doc[i] == open:
-      dec depth
-      if depth == 0: return i
-    dec i
-  -1
-
 proc enclosingPair(doc: string; pos: int; open, close: char): (int, int) =
   ## The innermost `open … close` pair containing `pos`, or `(-1, -1)`.
   ##
@@ -770,7 +738,18 @@ proc derivedPosOf*(text: SharedText; offset: int; pos: var TextPos): bool =
   ## operation on that document): O(log n) instead of a scan from the
   ## document's start. False when the memo is of another document; the
   ## caller then answers from the text.
-  if lastDerived.isNil or lastDerived.text != text: return false
+  if lastDerived.isNil: return false
+  if lastDerived.text != text:
+    # An edit derives from the document it READ, so right after an edit the
+    # memo is of the previous handle and the commit hint names this one.
+    # Move the memo across that one edit (O(edit)) rather than answering
+    # from a scan of the whole text: a front end reads the caret after
+    # every keystroke, and the scan cost 6 ms a read at 100,000 lines.
+    if not lastCommit.isNil and lastDerived.text == lastCommit.before and
+       text == lastCommit.after:
+      lastDerived = incrementalDerivation(lastDerived, text, hint = lastCommit)
+    else:
+      return false
   pos = lastDerived.ctx.store.posOf(offset)
   true
 
@@ -992,18 +971,16 @@ proc mLineNumber(env: OpEnv; st: EditorState; r: SelectionRange;
 
 proc mMatchingBracket(env: OpEnv; st: EditorState; r: SelectionRange;
                       args: OpArgs): MotionLanding =
+  ## Vim's `%`: the first bracket at or after the caret on its line, and its
+  ## partner (`brackets.nim`, the scan the matching-bracket highlight uses).
   let doc = env.ctx.doc
-  var i = r.head
-  while i < doc.len and doc[i] notin {'(', ')', '[', ']', '{', '}', '<', '>'}:
-    if doc[i] == '\n': break
-    inc i
-  if i >= doc.len or doc[i] notin {'(', ')', '[', ']', '{', '}', '<', '>'}:
+  let i = firstBracketOnLineFrom(doc, r.head, MotionBracketPairs)
+  if i < 0:
     return refusedLanding(r, rrNoMatch)
-  let c = doc[i]
-  let p = partnerOf(c)
-  let j = if c in {'(', '[', '{', '<'}: matchForward(doc, i, c, p)
-          else: matchBackward(doc, i, p, c)
-  if j < 0: refusedLanding(r, rrNoMatch) else: landing(j)
+  let pair = pairFrom(doc, i, MotionBracketPairs)
+  if not pair.found: refusedLanding(r, rrNoMatch)
+  elif pair.a == i: landing(pair.b)
+  else: landing(pair.a)
 
 proc mSyntaxLeft(env: OpEnv; st: EditorState; r: SelectionRange;
                  args: OpArgs): MotionLanding =
@@ -2177,17 +2154,16 @@ proc cUnfold(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
 proc cToggleFold(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, foldOp(env, st, none(bool)))
 
+proc indentScopesOf(env: OpEnv): IndentScopes =
+  var lines = newSeq[string](env.ctx.store.lineCount)
+  for i in 0 ..< lines.len: lines[i] = env.lineTextOf(i)
+  indentScopesOf(lines, env.settings.policy)
+
 proc foldableLines(env: OpEnv): seq[int] =
-  ## A line is foldable when the next line is indented further — which is the
-  ## same indentation-only rule `indent-block` uses, so folding and the
-  ## indent object cannot disagree about where a block is.
-  result = @[]
-  for line in 0 ..< env.ctx.store.lineCount - 1:
-    let a = env.lineTextOf(line)
-    let b = env.lineTextOf(line + 1)
-    if not isBlankLine(a) and not isBlankLine(b) and
-       indentWidthOf(b) > indentWidthOf(a):
-      result.add line
+  ## The lines that open an indentation scope (`folding.nim`): the rule every
+  ## front end draws its fold controls from, so `fold-all` folds exactly the
+  ## lines that show a chevron.
+  foldableLines(indentScopesOf(env))
 
 proc cFoldAll(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   var after = st
@@ -2660,17 +2636,12 @@ proc cToggleBlockComment(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
 proc foldBlockLines(env: OpEnv; st: EditorState): seq[int] =
   ## The foldable lines of the caret's indentation block: the caret's own
   ## foldable line and every foldable line nested under it.
-  let foldable = foldableLines(env)
+  let scopes = indentScopesOf(env)
   let line = env.lineOf(st.selection.mainRange.head)
-  if line notin foldable: return @[]
-  let base = indentWidthOf(env.lineTextOf(line))
+  if not scopes.opensScope(line): return @[]
   result = @[line]
-  var l = line + 1
-  while l < env.ctx.store.lineCount:
-    let t = env.lineTextOf(l)
-    if not isBlankLine(t) and indentWidthOf(t) <= base: break
-    if l in foldable: result.add l
-    inc l
+  for l in line + 1 .. scopes.scopeEnd(line):
+    if scopes.opensScope(l): result.add l
 
 proc cFoldRecursively(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   var after = st

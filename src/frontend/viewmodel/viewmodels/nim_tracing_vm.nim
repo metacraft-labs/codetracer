@@ -65,6 +65,13 @@ type
     ntpDone = "done"
     ntpFailed = "failed"
 
+  NimTraceOpenTarget* = enum
+    ## Where a same-workspace Nim compile-time trace opens in front-ends
+    ## supporting workspace sub-tabs (Multi-Window-Tab-Management.md §
+    ## "Same-workspace trace sub-tabs and calm in-place loading").
+    ntotSubTab = "sub-tab"
+    ntotNewTab = "new-tab"
+
   NimTraceFailure* = enum
     ntfNone = "none"
     ntfNoLanguageServer = "no-language-server"
@@ -419,11 +426,90 @@ func nimsuggestAnswered*(output: string): bool =
   false
 
 func nimTracePlacement*(): TraceOpenPolicy =
-  ## A trace of compile-time code opens in a NEW session tab — the default
-  ## of "Which tab a replay opens in", without the setting's alternative:
-  ## nothing about the session in the current tab is a previous run of the
+  ## A trace of compile-time code opens beside the current recording — native
+  ## callers using `TraceOpenPolicy` keep `topNewTab`, while front-ends with
+  ## workspace sub-tabs open it as a same-workspace sub-tab
+  ## (`nimTraceOpenTarget`). The user is almost always debugging the
   ## same trace, so replacing it would only lose it.
   topNewTab
+
+func nimTraceOpenTarget*(): NimTraceOpenTarget =
+  ## Same-workspace Nim compile-time traces open as numbered sub-tabs inside
+  ## the current workspace session tab rather than spawning a separate
+  ## top-level tab (Multi-Window-Tab-Management.md §"Same-workspace trace
+  ## sub-tabs and calm in-place loading").
+  ntotSubTab
+
+func nimTraceSubTabKind*(action: NimTraceAction): string =
+  $action
+
+func extractMacroName(lineText: string): string =
+  ## Pull a short, readable macro call identifier from `lineText` for the
+  ## sub-tab's label/tooltip (e.g. `defOpcodes:` -> `defOpcodes`,
+  ## `let x = myMacro(a)` -> `myMacro`). Returns "" when none is clear.
+  let code = codeOf(lineText)
+  if code.len == 0:
+    return ""
+  let fw = firstWord(code)
+  if fw.len > 0 and fw notin RoutineKeywords and fw notin OtherTopLevel and
+     fw notin ["const", "static", "discard", "echo", "return", "yield", "raise"]:
+    return fw
+  # Look for `name(` or `name:` after `=` or `discard` / `let` / `var`.
+  let eq = code.find('=')
+  let tail = if eq >= 0: code[eq + 1 .. ^1].strip else: code
+  let paren = tail.find('(')
+  if paren > 0:
+    var i = paren - 1
+    while i >= 0 and (tail[i].isAlphaNumeric or tail[i] == '_'):
+      dec i
+    let cand = tail[i + 1 ..< paren]
+    if cand.len > 0 and cand[0].isAlphaAscii:
+      return cand
+  ""
+
+func extractConstName(lineText: string): string =
+  ## Pull the constant identifier from `const squares = ...` or `cubes = ...`.
+  var code = codeOf(lineText)
+  if code.len == 0:
+    return ""
+  if opensConst(code):
+    code = code[min(code.len, 5) .. ^1].strip
+  let fw = firstWord(code)
+  if fw.len > 0 and fw[0].isAlphaAscii: fw else: ""
+
+func nimTraceSubTabLabel*(action: NimTraceAction; lines: openArray[string];
+                          line: int; path = ""): string =
+  ## Human-readable label for a compile-time trace sub-tab tooltip/accessible
+  ## name (e.g. `"Macro: defOpcodes"`, `"Static block"`, `"Const: squares"`).
+  let lineText =
+    if line >= 1 and line <= lines.len: lines[line - 1]
+    else: ""
+  case action
+  of ntaMacro:
+    let name = extractMacroName(lineText)
+    if name.len > 0: "Macro: " & name else: "Macro trace"
+  of ntaStaticBlock:
+    if line > 0: "Static block (line " & $line & ")"
+    else: "Static block"
+  of ntaConstant:
+    let name = extractConstName(lineText)
+    if name.len > 0: "Const: " & name else: "Constant"
+  of ntaEval:
+    let fname = extractFilenameOf(path)
+    if fname.len > 0: "Eval: " & fname else: "NimScript eval"
+
+func nimTraceSubTabTooltip*(label, state: string; detail = ""): string =
+  ## Sub-tab pill tooltip combining label and current load state.
+  let base = if label.len > 0: label else: "Trace"
+  case state
+  of "loading":
+    base & " \xE2\x80\x94 loading\xE2\x80\xA6"
+  of "failed":
+    base & " \xE2\x80\x94 failed" &
+      (if detail.len > 0: ": " & detail else: "") &
+      " (click to dismiss)"
+  else:
+    base
 
 func traceOpenRequestOf*(tracePath: string): TraceOpenRequest =
   TraceOpenRequest(tracePath: tracePath, policy: nimTracePlacement())

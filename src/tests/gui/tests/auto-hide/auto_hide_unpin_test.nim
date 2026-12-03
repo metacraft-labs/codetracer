@@ -321,11 +321,26 @@ when defined(js):
 
   var observed: UnpinObservation
 
+  proc newStubElement(): JsObject {.importjs: """
+  (function () {
+    var attrs = {};
+    return {
+      __ctTestStubElement: true,
+      getAttribute: function (name) {
+        return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+      },
+      setAttribute: function (name, value) { attrs[name] = String(value); }
+    };
+  })()""".}
+
   proc stubLiveElement(): Element =
     ## `layout.nim`'s reparenting branch requires `panel.liveElement` to be
-    ## non-nil.  An opaque object is enough: nothing here touches its children
-    ## (the DOM move is the part this suite does not cover).
-    cast[Element](js{"__ctTestStubElement": true})
+    ## non-nil. Nothing here touches its children (the DOM move is the part
+    ## this suite does not cover), but since 702190afb the auto-hide state
+    ## names a pane's kind on its element (`markAutoHidePaneScope`, through
+    ## `getAttribute` / `setAttribute`), so the stand-in carries attributes
+    ## as an element does.
+    cast[Element](newStubElement())
 
   proc genericUiComponentStandIn(state: JsObject) =
     ## The two decisions `layout.nim:1866-1900` makes, and no others.

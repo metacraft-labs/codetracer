@@ -82,9 +82,10 @@ from ../viewmodel/viewmodels/generated_code_vm import
 
 from ../viewmodel/viewmodels/low_level_code_vm import LowLevelCodeVM,
   showGeneratedListing, clearInstructions, setActiveOffset, markStopCLine,
-  llkGeneratedC
+  setDemangleNimIdentifiers, llkGeneratedC
 from ../viewmodel/store/types import StopLocation
 from ../viewmodel/viewmodels/nim_c_producer import isGeneratedNimC
+from ./editor_chrome import demangleNimIdentifiersOfConfig
 
 proc revealRowNow(): bool {.importjs: """
   (function() {
@@ -362,6 +363,9 @@ proc showRecordedGeneratedC(data: Data; t: GeneratedCodeTarget; path: string;
     if isGeneratedNimC(p) and p.extractFilename notin names:
       files.add p
   let trace = data.trace
+  if not session.lowLevelCodeVM.isNil:
+    session.lowLevelCodeVM.setDemangleNimIdentifiers(
+      demangleNimIdentifiersOfConfig(if data.isNil: nil else: data.config))
   followStopWithGeneratedC(data, session.store, session.lowLevelCodeVM)
   let refused = presenter.showGeneratedCode(generatedCodeVMInstance,
     session.lowLevelCodeVM, t.id, path, line, session.store.stop.val, files,
@@ -470,6 +474,9 @@ proc onNimCListingCompiled*(sender: js; response: JsObject) =
   var cFiles: seq[string] = @[]
   for f in response[cstring"cFiles"].to(seq[cstring]):
     cFiles.add $f
+  if not pane.isNil:
+    pane.setDemangleNimIdentifiers(
+      demangleNimIdentifiersOfConfig(if data.isNil: nil else: data.config))
   let refused = presenter.showGeneratedCode(generatedCodeVMInstance, pane,
     t.id, pending.path, pending.line, StopLocation(), cFiles,
     proc(p: string; done: proc(r: presenter.RecordedText)) =

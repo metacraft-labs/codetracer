@@ -166,6 +166,32 @@ proc waitStatus(sess: var TuiTestSession; needle: string;
   raise newException(AssertionFailedError,
     "status never said '" & needle & "': " & result)
 
+proc snapWhen(sess: var TuiTestSession; settled: proc(s: Snapshot): bool;
+              timeoutMs = 15000): Snapshot =
+  ## THE BARRIER FOR A REPORT'S EFFECT: the first frame for which `settled`
+  ## holds, or the last frame read when the deadline passes (the check after
+  ## it then fails on what the terminal showed). A fixed sleep before the read
+  ## raced the product's next frame on a loaded host: the plat51 harness's
+  ## control run read a mid-drag divider, a guide and two drop decisions
+  ## before they were drawn.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  result = sess.snap()
+  while getMonoTime() < deadline and not settled(result):
+    sleep(40)
+    result = sess.snap()
+
+proc decisionOf(status: string): string
+
+proc decisionWhen(sess: var TuiTestSession; want: string;
+                  timeoutMs = 15000): string =
+  ## The drop decision the status line names once it is `want`, or the last
+  ## one it named when the deadline passes.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  result = sess.status().decisionOf()
+  while getMonoTime() < deadline and result != want:
+    sleep(40)
+    result = sess.status().decisionOf()
+
 proc report(sess: var TuiTestSession; code, x, y: int; release = false) =
   ## An SGR report at 1-based `(x, y)` — cells, or pixels under 1016.
   sess.send("\x1b[<" & $code & ";" & $x & ";" & $y &
@@ -290,8 +316,8 @@ suite "PLAT-51 part B on a real terminal: the focus highlight":
     # Off at runtime: no cell on the focus colour.
     sess.send(":set focus-highlight off\r")
     discard sess.waitStatus("focus-highlight")
-    sleep(300)
-    ck sess.snap().focusCells().len == 0
+    ck sess.snapWhen(proc(s: Snapshot): bool = s.focusCells().len == 0)
+      .focusCells().len == 0
     sess.quit()
     # REMEMBERED: the preference beside the remembered layout, and a restart
     # reads it.
@@ -364,8 +390,10 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     sess.cellReport(0, row, d)
     for dc in [2, 4, 6, 8]:
       sess.cellReport(32, row, d + dc)
-    sleep(400)
-    let mid = sess.snap()
+    let mid = sess.snapWhen(proc(s: Snapshot): bool =
+      let cols = s.dividerCols(row)
+      d notin cols and (d + 8 in cols or d + 7 in cols or d + 9 in cols) and
+      s.text(1).cellFind(EditorTabText) > srcAt)
     let midDivs = mid.dividerCols(row)
     checkpoint("dividers before " & $divs & ", mid-drag " & $midDivs)
     # THE DIVIDER HAS MOVED BEFORE THE RELEASE, and the pane right of it
@@ -384,8 +412,8 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     # One undo: the divider is back.
     sess.send(":undo-layout\r")
     discard sess.waitStatus("layout undone")
-    sleep(300)
-    ck sess.snap().dividerCols(row) == divs
+    ck sess.snapWhen(proc(s: Snapshot): bool = s.dividerCols(row) == divs)
+      .dividerCols(row) == divs
     sess.quit()
 
   test "with --live-resize=off a guide is drawn and nothing moves; Esc cancels":
@@ -411,29 +439,28 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     sess.cellReport(0, row, d)
     for dc in [2, 4, 6, 8]:
       sess.cellReport(32, row, d + dc)
-    sleep(400)
-    let mid = sess.snap()
-    ck mid.dividerCols(row) == divs
     # The guide: the edge the release would make, drawn down the body near
     # the pointer's column (the glyph `binding.ResizeGuideGlyph`).
-    var guideRows = 0
-    for r in 2 ..< StatusRow - 1:
-      var drawn = false
-      for c in d + 6 .. d + 10:
-        if $mid[r][c].rune != $s0[r][c].rune or
-           mid[r][c].bgHex != s0[r][c].bgHex:
-          drawn = true
-      if drawn: inc guideRows
+    proc guideRowsOf(m: Snapshot): int =
+      for r in 2 ..< StatusRow - 1:
+        var drawn = false
+        for c in d + 6 .. d + 10:
+          if $m[r][c].rune != $s0[r][c].rune or m[r][c].bgHex != s0[r][c].bgHex:
+            drawn = true
+        if drawn: inc result
+    let mid = sess.snapWhen(proc(s: Snapshot): bool = s.guideRowsOf() >= 10)
+    ck mid.dividerCols(row) == divs
+    let guideRows = mid.guideRowsOf()
     checkpoint("guide rows: " & $guideRows)
     ck guideRows >= 10
     sess.send("\x1b")
     discard sess.waitStatus("cancelled")
-    sleep(300)
-    let after = sess.snap()
-    var changed = 0
-    for r in 1 ..< StatusRow:
-      for c in 0 ..< Cols:
-        if after[r][c].bgHex != s0[r][c].bgHex: inc changed
+    proc changedOf(m: Snapshot): int =
+      for r in 1 ..< StatusRow:
+        for c in 0 ..< Cols:
+          if m[r][c].bgHex != s0[r][c].bgHex: inc result
+    let changed = sess.snapWhen(proc(s: Snapshot): bool = s.changedOf() == 0)
+      .changedOf()
     ck changed == 0
     sess.quit()
 
@@ -521,8 +548,7 @@ suite "PLAT-51 part B on a real terminal: GoldenLayout's decisions, cells and pi
     cells.cellReport(32, vr, vc + 6)
     discard cells.waitStatus("would ")
     cells.cellReport(32, row, pick.col)
-    sleep(400)
-    let atCell = cells.status().decisionOf()
+    let atCell = cells.decisionWhen(pick.atCentre)
     checkpoint("cell report: " & cells.status())
     ck atCell == pick.atCentre
     cells.send("\x1b")
@@ -561,19 +587,18 @@ suite "PLAT-51 part B on a real terminal: GoldenLayout's decisions, cells and pi
     let y = row * PixelH + PixelH div 2 + 1
     # The pixel: decided where it is.
     px.report(32, pick.px + 1, pick.py + 1)
-    sleep(400)
+    let atPixel = px.decisionWhen(pick.atPixel)
     checkpoint("pixel report: " & px.status())
-    ck px.status().decisionOf() == pick.atPixel
+    ck atPixel == pick.atPixel
     # The same cell's centre, as a pixel: the cell report's decision.
     px.report(32, pick.col * PixelW + PixelW div 2 + 1, y)
-    sleep(400)
-    ck px.status().decisionOf() == pick.atCentre
+    ck px.decisionWhen(pick.atCentre) == pick.atCentre
     # GoldenLayout's 50 px ground band along the right edge: the whole
     # layout splits there.
     px.report(32, Cols * PixelW - 10, y)
-    sleep(400)
+    let band = px.decisionWhen("splitRoot(right)")
     checkpoint("right band: " & px.status())
-    ck px.status().decisionOf() == "splitRoot(right)"
+    ck band == "splitRoot(right)"
     px.send("\x1b")
     px.quit()
 

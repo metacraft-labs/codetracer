@@ -38,7 +38,8 @@ import std/[algorithm, strutils, tables]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[change_set, decoration, range_set,
-                            document_version]
+                            document_version, brackets, folding]
+from ../viewmodel/editor/selection import ColumnPolicy, DefaultColumnPolicy
 import ../tui/app/syntax/lexical
 import ../tui/app/syntax/token_class
 
@@ -389,57 +390,40 @@ proc decorationsByLine*(t: DecorationTable; ix: LineIndex;
 # Folding
 # ---------------------------------------------------------------------------
 
-func indentWidth(s: string): int =
-  ## Leading whitespace in columns (a tab is four), -1 for a blank line.
-  for c in s:
-    if c == ' ': inc result
-    elif c == '\t': result += 4
-    else: return
-  -1
+type
+  IndexedIndents = object
+    ## The desktop's line index as a source of indents for `editor/folding`'s
+    ## rule, measured lazily: a frame asks about the visible lines of what may
+    ## be a large document.
+    ix: LineIndex
+    text: string
+    policy: ColumnPolicy
 
-proc foldEnd*(ix: LineIndex; text: string; head0: int): int =
-  ## The last 0-based line the fold at `head0` hides — the block below it
-  ## indented deeper (blank lines inside it included, trailing blank lines
-  ## left visible, as Monaco's indentation folding does) — or `head0` when
-  ## nothing is below it.
-  let own = indentWidth(ix.lineText(text, head0))
-  if own < 0: return head0
-  result = head0
-  var i = head0 + 1
-  while i < ix.lineCount:
-    let w = indentWidth(ix.lineText(text, i))
-    if w >= 0:
-      if w <= own: break
-      result = i
-    inc i
+func lineCount(s: IndexedIndents): int = s.ix.lineCount
 
-proc isFoldable*(ix: LineIndex; text: string; line0: int): bool =
-  ## Monaco's indentation folding: a non-blank line whose next non-blank
-  ## line is indented deeper.
-  let own = indentWidth(ix.lineText(text, line0))
-  if own < 0: return false
-  var i = line0 + 1
-  while i < ix.lineCount:
-    let w = indentWidth(ix.lineText(text, i))
-    if w >= 0: return w > own
-    inc i
-  false
+proc indentOf(s: IndexedIndents; line: int): int =
+  if line < 0 or line >= s.ix.lineCount: -1
+  else: indentColumns(s.ix.lineText(s.text, line), s.policy)
 
-proc hiddenRanges*(ix: LineIndex; text: string;
-                   folded: openArray[int]): seq[tuple[first, last: int]] =
-  ## The 0-based line ranges hidden by `folded` heads, merged and sorted. A
-  ## head inside another fold's hidden range stays hidden with it.
-  var rs: seq[tuple[first, last: int]] = @[]
-  for h in folded:
-    if h < 0 or h >= ix.lineCount: continue
-    let e = foldEnd(ix, text, h)
-    if e > h: rs.add (h + 1, e)
-  rs.sort(proc (a, b: tuple[first, last: int]): int = cmp(a.first, b.first))
-  for r in rs:
-    if result.len > 0 and r.first <= result[^1].last + 1:
-      result[^1].last = max(result[^1].last, r.last)
-    else:
-      result.add r
+func indentsOf(ix: LineIndex; text: string;
+               policy: ColumnPolicy): IndexedIndents =
+  IndexedIndents(ix: ix, text: text, policy: policy)
+
+proc foldEnd*(ix: LineIndex; text: string; head0: int;
+              policy = DefaultColumnPolicy): int =
+  ## The last 0-based line the fold at `head0` hides (`folding.scopeEnd`),
+  ## or `head0` when nothing is below it.
+  indentsOf(ix, text, policy).scopeEnd(head0)
+
+proc isFoldable*(ix: LineIndex; text: string; line0: int;
+                 policy = DefaultColumnPolicy): bool =
+  ## Monaco's indentation folding (`folding.opensScope`).
+  indentsOf(ix, text, policy).opensScope(line0)
+
+proc hiddenRanges*(ix: LineIndex; text: string; folded: openArray[int];
+                   policy = DefaultColumnPolicy): seq[tuple[first, last: int]] =
+  ## The 0-based line ranges hidden by `folded` heads, merged and sorted.
+  hiddenRanges(indentsOf(ix, text, policy), folded)
 
 func isHidden*(hidden: openArray[tuple[first, last: int]]; line0: int): bool =
   for r in hidden:
@@ -718,55 +702,14 @@ func textOfSpans*(spans: openArray[FrameSpan]): string =
 # Brackets
 # ---------------------------------------------------------------------------
 
-const
-  OpenBrackets = {'(', '[', '{'}
-  CloseBrackets = {')', ']', '}'}
-
-func partnerOf(c: char): char =
-  case c
-  of '(': ')'
-  of '[': ']'
-  of '{': '}'
-  of ')': '('
-  of ']': '['
-  of '}': '{'
-  else: '\0'
-
 proc matchingBracket*(text: string; offset: int;
                       limit = 200_000): tuple[found: bool; a, b: int] =
-  ## Monaco's bracket matching at the caret: the bracket just before or at
-  ## `offset` and its partner, as document offsets. Strings and comments are
-  ## not skipped (Monaco's `bracketPairColorization` off, its default matcher
-  ## counts brackets in tokens of the same kind; the desktop's grammars put
-  ## brackets in code, so the plain count is what a reader sees). `limit`
-  ## bounds the scan.
-  var at = -1
-  if offset < text.len and text[offset] in OpenBrackets + CloseBrackets:
-    at = offset
-  elif offset > 0 and offset - 1 < text.len and
-       text[offset - 1] in OpenBrackets + CloseBrackets:
-    at = offset - 1
-  if at < 0: return (false, 0, 0)
-  let c = text[at]
-  let p = partnerOf(c)
-  var depth = 0
-  if c in OpenBrackets:
-    var i = at
-    while i < text.len and i - at <= limit:
-      if text[i] == c: inc depth
-      elif text[i] == p:
-        dec depth
-        if depth == 0: return (true, at, i)
-      inc i
-  else:
-    var i = at
-    while i >= 0 and at - i <= limit:
-      if text[i] == c: inc depth
-      elif text[i] == p:
-        dec depth
-        if depth == 0: return (true, i, at)
-      dec i
-  (false, 0, 0)
+  ## Monaco's bracket matching at the caret: the bracket at `offset`, else the
+  ## one just before it, and its partner, as document offsets. The editing
+  ## core's `brackets.bracketPairAt`, which the `matching-bracket` motion
+  ## shares its scan with.
+  let p = bracketPairAt(text, offset, CodeBracketPairs, limit)
+  (p.found, p.a, p.b)
 
 # ---------------------------------------------------------------------------
 # Word at a position (Monaco's `getWordAtPosition`)
@@ -845,4 +788,3 @@ proc lineDiff*(a, b: seq[string]): seq[DiffHunk] =
       if cur.oldFrom < 0: cur = DiffHunk(oldFrom: i, newFrom: j)
       inc i
   flush(cur, result, i, j)
-

@@ -403,17 +403,26 @@
 
 .flow-loop-slider-container
   position: absolute
+  top: 0
+  height: 100%
+  display: flex
+  align-items: center
+  overflow: visible
   width: 6.25rem !important
 
 .flow-component-container
   transform: translate(0, 0.125rem)
 
 .flow-loop-slider
-  border-color: FLOW_PARALLEL_SLIDER_COLOR !important
-  border-width: 0.0625rem !important
-  position: absolute !important
+  flex: 0 0 auto
+  border: 0 !important
+  box-shadow: none !important
+  position: relative !important
   font-size: inherit
-  height: 0.125rem !important
+  height: 4px !important
+  border-radius: 999px !important
+  background: by-mode(rgba(255, 255, 255, 0.22), rgba(0, 0, 0, 0.18)) !important
+  overflow: visible !important
   if IS_EXTENSION
     transform: translate(0, 0.5rem)
 
@@ -423,52 +432,74 @@
       margin-left: 13.75rem
     else
       width: 100%
-    height: 0.125rem !important
-    background-color: colors-ui-surface-primary-tertiary
+    height: 4px !important
+    border-radius: 999px !important
+    background-color: transparent !important
+    overflow: visible !important
+
+  .noUi-connects
+    height: 4px !important
+    border-radius: 999px !important
+    overflow: hidden !important
 
   .noUi-touch-area
-    height: calc(100% + 1em) !important
-    width: calc(100% + 1em) !important
-    transform: translate(-0.5em, -0.5em) !important
+    height: calc(100% + 12px) !important
+    width: calc(100% + 12px) !important
+    transform: translate(-6px, -6px) !important
 
   .noUi-handle
-    border-radius: calc(max(0rem, 1em - 0.125rem))
-    // border: 0.012em solid colors-ui-surface-base-panel
-    background: colors-editor-action-tertiary
-    width: 0.23em !important
-    height: 0.9em !important
-    top: -0.4em !important
-    right: -0.2em !important
+    width: 12px !important
+    height: 12px !important
+    border-radius: 50% !important
+    top: -4px !important
+    right: -6px !important
+    background: by-mode(#f3f3f3, #ffffff) !important
+    border: 2px solid colors-editor-action-primary !important
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45) !important
+    transition: transform 100ms ease, box-shadow 100ms ease
+
+    &:hover
+      transform: scale(1.12)
+
+    &:active
+      transform: scale(1.15)
 
     if IS_EXTENSION
       transform: translate(38.75rem, -0.25rem)
+
   .noUi-connect
-    background: colors-editor-action-primary
+    background: colors-editor-action-primary !important
+    border-radius: 999px
+
   .noUi-tooltip
     position: absolute
     font-size: 0.75rem !important
     display: none
     z-index: 100 !important
+
   .noUi-tooltip::after
     display: none
+
   .noUi-handle:before
     display: none
+
   .noUi-handle:after
     display: none
+
   .noUi-active
-    background-color: colors-ui-text-primary-body-subtle
-    background-image: NOUI_SLIDER_ACTIVE_HANDLER_IMAGE
+    background: by-mode(#ffffff, #ffffff) !important
+    background-image: none !important
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.35) !important
     .noUi-tooltip
       display: block !important
-  .noUi-base
-    // width: 60% !important
-    // max-width: 300px
+
+  &.noUi-target,
   .noUi-target
-    width: 31.25rem
-    margin-right: 4rem !important
     border: 0 !important
     box-shadow: none !important
-    background: colors-ui-surface-primary-tertiary !important
+    background: by-mode(rgba(255, 255, 255, 0.22), rgba(0, 0, 0, 0.18)) !important
+    height: 4px !important
+    border-radius: 999px !important
 
   #slider-slow.noUi-state-tap .noUi-connect
   #slider-slow.noUi-state-tap .noUi-origin

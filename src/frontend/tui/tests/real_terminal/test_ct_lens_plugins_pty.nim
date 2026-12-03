@@ -34,7 +34,9 @@ import nim_libvterm
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
-import ../../../viewmodel/tests/unit/ct_lens_fixture
+# `stopTookHold` is exported by both modules (the same check); this suite
+# takes `lifecycle_support`'s, so the two imports are not an ambiguous call.
+import ../../../viewmodel/tests/unit/ct_lens_fixture except stopTookHold
 import ./screen_tick
 
 const
@@ -235,7 +237,14 @@ proc watchRowShown(sess: var TuiTestSession; name: string): bool =
 proc tickShown(screen: string): int =
   ## The stop's tick as the screen shows it — the status line's location,
   ## `…:<line>#<ticks>` (`screen_tick`) — or -1.
-  locationTick(screen)
+  result = locationTick(screen)
+  if result < 0:
+    # Since 71d2d2a0a the location gives way to a note that needs its
+    # cells; the status row (the screen's last) then names the tick in
+    # the note (`screen_tick.statusTick`, a status row only).
+    let rows = strutils.strip(screen, leading = false).splitLines
+    if rows.len > 0:
+      result = statusTick(rows[^1])
 
 proc settledTick(sess: var TuiTestSession; ceilingMs = 60_000): int =
   ## The tick of a stop that HOLDS STILL, the same on three reads in a row:

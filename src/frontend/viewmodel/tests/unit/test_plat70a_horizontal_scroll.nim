@@ -44,13 +44,18 @@ template ck(cond: untyped) =
 # as the suite's RUNTIME assertion count.
 const ExpectedAssertions = 152
 
-proc widestFromNothing(text: string): int =
+proc widestFromNothing(text: string; tabSize = 4): int =
   ## The oracle: every line measured from nothing, with the rule the view
-  ## states (`ViewColumnPolicy`: the columns the native front-ends draw — a
-  ## tab one column, as the terminal's grid and GPUI's rows draw it; ASCII
-  ## one column) — written out here rather than calling the editor's.
+  ## states (`viewPolicy`: the columns every front end draws — a tab runs to
+  ## the next multiple of the document's tab size, as the editor measures
+  ## its goal columns; ASCII one column) — written out here rather than
+  ## calling the editor's.
   for line in text.split('\n'):
-    result = max(result, line.len)
+    var col = 0
+    for c in line:
+      if c == '\t': col = (col div tabSize + 1) * tabSize
+      else: inc col
+    result = max(result, col)
 
 proc caretView(d: EditingDocument): int = d.caretViewColumn
 
@@ -250,10 +255,10 @@ suite "PLAT-70 Part A: the horizontal view, the bar's model":
           inc exact
     ck edits == 12 * 40
     ck exact == edits
-    # Wide glyphs are two columns; a tab is ONE, as the panes draw it (the
-    # editing policy's tab stops, 4, are goal columns, not drawn columns).
+    # Wide glyphs are two columns; a tab runs to the next tab stop (4), as
+    # every pane draws it and as the caret's goal column measures it.
     var wide = initEditingDocument("u.txt", "ab\t世界\n")
-    ck wide.contentCols == 3 + 2 + 2
+    ck wide.contentCols == 4 + 2 + 2
     ck wide.settings.policy.tabSize == 4
 
   test "the output panes: the widest line measured so far":
