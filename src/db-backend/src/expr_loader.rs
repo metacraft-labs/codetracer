@@ -814,7 +814,6 @@ fn warn_load_failure_once(path: &Path, message: &str) {
     }
 }
 
-#[allow(clippy::unwrap_used)]
 /// Preprocess Noir `f"..."` format strings for `tree-sitter-rust` while
 /// preserving exact byte length, line numbers, and byte column offsets of every
 /// interpolated expression.
@@ -923,9 +922,9 @@ pub(crate) fn preprocess_noir_fmt_strings(raw: &str) -> String {
                 out[start] = b' ';
             } else {
                 // Replace entire `f"..."` with `( ...expr1..., ...expr2... )`
-                for idx in start..=close_quote {
-                    if out[idx] != b'\n' && out[idx] != b'\r' {
-                        out[idx] = b' ';
+                for b in &mut out[start..=close_quote] {
+                    if *b != b'\n' && *b != b'\r' {
+                        *b = b' ';
                     }
                 }
                 out[start] = b'(';
@@ -966,6 +965,7 @@ pub(crate) fn preprocess_noir_fmt_strings(raw: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
 }
 
+#[allow(clippy::unwrap_used)]
 impl ExprLoader {
     pub fn new(trace: CoreTrace) -> Self {
         Self::with_source_access(trace, SourceAccessHandle::default())

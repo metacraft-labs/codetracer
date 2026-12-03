@@ -948,6 +948,7 @@ mod event_order_tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn tracepoint_hits_appear_in_scrolled_event_log_with_formatted_fields() {
         use crate::task::{SearchValue, StopType, TableArgs, UpdateTableArgs};
         use crate::value::{Type, Value};
