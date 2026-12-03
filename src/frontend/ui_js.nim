@@ -4317,9 +4317,7 @@ proc onFailedRecord(
 proc onLoadingTrace(
   sender: js,
   response: jsobject(trace=Trace)) =
-  data.ui.welcomeScreen.loading = true
-  data.ui.welcomeScreen.loadingTrace = response.trace
-  data.ui.welcomeScreen.requestWelcomeScreenRender()
+  data.ui.welcomeScreen.announceWelcomeLoad(response.trace)
 
 proc onFailedDownload(
   sender: js,
@@ -4666,20 +4664,11 @@ proc onTraceLoadError*(sender: js, response: jsobject(error=cstring, preserveLoa
   let errorMsg = response.error
   # Welcome actions optimistically show a loading overlay before IPC. A
   # refused request in another tab must become retryable, while a second
-  # click in the active load's own tab must leave its overlay intact.
+  # click in the active load's own tab must leave its overlay intact. The
+  # welcome ViewModel decides both, and whether a hidden welcome component
+  # behind a replay is concerned at all.
   if not data.ui.welcomeScreen.isNil:
-    let welcome = data.ui.welcomeScreen
-    # Replay tabs retain this component after hiding it. Only refresh an
-    # actual welcome/form/loading surface; remounting a hidden component
-    # would cover the original replay with a welcome screen on refusal.
-    let welcomeVisible = welcome.welcomeScreen or welcome.newRecordScreen or
-      welcome.openOnlineTrace or welcome.loading
-    if welcomeVisible:
-      welcome.loadError = errorMsg
-      if not response.preserveLoading:
-        welcome.loading = false
-        welcome.loadingTrace = nil
-      welcome.requestWelcomeScreenRender()
+    data.ui.welcomeScreen.refuseWelcomeLoad(errorMsg, response.preserveLoading)
   cwarn "trace-load-error: " & errorMsg
   # `data.viewsApi` is nil when the tab's pipeline has not yet initialised
   # (e.g. a native / C trace whose replay worker refused before the DAP

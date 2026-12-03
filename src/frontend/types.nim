@@ -1734,7 +1734,9 @@ type
     newRecord*: NewTraceRecord
     newDownload*: NewDownloadRecord
     loading*: bool
-    loadingTrace*: Trace
+      ## Copy of the welcome ViewModel's ``loading`` after each load event,
+      ## for scripted observers. The ViewModel owns the overlay; nothing in
+      ## the renderer decides from this field.
     loadError*: cstring
     recentTracesScroll*: int
     recentFoldersScroll*: int

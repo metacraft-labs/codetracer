@@ -186,6 +186,8 @@ type
     ## arrived and nothing else happened.
     openSignIn*: int
     continued*: int
+    openedInAgentHarbor*: seq[string]
+      ## The sessions `Open in Agent Harbor` asked for, in order.
 
 proc inboxStoryContext*(fixture: string; requests: StoryHostRequests = nil): AgentHarborInboxContext =
   ## The scope phrase and the moment the inbox stories are read at (the
@@ -194,6 +196,8 @@ proc inboxStoryContext*(fixture: string; requests: StoryHostRequests = nil): Age
     scope: (if fixture == "fleet": FleetInboxScope else: InboxScope), nowMs: InboxT0)
   if not requests.isNil:
     result.onOpenSignIn = proc() = inc requests.openSignIn
+    result.onOpenInAgentHarbor = proc(sessionId: string) =
+      requests.openedInAgentHarbor.add sessionId
 
 proc createInboxStoryVM*(fixture: string; playback: AhPlayback = nil): InboxVM =
   ## The viewmodel of the Inbox story named by `fixture`
@@ -306,6 +310,8 @@ proc inboxItemStoryContext*(fixture: string;
   if not requests.isNil:
     result.onOpenSignIn = proc() = inc requests.openSignIn
     result.onContinue = proc() = inc requests.continued
+    result.onOpenInAgentHarbor = proc(sessionId: string) =
+      requests.openedInAgentHarbor.add sessionId
 
 proc createInboxItemStoryVM*(fixture: string): InboxItemVM =
   ## The viewmodel of the item page story named by `fixture`

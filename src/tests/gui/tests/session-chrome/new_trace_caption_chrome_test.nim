@@ -405,6 +405,44 @@ else:
         readFile("src/frontend/styles/components/shared_widgets.styl")
       check styles.contains("body:has(> #welcomeScreen[data-welcome-shown])")
 
+    test "the welcome loading overlay ends with the welcome surface":
+      ## Every tab's welcome surface is drawn from one ViewModel, while the
+      ## loading overlay belongs to the tab that started the load. Switching
+      ## to a replay tab clears the surface; if the overlay survived that, a
+      ## refused load reaching the replay tab would find it and redraw the
+      ## welcome screen over the replay. So clearing the surface ends the
+      ## overlay in the ViewModel, after the host is emptied, and keeps the
+      ## components' observer copy equal to it. A refusal is applied, and the
+      ## surface redrawn, only when the ViewModel says it concerns the
+      ## welcome surface.
+      let source = readFile(WelcomeScreenUiPath)
+      let clearBody = sectionBetween(source,
+        "proc clearIsoNimWelcomeScreen*() =",
+        "when not defined(js):")
+      let emptyIndex =
+        indexOfRequired(clearBody, "container.innerHTML = cstring\"\"")
+      let endIndex = indexOfRequired(clearBody,
+        "welcomeScreenVMInstance.applyLoadEvent(loadEnded())")
+      let copyIndex = indexOfRequired(clearBody,
+        "component.loading = welcomeScreenVMInstance.loading.val")
+      check emptyIndex < endIndex
+      check endIndex < copyIndex
+
+      let refuseBody = sectionBetween(source,
+        "proc refuseWelcomeLoad*(",
+        "proc showNewRecordView*(")
+      let decideIndex = indexOfRequired(refuseBody,
+        "if self.applyWelcomeLoadEvent(")
+      let errorIndex = indexOfRequired(refuseBody, "self.loadError = message")
+      check decideIndex < errorIndex
+      check not refuseBody.contains("self.loading")
+
+      let handlerBody = sectionBetween(readFile(UiJsPath),
+        "proc onTraceLoadError*(", "cwarn \"trace-load-error: \"")
+      check handlerBody.contains(
+        "data.ui.welcomeScreen.refuseWelcomeLoad(errorMsg, response.preserveLoading)")
+      check not handlerBody.contains(".loading")
+
     test "switchSession fills the debug toolbar host for the target tab":
       ## These two cases replace the ones that asserted
       ## `debug.rewireDebugControlsBridgeForActiveSession`, deleted with
