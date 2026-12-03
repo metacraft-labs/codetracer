@@ -125,7 +125,7 @@
   div
     background-color: colors-ui-surface-base-panel
 
-.monaco-editor .margin .margin-view-overlays .folding
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding
   padding-left: 0 !important
   width: var(--ct-gutter-folding-lane) !important
   display: flex !important
@@ -136,19 +136,19 @@
   z-index: 5
   color: LINE_NUMBERS_TEXT_COLOR !important
 
-.monaco-editor .margin .margin-view-overlays .folding .codicon,
-.monaco-editor .margin .margin-view-overlays .folding:before,
-.monaco-editor .margin .margin-view-overlays .folding [class*="codicon"]
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding .codicon,
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding:before,
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding [class*="codicon"]
   color: LINE_NUMBERS_TEXT_COLOR !important
   opacity: 1 !important
   position: relative
   z-index: 6
 
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-expanded,
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-collapsed,
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-manual-expanded,
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-manual-collapsed,
-.monaco-editor .margin-view-overlays .codicon.alwaysShowFoldIcons
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-expanded,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-collapsed,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-manual-expanded,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-manual-collapsed,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.alwaysShowFoldIcons
   font-size: 0.8em !important
   color: LINE_NUMBERS_TEXT_COLOR !important
   opacity: 1 !important
@@ -522,16 +522,21 @@
     white-space: nowrap
 
   .ct-omniscience-loop
-    display: flex
-    padding: 0em 0.25em
-    margin-left: 0.5em
-    margin-right: 0.5em
+    display: inline-flex
+    padding: 0 0.45em
+    margin-left: 0.35em
+    margin-right: 0.35em
+    gap: 0.25em
+    height: 1.35em !important
+    line-height: 1.25em !important
     justify-content: center
     align-items: center
-    border-radius: 0.125rem
-    border: 0.12em solid colors-editor-surface-tertiary
-    background: colors-editor-surface-primary
+    border-radius: 0.25rem
+    border: 0.0625rem solid colors-ui-border-secondary
+    background: colors-ui-surface-primary-default
+    color: colors-ui-text-primary-body
     white-space: nowrap
+    box-sizing: border-box
 
   .flow-loop-value-name
     // font-size: 0.8125em
@@ -552,31 +557,34 @@
     white-space: nowrap
 
   .flow-loop-textarea
-    height: 100%
-    background-color: colors-ui-surface-primary-secondary-hover
-    font-family: "SpaceGrotesk"
-    border: 0
-    padding: 0
-    padding-right: 0.1875em
+    height: 1.15em
+    line-height: 1.15em
+    background-color: colors-ui-surface-input-default
+    font-family: "SpaceMono", monospace
+    font-variant-numeric: tabular-nums
+    border: 0.0625rem solid colors-ui-border-secondary
+    border-radius: 0.1875rem
+    padding: 0 0.3em
     overflow: hidden
     resize: none
     color: colors-ui-text-primary-body
     outline: none
-    opacity: 0.7
+    opacity: 0.92
+    text-align: center !important
+    box-sizing: border-box
 
     &:focus
       opacity: 1
+      border-color: colors-ui-border-action
 
     &::placeholder
       color: colors-ui-text-primary-body
 
   .flow-parallel-loop-iteration-end
-    padding-left: 0.1875em
-    // border-left: 0.0625em solid colors-ui-surface-base-panel
+    padding-left: 0.2em
 
   .flow-parallel-loop-iteration-start
-    padding-right: 0.3125em
-    // border-right: 0.0625em solid colors-ui-surface-base-panel
+    padding-right: 0.2em
 
   .flow-multiline-value-pointer
     width: 0.0625em
@@ -936,11 +944,19 @@ line-number-type()
   // color: LINE_NUMBERS_TEXT_COLOR !important
 
 .ct-shared-editor
-  .margin-view-overlays > div,
-  .margin-view-overlays > div > .line-numbers,
-  .margin-view-overlays > div > .cldr,
-  .margin-view-overlays > div > .ct-fold-toggle
-    background-color: transparent !important
+  --ct-gutter-pointer-lane: 0.55em
+  --ct-gutter-line-gap: 0.05em
+  --ct-gutter-highlight-left: 0.05em
+  --ct-gutter-highlight-size: 0.72em
+  --ct-gutter-glyph-size: 0.62em
+
+  // Override legacy `.margin-view-overlays div { background-color: panel }`
+  // across ALL gutter descendants (including `.gutter` and `.gutter-line`)
+  // without `!important`, so `.ct-gutter-exec-row`, `.current-line-margin-both`,
+  // and `.ct-gutter-vcs-bar` paint as ONE unified horizontal strip across the
+  // entire gutter instead of splitting into 3 mismatched blocks.
+  .margin-view-overlays div
+    background-color: transparent
 
   .line-numbers
     line-number-type()
@@ -948,6 +964,8 @@ line-number-type()
     box-sizing: border-box
     margin-left: 0
     margin-top: 0
+    padding-left: 0
+    padding-right: 0.125em
     text-align: right
     font-variant-numeric: tabular-nums
 
@@ -959,8 +977,12 @@ line-number-type()
     width: calc(100% - var(--ct-gutter-pointer-lane) - var(--ct-gutter-line-gap))
     margin-left: calc(var(--ct-gutter-pointer-lane) + var(--ct-gutter-line-gap))
     margin-right: 0
-    padding-right: 0.25em
+    padding-right: 0.1em
     font-variant-numeric: tabular-nums
+
+  .gutter-highlight-active:before
+    left: var(--ct-gutter-highlight-left)
+    transform: translate(-30%, -50%)
 
   .gutter .diff-line
     right: 0
@@ -1227,14 +1249,14 @@ else
 
 .flow-multiline-value-container
   position: absolute
-  // background-color: FLOW_PARALLEL_BACKGROUND_COLOR
-  height: 1.25em
+  height: 100%
+  min-height: 1.5em
   width: fit-content
-  // min-width: 1.25em
-  // max-width: 15.625em
-  z-index:1
+  z-index: 2
   display: flex
   align-items: center
+  padding: 2px 0
+  box-sizing: border-box
 
 // button
 //   background-color: colors-ui-surface-primary-tertiary
@@ -1321,20 +1343,25 @@ else
   white-space: nowrap
 
 .flow-loop-textarea
-  height: 100%
-  background-color: colors-ui-surface-primary-secondary-hover
-  font-family: "SpaceGrotesk"
-  border: 0
-  padding: 0
-  padding-right: 0.1875em
+  height: 1.15em
+  line-height: 1.15em
+  background-color: colors-ui-surface-input-default
+  font-family: "SpaceMono", monospace
+  font-variant-numeric: tabular-nums
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: 0.1875rem
+  padding: 0 0.3em
   overflow: hidden
   resize: none
   color: colors-ui-text-primary-body
   outline: none
-  opacity: 0.7
+  opacity: 0.92
+  text-align: center !important
+  box-sizing: border-box
 
   &:focus
     opacity: 1
+    border-color: colors-ui-border-action
 
   &::placeholder
     color: colors-ui-text-primary-body

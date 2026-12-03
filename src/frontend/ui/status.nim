@@ -308,12 +308,14 @@ when defined(js):
       if pluginStatusText.isNil: ("", "") else: pluginStatusText()
 
     let sbCfg = statusBarSettingsOfConfig(if self.data.isNil: nil else: self.data.config)
+    let editingActive =
+      not self.data.isNil and not self.data.ui.isNil and
+      (isEditingMode(self.data.ui.mode) or not self.data.ui.readOnly)
     let productModeLabel =
-      if not self.data.isNil and not self.data.ui.isNil and
-         isEditingMode(self.data.ui.mode): "EDIT"
+      if editingActive: "EDIT"
       else: "DEBUG"
     let readOnlyFlag =
-      not self.data.isNil and not self.data.ui.isNil and self.data.ui.readOnly
+      not self.data.isNil and not self.data.ui.isNil and self.data.ui.readOnly and not editingActive
     let wrapActive = not self.data.isNil and activeWraps(self.data)
     let (diagErrors, diagWarnings) =
       if not editor.isNil and not editor.monacoEditor.isNil:

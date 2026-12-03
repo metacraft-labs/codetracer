@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 277
+  ExpectedChecks = 279
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1831,9 +1831,29 @@ proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
   discard ed.applyNamedOp("unfold-all")
   discard f.setScrollLeft(24)
   await settle()
-  ck "margin-scrolled" in str(margin.className) and
-     parseFloat(($styleOf(margin, "border-right-width")).replace("px", "")) >= 1.0,
-    "horizontal scroll adds 1px hairline separator on .margin"
+  let sepEl = margin.querySelector(cstring".ct-gutter-separator")
+  let foldAfter = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"2\"] .ct-fold-toggle"))
+  ck "margin-scrolled" in str(margin.className) and not isNull(sepEl) and
+     abs(num(rectOf(sepEl).width) - 1.0) < 0.5,
+    "horizontal scroll keeps 1px vertical separator (.ct-gutter-separator) inside .margin"
+  ck num(rectOf(sepEl).right) <= num(rectOf(foldAfter).left) + 1.0,
+    "gutter vertical separator sits to the LEFT of the fold chevron lane"
+  # Full-width view zones (`data-ct-full-width="1"`, e.g. tracepoint results)
+  # span the full editor area including the gutter starting at the editor left edge.
+  let fwNode = newDivEl()
+  fwNode.setAttribute(cstring"data-ct-full-width", cstring"1")
+  let fwSpec = jsNew()
+  fwSpec["afterLineNumber"] = 3
+  fwSpec["heightInPx"] = 60
+  fwSpec["domNode"] = fwNode
+  var fwZoneId = 0
+  discard f.changeViewZones(proc(acc: JsObject) = fwZoneId = int(num(acc.addZone(fwSpec))))
+  await settle()
+  ck abs(num(rectOf(fwNode).left) - num(rectOf(ed.root).left)) < 1.0 and
+     num(rectOf(fwNode).width) > num(rectOf(scrollable).width) + 20.0,
+    "full-width view zone spans the full editor width including the gutter area"
+  discard f.changeViewZones(proc(acc: JsObject) = discard acc.removeZone(fwZoneId))
+  await settle()
   # Assembly SharedEditor (`ViewInstructions`) highlights mnemonics, jumps, registers, and hex immediates.
   let asmEd = newSharedEditor(qs("#host"),
     "main:\n  push %rbp\n  je .L2\n  mov $0x2a, %eax ; answer\n",

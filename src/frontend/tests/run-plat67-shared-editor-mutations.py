@@ -321,7 +321,7 @@ ARMS = [
               '    cls = "mtk-" & $s.tokenClass')],
      [browser("caseUnifiedDiffRegions")],
      "highlighting: the tokens lack Monaco's numbered classes the review counts"),
-    ("R36", [(EDITOR, '  if ed.monacoGutter: ed.optInt("glyphMargin", GlyphMarginPx) else: GlyphMarginPx',
+    ("R36", [(EDITOR, '  if ed.monacoGutter or ed.embeddedField: ed.optInt("glyphMargin", GlyphMarginPx)\n  else: GlyphMarginPx',
               '  GlyphMarginPx')],
      [browser("caseUnifiedDiffRegions")],
      "the unified diff: `glyphMargin: false` still draws the glyph lane"),

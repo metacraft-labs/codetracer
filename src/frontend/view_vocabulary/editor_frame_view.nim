@@ -63,9 +63,10 @@ import ./editor_dom_frame
 export editor_dom_frame, editor_chrome_settings
 
 const
-  GlyphMarginPx* = 18
-  LineDecorationsPx* = 10
+  GlyphMarginPx* = 12
+  LineDecorationsPx* = 6
   FoldingPx* = 16
+  GutterPointerPadPx* = 10
   GutterTextGapPx* = 10
   ScrollbarPx* = 10
   SharedEditorAttribute* = "data-ct-shared-editor"
@@ -138,9 +139,9 @@ type
     ## The editor's skeleton (`buildEditorSkeleton`): the nodes a frame is
     ## written into.
     root*, guard*, margin*, marginOverlays*, glyphColumn*, glyphLayer*,
-      scrollable*, linesContent*, overlays*, zonesLayer*, linesLayer*,
-      widgetsLayer*, cursorsLayer*, vbar*, overviewRuler*, vslider*,
-      overlayWidgets*, measureSpan*: N
+      gutterSeparator*, scrollable*, linesContent*, overlays*, zonesLayer*,
+      fullWidthZonesLayer*, linesLayer*, widgetsLayer*, cursorsLayer*,
+      vbar*, overviewRuler*, vslider*, overlayWidgets*, measureSpan*: N
 
   EditorFrameNodes*[N] = object
     ## What a frame wrote that the measurement and the second write need,
@@ -197,18 +198,21 @@ proc massagedFontFamily*(family: string): string =
 
 proc gutterWidthPx*(charWidth: float; lineCount, glyphPx, decoPx, foldPx: int;
                     minChars = -1; monacoGutter = false): int =
-  ## The gutter as wide as the largest line number needs, at least
-  ## `minChars` digits (Monaco's `lineNumbersMinChars`; -1: not set), plus
-  ## the glyph, decoration and folding lanes.
+  ## The gutter as wide as the largest line number needs, plus compact room for
+  ## the pointer lane and the glyph, decoration and folding lanes.
+  ##
+  ## When `monacoGutter` is true (e.g. unified diff's original-revision strip),
+  ## honor Monaco's exact `lineNumbersMinChars` digit width. For the main shared
+  ## editor, size directly from the document's digit count + `GutterPointerPadPx`
+  ## so 2-digit files stay compact instead of carrying inflated Monaco custom-HTML
+  ## padding.
   let chars = max(2, len($lineCount))
   let lanes = glyphPx + decoPx + foldPx
-  result = int(ceil(charWidth * float(chars + 1))) + lanes
-  if minChars >= 0:
-    result = max(result, int(ceil(charWidth * float(minChars + 1))) + lanes)
-    if monacoGutter:
-      # Monaco's own width for the numbers: `lineNumbersMinChars` digits (or
-      # the line count's, if more) at the font's digit width.
-      result = int(round(charWidth * float(max(minChars, len($lineCount))))) + lanes
+  if monacoGutter:
+    let digits = if minChars >= 0: max(minChars, len($lineCount)) else: chars
+    return int(round(charWidth * float(digits))) + lanes
+  let ptrPad = if glyphPx > 0 or foldPx > 0: GutterPointerPadPx else: 4
+  result = int(ceil(charWidth * float(chars))) + ptrPad + lanes
 
 proc contentLeftPx*(g: EditorFrameGeometry): int =
   ## Left x-offset of the scrollable text viewport (`gutterPx + gutterGapPx`).
@@ -297,15 +301,17 @@ proc editorStyleThemeRules(dark: bool): string =
   let infoCol = hex(dtColorsUiIconInformationPrimary)
   let addCol = hex(dtColorsUiIconSuccessPrimary)
   let actionCol = hex(dtColorsUiBorderAction)
-  let gutterSep = if dark: "rgba(255,255,255,0.07)" else: "rgba(0,0,0,0.08)"
+  let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.09)"
   let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
   let execLineTint = hex(dtEditorThemeExecutionLine)
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
   scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
-  "  border-right: 1px solid " & gutterSep & "; box-sizing: border-box; }\n" &
+  "  box-sizing: border-box; }\n" &
+  scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
-  scope & " .margin .ct-gutter-exec-row { background: " & execLineTint & "; }\n" &
+  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
   "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
@@ -347,13 +353,16 @@ proc editorFrameStylesheet*(): string =
   ## selection, the caret and the current line, as Monaco's `hc-black` does.
   editorStyleThemeRules(true) & editorStyleThemeRules(false) & """
 .ct-shared-editor { cursor: text; }
-.ct-shared-editor .margin.margin-scrolled {
-  border-right: 1px solid var(--vscode-editorGroup-border, rgba(128,128,128,0.22));
-  box-sizing: border-box; }
+.ct-shared-editor .margin .ct-gutter-separator {
+  position: absolute; top: 0; bottom: 0; width: 1px;
+  pointer-events: none; z-index: 4; }
+.ct-shared-editor .margin.margin-scrolled .ct-gutter-separator {
+  background: var(--vscode-editorGroup-border, rgba(128,128,128,0.28)); }
+.ct-shared-editor .glyph-margin-widgets .cgmr { background: transparent; }
 .ct-shared-editor .line-numbers {
   text-align: right; box-sizing: border-box;
   font-variant-numeric: tabular-nums;
-  padding-left: 2px; padding-right: 4px;
+  padding-left: 0; padding-right: 2px;
   user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
@@ -644,6 +653,15 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
                ("width", $GlyphMarginPx & "px")])
   r.appendChild(margin, gl)
   result.glyphLayer = gl
+  # Vertical gutter separator rendered on the LEFT of the folding chevron lane
+  # so fold buttons sit cleanly to the right of the divider with breathing room.
+  let gsep = r.createElement("div")
+  r.setAttribute(gsep, "class", "ct-gutter-separator")
+  r.setAttribute(gsep, "role", "presentation")
+  styleBox[R, N](r, gsep, [("position", "absolute"), ("top", "0"), ("bottom", "0"),
+                 ("width", "1px"), ("pointer-events", "none"), ("z-index", "4")])
+  r.appendChild(margin, gsep)
+  result.gutterSeparator = gsep
   let sc = r.createElement("div")
   r.setAttribute(sc, "class", "monaco-scrollable-element editor-scrollable")
   r.setAttribute(sc, "role", "presentation")
@@ -651,6 +669,13 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
                ("overflow", "hidden"), ("z-index", "1")])
   r.appendChild(guard, sc)
   result.scrollable = sc
+  let fwzl = r.createElement("div")
+  r.setAttribute(fwzl, "class", "ct-full-width-zones")
+  r.setAttribute(fwzl, "role", "presentation")
+  styleBox[R, N](r, fwzl, [("position", "absolute"), ("top", "0"), ("left", "0"),
+                 ("width", "100%"), ("z-index", "3"), ("pointer-events", "none")])
+  r.appendChild(guard, fwzl)
+  result.fullWidthZonesLayer = fwzl
   let lc = r.createElement("div")
   r.setAttribute(lc, "class", "lines-content monaco-editor-background")
   # Monaco's: a strictly contained, composited box, so what the page's
@@ -823,7 +848,13 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
   if l.active or l.highlighted:
     let hl = r.createElement("div")
     r.setAttribute(hl, "class", "current-line current-line-margin-both")
-    r.setStyle(hl, "width", $g.gutterPx & "px")
+    r.setStyle(hl, "position", "absolute")
+    r.setStyle(hl, "top", "0px")
+    r.setStyle(hl, "left", "0px")
+    let hlW = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx) else: g.gutterPx
+    r.setStyle(hl, "width", $hlW & "px")
+    r.setStyle(hl, "height", "100%")
+    r.setStyle(hl, "pointer-events", "none")
     r.appendChild(row, hl)
   if l.deco.lineDecoClasses.len > 0:
     let ldeco = r.createElement("div")
@@ -841,7 +872,7 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
     let vcsBar = r.createElement("div")
     r.setAttribute(vcsBar, "class", "ct-gutter-vcs-bar " & vcsCls)
     r.setAttribute(vcsBar, "data-ct-target", "decorations")
-    r.setStyle(vcsBar, "left", $(g.gutterPx - g.decoPx - g.foldPx + 2) & "px")
+    r.setStyle(vcsBar, "left", $(g.gutterPx - g.decoPx - g.foldPx + 1) & "px")
     r.appendChild(row, vcsBar)
   let num = r.createElement("div")
   r.setAttribute(num, "class",
@@ -957,9 +988,20 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   r.setStyle(layers.margin, "width", $g.gutterPx & "px")
   r.setAttribute(layers.margin, "class",
     if g.scrollLeft > 0: "margin margin-scrolled" else: "margin")
+  if g.gutterPx > 0:
+    let sepLeft = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx)
+                  else: max(0, g.gutterPx - 1)
+    let hlWidth = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx) else: g.gutterPx
+    r.setStyle(layers.margin, "--ct-gutter-sep-left", $hlWidth & "px")
+    r.setStyle(layers.gutterSeparator, "display", "block")
+    r.setStyle(layers.gutterSeparator, "left", $sepLeft & "px")
+  else:
+    r.setStyle(layers.gutterSeparator, "display", "none")
   r.setStyle(layers.glyphLayer, "display", if g.glyphPx == 0: "none" else: "block")
   r.setStyle(layers.scrollable, "left", $g.contentLeftPx & "px")
   r.setStyle(layers.scrollable, "width", $(max(0, g.width - g.contentLeftPx - vbarW)) & "px")
+  r.setStyle(layers.fullWidthZonesLayer, "top", $(-g.scrollTop) & "px")
+  r.setStyle(layers.fullWidthZonesLayer, "width", $(max(0, g.width - vbarW)) & "px")
   r.setStyle(layers.linesContent, "top", $(-g.scrollTop) & "px")
   r.setStyle(layers.linesContent, "left", $(-g.scrollLeft) & "px")
   r.setStyle(layers.marginOverlays, "top", $(-g.scrollTop) & "px")

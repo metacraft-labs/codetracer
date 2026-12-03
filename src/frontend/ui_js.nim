@@ -1044,6 +1044,7 @@ proc setEditorsEditable*(data: Data, editable: bool) =
     editor.monacoEditor.monacoEditorSetEditable(
       not reallyEditable, minimapEnabled)
     editor.updateLineNumbersOnly()
+    editor.syncDebugOverlaysForEditState()
 
 const editModeAuxiliaryContents = [
   Content.State,
@@ -1099,6 +1100,60 @@ proc closeAuxiliaryPanels(data: Data) =
       except:
         cwarn fmt"edit-mode: failed to close {$content} layout tab {id}: {getCurrentExceptionMsg()}"
       component.layoutItem = nil
+
+  # Rebalance the top-level row after hiding debugger auxiliary panels:
+  # when Agent Activity survives in the right-hand column that previously held
+  # State / CallTrace / EventLog (~40-55% of viewport), narrow that column to
+  # ~22% (~25% of the non-Files area) and give the freed width to the Editor
+  # column (~75% of the center+right area). Debug mode's original proportions
+  # are restored verbatim by `reopenAuxiliaryPanels` from
+  # `layoutBeforeAuxiliaryClose`.
+  if not data.ui.layout.isNil and not data.ui.layout.groundItem.isNil and
+     data.ui.layout.groundItem.contentItems.len > 0:
+    let topRow = data.ui.layout.groundItem.contentItems[0]
+    let agentContentId = ord(Content.AgentActivity)
+    let editorContentId = ord(Content.EditorView)
+    {.emit: """
+    try {
+      var row_ = `topRow`;
+      var kids_ = row_ && row_.contentItems;
+      if (kids_ && kids_.length >= 2) {
+        var containsContent = function(item, target) {
+          if (!item) return false;
+          var cfg = item.config || item;
+          var st = cfg.componentState || (item.component && item.component.state);
+          if (st && Number(st.content) === target) return true;
+          var ch = item.contentItems;
+          if (Array.isArray(ch)) {
+            for (var i = 0; i < ch.length; i++) {
+              if (containsContent(ch[i], target)) return true;
+            }
+          }
+          return false;
+        };
+        var agentIdx = -1;
+        var editorIdx = -1;
+        for (var k = 0; k < kids_.length; k++) {
+          if (editorIdx < 0 && containsContent(kids_[k], `editorContentId`)) editorIdx = k;
+          if (agentIdx < 0 && containsContent(kids_[k], `agentContentId`)) agentIdx = k;
+        }
+        if (agentIdx >= 0 && editorIdx >= 0 && agentIdx !== editorIdx) {
+          var agentSize = Number(kids_[agentIdx].size) || 0;
+          var editorSize = Number(kids_[editorIdx].size) || 0;
+          var pairTotal = agentSize + editorSize;
+          if (pairTotal > 0 && agentSize > pairTotal * 0.27) {
+            var targetAgent = Math.min(22, Math.round(pairTotal * 0.25));
+            var delta = agentSize - targetAgent;
+            if (delta > 0) {
+              kids_[agentIdx].size = targetAgent;
+              kids_[editorIdx].size = editorSize + delta;
+              if (typeof row_.updateSize === 'function') row_.updateSize(false);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    """.}
 
 proc restoreSavedLayout(data: Data, saved: GoldenLayoutResolvedConfig,
                         what: string): bool {.discardable.} =
@@ -1639,6 +1694,8 @@ proc switchToEdit*(data: Data) =
             " raised a Defect and was skipped"
   data.finishReadOnlyTransition(false, readOnlyChanged,
                                 rearrangePanels = not switched)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -1688,6 +1745,8 @@ proc switchToDebug*(data: Data) =
 
   data.finishReadOnlyTransition(true, readOnlyChanged,
                                 rearrangePanels = not switched)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -1728,6 +1787,8 @@ proc toggleReadOnly*(data: Data) =
   ## readonly off"). This makes the code agree with the type.
   let goingReadOnly = not data.ui.readOnly
   data.setEditorsReadOnlyState(goingReadOnly)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model

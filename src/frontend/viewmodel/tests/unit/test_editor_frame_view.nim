@@ -39,7 +39,7 @@ import ../../../view_vocabulary/editor_frame_view
 import ../../../lib/monaco_appearance
 
 var countedAssertions = 0
-const ExpectedAssertions = 86
+const ExpectedAssertions = 88
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -115,6 +115,8 @@ suite "a frame's first write":
     let g = frame.geometry
     ck g.gutterGapPx == GutterTextGapPx
     ck layers.margin.styles["width"] == $g.gutterPx & "px"
+    ck layers.gutterSeparator.styles["left"] == $(g.gutterPx - g.foldPx) & "px"
+    ck g.gutterPx <= 70
     ck layers.scrollable.styles["left"] == $g.contentLeftPx & "px"
     ck layers.scrollable.styles["width"] == $(800 - g.contentLeftPx) & "px"
     ck layers.linesLayer.styles["height"] == $(7 * 20) & "px"

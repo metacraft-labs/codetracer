@@ -146,9 +146,10 @@ const
   mtScrollbar = 11
   mtOverlayWidget = 12
 
-  GlyphMarginPx = 18
-  LineDecorationsPx = 10
+  GlyphMarginPx = 12
+  LineDecorationsPx = 6
   FoldingPx = 16
+  GutterPointerPadPx = 10
   GutterTextGapPx* = 10
   ScrollbarPx* = 10
   FoldChevronCollapsedPath = "M6.25 4.5L9.75 8L6.25 11.5"
@@ -195,8 +196,9 @@ type
     lineNumbersFn: JsObject
     darkTheme*: bool
     # DOM
-    host*, root*, guard, margin, marginOverlays, glyphLayer, scrollable, linesContent,
-      overlays, zonesLayer, linesLayer, widgetsLayer, cursorsLayer,
+    host*, root*, guard, margin, marginOverlays, glyphLayer, gutterSeparator,
+      scrollable, linesContent, overlays, zonesLayer, fullWidthZonesLayer,
+      linesLayer, widgetsLayer, cursorsLayer,
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
       measureSpan: JsObject
     chromeSettings*: EditorChromeSettings
@@ -839,12 +841,15 @@ proc optInt(ed: SharedEditor; name: string; dflt: int): int =
   else: int(jsNum(v))
 
 proc glyphPx(ed: SharedEditor): int =
-  if ed.monacoGutter: ed.optInt("glyphMargin", GlyphMarginPx) else: GlyphMarginPx
+  if ed.monacoGutter or ed.embeddedField: ed.optInt("glyphMargin", GlyphMarginPx)
+  else: GlyphMarginPx
 proc decoPx(ed: SharedEditor): int =
   if ed.monacoGutter: ed.optInt("lineDecorationsWidth", LineDecorationsPx)
+  elif ed.embeddedField: ed.optInt("lineDecorationsWidth", 0)
   else: LineDecorationsPx
 proc foldPx(ed: SharedEditor): int =
-  if ed.monacoGutter: ed.optInt("folding", FoldingPx) else: FoldingPx
+  if ed.monacoGutter or ed.embeddedField: ed.optInt("folding", FoldingPx)
+  else: FoldingPx
 
 proc appendFoldChevron(parent: JsObject; folded: bool) =
   let svg = createSvgEl("svg")
@@ -914,7 +919,13 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   if active or highlighted:
     let hl = createEl("div")
     hl.setClass("current-line current-line-margin-both")
-    hl.setStyle("width", cstring($ed.gutterPx & "px"))
+    hl.setStyle("position", "absolute")
+    hl.setStyle("top", "0px")
+    hl.setStyle("left", "0px")
+    let hlW = if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx) else: ed.gutterPx
+    hl.setStyle("width", cstring($hlW & "px"))
+    hl.setStyle("height", "100%")
+    hl.setStyle("pointer-events", "none")
     row.appendChild(hl)
   if deco.lineDecoClasses.len > 0:
     let ldeco = createEl("div")
@@ -932,7 +943,7 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     let vcsBar = createEl("div")
     vcsBar.setClass(cstring("ct-gutter-vcs-bar " & vcsCls))
     vcsBar.setAttr("data-ct-target", "decorations")
-    vcsBar.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx + 2) & "px"))
+    vcsBar.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx + 1) & "px"))
     row.appendChild(vcsBar)
   let num = createEl("div")
   num.setClass(cstring(if active: "line-numbers active-line-number" else: "line-numbers"))
@@ -1137,33 +1148,45 @@ proc render*(ed: SharedEditor) =
   ed.decos.followDocument(ed.doc)
   var lay = ed.layoutNow
   ed.clampScroll()
-  # The gutter is as wide as the largest line number needs.
+  # The gutter is as wide as the largest line number needs, plus compact room
+  # for the pointer lane and glyph/deco/folding lanes.
   let chars = max(2, len($ed.index.lineCount))
   ed.numberChars = chars
   let lanes = ed.glyphPx + ed.decoPx + ed.foldPx
-  ed.gutterPx = int(ceil(ed.charWidth * float(chars + 1))) + lanes
-  if not ed.options.isNil and not isNilOrUndef(ed.options["lineNumbersMinChars"]):
-    let minChars = int(jsNum(ed.options["lineNumbersMinChars"]))
-    ed.gutterPx = max(ed.gutterPx,
-      int(ceil(ed.charWidth * float(minChars + 1))) + lanes)
-    if ed.monacoGutter:
-      # Monaco's own width for the numbers: `lineNumbersMinChars` digits (or
-      # the line count's, if more) at the font's digit width.
-      ed.gutterPx = int(round(ed.charWidth * float(max(minChars,
-        len($ed.index.lineCount))))) + lanes
+  if ed.monacoGutter:
+    var digits = chars
+    if not ed.options.isNil and not isNilOrUndef(ed.options["lineNumbersMinChars"]):
+      digits = max(int(jsNum(ed.options["lineNumbersMinChars"])), len($ed.index.lineCount))
+    ed.gutterPx = int(round(ed.charWidth * float(digits))) + lanes
+  else:
+    let ptrPad = if ed.glyphPx > 0 or ed.foldPx > 0: GutterPointerPadPx else: 6
+    ed.gutterPx = int(ceil(ed.charWidth * float(chars))) + ptrPad + lanes
   # Soft wrap at the text area's width, now that the gutter's is known.
   if ed.updateWrapCols():
     lay = ed.layoutNow
     ed.clampScroll()
   ed.margin.setStyle("width", cstring($ed.gutterPx & "px"))
   ed.margin.setClass(cstring(if ed.scrollLeft > 0: "margin margin-scrolled" else: "margin"))
-  ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: "none" else: "block")
+  if not ed.gutterSeparator.isNil:
+    if ed.gutterPx > 0:
+      let sepLeft = if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+                    else: max(0, ed.gutterPx - 1)
+      let hlWidth = if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx) else: ed.gutterPx
+      {.emit: [ed.margin, ".style.setProperty('--ct-gutter-sep-left', ", cstring($hlWidth & "px"), ");"].}
+      ed.gutterSeparator.setStyle("display", "block")
+      ed.gutterSeparator.setStyle("left", cstring($sepLeft & "px"))
+    else:
+      ed.gutterSeparator.setStyle("display", "none")
+  ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: cstring"none" else: cstring"block")
   ed.scrollable.setStyle("left", cstring($ed.contentLeftPx & "px"))
   ed.scrollable.setStyle("width", cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
   ed.linesContent.setStyle("top", cstring($(-ed.scrollTop) & "px"))
   ed.linesContent.setStyle("left", cstring($(-ed.scrollLeft) & "px"))
   ed.marginOverlays.setStyle("top", cstring($(-ed.scrollTop) & "px"))
   ed.glyphLayer.setStyle("top", cstring($(-ed.scrollTop) & "px"))
+  if not ed.fullWidthZonesLayer.isNil:
+    ed.fullWidthZonesLayer.setStyle("top", cstring($(-ed.scrollTop) & "px"))
+    ed.fullWidthZonesLayer.setStyle("width", cstring($(max(0, ed.width - ScrollbarPx)) & "px"))
   let lines = lay.visibleLines(ed.scrollTop, ed.textViewportHeight)
   ed.visible = lines
   let firstL0 = if lines.len > 0: lines[0] - 1 else: 0
@@ -1460,6 +1483,17 @@ proc render*(ed: SharedEditor) =
       continue
     let zt = lay.zoneTop(ZoneSpec(id: z.id, afterLine: z.afterLine,
                                   heightPx: z.heightPx))
+    var wantsFullWidth = false
+    {.emit: [wantsFullWidth, " = (typeof ", z.domNode, ".getAttribute === 'function' && ",
+      z.domNode, ".getAttribute('data-ct-full-width') === '1');"].}
+    if wantsFullWidth and not ed.fullWidthZonesLayer.isNil:
+      if z.domNode.parentNode != ed.fullWidthZonesLayer:
+        ed.fullWidthZonesLayer.appendChild(z.domNode)
+      z.domNode.setStyle("pointer-events", "auto")
+      z.domNode.setStyle("left", "0px")
+      z.domNode.setStyle("width", "100%")
+    elif not ed.zonesLayer.isNil and z.domNode.parentNode != ed.zonesLayer:
+      ed.zonesLayer.appendChild(z.domNode)
     z.domNode.setStyle("display", "block")
     z.domNode.setStyle("position", "absolute")
     z.domNode.setStyle("top", cstring($zt & "px"))
@@ -1504,12 +1538,17 @@ proc render*(ed: SharedEditor) =
     ed.renderOverviewRulerDom(vh)
     ed.scrollable.setStyle("width",
       cstring($(max(0, ed.width - ed.contentLeftPx - ScrollbarPx)) & "px"))
+    if not ed.fullWidthZonesLayer.isNil:
+      ed.fullWidthZonesLayer.setStyle("width",
+        cstring($(max(0, ed.width - ScrollbarPx)) & "px"))
   else:
     ed.vbar.setClass("invisible scrollbar vertical")
     ed.vbar.setStyle("display", "none")
     if not ed.overviewRuler.isNil: ed.overviewRuler.clearChildren()
     ed.scrollable.setStyle("width",
       cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
+    if not ed.fullWidthZonesLayer.isNil:
+      ed.fullWidthZonesLayer.setStyle("width", cstring($max(0, ed.width) & "px"))
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.updateTextarea(textareaX)
   ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
@@ -2610,15 +2649,17 @@ proc themeRules(dark: bool): string =
   let infoCol = themeHex(dtColorsUiIconInformationPrimary, dark)
   let addCol = themeHex(dtColorsUiIconSuccessPrimary, dark)
   let actionCol = themeHex(dtColorsUiBorderAction, dark)
-  let gutterSep = if dark: "rgba(255,255,255,0.07)" else: "rgba(0,0,0,0.08)"
+  let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.09)"
   let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
   let execLineTint = themeHex(dtEditorThemeExecutionLine, dark)
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
   scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
-  "  border-right: 1px solid " & gutterSep & "; box-sizing: border-box; }\n" &
+  "  box-sizing: border-box; }\n" &
+  scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
-  scope & " .margin .ct-gutter-exec-row { background: " & execLineTint & "; }\n" &
+  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
   "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
@@ -2663,13 +2704,16 @@ proc installSharedEditorStyles() =
   if present: return
   let css = themeRules(true) & themeRules(false) & """
 .ct-shared-editor { cursor: text; }
-.ct-shared-editor .margin.margin-scrolled {
-  border-right: 1px solid var(--vscode-editorGroup-border, rgba(128,128,128,0.22));
-  box-sizing: border-box; }
+.ct-shared-editor .margin .ct-gutter-separator {
+  position: absolute; top: 0; bottom: 0; width: 1px;
+  pointer-events: none; z-index: 4; }
+.ct-shared-editor .margin.margin-scrolled .ct-gutter-separator {
+  background: var(--vscode-editorGroup-border, rgba(128,128,128,0.28)); }
+.ct-shared-editor .glyph-margin-widgets .cgmr { background: transparent; }
 .ct-shared-editor .line-numbers {
   text-align: right; box-sizing: border-box;
   font-variant-numeric: tabular-nums;
-  padding-left: 2px; padding-right: 4px;
+  padding-left: 0; padding-right: 2px;
   user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
@@ -2814,6 +2858,15 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
                ("width", $GlyphMarginPx & "px")])
   margin.appendChild(gl)
   ed.glyphLayer = gl
+  # Vertical gutter separator positioned to the LEFT of the folding lane so
+  # collapse/expand chevrons never graze or overlap the divider.
+  let gsep = createEl("div")
+  gsep.setClass("ct-gutter-separator")
+  gsep.setAttr("role", "presentation")
+  gsep.styleBox([("position", "absolute"), ("top", "0"), ("bottom", "0"),
+                 ("width", "1px"), ("pointer-events", "none"), ("z-index", "4")])
+  margin.appendChild(gsep)
+  ed.gutterSeparator = gsep
   let sc = createEl("div")
   sc.setClass("monaco-scrollable-element editor-scrollable")
   sc.setAttr("role", "presentation")
@@ -2821,6 +2874,13 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
                ("overflow", "hidden"), ("z-index", "1")])
   guard.appendChild(sc)
   ed.scrollable = sc
+  let fwzl = createEl("div")
+  fwzl.setClass("ct-full-width-zones")
+  fwzl.setAttr("role", "presentation")
+  fwzl.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
+                 ("width", "100%"), ("z-index", "3"), ("pointer-events", "none")])
+  guard.appendChild(fwzl)
+  ed.fullWidthZonesLayer = fwzl
   let lc = createEl("div")
   lc.setClass("lines-content monaco-editor-background")
   # Monaco's: a strictly contained, composited box, so what the page's
@@ -3131,7 +3191,15 @@ proc addZone*(ed: SharedEditor; spec: JsObject): int =
     # Monaco's `ViewZones._addZone`: 100% wide once, when added. A width the
     # zone's owner sets afterwards (the tracepoint editor's) is kept.
     node.setStyle("width", "100%")
-    ed.zonesLayer.appendChild(node)
+    var wantsFullWidth = false
+    {.emit: [wantsFullWidth, " = (typeof ", node, ".getAttribute === 'function' && ",
+      node, ".getAttribute('data-ct-full-width') === '1');"].}
+    if wantsFullWidth and not ed.fullWidthZonesLayer.isNil:
+      node.setStyle("pointer-events", "auto")
+      node.setStyle("left", "0px")
+      ed.fullWidthZonesLayer.appendChild(node)
+    else:
+      ed.zonesLayer.appendChild(node)
   var mnode: JsObject = nil
   if not isNilOrUndef(spec["marginDomNode"]):
     mnode = spec["marginDomNode"]
