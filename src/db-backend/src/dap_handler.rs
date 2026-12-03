@@ -1986,10 +1986,7 @@ impl Handler {
             return Ok(());
         }
         let mut count: usize = 0;
-        loop {
-            let Some(current) = self.reader.step(self.step_id).copied() else {
-                break;
-            };
+        while let Some(current) = self.reader.step(self.step_id).copied() {
             if current.path_id != origin_step.path_id
                 || current.line != origin_step.line
                 || current.call_key != origin_step.call_key
