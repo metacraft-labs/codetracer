@@ -814,13 +814,32 @@ names_in() {
 	if [ "${mode}" = "pragma-only" ]; then
 		body="$(blank_strings <<<"${body}" | pragma_spans)"
 	fi
+	# ONE PASS FOR THE WHOLE SET, NOT ONE `grep` PER NAME. It used to fork a
+	# `grep` and a `$(identifier_pattern …)` subshell for every name, for every
+	# plugin file and for each of the three sets, and that was the larger part
+	# of this gate's wall time. Measured over `test_plugin_source_admission`'s
+	# one-plugin sysio tree at load ~90, the same transcript byte for byte:
+	# 64 s before, 37 s after. That suite runs this gate several times inside
+	# one lane budget and bounds each run at 180 s, and on a busier host it
+	# was taken past the lane's 1200 s.
+	#
+	# The predicate is still `identifier_pattern`, called once per name and
+	# without a subshell, and the rows are the same `<line>:<name>` in the
+	# same order — grouped by name in the set's order, then by line — so every
+	# caller and every control reads what it read before.
 	while IFS= read -r name; do
 		[ -n "${name}" ] || continue
-		while IFS= read -r hit; do
-			[ -n "${hit}" ] || continue
-			printf '%s:%s\n' "${hit%%:*}" "${name}"
-		done < <(grep -nE "$(identifier_pattern "${name}")" <<<"${body}" || true)
-	done <<<"${names}"
+		identifier_pattern "${name}"
+		printf '\t%s\n' "${name}"
+	done <<<"${names}" | awk -F'\t' '
+		NR == FNR { pat[++n] = $1; nm[n] = $2; next }
+		{ line[++m] = $0 }
+		END {
+			for (i = 1; i <= n; i++)
+				for (j = 1; j <= m; j++)
+					if (line[j] ~ pat[i]) printf "%d:%s\n", j, nm[i]
+		}
+	' - <(printf '%s\n' "${body}")
 }
 
 denied_names_in() {

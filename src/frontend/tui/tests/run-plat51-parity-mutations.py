@@ -44,7 +44,7 @@ PART B (deliverables 8-11, and the future-output issue):
   | claim | arms |
   |---|---|
   | the drop zones are GoldenLayout's, ported | H1 (a surface tie goes to the later area), H2 / H6 (a tab's left half is its first third), H3 (the joining middle is half the body), H4 / H5 (the drag measures with the pane still in), B6 / B7 (1016 never adopted), B17 (a pixel decided half a cell off), B13 (pinned colour flags skip the pointer's questions), W3 (no placeholder in the window) |
-  | the focus highlight | B3 / B14 (no focused strip), B4 (the louder token), B5 (a bare flag taken), B16 (a remembered preference ignored), W1 (the window's focused strip on the unfocused ground), W2 (a press moves no focus), W6 (a press in the editor's text moves the keys but leaves the strip where it was) |
+  | the focus highlight | B3 / B14 (no focused strip), B18 (the focused active tab unmarked), B4 (the louder token), B5 (a bare flag taken), B16 (a remembered preference ignored), W1 (the window's focused strip on the unfocused ground), W2 (a press moves no focus), W6 (a press in the editor's text moves the keys but leaves the strip where it was) |
   | live reflow | B1 / B15 (nothing re-laid-out while held), B2 (every motion commits), W5 (the window draws the committed arrangement) |
   | the Welcome Screen on a new tab | B10 (the + opens the omnibar), B11 (Record new trace refused), B12 (a recording made outside the state root), W4 (the window's + opens nothing) |
   | the future keeps its colour, dimmed | B8 (future output at full strength), B9 (not the desktop's 0.5 composite) |
@@ -672,7 +672,7 @@ ARMS += [
     Arm("B3", TSHELL,
         "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
         "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
-        B_STRIP, "the focused pane's strip keeps the unfocused ground"),
+        B_STRIP, "the focused pane's active tab is painted as an unfocused one"),
     Arm("B4", TROLES,
         "    srBorderFocused: fgOnly(dgBorder, dtColorsUiBorderSecondary,\n",
         "    srBorderFocused: fgOnly(dgBorder, dtColorsUiBorderPrimary,\n",
@@ -721,13 +721,17 @@ ARMS += [
     Arm("B14", TSHELL,
         "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
         "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
-        Z_FOCUS, "the shipped binary paints no focused strip"),
-    # The user, 2026-10-09: the focused strip's ground leaked one cell into
-    # the next pane, and the divider line was drawn in its own ground.
+        Z_FOCUS, "the shipped binary marks no focused pane on its strips"),
+    # B18 RE-AIMED 2026-11-30: since the user's 2026-11-30 decision the
+    # strip has no focus ground, so the old arm (the focus ground leaking into
+    # the next pane's divider cell) painted the same cell either way — an
+    # equivalent mutant. The one focus marker left on a strip is the focused
+    # pane's active tab (`srTabActiveFocused`): the defect is that tab painted
+    # in the unfocused active tab's colours.
     Arm("B18", TSHELL,
-        "    if cell in ring and row == focused.row and col < focused.col:\n",
-        "    if cell in ring and row == focused.row:\n",
-        Z_EDGES, "the focused ground leaks into the next pane's divider cell"),
+        "  let activeRole = if focused: srTabActiveFocused else: srTabActive\n",
+        "  let activeRole = srTabActive\n",
+        Z_FOCUS, "the focused pane's active tab keeps the unfocused tab's colours"),
     Arm("B19", TSHELL,
         "    if cell in ring and row == focused.row and col < focused.col:\n"
         "      g.paint(row, col, g.glyphText(grDividerV),\n"
@@ -735,7 +739,7 @@ ARMS += [
         "    if cell in ring and row == focused.row and col < focused.col:\n"
         "      g.paint(row, col, g.glyphText(grDividerV),\n"
         "              CellStyle(role: srBorderFocused, surface: srTabBar))\n",
-        Z_EDGES, "the left edge's line is drawn in the focused ground (invisible)"),
+        Z_EDGES, "the left edge's line is drawn in the focus colour on the strip row"),
     Arm("B15", TBINDING,
         "    if b.liveResize and b.interaction.divider.isSome:\n",
         "    if false and b.interaction.divider.isSome:\n",

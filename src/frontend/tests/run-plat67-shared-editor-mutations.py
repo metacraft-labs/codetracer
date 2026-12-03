@@ -33,6 +33,11 @@ sys.path.insert(0, str(HERE.parent / "tui" / "tests"))
 import plat71_mutation_engine as engine  # noqa: E402
 
 FRAME = "src/frontend/view_vocabulary/editor_dom_frame.nim"
+# The frame's folds and bracket matching are the editing core's since the
+# core took one rule for each (`editor/folding`, `editor/brackets`); their arms
+# mutate the core, and the frame's unit tests still have to catch them.
+FOLDING = "src/frontend/viewmodel/editor/folding.nim"
+BRACKETS = "src/frontend/viewmodel/editor/brackets.nim"
 EDITOR = "src/frontend/ui/shared_editor.nim"
 FACADE = "src/frontend/ui/shared_editor_facade.nim"
 LSP = "src/frontend/ui/shared_editor_lsp.nim"
@@ -45,7 +50,7 @@ REGIONS_UNIT = "src/frontend/viewmodel/tests/unit/test_diff_regions.nim"
 BROWSER = "src/frontend/tests/shared_editor_chromium_test.nim"
 LSP_SUITE = "src/frontend/tests/shared_editor_lsp_chromium_test.nim"
 
-SUBJECTS = [FRAME, EDITOR, FACADE, LSP, DIFF, REGIONS, SURFACE]
+SUBJECTS = [FRAME, FOLDING, BRACKETS, EDITOR, FACADE, LSP, DIFF, REGIONS, SURFACE]
 SUITES = [UNIT, REGIONS_UNIT, BROWSER, LSP_SUITE]
 IN_BINARY = set()
 
@@ -100,7 +105,7 @@ ARMS = [
              "    t.version = now")],
      [unit(U_DECO_FOLLOW)],
      "decorations: a line's decoration stays put when a line is typed above"),
-    ("F6", [(FRAME, "      if w <= own: break",
+    ("F6", [(FOLDING, "      if w <= own: break",
              "      if w <= own + 4: break")],
      [unit(U_FOLD)],
      "folding: a fold hides less than its block"),
@@ -112,8 +117,8 @@ ARMS = [
              "    discard a")],
      [unit(U_SPANS)],
      "inline values: the injected value chip is dropped"),
-    ("F9", [(FRAME, "        if depth == 0: return (true, at, i)",
-             "        if depth == 0: return (false, at, i)")],
+    ("F9", [(BRACKETS, "    elif doc[i] == close:\n      dec depth\n      if depth == 0: return i",
+             "    elif doc[i] == close:\n      dec depth\n      if depth == 0: return -1")],
      [unit(U_BRACKETS)],
      "editing: bracket matching from an opening bracket finds nothing"),
     ("F10", [(FRAME, "      dp[i][j] = if a[i] == b[j]: dp[i + 1][j + 1] + 1",
@@ -217,8 +222,8 @@ ARMS = [
               "  discard dy")],
      [browser("caseBracketsAndWheel")],
      "huge files: the wheel does not scroll"),
-    ("R14", [(EDITOR, "  ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)\n  ed.doc.setReadOnly(readOnly)",
-              "  ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)")],
+    ("R14", [(EDITOR, "  settings.applyTo(ed.doc.state)\n  ed.doc.setReadOnly(readOnly)",
+              "  settings.applyTo(ed.doc.state)")],
      [browser("caseReadOnlyRefusesText")],
      "read-only mode: a read-only editor takes text"),
     ("R15", [(EDITOR, "  DesignTokenHex[t][if ed.darkTheme: dmDark else: dmLight]",
@@ -321,7 +326,7 @@ ARMS = [
               '    cls = "mtk-" & $s.tokenClass')],
      [browser("caseUnifiedDiffRegions")],
      "highlighting: the tokens lack Monaco's numbered classes the review counts"),
-    ("R36", [(EDITOR, '  if ed.monacoGutter: ed.optInt("glyphMargin", GlyphMarginPx) else: GlyphMarginPx',
+    ("R36", [(EDITOR, '  if ed.monacoGutter or ed.embeddedField: ed.optInt("glyphMargin", GlyphMarginPx)\n  else: GlyphMarginPx',
               '  GlyphMarginPx')],
      [browser("caseUnifiedDiffRegions")],
      "the unified diff: `glyphMargin: false` still draws the glyph lane"),
@@ -365,6 +370,13 @@ ARMS = [
              "  if id.len == 0: cstring\"plaintext\"")],
      [browser("caseTokenizeAndLanguageAsMonaco")],
      "Monaco's language id: a model in a language no language registered reports it, not plaintext"),
+    ("R46", [(EDITOR, "  ed.findWidget.setStyle(\"max-width\",", "  ed.findWidget.setStyle(\"x-max-width\",")],
+     [browser("caseFindWidgetAsMonaco")],
+     "find widget: a narrow editor's find widget reaches past its left edge"),
+    ("R47", [(EDITOR, "  ed.findWidget.setStyle(\"width\", cstring($FindWidgetInitialWidthPx & \"px\"))", "  discard 0"),
+             (EDITOR, "  w.setStyle(\"width\", cstring($FindWidgetInitialWidthPx & \"px\"))", "  discard 0")],
+     [browser("caseFindWidgetAsMonaco")],
+     "find widget: the widget is as wide as its contents, not Monaco's 419 px"),
     ("S1", [(SURFACE, "  if sharedEditorEnabled(config):",
              "  if false:")],
      [browser("caseEditorSurfaces")],

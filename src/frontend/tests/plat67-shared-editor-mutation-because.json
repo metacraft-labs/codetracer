@@ -69,6 +69,8 @@
   "R43": "[FAILED] uncaught page error: Error: a listener that throws",
   "R44": "phasesWith(log, \"write-measured\") == 0  -- no layout read after the frame's last write",
   "R45": "num(first.length) >= 1.0 and str(first[0][\"type\"]).startsWith(\"comment\") and",
+  "R46": "num(rectOf(ed.findWidget).width) <= float(300 - 28 - 15) + 1.0  -- a narrow editor narrows it: never closer than 15 px to the left edge",
+  "R47": "abs(num(w.width) - 419.0) <= 1.0  -- 419 px wide (442.53125)",
   "R5": "$styleOf(sel, \"background-color\") == $systemColour(\"Highlight\")  -- the selection is the system Highlight: rgb(53, 53, 53)",
   "R6": "ed.doc.state.primaryHead == ed.offsetAt(2, 5)  -- the caret is at line 2 column 5 ((lineNumber: 1, column: 1))",
   "R7": "not isNull(ed.root.querySelector(cstring(",

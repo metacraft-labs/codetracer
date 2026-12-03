@@ -43,7 +43,7 @@ import ../../keymap/operation_catalogue
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 99
+const ExpectedAssertions = 109
 
 var countedAssertions = 0
 
@@ -255,6 +255,18 @@ suite "where the recording opens":
     let req = traceOpenRequestOf("/state/nim-traces/x")
     ck req.policy == topNewTab
     ck req.tracePath == "/state/nim-traces/x"
+
+  test "same-workspace sub-tab target, label, kind, and loading/failed tooltips":
+    ck nimTraceOpenTarget() == ntotSubTab
+    ck nimTraceSubTabKind(ntaMacro) == "macro"
+    ck nimTraceSubTabKind(ntaStaticBlock) == "static-block"
+    ck nimTraceSubTabLabel(ntaMacro, lines, lineOf("twice:"), Path) == "Macro: twice"
+    ck nimTraceSubTabLabel(ntaConstant, lines, lineOf("const squares = compute(3)"), Path) == "Const: squares"
+    ck nimTraceSubTabLabel(ntaConstant, lines, lineOf("cubes = compute(limit)"), Path) == "Const: cubes"
+    ck "Static block" in nimTraceSubTabLabel(ntaStaticBlock, lines, lineOf("static:"), Path)
+    ck nimTraceSubTabLabel(ntaEval, lines, 1, "/w/build.nims") == "Eval: build.nims"
+    ck "loading\xE2\x80\xA6" in nimTraceSubTabTooltip("Macro: twice", "loading")
+    ck "click to dismiss" in nimTraceSubTabTooltip("Macro: twice", "failed", "not a macro")
 
 suite "the names: catalogue, keymap, palette":
   test "the four operations are catalogued, in the editor's table":

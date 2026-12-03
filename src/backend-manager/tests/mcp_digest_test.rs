@@ -119,6 +119,12 @@ impl Lang {
         }
     }
     /// Whether the program prints its report line before failing.
+    /// Whether the recording replays natively (rr): its call trace is the
+    /// call stack, not a tree of every call, so call counts and a function
+    /// focus are not available.
+    fn is_native(self) -> bool {
+        matches!(self, Lang::C | Lang::Rust | Lang::Nim)
+    }
     fn prints_report(self) -> bool {
         !matches!(self, Lang::Rust)
     }
@@ -381,9 +387,18 @@ async fn check_language(lang: Lang) {
         Lang::C | Lang::Rust | Lang::Nim => ct_native_replay(),
         Lang::Python | Lang::Ruby => None,
     };
+    // `CODETRACER_IN_UI_TEST=1` is the bypass ct-native-replay provides for
+    // headless tests of its free-tier quota (5 replays a day), which this
+    // test's many calls would otherwise exhaust; real_recording_integration
+    // sets it the same way (`replay_test_env`).
     let env: Vec<(&str, &std::ffi::OsStr)> = native
         .as_deref()
-        .map(|p| vec![("CODETRACER_CT_NATIVE_REPLAY_CMD", p.as_os_str())])
+        .map(|p| {
+            vec![
+                ("CODETRACER_CT_NATIVE_REPLAY_CMD", p.as_os_str()),
+                ("CODETRACER_IN_UI_TEST", std::ffi::OsStr::new("1")),
+            ]
+        })
         .unwrap_or_default();
     let (mut daemon, socket) = start_daemon_with_env(&server, &root, &replay_server(), &env).await;
     let mut mcp = start_mcp(
@@ -416,10 +431,17 @@ async fn check_language(lang: Lang) {
         "{lang:?}: failure should be at {}:{fail_line} in mean, got {failure:?}",
         lang.file()
     );
-    assert!(
-        text.contains(&format!("{parse_fn} ×{parse_count}")),
-        "{lang:?}: {parse_fn} ×{parse_count} missing:\n{text}"
-    );
+    if lang.is_native() {
+        assert!(
+            text.contains("keeps no call tree"),
+            "{lang:?}: a native recording's digest should say it has only a stack:\n{text}"
+        );
+    } else {
+        assert!(
+            text.contains(&format!("{parse_fn} ×{parse_count}")),
+            "{lang:?}: {parse_fn} ×{parse_count} missing:\n{text}"
+        );
+    }
     // The caller's frame names its call site, not its function's first line.
     let (caller_fn, call_statement) = lang.caller();
     let call_line = line_of(&source, call_statement);
@@ -548,18 +570,20 @@ async fn check_language(lang: Lang) {
         "{lang:?} output question: {out:?}"
     );
 
-    // --- Focus from the question. ----------------------------------------
-    let focus = digest(
-        &mut mcp,
-        &trace,
-        json!({"question": format!("what did {parse_fn} return?")}),
-    )
-    .await
-    .unwrap();
-    assert!(
-        focus.contains("focus function") && focus.contains(parse_fn),
-        "{lang:?}: no focus on {parse_fn}:\n{focus}"
-    );
+    // --- Focus from the question (a function focus needs a call tree). --
+    if !lang.is_native() {
+        let focus = digest(
+            &mut mcp,
+            &trace,
+            json!({"question": format!("what did {parse_fn} return?")}),
+        )
+        .await
+        .unwrap();
+        assert!(
+            focus.contains("focus function") && focus.contains(parse_fn),
+            "{lang:?}: no focus on {parse_fn}:\n{focus}"
+        );
+    }
 
     // --- Failure Path from the error. ------------------------------------
     let path = failure_path(&mut mcp, &trace, json!({}))
@@ -588,15 +612,43 @@ async fn check_language(lang: Lang) {
         hops.iter().any(|h| h["kind"] == "call"),
         "{lang:?}: no caller hop: {fp_json}"
     );
-    assert!(
-        hops.iter()
-            .any(|h| h["line"] == json!(size_line) && (h["kind"] == "data" || h["kind"] == "root")),
-        "{lang:?}: the size computation at line {size_line} is not on the path: {fp_json}"
-    );
-    assert!(
-        !fp_json["rootCandidates"].as_array().unwrap().is_empty(),
-        "{lang:?}: no root candidates"
-    );
+    // On a DB recording value origin reaches the group size's computation;
+    // on rr it walks a different tier, so only a data or root hop is asked.
+    if matches!(lang, Lang::Rust) {
+        // rr's value-origin tier finds no storage address for this Rust
+        // build's locals (they live in registers); Failure Path must say so
+        // rather than invent hops.
+        let notes = fp_json["notes"].as_array().unwrap();
+        assert!(
+            hops.iter()
+                .any(|h| h["kind"] == "data" || h["kind"] == "root")
+                || notes
+                    .iter()
+                    .any(|n| n.as_str().unwrap_or("").contains("value origin of")),
+            "{lang:?}: neither origin hops nor a note on why there are none: {fp_json}"
+        );
+    } else if lang.is_native() {
+        assert!(
+            hops.iter()
+                .any(|h| h["kind"] == "data" || h["kind"] == "root"),
+            "{lang:?}: no data or root hop: {fp_json}"
+        );
+    } else {
+        assert!(
+            hops.iter()
+                .any(|h| h["line"] == json!(size_line)
+                    && (h["kind"] == "data" || h["kind"] == "root")),
+            "{lang:?}: the size computation at line {size_line} is not on the path: {fp_json}"
+        );
+    }
+    // Root candidates come from origin hops, which rr cannot give for this
+    // Rust build (see above).
+    if !matches!(lang, Lang::Rust) {
+        assert!(
+            !fp_json["rootCandidates"].as_array().unwrap().is_empty(),
+            "{lang:?}: no root candidates"
+        );
+    }
     for budget in [200, 500] {
         let small = failure_path(&mut mcp, &trace, json!({"budget_tokens": budget}))
             .await
@@ -645,13 +697,11 @@ async fn digest_and_failure_path_on_a_ruby_recording() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "native (rr) recordings give the digest no call tree, no event kinds and a reversed stack: codetracer-pm issue 2026-12-01-rr-recordings-give-the-digest-no-call-tree-events-or-ordered-stack"]
 async fn digest_and_failure_path_on_a_c_recording() {
     check_language(Lang::C).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "native (rr) recordings give the digest no call tree, no event kinds and a reversed stack: codetracer-pm issue 2026-12-01-rr-recordings-give-the-digest-no-call-tree-events-or-ordered-stack"]
 async fn digest_and_failure_path_on_a_rust_recording() {
     check_language(Lang::Rust).await;
 }

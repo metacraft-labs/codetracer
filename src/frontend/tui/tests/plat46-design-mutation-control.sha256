@@ -2,18 +2,18 @@
 # the subjects AND the suites the arms are graded by (§16c).
 # Refreshed with --record-control-hashes, gated by the needle
 # scan (§39a).
-bd4768a43ab21b91aebff34c3ac2de9a5f512c46898cbedeb1f4580a56367dd3  src/frontend/tui/app/theme/roles.nim
+222fe0b9a4facaccacc3855cb63cb4c696a47b3ad3c13a87387afaef537e9b3e  src/frontend/tui/app/theme/roles.nim
 f3d393fc820cf09de46805d0639661ae72c75cb26725e3e867441031852d7a60  src/frontend/tui/app/theme/palette.nim
 a1a223ba76a4b30733d0b71c46886747b42d7b9ca0a7b0e8d5e9221a77c0889f  src/frontend/tui/app/theme/capabilities.nim
 ab670c238d9e98d67b821087fb17d9bfe4ccc48ea6a0eb112e12c9b7e258f0d6  src/frontend/tui/app/theme/colour_math.nim
-6a21298445ac4d112fa8dc906f943865ec39d4b42040fbfaf6d1b147778f2d8a  src/frontend/tui/app/views/shell.nim
+9aab9b2e06b9812d6571f025b63ce1ad67cbaf6200cba83dd8935900894e80ac  src/frontend/tui/app/views/shell.nim
 1401d5b4cf40ba3ad68794ff1fe38ca34887bf337dac87d553a0eb86f3867e1c  src/frontend/tui/app/views/gutter.nim
-62754118e20e123bf0bac592f4d0b6f748abc7aaf05de431a28f7a11b0662b85  src/frontend/tui/app/views/source_pane.nim
-f10f7110453df54a68784ec44af2ff981d0385ab03d8ceb826f70bbf78d446c2  src/frontend/tui/host/terminal_probe.nim
-00a0a122ea421a55547c4a128d525e4fbe7ba1fbc08db0f51c7672f62d84347f  scripts/tokens-to-styl.sh
-3186722e83443eecc8730685ed332adb6468cdb970e46d527c2155827e91394a  src/frontend/tui/app/tests/test_degraded_style_tables.nim
+a7404ef62e1fe5c95081795a52bcca4f0ac511c6bed9bf3c2d6fcb343f191378  src/frontend/tui/app/views/source_pane.nim
+104f5897fb0fbdb5894adbace30903edb930a1d5be4799a0e1f7a79a0231b1c3  src/frontend/tui/host/terminal_probe.nim
+628627b2ea3ae198bb5b43ba358ce84df996083fe2bc70b7a1fd06088029d455  scripts/tokens-to-styl.sh
+cd5ac724d64d63b2f02aac546c196a7b448461e5e7860835bc62e5e021e13cdb  src/frontend/tui/app/tests/test_degraded_style_tables.nim
 a32bdc420f98e7f7562c878d0bf758bab5cf1cd8ac4df25baf04b18e467eb578  src/frontend/tui/app/tests/test_capability_resolution.nim
 4b596c88e38d1f938825288763f1d14e2c8a368692192c30b1b78537ab22c267  src/frontend/tui/tests/test_plat46_terminal_probe.nim
-ad6bdf01f5417fdece3624a40c429d1794106785b010b803289adcb10fcc9045  src/frontend/tui/tests/real_terminal/test_plat46_design_tokens.nim
+c5a0f497edd6ac2a07bb65e56970b3b13e8969831b228c882f5c40c94b3767ca  src/frontend/tui/tests/real_terminal/test_plat46_design_tokens.nim
 2b9b85d0fb2260e69e45713365807b1bf1b004aca5449043889e903a5519585c  ci/test/tui-design-tokens-boundary.sh
 a0a6a6cf6b97582c12f2d32414824a2986cfcba5037acbbef4a096a919bd8104  ci/test/design-tokens-fresh.sh

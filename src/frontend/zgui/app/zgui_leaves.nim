@@ -44,7 +44,7 @@ import ../../tui/app/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
 import headless_app/layout_model
-from codetracer_embed import wrapRowsOf, ColumnPolicy
+from codetracer_embed import wrapRowsOf, ColumnPolicy, ViewColumnPolicy
 from isonim_tui/text/width import awNarrow
 
 const
@@ -320,15 +320,14 @@ proc renderEditorRow*(r: ZguiRenderer; row: EditorRow;
 
 proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
   ## Every row's text classified as the terminal and GPUI classify it.
-  let lexer = if grammarForPath(surface.path) != giNone: lxNone
-              else: lexerForPath(surface.path)
+  let lexer = lineLexerForPath(surface.path)
   var context = if surface.entryContext.len > 0: surface.entryContext
                 else: initialContext(lexer)
   for row in surface.rows:
     if lexer == lxNone or not row.held: result.add @[]
     else: result.add tokenRuns(lexer, row.text, context)
 
-const ZguiWrapPolicy = ColumnPolicy(tabSize: 1, ambiguous: awNarrow)
+const ZguiWrapPolicy = ViewColumnPolicy
 
 func slicedRuns(runs: seq[TokenRun]; a, b: int): seq[TokenRun] =
   ## The runs of a line cut to its bytes `[a, b)`.

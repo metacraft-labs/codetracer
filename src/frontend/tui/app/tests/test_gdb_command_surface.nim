@@ -162,7 +162,10 @@ const
     ("onCancelLoad", "origin_binding.nim"),
   ]
 
-  ExpectedAppModules = 134
+  ExpectedAppModules = 137
+    ## 2026-12-02: 134 → 137. `views/wrap_rows.nim` (soft word wrap's rows),
+    ## `syntax/asm_tokens.nim` (599f77f10) and
+    ## `tests/test_config_formats_highlighting.nim` landed without re-counting.
     ## 2026-11-23: 135 → 134. `app/build_session.nim` moved to
     ## `src/frontend/headless_app/` (the native host modules the terminal and
     ## the GPUI window share), and `tests/test_contributed_pane_layout.nim`

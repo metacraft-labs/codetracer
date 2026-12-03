@@ -18,6 +18,7 @@ from ./editor_points import gutterMarkFor, breakpointsInFile, EditorMark, emNone
 import ./presented_value
 from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
 import ./editor_surface
+import ../view_vocabulary/editor_replay_classes
 import ../viewmodel/input/element_operations
 from ../lib/monaco_appearance import editorGutterLineHtml
 import ../viewmodel/store/replay_data_store
@@ -26,6 +27,7 @@ from ../viewmodel/store/types as store_types import TracepointSweepSpec,
 import ../viewmodel/sdk/tracepoints
 from ../viewmodel/viewmodels/timeline_vm import
   TimelineVM, createTimelineVM
+from ./mode_layouts import isEditingMode
 from isonim/web/dom_api import nil
 
 # Module-level TimelineVM instance. Created once and fed data whenever
@@ -215,12 +217,19 @@ let
 
 const
   TRACE_EDITOR_EXTRA_HEIGHT_PX = 20
-  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 16
+  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 12
   TRACE_COLLAPSED_RESULTS_EXTRA_PX = 15
   TRACE_MIN_RESULTS_HEIGHT_PX = 36
   TRACE_MENU_MIN_HEIGHT_PX = 36
-  TRACE_FOOTER_MIN_HEIGHT_PX = 18
+  TRACE_FOOTER_MIN_HEIGHT_PX = 32
   TRACE_RESULTS_VISIBLE_ROWS = 10
+
+proc traceInEditState(editorUI: EditorViewComponent): bool =
+  not editorUI.isNil and not editorUI.data.isNil and not editorUI.data.ui.isNil and
+    (isEditingMode(editorUI.data.ui.mode) or not editorUI.data.ui.readOnly)
+
+proc hideTraceViewZoneForEditMode*(self: TraceComponent)
+proc restoreTraceViewZoneAfterEditMode*(self: TraceComponent)
 
 proc getCurrentMonacoTheme(editor: MonacoEditor): cstring {.importjs:
   "((e) => (e && e._themeService && e._themeService._theme && e._themeService._theme.themeName) || '')(#)".}
@@ -305,6 +314,8 @@ proc layoutMonacoViewZone(editor: MonacoEditor, zoneId: int) {.importjs: """
 
 
 
+proc usesExpandedTraceResults(self: TraceComponent): bool
+
 proc calcTraceWidth(self: TraceComponent) =
   let editor = self.editorUI.monacoEditor
   let editorLayout = editor.config.layoutInfo
@@ -312,7 +323,38 @@ proc calcTraceWidth(self: TraceComponent) =
   let contentLeft = editorLayout.contentLeft
   let minimapWidth = editorLayout.minimapWidth
 
-  self.traceWidth = editorWidth - minimapWidth - contentLeft - 8
+  if self.usesExpandedTraceResults():
+    # Once results are loaded/expanded, use the full width of the editor area
+    # (including the gutter area), stopping cleanly before the 10px scrollbar.
+    self.traceWidth = max(200, editorWidth - minimapWidth - 10)
+  else:
+    self.traceWidth = max(200, editorWidth - minimapWidth - contentLeft - 8)
+
+proc syncTraceFullWidthAttr(self: TraceComponent): bool {.discardable.} =
+  ## Toggle `data-ct-full-width="1"` on the tracepoint view zone and
+  ## `.trace-full-width` on `.trace-main` once results are loaded/expanded.
+  ## Returns true when the full-width attribute changed so the caller can
+  ## trigger `layoutMonacoViewZone`.
+  result = false
+  let wantFull = self.usesExpandedTraceResults()
+  if not self.viewZone.isNil and not self.viewZone.domNode.isNil:
+    let zoneNode = cast[Element](self.viewZone.domNode)
+    let curAttr = zoneNode.getAttribute(cstring"data-ct-full-width")
+    let isFull = not curAttr.isNil and curAttr == cstring"1"
+    if wantFull != isFull:
+      if wantFull:
+        zoneNode.setAttribute(cstring"data-ct-full-width", cstring"1")
+      else:
+        zoneNode.removeAttribute(cstring"data-ct-full-width")
+      result = true
+  let traceRoot = document.getElementById(cstring(fmt"trace-{self.id}"))
+  if not traceRoot.isNil:
+    let mainEl = cast[Element](traceRoot.findNodeInElement(cstring".trace-main"))
+    if not mainEl.isNil:
+      if wantFull:
+        mainEl.classList.add(cstring"trace-full-width")
+      else:
+        mainEl.classList.remove(cstring"trace-full-width")
 
 proc traceMeasuredNodeHeight(node: Node): int =
   if node.isNil:
@@ -340,7 +382,8 @@ proc collapsedTraceResultsHeight(self: TraceComponent): int =
   max(self.traceEditorLineHeight() + TRACE_COLLAPSED_RESULTS_EXTRA_PX, TRACE_MIN_RESULTS_HEIGHT_PX)
 
 proc expandedTraceResultsHeight(self: TraceComponent): int =
-  max(self.traceEditorLineHeight() * TRACE_RESULTS_VISIBLE_ROWS, self.collapsedTraceResultsHeight())
+  let rowH = max(self.traceEditorLineHeight(), 24)
+  max(rowH * TRACE_RESULTS_VISIBLE_ROWS, self.collapsedTraceResultsHeight())
 
 proc traceMenuHeight(self: TraceComponent): int =
   let traceMain = document.getElementById(cstring(fmt"trace-{self.id}"))
@@ -407,10 +450,13 @@ proc applyTraceDomLayout(self: TraceComponent) =
   if traceMain.isNil:
     return
 
+  let fullChanged = self.syncTraceFullWidthAttr()
   if not self.editorUI.isNil and not self.editorUI.monacoEditor.isNil:
     self.editorUI.monacoEditor.config = getConfiguration(self.editorUI.monacoEditor)
     self.calcTraceWidth()
     traceMain.style.width = cstring(fmt"{self.traceWidth}px")
+    if fullChanged and not self.viewZone.isNil and self.zoneId != 0:
+      layoutMonacoViewZone(self.editorUI.monacoEditor, self.zoneId)
 
   let editorTextarea = jq(cstring(fmt"#trace-{self.id} .editor-textarea"))
   if not editorTextarea.isNil:
@@ -1208,16 +1254,7 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
     seen.add realLine
     let line = realLine - firstLine + 1
     let traced = self.traces.hasKey(realLine)
-    let class: cstring =
-      case gutterMarkFor($self.path, realLine)
-      of emBreakpoint:
-        if traced: cstring"gutter-glyph-breakpoint-tracepoint"
-        else: cstring"gutter-glyph-breakpoint"
-      of emBreakpointTracepoint: cstring"gutter-glyph-breakpoint-tracepoint"
-      of emBreakpointDisabled: cstring"gutter-glyph-breakpoint-disabled"
-      of emTracepoint: cstring"gutter-glyph-tracepoint"
-      of emNone:
-        if traced: cstring"gutter-glyph-tracepoint" else: cstring""
+    let class = glyphMarginClassOf(gutterMarkFor($self.path, realLine), traced)
     if class.len > 0:
       # A breakpoint with a condition says so, in the mark and on hover
       # (Breakpoints-And-Tracepoints.md § Conditional breakpoints).
@@ -1225,17 +1262,18 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
       for sp in held:
         if sp.line == realLine and sp.condition.len > 0:
           condition = sp.condition
-      if condition.len > 0 and class != cstring"gutter-glyph-tracepoint":
+      let glyph = conditionalGlyphClass(class, condition)
+      if glyph != class:
         decorations.add(DeltaDecoration(
           `range`: newMonacoRange(line, 1, line, 1),
           options: js{
-            glyphMarginClassName: class & cstring" gutter-glyph-conditional",
-            glyphMarginHoverMessage: js{value: cstring("Breakpoint condition: " & condition)},
+            glyphMarginClassName: cstring(glyph),
+            glyphMarginHoverMessage: js{value: cstring(conditionHover(condition))},
             stickiness: 1}))
       else:
         decorations.add(DeltaDecoration(
           `range`: newMonacoRange(line, 1, line, 1),
-          options: js{glyphMarginClassName: class, stickiness: 1}))
+          options: js{glyphMarginClassName: cstring(class), stickiness: 1}))
   for sp in held:
     mark(sp.line)
   # A `JsAssoc[int, _]`'s keys come back as JavaScript strings.
@@ -1316,7 +1354,9 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
   # The slots' markup is `lib/monaco_appearance.editorGutterLineHtml`'s,
   # which the StoryBook editor builds its gutter with too. The marks are the
   # glyph margin's (`updateGlyphMarks`).
-  let executionLine = line == self.location.line and
+  let executionLine =
+    not traceInEditState(self) and
+    line == self.location.line and
     path == self.location.path and
     not isDeleteChunk
 
@@ -1748,7 +1788,42 @@ proc traceEditorHost(self: TraceComponent): Element =
 proc hostHasMonacoDom(host: Element): bool =
   not host.isNil and not cast[Node](host).findNodeInElement(cstring".monaco-editor").isNil
 
+proc traceEditorVirtualPath(self: TraceComponent): string =
+  ## Derive a virtual file path carrying the host file's language extension so
+  ## `SharedEditor` runs the real Monarch/lexical tokenizer and applies regular
+  ## syntax highlighting inside the inline tracepoint editor.
+  if not self.editorUI.isNil and not self.editorUI.name.isNil:
+    let name = $self.editorUI.name
+    let dot = name.rfind('.')
+    let slash = max(name.rfind('/'), name.rfind('\\'))
+    if dot > slash and dot < name.len - 1:
+      return "tracepoint" & name[dot .. ^1].toLowerAscii()
+  if not self.editorUI.isNil:
+    let extName = $getExtension(self.editorUI.lang)
+    if extName.len > 0:
+      return "tracepoint." & extName.toLowerAscii()
+    let cLang = toCLang(self.editorUI.lang)
+    let ext = case cLang
+      of "noir": ".nr"
+      of "rust": ".rs"
+      of "nim": ".nim"
+      of "python": ".py"
+      of "javascript": ".js"
+      of "typescript": ".ts"
+      of "ruby": ".rb"
+      of "cpp": ".cpp"
+      of "c": ".c"
+      of "go": ".go"
+      of "java": ".java"
+      of "solidity": ".sol"
+      else: ""
+    if ext.len > 0:
+      return "tracepoint" & ext
+  ""
+
 proc mountMonacoEditor(self: TraceComponent): bool =
+  if traceInEditState(self.editorUI):
+    return false
   let editorHost = self.traceEditorHost()
   if editorHost.isNil:
     return false
@@ -1777,13 +1852,17 @@ proc mountMonacoEditor(self: TraceComponent): bool =
     documentTmp.body.appendChild(overflowHost)
 
     editorHost.innerHTML = cstring""
+    let traceLang =
+      if not self.editorUI.isNil: cstring(toCLang(self.editorUI.lang))
+      else: cstring""
+    let tracePath = self.traceEditorVirtualPath()
     # Monaco, or the shared editor under the developer setting
     # `sharedEditor` (`editor_surface`).
     let editor = cast[MonacoEditor](createEditorSurface(
       cast[JsObject](editorHost),
       cast[JsObject](MonacoEditorOptions(
         value: self.traceSourceValue(),
-        # language: toJsLang(self.editorUI.lang),
+        language: traceLang,
         theme: theme,
         readOnly: false,
         automaticLayout: true,
@@ -1803,7 +1882,7 @@ proc mountMonacoEditor(self: TraceComponent): bool =
         overflowWidgetsDomNode: overflowHost,
         fixedOverflowWidgets: true
       )),
-      data.config, "", data.ui.fontSize, $codeFontFamily(data.ui),
+      data.config, tracePath, data.ui.fontSize, $codeFontFamily(data.ui),
       darkTheme = $theme != "codetracerWhite", embeddedField = true))
     self.monacoEditor = editor
   except:
@@ -2137,7 +2216,61 @@ proc togglePoint*(trace: TraceComponent) =
 
     trace.finishTraceDomMount()
 
+proc hideTraceViewZoneForEditMode*(self: TraceComponent) =
+  ## Temporarily unmount the tracepoint's editor + results view zone while the
+  ## user is in Edit mode, preserving `self.expanded`, `self.source`, and
+  ## tracepoint metadata so returning to Debug mode restores it cleanly.
+  if self.isNil or self.viewZone.isNil:
+    return
+  if not self.monacoEditor.isNil:
+    let currentValue = self.monacoEditor.getValue()
+    if not currentValue.isNil:
+      self.source = currentValue
+    try:
+      self.monacoEditor.dispose()
+    except:
+      discard
+    for i, me in self.data.ui.traceMonacoEditors:
+      if me == self.monacoEditor:
+        delete(self.data.ui.traceMonacoEditors, i..i)
+        break
+    self.monacoEditor = nil
+  self.releaseDataTable()
+  if not self.editorUI.isNil and not self.editorUI.tabInfo.isNil and
+     not self.editorUI.tabInfo.monacoEditor.isNil and self.zoneId != 0:
+    try:
+      removeMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.zoneId)
+    except:
+      discard
+  self.viewZone = nil
+  self.zoneId = 0
+
+proc restoreTraceViewZoneAfterEditMode*(self: TraceComponent) =
+  ## Remount an expanded tracepoint's view zone after leaving Edit mode.
+  if self.isNil or not self.expanded or not self.viewZone.isNil:
+    return
+  if self.editorUI.isNil or traceInEditState(self.editorUI):
+    return
+  if self.editorUI.tabInfo.isNil or self.editorUI.tabInfo.monacoEditor.isNil:
+    return
+  self.syncTraceResultsHeight()
+  let traceNode = self.traceViewZoneBaseDom()
+  if self.usesExpandedTraceResults():
+    cast[Element](traceNode).setAttribute(cstring"data-ct-full-width", cstring"1")
+  self.viewZone = js{
+    afterLineNumber: self.line,
+    heightInPx: self.traceViewZoneHeight(),
+    domNode: traceNode
+  }
+  self.zoneId = addMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.viewZone)
+  self.appendTraceViewZoneDomContent()
+  self.finishTraceDomMount()
+  self.refreshTrace()
+  self.refreshTraceComponentLayout()
+
 proc toggleTrace*(editorUI: EditorViewComponent, name: cstring, line: int) =
+  if traceInEditState(editorUI):
+    return
   let newTime = now()
 
   if editorUI.lastTraceToggleTime > 0 and
@@ -2248,7 +2381,8 @@ method onError*(self: TraceComponent, error: DebuggerError) {.async.} =
 method register*(self: TraceComponent, api: MediatorWithSubscribers) =
   self.api = api
   api.subscribe(CtCompleteMove, proc(kind: CtEventKind, response: MoveState, sub: Subscriber) =
-    self.ensureMonacoEditor()
+    if not traceInEditState(self.editorUI):
+      self.ensureMonacoEditor()
     discard self.onCompleteMove(response)
   )
   api.subscribe(CtUpdatedTable, proc(kind: CtEventKind, response: CtUpdatedTableResponseBody, sub: Subscriber) =

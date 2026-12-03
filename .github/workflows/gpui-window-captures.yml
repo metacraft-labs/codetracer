@@ -350,7 +350,7 @@ jobs:
         if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.native == 'true' }}
         env:
           GH_TOKEN: ${{ steps.rr_token.outputs.token }}
-          RR_BACKEND_REF: 7411b00bc0dff57b359e60bce9d71e03df83d815
+          RR_BACKEND_REF: f77457eb1817368829f8750dd46500dadfda5ad2
         run: |
           ./ci/setup-rr-backend.sh
           # The fixture looks for ct-native-replay by variable or at the
@@ -475,7 +475,7 @@ jobs:
 
       - name: Upload the failed scenario runs (GPUI)
         if: ${{ failure() }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b9652f14e7f7d645e72cfbc8995f36bf1cee429d
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@9d6abfa878da9c4e8adaad45c599fc9dd7012883
         with:
           build-dir: build
           name: scenario-runs-gpui-${{ matrix.shard }}

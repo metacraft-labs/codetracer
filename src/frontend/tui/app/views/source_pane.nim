@@ -397,6 +397,18 @@ proc largestGutterNumber*(model: SourcePaneModel): int =
 proc paneGutterWidth*(model: SourcePaneModel): int =
   gutterWidth(gutterNumberWidth(largestGutterNumber(model)))
 
+proc drawnWidth(raw: string): int =
+  ## A line's width as the pane draws it: tabs expanded to the editing
+  ## core's tab stops (`wrap.expandTabs`).
+  cellWidthOf(expandTabs(raw, DefaultColumnPolicy))
+
+func caretCellColumn(model: SourcePaneModel): int =
+  ## The caret's 1-based DRAWN column: the editing core's view column
+  ## (`caretViewColumn`, tabs expanded) when the runtime supplied one, else
+  ## `caretColumn` as a model built without a document gives it.
+  if model.caretViewColumn > 0: model.caretViewColumn + 1
+  else: model.caretColumn
+
 proc maxAnnotationContentCols*(model: SourcePaneModel): int =
   ## The widest `rawLineWidth + AnnotationGap + annotationWidth` across all
   ## held lines, or 0 when none carry annotations.
@@ -411,7 +423,7 @@ proc maxAnnotationContentCols*(model: SourcePaneModel): int =
     if annotations.len > 0:
       let text = annotationText(annotations)
       if text.len > 0:
-        let width = cellWidthOf(raw) + AnnotationGap + cellWidthOf(text)
+        let width = drawnWidth(raw) + AnnotationGap + cellWidthOf(text)
         if width > result:
           result = width
 
@@ -564,7 +576,7 @@ proc sourceRowPlan*(model: SourcePaneModel; area: CellArea): seq[PaneRow] =
                   else: model.firstHeldLine + model.heldLines.len - 1
   planPaneRows(model.viewportTop, lineCount, layout.bodyRows, cols,
                DefaultColumnPolicy, model.sourceRowText, model.caretLine,
-               (if model.caretLine > 0: model.caretColumn - 1 else: -1))
+               (if model.caretLine > 0: model.caretCellColumn - 1 else: -1))
 
 proc sourceBarOf(model: SourcePaneModel; area: CellArea):
     tuple[shown: bool; row, left, cols: int; view: HorizontalView] =
@@ -705,10 +717,12 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       if pr.k == 0:
         inc result.materializedLines
       let raw = model.heldTextAt(line)
+      # THE LINE AS DRAWN: tabs expanded to the editing core's tab stops
+      # (`wrap.expandTabs`), the columns the caret, the selection cells and
+      # the spans are stated in.
       let text =
-        if wrapped: cellSlice(raw[min(pr.startByte, raw.len) ..< min(pr.endByte, raw.len)],
-                              0, codeW)
-        else: cellSlice(raw, left, left + codeW)
+        if wrapped: rowCellsText(raw, pr, DefaultColumnPolicy, codeW)
+        else: cellSlice(expandTabs(raw, DefaultColumnPolicy), left, left + codeW)
       g.paint(row, codeCol, text, DefaultCellStyle)
       let shown = cellWidthOf(text)
       for span in file.spansForLine(line):
@@ -757,7 +771,7 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       let annotations = if pr.isLast: model.annotationsAt(line, raw)
                         else: @[]
       if annotations.len > 0:
-        let rawWidth = cellWidthOf(raw)
+        let rawWidth = drawnWidth(raw)
         let visAnnotCol = rawWidth + AnnotationGap - left
         if visAnnotCol < codeW:
           let leftHidden = max(0, -visAnnotCol)
@@ -776,7 +790,7 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
                 g.paint(row, codeCol + max(0, visAnnotCol), fitted,
                         AnnotationStyle)
       if model.overflowMarkers and not wrapped:
-        paintOverflowMarkers(g, row, codeCol, cellWidthOf(raw), view)
+        paintOverflowMarkers(g, row, codeCol, drawnWidth(raw), view)
 
     if line == model.executionLine and line > 0:
       # §3.3.2's "background highlight on current active execution line",
@@ -843,10 +857,11 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
                     out2)
     # PLAT-51: THE CARET, over everything — its cell reversed (a caret past
     # the line's end sits on the blank cell after it).
+    let caretCell = model.caretCellColumn
     if line == model.caretLine and line > 0 and
-       model.caretColumn - rowLeft >= 1 and model.caretColumn - rowLeft <= codeW and
-       (not wrapped or pr.holds(model.caretColumn - 1)):
-      g.restyle(row, codeCol + model.caretColumn - rowLeft - 1, 1,
+       caretCell - rowLeft >= 1 and caretCell - rowLeft <= codeW and
+       (not wrapped or pr.holds(caretCell - 1)):
+      g.restyle(row, codeCol + caretCell - rowLeft - 1, 1,
                 proc(s: CellStyle): CellStyle =
                   var out2 = s
                   out2.reverse = true
@@ -966,7 +981,7 @@ proc sourceClickTargetAt*(model: SourcePaneModel; area: CellArea;
   let annotations = if pr.isLast: model.annotationsAt(line, raw) else: @[]
   if annotations.len > 0:
     let left = view.leftCol
-    let rawWidth = cellWidthOf(raw)
+    let rawWidth = drawnWidth(raw)
     let visAnnotCol = rawWidth + AnnotationGap - left
     if visAnnotCol < codeW:
       let leftHidden = max(0, -visAnnotCol)

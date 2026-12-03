@@ -2711,6 +2711,7 @@ pub fn handle_message(msg: &DapMessage, sender: Sender<DapMessage>, ctx: &mut Ct
                 // = false (the safe back-compat default).
                 supports_column_breakpoints: None,
                 supports_column_motions: None,
+                ct_build_revision: crate::dap::reported_build_revision(),
             };
             let resp = DapMessage::Response(Response {
                 base: ProtocolMessage {

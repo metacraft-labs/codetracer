@@ -42,6 +42,7 @@ import
 # renderer (Shared-DOM-Front-Ends D7.4 (b)), rendered here under `WebRenderer`
 # and headlessly under `MockRenderer`. See isonim_flow_inline_view.nim.
 from isonim/web/web_renderer import WebRenderer
+from ../view_vocabulary/editor_replay_classes import flowInlineAnchorClass
 from ../viewmodel/views/isonim_flow_inline_view import
   FlowStyle, FlowInput, FlowValueSide, fvsBefore, fvsAfter,
   planFlowValueChip, FlowChipHandlers, renderFlowVariableChip,
@@ -2403,7 +2404,7 @@ proc insertInlineDecorations(self: FlowComponent, step: FlowLayoutStep) =
           DeltaDecoration(
             `range`: decorationRange,
             options: js{
-              afterContentClassName: cstring(&"flow-inline-decoration {expression}")
+              afterContentClassName: cstring(flowInlineAnchorClass($expression))
             }
           )
         ]
@@ -4266,7 +4267,7 @@ proc createFlowViewZone(self: FlowComponent, position: int, heightInPx: float,
 
   let viewZone = js{
         afterLineNumber: position,
-        heightInPx: heightInPx + 3,
+        heightInPx: heightInPx + (if isLoop: 8.0 else: 4.0),
         domNode: zoneDom
       }
 

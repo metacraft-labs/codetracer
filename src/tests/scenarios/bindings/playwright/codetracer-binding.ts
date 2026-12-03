@@ -75,8 +75,9 @@ function runStageCli(args: string[]): any {
 
 const ROLES: Record<string, { affordances: string[]; properties: string[] }> = {
   window: { affordances: [], properties: ["title", "mode", "layout-tabs", "front-tabs", "strip-tabs", "pointer", "diff-tabs"] },
-  "session-strip": { affordances: [], properties: ["count", "active"] },
-  "session-tab": { affordances: ["click", "context-click"], properties: ["title", "active"] },
+  "session-strip": { affordances: [], properties: ["count", "active", "subtab-count", "loading-subtabs"] },
+  "session-tab": { affordances: ["click", "context-click"], properties: ["title", "active", "subtab-count"] },
+  "session-subtab": { affordances: ["click"], properties: ["number", "label", "kind", "state", "active"] },
   "pane-tab": { affordances: ["click", "context-click", "drag-source"], properties: ["label", "active"] },
   toolbar: { affordances: [], properties: [] },
   "toolbar-button": { affordances: ["click"], properties: ["label", "enabled", "tooltip", "tooltip-chord", "tooltip-shown"] },
@@ -562,19 +563,61 @@ function readSurface(): any {
   }
   // --- end pw2 readers ---
 
-  // session tabs
+  // session tabs (and same-workspace trace sub-tabs inside each workspace tab)
   // The strip is in the DOM with one tab too (`single-session`, drawn
   // compact): its count is still a fact about the window.
   const bar = document.querySelector("#session-tab-bar");
   if (bar) {
     const tabs = Array.from(bar.querySelectorAll(".session-tab")) as HTMLElement[];
-    const strip = node("session-strip", bar, { count: tabs.length, active: "" });
+    let readyTotal = 0;
+    let totalSubtabs = 0;
+    let loadingSubtabs = 0;
+    const strip = node("session-strip", bar, {
+      count: 0,
+      active: "",
+      "subtab-count": 0,
+      "loading-subtabs": 0,
+    });
     for (const t of tabs) {
       const title = text(t.querySelector(".session-tab-label") ?? t);
       const isActive = t.classList.contains("active");
       if (isActive) strip.props.active = title;
-      strip.children.push(node("session-tab", t, { title, active: isActive }, [["title", title]]));
+      const subEls = Array.from(t.querySelectorAll("[data-ct-subtab]")) as HTMLElement[];
+      const tabNode = node(
+        "session-tab",
+        t,
+        { title, active: isActive, "subtab-count": subEls.length },
+        [["title", title]],
+      );
+      if (subEls.length > 0) {
+        totalSubtabs += subEls.length;
+        let readyInTab = 0;
+        for (const s of subEls) {
+          const num = s.getAttribute("data-ct-subtab") ?? text(s);
+          const state = s.getAttribute("data-state") ?? "ready";
+          const kind = s.getAttribute("data-subtab-kind") ?? "trace";
+          const label = s.getAttribute("aria-label") ?? s.getAttribute("title") ?? num;
+          const subActive = s.getAttribute("data-active") === "true" || s.classList.contains("is-active");
+          if (state === "ready") readyInTab += 1;
+          if (state === "loading") loadingSubtabs += 1;
+          tabNode.children.push(
+            node(
+              "session-subtab",
+              s,
+              { number: num, label, kind, state, active: subActive },
+              [["number", num], ["label", label]],
+            ),
+          );
+        }
+        readyTotal += Math.max(1, readyInTab);
+      } else {
+        readyTotal += 1;
+      }
+      strip.children.push(tabNode);
     }
+    strip.props.count = readyTotal;
+    strip.props["subtab-count"] = totalSubtabs;
+    strip.props["loading-subtabs"] = loadingSubtabs;
     root.children.push(strip);
   }
 
@@ -3592,7 +3635,13 @@ async function openBrowser(ctx: Ctx): Promise<void> {
   if (name === "chromium" || ctx.browser) return;
   const engine = ({ firefox, webkit } as Record<string, any>)[name];
   if (!engine) throw new Error(`CT_SCENARIO_BROWSER=${name}: not a Playwright browser (chromium, firefox, webkit)`);
-  ctx.browser = await engine.launch();
+  // No session bus (a CI runner): Firefox would start a dbus-daemon of its
+  // own, which outlives its launch, and the runner stops it as an orphan;
+  // Firefox then closes. "disabled:" tells it there is no bus to start.
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  env.DBUS_SESSION_BUS_ADDRESS ||= "disabled:";
+  ctx.browser = await engine.launch({ env });
 }
 // --- end pw2 ---
 

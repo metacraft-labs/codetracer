@@ -10,6 +10,7 @@ from viewmodel / viewmodels / menu_vm import newMenuVM
 from viewmodel / viewmodels / c_formatter import FormattedCResult,
   formatGeneratedC, primaryFormattedRow, rawLine1OfFormattedRow
 from viewmodel / viewmodels / nim_c_producer import isGeneratedNimC
+from ui / editor_chrome import demangleNimIdentifiersOfConfig
 
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 
@@ -626,7 +627,9 @@ proc tabLoad*(self: EditorService, location: types.Location, editorView: EditorV
   else:
     if editorView == ViewTargetSource and not tabInfo.source.isNil and
        isGeneratedNimC($name):
-      let formatted = formatGeneratedC($tabInfo.source)
+      let demangle = demangleNimIdentifiersOfConfig(
+        if self.data.isNil: nil else: self.data.config)
+      let formatted = formatGeneratedC($tabInfo.source, demangleNim = demangle)
       if formatted.rows.len > 0:
         formattedTargetSources[$name] = formatted
         tabInfo.sourceLines = formatted.rows.mapIt(cstring(it.text))

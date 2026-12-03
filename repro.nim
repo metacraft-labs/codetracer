@@ -280,7 +280,12 @@ const
     "default_dark_theme_electron",
     "default_dark_theme_extension",
     "loader",
-    "subwindow"
+    "subwindow",
+    # The editor pane's rules alone (`editor_pane.styl`), for the zgui window,
+    # whose own chrome would be restyled by the whole bundle. Removed when the
+    # zgui window's chrome becomes the desktop's.
+    "editor_pane_dark_theme",
+    "editor_pane_white_theme"
   ]
 
 when defined(windows):
@@ -2123,6 +2128,17 @@ package codeTracer:
           "  [ -x \"$binary\" ] || continue\n" &
           "  codesign -s - --force \"$binary\" 2>/dev/null || true\n" &
           "done\n" &
+          # Shell completion: the scripts the bundle's own `ct completion
+          # <shell>` prints, under the prefix's share/ (`Contents/MacOS` is
+          # CODETRACER_PREFIX): share/bash-completion/completions/ct,
+          # share/zsh/site-functions/_ct and
+          # share/fish/vendor_completions.d/ct.fish, as the AppImage carries
+          # them under its usr/share. A drag-installed .app has no install
+          # step, so no shell reads them there; they are in the bundle for
+          # whatever installs it to copy out. After the re-signing above:
+          # an arm64 binary whose signature an edit invalidated is killed,
+          # and the `ct` that prints them must be the one that ships.
+          "sh scripts/release/ct-stage-completion.sh \"$MACOS/share\" \"$MACOS/bin/ct\"\n" &
           # LAST, because it has to see the finished tree.
           #
           # Six of the .app's eight symlinks come from `src/public/third_party/`
@@ -2143,6 +2159,7 @@ package codeTracer:
             "src/helpers.js",
             "node_modules",
             "scripts/build-once.sh",
+            "scripts/release/ct-stage-completion.sh",
             # The stager and everything it reads: it computes the production
             # closure from the workspace manifest + lockfile through the same
             # module `ci/test/electron-supply-chain.sh` checks the artefact
@@ -2262,6 +2279,31 @@ package codeTracer:
           "fs.copyFileSync('resources/CodeTracer.ico',path.join(APP_ROOT,'CodeTracer.ico'));" &
           "const ctExe=path.join(APP_ROOT,'bin','ct.exe');" &
           "if(fs.existsSync(ctExe)){" &
+            # PowerShell completion: the script the staged `ct.exe` prints
+            # for `ct completion powershell`, at
+            # `share\ct\completions\ct.ps1` under the install root (the
+            # installer's `File /r` puts it at
+            # `$INSTDIR\share\ct\completions\ct.ps1`), the place a Windows
+            # installer keeps a program's PowerShell completion. Run with the
+            # environment `ct.bat` gives it (CODETRACER_PREFIX, and `bin\`
+            # first on PATH for its DLLs), before the rename below, so the
+            # program that prints it is the one that ships. This action only
+            # runs on a Windows build host (`when defined(windows)`), so the
+            # binary always runs here. A script that does not call
+            # `__complete` fails the action rather than shipping. Bash, Zsh
+            # and Fish files are not staged: no shell on Windows reads a
+            # directory an installer writes.
+            "const ctEnv=Object.assign({},process.env);" &
+            "const ctPathKey=Object.keys(ctEnv).find(k=>k.toUpperCase()==='PATH')||'PATH';" &
+            "ctEnv[ctPathKey]=path.resolve(APP_ROOT,'bin')+path.delimiter+(ctEnv[ctPathKey]||'');" &
+            "ctEnv.CODETRACER_PREFIX=path.resolve(APP_ROOT);" &
+            "const ctPs1=require('node:child_process').execFileSync(ctExe," &
+              "['completion','powershell'],{env:ctEnv,encoding:'utf8'});" &
+            "if(!ctPs1.includes('__complete'))" &
+              "throw new Error('windows-app: ct completion powershell printed " &
+                "no script that calls ct __complete');" &
+            "fs.mkdirSync(path.join(APP_ROOT,'share','ct','completions'),{recursive:true});" &
+            "fs.writeFileSync(path.join(APP_ROOT,'share','ct','completions','ct.ps1'),ctPs1);" &
             "fs.renameSync(ctExe,path.join(APP_ROOT,'bin','ct_unwrapped.exe'));" &
             "fs.writeFileSync(path.join(APP_ROOT,'bin','ct.bat')," &
               escape(ctBatContents) & ");" &

@@ -4562,6 +4562,15 @@ test-ct-test-certificates:
 test-nix-package-ct-test-run:
   bash ci/test/nix-package-ct-test-run.sh
 
+# `ct` installed through its Nix package into a scratch profile completes in a
+# fresh bash, zsh and fish: the package installs `ct completion <shell>`'s
+# scripts under its `share/`, and the shells find them through the profile
+# alone. Builds the same slice as above unless `CT_NIX_PACKAGE` names the
+# package to test (e.g. `.#codetracer`). Needs nix, nim, bash, zsh, fish and
+# bash-completion (the CI dev shell has them).
+test-nix-installed-ct-completes:
+  bash ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh
+
 # Nim tracing from a packaged CodeTracer: the Nix package's `ct` wrapper and the
 # AppImage's AppRun each name the trace-enabled nimsuggest and the Nim language
 # server they ship, and that server traces a static block with nothing else on
@@ -6597,9 +6606,7 @@ plat61-capture-electron *args:
 # written to `src/tests/visual/answers/plat50-desktop.electron.json`.
 [positional-arguments]
 plat50-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat50-capture-electron.sh "$@"
+  bash scripts/plat50-capture-electron.sh "$@"
 
 # The desktop's Terminal Output pane as the terminal's and GPUI's are measured
 # against it: its lines and their computed styles, a click on a fragment, its

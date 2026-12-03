@@ -1282,7 +1282,7 @@ The two callers are deliberate and asymmetric:
 * `src/ct/codetracer.nim` intercepts `ct review collect|inspect` **before**
   confutils parses argv, because those verbs carry flags that are not ct's
   (`--repo`, `--diff-file`, `--preset`) and confutils rejects any unknown
-  dash-prefixed token. Same technique as `ct-complete` and `ct record --`.
+  dash-prefixed token. Same technique as `ct shell-session` and `ct record --`.
 * `src/ct/launch/launch.nim` handles `ct review <PATH>` as an ordinary
   `StartupCommand.review`, so it keeps ct's global options (`--inspect`,
   `--remote-debugging-port`) that Playwright injects.
@@ -8922,3 +8922,18 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - Stock Nim 2.2.4's JS backend compiles `s.add t` to `s.push.apply(s, t)`, which throws RangeError above ~100,000 bytes. The editor core appends inserts through `change_set.appendText`; the desktop shared editor crashed on a key after switching between two files differing by >100 kB before that.
 - `editing_core.applyKey` hands a product (namespaced) operation resolved through the document's own keymap back in `KeyApplication.productOperation` (outcome `eoIgnored`) instead of executing it: the vocabulary raised `OperationError` on `editor.scroll-line-up` etc. The router-first front ends (desktop, TUI) never reached that path; GPUI's Edit window did.
 - Canonical key names for `applyKey` spell letters lower case (`Ctrl+a`, `Shift+Alt+i`); `Ctrl+A` resolves to nothing.
+- Front-end layering gate (2026-12-01): `ci/test/front-end-layering.sh` classifies every module under src/frontend and src/common into core-editor (`viewmodel/editor/`), core-layout (seven named `headless_app/` modules — the rest of `headless_app/` is ViewModel), vm, host (only the modules that do live I/O: `viewmodel/host/`, concrete backends, plugin I/O, sync/collab transports, `headless_session`), view, or other, and checks every import EDGE (cores: std + `regex` + own core only; vm: no view, no host, no osproc/net/httpclient/dom; `std/jsffi` is allowed because dual-target data types use it). Non-obvious: `viewmodel/platform/` is the capability INTERFACES and counts as vm; `codetracer_embed` (the SDK facade the headless app must import) is vm and `codetracer_ui_components` is view; a shared (`other`) module's view import is a finding only if a core/vm/host reaches it through a chain of shared modules (desktop-only top-level modules like `utils.nim` import `kdom` freely). `front-end-layering.allow` is a two-way ratchet: a fixed violation must delete its line. A full run took 146 s at load ~190 with 12 workers (one `nim_imports` awk per file; `classify`/`resolve` return through REPLY/RESOLVED instead of subshells, which made it ~9x faster); synthetic trees take seconds.
+- 2026-11-30 (Markdown fences, TOML without tree-sitter): `monarch.nim` now
+  honours Monaco's `nextEmbedded`: `tokenizeLine` stops at the rule and
+  reports it (`EmbedSignal`), `leavingEmbeddedOffset` finds the `@pop` rule
+  (searched anywhere in the line, as Monaco's
+  `_findLeavingNestedLanguageOffset`), and `lexical.monarchLineTokens` drives
+  the embedded tokenizer with its context appended to the outer one
+  (`<outer>\x1e<name>\x1d<inner>`). A fence naming a language the terminal has
+  no tokenizer for gets ONE default token, as Monaco's
+  `nestedLanguageTokenize` emits when the language has no tokenization
+  support — not Markdown's `variable.source`. GPUI/zgui pick their line
+  tokenizer with `lexical.lineLexerForPath`, which gives TOML
+  `tomlLineTokens` (a native tokenizer; Monaco has none);
+  `test_toml_line_tokenizer.nim` holds it to the tree-sitter walk's class on
+  every character.

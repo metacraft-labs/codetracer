@@ -21,6 +21,7 @@ import isonim/web/dom_api as isonim_dom
 import isonim/web/web_renderer
 
 import viewmodel/backend/mock_backend
+from view_vocabulary/editor_replay_classes import executionLineClass
 import viewmodel/backend/backend_service
 import viewmodel/store/[replay_data_store, types]
 import viewmodel/viewmodels/[
@@ -268,9 +269,7 @@ proc mountState(container: isonim_dom.Element; fixture: string): DisposeProc =
       store.applyEmptyState()
     else:
       vm.applyState()
-    store.locals.loadingState.val = lsIdle
     mountIsoNimStatePanel(container, vm)
-    store.locals.loadingState.val = lsIdle
     return proc() = vm.dispose())
 
 # The editor's body is the shared editor, as in the app (its default editor):
@@ -412,7 +411,7 @@ proc mountEditor(container: isonim_dom.Element; fixture: string;
       discard editor.deltaDecorationOffsets(@[], @[DecoRequest(
         fromOffset: lineStart, toOffset: lineStart,
         options: DecoOptions(isWholeLine: true,
-                             className: "on on-" & $StoryStopLine))])
+                             className: executionLineClass(StoryStopLine)))])
       let caret = editor.offsetAt(StoryStopLine, 9)
       editor.setSelectionOffsets(caret, caret)
       editor.revealLines(StoryStopLine, StoryStopLine, rkCenter)
@@ -2401,8 +2400,6 @@ proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeP
       case section.panelId
       of "state":
         let vm = createStateVM(store); vm.applyState()
-        # Loaded, as in the State panel story: the store starts out loading.
-        store.locals.loadingState.val = lsIdle
         mountIsoNimStatePanel(section.content, vm)
         disposers.add(proc() = vm.dispose())
       of "calltrace":

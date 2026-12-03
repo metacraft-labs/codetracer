@@ -70,6 +70,8 @@ import ./panel_host
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 from ../viewmodel/session_vm import SessionViewModel
 import std/options
+from ../platform_host import ctPlatform, ctAwaitSync
+from ../viewmodel/platform/fs import FsEntryKind, fekMissing, fekFile, fekDirectory
 import ../viewmodel/viewmodels/verification_vm
 from ../viewmodel/viewmodels/project_actions import ProjectAction,
   TasksJsonNames, PackageJsonName, collectProjectActions, launchArgv
@@ -120,26 +122,41 @@ proc initVerificationVM*() =
 #
 # A browser tab has no main process to run anything, so it offers no run.
 
-proc nodeReadText(path: cstring): JsObject {.importjs: """(function(p) {
-  try { return {ok: true, text: require('fs').readFileSync(p, 'utf8')}; }
-  catch (e) { return {ok: false, text: ''}; } })(#)""".}
-
-proc nodeDirExists(path: cstring): bool {.importjs: """(function(p) {
-  try { return require('fs').statSync(p).isDirectory(); }
-  catch (e) { return false; } })(#)""".}
-
-proc nodeJoin(a, b: cstring): cstring {.importjs: "require('path').join(#, #)".}
-proc nodeIsAbsolute(p: cstring): bool {.importjs: "require('path').isAbsolute(#)".}
 proc onWindows(): bool {.importjs:
   "(typeof process !== 'undefined' && process.platform === 'win32')".}
+
+# The project's files are read through the platform's file facade, not Node's
+# `fs` (ci/test/renderer-host-reach-budget.sh): a platform that cannot read
+# them answers "absent", which is what each caller below already does with an
+# unreadable file. Joining and the absolute test are path arithmetic, done
+# here rather than through Node's `path`.
+
+proc readProjectText(path: string): tuple[ok: bool, text: string] =
+  let outcome = ctAwaitSync(ctPlatform().fs.readText(path))
+  if outcome.ok: (true, outcome.value) else: (false, "")
+
+proc entryKind(path: string): FsEntryKind =
+  let outcome = ctAwaitSync(ctPlatform().fs.stat(path))
+  if outcome.ok: outcome.value.kind else: fekMissing
+
+proc pathIsAbsolute(path: string): bool =
+  path.len > 0 and (path[0] in {'/', '\\'} or
+    (path.len >= 3 and path[0] in {'a'..'z', 'A'..'Z'} and path[1] == ':' and
+     path[2] in {'/', '\\'}))
+
+proc pathJoin(a, b: string): string =
+  if a.len == 0: b
+  elif b.len == 0: a
+  elif a[^1] in {'/', '\\'}: a & b
+  else: a & (if onWindows(): "\\" else: "/") & b
 proc nowMs(): float {.importjs: "Date.now()".}
 proc clearIntervalJs(id: int) {.importjs: "clearInterval(#)".}
 
 proc readIfPresent(path: string): string =
   ## The file's text, or "" when it is absent or unreadable — the native
   ## runner's rule (an unreadable report says nothing; the text tier stands).
-  let read = nodeReadText(cstring(path))
-  if read["ok"].to(bool): $read["text"].to(cstring) else: ""
+  let read = readProjectText(path)
+  if read.ok: read.text else: ""
 
 type
   DesktopVerificationRun = object
@@ -166,8 +183,8 @@ proc actionWorkingDirectory(action: ProjectAction; projectRoot: string): string 
   ## `project_action_runner.workingDirectory`'s rule: a task's `options.cwd`,
   ## taken relative to the project root when it is relative.
   if action.cwd.len == 0: projectRoot
-  elif nodeIsAbsolute(cstring(action.cwd)): action.cwd
-  else: $nodeJoin(cstring(projectRoot), cstring(action.cwd))
+  elif pathIsAbsolute(action.cwd): action.cwd
+  else: pathJoin(projectRoot, action.cwd)
 
 proc refreshDesktopVerification() =
   ## Read what the window's project declares and offer its Verno action. A
@@ -178,19 +195,19 @@ proc refreshDesktopVerification() =
   let vm = verificationVMInstance
   let root = verificationProjectRoot()
   desktopProjectRoot = root
-  if root.len == 0 or not nodeDirExists(cstring(root)):
+  if root.len == 0 or entryKind(root) != fekDirectory:
     desktopAction = none(ProjectAction)
     vm.offerRun("", NoProjectReason)
     return
   var tasks = ""
   for name in TasksJsonNames:
     # The first that EXISTS, as `project_action_runner.tasksJsonPath` picks.
-    let read = nodeReadText(nodeJoin(cstring(root), cstring(name)))
-    if read["ok"].to(bool):
-      tasks = $read["text"].to(cstring)
+    let read = readProjectText(pathJoin(root, name))
+    if read.ok:
+      tasks = read.text
       break
   let actions = vernoActions(collectProjectActions(
-    tasks, readIfPresent($nodeJoin(cstring(root), cstring(PackageJsonName)))))
+    tasks, readIfPresent(pathJoin(root, PackageJsonName))))
   if actions.len == 0:
     desktopAction = none(ProjectAction)
     vm.offerRun("", NoVernoActionReason)
@@ -283,8 +300,8 @@ proc settleDesktopVerification*(exitCode: Option[int]; cancelled: bool) =
       else: run.stdout & run.stderr
     var payloadText = ""
     for directory in PayloadDirectoryNames:
-      payloadText = readIfPresent($nodeJoin(nodeJoin(cstring(run.cwd),
-        cstring(directory)), cstring(PayloadFileName)))
+      payloadText = readIfPresent(pathJoin(pathJoin(run.cwd, directory),
+                                           PayloadFileName))
       if payloadText.len > 0:
         break
     vm.finish(output, exitCode, timedOut = false, payloadText = payloadText,
@@ -309,15 +326,11 @@ verificationStopRequest = proc() = discard stopDesktopVerification()
 # payload spells a file from the package root, the text tier from its
 # parent); the first that exists is opened, as the native host's
 # `resolveSource` does, and the window says so when none does.
-proc nodeFileExists(path: cstring): bool {.importjs: """(function(p) {
-  try { return require('fs').statSync(p).isFile(); }
-  catch (e) { return false; } })(#)""".}
-
 verificationSourceOpener = proc(activation: VerificationActivation;
                                 candidates: seq[string]) =
   for candidate in candidates:
     let path = desktopResolvedPath(candidate)
-    if nodeFileExists(cstring(path)):
+    if entryKind(path) == fekFile:
       discard data.openLocation(cstring(path), activation.line,
                                 activation.column)
       return
