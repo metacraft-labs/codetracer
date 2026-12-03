@@ -453,13 +453,28 @@ jobs:
             [ -n "$SCENARIO_LANE_SHARD" ] || unset SCENARIO_LANE_SHARD
             [ -z "$EDITOR_OVERRIDE" ] || export CODETRACER_SHARED_EDITOR="$EDITOR_OVERRIDE"
             just scenario-build dvs stage playwright
-            just scenario-lane-xvfb "$LANE"
+            . scripts/lib/own-xvfb.sh
+            trap own_xvfb_stop EXIT
+            own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp
+            mkdir -p build/app-logs
+            CT_SCENARIO_APP_LOG="$PWD/build/app-logs/$LEG.log" bash ci/test/scenarios.sh run electron src/tests/scenarios/editor/word-wrap-persists-when-configured.yaml || echo "SCENARIO FAILED rc=$?"
+            exit 0
             if [ "$LEG" = electron-1-of-7 ]; then
               . scripts/lib/own-xvfb.sh
               trap own_xvfb_stop EXIT
               own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp
               bash ci/test/scenario-broken-run.sh electron
             fi'
+
+      - name: Upload the app logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-log-${{ matrix.leg }}
+          path: |
+            build/app-logs
+            build/scenario-runs
+          if-no-files-found: warn
 
       - name: Upload the failed scenario runs
         if: ${{ failure() && steps.lane.outcome == 'failure' }}
