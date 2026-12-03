@@ -874,7 +874,6 @@ src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/gpui/c
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/chrome.nim	0587764dba7f18066eeb0ff826504824bdad1db9b8e8ae07c3054fa3c7d90be8	5c87e8aabacc4622af77524b91633d103f4ae9b405f47db180c19ddfc3c4c059
 
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_real_plat45_layout.nim	ea631ea326494ce7c9056ea2ac8c50ccdf84d1773fc25c3f6f403ed8eb6c8742	821b42d55146f6db4009a137a5f47a8728e260a6aef6c29a5008c8b932b689ea
-src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/ui/constraints.nim	bbff22ea4878b2f2a0b7ced2f0d39cbe5578ea58fb40b7f8db924bc55d765dc3	6c0cb6e27f5a61c6cd774dffb74d46a6d715a763460d5b5768d26e7a05f3d4a9
 # a1b577e92 (test(ui): a pane keeps following its ViewModel after a re-render) moved
 # ci/lib/test-lane-files.sh without the gate; plat33-collab owes a re-grade (plat17-wasm and plat34-front-end are paid).
 # PD4: a completed flow says it is finished; the stop line stays on screen (flow, editor, stop loader):
