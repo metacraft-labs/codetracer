@@ -1626,7 +1626,7 @@ proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
   of lsMultiClickInterval:
     rt.multiClickIntervalMs = parseInt(value)
   of lsWordSeparators:
-    rt.app.wordSeparators = value
+    rt.app.editorSettings.wordSeparators = value
   of lsModernUnicode, lsGlyphs, lsAmbiguousWidth, lsColors,
      lsTerminalProbe, lsReduceMotion, lsPointerShapes, lsScreenReader,
      lsTerminalHints:
@@ -4403,7 +4403,7 @@ proc openWorkingFileAt*(rt: TuiRuntime; path: string; line, col: int): string =
   let buf = rt.app.editSession.activeBuffer()
   if not buf.isNil:
     buf.moveCaretTo(max(1, line) - 1, max(1, col) - 1)
-    buf.followCaret(rows)
+    buf.followCaret(rows, rt.app.editorSettings.scrollMarginOf)
   rt.app.fileTree.openPath = rel
   discard rt.focus.focusPaneKind(paneEditor)
   ""
@@ -5679,7 +5679,7 @@ proc routeTextDrag(rt: TuiRuntime; event: MouseEvent;
     let col = clamp(event.col, area.col, area.col + area.width - 1)
     let at = rt.editorPressAt(area, row, col).press
     if at.line >= 1:
-      buf.doc.state.wordSeparators = rt.app.wordSeparators
+      rt.app.editorSettings.applyTo(buf.doc.state)
       let hit = at.pointerHitOf(buf, event)
       discard rt.app.editorPointer.dragEditor(buf.doc, hit, rt.pointerClockMs)
       rt.syncCaretFrom(buf)
@@ -5854,7 +5854,7 @@ proc routeEditorClick(rt: TuiRuntime; under: CellArea; event: MouseEvent;
       outcome.repaint = true
       return true
     return rt.runEditorEffect(action, press, target, event, outcome)
-  buf.doc.state.wordSeparators = rt.app.wordSeparators
+  rt.app.editorSettings.applyTo(buf.doc.state)
   rt.app.editorPointer.counter.intervalMs = rt.multiClickIntervalMs
   let action = rt.app.editorPointer.pressEditor(buf.doc, PointerPress(
     timeMs: rt.pointerClockMs, button: button,
@@ -9141,7 +9141,7 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     # off-screen.
     buf.viewportTop = pagedViewportTop(buf.viewportTop, caretBefore[0],
                                        buf.caretLine, paneRows, buf.lineCount)
-  buf.followCaret(paneRows)
+  buf.followCaret(paneRows, rt.app.editorSettings.scrollMarginOf)
   if rt.app.modes.product == pmDebug:
     rt.syncCaretFrom(buf)
     # M73 (#840): and the window the Debug pane DRAWS follows the caret too.

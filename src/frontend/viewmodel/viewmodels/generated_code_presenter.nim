@@ -130,7 +130,8 @@ proc nimCListingOf*(stop: StopLocation; path: string;
                     recordedFiles: openArray[string]; fetch: RecordedFetch;
                     done: proc(listing: GeneratedListing; failure: string;
                                cPath: string);
-                    autoFormat = true) =
+                    autoFormat = true;
+                    demangleNim = true) =
   ## §13.4: the generated C of Nim source `path`, from the recording. The
   ## stop's own C file when the debugger is in `path` (the engine names it,
   ## `StopLocation.cPath`); otherwise the recording's generated C file whose
@@ -141,7 +142,8 @@ proc nimCListingOf*(stop: StopLocation; path: string;
       done(GeneratedListing(), "no generated C file of this recording " &
         "maps back to " & path, "")
       return
-    let listing = nimCListing(c.text, path, c.map, autoFormat = autoFormat)
+    let listing = nimCListing(c.text, path, c.map, autoFormat = autoFormat,
+                              demangleNim = demangleNim)
     if listing.anchors.len == 0:
       done(listing, c.path & " carries neither #line directives nor a " &
         "source map (a .c.map beside it), so its " &
@@ -197,6 +199,7 @@ proc showGeneratedCode*(gvm: GeneratedCodeVM; pane: LowLevelCodeVM;
   case t.id
   of NimCTargetId:
     let autoFormat = if pane.isNil: true else: pane.formatC.val
+    let demangleNim = if pane.isNil: true else: pane.demangleNimIdentifiers.val
     nimCListingOf(stop, path, recordedFiles, fetch,
       proc(listing: GeneratedListing; failure, cPath: string) =
         present(gvm, pane, t, listing, failure, path, line, cPath)
@@ -205,7 +208,8 @@ proc showGeneratedCode*(gvm: GeneratedCodeVM; pane: LowLevelCodeVM;
           discard pane.markStopCLine(stop.cLine)
         if not shown.isNil:
           shown(failure),
-      autoFormat = autoFormat)
+      autoFormat = autoFormat,
+      demangleNim = demangleNim)
     ""
   else:
     "the " & t.displayName & " target is produced by its host"

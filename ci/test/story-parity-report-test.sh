@@ -79,8 +79,10 @@ else bad "--update refuses to raise a floor"; fi
 # 3. --rebaseline-reference raises a floor whose arm capture is unchanged, and records the sha.
 result x 120 "${HASH_A}" >"${work}/results.jsonl"
 floors "\"${K}\":100" "\"${K}\":\"${HASH_A}\""
+# `rebaselines` is captured, not piped into `grep -q`: under pipefail a grep
+# that exits on its first match can SIGPIPE it, and the case would fail falsely.
 if run --update --rebaseline-reference 0123abc && [ "$(floor_of "${K}")" = 120 ] &&
-	rebaselines | grep -q '"reference":"0123abc"'; then
+	rb="$(rebaselines)" && grep -q '"reference":"0123abc"' <<<"${rb}"; then
 	ok "a re-baseline raises a floor when the arm's capture is byte-identical, and records the sha"
 else bad "a re-baseline raises a floor when the arm's capture is byte-identical, and records the sha"; fi
 

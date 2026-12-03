@@ -75,6 +75,10 @@ light sheet is now read whole:
      a new rule cannot hide under an old entry.  The list is self-checking:
      an entry whose selector no longer appears in the light sheet, or no
      longer paints dark there, fails too, so it cannot outlive its rule.
+     A colour that is dark or pale by ROLE (an icon's fill, an inverse-video
+     cursor, a disabled control's text) is exempt from this check and from
+     check 5 when its selector is in ``INK_BY_ROLE``, which self-checks the
+     same way.
 
 Then EVERY foreground (added for the light theme's pale text and white
 checkbox outlines, codetracer-pm issue 2026-10-21).  Making every ground
@@ -302,6 +306,44 @@ SITS_ON = {
 UNRENDERED = {
     "#status #status-base .whitespace-set": "whitespace-set",
 }
+
+# Rules whose dark or pale colour in the light sheet is right BY ROLE, which
+# neither the ink shape (``ink_shaped``) nor a token's Light value can show:
+#   * an icon's fill drawn as a background on an element of icon size, not a
+#     line or a dot (the progress pie's idle wedge, per ground: its inks are
+#     generated per ground by `viewmodel/views/agent_harbor_palette.nim`);
+#   * an inverse-video block cursor, whose ground IS the text colour of the
+#     shell it sits in;
+#   * a status dot whose size is set by its base rule (`.ah-tab-mark`,
+#     `AH_MARK` = 0.5rem) while a state rule sets only its colour, so the
+#     state rule has no side of its own for ``ink_shaped`` to measure.
+# Matched EXACTLY against one selector of the rule, and exempt from check 4
+# (a dark ground) and check 5 (a pale foreground) only.  Self-checking like
+# MODE_INDEPENDENT and UNRENDERED: an entry whose selector no longer appears
+# in the light sheet, or that neither check would fail any more, fails, so it
+# cannot outlive its rule.  Add an entry only with the role it plays; a colour
+# that is merely wrong for the light ground gets the token of its role.
+INK_BY_ROLE = {
+    ".ah-pie-on-window.ah-pie-idle":
+        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
+    ".ah-pie-on-panel.ah-pie-idle":
+        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
+    ".ah-pie-on-active-tab.ah-pie-idle":
+        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
+    ".ah-pie-on-selected-row.ah-pie-idle":
+        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
+    ".ah-pie-on-menu.ah-pie-idle":
+        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
+    ".shell-component .shell-cursor":
+        "the shell's inverse-video block cursor, painted in its text colour (components/shell.styl)",
+    ".ah-ist-ended > .ah-tab-mark":
+        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
+    ".ah-ist-ended > .ah-popup-head > .ah-tab-mark":
+        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
+    ".ah-ist-ended > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark":
+        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
+}
+INK_BY_ROLE_HITS = set()
 
 # `background-image` too: a gradient written there paints exactly as one in
 # the shorthand does (the welcome screen's upload ring was one).
@@ -623,6 +665,11 @@ def check_every_ground(light_decls, dark_decls, tokens, failures):
     for d in dark:
         if d["selector"] in MODE_INDEPENDENT:
             allowed.append(d)
+            continue
+        if d["selector"] in INK_BY_ROLE:
+            INK_BY_ROLE_HITS.add(d["selector"])
+            print(f"  ok   light {d['selector']} {{ {d['prop']}: {d['spelling']} }} dark by role "
+                  f"({INK_BY_ROLE[d['selector']]})")
             continue
         candidates = follows_mode(d, dark_decls, tokens)
         if candidates and (ink_shaped(d["selector"], light_decls) or
@@ -980,6 +1027,10 @@ def pale_foregrounds(light_decls, dark_decls, tokens, page_ground):
                 followed.append((hit, names))
             elif selector in UNRENDERED:
                 unrendered.append(hit)
+            elif selector in INK_BY_ROLE:
+                INK_BY_ROLE_HITS.add(selector)
+                print(f"  ok   light {selector} {{ {prop}: {spelling} }} is {ratio:.2f}:1 on "
+                      f"{ground}, pale by role ({INK_BY_ROLE[selector]})")
             else:
                 offending.append(hit)
     unused = [s for s in SITS_ON if s not in sits_on_used]
@@ -1123,6 +1174,14 @@ def main():
 
     check_every_ground(sheets["light"], sheets["dark"], tokens, failures)
     check_every_foreground(sheets["light"], sheets["dark"], tokens, failures, args.repo_root)
+    for selector, reason in INK_BY_ROLE.items():
+        if not any(s == selector for s, _, _, _ in sheets["light"]):
+            failures.append(f"INK_BY_ROLE lists `{selector}` ({reason}), which no longer "
+                            f"appears in the light stylesheet: drop the entry")
+        elif selector not in INK_BY_ROLE_HITS:
+            failures.append(f"INK_BY_ROLE lists `{selector}` ({reason}), which neither paints "
+                            f"a dark ground nor a pale foreground in the light stylesheet any "
+                            f"more: drop the entry")
 
     if failures:
         print(f"FAIL: {len(failures)} light-theme ground(s) or foreground(s) wrong:",

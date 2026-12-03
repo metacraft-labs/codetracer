@@ -186,8 +186,10 @@ type
     editorPointer*: EditorPointerState
       ## The editor's click count and the gesture a held press is making
       ## (Editor-Pane.md MC.1, MC.4).
-    wordSeparators*: string
-      ## `word-separators`, handed to each document a press lands on.
+    editorSettings*: EditorSettings
+      ## The editor's settings (`viewmodels/editor_settings`): `word-separators`
+      ## and the parameters every document takes from them, handed to each
+      ## document a press lands on (`applyTo`).
     textDrag*: bool
       ## PLAT-68: a left press on the editor's text is held — the pointer's
       ## motion extends the selection from where it was pressed.
@@ -579,6 +581,7 @@ proc newTuiApp*(title: string = "CodeTracer TUI"): TuiApp =
   ## and opens nothing: creation is passive, exactly as `newHeadlessApp` and
   ## `newDebuggerSession` are.
   TuiApp(shell: newHeadlessApp(), title: title,
+         editorSettings: defaultEditorSettings(),
          highlighting: newHighlighterCache(),
          modes: initModeRegister(),
          menu: newMenuVM(nativeFrontEndMenu("CodeTracer")),

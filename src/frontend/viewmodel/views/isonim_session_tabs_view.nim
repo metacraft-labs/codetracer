@@ -18,6 +18,24 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 type
+  SessionSubTabState* = enum
+    sstReady = "ready"
+    sstLoading = "loading"
+    sstFailed = "failed"
+
+  SessionSubTabRecord* = object
+    ## One numbered trace sub-tab inside a same-workspace session tab
+    ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and
+    ## calm in-place loading").
+    id*: string
+    sessionIndex*: int
+    number*: int
+    label*: string
+    tooltip*: string
+    kind*: string
+    state*: SessionSubTabState
+    active*: bool
+
   SessionTabRecord* = object
     label*: string
     agentSession*: bool
@@ -28,6 +46,8 @@ type
     tooltip*: string
       ## The tab's tooltip ("" for none): an Agent Harbor tab's is the
       ## session's state.
+    sessionIndex*: int = -1
+    subTabs*: seq[SessionSubTabRecord]
 
   AgentHarborItemRecord* = object
     ## The bar's Agent Harbor item: how many sessions wait in the session
@@ -44,12 +64,15 @@ type
     onToggleOverflow*: proc()
     onAgentHarbor*: proc()
       ## A press on the Agent Harbor item: open the session list.
+    onSelectSubTab*: proc(tabIndex: int; subTab: SessionSubTabRecord)
+    onDismissSubTab*: proc(tabIndex: int; subTab: SessionSubTabRecord)
 
 const
   SessionTabBarId* = "session-tab-bar"
   SessionTabBarClass* = "session-tab-bar"
   SessionTabBarSingleClass* = "session-tab-bar single-session"
   SessionTabBarOverflowClass* = "session-tab-bar has-overflow"
+  SessionTabBarSubTabsClass* = "session-tab-bar has-subtabs"
   SessionTabMinWidthPx* = 96
   SessionTabButtonWidthPx* = 28
   SessionTabHorizontalPaddingPx* = 8
@@ -58,6 +81,10 @@ const
   SessionTabActiveClass* = "session-tab active"
   SessionTabLabelClass* = "session-tab-label"
   SessionTabCloseClass* = "session-tab-close"
+  SessionSubTabsClass* = "session-subtabs ah-rec-switch"
+  SessionSubTabClass* = "session-subtab ah-rec-button"
+  SessionSubTabSpinnerClass* = "session-subtab-spinner"
+  SessionSubTabMarkClass* = "session-subtab-mark"
   SessionTabAddClass* = "session-tab-add"
   SessionTabAddTitle* = "New tab"
     ## Accessible name / tooltip of the add-session control.
@@ -111,11 +138,31 @@ proc visibleTabIndexes*(tabCount, activeIndex, visibleTabCount: int): seq[int] =
       result.add(i)
     result.add(active)
 
-proc tabBarClass*(tabCount: int; visibleTabCount: int = -1): string =
-  if tabCount <= 1:
+proc tabShowsSubTabs*(tab: SessionTabRecord): bool =
+  ## Show sub-tab pills when a workspace tab holds >= 2 traces or has a
+  ## child trace currently loading.
+  if tab.subTabs.len >= 2:
+    return true
+  for sub in tab.subTabs:
+    if sub.state == sstLoading:
+      return true
+  false
+
+proc hasVisibleSubTabs*(tabs: openArray[SessionTabRecord]): bool =
+  for tab in tabs:
+    if tabShowsSubTabs(tab):
+      return true
+  false
+
+proc tabBarClass*(tabCount: int; visibleTabCount: int = -1;
+                  hasSubTabs: bool = false): string =
+  if tabCount <= 1 and not hasSubTabs:
     SessionTabBarSingleClass
   elif hasTabOverflow(tabCount, visibleTabCount):
-    SessionTabBarOverflowClass
+    if hasSubTabs: SessionTabBarOverflowClass & " has-subtabs"
+    else: SessionTabBarOverflowClass
+  elif hasSubTabs:
+    SessionTabBarSubTabsClass
   else:
     SessionTabBarClass
 
@@ -124,17 +171,38 @@ proc anyAgentSession(tabs: seq[SessionTabRecord]): bool =
     if tab.agentSession: return true
 
 proc tabBarClass*(tabs: seq[SessionTabRecord]; visibleTabCount: int = -1): string =
-  ## As above, except that a strip holding an Agent Harbor session's tab is
-  ## drawn even when that tab is its only one (D88).
-  if tabs.len == 1 and tabs.anyAgentSession: SessionTabBarClass
-  else: tabBarClass(tabs.len, visibleTabCount)
+  ## As above, counting the strip's visible sub-tabs, except that a strip
+  ## holding an Agent Harbor session's tab is drawn even when that tab is its
+  ## only one (D88).
+  let hasSubTabs = hasVisibleSubTabs(tabs)
+  if tabs.len == 1 and tabs.anyAgentSession and not hasSubTabs:
+    SessionTabBarClass
+  else:
+    tabBarClass(tabs.len, visibleTabCount, hasSubTabs)
 
-proc tabClass*(active: bool): string =
-  if active: SessionTabActiveClass else: SessionTabClass
+
+proc tabClass*(active: bool; hasSubTabs: bool = false): string =
+  result = if active: SessionTabActiveClass else: SessionTabClass
+  if hasSubTabs:
+    result.add " has-subtabs"
+
+proc subTabClass*(sub: SessionSubTabRecord): string =
+  result = SessionSubTabClass & " ah-rec-" & $sub.state
+  if sub.active:
+    result.add " ah-rec-active is-active"
+  case sub.state
+  of sstLoading:
+    result.add " is-loading"
+  of sstFailed:
+    result.add " is-failed"
+  of sstReady:
+    discard
 
 proc tabClass*(tab: SessionTabRecord; active: bool): string =
-  tabClass(active) & (if tab.agentSession: " " & SessionTabAgentSessionClass
-                      else: "")
+  ## `tabClass(active, …)` for this tab: its sub-tabs, and an Agent Harbor
+  ## session's tab's own class.
+  tabClass(active, tabShowsSubTabs(tab)) &
+    (if tab.agentSession: " " & SessionTabAgentSessionClass else: "")
 
 proc invokeSelect(callbacks: SessionTabsCallbacks; index: int) =
   if not callbacks.onSelect.isNil:
@@ -156,6 +224,13 @@ proc invokeAgentHarbor(callbacks: SessionTabsCallbacks) =
   if not callbacks.onAgentHarbor.isNil:
     callbacks.onAgentHarbor()
 
+proc invokeSelectSubTab(callbacks: SessionTabsCallbacks; tabIndex: int;
+                        sub: SessionSubTabRecord) =
+  if sub.state == sstFailed and not callbacks.onDismissSubTab.isNil:
+    callbacks.onDismissSubTab(tabIndex, sub)
+  elif not callbacks.onSelectSubTab.isNil:
+    callbacks.onSelectSubTab(tabIndex, sub)
+
 proc tabSelectHandler(
     callbacks: SessionTabsCallbacks;
     index: int): proc() =
@@ -168,8 +243,55 @@ proc tabCloseHandler(
   let capturedIndex = index
   result = proc() = callbacks.invokeClose(capturedIndex)
 
+proc subTabSelectHandler(
+    callbacks: SessionTabsCallbacks;
+    tabIndex: int;
+    sub: SessionSubTabRecord): proc() =
+  let capturedTabIndex = tabIndex
+  let capturedSub = sub
+  result = proc() = callbacks.invokeSelectSubTab(capturedTabIndex, capturedSub)
+
 when defined(js):
   proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+
+proc renderSubTabButton[R, N](
+    r: R;
+    tabIndex: int;
+    sub: SessionSubTabRecord;
+    callbacks: SessionTabsCallbacks): N =
+  mixin createElement, createTextNode, setAttribute, appendChild
+  let tip = if sub.tooltip.len > 0: sub.tooltip
+            elif sub.label.len > 0: sub.label
+            else: "Trace " & $sub.number
+  let kindAttr = if sub.kind.len > 0: sub.kind else: "trace"
+  let activeAttr = if sub.active: "true" else: "false"
+  var pill: N
+  result = ui(r):
+    button(ref = pill,
+           `type` = "button",
+           class = subTabClass(sub),
+           title = tip,
+           `aria-label` = tip,
+           `data-ct-subtab` = $sub.number,
+           `data-subtab-id` = sub.id,
+           `data-subtab-kind` = kindAttr,
+           `data-state` = $sub.state,
+           `data-active` = activeAttr,
+           onclick = subTabSelectHandler(callbacks, tabIndex, sub)):
+      span(class = "session-subtab-num"):
+        text $sub.number
+      if sub.state == sstLoading:
+        span(class = SessionSubTabSpinnerClass, `aria-hidden` = "true"):
+          discard
+      elif sub.state == sstFailed:
+        span(class = SessionSubTabMarkClass, `aria-hidden` = "true"):
+          text "\xC3\x97"
+  when defined(js):
+    when N is isonim_dom.Element:
+      # Inside a workspace tab: selecting a sub-tab does not also trigger
+      # the parent tab's click handler.
+      isonim_dom.addEventListener(isonim_dom.Node(pill), cstring"click",
+        proc(ev: isonim_dom.Event) = ev.stopPropagation())
 
 proc renderSessionTab[R, N](
     r: R;
@@ -180,6 +302,8 @@ proc renderSessionTab[R, N](
     callbacks: SessionTabsCallbacks): N =
   mixin createElement, createTextNode, setAttribute, appendChild
   var closeBtn: N
+  var subTabsHost: N
+  let showSubTabs = tabShowsSubTabs(tab)
   result = ui(r):
     tdiv(class = tabClass(tab, active),
          id = SessionTabIdPrefix & $index,
@@ -187,10 +311,20 @@ proc renderSessionTab[R, N](
          onclick = tabSelectHandler(callbacks, index)):
       span(class = SessionTabLabelClass):
         text tab.label
+      if showSubTabs:
+        tdiv(ref = subTabsHost,
+             class = SessionSubTabsClass,
+             role = "group",
+             `aria-label` = "Workspace traces"):
+          discard
       if multiSession:
         span(ref = closeBtn, class = SessionTabCloseClass, title = "Close tab",
              onclick = tabCloseHandler(callbacks, index)):
           discard
+  if showSubTabs:
+    for sub in tab.subTabs:
+      r.appendChild(subTabsHost,
+        renderSubTabButton[R, N](r, index, sub, callbacks))
   when defined(js):
     when N is isonim_dom.Element:
       if multiSession:

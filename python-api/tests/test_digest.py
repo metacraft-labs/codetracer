@@ -191,3 +191,24 @@ def test_intent_and_focus_from_the_question():
 def test_malformed_focus_is_refused(bad):
     with pytest.raises(ValueError, match="focus"):
         parse_focus(bad)
+
+
+def test_a_write_with_a_strong_marker_is_a_failure_when_no_stream_is_named():
+    """An rr recording reports every write as stdout, the failed assertion
+    included: the assertion text is still the failure signal."""
+    from codetracer.digest import failure_signal
+    report = EventFact("stdout", "report at 2023-11-14 22:13\n", ticks=55666)
+    abort = EventFact("stdout", "main: /w/main.c:26: mean: Assertion `n > 0' failed.\n", ticks=61235)
+    assert failure_signal(Facts(events=[report, abort])) is abort
+    # A program that merely prints the word "Error" on stdout has not failed.
+    assert failure_signal(Facts(events=[EventFact("stdout", "Error: 0 rows skipped\n")])) is None
+
+
+def test_a_native_call_chain_is_a_stack_not_a_call_tree():
+    from codetracer.digest import is_stack_only
+    chain = [CallFact("main", depth=3), CallFact("summarize", depth=4), CallFact("mean", depth=5)]
+    assert is_stack_only(chain, "c")
+    assert is_stack_only(chain[:1], "rust")
+    assert not is_stack_only(chain, "python")
+    siblings = [CallFact("main", depth=0), CallFact("a", depth=1), CallFact("b", depth=1)]
+    assert not is_stack_only(siblings, "c")

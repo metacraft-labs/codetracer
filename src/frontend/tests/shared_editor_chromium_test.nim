@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 255
+  ExpectedChecks = 279
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1391,6 +1391,52 @@ proc caseTokenizeAndLanguageAsMonaco() {.async.} =
   unstubMonacoLanguages()
   endCase("Monaco's tokenizer and language id answer from the shared editor")
 
+
+proc pressAt(x, y: float; button: int): JsObject {.importjs: """((x, y, button) => {
+    const e = document.elementFromPoint(x, y);
+    if (e) e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true,
+      clientX: x, clientY: y, button }));
+    return e;
+  })(#, #, #)""".}
+proc closestOf(e: JsObject; sel: cstring): JsObject {.importjs: "(#.closest(#))".}
+proc pressRecorder(box: JsObject): JsObject {.importjs: """((box) => (e) => {
+    box.presses.push({ type: e.target.type, hasPosition: e.target.position != null });
+  })(#)""".}
+
+proc caseFindWidgetAsMonaco() {.async.} =
+  beginCase()
+  # Monaco's find widget sits in the editor's top right corner, two vertical
+  # scrollbars' width in from the right edge, 419 px wide, and never
+  # closer than 15 px to the editor's left edge. A press anywhere on it,
+  # its left edge included, is the widget's: the editor's mouse-down
+  # listeners see an overlay widget (target type 12) with no position. A
+  # widget as wide as its contents reached past a narrow editor's left edge,
+  # and a press there landed on whatever lay beside the editor.
+  let ed = fresh()
+  ed.focusEditor()
+  discard ed.findCommand("find.open")
+  await settle()
+  let w = rectOf(ed.findWidget)
+  let root = rectOf(ed.root)
+  ck abs(num(w.width) - 419.0) <= 1.0, "419 px wide (" & $num(w.width) & ")"
+  ck abs((num(root.right) - num(w.right)) - float(2 * ScrollbarPx)) <= 1.0,
+    "two scrollbars' width in from the right edge (" & $(num(root.right) - num(w.right)) & ")"
+  ck num(w.left) >= num(root.left) + 15.0, "inside the editor"
+  let box = js{presses: newJsArray()}
+  discard facadeOf(ed).onMouseDown(pressRecorder(box))
+  let hit = pressAt(num(w.left) + 4.0, num(w.top) + num(w.height) / 2.0, 2)
+  ck not isNull(hit) and not isNull(closestOf(hit, cstring".find-widget")),
+    "a press at its left edge lands on the widget"
+  ck num(box.presses.length) >= 1.0 and num(box.presses[0]["type"]) == 12.0 and
+     not box.presses[0]["hasPosition"].to(bool),
+    "the editor's mouse-down listeners see an overlay widget with no position"
+  discard facadeOf(ed).layout(js{width: 300, height: 400})
+  await settle()
+  ck num(rectOf(ed.findWidget).width) <= float(300 - 2 * ScrollbarPx - 15) + 1.0,
+    "a narrow editor narrows it: never closer than 15 px to the left edge"
+  discard ed.findCommand("find.close")
+  endCase("the find widget is where and as wide as Monaco's")
+
 proc caseRevealsAsMonaco() {.async.} =
   beginCase()
   # The editor API's reveals put the view where Monaco 0.54's
@@ -1785,9 +1831,29 @@ proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
   discard ed.applyNamedOp("unfold-all")
   discard f.setScrollLeft(24)
   await settle()
-  ck "margin-scrolled" in str(margin.className) and
-     parseFloat(($styleOf(margin, "border-right-width")).replace("px", "")) >= 1.0,
-    "horizontal scroll adds 1px hairline separator on .margin"
+  let sepEl = margin.querySelector(cstring".ct-gutter-separator")
+  let foldAfter = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"2\"] .ct-fold-toggle"))
+  ck "margin-scrolled" in str(margin.className) and not isNull(sepEl) and
+     abs(num(rectOf(sepEl).width) - 1.0) < 0.5,
+    "horizontal scroll keeps 1px vertical separator (.ct-gutter-separator) inside .margin"
+  ck num(rectOf(sepEl).right) <= num(rectOf(foldAfter).left) + 1.0,
+    "gutter vertical separator sits to the LEFT of the fold chevron lane"
+  # Full-width view zones (`data-ct-full-width="1"`, e.g. tracepoint results)
+  # span the full editor area including the gutter starting at the editor left edge.
+  let fwNode = newDivEl()
+  fwNode.setAttribute(cstring"data-ct-full-width", cstring"1")
+  let fwSpec = jsNew()
+  fwSpec["afterLineNumber"] = 3
+  fwSpec["heightInPx"] = 60
+  fwSpec["domNode"] = fwNode
+  var fwZoneId = 0
+  discard f.changeViewZones(proc(acc: JsObject) = fwZoneId = int(num(acc.addZone(fwSpec))))
+  await settle()
+  ck abs(num(rectOf(fwNode).left) - num(rectOf(ed.root).left)) < 1.0 and
+     num(rectOf(fwNode).width) > num(rectOf(scrollable).width) + 20.0,
+    "full-width view zone spans the full editor width including the gutter area"
+  discard f.changeViewZones(proc(acc: JsObject) = discard acc.removeZone(fwZoneId))
+  await settle()
   # Assembly SharedEditor (`ViewInstructions`) highlights mnemonics, jumps, registers, and hex immediates.
   let asmEd = newSharedEditor(qs("#host"),
     "main:\n  push %rbp\n  je .L2\n  mov $0x2a, %eax ; answer\n",
@@ -1800,6 +1866,100 @@ proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
     "assembly SharedEditor highlights control-flow mnemonics, registers, and hex immediates"
   {.emit: ["{ const st = document.getElementById('ct-test-no-trans'); if (st) st.remove(); }"].}
   endCase("discreet pill scrollbar, refined SVG gutter chevrons, and assembly highlighting")
+
+proc caseOverviewRulerAndChromeOptions() {.async.} =
+  beginCase()
+  var lines: seq[string] = @[]
+  for i in 1 .. 120:
+    if i mod 10 == 1:
+      lines.add "def fn_" & $i & "():"
+    else:
+      lines.add "    val_" & $i & " = " & $i
+  let ed = fresh(lines.join("\n") & "\n")
+  let f = facadeOf(ed)
+  await settle()
+  # Populate diagnostics, git diff lines, breakpoint, and execution line.
+  var decoArr = newJsArray()
+  {.emit: [decoArr, """.push(
+    { range: { startLineNumber: 5, startColumn: 1, endLineNumber: 5, endColumn: 1 },
+      options: { isWholeLine: true, className: 'line-diff-added' } },
+    { range: { startLineNumber: 8, startColumn: 1, endLineNumber: 8, endColumn: 1 },
+      options: { isWholeLine: true, className: 'line-diff-modified' } },
+    { range: { startLineNumber: 20, startColumn: 1, endLineNumber: 20, endColumn: 1 },
+      options: { glyphMarginClassName: 'gutter-glyph-breakpoint' } },
+    { range: { startLineNumber: 90, startColumn: 1, endLineNumber: 90, endColumn: 1 },
+      options: { isWholeLine: true, className: 'on on-1' } }
+  );"""].}
+  discard f.deltaDecorations(newJsArray(), decoArr)
+  var markers = newJsArray()
+  {.emit: [markers, """.push(
+    { severity: 8, startLineNumber: 95, startColumn: 1, endLineNumber: 95, endColumn: 8, message: 'undefined name' },
+    { severity: 4, startLineNumber: 40, startColumn: 1, endLineNumber: 40, endColumn: 6, message: 'unused var' }
+  );"""].}
+  ed.setMarkers(markers)
+  ed.render()
+  await settle()
+  let ruler = ed.root.querySelector(cstring".ct-overview-ruler")
+  ck not isNull(ruler), "overview ruler container exists inside vertical scrollbar"
+  let gitTick = ruler.querySelector(cstring(".ct-overview-tick-git-added[data-line=\"5\"]"))
+  let bpTick = ruler.querySelector(cstring(".ct-overview-tick-breakpoint[data-line=\"20\"]"))
+  let execTick = ruler.querySelector(cstring(".ct-overview-tick-execution-line[data-line=\"90\"]"))
+  let errTick = ruler.querySelector(cstring(".ct-overview-tick-error[data-line=\"95\"]"))
+  let warnTick = ruler.querySelector(cstring(".ct-overview-tick-warning[data-line=\"40\"]"))
+  ck not isNull(gitTick) and str(gitTick.getAttribute(cstring"data-lane")) == "0",
+    "git added tick renders in lane 0"
+  ck not isNull(bpTick) and str(bpTick.getAttribute(cstring"data-lane")) == "1",
+    "breakpoint tick renders in lane 1"
+  ck not isNull(execTick) and str(execTick.getAttribute(cstring"data-lane")) == "1",
+    "execution line tick renders in lane 1"
+  ck not isNull(errTick) and str(errTick.getAttribute(cstring"data-lane")) == "2",
+    "error diagnostic tick renders in lane 2"
+  ck not isNull(warnTick) and str(warnTick.getAttribute(cstring"data-lane")) == "2",
+    "warning diagnostic tick renders in lane 2"
+  # Gutter VCS bars render on lines 5 (added) and 8 (modified).
+  let vcsAdded = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"5\"] .ct-gutter-vcs-added"))
+  let vcsMod = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"8\"] .ct-gutter-vcs-modified"))
+  ck not isNull(vcsAdded) and not isNull(vcsMod),
+    "gutter VCS stripes render for added and modified lines"
+  # Clicking the line 95 error tick jumps the viewport down to reveal line 95.
+  let errRect = rectOf(errTick)
+  await ctMouse("click", num(errRect.left) + num(errRect.width) / 2.0,
+                num(errRect.top) + num(errRect.height) / 2.0, "left", 1)
+  await settle()
+  ck ed.scrollTop > 400, "clicking overview ruler error tick jumped viewport (scrollTop=" & $ed.scrollTop & ")"
+  # Toggling diagnostics off removes error/warning ticks while keeping git & breakpoints.
+  let optsOff = jsNew()
+  {.emit: [optsOff, """ = {
+    ctScrollbar: { visibility: 'auto', overviewRuler: { enabled: true, lanes: 1, showDiagnostics: false } },
+    ctGutter: { showFoldControls: 'always', showGitChanges: false, highlightActiveLineNumber: false }
+  };"""].}
+  f.updateOptions(optsOff)
+  ed.render()
+  await settle()
+  ck isNull(ruler.querySelector(cstring".ct-overview-tick-error")),
+    "showDiagnostics: false hides error overview ticks"
+  let unifiedBp = ruler.querySelector(cstring(".ct-overview-tick-breakpoint[data-line=\"20\"]"))
+  ck not isNull(unifiedBp) and str(unifiedBp.getAttribute(cstring"data-lane")) == "0",
+    "lanes: 1 places breakpoint tick in unified lane 0"
+  ck str(ed.root.getAttribute(cstring"data-ct-fold-controls")) == "always",
+    "fold controls attribute reflects always mode"
+  ck str(ed.root.getAttribute(cstring"data-ct-gutter-git-changes")) == "false",
+    "gutter git changes attribute reflects false"
+  ck str(ed.root.getAttribute(cstring"data-ct-gutter-active-line-number")) == "false",
+    "active line number highlight attribute reflects false"
+  # Disabling overview ruler clears ticks completely.
+  let rulerOff = jsNew()
+  {.emit: [rulerOff, " = { ctScrollbar: { visibility: 'never', overviewRuler: { enabled: false } } };"].}
+  f.updateOptions(rulerOff)
+  ed.render()
+  await settle()
+  ck num(qsa(ruler, ".ct-overview-tick").length) == 0,
+    "overviewRuler.enabled: false renders zero ticks"
+  ck str(ed.root.getAttribute(cstring"data-ct-scrollbar-visibility")) == "never",
+    "scrollbar visibility attribute reflects never"
+  ck $styleOf(ed.root.querySelector(cstring".scrollbar.vertical"), "display") == "none",
+    "visibility: never hides vertical scrollbar"
+  endCase("overview ruler ticks, click-to-jump, gutter VCS stripes, and chrome config options")
 
 proc guarded(c: proc(): Future[void]; name: string) {.async.} =
   ## A case that raises fails, by name, with the exception's message and the
@@ -1843,10 +2003,12 @@ proc main() {.async.} =
   await guarded(caseHorizontalRangeAsMonaco, "caseHorizontalRangeAsMonaco")
   await guarded(caseJumpLaysOutOnce, "caseJumpLaysOutOnce")
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
+  await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
   await guarded(caseRefinedGutterAndDiscreetScrollbar, "caseRefinedGutterAndDiscreetScrollbar")
+  await guarded(caseOverviewRulerAndChromeOptions, "caseOverviewRulerAndChromeOptions")
   beginCase()
   inc checks
   echo "CHECKS: " & $checks

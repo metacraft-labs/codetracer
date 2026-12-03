@@ -275,7 +275,7 @@ ARMS = [
     ),
     Arm(
         "M6", HISTORY,
-        "  if nowMs - h.prevTime >= NewGroupDelayMs: return false\n",
+        "  if nowMs - h.prevTime >= h.groupDelayOf: return false\n",
         "  if false: return false\n",
         GROUP_INPUT_SPAN,
         "**`LAW-H5`'s PUBLISHED KILLER, SECOND HALF: ALWAYS GROUP.** The "

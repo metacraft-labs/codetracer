@@ -23,7 +23,7 @@ type
   StripTarget* = object
     case kind*: StripTargetKind
     of stNone: discard
-    of stReplay: replay*: int        ## its index among the replay sessions
+    of stReplay: replay*: int        ## its index among the recordings' tabs
     of stAgentSession: sessionId*: string
 
 proc `==`*(a, b: StripTarget): bool =

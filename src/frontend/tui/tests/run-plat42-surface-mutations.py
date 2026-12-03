@@ -275,8 +275,85 @@ def run_suite(suite):
     return "RED", failures[0] if failures else ""
 
 
+def compile_suite(suite, out):
+    """`suite` compiled to `out`, not run: (ok, the compiler's output)."""
+    NIMCACHE.mkdir(parents=True, exist_ok=True)
+    stem = Path(suite).stem
+    cmd = ["nim", "c", "--hints:off", "--warnings:off",
+           f"--nimcache:{NIMCACHE}/{stem}-schemata", f"-o:{out}"] + \
+        suite_flags(suite) + [suite]
+    p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
+                       timeout=TIMEOUT)
+    return p.returncode == 0, (p.stdout or "") + (p.stderr or "")
+
+
+def run_binary(binary, mutant):
+    """A compiled suite run with `CT_MUTANT=<mutant>` ("" for none), read as
+    `run_suite` reads a run."""
+    env = dict(os.environ, LD_LIBRARY_PATH=str(SHIM) + ":" +
+               os.environ.get("LD_LIBRARY_PATH", ""),
+               CODETRACER_REPO_ROOT=str(REPO))
+    env.pop("CT_MUTANT", None)
+    if mutant:
+        env["CT_MUTANT"] = mutant
+    try:
+        p = subprocess.run([str(binary)], cwd=REPO, capture_output=True,
+                           text=True, timeout=TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        return "HUNG", ""
+    out = (p.stdout or "") + (p.stderr or "")
+    if p.returncode == 124:
+        return "HUNG", ""
+    failures = [ln.strip().split("Check failed: ", 1)[1]
+                for ln in out.splitlines() if "Check failed: " in ln]
+    if p.returncode == 0:
+        return "GREEN", ""
+    return "RED", failures[0] if failures else ""
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+import mutant_schemata  # noqa: E402
+
+
+def schemata_binaries(selected):
+    """MUTANT SCHEMATA (`ci/lib/mutant_schemata.py`): every selected arm
+    compiled into ONE build of each suite, behind `CT_MUTANT`. Answers
+    {suite: (binary, the arm ids switched into it)}. An arm a suite's build
+    could not switch is graded the per-arm way. The unswitched build must be
+    GREEN, so the switches change nothing until one is turned on."""
+    arms = [mutant_schemata.Arm(a[0], a[1], a[2], a[3], tuple(a[4]))
+            for a in selected]
+    built = {}
+    for s in sorted({x for a in selected for x in a[4]}):
+        out = NIMCACHE / (Path(s).stem + ".schemata.out")
+        pl, ok, log = mutant_schemata.build(
+            REPO, arms, lambda: compile_suite(s, out))
+        if not ok:
+            print(f"  schemata: {s} does not build; its arms go per-arm\n"
+                  f"{log[-600:]}")
+            continue
+        v, detail = run_binary(out, "")
+        if v != "GREEN":
+            print(f"  schemata: {s}'s unswitched build is {v} ({detail}); its "
+                  "arms go per-arm")
+            continue
+        if pl.dropped:
+            print(f"  schemata: {s}: per-arm for {sorted(pl.dropped)}")
+        built[s] = (out, set(pl.switched))
+    return built
+
+
+def grade_mark(arm_id, verdict, first, because, derive):
+    """(as required?, the mark printed) for one arm's verdict."""
+    if arm_id in DECLARED_SURVIVORS:
+        ok = verdict == "GREEN"
+        return ok, ("SURVIVED (declared)" if ok else f"MISDIRECTED ({verdict})")
+    if verdict == "RED":
+        want = because.get(arm_id)
+        ok = derive or want is None or want == first
+        return ok, ("KILLED" if ok else f"KILLED BY THE WRONG CHECK: {first!r}")
+    return False, (verdict if verdict != "GREEN" else "SURVIVED — NOT ENFORCED")
 
 
 def main():
@@ -290,6 +367,8 @@ def main():
     ap.add_argument("--needle-scan", action="store_true")
     ap.add_argument("--derive", action="store_true")
     ap.add_argument("--record-control-hashes", action="store_true")
+    ap.add_argument("--per-arm", action="store_true",
+                    help="rebuild every arm instead of one schemata build")
     a = ap.parse_args()
     os.chdir(REPO)
     if a.needle_scan:
@@ -309,13 +388,28 @@ def main():
     only = set(filter(None, a.only.split(",")))
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
-    for arm_id, rel, find, replace, suites, what in ARMS:
-        if only and arm_id not in only:
+    selected = [arm for arm in ARMS if not only or arm[0] in only]
+    schemata = {} if a.per_arm else schemata_binaries(selected)
+    for arm_id, rel, find, replace, suites, what in selected:
+        verdict, first = "GREEN", ""
+        if suites and all(s in schemata and arm_id in schemata[s][1]
+                          for s in suites):
+            for s in suites:
+                v, detail = run_binary(schemata[s][0], arm_id)
+                if v == "HUNG":
+                    verdict, first = v, detail
+                    break
+                if v == "RED" and verdict == "GREEN":
+                    verdict, first = "RED", detail
+            derived[arm_id] = first
+            ok, mark = grade_mark(arm_id, verdict, first, because, a.derive)
+            print(f"  {arm_id:<4} {mark:<30} {what}  [schemata]")
+            if not ok:
+                bad.append(arm_id)
             continue
         path = REPO / rel
         backup = path.with_suffix(path.suffix + ".plat42bak")
         shutil.copy2(path, backup)
-        verdict, first = "GREEN", ""
         try:
             path.write_text(path.read_text().replace(find, replace, 1))
             for s in suites:
@@ -331,18 +425,9 @@ def main():
                 print(f"ABORT: restore of {rel} failed after {arm_id}.")
                 return 1
         derived[arm_id] = first
-        if arm_id in DECLARED_SURVIVORS:
-            ok = verdict == "GREEN"
-            mark = "SURVIVED (declared)" if ok else f"MISDIRECTED ({verdict})"
-        elif verdict == "RED":
-            want = because.get(arm_id)
-            ok = a.derive or want is None or want == first
-            mark = "KILLED" if ok else f"KILLED BY THE WRONG CHECK: {first!r}"
-        else:
-            ok = False
-            mark = verdict if verdict != "GREEN" else "SURVIVED — NOT ENFORCED"
-            if verdict == "DID-NOT-COMPILE":
-                print(first)
+        ok, mark = grade_mark(arm_id, verdict, first, because, a.derive)
+        if verdict == "DID-NOT-COMPILE":
+            print(first)
         print(f"  {arm_id:<4} {mark:<30} {what}")
         if not ok:
             bad.append(arm_id)

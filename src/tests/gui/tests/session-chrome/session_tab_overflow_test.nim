@@ -115,3 +115,58 @@ suite "Caption session tabs overflow":
 
     findAllByClass(panel, SessionTabOverflowItemClass)[3].fireEvent("click")
     check selected == @[3]
+
+  test "same-workspace sub-tabs render numbered pills and loading/failed states even on a lone workspace tab":
+    var selectedSub: seq[int] = @[]
+    var dismissedSub: seq[int] = @[]
+    let r = MockRenderer()
+    let panel = renderSessionTabsPanel[MockRenderer, MockNode](
+      r,
+      @[
+        SessionTabRecord(
+          label: "nimdemo",
+          sessionIndex: 0,
+          subTabs: @[
+            SessionSubTabRecord(
+              id: "0", sessionIndex: 0, number: 1, label: "nimdemo",
+              tooltip: "nimdemo", kind: "main", state: sstReady, active: true),
+            SessionSubTabRecord(
+              id: "1", sessionIndex: 1, number: 2, label: "Macro: defOpcodes",
+              tooltip: "Macro: defOpcodes — loading…", kind: "macro",
+              state: sstLoading, active: false),
+            SessionSubTabRecord(
+              id: "2", sessionIndex: 2, number: 3, label: "Static block",
+              tooltip: "Static block — failed: boom (click to dismiss)",
+              kind: "static-block", state: sstFailed, active: false)
+          ])
+      ],
+      activeIndex = 0,
+      visibleTabCount = 1,
+      callbacks = SessionTabsCallbacks(
+        onSelectSubTab: proc(tabIndex: int; sub: SessionSubTabRecord) =
+          selectedSub.add(sub.sessionIndex),
+        onDismissSubTab: proc(tabIndex: int; sub: SessionSubTabRecord) =
+          dismissedSub.add(sub.sessionIndex)))
+
+    # Lone workspace tab with sub-tabs must NOT collapse under single-session.
+    check panel.attributes["class"] == SessionTabBarSubTabsClass
+    let tab = findById(panel, "session-tab-0")
+    check tab != nil
+    check tab.attributes["class"].contains("has-subtabs")
+
+    let pills = findAllByClass(panel, "session-subtab")
+    check pills.len == 3
+    check pills[0].attributes["data-ct-subtab"] == "1"
+    check pills[0].attributes["data-state"] == "ready"
+    check pills[0].attributes["data-active"] == "true"
+    check pills[1].attributes["data-ct-subtab"] == "2"
+    check pills[1].attributes["data-state"] == "loading"
+    check findByClass(pills[1], SessionSubTabSpinnerClass) != nil
+    check pills[2].attributes["data-ct-subtab"] == "3"
+    check pills[2].attributes["data-state"] == "failed"
+    check findByClass(pills[2], SessionSubTabMarkClass) != nil
+
+    pills[0].fireEvent("click")
+    pills[2].fireEvent("click")
+    check selectedSub == @[0]
+    check dismissedSub == @[2]

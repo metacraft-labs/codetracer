@@ -20,8 +20,10 @@ import ../../views/debug_control_marks
 import ../../../../common/terminal_graphics/[raster, path_raster]
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
-# as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 147
+# as the suite's RUNTIME assertion count. +2 on 2026-12-02: the keyboard walk
+# asserts Theme was found in View and where the wrap lands, now that Theme is
+# not View's last item (badc0e929).
+const ExpectedAssertions = 149
 
 var countedAssertions = 0
 
@@ -58,12 +60,25 @@ suite "the Menu ViewModel":
     ck vm.enterFolder()
     ck vm.path == @[3]
     ck vm.highlightedItem().label == "Filesystem"
-    # Theme's index is read from View's own definition, not written here:
-    # View gains and loses panes (Timeline went with PLAT-51, Constraints
-    # came with the Constraints pane's parity work), and the walk is about
-    # where the keyboard lands, not about how many panes precede Theme.
-    let themeAt = vm.root.children[3].visibleChildren()[^1]
+    # Theme's index, and the last item's, are read from View's own
+    # definition, not written here: View gains and loses entries (Timeline
+    # went with PLAT-51, Constraints came with the Constraints pane's parity
+    # work, and badc0e929 regrouped it so that Shell, Word Wrap and Start
+    # Agent Worktree Session follow Theme), and the walk is about where the
+    # keyboard lands, not about what precedes or follows Theme.
+    let view = vm.root.children[3]
+    let visible = view.visibleChildren()
+    var themeAt = -1
+    for i in visible:
+      if view.children[i].label == "Theme": themeAt = i
+    ck themeAt >= 0
     vm.moveHighlight(-1)           # wraps to the last visible item
+    ck vm.highlightedItem().label == view.children[visible[^1]].label
+    # Upward to Theme, one step at a time; bounded by the folder's length so
+    # a highlight that never reaches it fails here rather than looping.
+    for _ in 0 ..< visible.len:
+      if vm.highlightedItem().label == "Theme": break
+      vm.moveHighlight(-1)
     ck vm.highlightedItem().label == "Theme"
     ck vm.enterFolder()            # the nested Theme folder
     ck vm.path == @[3, themeAt]
@@ -138,13 +153,18 @@ suite "the Menu ViewModel":
     let vm = menuWith()
     vm.openFolder(3)               # View
     # `State` is `Variables` since 9ae2786b72, so the first `s` is
-    # `Scratchpad` and the same letter cycles to the next `s` item.
+    # `Scratchpad` and the same letter cycles to the next `s` item, which is
+    # `Shell` since badc0e929 put the Tools group (Shell) before the Agent
+    # one (Start Agent Worktree Session).
     vm.typeToSelect("s", 1000)
     ck vm.highlightedItem().label == "Scratchpad"
     vm.typeToSelect("s", 1100)
-    ck vm.highlightedItem().label == "Start Agent Worktree Session"
-    vm.typeToSelect("t", 5000)     # a pause: a new prefix, searched on
-    ck vm.highlightedItem().label == "Theme"   # from the highlight
+    ck vm.highlightedItem().label == "Shell"
+    # A pause: a new prefix, searched on from the highlight. After `Shell`
+    # nothing starts with `t` until the search wraps to the top of View,
+    # where `Terminal Output` is the first — so this also covers the wrap.
+    vm.typeToSelect("t", 5000)
+    ck vm.highlightedItem().label == "Terminal Output"
 
   test "pointer: hover opens folders and highlights items; click runs":
     let vm = menuWith()

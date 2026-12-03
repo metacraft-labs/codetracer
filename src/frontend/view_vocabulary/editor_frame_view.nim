@@ -33,9 +33,8 @@
 ## nothing here diffs. A view zone's node is the caller's: it is made, sized
 ## and removed by its owner, and only placed here.
 ##
-## `editorFrameOfText` derives a whole frame from a text, its decorations and
-## its carets with no browser at all (a fixed cell width stands in for the
-## measured one); the story hosts draw the editor story with it.
+## The frame itself is derived in `editor_frame_model`, once for every front
+## end that draws this DOM.
 ##
 ## ## RENDERER OPERATIONS ARE `mixin`
 ##
@@ -52,6 +51,7 @@
 import std/[math, strutils, tables]
 
 import ../viewmodel/editor/[decoration, document_version]
+import ../viewmodel/viewmodels/editor_chrome_settings
 from ../viewmodel/keymap/context_keys import hostPlatform, PlatformKind
 import ../tui/app/syntax/[lexical, token_class]
 from ../tui/app/syntax/monarch import addMonarchDefinitions
@@ -59,12 +59,13 @@ import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 import ./editor_dom_frame
 
-export editor_dom_frame
+export editor_dom_frame, editor_chrome_settings
 
 const
-  GlyphMarginPx* = 18
-  LineDecorationsPx* = 10
+  GlyphMarginPx* = 12
+  LineDecorationsPx* = 6
   FoldingPx* = 16
+  GutterPointerPadPx* = 10
   GutterTextGapPx* = 10
   ScrollbarPx* = 10
   SharedEditorAttribute* = "data-ct-shared-editor"
@@ -86,6 +87,9 @@ type
       ## The line's top in the content, zones and folds included.
     spans*: seq[FrameSpan]
     deco*: LineDecorations
+    rowStarts*: seq[int]
+      ## Soft wrap: the byte column each display row starts at (`@[0]`, or
+      ## empty, for one row); no span crosses a row (`lineSpans`' `breaks`).
     active*: bool
       ## The primary caret's line (the number is the active one).
     highlighted*: bool
@@ -119,6 +123,10 @@ type
     foldGlyphText*: bool
       ## Draw the folding control as an inline SVG chevron: the page has no
       ## codicon font for its chevron.
+    chrome*: EditorChromeSettings
+      ## Scrollbar overview-ruler and gutter chrome configuration.
+    lineCount*: int
+      ## Total logical lines in the document (for overview-ruler projection).
 
   EditorFrame* = object
     geometry*: EditorFrameGeometry
@@ -126,25 +134,27 @@ type
     tokenColours*: array[TokenClass, string]
       ## The colour each token class is painted with ("" leaves the class's
       ## colour to the stylesheet). `tcPlain` is never painted inline.
+    overviewMarkers*: seq[OverviewMarker]
+      ## Logical markers projected into the scrollbar overview ruler.
 
   EditorLayers*[N] = object
     ## The editor's skeleton (`buildEditorSkeleton`): the nodes a frame is
     ## written into.
     root*, guard*, margin*, marginOverlays*, glyphColumn*, glyphLayer*,
-      scrollable*, linesContent*, overlays*, zonesLayer*, linesLayer*,
-      widgetsLayer*, cursorsLayer*, vbar*, vslider*, overlayWidgets*,
-      measureSpan*: N
+      gutterSeparator*, scrollable*, linesContent*, overlays*, zonesLayer*,
+      fullWidthZonesLayer*, linesLayer*, widgetsLayer*, cursorsLayer*,
+      vbar*, overviewRuler*, vslider*, overlayWidgets*, measureSpan*: N
 
   EditorFrameNodes*[N] = object
     ## What a frame wrote that the measurement and the second write need,
     ## parallel to `EditorFrame.lines`.
-    lineElements*: seq[N]
-      ## Each line's `.view-line`.
+    lineElements*: seq[seq[N]]
+      ## Each line's `.view-line`s, one per display row.
     spanElements*: seq[seq[N]]
       ## Each line's span elements, parallel to its `spans` (the text of a
       ## span is its element's only child).
-    overlayRows*: seq[N]
-      ## Each line's row in `.view-overlays`.
+    overlayRows*: seq[seq[N]]
+      ## Each line's rows in `.view-overlays`, one per display row.
     gutterRows*: seq[N]
     glyphCells*: seq[N]
 
@@ -190,18 +200,21 @@ proc massagedFontFamily*(family: string): string =
 
 proc gutterWidthPx*(charWidth: float; lineCount, glyphPx, decoPx, foldPx: int;
                     minChars = -1; monacoGutter = false): int =
-  ## The gutter as wide as the largest line number needs, at least
-  ## `minChars` digits (Monaco's `lineNumbersMinChars`; -1: not set), plus
-  ## the glyph, decoration and folding lanes.
+  ## The gutter as wide as the largest line number needs, plus compact room for
+  ## the pointer lane and the glyph, decoration and folding lanes.
+  ##
+  ## When `monacoGutter` is true (e.g. unified diff's original-revision strip),
+  ## honor Monaco's exact `lineNumbersMinChars` digit width. For the main shared
+  ## editor, size directly from the document's digit count + `GutterPointerPadPx`
+  ## so 2-digit files stay compact instead of carrying inflated Monaco custom-HTML
+  ## padding.
   let chars = max(2, len($lineCount))
   let lanes = glyphPx + decoPx + foldPx
-  result = int(ceil(charWidth * float(chars + 1))) + lanes
-  if minChars >= 0:
-    result = max(result, int(ceil(charWidth * float(minChars + 1))) + lanes)
-    if monacoGutter:
-      # Monaco's own width for the numbers: `lineNumbersMinChars` digits (or
-      # the line count's, if more) at the font's digit width.
-      result = int(round(charWidth * float(max(minChars, len($lineCount))))) + lanes
+  if monacoGutter:
+    let digits = if minChars >= 0: max(minChars, len($lineCount)) else: chars
+    return int(round(charWidth * float(digits))) + lanes
+  let ptrPad = if glyphPx > 0 or foldPx > 0: GutterPointerPadPx else: 4
+  result = int(ceil(charWidth * float(chars))) + ptrPad + lanes
 
 proc contentLeftPx*(g: EditorFrameGeometry): int =
   ## Left x-offset of the scrollable text viewport (`gutterPx + gutterGapPx`).
@@ -285,17 +298,48 @@ proc editorStyleThemeRules(dark: bool): string =
   # editors are now given them, rather than `vs-dark`'s colours.
   let findAll = hex(dtEditorThemeFindMatchHighlight)
   let findCurrent = hex(dtEditorThemeFindMatch)
+  let errCol = hex(dtColorsUiIconErrorPrimary)
+  let warnCol = hex(dtColorsUiIconWarningPrimary)
+  let infoCol = hex(dtColorsUiIconInformationPrimary)
+  let addCol = hex(dtColorsUiIconSuccessPrimary)
+  let actionCol = hex(dtColorsUiBorderAction)
+  let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.09)"
+  let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
+  let execLineTint = hex(dtEditorThemeExecutionLine)
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
-  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & "); }\n" &
+  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
+  "  box-sizing: border-box; }\n" &
+  scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
+  scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
+  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
-  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); }\n" &
+  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
+  scope & "[data-ct-gutter-active-line-number=\"false\"] .line-numbers.active-line-number {\n" &
+  "  color: var(--vscode-editorLineNumber-foreground, " & num & "); font-weight: inherit; }\n" &
   scope & " .selected-text { background: var(--vscode-editor-inactiveSelectionBackground, " & sel & "); }\n" &
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
   scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
   scope & " .scrollbar.vertical .slider { background: " & fg & "; }\n" &
+  scope & " .ct-gutter-vcs-added { background: " & addCol & "; }\n" &
+  scope & " .ct-gutter-vcs-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-gutter-vcs-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-error { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-warning { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-info { background: " & infoCol & "; }\n" &
+  scope & " .ct-overview-tick-git-added { background: " & addCol & "; }\n" &
+  scope & " .ct-overview-tick-git-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-git-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-execution-line { background: " & pointer & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint-disabled { background: " & num & "; }\n" &
+  scope & " .ct-overview-tick-tracepoint { background: " & actionCol & "; }\n" &
+  scope & " .ct-overview-tick-search-match { background: " & findAll & "; }\n" &
+  scope & " .ct-overview-tick-current-search-match { background: " & findCurrent & "; }\n" &
+  scope & " .ct-overview-tick-cursor { background: " & activeNum & "; opacity: 0.72; }\n" &
   scope & " .inputarea.ime-input { color: inherit; background: var(--vscode-editor-background, " & ground & ");\n" &
   "  border-bottom: 1px solid " & pointer & "; }\n" &
   scope & " .findMatch { background: var(--vscode-editor-findMatchHighlightBackground, " & findAll & "); }\n" &
@@ -311,13 +355,16 @@ proc editorFrameStylesheet*(): string =
   ## selection, the caret and the current line, as Monaco's `hc-black` does.
   editorStyleThemeRules(true) & editorStyleThemeRules(false) & """
 .ct-shared-editor { cursor: text; }
-.ct-shared-editor .margin.margin-scrolled {
-  border-right: 1px solid var(--vscode-editorGroup-border, rgba(128,128,128,0.22));
-  box-sizing: border-box; }
+.ct-shared-editor .margin .ct-gutter-separator {
+  position: absolute; top: 0; bottom: 0; width: 1px;
+  pointer-events: none; z-index: 4; }
+.ct-shared-editor .margin.margin-scrolled .ct-gutter-separator {
+  background: var(--vscode-editorGroup-border, rgba(128,128,128,0.28)); }
+.ct-shared-editor .glyph-margin-widgets .cgmr { background: transparent; }
 .ct-shared-editor .line-numbers {
   text-align: right; box-sizing: border-box;
   font-variant-numeric: tabular-nums;
-  padding-left: 2px; padding-right: 4px;
+  padding-left: 0; padding-right: 2px;
   user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
@@ -341,21 +388,37 @@ proc editorFrameStylesheet*(): string =
 .ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
 .ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
 .ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
+.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 0.78; }
+.ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
 .ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .ct-gutter-vcs-bar {
+  position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1.5px;
+  pointer-events: none; }
+.ct-shared-editor[data-ct-gutter-git-changes="false"] .ct-gutter-vcs-bar { display: none; }
 .ct-shared-editor .monaco-scrollable-element { z-index: 1; }
 .ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
 .ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
 .ct-shared-editor .scrollbar.vertical { cursor: default; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-ruler {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick {
+  position: absolute; border-radius: 1px; pointer-events: auto; cursor: pointer;
+  opacity: 0.88; transition: opacity 100ms ease, transform 100ms ease; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick:hover { opacity: 1; }
+.ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
 .ct-shared-editor .scrollbar.vertical .slider {
-  position: absolute; right: 3px; width: 4px; border-radius: 999px;
+  position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
   opacity: 0.20;
   transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
+.ct-shared-editor[data-ct-scrollbar-visibility="hover"] .scrollbar.vertical .slider {
+  opacity: 0; }
 .ct-shared-editor:hover .scrollbar.vertical .slider,
 .ct-shared-editor .scrollbar.vertical:hover .slider {
   right: 2px; width: 6px; opacity: 0.48; }
 .ct-shared-editor .scrollbar.vertical.dragging .slider,
 .ct-shared-editor .scrollbar.vertical .slider:active {
   right: 2px; width: 6px; opacity: 0.68; }
+.ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.vertical { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 @media (forced-colors: active) {
@@ -592,6 +655,15 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
                ("width", $GlyphMarginPx & "px")])
   r.appendChild(margin, gl)
   result.glyphLayer = gl
+  # Vertical gutter separator rendered on the LEFT of the folding chevron lane
+  # so fold buttons sit cleanly to the right of the divider with breathing room.
+  let gsep = r.createElement("div")
+  r.setAttribute(gsep, "class", "ct-gutter-separator")
+  r.setAttribute(gsep, "role", "presentation")
+  styleBox[R, N](r, gsep, [("position", "absolute"), ("top", "0"), ("bottom", "0"),
+                 ("width", "1px"), ("pointer-events", "none"), ("z-index", "4")])
+  r.appendChild(margin, gsep)
+  result.gutterSeparator = gsep
   let sc = r.createElement("div")
   r.setAttribute(sc, "class", "monaco-scrollable-element editor-scrollable")
   r.setAttribute(sc, "role", "presentation")
@@ -599,6 +671,13 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
                ("overflow", "hidden"), ("z-index", "1")])
   r.appendChild(guard, sc)
   result.scrollable = sc
+  let fwzl = r.createElement("div")
+  r.setAttribute(fwzl, "class", "ct-full-width-zones")
+  r.setAttribute(fwzl, "role", "presentation")
+  styleBox[R, N](r, fwzl, [("position", "absolute"), ("top", "0"), ("left", "0"),
+                 ("width", "100%"), ("z-index", "3"), ("pointer-events", "none")])
+  r.appendChild(guard, fwzl)
+  result.fullWidthZonesLayer = fwzl
   let lc = r.createElement("div")
   r.setAttribute(lc, "class", "lines-content monaco-editor-background")
   # Monaco's: a strictly contained, composited box, so what the page's
@@ -649,12 +728,18 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
   styleBox[R, N](r, vbar, [("position", "absolute"), ("right", "0"), ("top", "0"),
                  ("width", $ScrollbarPx & "px"), ("height", "100%"),
                  ("z-index", "10")])
+  let ovr = r.createElement("div")
+  r.setAttribute(ovr, "class", "ct-overview-ruler")
+  r.setAttribute(ovr, "role", "presentation")
+  r.setAttribute(ovr, "data-ct-target", "overview-ruler")
+  r.appendChild(vbar, ovr)
   let vs = r.createElement("div")
   r.setAttribute(vs, "class", "slider")
   styleBox[R, N](r, vs, [("position", "absolute")])
   r.appendChild(vbar, vs)
   r.appendChild(guard, vbar)
   result.vbar = vbar
+  result.overviewRuler = ovr
   result.vslider = vs
   let owl = r.createElement("div")
   r.setAttribute(owl, "class", "overlayWidgets")
@@ -732,6 +817,19 @@ proc appendFoldChevron*[R, N](r: R; parent: N; folded: bool) =
   r.appendChild(svg, path)
   r.appendChild(parent, svg)
 
+func gutterVcsClass*(deco: LineDecorations): string =
+  ## Derive the VCS gutter-bar class from line/margin/decoration classes.
+  for classes in [deco.lineClasses, deco.lineDecoClasses, deco.marginClasses]:
+    for c in classes:
+      for tok in c.splitWhitespace:
+        if tok in ["line-diff-removed", "diff-deleted", "diff-deleted-gutter"]:
+          return "ct-gutter-vcs-deleted"
+        if tok in ["line-diff-modified", "diff-modified", "diff-modified-gutter"]:
+          return "ct-gutter-vcs-modified"
+        if tok in ["line-diff-added", "diff-added", "diff-added-gutter"]:
+          return "ct-gutter-vcs-added"
+  ""
+
 proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
   mixin createElement, createTextNode, setAttribute, setStyle, appendChild
   let row = r.createElement("div")
@@ -752,7 +850,13 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
   if l.active or l.highlighted:
     let hl = r.createElement("div")
     r.setAttribute(hl, "class", "current-line current-line-margin-both")
-    r.setStyle(hl, "width", $g.gutterPx & "px")
+    r.setStyle(hl, "position", "absolute")
+    r.setStyle(hl, "top", "0px")
+    r.setStyle(hl, "left", "0px")
+    let hlW = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx) else: g.gutterPx
+    r.setStyle(hl, "width", $hlW & "px")
+    r.setStyle(hl, "height", "100%")
+    r.setStyle(hl, "pointer-events", "none")
     r.appendChild(row, hl)
   if l.deco.lineDecoClasses.len > 0:
     let ldeco = r.createElement("div")
@@ -765,6 +869,13 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
     r.setStyle(ldeco, "height", $g.lineHeight & "px")
     r.setAttribute(ldeco, "data-ct-target", "decorations")
     r.appendChild(row, ldeco)
+  let vcsCls = gutterVcsClass(l.deco)
+  if vcsCls.len > 0 and g.decoPx > 0:
+    let vcsBar = r.createElement("div")
+    r.setAttribute(vcsBar, "class", "ct-gutter-vcs-bar " & vcsCls)
+    r.setAttribute(vcsBar, "data-ct-target", "decorations")
+    r.setStyle(vcsBar, "left", $(g.gutterPx - g.decoPx - g.foldPx + 1) & "px")
+    r.appendChild(row, vcsBar)
   let num = r.createElement("div")
   r.setAttribute(num, "class",
     if l.active: "line-numbers active-line-number" else: "line-numbers")
@@ -822,6 +933,35 @@ proc fillBox[R, N](r: R; e: N) =
   r.setStyle(e, "width", "100%")
   r.setStyle(e, "height", "100%")
 
+proc effectiveChrome*(c: EditorChromeSettings): EditorChromeSettings =
+  if c.scrollbar.overviewRuler.lanes == 0:
+    DefaultEditorChromeSettings
+  else:
+    c.normalized
+
+proc renderOverviewRuler*[R, N](r: R; layers: EditorLayers[N];
+                                markers: openArray[OverviewMarker];
+                                lineCount, viewportHeightPx: int;
+                                cfg: OverviewRulerConfig) =
+  ## Render proportional overview-ruler tick elements inside `layers.overviewRuler`.
+  mixin createElement, setAttribute, setStyle, appendChild, clearChildren
+  r.clearChildren(layers.overviewRuler)
+  let ticks = projectOverviewRuler(markers, lineCount, viewportHeightPx,
+                                   cfg, ScrollbarPx)
+  for t in ticks:
+    let el = r.createElement("div")
+    r.setAttribute(el, "class", "ct-overview-tick ct-overview-tick-" & $t.kind)
+    r.setAttribute(el, "data-line", $t.line1)
+    r.setAttribute(el, "data-kind", $t.kind)
+    r.setAttribute(el, "data-lane", $t.lane)
+    r.setAttribute(el, "data-ct-target", "overview-tick")
+    r.setAttribute(el, "title", t.tooltip)
+    r.setStyle(el, "top", $t.topPx & "px")
+    r.setStyle(el, "height", $t.heightPx & "px")
+    r.setStyle(el, "left", $t.leftPx & "px")
+    r.setStyle(el, "width", $t.widthPx & "px")
+    r.appendChild(layers.overviewRuler, el)
+
 proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
                               frame: EditorFrame): EditorFrameNodes[N] =
   ## The frame's first write: the layers' geometry, then every line's text,
@@ -831,16 +971,39 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   mixin createElement, createTextNode, setAttribute, setStyle, appendChild,
     clearChildren
   let g = frame.geometry
-  let vbarW = if g.contentHeight > g.viewportHeight and g.viewportHeight > 0:
-                ScrollbarPx
-              else:
-                0
+  let chrome = effectiveChrome(g.chrome)
+  r.setAttribute(layers.root, "data-ct-scrollbar-visibility", $chrome.scrollbar.visibility)
+  r.setAttribute(layers.root, "data-ct-overview-ruler",
+    if chrome.scrollbar.overviewRuler.enabled: "true" else: "false")
+  r.setAttribute(layers.root, "data-ct-overview-lanes", $chrome.scrollbar.overviewRuler.lanes)
+  r.setAttribute(layers.root, "data-ct-fold-controls", $chrome.gutter.showFoldControls)
+  r.setAttribute(layers.root, "data-ct-gutter-git-changes",
+    if chrome.gutter.showGitChanges: "true" else: "false")
+  r.setAttribute(layers.root, "data-ct-gutter-active-line-number",
+    if chrome.gutter.highlightActiveLineNumber: "true" else: "false")
+  let showVbar =
+    case chrome.scrollbar.visibility
+    of svNever: false
+    of svAlways: g.viewportHeight > 0
+    of svAuto, svHover: g.contentHeight > g.viewportHeight and g.viewportHeight > 0
+  let vbarW = if showVbar: ScrollbarPx else: 0
   r.setStyle(layers.margin, "width", $g.gutterPx & "px")
   r.setAttribute(layers.margin, "class",
     if g.scrollLeft > 0: "margin margin-scrolled" else: "margin")
+  if g.gutterPx > 0:
+    let sepLeft = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx)
+                  else: max(0, g.gutterPx - 1)
+    let hlWidth = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx) else: g.gutterPx
+    r.setStyle(layers.margin, "--ct-gutter-sep-left", $hlWidth & "px")
+    r.setStyle(layers.gutterSeparator, "display", "block")
+    r.setStyle(layers.gutterSeparator, "left", $sepLeft & "px")
+  else:
+    r.setStyle(layers.gutterSeparator, "display", "none")
   r.setStyle(layers.glyphLayer, "display", if g.glyphPx == 0: "none" else: "block")
   r.setStyle(layers.scrollable, "left", $g.contentLeftPx & "px")
   r.setStyle(layers.scrollable, "width", $(max(0, g.width - g.contentLeftPx - vbarW)) & "px")
+  r.setStyle(layers.fullWidthZonesLayer, "top", $(-g.scrollTop) & "px")
+  r.setStyle(layers.fullWidthZonesLayer, "width", $(max(0, g.width - vbarW)) & "px")
   r.setStyle(layers.linesContent, "top", $(-g.scrollTop) & "px")
   r.setStyle(layers.linesContent, "left", $(-g.scrollLeft) & "px")
   r.setStyle(layers.marginOverlays, "top", $(-g.scrollTop) & "px")
@@ -858,55 +1021,74 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   r.clearChildren(layers.marginOverlays)
   r.clearChildren(layers.glyphLayer)
   r.clearChildren(layers.overlays)
-  result.lineElements = newSeqOfCap[N](frame.lines.len)
+  result.lineElements = newSeqOfCap[seq[N]](frame.lines.len)
   result.spanElements = newSeqOfCap[seq[N]](frame.lines.len)
-  result.overlayRows = newSeqOfCap[N](frame.lines.len)
+  result.overlayRows = newSeqOfCap[seq[N]](frame.lines.len)
   for l in frame.lines:
-    let vl = r.createElement("div")
-    r.setAttribute(vl, "class", "view-line")
-    r.setAttribute(vl, "data-line", $l.line1)
-    r.setStyle(vl, "top", $l.top & "px")
-    r.setStyle(vl, "height", $g.lineHeight & "px")
-    r.setStyle(vl, "line-height", $g.lineHeight & "px")
-    let outer = r.createElement("span")
+    # Soft wrap: one `.view-line` per display row (Monaco's structure), each
+    # holding the spans that start in its row.
+    let rowCount = max(1, l.rowStarts.len)
     var spans = newSeqOfCap[N](l.spans.len)
-    for s in l.spans:
-      let el = spanElement[R, N](r, s, frame.tokenColours)
-      spans.add el
-      r.appendChild(outer, el)
-    if l.folded and l.foldable:
-      let ell = r.createElement("span")
-      r.setAttribute(ell, "class", "inline-folded")
-      r.appendChild(ell, r.createTextNode(FoldedEllipsis))
-      r.appendChild(outer, ell)
-    r.appendChild(vl, outer)
-    r.appendChild(layers.linesLayer, vl)
+    var rowEls = newSeqOfCap[N](rowCount)
+    var nextSpan = 0
+    for k in 0 ..< rowCount:
+      let vl = r.createElement("div")
+      r.setAttribute(vl, "class", "view-line")
+      r.setAttribute(vl, "data-line", $l.line1)
+      r.setAttribute(vl, "data-row", $k)
+      r.setStyle(vl, "top", $(l.top + k * g.lineHeight) & "px")
+      r.setStyle(vl, "height", $g.lineHeight & "px")
+      r.setStyle(vl, "line-height", $g.lineHeight & "px")
+      let outer = r.createElement("span")
+      let last = k == rowCount - 1
+      while nextSpan < l.spans.len and
+            (last or l.spans[nextSpan].fromCol < l.rowStarts[k + 1]):
+        let el = spanElement[R, N](r, l.spans[nextSpan], frame.tokenColours)
+        spans.add el
+        r.appendChild(outer, el)
+        inc nextSpan
+      if last and l.folded and l.foldable:
+        let ell = r.createElement("span")
+        r.setAttribute(ell, "class", "inline-folded")
+        r.appendChild(ell, r.createTextNode(FoldedEllipsis))
+        r.appendChild(outer, ell)
+      r.appendChild(vl, outer)
+      r.appendChild(layers.linesLayer, vl)
+      rowEls.add vl
     let row = gutterRow[R, N](r, g, l)
     r.appendChild(layers.marginOverlays, row)
     let cell = glyphCell[R, N](r, g, l)
     r.appendChild(layers.glyphLayer, cell)
-    let ov = r.createElement("div")
-    r.setStyle(ov, "position", "absolute")
-    r.setStyle(ov, "top", $l.top & "px")
-    r.setStyle(ov, "width", "100%")
-    r.setStyle(ov, "height", $g.lineHeight & "px")
-    r.setAttribute(ov, "data-line", $l.line1)
-    for c in l.deco.lineClasses:
-      let cd = r.createElement("div")
-      r.setAttribute(cd, "class", "cdr " & c)
-      fillBox[R, N](r, cd)
-      r.appendChild(ov, cd)
-    if l.currentLine:
-      let cl = r.createElement("div")
-      r.setAttribute(cl, "class", "current-line")
-      fillBox[R, N](r, cl)
-      r.appendChild(ov, cl)
-    r.appendChild(layers.overlays, ov)
-    result.lineElements.add vl
+    var ovs = newSeqOfCap[N](rowCount)
+    for k in 0 ..< rowCount:
+      let ov = r.createElement("div")
+      r.setStyle(ov, "position", "absolute")
+      r.setStyle(ov, "top", $(l.top + k * g.lineHeight) & "px")
+      r.setStyle(ov, "width", "100%")
+      r.setStyle(ov, "height", $g.lineHeight & "px")
+      r.setAttribute(ov, "data-line", $l.line1)
+      r.setAttribute(ov, "data-row", $k)
+      for c in l.deco.lineClasses:
+        let cd = r.createElement("div")
+        r.setAttribute(cd, "class", "cdr " & c)
+        fillBox[R, N](r, cd)
+        r.appendChild(ov, cd)
+      if l.currentLine:
+        let cl = r.createElement("div")
+        r.setAttribute(cl, "class", "current-line")
+        fillBox[R, N](r, cl)
+        r.appendChild(ov, cl)
+      r.appendChild(layers.overlays, ov)
+      ovs.add ov
+    result.lineElements.add rowEls
     result.spanElements.add spans
-    result.overlayRows.add ov
+    result.overlayRows.add ovs
     result.gutterRows.add row
     result.glyphCells.add cell
+  let rulerVh = if g.viewportHeight > 0: g.viewportHeight else: g.contentHeight
+  let rulerLines = if g.lineCount > 0: g.lineCount else: max(1, frame.lines.len)
+  renderOverviewRuler[R, N](r, layers, frame.overviewMarkers, rulerLines,
+                            rulerVh, chrome.scrollbar.overviewRuler)
 
 # ---------------------------------------------------------------------------
 # The second write's pieces: what is placed from measurements
@@ -976,95 +1158,3 @@ proc placeEditorZoneMargin*[R, N](r: R; node: N; p: EditorZonePlacement) =
   r.setStyle(node, "position", "absolute")
   r.setStyle(node, "top", $p.top & "px")
   r.setStyle(node, "height", $p.heightPx & "px")
-
-# ---------------------------------------------------------------------------
-# A frame from a text, with no browser
-# ---------------------------------------------------------------------------
-
-type
-  TextFrameInputs* = object
-    ## What `editorFrameOfText` derives a frame from, besides the text.
-    path*, languageId*: string
-    lineHeight*: int
-    charWidth*: float
-      ## The font's cell width (the browser measures it; a fixed width
-      ## stands in where nothing measures).
-    width*, height*: int
-      ## The editor's size; `height` <= 0 draws every line.
-    scrollTop*, scrollLeft*: int
-    lineNumbersMinChars*: int
-      ## -1: not set.
-    caretOffsets*: seq[int]
-      ## The carets' byte offsets, the primary first.
-    hasSelection*: bool
-    highlightCurrentLine*: bool
-    folded*: seq[int]
-      ## The folded heads (0-based lines).
-    darkTheme*: bool
-    foldGlyphText*: bool
-    numberLabel*: proc(line1: int): tuple[label: string; markup: bool]
-      ## The number cell of a line (nil: the line's number).
-
-proc editorFrameOfText*(text: string; decos: DecorationTable;
-                        inputs: TextFrameInputs): EditorFrame =
-  ## The frame the shared editor draws for `text` at `inputs`, derived as its
-  ## `render` derives it: the line index, the folds' hidden lines, the visible
-  ## lines from the scroll position, each line's decorations and Monarch
-  ## tokens (carried from the first line's state), the caret lines' highlight.
-  let ix = buildLineIndex(text, decos.version)
-  let lexer = editorLexerFor(inputs.path, inputs.languageId)
-  let hidden = hiddenRanges(ix, text, inputs.folded)
-  let lay = verticalLayout(ix.lineCount, inputs.lineHeight, hidden, [])
-  let g0 = GlyphMarginPx
-  let gutter = gutterWidthPx(inputs.charWidth, ix.lineCount, g0,
-    LineDecorationsPx, FoldingPx, inputs.lineNumbersMinChars)
-  let height = if inputs.height > 0: inputs.height else: lay.contentHeight
-  let lines = lay.visibleLines(inputs.scrollTop, height)
-  let firstL0 = if lines.len > 0: lines[0] - 1 else: 0
-  let lastL0 = if lines.len > 0: lines[^1] - 1 else: 0
-  let byLine = decos.decorationsByLine(ix, firstL0, lastL0)
-  let caretLine0 = if inputs.caretOffsets.len > 0: ix.lineOfOffset(inputs.caretOffsets[0])
-                   else: 0
-  var caretLines0: seq[int] = @[caretLine0]
-  for o in inputs.caretOffsets:
-    let l0 = ix.lineOfOffset(o)
-    if l0 notin caretLines0: caretLines0.add l0
-  var ctx = ""
-  var tokenLine0 = 0
-  var widest = 0
-  for line1 in lines:
-    let line0 = line1 - 1
-    let lt = ix.lineText(text, line0)
-    widest = max(widest, lt.len)
-    var runs: seq[TokenRun]
-    if lexer != lxNone and lt.len > 0:
-      while tokenLine0 < line0:
-        discard tokenRuns(lexer, ix.lineText(text, tokenLine0), ctx)
-        inc tokenLine0
-      runs = tokenRuns(lexer, lt, ctx)
-      inc tokenLine0
-    else:
-      runs = @[TokenRun(text: lt, class: tcPlain)]
-    let deco = byLine.getOrDefault(line0)
-    var label = ($line1, false)
-    if not inputs.numberLabel.isNil:
-      label = inputs.numberLabel(line1)
-    result.lines.add EditorFrameLine(line1: line1, top: lay.topOfLine(line1),
-      spans: lineSpans(lt, runs, deco), deco: deco,
-      active: line0 == caretLine0, highlighted: line0 in caretLines0,
-      currentLine: line0 in caretLines0 and not inputs.hasSelection and
-                   inputs.highlightCurrentLine,
-      foldable: isFoldable(ix, text, line0), folded: line0 in inputs.folded,
-      numberLabel: label[0], numberMarkup: label[1])
-  let contentWidth = int(float(widest + 2) * inputs.charWidth)
-  let contentLeft = gutter + GutterTextGapPx
-  let box = layerBox(lay.contentHeight, inputs.scrollTop, height, inputs.width,
-                     contentLeft, contentWidth)
-  result.geometry = EditorFrameGeometry(lineHeight: inputs.lineHeight,
-    gutterPx: gutter, gutterGapPx: GutterTextGapPx,
-    glyphPx: g0, decoPx: LineDecorationsPx, foldPx: FoldingPx,
-    width: inputs.width, viewportHeight: inputs.height,
-    scrollTop: inputs.scrollTop, scrollLeft: inputs.scrollLeft,
-    layerHeightPx: box.h, layerWidthPx: box.w,
-    contentHeight: lay.contentHeight, foldGlyphText: inputs.foldGlyphText)
-  result.tokenColours = tokenColours(inputs.darkTheme)
