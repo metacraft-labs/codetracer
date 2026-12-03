@@ -95,6 +95,7 @@ when defined(js):
       const s = getComputedStyle(el);
       const c = (window.__ctCharCanvas = window.__ctCharCanvas ||
                  document.createElement('canvas')).getContext('2d');
+      if (!c) return 8;
       c.font = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' +
                s.fontFamily;
       const w = c.measureText('0000000000').width / 10;
@@ -247,6 +248,22 @@ when defined(js):
         cell.removeAttr(TableCutAttribute)
     true
 
+  proc visualOverflowOf(el: JsObject): bool {.importjs: """(function(el){
+      if (!el || el.clientWidth <= 0) return false;
+      if (el.children && el.children.length > 0) {
+        const cr = el.getBoundingClientRect();
+        let maxRight = cr.left;
+        let sawBox = false;
+        for (const ch of el.children) {
+          const r = ch.getBoundingClientRect();
+          if (r.width > 0 || r.height > 0) sawBox = true;
+          if (r.right > maxRight) maxRight = r.right;
+        }
+        if (sawBox) return maxRight > cr.right + 1.0;
+      }
+      return el.scrollWidth > el.clientWidth + 1.0;
+    })(#)""".}
+
   proc fitPass(t: TablePaneDom) =
     ## §5.1: every cell's `truncated`, from the shared fit, marked.
     for cell in t.root.queryAll(cstring("[" & TableCellAttribute & "]")):
@@ -264,8 +281,9 @@ when defined(js):
         continue
       let drawn = cell.drawnOf
       let fitted = fitCell(drawn, cell.cellsOf)
+      let isTruncated = fitted.truncated or cell.visualOverflowOf
       let rich = cell.attr(TableRichTooltipAttribute).len > 0
-      if fitted.truncated or rich:
+      if isTruncated or rich:
         if not t.fullValueOf.isNil and
            $cell.attr(TableFullOfAttribute) != drawn:
           # A cut or rich-tooltip cell's whole value, from the pane (never sent
@@ -274,10 +292,15 @@ when defined(js):
           cell.setAttr(TableFullAttribute,
                        cstring(if whole.len > 0: whole else: drawn))
           cell.setAttr(TableFullOfAttribute, cstring(drawn))
-      if fitted.truncated:
+      if isTruncated:
         cell.setAttr(TableCutAttribute, cstring(cell.parts.column))
       elif cell.attr(TableCutAttribute).len > 0:
         cell.removeAttr(TableCutAttribute)
+
+  proc fitPassNow*(t: TablePaneDom) =
+    ## Synchronous entry point for deterministic JS-DOM tests.
+    if not t.isNil:
+      t.fitPass()
 
   proc cellOfRow(t: TablePaneDom; key, column: string): JsObject =
     for cell in t.root.queryAll(cstring("[" & TableCellAttribute & "]")):

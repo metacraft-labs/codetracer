@@ -243,9 +243,11 @@ proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
           text displayAddressText(row, if vm.isNil: 0'i64 else: vm.address.val)
         span(ref = nameEl, class = "low-level-code-instruction-name"):
           discard
-        span(ref = argsEl, class = "low-level-code-instruction-args"):
+        span(ref = argsEl, class = "low-level-code-instruction-args",
+             title = row.args):
           discard
-        span(ref = otherEl, class = "low-level-code-instruction-other"):
+        span(ref = otherEl, class = "low-level-code-instruction-other",
+             title = row.other):
           discard
         span(class = fidelityClass(row.fidelity)):
           text row.fidelityText
@@ -254,7 +256,8 @@ proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
     renderTokenSpans[R, N](r, otherEl, row.otherTokens, row.other)
     if row.crossRef.len > 0:
       let crossSpan = ui(r):
-        span(class = "low-level-code-instruction-source"):
+        span(class = "low-level-code-instruction-source",
+             title = row.crossRef):
           text row.crossRef
       r.appendChild(item, crossSpan)
     if row.countText.len > 0:

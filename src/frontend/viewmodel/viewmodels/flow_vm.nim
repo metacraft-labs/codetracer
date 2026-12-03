@@ -564,8 +564,12 @@ proc presentFlowValue(value: JsonNode): tuple[text: string; truncated: bool] =
   let presented = present(json_adapter.toPValue(value), FlowBudget)
   (presented.root.text, presented.truncated)
 
-const FlowReturnExpression = "return"
-  ## The pseudo-expression a step records its return value under.
+const
+  FlowReturnExpression = "return"
+    ## The pseudo-expression a step records its return value under.
+  NoneValueKind = 30
+    ## `TypeKind.None` (`common_types`): void / no-return sentinel emitted by
+    ## the flow preloader on boundary steps (`flow_preloader.rs::add_return_value`).
 
 proc flowValueOf(name: string; value: JsonNode): FlowValueText =
   ## One recorded value: PLAT-2's text at the flow budget, whether it was cut,
@@ -575,6 +579,15 @@ proc flowValueOf(name: string; value: JsonNode): FlowValueText =
     return
   (result.text, result.truncated) = presentFlowValue(value)
   result.value = value
+
+proc flowReturnValueOf(value: JsonNode): FlowValueText =
+  ## A step's recorded return value. A `TypeKind.None` (`kind == 30`) sentinel
+  ## means no return value was recorded — never present it as `return nil`
+  ## (matches `flowWindowReturnsOf` and `replay_data_store.callReturnTextOf`).
+  if value.isNil or value.kind != JObject or
+     value{"kind"}.getInt(-1) == NoneValueKind:
+    return FlowValueText(expression: FlowReturnExpression)
+  flowValueOf(FlowReturnExpression, value)
 
 proc flowValueList(node: JsonNode): seq[FlowValueText] =
   if node.isNil or node.kind != JObject: return
@@ -703,6 +716,19 @@ proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
         if e.kind == JString: order.add e.getStr
     let before = st{"beforeValues"}
     let after = st{"afterValues"}
+    let beforeRet = flowReturnValueOf(
+      if before.isNil or before.kind != JObject: nil
+      else: before{FlowReturnExpression})
+    let afterRet = flowReturnValueOf(
+      if after.isNil or after.kind != JObject: nil
+      else: after{FlowReturnExpression})
+    if beforeRet.value.isNil and afterRet.value.isNil and
+       FlowReturnExpression in order:
+      var filteredOrder: seq[string] = @[]
+      for expr in order:
+        if expr != FlowReturnExpression:
+          filteredOrder.add expr
+      order = filteredOrder
     result.steps.add FlowLayoutStep(
       stepCount: jsonInt(st{"stepCount"}, 0),
       line: jsonInt(st{"position"}, 0),
@@ -712,12 +738,8 @@ proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
       exprOrder: order,
       beforeValues: flowValueList(before),
       afterValues: flowValueList(after),
-      beforeReturn: flowValueOf(FlowReturnExpression,
-        if before.isNil or before.kind != JObject: nil
-        else: before{FlowReturnExpression}),
-      afterReturn: flowValueOf(FlowReturnExpression,
-        if after.isNil or after.kind != JObject: nil
-        else: after{FlowReturnExpression}),
+      beforeReturn: beforeRet,
+      afterReturn: afterRet,
       events: flowEventsOf(st{"events"}),
       originSummaries: st{"originSummaries"})
 
@@ -778,7 +800,6 @@ proc flowWindowReturnsOf*(view: JsonNode): seq[FlowWindowReturn] =
   if view.isNil or view.kind != JObject: return
   let stepNodes = view{"steps"}
   if stepNodes.isNil or stepNodes.kind != JArray: return
-  const NoneValueKind = 30   # `TypeKind.None` (`common_types`)
   for st in stepNodes:
     if st.isNil or st.kind != JObject: continue
     var text = ""

@@ -852,7 +852,20 @@ proc ariaLabelForSummary*(summary: OriginSummary; prefs: OriginPreferences;
   ## starts with what a click does (tooltip.md, "Writing the text").
   if summary.isPlaceholder:
     return "Find where this value came from"
-  result = "Show where this value came from: " & summary.terminatorExpr
+  let expr = summary.terminatorExpr.strip()
+  if expr.len > 0:
+    result = "Show where this value came from: " & expr
+  else:
+    let kindDesc =
+      case summary.terminatorKind
+      of tkwComputational: "computation"
+      of tkwLiteral: "literal"
+      of tkwParameterAtRecordStart: "parameter at recording start"
+      of tkwReadFromExternal: "external input"
+      of tkwRecordingStart: "recording start"
+      of tkwUnknownSource, tkwUnknownVariable: "unknown source"
+      of tkwDepthLimit, tkwOutOfBudget: "trace depth limit"
+    result = "Show where this value came from (" & kindDesc & ")"
   let wantFunction =
     if atSidePanel: prefs.showContainingFunctionPanel
     else: prefs.showContainingFunctionInline

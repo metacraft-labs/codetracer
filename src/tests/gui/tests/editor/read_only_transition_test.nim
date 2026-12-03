@@ -129,3 +129,21 @@ suite "the panel half is unchanged, and is the only thing `changed` decides":
     check panelAction(flagChanged = false, readOnly = false,
                       rearrangePanels = true,
                       modeIsEdit = false) == apaLeaveAlone
+
+suite "FDR-1.4: Ctrl+E in Debug mode keeps debugger panels visible":
+
+  test "toggling readOnly off in Debug mode never closes VARIABLES/CALLTRACE/EVENT LOG":
+    # Pressing Ctrl+E while debugging (`modeIsEdit = false`, `readOnly = false`)
+    # must leave the debugger's panels on screen so the user can keep reading
+    # variable values while typing a fix, leaving AGENT ACTIVITY as a tab.
+    check panelAction(flagChanged = true, readOnly = false,
+                      rearrangePanels = true,
+                      modeIsEdit = false) == apaLeaveAlone
+
+  test "planToggleReadOnly always preserves workspace panels while toggling editability":
+    for flagChanged in [false, true]:
+      for readOnly in [false, true]:
+        let plan = planToggleReadOnly(flagChanged, readOnly)
+        check plan.panels == apaLeaveAlone
+        check plan.applyEditability == readOnlyTransitionAppliesEditability(flagChanged)
+        check plan.applyShortcutContextKeys == plan.applyEditability

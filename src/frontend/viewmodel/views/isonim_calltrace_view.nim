@@ -55,7 +55,7 @@ when defined(js):
   # and fitted rows are table cells (Part B's cut, hover, detail and copy).
   from ./table_fit_dom import attachCallTraceFit
   from ./table_fit_plan import CalleeAttribute
-  from ./table_overflow_dom import attachTableOverflow
+  from ./table_overflow_dom import attachTableOverflow, refreshTablePanes
   from ../viewmodels/table_overflow import CallTraceTablePane
 
 import ../store/types
@@ -558,10 +558,11 @@ when defined(js):
     # awaiting the user's confirmation): the rows are cut at the pane while
     # every row's indent and callee name fit, and scroll sideways only when
     # they do not; a cut row's whole text is on hover, under it, and copied.
-    attachCallTraceFit(cast[JsObject](scrollContainer),
-                       cast[JsObject](linesContainer))
     discard attachTableOverflow(cast[JsObject](panel), CallTraceTablePane,
                                 cstring".calltrace-call-line")
+    attachCallTraceFit(cast[JsObject](scrollContainer),
+                       cast[JsObject](linesContainer),
+                       onFitted = proc() = refreshTablePanes())
     # What the pane shows — its rows, the row it is scrolled to, the depth
     # levels across it — is reported by the panel host that mounted it
     # (`ui/panel_host`, HSF-V2), not measured here.

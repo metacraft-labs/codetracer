@@ -941,11 +941,13 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
                 id = "watch-0",
                 class = "ct-input-panel ct-fill-available watch-input")
       tdiv(class = "loading-indicator",
-           display = displayIf(vm.isLoading.val)):
+           display = displayIf(vm.isLoading.val and
+                               getStateViewState(vm).variables.len == 0)):
         text "Loading..."
       tdiv(ref = valuesContainer, class = "value-components-container"):
         tdiv(class = "empty-overlay",
-             display = displayFlexIf(getStateViewState(vm).variables.len == 0)):
+             display = displayFlexIf(not vm.isLoading.val and
+                                     getStateViewState(vm).variables.len == 0)):
           text emptyOverlayText()
         tdiv(ref = rowContainer):
           discard
