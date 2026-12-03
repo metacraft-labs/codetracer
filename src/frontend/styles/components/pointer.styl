@@ -3,18 +3,55 @@
 // stamped by `ui/pointer_stamp`), and these are the only `cursor` rules in the
 // stylesheets. During a gesture the body carries `data-pointer-gesture`, which
 // wins over every element until the gesture ends.
-for shape in default pointer text col-resize row-resize grab grabbing not-allowed
-  [data-pointer=\"{shape}\"]
-    cursor: unquote(shape)
-  body[data-pointer-gesture=\"{shape}\"],
-  body[data-pointer-gesture=\"{shape}\"] *
-    cursor: unquote(shape) !important
+// Components whose own sheets used to set the pointer. Their shapes are
+// here because this sheet is the only one that may say `cursor` (PA-1;
+// test_plat70f_pointer_shapes.nim's source gate), and they come BEFORE the
+// `data-pointer` rules below, as their sheets did (codetracer.styl imports
+// this sheet last), so a stamped shape still wins exactly as it did.
+//
+// `editor_pane.styl` (the zgui window's editor rules) sets
+// `pointer-editor-pane-only = true` before importing this sheet: it takes the
+// flow loop slider's shapes, which its `flow.styl` used to carry, and nothing
+// else, so that window's stylesheet says what it said before.
+pointer-editor-pane-only ?= false
 
-// A divider's drag handle is the part of the divider the pointer actually
-// rests on. GoldenLayout's own stylesheet gives it `ew-resize` / `ns-resize`,
-// which covered the shape the divider is stamped with (`col-resize` /
-// `row-resize`, `ui/pointer_stamp.nim`): it takes its divider's shape instead.
-// It is here, not in golden_layout.styl, because this sheet is the only one
-// that may say `cursor` (PA-1; test_plat70f_pointer_shapes.nim's source gate).
-.lm_splitter .lm_drag_handle
-  cursor: inherit !important
+.flow-loop-slider .noUi-handle
+  cursor: grab
+  &:active
+    cursor: grabbing
+
+unless pointer-editor-pane-only
+  .session-subtab
+    cursor: pointer
+    &.is-loading
+      cursor: progress
+
+  #status #status-base
+    .status-diagnostics,
+    .test-certificate-status,
+    .build-status
+      cursor: pointer
+
+  .flow-loop-button,
+  #backward-loop,
+  #forward-loop
+    cursor: pointer
+    &:disabled
+      cursor: default
+
+unless pointer-editor-pane-only
+  for shape in default pointer text col-resize row-resize grab grabbing not-allowed
+    [data-pointer=\"{shape}\"]
+      cursor: unquote(shape)
+    body[data-pointer-gesture=\"{shape}\"],
+    body[data-pointer-gesture=\"{shape}\"] *
+      cursor: unquote(shape) !important
+
+  // A divider's drag handle is the part of the divider the pointer actually
+  // rests on. GoldenLayout's own stylesheet gives it `ew-resize` / `ns-resize`,
+  // which covered the shape the divider is stamped with (`col-resize` /
+  // `row-resize`, `ui/pointer_stamp.nim`): it takes its divider's shape instead.
+  // It is here, not in golden_layout.styl, because this sheet is the only one
+  // that may say `cursor` (PA-1; test_plat70f_pointer_shapes.nim's source gate).
+  .lm_splitter .lm_drag_handle
+    cursor: inherit !important
