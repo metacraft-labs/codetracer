@@ -25,10 +25,11 @@
 ## card's in the Inbox's (`panelPresses`, `inboxPresses`). Every element a
 ## test reads carries its `data-ah-*` fact, as the desktop view's.
 ##
-## The field shows the typed text; GPUI's text input does not reach it yet,
-## as it does not reach the Inbox page's field (both draw what the viewmodel
-## holds).
+## Typing: the host gives a field the keys (`agent_harbor_session_composers`);
+## the field then draws a caret where the next key types, its border in the
+## action role, and a press on a field asks for its focus.
 
+import isonim_gpui/renderer
 import nim_agents_isonim_viewmodels/agent_harbor/inbox_item_vm
 import ../../viewmodel/views/agent_harbor_session_composer_words
 import ../../viewmodel/views/agent_harbor_changes_inbox_words
@@ -46,6 +47,9 @@ const
   HeldHeadPx = ShortLinePx                 ## `Waiting for you`
   HeldMinPagePx = 60
     ## A page that is not ready yet draws its notice in this much.
+  SessionComposerFocusAnswerOperation* = "session-composer.focus-answer"
+    ## A press on the held card's answer field: it takes the keys (a press's
+    ## own operation, bound to no key).
 
 proc composerLines(vm: SessionComposerVM): seq[tuple[text, role, fact: string]] =
   ## The status lines, in order: why the last Send sent nothing, the Send's
@@ -83,6 +87,34 @@ proc sessionFootPx*(p: AhPalette; composer: SessionComposerVM; held: InboxItemVM
   let heldPx = heldCardPx(p, held, widthPx, heldCtx)
   if heldPx > 0: result += heldPx + (if result > 0: gapPx else: 0)
 
+proc findFact(node: GpuiElement; name: string): GpuiElement =
+  ## The first element under `node` carrying the fact `name`, depth first.
+  if node.isNil: return nil
+  if getAttribute(node, "data-ah-" & name).len > 0: return node
+  for i in 0 ..< childCount(node):
+    let found = findFact(nthChild(node, i), name)
+    if not found.isNil: return found
+
+proc drawCaret(r: GpuiRenderer; field: GpuiElement; p: AhPalette; text: string;
+               caret: int) =
+  ## `field` as the field with the keys: its text on one line with a caret
+  ## before the byte `caret`, its border in the action role. (A focused
+  ## field shows what is typed, never its placeholder.)
+  r.clearChildren(field)
+  r.setStyle(field, "border-color", p.action)
+  r.tag(field, "focused", "true")
+  let at = clamp(caret, 0, text.len)
+  let line = r.box(pairs = [("items", "center"), ("min-width", "0px"),
+                            ("flex-shrink", "0"), ("height", $ShortLinePx & "px")])
+  if at > 0: r.appendChild(line, r.text(text[0 ..< at], BodyPx, p.textBody, shrink = false))
+  let mark = r.box(pairs = [("width", "1px"), ("height", $ShortLinePx & "px"),
+                            ("background", p.textBody), ("flex-shrink", "0")])
+  r.tag(mark, "caret", $at)
+  r.appendChild(line, mark)
+  if at < text.len: r.appendChild(line, r.text(text[at .. ^1], BodyPx, p.textBody,
+                                               shrink = false))
+  r.appendChild(field, line)
+
 proc composerButton(r: GpuiRenderer; p: AhPalette; vm: SessionComposerVM;
                     label, operation: string; primary, disabled: bool): GpuiElement =
   let target = vm
@@ -93,10 +125,13 @@ proc composerButton(r: GpuiRenderer; p: AhPalette; vm: SessionComposerVM;
   r.tag(result, "action", label)
 
 proc drawSessionComposer*(r: GpuiRenderer; host: GpuiElement; vm: SessionComposerVM;
-                          p: AhPalette; widthPx: int; press: PanelPress = nil) =
+                          p: AhPalette; widthPx: int; press: PanelPress = nil;
+                          caret = -1; onFieldPress: proc() = nil) =
   ## Appends the composer of `vm`'s session to `host`, `widthPx` wide. Its
   ## presses go through `press` (the base keymap's route in the
-  ## `sessionComposer` scope when nil).
+  ## `sessionComposer` scope when nil). With the keys, its field draws a
+  ## caret at `caret` (-1: the field does not have them); a press on the
+  ## field runs `onFieldPress` (the host gives it the keys).
   if vm.isNil: return
   let route = if press.isNil: panelPresses(SessionComposerScope) else: press
   let ink = changesInboxInks(p.mode)
@@ -108,8 +143,11 @@ proc drawSessionComposer*(r: GpuiRenderer; host: GpuiElement; vm: SessionCompose
   let field = r.textField(p, ink, vm.text.val, SessionComposerPlaceholder, false,
                           rows = FieldRows)
   r.tag(field, "input-role", "instruction")
+  if caret >= 0: r.drawCaret(field, p, vm.text.val, caret)
   r.appendChild(root, field)
   drawingWith(route):
+    if not onFieldPress.isNil:
+      r.pressable(field, SessionComposerFocusOperation, onFieldPress)
     let buttons = [
       FlowItem(el: r.composerButton(p, vm, SessionSendLabel, SessionComposerSendOperation,
                                     true, not vm.canSend),
@@ -134,10 +172,13 @@ proc drawSessionComposer*(r: GpuiRenderer; host: GpuiElement; vm: SessionCompose
 
 proc drawHeldCard*(r: GpuiRenderer; host: GpuiElement; page: InboxItemVM; p: AhPalette;
                    widthPx: int; ctx = AgentHarborInboxItemContext();
-                   press: PanelPress = nil) =
+                   press: PanelPress = nil; answerCaret = -1;
+                   onAnswerPress: proc() = nil) =
   ## Appends the card of the item that holds the session to `host`: its head
   ## line and the Inbox's page of it, `widthPx` wide. Its presses go through
-  ## `press` (the base keymap's Inbox route when nil).
+  ## `press` (the base keymap's Inbox route when nil). With the keys, the
+  ## page's answer field draws a caret at `answerCaret` (-1: it does not have
+  ## them); a press on it runs `onAnswerPress` (the host gives it the keys).
   if page.isNil: return
   let card = r.box(column = true, pairs = [("gap", $LineGapPx & "px"),
                                            ("flex-shrink", "0"), ("min-width", "0px")])
@@ -148,5 +189,10 @@ proc drawHeldCard*(r: GpuiRenderer; host: GpuiElement; page: InboxItemVM; p: AhP
   let body = r.box(column = true, pairs = [("flex-shrink", "0"), ("min-width", "0px")])
   drawingWith(if press.isNil: inboxPresses(nil, page) else: press):
     r.drawItemPageBody(p, page, ctx, body, widthPx)
+    let answer = findFact(body, "answer-field")
+    if not answer.isNil:
+      if answerCaret >= 0: r.drawCaret(answer, p, page.text.val, answerCaret)
+      if not onAnswerPress.isNil:
+        r.pressable(answer, SessionComposerFocusAnswerOperation, onAnswerPress)
   r.appendChild(card, body)
   r.appendChild(host, card)

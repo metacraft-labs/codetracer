@@ -184,7 +184,11 @@ from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab, footPxOf
 from ./host/agent_harbor_session_composers import SessionComposers,
-  newSessionComposers, shownComposer, shownHeld
+  newSessionComposers, shownSession, shownComposer, shownHeld, ComposerField, focusedField,
+  fieldCaret, focusInstruction, focusAnswer, fieldScopePath, typeIntoField,
+  runFieldOperation
+from ../viewmodel/views/agent_harbor_session_composer_words import
+  SessionComposerFocusOperation
 from ./agent_harbor/ah_changes_inbox_parts import panelPresses
 from ../viewmodel/keymap/scope_path import SessionComposerScope
 from ../viewmodel/views/agent_harbor_palette import ahPalette
@@ -7378,6 +7382,16 @@ proc alignWelcomes(before: seq[int]) =
 proc agentHarborTabShown(): bool =
   not gAgentHarbor.isNil and gAgentHarbor.shownView(gWelcomeTabs).shown
 
+proc shownAgentSession(): auto =
+  ## CTF-M13: the shown Agent Harbor session's tab's live source and session
+  ## id; nil and "" while no such tab is shown.
+  shownSession(gAgentHarbor, gWelcomeTabs)
+
+proc shownFieldFocused(): bool =
+  ## CTF-M13: a field of the shown session's tab holds the keys.
+  let shown = shownAgentSession()
+  shown.id.len > 0 and gSessionComposers.focusedField(shown.id) != cfNone
+
 proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
   ## The shown Agent Harbor session's tab over the layout area: its title,
   ## the facts the session list knows and the server, then the session's
@@ -7396,6 +7410,7 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
     if ran.len > 0: discard drawArrangement(r)
   # A press on the composer at the tab's foot runs there, and the tab is
   # drawn again with what it changed.
+  let shown = shownAgentSession()
   let composerRoute = panelPresses(SessionComposerScope)
   let footPress = proc(operation: string; run: proc()) =
     composerRoute(operation, run)
@@ -7408,7 +7423,13 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
                         press = press,
                         composer = gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
                         held = gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs),
-                        footPress = footPress)
+                        footPress = footPress,
+                        composerCaret = gSessionComposers.fieldCaret(shown.id, cfInstruction),
+                        answerCaret = gSessionComposers.fieldCaret(shown.id, cfAnswer),
+                        onComposerFieldPress = proc() =
+                          gSessionComposers.focusInstruction(shown.source, shown.id),
+                        onAnswerPress = proc() =
+                          gSessionComposers.focusAnswer(shown.source, shown.id))
 
 proc openAgentHarborSession(r: GpuiRenderer; id: string) =
   ## An entry of the session list, chosen: the session's tab, added and
@@ -13198,6 +13219,12 @@ proc windowScopePath(): ScopePath =
   # takes the keys (the `sessionActivity` table), the window's after it, as
   # in the terminal.
   if not gAgentHarbor.isNil:
+    # CTF-M13: a field of the tab with the keys ends the path, an input on
+    # the focus path (the input table's keys edit it).
+    let shown = shownAgentSession()
+    let field = gSessionComposers.fieldScopePath(shown.id)
+    if field.len > 0:
+      return @[window] & field
     let activity = gAgentHarbor.activityScopePath(gWelcomeTabs)
     if activity.len > 0:
       return activity
@@ -13679,6 +13706,22 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     if o.name.startsWith("input."):
       findField.bindOp(o.name, act(findFieldOperation(r, c.name)))
   hub.add findField
+
+  # CTF-M13: the shown Agent Harbor session tab's field with the keys (the
+  # composer's instruction, or the held card's answer): its input
+  # operations, Enter (send / submit) and the cancel key (back to the
+  # activity), as the find field's.
+  let composerField = newOperationTable[ContextTarget, WindowDispatch](
+    "session-composer-field", proc(): bool = shownFieldFocused())
+  for o in Catalogue:
+    if o.name.startsWith("input."):
+      composerField.bindOp(o.name, act do:
+        let shown = shownAgentSession()
+        if not gSessionComposers.runFieldOperation(shown.source, shown.id, c.name,
+             proc(): string = clipboardText(), int64(epochTime() * 1000)):
+          traceGesture("`" & c.name & "` is not available in the session's field")
+        discard drawArrangement(r))
+  hub.add composerField
 
   # PLAT-70 Part E: the focused Variables pane's keys — its cursor over the
   # variables and their origin chains' hops, the row menu — by the shared rule
@@ -14524,11 +14567,24 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
     if gOmnibar.isOpen:
       gOmnibar.typeText(res.character)
       drawTopBar(r)
+    elif shownFieldFocused():
+      # CTF-M13: typed into the session tab's field that has the keys.
+      let shown = shownAgentSession()
+      if gSessionComposers.typeIntoField(shown.source, shown.id, res.character):
+        discard drawArrangement(r)
     elif gFind.open and editorFocused():
       findTyped(r, res.character)
     elif editorFocused():
       runDebugEditorOperation(r, res, nowMs)
   of erOperation:
+    # CTF-M13: `a` in the activity gives the composer's field the keys.
+    if res.operation == SessionComposerFocusOperation:
+      let shown = shownAgentSession()
+      if shown.id.len > 0:
+        gSessionComposers.focusInstruction(shown.source, shown.id)
+        traceGesture("agent harbor composer focus")
+        discard drawArrangement(r)
+        return
     # CTF-M3: an operation of the shown session's activity runs on it.
     if not gAgentHarbor.isNil and
        gAgentHarbor.runActivityKey(gWelcomeTabs, res):

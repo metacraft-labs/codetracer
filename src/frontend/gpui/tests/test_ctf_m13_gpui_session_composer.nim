@@ -30,6 +30,9 @@ import ../../headless_app/agent_session_model
 import ../agent_harbor/[ah_agent_session_tab, ah_session_composer]
 import ../host/agent_harbor_session_composers
 import ../../viewmodel/input/element_press
+import ../../viewmodel/keymap/[base_keymaps, context_keys, editing_keymap, keymap_router,
+                               scope_path]
+import ../app/edit_arm   # `GpuiDelivery`
 
 const Session = "5ca1ab1e-0b09-4b00-8000-00000000b009"
 
@@ -205,3 +208,135 @@ suite "CTF-M13: the window's held item, from the inbox":
     check sessionOf == itemFixture("permission").sessionId
     check same
     check composerTracked
+
+# --- Typing into the fields, through the window's key routing --------------
+#
+# Each key is resolved by the real router over the CUA base, as the GPUI
+# window delivers keys, on the scope path the host gives (`fieldScopePath`:
+# the activity's, or the focused field's), and its resolution is applied by
+# the host (`applyFieldResolution`), as the window's key handler does.
+
+proc keyed(set: SessionComposers; source: AgentHarborDataSource; sessionId, key: string;
+           clipboard = ""): bool =
+  var router = initKeymapRouter(bkCua, GpuiDelivery)
+  let field = set.fieldScopePath(sessionId)
+  let path = if field.len > 0: @[element(ekWindow, "window")] & field
+             else: @[element(ekWindow, "window"), pane(SessionActivityScope)]
+  let res = router.route(SessionFacts(), path, nmNormal, key, 0)
+  set.applyFieldResolution(source, sessionId, res, proc(): string = clipboard)
+
+proc typed(set: SessionComposers; source: AgentHarborDataSource; sessionId, text: string) =
+  for c in text: discard set.keyed(source, sessionId, $c)
+
+suite "CTF-M13: typing into the composer's field":
+  test "a, typing hi, Enter sends hi and empties the field":
+    var record: seq[string]
+    var focusedAfterA, textAfter = ""
+    var path: seq[string]
+    createRoot proc(disposeRoot: proc()) =
+      let source = newScriptedActionSource()
+      let set = newSessionComposers()
+      discard set.composerOf(source, Session)
+      discard set.keyed(source, Session, "a")
+      focusedAfterA = $set.focusedField(Session)
+      path = set.fieldScopePath(Session).mapIt($it)
+      set.typed(source, Session, "hi")
+      discard set.keyed(source, Session, "Enter")
+      record = source.record
+      textAfter = set.composerOf(source, Session).text.val
+      disposeRoot()
+    check focusedAfterA == $cfInstruction
+    check path.len == 2
+    check record == @["send-instruction session=" & Session & " text=\"hi\""]
+    check textAfter == ""
+
+  test "Escape leaves the field, sends nothing and keeps the text":
+    var record: seq[string]
+    var field, text = ""
+    createRoot proc(disposeRoot: proc()) =
+      let source = newScriptedActionSource()
+      let set = newSessionComposers()
+      discard set.keyed(source, Session, "a")
+      set.typed(source, Session, "go")
+      discard set.keyed(source, Session, "Esc")
+      record = source.record
+      field = $set.focusedField(Session)
+      text = set.composerOf(source, Session).text.val
+      disposeRoot()
+    check record.len == 0
+    check field == $cfNone
+    check text == "go"
+
+  test "Backspace and the word delete edit at the caret":
+    var afterWord, afterChar = ""
+    createRoot proc(disposeRoot: proc()) =
+      let source = newScriptedActionSource()
+      let set = newSessionComposers()
+      discard set.keyed(source, Session, "a")
+      set.typed(source, Session, "one two")
+      discard set.keyed(source, Session, "Ctrl+Backspace")
+      afterWord = set.composerOf(source, Session).text.val
+      discard set.keyed(source, Session, "Backspace")
+      afterChar = set.composerOf(source, Session).text.val
+      disposeRoot()
+    check afterWord == "one "
+    check afterChar == "one"
+
+  test "a paste takes the clipboard's first line":
+    var text = ""
+    createRoot proc(disposeRoot: proc()) =
+      let source = newScriptedActionSource()
+      let set = newSessionComposers()
+      discard set.keyed(source, Session, "a")
+      discard set.keyed(source, Session, "Ctrl+v", clipboard = "first line\nsecond line")
+      text = set.composerOf(source, Session).text.val
+      disposeRoot()
+    check text == "first line"
+
+  test "the focused field draws its caret, and a press on the field focuses it":
+    var carets, unfocusedCarets = -1
+    var pressed = ""
+    createRoot proc(disposeRoot: proc()) =
+      let source = newScriptedActionSource()
+      let set = newSessionComposers()
+      let vm = set.composerOf(source, Session)
+      vm.setText("hello")
+      gpui_reset_tree()
+      var host = r.createElement("div")
+      r.drawSessionComposer(host, vm, ahPalette(dmDark), 900, caret = 2)
+      carets = host.all("caret").len
+      gpui_reset_tree()
+      host = r.createElement("div")
+      r.drawSessionComposer(host, vm, ahPalette(dmDark), 900,
+                            onFieldPress = proc() = set.focusInstruction(source, Session))
+      unfocusedCarets = host.all("caret").len
+      fireEvent(host.all("input-role")[0], "mousedown")
+      pressed = $set.focusedField(Session)
+      disposeRoot()
+    check carets == 1
+    check unfocusedCarets == 0
+    check pressed == $cfInstruction
+
+suite "CTF-M13: typing into the held card's answer field":
+  test "the answer typed and Enter submit the held question":
+    var answered = 0
+    var held = false
+    createRoot proc(disposeRoot: proc()) =
+      # The invented inbox's free-form question (`inboxDetails`), found
+      # through the inbox as the window finds it.
+      let f = itemFixture("permission")
+      let inbox = newInboxVM(f.source)
+      inbox.load()
+      var sessionId = ""
+      for it in inbox.items:
+        if it.kind == ikBlockedQuestion: sessionId = it.session.id
+      let set = newSessionComposers()
+      let page = set.heldPageOf(f.source, sessionId)
+      held = not page.isNil and page.kind == ikBlockedQuestion
+      set.focusAnswer(f.source, sessionId)
+      set.typed(f.source, sessionId, "yes")
+      discard set.keyed(f.source, sessionId, "Enter")
+      answered = f.source.record.len
+      disposeRoot()
+    check held
+    check answered == 1

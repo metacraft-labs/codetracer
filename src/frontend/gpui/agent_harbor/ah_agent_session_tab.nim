@@ -80,14 +80,20 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
                           composer: SessionComposerVM = nil;
                           held: InboxItemVM = nil;
                           heldCtx = AgentHarborInboxItemContext();
-                          footPress: PanelPress = nil) =
+                          footPress: PanelPress = nil;
+                          composerCaret = -1; answerCaret = -1;
+                          onComposerFieldPress: proc() = nil;
+                          onAnswerPress: proc() = nil) =
   ## Draws `v` into `host`, replacing whatever `host` held, and below it
   ## `timeline` (the session's activity) in the body's `bodyWidthPx` x
   ## `bodyHeightPx` the facts leave, a press on its elements reported to
   ## `press` (which routes it). At the foot, the card of `held` (the inbox
   ## item that holds the session) over `composer` (the session's composer,
   ## `ah_session_composer`, CTF-M13), their presses through `footPress` (each
-  ## part's base route when nil). Draws nothing when `v` is not shown.
+  ## part's base route when nil). The field with the keys draws its caret
+  ## (`composerCaret`, `answerCaret`; -1 for a field without them), and a
+  ## press on a field runs its `on…Press`. Draws nothing when `v` is not
+  ## shown.
   r.clearChildren(host)
   if not v.shown: return
   let root = r.box(column = true, [
@@ -145,5 +151,7 @@ proc drawAgentSessionTab*(r: GpuiRenderer; host: GpuiElement;
                                      ("flex-shrink", "0"), ("min-width", "0")])
     r.tag(foot, "session-foot", "true")
     r.appendChild(root, foot)
-    r.drawHeldCard(foot, held, p, footWidthPx, heldCtx, footPress)
-    r.drawSessionComposer(foot, composer, p, footWidthPx, footPress)
+    r.drawHeldCard(foot, held, p, footWidthPx, heldCtx, footPress,
+                   answerCaret, onAnswerPress)
+    r.drawSessionComposer(foot, composer, p, footWidthPx, footPress,
+                          composerCaret, onComposerFieldPress)
