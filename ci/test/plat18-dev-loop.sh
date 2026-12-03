@@ -72,10 +72,13 @@
 # 68 in the measurement window, which is why the table spans parallelism and
 # core count instead.
 #
-# THE LIMIT IS 8.0x: about a quarter above the highest healthy reading (6.31x)
-# and well below the regression (11.43x). It is a regression gate, not §5's
-# criterion; that one stays on wall time below, because it is about how an
-# edit feels, and it is reported rather than gated.
+# THAT WAS AGAINST `nim js`, AND IT WAS NOT LOAD-ROBUST. The limit was 8.0x
+# on wasm/js CPU, set from the table above. On a quiet CI runner a healthy
+# tree read 8.55x (load 34-41) and 10.19x (load 21). Since 2026-12-03 the gate
+# divides by NATIVE's CPU instead, and the js figure is reported beside it:
+# contract 2 below has the measurements and the reason. It is a regression
+# gate, not §5's criterion; that one stays on wall time below, because it is
+# about how an edit feels, and it is reported rather than gated.
 #
 # ## THE CACHE IS CLEARED PER ARM PER REPETITION
 #
@@ -239,34 +242,73 @@ fi
 
 # --- contract 2: the loop is not materially slower under WASM ---------------
 if [ "${same_work}" -eq 0 ] || [ "${failures}" -ne 0 ]; then
-	echo "  skipped: the wasm/js developer-loop ratio — contract 1 says the three" \
+	echo "  skipped: the wasm/native developer-loop ratio — contract 1 says the three" \
 		"arms did not do the same work"
 else
 	n="$(median "${samples[native]}")"
 	j="$(median "${samples[js]}")"
 	w="$(median "${samples[wasm]}")"
 	jc="$(median "${cpu[js]}")"
+	nc="$(median "${cpu[native]}")"
 	wc="$(median "${cpu[wasm]}")"
 	# THE REGRESSION LIMIT IS LOOSE ON PURPOSE. It is not §5's criterion —
 	# that is reported below — it is the value above which something has
 	# broken rather than merely got slower, on the CPU each loop costs
 	# ("THE GATE IS ON CPU TIME" in the header says how it was derived).
-	limit="${CT_P18_DEV_MAX:-8.0}"
-	# AGAINST `nim js`, NOT AGAINST NATIVE, and that is the whole point of the
-	# comparison: §5 asks whether ADOPTING the wasm core makes the loop worse,
-	# and what it would replace in Electron and the browser is `nim js`. The
-	# native figure is printed because a reader wants it and because it is the
-	# floor, not because it is the thing being decided.
-	verdict="$(awk -v j="${jc}" -v w="${wc}" -v lim="${limit}" 'BEGIN{
-		if (j + 0 <= 0) { print "NOBASE 0"; exit }
-		r = (w + 0) / (j + 0);
+	limit="${CT_P18_DEV_MAX:-2.2}"
+	# AGAINST NATIVE'S CPU, NOT `nim js`'s (re-based 2026-12-03). §5 asks
+	# whether adopting the wasm core makes the loop worse than `nim js`, and
+	# that comparison is still printed below and in the line this contract
+	# writes. But it cannot be a gate: the two loops are different kinds of
+	# work. The js arm is one single-threaded compile and emits one file; the
+	# wasm and native arms each compile about a hundred C units in parallel.
+	# Contention inflates a single-threaded process's CPU time and leaves a
+	# parallel C build's roughly where it was. So the wasm/js ratio fell as
+	# the host got busier and rose as it got quieter, while the wasm loop's
+	# own cost did not move:
+	#
+	#   | where, when                  | load   | js cpu | native cpu | wasm cpu | wasm/js | wasm/native |
+	#   |------------------------------+--------+--------+------------+----------+---------+-------------|
+	#   | CI 47040486993, 2026-12-03   | 21     | 1988   | 10238      | 20255    | 10.19x  | 1.98x       |
+	#   | CI 46568972886, 2026-12-01   | 34-41  | 2667   | 12855      | 22810    | 8.55x   | 1.77x       |
+	#   | gpu-server-001, 2026-12-02   | 104    | 3233   | 12157      | 20607    | 6.37x   | 1.70x       |
+	#   | gpu-server-001, 2026-11-28   | 68-89  | ~3500  | (not kept) | 20022-23035 | 5.69-6.31x | -      |
+	#   | REGRESSION, 2026-11-28       | 68     | 3490   | (not kept) | 39884    | 11.43x  | -           |
+	#
+	# (cpu in ms; each a median of three repetitions.) The old 8.0x limit was
+	# set from the 68-89 rows alone, "no idle-host figure exists", and the
+	# first two CI runs on a quiet runner read 8.55x and 10.19x on a healthy
+	# tree. Native's loop is the same shape of work as wasm's, so the
+	# wasm/native ratio held at 1.70-1.98x from load 21 to load 104. The
+	# regression doubled the wasm loop's CPU and would read about 3.3x or more.
+	#
+	# THE LIMIT IS 2.2x, chosen from these readings, 2026-12-03:
+	#
+	#   | tree                                   | load    | native cpu | wasm cpu | wasm/native |
+	#   |----------------------------------------+---------+------------+----------+-------------|
+	#   | healthy, gpu-server-001                | 14-25   | 9849       | 18375    | 1.87x       |
+	#   | healthy, the four rows above           | 21-104  | 10238-12855| 20255-22810 | 1.70-1.98x |
+	#   | wasm C compiles at -O3 -g (+40% wasm)  | 102     | 12378      | 28912    | 2.34x       |
+	#   | wasm loop doubled (synthetic, 11-28's size) | 64-93 | 11795  | 41559    | 3.52x       |
+	#
+	# The healthy ratio rises as the host gets quieter: 1.70x at load 104 and
+	# 1.98x at load 21, the highest healthy reading. 2.2x is about 11% above
+	# it. That is enough to pass a quiet host and fails a wasm-only slowdown
+	# of 40%, which the -O3 -g run read at 2.34x on a busy host and would read
+	# higher on a quiet one. A doubled wasm loop is far past it. A reading
+	# between 2.0x and 2.2x on a healthy tree means the band moved: measure
+	# the band again before moving the limit.
+	verdict="$(awk -v n="${nc}" -v w="${wc}" -v lim="${limit}" 'BEGIN{
+		if (n + 0 <= 0) { print "NOBASE 0"; exit }
+		r = (w + 0) / (n + 0);
 		printf "%s %.2f\n", (r <= lim + 0 ? "OK" : "SLOW"), r
 	}')"
 	read -r kind ratio <<<"${verdict}"
+	vsjs="$(awk -v j="${jc}" -v w="${wc}" 'BEGIN{ if (j + 0 > 0) printf "%.2f", (w + 0) / (j + 0); else print "n/a" }')"
 	case "${kind}" in
-	OK) ok "one edit-compile-run costs ${ratio}x the nim js loop's CPU under wasm (regression limit ${limit}x); cpu js ${jc} ms, wasm ${wc} ms; wall native ${n} ms, js ${j} ms, wasm ${w} ms" ;;
-	SLOW) fail "one edit-compile-run costs ${ratio}x the nim js loop's CPU under wasm, above the ${limit}x regression limit (cpu js ${jc} ms, wasm ${wc} ms; wall js ${j} ms, wasm ${w} ms)" ;;
-	*) fail "the nim js loop's CPU median was ${jc} ms — too short to divide by" ;;
+	OK) ok "one edit-compile-run costs ${ratio}x native's CPU under wasm (regression limit ${limit}x); cpu native ${nc} ms, wasm ${wc} ms, js ${jc} ms (wasm/js ${vsjs}x, reported, not gated); wall native ${n} ms, js ${j} ms, wasm ${w} ms" ;;
+	SLOW) fail "one edit-compile-run costs ${ratio}x native's CPU under wasm, above the ${limit}x regression limit (cpu native ${nc} ms, wasm ${wc} ms, js ${jc} ms; wasm/js ${vsjs}x; wall native ${n} ms, wasm ${w} ms)" ;;
+	*) fail "the native loop's CPU median was ${nc} ms — too short to divide by" ;;
 	esac
 
 	# --- and, SEPARATELY, §5's criterion ---------------------------------
