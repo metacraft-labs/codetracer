@@ -106,7 +106,8 @@ proc showFacts*(f: ZguiEditorFrame; rows: openArray[EditorRow]) =
 proc setCaret*(f: ZguiEditorFrame; line, column: int) =
   ## The caret at `line`:`column` (1-based; line 0 leaves it where it is).
   if f.model.isNil or line <= 0: return
-  f.model.doc.moveCaretTo(line, max(1, column))
+  # The document places a 0-based line and cluster column (`moveCaretTo`).
+  f.model.doc.moveCaretTo(line - 1, max(0, column - 1))
 
 proc revealLine*(f: ZguiEditorFrame; line1, height: int) =
   ## Scroll so `line1` is in the centre, as the desktop reveals the stopped
@@ -129,9 +130,9 @@ proc draw*(f: ZguiEditorFrame; width, height: int) =
   f.nodes = renderEditorFrame[ZguiRenderer, ZguiNode](r, f.layers, f.last.frame)
   let g = f.last.frame.geometry
   let line1 = f.model.doc.caretLine()
-  let col = f.model.doc.caretViewColumn()
+  let col = f.model.doc.caretViewColumn()   # 0-based
   renderEditorCarets[ZguiRenderer, ZguiNode](r, f.layers, [EditorCaret(line1: line1,
-    x: float(col - 1) * f.model.charWidth, top: f.model.layout.topOfLine(line1),
+    x: float(col) * f.model.charWidth, top: f.model.layout.topOfLine(line1),
     primary: true)], g.lineHeight)
   renderEditorScroll[ZguiRenderer, ZguiNode](r, f.layers, g.contentHeight, height, g.scrollTop)
 
