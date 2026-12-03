@@ -393,11 +393,11 @@ suite "CTF-P2c: the GPUI control center":
     # In Light the success and warning icon inks are 2.55 and 2.76:1 on the
     # panel (#e6e2db), a milestone's other mark 2.42:1 and planned (the
     # border role) 1.92:1, under WCAG 2.2 SC 1.4.11's 3:1. A row on the
-    # plain panel draws its state dot, its legend's marks and its bar's
-    # segments by `markOnPanel`; the band and the selected row keep the icon
-    # inks; planned is grey/400 in Light on every ground. Its sessions'
-    # lines draw their progress pies (CTF-P1d), never a mark: the cover test
-    # holds each pie's inks to the fill under its row.
+    # plain panel draws its legend's marks and its bar's segments by
+    # `markOnPanel`; the band and the selected row keep the icon inks;
+    # planned is grey/400 in Light on every ground. Its own line and its
+    # sessions' lines draw their progress pies (CTF-P1d), never a mark: the
+    # cover test holds each pie's inks to the fill under its row.
     proc markFact(m: MarkStyle): string =
       if m.ring: "ring:" & m.colour else: m.colour
     var problems: seq[string]
@@ -431,15 +431,7 @@ suite "CTF-P2c: the GPUI control center":
           elif ctx.startsWith("session:"):
             problems.add where & " a session line still draws a status mark " & got
           else:
-            let (kind, want) = ("initiative", p.markOnPanel(p.markOf(
-                                  parseEnum[InitiativeState](where.split(' ')[^1])), ground))
-            inc checked
-            if got != markFact(want):
-              problems.add where & " " & kind & " mark is " & got & ", not " & markFact(want)
-            if ground == p.panel:
-              if contrastRatio(want.colour, ground) < StatusMarkFloor:
-                problems.add where & " " & kind & " mark under 3:1 on the panel"
-              if p.mode == dmLight: onPanel.add kind & " " & where.split(' ')[^1]
+            problems.add where & " the initiative's line still draws a status mark " & got
       for c in n{"children"}.getElems:
         walk(c, p, ground, ctx, where, segments, legend, problems, onPanel, checked)
     proc rows(n: JsonNode; into: var seq[JsonNode]) =

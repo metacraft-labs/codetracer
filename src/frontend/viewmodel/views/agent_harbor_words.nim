@@ -29,7 +29,7 @@ export cut_text_rules
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/[session_tabs_vm, initiative_progress_vm,
                                                    fleet_vm, recording_switcher,
-                                                   initiative_tabs_vm]
+                                                   initiative_tabs_vm, initiatives_vm]
 import nim_agents_isonim_viewmodels/agent_harbor/progress_pie
 
 const
@@ -92,6 +92,19 @@ proc metaOf*(tab: SessionItem): string =
 # ---------------------------------------------------------------------------
 # Initiatives and Initiative Progress
 # ---------------------------------------------------------------------------
+
+proc initiativeTooltip*(row: InitiativeRow): string =
+  ## An initiative's line of the Initiatives panel, as its tooltip says it:
+  ## its name, then its milestones in the source's own words
+  ## (`InitiativeRow.progressLong`, `3 of 19 milestones · 16%`) where the
+  ## source gave them, else its pie's words (`InitiativeRow.pie`: its state,
+  ## `3 of 19 milestones, 16%`, or that its progress is unknown). The line
+  ## draws the pie and no longer prints `n/m · p%`, so the milestones are
+  ## told here and in the pie's accessible name, as an initiative's node of
+  ## the session list tells them (`groupTooltip`). Every host takes the
+  ## tooltip from here, so each shows the same words.
+  let words = if row.progressLong.len > 0: row.progressLong else: row.pie.label
+  row.title & " \xC2\xB7 " & words
 
 proc statusCountsText*(counts: array[MilestoneStatusClass, int]): string =
   ## `2 in progress · 1 blocked · 9 planned · 5 completed`.

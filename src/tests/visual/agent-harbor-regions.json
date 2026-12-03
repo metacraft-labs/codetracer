@@ -85,6 +85,9 @@
     "the place of its state mark and its `n/m`: compared in pixels and read off the",
     "GPUI frame for its inks against the node's fill, as the list rows' pies are in",
     "`session-row-first`, `session-row-last` and `active-row`.",
+    "`initiative-pie` is the Initiatives panel's first initiative's own pie, which",
+    "takes the place of its state mark and its `n/m \u00b7 p%`: compared in pixels",
+    "and read off the GPUI frame for its inks against its row's fill.",
     "",
     "A region with `elision` is a line of text, and each side also reports whether",
     "it is cut (`cut`: its words wider than its box; the browser measures them",
@@ -611,6 +614,20 @@
       "web": ".ah-session-group-header > .ah-line-pie > .ah-pie",
       "gpui": {
         "data-ah-group-pie": "true"
+      },
+      "pick": "first",
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "initiative-pie",
+      "web": ".ah-initiative-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-initiative-pie": "true"
       },
       "pick": "first",
       "px": [

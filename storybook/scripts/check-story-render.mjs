@@ -474,7 +474,8 @@ async function renderStory(browser, baseUrl, story, theme, plant) {
       // The screenshot first: the cut-text probe narrows the page's tree
       // nodes (`probeCutTexts`; its findings join the `cut-edge` verdict),
       // and the hovered-pie probe moves the pointer over the session list's
-      // rows (`probeHoveredPies`, the `pie-ink` verdict).
+      // rows and the Initiatives panel's initiative rows (`probeHoveredPies`,
+      // the `pie-ink` verdict).
       afterInspect: async (p, observed) => {
         if (shotsDir) await p.screenshot({ path: join(shotsDir, `${story.id}-${theme}.png`) });
         if (observed.page) observed.page.cutTexts = [...(observed.page.cutTexts ?? []), ...await probeCutTexts(p)];

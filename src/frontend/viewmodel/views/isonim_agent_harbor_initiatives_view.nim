@@ -6,9 +6,10 @@
 ## panel is (`isonim_agent_harbor_fleet_view.nim`, `agent_harbor.styl`): a
 ## section header, list rows that highlight like commit rows, quiet meta lines.
 ##
-## - The Initiatives panel: one row per initiative -- its title, the
-##   repository, its manager and current milestone, a thin progress bar with
-##   `n of m milestones · p%` and its milestone counts by status -- and under
+## - The Initiatives panel: one row per initiative -- its progress pie (its
+##   state, and `n of m milestones · p%` in its words and the row's
+##   tooltip), its title, the repository, its manager and current milestone,
+##   a thin progress bar with its milestone counts by status -- and under
 ##   it the sessions launched for it, each with its progress pie and its
 ##   status word. Selecting an
 ##   initiative is the host's to act on (it focuses the initiative's session
@@ -35,7 +36,8 @@ when defined(js):
 import nim_agents_isonim_viewmodels/agent_harbor/[initiatives_vm, initiative_progress_vm]
 
 import ./agent_harbor_words
-# A session line's progress pie (`linePie`), from the one pie view.
+# A line's progress pie (`linePie`), from the one pie view: the initiative's
+# and its session lines'.
 import ./isonim_agent_harbor_pie_view
 
 export signals, computation, components, initiatives_vm, initiative_progress_vm,
@@ -151,12 +153,15 @@ proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
                             cb: AgentHarborInitiativesCallbacks;
                             row: InitiativeRow; index: int): auto =
   ## One initiative, a node of the tree (row `index` of the list, from 0):
-  ## its fold control, state mark, title and `n/m · p%`, the milestone bar,
-  ## its current milestone and meta; then its sessions (the first few, all
-  ## once expanded; none while folded), each pie on the row's own ground
-  ## (`initiativeLinePieGround`).
+  ## its fold control, its progress pie (`InitiativeRow.pie`), title, the
+  ## milestone bar, its current milestone and meta; then its sessions (the
+  ## first few, all once expanded; none while folded). Every pie of the row
+  ## is on the row's own ground (`initiativeLinePieGround`). Its milestones
+  ## (`3 of 19 milestones, 16%`) are the pie's words, in its accessible
+  ## name and the row's tooltip (`initiativeTooltip`), not on its line.
   let id = row.id
-  var sessions, barHost, fold: typeof(r.createElement("div"))
+  let ground = initiativeLinePieGround(row.selected, index)
+  var sessions, barHost, fold, pieHost: typeof(r.createElement("div"))
   var meta: seq[string]
   if row.repository.len > 0: meta.add row.repository
   if row.manager.len > 0: meta.add "manager " & row.manager
@@ -166,7 +171,7 @@ proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
     tdiv(class = "ah-initiative-row ah-ist-" & $row.state &
                  (if row.selected: " ah-initiative-row-selected" else: "") &
                  (if row.folded: " ah-initiative-row-folded" else: ""),
-         role = "treeitem", tabindex = "0", title = row.title,
+         role = "treeitem", tabindex = "0", title = initiativeTooltip(row),
          onclick = proc() =
            if cb.onSelect != nil: cb.onSelect(id) else: vm.select(id)):
       tdiv(class = "ah-initiative-info"):
@@ -174,12 +179,10 @@ proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
           span(ref = fold, class = "ah-initiative-fold", title = foldTitle,
                onclick = proc() = vm.toggleFolded(id)):
             text chevron
-          span(class = "ah-tab-mark"):
+          span(ref = pieHost, class = "ah-line-pie"):
             discard
           span(`data-ah-cut` = "line", class = "ah-initiative-title"):
             text row.title
-          span(class = "ah-initiative-progress-text", title = row.progressLong):
-            text row.progressText
         tdiv(ref = barHost, class = "ah-initiative-bar-host")
         if row.currentMilestone.len > 0:
           tdiv(class = "ah-initiative-current", title = row.currentMilestone):
@@ -192,6 +195,7 @@ proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
             span(`data-ah-cut` = "line", class = "ah-initiative-meta-text"):
               text meta.join(" \xC2\xB7 ")
       tdiv(ref = sessions, class = "ah-initiative-sessions", role = "group")
+  r.appendRendered(pieHost, linePie(r, row.pie, ground))
   r.appendRendered(barHost, renderMilestoneBar(r, row.statusCounts))
   when defined(js):
     when typeof(fold) is isonim_dom.Element:
@@ -200,7 +204,6 @@ proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
   if not row.folded:
     let shown = if row.expanded: row.sessions.len
                 else: min(row.sessions.len, InitiativeSessionLinesShown)
-    let ground = initiativeLinePieGround(row.selected, index)
     for i in 0 ..< shown:
       r.appendRendered(sessions, renderSessionLine(r, row.sessions[i], ground))
     let hidden = row.sessions.len - shown

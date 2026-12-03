@@ -20,7 +20,9 @@
 ##      the list's tree nodes and rows, each with its progress pie in the
 ##      ink of the cell under it (CTF-P1d); the initiative bar's tabs, recording
 ##      buttons, popup, sessions started elsewhere and inbox; the
-##      initiatives' rows, selection and session lines; the progress panel's
+##      initiatives' rows, selection, each initiative's own pie (its row's,
+##      in the ink of its cell, no `n/m · p%` on its line, its milestones in
+##      its tooltip) and session lines; the progress panel's
 ##      milestones by group; the fleet's filters, counts, rows, selection and
 ##      unfolded activity; and the error a failing source reported. Each
 ##      text fact is held to the cells under it (the full text, or its
@@ -113,10 +115,10 @@ import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, fixture_source, data_source]
 from ../../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   countsText, activityLineIsError, countsFloor, danglesBeforeEllipsis, HiddenSummary,
-  HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie, groupTooltip
+  HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie, groupTooltip, initiativeTooltip
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 184
+const ExpectedAssertions = 188
 
 const CountsLeast = 8
   ## The least room a tree node's counts give up to before its title is
@@ -782,6 +784,10 @@ var listPieFills: seq[string]
   ## it>` (`row`, `rail` or `node`): the suite's floor is one of each site on
   ## each ground it is drawn on, in each mode.
 
+var initiativePieFills: seq[string]
+  ## The fills measured under the initiatives' own pies, `line <theme>
+  ## <fill>`: the suite's floor, per mode and row ground.
+
 proc listPieFill(m: AhTuiMount; e: AhNode; site: string) =
   ## Records the fill under `e`'s pie, as the screen shows it.
   let pies = e.all("pie")
@@ -1036,7 +1042,32 @@ proc checkInitiatives(view: AhNode; vm: InitiativesVM; m: AhTuiMount): seq[strin
           let shown = if row.expanded: row.sessions.len else: min(row.sessions.len, 4)
           for i in 0 ..< shown: wantedSessions.add row.sessions[i].id
         result.expect("sessions of " & row.id, e.values("session"), wantedSessions)
-        result.expect("progress of " & row.id, e.values("progress"), @[row.progressText])
+        # The initiative's own line: one pie, its row's (`InitiativeRow.pie`),
+        # in the ink of its cell's ground; no `n/m · p%` and no state mark on
+        # it (its marks are its legend's, on the line below); its milestones
+        # in the row's tooltip.
+        block:
+          let at = "initiative " & row.id
+          var found: seq[string]
+          if e.all("progress").len > 0: found.add at & " still prints its progress"
+          for t in e.values("title"):
+            if saysShare(t): found.add at & "'s title says a share: " & t
+          for mk in e.all("mark"):
+            if mk.row == e.row: found.add at & " still draws a status mark on its line"
+          found.expect("tooltip at " & at, e.attr("tooltip"), initiativeTooltip(row))
+          if row.pie.known and ($row.pie.done & " of " & $row.pie.total) notin e.attr("tooltip"):
+            found.add at & "'s tooltip does not say its milestones"
+          let own = e.all("initiative-pie")
+          if own.len != 1:
+            found.add at & " draws " & $own.len & " initiative pies, not one"
+          else:
+            if own[0].row != e.row: found.add at & "'s pie is not on its line"
+            found.add cellPieProblems(m, own[0], row.pie, at)
+            if found.len == 0 and own[0].row < m.canvas.rows:
+              let fill = "line " & themeOf(m.mode) & " " &
+                         styleAt(m.canvas.grid, own[0].row, own[0].col).bg
+              if fill notin initiativePieFills: initiativePieFills.add fill
+          result.add found
         # Each session line's pie, in the ink of the cell it is drawn on (the
         # row's ground: the panel, the band or the selected row).
         for line in e.all("session"):
@@ -1841,9 +1872,9 @@ proc styleProblems(m: AhTuiMount; look: LookOf): seq[string] =
         # The row's first cells after its left edge (the bar is drawn there).
         let probe = AhNode(row: e.row, col: e.col + 1, width: 1, height: 1)
         result.expectGround(look, probe, rows, "initiative " & row.id, wanted)
-        # Its state mark, readable on the plain panel (`markOnPanel`).
-        result.expectInk(look, e.first("mark"), rows, "the mark of " & row.id,
-                         markInk(p.markOnPanel(p.markOf(row.state), wanted)))
+        # Its line draws no state mark: its pie stands in its place, and
+        # `checkInitiatives` holds that pie to the ink of the cell under it
+        # and refuses a mark on the line.
   of "agent-harbor-initiative-progress":
     let vm = m.progress
     if vm.state.val == asReady and vm.found:
@@ -2061,6 +2092,20 @@ suite "CTF-P1b: every Agent Harbor story has a terminal rendering":
          linePies.popup, " in a popup (", linePies.headers, " popup headers); fills under them: ",
          linePies.fills.join(", ")
     ck linePies.panel > 0 and linePies.popup > 0 and linePies.headers > 0
+    # The initiatives' own pies on each row ground, in each mode: the panel,
+    # the stripe and the selected row.
+    echo "  initiative line pies compared on each fill; fills under them: ",
+         initiativePieFills.join(", ")
+    var missingLineFills: seq[string]
+    for mode in Modes:
+      let p = ahPalette(mode)
+      let t = tone(p)
+      for fill in [t.body, t.band, p.activeRow]:
+        let want = "line " & themeOf(mode) & " " & fill
+        if want notin initiativePieFills: missingLineFills.add want
+    if missingLineFills.len > 0:
+      echo "  no initiative line pie measured on: ", missingLineFills.join(", ")
+    ck missingLineFills.len == 0
     # The session list's pies on every ground they are drawn on, in each
     # mode: its rows and rail rows on the list's ground and on the active
     # row's, its initiative nodes on both group bands.
@@ -2165,6 +2210,48 @@ suite "CTF-P1b: the comparisons can fail":
           inc hovered
         m.dispose()
       echo "  ", themeOf(mode), ": hovered rows' pies on the cell drawn under them, least ",
+           formatFloat(least, ffDecimal, 2), ":1"
+      ck held
+    ck hovered > 0
+
+  test "an initiative row under the pointer draws no other fill, and its pies hold the floor on it":
+    # The web fills a hovered initiative row with the hover surface and
+    # gives its pies that fill's inks (`hoveredInitiativeRowPieGround`). The
+    # terminal draws no hover state on a row: motion over a row's own pie
+    # (SGR 1006 with the motion bit of 1003) moves the hover, the row answers
+    # nothing, and the panel drawn again shows the same cells. So the cell
+    # under the pie keeps the ground the row rests on, and its glyph's ink,
+    # read off the screen after the motion, is that ground's ink at the
+    # 3.3:1 ink floor (`PieInkFloor`) or more (`cellPieProblems`). A host
+    # that gains a hover fill fails here until its pies take that fill's
+    # inks.
+    var hovered = 0
+    for mode in [dmDark, dmLight]:
+      var least = Inf
+      var held = true
+      for fixture in ["populated", "selected"]:
+        let m = mountStory(storyOf("agent-harbor-initiatives", fixture), 180, 56, mode)
+        for row in m.view.all("initiative"):
+          let pies = row.all("initiative-pie")
+          if pies.len != 1 or pies[0].row >= m.canvas.rows: continue
+          let d = pies[0]
+          let before = styleAt(m.canvas.grid, d.row, d.col)
+          discard m.handleInput("\x1b[<35;" & $(d.col + 1) & ";" & $(d.row + 1) & "M")
+          m.draw()
+          var want: InitiativeRow
+          for r in m.initiatives.rows:
+            if r.id == row.attr("initiative"): want = r
+          let after = styleAt(m.canvas.grid, d.row, d.col)
+          let ratio = contrastRatio(after.fg, after.bg)
+          least = min(least, ratio)
+          let found = cellPieProblems(m, d, want.pie, "hovered initiative " & want.id)
+          if after.bg != before.bg or after.fg != before.fg or found.len > 0:
+            held = false
+            echo "  ", mode, " ", fixture, " initiative ", want.id, ": ", before.fg, " on ",
+                 before.bg, " -> ", after.fg, " on ", after.bg, " ", found.join("; ")
+          inc hovered
+        m.dispose()
+      echo "  ", themeOf(mode), ": hovered initiative rows' pies on the cell drawn under them, least ",
            formatFloat(least, ffDecimal, 2), ":1"
       ck held
     ck hovered > 0

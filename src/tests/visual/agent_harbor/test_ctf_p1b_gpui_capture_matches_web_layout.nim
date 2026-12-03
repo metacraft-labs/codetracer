@@ -168,16 +168,20 @@ suite "CTF-P1b: the GPUI captures lay the stories out as the web does":
     # The session lines' pies (CTF-P1d), per family: the Initiatives panel's,
     # alone and in the control center, and the popup's lines and header in
     # the initiative bar's popup stories.
+    # The Initiatives panel's own initiative pies, alone and in the control
+    # center.
     for family in ["initiatives", "control-center", "initiative-tabs-popup"]:
-      var lines, headers = 0
+      var lines, headers, own = 0
       for j in judgements:
         if j.id.startsWith(ViewPrefix & family & "-"):
           lines += j.linePies
           headers += j.popupPies
-      echo "  ", family, ": ", lines, " session line pies and ", headers,
-           " popup header pies read off the frames"
+          own += j.initiativePies
+      echo "  ", family, ": ", lines, " session line pies, ", headers,
+           " popup header pies and ", own, " initiative pies read off the frames"
       check lines > 0
       if family == "initiative-tabs-popup": check headers > 0
+      else: check own > 0
     # The session list's pies (CTF-P1d): its rows' (the collapsed rail's
     # too) and its initiative nodes'.
     var listRows, listNodes = 0

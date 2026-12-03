@@ -142,7 +142,8 @@ suite "a drawn pie":
     # Light's band ground is the card, the menu's: one band, titled with both.
     check bands[4].attr("pie-ground") == "menu"
     check cellsText(c.grid, bands[4].row, 1, 11) == "Menu / Band"
-    # The rows name D2's words, cut nowhere in 45 cells.
+    # The rows name each state in a session's word and an initiative's
+    # (`running/working`), cut nowhere in 45 cells.
     let rows = c.root.all("pie-row")
     check cellsText(c.grid, rows[1].row, 1, 15) == "running/working"
 

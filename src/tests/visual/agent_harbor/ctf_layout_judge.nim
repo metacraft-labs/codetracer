@@ -186,8 +186,9 @@ type
       ## size, and the fold is not the accepted one (`launchFoldOf`).
     vInk = "ink"
       ## A `+N` chip's, a dropdown item's, a session line's, the
-      ## initiative popup header's, a session list row's or a session list
-      ## initiative node's pie, read off the frame, is not drawn in the inks
+      ## initiative popup header's, a session list row's, a session list
+      ## initiative node's or an Initiatives panel initiative's own pie,
+      ## read off the frame, is not drawn in the inks
       ## of the fill the frame shows under it (`chipPieInkProblems`,
       ## `menuPieInkProblems`, `linePieInkProblems`, `popupPieInkProblems`,
       ## `listRowPieInkProblems`), or an item, a line, a row or a header
@@ -218,13 +219,14 @@ type
     foldExempt*: seq[string]
       ## The regions the fold left out of the comparison, each with why
       ## (`foldedWebRegions`).
-    chipPies*, menuPies*, linePies*, popupPies*, listRowPies*, listNodePies*: int
+    chipPies*, menuPies*, linePies*, popupPies*, listRowPies*, listNodePies*,
+        initiativePies*: int
       ## How many `+N` chip pies, dropdown item pies, session line pies,
-      ## popup header pies, session list row pies and session list
-      ## initiative node pies the judge read off the frame
-      ## (`compareChipPies`, `compareMenuPies`, `compareLinePies`,
-      ## `compareListPies`): the suites' floors, so a run whose pies went
-      ## away cannot pass by measuring none.
+      ## popup header pies, session list row pies, session list initiative
+      ## node pies and Initiatives panel initiative pies the judge read off
+      ## the frame (`compareChipPies`, `compareMenuPies`, `compareLinePies`,
+      ## `compareListPies`, `compareInitiativePie`): the suites' floors, so a
+      ## run whose pies went away cannot pass by measuring none.
 
 # ---------------------------------------------------------------------------
 # Reading the captures
@@ -1118,6 +1120,9 @@ const
   ListNodePieRegion* = "list-node-pie"
     ## The first initiative node's pie in the session list, the region of
     ## the pie itself.
+  InitiativePieRegion* = "initiative-pie"
+    ## The Initiatives panel's first initiative's own pie, on its line, the
+    ## region of the pie itself.
   LinePieGapPx* = 8
     ## The gap between a line's pie and its title (`column-gap: 0.5rem`;
     ## GPUI's `drawSessionLine`): the line's fill is read in it.
@@ -1259,9 +1264,10 @@ proc linePieInkProblems*(frame: Frame; line: Rect; theme: string; what: string;
 proc popupPieInkProblems*(frame: Frame; pie: Rect; theme: string; what: string;
                           measured: var int): seq[string] =
   ## A pie whose region is the pie itself, as the frame shows it (CTF-P1d):
-  ## the initiative popup's header pie, and a session list initiative
-  ## node's. The fill is the pixel 4px left of it (the popup's padding; the
-  ## node's gap after its fold control), half way down. Held by
+  ## the initiative popup's header pie, a session list initiative node's,
+  ## and an Initiatives panel initiative's own. The fill is the pixel 4px
+  ## left of it (the popup's padding; the node's and the initiative line's
+  ## gap after its fold control), half way down. Held by
   ## `pieInkRuleProblems`.
   let x = int(floor(pie.x))
   let (fx, fy) = (x - 4, int(floor(pie.y + pie.h / 2)))
@@ -1342,6 +1348,14 @@ proc compareListPies(gpuiDoc: JsonNode; gpui: RegionSet; frame: Frame;
                                        "region " & ListNodePieRegion, judgement.listNodePies):
       if judgement.verdict == vPass: judgement.verdict = vInk
       judgement.problems.add problem
+
+proc compareInitiativePie(gpuiDoc: JsonNode; gpui: RegionSet; frame: Frame;
+                          judgement: var CaptureJudgement) =
+  if InitiativePieRegion notin gpui: return
+  for problem in popupPieInkProblems(frame, gpui[InitiativePieRegion], gpuiDoc{"theme"}.getStr,
+                                     "region " & InitiativePieRegion, judgement.initiativePies):
+    if judgement.verdict == vPass: judgement.verdict = vInk
+    judgement.problems.add problem
 
 proc judgeCapture*(id: string; dir: string; webCapture: JsonNode;
                   vw, vh: int): CaptureJudgement =
@@ -1442,6 +1456,7 @@ proc judgeCapture*(id: string; dir: string; webCapture: JsonNode;
   compareMenuPies(gpuiDoc, gpui, frame, result)
   compareLinePies(gpuiDoc, gpui, frame, result)
   compareListPies(gpuiDoc, gpui, frame, result)
+  compareInitiativePie(gpuiDoc, gpui, frame, result)
   for problem in drawnCutProblems(gpuiDoc):
     if result.verdict == vPass: result.verdict = vCut
     result.problems.add problem

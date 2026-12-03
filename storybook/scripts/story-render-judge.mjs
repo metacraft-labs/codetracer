@@ -54,10 +54,12 @@
 //                the control's own background that it reads as none (below
 //                2:1; an inert control needs only to show a mark), measured
 //                on the rendered pixels.
-//   pie-ink      A progress pie of a session list row under the pointer
-//                whose ink falls below the 3.3:1 ink floor against the
-//                fill the hovered row is drawn on (`probeHoveredPies`),
-//                measured on the browser's computed colours.
+//   pie-ink      A progress pie of a session list row, or of an initiative
+//                row of the Initiatives panel (its own and its session
+//                lines'), under the pointer whose ink falls below the 3.3:1
+//                ink floor against the fill the hovered row is drawn on
+//                (`probeHoveredPies`), measured on the browser's computed
+//                colours.
 //   name-cut     A variable's name (`.value-name`, the Variables pane, the
 //                Scratchpad, a value popup) drawn cut, with no ellipsis: the
 //                name is a fixed part of the row and the value is what gives
@@ -730,10 +732,11 @@ export function judge(story, observed) {
     }
   }
   for (const h of page.hoveredPies ?? []) {
+    const what = h.site ?? "session list";
     if (h.problem === "none-hovered") {
-      add("pie-ink", `the session list has ${h.rows} row(s) off the active one, and none was measured under the pointer`);
+      add("pie-ink", `the ${what} has ${h.rows} row(s) off the active one, and none was measured under the pointer`);
     } else {
-      add("pie-ink", `a hovered session list row's ${h.role} pie paints ${h.ink} at ${h.ratio.toFixed(2)}:1 on its hover fill ${h.fill}, below the ${PIE_INK_FLOOR}:1 ink floor` +
+      add("pie-ink", `a hovered ${what} row's ${h.role} pie paints ${h.ink} at ${h.ratio.toFixed(2)}:1 on its hover fill ${h.fill}, below the ${PIE_INK_FLOOR}:1 ink floor` +
         (h.hovered ? "" : " (the row did not take the pointer)"));
     }
   }
@@ -926,24 +929,46 @@ export async function inspectRenderedStory(page, story, observed) {
 // https://www.w3.org/TR/WCAG22/#non-text-contrast).
 export const PIE_INK_FLOOR = 3.3;
 
+// The rows the hovered-pie probe moves the pointer over: a session list's
+// rows other than the active one, and an Initiatives panel's initiative rows
+// other than the selected one (each keeps its own fill when hovered); and,
+// within a row, the pies it measures (a session row's own; an initiative
+// row's own on its line and its session lines').
+const HOVERED_PIE_SITES = [
+  { site: "session list", rows: ".ah-session-list .ah-session-row:not(.ah-session-row-active)",
+    pies: ":scope > .ah-line-pie > .ah-pie" },
+  { site: "Initiatives panel",
+    rows: ".agent-harbor-initiatives .ah-initiative-row:not(.ah-initiative-row-selected)",
+    pies: ".ah-line-pie > .ah-pie" },
+];
+
 // probeHoveredPies(page) -> problems (verdict `pie-ink`). Each row of a
-// session list other than the active one (which keeps its own fill when
-// hovered) is hovered in turn with the real mouse: the browser then fills
-// it with the hover surface (`.ah-session-row:hover`), and its pie's ink
-// (`--ah-pie-wedge`, as the generated sheet sets it for a hovered row) must
-// hold the ink floor against the fill computed under the pie then: the
-// first opaque background from the pie's holder up. The contrast is WCAG
-// 2.2's (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio). A list with
+// session list other than the active one, and each initiative row of an
+// Initiatives panel other than the selected one (each keeps its own fill
+// when hovered), is hovered in turn with the real mouse: the browser then
+// fills it with the hover surface (`.ah-session-row:hover`,
+// `.ah-initiative-row:hover`), and each of its pies' ink (`--ah-pie-wedge`,
+// as the generated sheet sets it for a hovered row) must hold the ink floor
+// against the fill computed under the pie then: the first opaque background
+// from the pie's holder up. The contrast is WCAG 2.2's
+// (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio). A list or panel with
 // such rows of which none could be measured fails (`none-hovered`), so the
 // probe cannot pass by checking nothing. It moves the pointer, so only the
 // render check runs it, after its screenshot; it moves it away again.
 export async function probeHoveredPies(page) {
   const problems = [];
-  const rows = await page.$$(".ah-session-list .ah-session-row:not(.ah-session-row-active)");
+  for (const site of HOVERED_PIE_SITES) problems.push(...await probeHoveredSite(page, site));
+  await page.mouse.move(0, 0);
+  return problems;
+}
+
+async function probeHoveredSite(page, { site, rows: rowSelector, pies: pieSelector }) {
+  const problems = [];
+  const rows = await page.$$(rowSelector);
   let measured = 0;
   for (const row of rows) {
     if (!(await row.isVisible())) continue;
-    if (!(await row.$(":scope > .ah-line-pie > .ah-pie"))) continue;
+    if (!(await row.$(pieSelector))) continue;
     // A row the pointer cannot reach (covered, or clipped by its list) is
     // not measured; the floor below still needs one that is.
     try {
@@ -951,9 +976,8 @@ export async function probeHoveredPies(page) {
     } catch {
       continue;
     }
-    const m = await row.evaluate(async (el) => {
+    const found = await row.evaluate(async (el, pieSelector) => {
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const pie = el.querySelector(":scope > .ah-line-pie > .ah-pie");
       const rgb = (v) => {
         const s = String(v).trim();
         let h = /^#([0-9a-f]{6})$/i.exec(s);
@@ -970,27 +994,32 @@ export async function probeHoveredPies(page) {
         });
         return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
       };
-      let fill = null;
-      for (let n = pie.parentElement; n && !fill; n = n.parentElement) {
-        const c = rgb(getComputedStyle(n).backgroundColor);
-        if (c && c[3] >= 0.999) fill = c;
-      }
-      const ink = rgb(getComputedStyle(pie).getPropertyValue("--ah-pie-wedge"));
-      if (!fill || !ink) return null;
-      const [a, b] = [lum(ink), lum(fill)];
       const hex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
-      return {
-        role: pie.getAttribute("data-ah-pie-role") ?? "",
-        ink: hex(ink), fill: hex(fill), hovered: el.matches(":hover"),
-        ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
-      };
-    });
-    if (!m) continue;
+      const out = [];
+      for (const pie of el.querySelectorAll(pieSelector)) {
+        let fill = null;
+        for (let n = pie.parentElement; n && !fill; n = n.parentElement) {
+          const c = rgb(getComputedStyle(n).backgroundColor);
+          if (c && c[3] >= 0.999) fill = c;
+        }
+        const ink = rgb(getComputedStyle(pie).getPropertyValue("--ah-pie-wedge"));
+        if (!fill || !ink) continue;
+        const [a, b] = [lum(ink), lum(fill)];
+        out.push({
+          role: pie.getAttribute("data-ah-pie-role") ?? "",
+          ink: hex(ink), fill: hex(fill), hovered: el.matches(":hover"),
+          ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+        });
+      }
+      return out;
+    }, pieSelector);
+    if (found.length === 0) continue;
     measured += 1;
-    if (m.ratio < PIE_INK_FLOOR || !m.hovered) problems.push({ problem: "under-floor", ...m });
+    for (const m of found) {
+      if (m.ratio < PIE_INK_FLOOR || !m.hovered) problems.push({ problem: "under-floor", site, ...m });
+    }
   }
-  await page.mouse.move(0, 0);
-  if (rows.length > 0 && measured === 0) problems.push({ problem: "none-hovered", rows: rows.length });
+  if (rows.length > 0 && measured === 0) problems.push({ problem: "none-hovered", site, rows: rows.length });
   return problems;
 }
 

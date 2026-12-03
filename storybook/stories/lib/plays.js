@@ -251,6 +251,42 @@ async function linePiesDrawn(el, least = 1) {
   }
 }
 
+// Every initiative of the Initiatives panel under `el`: its line
+// (`.ah-initiative-head`) draws one pie in its pie holder after its fold
+// control, of its state's role, named by its words (its milestones); no old
+// mark and no `n/m · p%` on the line; the row's tooltip its name, then its
+// milestones (the source's own words for them, `3 of 19 milestones · 16%`,
+// where it gave them, else the pie's words: `initiativeTooltip`); and its
+// ink that of the fill painted under the row (the panel, the band of every
+// other row, or the selected row). `least` is the rows the story must draw;
+// `el` may be one row.
+async function initiativeLinePiesDrawn(el, least = 1) {
+  const rows = el.matches(".ah-initiative-row") ? [el] : [...el.querySelectorAll(".ah-initiative-row")];
+  expect(rows.length).toBeGreaterThanOrEqual(least);
+  for (const row of rows) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => row.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    const head = row.querySelector(".ah-initiative-head");
+    expect(head.querySelector(".ah-tab-mark, .ah-initiative-progress-text")).toBeNull();
+    expect(head.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = head.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(head.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(head.children[0].classList.contains("ah-initiative-fold")).toBe(true);
+    expect(head.children[1].classList.contains("ah-line-pie")).toBe(true);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    const label = pies[0].getAttribute("aria-label");
+    expect(label).toMatch(/milestone|unknown/);
+    const title = row.getAttribute("title");
+    const name = head.querySelector(".ah-initiative-title").textContent;
+    expect(title.startsWith(`${name} \u00b7 `)).toBe(true);
+    const counted = label.match(/\d+ of \d+ milestones?/);
+    expect(counted ? title.includes(counted[0]) : title.endsWith(` \u00b7 ${label}`)).toBe(true);
+    await pieInkOnFill(head, pies[0], role, "an initiative's line");
+  }
+}
+
 // The session list under `el` (`.ah-session-list`): every row (the
 // collapsed rail's too) draws one pie in its pie holder, of its session's
 // role, named by its words, no old mark, in the ink of the fill painted
@@ -1626,6 +1662,7 @@ const centerChecks = {
     const panel = center.querySelector(".ah-cc-initiatives .agent-harbor-initiatives");
     expect(panel).toBeTruthy();
     expect(panel.querySelectorAll(".ah-initiative-row").length).toBe(4);
+    await initiativeLinePiesDrawn(panel, 4);
     await linePiesDrawn(panel);
     // In inbox order: the two questions, the longest waiting first, then the
     // ended turn.
@@ -2167,9 +2204,9 @@ export const plays = {
   "agent-harbor-initiatives": initiativesCheck(async (el) => {
     await waitFor(el, ".ah-initiative-row");
     expect(el.querySelectorAll(".ah-initiative-row").length).toBeGreaterThan(1);
-    for (const row of el.querySelectorAll(".ah-initiative-row")) {
-      expect(row.querySelector(".ah-initiative-progress-text")?.textContent).toMatch(/^\d+\/\d+ · \d+%$/);
-    }
+    // Each initiative's line draws its pie; its milestones are the pie's
+    // words and the row's tooltip, not on the line.
+    await initiativeLinePiesDrawn(el, 2);
     await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-selected": initiativesCheck(async (el) => {
@@ -2188,8 +2225,11 @@ export const plays = {
     } finally {
       ground.remove();
     }
-    // Its session lines' pies on that ground, as every other row's on its own.
+    // Its own pie and its session lines' on that ground, as every other
+    // row's on its own.
+    await initiativeLinePiesDrawn(sel);
     await linePiesDrawn(sel);
+    await initiativeLinePiesDrawn(el);
     await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-empty": initiativesCheck(async (el) => {

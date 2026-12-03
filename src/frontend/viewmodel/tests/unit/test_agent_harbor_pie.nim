@@ -26,7 +26,10 @@ import isonim/testing/mock_dom
 import ../../views/agent_harbor_palette
 import ../../views/isonim_agent_harbor_pie_view
 from ../../views/agent_harbor_words import HiddenSummary, HiddenSeverity,
-  hiddenSummary, hiddenSessions, chipTitle, chipPie
+  hiddenSummary, hiddenSessions, chipTitle, chipPie, initiativeTooltip
+from nim_agents_isonim_viewmodels/agent_harbor/initiatives_vm import InitiativeRow
+from nim_agents_isonim_viewmodels/agent_harbor/progress_pie import progressPie,
+  ProgressUnit, ProgressUnknownWords
 from ../../store/types import AgentServiceLifecycle
 from headless_app/session_tabs import SessionTabAgent, agentStateText,
   pieRoleOf, pieOf
@@ -605,3 +608,23 @@ suite "the pie of CodeTracer's own agent tab":
     let under = pieOf(SessionTabAgent(present: true, lifecycle: aslRunning,
                                       completed: -2, total: 24)).get
     check under.done == 0 and under.fraction == 0.0 and under.known
+
+suite "the tooltip of an initiative's line":
+  # The line draws its pie and no `n/m · p%`, so its tooltip tells the
+  # milestones: in the source's own words (`progressLong`) where the source
+  # gave them, else in the pie's (`pie.label`). Every host reads it from
+  # `initiativeTooltip`, so this is the one place both cases are held.
+  let pie = progressPie(prSuccess, "working", 3, 19, puMilestones)
+
+  test "the source's words, when it gave them":
+    let row = InitiativeRow(title: "Release 3", pie: pie,
+                            progressLong: "3 of 19 milestones \xC2\xB7 16%")
+    check initiativeTooltip(row) == "Release 3 \xC2\xB7 3 of 19 milestones \xC2\xB7 16%"
+
+  test "the pie's words, when the source gave none":
+    let row = InitiativeRow(title: "Release 3", pie: pie, progressLong: "")
+    check pie.label == "working, 3 of 19 milestones, 16%"
+    check initiativeTooltip(row) == "Release 3 \xC2\xB7 working, 3 of 19 milestones, 16%"
+    let unknown = progressPie(prSuccess, "working", 0, 0, puMilestones)
+    check initiativeTooltip(InitiativeRow(title: "Release 3", pie: unknown)) ==
+      "Release 3 \xC2\xB7 working, " & ProgressUnknownWords

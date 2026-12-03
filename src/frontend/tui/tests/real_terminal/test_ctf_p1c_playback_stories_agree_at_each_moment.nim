@@ -48,9 +48,11 @@
 ## counts and its rows with their states (each node and row with its pie's
 ## role and share, CTF-P1d); the initiative bar's tabs with
 ## their `n/m` and state, its recording buttons and their states, the
-## sessions started elsewhere and the inbox; the Initiatives panel's rows,
-## current milestones and session lines (each with its pie's role and
-## share, CTF-P1d); the progress panel's headline,
+## sessions started elsewhere and the inbox; the Initiatives panel's rows
+## with their current milestones and their own pie's role and share (their
+## milestones are its words, not on the line), and their session lines
+## (each with its pie's role and share, CTF-P1d); the progress panel's
+## headline,
 ## status groups and milestones with their deliverable and test counts; the
 ## fleet's filter counts and rows with a failed row's reason and the
 ## activity lines each row shows; and each bar's readout (the moment and the
@@ -282,8 +284,12 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
   of "agent-harbor-initiatives":
     result.add "summary " & view.fact("summary")
     for row in view.all("initiative"):
-      result.add "initiative " & row.fact("title") & " | " & row.fact("progress") &
-                 " | current " & row.fact("current") & " [" & row.attr("state") & "]"
+      # CTF-P1d: the initiative's own pie, by its role and share; its
+      # milestones are the pie's words, not on its line.
+      var own = ""
+      for d in row.all("initiative-pie"): own.add d.drawnPieFacts
+      result.add "initiative " & row.fact("title") & " | current " & row.fact("current") &
+                 " [" & row.attr("state") & "]" & own
       # CTF-P1d: a session line's pie, by its role and share, beside its
       # status word (which the line keeps until its layout changes).
       for s in row.all("session"):
@@ -434,9 +440,13 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
   of "agent-harbor-initiatives":
     result.add "summary " & view.textOf("ah-fleet-summary")
     for row in view.byClass("ah-initiative-row"):
-      result.add "initiative " & row.textOf("ah-initiative-title") & " | " &
-                 row.textOf("ah-initiative-progress-text") & " | current " &
-                 row.textOf("ah-initiative-current-text") & " [" & row.tokenAfter("ah-ist-") & "]"
+      # The initiative's own pie is the one on its line (`.ah-initiative-head`),
+      # not its session lines'.
+      var own = ""
+      for head in row.byClass("ah-initiative-head"): own.add head.pieFacts
+      result.add "initiative " & row.textOf("ah-initiative-title") & " | current " &
+                 row.textOf("ah-initiative-current-text") & " [" & row.tokenAfter("ah-ist-") & "]" &
+                 own
       for s in row.byClass("ah-initiative-session"):
         result.add "session " & s.textOf("ah-initiative-session-title") & " | " &
                    s.textOf("ah-initiative-session-status") & s.pieFacts
@@ -738,14 +748,14 @@ let SpotChecks: seq[SpotCheck] = @[
   # The plan done and the session ended: the initiative's tab ends.
   ("agent-harbor-initiative-tabs", "session-ends", @[
     "tab Telemetry upload retries | pie ended 100% active"]),
-  # The Initiatives panel over front-ends: the route cache's progress and
-  # current milestone move at +210 s.
+  # The Initiatives panel over front-ends: the route cache's progress (its
+  # pie's share) and current milestone move at +210 s.
   ("agent-harbor-initiatives", "", @[
-    "initiative Route cache on the new storage layer | 1/4" & Dot &
-      "25% | current RC-M1: Data model [working]"]),
+    "initiative Route cache on the new storage layer | current RC-M1: Data model " &
+      "[working] | pie success 25%"]),
   ("agent-harbor-initiatives", "milestone-done", @[
-    "initiative Route cache on the new storage layer | 2/4" & Dot &
-      "50% | current RC-M2: Core change [working]"]),
+    "initiative Route cache on the new storage layer | current RC-M2: Core change " &
+      "[working] | pie success 50%"]),
   # The progress panel over initiative-run: each milestone's deliverables
   # and tests move with its status (one of two deliverables done and the
   # test pending while in progress, failing while blocked, both done and

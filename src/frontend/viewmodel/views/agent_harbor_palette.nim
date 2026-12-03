@@ -116,7 +116,7 @@ type
       ## (`session_tabs.styl`, `agent_harbor.styl`).
     activeRow*: string
       ## The active session row: `#3c3c3c` in Dark as the tab; in Light the
-      ## secondary-hover surface the browser draws it on (measured: #c8c2b5).
+      ## secondary-hover surface the browser draws it on (#d9d6d1).
     activeTabText*: string   ## its title: `by-mode(#ffffff, text-primary-body)`
     activeTabOrigin*: string ## its origin: `by-mode(#b0b0b0, text-primary-caption)`
     activeRowQuiet*: string
@@ -449,13 +449,16 @@ proc menuItemPieGround*(active: bool): PieGround =
   if active: pgActiveTab else: pgWindow
 
 proc initiativeLinePieGround*(selected: bool; index: int): PieGround =
-  ## The ground a session line's pie under an initiative of the Initiatives
-  ## panel (row `index`, from 0) takes its inks for: the fill drawn under the
-  ## initiative's row. The selected initiative is on the selected-row ground
-  ## every list shares (`.ah-initiative-row-selected`); every other row
-  ## (`.ah-initiative-row:nth-child(even)`, an odd `index`) on the band;
-  ## the rest on the panel. A hovered row keeps its resting ground's inks.
-  ## The terminal resolves the inks for the cell the line is drawn on.
+  ## The ground the pies of an initiative's row of the Initiatives panel
+  ## (row `index`, from 0) take their inks for: the initiative's own pie on
+  ## its line, and the pies of the session lines under it. It is the fill
+  ## drawn under the row. The selected initiative is on the selected-row
+  ## ground every list shares (`.ah-initiative-row-selected`); every other
+  ## row (`.ah-initiative-row:nth-child(even)`, an odd `index`) on the band;
+  ## the rest on the panel. Under the pointer the web fills a row that is
+  ## not selected with the hover surface, and the generated sheet gives its
+  ## pies that fill's inks (`hoveredInitiativeRowPieGround`). The terminal
+  ## resolves the inks for the cell the pie is drawn on.
   if selected: pgSelectedRow
   elif index mod 2 == 1: pgBand
   else: pgPanel
@@ -486,9 +489,9 @@ proc hoveredSessionRowPieGround*(p: AhPalette): PieGround =
   ## secondary-hover surface (`.ah-session-row:hover`:
   ## `colors-ui-surface-primary-secondary-hover`; the active row keeps its
   ## own fill). That surface is the selected-row ground's colour in Light
-  ## (#c8c2b5) and the band's in Dark (#333333), so the pie takes that
-  ## ground's inks. The panel's inks the row rests in measure 2.42 to
-  ## 2.91:1 on Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`;
+  ## (#d9d6d1) and the band's in Dark (#333333), so the pie takes that
+  ## ground's inks. Of the panel's inks the row rests in, the error ink
+  ## measures 3.21:1 on Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`;
   ## a ring-only pie's 3:1 is WCAG 2.2 SC 1.4.11,
   ## https://www.w3.org/TR/WCAG22/#non-text-contrast). In Dark the band's
   ## inks are the panel's, so a hovered row's pie looks as it did. The web
@@ -520,6 +523,35 @@ const HoveredSessionRowPieSelector* =
   ## fill (`agent_harbor.styl`, `.ah-session-row` `&:hover`), and the
   ## generated sheet gives the pie that fill's inks
   ## (`hoveredSessionRowPieGround`). The active row keeps its fill when
+  ## hovered, and so its inks.
+
+proc hoveredInitiativeRowPieGround*(p: AhPalette): PieGround =
+  ## The ground the pies of an initiative's row of the Initiatives panel
+  ## take their inks for while the pointer is over the row on the web: a row
+  ## that is not selected is filled with the secondary-hover surface
+  ## (`.ah-initiative-row:hover`: `colors-ui-surface-primary-secondary-hover`;
+  ## the selected row keeps its own fill), the fill a hovered session list
+  ## row takes, so the pies take the same ground's inks
+  ## (`hoveredSessionRowPieGround`: the selected-row ground's in Light, the
+  ## band's in Dark). The inks a row's pies rest in (the panel's, or Light's
+  ## band, the card's) fall under the 3.3:1 ink floor (`PieInkFloor`) on
+  ## Light's hover fill; in Dark the hover fill is the band itself. The web
+  ## applies it through the generated sheet
+  ## (`HoveredInitiativeRowPieSelectors`, `pieStylesheet`); GPUI and the
+  ## terminal draw no hover fill under a row, so their rows keep
+  ## `initiativeLinePieGround`.
+  p.hoveredSessionRowPieGround
+
+const HoveredInitiativeRowPieSelectors* = [
+  ".ah-initiative-row:not(.ah-initiative-row-selected):hover .ah-pie-on-" & $pgPanel,
+  ".ah-initiative-row:not(.ah-initiative-row-selected):hover .ah-pie-on-" & $pgBand]
+  ## The web's selectors for the pies of a hovered initiative row: a row at
+  ## rest draws its pies on the panel or, banded, on the band
+  ## (`initiativeLinePieGround`, `ah-pie-on-panel` / `ah-pie-on-band`);
+  ## under the pointer the row takes the secondary-hover fill
+  ## (`agent_harbor.styl`, `.ah-initiative-row` `&:hover`), and the
+  ## generated sheet gives its pies that fill's inks
+  ## (`hoveredInitiativeRowPieGround`). The selected row keeps its fill when
   ## hovered, and so its inks.
 
 const OpenChipPieGround* = "open-chip"
@@ -928,8 +960,8 @@ proc markOnPanel*(p: AhPalette; m: MarkStyle; ground: string): MarkStyle =
   ## 2.76:1 and a milestone's other mark 2.42:1, under WCAG 2.2 SC 1.4.11's
   ## 3:1, so they take the pie's ink for their role there. The panel's other
   ## grounds are not resolved here: the card band keeps the roles, and so
-  ## does the selected or hovered row (#c8c2b5), where Light's roles fall
-  ## to 1.9-2.9:1, a known gap tracked on its own.
+  ## does the selected or hovered row (`surface/primary/secondary-hover`,
+  ## #d9d6d1 in Light).
   if ground == p.panel: p.markOn(m, ground) else: m
 
 proc segmentOnPanel*(p: AhPalette; status: MilestoneStatusClass; ground: string): string =
@@ -993,17 +1025,18 @@ proc initiativeSessionWordColour*(p: AhPalette; attention: SessionAttention;
   ## that holds. On the panel (#e6e2db) the three are 5.49, 5.52 and
   ## 6.44:1, on the card (#dbd6cc) 4.90, 4.92 and 5.74:1, on the default
   ## surface (#f8f6f2) 6.57, 6.61 and 7.70:1. On
-  ## `surface/primary/secondary-hover` (#c8c2b5: a selected or hovered row,
-  ## and the popup where it drops over a panel) amber and green/800 fall to
-  ## 4.00 and 4.02:1, so `needs input` is amber/900 there (5.11:1) and
-  ## `running` is taken a quarter toward the body, #1a5530 (4.96:1); red/800
-  ## holds (4.69:1); on the canvas (#d2ccc1) amber/800 is 4.44:1 and
+  ## `surface/primary/secondary-hover` (a selected or hovered row, and the
+  ## popup where it drops over a panel) amber and green/800 fell to 4.00
+  ## and 4.02:1 when that surface was #c8c2b5, which made `needs input`
+  ## amber/900 there and took `running` a quarter toward the body,
+  ## #1a5530; on today's #d9d6d1 they measure 4.89 and 4.92:1 and hold,
+  ## as red/800 does (5.73:1); on the canvas (#d2ccc1) amber/800 is 4.44:1 and
   ## amber/900 5.68:1. The web names the same primitives
   ## (`colors-amber-800`, `colors-amber-900`, `colors-success-800`, ...) and
   ## mixes the same way (`mix-ink` in `defaults.styl`) where this mixes.
   ##
   ## An unknown ground ("": a cell nothing was drawn under) is taken as
-  ## #c8c2b5, the darkest of them, so the ink holds on any of them.
+  ## the hover surface (`p.hover`, #d9d6d1 in Light).
   ##
   ## Dark keeps each role's text step on every ground. Every other state is
   ## in the label role. The dot beside the word is a graphical object held
@@ -1156,6 +1189,16 @@ proc pieStylesheet*(): string =
     result.add "\n" & HoveredSessionRowPieSelector & ".ah-pie-" & $role & "\n"
     result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
     result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # A hovered initiative row's pies (its own and its session lines'): the
+  # row's fill is the same hover surface (`hoveredInitiativeRowPieGround`),
+  # over a row that rests on the panel or on the band.
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredInitiativeRowPieGround)
+    let l = light.pieInks(role, light.hoveredInitiativeRowPieGround)
+    for selector in HoveredInitiativeRowPieSelectors:
+      result.add "\n" & selector & ".ah-pie-" & $role & "\n"
+      result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+      result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
   # The Initiatives panel's status marks on the plain panel ground
   # (`markOnPanel`): one custom property per status role, from the role's
   # icon ink, and one for a milestone's other mark (icon-subtle, resolved as

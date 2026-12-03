@@ -1078,6 +1078,8 @@ AH_MARK = 0.5rem
   &:nth-child(even)
     background: by-mode(colors-ui-surface-primary-secondary-hover, colors-ui-surface-base-card)
 
+  // Its pies take this fill's inks under the pointer (the generated pie
+  // inks sheet, `HoveredInitiativeRowPieSelectors`).
   &:hover
     background: colors-ui-surface-primary-secondary-hover
 
@@ -1085,6 +1087,8 @@ AH_MARK = 0.5rem
     outline: 0.0625rem solid colors-ui-border-focus
     outline-offset: -0.0625rem
 
+// An initiative's line: its fold control, its progress pie (`.ah-line-pie`)
+// and its title; its milestones are the pie's words and the row's tooltip.
 .ah-initiative-head
   display: flex
   align-items: center
@@ -1100,13 +1104,6 @@ AH_MARK = 0.5rem
   color: colors-ui-text-primary-body
   white-space: nowrap
   overflow: hidden
-
-.ah-initiative-progress-text
-  flex-shrink: 0
-  font-size: ah-rem(type-ui-size-caption-md)
-  font-variant-numeric: tabular-nums
-  color: colors-ui-text-primary-label
-  white-space: nowrap
 
 // A thin progress bar: the share of milestones completed.
 .ah-initiative-bar
@@ -1220,10 +1217,11 @@ AH_MARK = 0.5rem
 .ah-cc-waiting-state.ah-att-failed
   color: by-mode(colors-ui-text-error-primary, colors-error-800)
 
-// On `surface/primary/secondary-hover` (#c8c2b5: a hovered or selected
-// initiative, a hovered waiting row) amber and green/800 fall under 4.5:1:
-// `needs input` takes amber/900 there and `running` is taken a quarter
-// toward the body text, as the palette takes them; red/800 holds, so
+// On `surface/primary/secondary-hover` (a hovered or selected initiative,
+// a hovered waiting row) `needs input` takes amber/900 and `running` is
+// taken a quarter toward the body text, as the palette took them when that
+// surface was #c8c2b5, where amber and green/800 fell under 4.5:1; on
+// today's #d9d6d1 they hold (4.89 and 4.92:1). red/800 holds on both, so
 // `failed` keeps the rule above.
 .ah-initiative-row:hover .ah-att-needs-input .ah-initiative-session-status,
 .ah-initiative-row-selected .ah-att-needs-input .ah-initiative-session-status,
@@ -1411,25 +1409,20 @@ AH_MARK = 0.5rem
 // An initiative's state mark, in the status roles: warning when a session
 // of it needs input, green while it works, red when a milestone is blocked
 // and nothing works, a hollow ring when its sessions are idle, grey ended.
-.ah-ist-needs-input > .ah-tab-mark,
-.ah-ist-needs-input > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
+.ah-ist-needs-input > .ah-tab-mark
   background: colors-ui-icon-warning-primary
 
-.ah-ist-working > .ah-tab-mark,
-.ah-ist-working > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
+.ah-ist-working > .ah-tab-mark
   background: colors-ui-icon-success-primary
 
-.ah-ist-blocked > .ah-tab-mark,
-.ah-ist-blocked > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
+.ah-ist-blocked > .ah-tab-mark
   background: colors-ui-icon-error-primary
 
-.ah-ist-idle > .ah-tab-mark,
-.ah-ist-idle > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
+.ah-ist-idle > .ah-tab-mark
   background: transparent
   box-shadow: inset 0 0 0 0.09375rem colors-ui-icon-primary-default
 
-.ah-ist-ended > .ah-tab-mark,
-.ah-ist-ended > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
+.ah-ist-ended > .ah-tab-mark
   background: by-mode(colors-ui-icon-primary-subtle, colors-ui-icon-primary-default-hover)
 
 // `n/m` milestones: tabular figures, quieter than the name.
@@ -2185,7 +2178,6 @@ AH_MARK = 0.5rem
   .ah-initiative-session-title
     color: colors-ui-text-primary-body
 
-  .ah-initiative-progress-text,
   .ah-initiative-label,
   .ah-initiative-current-text,
   .ah-initiative-meta-text,
@@ -2687,8 +2679,8 @@ AH_MARK = 0.5rem
     display: inline
 
 // The Initiatives panel's status marks on the plain panel ground -- an odd
-// row that is neither selected nor hovered: its state dot, its milestone
-// legend's marks and its bar's segments (its sessions' lines draw their
+// row that is neither selected nor hovered: its milestone legend's marks
+// and its bar's segments (the initiative and its sessions' lines draw their
 // pies, in the inks of the row's ground). Each takes the
 // palette's `markOnPanel` for its role (`--ah-mark-panel-*`, written into
 // agent_harbor_pie_inks.styl from the palette), as GPUI and the terminal
@@ -2699,12 +2691,10 @@ AH_MARK = 0.5rem
 // selected or hovered row keep the rules above. Planned is not a role: its
 // rule above holds on every ground.
 .agent-harbor-initiatives .ah-initiative-row:nth-child(odd):not(.ah-initiative-row-selected):not(:hover)
-  &.ah-ist-needs-input > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
   .ah-ms-partial .ah-ms-mark,
   .ah-ms-seg.ah-ms-partial
     background: var(--ah-mark-panel-warning)
 
-  &.ah-ist-working > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
   .ah-ms-completed .ah-ms-mark,
   .ah-ms-seg.ah-ms-completed
     background: var(--ah-mark-panel-success)
@@ -2713,7 +2703,6 @@ AH_MARK = 0.5rem
   .ah-ms-seg.ah-ms-in-progress
     background: var(--ah-mark-panel-info)
 
-  &.ah-ist-blocked > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
   .ah-ms-blocked .ah-ms-mark,
   .ah-ms-seg.ah-ms-blocked
     background: var(--ah-mark-panel-error)

@@ -24,13 +24,13 @@
 ##   word on one ground is one ink in both places; the web's rules resolve
 ##   to the same inks on the grounds the web draws them on.
 ## * **The Initiatives panel's status marks hold 3:1 on the plain panel**
-##   (WCAG 2.2 SC 1.4.11): its initiatives' dots, its milestone legend's
-##   marks and its bar's segments take `markOnPanel` on the panel ground and
-##   keep their icon inks on the band and the selected row; a planned mark
-##   and segment are grey/400 in Light on every ground; the web's plain-row
-##   rules and the popup header's rules resolve to the same inks. Its
-##   sessions' lines draw their progress pies (CTF-P1d), each in the ink
-##   `pieInks` resolves for its cell's ground, 3.3:1 or more there.
+##   (WCAG 2.2 SC 1.4.11): its milestone legend's marks and its bar's
+##   segments take `markOnPanel` on the panel ground and keep their icon
+##   inks on the band and the selected row; a planned mark and segment are
+##   grey/400 in Light on every ground; the web's plain-row rules and the
+##   popup header's rules resolve to the same inks. Its initiatives' lines
+##   and its sessions' lines draw their progress pies (CTF-P1d), each in the
+##   ink `pieInks` resolves for its cell's ground, 3.3:1 or more there.
 ## * **The gaze mark**: off draws nothing; tracking and paused draw the eye
 ##   (struck when paused) and the words at the status line's end; the pause
 ##   key (`Ctrl+Alt+Y`, ESC then ^Y as a terminal sends it) and a click
@@ -621,8 +621,9 @@ suite "CTF-P2c: the terminal control center":
     # icon ink (the selected row's gap is tracked on its own); the planned
     # mark is grey/400 on every ground. The bar's planned remainder is the
     # bar's own ground, not a mark: it stays the light border role, so a bar
-    # does not read as full. A session line draws its pie, not a mark
-    # (CTF-P1d; the status words test above holds its ink).
+    # does not read as full. An initiative's line and a session line draw
+    # their pies, not a mark (CTF-P1d; the cover test holds the pies' inks,
+    # the status words test above the session words').
     let grey400 = DesignPrimitiveHex[dpColorsGrey400][dmLight]
     check grey400 == "#727272"
     check ahPalette(dmLight).plannedMark == grey400
@@ -663,11 +664,9 @@ suite "CTF-P2c: the terminal control center":
             if panel.attr("surface") != "agent-harbor-initiatives": continue
             for row in panel.all("initiative"):
               let where = at & " " & row.attr("initiative")
-              let mark = row.first("mark")
-              if not mark.isNil and mark.row < m.rows:
-                m.checkCell(mark.row, mark.col,
-                            p.markOf(parseEnum[InitiativeState](row.attr("state"))),
-                            "initiative", row.attr("state"), where, problems, onPanel, offPanel)
+              for mk in row.all("mark"):
+                if mk.row == row.row:
+                  problems.add "initiative " & where & " still draws a status mark on its line"
               for s in row.all("session"):
                 if s.all("mark").len > 0:
                   problems.add "session " & s.attr("session") & " " & where &
@@ -706,7 +705,7 @@ suite "CTF-P2c: the terminal control center":
     # A check that ran on no mark proves nothing: the fixtures put the roles
     # Light changes on the plain panel, leave marks off it in their icon
     # inks, and draw a planned segment and the legends.
-    for key in ["segment completed", "legend completed", "initiative working"]:
+    for key in ["segment completed", "legend completed"]:
       if key notin onPanel: echo "  never on the panel: ", key
       check key in onPanel
     check offPanel > 0
@@ -855,9 +854,6 @@ suite "CTF-P2c: the terminal control center":
       ## The mark a plain-row selector draws, by the class it names.
       for att in SessionAttention:
         if selector == ".ah-att-" & $att & " .ah-tab-mark": return p.markOf(att)
-      for st in InitiativeState:
-        if selector == "&.ah-ist-" & $st & " > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark":
-          return p.markOf(st)
       for ms in MilestoneStatusClass:
         let cls = case ms
                   of mscInProgress: "in-progress"
@@ -885,11 +881,11 @@ suite "CTF-P2c: the terminal control center":
         check contrastOf(hex, p.panel) >= StatusMarkFloor
         inc checked
     # Every status class the panel draws a mark for has its rule, in both
-    # modes: the initiative dots (needs input, working, blocked), the
-    # legend's and the bar's (completed, in progress, partial, blocked,
-    # other). The session lines draw pies (CTF-P1d), whose inks the generated
-    # pie-ink sheet carries: no plain-row rule names a session's mark.
-    check rules.len == 3 + 2 * 5
+    # modes: the legend's and the bar's (completed, in progress, partial,
+    # blocked, other). The initiatives' lines and the session lines draw pies
+    # (CTF-P1d), whose inks the generated pie-ink sheet carries: no plain-row
+    # rule names an initiative's or a session's mark.
+    check rules.len == 2 * 5
     check checked == 2 * rules.len
     # Planned: the last rule that paints it, the segment (the bar's
     # remainder, `trackPlanned`) and the mark (`plannedMark`) apart.

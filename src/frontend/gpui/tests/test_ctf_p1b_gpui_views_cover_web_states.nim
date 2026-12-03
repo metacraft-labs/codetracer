@@ -26,7 +26,9 @@
 ##     and rows, each row's and initiative node's progress pie (CTF-P1d) on
 ##     the fill drawn under it; the initiative bar's tabs, recording buttons, popup,
 ##     sessions started elsewhere and inbox position; the initiatives' rows,
-##     selection and session lines; the progress panel's milestones by
+##     selection, each initiative's own pie (CTF-P1d: its row's, on the
+##     row's fill, no `n/m · p%` on its line, its milestones in its tooltip)
+##     and session lines; the progress panel's milestones by
 ##     group; the fleet's filters, counts, rows, selection and unfolded
 ##     activity; and the error a failing source reported.
 ##
@@ -51,6 +53,7 @@ import ../agent_harbor/ah_stories
 import ../agent_harbor/ah_suggested_actions
 import ../agent_harbor/[ah_control_center, ah_gaze_mark, ah_process_switcher]
 import ../agent_harbor/ah_session_views
+from ../agent_harbor/ah_initiative_panels import drawInitiativesPanel
 import ../agent_harbor/ah_fleet_panel
 import ../agent_harbor/ah_composer
 import ../agent_harbor/ah_session_activity
@@ -68,7 +71,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, data_source, fixture_source]
 from ../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   activityLineIsError, countsFloor, HiddenSummary, HiddenSeverity, hiddenSessions,
-  hiddenBarTabs, chipTitle, chipPie, groupTooltip
+  hiddenBarTabs, chipTitle, chipPie, groupTooltip, initiativeTooltip
 
 const
   AgentHarborSectionTitle = "CodeTracer/Agent Harbor"
@@ -306,6 +309,13 @@ type LinePieCount = object
   panel, band, selected, popup, headers: int
 
 var linePies: LinePieCount
+
+type InitiativePieCount = object
+  ## The initiatives' own lines that drew their one pie, per row ground
+  ## (alone and in the control center). The suite's floor.
+  panel, band, selected: int
+
+var initiativePies: InitiativePieCount
 
 proc fillPieProblems(e: GpuiElement; pie: ProgressPie; fill: string; p: AhPalette;
                      at: string): seq[string] =
@@ -707,7 +717,34 @@ proc checkInitiatives(view: GpuiElement; vm: InitiativesVM; mode = dmDark): seq[
                 elif index mod 2 == 1: inc linePies.band
                 else: inc linePies.panel
               result.add found
-        result.expect("progress of " & row.id, e.values("progress"), @[row.progressText])
+        # The initiative's own line: one pie, its row's
+        # (`InitiativeRow.pie`), on the same fill; no `n/m · p%` and no old
+        # state mark on it (the row's only marks are its milestone legend's,
+        # one per status it counts); its milestones in the row's tooltip.
+        block:
+          let at = "initiative " & row.id
+          var found: seq[string]
+          if e.all("progress").len > 0: found.add at & " still prints its progress"
+          for t in e.values("title"):
+            if saysShare(t): found.add at & "'s title says a share: " & t
+          var legend = 0
+          for status in MilestoneStatusClass:
+            if row.statusCounts[status] > 0: inc legend
+          if e.all("mark").len != legend:
+            found.add at & " draws " & $e.all("mark").len & " marks, its legend " & $legend
+          found.expect("tooltip at " & at, e.attr("tooltip"), initiativeTooltip(row))
+          if row.pie.known and ($row.pie.done & " of " & $row.pie.total) notin e.attr("tooltip"):
+            found.add at & "'s tooltip does not say its milestones"
+          let own = e.all("initiative-pie")
+          if own.len != 1:
+            found.add at & " draws " & $own.len & " initiative pies, not one"
+          else:
+            found.add fillPieProblems(own[0], row.pie, fill, p, at)
+          if found.len == 0:
+            if row.selected: inc initiativePies.selected
+            elif index mod 2 == 1: inc initiativePies.band
+            else: inc initiativePies.panel
+          result.add found
         # The selected initiative on the selected-row ground every list
         # shares, and no other row on it.
         let ground = e.attr("ground")
@@ -1365,6 +1402,10 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
          " in a popup (", linePies.headers, " popup headers)"
     ck linePies.panel > 0 and linePies.band > 0 and linePies.selected > 0 and
        linePies.popup > 0 and linePies.headers > 0
+    # The initiatives' own lines drew pies on each row ground.
+    echo "  initiative line pies compared: ", initiativePies.panel, " on the panel, ",
+         initiativePies.band, " on the band, ", initiativePies.selected, " on the selected row"
+    ck initiativePies.panel > 0 and initiativePies.band > 0 and initiativePies.selected > 0
     # The session list drew pies on its rows on each ground, on the rail, and
     # on its initiative nodes.
     echo "  session list pies compared: ", listPies.rowPanel, " rows on the panel, ",
@@ -1458,6 +1499,44 @@ suite "CTF-P1b: the comparison can fail":
             inc hovered
         vm.dispose()
       echo "  ", mode, ": hovered rows' pies on the fill drawn under them, least ",
+           formatFloat(least, ffDecimal, 2), ":1"
+      ck held
+    ck hovered > 0
+
+  test "an initiative row under the pointer draws no other fill, and its pies hold the floor on it":
+    # The web fills a hovered initiative row with the hover surface and
+    # gives its pies that fill's inks (`hoveredInitiativeRowPieGround`).
+    # GPUI draws no hover state on a row: the pointer's `hover` reaches
+    # every row and changes nothing the panel draws, so the fill under a
+    # hovered row's pies (its own and its session lines') is the one it
+    # rests on, its `ground` fact, and each pie's ink, read after the hover,
+    # holds the 3.3:1 ink floor (`PieInkFloor`) on it. A host that gains a
+    # hover fill fails here until its pies take that fill's inks.
+    var hovered = 0
+    for mode in Modes:
+      let p = ahPalette(mode)
+      var least = Inf
+      var held = true
+      for fixture in ["populated", "selected"]:
+        gpui_reset_tree()
+        let host = r.createElement("div")
+        let vm = createInitiativesStoryVM(fixture)
+        drawInitiativesPanel(r, host, vm, p, 1440)
+        let before = $snapshotTree(host)
+        for row in host.all("initiative"): fireEvent(row, "hover")
+        ck $snapshotTree(host) == before
+        for row in host.all("initiative"):
+          let fill = row.attr("ground")
+          for d in row.all("pie"):
+            let ratio = contrastRatio(d.attr("pie-wedge"), fill)
+            least = min(least, ratio)
+            if d.attr("pie-ground") != fill or ratio < PieInkFloor:
+              held = false
+              echo "  ", mode, " ", fixture, " initiative ", row.attr("initiative"), ": ",
+                   d.attr("pie-wedge"), " on ", fill, " ", formatFloat(ratio, ffDecimal, 2), ":1"
+            inc hovered
+        vm.dispose()
+      echo "  ", mode, ": hovered initiative rows' pies on the fill drawn under them, least ",
            formatFloat(least, ffDecimal, 2), ":1"
       ck held
     ck hovered > 0
@@ -1694,4 +1773,4 @@ suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
 
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 93
+    check countedAssertions == 101

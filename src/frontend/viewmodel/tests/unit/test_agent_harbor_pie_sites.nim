@@ -34,7 +34,11 @@
 ## the fill drawn under the line (the row's: the panel, the band of every
 ## other row, or the selected row; the popup's: the window's surface), the
 ## status word still drawn, no old mark; the popup's header one pie, its
-## initiative tab's (`StripTab.pie`), on the popup's ground; and the session
+## initiative tab's (`StripTab.pie`), on the popup's ground; each initiative's
+## line of the Initiatives panel one pie, its row's (`InitiativeRow.pie`),
+## after its fold control, on its row's ground, no old mark, no `n/m · p%`
+## on the line and its tooltip saying its milestones; under the pointer a
+## row's pies take the hover fill's inks; and the session
 ## list (the sidebar, the docked panel and the collapsed rail): each row one
 ## pie, its session's, on the fill drawn under it (the panel, or the
 ## selected-row ground for the active row; under the pointer, the hover
@@ -63,6 +67,7 @@ import ../../views/isonim_agent_harbor_initiative_tabs_view
 import ../../views/isonim_agent_harbor_initiatives_view
 import ../../views/isonim_agent_harbor_control_center_view
 import ../../views/isonim_agent_harbor_pie_view
+from ../../views/agent_harbor_words import initiativeTooltip
 import ../../../stories/agent_harbor_control_center_stories
 
 const
@@ -274,6 +279,45 @@ type LineCount = object
 
 var linesCompared: LineCount
 
+type InitiativeLineCount = object
+  ## How many initiatives' own lines drew their one pie, on each of the row
+  ## grounds (alone and in the control center). The suite's floor.
+  panel, band, selected: int
+
+var initiativesCompared: InitiativeLineCount
+
+proc initiativeLineProblems(row: MockNode; want: InitiativeRow; ground: PieGround;
+                            at: string): seq[string] =
+  ## One initiative's line (`.ah-initiative-head`) against its row: no old
+  ## mark and no `n/m · p%` on it; one pie, the row's (`InitiativeRow.pie`),
+  ## in the pie holder after its fold control, on `ground`; its title still
+  ## drawn; the row's tooltip its name and its pie's words, which say its
+  ## milestones (`3 of 19 milestones, 16%`).
+  let heads = row.byClass("ah-initiative-head")
+  if heads.len != 1: return @[at & ": " & $heads.len & " lines, not one"]
+  let head = heads[0]
+  if head.byClass("ah-tab-mark").len > 0:
+    result.add at & ": the line still draws a status mark"
+  if row.byClass("ah-initiative-progress-text").len > 0:
+    result.add at & ": the line still prints its progress"
+  if saysShare(head.textContent):
+    result.add at & ": the line says a count or a share: " & head.textContent.strip
+  let titles = head.byClass("ah-initiative-title")
+  if titles.len != 1 or titles[0].textContent != want.title:
+    result.add at & ": its title is not drawn"
+  let tip = initiativeTooltip(want)
+  if row.attr("title") != tip:
+    result.add at & ": its tooltip is '" & row.attr("title") & "', not '" & tip & "'"
+  if want.pie.known and ($want.pie.done & " of " & $want.pie.total) notin row.attr("title"):
+    result.add at & ": its tooltip does not say its milestones"
+  let hosts = head.children.filterIt(it.hasClass("ah-line-pie"))
+  if hosts.len != 1 or head.children.len < 2 or head.children[1] != hosts[0] or
+     not head.children[0].hasClass("ah-initiative-fold"):
+    return result & @[at & ": no pie holder after the fold control"]
+  result.add pieProblems(hosts[0], want.pie, $ground, at)
+  if head.byClass("ah-pie").len != 1:
+    result.add at & ": " & $head.byClass("ah-pie").len & " pies on the line"
+
 proc lineProblems(line: MockNode; item: SessionItem; ground: PieGround;
                   at: string): seq[string] =
   ## One session line (`.ah-initiative-session`) against its session: one
@@ -293,8 +337,9 @@ proc lineProblems(line: MockNode; item: SessionItem; ground: PieGround;
   result.add pieProblems(line.children[0], item.pie, $ground, at)
 
 proc initiativesPanelProblems(view: MockNode; vm: InitiativesVM; at: string): seq[string] =
-  ## Every drawn initiative's session lines against its sessions: the first
-  ## few (all, expanded; none, folded), each on its row's ground. Written
+  ## Every drawn initiative's own line against its row, and its session
+  ## lines against its sessions: the first few (all, expanded; none,
+  ## folded); each pie on its row's ground. Written
   ## out here, not through the view's own helper: the selected initiative is
   ## on the selected-row ground; every other row (`nth-child(even)`, an odd
   ## index) on the band; the rest on the panel.
@@ -305,6 +350,13 @@ proc initiativesPanelProblems(view: MockNode; vm: InitiativesVM; at: string): se
     return @[at & ": " & $drawn.len & " initiatives drawn, " & $rows.len & " in the viewmodel"]
   for i, row in rows:
     let ground = if row.selected: pgSelectedRow elif i mod 2 == 1: pgBand else: pgPanel
+    let own = initiativeLineProblems(drawn[i], row, ground, at & " " & row.id)
+    if own.len == 0:
+      case ground
+      of pgSelectedRow: inc initiativesCompared.selected
+      of pgBand: inc initiativesCompared.band
+      else: inc initiativesCompared.panel
+    result.add own
     var want: seq[SessionItem]
     if not row.folded:
       let shown = if row.expanded: row.sessions.len
@@ -653,7 +705,7 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
          " in the elsewhere menu (", menusCompared.active, " active)"
     check menusCompared.strip > 0 and menusCompared.bar > 0 and menusCompared.elsewhere > 0
 
-  test "every session line of the Initiatives panel, alone and in the control center":
+  test "every initiative line and session line of the Initiatives panel, alone and in the control center":
     var problems: seq[string]
     var panels, centers = 0
     for story in agentHarborSection().stories:
@@ -679,6 +731,12 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
          linesCompared.headers, " popup headers)"
     check linesCompared.panel > 0 and linesCompared.band > 0 and linesCompared.selected > 0
     check linesCompared.popup > 0 and linesCompared.headers > 0
+    # The initiatives' own lines, on each of the row grounds.
+    echo "  initiative lines compared: ", initiativesCompared.panel, " on the panel, ",
+         initiativesCompared.band, " on the band, ", initiativesCompared.selected,
+         " on the selected row"
+    check initiativesCompared.panel > 0 and initiativesCompared.band > 0 and
+          initiativesCompared.selected > 0
 
   test "every row, rail row and initiative node of every session list story":
     var problems: seq[string]
@@ -792,6 +850,59 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
                         (PopupPieGround, window)]:
         for role in PieRole:
           check inkContrast(p.pieInks(role, g).wedge, fill) >= PieInkFloor
+
+  test "a hovered initiative row's pies take the inks of the hover fill, in each theme":
+    # The fill a hovered initiative row draws is read off the stylesheet the
+    # browser draws (`.ah-initiative-row`'s `&:hover` background); its colour
+    # must be the ground the palette names for a hovered row
+    # (`hoveredInitiativeRowPieGround`), and every role's ink on it holds the
+    # 3.3:1 ink floor (`PieInkFloor`). The committed sheet carries those
+    # inks for the pies of a row resting on the panel and on the band (its
+    # own and its session lines'): the inks a row rests in do not hold the
+    # floor on Light's hover fill. GPUI and the terminal draw no hover fill
+    # under a row; their cover tests hold that.
+    let rowRule = AgentHarborSheet.find("\n.ah-initiative-row\n")
+    check rowRule >= 0
+    const HoverFill = "\n  &:hover\n    background: "
+    let hoverAt = AgentHarborSheet.find(HoverFill, rowRule)
+    let nextRule = AgentHarborSheet.find("\n.", rowRule + 1)
+    check hoverAt > rowRule and hoverAt < nextRule
+    let tokenAt = hoverAt + HoverFill.len
+    let token = AgentHarborSheet[tokenAt ..< AgentHarborSheet.find('\n', tokenAt)]
+    check token == "colors-ui-surface-primary-secondary-hover"
+    let sheet = pieStylesheet()
+    for role in PieRole:
+      var inks: array[DesignMode, string]
+      for mode in DesignMode:
+        let p = ahPalette(mode)
+        let fill = DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+        let g = p.hoveredInitiativeRowPieGround
+        check p.pieGroundColour(g) == fill
+        inks[mode] = p.pieInks(role, g).wedge
+        let ratio = inkContrast(inks[mode], fill)
+        # What a row's resting inks would measure on the fill: the reason
+        # the hovered rules exist.
+        let rest = min(inkContrast(p.pieInks(role, pgPanel).wedge, fill),
+                       inkContrast(p.pieInks(role, pgBand).wedge, fill))
+        echo "  hovered initiative row, ", mode, ", ", role, ": ", inks[mode], " on ", fill,
+             " ", formatFloat(ratio, ffDecimal, 2), ":1 (resting inks ",
+             formatFloat(rest, ffDecimal, 2), ":1)"
+        check ratio >= PieInkFloor
+      for selector in HoveredInitiativeRowPieSelectors:
+        let rule = selector & ".ah-pie-" & $role & "\n" &
+          "  --ah-pie-wedge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n" &
+          "  --ah-pie-edge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n"
+        check rule in sheet
+        check rule in PieInksSheet
+    # The rules name the grounds a row that is not selected rests on, so
+    # they override those grounds' inks only under the pointer; the
+    # selected row keeps its fill and its inks.
+    var rested: seq[string]
+    for sel in HoveredInitiativeRowPieSelectors:
+      check sel.startsWith(".ah-initiative-row:not(.ah-initiative-row-selected):hover ")
+      rested.add sel[sel.rfind(' ') + 1 .. ^1]
+    check rested == @[".ah-pie-on-" & $initiativeLinePieGround(false, 0),
+                      ".ah-pie-on-" & $initiativeLinePieGround(false, 1)]
 
   test "a dropdown item's pie takes the inks of the fill drawn under it, in each theme":
     # Written out here: a dropdown is the window's surface

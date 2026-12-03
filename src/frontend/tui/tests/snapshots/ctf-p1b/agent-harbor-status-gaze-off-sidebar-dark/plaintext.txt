@@ -43,7 +43,7 @@
  invented project noir-space-ship
                  4 initiatives · 11 sessions
            2 need input · 1 in no initiative
- ▾ ● Shield model hardening        2/5 · 40%
+ ▾ ◑ Shield model hardening
      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 2  ● 1
      CURRENT SH-M1: Clamp at zero
      noir-space-ship · manager sh-manager
@@ -52,5 +52,5 @@
       ◌ Clamp the shield at zero…  completed
       ◌ Add a test for an astero…  completed
        +1 more
- ▾ ● Tests on the arm64 and macO…  1/4 · 25%
+ ▾ ◔ Tests on the arm64 and macOS runners
  Noir  UTF-8
