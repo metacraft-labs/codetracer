@@ -64,8 +64,8 @@ use crate::origin_query::{
 use crate::query::ReplayQuery;
 use crate::recreator_session::RecreatorReplaySession;
 use crate::task::{
-    CtOriginChainArguments, Location, OperandSnapshot, OriginBudget, OriginChain, OriginHop, OriginKind, OriginMetrics,
-    Terminator, TerminatorKind,
+    CtOriginChainArguments, Location, LocationWithSourcemap, OperandSnapshot, OriginBudget, OriginChain, OriginHop,
+    OriginKind, OriginMetrics, Terminator, TerminatorKind,
 };
 use origin_classifier::{Classification, Lang as ClassifierLang, PatternSet, parse_assignment};
 
@@ -618,8 +618,11 @@ fn walk_from(
             }
 
             // 3. Inspect the writing PC and decode (path, line).
-            let location = match load_current_location(wp_guard.session, expr_loader) {
-                Ok(loc) => loc,
+            // The writing PC's location: the one the debug info names (the
+            // generated C of a Nim program, whose text the classifier and the
+            // operand reads work on), and the source line it is shown at.
+            let (location, shown) = match load_current_locations(wp_guard.session, expr_loader) {
+                Ok(locations) => locations,
                 Err(_) => {
                     // Optimizer-elided or runtime-injected code:
                     // re-issue reverse-continue (spec §6.3).
@@ -740,7 +743,21 @@ fn walk_from(
                 );
             }
 
+            // A hop moved to the line before the stop (a write the stop lands
+            // after) is shown where its own line is lifted, not the stop's:
+            // one more round trip, only for a write in generated code.
+            let shown = match shown {
+                Some(stop) if candidate_location.line != location.line => {
+                    lift_location(wp_guard.session, &candidate_location).map(|(path, line)| Location {
+                        path,
+                        line,
+                        ..stop
+                    })
+                }
+                other => other,
+            };
             break ValidatedHop::Validated(Box::new(ValidatedHopPayload {
+                shown,
                 location: candidate_location,
                 line_text: candidate_line_text,
                 ast,
@@ -773,6 +790,7 @@ fn walk_from(
             }
             ValidatedHop::Validated(payload) => {
                 let ValidatedHopPayload {
+                    shown,
                     location,
                     line_text,
                     ast,
@@ -816,13 +834,33 @@ fn walk_from(
                 let target_expr = ast.text_at(classification.target).to_string();
                 let rhs_text = ast.text_at(classification.rhs).to_string();
                 let source_variable = classification.source_variable.clone();
+                // Shown at its source line, with that line's text, when the
+                // write was in generated code; the classification above read
+                // the generated line.
+                let (shown_location, shown_text) = match shown {
+                    Some(shown) => {
+                        let (text, origin) = expr_loader.get_source_line_v2(
+                            &std::path::PathBuf::from(&shown.path),
+                            shown.line.max(0) as usize,
+                            meta_dat_sources_root,
+                            shown.source_generation,
+                        );
+                        let text = if origin == SourceOrigin::Unavailable || text.is_empty() {
+                            line_text
+                        } else {
+                            text
+                        };
+                        (shown, text)
+                    }
+                    None => (location.clone(), line_text),
+                };
                 let hop = OriginHop {
                     kind,
                     target_expr,
                     source_expr: rhs_text.clone(),
                     source_variable: source_variable.clone(),
-                    location: location.clone(),
-                    source_text: line_text,
+                    location: shown_location,
+                    source_text: shown_text,
                     step_id: args.step_id,
                     frame_transition: None,
                     operand_snapshots,
@@ -950,6 +988,9 @@ fn rr_per_hop_wall_clock_ms() -> u32 {
 /// `Box` so the enum's variant sizes stay balanced (the AST carries a
 /// tree-sitter tree handle which inflates the inline size).
 struct ValidatedHopPayload {
+    /// Where the hop is shown: the source line the writing PC's generated
+    /// code was lifted to, when it was (`load_current_locations`).
+    shown: Option<Location>,
     location: Location,
     line_text: String,
     ast: origin_classifier::AssignmentAst,
@@ -1056,6 +1097,53 @@ fn load_current_location(
             format!("LoadLocation reply not parseable: {e}"),
         )
     })
+}
+
+/// The current PC's location as the debug info names it, and the source
+/// line it is shown at when that differs: a Nim program's generated C,
+/// lifted through its `.c.map` sourcemaps. One `LoadLocationWithSourcemap`
+/// round trip answers both; a worker without it falls back to `LoadLocation`.
+fn load_current_locations(
+    session: &mut RecreatorReplaySession,
+    expr_loader: &mut ExprLoader,
+) -> Result<(Location, Option<Location>), OriginError> {
+    match session
+        .stable
+        .dispatch_replay_query(ReplayQuery::LoadLocationWithSourcemap)
+    {
+        Ok(raw) => serde_json::from_str::<LocationWithSourcemap>(&raw)
+            .map(split_lifted_location)
+            .map_err(|e| {
+                OriginError::new(
+                    OriginErrorCode::UnsupportedBackend,
+                    format!("LoadLocationWithSourcemap reply not parseable: {e}"),
+                )
+            }),
+        Err(_) => load_current_location(session, expr_loader).map(|loc| (loc, None)),
+    }
+}
+
+/// The source line the worker's sourcemaps lift a generated `location` to,
+/// if any (`ReplayQuery::LiftLocation`).
+fn lift_location(session: &mut RecreatorReplaySession, location: &Location) -> Option<(String, i64)> {
+    let raw = session
+        .stable
+        .dispatch_replay_query(ReplayQuery::LiftLocation {
+            path: location.path.clone(),
+            line: location.line,
+        })
+        .ok()?;
+    serde_json::from_str::<Option<(String, i64)>>(&raw).ok().flatten()
+}
+
+/// `(debug-info location, shown location)` from a sourcemap-lifted reply:
+/// a reply that was lifted carries the generated location as `c_location`.
+fn split_lifted_location(lws: LocationWithSourcemap) -> (Location, Option<Location>) {
+    if lws.c_location.path.is_empty() || lws.c_location.path == lws.location.path {
+        (lws.location, None)
+    } else {
+        (lws.c_location, Some(lws.location))
+    }
 }
 
 /// Read the currently-selected thread id from the worker.
@@ -1246,6 +1334,30 @@ fn build_continuation_token(
 )]
 mod tests {
     use super::*;
+
+    /// A Nim program's write is classified on the generated C the debug info
+    /// names and shown at the Nim line its sourcemap lifts it to; a C
+    /// program's has nothing to lift.
+    #[test]
+    fn a_lifted_location_splits_into_the_generated_and_the_shown_one() {
+        let at = |path: &str, line: i64| Location {
+            path: path.into(),
+            line,
+            ..Location::default()
+        };
+        let (generated, shown) = split_lifted_location(LocationWithSourcemap {
+            location: at("/w/main.nim", 23),
+            c_location: at("/cache/@mmain.nim.c", 901),
+        });
+        assert_eq!((generated.path.as_str(), generated.line), ("/cache/@mmain.nim.c", 901));
+        assert_eq!(shown.map(|l| (l.path, l.line)), Some(("/w/main.nim".to_string(), 23)));
+        let (generated, shown) = split_lifted_location(LocationWithSourcemap {
+            location: at("/w/main.c", 12),
+            c_location: Location::default(),
+        });
+        assert_eq!((generated.path.as_str(), generated.line), ("/w/main.c", 12));
+        assert!(shown.is_none());
+    }
 
     #[test]
     fn rr_default_max_hops_is_below_materialized() {

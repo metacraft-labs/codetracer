@@ -212,3 +212,104 @@ def test_a_native_call_chain_is_a_stack_not_a_call_tree():
     assert not is_stack_only(chain, "python")
     siblings = [CallFact("main", depth=0), CallFact("a", depth=1), CallFact("b", depth=1)]
     assert not is_stack_only(siblings, "c")
+
+
+def test_a_native_nim_frame_is_named_as_the_proc_is_written():
+    # LLDB names a Nim proc by module and parameter types; Rust and C names
+    # have no parameter list and keep their path.
+    from codetracer.digest import display_name
+    assert display_name("main::summarize(seq[string])") == "summarize"
+    assert display_name("system::reportUnhandledError(ref<system::Exception>)") == "reportUnhandledError"
+    assert display_name("main::parse_row::h0123456789abcdef") == "main::parse_row"
+    assert display_name("mean") == "mean"
+
+
+class _RaisedThroughTheRuntime:
+    """A trace stopped where a Nim assertion's exception is raised: the
+    program's frame (``mean`` at main.nim:25) is under the runtime's frames
+    that raise it, as an rr replay of a Nim program shows it."""
+
+    def __init__(self):
+        from types import SimpleNamespace as NS
+        self.NS = NS
+        self.depth = 0  # frames left above `mean`
+        self.ticks = 0
+
+    def _frames(self):
+        NS = self.NS
+        frames = [NS(function_name="main::mean(seq[float])",
+                     location=NS(path="/w/main.nim", line=25)),
+                  NS(function_name="main::summarize(seq[string])",
+                     location=NS(path="/w/main.nim", line=30))]
+        runtime = [NS(function_name="sysFatal", location=NS(path="/lib/system/fatal.nim", line=62)),
+                   NS(function_name="raiseAssert", location=NS(path="/lib/std/assertions.nim", line=40)),
+                   NS(function_name="failedAssertImpl", location=NS(path="/lib/std/assertions.nim", line=45))]
+        return runtime[3 - self.depth:] + frames if self.depth else frames
+
+    def add_breakpoint(self, path, line):
+        return 1
+
+    def remove_breakpoint(self, bp):
+        pass
+
+    def goto_ticks(self, ticks):
+        self.ticks = ticks
+
+    def continue_reverse(self):
+        # The breakpoint on main.nim:25 stops in the runtime the line calls.
+        self.depth = 3
+        self.ticks = 500
+
+    @property
+    def location(self):
+        return self.NS(path="/w/main.nim", line=25)
+
+    def stack_trace(self):
+        return self._frames()
+
+    def reverse_step_out(self):
+        self.depth -= 1
+        self.ticks -= 1
+
+    def locals(self, depth=1, count_budget=200):
+        name = "n" if self.depth == 0 else "message"
+        return [self.NS(name=name, value="0", children=[])]
+
+    def read_source(self, path):
+        return "\n".join(f"line {i}" for i in range(1, 40))
+
+
+def test_a_failure_named_in_the_program_is_reported_at_its_frame_not_the_runtime_s():
+    from codetracer.digest import _collect_failure
+    message = "Error: unhandled exception: main.nim(25, 3) `n > 0` [AssertionDefect]"
+    facts = Facts(language="nim", source_files=["/w/main.nim", "/lib/system/fatal.nim"],
+                  events=[EventFact("stderr", message, ticks=900)], stderr_lines=[message])
+    fl = _collect_failure(_RaisedThroughTheRuntime(), facts)
+    assert (fl.path, fl.line, fl.function) == ("/w/main.nim", 25, "mean")
+    assert fl.locals == [("n", "0")]
+    assert [f[0] for f in fl.stack] == ["mean", "summarize"]
+
+
+def test_the_failure_is_the_write_that_carries_the_error_not_the_traceback_above_it():
+    # Nim writes its traceback to stderr a line at a time, the runtime's
+    # frames last, and then the error line, which names the failing line.
+    from codetracer.digest import failure_signal
+    lines = ["/w/main.nim(30) summarize", "/w/main.nim(25) mean",
+             "/lib/system/fatal.nim(62) sysFatal",
+             "Error: unhandled exception: main.nim(25, 3) `n > 0` [AssertionDefect]"]
+    facts = Facts(language="nim", events=[EventFact("stderr", ln) for ln in lines], stderr_lines=lines)
+    assert failure_signal(facts).text == lines[-1]
+
+
+def test_a_traceback_s_failure_is_placed_in_the_program_before_the_runtime():
+    # A native Nim recording lists the program's sources before the runtime's,
+    # and its traceback names both; the failure is the program's innermost
+    # frame, not the runtime's that raised it.
+    from codetracer.digest import _collect_failure
+    trace = _RaisedThroughTheRuntime()
+    tb = ("Traceback (most recent call last)\n/w/main.nim(30) summarize\n/w/main.nim(25) mean\n"
+          "/lib/system/fatal.nim(62) sysFatal\n")
+    facts = Facts(language="nim", source_files=["/w/main.nim", "/lib/system/fatal.nim"],
+                  events=[EventFact("stderr", tb, ticks=900)], stderr_lines=tb.splitlines())
+    fl = _collect_failure(trace, facts)
+    assert (fl.path, fl.line, fl.function) == ("/w/main.nim", 25, "mean")
