@@ -92,9 +92,14 @@ fn a_planted_build_revision_is_reported_and_said_aloud() {
 #[test]
 fn a_planted_none_reports_no_build_as_a_server_from_before_the_handshake() {
     let (caps, stderr) = initialize(&[("CODETRACER_TEST_FAKE_REPLAY_BUILD_REVISION", "none")]);
-    assert!(caps.get("ctBuildRevision").is_none(), "no build revision is reported: {caps}");
     assert!(
-        stderr.iter().any(|l| l.contains("CODETRACER_TEST_FAKE_REPLAY_BUILD_REVISION")),
+        caps.get("ctBuildRevision").is_none(),
+        "no build revision is reported: {caps}"
+    );
+    assert!(
+        stderr
+            .iter()
+            .any(|l| l.contains("CODETRACER_TEST_FAKE_REPLAY_BUILD_REVISION")),
         "the server says on stderr that the seam is set: {stderr:?}"
     );
 }
