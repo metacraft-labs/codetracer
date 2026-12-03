@@ -1983,7 +1983,8 @@ test_lane_files() {
 				'/test_view_census\.nim$' \
 				'/test_vcs_working_tree\.nim$' \
 				'/test_vcs_content_id\.nim$' \
-				'/test_native_file_tree_operations\.nim$' |
+				'/test_native_file_tree_operations\.nim$' \
+				'/test_agent_harbor_task_link_native\.nim$' |
 			_tlf_reject "${_TLF_VM_UNIT_JS_NOT_SHIPPED[@]}"
 		# The second rejection is a different kind of reason from the first:
 		# those suites compile here, but their subject ships in no `nim js`
@@ -2265,7 +2266,14 @@ test_lane_files() {
 				'/test_project_action_runner\.nim$' \
 				'/test_native_file_tree_operations\.nim$' \
 				'/test_plugin_process_host\.nim$' \
-				'/test_ct_lens_plugins\.nim$'
+				'/test_ct_lens_plugins\.nim$' \
+				'/test_agent_harbor_task_link_native\.nim$'
+		# THIRTEEN entries since the Agent Harbor task link: its native
+		# desktop case drives `host/desktop_native`, whose content-id host
+		# spawns processes through `runquota_process`. Under Emscripten that
+		# module's `pidfd_open` is `syscall(434, …)` with no declaration, so the
+		# suite did not compile (CI job 144073951894). The portable cases stay in
+		# `test_agent_harbor_task_link`, which runs here.
 		# TWELVE entries since the `ct-lens` plugin package: its suite, like
 		# the supervisor's, forks and execs real plugin processes.
 		# ELEVEN entries since Extensibility-Model.md §11: the plugin

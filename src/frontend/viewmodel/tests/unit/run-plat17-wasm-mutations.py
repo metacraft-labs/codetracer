@@ -548,11 +548,12 @@ ARMS = [
         # when the `ct-lens` plugin package appended its suite; before that
         # the pair ended at `test_plugin_process_host` (2026-11-21), then at
         # `test_native_file_tree_operations` (2026-10-26), and before K19 at
-        # `test_project_action_runner`.
-        find=("\t\t\t\t'/test_plugin_process_host\\.nim$' \\\n"
-              "\t\t\t\t'/test_ct_lens_plugins\\.nim$'\n"),
-        replace=("\t\t\t\t'/test_plugin_process_host\\.nim$' \\\n"
-                 "\t\t\t\t'/test_ct_lens_plugins\\.nim$' \\\n"
+        # `test_project_action_runner`. Re-aimed 2026-12-03, when the Agent
+        # Harbor task link's native suite was appended after `test_ct_lens_plugins`.
+        find=("\t\t\t\t'/test_ct_lens_plugins\\.nim$' \\\n"
+              "\t\t\t\t'/test_agent_harbor_task_link_native\\.nim$'\n"),
+        replace=("\t\t\t\t'/test_ct_lens_plugins\\.nim$' \\\n"
+                 "\t\t\t\t'/test_agent_harbor_task_link_native\\.nim$' \\\n"
                  "\t\t\t\t'/test_sync\\.nim$'\n"),
         grader=G_PARITY_ONE,
         killer="(contract 1 — the documented exclusion set)",
