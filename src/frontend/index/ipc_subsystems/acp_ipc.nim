@@ -334,7 +334,7 @@ let handleReadTextFile = functionAsJS(proc(params: JsObject): Future[JsObject] {
 )
 
 let handleWriteTextFile = functionAsJS(proc(params: JsObject): Future[JsObject] {.async.} =
-  let path =
+  let rawPath =
     if jsHasKey(params, cstring"path"):
       params[cstring"path"].to(cstring)
     else:
@@ -344,6 +344,7 @@ let handleWriteTextFile = functionAsJS(proc(params: JsObject): Future[JsObject] 
       params[cstring"content"].to(cstring)
     else:
       cstring""
+  let path = if rawPath.len > 0: resolveFromCwd(rawPath) else: rawPath
 
   if path.len == 0:
     return js{ "error": "missing path" }

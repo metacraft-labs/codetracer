@@ -87,7 +87,7 @@ proc buildDemoMessages(): seq[AgentActivityMessageEntry] =
       diffs: @[
         AgentActivityDiffEntry(
           id: 0,
-          path: "src/settlement.nr",
+          path: "/tmp/ct-scenario-demo/project/src/settlement.nr",
           original: "let rebate = unsafe { preview_tier_rebate(total_fees) };\nlet is_solvent = (remaining_vault as u64) >= min_reserve;",
           modified: "let rebate = unsafe { preview_tier_rebate(total_fees) };\nassert(rebate <= total_fees);\nremaining_vault.assert_max_bit_size::<64>();\nlet is_solvent = (remaining_vault as u64) >= min_reserve;",
         )
@@ -111,14 +111,12 @@ proc mountAgentSyncDemo() =
       r, activeVm, 0, "", callbacks)
     r.appendChild(host, panel)
 
-    # Expand the thought block & tool history by default for visual inspection
-    # so all 4 debugger tool pills are immediately visible alongside the diff card.
+    # Expand the thought block for visual inspection; debugger tool-call
+    # history (.agent-tc-history) MUST already default to expanded without any
+    # manual class toggle (Polish A).
     let thoughtWrapper = jsQuery(cstring".agent-thought-wrapper")
     if not thoughtWrapper.isNil:
       jsRemoveClass(thoughtWrapper, cstring"agent-thought-collapsed")
-    let tcHistory = jsQuery(cstring".agent-tc-history")
-    if not tcHistory.isNil:
-      jsAddClass(tcHistory, cstring"agent-tc-history-expanded")
 
   # Expose deterministic test hooks on window for Playwright assertions.
   let runSyncScenario = proc(delayMs: int): JsObject =
@@ -165,12 +163,22 @@ proc mountAgentSyncDemo() =
     for s in acceptedLog: accJs.add(cstring(s))
     var discJs = newSeq[cstring]()
     for s in discardedLog: discJs.add(cstring(s))
+    let tcHistEl = jsQuery(cstring".agent-tc-history")
+    var historyExpanded = false
+    if not tcHistEl.isNil:
+      {.emit: "`historyExpanded` = `tcHistEl`.classList.contains('agent-tc-history-expanded');".}
+    let diffPathEl = jsQuery(cstring".agent-diff-file-path")
+    var diffDisplayPath = cstring""
+    if not diffPathEl.isNil:
+      {.emit: "`diffDisplayPath` = `diffPathEl`.textContent || '';".}
     js{
       syncLog: syncJs,
       pulsedLines: pulsedLines,
       acceptedLog: accJs,
       discardedLog: discJs,
-      diffStatus: cstring($activeVm.diffResolution("agent-1"))
+      diffStatus: cstring($activeVm.diffResolution("agent-1")),
+      historyExpanded: historyExpanded,
+      diffDisplayPath: diffDisplayPath
     }
 
   let resetDiff = proc() =

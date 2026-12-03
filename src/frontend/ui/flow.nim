@@ -4136,27 +4136,10 @@ proc adoptWindows*(self: FlowComponent, windows: seq[FlowLayoutWindow]): bool =
         # should be always path:name
         cstring(source.highLevelPath & ":" & source.functionName)
 
-    # Accept the update if EITHER:
-    #
-    #   * the editor name matches the update's resolved location
-    #     (the historic equality check), OR
-    #   * the FlowComponent was created for a location whose
-    #     ``highLevelPath`` matches the editor name (i.e. this is the
-    #     response for a request the editor itself originated).
-    #
-    # The second branch is required for Noir traces (and any backend
-    # that rewrites ``location.high_level_path`` via
-    # ``find_function_location``) where a call into ``iterate_asteroids``
-    # in ``shield.nr`` is resolved by the backend to the enclosing
-    # function in ``main.nr``.  Without this relaxation the
-    # ``ct/updated-flow`` event for a shield.nr load is dropped here
-    # and ``.flow-multiline-value-container`` never renders.
-    # See /tmp/isonim-migration.txt §1.64 (noir-space-ship §5.8).
-    let locationMatchesRequest =
-      not self.location.toJs.isNil and
-      $self.location.highLevelPath == $self.editorUI.name
-    if self.editorUI.name != updateLocationName and
-        not locationMatchesRequest:
+    # Reject updates whose resolved location does not match this editor so a
+    # second open editor tab never adopts flow data belonging to another file
+    # and overlays foreign inline values across tabs.
+    if self.editorUI.name != updateLocationName:
       cdebug "flow: editor name not equal to update location name: stopping"
       return false
 
@@ -4683,7 +4666,11 @@ proc redrawFlow*(self: FlowComponent) =
   if not self.flowIsLive:
     return
 
-  self.clear()
+  for tip in self.tippyElement:
+    tip.destroy()
+  self.tippyElement = nil
+  if not self.flow.isNil:
+    self.resetFlow()
   self.recalculateAndRedrawFlow()
 
   for _, zone in self.flowLoops:

@@ -399,10 +399,10 @@ proc legacyRoleToVm(role: AgentMessageRole): AgentActivityMessageRole =
   of AgentMessageAgent: aamrAgent
   of AgentMessageUser: aamrUser
 
-proc legacyDiffToVm(diff: DiffPreview): AgentActivityDiffEntry =
+proc legacyDiffToVm(diff: DiffPreview; workspaceRoot: string = ""): AgentActivityDiffEntry =
   AgentActivityDiffEntry(
     id: diff.id,
-    path: safeStr(diff.path),
+    path: formatDiffDisplayPath(safeStr(diff.path), workspaceRoot),
     original: safeStr(diff.original),
     modified: safeStr(diff.modified),
   )
@@ -423,10 +423,11 @@ proc legacySegmentToVm(seg: AgentSegment): AgentActivitySegment =
     toolStatus: safeStr(seg.toolStatus),
   )
 
-proc legacyMessageToVm(message: AgentMessage): AgentActivityMessageEntry =
+proc legacyMessageToVm(message: AgentMessage;
+                       workspaceRoot: string = ""): AgentActivityMessageEntry =
   var diffs: seq[AgentActivityDiffEntry] = @[]
   for diff in message.sessionDiffs:
-    diffs.add(legacyDiffToVm(diff))
+    diffs.add(legacyDiffToVm(diff, workspaceRoot))
   var toolCalls: seq[AgentActivityToolCallEntry] = @[]
   for tc in message.toolCalls:
     toolCalls.add(legacyToolCallToVm(tc))
@@ -453,10 +454,14 @@ proc legacyMessageToVm(message: AgentMessage): AgentActivityMessageEntry =
 proc currentMessagesToVm(self: AgentActivityComponent):
     seq[AgentActivityMessageEntry] =
   let sessionKey = self.currentSessionKey()
+  let workspaceRoot =
+    if self.workspaceDir.len > 0: safeStr(self.workspaceDir)
+    elif not self.data.isNil: safeStr(gitWorkingDirectory(self.data))
+    else: ""
   if self.sessionMessageIds.hasKey(sessionKey):
     for message in self.sessionMessageIds[sessionKey]:
       if not message.isNil:
-        result.add(legacyMessageToVm(message))
+        result.add(legacyMessageToVm(message, workspaceRoot))
 
 proc currentTerminalsToVm(self: AgentActivityComponent):
     seq[AgentActivityTerminalEntry] =

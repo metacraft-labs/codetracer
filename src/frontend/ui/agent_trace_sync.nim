@@ -345,6 +345,38 @@ proc dispatchAgentDebuggerCommand*(cmd: AgentDebuggerCommand;
     runAction()
   true
 
+proc normalizeTracepointExpression*(rawExpr: string): string =
+  ## Normalize an agent-supplied tracepoint expression (e.g.
+  ## `"i, note.amount, remaining_vault, remaining_vault as u64"`) into valid
+  ## CodeTracer tracepoint DSL (`"log(i, note, remaining_vault)"`). Expressions
+  ## that already start with `log(` or `if ` are kept verbatim.
+  var tpExpr = rawExpr.strip()
+  if tpExpr.len == 0:
+    return ""
+  let tpLower = tpExpr.toLowerAscii()
+  if not tpLower.startsWith("log(") and not tpLower.startsWith("if "):
+    var parts: seq[string] = @[]
+    for rawPart in splitTopLevelArgs(tpExpr):
+      var item = rawPart.strip()
+      let asIdx = item.toLowerAscii().rfind(" as ")
+      if asIdx > 0:
+        item = item[0 ..< asIdx].strip()
+      let dotIdx = item.find('.')
+      if dotIdx > 0 and dotIdx == item.rfind('.'):
+        item = item[0 ..< dotIdx].strip()
+      if item.len > 0 and item notin parts:
+        parts.add(item)
+    if parts.len > 0:
+      tpExpr = "log(" & parts.join(", ") & ")"
+  tpExpr
+
+proc shouldQueryOriginChain*(cmd: AgentDebuggerCommand): bool =
+  ## Query `CtOriginChain` only when no explicit target line was supplied
+  ## (`cmd.line <= 0`). When `cmd.line > 0`, reveal and pulse that line directly
+  ## without firing an extra origin-chain query whose async response could
+  ## steal focus.
+  cmd.line <= 0 and cmd.variable.len > 0
+
 proc pathsMatchSuffix*(candidate, target: string): bool =
   ## Compare a workspace/editor path `candidate` against a relative or full
   ## `target` path (normalizing path separators).
@@ -509,7 +541,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       return false
     ensureOriginPulseListener()
     var acted = false
-    if cmd.variable.len > 0 and not data.dapApi.isNil:
+    if shouldQueryOriginChain(cmd) and not data.dapApi.isNil:
       pendingOriginPulse = true
       let args = js{
         variableName: cstring(cmd.variable),
@@ -549,12 +581,13 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     if traceComp.isNil:
       return false
     if cmd.expression.len > 0:
-      traceComp.source = cstring(cmd.expression)
-      traceComp.tracepoint.expression = cstring(cmd.expression)
+      let tpExpr = normalizeTracepointExpression(cmd.expression)
+      traceComp.source = cstring(tpExpr)
+      traceComp.tracepoint.expression = cstring(tpExpr)
       traceComp.isChanged = true
       traceComp.forceReload = true
       if not traceComp.monacoEditor.isNil:
-        setTraceEditorValue(traceComp.monacoEditor, cstring(cmd.expression))
+        setTraceEditorValue(traceComp.monacoEditor, cstring(tpExpr))
     runTracepoints(data)
     true
 
@@ -643,6 +676,14 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
   proc executeDesktopReRecordTrace*(cmd: AgentDebuggerCommand): bool =
     if not hasActiveDesktopTrace():
       return false
+    # Clear pre-refactor tracepoints so removed variable names do not spam EVENT LOG after re-record.
+    if not data.ui.isNil:
+      for _, ed in data.ui.editors:
+        if ed.isNil: continue
+        for _, tc in ed.traces:
+          if not tc.isNil:
+            try: tc.closeTrace()
+            except CatchableError: discard
     reRecordCurrent(data, projectOnly = cmd.projectOnly)
     true
 

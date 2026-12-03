@@ -2175,7 +2175,8 @@ proc refreshTraceViewZoneDom*(self: TraceComponent) =
   ## Destructive by design — only call it when there is nothing live to
   ## preserve (`traceResultsDomMounted() == false`); `editorAfterRedraw`
   ## dispatches on `traceRedrawAction` to make that choice (#566).
-  if self.viewZone.isNil:
+  if self.viewZone.isNil or self.viewZone.domNode.isNil or
+      not self.viewZone.domNode.isConnected.to(bool):
     return
   # The old DataTables instance is about to lose its table element; tear it
   # down first so `renderTableResults` will build a new one afterwards.

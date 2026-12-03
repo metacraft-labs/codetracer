@@ -33,11 +33,37 @@ import ../keymap/scope_path   # the prompt's scope element
 export signals, computation, components, agent_activity_text
 
 var expandedToolRowIds = initHashSet[string]()
+var toggledToolHistoryIds = initHashSet[string]()
 
 proc isToolRowExpanded(rowId: string): bool =
   ## Whether the user expanded the tool-call row `rowId`. Not generic, so the
   ## set's `contains` binds here rather than where a panel is instantiated.
   rowId in expandedToolRowIds
+
+proc hasDebuggerSyncTool*(tools: openArray[AgentActivitySegment]): bool {.noSideEffect.} =
+  ## Whether any tool call in `tools` is one of CodeTracer's synchronized
+  ## debugger tools (`jump_to_value_origin`, `add_tracepoint`,
+  ## `step_to_tracepoint_row`, `step_to_event`, `re_record_trace`).
+  for tc in tools:
+    if isDebuggerSyncToolName(tc.toolName):
+      return true
+  false
+
+proc isToolHistoryExpanded*(historyId: string;
+                            tools: openArray[AgentActivitySegment]): bool =
+  ## Tool-call groups containing debugger sync pills default to expanded so
+  ## earlier debugger calls (e.g. `add_tracepoint`) stay visible alongside
+  ## subsequent calls (`step_to_tracepoint_row`) in the same turn. Regular tool
+  ## groups remain collapsed behind the "N tools used" toggle by default.
+  let defaultExpanded = hasDebuggerSyncTool(tools)
+  if historyId in toggledToolHistoryIds:
+    not defaultExpanded
+  else:
+    defaultExpanded
+
+proc resetToolHistoryToggleState*() =
+  ## Clear user toggle overrides (primarily for deterministic unit/DOM tests).
+  toggledToolHistoryIds.clear()
 
 const AgentActivityContainerClass* = "component-container agent-ha-container"
 const AgentActivityConversationClass* = "agent-com"
@@ -520,12 +546,14 @@ proc imageLightboxHandler(src: string): proc() =
 proc toolHistoryToggleHandler(historyId: string): proc() =
   ## Expands or collapses THIS tool-call group's history.
   result = proc() =
+    if historyId in toggledToolHistoryIds:
+      toggledToolHistoryIds.excl(historyId)
+    else:
+      toggledToolHistoryIds.incl(historyId)
     when defined(js):
       let histEl = jsQuerySelector(cstring("#" & historyId))
       if not histEl.isNil:
         classListToggle(histEl, "agent-tc-history-expanded")
-    else:
-      discard historyId
 
 proc openFileDiffHandler(callbacks: AgentActivityCallbacks;
                          target: string): proc() =
@@ -781,9 +809,13 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                 # Tool-call group: expandable history + always-visible current
                 let grpHistId = "tool-history-" & message.id & "-" & $grpIdx
                 let grpTools = grp.tools
+                let histExpanded = isToolHistoryExpanded(grpHistId, grpTools)
+                let histClass =
+                  if histExpanded: "agent-tc-history agent-tc-history-expanded"
+                  else: "agent-tc-history"
                 tdiv(class = "agent-tc-section"):
                   if grpTools.len > 1:
-                    tdiv(class = "agent-tc-history", id = grpHistId):
+                    tdiv(class = histClass, id = grpHistId):
                       for i in 0 ..< grpTools.len - 1:
                         let tc = grpTools[i]
                         let pill = parseToolCallPill(tc.toolName)
@@ -969,9 +1001,10 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
               let diff = diffValue
               let (added, removed) = computeDiffStats(diff.original, diff.modified)
               let singleTarget = "file:" & msgId & ":" & $diff.id
+              let displayPath = formatDiffDisplayPath(diff.path)
               tdiv(class = "agent-diff-file-row", role = "button", tabindex = "0",
                    onclick = openFileDiffHandler(callbacks, singleTarget)):
-                span(class = "agent-diff-file-path"): text diff.path
+                span(class = "agent-diff-file-path", title = diff.path): text displayPath
                 span(class = "agent-diff-stat-added"): text "+" & $added
                 span(class = "agent-diff-stat-removed"): text "-" & $removed
                 span(class = "agent-diff-open-icon")

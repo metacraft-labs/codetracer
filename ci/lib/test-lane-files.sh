@@ -1322,6 +1322,11 @@ test_lane_files() {
 		# core UI fixes (VARIABLES/FILES loading, origin badge tooltip,
 		# Low Level Code tooltips, Call Trace flex pixel overflow).
 		echo src/frontend/tests/fdr1_core_ui_dom_test.nim
+		# `flow_redraw_and_location_dom_test.nim`: JS-DOM regressions for
+		# FlowComponent.redrawFlow preserving liveness/flow, adoptWindows
+		# rejecting mismatched updateLocationName, disconnected trace viewZone
+		# refresh guard, and nil-safe hide/showDomElement.
+		echo src/frontend/tests/flow_redraw_and_location_dom_test.nim
 		# `row_links_dom_test.nim`: with a host's link builder (Shared-DOM-
 		# Front-Ends D10), a plain click on a shared row's link is the row's
 		# click and does not navigate; a modified click is the browser's.

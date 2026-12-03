@@ -54,6 +54,38 @@ proc toolStatusLabel*(status: string): string {.noSideEffect.} =
   of atsDone: "Completed"
   of atsFailed: "Failed"
 
+proc formatDiffDisplayPath*(path: string; workspaceRoot: string = ""): string {.noSideEffect.} =
+  ## Format a file path for `.agent-diff-file-path` as a workspace-relative
+  ## path (e.g. `src/settlement.nr` instead of
+  ## `/tmp/ct-scenario-.../project/src/settlement.nr`). Already-relative paths
+  ## and short synthetic paths like `/repo/a.nim` are preserved verbatim when
+  ## no workspace root matches.
+  let normPath = path.replace('\\', '/').strip()
+  if normPath.len == 0:
+    return ""
+  if workspaceRoot.len > 0:
+    var normRoot = workspaceRoot.replace('\\', '/').strip()
+    while normRoot.len > 1 and normRoot.endsWith("/"):
+      normRoot.setLen(normRoot.len - 1)
+    if normRoot.len > 0 and normPath.startsWith(normRoot & "/"):
+      return normPath[normRoot.len + 1 .. ^1]
+  if not normPath.startsWith("/") and
+     not (normPath.len >= 3 and normPath[1] == ':' and normPath[2] == '/'):
+    return normPath
+  const projectMarkers = [
+    "/src/", "/tests/", "/test/", "/lib/", "/crates/", "/packages/",
+    "/app/", "/include/", "/cmd/", "/pkg/", "/scripts/", "/demos/"
+  ]
+  for marker in projectMarkers:
+    let idx = normPath.rfind(marker)
+    if idx >= 0:
+      return normPath[idx + 1 .. ^1]
+  if normPath.startsWith("/tmp/") or normPath.startsWith("/var/folders/"):
+    let projIdx = normPath.rfind("/project/")
+    if projIdx >= 0 and projIdx + 9 < normPath.len:
+      return normPath[projIdx + 9 .. ^1]
+  normPath
+
 # ---------------------------------------------------------------------------
 # AA-2 — a `ct test` run's card
 # ---------------------------------------------------------------------------

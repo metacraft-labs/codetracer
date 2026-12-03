@@ -176,6 +176,36 @@ suite "GAP-2: agent_trace_sync parsing and dispatching":
       parseAgentDebuggerCommand("jump_to_value_origin", """{"variable":"x"}"""), hooks)
     check scheduledFns.len == prevCount
 
+  test "normalizeTracepointExpression wraps bare expressions in log(...) and strips casts/fields":
+    check normalizeTracepointExpression(
+      "i, note.amount, remaining_vault, remaining_vault as u64") ==
+      "log(i, note, remaining_vault)"
+    check normalizeTracepointExpression("remaining_vault as u64") ==
+      "log(remaining_vault)"
+    check normalizeTracepointExpression("note.amount, note.sender") ==
+      "log(note)"
+    check normalizeTracepointExpression("log(i, remaining_vault)") ==
+      "log(i, remaining_vault)"
+    check normalizeTracepointExpression("if i == 2: log(remaining_vault)") ==
+      "if i == 2: log(remaining_vault)"
+    check normalizeTracepointExpression("   ") == ""
+
+  test "shouldQueryOriginChain skips CtOriginChain when cmd.line > 0":
+    let withLine = parseAgentDebuggerCommand(
+      "🔍 jump_to_value_origin(\"can_settle_insolvent\")",
+      """{"variable":"can_settle_insolvent","path":"src/settlement.nr","line":40}""")
+    check withLine.line == 40
+    check not shouldQueryOriginChain(withLine)
+
+    let withoutLine = parseAgentDebuggerCommand(
+      "🔍 jump_to_value_origin(\"can_settle_insolvent\")",
+      """{"variable":"can_settle_insolvent"}""")
+    check withoutLine.line == 0
+    check shouldQueryOriginChain(withoutLine)
+
+    let emptyVar = parseAgentDebuggerCommand("jump_to_value_origin", "{}")
+    check not shouldQueryOriginChain(emptyVar)
+
 suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
   test "parseToolCallPill splits debugger tool name, args summary, and status":
     let p1 = parseToolCallPill("🔍 jump_to_value_origin(\"can_settle_insolvent\")")
@@ -310,3 +340,100 @@ suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
       vm.resetMessageDiffs("msg-1")
       check vm.diffResolution("msg-1") == adrPending
       check findNodesByClass(root, "agent-diff-accept-btn").len == 1
+
+  test "debugger tool groups default expanded while regular tool groups stay collapsed":
+    resetToolHistoryToggleState()
+    defer: resetToolHistoryToggleState()
+    createRoot proc(dispose: proc()) =
+      defer: dispose()
+      let vm = createAgentActivityVM(nil)
+      let r = MockRenderer()
+      vm.setMessages(@[
+        AgentActivityMessageEntry(
+          id: "msg-dbg",
+          role: aamrAgent,
+          isLoading: true,
+          content: "",
+          segments: @[
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "dbg-1",
+              toolName: "📍 add_tracepoint(settlement.nr:21, \"i, remaining_vault\")",
+              toolStatus: "completed"),
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "dbg-2",
+              toolName: "⏪ step_to_tracepoint_row(2)",
+              toolStatus: "completed"),
+          ],
+        ),
+        AgentActivityMessageEntry(
+          id: "msg-reg",
+          role: aamrAgent,
+          isLoading: true,
+          content: "",
+          segments: @[
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "reg-1",
+              toolName: "read_file(src/settlement.nr)",
+              toolStatus: "completed"),
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "reg-2",
+              toolName: "grep(check_solvency)",
+              toolStatus: "completed"),
+          ],
+        ),
+      ])
+
+      let root = renderAgentActivityPanel[MockRenderer, MockNode](r, vm, 0, "", AgentActivityCallbacks())
+      let histories = findNodesByClass(root, "agent-tc-history")
+      check histories.len == 2
+      check "agent-tc-history-expanded" in histories[0].attributes.getOrDefault("class", "")
+      check "agent-tc-history-expanded" notin histories[1].attributes.getOrDefault("class", "")
+
+      # Clicking toggle on the debugger group records a user override to collapse it.
+      let toggles = findNodesByClass(root, "agent-tc-toggle")
+      check toggles.len == 2
+      toggles[0].fireEvent("click")
+      check not isToolHistoryExpanded("tool-history-msg-dbg-0", vm.messages.val[0].segments)
+      toggles[1].fireEvent("click")
+      check isToolHistoryExpanded("tool-history-msg-reg-0", vm.messages.val[1].segments)
+
+  test "formatDiffDisplayPath and .agent-diff-file-path show workspace-relative paths":
+    check formatDiffDisplayPath("/tmp/ct-scenario-1234/project/src/settlement.nr") ==
+      "src/settlement.nr"
+    check formatDiffDisplayPath("/tmp/ct-scenario-1234/project/Nargo.toml") ==
+      "Nargo.toml"
+    check formatDiffDisplayPath("/custom/ws/Nargo.toml", "/custom/ws") ==
+      "Nargo.toml"
+    check formatDiffDisplayPath("src/settlement.nr") == "src/settlement.nr"
+    check formatDiffDisplayPath("/repo/a.nim") == "/repo/a.nim"
+
+    createRoot proc(dispose: proc()) =
+      defer: dispose()
+      let vm = createAgentActivityVM(nil)
+      let r = MockRenderer()
+      let absPath = "/tmp/ct-scenario-999/project/src/settlement.nr"
+      vm.setMessages(@[
+        AgentActivityMessageEntry(
+          id: "msg-rel",
+          role: aamrAgent,
+          isLoading: false,
+          content: "Fixed solvency check.",
+          diffs: @[
+            AgentActivityDiffEntry(
+              id: 0,
+              path: absPath,
+              original: "let ok = true;",
+              modified: "let ok = false;",
+            )
+          ]
+        )
+      ])
+      let root = renderAgentActivityPanel[MockRenderer, MockNode](r, vm, 0, "", AgentActivityCallbacks())
+      let pathNodes = findNodesByClass(root, "agent-diff-file-path")
+      check pathNodes.len == 1
+      check collectText(pathNodes[0]) == "src/settlement.nr"
+      check pathNodes[0].attributes.getOrDefault("title", "") == absPath
