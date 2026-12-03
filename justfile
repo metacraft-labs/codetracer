@@ -6597,9 +6597,7 @@ plat61-capture-electron *args:
 # written to `src/tests/visual/answers/plat50-desktop.electron.json`.
 [positional-arguments]
 plat50-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat50-capture-electron.sh "$@"
+  bash scripts/plat50-capture-electron.sh "$@"
 
 # The desktop's Terminal Output pane as the terminal's and GPUI's are measured
 # against it: its lines and their computed styles, a click on a fragment, its
