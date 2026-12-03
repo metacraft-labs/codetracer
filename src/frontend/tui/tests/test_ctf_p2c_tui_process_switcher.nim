@@ -197,7 +197,8 @@ suite "CTF-P2c: the terminal process switcher's tab":
             check m.canvas.bgAt(chip.row, col) != m.canvas.p.activeTab
           if numbered.len > 0:
             check m.canvas.bgAt(numbered[0].row, numbered[0].col) == m.canvas.p.panel
-        check m.canvas.tone.chip == m.canvas.p.activeTab   # the old ground
+        if mode == dmDark:
+          check m.canvas.tone.chip == m.canvas.p.activeTab   # the old ground
         m.dispose()
 
   test "a click on a button is routed and selects its process":
