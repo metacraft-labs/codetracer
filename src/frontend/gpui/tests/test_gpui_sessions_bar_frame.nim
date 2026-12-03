@@ -213,7 +213,7 @@ proc checkFrame(fixture, size: string; w, h: int; mode: DesignMode) =
     ck boxes[i].inside(top)
   # The status line's words, as the web's status line lays them out: the
   # readouts with the separator between them, the cursor position (empty,
-  # no room) and the operation status's box, each a gap (0.6em, 9.6px,
+  # no room) and the operation status's box, each a gap (0.55em, 8.8px,
   # placed at whole pixels) after the one before.
   let words = boxes.withFact("sb-word")
   var kinds: seq[string]
@@ -226,7 +226,7 @@ proc checkFrame(fixture, size: string; w, h: int; mode: DesignMode) =
     ck b.y == status.y and b.h == status.h
     if k > 0:
       let gap = b.x - wordsEnd
-      ck gap >= 9 and gap <= 10
+      ck gap >= 8 and gap <= 9
     wordsEnd = b.x + b.w
   if words.len == 5:
     ck boxes[words[0]].x >= 9 and boxes[words[0]].x <= 10

@@ -93,8 +93,12 @@ const
   StatusWordsStartPx = 9.6
     ## Where the status line's words start: `#file-info-status`'s
     ## `margin-left: 0.6em`, at the status bar's 16px.
-  StatusWordGapPx = 9.6
-    ## Between two parts of the words: `#file-info-status`'s `gap: 0.6em`.
+  StatusWordGapPx = 8.8
+    ## Between two parts of the words: `#file-info-status`'s `gap: 0.55em`.
+  StatusRightPadPx = 10
+    ## The status line's right padding after the bar's line: the right-hand
+    ## readouts' box (`.status-right`, `padding-right: 0.625rem`), which
+    ## keeps its padding when it holds nothing.
   StatusSeparatorPx = 1.0
     ## The bar between two readouts (`.separate-bar`), a hairline.
   StatusOperationPx = 200.0
@@ -223,8 +227,8 @@ proc statusWordsEnd*(): int =
 proc lineSpan(setting: SessionsBarSetting; widthPx: int): tuple[x, w: int] =
   ## Where the bar's line runs along its bar: at the top, from the omnibox's
   ## end (and the bar's gap after it) to the window buttons' reserve; at the
-  ## bottom, from the status line's words to the bar's right padding, the
-  ## room `statusBarBarArea` leaves.
+  ## bottom, from the status line's words to the status line's right padding
+  ## (`StatusRightPadPx`), the room `statusBarBarArea` leaves.
   case setting.placement
   of sbpTop:
     let lay = topBarLayoutOf(widthPx)
@@ -234,7 +238,7 @@ proc lineSpan(setting: SessionsBarSetting; widthPx: int): tuple[x, w: int] =
     (x, max(0, x1 - x))
   of sbpBottom:
     let x = statusWordsEnd()
-    (x, statusBarBarArea(widthPx - InsetPx, x, 0, 0, 0, 0))
+    (x, statusBarBarArea(widthPx - StatusRightPadPx, x, 0, 0, 0, 0))
   of sbpPanel: (0, 0)
 
 proc sessionsBarFrameGeometry*(setting: SessionsBarSetting; rows, widthPx,
