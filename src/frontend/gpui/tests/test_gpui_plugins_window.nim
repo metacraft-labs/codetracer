@@ -47,7 +47,8 @@
 ##     function the debugger is in and its status item reaches the footer; F7
 ##     goes to the watch plugin once a step changed one value, and watches it;
 ##     Shift+F7's mode is named on the footer, a digit jumps through the
-##     calltrace (the next step starts inside the call), the jump pane says
+##     calltrace and the window draws the jumped stop at once (the next
+##     step starts inside the call), the jump pane says
 ##     where, and three Escapes take the keyboard back from the mode.
 
 import std/[json, os, strutils, unittest]
@@ -57,7 +58,7 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
-const ExpectedAssertions = 94
+const ExpectedAssertions = 95
 
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 let recordPath = repo / "src/tests/visual/gpui-plugins-window.json"
@@ -206,11 +207,10 @@ suite "GPUI: installed plugins in a real window":
     ck w["digitRouted"].getStr == "plugin key 2"
     ck w["modeClosedFooter"].getStr.len > 0
     ck ("jumped to " & picked & " ") in w["jumpedPane"].getStr
-    # The jump moved the session: the next step starts inside the call it
-    # jumped to, far past the module's first steps, and the history pane
-    # then names that call's function. (Whether the window draws the jumped
-    # stop at once, `historyAtOnce`, is recorded, not asserted: a relayed
-    # jump is shown at the next stop, the terminal's open issue.)
+    # The window draws the jumped stop at once, without a step: the history
+    # pane names the call's function. And the jump moved the session: the
+    # next step starts inside that call, past the module's first steps.
+    ck ("History of " & picked & " ") in w["historyAtOnce"].getStr
     ck tickOf(w["tickBeforeJump"].getStr) > 0
     ck tickOf(w["tickAfterJump"].getStr) > tickOf(w["tickBeforeJump"].getStr) + 1
     ck "History of " in w["historyAfterStep"].getStr

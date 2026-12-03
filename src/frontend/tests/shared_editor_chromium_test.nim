@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 255
+  ExpectedChecks = 261
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1391,6 +1391,52 @@ proc caseTokenizeAndLanguageAsMonaco() {.async.} =
   unstubMonacoLanguages()
   endCase("Monaco's tokenizer and language id answer from the shared editor")
 
+
+proc pressAt(x, y: float; button: int): JsObject {.importjs: """((x, y, button) => {
+    const e = document.elementFromPoint(x, y);
+    if (e) e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true,
+      clientX: x, clientY: y, button }));
+    return e;
+  })(#, #, #)""".}
+proc closestOf(e: JsObject; sel: cstring): JsObject {.importjs: "(#.closest(#))".}
+proc pressRecorder(box: JsObject): JsObject {.importjs: """((box) => (e) => {
+    box.presses.push({ type: e.target.type, hasPosition: e.target.position != null });
+  })(#)""".}
+
+proc caseFindWidgetAsMonaco() {.async.} =
+  beginCase()
+  # Monaco's find widget sits in the editor's top right corner, two vertical
+  # scrollbars' width in from the right edge, 419 px wide, and never
+  # closer than 15 px to the editor's left edge. A press anywhere on it,
+  # its left edge included, is the widget's: the editor's mouse-down
+  # listeners see an overlay widget (target type 12) with no position. A
+  # widget as wide as its contents reached past a narrow editor's left edge,
+  # and a press there landed on whatever lay beside the editor.
+  let ed = fresh()
+  ed.focusEditor()
+  discard ed.findCommand("find.open")
+  await settle()
+  let w = rectOf(ed.findWidget)
+  let root = rectOf(ed.root)
+  ck abs(num(w.width) - 419.0) <= 1.0, "419 px wide (" & $num(w.width) & ")"
+  ck abs((num(root.right) - num(w.right)) - float(2 * ScrollbarPx)) <= 1.0,
+    "two scrollbars' width in from the right edge (" & $(num(root.right) - num(w.right)) & ")"
+  ck num(w.left) >= num(root.left) + 15.0, "inside the editor"
+  let box = js{presses: newJsArray()}
+  discard facadeOf(ed).onMouseDown(pressRecorder(box))
+  let hit = pressAt(num(w.left) + 4.0, num(w.top) + num(w.height) / 2.0, 2)
+  ck not isNull(hit) and not isNull(closestOf(hit, cstring".find-widget")),
+    "a press at its left edge lands on the widget"
+  ck num(box.presses.length) >= 1.0 and num(box.presses[0]["type"]) == 12.0 and
+     not box.presses[0]["hasPosition"].to(bool),
+    "the editor's mouse-down listeners see an overlay widget with no position"
+  discard facadeOf(ed).layout(js{width: 300, height: 400})
+  await settle()
+  ck num(rectOf(ed.findWidget).width) <= float(300 - 2 * ScrollbarPx - 15) + 1.0,
+    "a narrow editor narrows it: never closer than 15 px to the left edge"
+  discard ed.findCommand("find.close")
+  endCase("the find widget is where and as wide as Monaco's")
+
 proc caseRevealsAsMonaco() {.async.} =
   beginCase()
   # The editor API's reveals put the view where Monaco 0.54's
@@ -1843,6 +1889,7 @@ proc main() {.async.} =
   await guarded(caseHorizontalRangeAsMonaco, "caseHorizontalRangeAsMonaco")
   await guarded(caseJumpLaysOutOnce, "caseJumpLaysOutOnce")
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
+  await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")

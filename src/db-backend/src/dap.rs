@@ -286,6 +286,40 @@ pub struct Capabilities {
     /// cannot answer, because reads leave no trace in the data.
     #[serde(rename = "supportsDataBreakpoints", skip_serializing_if = "Option::is_none")]
     pub supports_data_breakpoints: Option<bool>,
+    /// CodeTracer extension: the codetracer revision this replay server was
+    /// built from (`--build-revision`'s, `CT_REPLAY_REVISION`), so a client
+    /// built from codetracer too — the VS Code extension's host bundle — can
+    /// tell a replay server of another build from its own and say so,
+    /// instead of showing panels the two cannot fill. See
+    /// [`reported_build_revision`].
+    #[serde(rename = "ctBuildRevision", skip_serializing_if = "Option::is_none")]
+    pub ct_build_revision: Option<String>,
+}
+
+/// THE ONE TEST SEAM of the build handshake: a test plants a replay server
+/// that reports another build by setting this variable. It never applies by
+/// accident without saying so: every use is logged and written to stderr,
+/// which the VS Code extension shows in the debug console.
+pub const FAKE_BUILD_REVISION_ENV: &str = "CODETRACER_TEST_FAKE_REPLAY_BUILD_REVISION";
+
+/// The revision the `initialize` response reports: this build's, or the one
+/// [`FAKE_BUILD_REVISION_ENV`] plants. Planting `none` reports no revision
+/// at all, as a replay server from before the handshake does.
+pub fn reported_build_revision() -> Option<String> {
+    match std::env::var(FAKE_BUILD_REVISION_ENV) {
+        Ok(fake) if !fake.trim().is_empty() => {
+            let fake = fake.trim().to_string();
+            let note = format!(
+                "replay-server: {FAKE_BUILD_REVISION_ENV} is set: reporting build revision {fake:?} \
+                 instead of this build's {} (a test seam; unset it outside tests)",
+                env!("CT_REPLAY_REVISION")
+            );
+            log::warn!("{note}");
+            eprintln!("{note}");
+            if fake == "none" { None } else { Some(fake) }
+        }
+        _ => Some(env!("CT_REPLAY_REVISION").to_string()),
+    }
 }
 
 pub fn new_dap_variable(name: &str, value: &str, variables_reference: i64) -> dap_types::Variable {

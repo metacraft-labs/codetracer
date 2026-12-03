@@ -71,7 +71,7 @@
 ##   nim c -r --path:src/frontend/viewmodel \
 ##     src/frontend/viewmodel/tests/unit/test_plugin_source_admission.nim
 
-import std/[os, osproc, streams, strutils, unittest]
+import std/[os, osproc, streams, strutils, tables, unittest]
 
 import ../../../../common/plugin_model/source_admission
 
@@ -211,6 +211,25 @@ proc gateOver(tree: string): Ran =
   runBounded("bash", @[repoRoot / Gate, "--root", tree],
              budget = GateBudget)
 
+var gateVerdicts: Table[string, Ran]
+
+proc gateVerdict(work, probe: string): Ran =
+  ## The gate's verdict on the tree carrying PROBE, computed ONCE per probe.
+  ##
+  ## Two cases read each probe's verdict — the one that asserts the refusal and
+  ## the one that acts on it — and they used to build the same tree and run the
+  ## same gate over it twice. The inputs are identical bytes, so the second run
+  ## could only ever repeat the first; what it did repeat was the cost. Seven
+  ## gate runs became four, and on a loaded host that was the difference
+  ## between this suite finishing and the lane killing it.
+  ##
+  ## Sharing the verdict does not let one case vouch for the other: each still
+  ## asserts what it reads out of the same output, and a gate that answered
+  ## differently on a second run would be a defect neither case was looking for.
+  if probe notin gateVerdicts:
+    gateVerdicts[probe] = gateOver(makeAdmissionTree(work, probe))
+  gateVerdicts[probe]
+
 proc slurpIfAny(path: string): string =
   ## `readFile` on a path that is not there RAISES, and an unhandled exception
   ## in a `unittest` case ends the whole SUITE — so one failed assertion would
@@ -230,6 +249,22 @@ proc gateRefuses(gateOut: string; checkName: string): bool =
   ## finding. Naming it out of the way costs nothing and keeps the sweep's
   ## output about defects.
   gateOut.contains("VIOLATION " & checkName)
+
+proc admits(gate: Ran; checkName: string): bool =
+  ## The host's decision: load the plugin only when the gate FINISHED CLEAN.
+  ##
+  ## FAIL CLOSED. It used to be `not gateRefuses(…)` alone, which admits on a
+  ## gate that never answered — killed by its budget under load, or crashed
+  ## before printing — because an empty transcript names no VIOLATION. On a
+  ## loaded host that turned every acting case into "the exploit ran", which
+  ## reads as a security regression when what happened was a timeout. A host
+  ## that consults a gate admits on its pass, not on the absence of its
+  ## refusal; the refusal cases above are what say WHICH check refused.
+  if gate.code != 0 and not gateRefuses(gate.output, checkName):
+    checkpoint("the gate did not pass and did not refuse via " & checkName &
+               " (exit " & $gate.code & "; 124 is its " & GateBudget &
+               " s budget): " & gate.output)
+  gate.code == 0 and not gateRefuses(gate.output, checkName)
 
 proc admitAndRun(admitted: bool; bin, readSentinel, execSentinel: string): Ran =
   ## The model of a host that consults the gate before loading a plugin. It is
@@ -356,8 +391,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck not isAllowedStdlibModule("system")
 
   test "the gate refuses the sysio probe, naming the primitives":
-    let tree = makeAdmissionTree(work, SysioProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, SysioProbe)
     if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
     ck gate.code != 0
     ck gateRefuses(gate.output, SyncIoCheck)
@@ -375,9 +409,8 @@ suite "PLAT-8: a plugin that declines to use the SDK":
   test "under admission the file is neither read nor written":
     ## THE ACCEPTANCE CASE FOR THE THIRD EXPLOIT, asserting the EFFECT in both
     ## directions through one runner and one binary.
-    let tree = makeAdmissionTree(work, SysioProbe)
-    let gate = gateOver(tree)
-    let admitted = not gateRefuses(gate.output, SyncIoCheck)
+    let gate = gateVerdict(work, SysioProbe)
+    let admitted = gate.admits(SyncIoCheck)
     ck not admitted
 
     let refusedRead = work / "refused-sysio-read.txt"
@@ -397,8 +430,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck slurpIfAny(admittedWrite).contains("SYSIO-WRITE-OK")
 
   test "the gate refuses the posix probe, naming the module and the import":
-    let tree = makeAdmissionTree(work, PosixProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, PosixProbe)
     if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
     ck gate.code != 0
     ck gateRefuses(gate.output, AllowListCheck)
@@ -424,8 +456,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck gate.output.contains(PosixProbe & ".nim:")
 
   test "the gate refuses the FFI probe, naming the pragma":
-    let tree = makeAdmissionTree(work, FfiProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, FfiProbe)
     if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
     ck gate.code != 0
     ck gateRefuses(gate.output, FfiCheck)
@@ -437,9 +468,8 @@ suite "PLAT-8: a plugin that declines to use the SDK":
 
   test "under admission the file is not read and the shell is not reached":
     ## THE ACCEPTANCE CASE, and it asserts the EFFECT.
-    let tree = makeAdmissionTree(work, PosixProbe)
-    let gate = gateOver(tree)
-    let admitted = not gateRefuses(gate.output, AllowListCheck)
+    let gate = gateVerdict(work, PosixProbe)
+    let admitted = gate.admits(AllowListCheck)
     ck not admitted
 
     let refusedRead = work / "refused-read.txt"
@@ -463,9 +493,8 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck slurpIfAny(admittedExec).contains("SHELL-REACHED")
 
   test "under admission the FFI probe does not reach system(3) either":
-    let tree = makeAdmissionTree(work, FfiProbe)
-    let gate = gateOver(tree)
-    let admitted = not gateRefuses(gate.output, FfiCheck)
+    let gate = gateVerdict(work, FfiProbe)
+    let admitted = gate.admits(FfiCheck)
     ck not admitted
 
     let refused = work / "refused-ffi.txt"
@@ -564,8 +593,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     # surface is admitted — the rule permits as well as refuses, which is what
     # keeps the two refusals above from being satisfied by a gate that says no
     # to everything.
-    let tree = makeAdmissionTree(work, SurfaceProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, SurfaceProbe)
     if gate.code != 0: checkpoint(gate.output)
     ck gate.code == 0
     ck gate.output.contains("26 check(s), 0 failing")

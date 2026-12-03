@@ -161,6 +161,15 @@ class Facts:
         return list(seen)
 
 
+_RUST_HASH = re.compile(r"::h[0-9a-f]{16}$")
+
+
+def display_name(function: str) -> str:
+    """A function name as a reader writes it: Rust symbols lose their
+    ``::h<hash>`` disambiguator."""
+    return _RUST_HASH.sub("", function or "")
+
+
 def anchor(path: str = "", line: int = 0, ticks: Optional[int] = None,
            function: str = "") -> str:
     parts = []
@@ -618,7 +627,7 @@ def _call_fact(c) -> CallFact:
     loc = getattr(c, "location", None)
     rv = getattr(c, "return_value", None)
     return CallFact(
-        name=c.function_name,
+        name=display_name(c.function_name),
         path=getattr(loc, "path", "") or "",
         line=getattr(loc, "line", 0) or 0,
         depth=getattr(c, "depth", 0) or 0,
@@ -688,6 +697,9 @@ def collect_facts(trace, question: Optional[str] = None,
         facts.total_calls = total if isinstance(total, int) else len(facts.calls)
         if not facts.calls:
             facts.calls_note = "this recording carries no call trace"
+        elif is_stack_only(facts.calls, facts.language):
+            facts.calls_note = ("this native recording keeps no call tree: the calls shown are the stack "
+                                "at the recording's start; the failure section has the stack at the failure")
     except TraceError as e:
         facts.calls_note = f"call trace unavailable ({e})"
 
@@ -697,7 +709,11 @@ def collect_facts(trace, question: Optional[str] = None,
         events = []
     for e in events:
         loc = e.location
-        facts.events.append(EventFact(kind=e.kind, text=e.content or e.message or "",
+        text = e.content or e.message or ""
+        # rr recordings can carry a write's newlines as literal "\n".
+        if facts.language.lower() in NATIVE_LANGUAGES and "\\n" in text:
+            text = text.replace("\\n", "\n")
+        facts.events.append(EventFact(kind=e.kind, text=text,
                                       path=getattr(loc, "path", "") if loc else "",
                                       line=getattr(loc, "line", 0) if loc else 0,
                                       ticks=e.ticks))
@@ -706,6 +722,8 @@ def collect_facts(trace, question: Optional[str] = None,
             facts.stdout_lines.extend(ev.text.splitlines() or [""])
         elif "err" in ev.kind.lower():
             facts.stderr_lines.extend(ev.text.splitlines() or [""])
+    if not facts.total_events and facts.events:
+        facts.total_events = len(facts.events)
     if not facts.stdout_lines:
         try:
             out = trace.terminal_output()
@@ -721,16 +739,39 @@ def collect_facts(trace, question: Optional[str] = None,
     return facts
 
 
+#: Markers strong enough to call any write a failure: a recorder that does
+#: not tell stderr from stdout (rr recordings report every write as stdout)
+#: still shows a failed assertion, a panic or a traceback this way.
+STRONG_FAILURE_MARKERS = ("Assertion `", "Assertion failed", "panicked at", "Traceback (most recent call last)",
+                          "Error: unhandled exception", "[AssertionDefect]", "SIGSEGV", "Segmentation fault")
+
+
 def failure_signal(facts: Facts) -> Optional[EventFact]:
     """The first failure signal (spec §3.1): an error event, else a stderr
-    write carrying a failure marker."""
+    write carrying a failure marker, else any write carrying a strong one."""
     for ev in facts.events:
         if ev.kind.lower() in ("error", "exception"):
             return ev
     for ev in facts.events:
         if "err" in ev.kind.lower() and _is_failure_text(ev.text):
             return ev
+    for ev in facts.events:
+        if any(m in ev.text for m in STRONG_FAILURE_MARKERS):
+            return ev
     return None
+
+
+#: Languages whose recordings replay natively (rr): their call trace is the
+#: call stack at the current position, not a tree of every call.
+NATIVE_LANGUAGES = frozenset(("c", "cpp", "c++", "rust", "nim", "go", "d", "fortran", "pascal", "ada", "zig"))
+
+
+def is_stack_only(calls: list[CallFact], language: str) -> bool:
+    """Whether ``calls`` is a single chain (one call per depth), as a native
+    recording's call trace is: then it is a stack, not the program's calls."""
+    if language.lower() not in NATIVE_LANGUAGES or not calls:
+        return False
+    return all(b.depth == a.depth + 1 for a, b in zip(calls, calls[1:]))
 
 
 def _failure_message(facts: Facts, ev: EventFact) -> str:
@@ -800,7 +841,7 @@ def _failure_from_raise(trace, facts: Facts) -> Optional[FailureFact]:
     if goto_raise_point(trace, call):
         try:
             frames = trace.stack_trace()
-            fl.stack = [(fr.function_name, fr.location.path, fr.location.line) for fr in frames]
+            fl.stack = [(display_name(fr.function_name), fr.location.path, fr.location.line) for fr in frames]
             if fl.stack:
                 fl.function, fl.path, fl.line = fl.stack[0]
             fl.ticks = trace.ticks
@@ -843,7 +884,7 @@ def _collect_failure(trace, facts: Facts) -> Optional[FailureFact]:
         if moved:
             fl.ticks = trace.ticks
         frames = trace.stack_trace()
-        fl.stack = [(fr.function_name, fr.location.path, fr.location.line) for fr in frames]
+        fl.stack = [(display_name(fr.function_name), fr.location.path, fr.location.line) for fr in frames]
         # The deepest frame that has source is where the failure is reported.
         for fn, p, ln in fl.stack:
             if p and ln:

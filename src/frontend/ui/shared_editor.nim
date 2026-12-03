@@ -1965,6 +1965,21 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
 
 proc findOwner(ed: SharedEditor): string = "shared-editor-" & $ed.id
 
+const FindWidgetInitialWidthPx = 419
+  ## Monaco's `FIND_WIDGET_INITIAL_WIDTH`.
+
+proc layoutFindWidget(ed: SharedEditor) =
+  ## Where Monaco puts its find widget: in the top right corner, two
+  ## vertical scrollbars' width in from the edge (`OverlayWidgets`'
+  ## TOP_RIGHT_CORNER), 419 px wide but never closer than 15 px to the
+  ## editor's left edge (`FindWidget._layoutViewZone` / `layout`: max-width
+  ## is the editor's width less two scrollbars, the minimap's width and 15 px).
+  if ed.findWidget.isNil: return
+  ed.findWidget.setStyle("right", cstring($(2 * ScrollbarPx) & "px"))
+  ed.findWidget.setStyle("width", cstring($FindWidgetInitialWidthPx & "px"))
+  ed.findWidget.setStyle("max-width",
+    cstring($max(0, ed.width - 2 * ScrollbarPx - 15) & "px"))
+
 proc refreshFindWidget(ed: SharedEditor) =
   if ed.findWidget.isNil: return
   if not ed.find.open:
@@ -1972,6 +1987,7 @@ proc refreshFindWidget(ed: SharedEditor) =
     discard ed.findWidget.classList.remove(cstring"visible")
     ed.root.setAttr("data-ct-find", "closed")
     return
+  ed.layoutFindWidget()
   ed.findWidget.setStyle("display", "flex")
   discard ed.findWidget.classList.add(cstring"visible")
   ed.root.setAttr("data-ct-find", "open")
@@ -2176,7 +2192,10 @@ proc buildFindWidget(ed: SharedEditor) =
   w.setAttr("data-scope-id", "find")
   w.setStyle("position", "absolute")
   w.setStyle("top", "0px")
-  w.setStyle("right", cstring($(ScrollbarPx + 4) & "px"))
+  w.setStyle("right", cstring($(2 * ScrollbarPx) & "px"))
+  w.setStyle("width", cstring($FindWidgetInitialWidthPx & "px"))
+  w.setStyle("box-sizing", "border-box")
+  w.setStyle("overflow", "hidden")
   w.setStyle("display", "none")
   w.setStyle("flex-direction", "column")
   w.setStyle("z-index", "20")
@@ -2331,6 +2350,7 @@ proc styleBox(e: JsObject; css: openArray[(string, string)]) =
 proc layoutTo*(ed: SharedEditor; width, height: int) =
   ed.width = width
   ed.height = height
+  ed.layoutFindWidget()
   ed.render()
 
 proc measureHost(ed: SharedEditor) =
@@ -2349,6 +2369,7 @@ proc measureHost(ed: SharedEditor) =
     ed.width = w
     ed.height = h
     ed.maxLineWidthPx = 0
+    ed.layoutFindWidget()
     ed.render()
     let ev = jsNew()
     ed.fire("layout", ev)
@@ -2463,6 +2484,8 @@ proc installSharedEditorStyles() =
   right: 2px; width: 6px; opacity: 0.68; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
+.ct-shared-editor .ct-find-widget .ct-find-input,
+.ct-shared-editor .ct-find-widget .ct-replace-input { flex: 1 1 auto; min-width: 0; }
 @media (forced-colors: active) {
   .ct-shared-editor { forced-color-adjust: none; background: Canvas !important; color: CanvasText !important; }
   .ct-shared-editor .view-line span { color: CanvasText !important; }

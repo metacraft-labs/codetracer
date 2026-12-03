@@ -113,6 +113,11 @@ type
       ## The text of each group's source line, by `sourceKey(path, line)`.
     shown*: Signal[bool]
       ## Whether a front-end shows the pane: the stop loader asks only then.
+    listingPending*: Signal[bool]
+      ## A request for the listing is on its way (`beginListingLoad`) and has
+      ## not been answered. The empty listing then says it is loading
+      ## (`emptyText`), not that there is no low-level code: an MCR replay
+      ## takes a noticeable time to disassemble a function.
     generatedAtStop*: Signal[string]
       ## The stop (`stopIdentityOf`) at which a generated-code listing was
       ## painted (`showGeneratedListing`), "" when the pane shows the
@@ -236,12 +241,14 @@ proc displayName*(instr: LowLevelInstruction): string =
 
 proc setInstructions*(vm: LowLevelCodeVM; instructions: seq[LowLevelInstruction]) =
   ## Replace the row list wholesale, in the order given: the engine answers
-  ## in offset order, and the groups follow it.
+  ## in offset order, and the groups follow it. A painted listing answers a
+  ## pending load.
   vm.listingKind.val = llkDisassembly
   vm.cSourcePath.val = ""
   vm.rawLineByRow.val = @[]
   vm.bookkeepingByRow.val = @[]
   vm.instructions.val = instructions
+  vm.listingPending.val = false
 
 proc setActiveOffset*(vm: LowLevelCodeVM; offset: int64) =
   ## Refresh the active-row reference.  ``offset < 0`` means "no row
@@ -259,7 +266,10 @@ proc setAddress*(vm: LowLevelCodeVM; address: int64) =
 proc setErrorMessage*(vm: LowLevelCodeVM; message: string) =
   ## Set / clear the backend-reported load error message.  Empty
   ## string clears the error overlay so the regular listing is shown.
+  ## An error answers a pending load.
   vm.errorMessage.val = message
+  if message.len > 0:
+    vm.listingPending.val = false
 
 proc setNoirProject*(vm: LowLevelCodeVM; noir: bool) =
   ## Toggle the Noir offset-display branch (``StepId(...)`` instead of
@@ -391,6 +401,13 @@ func instructionListOf*(body: JsonNode): LowLevelInstructionList =
   for n in body{"instructions"}.getElems:
     result.instructions.add instructionOf(n)
 
+proc beginListingLoad*(vm: LowLevelCodeVM) =
+  ## A listing's request is about to go out: the rows go, and until the
+  ## answer (`applyAsmAnswer`) or an error (`setErrorMessage`) the pane says
+  ## the listing is loading.
+  vm.clearInstructions()
+  vm.listingPending.val = true
+
 proc loadSourceText*(vm: LowLevelCodeVM) =
   ## Fetch the text of every source line the listing's groups name: one
   ## request per file, over the lines it uses. A file the provider cannot
@@ -433,6 +450,7 @@ proc applyAsmAnswer*(vm: LowLevelCodeVM; body: JsonNode;
   ## source text.
   let list = instructionListOf(body)
   vm.clearInstructions()
+  vm.listingPending.val = false
   vm.instructions.val = list.instructions
   vm.address.val = list.address
   vm.errorMessage.val = list.error
@@ -452,7 +470,7 @@ proc loadAsmFor*(vm: LowLevelCodeVM; path: string; functionName: string;
   ## Ask for the listing of one function and show it — for a host that names
   ## the function itself. The session's stop loader does this per stop for
   ## the function the debugger is in.
-  vm.clearInstructions()
+  vm.beginListingLoad()
   let fn = AsmFunctionLocation(path: path, name: functionName, key: key,
                                line: line, forceReload: forceReload)
   let theVm = vm
@@ -640,6 +658,10 @@ const
   LowLevelEmptyText* = "No low-level code at this position."
     ## What the listing says when the engine answered no instruction and no
     ## error: a blank region would read as a pane that never loaded.
+  LowLevelLoadingText* = "Loading..."
+    ## What the listing says while its request is on its way
+    ## (`listingPending`): the desktop's own loading text, the one the Files
+    ## pane shows for a folder still loading (`ui/filesystem.nim`).
   NoSourceLineReason* = "no source line recorded for this instruction"
     ## Why an instruction cannot go to (or show) its source line.
   SteppingByInstructionText* = "steps by instruction"
@@ -777,9 +799,11 @@ proc steppingText*(vm: LowLevelCodeVM): string =
 
 proc emptyText*(vm: LowLevelCodeVM): string =
   ## The listing's words when it holds no instruction and the header shows no
-  ## error: "" otherwise.
+  ## error: "" otherwise. While the listing's request is on its way it says
+  ## so (`LowLevelLoadingText`) rather than that there is no code.
   if vm.instructions.val.len == 0 and vm.errorMessage.val.len == 0:
-    LowLevelEmptyText
+    if vm.listingPending.val: LowLevelLoadingText
+    else: LowLevelEmptyText
   else: ""
 
 proc executionIndexIn*(instructions: seq[LowLevelInstruction]; ticks: uint64;
@@ -1146,6 +1170,7 @@ proc createLowLevelCodeVM*(store: ReplayDataStore): LowLevelCodeVM =
     let activePath = createSignal("")
     let sourceText = createSignal(initTable[string, string]())
     let shown = createSignal(false)
+    let listingPending = createSignal(false)
     let generatedAtStop = createSignal("")
     let anchors = createSignal(newSeq[MappingAnchor]())
     let anchorDefects = createSignal(newSeq[AnchorDefect]())
@@ -1181,6 +1206,7 @@ proc createLowLevelCodeVM*(store: ReplayDataStore): LowLevelCodeVM =
       activePath: activePath,
       sourceText: sourceText,
       shown: shown,
+      listingPending: listingPending,
       generatedAtStop: generatedAtStop,
       anchors: anchors,
       anchorDefects: anchorDefects,

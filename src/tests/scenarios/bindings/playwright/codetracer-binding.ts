@@ -3592,7 +3592,13 @@ async function openBrowser(ctx: Ctx): Promise<void> {
   if (name === "chromium" || ctx.browser) return;
   const engine = ({ firefox, webkit } as Record<string, any>)[name];
   if (!engine) throw new Error(`CT_SCENARIO_BROWSER=${name}: not a Playwright browser (chromium, firefox, webkit)`);
-  ctx.browser = await engine.launch();
+  // No session bus (a CI runner): Firefox would start a dbus-daemon of its
+  // own, which outlives its launch, and the runner stops it as an orphan;
+  // Firefox then closes. "disabled:" tells it there is no bus to start.
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  env.DBUS_SESSION_BUS_ADDRESS ||= "disabled:";
+  ctx.browser = await engine.launch({ env });
 }
 // --- end pw2 ---
 
