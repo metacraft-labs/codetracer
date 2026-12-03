@@ -4896,7 +4896,9 @@ proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
       r.setAttribute(c, "data-column-index", $ci)
       if col == elcIndex:
         r.setStyle(c, "justify", "center")
-      let title = if col == elcKind: "" else: eventLogColumnTitle(col)
+      # Every column's own title, the kind column's included: the desktop
+      # labels it "kind" (issue #885), and its cells stay empty there too.
+      let title = eventLogColumnTitle(col)
       r.appendChild(c, r.createTextNode(title &
         (if order != RecordedEventOrder and order.column == col:
            (if order.ascending: " ▲" else: " ▼")
