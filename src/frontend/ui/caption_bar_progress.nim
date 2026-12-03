@@ -4,7 +4,9 @@
 ## area showing the agent's current milestone progress. The indicator:
 ##
 ## - Shows the agent state (Idle, Working, Completed, etc.) with colour coding
-## - Displays a progress bar based on completed/total milestones
+## - Draws the progress pie (`captionPieOf`): the state by its ink and the
+##   milestones completed of total by its wedge, with the milestones in the
+##   pie's accessible name and tooltip (no pie while the agent is idle)
 ## - Shows the name of the current milestone being worked on
 ## - Is clickable to toggle between user workspace and agent workspace views
 ## - Expands on hover to show the full milestone list with statuses
@@ -16,9 +18,15 @@
 
 import
   ui_imports, ../utils, ../communication,
-  std/[strformat, math]
+  std/options
+import nim_agents_isonim_viewmodels/agent_harbor/progress_pie
+import ../viewmodel/views/agent_harbor_palette
+import ./caption_pie
+
+export caption_pie
 
 when defined(js):
+  import ../viewmodel/views/isonim_agent_harbor_pie_view
   import isonim/web/web_renderer
   import isonim/web/dom_api as isonim_dom
   from isonim/dsl/ui import ui
@@ -67,14 +75,6 @@ proc milestoneStatusClass(status: MilestoneStatus): cstring =
   of MilestoneCompleted: cstring"milestone-completed"
   of MilestoneFailed: cstring"milestone-failed"
   of MilestoneSkipped: cstring"milestone-skipped"
-
-proc progressPercent(progress: AgentProgress): float =
-  ## Compute the progress percentage (0.0 .. 100.0).
-  if progress.milestonesTotal <= 0:
-    return 0.0
-  result = clamp(
-    (progress.milestonesCompleted.float / progress.milestonesTotal.float) * 100.0,
-    0.0, 100.0)
 
 # ---------------------------------------------------------------------------
 # Component lifecycle
@@ -135,10 +135,14 @@ when defined(js):
     ##     div.caption-progress-compact.{stateClass}
     ##       span.caption-progress-state  "Working"
     ##       span.caption-progress-task   "task name"  (if non-empty)
-    ##       div.caption-progress-bar
-    ##         div.caption-progress-bar-fill  (width: N%)
-    ##       span.caption-progress-count  "3/7"
+    ##       span.caption-progress-pie     (not while idle)
+    ##         span.ah-pie[role=img][aria-label="working, 3 of 7 milestones, 42%"]
     ##       span.caption-progress-current "milestone"  (if non-empty)
+    ##
+    ## The pie (`captionPieOf`) is `PieCaptionPx` across and takes the inks
+    ## of the ground drawn under it: the panel the indicator's pane is
+    ## (`CaptionPieGround`), and the list hover fill while the row is
+    ## hovered (the generated pie sheet's `HoveredCaptionPieSelector`).
     ##     div.caption-progress-milestones  (if expanded)
     ##       div.caption-progress-milestone-item.{statusClass} ...
     ##
@@ -162,14 +166,8 @@ when defined(js):
     let stateClass = stateCssClass(self.progress.state)
     let compactClass = "caption-progress-compact " & $stateClass
 
-    let pct = progressPercent(self.progress)
-    let widthStr = fmt"{pct:.1f}%"
-
-    let progressText =
-      if self.progress.milestonesTotal > 0:
-        fmt"{self.progress.milestonesCompleted}/{self.progress.milestonesTotal}"
-      else:
-        "0/0"
+    let pie = captionPieOf(self.progress)
+    var pieHost: isonim_dom.Element
 
     # `mouseenter` and `mouseleave` are non-bubbling DOM events; they
     # are delivered to the element they were registered on, regardless
@@ -185,12 +183,9 @@ when defined(js):
           if self.progress.taskName.len > 0:
             span(class = "caption-progress-task"):
               text $self.progress.taskName
-          tdiv(class = "caption-progress-bar"):
-            tdiv(class = "caption-progress-bar-fill",
-                 width = widthStr):
+          if pie.isSome:
+            span(ref = pieHost, class = "caption-progress-pie"):
               discard
-          span(class = "caption-progress-count"):
-            text progressText
           if self.progress.currentMilestone.len > 0:
             span(class = "caption-progress-current"):
               text $self.progress.currentMilestone
@@ -210,6 +205,9 @@ when defined(js):
                   span(class = "caption-progress-milestone-priority"):
                     text "HIGH"
 
+    if pie.isSome:
+      r.appendChild(pieHost, pieIndicator[WebRenderer, isonim_dom.Element](
+        r, pie.get, CaptionPieGround, PieCaptionPx))
     r.appendChild(container, panel)
 
   proc mountCaptionBarProgress*(host: isonim_dom.Element;

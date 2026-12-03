@@ -554,6 +554,34 @@ const HoveredInitiativeRowPieSelectors* = [
   ## (`hoveredInitiativeRowPieGround`). The selected row keeps its fill when
   ## hovered, and so its inks.
 
+const CaptionPieGround* = pgPanel
+  ## The ground CodeTracer's own agent indicator on the web (the caption's
+  ## `.caption-progress-container`, `ui/caption_bar_progress.nim`) takes its
+  ## pie's inks for: the indicator is a pane of the window's layout, and a
+  ## pane's content is drawn on the panel (`.lm_content`:
+  ## `colors-ui-surface-base-panel`); the indicator draws no fill of its own
+  ## at rest. Under the pointer its row takes another fill
+  ## (`hoveredCaptionPieGround`).
+
+proc hoveredCaptionPieGround*(p: AhPalette): PieGround =
+  ## The ground the caption indicator's pie takes its inks for while the
+  ## pointer is over the indicator: its row (`.caption-progress-compact`)
+  ## is filled with the list hover surface (`LIST_HOVER_BG`:
+  ## `colors-ui-surface-primary-secondary-hover`), the fill a hovered
+  ## session list row takes (`hoveredSessionRowPieGround`: the selected-row
+  ## ground's colour in Light, the band's in Dark). A pie's inks follow the
+  ## fill drawn under it, the hover fill too. The web applies it through the
+  ## generated sheet (`HoveredCaptionPieSelector`, `pieStylesheet`).
+  p.hoveredSessionRowPieGround
+
+const HoveredCaptionPieSelector* =
+  ".caption-progress-compact:hover .ah-pie-on-" & $CaptionPieGround
+  ## The web's selector for the caption indicator's pie while its row is
+  ## hovered: at rest it is drawn on the panel (`CaptionPieGround`,
+  ## `ah-pie-on-panel`); under the pointer the row takes the list hover
+  ## fill (`caption_bar_progress.styl`), and the generated sheet gives the
+  ## pie that fill's inks (`hoveredCaptionPieGround`).
+
 const OpenChipPieGround* = "open-chip"
   ## The web's ground class for the open `+N` chip's pie
   ## (`ah-pie-on-open-chip`): a ground that is another `PieGround` in each
@@ -1199,6 +1227,14 @@ proc pieStylesheet*(): string =
       result.add "\n" & selector & ".ah-pie-" & $role & "\n"
       result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
       result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # CodeTracer's own agent indicator on the web while its row is hovered:
+  # the row's fill is the list hover surface (`hoveredCaptionPieGround`).
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredCaptionPieGround)
+    let l = light.pieInks(role, light.hoveredCaptionPieGround)
+    result.add "\n" & HoveredCaptionPieSelector & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
   # The Initiatives panel's status marks on the plain panel ground
   # (`markOnPanel`): one custom property per status role, from the role's
   # icon ink, and one for a milestone's other mark (icon-subtle, resolved as

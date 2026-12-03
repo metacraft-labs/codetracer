@@ -412,7 +412,7 @@ suite "PLAT-49 part B: the desktop's auto-hide hover timing":
 
 suite "PLAT-49 part B: a session tab's agent indicator, label and tooltip":
 
-  test "an agent working in the session: its progress on the tab":
+  test "an agent working in the session: its progress in the tooltip, not the tab's words":
     let state = AgentSessionsState(activeTabId: "t1", sessions: @[
       AgentServiceSessionEntry(tabId: "t1", title: "Implement parser",
                                lifecycle: aslRunning, milestonesCompleted: 13,
@@ -422,20 +422,21 @@ suite "PLAT-49 part B: a session tab's agent indicator, label and tooltip":
     ck a.completed == 13 and a.total == 24
     ck a.progressPercent == 54
     ck agentProgressText(a) == "13/24 milestones (54%)"
-    ck tabLabelOf("calc", a) == "calc 13/24"
+    # The tab's words are its title; its pie (`pieOf`) draws the progress.
+    ck tabLabelOf("calc") == "calc"
     ck agentTooltipText("calc", a) ==
        "calc — agent working: Implement parser — 13/24 milestones (54%)"
 
   test "no agent, a finished one: the title alone, the state said":
     let none = agentOf(AgentSessionsState())
     ck not none.present
-    ck tabLabelOf("calc", none) == "calc"
+    ck tabLabelOf("calc") == "calc"
     ck agentTooltipText("calc", none) == "calc"
     let done = agentOf(AgentSessionsState(sessions: @[
       AgentServiceSessionEntry(tabId: "x", title: "Fix", lifecycle: aslCompleted,
                                milestonesCompleted: 3, milestonesTotal: 3)]))
     ck done.present and not done.running
-    ck tabLabelOf("calc", done) == "calc"
+    ck tabLabelOf("calc") == "calc"
     ck agentTooltipText("calc", done).contains("agent completed: Fix")
 
 suite "PLAT-49 part B review: a new session tab's recording, chosen in the omnibar":

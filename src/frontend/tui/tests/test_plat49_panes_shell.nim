@@ -66,10 +66,15 @@ import ../app/views/top_bar
 import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
+from ../../viewmodel/views/agent_harbor_palette import inkContrast
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 214
+const ExpectedAssertions = 230
+  ## +16: CodeTracer's own agent tab draws its progress pie, counted per
+  ## mode and tab ground (four tab layouts with two checks each, four
+  ## counts, the words and the absent pie), and its words in the
+  ## screen-reader mode (two).
   ## +8: a note's directories give way before the file info does (the
   ## status row's yield rule measured against the note's shortest form).
   ## PLAT-51: +3, measured — the call trace's rows end in their scrollbar
@@ -660,7 +665,7 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
       SessionTabView(id: HeadlessSessionId(0), title: "calc", active: true,
                      label: "calc", tooltip: "calc", closable: true),
       SessionTabView(id: HeadlessSessionId(1), title: "agent", active: false,
-                     label: tabLabelOf("agent", agent),
+                     label: tabLabelOf("agent"),
                      tooltip: agentTooltipText("agent", agent),
                      closable: true, agent: agent),
       SessionTabView(id: HeadlessSessionId(2), title: "other", active: false,
@@ -689,7 +694,7 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
     ck surfaceAt(t2.col + 1) == srSessionTab
     ck surfaceAt(t0.col + t0.width) notin {srTabActive, srSessionTab}
     let row = g.rowText(0)
-    ck row.runeSubStr(t1.col, t1.width).contains("⟳ agent 2/5")
+    ck row.runeSubStr(t1.col, t1.width).contains(agentGlyph(m.tabs[1].agent) & " agent ")
     ck row.runeSubStr(t1.col, t1.width).contains(SessionTabCloseGlyph)
     ck lay.topBarHitAt(t1.col + t1.width - 2, m.tabs).kind == thTabClose
     ck lay.topBarHitAt(t1.col + 2, m.tabs).kind == thTab
@@ -723,10 +728,85 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
     ck tabs[0].closable and tabs[1].closable
     ck not tabs[0].agent.present
     ck tabs[1].agent.running
-    ck tabs[1].label == "fix 1/4"
+    ck tabs[1].label == "fix"
     ck tabs[1].tooltip.contains("Fix it — 1/4 milestones (25%)")
     ck app.closeTab(0)
     ck not app.tabsOf()[0].closable
+
+suite "CodeTracer's own agent tab: the progress pie":
+
+  proc agentTabs(active: bool): TopBarModel =
+    ## Two tabs; the agent's is active or not, so its pie is drawn on each of
+    ## the two tab grounds.
+    let agent = SessionTabAgent(present: true, running: true,
+                                lifecycle: aslRunning, task: "Fix parser",
+                                completed: 2, total: 5)
+    TopBarModel(menu: newMenuVM(nativeFrontEndMenu("calc")),
+                omnibar: newOmnibarVM(), hoveredControl: -1, hoveredTab: -1,
+                tabs: @[
+      SessionTabView(id: HeadlessSessionId(0), title: "calc",
+                     active: not active, label: "calc", tooltip: "calc",
+                     closable: true),
+      SessionTabView(id: HeadlessSessionId(1), title: "agent", active: active,
+                     label: tabLabelOf("agent"),
+                     tooltip: agentTooltipText("agent", agent),
+                     closable: true, agent: agent)])
+
+  test "one pie per agent tab, in its ground's ink at 3.3:1, no n/m on the tab":
+    # Counted per mode and ground, so a run that drew no pie on a ground
+    # fails; the tab with no agent draws none.
+    var pies: array[DesignMode, array[bool, int]]
+    for mode in [dmDark, dmLight]:
+      for active in [false, true]:
+        var m = agentTabs(active)
+        m.mode = mode
+        let lay = topBarLayout(m, 240)
+        var g = newStyledGrid(240, 1)
+        paintTopBar(g, m, lay)
+        let s = lay.segmentOf(tpTab, 1)
+        let other = lay.segmentOf(tpTab, 0)
+        let glyph = agentGlyph(m.tabs[1].agent)
+        let ground = sessionTabGround(active, mode)
+        var at = 0
+        for span in g.rowSpans(0):
+          let w = cellWidthOf(span.text)
+          if at == s.col + 1 and span.text == glyph:
+            # The pie's cell: the role's ink for the tab's own ground.
+            if span.style.fg == sessionTabPieInk(m.tabs[1], mode) and
+               span.style.surface == sessionTabRole(active) and
+               inkContrast(span.style.fg, ground) >= 3.3:
+              inc pies[mode][active]
+          at += w
+        let row = g.rowText(0)
+        let words = row.runeSubStr(s.col, s.width)
+        ck not words.contains("2/5") and not words.contains("%")
+        ck not row.runeSubStr(other.col, other.width).contains(glyph)
+    for mode in [dmDark, dmLight]:
+      for active in [false, true]:
+        checkpoint $mode & " active=" & $active
+        ck pies[mode][active] == 1
+    # The pie's words: the state and the milestones, as its tooltip says.
+    let a = agentTabs(true).tabs[1].agent
+    ck pieOf(a).get.label == "working, 2 of 5 milestones, 40%"
+    ck agentGlyph(SessionTabAgent()) == ""
+
+  test "in the screen-reader mode the pie is its words, in the tab's text ink":
+    # A reader hears the state and the milestones; words are text, so they
+    # keep the tab's text role (4.5:1), not the pie's ink (3.3:1).
+    # The shell sets one profile on the bar's model and the grid
+    # (`runtime`: `model.topBar.glyphs = model.glyphs`), so the tab is laid
+    # out as wide as the words it paints.
+    var m = agentTabs(false)
+    m.glyphs.quiet = true
+    var g = newStyledGrid(240, 1)
+    g.glyphs = m.glyphs
+    paintTopBar(g, m, topBarLayout(m, 240))
+    let words = pieOf(m.tabs[1].agent).get.label
+    var inked = false
+    for span in g.rowSpans(0):
+      if span.text.contains(words) and span.style.fg.len > 0: inked = true
+    ck g.rowText(0).contains(" " & words & " agent ")
+    ck not inked
 
 suite "PLAT-49 part B shell: assertion count":
   test "every assertion ran":

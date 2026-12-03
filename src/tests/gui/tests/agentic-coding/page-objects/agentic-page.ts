@@ -260,9 +260,9 @@ export class MilestoneItem {
 /**
  * Page object for the Caption Bar Progress indicator.
  *
- * Shows the agent state, progress bar, milestone count, and current
- * milestone name. Clicking toggles workspace views; hovering expands
- * the milestone checklist.
+ * Shows the agent state, the task, the progress pie (its accessible name
+ * carries the milestone count), and the current milestone name. Clicking
+ * toggles workspace views; hovering expands the milestone checklist.
  *
  * CSS selectors correspond to classes in
  * ``src/frontend/ui/caption_bar_progress.nim``.
@@ -304,19 +304,26 @@ export class CaptionBarProgressPage {
     return this.page.locator(".caption-progress-task");
   }
 
-  /** The progress bar container. */
-  progressBar(): Locator {
-    return this.page.locator(".caption-progress-bar");
+  /**
+   * The progress pie (``.caption-progress-pie .ah-pie``): the agent's state
+   * by its ink and the milestones completed of total by its wedge. There is
+   * none while the agent is idle.
+   */
+  pie(): Locator {
+    return this.page.locator(".caption-progress-pie .ah-pie");
   }
 
-  /** The progress bar fill element (its ``width`` style reflects progress). */
-  progressBarFill(): Locator {
-    return this.page.locator(".caption-progress-bar-fill");
+  /**
+   * The pie's accessible name, which carries the milestones the indicator
+   * used to print (e.g. "working, 3 of 7 milestones, 42%").
+   */
+  async pieLabel(): Promise<string> {
+    return (await this.pie().getAttribute("aria-label")) ?? "";
   }
 
-  /** The milestone count display (e.g. "3/7"). */
-  milestoneCount(): Locator {
-    return this.page.locator(".caption-progress-count");
+  /** The share the pie's wedge draws, as a CSS percentage (e.g. "42.857%"). */
+  async pieShare(): Promise<string> {
+    return (await this.pie().getAttribute("data-ah-pie-p")) ?? "";
   }
 
   /** The current milestone name display. */

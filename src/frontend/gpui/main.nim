@@ -105,6 +105,8 @@ import ./window_gestures
 import ./welcome_leaf
 import headless_app/welcome_tabs
 import ./window_top_bar
+from ./agent_harbor/ah_pie import drawPie   # a session tab's progress pie
+from ../viewmodel/views/agent_harbor_palette import ahPalette, PieTabPx
 import ./hover_label                     # the hover label: a control's tooltip, a menu item's reason
 import ./window_chrome                   # PLAT-69: the top bar as the title bar
 import ../../common/window_policy        # PLAT-69: how the window opens
@@ -6209,12 +6211,14 @@ proc drawTopBar(r: GpuiRenderer) =
     of gtTab:
       # PLAT-49 part B (finding 7): EACH SESSION TAB A SEPARATE ITEM on its
       # own ground — the active one the strips' selected tab, the others the
-      # strip's card — with the agent's indicator and progress in its text,
-      # rounded as the desktop's `.session-tab` is.
+      # strip's card — rounded as the desktop's `.session-tab` is. The agent
+      # working in the session is its progress pie, before the title, in the
+      # inks of the tab's own fill (`sessionTabGround`); its milestones are
+      # the pie's accessible name and the tooltip, not the tab's words. A tab
+      # with no agent draws no pie.
       let t = tabs[sg.index]
-      let b = absBox(r, sg.rect,
-                     chromeOf(if t.active: crTabActiveBackground
-                              else: crTabStripBackground))
+      let ground = sessionTabGround(t.active)
+      let b = absBox(r, sg.rect, ground)
       r.setAttribute(b, "data-ct-session-tab", t.title)
       r.setAttribute(b, "data-ct-tab-active", $t.active)
       r.setAttribute(b, "data-ct-tab-label", sessionTabText(t))
@@ -6225,6 +6229,14 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(b, "white-space", "nowrap")
       r.setStyle(b, "overflow", "hidden")
       for (k, v) in tabStyle(t.active): r.setStyle(b, k, v)
+      let pie = pieOf(t.agent)
+      if pie.isSome:
+        r.appendChild(b, drawPie(r, ahPalette(SessionTabPieMode), pie.get,
+                                 ground, PieTabPx))
+        let gap = r.createElement("div")
+        r.setStyle(gap, "width", $SessionTabPieGapPx & "px")
+        r.setStyle(gap, "flex-shrink", "0")
+        r.appendChild(b, gap)
       r.appendChild(b, r.createTextNode(sessionTabText(t)))
       gTopEls.add b
     of gtTabClose:

@@ -48,7 +48,7 @@
 ## No brackets around the active tab or the open menu, no rules through the
 ## row: a part is a run of cells on its role's surface.
 
-import std/[strutils, unicode]
+import std/[options, strutils, unicode]
 
 import isonim_tui
 
@@ -57,8 +57,11 @@ import headless_app/session_tabs
 
 import ../layout/cells
 import ../layout/project
+import ../theme/roles
 import ./header
 import ./styled_row
+from ./pie_glyph import pieText
+from ../../../viewmodel/views/agent_harbor_palette import ahPalette, pieInks
 
 export session_tabs
 
@@ -150,6 +153,11 @@ type
       ## DRAWN into its cell (`isonim_tui.drawCaret`'s rule: reverse for the
       ## overwrite block, underline for the insert bar) instead of being the
       ## terminal's own cursor.
+    mode*: DesignMode
+      ## The design-system mode the screen's roles resolve in
+      ## (`TerminalCapabilities.mode`, set by the shell). A session tab's
+      ## progress pie resolves its ink against its tab's ground in this mode
+      ## (`sessionTabPieInk`), so the ink and the ground are one theme's.
 
   TopBarLayout* = object
     width*: int
@@ -247,28 +255,54 @@ const
     ## `.session-tab` `margin-right 0.25em`).
 
 func agentGlyph*(a: SessionTabAgent; glyphs = DefaultGlyphs): string =
-  ## The agent indicator a tab draws before its label (DeepReview
-  ## Agentic-Coding-Integration.md §3.3's icon per state): working ⟳,
-  ## completed ✓, failed ✗, cancelled ■; nothing without an agent.
-  if not a.present: ""
-  else:
-    case a.lifecycle
-    of aslConnecting, aslRunning: glyphs.glyph(grStatusRunning)
-    of aslCompleted: glyphs.glyph(grStatusOk)
-    of aslError: glyphs.glyph(grStatusError)
-    of aslCancelled, aslDisconnected: glyphs.glyph(grStatusStopped)
+  ## The agent indicator a tab draws before its label: its progress pie
+  ## (`session_tabs.pieOf`, drawn by the terminal's pie rule
+  ## `pie_glyph.pieText`), the agent's state by its ink and its milestones by
+  ## the glyph's wedge: one cell in every glyph tier. In the screen-reader
+  ## mode (`glyphs.quiet`) it is the pie's words instead, several cells.
+  ## Nothing without an agent.
+  let pie = pieOf(a)
+  if pie.isNone: "" else: pieText(pie.get, glyphs)
+
+func sessionTabRole*(active: bool): SemanticRole =
+  ## The role a session tab's cells are drawn on: the active tab the
+  ## strips' selected tab (`srTabActive`), every other one a subtle step
+  ## off the bar (`srSessionTab`).
+  if active: srTabActive else: srSessionTab
+
+func sessionTabGround*(active: bool; mode: DesignMode): string =
+  ## The colour of a session tab's ground (`#rrggbb`) in `mode`: its role's
+  ## background token (`sessionTabRole`).
+  tokenHex(spec(sessionTabRole(active)).bg, mode)
+
+proc sessionTabPieInk*(t: SessionTabView; mode: DesignMode): string =
+  ## The ink of a session tab's pie glyph: its role's ink for the tab's own
+  ## ground in `mode` (`agent_harbor_palette.pieInks`: 3.3:1 on it, the
+  ## roles 20 CIEDE2000 apart), the inks every Agent Harbor pie takes on its
+  ## ground. "" for a tab with no agent, which draws no pie. It inks the
+  ## glyph only: the pie's words in the screen-reader mode are text, and
+  ## keep the tab's text ink (`paintTopBar`).
+  let pie = pieOf(t.agent)
+  if pie.isNone: ""
+  else: ahPalette(mode).pieInks(pie.get.role,
+                                sessionTabGround(t.active, mode)).wedge
 
 func tabText*(t: SessionTabView; glyphs = DefaultGlyphs): string =
-  ## A session tab's cells: ` [agent ]label [× ]`. Every glyph in it is one
-  ## cell in every column of the glyph table, so its width is the same on
-  ## every profile.
+  ## A session tab's cells: ` [pie ]label [× ]`. The pie is one cell in every
+  ## glyph tier, so its width is the same on every profile that draws
+  ## glyphs; in the screen-reader mode it is the pie's words (`agentGlyph`),
+  ## and the tab is that much wider. The label is the title
+  ## (`SessionTabView.label`), its agent's milestones in the tooltip.
   let glyph = agentGlyph(t.agent, glyphs)
   result = " " & (if glyph.len > 0: glyph & " " else: "") &
            (if t.label.len > 0: t.label else: t.title) & " "
   if t.closable:
     result.add glyphs.glyph(grTabClose) & " "
 
-proc tabCells*(t: SessionTabView): int = textCells(tabText(t))
+proc tabCells*(t: SessionTabView; glyphs = DefaultGlyphs): int =
+  ## A session tab's width in cells, in the glyph profile it is drawn in: in
+  ## the screen-reader mode the agent's pie is its words, several cells.
+  textCells(tabText(t, glyphs))
 
 proc effectiveIconsOf*(m: TopBarModel): IconsMode =
   ## The icons the bar actually draws. PLAT-71 (Terminal-Adaptation §6.1):
@@ -446,7 +480,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     var widths: seq[int] = @[]
     var active = 0
     for i, t in m.tabs:
-      widths.add tabCells(t) + SessionTabGapCells
+      widths.add tabCells(t, m.glyphs) + SessionTabGapCells
       if t.active: active = i
     let room = avail - used - 1
     var total = 0
@@ -737,22 +771,23 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
       # PLAT-49 part B (finding 7): EACH SESSION TAB ON ITS OWN GROUND, a
       # cell of the bar between it and the next (`SessionTabGapCells`): the
       # active one the strips' selected tab (`srTabActive`), every other one
-      # a subtle step off the bar (`srSessionTab`). The agent's indicator
-      # before the label, its progress after it (`SessionTabView.label`),
-      # and the close control at the end while there are several sessions.
+      # a subtle step off the bar (`srSessionTab`). The agent's progress pie
+      # before the label, in its role's ink for the tab's own ground
+      # (`sessionTabPieInk`), its milestones in the tooltip; the close
+      # control at the end while there are several sessions.
       let t = m.tabs[s.index]
-      let role = if t.active: srTabActive else: srSessionTab
+      let role = sessionTabRole(t.active)
       g.fillSurface(0, s.col, s.width, 1, role)
       g.paint(0, s.col, fitCells(tabText(t, g.glyphs), s.width),
               CellStyle(role: role, bold: t.active))
-      if t.agent.present:
-        let glyph = agentGlyph(t.agent, g.glyphs)
+      let glyph = agentGlyph(t.agent, g.glyphs)
+      # The glyph takes the pie's ink; in the screen-reader mode the pie is
+      # words, which keep the tab's text ink painted above (text holds 4.5:1,
+      # the pie's ink only 3.3:1).
+      if glyph.len > 0 and not g.glyphs.quiet:
         g.paint(0, s.col + 1, glyph,
-                CellStyle(role: (case t.agent.lifecycle
-                                 of aslError: srChromeError
-                                 of aslCompleted: srChromeSuccess
-                                 else: srChromeInfo),
-                          surface: role, bold: t.agent.running))
+                CellStyle(fg: sessionTabPieInk(t, m.mode), surface: role,
+                          bold: t.agent.running))
       if t.closable and s.width >= 3:
         g.paint(0, s.col + s.width - 2, g.glyphText(grTabClose),
                 CellStyle(role: srChromeMuted, surface: role))

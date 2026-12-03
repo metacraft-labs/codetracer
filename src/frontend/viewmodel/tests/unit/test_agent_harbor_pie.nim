@@ -17,6 +17,14 @@
 ## and the stated thresholds, not the palette's constants, so a wrong formula
 ## or a moved constant in the palette cannot pass its own check.
 ##
+## The production shells' own grounds join them: the fills the GPUI window
+## and the terminal draw their session tabs on (the tab of CodeTracer's own
+## agent among them), read from the shells' own declarations (GPUI's
+## `chrome.WindowChrome`, the terminal's `roles.RoleSpecs`), and the panel
+## and hover fill the web's caption indicator sits on. The shells' grounds
+## are checked on the C lane only: GPUI and the terminal are native front
+## ends, and their declarations are not compiled for JavaScript.
+##
 ## No mocks: the palette, the stylesheet and the story data are the
 ## production ones; nothing is drawn (the wedge's pixels are counted from the
 ## pie's own geometry, `pieWedgeInsetPx`, by supersampling).
@@ -32,7 +40,11 @@ from nim_agents_isonim_viewmodels/agent_harbor/progress_pie import progressPie,
   ProgressUnit, ProgressUnknownWords
 from ../../store/types import AgentServiceLifecycle
 from headless_app/session_tabs import SessionTabAgent, agentStateText,
-  pieRoleOf, pieOf
+  pieRoleOf, pieOf, tabLabelOf, agentTooltipText
+
+when not defined(js):
+  from ../../../gpui/chrome import nil
+  from ../../../tui/app/theme/roles import nil
 
 const PieInksSheet = staticRead("../../../styles/components/agent_harbor_pie_inks.styl")
 const PieSheet = staticRead("../../../styles/components/agent_harbor_pie.styl")
@@ -158,6 +170,92 @@ suite "the pie's inks hold the floors":
     check mixInk("#102030", "#102030", 55) == "#102030"
     check mixInk("#ff0000", "#0000ff", 0) == "#ff0000"
     check mixInk("#ff0000", "#0000ff", 100) == "#0000ff"
+
+proc holdsTheFloors(p: AhPalette; ground, at: string): int =
+  ## Every contrast rule for the role inks on one ground (`#rrggbb`), measured
+  ## here: each ink 3.3:1 on it; any two inks CIEDE2000 20 apart; warning
+  ## and error 1.3:1 apart; ended a grey (chroma 12 or less) apart from idle
+  ## by lightness. Returns the number of inks checked.
+  let report = p.roleInkReport(ground)
+  checkpoint at & " " & ground & ": " & $report.inks
+  check report.shortOf.len == 0
+  check report.unmet.len == 0
+  for a in PieRole:
+    let ink = p.pieInks(a, ground)
+    check ink.ground == ground and ink.edge == ink.wedge
+    check ratio(ink.wedge, ground) >= 3.3
+    inc result
+    for b in PieRole:
+      if ord(b) > ord(a):
+        check deltaE2000(ink.wedge, p.pieInks(b, ground).wedge) >= 20.0
+  check ratio(report.inks[prWarning], report.inks[prError]) >= 1.3
+  check inkChroma(report.inks[prEnded]) <= 12.0
+  check abs(inkLab(report.inks[prIdle])[0] - inkLab(report.inks[prEnded])[0]) >
+    max(inkChroma(report.inks[prIdle]), inkChroma(report.inks[prEnded]))
+
+suite "the production shells' tab grounds hold the floors":
+  test "the web's caption indicator: the panel, and the hover fill":
+    var checked = 0
+    for mode in [dmDark, dmLight]:
+      let p = ahPalette(mode)
+      check CaptionPieGround == pgPanel
+      # The hover fill is the list hover surface (`LIST_HOVER_BG`).
+      check p.pieGroundColour(p.hoveredCaptionPieGround) ==
+        DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+      for ground in [CaptionPieGround, p.hoveredCaptionPieGround]:
+        checked += p.holdsTheFloors(p.pieGroundColour(ground), $mode & " caption " & $ground)
+        var line = ""
+        let g = p.pieGroundColour(ground)
+        for role in PieRole:
+          let ink = p.pieInks(role, ground).wedge
+          line.add " " & $role & " " & formatFloat(ratio(ink, g), ffDecimal, 2)
+        echo "    ", mode, " caption on ", g, ":", line
+    check checked == 2 * 2 * (ord(high(PieRole)) + 1)
+
+  test "the sheet gives a hovered caption's pie the hover fill's inks":
+    let d = ahPalette(dmDark)
+    let l = ahPalette(dmLight)
+    for role in PieRole:
+      let rule = "\n" & HoveredCaptionPieSelector & ".ah-pie-" & $role & "\n" &
+        "  --ah-pie-wedge: by-mode(" & d.pieInks(role, d.hoveredCaptionPieGround).wedge &
+        ", " & l.pieInks(role, l.hoveredCaptionPieGround).wedge & ")\n"
+      check rule in PieInksSheet
+    # On Light's hover fill the panel's resting inks fall under the floor
+    # for some role, so the hovered rule is needed, not decoration.
+    var under = 0
+    let hover = l.pieGroundColour(l.hoveredCaptionPieGround)
+    for role in PieRole:
+      if ratio(l.pieInks(role, CaptionPieGround).wedge, hover) < 3.3: inc under
+    echo "    Light: ", under, " resting panel inks under 3.3:1 on the hover fill ", hover
+
+  when not defined(js):
+    test "GPUI's session tabs: the strip's ground and the active tab's":
+      # The window's chrome is the Dark theme's (`WindowChrome`).
+      let p = ahPalette(dmDark)
+      let grounds = [chrome.chromeOf(chrome.crTabStripBackground),
+                     chrome.chromeOf(chrome.crTabActiveBackground)]
+      check grounds[0] != grounds[1]
+      var checked = 0
+      for g in grounds:
+        checked += p.holdsTheFloors(g, "GPUI tab")
+        var line = ""
+        for role in PieRole:
+          line.add " " & $role & " " & formatFloat(ratio(p.pieInks(role, g).wedge, g), ffDecimal, 2)
+        echo "    GPUI tab on ", g, ":", line
+      check checked == 2 * (ord(high(PieRole)) + 1)
+
+    test "the terminal's session tabs, in both modes":
+      var checked = 0
+      for mode in [dmDark, dmLight]:
+        let p = ahPalette(mode)
+        for role in [roles.srTabActive, roles.srSessionTab]:
+          let g = roles.tokenHex(roles.spec(role).bg, mode)
+          checked += p.holdsTheFloors(g, $mode & " terminal " & $role)
+          var line = ""
+          for r in PieRole:
+            line.add " " & $r & " " & formatFloat(ratio(p.pieInks(r, g).wedge, g), ffDecimal, 2)
+          echo "    ", mode, " terminal ", role, " on ", g, ":", line
+      check checked == 2 * 2 * (ord(high(PieRole)) + 1)
 
 suite "two roles are told apart on every ground":
   test "the CIEDE2000 formula reproduces Sharma's published test pairs":
@@ -600,6 +698,15 @@ suite "the pie of CodeTracer's own agent tab":
       check pie.label == agentStateText(lifecycle) & ", " & ProgressUnknownWords
     check pieOf(SessionTabAgent(present: true, lifecycle: aslRunning, completed: 5,
                                 total: 0)).get.label == "working, progress unknown"
+
+  test "the tab's words are its title; its milestones are the pie's and the tooltip's":
+    let a = SessionTabAgent(present: true, running: true, lifecycle: aslRunning,
+                            task: "Port the parser", completed: 13, total: 24)
+    check tabLabelOf("calc") == "calc"
+    check "13/24" notin tabLabelOf("calc")
+    check "%" notin tabLabelOf("calc")
+    check pieOf(a).get.label == "working, 13 of 24 milestones, 54%"
+    check agentTooltipText("calc", a).contains("13/24 milestones (54%)")
 
   test "counts out of range are kept inside the plan":
     let over = pieOf(SessionTabAgent(present: true, lifecycle: aslRunning,
