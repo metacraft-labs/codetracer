@@ -1111,6 +1111,47 @@ else
 	fail "upload-failed-runs is pinned to the DemoVideoScript revision the test lock pins" "${upload_defects[@]}"
 fi
 
+# A lane scenario that records a program from a sibling's own checkout
+# (`record-program` with `program: ../<sibling>/...`) finds it only if the lane
+# clones that sibling. scenario-lanes.yml's `test-siblings` once lacked
+# codetracer-circom-recorder, so languages/circom-recording-smoke failed in CI
+# with "Can't find .../codetracer-circom-recorder/test-programs/circom/
+# flow_test.circom" while the test lock pinned it (codetracer-pm
+# issues/2026-12-03-the-circom-recording-scenario-runs-without-the-circom-recorder-checkout.md).
+SCENARIO_DIR="${SCENARIO_DIR:-$REPO_ROOT/src/tests/scenarios}"
+lane_siblings="$(sed -n 's/^[ \t]*test-siblings:[ \t]*\([A-Za-z0-9_.,-]*\).*/\1/p' "$WORKFLOW_DIR/scenario-lanes.yml" 2>/dev/null | head -1)"
+# the lanes scenario-lanes.yml's matrix runs, and the scenarios each applies to
+lane_scenarios() {
+	local lane
+	while IFS= read -r lane; do
+		[ -n "$lane" ] || continue
+		awk '/^applicable:/ { on = 1; next } on && /^[^ \t#-]/ { on = 0 } on && /^[ \t]*- / { sub(/^[ \t]*- */, ""); sub(/[ \t]*#.*/, ""); print }' \
+			"$SCENARIO_DIR/lanes/$lane.lane.yaml" 2>/dev/null
+	done < <(sed -n 's/.*[{ ,]lane: *\([A-Za-z0-9_-]*\).*/\1/p' "$WORKFLOW_DIR/scenario-lanes.yml" 2>/dev/null | LC_ALL=C sort -u) |
+		LC_ALL=C sort -u
+}
+program_defects=()
+lane_count=0
+while IFS= read -r rel; do
+	[ -n "$rel" ] || continue
+	lane_count=$((lane_count + 1))
+	f="$SCENARIO_DIR/lanes/$rel"
+	[ -f "$f" ] || continue
+	while IFS= read -r sibling; do
+		[ -n "$sibling" ] || continue
+		case ",$lane_siblings," in
+		*",$sibling,"*) ;;
+		*) program_defects+=("${rel#../}: records from ../$sibling, which scenario-lanes.yml's test-siblings does not clone") ;;
+		esac
+	done < <(sed -n 's|.*program: *\.\./\([A-Za-z0-9_.-]*\)/.*|\1|p' "$f")
+done < <(lane_scenarios)
+if [ -n "$lane_siblings" ] && [ "$lane_count" -gt 0 ] && [ "${#program_defects[@]}" -eq 0 ]; then
+	ok "every sibling a scenario-lanes scenario records a program from is one the lanes clone ($lane_count scenarios)"
+else
+	fail "every sibling a scenario-lanes scenario records a program from is one the lanes clone ($lane_count scenarios)" \
+		"${program_defects[@]:-scenario-lanes.yml names no test-siblings, or its lanes apply to no scenario}"
+fi
+
 # The selector runs in a raw `shell: bash` step BEFORE the dev shell, and on
 # the nix-darwin runners that PATH has no `grep` and no `sed`: written with
 # them, the selector died there with `grep: command not found` (codetracer-pm
@@ -3615,7 +3656,9 @@ echo
 # codetracer's locks and private homes (1f).
 # 55 -> 56 (2026-11-29): flake.lock and repro.lock agree on every sibling both
 # pin (1d').
-readonly EXPECTED_ASSERTIONS=56
+# 56 -> 57 (2026-12-03): every sibling a scenario-lanes scenario records a
+# program from is one the lanes clone (circom-recording-smoke).
+readonly EXPECTED_ASSERTIONS=57
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

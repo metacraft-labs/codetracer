@@ -242,7 +242,7 @@ jobs:
           # checkout, so all are cloned). Nothing else is
           # provisioned for the lanes: ct comes from ct-build and the native
           # tools from visual-replay-tools (below).
-          test-siblings: DemoVideoScript,DemoVideoScript-Playwright,codetracer-solana-recorder,codetracer-polkavm-recorder,codetracer-evm-recorder,codetracer-cairo-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-cardano-recorder,codetracer-flow-recorder,codetracer-move-recorder,codetracer-fuel-recorder,codetracer-ton-recorder
+          test-siblings: DemoVideoScript,DemoVideoScript-Playwright,codetracer-solana-recorder,codetracer-polkavm-recorder,codetracer-evm-recorder,codetracer-cairo-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-cardano-recorder,codetracer-flow-recorder,codetracer-move-recorder,codetracer-fuel-recorder,codetracer-ton-recorder,codetracer-circom-recorder
 
       - name: Restore ct and replay-server from the ct-build job
         # build-once's tree (src/build-debug-repro), where the lane's stages and
