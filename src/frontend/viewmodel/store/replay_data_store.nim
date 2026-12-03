@@ -2194,6 +2194,21 @@ proc applyEventLogRows*(store: ReplayDataStore;
   store.raiseEventLogExtent(rows)
   store.eventLog.loadingState.val = lsIdle
 
+func isDefaultHiddenBinarySyscallRow(r: EventLogRow): bool =
+  ## Raw non-stdout/stderr binary syscall payloads (`fstat` 144B, `ioctl` 36B,
+  ## loader ELF header reads `<832 bytes of binary data>`, etc.) are hidden
+  ## from the default unfiltered Event Log view.
+  if r.kindId == 0 or r.kindId == 14 or r.kind == "stdout":
+    return false
+  let t = r.value.strip()
+  const Suffix = " bytes of binary data>"
+  if t.len <= Suffix.len + 1 or t[0] != '<' or not t.endsWith(Suffix):
+    return false
+  for c in t[1 ..< t.len - Suffix.len]:
+    if c notin {'0'..'9'}:
+      return false
+  true
+
 proc applyEventLogResponse*(store: ReplayDataStore;
                             payload: JsonNode;
                             start: int = 0;
@@ -2257,10 +2272,24 @@ proc applyEventLogResponse*(store: ReplayDataStore;
   # A SEARCHED (or kind-filtered) answer's `total` is the number of MATCHING
   # events — the filtered count; the log's size is its `unfilteredTotal` when
   # the engine says it, and otherwise stays what it was.
-  store.applyEventLogRows(eventLogRowsFromJson(payload, start), start,
-                          recordsTotal = (if unfilteredTotal >= 0: unfilteredTotal
+  var rows = eventLogRowsFromJson(payload, start)
+  var dropped = 0
+  if not searched:
+    var filtered: seq[EventLogRow] = @[]
+    for r in rows:
+      if isDefaultHiddenBinarySyscallRow(r):
+        inc dropped
+      else:
+        var kept = r
+        kept.eventIndex = start + filtered.len
+        filtered.add kept
+    rows = filtered
+  let adjTotal = if total >= 0: max(0, total - dropped) else: total
+  let adjUnfiltered = if unfilteredTotal >= 0: max(0, unfilteredTotal - dropped) else: unfilteredTotal
+  store.applyEventLogRows(rows, start,
+                          recordsTotal = (if adjUnfiltered >= 0: adjUnfiltered
                                           elif searched: -1
-                                          else: total),
+                                          else: adjTotal),
                           recordsFiltered = (if searched: total else: -1),
                           source = elwsEventLoad)
 

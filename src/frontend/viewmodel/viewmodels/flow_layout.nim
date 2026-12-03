@@ -137,7 +137,8 @@ type
     fvmAfter
     fvmBeforeAndAfter
 
-func resolveFlowValueMode*(hasBefore, hasAfter, valuesEqual: bool):
+func resolveFlowValueMode*(hasBefore, hasAfter, valuesEqual: bool;
+                           suppressBefore = false):
     FlowValueMode =
   ## Which mode a label at one expression is in.
   ##
@@ -146,13 +147,20 @@ func resolveFlowValueMode*(hasBefore, hasAfter, valuesEqual: bool):
   ## decision travels while `Value` — a desktop type that reaches the DOM —
   ## does not.
   ##
-  ## `valuesEqual` wins first, and deliberately: an assignment that did not
+  ## When `suppressBefore` is true (e.g. a Nim `var`/`let` declaration line
+  ## where C stack bytes held uninitialized garbage before first assignment)
+  ## and `hasAfter` is true, resolve to `fvmAfter` so `var pings = 0` renders
+  ## `pings = 0` instead of `pings = 13877796544958 -> 0`.
+  ##
+  ## `valuesEqual` wins next, and deliberately: an assignment that did not
   ## change the variable reads `[x=10]`, not `[x: 10→10]`. That is also why a
   ## step with neither value recorded (`testEq(nil, nil)` was true in the
   ## original) resolves to `fvmBefore` — the caller then has nothing to print,
   ## which is the same outcome as before but now visible in the answer rather
   ## than in a `nil` dereference.
-  if valuesEqual:
+  if suppressBefore and hasAfter:
+    fvmAfter
+  elif valuesEqual:
     fvmBefore
   elif hasBefore and not hasAfter:
     fvmBefore

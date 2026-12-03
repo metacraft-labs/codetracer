@@ -69,6 +69,7 @@ export viewport
 export row_address
 import ./table_overflow
 import ./table_fit
+import ./nim_display
 from ../keymap/operation_catalogue import parseColumnResize
 
 const
@@ -1066,8 +1067,10 @@ func eventLogText*(r: EventLogRow): string =
   ## stream it went to — `stdout: 2 + 3 = 5` — a tracepoint hit is prefixed with
   ## `trace: `, and every other event is its content, without its line
   ## terminator (a cell holding the `\n` of a `print` draws a blank line under
-  ## every event in a medium that honours it).
-  let content = r.value.strip(leading = false, chars = {'\n', '\r'})
+  ## every event in a medium that honours it). ANSI SGR color sequences (e.g.
+  ## `std/unittest` `\x1b[1m\x1b[32m`) are stripped so terminal output renders
+  ## cleanly across all surfaces.
+  let content = stripAnsiSgr(r.value).strip(leading = false, chars = {'\n', '\r'})
   if r.kind == "stdout":
     "stdout: " & content
   elif r.kindId == TraceLogEventKindId or r.kind == "trace":

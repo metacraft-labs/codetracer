@@ -58,6 +58,8 @@ from ../viewmodel/views/isonim_flow_inline_view import
   fvmaScratchpadAll, flowValueMenu
 
 from trace import getConfiguration
+from ../viewmodel/viewmodels/nim_display import
+  isGeneratedCPath, isNimCompilerTemp, demangleNimVarName, isNimVarDeclAt
 
 # ---------------------------------------------------------------------------
 # The session's `FlowVM` holds the flow window (`layoutWindows`), loaded per
@@ -298,7 +300,29 @@ proc adjustEditorWidth*(self: EditorViewComponent) =
   options.scrollBeyondLastColumn = floor(scrollBeyondLastColumn.float / charWidth)
   self.monacoEditor.updateOptions(options)
 
-proc getFlowValueMode(self: FlowComponent, beforeValue, afterValue: FlowValueText): ValueMode =
+proc isNimFlow(self: FlowComponent): bool =
+  not self.isNil and not self.data.isNil and not self.data.trace.isNil and
+    self.data.trace.lang == LangNim and
+    (self.tab.isNil or not isGeneratedCPath($self.tab.path))
+
+proc flowSourceLinesForDeclCheck(self: FlowComponent; line1Based: int): seq[string] =
+  if not self.tab.isNil and self.tab.sourceLines.len >= line1Based:
+    result = newSeqOfCap[string](self.tab.sourceLines.len)
+    for l in self.tab.sourceLines:
+      result.add $l
+    return
+  try:
+    let model = self.editorUI.monacoEditor.getModel()
+    let lineCount = model.getLineCount()
+    if line1Based >= 1 and line1Based <= lineCount:
+      result = newSeqOfCap[string](line1Based)
+      for ln in 1 .. line1Based:
+        result.add $cast[cstring](model.getLineContent(ln))
+  except:
+    discard
+
+proc getFlowValueMode(self: FlowComponent, beforeValue, afterValue: FlowValueText,
+                      suppressBefore = false): ValueMode =
   ## Which of the step's two values this label shows.
   ##
   ## The decision itself lives in `viewmodel/viewmodels/flow_layout`; what
@@ -308,7 +332,8 @@ proc getFlowValueMode(self: FlowComponent, beforeValue, afterValue: FlowValueTex
   case resolveFlowValueMode(
       hasBefore = not beforeValue.isNil,
       hasAfter = not afterValue.isNil,
-      valuesEqual = beforeValue.value == afterValue.value)
+      valuesEqual = beforeValue.value == afterValue.value,
+      suppressBefore = suppressBefore)
   of fvmBefore: BeforeValueMode
   of fvmAfter: AfterValueMode
   of fvmBeforeAndAfter: BeforeAndAfterValueMode
@@ -1718,7 +1743,16 @@ proc flowSimpleValue*(
     ($self.data.config.flow.realFlowUI)
       .substr(4, ($self.data.config.flow.realFlowUI).len - 1)
       .toLowerAscii()
-  let flowValueMode = self.getFlowValueMode(beforeValue, afterValue)
+  let nimFlow = self.isNimFlow()
+  let displayName = if nimFlow: demangleNimVarName($name) else: $name
+  let suppressBefore =
+    if nimFlow and stepCount >= 0 and stepCount < self.flow.steps.len:
+      let stepLine = self.flow.steps[stepCount].line
+      let srcLines = self.flowSourceLinesForDeclCheck(stepLine)
+      isNimVarDeclAt(srcLines, stepLine, displayName)
+    else:
+      false
+  let flowValueMode = self.getFlowValueMode(beforeValue, afterValue, suppressBefore = suppressBefore)
 
   proc openTypedValuePopup(anchorId: cstring, value: FlowValueText, after = false) =
     ## Open the full value in a popup drawn by the TYPED value renderer
@@ -1784,7 +1818,7 @@ proc flowSimpleValue*(
   # The eye button's popup anchors on the box that shows `popupValue`
   # (`displayTooltip` looks it up by that one-token id): the chip's single box,
   # or a dual chip's "after" box.
-  let boxes = planFlowValueChip(flowMode, layoutMode, i, stepCount, $name,
+  let boxes = planFlowValueChip(flowMode, layoutMode, i, stepCount, displayName,
     beforeValue.text, afterValue.text,
     capOf(beforeValue), capOf(afterValue),
     beforeValue.tooltip, afterValue.tooltip)
@@ -1810,7 +1844,7 @@ proc flowSimpleValue*(
     input.stop = true
     if input.button == 0:
       if input.ctrl:
-        self.api.openValueInScratchpad(ValueWithExpression(expression: name, value: typedValue(valueOf(side))))
+        self.api.openValueInScratchpad(ValueWithExpression(expression: cstring(displayName), value: typedValue(valueOf(side))))
         data.redraw()
       else:
         self.jumpToLocalStep(stepCount)
@@ -1823,12 +1857,12 @@ proc flowSimpleValue*(
     # DOM entrypoint (`renderModalValueDom`).
     let id = cstring(boxId)
     if not self.modalValueComponent.hasKey(id):
-      self.ensureValueComponent(id, name, valueOf(side))
+      self.ensureValueComponent(id, cstring(displayName), valueOf(side))
       self.openTooltip(id)
     else:
       self.displayTooltip(id, self.renderModalValueDom(id))
 
-  result = web(renderFlowVariableChip[WR, WE](flowRenderer, flowMode, $name,
+  result = web(renderFlowVariableChip[WR, WE](flowRenderer, flowMode, displayName,
     boxes, self.flow.steps[stepCount].iteration, showName, viewMore,
     flowStyleOf(style),
     FlowChipHandlers(
@@ -2247,7 +2281,10 @@ proc flowComplexStep(self: FlowComponent, step: FlowLayoutStep): Node =
     if not evNode.isNil:
       result.appendChild(evNode)
 
+  let nimFlow = self.isNimFlow()
   for i, expression in step.exprOrder:
+    if nimFlow and isNimCompilerTemp($expression):
+      continue
     let beforeValue = step.beforeOf(expression)
     let afterValue = step.afterOf(expression)
     if beforeValue.isNil and afterValue.isNil:
@@ -2315,7 +2352,8 @@ proc calculateVariablePosition(self: FlowComponent, position: int, expression: c
   ## `findExpressionColumn` (`flow_layout`) is the standalone-occurrence search
   ## that used to be `findFlowExpressionPosition` here.
   let text = self.flowLineSourceText(position)
-  var variablePosition = findExpressionColumn(text, $expression)
+  let lookupName = if self.isNimFlow(): demangleNimVarName($expression) else: $expression
+  var variablePosition = findExpressionColumn(text, lookupName)
 
   if variablePosition < 0:
     variablePosition = self.fallbackFlowExpressionPosition(position)
@@ -3829,16 +3867,23 @@ proc prepareFlowLineVariables(self: FlowComponent, step: FlowLayoutStep) =
   if toSeq(flowLine.sortedVariables.keys()).len != 0:
     return
 
+  let nimFlow = self.isNimFlow()
   if toSeq(flowLine.variablesPositions.keys()).len == 0:
     for expression in step.exprOrder:
+      if nimFlow and isNimCompilerTemp($expression):
+        continue
       if step.hasBefore(expression) or step.hasAfter(expression):
         discard calculateVariablePosition(self, step.line, expression)
 
     for expression, value in step.befores:
+      if nimFlow and isNimCompilerTemp($expression):
+        continue
       if not flowLine.variablesPositions.hasKey(expression):
         discard calculateVariablePosition(self, step.line, expression)
 
     for expression, value in step.afters:
+      if nimFlow and isNimCompilerTemp($expression):
+        continue
       if not flowLine.variablesPositions.hasKey(expression):
         discard calculateVariablePosition(self, step.line, expression)
 

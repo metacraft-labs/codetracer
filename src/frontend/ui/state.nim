@@ -375,6 +375,8 @@ proc valueDisplayText*(v: Value): string =
     return ""
   statePanelValue(v).root.text
 
+from ../viewmodel/viewmodels/nim_display import isUnmistakableNimCType, mapNimDisplayType
+
 proc valueDisplayType*(v: Value): string =
   ## Original-language type name (``i32``, ``int``, ``string`` …)
   ## matching the legacy ``span.value-type`` text. The legacy value
@@ -384,7 +386,10 @@ proc valueDisplayType*(v: Value): string =
   if v.isNil:
     return ""
   if not v.typ.isNil and v.typ.langType.len > 0:
-    return $v.typ.langType
+    let raw = $v.typ.langType
+    if isUnmistakableNimCType(raw):
+      return mapNimDisplayType(raw)
+    return raw
   $v.kind
 
 proc toVariableChildren*(val: Value): seq[store_types.Variable] =
