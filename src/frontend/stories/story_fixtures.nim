@@ -680,13 +680,28 @@ proc applyCalltrace*(vm: CalltraceVM) =
   vm.setSearchQuery("")
   vm.setBackendSearchResults(@[])
 
+proc settleStoryLocals() =
+  ## Applies the stand-in backend's answer to the locals request the State
+  ## pane's ViewModel sent when it was created (`ct/load-locals`, answered
+  ## by the auto-responder), as the app applies the engine's: the store marks
+  ## the locals loaded at the stop the request was for. The store does not
+  ## decode the variables of that answer, so the rows themselves are the ones
+  ## `makeStore` wrote; the answer does not replace them.
+  drainPlatformCallbacks()
+
 proc applyState*(vm: StateVM) =
+  ## The State pane story, loaded. Call it on the pane's ViewModel over the
+  ## store `makeStore` built.
   vm.selectPath("remaining_shield")
+  settleStoryLocals()
 
 proc applyEmptyState*(store: ReplayDataStore) =
+  ## The State pane story at a stop with no variables, loaded. Call it after
+  ## the pane's ViewModel is created over the store `makeStore` built.
   store.locals.codeStateLine.val = ""
   store.locals.locals.val = @[]
   store.locals.globals.val = @[]
+  settleStoryLocals()
 
 proc applyFilesystem*(vm: FilesystemVM) =
   vm.setRoot(storyFilesystem())

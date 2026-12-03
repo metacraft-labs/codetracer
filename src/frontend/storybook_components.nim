@@ -266,9 +266,7 @@ proc mountState(container: isonim_dom.Element; fixture: string): DisposeProc =
       store.applyEmptyState()
     else:
       vm.applyState()
-    store.locals.loadingState.val = lsIdle
     mountIsoNimStatePanel(container, vm)
-    store.locals.loadingState.val = lsIdle
     return proc() = vm.dispose())
 
 # The editor's body is the shared editor, as in the app (its default editor):
@@ -2217,8 +2215,6 @@ proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeP
       case section.panelId
       of "state":
         let vm = createStateVM(store); vm.applyState()
-        # Loaded, as in the State panel story: the store starts out loading.
-        store.locals.loadingState.val = lsIdle
         mountIsoNimStatePanel(section.content, vm)
         disposers.add(proc() = vm.dispose())
       of "calltrace":

@@ -189,9 +189,7 @@ proc mountPanelStory*[R, N](r: R; container: N; surface, fixture: string;
       let vm = createStateVM(store)
       if fixture == "empty": store.applyEmptyState()
       else: vm.applyState()
-      store.locals.loadingState.val = lsIdle
       r.appendChild(container, renderStatePanel[R, N](r, vm))
-      store.locals.loadingState.val = lsIdle
       result = proc() = vm.dispose())
   of "filesystem":
     panelStory(r, container, createFilesystemVM):
