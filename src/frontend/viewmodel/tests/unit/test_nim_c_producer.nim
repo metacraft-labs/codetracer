@@ -247,6 +247,10 @@ suite "the Nim producer reads the generated C's line directives":
     check demangleNimCIdentifier("newSeq__main_u12") == "newSeq"
     check demangleNimCIdentifier("setLen__pureZasyncdispatch_u263") == "setLen"
     check demangleNimCIdentifier("dollar___pureZjson_u4989") == "dollar"
+    check demangleNimCIdentifier("_ZN10framecodec11decodeDeltaE5uInt83int") == "decodeDelta"
+    check demangleNimCIdentifier("_ZN4sets6rawGetE7HashSetI6stringE6string3varI3intE") == "rawGet"
+    check demangleNimCIdentifier("_ZN6system7eqcopy_E3varI6stringE6string") == "eqcopy"
+    check demangleNimCIdentifier("_ZN6hashes4hashE6string") == "hash"
 
     # 2. Mangled Nim operators -> clean valid C-like identifiers.
     check demangleNimCIdentifier("X5BX5D___mod_u1") == "index"

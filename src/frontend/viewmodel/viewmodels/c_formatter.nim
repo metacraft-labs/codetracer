@@ -103,7 +103,37 @@ func demangleNimCIdentifier*(ident: string): string =
   ## `NI`, `NimStringV2`, `nimAddInt`), constant/RTTI tables (`TM__*`,
   ## `NTIv2__*`), or trace-bookkeeping calls (`nimln_`, `nimlf_`, `nimfr_`,
   ## `popFrame`).
-  if ident.len == 0 or ident[0] == '_':
+  if ident.len == 0:
+    return ident
+  # 0. Nim / codetracer-nim Itanium-mangled nested proc names:
+  #    `_ZN10framecodec11decodeDeltaE5uInt83int` -> `decodeDelta`,
+  #    `_ZN6system7eqcopy_E3varI6stringE6string` -> `eqcopy`.
+  if ident.startsWith("_ZN") and ident.len > 5:
+    var pos = 3
+    var lastPart = ""
+    var parts = 0
+    var ok = true
+    while pos < ident.len and ident[pos] != 'E':
+      if ident[pos] notin {'0'..'9'}:
+        ok = false
+        break
+      var segLen = 0
+      while pos < ident.len and ident[pos] in {'0'..'9'}:
+        segLen = segLen * 10 + (ord(ident[pos]) - ord('0'))
+        inc pos
+      if segLen <= 0 or pos + segLen > ident.len:
+        ok = false
+        break
+      lastPart = ident[pos ..< pos + segLen]
+      pos += segLen
+      inc parts
+    if ok and parts >= 2 and pos < ident.len and ident[pos] == 'E' and
+       lastPart.len > 0 and isCIdentStart(lastPart[0]):
+      var clean = lastPart
+      if clean.len > 1 and clean[^1] == '_':
+        clean.setLen(clean.len - 1)
+      return demangleNimOperatorName(clean)
+  if ident[0] == '_':
     return ident
   for protected in ["TM__", "NTIv2__", "NTI__", "Dl_", "NIM_", "N_"]:
     if ident.startsWith(protected):
