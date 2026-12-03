@@ -7,7 +7,8 @@
 // agent_harbor.styl): the line and each row are tab strips. Their widths are
 // what the view's fit assumes: a tab on the line between its narrowest and
 // its widest (10rem to 12rem), a tab on a row at most its widest, the `+N`
-// chip 3rem, and 0.25rem between neighbours (the tab's own margin).
+// chip 3rem, and the tab's own margin between neighbours (`CONTROL_GAP`, 6px,
+// session_tabs.styl), which the view counts as the viewmodel's `TabGapPx`.
 
 // The `+N` chip in the bar: a fixed width, so the room the fit keeps for it
 // is the room it takes whatever its count.

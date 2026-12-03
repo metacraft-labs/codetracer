@@ -169,7 +169,9 @@
     "status line, compared in pixels on its start and width: it starts where the",
     "status line's own words end on both sides, so the room the tabs are fitted",
     "to is the same. `sessions-bar-line-top` is the line in the top bar, beside",
-    "the omnibox; `sessions-bar-row-first` and `sessions-bar-row-last` the first",
+    "the omnibox. A line is a region while it holds tabs: when they are all on",
+    "the extra rows it is empty and draws nothing, on either side, and neither",
+    "side reports it. `sessions-bar-row-first` and `sessions-bar-row-last` are the first",
     "and the last extra row, compared in pixels on their top and height. The",
     "lines, and the rows bands (`sessions-bar-rows-top` / `-bottom`, whose tabs",
     "are on rows while the line is empty and not drawn), also record the web's",
@@ -1140,9 +1142,10 @@
     },
     {
       "name": "sessions-bar-line-bottom",
-      "web": "#status-base > .ah-sb-line",
+      "web": "#status-base > .ah-sb-line:has(.session-tab)",
       "gpui": {
-        "data-ah-sb-line": "bottom"
+        "data-ah-sb-line": "bottom",
+        "data-ah-sb-line-drawn": "true"
       },
       "px": [
         "x",
@@ -1152,9 +1155,10 @@
     },
     {
       "name": "sessions-bar-line-top",
-      "web": "#menu > .ah-sb-line",
+      "web": "#menu > .ah-sb-line:has(.session-tab)",
       "gpui": {
-        "data-ah-sb-line": "top"
+        "data-ah-sb-line": "top",
+        "data-ah-sb-line-drawn": "true"
       },
       "webValue": "data-ah-sb-fit"
     },

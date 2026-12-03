@@ -39,6 +39,15 @@
 ## (`ctf_layout_judge.PxTolerance`): the room the tabs are fitted to starts
 ## where the status line's own words end, on both.
 ##
+## The GPUI frame is also held, in process, to the two questions the GPUI
+## window's layout test (`test_ctf_p1b_gpui_capture_matches_web_layout.nim`)
+## asks of each declared region (`agent-harbor-regions.json`) and that need
+## no compositor here, because the frame places every part at a pixel
+## position: every element that carries a region's facts draws something
+## (an element that draws nothing is a single colour in the window, which
+## that test fails), and every edge a region declares in `px` is within
+## `PxTolerance` of the web record's.
+##
 ## This suite is in `src/frontend/tui/tests/` (the `tui` lane) because it
 ## needs all three hosts in one process and the `tui` lane is the one that
 ## links both isonim-tui and isonim-gpui's shim (`ci/lib/test-lane-files.sh`,
@@ -202,23 +211,34 @@ proc webFitOf(capture: JsonNode; fixture: string): tuple[fit: HostFit; problems:
 type PlanBox = object
   x, y, w, h, parent: int
   facts: JsonNode
+  node: JsonNode
+    ## Its node of the render plan (its styles, text and children).
+  placed: bool
+    ## Its window position is known from the plan alone: it and every
+    ## element above it are placed at a pixel offset (`position: absolute`),
+    ## as the frame places its bands, lines, rows, tabs and chip. An element
+    ## a flex layout places (the docked list's rows) is not.
 
 proc planPx(n: JsonNode): int =
   let s = n.getStr
   if s.endsWith("px"): int(parseFloat(s[0 ..< ^2]) + 0.5) else: 0
 
-proc planBoxes(n: JsonNode; ox, oy, parent: int; into: var seq[PlanBox]) =
+proc planBoxes(n: JsonNode; ox, oy, parent: int; into: var seq[PlanBox];
+               parentPlaced = true) =
   ## Every element with its window position: an absolutely placed element is
   ## its parent's position plus its own offset (the frame places every part).
   let st = n{"styles"}
   var (x, y) = (ox, oy)
-  if st{"position"}.getStr == "absolute":
+  let absolute = st{"position"}.getStr == "absolute"
+  if absolute:
     x += planPx(st{"left"})
     y += planPx(st{"top"})
   let me = into.len
+  # The root (the frame's host) is the window itself, at its origin.
+  let placed = parent < 0 or (parentPlaced and absolute)
   into.add PlanBox(x: x, y: y, w: planPx(st{"w"}), h: planPx(st{"h"}), parent: parent,
-                   facts: n{"attributes"})
-  for c in n{"children"}.getElems: planBoxes(c, x, y, me, into)
+                   facts: n{"attributes"}, node: n, placed: placed)
+  for c in n{"children"}.getElems: planBoxes(c, x, y, me, into, placed)
 
 proc fact(b: PlanBox; name: string): string =
   if b.facts.kind != JObject: "" else: b.facts{"data-ah-" & name}.getStr
@@ -424,6 +444,143 @@ proc anyWithin(node: GpuiElement; within, facts: JsonNode): bool =
     if anyWithin(nthChild(node, i), within, facts): return true
   false
 
+type DeclaredRegion = object
+  ## One region of the declaration (`agent-harbor-regions.json`), as the
+  ## GPUI story window reads it (`ah_story_window.readDeclaration`).
+  name, pick: string
+  gpui, within: JsonNode
+    ## Its GPUI facts, and its `within`'s (nil: none).
+  px: seq[string]
+    ## The edges the layout test compares in pixels (`px`).
+
+proc declaredRegions(): seq[DeclaredRegion] =
+  ## Every declared region the layout test compares (not GPUI's own facts).
+  for region in parseJson(readFile(repoRoot / "src" / "tests" / "visual" /
+                                   "agent-harbor-regions.json"))["regions"]:
+    if region{"gpuiOnly"}.getBool: continue
+    var d = DeclaredRegion(name: region["name"].getStr, pick: region{"pick"}.getStr,
+                           gpui: region["gpui"], within: region{"within"}{"gpui"})
+    for edge in region{"px"}.getElems: d.px.add edge.getStr
+    result.add d
+
+proc captureIdOf(story: CodeTracerStory; size, theme: string): string =
+  ## The capture id both layout records use for `story` at `size` in `theme`.
+  let sid = storybookId(agentHarborSection(), story)
+  ViewPrefix & sid[StoryIdPrefix.len .. ^1] & "-" & size & "-" & theme
+
+proc framePlan(fixture: string; w, h: int; mode: DesignMode;
+               plant: proc(root: GpuiElement) = nil): seq[PlanBox] =
+  ## The GPUI frame's render plan, every element with its window position:
+  ## mounted, read, taken down. `plant` changes the drawn tree before it is
+  ## read (the controls).
+  gpui_reset_tree()
+  let host = gr.createElement("div")
+  var frame: SessionsBarFrame
+  var disposeRoot: proc()
+  createRoot proc(dispose: proc()) =
+    disposeRoot = dispose
+    frame = gr.mountSessionsBarFrame(host, fixture, ahPalette(mode), w, h)
+  defer:
+    frame.dispose()
+    disposeRoot()
+  if plant != nil: plant(frame.root)
+  planBoxes(parseJson(gr.renderPlanJson(frame.root)), 0, 0, -1, result)
+
+proc boxMatches(b: PlanBox; facts: JsonNode): bool =
+  ## `matchesFacts` over a plan box: every declared `data-ah-*` attribute
+  ## present, with its value when one is given.
+  if b.facts.kind != JObject: return false
+  for attr, want in facts.pairs:
+    let have = b.facts{attr}.getStr
+    if have.len == 0 or (want.getStr.len > 0 and have != want.getStr): return false
+  true
+
+proc paints(n: JsonNode): bool =
+  ## Whether a plan node, or anything under it, paints something: a ground,
+  ## a border, an icon (a mask) or a picture, or text. One that paints
+  ## nothing is a single colour in the window, which the layout test's
+  ## blank-region check fails (`ctf_layout_judge`: "a region the layout
+  ## reports but the window did not draw").
+  let st = n{"styles"}
+  if not st.isNil and st.kind == JObject:
+    for key in ["bg", "mask_image", "background_image"]:
+      if st{key}.getStr.len > 0: return true
+    let border = st{"border_width"}.getStr
+    if border.len > 0 and border notin ["0", "0px"]: return true
+  if n{"text"}.getStr.strip.len > 0: return true
+  if n{"tag"}.getStr in ["img", "svg"]: return true
+  for c in n{"children"}.getElems:
+    if c.paints: return true
+  false
+
+proc unpaintedRegions(boxes: seq[PlanBox]; regions: seq[DeclaredRegion]): seq[string] =
+  ## The declared regions an element of the frame matches while painting
+  ## nothing. Every match is held to it, not only the one the window picks:
+  ## an element that carries a region's facts is one the window may report.
+  for d in regions:
+    for b in boxes:
+      if b.boxMatches(d.gpui) and not b.node.paints:
+        result.add "region " & d.name & " is reported by an element that draws nothing"
+        break
+
+proc px1(v: float): string = formatFloat(v, ffDecimal, 1)
+
+proc pixelDifferences(boxes: seq[PlanBox]; regions: seq[DeclaredRegion]; web: JsonNode;
+                      viewportH: int): seq[string] =
+  ## Each region's `px` edges, GPUI's frame against the web record, as the
+  ## layout test compares the window's capture (`PxTolerance`). The region
+  ## is picked as the story window picks it: the first match in document
+  ## order laid out with an area, or for `last-whole` the last one whose
+  ## bottom is inside the window, with its index among those. A region whose
+  ## matches are not all placed by the frame (a flex layout's rows, whose
+  ## positions the plan does not hold) or that is read inside another
+  ## (`within`) is left to the window's judge; so is one only one side has,
+  ## which the presence check reports.
+  for d in regions:
+    if d.px.len == 0 or not d.within.isNil or web.isNil or not web.hasKey(d.name): continue
+    var shown: seq[PlanBox]
+    var known = true
+    for b in boxes:
+      if b.boxMatches(d.gpui):
+        if not b.placed: known = false
+        if b.w > 0 and b.h > 0: shown.add b
+    if not known or shown.len == 0: continue
+    var chosen = 0
+    if d.pick == "last-whole":
+      chosen = -1
+      for i, b in shown:
+        if b.y + b.h <= viewportH: chosen = i
+    if chosen < 0: continue
+    let g = shown[chosen]
+    let w = web[d.name]
+    if d.pick.len > 0 and w.hasKey("index") and w["index"].getInt != chosen:
+      result.add "region " & d.name & " is match " & $chosen & " in GPUI and " &
+                 $w["index"].getInt & " on the web"
+    for edge in d.px:
+      let have = float(case edge
+                       of "x": g.x
+                       of "y": g.y
+                       of "w": g.w
+                       else: g.h)
+      let want = w{edge}.getFloat
+      if abs(have - want) > PxTolerance:
+        result.add "region " & d.name & ": " & edge & " is " & px1(have) & "px in GPUI, " &
+                   px1(want) & "px on the web (tolerance " & $int(PxTolerance) & "px)"
+
+proc regionChecks(story: CodeTracerStory; plant: proc(root: GpuiElement) = nil):
+    tuple[blank, pixels: seq[string]; compared: int] =
+  ## The two in-process checks of the window's judge over one story, at
+  ## both sizes in both themes.
+  let regions = declaredRegions()
+  for (size, w, h) in WebSizes:
+    for (mode, theme) in Themes:
+      let id = captureIdOf(story, size, theme)
+      let boxes = framePlan(story.fixture, w, h, mode, plant)
+      for p in unpaintedRegions(boxes, regions): result.blank.add id & ": " & p
+      for p in pixelDifferences(boxes, regions, record{id}{"regions"}, h):
+        result.pixels.add id & ": " & p
+      inc result.compared
+
 suite "the sessions bar's GPUI frame draws the regions the web draws, and no others":
   # The GPUI window capture is judged region by region against the web
   # record (`test_ctf_p1b_gpui_capture_matches_web_layout.nim`), and a region
@@ -470,6 +627,34 @@ suite "the sessions bar's GPUI frame draws the regions the web draws, and no oth
           disposeRoot()
     for p in problems: echo "  REGION ", p
     check compared > 0
+    check problems.len == 0
+
+suite "the sessions bar's GPUI frame draws each region as the web does":
+  # The window's judge (`test_ctf_p1b_gpui_capture_matches_web_layout.nim`)
+  # fails a region that is a single colour in the window's frame, and a `px`
+  # edge more than `PxTolerance` from the web's; it needs a compositor. The
+  # frame places every band, line, row, tab and chip at a pixel position
+  # computed in process, so both are asked of its render plan here.
+  test "each region the GPUI frame reports draws something":
+    var problems: seq[string]
+    var compared = 0
+    for story in frameStories():
+      let (blank, _, n) = regionChecks(story)
+      problems.add blank
+      compared += n
+    for p in problems: echo "  BLANK ", p
+    check compared == frameStories().len * WebSizes.len * Themes.len
+    check problems.len == 0
+
+  test "each region's pixel-sized edges are the web's, within the layout test's tolerance":
+    var problems: seq[string]
+    var compared = 0
+    for story in frameStories():
+      let (_, pixels, n) = regionChecks(story)
+      problems.add pixels
+      compared += n
+    for p in problems: echo "  PIXELS ", p
+    check compared == frameStories().len * WebSizes.len * Themes.len
     check problems.len == 0
 
 suite "the sessions bar's cross-host comparison can fail":
@@ -525,3 +710,30 @@ suite "the sessions bar's cross-host comparison can fail":
         let line = find(root)
         gr.setStyle(line, "left", "338px"))
     check "the bottom line starts at" in problems.join(" ")
+
+  test "a region GPUI reports with nothing drawn in it is reported":
+    # The line keeps its facts and its place, and loses what it draws.
+    let (blank, _, _) = regionChecks(storyOf("bottom-popup"),
+      plant = proc(root: GpuiElement) =
+        proc find(n: GpuiElement): GpuiElement =
+          if getAttribute(n, "data-ah-sb-line").len > 0: return n
+          for i in 0 ..< childCount(n):
+            let f = find(nthChild(n, i))
+            if not f.isNil: return f
+        let line = find(root)
+        while childCount(line) > 0: gr.removeChild(line, nthChild(line, 0)))
+    check "region sessions-bar-line-bottom is reported by an element that draws nothing" in
+      blank.join(" ")
+
+  test "a tab GPUI draws wider than the web's is reported":
+    let (_, pixels, _) = regionChecks(storyOf("bottom-popup"),
+      plant = proc(root: GpuiElement) =
+        proc find(n: GpuiElement): GpuiElement =
+          if getAttribute(n, "data-ah-session-tab").len > 0 and
+             getAttribute(n, "data-ah-active") == "false": return n
+          for i in 0 ..< childCount(n):
+            let f = find(nthChild(n, i))
+            if not f.isNil: return f
+        gr.setStyle(find(root), "width", $(160 + int(PxTolerance) + 1) & "px"))
+    check "region inactive-tab-first: w is 163.0px in GPUI, 160.0px on the web" in
+      pixels.join(" ")

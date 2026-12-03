@@ -33,7 +33,8 @@
 ## the web's stylesheet sizes them, and the active tab's own width, which is
 ## wider than the others' (it holds the close control). A tab is the session
 ## strip's own (`ah_session_views.drawTab`), sized as the web sizes it in a
-## strip of that width (`fitWidths`).
+## strip of that width (`fitWidths`), beside a chip that keeps the strip
+## chip's margin after it (`ChipGapPx`), as the web's does.
 ##
 ## Every part is placed at a pixel position (`position: absolute`, `left`,
 ## `top`) computed here, so where each band, row, tab and the chip are is
@@ -42,7 +43,8 @@
 ## `sb-placement`, `sb-overflow`, `sb-mode`, `sb-tabs`, `sb-rows`,
 ## `sb-popup`, `sb-active`, and the width the active tab is drawn at and
 ## why, `sb-active-width`, `sb-active-regime`); `sb-band` on each band (`top-rows`, `top-bar`,
-## `body`, `status-line`, `bottom-rows`); `sb-line` on the bar's line,
+## `body`, `status-line`, `bottom-rows`); `sb-line` on the bar's line, and
+## `sb-line-drawn` on it when it draws tabs (not when they are all on rows),
 ## `sb-row` on each extra row, `sb-index` on each tab, `sb-chip` (the
 ## number of tabs it holds) on the chip, `sb-dock` on the docked list,
 ## `sb-word` on each part of the status line's words (`item`, `separator`,
@@ -419,7 +421,13 @@ proc drawStrip(r: GpuiRenderer; strip: GpuiElement; p: AhPalette;
   ## neither.
   let gap = vm.tabGap
   let closable = tabs.len > 1
-  let chipRoom = if chip: SessionsBarChipPx + gap else: 0
+  # The chip keeps the strip chip's margin after it (`ChipGapPx`, the
+  # session strip's `.ah-tab-overflow-count` `margin-right: 0.75rem`, which
+  # the web's line and rows keep, as tab strips): the tabs beside it share
+  # what is left, so where they shrink they shrink as the web's do. The
+  # fit counts the chip without it; the margin is room after the chip, so a
+  # line the fit fills to its end still holds the chip.
+  let chipRoom = if chip: SessionsBarChipPx + gap + ChipGapPx else: 0
   let widths = stripWidths(tabs, indexes, closable, stripW - chipRoom, gap, activePx)
   var x = x0
   result = -1
@@ -527,6 +535,11 @@ proc drawFrame(r: GpuiRenderer; frame: GpuiElement; story: SessionsBarStory;
   let line = r.box()
   r.place(line, g.line.x, g.line.y - barTop, g.line.w, g.line.h)
   r.tag(line, "sb-line", $setting.placement)
+  if fit.inline.len > 0:
+    # The line draws tabs. When they are all on the rows it holds nothing
+    # and draws nothing (it keeps its place in its bar), so it is not a
+    # region of the window, as the web's empty line is not.
+    r.tag(line, "sb-line-drawn", "true")
   let chipOnLine = fit.chip and fit.chipRow < 0
   let menuFromActive = fit.popupFromActive and fit.popup.len > 0
   let lineChip = r.drawStrip(line, p, vm, tabs, fit.inline, chipOnLine, fit.popup, 0,
