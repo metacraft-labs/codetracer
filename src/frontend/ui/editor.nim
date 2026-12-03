@@ -15,6 +15,7 @@ from welcome_screen import resetView
 from breakpoint_condition_dialog import showBreakpointConditionDialog
 from std/os import extractFilename
 from ./plugin_hooks import pluginMarksChanged
+import ./editor_chrome
 
 proc findTRNode(node: js): js =
   ## The table row `node` is in (or is).
@@ -2331,6 +2332,7 @@ proc createSourceEditorIn(self: EditorViewComponent; host: JsObject;
     # Soft wrap at the file's mode (`ui/word_wrap`: the configured default,
     # or the file's toggle).
     applyWordWrapToEditor(self.data, result.toJs, $self.path)
+  applyEditorChromeToEditor(self.data, result.toJs)
 
 proc updateMonacoGutterWidth(editor: MonacoEditor, fontSize: int) =
   let options = cast[MonacoEditorOptions](editor.getOptions())
@@ -3437,7 +3439,7 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
         lineNumbers: proc(line: int): cstring = self.editorLineNumber(path, line),
         lineNumbersMinChars: monacoLineNumbersMinChars(lineCountForGutter(tabInfo.source)),
         lineDecorationsWidth: monacoLineDecorationsWidth(self.data.ui.fontSize),
-        showFoldingControls: cstring"always",
+        showFoldingControls: cstring($chromeSettingsOfConfig(self.data.config).settings.gutter.showFoldControls),
         scrollBeyondLastColumn: 0,
         contextmenu: false,
         overflowWidgetsDomNode: overflowHost,

@@ -50,6 +50,7 @@ import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
+import ../viewmodel/viewmodels/editor_chrome_settings
 import ../viewmodel/editor/find_match
 from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
   wrapColumnsFor, wrapRowsOf, rowOfByte, wrapSettingsFor, DefaultWordWrapColumn,
@@ -59,7 +60,7 @@ from ../tui/app/syntax/monarch import addMonarchDefinitions
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 
-export editor_dom_frame.DecoOptions
+export editor_dom_frame.DecoOptions, editor_chrome_settings
 
 # ---------------------------------------------------------------------------
 # JavaScript helpers
@@ -196,8 +197,12 @@ type
     # DOM
     host*, root*, guard, margin, marginOverlays, glyphLayer, scrollable, linesContent,
       overlays, zonesLayer, linesLayer, widgetsLayer, cursorsLayer,
-      textarea*, vbar, vslider, hbar, hslider, overlayWidgetsLayer,
+      textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
       measureSpan: JsObject
+    chromeSettings*: EditorChromeSettings
+    gitDiffLines*: Table[int, OverviewMarkerKind]
+      ## Optional explicit 1-based line -> git diff marker kind map, feeding
+      ## both the gutter VCS stripe and the scrollbar overview ruler.
     lineHeight*: int
     charWidth*: float
     fontSize*: int
@@ -858,6 +863,30 @@ proc appendFoldChevron(parent: JsObject; folded: bool) =
   svg.appendChild(path)
   parent.appendChild(svg)
 
+func hasClassToken(classStr, token: string): bool =
+  for t in classStr.splitWhitespace:
+    if t == token:
+      return true
+  false
+
+func gutterVcsClassFor(ed: SharedEditor; line1: int; deco: LineDecorations): string =
+  if ed.gitDiffLines.hasKey(line1):
+    case ed.gitDiffLines[line1]
+    of omGitDeleted: return "ct-gutter-vcs-deleted"
+    of omGitModified: return "ct-gutter-vcs-modified"
+    of omGitAdded: return "ct-gutter-vcs-added"
+    else: discard
+  for classes in [deco.lineClasses, deco.lineDecoClasses, deco.marginClasses]:
+    for c in classes:
+      for tok in c.splitWhitespace:
+        if tok in ["line-diff-removed", "diff-deleted", "diff-deleted-gutter"]:
+          return "ct-gutter-vcs-deleted"
+        if tok in ["line-diff-modified", "diff-modified", "diff-modified-gutter"]:
+          return "ct-gutter-vcs-modified"
+        if tok in ["line-diff-added", "diff-added", "diff-added-gutter"]:
+          return "ct-gutter-vcs-added"
+  ""
+
 proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
                       active, foldable, folded: bool;
                       highlighted = false): JsObject =
@@ -869,6 +898,12 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   row.setAttr("data-line", cstring($line1))
   var mcls = ""
   for c in deco.marginClasses: mcls.add c & " "
+  var isExecLine = false
+  for c in deco.lineClasses:
+    if hasClassToken(c, "on"):
+      isExecLine = true
+      break
+  if isExecLine: mcls.add "ct-gutter-exec-row "
   if active or highlighted: mcls.add "current-line-margin"
   if mcls.len > 0: row.setClass(cstring(mcls.strip))
   # Monaco's row: the current line's margin highlight, the line decorations
@@ -892,6 +927,13 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     ldeco.setStyle("height", cstring($ed.lineHeight & "px"))
     ldeco.setAttr("data-ct-target", "decorations")
     row.appendChild(ldeco)
+  let vcsCls = ed.gutterVcsClassFor(line1, deco)
+  if vcsCls.len > 0 and ed.decoPx > 0:
+    let vcsBar = createEl("div")
+    vcsBar.setClass(cstring("ct-gutter-vcs-bar " & vcsCls))
+    vcsBar.setAttr("data-ct-target", "decorations")
+    vcsBar.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx + 2) & "px"))
+    row.appendChild(vcsBar)
   let num = createEl("div")
   num.setClass(cstring(if active: "line-numbers active-line-number" else: "line-numbers"))
   num.setStyle("position", "absolute")
@@ -944,6 +986,136 @@ proc overlayRect(parent: JsObject; cls: string; left, width: float) =
   el.setStyle("width", cstring($max(1.0, width) & "px"))
   el.setStyle("height", "100%")
   parent.appendChild(el)
+
+proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
+  ## Extract scrollbar, overview-ruler, and gutter chrome settings from `opts`
+  ## (supporting both `ctScrollbar`/`ctGutter` and standard Monaco keys).
+  if isNilOrUndef(opts): return
+  var probs: seq[string] = @[]
+  let ctSb = opts["ctScrollbar"]
+  if not isNilOrUndef(ctSb):
+    if not isNilOrUndef(ctSb["visibility"]):
+      applyChromeEntry(ed.chromeSettings, "scrollbar.visibility",
+                       $jsStr(ctSb["visibility"]), probs)
+    let ruler = ctSb["overviewRuler"]
+    if not isNilOrUndef(ruler):
+      for key in ["enabled", "lanes", "showDiagnostics", "showGitChanges",
+                  "showExecutionLine", "showBreakpoints", "showSearchMatches",
+                  "showCursor"]:
+        let v = ruler[cstring(key)]
+        if not isNilOrUndef(v):
+          applyChromeEntry(ed.chromeSettings, "scrollbar.overviewRuler." & key,
+                           $jsStr(v), probs)
+  else:
+    if not isNilOrUndef(opts["overviewRulerLanes"]):
+      let n = int(jsNum(opts["overviewRulerLanes"]))
+      if n <= 0:
+        ed.chromeSettings.scrollbar.overviewRuler.enabled = false
+      else:
+        ed.chromeSettings.scrollbar.overviewRuler.enabled = true
+        ed.chromeSettings.scrollbar.overviewRuler.lanes =
+          clamp(n, MinOverviewLanes, MaxOverviewLanes)
+    if not isNilOrUndef(opts["hideCursorInOverviewRuler"]):
+      ed.chromeSettings.scrollbar.overviewRuler.showCursor =
+        not opts["hideCursorInOverviewRuler"].to(bool)
+    let sb = opts["scrollbar"]
+    if not isNilOrUndef(sb) and not isNilOrUndef(sb["vertical"]):
+      applyChromeEntry(ed.chromeSettings, "scrollbar.visibility",
+                       $jsStr(sb["vertical"]), probs)
+  let ctGut = opts["ctGutter"]
+  if not isNilOrUndef(ctGut):
+    for key in ["showGitChanges", "showFoldControls",
+                "highlightActiveLineNumber"]:
+      let v = ctGut[cstring(key)]
+      if not isNilOrUndef(v):
+        applyChromeEntry(ed.chromeSettings, "gutter." & key, $jsStr(v), probs)
+  elif not isNilOrUndef(opts["showFoldingControls"]):
+    applyChromeEntry(ed.chromeSettings, "gutter.showFoldControls",
+                     $jsStr(opts["showFoldingControls"]), probs)
+  ed.chromeSettings = ed.chromeSettings.normalized
+
+proc setChromeSettings*(ed: SharedEditor; settings: EditorChromeSettings) =
+  ed.chromeSettings = settings.normalized
+  ed.requestRender()
+
+proc setGitDiffLines*(ed: SharedEditor; lines: Table[int, OverviewMarkerKind]) =
+  ed.gitDiffLines = lines
+  ed.requestRender()
+
+proc collectOverviewMarkers*(ed: SharedEditor): seq[OverviewMarker] =
+  ## Gather live diagnostic, git-diff, execution-line, breakpoint/tracepoint,
+  ## search-match, and cursor markers for the scrollbar overview ruler.
+  ed.ensureIndex()
+  let nLines = max(1, ed.index.lineCount)
+  for m in ed.markers:
+    let kind = case m.severity
+               of 8: omError
+               of 4: omWarning
+               else: omInfo
+    let tip = if m.message.len > 0: "Line " & $m.line & ": " & m.message
+              else: defaultTooltip(kind, m.line)
+    result.add OverviewMarker(line1: clamp(m.line, 1, nLines), kind: kind, tooltip: tip)
+  for line1, kind in ed.gitDiffLines:
+    if kind in {omGitAdded, omGitModified, omGitDeleted}:
+      result.add OverviewMarker(line1: clamp(line1, 1, nLines), kind: kind)
+  for e in ed.decos.entries:
+    let r = ed.decos.rangeOf(e.id)
+    if not r.found: continue
+    let line1 = clamp(ed.index.lineOfOffset(r.fromOffset) + 1, 1, nLines)
+    let cls = e.options.className
+    if cls.len > 0:
+      if hasClassToken(cls, "on"):
+        result.add OverviewMarker(line1: line1, kind: omExecutionLine)
+      if hasClassToken(cls, "line-diff-removed") or hasClassToken(cls, "diff-deleted"):
+        result.add OverviewMarker(line1: line1, kind: omGitDeleted)
+      elif hasClassToken(cls, "line-diff-modified") or hasClassToken(cls, "diff-modified"):
+        result.add OverviewMarker(line1: line1, kind: omGitModified)
+      elif hasClassToken(cls, "line-diff-added") or hasClassToken(cls, "diff-added"):
+        result.add OverviewMarker(line1: line1, kind: omGitAdded)
+    let gcls = e.options.glyphMarginClassName
+    if gcls.len > 0:
+      if hasClassToken(gcls, "gutter-glyph-breakpoint") or
+         hasClassToken(gcls, "gutter-glyph-breakpoint-tracepoint"):
+        result.add OverviewMarker(line1: line1, kind: omBreakpoint,
+                                  tooltip: e.options.hoverMessage)
+      elif hasClassToken(gcls, "gutter-glyph-breakpoint-disabled"):
+        result.add OverviewMarker(line1: line1, kind: omBreakpointDisabled,
+                                  tooltip: e.options.hoverMessage)
+      elif hasClassToken(gcls, "gutter-glyph-tracepoint"):
+        result.add OverviewMarker(line1: line1, kind: omTracepoint,
+                                  tooltip: e.options.hoverMessage)
+  if ed.find.open and ed.doc.state.search.pattern.len > 0:
+    for m in ed.find.matches:
+      let line1 = clamp(ed.index.lineOfOffset(m.a) + 1, 1, nLines)
+      let isCurr = m.a == ed.find.current.a and m.b == ed.find.current.b
+      result.add OverviewMarker(line1: line1,
+        kind: if isCurr: omCurrentSearchMatch else: omSearchMatch)
+  for r in ed.doc.state.selection.ranges:
+    let line1 = clamp(ed.index.lineOfOffset(r.head) + 1, 1, nLines)
+    result.add OverviewMarker(line1: line1, kind: omCursor)
+
+proc renderOverviewRulerDom(ed: SharedEditor; vh: int) =
+  if ed.overviewRuler.isNil: return
+  ed.overviewRuler.clearChildren()
+  if vh <= 0 or not ed.chromeSettings.scrollbar.overviewRuler.enabled:
+    return
+  let markers = ed.collectOverviewMarkers()
+  let ticks = projectOverviewRuler(markers, max(1, ed.index.lineCount), vh,
+                                   ed.chromeSettings.scrollbar.overviewRuler,
+                                   ScrollbarPx)
+  for t in ticks:
+    let el = createEl("div")
+    el.setClass(cstring("ct-overview-tick ct-overview-tick-" & $t.kind))
+    el.setAttr("data-line", cstring($t.line1))
+    el.setAttr("data-kind", cstring($t.kind))
+    el.setAttr("data-lane", cstring($t.lane))
+    el.setAttr("data-ct-target", "overview-tick")
+    el.setAttr("title", cstring(t.tooltip))
+    el.setStyle("top", cstring($t.topPx & "px"))
+    el.setStyle("height", cstring($t.heightPx & "px"))
+    el.setStyle("left", cstring($t.leftPx & "px"))
+    el.setStyle("width", cstring($t.widthPx & "px"))
+    ed.overviewRuler.appendChild(el)
 
 proc updateTextarea(ed: SharedEditor; measuredX = NaN)
 proc updateWrapCols*(ed: SharedEditor): bool
@@ -1310,23 +1482,47 @@ proc render*(ed: SharedEditor) =
   else:
     ed.maxLineWidthPx = max(ed.maxLineWidthPx, drawnWidth)
   let ch = max(1, ed.contentHeight)
-  if ch > vh and vh > 0:
-    let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
-    let sliderTop = (float(vh) - sliderH) * float(ed.scrollTop) / float(max(1, ch - vh))
+  let sbVis = ed.chromeSettings.scrollbar.visibility
+  let overflows = ch > vh and vh > 0
+  let showVbar =
+    case sbVis
+    of svNever: false
+    of svAlways: vh > 0
+    of svAuto, svHover: overflows
+  if showVbar:
     ed.vbar.setClass(cstring(if ed.scrollbarDragging: "visible scrollbar vertical dragging"
                              else: "visible scrollbar vertical"))
     ed.vbar.setStyle("display", "block")
-    ed.vslider.setStyle("height", cstring($sliderH & "px"))
-    ed.vslider.setStyle("top", cstring($sliderTop & "px"))
+    if overflows:
+      let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
+      let sliderTop = (float(vh) - sliderH) * float(ed.scrollTop) / float(max(1, ch - vh))
+      ed.vslider.setStyle("display", "block")
+      ed.vslider.setStyle("height", cstring($sliderH & "px"))
+      ed.vslider.setStyle("top", cstring($sliderTop & "px"))
+    else:
+      ed.vslider.setStyle("display", "none")
+    ed.renderOverviewRulerDom(vh)
     ed.scrollable.setStyle("width",
       cstring($(max(0, ed.width - ed.contentLeftPx - ScrollbarPx)) & "px"))
   else:
     ed.vbar.setClass("invisible scrollbar vertical")
     ed.vbar.setStyle("display", "none")
+    if not ed.overviewRuler.isNil: ed.overviewRuler.clearChildren()
     ed.scrollable.setStyle("width",
       cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.updateTextarea(textareaX)
+  ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
+  ed.root.setAttr("data-ct-overview-ruler",
+    cstring(if ed.chromeSettings.scrollbar.overviewRuler.enabled: "true" else: "false"))
+  ed.root.setAttr("data-ct-overview-lanes",
+    cstring($ed.chromeSettings.scrollbar.overviewRuler.lanes))
+  ed.root.setAttr("data-ct-fold-controls",
+    cstring($ed.chromeSettings.gutter.showFoldControls))
+  ed.root.setAttr("data-ct-gutter-git-changes",
+    cstring(if ed.chromeSettings.gutter.showGitChanges: "true" else: "false"))
+  ed.root.setAttr("data-ct-gutter-active-line-number",
+    cstring(if ed.chromeSettings.gutter.highlightActiveLineNumber: "true" else: "false"))
   ed.root.setAttr("data-ct-caret", cstring($(caretLine0 + 1)))
   ed.root.setAttr("data-ct-lines", cstring($ed.index.lineCount))
   ed.root.setAttr("data-ct-scroll-top", cstring($ed.scrollTop))
@@ -1713,7 +1909,8 @@ proc hitAt(ed: SharedEditor; clientX, clientY: float; target: JsObject;
         of "zone": result.targetType = mtContentViewZone
         of "widget": result.targetType = mtContentWidget
         of "overlay-widget": result.targetType = mtOverlayWidget
-        of "scrollbar": result.targetType = mtScrollbar
+        of "scrollbar", "overview-ruler", "overview-tick":
+          result.targetType = mtScrollbar
         else: discard
         if result.targetType != 0: break
     node = node.parentNode
@@ -2408,17 +2605,46 @@ proc themeRules(dark: bool): string =
   # editors are now given them, rather than `vs-dark`'s colours.
   let findAll = themeHex(dtEditorThemeFindMatchHighlight, dark)
   let findCurrent = themeHex(dtEditorThemeFindMatch, dark)
+  let errCol = themeHex(dtColorsUiIconErrorPrimary, dark)
+  let warnCol = themeHex(dtColorsUiIconWarningPrimary, dark)
+  let infoCol = themeHex(dtColorsUiIconInformationPrimary, dark)
+  let addCol = themeHex(dtColorsUiIconSuccessPrimary, dark)
+  let actionCol = themeHex(dtColorsUiBorderAction, dark)
+  let gutterSep = if dark: "rgba(255,255,255,0.07)" else: "rgba(0,0,0,0.08)"
+  let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
+  let execLineTint = themeHex(dtEditorThemeExecutionLine, dark)
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
-  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & "); }\n" &
+  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
+  "  border-right: 1px solid " & gutterSep & "; box-sizing: border-box; }\n" &
+  scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
+  scope & " .margin .ct-gutter-exec-row { background: " & execLineTint & "; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
-  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); }\n" &
+  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
+  scope & "[data-ct-gutter-active-line-number=\"false\"] .line-numbers.active-line-number {\n" &
+  "  color: var(--vscode-editorLineNumber-foreground, " & num & "); font-weight: inherit; }\n" &
   scope & " .selected-text { background: var(--vscode-editor-inactiveSelectionBackground, " & sel & "); }\n" &
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
   scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
   scope & " .scrollbar.vertical .slider { background: " & fg & "; }\n" &
+  scope & " .ct-gutter-vcs-added { background: " & addCol & "; }\n" &
+  scope & " .ct-gutter-vcs-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-gutter-vcs-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-error { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-warning { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-info { background: " & infoCol & "; }\n" &
+  scope & " .ct-overview-tick-git-added { background: " & addCol & "; }\n" &
+  scope & " .ct-overview-tick-git-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-git-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-execution-line { background: " & pointer & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint-disabled { background: " & num & "; }\n" &
+  scope & " .ct-overview-tick-tracepoint { background: " & actionCol & "; }\n" &
+  scope & " .ct-overview-tick-search-match { background: " & findAll & "; }\n" &
+  scope & " .ct-overview-tick-current-search-match { background: " & findCurrent & "; }\n" &
+  scope & " .ct-overview-tick-cursor { background: " & activeNum & "; opacity: 0.72; }\n" &
   scope & " .inputarea.ime-input { color: inherit; background: var(--vscode-editor-background, " & ground & ");\n" &
   "  border-bottom: 1px solid " & pointer & "; }\n" &
   scope & " .findMatch { background: var(--vscode-editor-findMatchHighlightBackground, " & findAll & "); }\n" &
@@ -2467,21 +2693,37 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
 .ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
 .ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
+.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 0.78; }
+.ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
 .ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .ct-gutter-vcs-bar {
+  position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1.5px;
+  pointer-events: none; }
+.ct-shared-editor[data-ct-gutter-git-changes="false"] .ct-gutter-vcs-bar { display: none; }
 .ct-shared-editor .monaco-scrollable-element { z-index: 1; }
 .ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
 .ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
 .ct-shared-editor .scrollbar.vertical { cursor: default; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-ruler {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick {
+  position: absolute; border-radius: 1px; pointer-events: auto; cursor: pointer;
+  opacity: 0.88; transition: opacity 100ms ease, transform 100ms ease; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick:hover { opacity: 1; }
+.ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
 .ct-shared-editor .scrollbar.vertical .slider {
-  position: absolute; right: 3px; width: 4px; border-radius: 999px;
+  position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
   opacity: 0.20;
   transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
+.ct-shared-editor[data-ct-scrollbar-visibility="hover"] .scrollbar.vertical .slider {
+  opacity: 0; }
 .ct-shared-editor:hover .scrollbar.vertical .slider,
 .ct-shared-editor .scrollbar.vertical:hover .slider {
   right: 2px; width: 6px; opacity: 0.48; }
 .ct-shared-editor .scrollbar.vertical.dragging .slider,
 .ct-shared-editor .scrollbar.vertical .slider:active {
   right: 2px; width: 6px; opacity: 0.68; }
+.ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.vertical { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 .ct-shared-editor .ct-find-widget .ct-find-input,
@@ -2509,8 +2751,11 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ## Build the editor in `host` over `text`.
   let ed = SharedEditor(id: nextEditorId, path: path, languageId: language,
     readOnly: readOnly, options: options, darkTheme: darkTheme,
-    fontSize: max(6, fontSize), charWidth: float(max(6, fontSize)) * 0.6)
+    fontSize: max(6, fontSize), charWidth: float(max(6, fontSize)) * 0.6,
+    chromeSettings: DefaultEditorChromeSettings,
+    gitDiffLines: initTable[int, OverviewMarkerKind]())
   inc nextEditorId
+  ed.applyChromeFromOptions(options)
   ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)
   ed.doc.setReadOnly(readOnly)
   ed.lastVersionSeen = ed.doc.timeline.version
@@ -2648,12 +2893,18 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   vbar.styleBox([("position", "absolute"), ("right", "0"), ("top", "0"),
                  ("width", $ScrollbarPx & "px"), ("height", "100%"),
                  ("z-index", "10")])
+  let ovr = createEl("div")
+  ovr.setClass("ct-overview-ruler")
+  ovr.setAttr("role", "presentation")
+  ovr.setAttr("data-ct-target", "overview-ruler")
+  vbar.appendChild(ovr)
   let vs = createEl("div")
   vs.setClass("slider")
   vs.styleBox([("position", "absolute")])
   vbar.appendChild(vs)
   guard.appendChild(vbar)
   ed.vbar = vbar
+  ed.overviewRuler = ovr
   ed.vslider = vs
   let owl = createEl("div")
   owl.setClass("overlayWidgets")
@@ -2669,8 +2920,25 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   host.appendChild(root)
   ed.buildFindWidget()
   ed.measureFont()
-  vbar.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: gesture (vertical scrollbar scrub)
+  vbar.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: gesture (vertical scrollbar scrub & overview tick jump)
     if int(jsNum(ev.button)) != 0: return
+    # Clicking an overview-ruler tick jumps straight to that line (centered).
+    if not isNilOrUndef(ev.target) and ev.target != vs and
+       hasFn(ev.target, "getAttribute"):
+      let tgt = ev.target.getAttribute(cstring"data-ct-target")
+      if not isNilOrUndef(tgt) and $jsStr(tgt) == "overview-tick":
+        let lineAttr = ev.target.getAttribute(cstring"data-line")
+        if not isNilOrUndef(lineAttr):
+          try:
+            let targetLine = parseInt($jsStr(lineAttr))
+            discard ev.preventDefault()
+            discard ev.stopPropagation()
+            ed.revealLine(targetLine, center = true)
+            let h = ed.hitAt(jsNum(ev.clientX), jsNum(ev.clientY), ev.target)
+            ed.fire("mouseDown", ed.mouseEventOf(ev, h))
+            return
+          except ValueError:
+            discard
     let vh = ed.textViewportHeight
     let ch = max(1, ed.contentHeight)
     if ch <= vh or vh <= 0: return

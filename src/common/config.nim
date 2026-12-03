@@ -45,17 +45,96 @@ type
     autoReveal* {.defaultVal: true.}: bool
     autoDismissOnSuccess* {.defaultVal: true.}: bool
 
+  EditorOverviewRulerConfigObj* = object
+    ## Overview-ruler marker configuration inside the vertical scrollbar lane.
+    enabled* {.defaultVal: true.}: bool
+    lanes* {.defaultVal: 3.}: int
+    showDiagnostics* {.defaultVal: true.}: bool
+    showGitChanges* {.defaultVal: true.}: bool
+    showExecutionLine* {.defaultVal: true.}: bool
+    showBreakpoints* {.defaultVal: true.}: bool
+    showSearchMatches* {.defaultVal: true.}: bool
+    showCursor* {.defaultVal: true.}: bool
+
+  EditorScrollbarConfigObj* = object
+    ## Vertical scrollbar visibility and overview-ruler markers.
+    visibility* {.defaultVal: "auto".}: string
+      ## auto | always | hover | never
+    overviewRuler* {.defaultVal: EditorOverviewRulerConfigObj(
+      enabled: true,
+      lanes: 3,
+      showDiagnostics: true,
+      showGitChanges: true,
+      showExecutionLine: true,
+      showBreakpoints: true,
+      showSearchMatches: true,
+      showCursor: true
+    ).}: EditorOverviewRulerConfigObj
+
+  EditorGutterConfigObj* = object
+    ## Editor gutter indicators and controls.
+    showGitChanges* {.defaultVal: true.}: bool
+    showFoldControls* {.defaultVal: "mouseover".}: string
+      ## mouseover | always | never
+    highlightActiveLineNumber* {.defaultVal: true.}: bool
+
+  EditorStatusBarConfigObj* = object
+    ## Bottom status bar visibility, density, and segment toggles.
+    visible* {.defaultVal: true.}: bool
+    compact* {.defaultVal: false.}: bool
+    showDiagnostics* {.defaultVal: true.}: bool
+    showCursorPosition* {.defaultVal: true.}: bool
+    showDebugPosition* {.defaultVal: true.}: bool
+    showGitBranch* {.defaultVal: true.}: bool
+    showLanguage* {.defaultVal: true.}: bool
+    showEncoding* {.defaultVal: true.}: bool
+    showIndentation* {.defaultVal: true.}: bool
+    showLineEndings* {.defaultVal: true.}: bool
+    showWordWrap* {.defaultVal: true.}: bool
+    showKeymapMode* {.defaultVal: true.}: bool
+
   EditorConfigObj* = object
-    ## The `editor:` block (codetracer-pm GUI/Editor-Word-Wrap.md): soft word
-    ## wrap. The front ends read it through
-    ## `viewmodels/word_wrap_setting.wordWrapSettingOfConfigText`; it is
-    ## declared here so that NimYAML's strict load accepts it.
+    ## The `editor:` block: soft word wrap, scrollbar overview ruler, gutter,
+    ## and status bar preferences. Every field carries a default so older config
+    ## files still load strictly under NimYAML.
     wordWrap* {.defaultVal: "off".}: string
       ## off | on | wordWrapColumn | bounded
     wordWrapColumn* {.defaultVal: 80.}: int
     wordWrapPersistence* {.defaultVal: "ephemeral".}: string
       ## ephemeral | persistent: whether View > Word Wrap is remembered
       ## across restarts.
+    scrollbar* {.defaultVal: EditorScrollbarConfigObj(
+      visibility: "auto",
+      overviewRuler: EditorOverviewRulerConfigObj(
+        enabled: true,
+        lanes: 3,
+        showDiagnostics: true,
+        showGitChanges: true,
+        showExecutionLine: true,
+        showBreakpoints: true,
+        showSearchMatches: true,
+        showCursor: true
+      )
+    ).}: EditorScrollbarConfigObj
+    gutter* {.defaultVal: EditorGutterConfigObj(
+      showGitChanges: true,
+      showFoldControls: "mouseover",
+      highlightActiveLineNumber: true
+    ).}: EditorGutterConfigObj
+    statusBar* {.defaultVal: EditorStatusBarConfigObj(
+      visible: true,
+      compact: false,
+      showDiagnostics: true,
+      showCursorPosition: true,
+      showDebugPosition: true,
+      showGitBranch: true,
+      showLanguage: true,
+      showEncoding: true,
+      showIndentation: true,
+      showLineEndings: true,
+      showWordWrap: true,
+      showKeymapMode: true
+    ).}: EditorStatusBarConfigObj
 
   AgentHarborConfigObj* = object
     ## The `agentHarbor:` block (codetracer-pm
@@ -121,7 +200,28 @@ type
     ).}:                                                  BuildPaneConfigObj
 
     editor* {.defaultVal: EditorConfigObj(
-      wordWrap: "off", wordWrapColumn: 80, wordWrapPersistence: "ephemeral"
+      wordWrap: "off", wordWrapColumn: 80, wordWrapPersistence: "ephemeral",
+      scrollbar: EditorScrollbarConfigObj(
+        visibility: "auto",
+        overviewRuler: EditorOverviewRulerConfigObj(
+          enabled: true, lanes: 3,
+          showDiagnostics: true, showGitChanges: true,
+          showExecutionLine: true, showBreakpoints: true,
+          showSearchMatches: true, showCursor: true
+        )
+      ),
+      gutter: EditorGutterConfigObj(
+        showGitChanges: true, showFoldControls: "mouseover",
+        highlightActiveLineNumber: true
+      ),
+      statusBar: EditorStatusBarConfigObj(
+        visible: true, compact: false,
+        showDiagnostics: true, showCursorPosition: true,
+        showDebugPosition: true, showGitBranch: true,
+        showLanguage: true, showEncoding: true,
+        showIndentation: true, showLineEndings: true,
+        showWordWrap: true, showKeymapMode: true
+      )
     ).}:                                                  EditorConfigObj
 
     ## PLAT-69: how the window opens (`window_policy`).

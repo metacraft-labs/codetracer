@@ -853,6 +853,9 @@
   &.diff-added-gutter .diff-line:before
     background: colors-ui-text-success-primary
 
+  &.diff-modified-gutter .diff-line:before
+    background: colors-ui-text-warning-primary
+
   &.diff-deleted-gutter .diff-line:before
     background: colors-ui-text-error-primary
 
@@ -912,22 +915,15 @@ line-number-type()
     color: colors-ui-text-primary-label !important
     opacity: 1
 
-// Scoped away from the unified diff on purpose.
+// Scoped away from the unified diff AND from `.ct-shared-editor` on purpose.
 //
 // `width: 100% !important` beats the `width` Monaco writes inline, which is how
-// every other editor here gets its line numbers pushed right, up against the
-// code.  That works where the gutter holds nothing else.
-//
-// The unified diff's gutter does hold something else: Monaco splits it into a
-// line-number lane and a decorations lane (the `+` / `-` markers in
-// components/unified_diff.styl), and `100%` is the width of BOTH.  Stretching
-// the label across the pair right-aligned it to the code edge, which left the
-// slack on the left of the gutter and covered the markers completely — they
-// were rendering, with `.line-numbers` painted over them.
-//
-// There is no way to give Monaco's inline width back from another rule, so the
-// fix is for this one not to match.
-.line-numbers:not(.unified-diff-editor *)
+// Monaco source editors push their injected `.gutter` right, up against the
+// code. `.ct-shared-editor` already lays out `.line-numbers` at `left: glyphPx`
+// with exact width `gutterPx - glyphPx - decoPx - foldPx`; forcing `width: 100%`
+// there pushed `.gutter` across the VCS and fold lanes and clipped its right
+// edge under `.margin { overflow: hidden }`.
+.line-numbers:not(.unified-diff-editor *):not(.ct-shared-editor *)
   // border-right: 0.0625em solid colors-ui-border-primary
   line-number-type()
   width: 100% !important
@@ -938,6 +934,39 @@ line-number-type()
   margin-top: 0em !important
   padding-right: 0 !important
   // color: LINE_NUMBERS_TEXT_COLOR !important
+
+.ct-shared-editor
+  .margin-view-overlays > div,
+  .margin-view-overlays > div > .line-numbers,
+  .margin-view-overlays > div > .cldr,
+  .margin-view-overlays > div > .ct-fold-toggle
+    background-color: transparent !important
+
+  .line-numbers
+    line-number-type()
+    display: block
+    box-sizing: border-box
+    margin-left: 0
+    margin-top: 0
+    text-align: right
+    font-variant-numeric: tabular-nums
+
+  .gutter
+    width: 100%
+    overflow: visible
+
+  .gutter .gutter-line
+    width: calc(100% - var(--ct-gutter-pointer-lane) - var(--ct-gutter-line-gap))
+    margin-left: calc(var(--ct-gutter-pointer-lane) + var(--ct-gutter-line-gap))
+    margin-right: 0
+    padding-right: 0.25em
+    font-variant-numeric: tabular-nums
+
+  .gutter .diff-line
+    right: 0
+
+  &[data-ct-gutter-git-changes="false"] .gutter .diff-line:before
+    background: transparent !important
 
 .line-numbers:not(.active-line-number):not(.unified-diff-editor *)
   color: editor-theme-line-number !important

@@ -466,6 +466,7 @@ proc facadeOf*(ed: SharedEditor): JsObject =
       ed.setReadOnlyMode(o["readOnly"].to(bool))
     if not isNilOrUndef(o["lineNumbers"]):
       ed.setLineNumbers(o["lineNumbers"])
+    ed.applyChromeFromOptions(o)
     if not isNilOrUndef(o["fontSize"]) or not isNilOrUndef(o["fontFamily"]):
       ed.setFont(if isNilOrUndef(o["fontSize"]): ed.fontSize
                  else: int(jsNum(o["fontSize"])),

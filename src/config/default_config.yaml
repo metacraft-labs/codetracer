@@ -96,6 +96,34 @@ editor:
   wordWrap: "off"
   wordWrapColumn: 80
   wordWrapPersistence: ephemeral
+  scrollbar:
+    visibility: "auto"
+    overviewRuler:
+      enabled: true
+      lanes: 3
+      showDiagnostics: true
+      showGitChanges: true
+      showExecutionLine: true
+      showBreakpoints: true
+      showSearchMatches: true
+      showCursor: true
+  gutter:
+    showGitChanges: true
+    showFoldControls: "mouseover"
+    highlightActiveLineNumber: true
+  statusBar:
+    visible: true
+    compact: false
+    showDiagnostics: true
+    showCursorPosition: true
+    showDebugPosition: true
+    showGitBranch: true
+    showLanguage: true
+    showEncoding: true
+    showIndentation: true
+    showLineEndings: true
+    showWordWrap: true
+    showKeymapMode: true
 
 # # you can use KEY+OTHER
 # # use PageUp, PageDown, CTRL, ALT, SHIFT

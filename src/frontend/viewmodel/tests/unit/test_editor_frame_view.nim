@@ -39,7 +39,7 @@ import ../../../view_vocabulary/editor_frame_view
 import ../../../lib/monaco_appearance
 
 var countedAssertions = 0
-const ExpectedAssertions = 72
+const ExpectedAssertions = 86
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -260,6 +260,56 @@ suite "a frame's first write":
     ck "mtk-tcKeyword" in asmNodes.spanElements[2][1].cls
     ck byClass(asmNodes.lineElements[3], "mtk-tcNumber").len == 1 and
        byClass(asmNodes.lineElements[3], "mtk-tcVariable").len == 1
+
+  test "overview ruler ticks, VCS gutter bars, and chrome config attributes":
+    let r = MockRenderer()
+    var decos = initDecorationTable(DocumentVersion(0))
+    let line2 = Source.find("    let")
+    let line3 = Source.find("    if")
+    discard decos.deltaDecorations([], [
+      DecoRequest(fromOffset: line2, toOffset: line2,
+        options: DecoOptions(isWholeLine: true, className: "line-diff-added")),
+      DecoRequest(fromOffset: line3, toOffset: line3,
+        options: DecoOptions(isWholeLine: true, className: "line-diff-modified"))])
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      languageId: "rust", path: "src/main.rs", darkTheme: true, fontSize: 14,
+      lineHeight: 20))
+    var chrome = DefaultEditorChromeSettings
+    chrome.gutter.showFoldControls = fcmAlways
+    let frame = editorFrameOfText(Source, decos, TextFrameInputs(
+      path: "src/main.rs", languageId: "rust", lineHeight: 20, charWidth: 10.0,
+      width: 800, height: 120, lineNumbersMinChars: -1, caretOffsets: @[line2],
+      highlightCurrentLine: true, darkTheme: true, chrome: chrome,
+      overviewMarkers: @[
+        OverviewMarker(line1: 1, kind: omGitAdded),
+        OverviewMarker(line1: 2, kind: omBreakpoint),
+        OverviewMarker(line1: 3, kind: omError, tooltip: "Line 3: bad token"),
+        OverviewMarker(line1: 5, kind: omExecutionLine)]))
+    let nodes = renderEditorFrame[MockRenderer, MockNode](r, layers, frame)
+    ck layers.root.attributes["data-ct-scrollbar-visibility"] == "auto"
+    ck layers.root.attributes["data-ct-overview-ruler"] == "true"
+    ck layers.root.attributes["data-ct-overview-lanes"] == "3"
+    ck layers.root.attributes["data-ct-fold-controls"] == "always"
+    ck layers.root.attributes["data-ct-gutter-git-changes"] == "true"
+    ck layers.root.attributes["data-ct-gutter-active-line-number"] == "true"
+    ck byClass(nodes.gutterRows[1], "ct-gutter-vcs-added").len == 1
+    ck byClass(nodes.gutterRows[2], "ct-gutter-vcs-modified").len == 1
+    let ticks = byClass(layers.overviewRuler, "ct-overview-tick")
+    ck ticks.len == 4
+    ck byClass(layers.overviewRuler, "ct-overview-tick-git-added")[0].attributes["data-lane"] == "0"
+    ck byClass(layers.overviewRuler, "ct-overview-tick-breakpoint")[0].attributes["data-lane"] == "1"
+    ck byClass(layers.overviewRuler, "ct-overview-tick-error")[0].attributes["data-lane"] == "2"
+    # Turning off scrollbar (`never`) gives scrollable full width and hides ticks when ruler disabled.
+    chrome.scrollbar.visibility = svNever
+    chrome.scrollbar.overviewRuler.enabled = false
+    let hiddenFrame = editorFrameOfText(Source, decos, TextFrameInputs(
+      path: "src/main.rs", languageId: "rust", lineHeight: 20, charWidth: 10.0,
+      width: 800, height: 60, lineNumbersMinChars: -1, caretOffsets: @[0],
+      darkTheme: true, chrome: chrome,
+      overviewMarkers: @[OverviewMarker(line1: 3, kind: omError)]))
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, hiddenFrame)
+    ck layers.scrollable.styles["width"] == $(800 - hiddenFrame.geometry.contentLeftPx) & "px"
+    ck byClass(layers.overviewRuler, "ct-overview-tick").len == 0
 
   test "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

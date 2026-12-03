@@ -52,6 +52,7 @@
 import std/[math, strutils, tables]
 
 import ../viewmodel/editor/[decoration, document_version]
+import ../viewmodel/viewmodels/editor_chrome_settings
 from ../viewmodel/keymap/context_keys import hostPlatform, PlatformKind
 import ../tui/app/syntax/[lexical, token_class]
 from ../tui/app/syntax/monarch import addMonarchDefinitions
@@ -59,7 +60,7 @@ import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 import ./editor_dom_frame
 
-export editor_dom_frame
+export editor_dom_frame, editor_chrome_settings
 
 const
   GlyphMarginPx* = 18
@@ -119,6 +120,10 @@ type
     foldGlyphText*: bool
       ## Draw the folding control as an inline SVG chevron: the page has no
       ## codicon font for its chevron.
+    chrome*: EditorChromeSettings
+      ## Scrollbar overview-ruler and gutter chrome configuration.
+    lineCount*: int
+      ## Total logical lines in the document (for overview-ruler projection).
 
   EditorFrame* = object
     geometry*: EditorFrameGeometry
@@ -126,14 +131,16 @@ type
     tokenColours*: array[TokenClass, string]
       ## The colour each token class is painted with ("" leaves the class's
       ## colour to the stylesheet). `tcPlain` is never painted inline.
+    overviewMarkers*: seq[OverviewMarker]
+      ## Logical markers projected into the scrollbar overview ruler.
 
   EditorLayers*[N] = object
     ## The editor's skeleton (`buildEditorSkeleton`): the nodes a frame is
     ## written into.
     root*, guard*, margin*, marginOverlays*, glyphColumn*, glyphLayer*,
       scrollable*, linesContent*, overlays*, zonesLayer*, linesLayer*,
-      widgetsLayer*, cursorsLayer*, vbar*, vslider*, overlayWidgets*,
-      measureSpan*: N
+      widgetsLayer*, cursorsLayer*, vbar*, overviewRuler*, vslider*,
+      overlayWidgets*, measureSpan*: N
 
   EditorFrameNodes*[N] = object
     ## What a frame wrote that the measurement and the second write need,
@@ -285,17 +292,46 @@ proc editorStyleThemeRules(dark: bool): string =
   # editors are now given them, rather than `vs-dark`'s colours.
   let findAll = hex(dtEditorThemeFindMatchHighlight)
   let findCurrent = hex(dtEditorThemeFindMatch)
+  let errCol = hex(dtColorsUiIconErrorPrimary)
+  let warnCol = hex(dtColorsUiIconWarningPrimary)
+  let infoCol = hex(dtColorsUiIconInformationPrimary)
+  let addCol = hex(dtColorsUiIconSuccessPrimary)
+  let actionCol = hex(dtColorsUiBorderAction)
+  let gutterSep = if dark: "rgba(255,255,255,0.07)" else: "rgba(0,0,0,0.08)"
+  let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
+  let execLineTint = hex(dtEditorThemeExecutionLine)
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
-  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & "); }\n" &
+  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
+  "  border-right: 1px solid " & gutterSep & "; box-sizing: border-box; }\n" &
+  scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
+  scope & " .margin .ct-gutter-exec-row { background: " & execLineTint & "; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
-  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); }\n" &
+  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
+  scope & "[data-ct-gutter-active-line-number=\"false\"] .line-numbers.active-line-number {\n" &
+  "  color: var(--vscode-editorLineNumber-foreground, " & num & "); font-weight: inherit; }\n" &
   scope & " .selected-text { background: var(--vscode-editor-inactiveSelectionBackground, " & sel & "); }\n" &
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
   scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
   scope & " .scrollbar.vertical .slider { background: " & fg & "; }\n" &
+  scope & " .ct-gutter-vcs-added { background: " & addCol & "; }\n" &
+  scope & " .ct-gutter-vcs-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-gutter-vcs-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-error { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-warning { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-info { background: " & infoCol & "; }\n" &
+  scope & " .ct-overview-tick-git-added { background: " & addCol & "; }\n" &
+  scope & " .ct-overview-tick-git-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-git-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-execution-line { background: " & pointer & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint-disabled { background: " & num & "; }\n" &
+  scope & " .ct-overview-tick-tracepoint { background: " & actionCol & "; }\n" &
+  scope & " .ct-overview-tick-search-match { background: " & findAll & "; }\n" &
+  scope & " .ct-overview-tick-current-search-match { background: " & findCurrent & "; }\n" &
+  scope & " .ct-overview-tick-cursor { background: " & activeNum & "; opacity: 0.72; }\n" &
   scope & " .inputarea.ime-input { color: inherit; background: var(--vscode-editor-background, " & ground & ");\n" &
   "  border-bottom: 1px solid " & pointer & "; }\n" &
   scope & " .findMatch { background: var(--vscode-editor-findMatchHighlightBackground, " & findAll & "); }\n" &
@@ -341,21 +377,37 @@ proc editorFrameStylesheet*(): string =
 .ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
 .ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
 .ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
+.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 0.78; }
+.ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
 .ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .ct-gutter-vcs-bar {
+  position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1.5px;
+  pointer-events: none; }
+.ct-shared-editor[data-ct-gutter-git-changes="false"] .ct-gutter-vcs-bar { display: none; }
 .ct-shared-editor .monaco-scrollable-element { z-index: 1; }
 .ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
 .ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
 .ct-shared-editor .scrollbar.vertical { cursor: default; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-ruler {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick {
+  position: absolute; border-radius: 1px; pointer-events: auto; cursor: pointer;
+  opacity: 0.88; transition: opacity 100ms ease, transform 100ms ease; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick:hover { opacity: 1; }
+.ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
 .ct-shared-editor .scrollbar.vertical .slider {
-  position: absolute; right: 3px; width: 4px; border-radius: 999px;
+  position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
   opacity: 0.20;
   transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
+.ct-shared-editor[data-ct-scrollbar-visibility="hover"] .scrollbar.vertical .slider {
+  opacity: 0; }
 .ct-shared-editor:hover .scrollbar.vertical .slider,
 .ct-shared-editor .scrollbar.vertical:hover .slider {
   right: 2px; width: 6px; opacity: 0.48; }
 .ct-shared-editor .scrollbar.vertical.dragging .slider,
 .ct-shared-editor .scrollbar.vertical .slider:active {
   right: 2px; width: 6px; opacity: 0.68; }
+.ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.vertical { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 @media (forced-colors: active) {
@@ -649,12 +701,18 @@ proc buildEditorSkeleton*[R, N](r: R; s: EditorSkeletonSpec): EditorLayers[N] =
   styleBox[R, N](r, vbar, [("position", "absolute"), ("right", "0"), ("top", "0"),
                  ("width", $ScrollbarPx & "px"), ("height", "100%"),
                  ("z-index", "10")])
+  let ovr = r.createElement("div")
+  r.setAttribute(ovr, "class", "ct-overview-ruler")
+  r.setAttribute(ovr, "role", "presentation")
+  r.setAttribute(ovr, "data-ct-target", "overview-ruler")
+  r.appendChild(vbar, ovr)
   let vs = r.createElement("div")
   r.setAttribute(vs, "class", "slider")
   styleBox[R, N](r, vs, [("position", "absolute")])
   r.appendChild(vbar, vs)
   r.appendChild(guard, vbar)
   result.vbar = vbar
+  result.overviewRuler = ovr
   result.vslider = vs
   let owl = r.createElement("div")
   r.setAttribute(owl, "class", "overlayWidgets")
@@ -732,6 +790,19 @@ proc appendFoldChevron*[R, N](r: R; parent: N; folded: bool) =
   r.appendChild(svg, path)
   r.appendChild(parent, svg)
 
+func gutterVcsClass*(deco: LineDecorations): string =
+  ## Derive the VCS gutter-bar class from line/margin/decoration classes.
+  for classes in [deco.lineClasses, deco.lineDecoClasses, deco.marginClasses]:
+    for c in classes:
+      for tok in c.splitWhitespace:
+        if tok in ["line-diff-removed", "diff-deleted", "diff-deleted-gutter"]:
+          return "ct-gutter-vcs-deleted"
+        if tok in ["line-diff-modified", "diff-modified", "diff-modified-gutter"]:
+          return "ct-gutter-vcs-modified"
+        if tok in ["line-diff-added", "diff-added", "diff-added-gutter"]:
+          return "ct-gutter-vcs-added"
+  ""
+
 proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
   mixin createElement, createTextNode, setAttribute, setStyle, appendChild
   let row = r.createElement("div")
@@ -765,6 +836,13 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
     r.setStyle(ldeco, "height", $g.lineHeight & "px")
     r.setAttribute(ldeco, "data-ct-target", "decorations")
     r.appendChild(row, ldeco)
+  let vcsCls = gutterVcsClass(l.deco)
+  if vcsCls.len > 0 and g.decoPx > 0:
+    let vcsBar = r.createElement("div")
+    r.setAttribute(vcsBar, "class", "ct-gutter-vcs-bar " & vcsCls)
+    r.setAttribute(vcsBar, "data-ct-target", "decorations")
+    r.setStyle(vcsBar, "left", $(g.gutterPx - g.decoPx - g.foldPx + 2) & "px")
+    r.appendChild(row, vcsBar)
   let num = r.createElement("div")
   r.setAttribute(num, "class",
     if l.active: "line-numbers active-line-number" else: "line-numbers")
@@ -822,6 +900,35 @@ proc fillBox[R, N](r: R; e: N) =
   r.setStyle(e, "width", "100%")
   r.setStyle(e, "height", "100%")
 
+proc effectiveChrome*(c: EditorChromeSettings): EditorChromeSettings =
+  if c.scrollbar.overviewRuler.lanes == 0:
+    DefaultEditorChromeSettings
+  else:
+    c.normalized
+
+proc renderOverviewRuler*[R, N](r: R; layers: EditorLayers[N];
+                                markers: openArray[OverviewMarker];
+                                lineCount, viewportHeightPx: int;
+                                cfg: OverviewRulerConfig) =
+  ## Render proportional overview-ruler tick elements inside `layers.overviewRuler`.
+  mixin createElement, setAttribute, setStyle, appendChild, clearChildren
+  r.clearChildren(layers.overviewRuler)
+  let ticks = projectOverviewRuler(markers, lineCount, viewportHeightPx,
+                                   cfg, ScrollbarPx)
+  for t in ticks:
+    let el = r.createElement("div")
+    r.setAttribute(el, "class", "ct-overview-tick ct-overview-tick-" & $t.kind)
+    r.setAttribute(el, "data-line", $t.line1)
+    r.setAttribute(el, "data-kind", $t.kind)
+    r.setAttribute(el, "data-lane", $t.lane)
+    r.setAttribute(el, "data-ct-target", "overview-tick")
+    r.setAttribute(el, "title", t.tooltip)
+    r.setStyle(el, "top", $t.topPx & "px")
+    r.setStyle(el, "height", $t.heightPx & "px")
+    r.setStyle(el, "left", $t.leftPx & "px")
+    r.setStyle(el, "width", $t.widthPx & "px")
+    r.appendChild(layers.overviewRuler, el)
+
 proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
                               frame: EditorFrame): EditorFrameNodes[N] =
   ## The frame's first write: the layers' geometry, then every line's text,
@@ -831,10 +938,22 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   mixin createElement, createTextNode, setAttribute, setStyle, appendChild,
     clearChildren
   let g = frame.geometry
-  let vbarW = if g.contentHeight > g.viewportHeight and g.viewportHeight > 0:
-                ScrollbarPx
-              else:
-                0
+  let chrome = effectiveChrome(g.chrome)
+  r.setAttribute(layers.root, "data-ct-scrollbar-visibility", $chrome.scrollbar.visibility)
+  r.setAttribute(layers.root, "data-ct-overview-ruler",
+    if chrome.scrollbar.overviewRuler.enabled: "true" else: "false")
+  r.setAttribute(layers.root, "data-ct-overview-lanes", $chrome.scrollbar.overviewRuler.lanes)
+  r.setAttribute(layers.root, "data-ct-fold-controls", $chrome.gutter.showFoldControls)
+  r.setAttribute(layers.root, "data-ct-gutter-git-changes",
+    if chrome.gutter.showGitChanges: "true" else: "false")
+  r.setAttribute(layers.root, "data-ct-gutter-active-line-number",
+    if chrome.gutter.highlightActiveLineNumber: "true" else: "false")
+  let showVbar =
+    case chrome.scrollbar.visibility
+    of svNever: false
+    of svAlways: g.viewportHeight > 0
+    of svAuto, svHover: g.contentHeight > g.viewportHeight and g.viewportHeight > 0
+  let vbarW = if showVbar: ScrollbarPx else: 0
   r.setStyle(layers.margin, "width", $g.gutterPx & "px")
   r.setAttribute(layers.margin, "class",
     if g.scrollLeft > 0: "margin margin-scrolled" else: "margin")
@@ -907,6 +1026,10 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
     result.overlayRows.add ov
     result.gutterRows.add row
     result.glyphCells.add cell
+  let rulerVh = if g.viewportHeight > 0: g.viewportHeight else: g.contentHeight
+  let rulerLines = if g.lineCount > 0: g.lineCount else: max(1, frame.lines.len)
+  renderOverviewRuler[R, N](r, layers, frame.overviewMarkers, rulerLines,
+                            rulerVh, chrome.scrollbar.overviewRuler)
 
 # ---------------------------------------------------------------------------
 # The second write's pieces: what is placed from measurements

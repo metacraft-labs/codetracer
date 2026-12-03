@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 261
+  ExpectedChecks = 277
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1847,6 +1847,100 @@ proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
   {.emit: ["{ const st = document.getElementById('ct-test-no-trans'); if (st) st.remove(); }"].}
   endCase("discreet pill scrollbar, refined SVG gutter chevrons, and assembly highlighting")
 
+proc caseOverviewRulerAndChromeOptions() {.async.} =
+  beginCase()
+  var lines: seq[string] = @[]
+  for i in 1 .. 120:
+    if i mod 10 == 1:
+      lines.add "def fn_" & $i & "():"
+    else:
+      lines.add "    val_" & $i & " = " & $i
+  let ed = fresh(lines.join("\n") & "\n")
+  let f = facadeOf(ed)
+  await settle()
+  # Populate diagnostics, git diff lines, breakpoint, and execution line.
+  var decoArr = newJsArray()
+  {.emit: [decoArr, """.push(
+    { range: { startLineNumber: 5, startColumn: 1, endLineNumber: 5, endColumn: 1 },
+      options: { isWholeLine: true, className: 'line-diff-added' } },
+    { range: { startLineNumber: 8, startColumn: 1, endLineNumber: 8, endColumn: 1 },
+      options: { isWholeLine: true, className: 'line-diff-modified' } },
+    { range: { startLineNumber: 20, startColumn: 1, endLineNumber: 20, endColumn: 1 },
+      options: { glyphMarginClassName: 'gutter-glyph-breakpoint' } },
+    { range: { startLineNumber: 90, startColumn: 1, endLineNumber: 90, endColumn: 1 },
+      options: { isWholeLine: true, className: 'on on-1' } }
+  );"""].}
+  discard f.deltaDecorations(newJsArray(), decoArr)
+  var markers = newJsArray()
+  {.emit: [markers, """.push(
+    { severity: 8, startLineNumber: 95, startColumn: 1, endLineNumber: 95, endColumn: 8, message: 'undefined name' },
+    { severity: 4, startLineNumber: 40, startColumn: 1, endLineNumber: 40, endColumn: 6, message: 'unused var' }
+  );"""].}
+  ed.setMarkers(markers)
+  ed.render()
+  await settle()
+  let ruler = ed.root.querySelector(cstring".ct-overview-ruler")
+  ck not isNull(ruler), "overview ruler container exists inside vertical scrollbar"
+  let gitTick = ruler.querySelector(cstring(".ct-overview-tick-git-added[data-line=\"5\"]"))
+  let bpTick = ruler.querySelector(cstring(".ct-overview-tick-breakpoint[data-line=\"20\"]"))
+  let execTick = ruler.querySelector(cstring(".ct-overview-tick-execution-line[data-line=\"90\"]"))
+  let errTick = ruler.querySelector(cstring(".ct-overview-tick-error[data-line=\"95\"]"))
+  let warnTick = ruler.querySelector(cstring(".ct-overview-tick-warning[data-line=\"40\"]"))
+  ck not isNull(gitTick) and str(gitTick.getAttribute(cstring"data-lane")) == "0",
+    "git added tick renders in lane 0"
+  ck not isNull(bpTick) and str(bpTick.getAttribute(cstring"data-lane")) == "1",
+    "breakpoint tick renders in lane 1"
+  ck not isNull(execTick) and str(execTick.getAttribute(cstring"data-lane")) == "1",
+    "execution line tick renders in lane 1"
+  ck not isNull(errTick) and str(errTick.getAttribute(cstring"data-lane")) == "2",
+    "error diagnostic tick renders in lane 2"
+  ck not isNull(warnTick) and str(warnTick.getAttribute(cstring"data-lane")) == "2",
+    "warning diagnostic tick renders in lane 2"
+  # Gutter VCS bars render on lines 5 (added) and 8 (modified).
+  let vcsAdded = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"5\"] .ct-gutter-vcs-added"))
+  let vcsMod = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"8\"] .ct-gutter-vcs-modified"))
+  ck not isNull(vcsAdded) and not isNull(vcsMod),
+    "gutter VCS stripes render for added and modified lines"
+  # Clicking the line 95 error tick jumps the viewport down to reveal line 95.
+  let errRect = rectOf(errTick)
+  await ctMouse("click", num(errRect.left) + num(errRect.width) / 2.0,
+                num(errRect.top) + num(errRect.height) / 2.0, "left", 1)
+  await settle()
+  ck ed.scrollTop > 400, "clicking overview ruler error tick jumped viewport (scrollTop=" & $ed.scrollTop & ")"
+  # Toggling diagnostics off removes error/warning ticks while keeping git & breakpoints.
+  let optsOff = jsNew()
+  {.emit: [optsOff, """ = {
+    ctScrollbar: { visibility: 'auto', overviewRuler: { enabled: true, lanes: 1, showDiagnostics: false } },
+    ctGutter: { showFoldControls: 'always', showGitChanges: false, highlightActiveLineNumber: false }
+  };"""].}
+  f.updateOptions(optsOff)
+  ed.render()
+  await settle()
+  ck isNull(ruler.querySelector(cstring".ct-overview-tick-error")),
+    "showDiagnostics: false hides error overview ticks"
+  let unifiedBp = ruler.querySelector(cstring(".ct-overview-tick-breakpoint[data-line=\"20\"]"))
+  ck not isNull(unifiedBp) and str(unifiedBp.getAttribute(cstring"data-lane")) == "0",
+    "lanes: 1 places breakpoint tick in unified lane 0"
+  ck str(ed.root.getAttribute(cstring"data-ct-fold-controls")) == "always",
+    "fold controls attribute reflects always mode"
+  ck str(ed.root.getAttribute(cstring"data-ct-gutter-git-changes")) == "false",
+    "gutter git changes attribute reflects false"
+  ck str(ed.root.getAttribute(cstring"data-ct-gutter-active-line-number")) == "false",
+    "active line number highlight attribute reflects false"
+  # Disabling overview ruler clears ticks completely.
+  let rulerOff = jsNew()
+  {.emit: [rulerOff, " = { ctScrollbar: { visibility: 'never', overviewRuler: { enabled: false } } };"].}
+  f.updateOptions(rulerOff)
+  ed.render()
+  await settle()
+  ck num(qsa(ruler, ".ct-overview-tick").length) == 0,
+    "overviewRuler.enabled: false renders zero ticks"
+  ck str(ed.root.getAttribute(cstring"data-ct-scrollbar-visibility")) == "never",
+    "scrollbar visibility attribute reflects never"
+  ck $styleOf(ed.root.querySelector(cstring".scrollbar.vertical"), "display") == "none",
+    "visibility: never hides vertical scrollbar"
+  endCase("overview ruler ticks, click-to-jump, gutter VCS stripes, and chrome config options")
+
 proc guarded(c: proc(): Future[void]; name: string) {.async.} =
   ## A case that raises fails, by name, with the exception's message and the
   ## Nim stack, and the suite goes on to the next case. A case a harness did
@@ -1894,6 +1988,7 @@ proc main() {.async.} =
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
   await guarded(caseRefinedGutterAndDiscreetScrollbar, "caseRefinedGutterAndDiscreetScrollbar")
+  await guarded(caseOverviewRulerAndChromeOptions, "caseOverviewRulerAndChromeOptions")
   beginCase()
   inc checks
   echo "CHECKS: " & $checks
