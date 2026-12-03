@@ -134,7 +134,6 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
             codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
-
       - name: Unfold native-backend submodules into parent index
         # codetracer-native-backend's flake.nix has
         # ``rr-soft.url = "path:libs/rr"`` and ``delve-patched.url =
