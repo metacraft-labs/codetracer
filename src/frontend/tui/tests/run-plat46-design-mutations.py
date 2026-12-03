@@ -98,10 +98,13 @@ ARMS = [
      "    srBorderPane: fgOnly(dgBorder, dtColorsUiBorderSecondary),",
      "    srBorderPane: fgOnly(dgBorder, dtColorsUiBorderPrimary),",
      TABLES, "the pane border points at another border tier"),
-    ("T3", ROLES,
-     "                      dtColorsUiSurfacePrimaryTertiary, attrs = {raBold},",
-     "                      dtColorsUiSurfacePrimaryDefault, attrs = {raBold},",
-     TABLES, "the active tab is no longer on a background of its own"),
+    # T3 RETIRED 2026-12-02 ("the active tab is no longer on a background of
+    # its own"): since 2026-11-30 `roles.nim`'s `static:` block (PLAT-68,
+    # ENFORCED AT BUILD) asserts that the unfocused active tab steps off its
+    # strip's ground (`direction != 0.0`), so any token that puts the tab on
+    # that ground fails the BUILD and can never reach a running binary. The
+    # arm came back DID-NOT-COMPILE on every run; the defect it planted is now
+    # refused by a stronger check than the table it was graded against.
     ("H1", GUTTER,
      "  BreakpointStyle* = CellStyle(role: srGutterBreakpoint)",
      "  BreakpointStyle* = CellStyle(fg: \"#ff5555\")",
