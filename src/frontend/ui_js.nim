@@ -314,7 +314,7 @@ from ui/key_router import userBindsKey   # a key a user row binds is the user's,
 from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
-from viewmodel/sdk/stop_loader import claimLocalsLoading, paneSettled, spFlow
+from viewmodel/sdk/stop_loader import claimLocalsLoading, paneSettled, spLocals, spFlow
 import viewmodel/sync/[mirror_session, socket_transport]
 from viewmodel/platform/deployment_descriptor import SessionPlacement,
   spServer, decodePlacement, DescriptorError
@@ -2318,7 +2318,10 @@ proc tryInitLayout*(data: Data) =
         except:
           cerror "ui_js: could not report the layout failure: " &
             getCurrentExceptionMsg()
-    redrawAll()
+    if not data.backgroundPreparingSession:
+      redrawAll()
+    else:
+      panel_host.refreshPanelSessions()
 
     # DeepReview-GUI.md §7, "Transition into a Review", step 2: "The first
     # modified file opens in the editor with unified diff view."
@@ -2431,6 +2434,27 @@ proc onInit*(
       startOptions=StartOptions,
       bypass=bool,
       helpers=Helpers)) =
+  if data.backgroundPreparingSession:
+    # Background same-workspace sub-tab init: keep the workspace's cloned
+    # layout geometry if already saved, build this session's components, and
+    # leave global window chrome/theme/shortcuts completely undisturbed.
+    data.startOptions = response.startOptions
+    data.startOptions.welcomeScreen = false
+    data.startOptions.loading = false
+    data.homedir = response.home
+    data.config = response.config
+    if not data.activeSession.savedLayoutConfig.isNil:
+      data.ui.resolvedConfig = data.activeSession.savedLayoutConfig
+    else:
+      data.ui.editorAreaPercent =
+        max(0, unclaimedTopLevelPercent(response.layout))
+      data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
+    data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
+    data.services.flow.enabledFlow = response.config.flow.enabled
+    renderer.helpers = response.helpers
+    data.createUIComponents()
+    return
+
   data.startOptions = response.startOptions
   data.homedir = response.home
   data.config = response.config
@@ -2473,7 +2497,10 @@ proc onInit*(
   configureShortcuts()
 
   if not response.bypass:
-    redrawAll()
+    if not data.backgroundPreparingSession:
+      redrawAll()
+    else:
+      panel_host.refreshPanelSessions()
 
 import
   communication, middleware, dap
@@ -2586,6 +2613,95 @@ proc configureWindowMiddleware() =
         if not ocvm.isNil:
           ocvm.noteChainRequestSent($requestId),
       onAnswered = proc(requestId: cstring) = discard)
+
+proc findSessionIndex(data: Data; target: ReplaySession): int =
+  if data.isNil or target.isNil:
+    return -1
+  for i, s in data.sessions:
+    if s == target:
+      return i
+  -1
+
+proc calmSubTabPanelsReady(session: ReplaySession): bool =
+  ## True once the background-prepared trace sub-tab has its initial stop
+  ## and initial debugger panel data (locals, flow, calltrace) ready to swap
+  ## in cleanly without empty-panel flicker.
+  let vms = viewModelsOf(session)
+  if vms.isNil or vms.vm.isNil:
+    return true
+  if not vms.vm.calltraceVM.isNil and vms.vm.calltraceVM.isLoading.val:
+    return false
+  if not vms.debuggerSession.isNil and not vms.debuggerSession.stops.isNil:
+    if not vms.debuggerSession.stops.paneSettled(spLocals):
+      return false
+    if not vms.debuggerSession.stops.paneSettled(spFlow):
+      return false
+  true
+
+proc activateCalmSubTab(target: ReplaySession) =
+  ## Atomically promote a finished same-workspace trace sub-tab from
+  ## `loading` to `ready` and swap it in cleanly if the user is still in
+  ## that workspace tab.
+  if target.isNil or not target.calmSubTabLoad:
+    return
+  let idx = findSessionIndex(data, target)
+  if idx < 0:
+    target.calmSubTabLoad = false
+    return
+  target.subTabState = cstring"ready"
+  target.subTabError = cstring""
+  target.calmSubTabLoad = false
+  target.calmSubTabReadyScheduled = false
+  promoteBackgroundSessionContainer(idx)
+
+  # Only auto-switch when the user is still viewing the same workspace tab
+  # (either its root or another sibling sub-tab). If they navigated to a
+  # completely different workspace tab, leave them undisturbed — the sub-tab
+  # pill cleanly flips to `ready` so they can click it anytime.
+  let cur = data.activeSession
+  let curRootId =
+    if cur.isNil: -1
+    elif cur.parentSessionId >= 0: cur.parentSessionId
+    else: int(cur.id)
+  let sameWorkspace = (target.parentSessionId < 0) or (curRootId == target.parentSessionId)
+
+  if sameWorkspace:
+    switchSession(data, idx)
+    if not target.trace.isNil:
+      CURRENT_LANG = target.trace.lang
+      dom.document.title = cstring(
+        sessionDocumentTitle($baseName(target.trace.program), displayedProductName()))
+      data.refreshCommandPaletteMenuIndex()
+      if not data.ui.menu.isNil:
+        data.ui.menu.requestMenuRender()
+    if not target.pendingCalmMoveState.isNil:
+      let pendingMove = target.pendingCalmMoveState
+      target.pendingCalmMoveState = nil
+      if not target.services.isNil and not target.services.editor.isNil and
+         not target.services.editor.onCompleteMove.isNil:
+        discard target.services.editor.onCompleteMove(target.services.editor, pendingMove)
+    if not target.viewsApi.isNil:
+      target.viewsApi.emit(InternalLastCompleteMove, EmptyArg())
+  else:
+    requestSessionTabsRender(data)
+
+proc scheduleCalmSubTabActivation(target: ReplaySession) =
+  ## Wait briefly after the first `CtCompleteMove` for initial debugger panel
+  ## loads (Call Trace, Variables, Flow) to settle, bounded so a trace with
+  ## sparse data never stalls in loading state.
+  if target.isNil or not target.calmSubTabLoad or target.calmSubTabReadyScheduled:
+    return
+  target.calmSubTabReadyScheduled = true
+  var attempts = 0
+  proc checkReady() =
+    if not target.calmSubTabLoad or findSessionIndex(data, target) < 0:
+      return
+    inc attempts
+    if calmSubTabPanelsReady(target) or attempts >= 30:
+      activateCalmSubTab(target)
+    else:
+      discard windowSetTimeout(checkReady, 40)
+  discard windowSetTimeout(checkReady, 40)
 
 proc bindWindowToSession(session: ReplaySession) =
   ## Point every window-level pane bridge at `session`'s ViewModels:
@@ -3152,6 +3268,9 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
           # execution line from (`ReplayDataStore.stop`).
           store.applyStopLocation(parseJsonFromJsObject(rawResponse))
 
+      if session.calmSubTabLoad:
+        scheduleCalmSubTabActivation(session)
+
       # The status bar of THIS session's tab; it draws only while its tab
       # is shown (`ui/status.nim`).
       let status =
@@ -3162,7 +3281,8 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
         status.location = response.location
         status.state.stableBusy = false
         inc status.completeMoveId
-        status.redraw()
+        if not session.calmSubTabLoad:
+          status.redraw()
       else:
         # Stays at ERROR.  The "it just arrived early"
         # reading of this branch does not survive checking: the only
@@ -3193,7 +3313,7 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   # session loads into the tab the user is on — takes them now. Its panes
   # that GoldenLayout built before its ViewModels existed are rendered over
   # them either way (`refreshPanelSessions`, inside `setPanelSession`).
-  if session == data.activeSession:
+  if session == data.activeSession and not data.backgroundPreparingSession:
     bindWindowToSession(session)
     if pendingCollabJoinBootstrapRaw.len > 0:
       discard activateCollabJoinBootstrap(pendingCollabJoinBootstrapRaw)
@@ -3396,7 +3516,13 @@ proc flushPendingDapSessionSelections() =
 
 proc onDapReplaySelected(sender: js; response: JsObject) =
   data.activeSession.liveDebugSession = false
-  if dapSessionSelectionReady:
+  if data.activeSession.calmSubTabLoad and viewModelsOf(data.activeSession).isNil:
+    # Calm background sub-tab: record the replay id now and defer DapLaunch
+    # until `onTraceLoaded` finishes building this sub-tab's layout and
+    # SessionViewModels so the initial stop cannot race ahead of listeners.
+    data.activeSession.assignReplay(response["replayId"].to(int))
+    data.activeSession.pendingCalmReplaySelection = response
+  elif dapSessionSelectionReady:
     handleDapReplaySelected(response, shouldInitializeForDapSelection())
   else:
     # The tab takes its replay NOW, though the launch waits for its first
@@ -3464,6 +3590,92 @@ proc onTraceLoaded(
 
   clog "trace loaded"
   # console.log response.withDiff, response.diff, response.rawDiffIndex
+
+  let targetSession = data.activeSession
+  let isBackgroundCalm = not targetSession.isNil and targetSession.calmSubTabLoad
+
+  if isBackgroundCalm:
+    # Calm same-workspace sub-tab load: prepare the session completely
+    # off-stage (`.bg-preparing` container) without touching the visible
+    # workspace's Welcome overlay, title, menu, toolbar, or panels. Once the
+    # initial stop & debugger panels settle, `activateCalmSubTab` swaps it in.
+    normalizeTraceProgramForUi(response.trace)
+    targetSession.services.editor.forgetSourceRevisions(
+      if targetSession.trace.isNil: cstring"" else: targetSession.trace.outputFolder,
+      response.trace.outputFolder)
+    targetSession.trace = response.trace
+    targetSession.services.debugger.functions = response.functions
+    targetSession.services.editor.tags = response.tags
+    data.save = response.save
+    data.save.fileMap = JsAssoc[cstring, int]{}
+    for i, file in data.save.files:
+      data.save.fileMap[file.path] = i
+    targetSession.ui.menuNode = data.webTechMenu(baseName(response.trace.program))
+
+    var loadedSourcemap = FrontendSourcemap(loaded: false)
+    if targetSession.trace.lang == LangNim and response.sourcemapPaths.len > 0:
+      loadedSourcemap = await loadFrontendSourcemap(response.sourcemapPaths, readFileUtf8)
+
+    let targetIdx = findSessionIndex(data, targetSession)
+    if targetIdx < 0 or not targetSession.calmSubTabLoad:
+      return
+
+    let prevIdx = data.activeSessionIndex
+    let prevBg = data.backgroundPreparingSession
+    data.activeSessionIndex = targetIdx
+    data.backgroundPreparingSession = true
+    try:
+      targetSession.sourcemap = loadedSourcemap
+      targetSession.nimcacheFiles = @[]
+      if targetSession.trace.lang == LangNim:
+        if not seqIsNil(response.generatedCPaths):
+          for p in response.generatedCPaths: targetSession.nimcacheFiles.add p
+        for p in response.sourcemapPaths: targetSession.nimcacheFiles.add p
+      targetSession.hasMacroSourcemap =
+        not response.macroSourcemapPath.isNil and response.macroSourcemapPath.len > 0
+      targetSession.visualReplayAvailable = response.visualReplayAvailable
+      targetSession.visualReplayPlayerUrl =
+        if response.visualReplayPlayerUrl.isNil: cstring""
+        else: response.visualReplayPlayerUrl
+      targetSession.visualReplayPlayerError =
+        if response.visualReplayPlayerError.isNil: cstring""
+        else: response.visualReplayPlayerError
+
+      if not targetSession.services.eventLog.isNil:
+        targetSession.services.eventLog.restart()
+      for id, component in targetSession.ui.componentMapping[Content.EventLog]:
+        if not component.isNil:
+          component.restart()
+      for id, component in targetSession.ui.componentMapping[Content.TerminalOutput]:
+        if not component.isNil:
+          component.restart()
+
+      targetSession.ui.mode = DebugMode
+      targetSession.ui.readOnly = true
+      targetSession.ui.initEventReceived = true
+      discard ensureBackgroundSessionContainer(targetIdx)
+      data.tryInitLayout()
+
+      configureSessionMiddleware(targetSession)
+      adoptServerSession(targetSession)
+      block:
+        let vms = viewModelsOf(targetSession)
+        if not vms.isNil and not vms.debuggerSurface:
+          vms.debuggerSurface = true
+      attachLoadedTrace(targetSession, $targetSession.trace.outputFolder)
+
+      dapSessionSelectionReady = true
+      if not targetSession.pendingCalmReplaySelection.isNil:
+        let payload = targetSession.pendingCalmReplaySelection
+        targetSession.pendingCalmReplaySelection = nil
+        handleDapReplaySelected(payload, shouldInitializeForDapSelection())
+
+      renderer.requestInitialPanelData(data)
+    finally:
+      data.activeSessionIndex = prevIdx
+      data.backgroundPreparingSession = prevBg
+    requestSessionTabsRender(data)
+    return
 
   hideWelcomeScreenSurface()
 
@@ -4378,6 +4590,9 @@ proc onFailedRecord(
 proc onLoadingTrace(
   sender: js,
   response: jsobject(trace=Trace)) =
+  if data.backgroundPreparingSession or
+     (not data.activeSession.isNil and data.activeSession.calmSubTabLoad):
+    return
   data.ui.welcomeScreen.announceWelcomeLoad(response.trace)
 
 proc onFailedDownload(
@@ -4723,6 +4938,32 @@ proc onTraceLoadError*(sender: js, response: jsobject(error=cstring, preserveLoa
   ## Handler for trace loading errors (e.g. from the Trace Macro action).
   ## Displays the error message to the user via the views API.
   let errorMsg = response.error
+  if data.backgroundPreparingSession or
+     (not data.activeSession.isNil and data.activeSession.calmSubTabLoad):
+    # Calm same-workspace sub-tab load failed: mark the sub-tab failed without
+    # disturbing the visible workspace or mounting any welcome overlay.
+    let failedSession = data.activeSession
+    let failedIdx = findSessionIndex(data, failedSession)
+    failedSession.subTabState = cstring"failed"
+    failedSession.subTabError = errorMsg
+    failedSession.calmSubTabLoad = false
+    failedSession.calmSubTabReadyScheduled = false
+    if failedIdx >= 0:
+      destroyBackgroundSessionContainer(failedIdx)
+    cwarn "trace-load-error (calm sub-tab): " & errorMsg
+    requestSessionTabsRender(data)
+    # Surface the error toast on the parent workspace's visible viewsApi.
+    var notifySession: ReplaySession = nil
+    if failedSession.parentSessionId >= 0:
+      for s in data.sessions:
+        if not s.isNil and int(s.id) == failedSession.parentSessionId:
+          notifySession = s
+          break
+    if not notifySession.isNil and not notifySession.viewsApi.isNil:
+      notifySession.viewsApi.errorMessage(errorMsg)
+    elif not data.viewsApi.isNil:
+      data.viewsApi.errorMessage(errorMsg)
+    return
   # Welcome actions optimistically show a loading overlay before IPC. A
   # refused request in another tab must become retryable, while a second
   # click in the active load's own tab must leave its overlay intact. The

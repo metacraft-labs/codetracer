@@ -17,6 +17,8 @@ import
   std/strformat,
   session_switch,
   ../types,
+  ../event_helpers,
+  ../viewmodel/viewmodels/nim_tracing_vm,
   ../viewmodel/views/isonim_session_tabs_view
 
 when defined(js):
@@ -85,14 +87,112 @@ proc activeSessionIsEmpty(data: Data): bool =
   let session = data.sessions[data.activeSessionIndex]
   session.trace.isNil and not session.startOptions.edit
 
-proc sessionTabRecords(data: Data): seq[SessionTabRecord] =
-  for i in 0 ..< data.sessions.len:
-    result.add(SessionTabRecord(label: $sessionLabel(data.sessions[i], i)))
+proc subTabStateOf(session: ReplaySession): SessionSubTabState =
+  if session.isNil:
+    return sstReady
+  case $session.subTabState
+  of "loading": sstLoading
+  of "failed": sstFailed
+  else: sstReady
 
-proc sessionTabCallbacks(data: Data): SessionTabsCallbacks =
+proc subTabLabelOf(session: ReplaySession; fallbackIndex: int): string =
+  if not session.isNil and not session.subTabLabel.isNil and
+     session.subTabLabel.len > 0:
+    return $session.subTabLabel
+  $sessionLabel(session, fallbackIndex)
+
+proc buildWorkspaceTabModel(data: Data):
+    tuple[records: seq[SessionTabRecord]; activeTabIndex: int] =
+  ## Group `data.sessions` by top-level workspace root (`parentSessionId < 0`).
+  ## Any child trace session (`parentSessionId == int(root.id)`) becomes a
+  ## numbered sub-tab (`2`, `3`, …) inside its workspace tab beside sub-tab `1`
+  ## (the workspace root itself).
+  result.records = @[]
+  result.activeTabIndex = 0
+  if data.isNil:
+    return
+
+  for i, session in data.sessions:
+    if session.isNil or session.parentSessionId >= 0:
+      continue
+    let tabIdx = result.records.len
+    let rootLabel = $sessionLabel(session, i)
+    var children: seq[int] = @[]
+    for j, cand in data.sessions:
+      if not cand.isNil and cand.parentSessionId == int(session.id):
+        children.add(j)
+
+    var isTabActive = (i == data.activeSessionIndex)
+    var subTabs: seq[SessionSubTabRecord] = @[]
+    if children.len > 0:
+      subTabs.add(SessionSubTabRecord(
+        id: $int(session.id),
+        sessionIndex: i,
+        number: 1,
+        label: rootLabel,
+        tooltip: rootLabel,
+        kind: "main",
+        state: sstReady,
+        active: i == data.activeSessionIndex))
+      for k, childIdx in children:
+        let child = data.sessions[childIdx]
+        let childActive = (childIdx == data.activeSessionIndex)
+        if childActive:
+          isTabActive = true
+        let childState = subTabStateOf(child)
+        let childLabel = subTabLabelOf(child, childIdx)
+        let childErr = if child.subTabError.isNil: "" else: $child.subTabError
+        let childKind =
+          if child.subTabKind.isNil or child.subTabKind.len == 0: "trace"
+          else: $child.subTabKind
+        subTabs.add(SessionSubTabRecord(
+          id: $int(child.id),
+          sessionIndex: childIdx,
+          number: k + 2,
+          label: childLabel,
+          tooltip: nimTraceSubTabTooltip(childLabel, $childState, childErr),
+          kind: childKind,
+          state: childState,
+          active: childActive))
+
+    if isTabActive:
+      result.activeTabIndex = tabIdx
+    result.records.add(SessionTabRecord(
+      label: rootLabel,
+      sessionIndex: i,
+      subTabs: subTabs))
+
+proc sessionTabRecords(data: Data): seq[SessionTabRecord] =
+  buildWorkspaceTabModel(data).records
+
+proc sessionIndexForTab(records: seq[SessionTabRecord]; tabIndex: int): int =
+  if tabIndex < 0 or tabIndex >= records.len:
+    return -1
+  let rec = records[tabIndex]
+  for sub in rec.subTabs:
+    if sub.active and sub.state == sstReady:
+      return sub.sessionIndex
+  if rec.sessionIndex >= 0:
+    return rec.sessionIndex
+  tabIndex
+
+proc sessionTabCallbacks(data: Data;
+                         records: seq[SessionTabRecord]): SessionTabsCallbacks =
   SessionTabsCallbacks(
-    onSelect: proc(index: int) = switchSession(data, index),
-    onClose: proc(index: int) = closeSession(data, index),
+    onSelect: proc(index: int) =
+      let sessionIdx = sessionIndexForTab(records, index)
+      if sessionIdx >= 0:
+        switchSession(data, sessionIdx),
+    onClose: proc(index: int) =
+      let sessionIdx = sessionIndexForTab(records, index)
+      if sessionIdx >= 0:
+        # Close the workspace root (which closes its child sub-tabs too).
+        let rootIdx =
+          if index >= 0 and index < records.len and records[index].sessionIndex >= 0:
+            records[index].sessionIndex
+          else:
+            sessionIdx
+        closeSession(data, rootIdx),
     onAdd: proc() = createNewSession(data),
     onToggleOverflow: proc() =
       when defined(js):
@@ -102,7 +202,17 @@ proc sessionTabCallbacks(data: Data): SessionTabsCallbacks =
         if not isonim_dom.isNodeNil(isonim_dom.Node(bar)):
           bar.toggleClass(cstring"overflow-open")
       else:
-        discard)
+        discard,
+    onSelectSubTab: proc(tabIndex: int; subTab: SessionSubTabRecord) =
+      if subTab.state == sstReady and subTab.sessionIndex >= 0 and
+         subTab.sessionIndex < data.sessions.len:
+        switchSession(data, subTab.sessionIndex)
+      elif subTab.state == sstLoading:
+        if not data.viewsApi.isNil:
+          data.viewsApi.infoMessage(cstring("Loading " & subTab.label & "\xE2\x80\xA6")),
+    onDismissSubTab: proc(tabIndex: int; subTab: SessionSubTabRecord) =
+      if subTab.sessionIndex >= 0 and subTab.sessionIndex < data.sessions.len:
+        closeSession(data, subTab.sessionIndex))
 
 # ---------------------------------------------------------------------------
 # IsoNim WebRenderer rendering
@@ -208,14 +318,19 @@ when defined(js):
       if tab.isNil or tab.isUndefined: ElementHit()
       else: ElementHit(element: tab, kind: "tab"))
     registerPaneMenu(TopBarScope, proc(press: ElementPress): bool =
-      let index = sessionTabIndexOf(press.element)
-      if index < 0:
+      let tabIndex = sessionTabIndexOf(press.element)
+      if tabIndex < 0:
         return false
       let x = press.event.clientX.to(int)
       let y = press.event.clientY.to(int)
-      # The tab is named by its id, not its place in the strip: the main
-      # process knows a tab of this window by the id its messages carry.
-      let session = if index < data.sessions.len: data.sessions[index] else: nil
+      # Resolve the visible top-level tab index to its underlying session.
+      let model = buildWorkspaceTabModel(data)
+      let sessionIdx = sessionIndexForTab(model.records, tabIndex)
+      let session =
+        if sessionIdx >= 0 and sessionIdx < data.sessions.len:
+          data.sessions[sessionIdx]
+        else:
+          nil
       if session.isNil:
         return false
       let tabId = int(session.id)
@@ -237,18 +352,22 @@ when defined(js):
     ## render directly into `#session-tab-bar`.
     ##
     ## Structure:
-    ##   div#session-tab-bar.session-tab-bar[.single-session]
-    ##     div.session-tab[.active]#session-tab-{i}
+    ##   div#session-tab-bar.session-tab-bar[.single-session|.has-subtabs]
+    ##     div.session-tab[.active][.has-subtabs]#session-tab-{i}
     ##       span.session-tab-label
+    ##       div.session-subtabs.ah-rec-switch (when >= 2 sub-tabs or loading)
+    ##         button.session-subtab.ah-rec-button[data-ct-subtab="1"] ...
     ##       span.session-tab-close            (only when multiple)
     ##     div.session-tab-add                 (the "+" button)
     let container = ensureSessionTabBarHost()
     if isonim_dom.isNodeNil(isonim_dom.Node(container)):
       return
 
-    let records = sessionTabRecords(data)
+    let model = buildWorkspaceTabModel(data)
+    let records = model.records
+    let activeTabIndex = model.activeTabIndex
     let visibleCount = visibleTabCapacity(container, records.len)
-    # The strip as drawn: its tabs, the active one and how many fit.
+    # The strip as drawn: its tabs, sub-tabs, the active one and how many fit.
     #
     # Every redraw asks for the strip again (`ui/menu.nim`), and drawing it
     # replaces every node in it. A press on "+" or a tab whose release came
@@ -256,9 +375,15 @@ when defined(js):
     # browser sent no click and the press did nothing: on a busy window the
     # first click on "+" often opened no tab. The strip is only drawn again
     # when what it shows has changed.
-    var signature = $data.activeSessionIndex & "/" & $visibleCount
+    var signature = $activeTabIndex & "/" & $visibleCount
     for record in records:
       signature.add "/" & record.label
+      if record.subTabs.len > 0:
+        signature.add "["
+        for sub in record.subTabs:
+          signature.add sub.id & ":" & $sub.number & ":" & $sub.state & ":" &
+                        (if sub.active: "1" else: "0") & ":" & sub.tooltip & ","
+        signature.add "]"
     if container == lastDrawnBar and signature == lastDrawnSignature and
         not isonim_dom.isNodeNil(isonim_dom.Node(container).firstChild):
       return
@@ -271,9 +396,9 @@ when defined(js):
       r,
       container,
       records,
-      data.activeSessionIndex,
+      activeTabIndex,
       visibleCount,
-      sessionTabCallbacks(data))
+      sessionTabCallbacks(data, records))
     if overflowWasOpen:
       container.addClass(cstring"overflow-open")
     if ctPlatform().can(capMultiWindow):
