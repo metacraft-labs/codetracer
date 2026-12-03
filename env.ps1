@@ -1613,6 +1613,19 @@ function Resolve-ClExePath {
 [Environment]::SetEnvironmentVariable("VLANG_DIR", $vlangDir, "Process")
 [Environment]::SetEnvironmentVariable("FPC_DIR", $fpcDir, "Process")
 [Environment]::SetEnvironmentVariable("ZSTD_DIR", $zstdDir, "Process")
+# codetracer-trace-format-nim's zstd_bindings.nim reads zstd on Windows only
+# from CT_ZSTD_INCLUDE_DIR and CT_ZSTD_LIBRARY_FILE, so ct-print and the
+# recorders' trace writer cannot build against the zstd provisioned here
+# without them. This script is the one place that knows which Ensure-Zstd arm
+# laid the tree out (the release zip keeps its archive under static\, an
+# adopted C:\zstd under lib\), so it names the files; Resolve-ZstdBinding
+# throws when zstd is installed but incomplete, and exports nothing when
+# zstd was not provisioned.
+$zstdBinding = Resolve-ZstdBinding -ZstdDir $zstdDir
+if ($null -ne $zstdBinding) {
+  [Environment]::SetEnvironmentVariable("CT_ZSTD_INCLUDE_DIR", $zstdBinding.IncludeDir, "Process")
+  [Environment]::SetEnvironmentVariable("CT_ZSTD_LIBRARY_FILE", $zstdBinding.LibraryFile, "Process")
+}
 [Environment]::SetEnvironmentVariable("ZLIB_DIR", $zlibDir, "Process")
 [Environment]::SetEnvironmentVariable("CLINGO_DIR", $clingoDir, "Process")
 # Prepend the zlib lib dir to LIBRARY_PATH so the MinGW gcc linker finds
@@ -1894,6 +1907,8 @@ Write-Host "GCC_DIR=$gccDir"
 Write-Host "GO_DIR=$goDir"
 Write-Host "GOROOT=$env:GOROOT"
 Write-Host "ZSTD_DIR=$zstdDir"
+Write-Host "CT_ZSTD_INCLUDE_DIR=$env:CT_ZSTD_INCLUDE_DIR"
+Write-Host "CT_ZSTD_LIBRARY_FILE=$env:CT_ZSTD_LIBRARY_FILE"
 Write-Host "ZLIB_DIR=$zlibDir"
 Write-Host "CLINGO_DIR=$clingoDir"
 Write-Host "LLVM_DIR=$llvmDir"

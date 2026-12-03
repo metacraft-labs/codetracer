@@ -10,6 +10,68 @@ function ConvertTo-ZstdFileArch {
   }
 }
 
+function Resolve-ZstdBinding {
+  <#
+    .SYNOPSIS
+      Name the header directory and the static library a MinGW gcc build
+      links zstd from, inside an install made by `Ensure-Zstd`.
+
+    .DESCRIPTION
+      codetracer-trace-format-nim's `zstd_bindings.nim` takes zstd on Windows
+      only from `CT_ZSTD_INCLUDE_DIR` and `CT_ZSTD_LIBRARY_FILE`; it injects
+      no host path of its own. `env.ps1` exports both from this result, so a
+      consumer (ct-print, the recorders' writer) never has to know which arm
+      of `Ensure-Zstd` produced the tree. The arms leave different layouts:
+
+        * download    -- the facebook/zstd release zip:
+                         `include\`, `static\libzstd_static.lib` (a MinGW-built
+                         ar archive), and `dll\` (the DLL and its import
+                         library, which this deliberately does not pick).
+        * manual-copy -- a copy of `C:\zstd`, a library install with
+                         `include\` and `lib\`; the archive's name depends on
+                         who built it (`libzstd.a` from a MinGW CMake install,
+                         or `zstd_static.lib` / `zstd.lib`).
+
+      Returns `$null` when `$ZstdDir` is empty or absent, i.e. zstd was not
+      provisioned. Throws when the directory exists but holds no `zstd.h` or
+      no library file of a known layout: exporting a guessed path would only
+      move the failure to a link error in some later, unrelated build.
+  #>
+  param([AllowEmptyString()][string]$ZstdDir)
+
+  if ([string]::IsNullOrWhiteSpace($ZstdDir) -or
+      -not (Test-Path -LiteralPath $ZstdDir -PathType Container)) {
+    return $null
+  }
+
+  $includeDir = Join-Path $ZstdDir "include"
+  if (-not (Test-Path -LiteralPath (Join-Path $includeDir "zstd.h") -PathType Leaf)) {
+    throw "zstd is installed at '$ZstdDir' but '$includeDir' holds no zstd.h; cannot export CT_ZSTD_INCLUDE_DIR."
+  }
+
+  # Ordered by layout: the download arm's archive first, then the names a
+  # manual-copy `lib\` is known to use. The first one present wins.
+  # `lib\zstd.lib` comes last because its kind depends on the producer: a
+  # vcpkg static triplet names its archive so, but zstd's own CMake MSVC
+  # build names its DLL import library so (and the archive
+  # `zstd_static.lib`, preferred above). Linked as an import library, the
+  # program needs zstd's DLL on PATH at run time, and env.ps1 does not put
+  # ZSTD_DIR there.
+  $candidates = @(
+    (Join-Path $ZstdDir "static\libzstd_static.lib"),
+    (Join-Path $ZstdDir "lib\libzstd.a"),
+    (Join-Path $ZstdDir "lib\zstd_static.lib"),
+    (Join-Path $ZstdDir "lib\zstd.lib")
+  )
+  foreach ($candidate in $candidates) {
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+      return @{ IncludeDir = $includeDir; LibraryFile = $candidate }
+    }
+  }
+  throw ("zstd is installed at '$ZstdDir' but none of its known static library files exists " +
+         "(looked for: $($candidates -join ', ')); cannot export CT_ZSTD_LIBRARY_FILE.")
+}
+
 function Ensure-Zstd {
   param(
     [Parameter(Mandatory = $true)][string]$Root,
