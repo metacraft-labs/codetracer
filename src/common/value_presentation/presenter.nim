@@ -1774,14 +1774,14 @@ func renderNode(v: PValue; ctx: PresentationContext; depth: int; label: string;
   let astNode = isNimAstNode(v)
   let astKids = if astNode: nimAstChildren(v) else: @[]
   var visible: seq[int] = @[]
-  if not v.isNil and not astNode and v.kind != pvkMap and not tally.exhausted:
+  if not v.isNil and v.kind != pvkMap and not tally.exhausted:
     # CHARGED HERE TOO, because this is a SECOND walk of the same members and a
     # charge that priced only `builtinInlineText`'s would be a charge on one of
     # the two things that spend (§14: the charge goes where the work is, and
     # `memberScanCost` is the one function that says how much).
     tally.work += memberScanCost(v)
     for i in 0 ..< v.members.len:
-      if not isHidden(hide, v.members[i].label): visible.add i
+      if not astNode and not isHidden(hide, v.members[i].label): visible.add i
   let shownMembers =
     if v.isNil: 0
     elif astNode: astKids.len
