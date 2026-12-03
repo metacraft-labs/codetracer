@@ -7,10 +7,52 @@
 ## `TestRunSummary`, which is built from CodeTracer's own `ct test` event
 ## contract (`ct_test/contracts`).
 
+import std/strutils
 import nim_agents/activity_text
 import test_run_summary_vm
 
 export activity_text
+
+const
+  AgentAcceptChangesLabel* = "Accept Changes"
+  AgentDiscardChangesLabel* = "Discard"
+  AgentDiffAcceptedLabel* = "Changes accepted"
+  AgentDiffDiscardedLabel* = "Changes discarded"
+
+type
+  AgentToolPillParts* = object
+    name*: string
+    argsSummary*: string
+    isDebuggerTool*: bool
+
+proc isDebuggerSyncToolName*(toolName: string): bool {.noSideEffect.} =
+  let lower = toolName.toLowerAscii()
+  lower.contains("jump_to_value_origin") or
+    lower.contains("add_tracepoint") or
+    lower.contains("step_to_tracepoint_row") or
+    lower.contains("step_to_event") or
+    lower.contains("re_record_trace")
+
+proc parseToolCallPill*(toolName: string): AgentToolPillParts {.noSideEffect.} =
+  ## Split a tool call label (e.g. `🔍 jump_to_value_origin("can_settle_insolvent")`)
+  ## into its readable tool name, concise arguments summary, and whether it is
+  ## one of CodeTracer's synchronized debugger tools.
+  let trimmed = toolName.strip()
+  result.isDebuggerTool = isDebuggerSyncToolName(trimmed)
+  let openIdx = trimmed.find('(')
+  let closeIdx = trimmed.rfind(')')
+  if openIdx > 0 and closeIdx > openIdx:
+    result.name = trimmed[0 ..< openIdx].strip()
+    result.argsSummary = trimmed[openIdx + 1 ..< closeIdx].strip()
+  else:
+    result.name = trimmed
+    result.argsSummary = ""
+
+proc toolStatusLabel*(status: string): string {.noSideEffect.} =
+  case toolState(status)
+  of atsRunning: "Running"
+  of atsDone: "Completed"
+  of atsFailed: "Failed"
 
 # ---------------------------------------------------------------------------
 # AA-2 — a `ct test` run's card

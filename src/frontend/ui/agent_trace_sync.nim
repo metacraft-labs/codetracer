@@ -1,0 +1,678 @@
+## ui/agent_trace_sync.nim
+##
+## Agent-to-UI Live Synchronization Bridge (M4.1b / GAP-2).
+##
+## Parses CodeTracer debugger tool calls arriving over ACP (`tool_call` and
+## `tool_call_update` with `rawInput` JSON) and executes the real active
+## frontend debugger actions in lockstep with the left editor:
+##
+##   * `jump_to_value_origin`   — queries real Value Origin (`CtOriginChain`),
+##                                reveals the target/origin line after a 400ms
+##                                visual beat, and pulses `.ct-agent-focus-pulse`.
+##   * `add_tracepoint`         — creates and evaluates a real inline Tracepoint
+##                                via `toggleTrace` + `runTracepoints`.
+##   * `step_to_tracepoint_row` / `step_to_event`
+##                              — jumps the active replay to the exact
+##                                tracepoint row (`CtTraceJump`) or execution
+##                                step (`CtEventJump` / `CtGotoTicks`).
+##   * `re_record_trace`        — triggers CodeTracer's real `RestartRerecord`
+##                                (`reRecordCurrent`) flow.
+##
+## Pure parsing and dispatch live above the JS guard so C unit tests and
+## headless JS tests can exercise every action, argument alias, 400ms pacing
+## beat, and no-trace graceful degradation without Electron or Monaco.
+
+import std/[json, strutils]
+
+const
+  DefaultAgentSyncDelayMs* = 400
+  AgentFocusPulseDurationMs* = 1400
+  AgentFocusPulseClass* = "ct-agent-focus-pulse"
+
+type
+  AgentDebuggerActionKind* = enum
+    adaNone = "none"
+    adaJumpToValueOrigin = "jump_to_value_origin"
+    adaAddTracepoint = "add_tracepoint"
+    adaStepToTracepointRow = "step_to_tracepoint_row"
+    adaReRecordTrace = "re_record_trace"
+
+  AgentDebuggerCommand* = object
+    kind*: AgentDebuggerActionKind
+    toolCallId*: string
+    rawToolName*: string
+    variable*: string
+    path*: string
+    line*: int
+    expression*: string
+    row*: int          ## >= 0 when targeting a tracepoint row index
+    step*: int         ## >= 0 when targeting a step / event / ticks index
+    delayMs*: int      ## visual beat before executing UI sync (default 400ms)
+    projectOnly*: bool ## optional flag for `re_record_trace`
+
+  AgentTraceSyncHooks* = object
+    hasActiveTrace*: proc(): bool
+    schedule*: proc(delayMs: int; action: proc())
+    onJumpToValueOrigin*: proc(cmd: AgentDebuggerCommand): bool
+    onAddTracepoint*: proc(cmd: AgentDebuggerCommand): bool
+    onStepToTracepointRow*: proc(cmd: AgentDebuggerCommand): bool
+    onReRecordTrace*: proc(cmd: AgentDebuggerCommand): bool
+    onPulseLine*: proc(path: string; line: int; durationMs: int)
+
+proc stripQuotes(s: string): string =
+  result = s.strip()
+  if result.len >= 2:
+    if (result[0] == '"' and result[^1] == '"') or
+       (result[0] == '\'' and result[^1] == '\''):
+      result = result[1 .. ^2]
+
+proc detectActionKind*(toolName: string): AgentDebuggerActionKind =
+  ## Classify an ACP tool call title or MCP tool name into one of CodeTracer's
+  ## synchronized debugger actions. Matches plain names, MCP-prefixed names
+  ## (`mcp__codetracer__*`), and scenario-formatted titles with leading icons
+  ## and arguments (`🔍 jump_to_value_origin("x")`).
+  let lower = toolName.toLowerAscii()
+  if lower.contains("jump_to_value_origin"):
+    return adaJumpToValueOrigin
+  if lower.contains("add_tracepoint"):
+    return adaAddTracepoint
+  if lower.contains("step_to_tracepoint_row") or lower.contains("step_to_event"):
+    return adaStepToTracepointRow
+  if lower.contains("re_record_trace"):
+    return adaReRecordTrace
+  adaNone
+
+proc extractParenArgs(toolName: string): string =
+  let openIdx = toolName.find('(')
+  let closeIdx = toolName.rfind(')')
+  if openIdx >= 0 and closeIdx > openIdx:
+    return toolName[openIdx + 1 ..< closeIdx].strip()
+  ""
+
+proc splitTopLevelArgs(argText: string): seq[string] =
+  var cur = ""
+  var inSingle = false
+  var inDouble = false
+  var depth = 0
+  for ch in argText:
+    if ch == '\'' and not inDouble:
+      inSingle = not inSingle
+      cur.add(ch)
+    elif ch == '"' and not inSingle:
+      inDouble = not inDouble
+      cur.add(ch)
+    elif not inSingle and not inDouble and ch in {'(', '[', '{'}:
+      inc depth
+      cur.add(ch)
+    elif not inSingle and not inDouble and ch in {')', ']', '}'}:
+      if depth > 0: dec depth
+      cur.add(ch)
+    elif ch == ',' and not inSingle and not inDouble and depth == 0:
+      result.add(cur.strip())
+      cur = ""
+    else:
+      cur.add(ch)
+  let tail = cur.strip()
+  if tail.len > 0:
+    result.add(tail)
+
+proc jsonFirstStr(node: JsonNode; keys: openArray[string]): string =
+  if node.isNil or node.kind != JObject:
+    return ""
+  for k in keys:
+    if node.hasKey(k):
+      let v = node[k]
+      if v.kind == JString:
+        let s = v.getStr().strip()
+        if s.len > 0:
+          return s
+  ""
+
+proc jsonFirstInt(node: JsonNode; keys: openArray[string]; defaultVal: int): int =
+  if node.isNil or node.kind != JObject:
+    return defaultVal
+  for k in keys:
+    if node.hasKey(k):
+      let v = node[k]
+      case v.kind
+      of JInt:
+        return v.getInt()
+      of JFloat:
+        return int(v.getFloat())
+      of JString:
+        try:
+          return parseInt(v.getStr().strip())
+        except ValueError:
+          discard
+      else:
+        discard
+  defaultVal
+
+proc jsonFirstBool(node: JsonNode; keys: openArray[string]; defaultVal: bool): bool =
+  if node.isNil or node.kind != JObject:
+    return defaultVal
+  for k in keys:
+    if node.hasKey(k) and node[k].kind == JBool:
+      return node[k].getBool()
+  defaultVal
+
+proc parseFileLineSpec(spec: string): tuple[path: string, line: int] =
+  let cleaned = stripQuotes(spec)
+  let colonIdx = cleaned.rfind(':')
+  if colonIdx > 0 and colonIdx < cleaned.len - 1:
+    try:
+      let parsedLine = parseInt(cleaned[colonIdx + 1 .. ^1].strip())
+      return (cleaned[0 ..< colonIdx].strip(), parsedLine)
+    except ValueError:
+      discard
+  (cleaned, 0)
+
+proc parseAgentDebuggerCommand*(toolName: string;
+                                rawInputJson: string = "";
+                                toolCallId: string = ""): AgentDebuggerCommand =
+  ## Parse an ACP tool call name + `rawInput` JSON into a structured
+  ## `AgentDebuggerCommand`. Falls back to extracting arguments from `toolName`
+  ## when `rawInputJson` is empty or omits fields.
+  result = AgentDebuggerCommand(
+    kind: detectActionKind(toolName),
+    toolCallId: toolCallId,
+    rawToolName: toolName,
+    row: -1,
+    step: -1,
+    delayMs: DefaultAgentSyncDelayMs,
+  )
+  if result.kind == adaNone:
+    return
+
+  var inputNode: JsonNode = nil
+  let trimmedJson = rawInputJson.strip()
+  if trimmedJson.len > 0:
+    try:
+      let parsed = parseJson(trimmedJson)
+      if parsed.kind == JObject:
+        inputNode = parsed
+      elif parsed.kind == JString:
+        if result.kind == adaJumpToValueOrigin:
+          result.variable = parsed.getStr().strip()
+      elif parsed.kind == JInt:
+        if result.kind == adaStepToTracepointRow:
+          if toolName.toLowerAscii().contains("step_to_event"):
+            result.step = parsed.getInt()
+          else:
+            result.row = parsed.getInt()
+    except CatchableError:
+      discard
+
+  if not inputNode.isNil:
+    result.variable = jsonFirstStr(inputNode, ["variable", "varName", "var", "name", "expression"])
+    result.path = jsonFirstStr(inputNode, ["path", "file", "filePath", "filepath", "targetPath"])
+    result.line = jsonFirstInt(inputNode, ["line", "lineNumber", "targetLine"], 0)
+    result.expression = jsonFirstStr(inputNode, ["expression", "expr", "code"])
+    result.row = jsonFirstInt(inputNode, ["row", "rowIndex", "iteration"], -1)
+    result.step = jsonFirstInt(inputNode, ["step", "stepId", "event", "eventId", "ticks", "rrTicks"], -1)
+    result.delayMs = max(0, jsonFirstInt(inputNode, ["delayMs", "delay_ms"], DefaultAgentSyncDelayMs))
+    result.projectOnly = jsonFirstBool(inputNode, ["projectOnly", "project_only"], false)
+
+  # Fallback: extract arguments embedded in the formatted tool title, e.g.:
+  #   jump_to_value_origin("can_settle_insolvent")
+  #   add_tracepoint(settlement.nr:21, "i, note.amount")
+  #   step_to_tracepoint_row(2)
+  #   step_to_event(14)
+  let parenArgs = extractParenArgs(toolName)
+  if parenArgs.len > 0:
+    let parts = splitTopLevelArgs(parenArgs)
+    case result.kind
+    of adaJumpToValueOrigin:
+      if result.variable.len == 0 and parts.len >= 1:
+        result.variable = stripQuotes(parts[0])
+      if result.path.len == 0 and parts.len >= 2:
+        let (p, l) = parseFileLineSpec(parts[1])
+        result.path = p
+        if result.line <= 0 and l > 0:
+          result.line = l
+    of adaAddTracepoint:
+      if parts.len >= 1 and (result.path.len == 0 or result.line <= 0):
+        let (p, l) = parseFileLineSpec(parts[0])
+        if result.path.len == 0 and p.len > 0:
+          result.path = p
+        if result.line <= 0 and l > 0:
+          result.line = l
+      if result.expression.len == 0:
+        if parts.len >= 2 and result.line > 0:
+          result.expression = stripQuotes(parts[1])
+        elif parts.len >= 3:
+          if result.line <= 0:
+            try: result.line = parseInt(stripQuotes(parts[1])) except ValueError: discard
+          result.expression = stripQuotes(parts[2])
+    of adaStepToTracepointRow:
+      if result.row < 0 and result.step < 0 and parts.len >= 1:
+        try:
+          let num = parseInt(stripQuotes(parts[0]))
+          if toolName.toLowerAscii().contains("step_to_event"):
+            result.step = num
+          else:
+            result.row = num
+        except ValueError:
+          discard
+    of adaReRecordTrace, adaNone:
+      discard
+
+proc formatToolCallDisplayName*(toolName: string; rawInputJson: string = ""): string =
+  ## Format a tool call title for the `.agent-tc-row` pill. If `toolName`
+  ## already includes an argument list (e.g. from a playback scenario), keep it
+  ## verbatim; otherwise append a concise summary extracted from `rawInputJson`.
+  result = toolName.strip()
+  if result.len == 0 or result.contains('('):
+    return
+  let cmd = parseAgentDebuggerCommand(result, rawInputJson)
+  case cmd.kind
+  of adaJumpToValueOrigin:
+    if cmd.variable.len > 0:
+      result = result & "(\"" & cmd.variable & "\")"
+    elif cmd.path.len > 0 and cmd.line > 0:
+      result = result & "(" & cmd.path & ":" & $cmd.line & ")"
+  of adaAddTracepoint:
+    var args: seq[string] = @[]
+    if cmd.path.len > 0:
+      let loc = if cmd.line > 0: cmd.path & ":" & $cmd.line else: cmd.path
+      args.add(loc)
+    elif cmd.line > 0:
+      args.add("line " & $cmd.line)
+    if cmd.expression.len > 0:
+      args.add("\"" & cmd.expression & "\"")
+    if args.len > 0:
+      result = result & "(" & args.join(", ") & ")"
+  of adaStepToTracepointRow:
+    if cmd.row >= 0:
+      result = result & "(" & $cmd.row & ")"
+    elif cmd.step >= 0:
+      result = result & "(" & $cmd.step & ")"
+  of adaReRecordTrace:
+    result = result & "()"
+  of adaNone:
+    let trimmed = rawInputJson.strip()
+    if trimmed.len > 0:
+      try:
+        let node = parseJson(trimmed)
+        if node.kind == JObject:
+          let summary = jsonFirstStr(node, ["path", "file", "filePath", "command", "query", "pattern"])
+          if summary.len > 0:
+            result = result & "(" & summary & ")"
+      except CatchableError:
+        discard
+
+proc dispatchAgentDebuggerCommand*(cmd: AgentDebuggerCommand;
+                                   hooks: AgentTraceSyncHooks): bool =
+  ## Dispatch a parsed `AgentDebuggerCommand` through `hooks`.
+  ## Degrades gracefully (returns `false`) when `cmd.kind == adaNone` or when
+  ## no active trace is loaded. Honors `cmd.delayMs` (default 400ms visual beat)
+  ## via `hooks.schedule` and triggers `hooks.onPulseLine` when a target line is
+  ## resolved.
+  if cmd.kind == adaNone:
+    return false
+  if hooks.hasActiveTrace != nil and not hooks.hasActiveTrace():
+    return false
+
+  let runAction = proc() =
+    case cmd.kind
+    of adaJumpToValueOrigin:
+      var ok = false
+      if hooks.onJumpToValueOrigin != nil:
+        ok = hooks.onJumpToValueOrigin(cmd)
+      if ok and cmd.line > 0 and hooks.onPulseLine != nil:
+        hooks.onPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
+    of adaAddTracepoint:
+      var ok = false
+      if hooks.onAddTracepoint != nil:
+        ok = hooks.onAddTracepoint(cmd)
+      if ok and cmd.line > 0 and hooks.onPulseLine != nil:
+        hooks.onPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
+    of adaStepToTracepointRow:
+      var ok = false
+      if hooks.onStepToTracepointRow != nil:
+        ok = hooks.onStepToTracepointRow(cmd)
+      if ok and cmd.line > 0 and hooks.onPulseLine != nil:
+        hooks.onPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
+    of adaReRecordTrace:
+      if hooks.onReRecordTrace != nil:
+        discard hooks.onReRecordTrace(cmd)
+    of adaNone:
+      discard
+
+  if cmd.delayMs > 0 and hooks.schedule != nil:
+    hooks.schedule(cmd.delayMs, runAction)
+  else:
+    runAction()
+  true
+
+proc pathsMatchSuffix*(candidate, target: string): bool =
+  ## Compare a workspace/editor path `candidate` against a relative or full
+  ## `target` path (normalizing path separators).
+  let a = candidate.replace('\\', '/').strip()
+  let b = target.replace('\\', '/').strip()
+  if a.len == 0 or b.len == 0:
+    return false
+  if a == b:
+    return true
+  if a.endsWith("/" & b) or b.endsWith("/" & a):
+    return true
+  let aSlash = a.rfind('/')
+  let bSlash = b.rfind('/')
+  let aBase = if aSlash >= 0: a[aSlash + 1 .. ^1] else: a
+  let bBase = if bSlash >= 0: b[bSlash + 1 .. ^1] else: b
+  if not b.contains('/') and aBase == bBase:
+    return true
+  false
+
+# ---------------------------------------------------------------------------
+# Desktop JS runtime integration
+# ---------------------------------------------------------------------------
+
+when defined(js) and not defined(ctAgentTraceSyncPureTest):
+  import std/[sets, tables]
+  import ./ui_imports
+  import ../[communication, dap]
+  import ../../common/ct_event
+  import ./trace
+
+  var dispatchedToolCallIds = initHashSet[string]()
+  var activePulseDecorations = initTable[string, seq[cstring]]()
+  var activePulseTimers = initTable[string, int]()
+  var originPulseListenerInstalled = false
+  var pendingOriginPulse = false
+
+  proc jsHasKeySync(obj: JsObject; key: cstring): bool {.
+    importjs: "((o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k))(#, #)".}
+  proc setMonacoCursorPosition(editor: MonacoEditor; line, col: int) {.
+    importjs: "((ed, l, c) => { try { if (ed && ed.setPosition) ed.setPosition({ lineNumber: l, column: c }); } catch (e) {} })(#, #, #)".}
+  proc setTraceEditorValue(editor: MonacoEditor; text: cstring) {.
+    importjs: "((ed, t) => { try { if (ed && ed.setValue) ed.setValue(t); } catch (e) {} })(#, #)".}
+  proc revealLineCenterSafe(editor: MonacoEditor; line: int) {.
+    importjs: "((ed, l) => { try { if (ed && ed.revealLineInCenter) ed.revealLineInCenter(l, 1); } catch (e) {} })(#, #)".}
+
+  proc resolveEditorForPath*(targetPath: string): EditorViewComponent =
+    if data.isNil or data.ui.isNil:
+      return nil
+    if targetPath.len > 0:
+      if data.ui.editors.hasKey(cstring(targetPath)):
+        return data.ui.editors[cstring(targetPath)]
+      for key, ed in data.ui.editors:
+        if ed.isNil:
+          continue
+        if pathsMatchSuffix($key, targetPath) or
+           (not ed.path.isNil and pathsMatchSuffix($ed.path, targetPath)):
+          return ed
+    if not data.services.isNil and not data.services.editor.isNil:
+      let active = data.services.editor.active
+      if not active.isNil and active.len > 0 and data.ui.editors.hasKey(active):
+        return data.ui.editors[active]
+    for _, ed in data.ui.editors:
+      if not ed.isNil:
+        return ed
+    nil
+
+  proc applyEditorLinePulse*(editor: EditorViewComponent;
+                             line: int;
+                             durationMs: int = AgentFocusPulseDurationMs) =
+    ## Apply a subtle whole-line `.ct-agent-focus-pulse` decoration to `line`
+    ## in `editor` and clear it cleanly after `durationMs`.
+    if editor.isNil or editor.monacoEditor.isNil or line <= 0:
+      return
+    let key = if not editor.path.isNil and editor.path.len > 0: $editor.path
+              elif not editor.name.isNil and editor.name.len > 0: $editor.name
+              else: "editor-" & $editor.id
+    if activePulseTimers.hasKey(key):
+      let prevTimer = activePulseTimers[key]
+      if prevTimer >= 0:
+        windowClearTimeout(prevTimer)
+      activePulseTimers.del(key)
+
+    let prevIds = activePulseDecorations.getOrDefault(key, @[])
+    let pulseDec = @[
+      DeltaDecoration(
+        `range`: newMonacoRange(line, 1, line, 1),
+        options: js{
+          isWholeLine: true,
+          className: cstring(AgentFocusPulseClass),
+          linesDecorationsClassName: cstring(AgentFocusPulseClass & "-gutter")
+        })
+    ]
+    let nextIds = editor.monacoEditor.deltaDecorations(prevIds, pulseDec)
+    activePulseDecorations[key] = nextIds
+
+    let capturedEditor = editor
+    let capturedKey = key
+    let timerId = windowSetTimeout(proc() =
+      activePulseTimers.del(capturedKey)
+      let currentIds = activePulseDecorations.getOrDefault(capturedKey, @[])
+      if currentIds.len > 0 and not capturedEditor.isNil and
+         not capturedEditor.monacoEditor.isNil:
+        discard capturedEditor.monacoEditor.deltaDecorations(currentIds, @[])
+      activePulseDecorations.del(capturedKey)
+    , max(200, durationMs))
+    activePulseTimers[key] = timerId
+
+  proc revealAndPulseLine*(targetPath: string; line: int;
+                           durationMs: int = AgentFocusPulseDurationMs) =
+    if line <= 0:
+      return
+    let editor = resolveEditorForPath(targetPath)
+    if editor.isNil:
+      return
+    if not data.isNil and not data.services.isNil and not data.services.editor.isNil and
+       not editor.name.isNil and editor.name.len > 0:
+      data.services.editor.active = editor.name
+    if not editor.monacoEditor.isNil:
+      revealLineCenterSafe(editor.monacoEditor, line)
+    applyEditorLinePulse(editor, line, durationMs)
+
+  proc ensureOriginPulseListener() =
+    if originPulseListenerInstalled or data.isNil or data.viewsApi.isNil:
+      return
+    originPulseListenerInstalled = true
+    data.viewsApi.subscribe(CtUpdatedOriginChain,
+      proc(kind: CtEventKind, payload: JsObject, sub: Subscriber) =
+        if not pendingOriginPulse or payload.isNil:
+          return
+        pendingOriginPulse = false
+        try:
+          var hopPath = ""
+          var hopLine = 0
+          if jsHasKeySync(payload, cstring"hops"):
+            let hops = payload[cstring"hops"]
+            let hopCount = hops.length.to(int)
+            if hopCount > 0:
+              let targetHop = hops[hopCount - 1]
+              if jsHasKeySync(targetHop, cstring"location"):
+                let loc = targetHop[cstring"location"]
+                if jsHasKeySync(loc, cstring"path"):
+                  hopPath = $loc[cstring"path"].to(cstring)
+                if jsHasKeySync(loc, cstring"line"):
+                  hopLine = loc[cstring"line"].to(int)
+              else:
+                if jsHasKeySync(targetHop, cstring"path"):
+                  hopPath = $targetHop[cstring"path"].to(cstring)
+                if jsHasKeySync(targetHop, cstring"line"):
+                  hopLine = targetHop[cstring"line"].to(int)
+          if hopLine > 0:
+            revealAndPulseLine(hopPath, hopLine, AgentFocusPulseDurationMs)
+        except CatchableError:
+          discard
+    )
+
+  proc hasActiveDesktopTrace*(): bool =
+    not data.isNil and not data.trace.isNil and
+      data.sessions.len > 0 and data.activeSessionIndex >= 0
+
+  proc executeDesktopJumpToValueOrigin*(cmd: AgentDebuggerCommand): bool =
+    if not hasActiveDesktopTrace():
+      return false
+    ensureOriginPulseListener()
+    var acted = false
+    if cmd.variable.len > 0 and not data.dapApi.isNil:
+      pendingOriginPulse = true
+      let args = js{
+        variableName: cstring(cmd.variable),
+        variablePath: [],
+        frameId: -1,
+        stepId: -1,
+        threadId: 0,
+        maxHops: 16,
+        lazy: false,
+        sessionId: cstring"",
+        classifySource: true,
+      }
+      data.dapApi.sendCtRequest(CtOriginChain, args)
+      acted = true
+    if cmd.line > 0:
+      revealAndPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
+      acted = true
+    acted
+
+  proc executeDesktopAddTracepoint*(cmd: AgentDebuggerCommand): bool =
+    if not hasActiveDesktopTrace() or cmd.line <= 0:
+      return false
+    let editorUI = resolveEditorForPath(cmd.path)
+    if editorUI.isNil or editorUI.monacoEditor.isNil:
+      return false
+    if not data.services.isNil and not data.services.editor.isNil and
+       not editorUI.name.isNil and editorUI.name.len > 0:
+      data.services.editor.active = editorUI.name
+    revealLineCenterSafe(editorUI.monacoEditor, cmd.line)
+    setMonacoCursorPosition(editorUI.monacoEditor, cmd.line, 1)
+    editorUI.lastTraceToggleTime = 0
+    if not editorUI.traces.hasKey(cmd.line):
+      editorUI.toggleTrace(editorUI.name, cmd.line)
+    if not editorUI.traces.hasKey(cmd.line):
+      return false
+    let traceComp = editorUI.traces[cmd.line]
+    if traceComp.isNil:
+      return false
+    if cmd.expression.len > 0:
+      traceComp.source = cstring(cmd.expression)
+      traceComp.tracepoint.expression = cstring(cmd.expression)
+      traceComp.isChanged = true
+      traceComp.forceReload = true
+      if not traceComp.monacoEditor.isNil:
+        setTraceEditorValue(traceComp.monacoEditor, cstring(cmd.expression))
+    runTracepoints(data)
+    true
+
+  proc findTraceComponentForStep(cmd: AgentDebuggerCommand): TraceComponent =
+    if data.isNil or data.ui.isNil:
+      return nil
+    var fallback: TraceComponent = nil
+    for _, comp in data.ui.componentMapping[Content.Trace]:
+      let tc = TraceComponent(comp)
+      if tc.isNil or tc.tracepoint.isNil:
+        continue
+      if cmd.line > 0 and tc.line != cmd.line:
+        continue
+      if cmd.path.len > 0 and not tc.name.isNil and
+         not pathsMatchSuffix($tc.name, cmd.path):
+        continue
+      if tc.tracepoint.results.len > 0:
+        return tc
+      if fallback.isNil:
+        fallback = tc
+    fallback
+
+  proc executeDesktopStepToTracepointRow*(cmd: AgentDebuggerCommand): bool =
+    if not hasActiveDesktopTrace():
+      return false
+    if cmd.row >= 0:
+      let tc = findTraceComponentForStep(cmd)
+      if not tc.isNil and not tc.tracepoint.isNil and
+         cmd.row < tc.tracepoint.results.len:
+        let stop = tc.tracepoint.results[cmd.row]
+        let ticks =
+          if stop.location.rrTicks > 0:
+            stop.location.rrTicks
+          else:
+            stop.event
+        let targetPath =
+          if not stop.path.isNil and stop.path.len > 0: stop.path
+          else: tc.name
+        let targetLine = if stop.line > 0: stop.line else: tc.line
+        let traceValue = ProgramEvent(
+          kind: TraceLogEvent,
+          semanticKind: cstring"",
+          highLevelPath: targetPath,
+          highLevelLine: targetLine,
+          directLocationRRTicks: ticks,
+          rrEventId: stop.event,
+          tracepointResultIndex: stop.resultIndex,
+          eventIndex: stop.iteration,
+          content: cstring"",
+          metadata: cstring"",
+          maxRRTicks: data.maxRRTicks,
+          sourceDigest: cstring"",
+        )
+        if not tc.api.isNil:
+          tc.api.emit(CtTraceJump, traceValue)
+          tc.api.emit(InternalNewOperation,
+                      NewOperation(name: "agent trace jump", stableBusy: true))
+        elif not data.viewsApi.isNil:
+          data.viewsApi.emit(CtTraceJump, traceValue)
+        if targetLine > 0:
+          revealAndPulseLine($targetPath, targetLine, AgentFocusPulseDurationMs)
+        return true
+    if cmd.step >= 0:
+      if not data.services.isNil and not data.services.eventLog.isNil:
+        let events = data.services.eventLog.events
+        for ev in events:
+          if ev.rrEventId == cmd.step or ev.eventIndex == cmd.step:
+            if not data.viewsApi.isNil:
+              data.viewsApi.emit(CtEventJump, ev)
+              if ev.highLevelLine > 0:
+                revealAndPulseLine($ev.highLevelPath, ev.highLevelLine,
+                                   AgentFocusPulseDurationMs)
+              return true
+        if cmd.step < events.len and not data.viewsApi.isNil:
+          let ev = events[cmd.step]
+          data.viewsApi.emit(CtEventJump, ev)
+          if ev.highLevelLine > 0:
+            revealAndPulseLine($ev.highLevelPath, ev.highLevelLine,
+                               AgentFocusPulseDurationMs)
+          return true
+      if not data.dapApi.isNil:
+        data.dapApi.sendCtRequest(CtGotoTicks, js{"ticks": cmd.step})
+        return true
+    false
+
+  proc executeDesktopReRecordTrace*(cmd: AgentDebuggerCommand): bool =
+    if not hasActiveDesktopTrace():
+      return false
+    reRecordCurrent(data, projectOnly = cmd.projectOnly)
+    true
+
+  proc buildDesktopAgentTraceSyncHooks*(): AgentTraceSyncHooks =
+    AgentTraceSyncHooks(
+      hasActiveTrace: hasActiveDesktopTrace,
+      schedule: proc(delayMs: int; action: proc()) =
+        discard windowSetTimeout(action, delayMs),
+      onJumpToValueOrigin: executeDesktopJumpToValueOrigin,
+      onAddTracepoint: executeDesktopAddTracepoint,
+      onStepToTracepointRow: executeDesktopStepToTracepointRow,
+      onReRecordTrace: executeDesktopReRecordTrace,
+      onPulseLine: revealAndPulseLine,
+    )
+
+  proc handleAcpToolCallSync*(toolName: cstring;
+                              rawInputJson: cstring = cstring"";
+                              toolCallId: cstring = cstring""): bool =
+    ## Entry point called by `ui/agent_activity.nim` when an ACP tool call
+    ## arrives. Deduplicates by `toolCallId` so a tool call carrying `rawInput`
+    ## on both `tool_call` and `tool_call_update` only triggers once.
+    let idStr = if toolCallId.isNil: "" else: $toolCallId
+    if idStr.len > 0 and idStr in dispatchedToolCallIds:
+      return false
+    let cmd = parseAgentDebuggerCommand(
+      if toolName.isNil: "" else: $toolName,
+      if rawInputJson.isNil: "" else: $rawInputJson,
+      idStr)
+    if cmd.kind == adaNone:
+      return false
+    if idStr.len > 0:
+      dispatchedToolCallIds.incl(idStr)
+    dispatchAgentDebuggerCommand(cmd, buildDesktopAgentTraceSyncHooks())

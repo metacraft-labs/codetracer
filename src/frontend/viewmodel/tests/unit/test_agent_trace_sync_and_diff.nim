@@ -1,0 +1,312 @@
+## Unit + Mock-DOM tests for M4.1b (GAP-2, GAP-3, GAP-4):
+##   1. `agent_trace_sync`: parsing & dispatching all 4 debugger tool calls
+##      (`jump_to_value_origin`, `add_tracepoint`, `step_to_tracepoint_row` /
+##      `step_to_event`, `re_record_trace`), 400ms visual beat, line pulse,
+##      and graceful no-trace degradation.
+##   2. `agent_activity_text`: tool pill splitting & status labels.
+##   3. `agent_activity_vm` + `isonim_agent_activity_view`: `Accept Changes`
+##      and `Discard` state transitions & reactive DOM rendering.
+
+import std/[strutils, tables, unittest]
+
+import isonim/core/owner
+import isonim/testing/mock_dom
+
+import ../../store/types
+import ../../viewmodels/[agent_activity_vm, agent_activity_text]
+import ../../views/isonim_agent_activity_view
+import ../../../ui/agent_trace_sync
+
+proc findNodesByClass(root: MockNode; cls: string): seq[MockNode] =
+  if root.isNil:
+    return @[]
+  let classAttr = root.attributes.getOrDefault("class", "")
+  for token in classAttr.splitWhitespace():
+    if token == cls:
+      result.add(root)
+      break
+  for child in root.children:
+    result.add(findNodesByClass(child, cls))
+
+proc collectText(node: MockNode): string =
+  if node.isNil:
+    return ""
+  if node.kind == mnkText:
+    return node.text
+  for child in node.children:
+    result.add(collectText(child))
+
+suite "GAP-2: agent_trace_sync parsing and dispatching":
+  test "parses all 4 debugger tool calls from rawInput JSON and scenario titles":
+    let c1 = parseAgentDebuggerCommand(
+      "🔍 jump_to_value_origin(\"can_settle_insolvent\")",
+      """{"variable":"can_settle_insolvent","path":"src/settlement.nr","line":40,"delayMs":400}""",
+      "ct-origin-1")
+    check c1.kind == adaJumpToValueOrigin
+    check c1.variable == "can_settle_insolvent"
+    check c1.path == "src/settlement.nr"
+    check c1.line == 40
+    check c1.delayMs == 400
+
+    let c1Fallback = parseAgentDebuggerCommand(
+      "🔍 jump_to_value_origin(\"can_settle_insolvent\")")
+    check c1Fallback.kind == adaJumpToValueOrigin
+    check c1Fallback.variable == "can_settle_insolvent"
+    check c1Fallback.delayMs == DefaultAgentSyncDelayMs
+
+    let c2 = parseAgentDebuggerCommand(
+      "add_tracepoint",
+      """{"file":"src/settlement.nr","line":21,"expression":"i, note.amount, remaining_vault, remaining_vault as u64"}""",
+      "ct-tp-1")
+    check c2.kind == adaAddTracepoint
+    check c2.path == "src/settlement.nr"
+    check c2.line == 21
+    check c2.expression == "i, note.amount, remaining_vault, remaining_vault as u64"
+    check c2.delayMs == 400
+
+    let c2TitleOnly = parseAgentDebuggerCommand(
+      "📍 add_tracepoint(settlement.nr:21, \"i, note.amount\")")
+    check c2TitleOnly.kind == adaAddTracepoint
+    check c2TitleOnly.path == "settlement.nr"
+    check c2TitleOnly.line == 21
+    check c2TitleOnly.expression == "i, note.amount"
+
+    let c3 = parseAgentDebuggerCommand(
+      "⏪ step_to_tracepoint_row(2)",
+      """{"row":2,"delayMs":400}""",
+      "ct-step-1")
+    check c3.kind == adaStepToTracepointRow
+    check c3.row == 2
+    check c3.step == -1
+
+    let c3Event = parseAgentDebuggerCommand(
+      "mcp__codetracer__step_to_event",
+      """{"step":17,"delayMs":250}""")
+    check c3Event.kind == adaStepToTracepointRow
+    check c3Event.step == 17
+    check c3Event.delayMs == 250
+
+    let c4 = parseAgentDebuggerCommand(
+      "▶️ re_record_trace()",
+      """{"delayMs":400}""",
+      "ct-rerecord-1")
+    check c4.kind == adaReRecordTrace
+    check c4.delayMs == 400
+
+    let nonDbg = parseAgentDebuggerCommand("writeFile", """{"path":"src/settlement.nr"}""")
+    check nonDbg.kind == adaNone
+
+  test "formats concise tool call display names when rawInput provides arguments":
+    check formatToolCallDisplayName("jump_to_value_origin", """{"varName":"total_fees"}""") ==
+      "jump_to_value_origin(\"total_fees\")"
+    check formatToolCallDisplayName(
+      "add_tracepoint",
+      """{"path":"src/settlement.nr","line":21,"expression":"remaining_vault"}""") ==
+      "add_tracepoint(src/settlement.nr:21, \"remaining_vault\")"
+    check formatToolCallDisplayName("step_to_tracepoint_row", """{"row":2}""") ==
+      "step_to_tracepoint_row(2)"
+    check formatToolCallDisplayName("re_record_trace", "") ==
+      "re_record_trace()"
+    check formatToolCallDisplayName("🔍 jump_to_value_origin(\"can_settle_insolvent\")", """{"variable":"x"}""") ==
+      "🔍 jump_to_value_origin(\"can_settle_insolvent\")"
+
+  test "dispatches all 4 tool calls with 400ms beat and triggers line pulse":
+    var scheduledDelays: seq[int] = @[]
+    var scheduledFns: seq[proc()] = @[]
+    var executed: seq[string] = @[]
+    var pulsed: seq[(string, int, int)] = @[]
+    var traceActive = true
+
+    let hooks = AgentTraceSyncHooks(
+      hasActiveTrace: proc(): bool = traceActive,
+      schedule: proc(delayMs: int; action: proc()) =
+        scheduledDelays.add(delayMs)
+        scheduledFns.add(action),
+      onJumpToValueOrigin: proc(cmd: AgentDebuggerCommand): bool =
+        executed.add("origin:" & cmd.variable)
+        true,
+      onAddTracepoint: proc(cmd: AgentDebuggerCommand): bool =
+        executed.add("tp:" & cmd.path & ":" & $cmd.line & ":" & cmd.expression)
+        true,
+      onStepToTracepointRow: proc(cmd: AgentDebuggerCommand): bool =
+        executed.add("step:" & $cmd.row)
+        true,
+      onReRecordTrace: proc(cmd: AgentDebuggerCommand): bool =
+        executed.add("rerecord")
+        true,
+      onPulseLine: proc(path: string; line: int; durationMs: int) =
+        pulsed.add((path, line, durationMs))
+    )
+
+    check dispatchAgentDebuggerCommand(
+      parseAgentDebuggerCommand("jump_to_value_origin",
+        """{"variable":"can_settle_insolvent","path":"src/settlement.nr","line":40}"""), hooks)
+    check dispatchAgentDebuggerCommand(
+      parseAgentDebuggerCommand("add_tracepoint",
+        """{"path":"src/settlement.nr","line":21,"expression":"i, note.amount"}"""), hooks)
+    check dispatchAgentDebuggerCommand(
+      parseAgentDebuggerCommand("step_to_tracepoint_row",
+        """{"row":2,"path":"src/settlement.nr","line":21}"""), hooks)
+    check dispatchAgentDebuggerCommand(
+      parseAgentDebuggerCommand("re_record_trace", "{}"), hooks)
+
+    # All 4 scheduled with the default 400ms visual beat; none executed synchronously yet.
+    check scheduledDelays == @[400, 400, 400, 400]
+    check executed.len == 0
+
+    for fn in scheduledFns:
+      fn()
+
+    check executed == @[
+      "origin:can_settle_insolvent",
+      "tp:src/settlement.nr:21:i, note.amount",
+      "step:2",
+      "rerecord"
+    ]
+    check pulsed == @[
+      ("src/settlement.nr", 40, AgentFocusPulseDurationMs),
+      ("src/settlement.nr", 21, AgentFocusPulseDurationMs),
+      ("src/settlement.nr", 21, AgentFocusPulseDurationMs)
+    ]
+
+    # Degrades gracefully when no trace is active.
+    traceActive = false
+    let prevCount = scheduledFns.len
+    check not dispatchAgentDebuggerCommand(
+      parseAgentDebuggerCommand("jump_to_value_origin", """{"variable":"x"}"""), hooks)
+    check scheduledFns.len == prevCount
+
+suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
+  test "parseToolCallPill splits debugger tool name, args summary, and status":
+    let p1 = parseToolCallPill("🔍 jump_to_value_origin(\"can_settle_insolvent\")")
+    check p1.isDebuggerTool
+    check p1.name == "🔍 jump_to_value_origin"
+    check p1.argsSummary == "\"can_settle_insolvent\""
+
+    let p2 = parseToolCallPill("▶️ re_record_trace()")
+    check p2.isDebuggerTool
+    check p2.name == "▶️ re_record_trace"
+    check p2.argsSummary == ""
+
+    check toolStatusLabel("in_progress") == "Running"
+    check toolStatusLabel("completed") == "Completed"
+    check toolStatusLabel("failed") == "Failed"
+
+  test "Accept Changes and Discard transitions update VM and DOM reactively":
+    createRoot proc(dispose: proc()) =
+      defer: dispose()
+      let vm = createAgentActivityVM(nil)
+      let r = MockRenderer()
+
+      var acceptedIds: seq[string] = @[]
+      var discardedIds: seq[string] = @[]
+      let callbacks = AgentActivityCallbacks(
+        onAcceptChanges: proc(msgId: string) = acceptedIds.add(msgId),
+        onDiscardChanges: proc(msgId: string) = discardedIds.add(msgId),
+      )
+
+      vm.setMessages(@[
+        AgentActivityMessageEntry(
+          id: "msg-1",
+          role: aamrAgent,
+          isLoading: false,
+          content: "Constrained rebate and added 64-bit range checks.",
+          segments: @[
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "tc-1",
+              toolName: "🔍 jump_to_value_origin(\"can_settle_insolvent\")",
+              toolStatus: "completed"),
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "tc-2",
+              toolName: "📍 add_tracepoint(settlement.nr:21, \"i, note.amount, remaining_vault\")",
+              toolStatus: "completed"),
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "tc-3",
+              toolName: "⏪ step_to_tracepoint_row(2)",
+              toolStatus: "completed"),
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "tc-4",
+              toolName: "▶️ re_record_trace()",
+              toolStatus: "in_progress"),
+            AgentActivitySegment(
+              isToolCall: false,
+              content: "Constrained rebate and added 64-bit range checks."),
+          ],
+          diffs: @[
+            AgentActivityDiffEntry(
+              id: 0,
+              path: "src/settlement.nr",
+              original: "let is_solvent = (remaining_vault as u64) >= min_reserve;",
+              modified: "remaining_vault.assert_max_bit_size::<64>();\nlet is_solvent = (remaining_vault as u64) >= min_reserve;",
+            )
+          ]
+        ),
+        AgentActivityMessageEntry(
+          id: "msg-2",
+          role: aamrAgent,
+          isLoading: false,
+          content: "Alternate patch.",
+          diffs: @[
+            AgentActivityDiffEntry(
+              id: 0,
+              path: "src/main.nr",
+              original: "assert(can_settle_insolvent == false);",
+              modified: "assert(!can_settle_insolvent);",
+            )
+          ]
+        )
+      ])
+
+      let root = renderAgentActivityPanel[MockRenderer, MockNode](r, vm, 0, "", callbacks)
+
+      # Verify GAP-4 tool call pills rendered with name, args chip, and status pill
+      let pills = findNodesByClass(root, "agent-tc-pill-debugger")
+      check pills.len == 4
+      let argsChips = findNodesByClass(root, "agent-tc-args")
+      check argsChips.len == 3 # re_record_trace() has empty args
+      check collectText(argsChips[0]) == "\"can_settle_insolvent\""
+      let statusLabels = findNodesByClass(root, "agent-tc-status-label")
+      check statusLabels.len == 4
+      check collectText(statusLabels[0]) == "Completed"
+      check collectText(statusLabels[3]) == "Running"
+
+      # Verify GAP-3 initial pending state renders Accept Changes & Discard buttons
+      check vm.diffResolution("msg-1") == adrPending
+      check vm.diffResolution("msg-2") == adrPending
+      let acceptBtns = findNodesByClass(root, "agent-diff-accept-btn")
+      let discardBtns = findNodesByClass(root, "agent-diff-discard-btn")
+      check acceptBtns.len == 2
+      check discardBtns.len == 2
+      check collectText(acceptBtns[0]) == AgentAcceptChangesLabel
+      check collectText(discardBtns[0]) == AgentDiscardChangesLabel
+
+      # Click Accept Changes on msg-1
+      acceptBtns[0].fireEvent("click")
+      check vm.diffResolution("msg-1") == adrAccepted
+      check acceptedIds == @["msg-1"]
+      check findNodesByClass(root, "agent-diff-section-accepted").len == 1
+      let acceptedBadges = findNodesByClass(root, "agent-diff-decision-accepted")
+      check acceptedBadges.len == 1
+      check collectText(acceptedBadges[0]) == AgentDiffAcceptedLabel
+
+      # Remaining pending diff (msg-2) still has its Discard button -> click Discard
+      let remainingDiscard = findNodesByClass(root, "agent-diff-discard-btn")
+      check remainingDiscard.len == 1
+      remainingDiscard[0].fireEvent("click")
+      check vm.diffResolution("msg-2") == adrDiscarded
+      check discardedIds == @["msg-2"]
+      check findNodesByClass(root, "agent-diff-section-discarded").len == 1
+      let discardedBadges = findNodesByClass(root, "agent-diff-decision-discarded")
+      check discardedBadges.len == 1
+      check collectText(discardedBadges[0]) == AgentDiffDiscardedLabel
+      check findNodesByClass(root, "agent-diff-accept-btn").len == 0
+      check findNodesByClass(root, "agent-diff-discard-btn").len == 0
+
+      # Reset returns to pending
+      vm.resetMessageDiffs("msg-1")
+      check vm.diffResolution("msg-1") == adrPending
+      check findNodesByClass(root, "agent-diff-accept-btn").len == 1

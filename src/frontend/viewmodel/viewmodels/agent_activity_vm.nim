@@ -33,6 +33,84 @@ import nim_agents_isonim_viewmodels/agent_panels/agent_activity_vm as
 export evidence_call_vm, review_open, test_run_summary_vm, trace_open
 export moved_agent_activity_vm
 
+# ---------------------------------------------------------------------------
+# Diff resolution state (M4.1b / GAP-3: Accept Changes & Discard)
+# ---------------------------------------------------------------------------
+
+type
+  AgentDiffResolution* = enum
+    adrPending = "pending"
+    adrAccepted = "accepted"
+    adrDiscarded = "discarded"
+
+  AgentDiffStatusEntry* = object
+    messageId*: string
+    status*: AgentDiffResolution
+
+  VmDiffSignalSlot = object
+    vm: AgentActivityVM
+    sig: Signal[seq[AgentDiffStatusEntry]]
+
+proc `==`*(a, b: AgentDiffStatusEntry): bool {.noSideEffect.} =
+  a.messageId == b.messageId and a.status == b.status
+
+var vmDiffSignals: seq[VmDiffSignalSlot] = @[]
+
+proc diffStatusSignal(vm: AgentActivityVM): Signal[seq[AgentDiffStatusEntry]] =
+  if vm.isNil:
+    return nil
+  for i in 0 ..< vmDiffSignals.len:
+    if vmDiffSignals[i].vm == vm:
+      return vmDiffSignals[i].sig
+  let sig = createSignal[seq[AgentDiffStatusEntry]](@[])
+  vmDiffSignals.add(VmDiffSignalSlot(vm: vm, sig: sig))
+  sig
+
+proc diffResolution*(vm: AgentActivityVM; messageId: string): AgentDiffResolution =
+  ## Reactive read of the Accept / Discard resolution state for `messageId`'s
+  ## `.agent-diff-section`. Defaults to `adrPending`.
+  if vm.isNil or messageId.len == 0:
+    return adrPending
+  let sig = diffStatusSignal(vm)
+  if sig.isNil:
+    return adrPending
+  for entry in sig.val:
+    if entry.messageId == messageId:
+      return entry.status
+  adrPending
+
+proc setDiffResolution*(vm: AgentActivityVM; messageId: string;
+                        status: AgentDiffResolution) =
+  if vm.isNil or messageId.len == 0:
+    return
+  let sig = diffStatusSignal(vm)
+  if sig.isNil:
+    return
+  var entries = sig.val
+  for i in 0 ..< entries.len:
+    if entries[i].messageId == messageId:
+      if status == adrPending:
+        entries.delete(i)
+      else:
+        entries[i].status = status
+      sig.val = entries
+      return
+  if status != adrPending:
+    entries.add(AgentDiffStatusEntry(messageId: messageId, status: status))
+    sig.val = entries
+
+proc acceptMessageDiffs*(vm: AgentActivityVM; messageId: string) =
+  ## Mark the diff section for `messageId` as accepted.
+  vm.setDiffResolution(messageId, adrAccepted)
+
+proc discardMessageDiffs*(vm: AgentActivityVM; messageId: string) =
+  ## Mark the diff section for `messageId` as discarded.
+  vm.setDiffResolution(messageId, adrDiscarded)
+
+proc resetMessageDiffs*(vm: AgentActivityVM; messageId: string) =
+  ## Reset the diff section for `messageId` back to pending.
+  vm.setDiffResolution(messageId, adrPending)
+
 proc projectTestRuns*(messages: openArray[AgentActivityMessageEntry]):
     seq[AgentTestRunEntry] =
   ## Find the `ct test` executions in a conversation.

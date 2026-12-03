@@ -145,6 +145,10 @@ type
       ## Called when the user clicks the open-diff icon or "Unified diff"
       ## button.  ``target`` is ``"file:<msgId>:<diffId>"`` for a single
       ## file or ``"unified:<msgId>"`` for all files in the message.
+    onAcceptChanges*: proc(messageId: string)
+      ## Called when the user clicks "Accept Changes" on `.agent-diff-section`.
+    onDiscardChanges*: proc(messageId: string)
+      ## Called when the user clicks "Discard" on `.agent-diff-section`.
     onOpenTestRecording*: proc(anchorId, testId: string;
                                policy: TraceOpenPolicy)
       ## AA-2 — the host's hook for "the reviewer clicked into a recording".
@@ -538,7 +542,23 @@ proc removeContextPathHandler(vm: AgentActivityVM; idx: int): proc() =
   ## Removes THIS context path.
   result = proc() = vm.removeContextPath(idx)
 
-proc renderMessage[R](r: R; componentId: int;
+proc acceptChangesHandler(vm: AgentActivityVM;
+                          callbacks: AgentActivityCallbacks;
+                          messageId: string): proc() =
+  result = proc() =
+    vm.acceptMessageDiffs(messageId)
+    if callbacks.onAcceptChanges != nil:
+      callbacks.onAcceptChanges(messageId)
+
+proc discardChangesHandler(vm: AgentActivityVM;
+                           callbacks: AgentActivityCallbacks;
+                           messageId: string): proc() =
+  result = proc() =
+    vm.discardMessageDiffs(messageId)
+    if callbacks.onDiscardChanges != nil:
+      callbacks.onDiscardChanges(messageId)
+
+proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                       message: AgentActivityMessageEntry;
                       callbacks: AgentActivityCallbacks): auto =
   let contentId = AgentActivityMessageContentClass & "-" & message.id
@@ -766,36 +786,56 @@ proc renderMessage[R](r: R; componentId: int;
                     tdiv(class = "agent-tc-history", id = grpHistId):
                       for i in 0 ..< grpTools.len - 1:
                         let tc = grpTools[i]
-                        let dotClass = "agent-tc-dot agent-tc-dot-" & $toolState(tc.toolStatus)
+                        let pill = parseToolCallPill(tc.toolName)
+                        let tcState = toolState(tc.toolStatus)
+                        let tcStateLabel = toolStatusLabel(tc.toolStatus)
+                        let dotClass = "agent-tc-dot agent-tc-dot-" & $tcState
                         let stableId = "tc-" & tc.toolCallId
                         let initExpanded = isToolRowExpanded(stableId)
-                        let rowClass = if initExpanded: "agent-tc-row agent-tc-row-expanded" else: "agent-tc-row"
+                        let rowClass =
+                          (if initExpanded: "agent-tc-row agent-tc-row-expanded" else: "agent-tc-row") &
+                          (if pill.isDebuggerTool: " agent-tc-pill-debugger" else: "") &
+                          " agent-tc-state-" & $tcState
                         let histClickHandler = makeToolRowClickHandler(stableId)
                         tdiv(class = rowClass, id = stableId):
                           span(class = "agent-tc-icon", title = "Show or hide this tool call",
                                role = "button", tabindex = "0",
                                onclick = histClickHandler)
-                          span(class = "agent-tc-name"): text tc.toolName
-                          span(class = dotClass)
+                          span(class = "agent-tc-name"): text pill.name
+                          if pill.argsSummary.len > 0:
+                            span(class = "agent-tc-args"): text pill.argsSummary
+                          span(class = "agent-tc-status", title = tcStateLabel):
+                            span(class = dotClass)
+                            span(class = "agent-tc-status-label"): text tcStateLabel
                     tdiv(class = "agent-tc-toggle", role = "button", tabindex = "0",
                          onclick = toolHistoryToggleHandler(grpHistId)):
                       span(class = "agent-tc-toggle-icon")
                       text toolsUsedText(grpTools.len)
                   let currentTc = grpTools[^1]
-                  let currentDotClass = "agent-tc-dot agent-tc-dot-" & $toolState(currentTc.toolStatus)
+                  let currentPill = parseToolCallPill(currentTc.toolName)
+                  let currentState = toolState(currentTc.toolStatus)
+                  let currentStateLabel = toolStatusLabel(currentTc.toolStatus)
+                  let currentDotClass = "agent-tc-dot agent-tc-dot-" & $currentState
                   let currentStableId = "tc-" & currentTc.toolCallId
                   let currentInitExpanded = isToolRowExpanded(currentStableId)
-                  let currentRowClass = if currentInitExpanded:
-                      "agent-tc-row agent-tc-row-current agent-tc-row-expanded"
-                    else:
-                      "agent-tc-row agent-tc-row-current"
+                  let currentRowClass =
+                    (if currentInitExpanded:
+                       "agent-tc-row agent-tc-row-current agent-tc-row-expanded"
+                     else:
+                       "agent-tc-row agent-tc-row-current") &
+                    (if currentPill.isDebuggerTool: " agent-tc-pill-debugger" else: "") &
+                    " agent-tc-state-" & $currentState
                   let currentClickHandler = makeToolRowClickHandler(currentStableId)
                   tdiv(class = currentRowClass, id = currentStableId):
                     span(class = "agent-tc-icon", title = "Show or hide this tool call",
                          role = "button", tabindex = "0",
                          onclick = currentClickHandler)
-                    span(class = "agent-tc-name"): text currentTc.toolName
-                    span(class = currentDotClass)
+                    span(class = "agent-tc-name"): text currentPill.name
+                    if currentPill.argsSummary.len > 0:
+                      span(class = "agent-tc-args"): text currentPill.argsSummary
+                    span(class = "agent-tc-status", title = currentStateLabel):
+                      span(class = currentDotClass)
+                      span(class = "agent-tc-status-label"): text currentStateLabel
           else:
             # Fallback: no segments yet — render flat content (placeholder / old msgs)
             for segLent in parseInlineCode(message.content):
@@ -890,19 +930,41 @@ proc renderMessage[R](r: R; componentId: int;
             text " " & AgentWorkingText
         if message.diffs.len > 0 and not message.isLoading:
           let msgId = message.id
-          tdiv(class = "agent-diff-section"):
+          let diffState = vm.diffResolution(msgId)
+          let diffSectionClass =
+            case diffState
+            of adrPending: "agent-diff-section"
+            of adrAccepted: "agent-diff-section agent-diff-section-accepted"
+            of adrDiscarded: "agent-diff-section agent-diff-section-discarded"
+          tdiv(class = diffSectionClass, "data-diff-status" = $diffState):
             tdiv(class = "agent-diff-header"):
               span(class = "agent-diff-status-dot")
               span(class = "agent-diff-status-label"):
                 text filesChangedText(message.diffs.len)
-              # A real button: Tab reaches it and Enter or Space press it (D-17).
-              button(class = "ct-button-md-primary agent-diff-unified-btn",
-                     `type` = "button",
-                     onclick = proc() =
-                       if callbacks.onOpenFileDiff != nil:
-                         callbacks.onOpenFileDiff("unified:" & msgId)):
-                span(class = "agent-diff-unified-icon")
-                text AgentUnifiedDiffLabel
+              tdiv(class = "agent-diff-actions"):
+                # A real button: Tab reaches it and Enter or Space press it (D-17).
+                button(class = "ct-button-md-secondary agent-diff-unified-btn",
+                       `type` = "button",
+                       onclick = proc() =
+                         if callbacks.onOpenFileDiff != nil:
+                           callbacks.onOpenFileDiff("unified:" & msgId)):
+                  span(class = "agent-diff-unified-icon")
+                  text AgentUnifiedDiffLabel
+                if diffState == adrPending:
+                  button(class = "ct-button-md-primary agent-diff-accept-btn",
+                         `type` = "button",
+                         onclick = acceptChangesHandler(vm, callbacks, msgId)):
+                    text AgentAcceptChangesLabel
+                  button(class = "ct-button-md-secondary agent-diff-discard-btn",
+                         `type` = "button",
+                         onclick = discardChangesHandler(vm, callbacks, msgId)):
+                    text AgentDiscardChangesLabel
+                elif diffState == adrAccepted:
+                  span(class = "agent-diff-decision-badge agent-diff-decision-accepted"):
+                    text AgentDiffAcceptedLabel
+                else:
+                  span(class = "agent-diff-decision-badge agent-diff-decision-discarded"):
+                    text AgentDiffDiscardedLabel
             for diffValue in message.diffs:
               let diff = diffValue
               let (added, removed) = computeDiffStats(diff.original, diff.modified)
@@ -1830,7 +1892,7 @@ proc renderAgentActivityPanelImpl[R](r: R; vm: AgentActivityVM;
             conversation, renderEvidenceCall(r, vm, evidence.get, callbacks))
         else:
           r.appendRenderedChild(
-            conversation, renderMessage(r, componentId, message, callbacks))
+            conversation, renderMessage(r, vm, componentId, message, callbacks))
       for terminal in vm.terminals.val:
         r.appendRenderedChild(
           conversation,

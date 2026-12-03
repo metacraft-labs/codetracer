@@ -21,7 +21,9 @@ from ../viewmodel/viewmodels/agent_activity_vm import
   applyEvidenceDataset, retryPendingEvidenceInspections,
   clearPastedImages, getPastedImages, toggleSettingsOpen,
   addContextPath, removeContextPath, clearContextPaths, getContextPaths,
-  harborDrivesPane, applyAgentSession
+  harborDrivesPane, applyAgentSession,
+  acceptMessageDiffs, discardMessageDiffs, resetMessageDiffs
+import ./agent_trace_sync
 from ../viewmodel/viewmodels/trace_open import
   TraceOpenService, TraceOpenRequest, TraceOpenPolicy, topCurrentTab, topNewTab
 from ../viewmodel/viewmodels/review_open import ReviewOpenService
@@ -45,6 +47,31 @@ const TERMINAL_PREFIX = "acp-term-"
 
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 proc cstringSlice(s: cstring; fromIdx: int): cstring {.importjs: "#.slice(#)".}
+proc safeStringifyJs(obj: JsObject): cstring {.importjs: """
+(function(v) {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch (e) { return ''; }
+})(#)""".}
+proc setEditorModelValueSafe(editor: MonacoEditor; text: cstring) {.importjs: """
+(function(ed, txt) {
+  try {
+    if (ed && ed.getModel && ed.getModel()) {
+      ed.getModel().setValue(txt);
+    } else if (ed && ed.setValue) {
+      ed.setValue(txt);
+    }
+  } catch (e) {}
+})(#, #)""".}
+
+proc extractRawInputJson(response: JsObject): cstring =
+  if jsHasKey(response, cstring"rawInputJson"):
+    let rawStr = response[cstring"rawInputJson"].to(cstring)
+    if not rawStr.isNil and rawStr.len > 0:
+      return rawStr
+  if jsHasKey(response, cstring"rawInput"):
+    return safeStringifyJs(response[cstring"rawInput"])
+  cstring""
 
 proc createModel*(value, language: cstring): js
   {.importjs: "monaco.editor.createModel(#, #)".}
@@ -892,6 +919,31 @@ when defined(js):
       let newId = self.data.generateId(Content.UnifiedDiff)
       self.data.openLayoutTab(Content.UnifiedDiff, newId, isEditor = true,
                               path = cstring("diff:agent-diff:" & target))
+    result.onAcceptChanges = proc(msgId: string) =
+      let vm = ensureAgentActivityVM(self)
+      if not vm.isNil:
+        vm.acceptMessageDiffs(msgId)
+    result.onDiscardChanges = proc(msgId: string) =
+      let sessionKey = self.currentSessionKey()
+      if self.sessionMessageIds.hasKey(sessionKey):
+        for msg in self.sessionMessageIds[sessionKey]:
+          if msg.id == cstring(msgId):
+            for idx in 0 ..< msg.sessionDiffs.len:
+              let diffPath = msg.sessionDiffs[idx].path
+              let diffOriginal = msg.sessionDiffs[idx].original
+              if not diffPath.isNil and diffPath.len > 0:
+                data.ipc.send("CODETRACER::save-file", js{
+                  "name": diffPath,
+                  "raw": diffOriginal,
+                  "saveAs": false
+                })
+                let ed = resolveEditorForPath($diffPath)
+                if not ed.isNil and not ed.monacoEditor.isNil:
+                  setEditorModelValueSafe(ed.monacoEditor, diffOriginal)
+            break
+      let vm = ensureAgentActivityVM(self)
+      if not vm.isNil:
+        vm.discardMessageDiffs(msgId)
 
   proc hostComponentId(host: isonim_dom_api.Element): int {.importjs:
     "(function(e){var p=(e.id||'').split('-');var n=Number(p[p.length-1]);return isNaN(n)?0:n;})(#)".}
@@ -1154,6 +1206,8 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
       response[cstring"toolCallId"].to(cstring)
     else:
       cstring""
+  let rawInputJson = extractRawInputJson(response)
+  let displayToolName = cstring(formatToolCallDisplayName($toolName, $rawInputJson))
   # Add the tool call to the current active agent message (not as a new message)
   if self.sessionMessageIds.hasKey(self.sessionId) and
      self.sessionMessageIds[self.sessionId].len > 0:
@@ -1161,12 +1215,12 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
     # Find the last non-user message to attach this tool call to
     for i in countdown(msgs.len - 1, 0):
       if msgs[i].role == AgentMessageAgent:
-        msgs[i].toolCalls.add(ToolCallEntry(toolCallId: toolCallId, name: toolName, status: cstring"in_progress"))
+        msgs[i].toolCalls.add(ToolCallEntry(toolCallId: toolCallId, name: displayToolName, status: cstring"in_progress"))
         # Also record a tool segment in chronological position
         msgs[i].segments.add(AgentSegment(
           isToolCall: true,
           toolCallId: toolCallId,
-          toolName: toolName,
+          toolName: displayToolName,
           toolStatus: cstring"in_progress"))
         # A tool call also marks the end of the "thinking" phase
         if msgs[i].thinkingEndedAt == 0.0:
@@ -1178,6 +1232,8 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
   if activeId.len > 0 and self.messageBuffers.hasKey(activeId):
     msgSegmentStartOffset[activeId] = self.messageBuffers[activeId].len
   self.requestAgentActivityPanelRefresh()
+  # Trigger synchronized frontend debugger action in lockstep (GAP-2).
+  discard handleAcpToolCallSync(toolName, rawInputJson, toolCallId)
 
 proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
   let sessionId =
@@ -1198,12 +1254,20 @@ proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
       response[cstring"status"].to(cstring)
     else:
       cstring"completed"
+  let rawInputJson = extractRawInputJson(response)
+  var matchedToolName =
+    if jsHasKey(response, cstring"toolName"):
+      response[cstring"toolName"].to(cstring)
+    else:
+      cstring""
   if toolCallId.len > 0 and self.sessionMessageIds.hasKey(self.sessionId):
     block found:
       for msg in self.sessionMessageIds[self.sessionId]:
         for tc in msg.toolCalls:
           if tc.toolCallId == toolCallId:
             tc.status = status
+            if matchedToolName.len == 0:
+              matchedToolName = tc.name
             break found
     # Also update the matching tool segment
     block foundSeg:
@@ -1211,8 +1275,12 @@ proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
         for seg in msg.segments:
           if seg.isToolCall and seg.toolCallId == toolCallId:
             seg.toolStatus = status
+            if matchedToolName.len == 0:
+              matchedToolName = seg.toolName
             break foundSeg
   self.requestAgentActivityPanelRefresh()
+  if matchedToolName.len > 0 and rawInputJson.len > 0:
+    discard handleAcpToolCallSync(matchedToolName, rawInputJson, toolCallId)
 
 proc onAcpClearDiffs*(sender: js, response: JsObject) {.async.} =
   let sessionId =
@@ -1289,6 +1357,9 @@ proc onAcpRenderDiff*(sender: js, response: JsObject) {.async.} =
   if target.isNil:
     target = self.sessionMessageIds[sessionId][^1]
   target.addDiffPreview(path, original, modified)
+  let vm = ensureAgentActivityVM(self)
+  if not vm.isNil:
+    vm.resetMessageDiffs($target.id)
   self.requestAgentActivityPanelRefresh()
 
 proc onAcpSessionReady*(sender: js, response: JsObject) {.async.} =
