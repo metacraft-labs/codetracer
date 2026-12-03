@@ -288,9 +288,9 @@ src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bind
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/gpui/tests/test_plat70g_gpui_plan.nim	b834be1646bacbe9e4475695c28bf236a804e9f85561b40a6b48ef04b5b68404	d81699256c7a81be61f7a4247a72dfe1c8a77d0855f59c0ae593ff57a05f9c25
 # The spec-checkout fixture carries ci/lib/mutation_views.py (3c1b1a5558d, after the collaboration
 # harness began importing it) moved ci/test/spec-checkout-paths-test.py. Re-grade the arms whose needles sit in it.
-ci/test/plat70c-find-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	459654dcf2ecdc215ee5799e458773d320950e01b1979ea2f17d978331a515d3
-src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	459654dcf2ecdc215ee5799e458773d320950e01b1979ea2f17d978331a515d3
-src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/ui/editor.nim	86d697eaff217cdde77e51da1433f850081b315422e9c533035a505af56f0426	459654dcf2ecdc215ee5799e458773d320950e01b1979ea2f17d978331a515d3
+ci/test/plat70c-find-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	0718936eebd24aadce19580f77d11079eb853c26dfc6da9e8c14ba88f03ccb55
+src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	0718936eebd24aadce19580f77d11079eb853c26dfc6da9e8c14ba88f03ccb55
+src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/ui/editor.nim	86d697eaff217cdde77e51da1433f850081b315422e9c533035a505af56f0426	0718936eebd24aadce19580f77d11079eb853c26dfc6da9e8c14ba88f03ccb55
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	scripts/plat61-capture-electron.sh	ddf8eb29ee05d8338a6ae75d6b760fd8e97e93b9d305e91b23edec85ebc78f31	29ffb9b9c2b989f03e4c56fdcc77ede40448ee3c85ed688dcab66897d59a93c6
 src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	0134bb6e15b6b0ab0251fa89e644d14714ac8d6f05d7c917a4bb2cbe4a654ab6
 # The Agent Harbor session timeline's story hosts (`feat(agent-harbor): the session activity timeline in every story host`)
@@ -559,8 +559,8 @@ src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend
 # draws them (trace.updateGlyphMarks, editor's redraw hook), the main process sends
 # them (plugin_sessions). plat50, plat53, plat60, plat70g and plat81-node-plugin-host
 # owe re-grades.
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/ui/editor.nim	3ae3540e694e8e2ec989dfa8d59ffb7c3975f9713dfd319120e95ce089609b25	459654dcf2ecdc215ee5799e458773d320950e01b1979ea2f17d978331a515d3
-src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/ui/editor.nim	6ebadebb4627df2602552d496eda2ca3c9be2e21d2b95371d82c6ce795cb107c	459654dcf2ecdc215ee5799e458773d320950e01b1979ea2f17d978331a515d3
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/ui/editor.nim	3ae3540e694e8e2ec989dfa8d59ffb7c3975f9713dfd319120e95ce089609b25	0718936eebd24aadce19580f77d11079eb853c26dfc6da9e8c14ba88f03ccb55
+src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/ui/editor.nim	6ebadebb4627df2602552d496eda2ca3c9be2e21d2b95371d82c6ce795cb107c	0718936eebd24aadce19580f77d11079eb853c26dfc6da9e8c14ba88f03ccb55
 
 # 2026-11-24, ci/lib/test-lane-files.sh moved in 24bb8bb4a10 (agent-harbor web views
 # for a change's tests and trace links) without its ledger lines; recorded here so the
@@ -955,7 +955,7 @@ ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/views/isonim_
 src/frontend/tui/tests/plat65-nim-tracing-mutation-control.sha256	src/frontend/tui/app/runtime.nim	53320025781afb2fe860cce22059b942cbec3679f513c1b66a06f6ac1fc61570	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0
 src/frontend/tui/tests/plat65-nim-tracing-mutation-control.sha256	src/frontend/tui/main.nim	634de7f0b7b8a822b4bc8b07b3c1106143ffeedf6dde1f2d77e2e24d7607d507	89efdea164a470cbe3d116eebe294684bd0fb2638f882868f2432a5dc42c8747
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/tui/app/runtime.nim	f1cb1f11d4d576eb0c0eaae2c922b96c84a25d15374223ae18282ff7fa3c20ff	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0
-src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/ui/trace.nim	a98d49ef54a45b722f1ab02156a2dbb1e973ee7d59b902fe3cd3668d40d69e10	eea0c7be43be25f460a77780f3769b2a9075cdd43576f235ebf0b2adfac8a62c
+src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/ui/trace.nim	a98d49ef54a45b722f1ab02156a2dbb1e973ee7d59b902fe3cd3668d40d69e10	152c90771e7197f074c6ae37d346c005e9e4fc985394339a94c302fea0ac77b0
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/app/runtime.nim	da449643b3ba2079623d78d28f12d60dd280a0bf064416a8437f01df91846226	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/main.nim	564a9b1e1bedb7f1552a47d13bd9b3d5c48cbc94d1782a38bbe2ff26cfabc571	89efdea164a470cbe3d116eebe294684bd0fb2638f882868f2432a5dc42c8747
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/editing_core.nim	05304883fb5e13c5090ddfc902dd8c3dd79841c109816a693bf20cb57274bfc6	c75c3fa31a64c7f593c671e839b06a39b07fc5fb1d419be6405af94cdef27123
