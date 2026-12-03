@@ -17,14 +17,19 @@
 ## and its `__complete` entry, and `--ui` / `--headless` below, are the only
 ## parts with no confutils field behind them.
 ##
-## `--ui` and `--headless` are declared on the four commands that present a
-## session (`replay`, `run`, `edit`, `review`; `ui_selection.UiSelectingCommands`)
-## so that help lists them and completion offers them, `--ui`'s values being
-## `ui_selection.AcceptedUiValues`.  The parser never sees them: the `--ui`
-## prologue in `codetracer.nim` (`ui_selection.scanUiArgs`) takes both out of
-## the line before the description is consulted, decides them, and refuses
-## them on any other command.  They have no `env` twin here: `CODETRACER_UI`
-## is the prologue's, read before the parse.
+## `--ui` is declared on the four commands that present a session (`replay`,
+## `run`, `edit`, `review`; `ui_selection.UiSelectingCommands`), and
+## `--headless` on `replay` alone, so that help lists them and completion
+## offers them where they are accepted, `--ui`'s values being
+## `ui_selection.AcceptedUiValues`.  `--headless` is not declared on the other
+## three: the prologue refuses it on `edit` and `review` whatever the
+## front-end, and `run --ui=tui` does not carry it to the replay it spawns, so
+## offering it there would offer a refusal or a flag that does nothing.  The
+## parser never sees either flag: the `--ui` prologue in `codetracer.nim`
+## (`ui_selection.scanUiArgs`) takes both out of the line before the
+## description is consulted, decides them, and refuses them on any other
+## command.  They have no `env` twin here: `CODETRACER_UI` is the prologue's,
+## read before the parse.
 ##
 ## The header keeps the parsing of nim-confutils' `codetracer` branch
 ## (172981d), which ct keeps (CS-M10's decision of 2026-11-16, option (a)):
@@ -68,7 +73,6 @@ cliConfiguration(CtCli, "ct", exported = true):
     flag replayFollowRequestSpans is Option[string], perSource = [cli = "follow-request-spans"], help = "Follow requests in a growing container: '1' or '0' " & "(env CT_FOLLOW_REQUEST_SPANS; the flag wins). Default off", env = ["FOLLOW_REQUEST_SPANS"]
   subcmd "run":
     flag runUi is Option[string], perSource = [cli = "ui"], values = ["electron", "gui", "gpui", "tui", "webui", "zgui"], help = "Front-end to present the session in " & "(also CODETRACER_UI)"
-    boolFlag runHeadless is bool, perSource = [cli = "headless"], default = false, help = "With --ui=tui: render one settled " & "screen in the terminal and exit"
     pos runTracePathOrId is string, complete = ctCompleteRecordable, help = "If not a valid trace ID, " & "interpreted as a path to a " & "trace, if not a valid path, " & "interpreted as a program " & "to run", env = ["RUNTRACEPATHORID"]
     pos runArgs is seq[string], rest = true, required = false, help = "Arguments to forward " & "to trace run command", env = ["RUNARGS"]
   subcmd "remote":
@@ -222,11 +226,9 @@ cliConfiguration(CtCli, "ct", exported = true):
     pos indexDiffTracePath is string, complete = cliCompleteFiles, help = "Path to a trace with " & "diffs: for now indexing " & "only a single trace", env = ["INDEXDIFFTRACEPATH"]
   subcmd "edit":
     flag editUi is Option[string], perSource = [cli = "ui"], values = ["electron", "gui", "gpui", "tui", "webui", "zgui"], help = "Front-end to present the session in " & "(also CODETRACER_UI)"
-    boolFlag editHeadless is bool, perSource = [cli = "headless"], default = false, help = "With --ui=tui: render one settled " & "screen in the terminal and exit"
     pos editPath is string, complete = cliCompleteFiles, help = "Path to a directory or " & "file to open for editing", env = ["EDITPATH"]
   subcmd "review":
     flag reviewUi is Option[string], perSource = [cli = "ui"], values = ["electron", "gui", "gpui", "tui", "webui", "zgui"], help = "Front-end to present the session in " & "(also CODETRACER_UI)"
-    boolFlag reviewHeadless is bool, perSource = [cli = "headless"], default = false, help = "With --ui=tui: render one settled " & "screen in the terminal and exit"
     pos reviewPath is string, complete = ctCompleteReviewDatasets, required = false, help = "Path to a review dataset: " & "a review.json file, or a " & "directory produced by " & "`ct review collect`", env = ["REVIEWPATH"]
   subcmd "list":
     flag listFormat is string, perSource = [cli = "format"], default = "text", help = "text or json", env = ["FORMAT"]

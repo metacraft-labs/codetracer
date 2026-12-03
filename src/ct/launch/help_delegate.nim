@@ -109,11 +109,11 @@ func augmentSelfCommand(cmd: var RuntimeCommand) =
   ## or human descriptions for case-object branches). The metadata
   ## values below mirror the spec §2.6 examples for
   ## codetracer-desktop.
-  # PLAT-1's `--ui` (and `--headless`) come from ct's command-line
-  # description, which declares them on the four commands that present a
-  # session (`cli/ct_cli_description.nim`), so the surface built from it
-  # carries them; they used to be added here by hand, while the description
-  # did not know them.
+  # PLAT-1's `--ui` comes from ct's command-line description, which declares
+  # it on the four commands that present a session (and `--headless` on
+  # `replay`, `cli/ct_cli_description.nim`), so the surface built from it
+  # carries them; `--ui` used to be added here by hand, while the
+  # description did not know it.
   case cmd.name
   of "record":
     if cmd.description.len == 0:

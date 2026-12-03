@@ -25,10 +25,11 @@
 ##     `record ... --` line; `shell-session`; `agent`) are answered with exit
 ##     0 and nothing on stderr, and no file appears in the scratch `HOME` or
 ##     `CODETRACER_HOME`.
-##   * `--ui` and `--headless` are declared on the four commands that
-##     present a session (`UiSelectingCommands`), so they are offered there
-##     and nowhere else, `--ui`'s values being `AcceptedUiValues` in order;
-##     the `--ui` prologue still takes them out of a line to run.
+##   * `--ui` is declared on the four commands that present a session
+##     (`UiSelectingCommands`) and `--headless` on `replay` alone, so they
+##     are offered there and nowhere else, `--ui`'s values being
+##     `AcceptedUiValues` in order; the `--ui` prologue still takes them out
+##     of a line to run.
 ##   * While the first word is completed, the commands other installed
 ##     components run are offered too, read from their capabilities files
 ##     under `CODETRACER_COMPONENTS_ROOT` (the launcher sends a line whose
@@ -340,13 +341,16 @@ suite "ct __complete is clispec's engine over ct's description":
     check unknown.output == ""
 
 suite "--ui and --headless are completed where they are accepted":
-  test "the four commands that present a session offer both":
+  test "the four commands that present a session offer --ui, replay --headless":
     let s = newScratch("ui")
     for command in UiSelectingCommands:
       let flags = values(runCt(s, ["__complete", "zsh", command, "--"]).output)
       checkpoint command & ": " & $flags
       check "--ui" in flags
-      check "--headless" in flags
+      # `--headless` only where the prologue carries it to the terminal
+      # front-end: it refuses it on `edit` and `review` whatever the
+      # front-end, and `run` does not pass it to the replay it spawns.
+      check ("--headless" in flags) == (command == "replay")
       # The closed value set is the prologue's own, in its order.
       check values(runCt(s, ["__complete", "zsh", command, "--ui",
           ""]).output) == @AcceptedUiValues
@@ -421,8 +425,6 @@ suite "the first word offers the commands of other installed components":
     check values(runCt(s, ["__complete", "zsh", "sh"]).output) ==
       newSeq[string]()
 
-# ---------------------------------------------------------------------------
-# Real shells on a pseudo-terminal (driven by `shell_pty.nim`).
 # ---------------------------------------------------------------------------
 # Real shells on a pseudo-terminal (driven by `shell_pty.nim`).
 # ---------------------------------------------------------------------------
