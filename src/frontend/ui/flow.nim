@@ -1848,23 +1848,20 @@ proc flowSimpleValue*(
       if key == nameKey:
         match = some(summary)
         break
-    if match.isSome:
+    if match.isSome and shouldRenderInlineFlowOriginBadge(match.get):
       let summary = match.get
       let originVM = originChainVM()
       let prefs =
         if originVM.isNil: defaultOriginPreferences()
         else: originVM.preferences.val
-      let badge = renderBadgeDom(
+      discard renderBadgeDom(
         parent = result,
         summary = summary,
         prefs = prefs,
         atSidePanel = false,
         iconOnly = true,
         onClick = proc(token: string) =
-          if summary.isPlaceholder and token.len > 0:
-            enqueueOriginPlaceholderToken(token)
-            flushPlaceholdersNow()
-          elif not originVM.isNil:
+          if not originVM.isNil:
             let chainValue =
               if afterValue.isNil: beforeValue else: afterValue
             self.api.emit(
@@ -1872,8 +1869,6 @@ proc flowSimpleValue*(
               ValueWithExpression(expression: name,
                                   value: typedValue(chainValue)))
       )
-      if summary.isPlaceholder:
-        observePlaceholderBadge(badge)
 
 proc clearInline(self: FlowComponent) =
   for _, line in self.flowLines:

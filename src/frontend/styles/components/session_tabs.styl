@@ -193,6 +193,38 @@
   to
     transform rotate(360deg)
 
+// Adaptive sub-tab labels (Multi-Window-Tab-Management.md §"Same-workspace
+// trace sub-tabs"): expanded pills show descriptive trace/test/macro names
+// truncated cleanly with ellipsis; compact mode collapses pills to numeric
+// ordinals (`1`, `2`, `3`, ...) while preserving full tooltips.
+.session-tab-bar[data-subtab-mode="expanded"]
+  .session-tab.has-subtabs
+    max-width calc(100% - 2.5rem)
+
+.session-tab-bar[data-subtab-mode="compact"]
+  .session-tab.has-subtabs
+    max-width 22em
+
+.session-subtab.is-expanded
+  max-width 9.5rem
+  padding 0 0.4375rem
+  justify-content flex-start
+  font-weight 500
+  font-variant-numeric normal
+
+.session-subtab-label
+  display inline-block
+  overflow hidden
+  text-overflow ellipsis
+  white-space nowrap
+  max-width 100%
+  line-height 1.15
+
+.session-subtab.is-compact
+  min-width 1.25rem
+  padding 0 0.25rem
+  justify-content center
+
 .session-tab-close
   width 0.6em
   height 0.6em

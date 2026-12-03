@@ -21,6 +21,8 @@ import
   ../viewmodel/viewmodels/nim_tracing_vm,
   ../viewmodel/views/isonim_session_tabs_view
 
+export cleanPathBaseName
+
 when defined(js):
   import isonim/web/web_renderer
   import isonim/web/dom_api as isonim_dom
@@ -66,7 +68,7 @@ when defined(js):
 # ---------------------------------------------------------------------------
 
 proc sessionLabel(session: ReplaySession, index: int): cstring =
-  ## Derive a human-readable label for a session tab.
+  ## Derive a human-readable label for a session tab or primary recording.
   ## Edit sessions use the workspace directory; replay sessions use the trace
   ## program; blank welcome sessions fall back to a generic tab label.
   if session.startOptions.edit and session.startOptions.folder.len > 0:
@@ -74,6 +76,39 @@ proc sessionLabel(session: ReplaySession, index: int): cstring =
   if not session.trace.isNil and session.trace.program.len > 0:
     return baseName(session.trace.program)
   cstring(fmt"Trace {index + 1}")
+
+proc primaryRecordingLabel(session: ReplaySession, index: int): string =
+  ## Label for sub-tab 1 (the workspace's primary trace/editor session):
+  ## uses the recorded program name when a trace is loaded, else "Editor" for
+  ## an edit-only workspace, else falls back to `sessionLabel`.
+  if not session.isNil and not session.subTabLabel.isNil and
+     session.subTabLabel.len > 0:
+    return $session.subTabLabel
+  if not session.isNil and not session.trace.isNil and
+     not session.trace.program.isNil and session.trace.program.len > 0:
+    return $baseName(session.trace.program)
+  if not session.isNil and session.startOptions.edit:
+    return "Editor"
+  $sessionLabel(session, index)
+
+proc workspaceFolderLabelOf(data: Data; session: ReplaySession;
+                            hasSubTabs: bool; index: int): string =
+  ## Workspace tab title: always prefers the workspace folder basename
+  ## (`failing-test`) when the session has a workspace folder or carries
+  ## same-workspace trace sub-tabs, rather than the first recording's name.
+  let startFolder =
+    if session.isNil or session.startOptions.folder.isNil: ""
+    else: $session.startOptions.folder
+  let wsFolder =
+    if data.isNil or data.workspaceFolder.isNil: ""
+    else: $data.workspaceFolder
+  let workdir =
+    if session.isNil or session.trace.isNil or session.trace.workdir.isNil: ""
+    else: $session.trace.workdir
+  let program =
+    if session.isNil or session.trace.isNil or session.trace.program.isNil: ""
+    else: $session.trace.program
+  workspaceTabTitle(startFolder, wsFolder, workdir, program, hasSubTabs, index)
 
 const CaptionBarNoTraceClass* = "menu-shell--no-trace"
   ## On `#menu` while the active tab is an empty one (D-34): the debugger
@@ -116,21 +151,24 @@ proc buildWorkspaceTabModel(data: Data):
     if session.isNil or session.parentSessionId >= 0:
       continue
     let tabIdx = result.records.len
-    let rootLabel = $sessionLabel(session, i)
     var children: seq[int] = @[]
     for j, cand in data.sessions:
       if not cand.isNil and cand.parentSessionId == int(session.id):
         children.add(j)
 
+    let hasChildren = children.len > 0
+    let workspaceLabel = workspaceFolderLabelOf(data, session, hasChildren, i)
+    let primaryLabel = primaryRecordingLabel(session, i)
+
     var isTabActive = (i == data.activeSessionIndex)
     var subTabs: seq[SessionSubTabRecord] = @[]
-    if children.len > 0:
+    if hasChildren:
       subTabs.add(SessionSubTabRecord(
         id: $int(session.id),
         sessionIndex: i,
         number: 1,
-        label: rootLabel,
-        tooltip: rootLabel,
+        label: primaryLabel,
+        tooltip: primaryLabel,
         kind: "main",
         state: sstReady,
         active: i == data.activeSessionIndex))
@@ -158,7 +196,7 @@ proc buildWorkspaceTabModel(data: Data):
     if isTabActive:
       result.activeTabIndex = tabIdx
     result.records.add(SessionTabRecord(
-      label: rootLabel,
+      label: workspaceLabel,
       sessionIndex: i,
       subTabs: subTabs))
 
@@ -219,23 +257,35 @@ proc sessionTabCallbacks(data: Data;
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  proc visibleTabCapacity(container: isonim_dom.Element; tabCount: int): int =
-    ## Fit visible tabs from real caption space. Extra sessions stay reachable
-    ## through the overflow menu instead of forcing tabs below their min width.
-    if tabCount <= 0:
-      return 0
+  proc scheduleResizeTabBarRender(data: Data) =
+    tabBarWidth.invalidate()
+    if resizeRenderPending:
+      return
+    resizeRenderPending = true
+    discard windowSetTimeout(proc() =
+      resizeRenderPending = false
+      requestSessionTabsRender(data),
+      50)
 
-    # Kept between renders: this runs on every redraw, and each read forces a
-    # layout (`ui/measured_width`). Without a ResizeObserver to say when the
-    # bar changed size, it is read every time, as before.
+  proc measuredTabBarWidth(container: isonim_dom.Element; data: Data): int =
+    ## Cached strip width kept between redraws and invalidated by
+    ## ResizeObserver (triggering a debounced redraw so adaptive sub-tab
+    ## labels collapse/expand automatically when the strip resizes).
     if not observingTabBar or observedTabBar != container:
       observedTabBar = container
       tabBarWidth.invalidate()
       observingTabBar =
-        observeResize(container, proc() = tabBarWidth.invalidate())
+        observeResize(container, proc() =
+          scheduleResizeTabBarRender(data))
     if not observingTabBar:
       tabBarWidth.invalidate()
-    let width = tabBarWidth.widthOf(proc(): int = container.clientWidth)
+    tabBarWidth.widthOf(proc(): int = container.clientWidth)
+
+  proc visibleTabCapacity(width: int; tabCount: int): int =
+    ## Fit visible tabs from real caption space. Extra sessions stay reachable
+    ## through the overflow menu instead of forcing tabs below their min width.
+    if tabCount <= 0:
+      return 0
     if width <= 0:
       return tabCount
 
@@ -366,8 +416,11 @@ when defined(js):
     let model = buildWorkspaceTabModel(data)
     let records = model.records
     let activeTabIndex = model.activeTabIndex
-    let visibleCount = visibleTabCapacity(container, records.len)
-    # The strip as drawn: its tabs, sub-tabs, the active one and how many fit.
+    let stripWidth = measuredTabBarWidth(container, data)
+    let visibleCount = visibleTabCapacity(stripWidth, records.len)
+    let subTabMode = resolveSubTabDisplayMode(records, stripWidth)
+    # The strip as drawn: its tabs, sub-tabs, display mode, the active one
+    # and how many fit.
     #
     # Every redraw asks for the strip again (`ui/menu.nim`), and drawing it
     # replaces every node in it. A press on "+" or a tab whose release came
@@ -375,14 +428,15 @@ when defined(js):
     # browser sent no click and the press did nothing: on a busy window the
     # first click on "+" often opened no tab. The strip is only drawn again
     # when what it shows has changed.
-    var signature = $activeTabIndex & "/" & $visibleCount
+    var signature = $activeTabIndex & "/" & $visibleCount & "/" & $subTabMode
     for record in records:
       signature.add "/" & record.label
       if record.subTabs.len > 0:
         signature.add "["
         for sub in record.subTabs:
           signature.add sub.id & ":" & $sub.number & ":" & $sub.state & ":" &
-                        (if sub.active: "1" else: "0") & ":" & sub.tooltip & ","
+                        (if sub.active: "1" else: "0") & ":" & sub.label & ":" &
+                        sub.tooltip & ","
         signature.add "]"
     if container == lastDrawnBar and signature == lastDrawnSignature and
         not isonim_dom.isNodeNil(isonim_dom.Node(container).firstChild):
@@ -398,7 +452,8 @@ when defined(js):
       records,
       activeTabIndex,
       visibleCount,
-      sessionTabCallbacks(data, records))
+      sessionTabCallbacks(data, records),
+      subTabMode)
     if overflowWasOpen:
       container.addClass(cstring"overflow-open")
     if ctPlatform().can(capMultiWindow):

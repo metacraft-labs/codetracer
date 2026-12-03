@@ -205,6 +205,23 @@ proc renderTokenSpans[R, N](r: R; host: N;
       r.appendChild(tok, r.createTextNode(sp.text))
       r.appendChild(host, tok)
 
+proc displayAddressText*(row: LowLevelRowView; nativeAddress: int64): string =
+  ## Format native runtime addresses in hex (`0x...`) to match the
+  ## `Originating address: 0x...` header and hex jump targets, while leaving
+  ## step-id (`StepId(n)`), line-number, and `<no step id>` offsets untouched.
+  if nativeAddress > 0 and row.listingKind == llkDisassembly and
+     row.offsetText.len > 0 and row.offsetText[0] in {'0'..'9'}:
+    try:
+      let val = parseBiggestInt(row.offsetText)
+      if val > 0:
+        var hex = toHex(val).strip(leading = true, trailing = false, chars = {'0'}).toLowerAscii
+        if hex.len == 0:
+          hex = "0"
+        return "0x" & hex
+    except ValueError:
+      discard
+  row.offsetText
+
 proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
                               row: LowLevelRowView): N =
   ## One row of the listing (see the structure above).
@@ -223,7 +240,7 @@ proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
       tdiv(role = "button", tabindex = "0", ref = item, class = rowClass(row),
            `data-low-level-row` = $row.index):
         span(class = "low-level-code-instruction-offset"):
-          text row.offsetText
+          text displayAddressText(row, if vm.isNil: 0'i64 else: vm.address.val)
         span(ref = nameEl, class = "low-level-code-instruction-name"):
           discard
         span(ref = argsEl, class = "low-level-code-instruction-args"):

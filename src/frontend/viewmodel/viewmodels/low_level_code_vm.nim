@@ -460,8 +460,8 @@ proc applyAsmAnswer*(vm: LowLevelCodeVM; body: JsonNode;
   let list = instructionListOf(body)
   vm.clearInstructions()
   vm.listingPending.val = false
-  vm.instructions.val = list.instructions
   vm.address.val = list.address
+  vm.instructions.val = list.instructions
   vm.errorMessage.val = list.error
   vm.noirProject.val = fn.path.endsWith(".nr")
   vm.setActiveLine(fn.path, fn.line)
@@ -1027,6 +1027,118 @@ proc setSourceCursor*(vm: LowLevelCodeVM; path: string; line: int) =
   let at = SourceLineRef(path: path, line: max(0, line))
   if vm.sourceCursor.val != at:
     vm.sourceCursor.val = at
+
+func baseFilenameOf(path: string): string =
+  var p = path.strip()
+  while p.len > 1 and (p[^1] == '/' or p[^1] == '\\'):
+    p.setLen(p.len - 1)
+  let cut = max(p.rfind('/'), p.rfind('\\'))
+  if cut >= 0: p[cut + 1 .. ^1] else: p
+
+func lowLevelModuleName*(path: string): string =
+  ## Derive a clean module name for a disassembly tab title from a source or
+  ## nimcache path (e.g. `/proj/src/framecodec.nim` -> `framecodec`,
+  ## `/nimcache/@m..@ssrc@sframecodec.nim.c` -> `framecodec`).
+  var name = baseFilenameOf(path)
+  if name.len == 0:
+    return ""
+  if name.endsWith(".nim.c"):
+    name = name[0 ..< name.len - ".nim.c".len]
+    let atS = name.rfind("@s")
+    if atS >= 0 and atS + 2 < name.len:
+      name = name[atS + 2 .. ^1]
+    elif name.startsWith("@m"):
+      name = name[2 .. ^1]
+    return name
+  let dot = name.rfind('.')
+  if dot > 0:
+    return name[0 ..< dot]
+  name
+
+proc generatedCFilename*(vm: LowLevelCodeVM): string =
+  ## Filename for a Generated C tab title (`@mframecodec.nim.c` or
+  ## `framecodec.nim.c`), falling back to the active source name or default
+  ## title while compiling.
+  if vm.isNil:
+    return LowLevelCodeTitle
+  let cName = baseFilenameOf(vm.cSourcePath.val)
+  if cName.len > 0:
+    return cName
+  let srcName = baseFilenameOf(vm.activePath.val)
+  if srcName.len > 0:
+    if srcName.endsWith(".c"): return srcName
+    return srcName & ".c"
+  LowLevelCodeTitle
+
+proc lowLevelTabTitle*(vm: LowLevelCodeVM): string =
+  ## GoldenLayout tab title for the Low Level Code pane (`CT-UI-AREQ7`):
+  ## - Generated C: the generated C filename (`@mframecodec.nim.c` / `foo.nim.c`)
+  ## - Disassembly: the module currently being listed (`framecodec (asm)`)
+  ## - Circuit/IR opcodes: the active module (`main (IR)`) or default title.
+  if vm.isNil:
+    return LowLevelCodeTitle
+  case vm.listingKind.val
+  of llkGeneratedC:
+    return vm.generatedCFilename()
+  of llkDisassembly:
+    var candidate = vm.activePath.val
+    if candidate.len == 0:
+      for instr in vm.instructions.val:
+        if instr.highLevelPath.len > 0:
+          candidate = instr.highLevelPath
+          break
+    if candidate.len == 0 and not vm.store.isNil:
+      candidate = vm.store.stop.val.path
+    let modName = lowLevelModuleName(candidate)
+    if modName.len > 0:
+      return modName & " (asm)"
+    LowLevelCodeTitle
+  of llkGeneratedOpcodes:
+    let modName = lowLevelModuleName(vm.activePath.val)
+    if modName.len > 0:
+      return modName & " (IR)"
+    LowLevelCodeTitle
+
+proc generatedCEditorText*(vm: LowLevelCodeVM): string =
+  ## Join the auto-formatted, optionally demangled Generated C rows into a
+  ## single document string for `SharedEditor` (1-based editor line == row + 1).
+  if vm.isNil:
+    return ""
+  let rows = vm.instructions.val
+  if rows.len == 0:
+    return ""
+  var lines = newSeqOfCap[string](rows.len)
+  for r in rows:
+    lines.add r.name
+  lines.join("\n")
+
+proc generatedCActiveLine*(vm: LowLevelCodeVM): int =
+  ## 1-based line number in the Generated C `SharedEditor` corresponding to
+  ## the active execution row (`executionIndex` / `activeOffset`), or `0`.
+  if vm.isNil or vm.listingKind.val != llkGeneratedC:
+    return 0
+  let rows = vm.instructions.val
+  if rows.len == 0:
+    return 0
+  let execIdx = vm.executionIndex()
+  if execIdx >= 0 and execIdx < rows.len:
+    return execIdx + 1
+  let activeOffset = vm.activeOffset.val
+  if activeOffset >= 0:
+    for i, r in rows:
+      if r.offset == activeOffset:
+        return i + 1
+  0
+
+proc generatedCLinkedLines*(vm: LowLevelCodeVM): seq[int] =
+  ## 1-based line numbers in the Generated C `SharedEditor` cross-referenced
+  ## with the high-level editor cursor when source syncing is enabled.
+  if vm.isNil or vm.listingKind.val != llkGeneratedC:
+    return @[]
+  let rows = vm.instructions.val
+  for idx in vm.linkedIndices():
+    if idx >= 0 and idx < rows.len:
+      result.add(idx + 1)
 
 proc selectInstruction*(vm: LowLevelCodeVM; index: int) =
   ## Put the listing's cursor on instruction `index` (clamped); -1 clears it.

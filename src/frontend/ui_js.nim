@@ -41,8 +41,8 @@ import
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
   index/[layout_config_repair, editor_working_set],
-  ui/[test_results, constraints, generated_code, point_list, editor_points,
-      verification],
+  ui/[test_results, constraints, generated_code, low_level_code_host,
+      editor_chrome, point_list, editor_points, verification],
   # Extensibility-Model.md §11: the installed plugins' panes, palette
   # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
   ui/[plugin_panes, plugin_hooks],
@@ -5297,20 +5297,35 @@ proc sessionIndexOfId(data: Data; id: int): int =
       return i
   -1
 
+proc testSubTabLabelOf(vm: TestResultsVM; testId: string): tuple[kind, label: string] =
+  ## Derive the sub-tab kind and descriptive label for a test or project run
+  ## opened from the Tests pane or editor test action.
+  if testId.startsWith(ProgramRunKeyPrefix):
+    let tail = testId[ProgramRunKeyPrefix.len .. ^1]
+    let base = cleanPathBaseName(tail)
+    return (kind: "trace", label: if base.len > 0: base else: "Run")
+  if not vm.isNil:
+    for item in vm.catalog.val:
+      if item.id == testId and item.name.len > 0:
+        return (kind: "test", label: "Test: " & item.name)
+  let sep = testId.rfind("::")
+  let name = if sep >= 0 and sep + 2 < testId.len: testId[sep + 2 .. ^1] else: testId
+  (kind: "test", label: if name.len > 0: "Test: " & name else: "Test")
+
 proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
                                testId, recordingId: string;
                                policy: TraceOpenPolicy): string =
-  ## Test-Results-Pane.md §9.5 ON THE DESKTOP: test `testId`'s recording
-  ## placed by the shared rule (`placeTestRecording`).
+  ## Test-Results-Pane.md §9.5 + Multi-Window-Tab-Management.md §"Same-workspace
+  ## trace sub-tabs" ON THE DESKTOP: test `testId`'s recording placed by the
+  ## shared rule (`placeTestRecording`).
   ##
-  ##   * a new tab — `createNewSession`, then `CODETRACER::load-recent-trace`
-  ##     for it: `onOpenTraceInTabReady`'s two calls (the load answers the tab
-  ##     the request is stamped with, which is the new one);
-  ##   * the test's own tab, already showing it — switched to;
-  ##   * a tab replaced in place — switched to, its replay stopped
-  ##     (`CODETRACER::close-replay-session`, rule 2), and the recording loaded
-  ##     into it (`openRecordingById`): the session id and its strip position
-  ##     stay (rule 4).
+  ##   * a new trace in the active workspace (`ttpNewTab`) — opens calmly as a
+  ##     same-workspace sub-tab (`createBackgroundSubTabSession`) with an inline
+  ##     loading indicator and `calmLoad: true`, keeping Files/VCS/Editor calm;
+  ##   * the test's own tab/sub-tab, already showing it (`ttpShowTab`) — switched to;
+  ##   * a tab/sub-tab replaced in place (`ttpReplaceTab`) — stops its previous
+  ##     replay and reloads into that slot (staying calm in-place when it is a
+  ##     same-workspace sub-tab).
   ##
   ## The edit session the pane lives in is never the one replaced (rule 3):
   ## the host told the pane it is not replaceable (`setCurrentTab`).
@@ -5320,21 +5335,45 @@ proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
   if place.kind != ttpNewTab and at < 0:
     vm.forgetTestTab(place.tab)
     place = TestTabPlacement(kind: ttpNewTab, tab: -1)
+  var placedSessionId = -1
+  let (subKind, subLabel) = testSubTabLabelOf(vm, testId)
   case place.kind
   of ttpShowTab:
     switchSession(data, at)
+    placedSessionId = int(data.sessions[at].id)
   of ttpReplaceTab:
-    switchSession(data, at)
     let replaced = data.sessions[at]
+    placedSessionId = int(replaced.id)
     if replaced.replayId >= 0:
       data.ipc.send cstring"CODETRACER::close-replay-session",
         js{"replayId": replaced.replayId}
-    data.openRecordingById(recordingId)
+    if replaced.parentSessionId >= 0:
+      replaced.subTabKind = cstring(subKind)
+      replaced.subTabLabel = cstring(subLabel)
+      replaced.subTabState = cstring"loading"
+      replaced.subTabError = cstring""
+      replaced.calmSubTabLoad = true
+      replaced.calmSubTabReadyScheduled = false
+      requestSessionTabsRender(data)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(replaced.id), calmLoad: true}
+    else:
+      switchSession(data, at)
+      data.openRecordingById(recordingId)
   of ttpNewTab:
-    createNewSession(data)
-    data.ipc.send cstring"CODETRACER::load-recent-trace",
-      js{traceId: cstring(recordingId)}
-  vm.noteTestTab(testId, int(data.activeSession.id), recordingId)
+    if data.sessions.len > 0 and not data.activeSession.isNil:
+      let subSession = createBackgroundSubTabSession(
+        data, data.activeSession, cstring(subKind), cstring(subLabel))
+      placedSessionId = int(subSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(subSession.id), calmLoad: true}
+    else:
+      createNewSession(data)
+      placedSessionId = int(data.activeSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId)}
+  if placedSessionId >= 0:
+    vm.noteTestTab(testId, placedSessionId, recordingId)
   ""
 
 proc onTestRunSettled(
@@ -8835,6 +8874,32 @@ when not defined(ctWeb):
         resolvedHostClientId = id
         startIPC()))
 
+
+# Generated C renders inside a regular `SharedEditor` (`ui/low_level_code_host`);
+# supply the live editor's font, theme, and chrome settings so it matches the
+# adjacent source editor pixel-for-pixel.
+setLowLevelEditorStyleProvider(proc(): LowLevelEditorStyle =
+  let fSize = if not data.isNil and not data.ui.isNil and data.ui.fontSize > 0:
+                data.ui.fontSize
+              else:
+                14
+  let fFam = if not data.isNil and not data.ui.isNil:
+               $codeFontFamily(data.ui)
+             else:
+               "\"SpaceMono\", \"FiraMono\", monospace"
+  let dark = if not data.isNil and not data.config.isNil:
+               monacoThemeName(data.config.theme) != cstring"codetracerWhite"
+             else:
+               true
+  let chrome = if not data.isNil and not data.config.isNil:
+                 chromeSettingsOfConfig(data.config).settings
+               else:
+                 DefaultEditorChromeSettings
+  LowLevelEditorStyle(
+    fontSize: fSize,
+    fontFamily: fFam,
+    darkTheme: dark,
+    chrome: chrome))
 
 if inElectron:
   once:

@@ -876,6 +876,13 @@ proc badgeClassFor*(summary: OriginSummary;
   result &= " "
   result &= iconClassForTerminator(summary.terminatorKind)
 
+proc shouldRenderInlineFlowOriginBadge*(summary: OriginSummary): bool =
+  ## Inline Omniscience-Flow variable chips (`.ct-omni-value`) only render an
+  ## icon-only origin badge once a concrete (non-placeholder) origin summary
+  ## is available. Rendering unresolved placeholder badges inside inline chips
+  ## draws empty dashed-border rectangles beside every inline value.
+  not summary.isPlaceholder
+
 proc tokenForSummary*(summary: OriginSummary): string =
   ## Return the placeholder token attached to a placeholder summary.
   ## Returns an empty string for fully-resolved summaries (the badge
