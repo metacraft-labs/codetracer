@@ -4638,7 +4638,7 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
       if response.location.line <= 0:
         self.shouldLoadFlow = false
         self.hasPendingFlowLocation = false
-      elif self.tabInfo.monacoEditor.isNil:
+      elif self.tabInfo.isNil or self.tabInfo.monacoEditor.isNil:
         self.shouldLoadFlow = true
         # NSS-1.68 FRONTEND fix: capture the move's true location so the deferred
         # loadFlow in ``editorAfterRedraw`` does not fall back to the stale

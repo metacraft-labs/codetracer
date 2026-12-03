@@ -3223,6 +3223,9 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   # that lets it tell which request each answer is for.
   state.wireLocalsAnswers(viewsApi, store)
 
+  session.onCalmSubTabMove = proc(target: ReplaySession) =
+    scheduleCalmSubTabActivation(target)
+
   viewsApi.subscribe(CtCompleteMove,
     proc(kind: CtEventKind, response: MoveState, sub: Subscriber) =
       cdebug ("[PIPELINE] viewsApi.CtCompleteMove: session=" &

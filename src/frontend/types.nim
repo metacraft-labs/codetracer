@@ -2171,6 +2171,7 @@ type
     subTabError*: cstring
     calmSubTabLoad*: bool
     calmSubTabReadyScheduled*: bool
+    onCalmSubTabMove*: proc(target: ReplaySession)
     pendingCalmReplaySelection*: JsObject
     pendingCalmMoveState*: MoveState
 
