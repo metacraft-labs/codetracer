@@ -747,6 +747,7 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
             # for only when the pass finds it cut (`fullValueOf`, below), so a
             # row carries nothing more than its key.
             span(class = valueTextClass(vm, item),
+                 title = item().tooltip,
                  `data-ct-cell` = "variables|" & item().path & "|value",
                  `data-ct-rich-tooltip` = (if item().hasRichTooltip: "1" else: "")):
               text item().value

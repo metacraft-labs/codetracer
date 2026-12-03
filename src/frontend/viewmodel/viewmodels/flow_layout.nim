@@ -530,6 +530,9 @@ type
     ## both backends hold and which is exactly the wire's value.
     expression*: string
     text*: string
+    tooltip*: string
+      ## Optional hover tooltip text (e.g. full 64-digit BN254 hex for Noir
+      ## `Field` witnesses). Empty when no companion tooltip applies.
     value*: JsonNode
       ## The recorded value tree (`common_types` `Value` on the wire); nil
       ## when the step recorded none for `expression`.

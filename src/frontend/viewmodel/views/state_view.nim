@@ -46,6 +46,7 @@ type
     name*: string
     path*: string
     value*: string
+    tooltip*: string
     typeName*: string
     isExpanded*: bool
     hasChildren*: bool
@@ -113,6 +114,7 @@ proc flattenVariables(
       name: v.name,
       path: path,
       value: v.value,
+      tooltip: v.tooltip,
       typeName: v.typeName,
       isExpanded: expanded,
       hasChildren: v.hasChildren,

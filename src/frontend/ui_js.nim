@@ -110,6 +110,7 @@ import
   .. / common / ct_event
 # Find in Files' toggles: the operations the pane's field keys run.
 from viewmodel/viewmodels/search_results_vm import SearchOptionOperations
+from viewmodel/viewmodels/flow_vm import clearFlowWindow
 # PLAT-70 Part B: the table panes' palette entries.
 from viewmodel/viewmodels/omnibar_sources import ShowDetailLabel,
   WidenColumnLabel, NarrowColumnLabel, ScrollLeftLabel, ScrollRightLabel,
@@ -3694,9 +3695,24 @@ proc onTraceLoaded(
   requestSessionTabsRender(data)
   let wasRerecord = data.lastRestartKind == RestartRerecord
   if wasRerecord:
+    let session = shownSessionVM()
+    if not session.isNil and not session.flowVM.isNil:
+      session.flowVM.clearFlowWindow()
     for _, editor in data.ui.editors:
-      if not editor.isNil and not editor.flow.isNil:
-        editor.flow.clear()
+      if not editor.isNil:
+        if not editor.flow.isNil:
+          editor.flow.clear()
+          editor.flow = nil
+        if not editor.monacoEditor.isNil:
+          editor.clearViewZones()
+          {.emit: """
+            (function(ed) {
+              if (ed && typeof ed.clearContentWidgetsByPrefix === 'function') {
+                ed.clearContentWidgetsByPrefix('ct-flow-');
+                ed.clearContentWidgetsByPrefix('flow-status-widget-');
+              }
+            })(`editor`.monacoEditor);
+          """.}
   data.setEditorsReadOnlyState(true)
   if wasRerecord:
     data.lastRestartKind = NoRestart

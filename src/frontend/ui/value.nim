@@ -814,8 +814,13 @@ proc renderDirectAtomValueDom(
   # carries the degradation sentence too when a §5.2 declaration was not
   # honoured — so the value a reader is looking at and the explanation of it
   # are the same element.
-  if provenance.len > 0:
-    textSpan.setAttribute(cstring"title", cstring(provenance))
+  let fieldTip = valueHoverTooltip(value)
+  let titleText =
+    if fieldTip.len > 0 and provenance.len > 0: fieldTip & "\n" & provenance
+    elif fieldTip.len > 0: fieldTip
+    else: provenance
+  if titleText.len > 0:
+    textSpan.setAttribute(cstring"title", cstring(titleText))
   textSpan.appendText(cstring(valueText))
   result.appendChild(textSpan)
 

@@ -815,6 +815,157 @@ fn warn_load_failure_once(path: &Path, message: &str) {
 }
 
 #[allow(clippy::unwrap_used)]
+/// Preprocess Noir `f"..."` format strings for `tree-sitter-rust` while
+/// preserving exact byte length, line numbers, and byte column offsets of every
+/// interpolated expression.
+///
+/// Noir uses `f"...{expr1}...{expr2}..."` which `tree-sitter-rust` cannot parse
+/// as a single string literal (causing ERROR recovery that turns literal words
+/// into identifiers and drops subsequent `let` bindings).
+///
+/// Rewrites:
+/// - `f"text {a} more {b}"` -> `(      a      , b )` (valid Rust tuple/expr at
+///   identical byte offsets, keeping every `\n`/`\r` intact)
+/// - `f"plain text"` (no interpolations) -> ` "plain text"` (valid Rust string)
+#[cfg(feature = "syntax-highlight")]
+pub(crate) fn preprocess_noir_fmt_strings(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = bytes.to_vec();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        // Line comment: skip to newline
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment: skip to matching */
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            continue;
+        }
+        // Noir format string: `f"..."` where `f` is not preceded by an ident char
+        if bytes[i] == b'f'
+            && i + 1 < len
+            && bytes[i + 1] == b'"'
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            let start = i;
+            let mut j = i + 2;
+            while j < len {
+                if bytes[j] == b'\\' {
+                    j = (j + 2).min(len);
+                    continue;
+                }
+                if bytes[j] == b'"' {
+                    break;
+                }
+                j += 1;
+            }
+            if j >= len {
+                // Unterminated string: stop scanning
+                break;
+            }
+            let close_quote = j;
+
+            // Locate `{...}` interpolations (skipping `{{` and `}}`)
+            let mut spans: Vec<(usize, usize)> = Vec::new();
+            let mut k = start + 2;
+            while k < close_quote {
+                if bytes[k] == b'\\' {
+                    k = (k + 2).min(close_quote);
+                    continue;
+                }
+                if bytes[k] == b'{' {
+                    if k + 1 < close_quote && bytes[k + 1] == b'{' {
+                        k += 2;
+                        continue;
+                    }
+                    let expr_start = k + 1;
+                    let mut depth = 1usize;
+                    k += 1;
+                    while k < close_quote && depth > 0 {
+                        if bytes[k] == b'{' {
+                            depth += 1;
+                        } else if bytes[k] == b'}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        k += 1;
+                    }
+                    if depth == 0 {
+                        let expr_end = k;
+                        let inner = &bytes[expr_start..expr_end];
+                        if inner.iter().any(|b| !b.is_ascii_whitespace()) {
+                            spans.push((expr_start, expr_end));
+                        }
+                        k += 1;
+                    }
+                } else if bytes[k] == b'}' && k + 1 < close_quote && bytes[k + 1] == b'}' {
+                    k += 2;
+                } else {
+                    k += 1;
+                }
+            }
+
+            if spans.is_empty() {
+                // No interpolations: turn `f"..."` into ` "..."`
+                out[start] = b' ';
+            } else {
+                // Replace entire `f"..."` with `( ...expr1..., ...expr2... )`
+                for idx in start..=close_quote {
+                    if out[idx] != b'\n' && out[idx] != b'\r' {
+                        out[idx] = b' ';
+                    }
+                }
+                out[start] = b'(';
+                out[close_quote] = b')';
+                for (span_idx, &(es, ee)) in spans.iter().enumerate() {
+                    out[es..ee].copy_from_slice(&bytes[es..ee]);
+                    if span_idx + 1 < spans.len() {
+                        // Place comma at the closing `}` byte right after `ee`
+                        if ee < close_quote && out[ee] != b'\n' && out[ee] != b'\r' {
+                            out[ee] = b',';
+                        }
+                    }
+                }
+            }
+            i = close_quote + 1;
+            continue;
+        }
+        // Regular string literal: skip contents so `f"` inside `"..."` is ignored
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(len);
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+
+    debug_assert_eq!(out.len(), bytes.len());
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
+}
+
 impl ExprLoader {
     pub fn new(trace: CoreTrace) -> Self {
         Self::with_source_access(trace, SourceAccessHandle::default())
@@ -1025,8 +1176,16 @@ impl ExprLoader {
             parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
         }
 
+        let noir_preprocessed;
+        let parse_src: &str = if lang == Lang::Noir {
+            noir_preprocessed = preprocess_noir_fmt_strings(raw);
+            &noir_preprocessed
+        } else {
+            raw
+        };
+
         parser
-            .parse(raw, None)
+            .parse(parse_src, None)
             .ok_or(format!("problem with parsing {:?}", path).into())
     }
 
@@ -1260,7 +1419,7 @@ impl ExprLoader {
     #[cfg(feature = "syntax-highlight")]
     fn is_variable_node(&self, lang: Lang, node: &Node) -> bool {
         match lang {
-            Lang::Rust => {
+            Lang::Rust | Lang::Noir => {
                 // NOTE: this is by no mean complete
                 if node.kind() != "identifier" {
                     return false;
@@ -1288,6 +1447,10 @@ impl ExprLoader {
                 let Some(node_name_in_parent) = field_name_in_parent(node) else {
                     return true;
                 };
+
+                if parent_kind == "call_expression" && node_name_in_parent == "function" {
+                    return false;
+                }
 
                 if parent_kind == "scoped_identifier" && node_name_in_parent == "path" {
                     return false;
@@ -2492,6 +2655,14 @@ impl ExprLoader {
         // extract variable names
         if self.is_variable_node(lang, node) {
             let value = self.extract_expr(node, path, row);
+            if lang == Lang::Noir
+                && matches!(
+                    value.as_str(),
+                    "pub" | "unconstrained" | "comptime" | "global" | "Field"
+                )
+            {
+                return Ok(());
+            }
             let lookup = if lang == Lang::Pascal {
                 value.to_lowercase()
             } else {
@@ -4662,5 +4833,68 @@ mod load_failure_memo_tests {
         loader
             .load_file(&path)
             .expect("the failure was forgotten with the rule");
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn noir_fmt_strings_preserve_offsets_and_extract_only_real_variables() {
+        let src = r#"fn status_report(iteration: u32, initial_shield: Field, remaining_shield: Field, damage: Field, regenerated_shield: Field) {
+    println(f"----- iteration {iteration} -----");
+
+    let damage_as_u32 = damage as u32;
+    println(f"Damage: {damage_as_u32}");
+
+    let regenerated_shield_as_u32 = regenerated_shield as u32;
+    println(f"Regenerated {regenerated_shield_as_u32} energy");
+
+    let remaining_shield_as_u32 = remaining_shield as u32;
+    let remaining_shield_pct = calculate_remaining_shield_pct(initial_shield, remaining_shield);
+    let remaining_shield_pct_as_u32 = remaining_shield_pct as u32;
+    println(f"Shield status {remaining_shield_pct_as_u32}% {remaining_shield_as_u32}");
+}
+
+fn main(initial_shield: Field, asteroid_masses: pub [Field; 8]) -> pub bool {
+    println("--------------------------------");
+    println("Negative Test Case");
+    true
+}
+"#;
+        let pre = preprocess_noir_fmt_strings(src);
+        assert_eq!(pre.len(), src.len(), "byte length must be preserved");
+        assert_eq!(pre.lines().count(), src.lines().count(), "line count must be preserved");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shield.nr");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::new(CoreTrace::default());
+        loader.load_file(&path).expect("load shield.nr");
+        let vars_at = |line: i64| -> Vec<String> {
+            loader.processed_files[&path]
+                .variables
+                .get(&Position(line))
+                .cloned()
+                .unwrap_or_default()
+        };
+
+        // Line 2: println(f"----- iteration {iteration} -----");
+        assert_eq!(vars_at(2), vec!["iteration"]);
+        // Line 4: let damage_as_u32 = damage as u32; (must not be lost to ERROR recovery!)
+        assert_eq!(vars_at(4), vec!["damage_as_u32", "damage"]);
+        // Line 5: println(f"Damage: {damage_as_u32}"); (must NOT extract "Damage"!)
+        assert_eq!(vars_at(5), vec!["damage_as_u32"]);
+        // Line 8: println(f"Regenerated {regenerated_shield_as_u32} energy");
+        assert_eq!(vars_at(8), vec!["regenerated_shield_as_u32"]);
+        // Line 13: two interpolations in one f"..."
+        assert_eq!(
+            vars_at(13),
+            vec!["remaining_shield_pct_as_u32", "remaining_shield_as_u32"]
+        );
+        // Line 16: Noir `pub` keyword must not be extracted as a variable
+        let sig_vars = vars_at(16);
+        assert!(!sig_vars.contains(&"pub".to_string()), "sig_vars={sig_vars:?}");
+        assert!(!sig_vars.contains(&"main".to_string()), "sig_vars={sig_vars:?}");
+        // Lines 17-18: plain println("...") must have zero bogus variable exprs
+        assert!(vars_at(17).is_empty());
+        assert!(vars_at(18).is_empty());
     }
 }

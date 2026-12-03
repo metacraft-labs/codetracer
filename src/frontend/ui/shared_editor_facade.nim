@@ -674,6 +674,8 @@ proc facadeOf*(ed: SharedEditor): JsObject =
     ed.requestRender()
   f["layoutContentWidget"] = proc(w: JsObject) = ed.requestRender()
   f["removeContentWidget"] = proc(w: JsObject) = ed.removeWidget(w)
+  f["clearContentWidgetsByPrefix"] = proc(prefix: cstring) =
+    ed.clearWidgetsByPrefix($prefix)
   f["addOverlayWidget"] = proc(w: JsObject) = ed.addWidget(w, overlay = true)
   f["layoutOverlayWidget"] = proc(w: JsObject) = discard
   f["removeOverlayWidget"] = proc(w: JsObject) = ed.removeWidget(w)

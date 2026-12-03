@@ -507,6 +507,33 @@ proc doRefreshTraceTableLayout(data: TraceLayoutData) {.cdecl.} =
   if not data.self.isNil:
     data.self.refreshTraceTableLayout()
 
+proc applyTraceRowTooltips(self: TraceComponent) =
+  ## Stamp full hover tooltips (including 64-digit BN254 hex for Noir `Field`
+  ## witnesses) onto rendered `.trace-values` cells in the inline table.
+  let rows = document.querySelectorAll(cstring(fmt"#trace-table-{self.id} tbody tr"))
+  if rows.len == 0:
+    return
+  for idx in 0 ..< rows.len:
+    let tr = rows[idx]
+    let cells = tr.querySelectorAll(cstring".trace-values")
+    if cells.len == 0:
+      continue
+    let cell = cells[0]
+    var parts: seq[string] = @[]
+    if idx < self.locals.len:
+      for (name, val) in self.locals[idx]:
+        let tip = valueHoverTooltip(val)
+        if tip.len > 0:
+          parts.add($name & "=" & tip)
+        else:
+          parts.add($name & "=" & tracepointValue(val).root.text)
+    if parts.len > 0:
+      cell.setAttribute(cstring"title", cstring(parts.join("  ")))
+    else:
+      let text = cell.textContent
+      if not text.isNil and text.len > 0:
+        cell.setAttribute(cstring"title", text)
+
 method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBody) {.async.} =
   # The DataTable that issued this request may have been torn down while the
   # response was in flight (`releaseDataTable` nils the callback, #566).
@@ -522,6 +549,7 @@ method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBod
     self.dataTable.rowsCount = response.tableUpdate.data.recordsTotal
     self.dataTable.updateTableRows()
     self.dataTable.updateTableFooter()
+    self.applyTraceRowTooltips()
     self.redraw()
 
 proc findTracepoint(self: TraceComponent, session: TraceSession, id: int): Tracepoint =
@@ -694,7 +722,8 @@ proc runTracepoints*(data: Data) {.exportc.} =
     id: data.services.trace.traceSessions.len))
   data.pointList.lastTracepoint = 0
   data.pointList.redrawTracepoints = true
-  traceResultsChanged()
+  # Wait for the backend sweep (`onUpdatedTrace` / `onTracepointResultsAggregate`)
+  # before reloading the Event Log so we never race ahead of tracepoint registration.
   data.dapApi.sendCtRequest(
     CtRunTracepoints,
     RunTracepointsArg(
@@ -733,6 +762,10 @@ method onUpdatedTrace*(traceComponent: TraceComponent, response: TraceUpdate) {.
         if cast[int](traceComponent.dataTable.context.scroller.page()["end"]) == traceComponent.dataTable.endRow - 1 and
             traceComponent.dataTable.endRow != traceComponent.dataTable.rowsCount:
           traceComponent.dataTable.context.ajax.reload(nil, false)
+
+    if response.firstUpdate:
+      # Sweep results are registered in the backend EventDb; refresh Event Log.
+      traceResultsChanged()
 
     # let duration = timeInMs - tracepointStart
 
@@ -895,9 +928,10 @@ proc renderTableResults(
           serverSide: true,
           deferRender: true,
           scrollY: 150,
+          scrollX: true,
+          autoWidth: false,
           scrollCollapse: true,
           processing: true,
-          fixedColumns: true,
           info: false,
           lengthChange: false,
           search: false,
@@ -1008,6 +1042,7 @@ proc showErrorMessage(self: TraceComponent, tracepointError: cstring) =
 method onTracepointLocals*(self: TraceComponent, response: TraceValues) {.async.} =
   if self.tracepoint.tracepointId == response.id:
     self.locals = response.locals
+    self.applyTraceRowTooltips()
 
 method refreshTrace*(self: TraceComponent) =
   if self.isDisabled:

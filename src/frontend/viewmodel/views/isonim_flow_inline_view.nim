@@ -192,6 +192,8 @@ type
     maxWidth*: string
       ## Set when the value was cut short, so it is capped and the chip shows
       ## its "view more" button.
+    tooltip*: string
+      ## Optional hover tooltip text (e.g. full 64-digit hex for Noir `Field`).
 
 func flowValueBoxClass*(flowMode: string): string =
   ## The class every value box carries (`assertFlowValueVisible` reads
@@ -205,7 +207,8 @@ func flowValueBoxId*(flowMode: string; index, stepCount: int;
 func planFlowValueChip*(flowMode: string; mode: FlowValueMode;
                         index, stepCount: int; name: string;
                         beforeText, afterText: string;
-                        beforeMaxWidth = ""; afterMaxWidth = ""):
+                        beforeMaxWidth = ""; afterMaxWidth = "";
+                        beforeTooltip = ""; afterTooltip = ""):
     seq[FlowChipBox] =
   ## The boxes a variable's chip draws, in order, for a value mode
   ## (`flow_layout.resolveFlowValueMode`).
@@ -214,11 +217,11 @@ func planFlowValueChip*(flowMode: string; mode: FlowValueMode;
   case mode
   of fvmBefore:
     @[FlowChipBox(side: fvsBefore, id: id, text: beforeText,
-                  maxWidth: beforeMaxWidth,
+                  maxWidth: beforeMaxWidth, tooltip: beforeTooltip,
                   className: box & " flow-" & flowMode & "-value-before-only")]
   of fvmAfter:
     @[FlowChipBox(side: fvsAfter, id: id, text: afterText,
-                  maxWidth: afterMaxWidth,
+                  maxWidth: afterMaxWidth, tooltip: afterTooltip,
                   className: box & " flow-" & flowMode & "-value-after-only")]
   of fvmBeforeAndAfter:
     let dual = "flow-" & flowMode & "-value-dual"
@@ -226,10 +229,11 @@ func planFlowValueChip*(flowMode: string; mode: FlowValueMode;
       $stepCount & "-"
     @[FlowChipBox(side: fvsBefore, id: prefix & "before-" & name,
                   text: beforeText, maxWidth: beforeMaxWidth,
+                  tooltip: beforeTooltip,
                   className: box & " flow-dual-value-before " & dual),
       FlowChipBox(side: fvsAfter, id: prefix & "after-" & name,
                   text: afterText,
-                  maxWidth: afterMaxWidth,
+                  maxWidth: afterMaxWidth, tooltip: afterTooltip,
                   className: box & " " & dual)]
 
 type
@@ -301,7 +305,8 @@ proc renderFlowVariableChip*[R, N](r: R; flowMode, name: string;
       addText[R, N](r, arrow, "=>")
       r.appendChild(result, arrow)
     let node = renderFlowValueBox[R, N](r, box.id, box.className, box.text,
-                                        iteration, style, box.maxWidth)
+                                        iteration, style, box.maxWidth,
+                                        box.tooltip)
     bindFlowChipBox[R, N](r, node, box, handlers)
     r.appendChild(result, node)
 

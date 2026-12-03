@@ -142,6 +142,16 @@ proc returnValueForRow(vm: CalltraceVM; item: proc(): CallLine): string =
       return arg.text
   ""
 
+proc returnTooltipForRow(vm: CalltraceVM; item: proc(): CallLine): string =
+  let line = item()
+  let argsTable = vm.store.calltrace.args.val
+  if line.callKey.len == 0 or line.callKey notin argsTable:
+    return ""
+  for arg in argsTable[line.callKey]:
+    if arg.name == "__return":
+      return arg.tooltip
+  ""
+
 proc returnArrowForRow(vm: CalltraceVM; item: proc(): CallLine): string =
   if returnValueForRow(vm, item).len > 0: " => " else: ""
 
@@ -657,7 +667,8 @@ proc renderCallArg[R, N](r: R; line: proc(): CallLine;
                id = "call-arg-name-" & $line().index & "-" & arg().name):
             text arg().name & "="
           tdiv(class = "call-arg-text",
-               id = "call-arg-text-" & $line().index & "-" & arg().name):
+               id = "call-arg-text-" & $line().index & "-" & arg().name,
+               title = arg().tooltip):
             text arg().text
 
 proc toggleRole(item: proc(): CallLine): string =
@@ -764,7 +775,7 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
           span(class = "return"):
             span(class = "return-arrow"):
               text returnArrowForRow(vm, item)
-            span(class = "return-text"):
+            span(class = "return-text", title = returnTooltipForRow(vm, item)):
               text returnValueForRow(vm, item)
   r.insertBefore(childBoxEl,
                  renderCallText[R, N](r, vm, item, links, slot,

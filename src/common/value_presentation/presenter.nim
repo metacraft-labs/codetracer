@@ -591,6 +591,139 @@ func normalisedHexLiteral*(hex: string): string =
     inc i
   "0x" & body[i .. ^1].toLowerAscii()
 
+const
+  Bn254PrimeHex* =
+    "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001"
+    ## Scalar field modulus p of BN254 (Noir's default `Field`).
+  Bn254ProximityMaxHex* =
+    "000000000000000000000000000000000000000000000000000000e8d4a51000"
+    ## 10^12 (`0xe8d4a51000`): maximum `p - v` rendered in prime-relative form.
+  Bn254HexDigits = 64
+  U64MaxHexDigits = 16
+
+func isFieldTypeName*(typeName: string): bool =
+  ## Whether a language type name identifies a Noir `Field` element.
+  typeName == "Field" or typeName.endsWith("::Field")
+
+func isNoirFieldValue*(v: PValue): bool =
+  ## Whether `v` is a hex-encoded Noir `Field` witness.
+  not v.isNil and v.kind in {pvkString, pvkCString} and
+    isFieldTypeName(v.typeName) and isHexLiteralText(v.text)
+
+func hexNibbleValue(c: char): int =
+  if c in {'0' .. '9'}: ord(c) - ord('0')
+  elif c in {'a' .. 'f'}: ord(c) - ord('a') + 10
+  elif c in {'A' .. 'F'}: ord(c) - ord('A') + 10
+  else: 0
+
+func nibbleToHexChar(n: int): char =
+  if n < 10: chr(ord('0') + n)
+  else: chr(ord('a') + n - 10)
+
+func hexDigitsToDecimal*(digits: string): string =
+  ## Exact arbitrary-precision hex-digit string to decimal string.
+  ## Uses base-10 digits in `0..9` so C, WASM, and JS agree bit-for-bit without
+  ## hitting JS's 53-bit integer limit or `BiggestInt` overflow.
+  var dec = @[0]
+  for ch in digits:
+    var carry = hexNibbleValue(ch)
+    for i in 0 ..< dec.len:
+      let sum = dec[i] * 16 + carry
+      dec[i] = sum mod 10
+      carry = sum div 10
+    while carry > 0:
+      dec.add(carry mod 10)
+      carry = carry div 10
+  var top = dec.high
+  while top > 0 and dec[top] == 0:
+    dec top
+  result = newStringOfCap(top + 1)
+  for i in countdown(top, 0):
+    result.add chr(ord('0') + dec[i])
+
+func normaliseFieldHexParts(hex: string):
+    tuple[ok: bool; stripped: string; padded64: string] =
+  let body = unquotedText(hex)
+  if not isHexLiteralText(body):
+    return (false, body, "")
+  let lower = body[2 .. ^1].toLowerAscii()
+  var i = 0
+  while i < lower.high and lower[i] == '0':
+    inc i
+  let stripped = lower[i .. ^1]
+  let padded64 =
+    if stripped.len <= Bn254HexDigits:
+      repeat('0', Bn254HexDigits - stripped.len) & stripped
+    else:
+      ""
+  (true, stripped, padded64)
+
+func bn254PrimeProximity(padded64: string): tuple[near: bool; deltaDec: string] =
+  ## When `0 < p - v <= 10^12`, returns `(true, decimal(p - v))`.
+  if padded64.len != Bn254HexDigits or padded64 >= Bn254PrimeHex:
+    return (false, "")
+  var diff = newString(Bn254HexDigits)
+  var borrow = 0
+  for i in countdown(Bn254HexDigits - 1, 0):
+    let pNib = hexNibbleValue(Bn254PrimeHex[i])
+    let vNib = hexNibbleValue(padded64[i]) + borrow
+    if pNib >= vNib:
+      diff[i] = nibbleToHexChar(pNib - vNib)
+      borrow = 0
+    else:
+      diff[i] = nibbleToHexChar(pNib + 16 - vNib)
+      borrow = 1
+  if borrow != 0 or diff > Bn254ProximityMaxHex:
+    return (false, "")
+  var first = 0
+  while first < diff.high and diff[first] == '0':
+    inc first
+  let deltaHex = diff[first .. ^1]
+  if deltaHex == "0":
+    return (false, "")
+  (true, hexDigitsToDecimal(deltaHex))
+
+func formatNoirField*(hex: string): string =
+  ## Format a Noir `Field` witness for display:
+  ## - Values close to the BN254 modulus `p` (`0 < p - v <= 10^12`):
+  ##   `p - <delta> (0x<first4>…<last4>)`
+  ## - Normal values fitting in 64-bit unsigned (`<= 16` hex digits):
+  ##   decimal (`10000`, `30`, `0`)
+  ## - Large mid-range 256-bit elements (e.g. hashes): normalised hex (`0x…`)
+  let parts = normaliseFieldHexParts(hex)
+  if not parts.ok:
+    return parts.stripped
+  let prox = bn254PrimeProximity(parts.padded64)
+  if prox.near:
+    return "p - " & prox.deltaDec & " (0x" & parts.padded64[0 .. 3] &
+      Ellipsis & parts.padded64[60 .. 63] & ")"
+  if parts.stripped.len <= U64MaxHexDigits:
+    return hexDigitsToDecimal(parts.stripped)
+  "0x" & parts.stripped
+
+func noirFieldTooltip*(hex: string): string =
+  ## Full hover/annotated representation of a Noir `Field` witness, carrying the
+  ## full 64-digit hex (for prime-proximate/large values) or normalised hex
+  ## alongside decimal.
+  let parts = normaliseFieldHexParts(hex)
+  if not parts.ok:
+    return ""
+  let prox = bn254PrimeProximity(parts.padded64)
+  if prox.near:
+    return "p - " & prox.deltaDec & " (0x" & parts.padded64 & ")"
+  if parts.stripped.len <= U64MaxHexDigits:
+    return hexDigitsToDecimal(parts.stripped) & " (0x" & parts.stripped & ")"
+  if parts.padded64.len == Bn254HexDigits:
+    "0x" & parts.padded64
+  else:
+    "0x" & parts.stripped
+
+func valueTooltip*(v: PValue): string =
+  ## Optional hover tooltip text for `v` (full 64-digit hex / companion base
+  ## for Noir `Field` witnesses; empty for ordinary values).
+  if isNoirFieldValue(v): noirFieldTooltip(v.text)
+  else: ""
+
 func formatByteBuffer*(bytes: openArray[int]; maxBytes: int): string =
   ## `01 02 ff … (12 bytes)` — a hex dump bounded by `maxBytes`, with the full
   ## length always reported so the bound cannot be mistaken for the buffer.
@@ -1130,10 +1263,13 @@ func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
     of pvkNil: "nil"
     of pvkString, pvkCString:
       # A `String`-encoded field element (`0x…` — Noir's `Field`, Aztec's
-      # address) is a number, not a string literal; show it without quotes and
-      # with leading zeros stripped so a reader can see the value at a glance.
-      # The annotated budget adds the other base alongside it.
-      if isHexLiteralText(v.text): normalisedHexLiteral(v.text)
+      # address) is a number, not a string literal; show it without quotes.
+      # Noir `Field` defaults to decimal (and compact `p - <delta> (0x…)` near
+      # the BN254 prime `p`); non-`Field` hex literals (e.g. addresses) keep
+      # normalised hex. The annotated budget adds the companion base / full hex.
+      if isHexLiteralText(v.text):
+        if isFieldTypeName(v.typeName): formatNoirField(v.text)
+        else: normalisedHexLiteral(v.text)
       else: "\"" & v.text & "\""
     of pvkChar: "'" & v.text & "'"
     else:
@@ -1560,9 +1696,12 @@ func annotatedText(v: PValue; class: PresentationClass; text: string): string =
     let hex = toHexLiteral(text)
     if hex.len == 0: text else: text & " (" & hex & ")"
   of pcHexLiteral:
-    let shown = normalisedHexLiteral(text)
-    let decimal = fromHexLiteral(text)
-    if decimal.len == 0: shown else: shown & " (" & decimal & ")"
+    if not v.isNil and isNoirFieldValue(v):
+      noirFieldTooltip(v.text)
+    else:
+      let shown = normalisedHexLiteral(text)
+      let decimal = fromHexLiteral(text)
+      if decimal.len == 0: shown else: shown & " (" & decimal & ")"
   else:
     text
 

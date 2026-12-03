@@ -75,6 +75,7 @@ import ./presented_value
 # left here is view-zone lifecycle, noUiSlider, Karax and Monaco decorations.
 # This file now CALLS that module rather than carrying a second copy, which is
 # what keeps the desktop and any other surface from drifting apart.
+from ../viewmodel/viewmodels/flow_vm import sanitizeInlineFlowText
 from ../viewmodel/viewmodels/flow_layout import
   FlowValueMode, fvmBefore, fvmAfter, fvmBeforeAndAfter, resolveFlowValueMode,
   FlowExpressionColumn, findExpressionColumn, fallbackExpressionColumn,
@@ -1671,9 +1672,15 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
     else:
       ("", "", "")
 
+  let fullText = $event.text
+  let inlineText = sanitizeInlineFlowText(fullText)
+  if kind in {EventLogKind.Write, EventLogKind.WriteStderr} and
+      inlineText.strip().len == 0:
+    return nil
+
   let chip = FlowEventChip(
     name: name, nameClassSuffix: nameClassSuffix, valueClass: valueClass,
-    text: $event.text, truncated: event.text.len() > FLOW_VALUE_LIMIT)
+    text: inlineText, truncated: inlineText.len() > FLOW_VALUE_LIMIT)
 
   # An event chip carries recorded output, which is a string and has no type
   # to visualise — so "view more" opens the full text in a popup rather than
@@ -1681,7 +1688,6 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
   # (`max-width: none` let a long value draw over the source lines beneath
   # it); the chip is clipped unconditionally by `.flow-parallel-value-box`.
   let eventAnchorId = cstring(flowEventBoxId(flowMode, stepCount, i))
-  let fullText = $event.text
   proc jump(input: FlowInput) =
     self.jumpToLocalStep(stepCount)
   proc viewMore(input: FlowInput) =
@@ -1780,7 +1786,8 @@ proc flowSimpleValue*(
   # or a dual chip's "after" box.
   let boxes = planFlowValueChip(flowMode, layoutMode, i, stepCount, $name,
     beforeValue.text, afterValue.text,
-    capOf(beforeValue), capOf(afterValue))
+    capOf(beforeValue), capOf(afterValue),
+    beforeValue.tooltip, afterValue.tooltip)
   let popupAnchorId = cstring(boxes[^1].id)
 
   proc onViewMore(input: FlowInput) =
@@ -1885,26 +1892,41 @@ proc clearInline(self: FlowComponent) =
       self.editorUI.monacoEditor.removeContentWidget(line.contentWidget.toJs)
       line.contentWidget = nil
 
-proc clearParallel(self: FlowComponent) =
-  var tab = self.data.services.editor.open[self.editorUI.path]
+proc flowMonacoEditor(self: FlowComponent): MonacoEditor =
+  ## Prefer the editor component's own Monaco/SharedEditor instance directly
+  ## instead of looking up `services.editor.open[path]`, which can be absent or
+  ## point at a replacement tab after a `Ctrl+R` re-record.
+  if not self.editorUI.isNil and not self.editorUI.monacoEditor.isNil:
+    return self.editorUI.monacoEditor
+  if not self.data.isNil and not self.data.services.isNil and
+      not self.data.services.editor.isNil and not self.editorUI.isNil and
+      self.data.services.editor.open.hasKey(self.editorUI.path):
+    let tab = self.data.services.editor.open[self.editorUI.path]
+    if not tab.isNil:
+      return tab.monacoEditor
+  nil
 
-  if not tab.monacoEditor.isNil:
+proc clearParallel(self: FlowComponent) =
+  let monaco = self.flowMonacoEditor()
+
+  if not monaco.isNil:
     for _, viewZone in self.loopViewZones:
-      removeMonacoViewZone(tab.monacoEditor, viewZone)
+      removeMonacoViewZone(monaco, viewZone)
     # clear flow line content widgets
     for _, flowLine in self.flowLines:
       if not flowLine.contentWidget.isNil:
-        tab.monacoEditor.removeContentWidget(flowLine.contentWidget.toJs)
+        monaco.removeContentWidget(flowLine.contentWidget.toJs)
         flowLine.contentWidget = nil
   self.flowDom = JsAssoc[int, Node]{}
   self.lineWidgets = JsAssoc[int, JsObject]{}
   self.flowLoops = JsAssoc[int, FlowLoop]{}
 
 proc clearWidgets(self: FlowComponent) =
-  var tab = self.data.services.editor.open[self.editorUI.path]
+  let monaco = self.flowMonacoEditor()
 
   if not self.statusWidget.isNil:
-    tab.monacoEditor.removeContentWidget(self.statusWidget)
+    if not monaco.isNil:
+      monaco.removeContentWidget(self.statusWidget)
     self.statusWidget = nil
 
 proc clearMultiline(self: FlowComponent) =
@@ -1971,11 +1993,27 @@ proc resetFlow*(self: FlowComponent) =
     cdebug "flow: OBSERVER STOPPED"
 
 method clear*(self: FlowComponent) =
+  ## Tear down this flow component completely, including any pending deferred
+  ## render timer and any older component chained on `handoffFlow`, so a
+  ## `Ctrl+R` re-record never leaves phantom content widgets or view zones
+  ## pinned in the editor.
+  self.superseded = true
+  if self.pendingRenderTimerId != -1:
+    windowClearTimeout(self.pendingRenderTimerId)
+    self.pendingRenderTimerId = -1
+  var prev = self.handoffFlow
+  self.handoffFlow = nil
+  while not prev.isNil:
+    let next = prev.handoffFlow
+    prev.handoffFlow = nil
+    prev.clear()
+    prev = next
   for tip in self.tippyElement:
     tip.destroy()
   self.tippyElement = nil
-  if not self.flow.isNil:
-    self.resetFlow()
+  self.resetFlow()
+  self.key = cstring""
+  self.flow = nil
 
 var lastFlowWidgetScope = 0
   ## The last `FlowComponent.widgetScope` handed out (`widgetIdScope`).
@@ -2033,8 +2071,12 @@ proc addContentWidget*(
   }
 
   if isStatusWidget:
+    if not self.statusWidget.isNil:
+      editor.removeContentWidget(self.statusWidget)
     self.statusWidget = widget
   else:
+    if self.flowLines.hasKey(line) and not self.flowLines[line].contentWidget.isNil:
+      editor.removeContentWidget(self.flowLines[line].contentWidget.toJs)
     self.flowLines[line].contentWidget = cast[Node](widget)
 
   editor.addContentWidget(widget)
@@ -2201,7 +2243,9 @@ proc flowComplexStep(self: FlowComponent, step: FlowLayoutStep): Node =
     (StyleAttr.backgroundSize, cstring($(self.fontSize + 2) & "px"))
   )
   for i, event in step.events:
-    result.appendChild(flowEventValue(self, event, step.stepCount, style, i))
+    let evNode = flowEventValue(self, event, step.stepCount, style, i)
+    if not evNode.isNil:
+      result.appendChild(evNode)
 
   for i, expression in step.exprOrder:
     let beforeValue = step.beforeOf(expression)

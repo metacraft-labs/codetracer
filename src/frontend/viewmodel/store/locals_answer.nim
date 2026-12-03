@@ -65,6 +65,7 @@ proc variableFromPValue*(name: string; pv: PValue): Variable =
   ## at `tui-value`.
   result = Variable(name: name,
                     value: present(pv, tuiValueBudget()).root.text,
+                    tooltip: valueTooltip(pv),
                     typeName: (if pv.isNil: "" else: pv.typeName),
                     presented: pv)
   if pv.isNil:

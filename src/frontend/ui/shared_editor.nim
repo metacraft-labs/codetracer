@@ -3277,9 +3277,44 @@ proc layoutZone*(ed: SharedEditor; id: int) =
 
 proc zoneCount*(ed: SharedEditor): int = ed.zones.len
 
+proc removeWidget*(ed: SharedEditor; widget: JsObject) =
+  var kept: seq[WidgetRec] = @[]
+  for w in ed.widgets:
+    var same = false
+    let ww = w.widget
+    {.emit: [same, " = (", ww, " === ", widget, ") || (!!", ww, ".getId && !!", widget, ".getId && ", ww, ".getId() === ", widget, ".getId());"].}
+    if same:
+      w.node.removeEl()
+    else: kept.add w
+  ed.widgets = kept
+
+proc clearWidgetsByPrefix*(ed: SharedEditor; prefix: string) =
+  ## Remove every mounted widget whose `getId()` begins with `prefix` (e.g.
+  ## `"ct-flow-"` or `"flow-status-widget-"` on `Ctrl+R` re-record teardown).
+  if prefix.len == 0: return
+  var kept: seq[WidgetRec] = @[]
+  var removed = false
+  for w in ed.widgets:
+    var wid = ""
+    if not isNilOrUndef(w.widget["getId"]):
+      let idObj = callMethod0(w.widget, "getId")
+      if not isNilOrUndef(idObj):
+        wid = $jsStr(idObj)
+    if wid.startsWith(prefix):
+      w.node.removeEl()
+      removed = true
+    else:
+      kept.add w
+  ed.widgets = kept
+  if removed:
+    ed.requestRender()
+
 proc addWidget*(ed: SharedEditor; widget: JsObject; overlay: bool) =
   let node = callMethod0(widget, "getDomNode")
   if isNilOrUndef(node): return
+  # Replace any existing widget carrying the same id so repeated renders or
+  # re-record handoffs never stack duplicate DOM nodes in `widgetsLayer`.
+  ed.removeWidget(widget)
   node.setAttr("data-ct-target", cstring(if overlay: "overlay-widget" else: "widget"))
   # Monaco names each widget's node by the widget's id (`widgetid`, from
   # `getId()`), and what finds a widget in the page reads it there: the
@@ -3291,17 +3326,6 @@ proc addWidget*(ed: SharedEditor; widget: JsObject; overlay: bool) =
   if overlay: ed.overlayWidgetsLayer.appendChild(node)
   else: ed.widgetsLayer.appendChild(node)
   ed.widgets.add WidgetRec(widget: widget, node: node, overlay: overlay)
-
-proc removeWidget*(ed: SharedEditor; widget: JsObject) =
-  var kept: seq[WidgetRec] = @[]
-  for w in ed.widgets:
-    var same = false
-    let ww = w.widget
-    {.emit: [same, " = (", ww, " === ", widget, ") || (!!", ww, ".getId && !!", widget, ".getId && ", ww, ".getId() === ", widget, ".getId());"].}
-    if same:
-      w.node.removeEl()
-    else: kept.add w
-  ed.widgets = kept
 
 # ---------------------------------------------------------------------------
 # Decorations from the desktop

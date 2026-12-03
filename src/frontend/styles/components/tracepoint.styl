@@ -205,17 +205,59 @@
       min-height: 0
       overflow: hidden
 
+    .data-table
+      display: flex
+      flex: 1 1 auto
+      flex-direction: column
+      width: 100%
+      height: 100%
+      min-width: 0
+      min-height: 0
+      overflow-x: auto !important
+
+      table
+        max-width: none !important
+
     .dt-scroll
+      display: flex
+      flex: 1 1 auto
+      flex-direction: column
+      width: 100%
+      height: 100%
+      min-width: 0
+      min-height: 0
       overflow-x: auto !important
 
     .dt-scroll-body
+      flex: 1 1 auto
+      width: 100%
+      min-width: 0
+      min-height: 0
       overflow-x: auto !important
       overflow-y: auto !important
+
+      &::-webkit-scrollbar
+        width: 0.5rem
+        height: 0.5rem
+
+      &::-webkit-scrollbar-track
+        background-color: colors-ui-surface-base-raised
+
+      &::-webkit-scrollbar-thumb,
+      &::-webkit-scrollbar-thumb:horizontal,
+      &::-webkit-scrollbar-thumb:vertical
+        background-color: colors-ui-border-primary
+        border-radius: 0.25rem
+
+      &::-webkit-scrollbar-thumb:hover,
+      &::-webkit-scrollbar-thumb:horizontal:hover,
+      &::-webkit-scrollbar-thumb:vertical:hover
+        background-color: colors-ui-text-primary-label
 
     .trace-table
       width: max-content !important
       min-width: 100%
-      max-width: none
+      max-width: none !important
 
       tbody
         width: max-content
@@ -252,6 +294,7 @@
 
     .trace-values
       padding-top: 0.25em !important
+      padding-right: 0.75rem
       line-height: 1em !important
       width: auto
       min-width: max-content

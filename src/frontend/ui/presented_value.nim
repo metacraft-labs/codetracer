@@ -182,3 +182,8 @@ proc callArgValue*(value: Value): Presentation =
   ## `Pointer` or an `Enum` argument as the empty string, so those chips were
   ## blank. They now read the same as they do everywhere else.
   presentValue(value, CalltraceArgBudget, sessionLang(), activeVisualisers)
+
+proc valueHoverTooltip*(value: Value): string =
+  ## Companion hover tooltip for `value` (full 64-digit BN254 hex for Noir
+  ## `Field` witnesses; empty for ordinary values).
+  valueTooltip(toPValue(value))

@@ -1037,16 +1037,6 @@ proc setSelectedKinds*(vm: EventLogVM; kinds: seq[bool]) =
     vm.selectedKinds.val = normalized
     vm.setViewport(vm.shownViewport.val.scrolledTo(0)))
 
-func eventLogText*(r: EventLogRow): string =
-  ## The event's text as an Event Log shows it: a write is prefixed with the
-  ## stream it went to — `stdout: 2 + 3 = 5` — and every other event is its
-  ## content, without its line terminator (a cell holding the `\n` of a
-  ## `print` draws a blank line under every event in a medium that honours
-  ## it).
-  let content = r.value.strip(leading = false, chars = {'\n', '\r'})
-  if r.kind == "stdout": "stdout: " & content
-  else: content
-
 const EventLogKindSource =
   staticRead("../../../common/common_types/codetracer_features/events.nim")
 
@@ -1065,8 +1055,26 @@ proc declaredEventLogKinds(src: string): seq[string] {.compileTime.} =
       break
     result.add t.split({',', ' '})[0]
 
-const EventLogKindNames* = declaredEventLogKinds(EventLogKindSource)
-  ## `EventLogKind`'s names by ordinal (`kindId`).
+const
+  EventLogKindNames* = declaredEventLogKinds(EventLogKindSource)
+    ## `EventLogKind`'s names by ordinal (`kindId`).
+  TraceLogEventKindId* = EventLogKindNames.find("TraceLogEvent")
+    ## Ordinal of `EventLogKind.TraceLogEvent`, used to prefix tracepoint rows.
+
+func eventLogText*(r: EventLogRow): string =
+  ## The event's text as an Event Log shows it: a write is prefixed with the
+  ## stream it went to — `stdout: 2 + 3 = 5` — a tracepoint hit is prefixed with
+  ## `trace: `, and every other event is its content, without its line
+  ## terminator (a cell holding the `\n` of a `print` draws a blank line under
+  ## every event in a medium that honours it).
+  let content = r.value.strip(leading = false, chars = {'\n', '\r'})
+  if r.kind == "stdout":
+    "stdout: " & content
+  elif r.kindId == TraceLogEventKindId or r.kind == "trace":
+    if content.startsWith("trace: "): content
+    else: "trace: " & content
+  else:
+    content
 
 func eventLogKindName*(r: EventLogRow): string =
   ## The row's kind as one word: its semantic kind when the producer gave one

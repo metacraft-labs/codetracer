@@ -172,10 +172,12 @@ proc desktopFit*(vm: EventLogVM): TableFit =
   let m = vm.tableMetrics.val
   let columns = vm.columns.val
   let rows = vm.eventRows.val
-  var key = $m.cells & "|" & $columns.visibleColumns & "|" & $rows.len
+  var key = $m.cells & "|" & $columns.visibleColumns & "|" & $rows.len & "|" &
+            $vm.reloadToken.val
   for col in EventLogColumn: key.add "," & $columns.widths[col]
   if rows.len > 0:
-    key.add "|" & $rows[0].eventId & "|" & $rows[^1].eventId
+    key.add "|" & $rows[0].eventId & "|" & $rows[rows.len div 2].eventId &
+            "|" & $rows[^1].eventId
   if fitCache.key == key:
     return fitCache.fit
   var widest: array[EventLogColumn, int]
