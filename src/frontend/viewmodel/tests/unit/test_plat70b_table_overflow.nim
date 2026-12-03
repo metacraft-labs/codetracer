@@ -47,7 +47,7 @@ template ck(cond: untyped) =
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 163
+const ExpectedAssertions = 169
 
 func wideMeasure(s: string): int {.gcsafe, raises: [].} =
   ## A terminal's measure for this suite's alphabet: CJK two cells, the rest
@@ -407,6 +407,40 @@ suite "PLAT-70 Part B: the detail's rows, per base (§5.3)":
     # Not in the editor.
     ck run(bkCua, "editor", "Ctrl+k", "Ctrl+i") != "list.show-detail"
     ck run(bkVim, "editor", "K") != "list.show-detail"
+
+  test "Nim AST fullValueText and tooltipView preserve multi-line treeRepr":
+    let identOp = PValue(
+      kind: pvkVariant,
+      typeName: "NimNode",
+      variantName: "Ident",
+      members: @[PMember(label: "Ident", value: PValue(kind: pvkString, typeName: "NimNode", text: "opReset"))],
+    )
+    let constSec = PValue(
+      kind: pvkVariant,
+      typeName: "NimNode",
+      variantName: "ConstSection",
+      members: @[PMember(
+        label: "ConstSection",
+        value: PValue(kind: pvkSequence, typeName: "NimNode", members: @[PMember(label: "[0]", value: identOp)]),
+      )],
+    )
+    let astNode = PValue(
+      kind: pvkVariant,
+      typeName: "NimNode",
+      variantName: "StmtList",
+      members: @[PMember(
+        label: "StmtList",
+        value: PValue(kind: pvkSequence, typeName: "NimNode", members: @[PMember(label: "[0]", value: constSec)]),
+      )],
+    )
+    let full = fullValueText(astNode, "")
+    ck full == "StmtList\n  ConstSection\n    Ident \"opReset\""
+    let tip = tooltipView(full, 80, 40, "")
+    ck tip.lines.len == 3
+    ck tip.lines[0] == "StmtList"
+    ck tip.lines[1] == "  ConstSection"
+    ck tip.lines[2] == "    Ident \"opReset\""
+    ck not tip.capped
 
   test "assertion count":
     echo "CHECKS: " & $CHECKS

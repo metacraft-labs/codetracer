@@ -233,6 +233,8 @@ const
       # behaviour so a later narrowing is a visible decision.
     PresenterRule(id: "builtin.pointer", tier: ptBuiltin,
                   kinds: {pvkPointer, pvkReference}, rank: 60),
+    PresenterRule(id: "builtin.nim-ast", tier: ptBuiltin,
+                  kinds: {pvkVariant}, rank: 58),
     PresenterRule(id: "builtin.variant", tier: ptBuiltin,
                   kinds: {pvkVariant}, rank: 55),
     PresenterRule(id: "builtin.map", tier: ptBuiltin,
@@ -414,6 +416,8 @@ func resolveBuiltin*(v: PValue;
     # resolution loop, is what keeps the loop the only place precedence is
     # decided.
     if rule.id == "builtin.byte-buffer" and byteBufferOf(v).len == 0:
+      continue
+    if rule.id == "builtin.nim-ast" and not isNimAstNode(v):
       continue
     candidates.add rule.id
     if winner < 0:
@@ -632,6 +636,8 @@ func vocabularyKindOf(v: PValue): PresentationKind =
   ## The PLAT-3 view a value inhabits.
   if v.isNil:
     return pkText
+  if isNimAstNode(v):
+    return (if isNimAstBranch(v) and nimAstChildren(v).len > 0: pkTree else: pkText)
   case v.kind
   of pvkMedia: pkImage
   of pvkMap: pkTable
@@ -640,6 +646,115 @@ func vocabularyKindOf(v: PValue): PresentationKind =
   of pvkPointer, pvkReference:
     if v.target.isNil: pkText else: pkTree
   else: pkText
+
+func nimAstLeafSummary(v: PValue): string =
+  ## Crisp single-line summary for a leaf Nim AST node (e.g. `Ident "opReset"`,
+  ## `IntLit 17`, `UInt8Lit 17`, `StrLit "hello"`, `CharLit 'x'`, `Empty`).
+  let payload = nimAstPayload(v)
+  if payload.isNil or payload.kind == pvkNil:
+    return v.variantName
+  case payload.kind
+  of pvkString, pvkCString:
+    v.variantName & " \"" & payload.text & "\""
+  of pvkChar:
+    v.variantName & " '" & payload.text & "'"
+  of pvkInt, pvkFloat, pvkBool:
+    v.variantName & " " & payload.text
+  of pvkRaw:
+    if payload.text.len > 0: v.variantName & " " & payload.text
+    else: v.variantName
+  else:
+    v.variantName
+
+func nimAstSummary*(v: PValue): string =
+  ## Concise single-line summary for any `NimNode` AST value:
+  ## - Branch: `StmtList (3 children)`, `ConstSection (1 child)`,
+  ##   `StmtList (0 children)`
+  ## - Leaf: `Ident "opReset"`, `UInt8Lit 17`, `Empty`
+  if not isNimAstNode(v):
+    return ""
+  if isNimAstBranch(v):
+    let payload = nimAstPayload(v)
+    let count = max(payload.members.len, payload.elementsTotal)
+    let noun = if count == 1: "child" else: "children"
+    return v.variantName & " (" & $count & " " & noun & ")"
+  nimAstLeafSummary(v)
+
+const
+  DefaultAstTreeReprMaxNodes* = 48
+    ## Maximum AST nodes printed in a `treeRepr`-style tooltip before
+    ## appending a `... (+N more nodes)` truncation footer.
+  DefaultAstTreeReprMaxDepth* = 12
+    ## Maximum AST nesting depth expanded in a `treeRepr`-style tooltip.
+  AstCountWalkCap = 4096
+    ## Safety ceiling when counting omitted AST nodes for the truncation footer.
+
+func countAstNodesBounded(v: PValue; cap: var int): int =
+  ## Count nodes in an AST subtree up to `cap` so huge ASTs never take
+  ## unbounded time to compute a truncation footer.
+  if v.isNil or cap <= 0:
+    return 0
+  dec cap
+  result = 1
+  if isNimAstBranch(v):
+    let payload = nimAstPayload(v)
+    for m in payload.members:
+      result += countAstNodesBounded(m.value, cap)
+      if cap <= 0:
+        break
+    if payload.elementsTotal > payload.members.len:
+      result += payload.elementsTotal - payload.members.len
+
+func appendAstTreeLines(v: PValue; depth, maxDepth: int;
+                        remaining: var int; omitted: var int;
+                        countCap: var int; lines: var seq[string]) =
+  if v.isNil:
+    return
+  if remaining <= 0:
+    omitted += countAstNodesBounded(v, countCap)
+    return
+  dec remaining
+  let indent = "  ".repeat(depth)
+  if not isNimAstNode(v):
+    lines.add indent & (if v.text.len > 0: v.text else: "<node>")
+    return
+  if not isNimAstBranch(v):
+    lines.add indent & nimAstLeafSummary(v)
+    return
+  lines.add indent & v.variantName
+  let payload = nimAstPayload(v)
+  let kids = payload.members
+  if kids.len == 0 and payload.elementsTotal == 0:
+    return
+  if depth >= maxDepth:
+    for m in kids:
+      omitted += countAstNodesBounded(m.value, countCap)
+    if payload.elementsTotal > kids.len:
+      omitted += payload.elementsTotal - kids.len
+    return
+  for m in kids:
+    appendAstTreeLines(m.value, depth + 1, maxDepth, remaining, omitted,
+                       countCap, lines)
+  if payload.elementsTotal > kids.len:
+    omitted += payload.elementsTotal - kids.len
+
+func nimAstTreeRepr*(v: PValue; maxNodes = DefaultAstTreeReprMaxNodes;
+                     maxDepth = DefaultAstTreeReprMaxDepth): string =
+  ## Multi-line `treeRepr`-style representation of a `NimNode` AST for hover
+  ## tooltips and detail panes. Indents each nesting level by two spaces and
+  ## appends `... (+N more nodes)` when capped by `maxNodes` or `maxDepth`.
+  if not isNimAstNode(v):
+    return ""
+  var lines: seq[string] = @[]
+  var remaining = max(1, maxNodes)
+  var omitted = 0
+  var countCap = AstCountWalkCap
+  appendAstTreeLines(v, 0, max(0, maxDepth), remaining, omitted, countCap, lines)
+  if omitted > 0:
+    let noun = if omitted == 1: "node" else: "nodes"
+    let plus = if countCap <= 0: "+" else: ""
+    lines.add "... (+" & $omitted & plus & " more " & noun & ")"
+  lines.join("\n")
 
 type
   RenderTally = object
@@ -978,6 +1093,8 @@ func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
       inlineText(v.target, ctx, depth, presenters, tally)
     else:
       address & " -> (" & inlineText(v.target, ctx, depth + 1, presenters, tally) & ")"
+  of "builtin.nim-ast":
+    nimAstSummary(v)
   of "builtin.variant":
     let head =
       if v.typeName.len > 0 and v.variantName.len > 0:
@@ -1515,8 +1632,10 @@ func renderNode(v: PValue; ctx: PresentationContext; depth: int; label: string;
   # which removes the expansion caret and says "this value has no members",
   # and a node whose line is already the elision glyph is one a reader is being
   # told to expand.
+  let astNode = isNimAstNode(v)
+  let astKids = if astNode: nimAstChildren(v) else: @[]
   var visible: seq[int] = @[]
-  if not v.isNil and v.kind != pvkMap and not tally.exhausted:
+  if not v.isNil and not astNode and v.kind != pvkMap and not tally.exhausted:
     # CHARGED HERE TOO, because this is a SECOND walk of the same members and a
     # charge that priced only `builtinInlineText`'s would be a charge on one of
     # the two things that spend (§14: the charge goes where the work is, and
@@ -1526,6 +1645,7 @@ func renderNode(v: PValue; ctx: PresentationContext; depth: int; label: string;
       if not isHidden(hide, v.members[i].label): visible.add i
   let shownMembers =
     if v.isNil: 0
+    elif astNode: astKids.len
     elif v.kind == pvkMap: v.entries.len
     elif tally.exhausted: v.members.len
     else: visible.len
@@ -1582,7 +1702,14 @@ func renderNode(v: PValue; ctx: PresentationContext; depth: int; label: string;
     return
 
   let cap = if ctx.budget.members <= 0: 0 else: ctx.budget.members
-  if v.kind == pvkMap:
+  if astNode:
+    for i in 0 ..< min(cap, astKids.len):
+      let m = astKids[i]
+      let childLabel = if m.label.len > 0: m.label else: "[" & $i & "]"
+      result.children.add renderNode(m.value, ctx, depth + 1, childLabel,
+                                     presenters, tally)
+    result.elided = max(0, astKids.len - cap)
+  elif v.kind == pvkMap:
     for i in 0 ..< min(cap, v.entries.len):
       result.keys.add renderNode(v.entries[i].key, ctx, depth + 1, "",
                                  presenters, tally)

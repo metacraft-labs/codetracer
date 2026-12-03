@@ -23,6 +23,7 @@ import isonim/core/[signals, computation]
 import ../store/types as store_types
 import ../viewmodels/state_vm
 from ../viewmodels/table_overflow import fullValueText
+from ../../../common/value_presentation/value_model import isNimAstNode
 
 type
   VariableHistoryRowView* = state_vm.ValueHistoryRow
@@ -63,6 +64,10 @@ type
       ## The stop cannot answer this watch; `value` says why.
     watchPending*: bool
       ## The watch's value has not arrived yet.
+    hasRichTooltip*: bool
+      ## True when the value has a structured hover preview (e.g. a Nim AST
+      ## `NimNode` `treeRepr` tooltip) that should show on hover even when the
+      ## single-line summary fits its column without truncation.
 
   StateViewState* = object
     ## Renderer-agnostic snapshot of the state panel.
@@ -120,6 +125,7 @@ proc flattenVariables(
       isWatch: v.isWatch and depth == 0,
       watchInvalid: depth == 0 and v.isInvalidWatch,
       watchPending: depth == 0 and v.isPendingWatch,
+      hasRichTooltip: isNimAstNode(v.presented),
     )
     # Only recurse into children when the node is expanded and has
     # children to show.
