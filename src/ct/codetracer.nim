@@ -1,7 +1,7 @@
 # Thank you, Lord and GOD Jesus!
 
 import
-  launch/[launch, ui_dispatch],
+  launch/[launch, ui_dispatch, help_delegate],
   agent_cli,
   cli/e2e_tests,
   ../ct_test/incremental_cli,
@@ -95,8 +95,13 @@ try:
     # another front-end, `review`/`agent`/`test`/`shell-session` would run
     # their own CLIs, and the `record ... --` split would probe the line.
     # The words of a completion request are a half-typed command line and
-    # must never run anything, so nothing may look at them first.
-    if ctAnswerCompletionRequest(args):
+    # must never run anything, so nothing may look at them first.  While the
+    # first word is completed, the commands other installed components run
+    # are offered too: the launcher sends a line whose command word is one of
+    # them to that component, and every other line here.  They are read from
+    # the components' capabilities files; nothing is run.
+    if ctAnswerCompletionRequest(args,
+        if ctCompletesFirstWord(args): otherComponentCommands() else: @[]):
       quit(QuitSuccess)
 
     # THE `--ui` PROLOGUE, AND IT IS FIRST ON PURPOSE.

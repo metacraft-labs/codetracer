@@ -21,11 +21,14 @@
 ##   render a unified help screen with Installed / Not installed /
 ##   Commands-available-with-upgrade sections.
 ##
-## Shell completion is not here.  The launcher passes ``ct completion
-## <shell>`` and ``ct __complete <shell> <words...>`` to the help delegate
-## unchanged, and the desktop answers both from its own command-line
-## description through clispec's engine (``cli/ct_completion.nim`` and
-## ``codetracerconf.ctAnswerCompletionRequest``).
+## Shell completion is mostly not here.  The launcher passes ``ct
+## completion <shell>`` to the help delegate unchanged, and ``ct __complete
+## <shell> <words...>`` too unless its command word is a command another
+## installed component runs (then that component answers).  The desktop
+## answers from its own command-line description through clispec's engine
+## (``cli/ct_completion.nim`` and ``codetracerconf.ctAnswerCompletionRequest``);
+## for the first word it also offers the other components' commands, which
+## :proc:`otherComponentCommands` reads from their capabilities files.
 ##
 ## Both subcommands are built on the M6 runtime-surface API
 ## (``confutils/runtime_surface``) -- we do not reimplement the
@@ -54,7 +57,6 @@ import
   ../../common/ct_home,
   ../../common/paths,
   ../codetracerconf,
-  ../ui_selection,
   ../version,
   ../cli/ct_file_types,
   confutils/[ defs, runtime_surface, clispec_config ]
@@ -100,36 +102,6 @@ const
 # `cli/ct_file_types.nim` (imported and re-exported above), which the
 # completers of ct's command-line description share with this module.
 
-func uiSelectionFlag(): RuntimeFlag =
-  ## PLAT-1's `--ui`, as a flag of the help surface.
-  ##
-  ## IT HAS TO BE ADDED BY HAND, and the reason is the whole shape of the
-  ## feature: `--ui` is intercepted in `codetracer.nim`'s prologue and removed
-  ## from argv BEFORE confutils sees it (ui-selection.md §3.1 requires the
-  ## decision to be taken before anything else), so it is not a field of
-  ## `CodetracerConf` and the compile-time bridge cannot know about it.
-  ## Without this, a published flag would be invisible to `ct --help` —
-  ## which is the "published and undiscoverable" state
-  ## `PlannedOptions` in the TUI's own `app/cli.nim` exists to prevent, one
-  ## binary over.
-  ##
-  ## `gpui` IS listed now — PLAT-20 added it to `AcceptedUiValues`, and the
-  ## rule this comment used to state cuts both ways: a help screen that offered
-  ## a value the binary refuses is advertising a refusal, and one that withheld
-  ## an accepted value would be the "published and undiscoverable" state above.
-  ##
-  ## The list is built from `AcceptedUiValues` rather than typed, so the two
-  ## cannot part: the previous spelling was a literal that had to be edited by
-  ## hand every time the set moved, which is a second copy of the table
-  ## (Verification-Harness-Traps §14) living in the one place nothing compiles
-  ## against.
-  newRuntimeFlag(
-    name = "ui",
-    description = "front-end to present the session in: " &
-                  acceptedUiValuesText(),
-    typeHint = "FRONT-END",
-    default = "electron")
-
 func augmentSelfCommand(cmd: var RuntimeCommand) =
   ## Add file-type and description metadata to commands of the
   ## self-surface that are not captured by the {.command.} discriminator
@@ -137,16 +109,11 @@ func augmentSelfCommand(cmd: var RuntimeCommand) =
   ## or human descriptions for case-object branches). The metadata
   ## values below mirror the spec §2.6 examples for
   ## codetracer-desktop.
-  # PLAT-1 / ui-selection.md §6: the four commands that PRESENT a session, and
-  # only those. A help screen that offered `--ui` on `ct record` would be
-  # advertising a usage error.
-  if cmd.name in ["replay", "run", "edit", "review"]:
-    var declared = false
-    for flag in cmd.flags:
-      if flag.name == "ui":
-        declared = true
-    if not declared:
-      cmd.flags.add uiSelectionFlag()
+  # PLAT-1's `--ui` (and `--headless`) come from ct's command-line
+  # description, which declares them on the four commands that present a
+  # session (`cli/ct_cli_description.nim`), so the surface built from it
+  # carries them; they used to be added here by hand, while the description
+  # did not know them.
   case cmd.name
   of "record":
     if cmd.description.len == 0:
@@ -629,6 +596,22 @@ proc scanInstalledComponents*(): seq[InstalledComponent] =
       if reached.len == 0: continue
       comp.relisted = true
     result.add comp
+
+proc otherComponentCommands*(): seq[CtOtherCommand] {.raises: [].} =
+  ## The commands the launcher runs from installed components other than the
+  ## help delegate, each with its component's description, in the order
+  ## :proc:`scanInstalledComponents` lists them: what the first word of a
+  ## line is completed with besides ct's own commands
+  ## (``ctAnswerCompletionRequest``).  Read from the capabilities files
+  ## alone; no component binary is run, so a Tab costs a directory scan.
+  ## Empty when the scan fails.
+  try:
+    for comp in scanInstalledComponents():
+      if comp.isHelpDelegate: continue
+      for c in comp.declaredCommands:
+        result.add (name: c, help: comp.description)
+  except CatchableError:
+    result = @[]
 
 # ---------------------------------------------------------------------------
 # Component binary execution: run `<binary> ct-describe-commands`.

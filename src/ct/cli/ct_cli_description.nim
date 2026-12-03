@@ -14,8 +14,17 @@
 ## working; the `help` subcommand is `shadowedByWord`.
 ## `complete =` names the completer clispec's engine offers a path
 ## parameter's values with (`cli/ct_completion.nim`); `ct completion <shell>`
-## and its `__complete` entry are the only parts with no confutils field
-## behind them.
+## and its `__complete` entry, and `--ui` / `--headless` below, are the only
+## parts with no confutils field behind them.
+##
+## `--ui` and `--headless` are declared on the four commands that present a
+## session (`replay`, `run`, `edit`, `review`; `ui_selection.UiSelectingCommands`)
+## so that help lists them and completion offers them, `--ui`'s values being
+## `ui_selection.AcceptedUiValues`.  The parser never sees them: the `--ui`
+## prologue in `codetracer.nim` (`ui_selection.scanUiArgs`) takes both out of
+## the line before the description is consulted, decides them, and refuses
+## them on any other command.  They have no `env` twin here: `CODETRACER_UI`
+## is the prologue's, read before the parse.
 ##
 ## The header keeps the parsing of nim-confutils' `codetracer` branch
 ## (172981d), which ct keeps (CS-M10's decision of 2026-11-16, option (a)):
@@ -48,6 +57,8 @@ cliConfiguration(CtCli, "ct", exported = true):
   subcmd "noCommand", visibility = hidden:
     discard
   subcmd "replay":
+    flag replayUi is Option[string], perSource = [cli = "ui"], values = ["electron", "gui", "gpui", "tui", "webui", "zgui"], help = "Front-end to present the session in " & "(also CODETRACER_UI)"
+    boolFlag replayHeadless is bool, perSource = [cli = "headless"], default = false, help = "With --ui=tui: render one settled " & "screen in the terminal and exit"
     flag replayRecordingId is Option[string], perSource = [cli = "id"], help = "a recording id (UUIDv7) — accepts 8+ char short prefix", env = ["ID"]
     flag replayTraceFolder is Option[string], complete = cliCompleteFiles, perSource = [cli = "trace-folder"], short = 't', alias = "--t", help = "the trace output folder " & "or a multitrace archive", env = ["TRACE_FOLDER"]
     pos lastTraceMatchingPattern is Option[string], required = false, help = "a string matching the " & "name of the traced program", env = ["LASTTRACEMATCHINGPATTERN"]
@@ -56,6 +67,8 @@ cliConfiguration(CtCli, "ct", exported = true):
     flag replayOsSimulation is Option[string], perSource = [cli = "os-simulation"], help = "Replay mode for a native recording: 'weak-userspace', " & "'strong-userspace' or 'strong-kernel' " & "(env CT_OS_SIMULATION; the flag wins). " & "Unset: the replay backend's default", env = ["OS_SIMULATION"]
     flag replayFollowRequestSpans is Option[string], perSource = [cli = "follow-request-spans"], help = "Follow requests in a growing container: '1' or '0' " & "(env CT_FOLLOW_REQUEST_SPANS; the flag wins). Default off", env = ["FOLLOW_REQUEST_SPANS"]
   subcmd "run":
+    flag runUi is Option[string], perSource = [cli = "ui"], values = ["electron", "gui", "gpui", "tui", "webui", "zgui"], help = "Front-end to present the session in " & "(also CODETRACER_UI)"
+    boolFlag runHeadless is bool, perSource = [cli = "headless"], default = false, help = "With --ui=tui: render one settled " & "screen in the terminal and exit"
     pos runTracePathOrId is string, complete = ctCompleteRecordable, help = "If not a valid trace ID, " & "interpreted as a path to a " & "trace, if not a valid path, " & "interpreted as a program " & "to run", env = ["RUNTRACEPATHORID"]
     pos runArgs is seq[string], rest = true, required = false, help = "Arguments to forward " & "to trace run command", env = ["RUNARGS"]
   subcmd "remote":
@@ -208,8 +221,12 @@ cliConfiguration(CtCli, "ct", exported = true):
   subcmd "index-diff":
     pos indexDiffTracePath is string, complete = cliCompleteFiles, help = "Path to a trace with " & "diffs: for now indexing " & "only a single trace", env = ["INDEXDIFFTRACEPATH"]
   subcmd "edit":
+    flag editUi is Option[string], perSource = [cli = "ui"], values = ["electron", "gui", "gpui", "tui", "webui", "zgui"], help = "Front-end to present the session in " & "(also CODETRACER_UI)"
+    boolFlag editHeadless is bool, perSource = [cli = "headless"], default = false, help = "With --ui=tui: render one settled " & "screen in the terminal and exit"
     pos editPath is string, complete = cliCompleteFiles, help = "Path to a directory or " & "file to open for editing", env = ["EDITPATH"]
   subcmd "review":
+    flag reviewUi is Option[string], perSource = [cli = "ui"], values = ["electron", "gui", "gpui", "tui", "webui", "zgui"], help = "Front-end to present the session in " & "(also CODETRACER_UI)"
+    boolFlag reviewHeadless is bool, perSource = [cli = "headless"], default = false, help = "With --ui=tui: render one settled " & "screen in the terminal and exit"
     pos reviewPath is string, complete = ctCompleteReviewDatasets, required = false, help = "Path to a review dataset: " & "a review.json file, or a " & "directory produced by " & "`ct review collect`", env = ["REVIEWPATH"]
   subcmd "list":
     flag listFormat is string, perSource = [cli = "format"], default = "text", help = "text or json", env = ["FORMAT"]

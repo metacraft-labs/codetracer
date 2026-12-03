@@ -25,6 +25,15 @@
 ##     `record ... --` line; `shell-session`; `agent`) are answered with exit
 ##     0 and nothing on stderr, and no file appears in the scratch `HOME` or
 ##     `CODETRACER_HOME`.
+##   * `--ui` and `--headless` are declared on the four commands that
+##     present a session (`UiSelectingCommands`), so they are offered there
+##     and nowhere else, `--ui`'s values being `AcceptedUiValues` in order;
+##     the `--ui` prologue still takes them out of a line to run.
+##   * While the first word is completed, the commands other installed
+##     components run are offered too, read from their capabilities files
+##     under `CODETRACER_COMPONENTS_ROOT` (the launcher sends a line whose
+##     command word is one of them to that component); ct's own commands
+##     keep their descriptions, and nothing is added past the first word.
 ##   * The completion `ct` had before clispec's is gone: `ct-complete` and
 ##     `ct-completions` are not commands (a usage error, nothing on stdout),
 ##     and `COMP_LINE` / `COMP_POINT` (confutils' `complete -C` protocol) are
@@ -69,6 +78,7 @@ import std/[base64, os, osproc, posix, sequtils, streams, strtabs, strutils,
             times, unittest]
 import confutils/clispec_config
 import ../../ct/cli/ct_completion
+import ../../ct/ui_selection
 import ./shell_pty
 
 const
@@ -329,6 +339,90 @@ suite "ct __complete is clispec's engine over ct's description":
     check unknown.code == 0
     check unknown.output == ""
 
+suite "--ui and --headless are completed where they are accepted":
+  test "the four commands that present a session offer both":
+    let s = newScratch("ui")
+    for command in UiSelectingCommands:
+      let flags = values(runCt(s, ["__complete", "zsh", command, "--"]).output)
+      checkpoint command & ": " & $flags
+      check "--ui" in flags
+      check "--headless" in flags
+      # The closed value set is the prologue's own, in its order.
+      check values(runCt(s, ["__complete", "zsh", command, "--ui",
+          ""]).output) == @AcceptedUiValues
+      check values(runCt(s, ["__complete", "zsh", command,
+          "--ui=t"]).output) == @["--ui=tui"]
+    let b = runCt(s, ["__complete", "bash", BashWordBreaks,
+                      "ct replay --headl"])
+    check b.output.splitLines.filterIt(it.len > 0) == @["--headless"]
+
+  test "commands that refuse them do not offer them":
+    let s = newScratch("noui")
+    for command in ["record", "list", "host", "upload"]:
+      let flags = values(runCt(s, ["__complete", "zsh", command, "--"]).output)
+      checkpoint command & ": " & $flags
+      check "--ui" notin flags
+      check "--headless" notin flags
+    let root = values(runCt(s, ["__complete", "zsh", "--"]).output)
+    check "--ui" notin root
+    check "--headless" notin root
+
+  test "the prologue still takes them out before the parse":
+    # Help lists them now, and a line that carries them still reaches the
+    # prologue's decision rather than the parser: `--headless` with the
+    # desktop front-end is the prologue's usage error (exit 2), not an
+    # accepted parse.
+    let s = newScratch("prologue")
+    let r = runCt(s, ["replay", "--ui=electron", "--headless", "x"])
+    checkpoint r.errors
+    check r.code == 2
+    check "contradict" in r.errors
+
+suite "the first word offers the commands of other installed components":
+  proc component(root, name, caps: string) =
+    createDir(root / (name & "@1.0.0") / "bin")
+    writeFile(root / (name & "@1.0.0") / "capabilities", caps)
+    writeFile(root / (name & "@1.0.0") / "bin" / "mock", "")
+
+  test "read from their capabilities files, in each shell's form":
+    let s = newScratch("others")
+    let root = s / "components"
+    component(root, "codetracer-backend",
+      "bin mock\ndescription A backend with a shell\nshell\nrecord .c\n")
+    component(root, "codetracer-desktop",
+      "bin mock\nhelp-delegate\nreplay\nfrobnicate-desktop\n")
+    let env = [("CODETRACER_COMPONENTS_ROOT", root)]
+    let z = runCt(s, ["__complete", "zsh", "sh"], extraEnv = env)
+    checkpoint z.output
+    check z.code == 0
+    check z.errors == ""
+    check z.output == "shell\tA backend with a shell\n"
+    check "shell" in values(runCt(s, ["__complete", "fish", ""],
+                                  extraEnv = env).output)
+    let b = runCt(s, ["__complete", "bash", BashWordBreaks, "ct sh"],
+                  extraEnv = env)
+    check b.output == "shell\n"
+    let p = runCt(s, ["__complete", "powershell", ":" & encode("sh")],
+                  extraEnv = env)
+    check values(p.output) == @["shell"]
+    # A command ct has itself keeps ct's own description; one the help
+    # delegate's capabilities name but its description lacks is not
+    # offered (the delegate is the running binary, whose description is
+    # the truth).
+    let rec = runCt(s, ["__complete", "zsh", "rec"], extraEnv = env)
+    check values(rec.output) == @["record", "record-test"]
+    check "frobnicate-desktop" notin
+      values(runCt(s, ["__complete", "zsh", "fr"], extraEnv = env).output)
+    # Past the first word nothing is added: the launcher sends a line whose
+    # command word is `shell` to the backend.
+    check runCt(s, ["__complete", "zsh", "shell", ""],
+                extraEnv = env).output == ""
+    # With no component installed the answer is ct's alone (control).
+    check values(runCt(s, ["__complete", "zsh", "sh"]).output) ==
+      newSeq[string]()
+
+# ---------------------------------------------------------------------------
+# Real shells on a pseudo-terminal (driven by `shell_pty.nim`).
 # ---------------------------------------------------------------------------
 # Real shells on a pseudo-terminal (driven by `shell_pty.nim`).
 # ---------------------------------------------------------------------------
@@ -395,6 +489,7 @@ const ShellCases = [
   ("ct compl", "ct completion"),
   ("ct completion po", "ct completion powershell"),
   ("ct record --output-f", "ct record --output-folder"),
+  ("ct replay --headl", "ct replay --headless"),
   # `record`'s completer offers the recordable file...
   ("ct record pr", "ct record prog.py"),
   # ...and not the text file, and the shell does not fall back to its own
