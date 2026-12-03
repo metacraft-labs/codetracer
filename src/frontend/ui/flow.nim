@@ -4267,7 +4267,7 @@ proc createFlowViewZone(self: FlowComponent, position: int, heightInPx: float,
 
   let viewZone = js{
         afterLineNumber: position,
-        heightInPx: heightInPx + (if isLoop: 8.0 else: 4.0),
+        heightInPx: heightInPx + 3,
         domNode: zoneDom
       }
 

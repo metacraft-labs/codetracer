@@ -1247,7 +1247,13 @@ proc renderAddFilesButton[R](r: R; vm: AgentActivityVM;
           proc() = vm.addContextDropdownOpen.val = false))
   panel
 
-const AvailableAgentModels = ["Codex GPT5"]
+const AvailableAgentModels* = [
+  "Codex 6.2",
+  "Codex 5.4",
+  "Claude Opus 4.6",
+  "Claude Sonnet 4.6",
+  "Gemini 3.1 Pro",
+]
 
 proc renderModelOption[R](r: R; vm: AgentActivityVM; model: string): auto =
   let name = model

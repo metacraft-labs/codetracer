@@ -123,7 +123,8 @@
   box-sizing: border-box
   border-top: 0.0625rem solid colors-ui-border-secondary
   border-bottom: 0.0625rem solid colors-ui-border-secondary
-  border-left: 0.1875rem solid colors-ui-border-action
+  border-left: 0
+  box-shadow: inset 0.1875rem 0 0 colors-ui-border-action
   if IS_EXTENSION
     max-width: calc(100% - 0.9375rem)
 
@@ -149,7 +150,7 @@
 
     // Tracepoint code editor mimics regular code (regular typography and full
     // syntax highlighting) while using a distinct tinted editor surface and
-    // tinted gutter so it reads immediately as an injected tracepoint snippet.
+    // tinted gutter ending cleanly at the main editor's vertical separator.
     .ct-shared-editor
       background-color: by-mode(#1e232b, #f0f4fa) !important
 
@@ -158,10 +159,10 @@
         background-color: by-mode(#1e232b, #f0f4fa) !important
 
       .margin
-        background-color: by-mode(#171b22, #e5ecf6) !important
+        background: linear-gradient(to right, by-mode(#171b22, #e5ecf6) 0, by-mode(#171b22, #e5ecf6) var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)) !important
 
       .margin .ct-gutter-separator
-        background: by-mode(rgba(99, 102, 241, 0.30), rgba(79, 70, 229, 0.24)) !important
+        background: by-mode(rgba(99, 102, 241, 0.35), rgba(79, 70, 229, 0.28)) !important
 
   .editor-traces
     display: flex

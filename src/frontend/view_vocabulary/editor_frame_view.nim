@@ -408,16 +408,16 @@ proc editorFrameStylesheet*(): string =
 .ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
 .ct-shared-editor .scrollbar.vertical .slider {
   position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
-  opacity: 0.20;
+  opacity: 0.10;
   transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
 .ct-shared-editor[data-ct-scrollbar-visibility="hover"] .scrollbar.vertical .slider {
   opacity: 0; }
 .ct-shared-editor:hover .scrollbar.vertical .slider,
 .ct-shared-editor .scrollbar.vertical:hover .slider {
-  right: 2px; width: 6px; opacity: 0.48; }
+  right: 2px; width: 6px; opacity: 0.22; }
 .ct-shared-editor .scrollbar.vertical.dragging .slider,
 .ct-shared-editor .scrollbar.vertical .slider:active {
-  right: 2px; width: 6px; opacity: 0.68; }
+  right: 2px; width: 6px; opacity: 0.38; }
 .ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.vertical { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }

@@ -460,7 +460,7 @@ proc projectConversation*(moment: string): AgentConversation =
   case moment
   of "needs-input":
     AgentConversation(sessionId: DrainedTestSession, branch: "test/drained-field",
-      model: "Codex GPT5", messages: @[
+      model: "Codex 6.2", messages: @[
         userTurn("u1", "Add a test with an asteroid field heavy enough to drain the " &
           "shield, so the clamp has something to fail on.", 0.0),
         agentTurn("a1", "Wrote `drained_field_fails` with masses [2000, 3000, 6000, " &

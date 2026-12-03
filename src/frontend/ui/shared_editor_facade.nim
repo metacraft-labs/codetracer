@@ -322,6 +322,9 @@ proc layoutInfoJs(ed: SharedEditor): JsObject =
   result["decorationsLeft"] = max(0, ed.gutterPx - 26)
   result["decorationsWidth"] = 26
   result["contentLeft"] = ed.contentLeftPx
+  result["gutterPx"] = ed.gutterPx
+  result["separatorLeftPx"] = ed.gutterSeparatorLeftPx
+  result["charWidth"] = ed.charWidth
   # Monaco's diff editors report the content as reaching the editor's right
   # edge (measured on the review's inline diff: width 426, contentLeft 37,
   # contentWidth 389); its source editors leave the scrollbar out.

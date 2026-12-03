@@ -2459,16 +2459,15 @@ proc onInit*(
   data.homedir = response.home
   data.config = response.config
   bootstrapCollabJoinFromLocation()
+  let preserveLiveLayout =
+    response.bypass and not data.ui.layout.isNil and
+    data.lastRestartKind in {RestartSubsystem, RestartRerecord}
   if response.bypass:
-    # if subsystem: DON'T reset the layout:
-    #   keep it, and expect that the event log/other global panels
-    #   are ok with the same info, as we use the same trace
-    #   and more local panels like state/calltrace would be updated
-    #   from the next complete move after resstart: probably entrypoint
-    #
-    #   the goal is for the interface to not change drastically and for this restart
-    #   to be not very visible/jarring
-    if data.lastRestartKind != RestartSubsystem:
+    # Keep the live GoldenLayout & open editors intact across subsystem
+    # restarts and Ctrl+R re-recordings so the center editor never unmounts or
+    # flashes missing while the new trace loads (nor drops editModeHiddenPanels
+    # / layoutBeforeAuxiliaryClose or resets the status bar to blank).
+    if not preserveLiveLayout:
       renderer.resetLayoutState(data)
 
   # THE EDITOR'S DECLARED SHARE, read before GoldenLayout renormalises the
@@ -2478,9 +2477,10 @@ proc onInit*(
   # 1920 px where the debug-mode default declares 20 / 25 / 55 — the shares
   # the terminal and the native window open with. A saved layout that already
   # fills its row reads 0 and is left alone.
-  data.ui.editorAreaPercent =
-    max(0, unclaimedTopLevelPercent(response.layout))
-  data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
+  if not preserveLiveLayout:
+    data.ui.editorAreaPercent =
+      max(0, unclaimedTopLevelPercent(response.layout))
+    data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
   data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
   data.services.flow.enabledFlow = response.config.flow.enabled
 
@@ -2490,7 +2490,8 @@ proc onInit*(
 
   # SILENT_LOG = not data.config.debug
 
-  data.createUIComponents()
+  if not preserveLiveLayout:
+    data.createUIComponents()
 
   loadTheme(data.config.theme)
 
@@ -3688,7 +3689,14 @@ proc onTraceLoaded(
     response.trace.outputFolder)
   data.trace = response.trace
   requestSessionTabsRender(data)
+  let wasRerecord = data.lastRestartKind == RestartRerecord
+  if wasRerecord:
+    for _, editor in data.ui.editors:
+      if not editor.isNil and not editor.flow.isNil:
+        editor.flow.clear()
   data.setEditorsReadOnlyState(true)
+  if wasRerecord:
+    data.lastRestartKind = NoRestart
   data.services.debugger.functions = response.functions
   data.services.editor.tags = response.tags
   data.save = response.save

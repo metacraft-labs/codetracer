@@ -1827,6 +1827,39 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
         proc(message: string) =
           discard)
 
+    # IMMEDIATE IN-WINDOW CURRENT-ROW SYNC: when the debugger moves (e.g.
+    # clicking an event row or stepping), update `currentIndex` synchronously
+    # from the held window when the window already spans the current tick so
+    # `.event-selected` moves immediately on the same frame as `.past`/`.active`/
+    # `.future` instead of lagging behind on the previous row during the async
+    # `ct/event-load` round-trip. Also drop any stale click selection when the
+    # debugger moves away from the previously clicked row.
+    var prevSyncTicks = store.debugger.val.rrTicks
+    createEffect proc() =
+      let now = store.debugger.val.rrTicks
+      if now == prevSyncTicks:
+        return
+      prevSyncTicks = now
+      untrack proc() =
+        let rows = store.eventLog.rows.val
+        let start = store.eventLog.loadedStart.val
+        if rows.len > 0 and sortColumn.val == 0 and sortAscending.val:
+          var bestIdx = -1
+          for i, r in rows:
+            if not r.noPosition and r.rrTicks <= now:
+              bestIdx = i
+          let firstOk = not rows[0].noPosition and rows[0].rrTicks <= now
+          let lastAfter = rows[^1].noPosition or rows[^1].rrTicks > now
+          if bestIdx >= 0 and (rows[bestIdx].rrTicks == now or (firstOk and lastAfter)):
+            store.eventLog.currentIndex.val = start + bestIdx
+          elif start == 0 and not firstOk and not rows[0].noPosition:
+            store.eventLog.currentIndex.val = -1
+        let sel = selectedRow.val
+        if sel.isSome:
+          let idx = sel.get
+          if idx < 0 or idx >= rows.len or rows[idx].rrTicks != now:
+            selectedRow.val = none(int)
+
     # A LIVE SESSION'S STOPS ARE EVENTS OF ITS LOG: each stop the debugger
     # makes in a live recording is a `debugger-stop` row, visible at once
     # (the recorded events of the live head arrive later, if at all). A

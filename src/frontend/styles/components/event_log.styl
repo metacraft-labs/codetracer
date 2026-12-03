@@ -691,9 +691,12 @@ label
     border-collapse: collapse
 
   .eventLog-row
+    &.past
+      opacity: 1
 
-    &.event-selected, &.selected
-      background-color: colors-ui-surface-primary-secondary-hover
+    &.active, &.event-selected, &.selected
+      background-color: colors-editor-surface-select
+      opacity: 1
 
     &.eventLog-expanded .eventLog-text
       max-height: 20ch
