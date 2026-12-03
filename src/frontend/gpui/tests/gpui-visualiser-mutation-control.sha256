@@ -2,7 +2,7 @@
 # subjects AND the suites the arms are graded by (§16c).
 # Refreshed with --record-control-hashes, gated by the needle
 # scan (§39a).
-01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d  src/frontend/gpui/app/leaves.nim
-b75aacb92d8354abde86ff9da15afd7504868a9b845f924377c92b81849061bf  src/frontend/gpui/main.nim
+5420b26912bf7423f04a1623574a7d5ac30efd3eea16fb3acc184c3aa4558451  src/frontend/gpui/app/leaves.nim
+e2eec7c88e56126bf34edf7865ec3001e76b702b7a452365030f475450f1db0e  src/frontend/gpui/main.nim
 a8585c47ba2ceac2209df15bb29bfaaca43b0aff20717f014cfa57efb761c5e0  src/frontend/host/project_definitions_host.nim
-c4f484c8b5088af599088b6a6a92bfcb7a88a6044cf2baadd6abe5428345d31b  src/frontend/gpui/tests/test_gpui_project_visualisers.nim
+23c060d288d9b532951fb6a8ee6801af466f5db483ad3b724a6fbb87b164799e  src/frontend/gpui/tests/test_gpui_project_visualisers.nim
