@@ -1507,15 +1507,18 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
       - name: "Upload public key"
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
@@ -1835,15 +1838,18 @@ jobs:
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
 
       # ``CT_EMULATOR_EXTRA_NIM_PATHS`` injects codetracer's pinned nim-stew /
       # nim-result submodules so build_native_api.sh's ``--path:`` flags resolve
@@ -1922,15 +1928,18 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
 
       - name: Build CodeTracer.app via reprobuild
         # Toolchain-free reprobuild macOS build of the *app bundle*: starts
@@ -2236,15 +2245,18 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: "Import GPG key for signing"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
 
       - name: Download installer artifact
         uses: actions/download-artifact@v4
@@ -4416,15 +4428,18 @@ jobs:
           attic-token: ${{ secrets.ATTIC_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
       - name: Create resource tarball
         run: |
           nix develop .#devShells.x86_64-linux.default --command bash -c "tar cfJ resources.tar.xz resources/"
