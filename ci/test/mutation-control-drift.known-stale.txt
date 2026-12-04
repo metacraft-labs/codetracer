@@ -608,9 +608,10 @@ src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmo
 # to src/frontend/host/ (build_session to src/frontend/headless_app/); only import paths and
 # path strings changed. Each control file names the moved subjects at their new paths with the
 # digests it recorded, so every harness below owes a re-grade for the moved bytes.
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/host/edit_host.nim	c753c826064116ed10ef53239a2975dc799add1f8ea96e2a5de195e43a8e8db3	115f47fe8dffa0f4449c7f10c4e2773c1219d52169ec25283093e257e38552cf
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat47_call_trace.nim	995feb0723f17fff3bb46444d65831254abc0bc4872c55f21efa284749b914e9	c95ca1127110787ca298ee830d90b1c81c45636e47d3bda13e4fd025b803d72a
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/host/native_host.nim	df3d2de7332f2ece3801f93c9e8ada6d4bc49eaf8aaa3bed50b860827fb97561	61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/host/native_host.nim	98285e6ce60c1fcf909c121beae19e8c6010d1ca84e2e42e8b169e0d0c111ea9	61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/host/native_host.nim	df3d2de7332f2ece3801f93c9e8ada6d4bc49eaf8aaa3bed50b860827fb97561	dad25aaa6424cdf31eb5d9d30dc4bbfe2fa7b8bdfe06fc4d10c8d4da0760b3b5
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/host/native_host.nim	98285e6ce60c1fcf909c121beae19e8c6010d1ca84e2e42e8b169e0d0c111ea9	dad25aaa6424cdf31eb5d9d30dc4bbfe2fa7b8bdfe06fc4d10c8d4da0760b3b5
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/host/session_driver.nim	d1d1ea4982f1ce14ffb231be1d5f77c9b63efc267cd141c4a07b63eb0f77c456	c129190d3ffe0295af4d132ccd040731ecc446aba7e488e4fadb12250c7fbb35
 src/frontend/tui/tests/plat55-problems-mutation-control.sha256	src/frontend/viewmodel/viewmodels/build_diagnostics.nim	e476eb410d61905d23bdb2aea4a25553d88e595b9969725628c69b81dfa56eca	f3572271dc8d2f31933a39ace99fe45a5649980d2566a9808762df10a81553b0
 src/frontend/tui/tests/plat55-problems-mutation-control.sha256	src/frontend/host/build_problems.nim	f07d44b9221f998dd8a7e8adaa6ba9684368e9a949b86ab19a5a79eca8bd5cbe	d556e85c7accd842b14605fd3b4529ea62926b1ea07a63179a6bca1cd8ac424e
@@ -625,8 +626,8 @@ src/frontend/tui/tests/plat56-build-output-mutation-control.sha256	src/frontend/
 src/frontend/tui/tests/plat56-build-output-mutation-control.sha256	src/frontend/tui/tests/test_plat56_build_output.nim	26515a3980618cced57116b0f12faf2a354ffbb80d22da2553bd2f32951db8e4	e57385e586e6a07bc50a3f9394c32ddefa4d290cdacc6b42a5c3b1bb8d150724
 src/frontend/tui/tests/plat56-build-output-mutation-control.sha256	src/frontend/tui/tests/test_build_runner_process.nim	0d8f03dc2a13a6f18d90d8f775368c6357002976984727902c55031fa06f8717	808e8960d2184124b7e9a3073310f56084f36a0d05ef47ac4ebec3331038784d
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/host/find_in_files.nim	7d78c16a901b281665310d163a9c30a4f2aba0385ae3cbf7a431f192ef93191d	574e842b0279e8132579ce2d1858cc9f3a0db260cc10fa1f54d88da4324cbb45
-src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/host/native_host.nim	98285e6ce60c1fcf909c121beae19e8c6010d1ca84e2e42e8b169e0d0c111ea9	61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b
-src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	src/frontend/host/native_host.nim	43a617a67ff08d2dd5b8ffa45869f3eb3930905f653876f387161e982783cbe7	61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b
+src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/host/native_host.nim	98285e6ce60c1fcf909c121beae19e8c6010d1ca84e2e42e8b169e0d0c111ea9	dad25aaa6424cdf31eb5d9d30dc4bbfe2fa7b8bdfe06fc4d10c8d4da0760b3b5
+src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	src/frontend/host/native_host.nim	43a617a67ff08d2dd5b8ffa45869f3eb3930905f653876f387161e982783cbe7	dad25aaa6424cdf31eb5d9d30dc4bbfe2fa7b8bdfe06fc4d10c8d4da0760b3b5
 src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	src/frontend/tui/tests/test_container_version_refusal.nim	6abcb810ff120201b4fa2ab62e4836046fb260927f3387f220e9185fb80d6cfb	15d2e7313b48bfd8b08f7103aca6640bbfbf01d78bdc38a618a9e2b0f809b879
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/tui/tests/test_plat41_pane_coverage.nim	21d336e8f4878b87470d230e352fd546b101fa1438343c2826a33bf098083a2a	f4ce93cbe92300c8234cf7601d5fa15eb3ef35d6bbd83ebfc949c26affeb4f6a
 src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/tui/tests/test_plat62_constraints.nim	62c818636fa6b7711777903dce32c1625be2efb0bff2593d980436e272af7eac	767d4cf71ed4b864bf02fe1eafd228e3aa2e9288edbc84a7cb90d15d6ae22393
@@ -888,7 +889,7 @@ src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmo
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/views/top_bar.nim	52edab8c1f994db57a0a4a49f070d3601beb860a69e730542d592ef25fd63341	3ac860005a9014b9b162e81a30c4281b47518fba7e03208e9230c71e06a5b019
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/runtime.nim	53320025781afb2fe860cce22059b942cbec3679f513c1b66a06f6ac1fc61570	7aeadb7cdfdd20e3fd1d5e8fa0b46071a0c67812c48dd189408bfbd049d55be4
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/main.nim	634de7f0b7b8a822b4bc8b07b3c1106143ffeedf6dde1f2d77e2e24d7607d507	89efdea164a470cbe3d116eebe294684bd0fb2638f882868f2432a5dc42c8747
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/ui/menu.nim	a21de826c432989a02a66677c4652ab2e46b9691b8c91426e6fd266ac68fda6a	1749c79f3a64003ceb60dd96eda4ddc63dcf61cf87c163eb02ca403ff5b7a84f
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/ui/menu.nim	a21de826c432989a02a66677c4652ab2e46b9691b8c91426e6fd266ac68fda6a	d59409d694246a873ace51793bc145f53d926ff984ff6dccfd6d88d184ee9bce
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/keymap/client_actions.nim	c31e4bd6e2d149ec2875193e7ba1f75d1a5421ecaa4e77d52d79664e506f0d9d	131eeafdc86294c33872f340a65b12d415bb5ffc40a7a2a532b145b0949df4b1
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/app/views/top_bar.nim	52edab8c1f994db57a0a4a49f070d3601beb860a69e730542d592ef25fd63341	3ac860005a9014b9b162e81a30c4281b47518fba7e03208e9230c71e06a5b019
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/app/runtime.nim	a8f6c18817375c1435f4e1aabef5026a12730813e635a3ee159f497cd5a30c5d	7aeadb7cdfdd20e3fd1d5e8fa0b46071a0c67812c48dd189408bfbd049d55be4
@@ -966,8 +967,8 @@ src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src
 # (ci/lib/test-lane-files.sh) moved; lines for already-stale entries above were
 # updated in place. These re-grades are owed.
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/layout_memory.nim	05c496653e1d4d88e2fceae9378ced06983d6989cf3a0851cb37c3c9eccb1d78	e55808c686ddebc7e5a316a38597452d8b19d8df27f1fdcfc07fbe216f0ac4ee
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	2228ad656186769eb7c6e94e838df18ac5f8fee9a5667ed68d7292698da7f643
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	2228ad656186769eb7c6e94e838df18ac5f8fee9a5667ed68d7292698da7f643
 
 # 2026-12-01, find and replace in the shared find session: FindVM's replace,
 # history, defaults and bounded scan (find_vm.nim, find_match.nim) and the
@@ -998,7 +999,9 @@ ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/viewmodel/tes
 src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab	f4d943533397912ab7bda15ea247d311730d14056aecbf32da5f8f4e4a7bbcaf
 src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/viewmodel/editor/wrap.nim	7e84464374ddef654d1f587a84a869b9c53362cab1c3711f5b6cedcfe4cef883	7573a2f30088ec876eb41bea58654ca79897fe24bbf67a3003b7155bc12121b5
 src/frontend/tui/tests/plat43-selector-mutation-control.sha256	src/frontend/viewmodel/editing_core.nim	91baf8e2220b778e7910ec7d00d1cea8c145efa30ab102da74547d2e85bb1805	6ff39fbd1c990b974bad096017175fe2fdb3bb06fd1eb8c762968c358e64e966
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	5f2ba6976d3a263e94c58e98092e4ff9289f91f0c0b0e6027511e6caa2326fdd	83c5544cc79f367335b007d090bac84f67fdba5e613df1fce68e96a36bc7e85a
+# The justfile also moved for the RunQuota test prefix (rqt) of test-rust, 2026-12-02; nothing
+# in the WebAssembly profile this control grades (its arm J1 needle is unchanged).
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	5f2ba6976d3a263e94c58e98092e4ff9289f91f0c0b0e6027511e6caa2326fdd	1cd2a04832b899eb3e99db9dcd1555c72864542df71c52b0cc3588b6a5974e5c
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/text_store.nim	2a287e82856c2c58331c82c266c64cd2b2c2cf4992dca9d5c9bd7514b300a802	74ceceb69bf96d74619d278c1925f40fae953a50b3915fbb83382a4324670434
 src/frontend/viewmodel/tests/unit/plat25-change-algebra-mutation-control.sha256	src/frontend/viewmodel/editor/change_set.nim	225611dda0aabb3e823b236f44b6420f4e4adb664c67b25b7e04e31e0506dba8	bbc13079f68a07b0dbd1473d690993f113b655ec62baa8ca6311f47aa0802c6f
 src/frontend/viewmodel/tests/unit/plat26-selection-mutation-control.sha256	src/frontend/viewmodel/editor/selection_ops.nim	5c160910ee875dd1f7a88f3f5345efb5a3ec8b0a0f9ebc70a280df3d66a47d41	c56fc4689ee4bdcfa9aadf45e1ec046ad743533b185f166e1f7ae03ca50babe5
@@ -1022,10 +1025,8 @@ src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmo
 
 # 2026-12-02 (the welcome screen's loading overlay moves into its ViewModel): ui_js.nim changed
 # again after these two harnesses were re-graded; they owe a re-grade for those bytes.
-src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/ui_js.nim	df4b11a8a1625562da49c7cbce2d9338590ecca383cfe32260dbeda39ffaed2e	1bf7917972c240cd7a2cb507136dcf1c4985c8c1424ee921209df586e31221e5
-src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/ui_js.nim	df4b11a8a1625562da49c7cbce2d9338590ecca383cfe32260dbeda39ffaed2e	1bf7917972c240cd7a2cb507136dcf1c4985c8c1424ee921209df586e31221e5
-src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui_js.nim	e2572c029663a08ee4c763a530e6603c11a236bbb9bf1612fcceceb17ab93f4a	1bf7917972c240cd7a2cb507136dcf1c4985c8c1424ee921209df586e31221e5
-src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/ui_js.nim	e2572c029663a08ee4c763a530e6603c11a236bbb9bf1612fcceceb17ab93f4a	1bf7917972c240cd7a2cb507136dcf1c4985c8c1424ee921209df586e31221e5
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui_js.nim	e2572c029663a08ee4c763a530e6603c11a236bbb9bf1612fcceceb17ab93f4a	f6d5a95c037872afcd6e3fdd0cc6bcc58d4050c68258e164dee8630105d4d0dd
+src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/ui_js.nim	e2572c029663a08ee4c763a530e6603c11a236bbb9bf1612fcceceb17ab93f4a	f6d5a95c037872afcd6e3fdd0cc6bcc58d4050c68258e164dee8630105d4d0dd
 
 src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/ui/verification.nim	c5b53839ba9ff5ee3cc49bee69cf6aa428db5e73b0e876d29be1888ca26f2ae1	df528897584be4cd8c02269d52958eeda0f0258ea1a9a4237053a58d7c29fe91
 
@@ -1116,3 +1117,25 @@ src/frontend/viewmodel/tests/unit/plat4-layout-mutation-control.sha256	src/front
 # Retiring ct's hand-written shell completion (`ct-complete`, `ct-completions`, the COMP_LINE answer): shell_session_command.nim's header comment named `ct-complete` as a dispatch that no longer exists, and now names `ct review collect`. plat61-shell owes a re-grade for those bytes.
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/ct/shell_session_command.nim	cdf1e9a49654af4f1878b2f39ac4f4eaaeb92d3c7d81702faf53c82624107fa9	8c12880835a1e12b94fffd3bf3a6cdbdfdf5fcdd9fd32743c619d42b93bf2db2
 # The codetracer package installs ct's shell completion (just test-nix-installed-ct-completes): the justfile gained a recipe, so plat17-wasm's justfile line above records those bytes too.
+src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/ui_js.nim	df4b11a8a1625562da49c7cbce2d9338590ecca383cfe32260dbeda39ffaed2e	f6d5a95c037872afcd6e3fdd0cc6bcc58d4050c68258e164dee8630105d4d0dd
+src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/ui_js.nim	df4b11a8a1625562da49c7cbce2d9338590ecca383cfe32260dbeda39ffaed2e	f6d5a95c037872afcd6e3fdd0cc6bcc58d4050c68258e164dee8630105d4d0dd
+
+# 2026-12-02, GitHub #892 (Pxor-Bugs M110): the native replay file tree lists a
+# payload-less recording's source folders from the disk (native_host
+# .recordingFileTree), and the live walk moved from edit_host to
+# host/project_listing.nim so both can call it. plat40, plat41 and plat36 owe a
+# re-grade for those bytes only.
+src/frontend/tui/tests/plat40-producer-mutation-control.sha256	src/frontend/host/native_host.nim	61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b	dad25aaa6424cdf31eb5d9d30dc4bbfe2fa7b8bdfe06fc4d10c8d4da0760b3b5
+src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/host/native_host.nim	61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b	dad25aaa6424cdf31eb5d9d30dc4bbfe2fa7b8bdfe06fc4d10c8d4da0760b3b5
+# 2026-12-02, #892 second review: the root derivation that a payload-less
+# recording's untrusted metadata feeds (trace_source_paths.sourceFolderRootsOf
+# and outermostSourceRoots) is linear instead of quadratic. plat41 owes a
+# re-grade for these bytes; its needle scan is clean (8 arms, X6 included).
+src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/common/trace_source_paths.nim	ab9468597d0a869eca1fb548135bc9d7a83a49a7e7cbc3c5a4c97719084ef341	4062d6d95cb12ed4337b53a023d774cdf9d2835abe5ac9ab750299f895cc6d57
+src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/host/edit_host.nim	c753c826064116ed10ef53239a2975dc799add1f8ea96e2a5de195e43a8e8db3	115f47fe8dffa0f4449c7f10c4e2773c1219d52169ec25283093e257e38552cf
+# 2026-12-02, GitHub #884 (Pxor-Bugs M105): the launch welcome screen builds the
+# navigation menu (ui_js.nim, ui/menu.nim) and its caption model test joined the
+# renderer-dom lane (ci/lib/test-lane-files.sh). The lines above for those
+# subjects were moved to the new bytes; plat34-front-end owes a re-grade for the
+# lane file. The needle scans of all eight harnesses are clean.
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8	2228ad656186769eb7c6e94e838df18ac5f8fee9a5667ed68d7292698da7f643

@@ -3195,6 +3195,8 @@ BS_ART="target/debug/codetracer-beam-recorder"
 BS_STAMP="${BS_WS}/codetracer/.tools/build-siblings-stamps/${BS_SIB}.stamp"
 mkdir -p "${BS_WS}/codetracer/scripts" "${BS_BIN}"
 cp "${BUILD_SIBLINGS}" "${BS_WS}/codetracer/scripts/"
+# build-siblings.sh runs each build through the RunQuota bridge beside it.
+cp "${SUITE_ROOT}/scripts/runquota-bridge.sh" "${BS_WS}/codetracer/scripts/"
 
 # The stub bodies are written verbatim; the expansions in them are the stubs'.
 # shellcheck disable=SC2016
@@ -3232,7 +3234,9 @@ run_build_siblings() {
 
 run_build_siblings >/dev/null
 assert_file_exists "${BS_STAMP}" "a sibling built by build-siblings.sh is stamped"
-assert_contains "$(run_build_siblings)" "already built" \
+# The row's own detail, not the summary's "N already built" count, which is
+# printed (as 0) by every run.
+assert_contains "$(run_build_siblings)" "already built (${BS_ART}; build stamp matches)" \
 	"...and is reused while nothing it was built from has changed"
 
 # THE DEFECT. Only the dependency moves; the recorder's HEAD, tree and

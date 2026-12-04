@@ -71,6 +71,7 @@ trap 'rm -rf "$SCRATCH"' EXIT
 WS="$SCRATCH/ws"
 mkdir -p "$WS/codetracer/scripts" "$SCRATCH/bin"
 cp "$SCRIPT" "$WS/codetracer/scripts/build-siblings.sh"
+cp "$REPO_ROOT/scripts/runquota-bridge.sh" "$WS/codetracer/scripts/runquota-bridge.sh"
 
 cat >"$SCRATCH/bin/repro" <<'EOF'
 #!/usr/bin/env bash

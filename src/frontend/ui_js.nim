@@ -4645,12 +4645,21 @@ proc onWelcomeScreen(
     discard data.makeWelcomeScreenComponent()
   data.ui.welcomeScreen.syncLegacyWelcomeScreenIntoVM()
 
-  # `onInit` and `onNoTrace` call `createUIComponents()` before `tryInitLayout`,
-  # which creates `data.ui.menu`. Without it `ensureSharedRenderers` skips the
-  # menu render (`if not data.ui.menu.isNil`), so the window control buttons
-  # never appear while the welcome screen is the only view (issue #884).
-  if data.ui.menu.isNil:
-    discard data.makeMenuComponent()
+  # THE CAPTION BAR'S MODEL, before the first layout (issue #884). `onInit`
+  # and `onNoTrace` make the menu component in `createUIComponents()`, and
+  # every other entry sets the navigation menu's model (`onTraceLoaded`,
+  # `onNoTrace`, `onStartShellUi`); this route did neither. Without the
+  # component `ensureSharedRenderers` skips the menu shell
+  # (`if not data.ui.menu.isNil`), so no window buttons were drawn; without
+  # `menuNode` the shell shows no navigation menu (`ui/menu.buildMenuShellModel`,
+  # `showNavigation`). See `session_switch.ensureLaunchCaptionModel` and
+  # `GUI/Welcome-And-Sessions/Welcome-Screen.md` § "The caption bar over a
+  # welcome screen". On macOS building the program menu also hands it to the
+  # OS menu bar (`webTechMenu` -> `registerMenu`).
+  data.ensureLaunchCaptionModel(data.webTechMenu(cstring"CodeTracer"))
+  # As every other writer of `menuNode` does; a no-op while the palette is
+  # not made yet.
+  data.refreshCommandPaletteMenuIndex()
 
   data.ui.initEventReceived = true
   data.tryInitLayout()
