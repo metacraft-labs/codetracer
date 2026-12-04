@@ -1631,4 +1631,169 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       host.dispose()
       done()
 
+suite "the publisher encodes only what a receiver will get":
+  # A signal's value is encoded whole, and main's flow window in the Pascal
+  # sudoku solver is about 9 MB: encoded on every write it held the
+  # renderer's main thread for tens of seconds while nobody was listening
+  # (codetracer-pm issue 2026-11-26-pascal-sudoku-flow-of-main-makes-the-
+  # renderer-unresponsive). The publisher tracks a write and encodes at the
+  # flush, once per changed signal, and not at all without a receiver.
+
+  proc countingRead(counts: ref Table[string, int]; key: string;
+                    inner: proc(): JsonNode): proc(): JsonNode =
+    ## A proc of its own, not a closure built in a loop: Nim closures made
+    ## in a loop share its variables, and every wrapper would count (and
+    ## read) the last signal.
+    result = proc(): JsonNode =
+      counts[key] = counts.getOrDefault(key) + 1
+      inner()
+
+  proc countReads(pub: SyncPublisher): ref Table[string, int] =
+    ## Wrap every registered signal's `read` (the encoder) to count it.
+    let counts = new Table[string, int]
+    for i in 0 ..< pub.registry.signals.len:
+      pub.registry.signals[i].read = countingRead(counts,
+        pub.registry.signals[i].key, pub.registry.signals[i].read)
+    counts
+
+  proc total(counts: ref Table[string, int]): int =
+    for _, n in counts: result += n
+
+  test "with no receiver, a write encodes nothing and sends nothing":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = false)
+      let counts = pub.countReads()
+      session.moveTo(10, "main.nim", 3)
+      session.stateVM.selectPath("g")
+      for callback in queued: callback()
+      queued = @[]
+      ck counts.total == 0
+      ck sent.len == 0
+      ck pub.revision == 0
+      pub.dispose()
+      done()
+
+  test "with a receiver, a signal written three times is encoded once":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = true)
+      let counts = pub.countReads()
+      session.moveTo(10, "main.nim", 3)
+      session.moveTo(20, "main.nim", 4)
+      session.moveTo(30, "main.nim", 5)
+      ck counts.total == 0              # nothing is encoded when written
+      for callback in queued: callback()
+      queued = @[]
+      ck sent.len == 1
+      ck counts.getOrDefault("store.debugger") == 1
+      var line = -1
+      for e in sent[0]["batch"]:
+        if e["key"].getStr == "store.debugger":
+          line = e["value"]{"location"}{"line"}.getInt(-1)
+      ck line == 5                      # the last write is the one sent
+      pub.dispose()
+      done()
+
+  test "a mirror attaching after unsent changes gets them in its snapshot":
+    # Changes made while nobody follows the session are dropped, not held:
+    # the snapshot the mirror attaches with reads every signal as it is.
+    createRoot proc(done: proc()) =
+      let (primary, _) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("s1", primary)
+      primary.moveTo(10, "/src/main.nr", 3)
+      primary.stateVM.selectPath("x")
+      for callback in queued: callback()
+      queued = @[]
+      let link = newInMemoryLink()
+      host.attach(link.a)
+      let mirror = createMirrorSession(link.b)
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck mirror.session.store.debugger.val.location.line == 3
+      ck mirror.session.stateVM.selectedPath.val == "x"
+      # And the batches after the snapshot follow from it.
+      primary.moveTo(20, "/src/main.nr", 5)
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck mirror.session.store.debugger.val.location.line == 5
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a snapshot clears what was pending":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      var listening = false
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = listening)
+      session.moveTo(10, "main.nim", 3)
+      let snap = pub.snapshot()           # nobody was listening: no batch
+      ck sent.len == 0
+      ck snap["revision"].getInt == 0
+      listening = true
+      queued = @[]
+      pub.flush()                         # the change is in the snapshot
+      ck sent.len == 0
+      pub.dispose()
+      done()
+
+suite "the encoding of a recorded value that is nil":
+
+  const FlowGolden =
+    # What the copying encoder wrote for `windowWithValues()`, taken from a
+    # run of this window against it at codetracer bb796d0094 (the base this
+    # change was made on), on both the C and JS backends: the wire format is
+    # unchanged byte for byte.
+    """[{"steps":[{"stepCount":0,"line":3,"loopIndex":0,"iteration":0,"rrTicks":0,"exprOrder":[],"beforeValues":[{"expression":"x","text":"1","tooltip":"","value":null,"truncated":false},{"expression":"y","text":"2","tooltip":"","value":{"a":1},"truncated":false}],"afterValues":[],"beforeReturn":{"expression":"","text":"","tooltip":"","value":null,"truncated":false},"afterReturn":{"expression":"","text":"","tooltip":"","value":null,"truncated":false},"events":[],"originSummaries":null}],"loops":[],"sourceLines":[],"tabSize":4,"key":"","path":"","highLevelPath":"","functionName":"","rrTicks":0,"location":{"functionFirst":0,"functionLast":0},"branchesTaken":[],"commentLines":[],"relevantStepCount":[],"positionStepCounts":{"data":[],"counter":0},"finished":false}]"""
+
+  proc windowWithValues(): FlowLayoutWindow =
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: 0, line: 3,
+      beforeValues: @[
+        FlowValueText(expression: "x", text: "1"),
+        FlowValueText(expression: "y", text: "2", value: %*{"a": 1})])])
+
+  test "a nil value is written as null without copying the rest of the value":
+    # The nil used to make `encode` deep-copy the whole encoded tree to
+    # replace it. The tree's other JSON nodes are now the value's own.
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithValues()]
+      let reg = syncedSignalsOf(session)
+      let s = reg.find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let enc = s.get.read()
+        let values = enc[0]["steps"][0]["beforeValues"]
+        ck values[0]["value"].kind == JNull
+        ck values[1]["value"] == %*{"a": 1}
+        # The same node, not a copy of it: `system.==` on two refs is
+        # identity on both backends (`json.==` would compare contents).
+        let encodedNode = values[1]["value"]
+        let ownNode = session.flowVM.layoutWindows.val[0].steps[0].beforeValues[1].value
+        ck system.`==`(encodedNode, ownNode)
+      done()
+
+  test "the bytes are those the copying encoder wrote (golden)":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithValues()]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let bytes = $s.get.read()
+        checkpoint "encoded: " & bytes
+        ck bytes == FlowGolden
+      done()
+
 echo "CHECKS: ", checks

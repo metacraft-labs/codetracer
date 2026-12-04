@@ -29,7 +29,7 @@ import std/[json, jsonutils, options, sets, strutils, tables]
   # generic is instantiated. Without them a `HashSet` is written as an object
   # and read back as an array — a round trip that fails at runtime.
 
-import isonim/core/signals
+import isonim/core/[graph, signals]
 
 import ../session_vm
 import ../store/replay_data_store
@@ -40,7 +40,16 @@ type
     key*: string
     read*: proc(): JsonNode
       ## Read the current value, encoded. Reading subscribes the caller's
-      ## effect to the signal, which is how the publisher observes it.
+      ## effect to the signal.
+    track*: proc()
+      ## Read the current value WITHOUT encoding it: subscribes the caller's
+      ## effect to the signal, which is how the publisher observes it. The
+      ## publisher encodes a changed signal once, when a batch is cut for a
+      ## receiver (`sync_publisher.flush`), not on every write: encoding is
+      ## the whole value (main's flow window in the Pascal sudoku solver is
+      ## about 9 MB), and on every write it held the renderer's main thread
+      ## for tens of seconds with nobody listening (codetracer-pm issue
+      ## 2026-11-26-pascal-sudoku-flow-of-main-makes-the-renderer-unresponsive).
     write*: proc(value: JsonNode)
       ## Decode `value` and write it. A value that does not decode as this
       ## signal's type is ignored, so a mirror never crashes on a message
@@ -96,6 +105,19 @@ proc holdsNil(node: JsonNode): bool =
     discard
   false
 
+proc toJsonHook*(node: JsonNode; opt: ToJsonOptions): JsonNode =
+  ## A `JsonNode` inside a value, as the wire carries it: itself (the same
+  ## reference, as `joptJsonNodeAsRef` passes it), and a nil one as a fresh
+  ## `null`.
+  ##
+  ## `FlowValueText.value` is nil for a step that recorded no value, and a
+  ## nil passed through as itself made `encode` copy the WHOLE encoded tree
+  ## to replace it (`copyNilAsNull`): for main's flow window that was a deep
+  ## copy of every value on every write. Written here, where the nil is met,
+  ## no tree is copied, and the bytes are the same: the copy wrote the same
+  ## `null` at the same place.
+  if node.isNil: newJNull() else: node
+
 proc copyNilAsNull(node: JsonNode): JsonNode =
   ## A copy of `node` in which every nil node is a JSON `null`.
   if node.isNil:
@@ -126,6 +148,10 @@ proc encode[T](value: T): JsonNode =
   ## holds a nil, and never changed in place, because its nodes are the
   ## signal's own value. A mirror decodes the `null` as a `JNull` node, which
   ## the readers of such a field treat as "no value" as they treat nil.
+  ##
+  ## A nil `JsonNode` FIELD is written as `null` by `toJsonHook` above, so
+  ## the copy below is left for a nil inside a JSON tree a value carries,
+  ## which no signal is known to hold.
   result = toJson(value, EncodeOptions)
   if result.holdsNil:
     result = copyNilAsNull(result)
@@ -136,6 +162,10 @@ proc add[T](reg: var SyncRegistry; key: string; sig: Signal[T]) =
   reg.signals.add SyncedSignal(
     key: key,
     read: proc(): JsonNode = encode(s.val),
+    # `trackRead`, not `discard s.val`: `val` returns the value, which on
+    # the JS backend is a deep copy of an object (`nimCopy`): the very cost
+    # `track` exists to avoid.
+    track: proc() = trackRead(s),
     write: proc(value: JsonNode) =
       var decoded: T
       try:
