@@ -650,7 +650,7 @@ src/frontend/viewmodel/views/isonim_verification_view.nim :: button(class = "ct-
 src/frontend/viewmodel/views/isonim_counterexample_view.nim :: button(class = "ct-button-image-sm-secondary ct-counterexample-iteration-backward",
 src/frontend/viewmodel/views/isonim_no_source_view.nim :: button(class = "ct-button-md-secondary jump-back-button",
 src/frontend/viewmodel/views/isonim_editor_test_controls_view.nim :: button(class = "ct-button-xs-secondary ct-test-action " & $action.kind,
-src/frontend/viewmodel/views/isonim_status_view.nim :: input(id = "bug-report-title", `type` = "text", class = "ct-input-panel")
+src/frontend/viewmodel/views/isonim_status_view.nim :: input(id = "bug-report-title", `type` = "text", class = "ct-input-form",
 ```
 
 ### D-42: No near-white picture in the light theme
@@ -821,6 +821,28 @@ no tabs and the centred search field jumps. (Nikolay, 2026-11-20)
 
 ```guard
 src/frontend/ui/menu.nim :: requestSessionTabsRenderNow()
+```
+
+### D-50: Report a problem is the Figma `issue-report-panel`
+
+Help → Report a Problem opens a 480px card on the canvas surface, centred left
+to right and sitting 16px above the status bar (Figma `Ytr6Ux4bYZYRUBpgNsSVml`
+node 5792:12413). Four states: editing, sending (fields locked, "Sending…" in
+the disabled text colour on the secondary surface),
+failed (the text is kept, an inline error, "Try again") and sent (a
+confirmation with the reference and a copy button). App logs are attached by
+default with a View link; the trace and a screenshot are opt-in. The Title is
+the 34px form field (Nikolay, 2026-12-04; D-41's guard names it). Esc, ×,
+Cancel and Done close it; Cmd/Ctrl + Enter sends. Closing an unsent report
+keeps its text. The panel always leaves "Sending…": the main process answers
+every send with `bug-report-result`. (Nikolay, 2026-12-04)
+
+```guard
+src/frontend/viewmodel/views/isonim_status_view.nim :: rpEditing   ## the form; empty or partly filled
+src/frontend/viewmodel/views/isonim_status_view.nim :: text "Send with the report"
+src/frontend/viewmodel/views/keyboard_focus.nim :: { open: '[id="bug-report-container"]', close: function () {
+src/frontend/index/online_sharing.nim :: mainWindow.webContents.send "CODETRACER::bug-report-result", js{
+src/frontend/styles/components/status_bar.styl :: width: 30rem
 ```
 
 ## Focus rules
