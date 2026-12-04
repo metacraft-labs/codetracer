@@ -1027,6 +1027,197 @@ else
 	fail "every test-siblings name is one the test lock pins" "${test_sibling_defects[@]}"
 fi
 
+# A sibling ONLY THE TEST LOCK pins is named bare where it can be, and at the
+# test lock's pin where it cannot.
+#
+# The explicit-revision check above (1c') quantifies over repro.lock's members,
+# so a sibling only the test lock pins (codetracer-flame-demo, the scenario
+# runner and its backends, the blockchain recorders) could carry a hand-kept
+# revision in a `siblings:` block and nothing noticed when it drifted from the
+# test lock. Two places differ in what a bare name means:
+#
+#   * `test-siblings:` of provision-repro-lock-siblings: the action runs
+#     `repro develop --only=<names>` in ci/test/siblings, so a bare name takes
+#     the test lock's pin, and that input carries names only. A job that runs
+#     the action therefore names a test-lock-only sibling there, not as
+#     `name=<rev>` in a `siblings:` block. That is the same clone placement
+#     (both put it at ../<name>, beside the codetracer checkout) with no copy of
+#     the pin to keep.
+#   * `siblings:` / `extra-siblings:` (clone-siblings): a bare name resolves
+#     against repro.lock only, which does not pin these, so the entry has to
+#     carry `=<rev>` (a bare one is refused further down). In a job without the
+#     action that is the only spelling, and the revision must then be exactly
+#     the test lock's 40-hex pin: a branch, an expression or a different commit
+#     is a second answer to "which revision?".
+#
+# TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT lists the siblings a job that runs the
+# action still clones through `siblings:`, each with the reason `test-siblings`
+# cannot provision it identically. They are held to the pin all the same. An
+# entry that no such job names any more is itself a failure, so the list
+# cannot go stale.
+declare -A TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT=(
+	# Its recordings' rr traces are Git LFS objects. provision-repro-lock-siblings
+	# clones through git-auth's private GIT_CONFIG_GLOBAL with
+	# GIT_CONFIG_NOSYSTEM=1, which carries no `filter.lfs` configuration, so
+	# `repro develop` would leave LFS pointer files where clone-siblings'
+	# clone (under the runner's own git configuration) checks out the content.
+	["codetracer-example-recordings"]="its rr traces are Git LFS objects, which test-siblings' clone does not smudge"
+)
+
+# test_lock_only_overrides <comma-separated names> <files...>
+#   -> `label<TAB>line<TAB>name<TAB>ref<TAB>provisioned` for every `name=<ref>`
+#      entry of a `siblings:` / `extra-siblings:` block whose name is one of
+#      <names>. `provisioned` is 1 when the entry's job (the whole file, for a
+#      composite action) runs provision-repro-lock-siblings, from this repo's
+#      .github/actions or from a copy a reusable workflow stages at another
+#      local path (launcher-recorder-e2e.yml, php-recorder-downstream.yml use
+#      the codetracer revision's own copy). A trailing `=` is
+#      skipped: clone-siblings resolves it like a bare name, which the
+#      bare-entry check below reports.
+test_lock_only_overrides() {
+	local members="$1"
+	shift
+	local f
+	for f in "$@"; do
+		awk -v members=",$members," '
+			function jobkey() { return injobs ? job : "" }
+			FNR == 1 {
+				pass++; inb = 0; injobs = 0; job = ""
+				label = FILENAME; sub(/^.*\/\.github\//, "", label)
+			}
+			/^jobs:[[:space:]]*$/ { injobs = 1; job = ""; next }
+			injobs && /^[^[:space:]#]/ { injobs = 0; job = "" }
+			injobs && /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ {
+				job = $0; sub(/^  /, "", job); sub(/:.*/, "", job); inb = 0; next
+			}
+			pass == 1 {
+				if ($0 ~ /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*\.\/([^[:space:]]*\/)?provision-repro-lock-siblings[[:space:]]*$/)
+					provisioned[jobkey()] = 1
+				next
+			}
+			/^[[:space:]]*(siblings|extra-siblings):[[:space:]]*\|/ {
+				match($0, /^[[:space:]]*/); key = RLENGTH; inb = 1; next
+			}
+			inb {
+				if ($0 ~ /^[[:space:]]*$/) { inb = 0; next }
+				match($0, /^[[:space:]]*/); if (RLENGTH <= key) { inb = 0; next }
+				line = $0; sub(/^[[:space:]]+/, "", line)
+				if (line ~ /^#/) next
+				sub(/[[:space:]]+#.*$/, "", line); sub(/[[:space:]]+$/, "", line)
+				eq = index(line, "="); if (eq == 0) next
+				name = substr(line, 1, eq - 1); ref = substr(line, eq + 1)
+				sub(/^.*\//, "", name); sub(/!$/, "", name)
+				if (index(members, "," name ",") == 0 || ref == "") next
+				printf "%s\t%d\t%s\t%s\t%d\n", label, FNR, name, ref, (jobkey() in provisioned) ? 1 : 0
+			}' "$f" "$f"
+	done
+}
+
+# test_lock_only_override_defects <test lock> <names> <exceptions> <files...>
+#   -> one line per defect. <exceptions> is the comma-separated
+#      TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT key set.
+test_lock_only_override_defects() {
+	local lock="$1" members="$2" exceptions="$3"
+	shift 3
+	local label line name ref provisioned pin used=","
+	while IFS=$'\t' read -r label line name ref provisioned; do
+		[ -n "$name" ] || continue
+		pin="$(lock_rev "$lock" "$name")"
+		if [ "$provisioned" = 1 ]; then
+			if [[ ",$exceptions," == *",$name,"* ]]; then
+				used="$used$name,"
+			else
+				printf '%s:%s: %s=%s: this job runs provision-repro-lock-siblings; name it in its test-siblings, which take the test lock'"'"'s pin\n' "$label" "$line" "$name" "$ref"
+				continue
+			fi
+		fi
+		if ! [[ $ref =~ ^[0-9a-f]{40}$ ]] || [ "$ref" != "$pin" ]; then
+			printf '%s:%s: %s=%s is not the test lock'"'"'s pin %s\n' "$label" "$line" "$name" "$ref" "${pin:-<none>}"
+		fi
+	done < <(test_lock_only_overrides "$members" "$@")
+	local -a _exc
+	IFS=',' read -r -a _exc <<<"$exceptions"
+	for name in "${_exc[@]}"; do
+		[ -n "$name" ] || continue
+		[[ $used == *",$name,"* ]] ||
+			printf "'%s' is in TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT but no job that runs provision-repro-lock-siblings clones it by commit; remove it\n" "$name"
+	done
+}
+
+# Negative control: a fixture lock and workflow, one job that runs the action
+# and one that does not. Every planted defect must be reported, and the
+# accepted spellings must not be.
+tlo_fixture="$(mktemp -d)"
+cat >"$tlo_fixture/repro.lock" <<'FIXTURE'
+  { name = "flame", coord_kind = "vcs", url = "https://github.com/x/flame", revision = "1111111111111111111111111111111111111111", integrity = "" },
+  { name = "recs", coord_kind = "vcs", url = "https://github.com/x/recs", revision = "2222222222222222222222222222222222222222", integrity = "" },
+  { name = "runner", coord_kind = "vcs", url = "https://github.com/x/runner", revision = "3333333333333333333333333333333333333333", integrity = "" },
+FIXTURE
+cat >"$tlo_fixture/planted.yml" <<'FIXTURE'
+jobs:
+  lane:
+    steps:
+      - uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          siblings: |
+            # flame=1111111111111111111111111111111111111111 in a comment
+            flame=1111111111111111111111111111111111111111
+            recs=2222222222222222222222222222222222222222
+            io-mon=0123456789abcdef0123456789abcdef01234567
+      - uses: ./.github/actions/provision-repro-lock-siblings
+        with:
+          test-siblings: runner
+  other:
+    steps:
+      - uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          siblings: |
+            flame=1111111111111111111111111111111111111111
+            recs=dev
+            runner=${{ inputs.runner_ref || '' }}
+            runner=
+          extra-siblings: |
+            runner=4444444444444444444444444444444444444444
+  staged:
+    steps:
+      - uses: ./.staged-actions/provision-repro-lock-siblings
+      - uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          siblings: |
+            flame=1111111111111111111111111111111111111111
+FIXTURE
+tlo_ctl="$(test_lock_only_override_defects "$tlo_fixture/repro.lock" "flame,recs,runner" "recs,gone" \
+	"$tlo_fixture/planted.yml" | sed -n 's/^[^:]*:\([0-9]*\): \([^=]*\)=.*/\1 \2/p; s/^'"'"'\([^'"'"']*\)'"'"' is in .*/stale \1/p' | paste -sd' ' -)"
+rm -rf "$tlo_fixture"
+readonly TLO_EXPECTED='8 flame 20 recs 21 runner 24 runner 31 flame stale gone'
+
+test_only_set="$(LC_ALL=C comm -13 <(sorted_dep_set "$lock_develop_set") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)"
+tlo_exceptions="$(
+	IFS=','
+	echo "${!TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT[*]}"
+)"
+tlo_defects=()
+while IFS= read -r hit; do
+	[ -n "$hit" ] && tlo_defects+=("$hit")
+done < <(test_lock_only_override_defects "$TEST_LOCK" "$test_only_set" "$tlo_exceptions" "${SIBLING_SOURCE_FILES[@]}")
+if [ "$tlo_ctl" != "$TLO_EXPECTED" ]; then
+	fail "no workflow names a sibling only the test lock pins at a revision of its own" \
+		"the scanner is broken: on a fixture it must report exactly" \
+		"  $TLO_EXPECTED" \
+		"(line, name) and it reported" \
+		"  ${tlo_ctl:-<nothing>}"
+elif [ -z "$test_only_set" ]; then
+	fail "no workflow names a sibling only the test lock pins at a revision of its own" \
+		"no sibling is pinned by the test lock alone, so this would check nothing"
+elif [ "${#tlo_defects[@]}" -eq 0 ]; then
+	ok "no workflow names a sibling only the test lock pins at a revision of its own (planted overrides caught)"
+else
+	fail "no workflow names a sibling only the test lock pins at a revision of its own" \
+		"a job that runs provision-repro-lock-siblings names these in its test-siblings;" \
+		"elsewhere the '=<rev>' must be ci/test/siblings/repro.lock's 40-hex pin:" \
+		"${tlo_defects[@]}"
+fi
+
 # EVERY REPO A WORKFLOW CLONES IS DECLARED BY A LOCK. A sibling that no lock
 # declares is one `repro lock refresh` is free to drop, or never had, and each
 # such drop surfaced only when a job died on it. So every clone in the
@@ -3759,7 +3950,9 @@ echo
 # program from is one the lanes clone (circom-recording-smoke).
 # 57 -> 58 (2026-12-04): no workflow names an explicit revision for a sibling
 # repro.lock pins (1c').
-readonly EXPECTED_ASSERTIONS=58
+# 58 -> 59 (2026-12-04): no workflow names a sibling only the test lock pins at
+# a revision of its own.
+readonly EXPECTED_ASSERTIONS=59
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

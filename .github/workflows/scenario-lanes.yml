@@ -127,8 +127,9 @@ jobs:
         # revisions this commit's repro.lock pins, the private ones at their
         # home's revision (ci/test/sibling-provisioning-test.sh holds every
         # copy to it): native-backend, native-recorder and visual-replay for
-        # ci/test/visual-replay-tools.sh, the BEAM recorder, the flame demo and
-        # reprobuild for the HCR scenarios.
+        # ci/test/visual-replay-tools.sh, the BEAM recorder, and reprobuild for
+        # the HCR scenarios (their flame demo is a test sibling, provisioned by
+        # provision-repro-lock-siblings below).
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: nix
@@ -151,16 +152,18 @@ jobs:
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their
-            # scenarios were measured against.
+            # scenarios were measured against. They are named by commit here, not
+            # in test-siblings below, because their rr traces are Git LFS objects
+            # that clone does not smudge; sibling-provisioning-test.sh holds this
+            # revision to the test lock's pin.
             codetracer-beam-recorder
             codetracer-example-recordings=b87d40d6b7b0a4d2e4d8306b16a8f9f778838013
             # The Windows portable recording's system files (its CAS remote):
             # ci/toolchain.pin's PRIVATE_SIBLING_CODETRACER_PRIVATE_RECORDINGS.
             codetracer-private-recordings=c20937d81529a2d079676aa6755deb972bdacb64
-            # The HCR flame scenarios' demo (the test lock's pin), and reprobuild for the
-            # HCR coordinator driver, the patchable-profile emitter and the in-target
-            # agent the patchable Godot links.
-            codetracer-flame-demo=27425eebeb9ac79708cbde7a38c054f74b0c415f
+            # reprobuild for the HCR coordinator driver, the patchable-profile
+            # emitter and the in-target agent the patchable Godot links. (The HCR
+            # flame scenarios' demo is a test sibling, provisioned below.)
             # codetracer-visual-replay's config.nims puts both on its --path
             # (ct_gfx_player's build); snapshot-codecs (private) at ci/toolchain.pin's
             # PRIVATE_SIBLING_CODETRACER_SNAPSHOT_CODECS, image-diff at repro.lock's pin.
@@ -234,10 +237,11 @@ jobs:
           # desktop arm (ci/test/scenarios.sh) and the blockchain recorders the
           # lane's scenarios record with (built only on the shards that use
           # them; several scenarios record a program from a recorder's own
-          # checkout, so all are cloned). Nothing else is
+          # checkout, so all are cloned), and the demo the HCR flame scenarios
+          # open (ci/test/scenario-lane-provision.sh hcr builds it). Nothing else is
           # provisioned for the lanes: ct comes from ct-build and the native
           # tools from visual-replay-tools (below).
-          test-siblings: DemoVideoScript,DemoVideoScript-Playwright,codetracer-solana-recorder,codetracer-polkavm-recorder,codetracer-evm-recorder,codetracer-cairo-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-cardano-recorder,codetracer-flow-recorder,codetracer-move-recorder,codetracer-fuel-recorder,codetracer-ton-recorder,codetracer-circom-recorder
+          test-siblings: DemoVideoScript,DemoVideoScript-Playwright,codetracer-solana-recorder,codetracer-polkavm-recorder,codetracer-evm-recorder,codetracer-cairo-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-cardano-recorder,codetracer-flow-recorder,codetracer-move-recorder,codetracer-fuel-recorder,codetracer-ton-recorder,codetracer-circom-recorder,codetracer-flame-demo
 
       - name: Restore ct and replay-server from the ct-build job
         # build-once's tree (src/build-debug-repro), where the lane's stages and
