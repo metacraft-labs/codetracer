@@ -56,7 +56,7 @@ import ../../host/project_listing   # the walk's own bounds, read directly
 # as the suite's static assertion count when no `CHECKS:` line is printed
 # (this file prints one, which the lane prefers). The macOS-only cases
 # (`when defined(macosx)`) add their 19 there.
-const ExpectedAssertions = 105 + (when defined(macosx): 19 else: 0)
+const ExpectedAssertions = 125 + (when defined(macosx): 19 else: 0)
 
 var countedAssertions = 0
 
@@ -814,6 +814,139 @@ suite "#892 second review: the watchdog":
     ck raised
     # Armed, a later unguarded case would be failed under THIS case's name.
     ck watchDeadlineMs.load(moAcquire) == 0
+
+# ---------------------------------------------------------------------------
+# THE PAYLOAD WALK (codetracer-pm issue 2026-12-02, "The native Files tree
+# follows symlinked folders in a recording's `files/` store, so a symlink loop
+# hangs the open"; found by the review of 21109b31a, Pxor-Bugs M110's notes).
+# The #892 work bounded the LIVE walk above; the walk of the recording's OWN
+# `files/` store (`native_host.listedEntry`) entered every symlinked folder
+# with no visited set, cap or deadline. That store is data the recording
+# brought with it (an imported or shared trace folder), so it is not trusted
+# to be loop-free. The store is built here, in a temporary folder, the way a
+# trace folder holds it: `paths.json` plus `files/<root>/...`.
+# ---------------------------------------------------------------------------
+
+proc payloadRecording(trace: string; sources: openArray[string]) =
+  ## A trace folder whose `files/` store holds `sources` (store-relative), and
+  ## whose `paths.json` names them.
+  createDir(trace)
+  var recorded = newJArray()
+  for s in sources:
+    writeSource(trace / "files" / s)
+    recorded.add %s
+  writeFile(trace / "paths.json", $recorded)
+
+proc folderLabels(n: FilesystemEntryNode; acc: var seq[string]) =
+  for c in n.children:
+    if c.isFolder:
+      acc.add c.text
+      folderLabels(c, acc)
+
+suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
+
+  guarded "a symlink loop in the files/ store: the open answers, every file once":
+    let root = scratch("payloadloop")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    payloadRecording(trace, ["app/main.py", "app/lib/util.py"])
+    # Two links from `files/app/` to its parent (`files/` itself) and one
+    # from `files/app/lib/` to itself. ONE link to the parent would end at
+    # the OS's symlink-resolution limit (32 levels on macOS, 40 on Linux);
+    # two make every level twice as wide, so the unbounded walk does not
+    # answer. The watchdog fails the case by name when it does not.
+    createSymlink("..", trace / "files" / "app" / "up")
+    createSymlink("..", trace / "files" / "app" / "again")
+    createSymlink(".", trace / "files" / "app" / "lib" / "self")
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    var labels: seq[string] = @[]
+    labelsOf(tree, labels)
+    checkpoint($files.len & " file(s): " & files[0 ..< min(5, files.len)].join(", "))
+    checkpoint(labels[0 ..< min(12, labels.len)].join("\n"))
+    ck tree.children.len == 1
+    ck tree.children[0].path == "/app"
+    # Nothing stopped: an ordinary payload is listed whole, with no note.
+    ck tree.children[0].text == "app"
+    files.sort()
+    ck files == @["/app/lib/util.py", "/app/main.py"]
+    # The symlinked folders are not entered, and not listed as folders.
+    var folders: seq[string] = @[]
+    folderLabels(tree, folders)
+    ck folders == @["app", "lib"]
+
+  guarded "a symlinked folder leading out of the store is not entered; a symlinked file is listed":
+    let root = scratch("payloadout")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    payloadRecording(trace, ["app/main.py"])
+    let elsewhere = root / "elsewhere"
+    writeSource(elsewhere / "secret.py")
+    createSymlink(elsewhere, trace / "files" / "app" / "ext")
+    createSymlink("/", trace / "files" / "app" / "disk")
+    # A symlinked FILE is one row, as before: it cannot loop.
+    createSymlink(elsewhere / "secret.py", trace / "files" / "app" / "linked.py")
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint($files.len & " file(s): " & files[0 ..< min(5, files.len)].join(", "))
+    files.sort()
+    ck files == @["/app/linked.py", "/app/main.py"]
+    ck tree.children.len == 1
+    ck tree.children[0].text == "app"
+
+  guarded "the payload walk stops at its entry cap, and the root's row says so":
+    let root = scratch("payloadcap")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    # `app/main.py` makes `app` the root; the ten files below it are where
+    # the cap is reached.
+    var sources = @["app/main.py"]
+    for i in 0 ..< 10:
+      sources.add "app/deep/f" & $i & ".py"
+    payloadRecording(trace, sources)
+    let tree = recordingFileTree(trace, payloadMaxEntries = 4)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint($files)
+    ck tree.children.len == 1
+    # The stop happened in `app/deep`, below the root: the ROOT's row says so.
+    ck tree.children[0].text == "app" & LiveListingLimitNote
+    ck files.len > 0
+    ck files.len < 11
+    # Control: the same store under the production cap is listed whole.
+    let whole = recordingFileTree(trace)
+    var all: seq[string] = @[]
+    filesUnder(whole, all)
+    ck all.len == 11
+    ck whole.children[0].text == "app"
+
+  guarded "a spent payload budget stops the walk, and the root's row says so":
+    let root = scratch("payloaddeadline")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    payloadRecording(trace, ["app/main.py", "shared/helpers.py"])
+    let tree = recordingFileTree(trace,
+                                 payloadBudget = initDuration(milliseconds = -1))
+    var labels: seq[string] = @[]
+    labelsOf(tree, labels)
+    checkpoint(labels.join("\n"))
+    # One deadline for every root: the first root's walk stops and says so,
+    # and the roots after it are not walked (that row is the last one).
+    ck tree.children.len == 1
+    ck tree.children[0].text == "app" & LiveListingLimitNote
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    ck files.len == 0
+    # The live phase does not run in its place: the store holds files.
+    ck tree.children[0].path == "/app"
+
+  test "the payload walk's production bounds":
+    # A zero cap or a zero budget would be "stop at once" for every
+    # recording; these are the bounds `recordingFileTree` uses by default.
+    ck MaxPayloadListingEntries >= 10 * MaxLiveListingEntries
+    ck PayloadListingBudget >= LiveListingBudget
 
 suite "#892: assertion count":
   test "every assertion ran":

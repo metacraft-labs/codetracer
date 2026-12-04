@@ -44,7 +44,7 @@ when defined(js):
   {.error: "src/frontend/tui/host is native-only: it spawns replay-server.".}
 
 import std/[algorithm, json, monotimes, os, osproc, posix, sets, streams,
-            strutils]
+            strutils, times]
 
 import isonim/core/signals   # `Signal.val`, for `PaneLoad`'s reads of the store
 import isonim/core/async_compat   # `drainPlatformCallbacks`: applies the answers
@@ -688,22 +688,66 @@ type
     files*: bool
       ## PLAT-41: the replay file tree holds the recording's source folders.
 
-proc listedEntry(dir, relative: string): FilesystemEntryNode =
+const
+  MaxPayloadListingEntries* = 200_000
+    ## The most entries (files and folders) the walk of a recording's
+    ## `files/` store reads, over all its roots. The payload is the
+    ## recording's own source set and is listed whole (Filesystem-Pane.md
+    ## §Roots), so this is far above any real one — ten times the live
+    ## walk's `MaxLiveListingEntries` — and is there only so a store that is
+    ## not what a recorder writes (an imported or shared trace folder) cannot
+    ## keep the open busy without end.
+  PayloadListingBudget* = initDuration(seconds = 5)
+    ## The payload walk's time budget, one for every root of the store. The
+    ## walk runs while the recording opens, on the front-end's main thread.
+
+type
+  PayloadWalk = object
+    ## The bounds one payload listing shares across its roots, and whether
+    ## it stopped at one of them.
+    deadline: MonoTime
+    maxEntries: int
+    entries: int
+    stopped: bool
+
+proc listedEntry(dir, relative: string; walk: var PayloadWalk): FilesystemEntryNode =
   ## One folder of the trace's `files/` store, recursively: folders first,
   ## then files, each group sorted — a stable order a reader can scan.
+  ##
+  ## BOUNDED (codetracer-pm issue 2026-12-02): the store is data the
+  ## recording brought with it, not trusted to be loop-free. A SYMLINKED
+  ## folder is not entered and not listed — a recorder copies files into the
+  ## store, so a link there can only lead back into the store (a loop: every
+  ## extra link multiplied the folders walked, and the open did not return)
+  ## or out of it. A symlinked FILE is one row, as before: it cannot loop.
+  ## The walk stops once `walk` has seen `maxEntries` entries or its
+  ## deadline has passed, and sets `walk.stopped`; the caller says so on the
+  ## root's row.
   let name = relative[relative.rfind('/') + 1 .. ^1]
   result = FilesystemEntryNode(text: name, path: "/" & relative,
                                isFolder: true, isExpanded: true)
+  if walk.stopped:
+    return
+  if getMonoTime() > walk.deadline:
+    walk.stopped = true
+    return
   var folders, files: seq[string] = @[]
   for kind, path in walkDir(dir):
+    inc walk.entries
+    if walk.entries > walk.maxEntries:
+      walk.stopped = true
+      break
     let leaf = path.extractFilename
     case kind
-    of pcDir, pcLinkToDir: folders.add leaf
+    of pcDir: folders.add leaf
+    of pcLinkToDir: discard   # never entered: see above
     of pcFile, pcLinkToFile: files.add leaf
   folders.sort()
   files.sort()
   for f in folders:
-    result.children.add listedEntry(dir / f, relative & "/" & f)
+    if walk.stopped:
+      break
+    result.children.add listedEntry(dir / f, relative & "/" & f, walk)
   for f in files:
     result.children.add FilesystemEntryNode(text: f,
                                             path: "/" & relative & "/" & f)
@@ -989,7 +1033,9 @@ proc liveEntry(live: LiveRoot; deadline: MonoTime): FilesystemEntryNode =
     result.text.add LiveListingLimitNote
 
 proc recordingFileTree*(traceFolder: string;
-                        liveBudget = LiveListingBudget): FilesystemEntryNode =
+                        liveBudget = LiveListingBudget;
+                        payloadBudget = PayloadListingBudget;
+                        payloadMaxEntries = MaxPayloadListingEntries): FilesystemEntryNode =
   ## **The replay session's file tree**: the recording's own source folders,
   ## derived from its `paths.json` by the rule the desktop's Files pane uses
   ## (`trace_source_paths.sourceFolderRootsOf`), each listed from the trace's
@@ -1012,6 +1058,13 @@ proc recordingFileTree*(traceFolder: string;
   ## `liveBudget` is the live phase's time budget; the product never passes
   ## it (`LiveListingBudget`). A test passes a spent one to see that the
   ## roots' own checks stop at the deadline, not only the walks.
+  ##
+  ## The payload walk (`listedEntry`) is bounded too: no symlinked folder is
+  ## entered, and one time budget (`payloadBudget`) and one entry cap
+  ## (`payloadMaxEntries`) cover every root of the store. A walk that
+  ## stopped says so on its root's row (`LiveListingLimitNote`), and the
+  ## roots after it are not walked. The product never passes either; a test
+  ## passes a spent budget or a small cap.
   result = FilesystemEntryNode(text: "source folders", isFolder: true,
                                isExpanded: true)
   let store = traceFolder / "files"
@@ -1020,10 +1073,18 @@ proc recordingFileTree*(traceFolder: string;
   # folders would otherwise cost 100,000 `stat`s of a folder that is not
   # there before the live phase and its budget begin.
   if dirExists(store):
+    var walk = PayloadWalk(deadline: getMonoTime() + payloadBudget,
+                           maxEntries: payloadMaxEntries)
     for root in outermostSourceRoots(sourceFolderRootsOf(recorded)):
+      if walk.stopped:
+        # The row of the walk that stopped already says the tree is partial.
+        break
       let dir = store / root
       if dirExists(dir):
-        result.children.add listedEntry(dir, root)
+        var entry = listedEntry(dir, root, walk)
+        if walk.stopped:
+          entry.text.add LiveListingLimitNote
+        result.children.add entry
       elif fileExists(dir):
         result.children.add FilesystemEntryNode(text: root.extractFilename,
                                                 path: "/" & root)
