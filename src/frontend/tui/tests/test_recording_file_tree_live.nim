@@ -56,7 +56,7 @@ import ../../host/project_listing   # the walk's own bounds, read directly
 # as the suite's static assertion count when no `CHECKS:` line is printed
 # (this file prints one, which the lane prefers). The macOS-only cases
 # (`when defined(macosx)`) add their 19 there.
-const ExpectedAssertions = 125 + (when defined(macosx): 19 else: 0)
+const ExpectedAssertions = 145 + (when defined(macosx): 19 else: 0)
 
 var countedAssertions = 0
 
@@ -843,6 +843,23 @@ proc folderLabels(n: FilesystemEntryNode; acc: var seq[string]) =
       acc.add c.text
       folderLabels(c, acc)
 
+var clockReads = 0
+var clockOnTimeReads = 0
+
+proc lateClock(): MonoTime {.nimcall, gcsafe.} =
+  ## `native_host.payloadClock`'s test end: the real clock for the first
+  ## `clockOnTimeReads` reads, an hour later from then on.
+  {.cast(gcsafe).}:
+    inc clockReads
+    result = getMonoTime()
+    if clockReads > clockOnTimeReads:
+      result = result + initDuration(hours = 1)
+
+proc lateAfter(reads: int) =
+  clockReads = 0
+  clockOnTimeReads = reads
+  payloadClock = lateClock
+
 suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
 
   guarded "a symlink loop in the files/ store: the open answers, every file once":
@@ -941,6 +958,144 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     ck files.len == 0
     # The live phase does not run in its place: the store holds files.
     ck tree.children[0].path == "/app"
+
+  # --- The review of the first payload fix ---------------------------------
+
+  guarded "a store root that is itself a symlink is not followed, nor listed":
+    let root = scratch("payloadrootlink")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    payloadRecording(trace, ["lib/util.py"])
+    let outside = root / "outside"
+    writeSource(outside / "secret.py")
+    # `files/app` is a link to a folder outside the store; `paths.json`
+    # names `app/main.py`, so `app` is a root.
+    createSymlink(outside, trace / "files" / "app")
+    writeFile(trace / "paths.json", $(%*["app/main.py", "lib/util.py"]))
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint($tree.rootLabels & " " & $files)
+    ck tree.rootLabels == @["lib"]
+    ck files == @["/lib/util.py"]
+    ck files.hitsOf("secret.py") == 0
+
+  guarded "a nested store root below a symlinked folder is not followed, nor listed":
+    let root = scratch("payloadnestedlink")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    payloadRecording(trace, ["lib/util.py"])
+    let outside = root / "outside"
+    writeSource(outside / "b" / "secret.py")
+    # The root is `a/b`; `a` is the link, `b` a real folder behind it.
+    createSymlink(outside, trace / "files" / "a")
+    writeFile(trace / "paths.json", $(%*["a/b/main.py", "lib/util.py"]))
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint($tree.rootLabels & " " & $files)
+    ck tree.rootLabels == @["lib"]
+    ck files == @["/lib/util.py"]
+    ck files.hitsOf("secret.py") == 0
+
+  guarded "a store root that climbs out of the store with '..' is not listed":
+    let root = scratch("payloaddotdot")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    payloadRecording(trace, ["lib/util.py"])
+    # `files/../outside` is the trace folder's own `outside/`, not the store.
+    writeSource(trace / "outside" / "secret.py")
+    writeFile(trace / "paths.json", $(%*["../outside/secret.py", "lib/util.py"]))
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint($tree.rootLabels & " " & $files)
+    ck tree.rootLabels == @["lib"]
+    ck files.hitsOf("secret.py") == 0
+
+  guarded "a deadline that passes inside one big folder stops the walk there":
+    let root = scratch("payloadbigfolder")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    var sources: seq[string] = @[]
+    for i in 0 ..< 600:
+      sources.add "app/f" & $i & ".py"
+    payloadRecording(trace, sources)
+    # The clock the walk reads: on time for the deadline's computation and
+    # the folder's own check, past it from then on — so only a check made
+    # INSIDE the folder's loop can see it.
+    lateAfter(2)
+    defer: payloadClock = nil
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint($files.len & " of 600 file(s); clock read " & $clockReads & " time(s)")
+    ck tree.children.len == 1
+    ck tree.children[0].text == "app" & LiveListingLimitNote
+    ck files.len < 600
+
+  guarded "without a paths.json the store's own scan shares the cap, and the root's row says so":
+    let root = scratch("payloadscancap")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    for i in 0 ..< 20:
+      writeSource(trace / "files" / "app" / ("f" & $i & ".py"))
+      writeSource(trace / "files" / "lib" / ("g" & $i & ".py"))
+    ck not fileExists(trace / "paths.json")
+    let tree = recordingFileTree(trace, payloadMaxEntries = 10)
+    var labels: seq[string] = @[]
+    labelsOf(tree, labels)
+    checkpoint(labels.join("\n"))
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    # The scan that finds the roots spent the cap: the root it found says the
+    # listing stopped, and nothing more is walked.
+    ck tree.children.len == 1
+    ck tree.children[0].text.endsWith(LiveListingLimitNote)
+    ck files.len == 0
+    # Control: under the production cap every file is listed once.
+    var all: seq[string] = @[]
+    filesUnder(recordingFileTree(trace), all)
+    ck all.len == 40
+
+  guarded "a store scan that stops before it finds a file says so on the tree":
+    let root = scratch("payloadscanempty")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    # Fifty empty folders and no file: nothing tells whether the payload
+    # holds anything until every folder is read.
+    for i in 0 ..< 50:
+      createDir(trace / "files" / ("d" & $i))
+    let tree = recordingFileTree(trace, payloadMaxEntries = 10)
+    checkpoint(tree.text & " " & $tree.rootLabels)
+    ck tree.children.len == 0
+    ck tree.text == "source folders" & LiveListingLimitNote
+
+  guarded "the payload's cap and deadline are shared by its roots":
+    let root = scratch("payloadshared")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    var sources: seq[string] = @[]
+    for i in 0 ..< 300:
+      sources.add "app/f" & $i & ".py"
+    for i in 0 ..< 30:
+      sources.add "lib/g" & $i & ".py"
+    payloadRecording(trace, sources)
+    # The cap: `app` (first) reads 300 of its 310 entries and is whole;
+    # `lib` reaches the cap after 10 and says so. A cap counted per root
+    # would list `lib` whole too.
+    let capped = recordingFileTree(trace, payloadMaxEntries = 310)
+    checkpoint("cap: " & $capped.rootLabels)
+    ck capped.rootLabels == @["app", "lib" & LiveListingLimitNote]
+    # The deadline: on time for its own computation, `app`'s entry and the
+    # check inside `app` at its 256th entry; past it when `lib` is entered.
+    # A deadline taken per root would start `lib` afresh and list it whole.
+    lateAfter(3)
+    defer: payloadClock = nil
+    let timed = recordingFileTree(trace)
+    checkpoint("deadline: " & $timed.rootLabels & ", clock read " &
+               $clockReads & " time(s)")
+    ck timed.rootLabels == @["app", "lib" & LiveListingLimitNote]
 
   test "the payload walk's production bounds":
     # A zero cap or a zero budget would be "stop at once" for every
