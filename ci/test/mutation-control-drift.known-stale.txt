@@ -289,7 +289,7 @@ src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/g
 # The spec-checkout fixture carries ci/lib/mutation_views.py (3c1b1a5558d, after the collaboration
 # harness began importing it) moved ci/test/spec-checkout-paths-test.py. Re-grade the arms whose needles sit in it.
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
-src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
+src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/ui/editor.nim	05d376a3eb9d710f5a693ff6bc0348d22472592fa6528e028fb95df4075688f9	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/ui/editor.nim	86d697eaff217cdde77e51da1433f850081b315422e9c533035a505af56f0426	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	scripts/plat61-capture-electron.sh	ddf8eb29ee05d8338a6ae75d6b760fd8e97e93b9d305e91b23edec85ebc78f31	29ffb9b9c2b989f03e4c56fdcc77ede40448ee3c85ed688dcab66897d59a93c6
 src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	4a185a6b8212677816b7052caf97e67731392911fd951ca75673dac2cbd65185
@@ -559,7 +559,7 @@ src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend
 # draws them (trace.updateGlyphMarks, editor's redraw hook), the main process sends
 # them (plugin_sessions). plat50, plat53, plat60, plat70g and plat81-node-plugin-host
 # owe re-grades.
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/ui/editor.nim	3ae3540e694e8e2ec989dfa8d59ffb7c3975f9713dfd319120e95ce089609b25	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/ui/editor.nim	05d376a3eb9d710f5a693ff6bc0348d22472592fa6528e028fb95df4075688f9	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/ui/editor.nim	6ebadebb4627df2602552d496eda2ca3c9be2e21d2b95371d82c6ce795cb107c	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
 
 # 2026-11-24, ci/lib/test-lane-files.sh moved in 24bb8bb4a10 (agent-harbor web views
