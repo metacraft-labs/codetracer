@@ -39,8 +39,8 @@ const
   TabTitlePx = BodyLargePx ## the strip's 1rem (`.session-tab`; the title inherits it)
   TabOriginPx = CaptionPx  ## `.ah-tab-origin`: the caption size (measured 12px)
   TabClosePx = 10
-  TabMaxPx = 192           ## 12rem
-  ActiveTabPx = TabMinWidthPx + ActiveTabExtraPx
+  TabMaxPx* = 192          ## 12rem
+  ActiveTabPx* = TabMinWidthPx + ActiveTabExtraPx
     ## 14rem: the session strip's active tab is exactly the width the
     ## viewmodel counts for it (`agent_harbor.styl`, `flex: 0 0 14rem`).
   WrapTabPx = 176          ## several lines: `flex: 0 1 11rem; max-width: 11rem`
@@ -229,10 +229,16 @@ proc fitWidths*(widths: seq[int]; budget, minPx, gap: int;
     inc result[best]
     dec left
 
-proc drawTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
-             tab: SessionItem; closable: bool; widthPx = -1): GpuiElement =
+proc drawTab*(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
+              tab: SessionItem; closable: bool; widthPx = -1;
+              opensMenu = false): GpuiElement =
+  ## One session tab, `widthPx` wide (its own width, `tabWidth`, when not
+  ## given; 0 is a width, the sessions bar's active tab on a line with no
+  ## room): the strip's, and the sessions bar's (`ah_sessions_bar_frame`).
+  ## `opensMenu`: a press opens and closes the `+N` menu instead (the
+  ## sessions bar's active tab when its chip gave way to it).
   let id = tab.id
-  let w = if widthPx > 0: widthPx else: tabWidth(tab, closable)
+  let w = if widthPx >= 0: widthPx else: tabWidth(tab, closable)
   result = r.box(pairs = [("width", $w & "px"), ("height", $StripTabPx & "px"),
                           ("items", "center"), ("gap", $TabInnerGapPx & "px"),
                           ("padding-left", $TabPadPx & "px"),
@@ -273,7 +279,9 @@ proc drawTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
     r.setStyle(result, "position", "relative")
     r.appendChild(result, r.underline(p.borderAction, 8, w))
     r.tag(result, "in-focus", "true")
-  r.addEventListener(result, "click", proc() = discard vm.activate(id))
+  r.addEventListener(result, "click", proc() =
+    if opensMenu: vm.toggleOverflow()
+    else: discard vm.activate(id))
 
 proc drawStatusTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                    message, kind: string; retry: bool; widthPx: int): GpuiElement =
@@ -296,10 +304,18 @@ proc drawAddButton(r: GpuiRenderer; p: AhPalette): GpuiElement =
   r.tag(result, "add", "+")
   r.appendChild(result, r.plusIcon(p))
 
+const
+  ChipChevronPx* = 18
+    ## The `+N` chip's chevron-down before its count when it hides nothing
+    ## that asks for the reader (`.session-tab-overflow::before`, 1.125rem,
+    ## at 0.7 of the chip's ink), with no gap to the count.
+  ChipChevronOpacity = 0.7
+
 proc overflowChipSpan(words: float; marked: bool): float =
-  ## The chip around `+N` words `words` wide: 8px in on either side, the
-  ## mark and its 4px when what it hides waits or failed; at least 28px.
-  max(28.0, 16.0 + words + (if marked: float(MarkPx + 4) else: 0.0))
+  ## The chip around `+N` words `words` wide: 8px in on either side, and
+  ## before the words the chip's `::before`: the 18px chevron, or, when what
+  ## it hides waits or failed, the status mark and its 4px; at least 28px.
+  max(28.0, 16.0 + words + (if marked: float(MarkPx + 4) else: float(ChipChevronPx)))
 
 proc overflowChipWidth*(hidden: int; marked: bool): int =
   ## How wide `drawOverflowChip` draws, in whole pixels.
@@ -322,8 +338,10 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   let hidden = h.hidden
   # A chip the shape of "+" beside it (`.ah-tab-overflow-count`): 24px
   # high on the secondary-hover surface, 12px clear of "+".
+  let marked = h.severity != hsNone
   result = r.box(pairs = [("height", "24px"), ("min-width", "28px"),
-                          ("items", "center"), ("justify", "center"), ("gap", "4px"),
+                          ("items", "center"), ("justify", "center"),
+                          ("gap", (if marked: "4px" else: "0px")),
                           ("padding-left", "8px"), ("padding-right", "8px"),
                           ("rounded", $ControlRadiusPx & "px"), ("flex-shrink", "0"),
                           ("cursor", cursorOf(hkControl))])
@@ -338,12 +356,23 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   r.tag(result, "overflow-failed", $h.failed)
   r.tag(result, "overflow-severity", $h.severity)
   r.tag(result, "tooltip", chipTitle(h, "tab", "tabs"))
-  case h.severity
-  of hsFailed: r.appendChild(result, r.mark(p.markOf(saFailed)))
-  of hsNeedsInput: r.appendChild(result, r.mark(p.markOf(saNeedsInput)))
-  of hsNone: discard
   let ink = if h.severity == hsFailed: p.textError
             elif open: p.textBody else: p.textLabel
+  # Before the count, the chip's `::before` (`.session-tab-overflow`): the
+  # chevron-down in the chip's ink at 0.7; when what it hides waits or
+  # failed, the status mark (`AH_MARK`, its colour) in its place, which the
+  # web still paints through the chevron's mask, at the same 0.7.
+  let glyph =
+    case h.severity
+    of hsFailed: r.chevronIcon(p.markOf(saFailed).colour, float(MarkPx), ChipChevronOpacity)
+    of hsNeedsInput: r.chevronIcon(p.markOf(saNeedsInput).colour, float(MarkPx),
+                                   ChipChevronOpacity)
+    of hsNone: r.chevronIcon(ink, float(ChipChevronPx), ChipChevronOpacity)
+  r.tag(glyph, "chevron", if marked: "mark" else: "chevron")
+  if marked:
+    let m = p.markOf(if h.severity == hsFailed: saFailed else: saNeedsInput)
+    r.tag(glyph, "mark", m.colour)
+  r.appendChild(result, glyph)
   let words = r.text("+" & $hidden, CaptionPx, ink, shrink = false)
   r.tag(words, "ink", ink)
   r.appendChild(result, words)

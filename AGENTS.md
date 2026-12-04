@@ -352,10 +352,53 @@ The heavy commands of `just test-rust` (its `cargo test`, `cargo build` and
 is installed. Several checkouts or sessions on one machine then draw from one
 CPU budget and run at the width they are granted, instead of each assuming every
 core is theirs. Without RunQuota, or when no daemon answers, the commands run as
-before. The prefixes are the `rq`, `rq1` and `rqj` variables at the top of the
+before. The prefixes are the `rqt`, `rq1` and `rqj` variables at the top of the
 `justfile`, which go through `scripts/runquota-bridge.sh`. Set `RQ=` to run a
 recipe without the bridge, or `RQ="runquota run --width 2 --"` to pin a width.
-Playwright stays at `--workers=1`; its lease only records the slot. After
+A `cargo nextest run` or `cargo test` (`rqt`) takes two leases: the compile runs
+first as `--no-run` under a jobserver lease, which cargo and rustc follow
+(nextest's own `-j` counts only tests, not compile jobs), then the tests run
+under a fixed-width lease that sets `NEXTEST_TEST_THREADS` and
+`RUST_TEST_THREADS` from the grant and caps an explicit `-j` or
+`--test-threads`. The compile is given only the command's build and filter
+options, so runner options such as `--no-fail-fast` and `--max-fail` reach the
+tests and never the `--no-run` step, which nextest would refuse. `cargo build`
+(`rqj`) takes a jobserver lease. Playwright stays at `--workers=1`; its lease
+only records the slot. The sibling
+builds `just test-gui` runs first (`just build-siblings`) take a jobserver lease
+each, inside the sibling's `repro exec` environment. `go build` gets the granted
+width as `-p` through `GOFLAGS` and nim (under nimble) as `--parallelBuild`;
+node-gyp's make follows the jobserver as long as nothing gives it a `--jobs`. Inside that lease the sibling's own recipes see
+`RQ=` and take no lease of their own. An `RQ` that names a prefix is not applied
+to the sibling builds, which always take a jobserver lease; `RQ=` still turns
+them off. Inside any lease the bridge never asks for a second `run` lease,
+which would wait behind its own parent. Inside a jobserver a nested `run` or
+`test` takes its width from the jobserver's tokens (one slot plus the tokens it
+can take), so parallel make or cargo jobs share the grant; inside a `run` lease
+it first takes a jobserver sub-lease. The width is written into Playwright's
+`--workers`, nim's `--parallelBuild` and the nextest and `cargo test` thread
+counts. Commands that a parent which takes no tokens starts at once (a
+shell's `a & b`, `xargs -P`, a test runner's workers, a `make -jN` or
+`ninja -jN` with its own width) each count one slot. Under a `run` lease each
+takes a sub-lease up to the whole grant (runquota 0.1.3 does not divide a lease
+among its sub-leases). Those cases are bounded one by one, not between them.
+Some cases run narrower than they could: a nested call inside another nested
+call gets only the tokens the outer one left, often none, and runs at 1; so does
+a call whose `MAKEFLAGS` no longer names the lease's FIFO (a `make -jN` in
+between serves its own slots); and taking tokens needs bash 4.3 or later
+(`{var}` descriptors, and a command in the background that can still be
+interrupted), so under an older bash every nested call runs at 1. A nested
+`run` of a jobserver client (`make`, `gmake`, `ninja`, or a `cargo` that is not
+a test run) takes no tokens, because the client takes them from the jobserver
+itself, and its recipes keep the outer width in `RUNQUOTA_RUN_WIDTH`. The client
+is recognised by the command's first word only, so one behind a wrapper (`env
+... make`, `nix develop -c make`, `just ...`) is not recognised and the bridge
+takes tokens for it. GNU make before 4.4 and ninja before 1.13 do not read a
+`fifo:` jobserver and run at their own width, which can be wider than the grant.
+A call that holds tokens runs its command as a child, forwards TERM, INT and HUP
+to it and gives the tokens back when it exits; when the command died of the
+forwarded signal, the bridge dies of it too, so a calling shell loop stops. A
+SIGKILL of the bridge loses the tokens until the jobserver ends. After
 adding a cargo or Playwright command to one of these recipes, give it the same
 prefix: `just test-runquota-bridge` fails when a line has lost it.
 

@@ -209,17 +209,29 @@ proc tabCells*(tab: SessionItem; closable: bool; wrapped = false): int =
   if tab.originShort.len > 0: w += 1 + widthOf(tab.originShort)
   clamp(w, TabMinCells, TabMaxCells)
 
-proc drawTab(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
-             tab: SessionItem; closable: bool; row, col, width: int) =
+proc drawTab*(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
+              tab: SessionItem; closable: bool; row, col, width: int;
+              opensMenu = false): AhNode {.discardable.} =
+  ## One tab, `width` cells at (`row`, `col`): its pie, label, origin and,
+  ## when active and `closable`, the close. Answers its node (the sessions
+  ## bar's frame tags where it put it). `opensMenu`: a press opens and
+  ## closes the `+N` menu instead (the sessions bar's active tab when its
+  ## chip gave way to it).
   let id = tab.id
   let n = c.node(parent, row, col, width, 1,
                  [("tab", id), ("attention", $tab.attention),
                   ("active", $tab.active), ("tooltip", tab.tooltip)])
+  result = n
   if tab.active: c.fill(row, col, width, 1, c.p.activeTab)
-  c.target(row, col, width, 1, proc() = discard vm.activate(id))
+  c.target(row, col, width, 1, proc() =
+    if opensMenu: vm.toggleOverflow()
+    else: discard vm.activate(id))
   # The tab's progress pie, read from the viewmodel (`SessionItem.pie`), on
   # the tab's own ground.
-  discard c.pie(n, row, col + 1, tab.pie, c.bgAt(row, col + 1))
+  # A tab cut narrower than its pie and a cell either side (the sessions
+  # bar's active tab where its line is that narrow) has no room for it.
+  if width >= 3:
+    discard c.pie(n, row, col + 1, tab.pie, c.bgAt(row, col + 1))
   var right = col + width - 1
   var nextAt = -1   # where the origin or the close starts: a cut label keeps its gap
   # On the active tab the origin and the close take the active row's quiet

@@ -192,6 +192,41 @@ proc callInitLayoutSafe(config: GoldenLayoutResolvedConfig,
 # Public API
 # ---------------------------------------------------------------------------
 
+proc ensureLaunchCaptionModel*(data: Data; programMenu: MenuNode) =
+  ## THE CAPTION BAR'S MODEL FOR THE WELCOME SCREEN A LAUNCH OPENS ON
+  ## (issue #884): the menu component, if the window has none yet, and
+  ## `programMenu` as the navigation menu's model (`data.ui.menuNode`).
+  ##
+  ## `ui_js.onWelcomeScreen` calls it before its first `tryInitLayout`. That
+  ## handler is the only route into a welcome screen that neither
+  ## `createUIComponents` (`onInit`, `onNoTrace`) nor `createNewSession` below
+  ## runs before, and the first layout renders the menu shell once
+  ## (`layout.ensureSharedRenderers`), only `if not data.ui.menu.isNil`. The
+  ## shell then shows the navigation menu (the logo and its folders) only for
+  ## a non-nil `menuNode` (`menu.buildMenuShellModel`, `showNavigation`), and
+  ## the window buttons on Linux and Windows only once it is drawn at all
+  ## (`GUI/Welcome-And-Sessions/Welcome-Screen.md` § "The caption bar over a
+  ## welcome screen"). A "+" tab opened from the launch screen inherits both
+  ## through `createNewSession`.
+  ##
+  ## `programMenu` is passed in rather than built here because the program
+  ## menu (`ui_js.webTechMenu`) belongs to the renderer's entry module, which
+  ## this one cannot import. The caller refreshes the command palette's index
+  ## from it (`ui_js.refreshCommandPaletteMenuIndex`), as every other writer
+  ## of `menuNode` does.
+  ##
+  ## `createNewSession` does not call this: it makes a menu component for the
+  ## new tab unconditionally and copies the window's `menuNode` rather than
+  ## building one, and routing it through here would change both.
+  ##
+  ## Exercised, on a fresh window `Data`, by
+  ## `src/frontend/tests/launch_welcome_caption_model_test.nim`.
+  doAssert not programMenu.isNil,
+    "ensureLaunchCaptionModel: the launch's program menu is nil"
+  if data.ui.menu.isNil:
+    discard data.makeMenuComponent()
+  data.ui.menuNode = programMenu
+
 proc switchSession*(data: Data, targetIndex: int)
   ## Forward declaration — defined below, called by createNewSession.
 

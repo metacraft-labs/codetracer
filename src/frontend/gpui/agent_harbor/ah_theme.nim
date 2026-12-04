@@ -243,6 +243,9 @@ const
     ## `LAYOUT_TAB_CLOSE_ICON_PATH` in Dark (`#919191` filled).
   TabClosePng = staticRead("../../../public/third_party/golden-layout/dist/img/lm_close_black.png")
     ## `LAYOUT_TAB_CLOSE_ICON_PATH` in Light: golden-layout's 9×9 black X.
+  ChevronDownSvg = staticRead("../../../public/resources/shared/build_chevron_down.svg")
+    ## `.session-tab-overflow::before`'s mask: the design's chevron-down
+    ## (`icons-lg=chevron-down`, a 1px `#DDDDDD` stroke in 16×16).
 
 proc iconFile(name, content: string): string =
   ## An icon as a file, since GPUI's `img` loads a picture from a path: in
@@ -293,6 +296,14 @@ proc plusIcon*(r: GpuiRenderer; p: AhPalette): GpuiElement =
   ## "+" on its disc (`.session-tab-add::before`): the 12px plus mask in the
   ## control's colour (`by-mode(#b0b0b0, text-primary-label)`) at 0.7.
   r.maskIcon(iconFile("session-tab-add.svg", PlusSvg), p.addText, 12, 12, 0.7)
+
+proc chevronIcon*(r: GpuiRenderer; colour: string; sidePx: float;
+                  opacity = 1.0): GpuiElement =
+  ## The chevron-down mask in `colour`, `sidePx` square (`mask-size:
+  ## contain`): what the `+N` chip draws before its count
+  ## (`.session-tab-overflow::before`).
+  r.maskIcon(iconFile("build-chevron-down.svg", ChevronDownSvg), colour,
+             sidePx, sidePx, opacity)
 
 proc tabCloseIcon*(r: GpuiRenderer; p: AhPalette): GpuiElement =
   ## A session tab's close control (`.session-tab-close`): the layout's close

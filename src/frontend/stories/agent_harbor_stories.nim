@@ -47,7 +47,8 @@ const surfacesWithoutPlayback* = ["agent-harbor-composer", "agent-harbor-results
                                   "agent-harbor-suggested-actions",
                                   "agent-harbor-status-gaze", "agent-harbor-pie",
                                   "agent-harbor-changes", "agent-harbor-inbox-item",
-                                  "agent-harbor-process-switcher"]
+                                  "agent-harbor-process-switcher",
+                                  "agent-harbor-sessions-bar"]
   ## The surfaces the story hosts draw that have no playback story, each
   ## with its reason. A playback replays what a server feeds a surface over
   ## time; the omnibox composer changes only with what the operator types
@@ -62,7 +63,9 @@ const surfacesWithoutPlayback* = ["agent-harbor-composer", "agent-harbor-results
   ## multi-process recording's process switcher
   ## (`agent_harbor_process_switcher_stories.nim`): a recording's processes
   ## do not change on a clock, and the marker that rings one is the reader's
-  ## position, not a server's event. The
+  ## position, not a server's event. The sessions bar's frames
+  ## (`agent_harbor_sessions_bar_stories.nim`) show where a setting puts the
+  ## bar, and a setting does not change on a clock. The
   ## progress pie's story is a fixed table of every state and share
   ## (`agent_harbor_pie_stories.nim`) with no viewmodel at all; the pie
   ## changes over time only where a panel, tab or line draws it. The

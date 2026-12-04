@@ -129,6 +129,7 @@ fi
 CTRL="$SCRATCH/control/codetracer"
 mkdir -p "$CTRL/scripts" "$CTRL/ci/test/siblings"
 cp "$SCRIPT" "$CTRL/scripts/build-siblings.sh"
+cp "$REPO_ROOT/scripts/runquota-bridge.sh" "$CTRL/scripts/runquota-bridge.sh"
 cp "$REPO_ROOT/repro.lock" "$CTRL/repro.lock"
 grep -vF '{ name = "codetracer-ton-recorder", coord_kind = "vcs"' \
 	"$REPO_ROOT/ci/test/siblings/repro.lock" >"$CTRL/ci/test/siblings/repro.lock"
@@ -149,6 +150,7 @@ WS="$SCRATCH/ws"
 CT="$WS/codetracer"
 mkdir -p "$CT/scripts" "$CT/ci/test/siblings" "$SCRATCH/bin"
 cp "$SCRIPT" "$CT/scripts/build-siblings.sh"
+cp "$REPO_ROOT/scripts/runquota-bridge.sh" "$CT/scripts/runquota-bridge.sh"
 TON_REV=0123456789abcdef0123456789abcdef01234567
 CAIRO_REV=89abcdef0123456789abcdef0123456789abcdef
 cat >"$CT/repro.lock" <<EOF

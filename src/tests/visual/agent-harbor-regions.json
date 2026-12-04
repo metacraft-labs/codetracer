@@ -162,13 +162,32 @@
     "The process switcher (CTF-P2c step 5): its `surface` is the story's window",
     "(`.ah-ps-story`); `ps-tab` is the multi-process recording's session tab,",
     "compared in pixels on its height; `ps-processes` the recording switcher's",
-    "buttons inside it; `ps-ringed` the button a correlation marker rings."
+    "buttons inside it; `ps-ringed` the button a correlation marker rings.",
+    "",
+    "The sessions bar's frames (CTF-P1d): their `surface` is the story's whole",
+    "window (`.ah-sb-frame`). `sessions-bar-line-bottom` is the bar's line in the",
+    "status line, compared in pixels on its start and width: it starts where the",
+    "status line's own words end on both sides, so the room the tabs are fitted",
+    "to is the same. `sessions-bar-line-top` is the line in the top bar, beside",
+    "the omnibox. A line is a region while it holds tabs: when they are all on",
+    "the extra rows it is empty and draws nothing, on either side, and neither",
+    "side reports it. `sessions-bar-row-first` and `sessions-bar-row-last` are the first",
+    "and the last extra row, compared in pixels on their top and height. The",
+    "lines, and the rows bands (`sessions-bar-rows-top` / `-bottom`, whose tabs",
+    "are on rows while the line is empty and not drawn), also record the web's",
+    "fit (`webValue`, their `data-ah-sb-fit`:",
+    "the mode, the tabs on the line and on each row, and how many are behind",
+    "the `+N` chip, where the menu opens from and the active tab's width),",
+    "which `test_sessions_bar_fit_agrees_across_hosts.nim` holds",
+    "GPUI's and the terminal's fits to. The tabs and the chip are the session",
+    "strip's regions above (`active-tab`, `inactive-tab-first` / `-last`,",
+    "`overflow`, `strip-overflow`): the line and each row are session strips."
   ],
   "schemaVersion": 1,
   "regions": [
     {
       "name": "surface",
-      "web": ".ah-tab-caption, .ah-session-list, .agent-harbor-initiatives, .agent-harbor-progress, .agent-harbor-fleet, .agent-harbor-activity, .ah-composer-story, .agent-harbor-changes, .agent-harbor-inbox, .agent-harbor-inbox-item, .ah-control-center, .ah-gaze-story, .ah-pie-story, .ah-ps-story",
+      "web": ".ah-tab-caption, .ah-session-list, .agent-harbor-initiatives, .agent-harbor-progress, .agent-harbor-fleet, .agent-harbor-activity, .ah-composer-story, .agent-harbor-changes, .agent-harbor-inbox, .agent-harbor-inbox-item, .ah-control-center, .ah-gaze-story, .ah-pie-story, .ah-ps-story, .ah-sb-frame",
       "gpui": {
         "data-ah-surface": ""
       }
@@ -1120,6 +1139,68 @@
         "y",
         "h"
       ]
+    },
+    {
+      "name": "sessions-bar-line-bottom",
+      "web": "#status-base > .ah-sb-line:has(.session-tab)",
+      "gpui": {
+        "data-ah-sb-line": "bottom",
+        "data-ah-sb-line-drawn": "true"
+      },
+      "px": [
+        "x",
+        "w"
+      ],
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-line-top",
+      "web": "#menu > .ah-sb-line:has(.session-tab)",
+      "gpui": {
+        "data-ah-sb-line": "top",
+        "data-ah-sb-line-drawn": "true"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-row-first",
+      "web": ".ah-sb-rows > .ah-sb-row",
+      "gpui": {
+        "data-ah-sb-row": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-row-last",
+      "web": ".ah-sb-rows > .ah-sb-row",
+      "gpui": {
+        "data-ah-sb-row": ""
+      },
+      "pick": "last-whole",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-rows-top",
+      "web": ".ah-sb-top > .ah-sb-rows",
+      "gpui": {
+        "data-ah-sb-band": "top-rows"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-rows-bottom",
+      "web": ".ah-sb-frame > footer > .ah-sb-rows",
+      "gpui": {
+        "data-ah-sb-band": "bottom-rows"
+      },
+      "webValue": "data-ah-sb-fit"
     }
   ]
 }

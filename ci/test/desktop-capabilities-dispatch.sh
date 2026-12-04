@@ -394,11 +394,17 @@ echo "scenario $SCENARIOS: the built core's ct-describe-commands agrees with the
 # an out-of-date core is a genuine reason to distrust the run, and staying
 # silent about it is how a real mismatch would hide.
 #
-# Only help_delegate.nim is compared.  The capability *resource* is read from
-# disk at test time and is not compiled into the binary, so its mtime says
-# nothing about staleness — if IT changed and the two now disagree, that is a
-# real divergence and must reach the assertions below, not be excused here.
+# Only the sources that compile the file-types are compared: help_delegate.nim
+# and the lists it imports from src/ct/cli/ct_file_types.nim.  The
+# capability *resource* is read from disk at test time and is not compiled
+# into the binary, so its mtime says nothing about staleness — if IT changed
+# and the two now disagree, that is a real divergence and must reach the
+# assertions below, not be excused here.
 HELP_SRC="$ROOT_DIR/src/ct/launch/help_delegate.nim"
+FILE_TYPES_SRC="$ROOT_DIR/src/ct/cli/ct_file_types.nim"
+if [[ -f $FILE_TYPES_SRC && $FILE_TYPES_SRC -nt $CORE_BIN ]]; then
+	HELP_SRC="$FILE_TYPES_SRC"
+fi
 if [[ -f $HELP_SRC && $HELP_SRC -nt $CORE_BIN ]]; then
 	echo "  ---------------------------------------------------------------"
 	echo "  CORE IS STALE."
@@ -478,7 +484,7 @@ fi
 #
 # Scenario 14 above compares `file-types` for `record` / `run` / `record-test`
 # only.  That is not enough, and the gap was live: `dev` added `review` to
-# help_delegate.nim's file-type lists but never declared it in the capability
+# the help delegate's file-type lists but never declared it in the capability
 # file, so `ct review` was advertised on the launcher's help screen and then
 # refused by the router with "ct: no component handles 'review'".  Nothing
 # noticed, because `review` is not one of the three record-ish commands.
