@@ -1,0 +1,17 @@
+# Scenario files no lane lists, each with the reason (ci/test/scenario-lane-coverage.py).
+# A file here runs somewhere else, or is a known gap: a scenario written and never put in a
+# lane, which runs nowhere until it is. A gap row names the codetracer-pm issue that tracks it;
+# it leaves this file in the commit that adds the scenario to its lane.
+scenario	why
+docs/terminal-trace-macro.yaml	A documentation capture: ci/test/docs-captures.sh runs it for the captures docs/book-isonim names (nim-compile-time-tracing.md).
+tests/broken-trace-macro-expectation.yaml	Fails on purpose: ci/test/scenario-broken-run.sh runs it and checks the failure report.
+tests/lint-must-fail/stage-in-flow.yaml	A linter fixture that must fail lint (ci/test/scenarios.sh lint); never run as a scenario.
+tests/lint-must-fail/stage-in-steps.yaml	A linter fixture that must fail lint (ci/test/scenarios.sh lint); never run as a scenario.
+tests/replay-idle-means-the-stop-is-shown.yaml	The pack mutation harness's own scenario (src/tests/scenarios/run-plat66-pack-mutations.py).
+wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml	Runs against the packaged app in test-ui-tests.yml, not in a lane.
+agentic-coding/worktree-cancel-and-recover.yaml	Gap: in no lane (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
+agentic-coding/worktree-session.yaml	Gap: in no lane (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
+build/no-project-folder.yaml	Gap: in no lane (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
+editor/click-after-the-pointer-rests.yaml	Gap: in no lane (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
+low-level-code/plat60-native-low-level-code.yaml	Gap: in no lane (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
+tour/nim-compile-time-debugging.yaml	Gap: in no lane (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
