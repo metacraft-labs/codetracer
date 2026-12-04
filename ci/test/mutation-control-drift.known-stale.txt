@@ -1001,7 +1001,7 @@ src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/viewmo
 src/frontend/tui/tests/plat43-selector-mutation-control.sha256	src/frontend/viewmodel/editing_core.nim	91baf8e2220b778e7910ec7d00d1cea8c145efa30ab102da74547d2e85bb1805	6ff39fbd1c990b974bad096017175fe2fdb3bb06fd1eb8c762968c358e64e966
 # The justfile also moved for the RunQuota test prefix (rqt) of test-rust, 2026-12-02; nothing
 # in the WebAssembly profile this control grades (its arm J1 needle is unchanged).
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	5f2ba6976d3a263e94c58e98092e4ff9289f91f0c0b0e6027511e6caa2326fdd	1cd2a04832b899eb3e99db9dcd1555c72864542df71c52b0cc3588b6a5974e5c
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	5f2ba6976d3a263e94c58e98092e4ff9289f91f0c0b0e6027511e6caa2326fdd	4924ed69dcf0fa45541f380f79e4745944969d38883bff741c487fc657a63d26
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/text_store.nim	2a287e82856c2c58331c82c266c64cd2b2c2cf4992dca9d5c9bd7514b300a802	74ceceb69bf96d74619d278c1925f40fae953a50b3915fbb83382a4324670434
 src/frontend/viewmodel/tests/unit/plat25-change-algebra-mutation-control.sha256	src/frontend/viewmodel/editor/change_set.nim	225611dda0aabb3e823b236f44b6420f4e4adb664c67b25b7e04e31e0506dba8	bbc13079f68a07b0dbd1473d690993f113b655ec62baa8ca6311f47aa0802c6f
 src/frontend/viewmodel/tests/unit/plat26-selection-mutation-control.sha256	src/frontend/viewmodel/editor/selection_ops.nim	5c160910ee875dd1f7a88f3f5345efb5a3ec8b0a0f9ebc70a280df3d66a47d41	c56fc4689ee4bdcfa9aadf45e1ec046ad743533b185f166e1f7ae03ca50babe5
