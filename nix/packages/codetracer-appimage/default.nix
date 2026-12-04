@@ -73,8 +73,13 @@ appimageTools.wrapType2 {
     # `ct`'s shell completion, copied from the image (see the header). The
     # names are the ones every CodeTracer package uses: an unsuffixed `ct`
     # for Bash, `_ct` for Zsh, `ct.fish` for Fish. A missing or empty file,
-    # or one that does not call `ct __complete`, fails the build rather than
-    # installing a package that does not complete.
+    # one that does not call `ct __complete`, or a Zsh file whose first line
+    # is not `#compdef ct` fails the build rather than installing a package
+    # that does not complete: compinit registers only a file that starts with
+    # that tag (the zsh manual, "Use of compinit":
+    # https://zsh.sourceforge.io/Doc/Release/Completion-System.html#Use-of-compinit),
+    # and scripts/release/ct-stage-completion.sh refuses the same files when
+    # it stages them into the image.
     for f in \
       usr/share/bash-completion/completions/ct \
       usr/share/zsh/site-functions/_ct \
@@ -84,6 +89,10 @@ appimageTools.wrapType2 {
         exit 1
       fi
     done
+    if [ "$(head -n 1 "${extracted}/usr/share/zsh/site-functions/_ct")" != '#compdef ct' ]; then
+      echo "codetracer-appimage: the AppImage's usr/share/zsh/site-functions/_ct does not start with '#compdef ct'" >&2
+      exit 1
+    fi
     installShellCompletion --cmd ct \
       --bash --name ct ${extracted}/usr/share/bash-completion/completions/ct \
       --zsh ${extracted}/usr/share/zsh/site-functions/_ct \
