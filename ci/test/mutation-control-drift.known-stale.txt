@@ -798,10 +798,10 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/ap
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat47_monaco_lexers.nim	a9c453cbb9016d9100e271268b041a7ed1da6318a6bbe36904272e9a008e74f2	e0c16061a24578375c3cd01ec7de88d0f4f76711bbe822987d95a93075323e74
 
 
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/db-backend/src/dap_handler.rs	737b7ac17a5e208819b4dc13ec10b550e5987ad9908de9980ff1d427ccdfd019	070caf16127bcc8bef0df574a8a3185e8124931c019c13c6881f8f931b3955d4
-src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/db-backend/src/dap_handler.rs	877b08eff297d04a3c01bcb1f63b2c61e1a653dcc2423536d5de8068926dfa45	070caf16127bcc8bef0df574a8a3185e8124931c019c13c6881f8f931b3955d4
-src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/db-backend/src/dap_handler.rs	23f8ff8145f2d5a678588557c9c855a9701cd2bf5fa7afa677028b7262076e76	070caf16127bcc8bef0df574a8a3185e8124931c019c13c6881f8f931b3955d4
-src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/db-backend/src/dap_handler.rs	1d02347d3ad491d77b2667b74136272a0bebe29019630d5e222fb738bb785514	070caf16127bcc8bef0df574a8a3185e8124931c019c13c6881f8f931b3955d4
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/db-backend/src/dap_handler.rs	737b7ac17a5e208819b4dc13ec10b550e5987ad9908de9980ff1d427ccdfd019	7f2e8c7cc2f25f20fefff3e69301d7df3c3ab7ab399d815b1f64b88dd205f683
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/db-backend/src/dap_handler.rs	877b08eff297d04a3c01bcb1f63b2c61e1a653dcc2423536d5de8068926dfa45	7f2e8c7cc2f25f20fefff3e69301d7df3c3ab7ab399d815b1f64b88dd205f683
+src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/db-backend/src/dap_handler.rs	23f8ff8145f2d5a678588557c9c855a9701cd2bf5fa7afa677028b7262076e76	7f2e8c7cc2f25f20fefff3e69301d7df3c3ab7ab399d815b1f64b88dd205f683
+src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/db-backend/src/dap_handler.rs	1d02347d3ad491d77b2667b74136272a0bebe29019630d5e222fb738bb785514	7f2e8c7cc2f25f20fefff3e69301d7df3c3ab7ab399d815b1f64b88dd205f683
 
 # 2026-11-29 (the TUI session header removed): the top bar lost its trailing
 # header strip, the status line gained the desktop busy state and location,
