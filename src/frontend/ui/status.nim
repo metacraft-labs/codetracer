@@ -26,7 +26,7 @@ when defined(js):
   from ../viewmodel/views/isonim_status_view import
     StatusBaseModel, StatusNotificationActionRecord,
     StatusNotificationRecord, StatusShellCallbacks, StatusShellModel,
-    StatusBuildModel, renderStatusInto
+    StatusBuildModel, renderStatusInto, StatusReportModel, ReportPanelState
   # PLAT-56: the build indicator reads the shown tab's Build Output ViewModel.
   from build import buildVMInstance, onBuildStatusChange, revealBuildPane
   from ../viewmodel/viewmodels/build_vm import BuildVM, BuildStatus,
@@ -132,15 +132,105 @@ proc resumeActiveNotificationTimers(self: StatusComponent) =
     if canAutoDismiss(notification):
       self.setNotificationTimer(notification)
 
-proc sendBugReport(self: StatusComponent; title, description: string) =
-  self.data.ipc.send "CODETRACER::send-bug-report-and-logs",
-    BugReportArg(
-      title: cstring title,
-      description: cstring description
-    )
-  self.showBugReport = false
+when defined(js):
+  # The "Report a problem" panel's state (Figma `issue-report-panel`). One
+  # status bar per window, so one panel; kept here rather than on the shared
+  # `StatusComponent` type because only this module and its view read it.
+  # App logs are on by default, the trace and the screenshot opt-in (Figma).
+  var report = StatusReportModel(state: rpEditing, attachLogs: true)
 
-  self.redraw()
+  proc resetReport() =
+    report = StatusReportModel(state: rpEditing, attachLogs: true)
+
+  proc baseNameOf(path: string): string =
+    let slash = path.rfind('/')
+    if slash >= 0: path[slash + 1 .. ^1] else: path
+
+  proc folderBytes(folder: cstring): float {.importjs: """(function (root) {
+      // The trace folder's size on disk, for the "This trace" row. Capped
+      // at 5000 entries so a huge folder cannot stall the panel's opening.
+      try {
+        var fs = require('fs'), path = require('path');
+        var total = 0, seen = 0, stack = [root];
+        while (stack.length && seen < 5000) {
+          var dir = stack.pop();
+          var names = fs.readdirSync(dir);
+          for (var i = 0; i < names.length && seen < 5000; i++, seen++) {
+            var st = fs.statSync(path.join(dir, names[i]));
+            if (st.isDirectory()) stack.push(path.join(dir, names[i]));
+            else total += st.size;
+          }
+        }
+        return total;
+      } catch (e) { return -1; }
+    })(#)""".}
+
+  proc formatBytes(bytes: float): string =
+    if bytes < 0: return ""
+    if bytes < 1024 * 1024:
+      return $max(1, int(bytes / 1024)) & " KB"
+    let mb = bytes / (1024 * 1024)
+    if mb < 1024:
+      return formatFloat(mb, ffDecimal, 1) & " MB"
+    formatFloat(mb / 1024, ffDecimal, 1) & " GB"
+
+  var traceLabelCache: tuple[folder, label: string]
+
+  proc reportTraceLabel(self: StatusComponent): string =
+    ## The "This trace" caption: the name the app gives the session (the
+    ## window title's `baseName(program)`), its first argument when it has
+    ## one (`ruby script.rb`), and the size on disk. "" hides the row.
+    if self.data.trace.isNil or self.data.trace.program.len == 0:
+      return ""
+    let folder = $self.data.trace.outputFolder
+    if folder.len > 0 and traceLabelCache.folder == folder:
+      return traceLabelCache.label
+    var name = baseNameOf($self.data.trace.program)
+    if self.data.trace.args.len > 0:
+      name.add " " & baseNameOf($self.data.trace.args[0])
+    let size = if folder.len > 0: formatBytes(folderBytes(cstring folder)) else: ""
+    result = if size.len > 0: name & " · " & size else: name
+    traceLabelCache = (folder, result)
+
+  proc sendBugReport(self: StatusComponent; title, description: string) =
+    if report.state == rpSending:
+      return
+    report.title = title
+    report.description = description
+    report.state = rpSending
+    report.errorText = ""
+    self.data.ipc.send "CODETRACER::send-bug-report-and-logs",
+      BugReportArg(
+        title: cstring title,
+        description: cstring description,
+        attachLogs: report.attachLogs,
+        attachTrace: report.attachTrace and self.reportTraceLabel().len > 0,
+        attachScreenshot: report.attachScreenshot
+      )
+    self.redraw()
+
+  proc onBugReportResult*(self: StatusComponent; ok: bool;
+                          reference, message: cstring) =
+    ## The main process's answer to `send-bug-report-and-logs`.
+    if report.state != rpSending:
+      return
+    if ok:
+      report.state = rpSent
+      report.reference = $reference
+    else:
+      report.state = rpFailed
+      report.errorText = $message
+    self.redraw()
+
+  proc closeReport(self: StatusComponent) =
+    ## ×, Cancel, Done, Escape. A sent report starts fresh next time; an
+    ## unsent one keeps its text, so closing by accident loses nothing.
+    if report.state == rpSent:
+      resetReport()
+    elif report.state == rpFailed:
+      report.state = rpEditing
+    self.showBugReport = false
+    self.redraw()
 
 proc onStatusUpdate*(self: StatusComponent, update: StatusState) =
   self.state = update
@@ -442,7 +532,11 @@ when defined(js):
       base: self.statusBaseModel(),
       showNotifications: self.showNotifications,
       notificationHistory: history,
-      showBugReport: self.showBugReport)
+      showBugReport: self.showBugReport,
+      report: (block:
+        var r = report
+        r.traceLabel = self.reportTraceLabel()
+        r))
 
   proc statusShellCallbacks(self: StatusComponent): StatusShellCallbacks =
     StatusShellCallbacks(
@@ -469,6 +563,21 @@ when defined(js):
             2000),
       onSendBugReport: proc(title: string; description: string) =
         self.sendBugReport(title, description),
+      onReportEdit: proc(title: string; description: string) =
+        # No redraw: the DOM already shows what was typed.
+        report.title = title
+        report.description = description,
+      onReportToggle: proc(attachment: string; on: bool) =
+        case attachment
+        of "logs": report.attachLogs = on
+        of "trace": report.attachTrace = on
+        else: report.attachScreenshot = on,
+      onReportClose: proc() = self.closeReport(),
+      onReportViewLogs: proc() =
+        self.data.ipc.send("CODETRACER::show-report-logs", js{}),
+      onReportCopyReference: proc() =
+        if report.reference.len > 0:
+          clipboardCopy(cstring report.reference),
       onSelectCertificate: proc() = selectCertificateIndicator(),
       onSelectBuildStatus: proc() = revealBuildPane())
 

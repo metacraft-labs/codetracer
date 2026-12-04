@@ -6,7 +6,7 @@ import
   electron_vars,
   ../[ types ],
   ../lib/[ jslib, electron_lib ],
-  ../../common/[ paths ],
+  ../../common/[ paths, path_utils ],
   # `parseArtifactKind` — the ONE way a kind enters from untrusted input. Read
   # from `ct upload`'s stdout, this is untrusted input like any other, and a
   # `getStr("recording")` default here would be the same fallback-not-validator
@@ -158,7 +158,14 @@ proc onDeleteOnlineTraceFile*(sender: js, response: DeleteTraceArg) {.async.} =
   )
 
 proc onSendBugReportAndLogs*(sender: js, response: BugReportArg) {.async.} =
-  let process = await runProcess(
+  ## Help → Report a problem. Always answers `bug-report-result`, so the panel
+  ## leaves its "Sending…" state: `{ok, reference, message}`. An empty
+  ## `message` makes the panel show its own wording (Figma state=failed).
+  ##
+  ## NOTE: `ct report-bug` is commented out in `codetracerconf.nim` and
+  ## `launch.nim`, so today every send fails and the panel says so. The
+  ## attachment choices travel in `response` for when it returns.
+  let error = await runProcess(
     codetracerExe.cstring,
     @[cstring"report-bug",
       cstring"--title=" & response.title,
@@ -166,3 +173,14 @@ proc onSendBugReportAndLogs*(sender: js, response: BugReportArg) {.async.} =
       cstring($callerProcessPid),
       cstring"--confirm-send=0"]
   )
+  if not error.isNil:
+    echo "send-bug-report-and-logs: ", error.to(cstring)
+  mainWindow.webContents.send "CODETRACER::bug-report-result", js{
+    ok: error.isNil,
+    reference: cstring"",
+    message: cstring""
+  }
+
+proc onShowReportLogs*(sender: js, response: js) =
+  ## The panel's "View" beside App logs: opens this session's log folder.
+  discard electron.shell.openPath(cstring(runDirFor(callerProcessPid)))

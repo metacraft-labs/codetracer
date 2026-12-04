@@ -150,6 +150,32 @@ type
     hideEncoding*: bool
     hideCursorPosition*: bool
 
+  ReportPanelState* = enum
+    ## The four states of the "Report a problem" panel (Figma
+    ## `issue-report-panel`, node 5793:2750).
+    rpEditing   ## the form; empty or partly filled
+    rpSending   ## inputs locked, "Sending…" in place of the send button
+    rpFailed    ## the text is kept, an inline error, "Try again"
+    rpSent      ## a confirmation with the report's reference
+
+  StatusReportModel* = object
+    ## Everything the panel shows. The text lives here, not only in the DOM,
+    ## because the status shell rebuilds its DOM whenever its structure
+    ## changes (a notification arriving, say), and typed text must survive.
+    state*: ReportPanelState
+    title*: string
+    description*: string
+    attachLogs*: bool
+    attachTrace*: bool
+    attachScreenshot*: bool
+    traceLabel*: string
+      ## The trace row's caption, e.g. "ui_panels_tour.rb". Empty: no trace is
+      ## open, so the "This trace" row is not drawn.
+    reference*: string
+      ## The id the server gave the report. Empty: the sent state shows no
+      ## Reference line.
+    errorText*: string
+
   StatusShellModel* = object
     activeNotifications*: seq[StatusNotificationRecord]
     hasOperationNotification*: bool
@@ -158,6 +184,7 @@ type
     showNotifications*: bool
     notificationHistory*: seq[StatusNotificationRecord]
     showBugReport*: bool
+    report*: StatusReportModel
 
   StatusShellCallbacks* = object
     onPauseActiveNotifications*: proc()
@@ -166,6 +193,15 @@ type
     onNotificationAction*: proc(notificationIndex: int; actionIndex: int)
     onCopyLocation*: proc()
     onSendBugReport*: proc(title: string; description: string)
+      ## Send (or Try again) pressed, or Cmd/Ctrl + Enter in a field.
+    onReportEdit*: proc(title: string; description: string)
+      ## Typing in either field: keeps the model's copy current.
+    onReportToggle*: proc(attachment: string; on: bool)
+      ## One attachment ticked or unticked: "logs", "trace" or "screenshot".
+    onReportClose*: proc()
+      ## ×, Cancel, Done or Escape.
+    onReportViewLogs*: proc()
+    onReportCopyReference*: proc()
     onSelectBuildStatus*: proc()
       ## PLAT-56 (§3.10): the build indicator pressed — the Build Output pane
       ## revealed.
@@ -243,6 +279,41 @@ proc invokeSendBugReport(
 proc notificationClass(notification: StatusNotificationRecord): string =
   "status-notification ct-notification ct-notification-" &
     notification.kindClass & "-" & notification.variantClass
+
+const
+  ReportStateClass*: array[ReportPanelState, string] =
+    ["editing", "sending", "failed", "sent"]
+  ReportTitleMax* = 200
+  ReportDescriptionMax* = 2000
+    ## Figma: the counter under "What happened?" reads "n / 2000".
+  DefaultReportError* = "CodeTracer could not reach the server. Your text " &
+    "is kept — check your connection and try again."
+
+when defined(macosx) or defined(js):
+  # The JS build cannot ask the OS at compile time; the hint is fixed up from
+  # `navigator.platform` after render (see `wireReportPanel`).
+  const SendShortcutHint = "Cmd + Enter to send"
+else:
+  const SendShortcutHint = "Ctrl + Enter to send"
+
+proc counterText*(description: string): string =
+  ## "131 / 2000". Counts characters as the browser's `maxlength` does
+  ## (UTF-16 units), close enough for a counter that never blocks.
+  $description.len & " / " & $ReportDescriptionMax
+
+proc sentText(report: StatusReportModel): string =
+  ## Names only what was actually attached.
+  var parts: seq[string] = @[]
+  if report.attachLogs: parts.add "logs"
+  if report.attachTrace: parts.add "trace"
+  if report.attachScreenshot: parts.add "screenshot"
+  case parts.len
+  of 0: "Thanks — the CodeTracer team has your report."
+  of 1: "Thanks — the CodeTracer team has your report and " & parts[0] & "."
+  of 2: "Thanks — the CodeTracer team has your report, " & parts[0] &
+          " and " & parts[1] & "."
+  else: "Thanks — the CodeTracer team has your report, " & parts[0] & ", " &
+          parts[1] & " and " & parts[2] & "."
 
 proc copyTooltipClass(active: bool): string =
   if active:
@@ -332,6 +403,10 @@ proc statusStructureSignature*(model: StatusShellModel): string =
       result.add("\x1e" & row.label)
   result.add("|nh:" & (if model.showNotifications: "1" else: "0"))
   result.add("|br:" & (if model.showBugReport: "1" else: "0"))
+  if model.showBugReport:
+    result.add("|rs:" & $model.report.state & "|rt:" &
+      (if model.report.traceLabel.len > 0: "1" else: "0") & "|rr:" &
+      model.report.reference & "\x1e" & model.report.errorText)
   result.add("|op:" & (if model.hasOperationNotification: "1" else: "0"))
   if model.hasOperationNotification:
     result.add("\x1e" & notificationSignature(model.operationNotification))
@@ -595,29 +670,119 @@ proc renderStatusShell*[R, N](
                     text action.label
 
       if model.showBugReport:
-        tdiv(id = "bug-report-container"):
-          tdiv(class = "bug-report-header"):
-            text "Report a problem"
-          tdiv(class = "status-bug-report-form"):
-            tdiv(class = "status-bug-report-textarea"):
-              tdiv(class = "bug-report-text"):
-                text "Title (Optional)"
-              tdiv():
-                # The shared panel field (input.styl, D-41); it had no class.
-                input(id = "bug-report-title", `type` = "text", class = "ct-input-panel")
-              tdiv(class = "bug-report-text"):
-                text "Description (Optional)"
-              tdiv():
-                textarea(id = "bug-report-description"):
-                  discard
-            tdiv(class = "bug-report-button-container"):
-              text "Your logs are attached. They can contain file " &
-                   "paths and source code from this session."
-              button(
-                  class = "bug-report-button",
-                  onclick = proc() =
-                    callbacks.invokeSendBugReport("", "")):
-                text "Send report"
+        let report = model.report
+        let locked = report.state == rpSending
+        tdiv(id = "bug-report-container",
+             class = "ct-report-panel ct-report-panel--" & ReportStateClass[report.state],
+             role = "dialog", `aria-label` = "Report a problem"):
+          tdiv(class = "ct-report-header"):
+            span(class = "ct-report-header-icon", `aria-hidden` = "true")
+            tdiv(class = "ct-report-heading"):
+              text "Report a problem"
+            button(class = "ct-button-image-sm-secondary ct-button-no-border ct-report-close",
+                   title = "Close"):
+              discard
+          if report.state == rpSent:
+            tdiv(class = "ct-report-confirmation"):
+              span(class = "ct-report-sent-icon", `aria-hidden` = "true")
+              tdiv(class = "ct-report-heading"):
+                text "Report sent"
+              tdiv(class = "ct-report-sent-text"):
+                text sentText(report)
+              if report.reference.len > 0:
+                tdiv(class = "ct-report-reference"):
+                  span(class = "ct-report-reference-label"):
+                    text "Reference"
+                  span(class = "ct-report-reference-id"):
+                    text report.reference
+                  button(class = "ct-button-image-xs-secondary ct-button-no-border ct-report-copy",
+                         title = "Copy the reference"):
+                    discard
+            tdiv(class = "ct-report-divider")
+            tdiv(class = "ct-report-actions"):
+              button(class = "ct-button-lg-primary ct-report-done"):
+                text "Done"
+          else:
+            tdiv(class = "ct-report-intro"):
+              text "Tell us what went wrong and we'll look into it."
+            tdiv(class = "ct-report-field"):
+              label(class = "ct-report-label", `for` = "bug-report-title"):
+                span:
+                  text "Title"
+                span(class = "ct-report-label-optional"):
+                  text "Optional"
+              # The shared form field (input.styl, D-41), 34px as in Figma.
+              input(id = "bug-report-title", `type` = "text", class = "ct-input-form",
+                    placeholder = "One line, e.g. Calltrace jumps to the wrong line",
+                    maxlength = $ReportTitleMax, value = report.title)
+            tdiv(class = "ct-report-field"):
+              label(class = "ct-report-label", `for` = "bug-report-description"):
+                text "What happened?"
+              textarea(id = "bug-report-description", class = "ct-report-textarea",
+                       placeholder = "What were you doing, what did you expect, " &
+                         "and what happened instead?",
+                       maxlength = $ReportDescriptionMax):
+                text report.description
+              tdiv(class = "ct-report-field-footer"):
+                span(class = "ct-report-hint"):
+                  text SendShortcutHint
+                span(class = "ct-report-counter"):
+                  text counterText(report.description)
+            tdiv(class = "ct-report-attachments"):
+              tdiv(class = "ct-report-label"):
+                text "Send with the report"
+              tdiv(class = "ct-report-attachment"):
+                label(class = "ct-checkmark-field"):
+                  input(`type` = "checkbox", class = "ct-checkmark-input",
+                        `data-attachment` = "logs")
+                  span(class = "ct-checkmark", `aria-hidden` = "true")
+                  span(class = "ct-checkmark-label"):
+                    span(class = "ct-report-attachment-name"):
+                      text "App logs"
+                    span(class = "ct-report-attachment-note"):
+                      text "May contain file paths and source code from this session."
+                button(class = "ct-report-link ct-report-view-logs",
+                       title = "Show the log files"):
+                  text "View"
+              if report.traceLabel.len > 0:
+                tdiv(class = "ct-report-attachment"):
+                  label(class = "ct-checkmark-field"):
+                    input(`type` = "checkbox", class = "ct-checkmark-input",
+                          `data-attachment` = "trace")
+                    span(class = "ct-checkmark", `aria-hidden` = "true")
+                    span(class = "ct-checkmark-label"):
+                      span(class = "ct-report-attachment-name"):
+                        text "This trace"
+                      span(class = "ct-report-attachment-note"):
+                        text report.traceLabel & ". Lets us replay exactly what you saw."
+              tdiv(class = "ct-report-attachment"):
+                label(class = "ct-checkmark-field"):
+                  input(`type` = "checkbox", class = "ct-checkmark-input",
+                        `data-attachment` = "screenshot")
+                  span(class = "ct-checkmark", `aria-hidden` = "true")
+                  span(class = "ct-checkmark-label"):
+                    span(class = "ct-report-attachment-name"):
+                      text "Screenshot of the window"
+            if report.state == rpFailed:
+              tdiv(class = "ct-report-error", role = "alert"):
+                span(class = "ct-report-error-icon", `aria-hidden` = "true")
+                tdiv(class = "ct-report-error-text"):
+                  tdiv(class = "ct-report-error-title"):
+                    text "Couldn't send the report"
+                  tdiv(class = "ct-report-error-detail"):
+                    text (if report.errorText.len > 0: report.errorText
+                          else: DefaultReportError)
+            tdiv(class = "ct-report-divider")
+            tdiv(class = "ct-report-actions"):
+              button(class = "ct-button-lg-secondary ct-report-cancel"):
+                text "Cancel"
+              if locked:
+                button(class = "ct-button-lg-primary ct-report-send ct-report-send--sending",
+                       disabled = "disabled"):
+                  text "Sending…"
+              else:
+                button(class = "ct-button-lg-primary ct-report-send"):
+                  text (if report.state == rpFailed: "Try again" else: "Send report")
 
 when defined(js):
   proc inputValue(node: isonim_dom.Element): cstring {.importjs: "(#.value || '')".}
@@ -638,11 +803,110 @@ when defined(js):
       node.setInputValue(cstring"")
 
   proc sendBugReportFromDom(callbacks: StatusShellCallbacks) =
+    # The text is NOT cleared here any more: a failed send keeps it (Figma
+    # state=failed), and a successful one replaces the form with the
+    # confirmation, which resets it on Done.
     callbacks.invokeSendBugReport(
       readInputValue(cstring"bug-report-title"),
       readInputValue(cstring"bug-report-description"))
-    clearInputValue(cstring"bug-report-title")
-    clearInputValue(cstring"bug-report-description")
+
+  proc wireBugReportShortcuts(callbacks: StatusShellCallbacks)
+
+  proc reportPanelEl(): JsObject =
+    isonim_dom.getElementById(isonim_dom.document,
+      cstring"bug-report-container").toJs
+
+  proc onClickOf(panel: JsObject; selector: cstring; handler: proc()) =
+    let node = panel.querySelector(selector)
+    if not node.isNil:
+      node.onclick = handler
+
+  proc wireReportPanel(model: StatusShellModel; callbacks: StatusShellCallbacks) =
+    ## Everything the panel does, attached after each rebuild of its DOM.
+    ## Values the DSL cannot express as plain attributes (checked, disabled,
+    ## the platform's shortcut name) are set here as DOM properties.
+    let panel = reportPanelEl()
+    if panel.isNil:
+      return
+    let report = model.report
+    let locked = report.state == rpSending
+    let close = proc() =
+      if not callbacks.onReportClose.isNil:
+        callbacks.onReportClose()
+    panel.onClickOf(cstring".ct-report-close", close)
+    panel.onClickOf(cstring".ct-report-cancel", close)
+    panel.onClickOf(cstring".ct-report-done", close)
+    panel.onClickOf(cstring".ct-report-send", proc() = sendBugReportFromDom(callbacks))
+    panel.onClickOf(cstring".ct-report-view-logs", proc() =
+      if not callbacks.onReportViewLogs.isNil:
+        callbacks.onReportViewLogs())
+    panel.onClickOf(cstring".ct-report-copy", proc() =
+      if not callbacks.onReportCopyReference.isNil:
+        callbacks.onReportCopyReference())
+
+    # Esc closes it (Figma: "Esc / × closes"): the panel is in
+    # keyboard_focus.nim's DROPDOWNS, whose one Escape handler calls this.
+    {.emit: ["globalThis.__ctCloseReportPanel = ", close, ";"].}
+
+    if report.state == rpSent:
+      let done = panel.querySelector(cstring".ct-report-done")
+      if not done.isNil:
+        discard done.focus()
+      return
+
+    var isMac = false
+    {.emit: [isMac, " = /Mac|iPhone|iPad/.test(navigator.platform || '');"].}
+    let hint = panel.querySelector(cstring".ct-report-hint")
+    if not hint.isNil:
+      hint.textContent = (if isMac: cstring"Cmd + Enter to send"
+                          else: cstring"Ctrl + Enter to send")
+
+    let titleEl = panel.querySelector(cstring"#bug-report-title")
+    let descEl = panel.querySelector(cstring"#bug-report-description")
+    let counter = panel.querySelector(cstring".ct-report-counter")
+    for field in [titleEl, descEl]:
+      if field.isNil:
+        continue
+      field.disabled = locked
+      # ir1-gate: text-field editing inside the panel; reports the typed
+      # text to the model so a DOM rebuild cannot lose it.
+      field.oninput = proc() =
+        if not counter.isNil and not descEl.isNil:
+          counter.textContent = cstring($descEl.value.length.to(int) & " / " &
+            $ReportDescriptionMax)
+        if not callbacks.onReportEdit.isNil:
+          callbacks.onReportEdit(
+            $titleEl.value.to(cstring), $descEl.value.to(cstring))
+    wireBugReportShortcuts(callbacks)
+
+    let checks = panel.querySelectorAll(cstring"input[data-attachment]")
+    for i in 0 ..< checks.length.to(int):
+      let box = checks[i]
+      let which = $box.getAttribute(cstring"data-attachment").to(cstring)
+      box.checked = (case which
+        of "logs": report.attachLogs
+        of "trace": report.attachTrace
+        else: report.attachScreenshot)
+      # Not `disabled`: Figma keeps the attachments as they were while
+      # sending. The stylesheet stops pointer input; this stops the keyboard.
+      box.tabIndex = (if locked: -1 else: 0)
+      # ir1-gate: a checkbox's own change event, scoped to the panel.
+      box.onchange = proc() =
+        if not callbacks.onReportToggle.isNil:
+          callbacks.onReportToggle(which, box.checked.to(bool))
+
+    let view = panel.querySelector(cstring".ct-report-view-logs")
+    if not view.isNil:
+      view.tabIndex = (if locked: -1 else: 0)
+
+    # Focus: the title on a fresh open, the send button after a failure.
+    if report.state == rpFailed:
+      let send = panel.querySelector(cstring".ct-report-send")
+      if not send.isNil:
+        discard send.focus()
+    elif not locked and not titleEl.isNil and
+         not panel.contains(isonim_dom.document.toJs.activeElement).to(bool):
+      discard titleEl.focus()
 
   proc wireBugReportShortcuts(callbacks: StatusShellCallbacks) =
     for id in [cstring"bug-report-title", cstring"bug-report-description"]:
@@ -818,11 +1082,6 @@ when defined(js):
     isonim_dom.setAttribute(container, StatusStructureAttr, signature)
 
     if model.showBugReport:
-      let button = isonim_dom.getElementById(
-        isonim_dom.document,
-        cstring"bug-report-container").toJs.querySelector(cstring".bug-report-button")
-      if not button.isNil:
-        button.onclick = proc() = sendBugReportFromDom(callbacks)
-      wireBugReportShortcuts(callbacks)
+      wireReportPanel(model, callbacks)
 
     true

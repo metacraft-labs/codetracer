@@ -7,8 +7,10 @@ LAYOUT_TAB_GAP = 0.25em
 // strip tabs and the panels share one top line.  4px.
 LAYOUT_TAB_TOP = 0.25rem
 
-// The radius of the curve that joins a tab to its panel: 4px, the same as
-// every tab and panel corner (TAB_CORNER_RADIUS below, D-12).
+// The radius of the curve that joins a tab to its panel: 8px, 4px more than
+// the tab's own corners (TAB_CORNER_RADIUS below, D-12).  At the same 4px the
+// outer, concave curve read visibly tighter than the convex corners beside it,
+// so it is drawn larger to look the same size (Nikolay, 2026-12-04).
 //
 // The connectors are box-shadows on a tab's `::before` / `::after`.  A box
 // never paints its own shadow under itself, so the curve you see is the
@@ -21,8 +23,8 @@ LAYOUT_TAB_TOP = 0.25rem
 // One value now, used by every connector in this file and auto_hide.styl, and
 // read back by the path builder in `ui/layout.nim` (from the `::before`, and
 // from the outline path's own `border-top-left-radius`).  `rem`, so it lands on
-// 4px whatever text size the tab has.
-LAYOUT_TAB_CONNECTOR_RADIUS = 0.25rem
+// 8px whatever text size the tab has.
+LAYOUT_TAB_CONNECTOR_RADIUS = 0.5rem
 
 // The corner radius of every tab and panel — layout tabs and panels, the side
 // and footer strip tabs, docked and hovered (overlay) panels — selected or
