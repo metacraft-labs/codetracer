@@ -316,16 +316,52 @@ ROLES["trace-row"].affordances.push("context-click");
 
 // Runs IN THE PAGE. Reads only: it walks the DOM and measures it, and writes
 // nothing (the runner probes that by reading every property twice).
-function readSurface(): any {
+export function readSurface(memo = true): any {
+  // ONE READ MEASURES EACH ELEMENT ONCE. The readers below measure the same
+  // elements again for every line: a line's extras look through every glyph
+  // and column marker of its editor, and each gutter row looks for its view
+  // line among all of them. With a flow drawn on the Pascal sudoku solver's
+  // `main`, one read took up to 2.7 s, and 571 reads spent 9.8 s in
+  // `getBoundingClientRect` (codetracer-pm issue 2026-11-26-pascal-sudoku-
+  // flow-of-main-makes-the-renderer-unresponsive-on-both-renderers). On a
+  // 60-line editor with flow chips, 9814 measurements became 364. The read
+  // writes nothing, so an element's box and style cannot change within it:
+  // each is measured once and kept for the rest of the read. `memo = false`
+  // measures every time, for the cost case's control
+  // (`editor-surface-reader.test.ts`).
+  const rects = new Map<Element, DOMRect>();
+  const measure = (el: Element): DOMRect => {
+    if (!memo) return el.getBoundingClientRect();
+    let r = rects.get(el);
+    if (!r) { r = el.getBoundingClientRect(); rects.set(el, r); }
+    return r;
+  };
+  const measureOpt = (el: Element | null | undefined): DOMRect | undefined => (el ? measure(el) : undefined);
+  const styles = new Map<Element, CSSStyleDeclaration>();
+  const styleOf = (el: Element): CSSStyleDeclaration => {
+    if (!memo) return getComputedStyle(el);
+    let st = styles.get(el);
+    if (!st) { st = getComputedStyle(el); styles.set(el, st); }
+    return st;
+  };
+  const queries = new Map<ParentNode, Map<string, Element[]>>();
+  const query = (root: ParentNode, selector: string): Element[] => {
+    if (!memo) return Array.from(root.querySelectorAll(selector));
+    let m = queries.get(root);
+    if (!m) { m = new Map(); queries.set(root, m); }
+    let r = m.get(selector);
+    if (!r) { r = Array.from(root.querySelectorAll(selector)); m.set(selector, r); }
+    return r;
+  };
   const vis = (el: Element | null): boolean => {
     if (!el) return false;
-    const r = (el as HTMLElement).getBoundingClientRect();
+    const r = measure(el as HTMLElement);
     if (r.width <= 0 || r.height <= 0) return false;
-    const cs = getComputedStyle(el as HTMLElement);
+    const cs = styleOf(el as HTMLElement);
     return cs.visibility !== "hidden" && cs.display !== "none";
   };
   const box = (el: Element) => {
-    const r = (el as HTMLElement).getBoundingClientRect();
+    const r = measure(el as HTMLElement);
     return { x: r.left, y: r.top, w: r.width, h: r.height };
   };
   const text = (el: Element | null | undefined) => ((el?.textContent ?? "").replace(/\s+/g, " ").trim());
@@ -353,7 +389,7 @@ function readSurface(): any {
   function readToolbarTooltip(b: Element): Record<string, unknown> {
     const tip = b.querySelector(".custom-tooltip") as HTMLElement | null;
     if (!tip) return { tooltip: "", "tooltip-chord": "", "tooltip-shown": false };
-    const cs = getComputedStyle(tip);
+    const cs = styleOf(tip);
     const t = text(tip);
     return { tooltip: t, "tooltip-chord": /\(([^()]+)\)$/.exec(t)?.[1] ?? "",
              "tooltip-shown": cs.visibility === "visible" && Number(cs.opacity) > 0.5 };
@@ -375,18 +411,18 @@ function readSurface(): any {
   // and the columns of its inline (column) breakpoint markers.
   function readLineExtras(ed: Element, l: Element | undefined, lb: DOMRect): Record<string, unknown> {
     const glyphs: string[] = [];
-    for (const g of Array.from(ed.querySelectorAll(".glyph-margin-widgets .cgmr, .glyph-margin .cgmr")) as HTMLElement[]) {
-      const gb = g.getBoundingClientRect();
+    for (const g of query(ed, ".glyph-margin-widgets .cgmr, .glyph-margin .cgmr") as HTMLElement[]) {
+      const gb = measure(g);
       if (gb.height <= 0 || Math.abs(gb.top - lb.top) >= 3) continue;
       for (const c of Array.from(g.classList)) if (c.startsWith("gutter-glyph-")) glyphs.push(c.slice("gutter-glyph-".length));
     }
     const dimmed = !!l?.querySelector(".line-flow-skip, .line-flow-unknown");
     const span = l?.firstElementChild as HTMLElement | null;
     const t = (l?.textContent ?? "");
-    const cw = span && t.length > 0 ? span.getBoundingClientRect().width / t.length : 0;
+    const cw = span && t.length > 0 ? measure(span).width / t.length : 0;
     const cols: string[] = [];
-    for (const m of Array.from(ed.querySelectorAll(".ct-column-breakpoint-marker")) as HTMLElement[]) {
-      const mb = m.getBoundingClientRect();
+    for (const m of query(ed, ".ct-column-breakpoint-marker") as HTMLElement[]) {
+      const mb = measure(m);
       if (mb.height <= 0 || mb.top < lb.top - 1 || mb.top >= lb.bottom - 1 || cw <= 0) continue;
       cols.push(String(Math.round((mb.left - lb.left) / cw) + 1));
     }
@@ -395,13 +431,13 @@ function readSurface(): any {
   // Where a user aims at a line's glyph cell and at its number.
   function lineAnchorExtras(ed: Element, g: Element, lb: DOMRect): Record<string, unknown> {
     const gm = ed.querySelector(".margin .glyph-margin") as HTMLElement | null;
-    const gmb = gm?.getBoundingClientRect();
+    const gmb = measureOpt(gm);
     // The line-number column as the editor lays it out (its DOM cell also
     // spans the folding column, where a press folds instead).
     const me = (window as any).monaco?.editor?.getEditors?.().find((e: any) => e.getDomNode?.() === ed);
     const li = me?.getLayoutInfo?.();
-    const eb = ed.getBoundingClientRect();
-    const nb = (g.querySelector(".gutter-line") ?? g).getBoundingClientRect();
+    const eb = measure(ed);
+    const nb = measure(g.querySelector(".gutter-line") ?? g);
     const numX = li ? eb.left + li.lineNumbersLeft + li.lineNumbersWidth / 2 : nb.left + nb.width / 2;
     return {
       glyph: gmb && gmb.width > 0 ? { x: gmb.left + gmb.width / 2, y: lb.top + lb.height / 2 } : undefined,
@@ -419,7 +455,7 @@ function readSurface(): any {
     const model = me?.getModel?.();
     const selections: string[] = me && model ? me.getSelections().map((x: any) => model.getValueInRange(x) as string) : [];
     const vl = ed.querySelector(".view-lines > .view-line") as HTMLElement | null;
-    const cs = vl ? getComputedStyle(vl) : null;
+    const cs = vl ? styleOf(vl) : null;
     const fw = ed.querySelector(".find-widget") as HTMLElement | null;
     const findShown = !!fw && fw.classList.contains("visible") && vis(fw);
     const fi = fw?.querySelector("textarea, input") as HTMLInputElement | null;
@@ -456,7 +492,7 @@ function readSurface(): any {
     const body = comp.querySelector(".eventLog-scroll-body");
     if (body) {
       // rows are on screen only where the scroll body shows them
-      const bb = body.getBoundingClientRect();
+      const bb = measure(body);
       for (const ev of el.children) {
         if (ev.y + ev.h <= bb.top + 1 || ev.y >= bb.bottom - 1) ev.visible = false;
       }
@@ -472,7 +508,7 @@ function readSurface(): any {
         const handle = o.querySelector(".eventLog-column-handle") as HTMLElement | null;
         const centre = (e: HTMLElement | null) => {
           if (!e) return undefined;
-          const r = e.getBoundingClientRect();
+          const r = measure(e);
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         };
         const opt = node("column-option", o, {
@@ -552,12 +588,12 @@ function readSurface(): any {
     const tabs = root.children.filter((c: any) => c.role === "pane-tab");
     for (const t of tabs) {
       const el = (Array.from(document.querySelectorAll(".lm_tab")) as HTMLElement[]).find((e) => {
-        const r = e.getBoundingClientRect();
+        const r = measure(e);
         return Math.abs(r.left - t.x) < 1 && Math.abs(r.top - t.y) < 1;
       });
       const c = el?.querySelector(".lm_close_tab") as HTMLElement | null;
       if (!c) continue;
-      const r = c.getBoundingClientRect();
+      const r = measure(c);
       if (r.width > 0) t.anchors = { ...(t.anchors ?? {}), close: { x: r.left + r.width / 2, y: r.top + r.height / 2 } };
     }
   }
@@ -676,42 +712,42 @@ function readSurface(): any {
       // view line drawn at the same height is that line's text.
       const gutters = Array.from(ed.querySelectorAll(".margin-view-overlays .gutter[data-line]")) as HTMLElement[];
       const lines = Array.from(ed.querySelectorAll(".view-lines > .view-line")) as HTMLElement[];
-      const lineAt = (top: number) => lines.find((l) => Math.abs(l.getBoundingClientRect().top - top) < 3);
+      const lineAt = (top: number) => lines.find((l) => Math.abs(measure(l).top - top) < 3);
       const rows: Array<{ n: number; g: HTMLElement; l: HTMLElement | undefined }> = gutters
         .map((g) => ({ n: parseInt(g.getAttribute("data-line") ?? "0", 10), g,
-                       l: lineAt(g.getBoundingClientRect().top) }))
-        .filter((r) => r.n > 0 && r.g.getBoundingClientRect().height > 0)
+                       l: lineAt(measure(g).top) }))
+        .filter((r) => r.n > 0 && measure(r.g).height > 0)
         .sort((a, b) => a.n - b.n);
       // The execution line: the gutter row or view line the editor marks
       // (`gutter-highlight-active`, `.view-line.highlight`, as the page
       // objects read it).
       const highlightTops = (Array.from(ed.querySelectorAll(
         ".gutter-highlight-active, .view-lines > .view-line.highlight")) as HTMLElement[])
-        .map((e) => e.getBoundingClientRect().top);
-      const cursorTop = (ed.querySelector(".cursors-layer .cursor") as HTMLElement | null)?.getBoundingClientRect();
+        .map((e) => measure(e).top);
+      const cursorTop = measureOpt(ed.querySelector(".cursors-layer .cursor") as HTMLElement | null);
       const cursorShown = !!cursorTop && cursorTop.height > 0 && within(comp);
       // the caret's line as the editor highlights it (`.current-line`, drawn
       // whether or not the editor has the keys): where the caret is, also
       // while a palette or another pane holds the focus
-      const lineHl = (ed.querySelector(".view-overlays .current-line") as HTMLElement | null)?.getBoundingClientRect();
+      const lineHl = measureOpt(ed.querySelector(".view-overlays .current-line") as HTMLElement | null);
       const texts: string[] = [];
       // Soft word wrap: a line's display rows are the view lines from its
       // gutter row down to the next numbered line's (the number is drawn on
       // the first row only).
-      const lineTops = lines.map((l) => ({ l, top: l.getBoundingClientRect().top }))
-        .filter((x) => x.l.getBoundingClientRect().height > 0)
+      const lineTops = lines.map((l) => ({ l, top: measure(l).top }))
+        .filter((x) => measure(x.l).height > 0)
         .sort((a, b) => a.top - b.top);
       for (const [ri, r] of rows.entries()) {
         const lineEl = r.l ?? r.g;
-        const lb = lineEl.getBoundingClientRect();
-        const gb = r.g.getBoundingClientRect();
-        const nextTop = ri + 1 < rows.length ? rows[ri + 1].g.getBoundingClientRect().top : Infinity;
+        const lb = measure(lineEl);
+        const gb = measure(r.g);
+        const nextTop = ri + 1 < rows.length ? measure(rows[ri + 1].g).top : Infinity;
         const wrapped = lineTops.filter((x) => x.top >= lb.top - 1 && x.top < nextTop - 1);
         const t = (wrapped.length > 1 ? wrapped.map((x) => x.l.textContent ?? "").join("")
                                       : (r.l?.textContent ?? "")).replace(/ /g, " ");
         texts.push(t);
-        const current = highlightTops.some((t) => Math.abs(t - r.g.getBoundingClientRect().top) < 3);
-        const lineBottom = wrapped.length > 1 ? wrapped[wrapped.length - 1].l.getBoundingClientRect().bottom : lb.bottom;
+        const current = highlightTops.some((t) => Math.abs(t - measure(r.g).top) < 3);
+        const lineBottom = wrapped.length > 1 ? measure(wrapped[wrapped.length - 1].l).bottom : lb.bottom;
         const caret = cursorShown && cursorTop!.top >= lb.top - 1 && cursorTop!.top < lineBottom - 1;
         if (current) props["current-line"] = r.n;
         if (caret) props["caret-line"] = r.n;
@@ -729,8 +765,8 @@ function readSurface(): any {
           // anchors, measured where the line is drawn (read by `anchor`)
           anchors: {
             gutter: { x: gb.left + gb.width / 2, y: gb.top + gb.height / 2 },
-            textLeft: lb.left, textRight: lb.left + (r.l ? Math.min(lb.width, (r.l.firstElementChild as HTMLElement | null)?.getBoundingClientRect().width ?? lb.width) : lb.width),
-            charWidth: t.length > 0 && r.l ? ((r.l.firstElementChild as HTMLElement | null)?.getBoundingClientRect().width ?? 0) / Math.max(1, t.length) : 7,
+            textLeft: lb.left, textRight: lb.left + (r.l ? Math.min(lb.width, measureOpt(r.l.firstElementChild as HTMLElement | null)?.width ?? lb.width) : lb.width),
+            charWidth: t.length > 0 && r.l ? (measureOpt(r.l.firstElementChild as HTMLElement | null)?.width ?? 0) / Math.max(1, t.length) : 7,
             firstChar: t.length - t.trimStart().length,
             midY: lb.top + lb.height / 2,
           },
@@ -776,13 +812,13 @@ function readSurface(): any {
       }, [["name", name], ["arguments", text(r.querySelector(".call-args"))]]);
       const points: Record<string, { x: number; y: number }> = {};
       if (toggle && vis(toggle)) {
-        const tb = toggle.getBoundingClientRect();
+        const tb = measure(toggle);
         points.expander = { x: tb.left + tb.width / 2, y: tb.top + tb.height / 2 };
       }
       // the call's name, where a click activates it
       const nameEl = r.querySelector(".call-text") as HTMLElement | null;
       if (nameEl && vis(nameEl)) {
-        const nb = nameEl.getBoundingClientRect();
+        const nb = measure(nameEl);
         points.name = { x: nb.left + Math.min(nb.width / 2, 40), y: nb.top + nb.height / 2 };
       }
       callNode.anchors = { points };
