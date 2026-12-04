@@ -67,7 +67,7 @@ use crate::task::{
     CtOriginChainArguments, Location, LocationWithSourcemap, OperandSnapshot, OriginBudget, OriginChain, OriginHop,
     OriginKind, OriginMetrics, Terminator, TerminatorKind,
 };
-use origin_classifier::{Classification, Lang as ClassifierLang, PatternSet, parse_assignment};
+use origin_classifier::{AssignmentAst, Classification, Lang as ClassifierLang, PatternSet, parse_assignment};
 
 /// Default per-hop wall-clock cap for the RR origin loop (spec §6.3 —
 /// lower than the M2 materialized default because each hop costs a
@@ -691,26 +691,18 @@ fn walk_from(
                 .map(|ast| ast.targets_variable(&current_var_name))
                 .unwrap_or(false)
                 && row > 1
+                && let Some((previous_row, previous_line_text, previous_source_origin, previous_ast)) =
+                    find_preceding_assignment_row(row, lang, &current_var_name, |probe_row| {
+                        expr_loader.get_source_line_v2(&probe_path, probe_row, meta_dat_sources_root, source_generation)
+                    })
             {
-                // RR/LLDB reports data-watchpoint stops after the write has
-                // executed. For single-line C/C++ assignments this commonly
-                // places the selected PC on the following source line. Accept
-                // the immediately preceding line only when it parses and its
-                // LHS names the watched variable; otherwise preserve the
-                // stack-slot reuse guard's rejection behavior.
-                let previous_row = row - 1;
-                let (previous_line_text, previous_source_origin) =
-                    expr_loader.get_source_line_v2(&probe_path, previous_row, meta_dat_sources_root, source_generation);
-                if previous_source_origin != SourceOrigin::Unavailable
-                    && !previous_line_text.is_empty()
-                    && let Some(previous_ast) = parse_assignment(&previous_line_text, lang)
-                    && previous_ast.targets_variable(&current_var_name)
-                {
-                    candidate_location.line = previous_row as i64;
-                    candidate_line_text = previous_line_text;
-                    candidate_source_origin = previous_source_origin;
-                    candidate_ast = Some(previous_ast);
+                candidate_location.line = previous_row as i64;
+                if candidate_location.high_level_line > 0 {
+                    candidate_location.high_level_line = previous_row as i64;
                 }
+                candidate_line_text = previous_line_text;
+                candidate_source_origin = previous_source_origin;
+                candidate_ast = Some(previous_ast);
             }
 
             let ast = match candidate_ast {
@@ -1079,14 +1071,101 @@ fn evaluate_with_address(
     })
 }
 
-/// Read the current PC's (path, line) by re-using the existing
-/// `LoadLocation` query. The native-backend worker's
-/// `LoadLocation` already returns a `Location` derived from the PC
-/// (it walks DWARF internally).
+/// Maximum number of intervening non-executable trivia lines (blank lines and
+/// comments) to skip when backing up from a post-write watchpoint PC to the
+/// immediately preceding executable statement.
+const MAX_POST_WRITE_TRIVIA_LINES: usize = 32;
+
+/// Return `true` when `line` is blank or a comment in `lang` (and therefore
+/// emits no instructions between a write and the post-write watchpoint PC).
+fn is_non_executable_trivia_line(line: &str, lang: ClassifierLang) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    match lang {
+        ClassifierLang::Nim => trimmed.starts_with('#'),
+        ClassifierLang::C | ClassifierLang::Cpp | ClassifierLang::Rust | ClassifierLang::Go => {
+            trimmed.starts_with("//")
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with("*/")
+                || trimmed.starts_with('*')
+        }
+        _ => false,
+    }
+}
+
+/// RR/LLDB/MCR report data-watchpoint stops after the write has executed. For
+/// single-line assignments this commonly places the selected PC on the next
+/// executable source line, which may sit below intervening blank or comment
+/// lines (e.g. a Nim `# ...` comment block). Walk backwards skipping only
+/// non-executable trivia lines until the first preceding executable line;
+/// accept that line only when it parses as an assignment targeting
+/// `target_var`, preserving the stack-slot reuse guard's rejection behavior
+/// whenever an executable statement intervenes.
+fn find_preceding_assignment_row<F>(
+    row: usize,
+    lang: ClassifierLang,
+    target_var: &str,
+    mut fetch_line: F,
+) -> Option<(usize, String, SourceOrigin, AssignmentAst)>
+where
+    F: FnMut(usize) -> (String, SourceOrigin),
+{
+    let min_row = row.saturating_sub(MAX_POST_WRITE_TRIVIA_LINES).max(1);
+    for probe_row in (min_row..row).rev() {
+        let (line_text, source_origin) = fetch_line(probe_row);
+        if source_origin == SourceOrigin::Unavailable {
+            return None;
+        }
+        if is_non_executable_trivia_line(&line_text, lang) {
+            continue;
+        }
+        let ast = parse_assignment(&line_text, lang)?;
+        if ast.targets_variable(target_var) {
+            return Some((probe_row, line_text, source_origin, ast));
+        }
+        return None;
+    }
+    None
+}
+
+/// Parse a `LoadLocationWithSourcemap` JSON reply, returning its lifted
+/// high-level `Location` (or accepting a plain `Location` payload if the
+/// worker answered without the sourcemap wrapper).
+fn parse_location_with_sourcemap_reply(raw: &str) -> Result<Location, serde_json::Error> {
+    let value: JsonValue = serde_json::from_str(raw)?;
+    if value.get("location").is_some() {
+        let lws: LocationWithSourcemap = serde_json::from_value(value)?;
+        return Ok(lws.location);
+    }
+    serde_json::from_value::<Location>(value)
+}
+
+/// Read the current PC's (path, line) via `LoadLocationWithSourcemap` so
+/// compiled-via-C languages such as Nim lift generated `.nim.c` paths back to
+/// their `.nim` source lines, falling back to plain `LoadLocation` for older
+/// replay workers that do not implement the sourcemap query.
 fn load_current_location(
     session: &mut RecreatorReplaySession,
     _expr_loader: &mut ExprLoader,
 ) -> Result<Location, OriginError> {
+    match session
+        .stable
+        .dispatch_replay_query(ReplayQuery::LoadLocationWithSourcemap)
+    {
+        Ok(raw) => match parse_location_with_sourcemap_reply(&raw) {
+            Ok(loc) => return Ok(loc),
+            Err(e) => {
+                warn!(
+                    "origin_chain: LoadLocationWithSourcemap reply not parseable ({e}), falling back to LoadLocation"
+                );
+            }
+        },
+        Err(e) => {
+            debug!("origin_chain: LoadLocationWithSourcemap failed ({e}), falling back to LoadLocation");
+        }
+    }
     let raw = session
         .stable
         .dispatch_replay_query(ReplayQuery::LoadLocation)
@@ -1482,5 +1561,71 @@ mod tests {
             kind_to_terminator(OriginKind::FieldAccess),
             TerminatorKind::Computational
         ));
+    }
+
+    #[test]
+    fn parse_location_with_sourcemap_reply_lifts_nim_location() {
+        let lifted = Location {
+            path: "/tmp/netpulse/src/codec_runtime.nim".to_string(),
+            line: 93,
+            ..Default::default()
+        };
+        let c_loc = Location {
+            path: "/tmp/netpulse/nimcache/@pcodec_runtime.nim.c".to_string(),
+            line: 621,
+            ..Default::default()
+        };
+
+        let raw_envelope = serde_json::json!({
+            "location": lifted,
+            "cLocation": c_loc,
+        })
+        .to_string();
+        let parsed = parse_location_with_sourcemap_reply(&raw_envelope).expect("parse envelope");
+        assert_eq!(parsed.path, "/tmp/netpulse/src/codec_runtime.nim");
+        assert_eq!(parsed.line, 93);
+
+        // Plain Location payload remains supported for fallback / older workers.
+        let raw_plain = serde_json::to_string(&lifted).expect("serialize plain");
+        let parsed_plain = parse_location_with_sourcemap_reply(&raw_plain).expect("parse plain");
+        assert_eq!(parsed_plain.path, "/tmp/netpulse/src/codec_runtime.nim");
+        assert_eq!(parsed_plain.line, 93);
+    }
+
+    #[test]
+    fn preceding_assignment_skips_nim_comment_and_blank_block() {
+        let lines = [
+            "  let decodedU16: uint16 = shifted xor signMask",  // row 29
+            "  # SCENE 2 BUG: widens uint16 directly to int32", // row 30
+            "",                                                 // row 31
+            "  # Exact 1-line fix:",                            // row 32
+            "  #   result = int32(cast[int16](decodedU16))",    // row 33
+            "  result = int32(decodedU16)",                     // row 34
+        ];
+        let found = find_preceding_assignment_row(34, ClassifierLang::Nim, "decodedU16", |probe_row| {
+            let idx = probe_row - 29;
+            (lines[idx].to_string(), SourceOrigin::Filesystem)
+        })
+        .expect("should back up past Nim comments and blank line to row 29");
+        assert_eq!(found.0, 29);
+        assert!(found.3.targets_variable("decodedU16"));
+    }
+
+    #[test]
+    fn preceding_assignment_stops_at_intervening_executable_line() {
+        let lines = [
+            "  let decodedU16: uint16 = shifted xor signMask", // row 29
+            "  let unrelated = 123",                           // row 30 (executable!)
+            "  # comment",                                     // row 31
+            "  result = int32(decodedU16)",                    // row 32
+        ];
+        let found = find_preceding_assignment_row(32, ClassifierLang::Nim, "decodedU16", |probe_row| {
+            let idx = probe_row - 29;
+            (lines[idx].to_string(), SourceOrigin::Filesystem)
+        });
+        assert!(
+            found.is_none(),
+            "must not scan past an intervening executable statement targeting another variable"
+        );
     }
 }
