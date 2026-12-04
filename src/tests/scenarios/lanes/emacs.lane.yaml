@@ -20,6 +20,8 @@ applicable:
   # on an rr and an MCR recording
   - ../tour/nim-altitude-rr.yaml
   - ../tour/nim-altitude-mcr.yaml
+  # Nim code the compiler runs: a macro traced from the caret, stepped in its own session
+  - ../tour/nim-compile-time-debugging.yaml
   # Nim compile-time tracing: a macro from a session on a recording, and the
   # static block from Edit mode (below)
   - ../tracing/trace-macro-at-caret.yaml

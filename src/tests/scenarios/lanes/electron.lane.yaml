@@ -28,6 +28,8 @@ applicable:
   # Nim source, its generated C and its machine code, on rr and on MCR
   - ../tour/nim-altitude-rr.yaml
   - ../tour/nim-altitude-mcr.yaml
+  # Nim code the compiler runs: a macro traced from the caret, stepped in its own session
+  - ../tour/nim-compile-time-debugging.yaml
   - ../tour/nim-altitude-rr-web.yaml
   - ../tour/nim-altitude-mcr-web.yaml
   - ../layout/low-level-code-native-addresses-fit.yaml
@@ -100,6 +102,7 @@ applicable:
   - ../build/toolbar-build-noir.yaml
   - ../build/compiler-diagnostics.yaml
   - ../build/run-build-saves-first.yaml
+  - ../build/no-project-folder.yaml
   - ../build/lone-file-says-why.yaml
   - ../build/lone-file-task-builds.yaml
   - ../agent-activity/refused-prompt-fails-turn.yaml
@@ -371,6 +374,8 @@ applicable:
   - ../deepreview/view-toggle-chooses-diff-or-file.yaml
   - ../keymaps/plat64-input-routing.yaml
   - ../low-level-code/plat60-low-level-code.yaml
+  # the same pane on an rr recording of a native (C) program
+  - ../low-level-code/plat60-native-low-level-code.yaml
   - ../formatted-view/step-in-out.yaml
   # --- pw6 ---
   - ../ct-host/value-history-loads-on-a-host-page.yaml
