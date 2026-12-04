@@ -290,10 +290,10 @@ suite "CTF-P2c: the palette's status inks on a ground":
     # their missing ink is orange/800 itself (`recordingMissingInk`, below).
     check l.statusTextInk(prError, l.panel) == "#b91c1c"      # red/700
     check buttonStateInk(l, rsFailed) == l.statusTextInk(prError, l.panel)
-    # The error banner on the card: red/700 is 4.47:1 there, so a quarter
-    # toward the body (5.84:1; about red/800 #991b1b, which this rule does
-    # not name).
-    check l.statusTextInk(prError, l.menu) == "#951e1e"
+    # The error banner on the card: red/700 itself, which holds 5.99:1 there
+    # since the design system's Light pass (59049b9af, cc6a6359c); it was
+    # 4.47:1 before it and was taken a quarter toward the body (#951e1e).
+    check l.statusTextInk(prError, l.menu) == "#b91c1c"
     # A session's status word on a ground. Dark keeps each role on every
     # ground. Light takes the role's 800 step, the design system's
     # `colors-<role>-800` primitive, wherever it holds 4.5:1: on the default
@@ -311,34 +311,44 @@ suite "CTF-P2c: the palette's status inks on a ground":
     for att in [saNeedsInput, saRunning, saFailed]:
       for ground in [l.ground, l.panel, l.menu]:
         check l.initiativeSessionWordColour(att, ground) == l.statusStep800(pieRoleOf(att))
-    # On #c8c2b5 amber and green/800 fall under it (4.00 and 4.02:1): needs
-    # input takes amber/900 there, running is taken a quarter toward the
-    # body text; red/800 holds.
-    check contrastOf(l.statusStep800(prWarning), l.hover) < TextFloor
-    check contrastOf(l.statusStep800(prSuccess), l.hover) < TextFloor
-    check contrastOf(l.statusStep800(prError), l.hover) >= TextFloor
-    check l.initiativeSessionWordColour(saNeedsInput, l.hover) == "#78350f"   # amber/900
-    check l.initiativeSessionWordColour(saRunning, l.hover) == "#1a5530"
-    check l.initiativeSessionWordColour(saFailed, l.hover) == "#991b1b"
-    check l.initiativeSessionWordColour(saNeedsInput, l.hover) ==
+    # Light's hover is #d9d6d1 since the design system's Light pass
+    # (59049b9af, cc6a6359c), and every 800 step holds 4.5:1 on it (amber
+    # 4.89, green 4.92, red 5.73:1).
+    for role in [prWarning, prSuccess, prError]:
+      check contrastOf(l.statusStep800(role), l.hover) >= TextFloor
+    check l.initiativeSessionWordColour(saNeedsInput, l.hover) == "#92400e"   # amber/800
+    check l.initiativeSessionWordColour(saRunning, l.hover) == "#166534"      # green/800
+    check l.initiativeSessionWordColour(saFailed, l.hover) == "#991b1b"       # red/800
+    # The fallbacks still hold where an 800 step does not: on #c8c2b5 (Light's
+    # hover before that pass) amber and green/800 fall under it (4.00 and
+    # 4.02:1), so needs input takes amber/900 and running is taken a quarter
+    # toward the body text; red/800 holds.
+    const oldHover = "#c8c2b5"
+    check contrastOf(l.statusStep800(prWarning), oldHover) < TextFloor
+    check contrastOf(l.statusStep800(prSuccess), oldHover) < TextFloor
+    check contrastOf(l.statusStep800(prError), oldHover) >= TextFloor
+    check l.initiativeSessionWordColour(saNeedsInput, oldHover) ==
       DesignPrimitiveHex[dpColorsAmber900][dmLight]
+    check l.initiativeSessionWordColour(saRunning, oldHover) == "#1a5530"
+    check l.initiativeSessionWordColour(saFailed, oldHover) == "#991b1b"
     # Needs input on every Light ground: amber/800 where it holds 4.5:1,
     # amber/900 where it does not, and the darkest for an unknown ground.
+    # Since 59049b9af and cc6a6359c amber/800 holds on all of them.
     for (ground, ink, ratio) in [
-        (l.ground, "#92400e", 6.57),                                          # stripe
-        (DesignTokenHex[dtColorsUiSurfaceBaseRaised][dmLight], "#92400e", 6.39),  # raised
-        (l.panel, "#92400e", 5.49),
-        (l.menu, "#92400e", 4.90),                                            # card
-        (DesignTokenHex[dtColorsUiSurfaceBaseCanvas][dmLight], "#78350f", 5.68),  # canvas
-        (l.hover, "#78350f", 5.11),
-        ("", "#78350f", 5.11)]:
+        (l.ground, "#92400e", 6.56),                                          # stripe
+        (DesignTokenHex[dtColorsUiSurfaceBaseRaised][dmLight], "#92400e", 6.56),  # raised
+        (l.panel, "#92400e", 6.11),
+        (l.menu, "#92400e", 6.56),                                            # card
+        (DesignTokenHex[dtColorsUiSurfaceBaseCanvas][dmLight], "#92400e", 5.48),  # canvas
+        (l.hover, "#92400e", 4.89),
+        ("", "#92400e", 4.89)]:
       let got = l.initiativeSessionWordColour(saNeedsInput, ground)
       check got == ink
       check abs(contrastOf(got, if ground.len > 0: ground else: l.hover) - ratio) < 0.01
-    check DesignTokenHex[dtColorsUiSurfaceBaseRaised][dmLight] == "#f3f3f3"
-    check DesignTokenHex[dtColorsUiSurfaceBaseCanvas][dmLight] == "#d2ccc1"
+    check DesignTokenHex[dtColorsUiSurfaceBaseRaised][dmLight] == "#f7f6f4"
+    check DesignTokenHex[dtColorsUiSurfaceBaseCanvas][dmLight] == "#e4e2df"
     # A cell with no ground is taken as the darkest one.
-    check l.initiativeSessionWordColour(saRunning, "") == "#1a5530"
+    check l.initiativeSessionWordColour(saRunning, "") == "#166534"
     for att in [saNeedsInput, saRunning, saFailed]:
       for ground in [l.panel, l.menu, l.ground, l.hover]:
         check contrastOf(l.initiativeSessionWordColour(att, ground), ground) >= TextFloor
@@ -358,14 +368,21 @@ suite "CTF-P2c: the palette's status inks on a ground":
       for att in [saNeedsInput, saRunning, saFailed, saQueued]:
         check contrastOf(l.markOn(l.markOf(att), ground).colour, ground) >= MarkFloor
 
-  test "the controls: Light's own roles are under the floors there":
+  test "Light's own roles clear the floors there since the design system's Light pass":
+    # These were the controls -- each of Light's own roles fell under its
+    # floor here (1.61, 3.34, 2.28, 1.86, 4.47:1), which is why Light takes
+    # the readable steps above. The design system's Light pass (59049b9af,
+    # cc6a6359c) lifted every one of them over it. Whether the terminal
+    # should now draw the roles themselves instead of the 800 steps is the
+    # design system's call (codetracer-design-system, with #16); until it is
+    # made, a role that falls back under its floor reddens this case.
     let l = ahPalette(dmLight)
-    check contrastOf(l.iconWarning, l.tertiary) < MarkFloor      # 1.61
-    check contrastOf(l.textError, l.menu) < TextFloor            # 3.34
-    check contrastOf(l.textSuccess, l.menu) < TextFloor          # 2.28
-    check contrastOf(l.iconSuccess, l.hover) < MarkFloor         # 1.86
-    check contrastOf(l.textError, l.ground) < TextFloor          # 4.47
-    check contrastOf(tokenHexOf(dtColorsUiTextErrorPrimaryHover, dmLight), l.menu) < TextFloor
+    check contrastOf(l.iconWarning, l.tertiary) >= MarkFloor     # 5.04
+    check contrastOf(l.textError, l.menu) >= TextFloor           # 5.99
+    check contrastOf(l.textSuccess, l.menu) >= TextFloor         # 6.60
+    check contrastOf(l.iconSuccess, l.hover) >= MarkFloor        # 4.92
+    check contrastOf(l.textError, l.ground) >= TextFloor         # 5.99
+    check contrastOf(tokenHexOf(dtColorsUiTextErrorPrimaryHover, dmLight), l.menu) >= TextFloor  # 7.69
     # A mark with no status role is left as it is.
     let planned = l.markOf(mscPlanned)
     check l.markOn(planned, l.tertiary) == planned
@@ -378,7 +395,7 @@ suite "CTF-P2c: a missing recording's ink":
     check l.recordingMissingInk == DesignPrimitiveHex[dpColorsWarning800][dmLight]
     check l.recordingMissingInk == "#9a3412"
     check buttonStateInk(l, rsMissing) == DesignPrimitiveHex[dpColorsWarning800][dmLight]
-    check abs(contrastOf(l.recordingMissingInk, l.panel) - 5.66) < 0.01
+    check abs(contrastOf(l.recordingMissingInk, l.panel) - 6.30) < 0.01
     check contrastOf(buttonStateInk(l, rsMissing), l.panel) >= TextFloor
     # Not amber: a missing recording is not `needs input`.
     check buttonStateInk(l, rsMissing) != l.statusStep800(prWarning)

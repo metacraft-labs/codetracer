@@ -1192,21 +1192,11 @@ AH_MARK = 0.5rem
 .ah-cc-waiting-state.ah-att-failed
   color: by-mode(colors-ui-text-error-primary, colors-error-800)
 
-// On `surface/primary/secondary-hover` (a hovered or selected initiative,
-// a hovered waiting row) `needs input` takes amber/900 and `running` is
-// taken a quarter toward the body text, as the palette took them when that
-// surface was #c8c2b5, where amber and green/800 fell under 4.5:1; on
-// today's #d9d6d1 they hold (4.89 and 4.92:1). red/800 holds on both, so
-// `failed` keeps the rule above.
-.ah-initiative-row:hover .ah-att-needs-input .ah-initiative-session-status,
-.ah-initiative-row-selected .ah-att-needs-input .ah-initiative-session-status,
-.ah-cc-waiting-row:hover .ah-cc-waiting-state.ah-att-needs-input
-  color: by-mode(colors-ui-text-warning-primary, colors-amber-900)
-
-.ah-initiative-row:hover .ah-att-running .ah-initiative-session-status,
-.ah-initiative-row-selected .ah-att-running .ah-initiative-session-status,
-.ah-cc-waiting-row:hover .ah-cc-waiting-state.ah-att-running
-  color: by-mode(colors-ui-text-success-primary, mix-ink(colors-success-800, colors-ui-text-primary-body, 25%))
+// On `surface/primary/secondary-hover` (a hovered or selected initiative, a
+// hovered waiting row) the rules above stand: since the design system's
+// Light pass (59049b9af, cc6a6359c) that ground is #d9d6d1, where amber,
+// green and red/800 hold 4.89, 4.92 and 5.73:1. The amber/900 and mixed
+// green overrides that #c8c2b5 needed are gone with it.
 
 .ah-initiative-more
   margin-left: 1rem
@@ -1985,16 +1975,18 @@ AH_MARK = 0.5rem
 // GPUI and the terminal draw it: `needs input` in its session lines' ink
 // (amber/800 in Light, the `.ah-initiative-session-status` rule above), so
 // the word has one ink in the header and the lines; `working` and `blocked`
-// readable as text (WCAG 2.2 SC 1.4.3, 4.5:1), Light's 700 steps (4.65 and
-// 5.99:1; the roles are 3.05 and 4.47:1 there). Dark keeps the roles.
+// readable as text (WCAG 2.2 SC 1.4.3, 4.5:1) in their own roles, in both
+// modes: since the design system's Light pass (59049b9af, cc6a6359c) Light's
+// success and error roles are green/800 and red/700 and hold it there. They
+// were 3.05 and 4.47:1 before it, and took the darker hover steps.
 .ah-popup-state-needs-input
   color: by-mode(colors-ui-text-warning-primary, colors-amber-800)
 
 .ah-popup-state-working
-  color: by-mode(colors-ui-text-success-primary, colors-ui-text-success-primary-hover)
+  color: by-mode(colors-ui-text-success-primary, colors-ui-text-success-primary)
 
 .ah-popup-state-blocked
-  color: by-mode(colors-ui-text-error-primary, colors-ui-text-error-primary-hover)
+  color: by-mode(colors-ui-text-error-primary, colors-ui-text-error-primary)
 
 // The legend keeps a fixed width so the bars of all rows end together.
 .ah-ms-legend

@@ -143,13 +143,18 @@ suite "PLAT-47: the terminal's editor is the desktop's Monaco theme":
         if v.startsWith("{"):
           # A reference into the design system (the dark file's ground and
           # active line number): the design system's own token, in this mode.
+          # Light's execution pointer is the coordinator role since the
+          # design system's Light pass (cc6a6359c); its contrast on the
+          # execution line is the design system's open question (#16).
           let want = if key == "ground": dtColorsUiSurfaceBasePanel
                      elif key == "executionPointer" and mode == dmDark:
                        dtColorsEditorActionSecondary
+                     elif key == "executionPointer": dtColorsUiRoleCoordinator
                      else: dtColorsUiTextPrimaryLabel
           ck v == (if key == "ground": "{colors.ui.surface.base.panel}"
                    elif key == "executionPointer" and mode == dmDark:
                      "{colors.editor.action.secondary}"
+                   elif key == "executionPointer": "{colors.ui.role.coordinator}"
                    else: "{colors.ui.text.primary.label}")
           ck DesignTokenHex[token][mode] == DesignTokenHex[want][mode]
         else:

@@ -464,9 +464,12 @@ suite "CTF-P2c: the terminal control center":
               check st.fg == p.statusTextInk(prError, st.bg)
               check contrastOf(st.fg, st.bg) >= StatusTextFloor
               if mode == dmLight:
-                # The same red as `Could not launch` (red/700), not the role.
-                check st.fg == tokenHexOf(dtColorsUiTextErrorPrimaryHover, dmLight)
-                check contrastOf(p.textError, st.bg) < StatusTextFloor   # the control
+                # The same red as `Could not launch`: red/700, Light's own
+                # error role, which holds 4.5:1 here since the design
+                # system's Light pass (59049b9af, cc6a6359c; 5.58:1). It
+                # used to fall under it and take red/800 instead.
+                check st.fg == p.textError
+                check st.fg == "#b91c1c"   # red/700
           m.dispose()
     check titles >= 12
 
@@ -489,7 +492,11 @@ suite "CTF-P2c: the terminal control center":
             check st.fg == p.actionRingInk
             check st.bg == p.activeRow
             check contrastOf(st.fg, st.bg) >= 3.0
-            check contrastOf(p.borderAction, st.bg) < 3.0   # the control
+            # The control: the action border falls under 3:1 there in
+            # Dark. Light's selected row is lighter since the design
+            # system's Light pass (59049b9af, cc6a6359c): 3.08:1, over it.
+            if mode == dmDark:
+              check contrastOf(p.borderAction, st.bg) < 3.0
         m.dispose()
     check bars >= 4
     check actionRingInk(ahPalette(dmLight)) == "#4338ca"   # brand/700
@@ -630,7 +637,7 @@ suite "CTF-P2c: the terminal control center":
     check ahPalette(dmLight).markOf(mscPlanned).colour == grey400
     check ahPalette(dmDark).plannedMark == tokenHexOf(dtColorsUiIconPrimarySubtle, dmDark)
     check ahPalette(dmLight).trackPlanned == tokenHexOf(dtColorsUiBorderPrimary, dmLight)
-    check ahPalette(dmLight).trackPlanned == "#aca494"
+    check ahPalette(dmLight).trackPlanned == "#a8a49c"   # since cc6a6359c
     check ahPalette(dmDark).trackPlanned == tokenHexOf(dtColorsUiIconPrimarySubtle, dmDark)
     var problems: seq[string]
     var onPanel: seq[string]   # "<kind> <status>", checked on the panel in Light
@@ -811,10 +818,10 @@ suite "CTF-P2c: the terminal control center":
               echo "  ", $mode, " ", selector, " on ", ground, " is ", hex, ", not ", wanted
             check hex == wanted
             if hex.len > 0 and hex == wanted: inc resolvedRules
-    # In each mode: needs input and running, the line's rule on 3 grounds,
-    # the waiting row's on 1 and 3 hover rules on 1; failed, the line's rule
-    # on 4 grounds and the waiting row's on 2.
-    check resolvedRules == 2 * 2 * (3 + 1 + 3) + 2 * (4 + 2)
+    # In each mode and for each state, the line's rule on 4 grounds and the
+    # waiting row's on 2: since the design system's Light pass (59049b9af,
+    # cc6a6359c) no state needs a hover rule in either mode.
+    check resolvedRules == 2 * 3 * (4 + 2)
 
   test "the web's plain-panel mark rules, planned rule and popup header resolve to the palette":
     # The web does not read the palette. The Initiatives panel's marks on a

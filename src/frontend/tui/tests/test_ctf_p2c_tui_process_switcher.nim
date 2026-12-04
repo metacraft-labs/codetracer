@@ -159,11 +159,15 @@ suite "CTF-P2c: the terminal process switcher's tab":
     check buttonStateInk(d, rsFailed) == d.textError
     check buttonStateInk(d, rsMissing) == d.textWarning
     check buttonStateInk(d, rsLoading) == d.textCaption
-    # The control: Light's own roles, which the drawing used, are under it.
+    # This was the control: Light's own roles, which the drawing used, fell
+    # under it. The design system's Light pass (59049b9af, cc6a6359c) lifted
+    # them over it (6.30, 5.58 and 6.03:1); whether the buttons should draw
+    # the roles again is the design system's call (codetracer-design-system,
+    # with #16). A role that falls back under the floor reddens this.
     let l = ahPalette(dmLight)
-    check contrastOf(l.textWarning, l.panel) < 3.0
-    check contrastOf(l.textError, l.panel) < 4.5
-    check contrastOf(l.textCaption, l.panel) < 4.5
+    check contrastOf(l.textWarning, l.panel) >= 4.5
+    check contrastOf(l.textError, l.panel) >= 4.5
+    check contrastOf(l.textCaption, l.panel) >= 4.5
 
   test "a stated button keeps its padding on both sides":
     # Terminal review, 2026-11-25: `␣2…` and `␣3?` spent the right pad on
