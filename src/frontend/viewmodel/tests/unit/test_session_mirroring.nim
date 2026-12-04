@@ -36,8 +36,8 @@ import ../../sdk/[breakpoints, debugger_session, trace_source]
 import ../../session_vm
 import ../../store/replay_data_store
 import ../../store/types
-import ../../sync/[action_relay, mirror_session, sync_host, sync_publisher,
-                   sync_subscriber, synced_signals, transport]
+import ../../sync/[action_relay, mirror_session, plugin_follow, sync_host,
+                   sync_publisher, sync_subscriber, synced_signals, transport]
 import ../../viewmodels/[calltrace_vm, debug_controls_vm, event_log_vm,
                          flow_layout, flow_vm,
                          filesystem_vm, pixel_history_vm, request_panel_vm,
@@ -1886,6 +1886,140 @@ suite "a value whose type carries no JsonNode is not walked":
       ck encodesWalkedForNil == before
       discard reg.find("flow.layoutWindows").get.read()
       ck encodesWalkedForNil == before + 1
+      done()
+
+suite "a desktop tab's session is served to its plugins only while one can run":
+  # The desktop serves each tab to its plugins' process (`plugin_panes`). It
+  # followed that channel from the tab's opening, so every write was encoded
+  # for a process with no plugin to read it: 11.9 s of one flow load's
+  # 21.6 s main-thread task in the Pascal sudoku scenario. The channel is now
+  # followed only while the tab's plugins state names a plugin that runs or
+  # may still run (`plugin_follow`); the mirror is brought up to date by the
+  # attachment's snapshot when one can run again.
+
+  proc stateWith(states: seq[string]; extensions = true): JsonNode =
+    result = %*{"extensionsEnabled": extensions, "plugins": []}
+    for i, st in states:
+      result["plugins"].add %*{"id": "acme.p" & $i, "state": st}
+
+  proc countingFlowRead(counter: ref int; inner: proc(): JsonNode): proc(): JsonNode =
+    result = proc(): JsonNode =
+      inc counter[]
+      inner()
+
+  proc countEncodes(pub: SyncPublisher): ref int =
+    ## Every signal's encoder, counted.
+    let n = new int
+    for i in 0 ..< pub.registry.signals.len:
+      pub.registry.signals[i].read = countingFlowRead(n, pub.registry.signals[i].read)
+    n
+
+  proc flowWindow(line: int): FlowLayoutWindow =
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: line, line: line,
+      beforeValues: @[FlowValueText(expression: "x", text: $line,
+                                    value: %*{"v": line})])])
+
+  type Desk = object
+    primary: SessionViewModel
+    host: SyncHost
+    link: InMemoryLink
+    mirror: MirrorSession
+    follow: PluginFollow
+    encodes: ref int
+
+  proc newDesk(): Desk =
+    let (primary, _) = newPrimary()
+    let host = newSyncHost(manual)
+    host.addPrimary("desktop-1", primary)
+    let link = newInMemoryLink()
+    let mirror = createMirrorSession(link.b)
+    let follow = newPluginFollow(
+      proc() = host.attach(link.a, follow = "desktop-1"),
+      proc() = host.detach(link.a))
+    Desk(primary: primary, host: host, link: link, mirror: mirror,
+         follow: follow, encodes: countEncodes(host.publisher("desktop-1")))
+
+  test "which plugin states want the session":
+    ck pluginsWantSession(stateWith(@["running"]))
+    ck pluginsWantSession(stateWith(@["running (on probation)"]))
+    ck pluginsWantSession(stateWith(@["starting"]))
+    # Waiting for its activation event, which comes from this session.
+    ck pluginsWantSession(stateWith(@["not started"]))
+    ck pluginsWantSession(stateWith(@["stopped (restarts in 3 s)"]))
+    ck pluginsWantSession(stateWith(@["disabled", "not responding"]))
+    ck not pluginsWantSession(nil)
+    ck not pluginsWantSession(newJObject())
+    ck not pluginsWantSession(stateWith(@[]))
+    ck not pluginsWantSession(stateWith(@["disabled", "disabled for this session",
+                                          "failed to load", "stopped until re-enabled"]))
+    ck not pluginsWantSession(stateWith(@["running"], extensions = false))
+
+  test "with no plugin that can run, a flow write encodes nothing":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      d.link.settle()
+      ck not d.follow.following
+      for i in 1 .. 5:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        d.link.settle()
+      ck d.encodes[] == 0
+      done()
+
+  test "a plugin that can run later gets the whole session":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      d.primary.moveTo(100, "src/main.nim", 12)
+      d.primary.flowVM.layoutWindows.val = @[flowWindow(12)]
+      d.link.settle()
+      ck d.encodes[] == 0
+      d.follow.update(stateWith(@["not started"]))
+      d.link.settle()
+      ck d.follow.following
+      ck d.mirror.subscriber.inStep
+      let differing = agree(d.primary, d.mirror.session)
+      checkpoint $differing
+      ck differing.len == 0
+      ck d.mirror.session.flowVM.layoutWindows.val.len == 1
+      done()
+
+  test "a plugin starting during a burst of flow writes ends in step with the primary":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      for i in 1 .. 30:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        if i == 11:
+          # The plugins' state arrives between two writes of the same turn.
+          d.follow.update(stateWith(@["starting"]))
+        if i mod 4 == 0:
+          d.link.settle()
+      d.link.settle()
+      ck d.mirror.subscriber.inStep
+      let differing = agree(d.primary, d.mirror.session)
+      checkpoint $differing
+      ck differing.len == 0
+      ck d.mirror.session.flowVM.layoutWindows.val[0].steps[0].line == 30
+      done()
+
+  test "stopping the last plugin stops the encodes":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@["running"]))
+      d.link.settle()
+      d.primary.flowVM.layoutWindows.val = @[flowWindow(1)]
+      d.link.settle()
+      ck d.encodes[] > 0
+      d.follow.update(stateWith(@["stopped until re-enabled"]))
+      d.link.settle()
+      ck not d.follow.following
+      let before = d.encodes[]
+      for i in 2 .. 6:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        d.link.settle()
+      ck d.encodes[] == before
       done()
 
 echo "CHECKS: ", checks

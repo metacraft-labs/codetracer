@@ -36,7 +36,7 @@ import isonim/core/[owner, signals]
 import ../viewmodel/backend/mock_backend
 import ../viewmodel/session_vm
 import ../viewmodel/store/types
-import ../viewmodel/sync/[transport, sync_host]
+import ../viewmodel/sync/[transport, sync_host, plugin_follow]
 import ../viewmodel/plugin_host/[supervisor, key_snapshot, protocol]
 import ../host/plugin_processes
 import ../index/plugin_sessions
@@ -92,6 +92,7 @@ type Tab = ref object
   ps: PluginSession
   states: seq[JsonNode]
   controls: seq[JsonNode]
+  follow: PluginFollow
 
 proc newPrimary(t: Tab) =
   t.mock = newMockBackendService(autoRespond = true)
@@ -115,7 +116,9 @@ proc moveTo(t: Tab; line: int) =
 
 proc openTab(tab: int): Tab =
   ## The renderer's `hostSessionForPlugins` and the main process's
-  ## `onPluginsOpen`, in the order the IPC delivers them.
+  ## `onPluginsOpen`, in the order the IPC delivers them. As the renderer
+  ## does, the channel is followed only while the tab's plugins state names a
+  ## plugin that runs or may still run (`plugin_follow`).
   let t = Tab(tab: tab)
   t.newPrimary()
   t.host = newSyncHost()
@@ -131,9 +134,15 @@ proc openTab(tab: int): Tab =
         t.channel.deliver(j["msg"])
       elif channel == PluginsStateChannel:
         t.states.add j
+        if not t.follow.isNil: t.follow.update(j)
       elif channel == PluginsControlResultChannel:
         t.controls.add j)
-  t.host.attach(t.channel, follow = id)
+  let host = t.host
+  let channel = t.channel
+  t.follow = newPluginFollow(
+    proc() = host.attach(channel, follow = id),
+    proc() = host.detach(channel))
+  t.follow.update(if t.states.len == 0: nil else: t.states[^1])
   t
 
 proc state(t: Tab): JsonNode =
