@@ -171,3 +171,27 @@ suite "FDR-3.6 Event Log ANSI SGR stripping and kind=5 binary syscall filtering"
       # When explicitly filtered/searched, kind=5 rows are preserved.
       store.applyEventLogResponse(payload, start = 0, searched = true)
       check store.eventLog.rows.val.len == 4
+
+  test "applyEventLogResponse filters raw MCR readlink(/proc/self/exe) kind=5 binary-path rows":
+    createRoot proc(dispose: proc()) =
+      defer: dispose()
+      let store = createReplayDataStore(newMockBackendService(autoRespond = true).toBackendService())
+      let payload = %*{
+        "total": 6,
+        "events": [
+          {"kind": 5, "stdout": false, "content": "/tmp/ct-scenario-1/ct-home/data/rec/test_codec_runtime", "rrEventId": 2726, "directLocationRRTicks": 2726},
+          {"kind": 5, "stdout": false, "content": "/tmp/ct-scenario-1/ct-home/data/rec/test_codec_runtime", "rrEventId": 2728, "directLocationRRTicks": 2728},
+          {"kind": 5, "stdout": false, "content": "/tmp/ct-scenario-1/ct-home/data/rec/test_codec_runtime", "rrEventId": 2831, "directLocationRRTicks": 2831},
+          {"kind": 5, "stdout": false, "content": "/tmp/ct-scenario-1/ct-home/data/rec/test_codec_runtime", "rrEventId": 2856, "directLocationRRTicks": 2856},
+          {"kind": 0, "stdout": true, "content": "[Suite] netpulse codec runtime & C FFI\n", "rrEventId": 5545, "directLocationRRTicks": 5545},
+          {"kind": 0, "stdout": true, "content": "[OK] single packet pack/unpack roundtrip\n", "rrEventId": 5561, "directLocationRRTicks": 5561},
+        ]
+      }
+      store.applyEventLogResponse(payload, start = 0, searched = false)
+      check store.eventLog.rows.val.len == 2
+      check store.eventLog.recordsTotal.val == 2
+      check eventLogText(store.eventLog.rows.val[0]) == "stdout: [Suite] netpulse codec runtime & C FFI"
+      check eventLogText(store.eventLog.rows.val[1]) == "stdout: [OK] single packet pack/unpack roundtrip"
+      # Explicit search/filter still retains them.
+      store.applyEventLogResponse(payload, start = 0, searched = true)
+      check store.eventLog.rows.val.len == 6

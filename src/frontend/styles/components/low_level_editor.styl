@@ -320,7 +320,9 @@
 // its own flex layout.
 .low-level-code > .low-level-code-instructions
   display: grid
-  grid-template-columns: minmax(5em, max-content) minmax(4.5em, max-content) minmax(10em, max-content) minmax(14em, max-content) auto auto 1fr
+  width: max-content
+  min-width: 100%
+  grid-template-columns: max-content max-content max-content max-content auto auto 1fr
   column-gap: 0.75em
 
   > .low-level-code-instruction:not(.generated-source-row)
@@ -334,11 +336,11 @@
   display: grid
   position: relative
   // Seven columns matching editor typography rhythm without harsh per-line
-  // horizontal dividers (`CT-UI-AREQ7`). The first, mnemonic, args, and
-  // annotation columns grow to their text so long instruction addresses,
-  // operands, and frame labels (`nimFrame at 0x...`) never clip against a
-  // fixed column cap and scroll horizontally cleanly.
-  grid-template-columns: minmax(5em, max-content) minmax(4.5em, max-content) minmax(11em, max-content) minmax(14em, max-content) auto auto 1fr
+  // horizontal dividers (`CT-UI-AREQ7`). Using `max-content` tracks ensures
+  // 64-bit native addresses (`0x5b3ed1086d9b`), mnemonics, operands, and frame
+  // annotations NEVER shrink below their text width or collide when the pane
+  // is narrow; instead `.low-level-code` scrolls horizontally cleanly.
+  grid-template-columns: max-content max-content max-content max-content auto auto 1fr
   column-gap: 0.75em
   min-height: var(--ct-ll-line-height, 1.1875rem)
   line-height: var(--ct-ll-line-height, 1.1875rem)
@@ -404,6 +406,7 @@
 
 .low-level-code-instruction-offset
   position: relative
+  box-sizing: border-box
   min-width: 7.5em
   padding-left: 1rem
   text-align: right
@@ -418,10 +421,11 @@
   border-right: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.10), rgba(0, 0, 0, 0.10))
 
 .low-level-code-instruction-name
+  min-width: 4.5em
   color: colors-ui-text-primary-body
 
 .low-level-code-instruction-args
-  min-width: 8.5em
+  min-width: 10em
   box-sizing: content-box
 
 .low-level-code-instruction-args

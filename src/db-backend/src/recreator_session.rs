@@ -877,7 +877,7 @@ impl ReplayWorker {
             .spawn()?;
 
         let worker_pid = ct_worker.id();
-        eprintln!("[rr-worker] spawned worker pid={}", worker_pid);
+        info!("[rr-worker] spawned worker pid={}", worker_pid);
         self.process = Some(ct_worker);
         self.live_pid.store(worker_pid, std::sync::atomic::Ordering::Relaxed);
         if let Err(err) = self.setup_worker_sockets() {
@@ -940,7 +940,7 @@ impl ReplayWorker {
         // compute the same socket path.
         let socket_path = recreator_socket_path_in(&self.runtime_dir, "", &self.name, self.index, &self.run_id)?;
 
-        eprintln!("[rr-worker] connecting to socket {}", socket_path.display());
+        info!("[rr-worker] connecting to socket {}", socket_path.display());
 
         let startup_timeout = replay_worker_startup_timeout();
         let deadline = Instant::now() + startup_timeout;
@@ -949,7 +949,7 @@ impl ReplayWorker {
                 stream.set_read_timeout(Some(replay_query_timeout()))?;
                 self.register_interrupt(&stream)?;
                 self.stream = Some(stream);
-                eprintln!("[rr-worker] socket connected");
+                info!("[rr-worker] socket connected");
                 return Ok(());
             }
             self.refuse_if_superseded()?;
@@ -1745,16 +1745,15 @@ impl RecreatorReplaySession {
             {
                 return Err(Box::new(death.clone()));
             }
-            eprintln!("[rr-dispatcher] starting worker for '{}'", self.name);
+            info!("[rr-dispatcher] starting worker for '{}'", self.name);
             // The points a dead worker handed out went with it.
             self.drop_origin_continuations();
             let res = self.stable.start();
             if let Err(e) = res {
-                eprintln!("[rr-dispatcher] worker start FAILED: {:?}", e);
                 error!("can't start ct rr worker for {}! error is {:?}", self.name, e);
                 return Err(e);
             }
-            eprintln!("[rr-dispatcher] worker started successfully");
+            info!("[rr-dispatcher] worker started successfully");
         }
         // check again:
         if !self.stable.active {

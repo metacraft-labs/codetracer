@@ -164,6 +164,12 @@ type
     bookkeepingByRow*: Signal[seq[bool]]
       ## Parallel to `rawLineByRow`: true on `#line` and `nimln_`/`nimlf_`/
       ## `nimfr_`/`popFrame` bookkeeping rows.
+    formattedCLineMapPath*: string
+      ## `.nim.c` path for which `formattedCLineByRawLine` was built; kept
+      ## across Generated C -> Disassembly switches so asm group headers
+      ## match formatted Generated C line numbers 1-to-1.
+    formattedCLineByRawLine*: Table[int, int]
+      ## 1-based raw `.nim.c` DWARF line -> 1-based formatted Generated C line.
 
     # -- Derived state --
     isEmpty*: Memo[bool]
@@ -185,15 +191,25 @@ proc sourceKey*(path: string; line: int): string =
   ## The key of one source line in `sourceText`.
   path & "\x1f" & $line
 
+func baseFileNameSimple(path: string): string =
+  let slash = max(path.rfind('/'), path.rfind('\\'))
+  if slash >= 0: path[slash + 1 .. ^1] else: path
+
 func sameSourcePath*(a, b: string): bool =
   ## Whether two spellings name one recorded file: equal, or one the other's
-  ## tail at a path separator. The engine writes an instruction's source as
-  ## the trace's path table holds it — relative to the recording's working
-  ## directory for a Noir recording (`src/main.nr`) — while a move reports
-  ## the same file by its full path, and so does the editor. Compared
-  ## verbatim, the debugger's line marked no row of a Noir listing.
+  ## tail at a path separator, or two Nim-generated `.nim.c` paths sharing the
+  ## same nimcache basename (`@pcodec_runtime.nim.c`) across relocated caches.
+  ## The engine writes an instruction's source as the trace's path table holds
+  ## it — relative to the recording's working directory for a Noir recording
+  ## (`src/main.nr`) — while a move reports the same file by its full path, and
+  ## so does the editor. Compared verbatim, the debugger's line marked no row
+  ## of a Noir or relocated Nim C listing.
   if a.len == 0 or b.len == 0: return false
   if a == b: return true
+  let baseA = baseFileNameSimple(a)
+  let baseB = baseFileNameSimple(b)
+  if baseA.endsWith(".nim.c") and baseA == baseB:
+    return true
   let (short, long) = if a.len < b.len: (a, b) else: (b, a)
   not short.startsWith("/") and long.endsWith(short) and
     long[long.len - short.len - 1] == '/'
@@ -335,6 +351,34 @@ proc setGeneratedCMapping*(vm: LowLevelCodeVM; cPath: string;
   vm.cSourcePath.val = cPath
   vm.rawLineByRow.val = rawLineByRow
   vm.bookkeepingByRow.val = bookkeepingByRow
+  if cPath.len > 0 and rawLineByRow.len > 0:
+    var firstAny = initTable[int, int]()
+    var firstNonBk = initTable[int, int]()
+    var firstSubstantive = initTable[int, int]()
+    let rows = vm.instructions.val
+    for i, rl in rawLineByRow:
+      if rl <= 0:
+        continue
+      if rl notin firstAny:
+        firstAny[rl] = i + 1
+      let isBk = i < bookkeepingByRow.len and bookkeepingByRow[i]
+      if not isBk:
+        if rl notin firstNonBk:
+          firstNonBk[rl] = i + 1
+        if rl notin firstSubstantive and i < rows.len:
+          let t = rows[i].name.strip()
+          if t.len > 0 and t notin ["{", "}", "};"]:
+            firstSubstantive[rl] = i + 1
+    var mapped = initTable[int, int]()
+    for rl, anyLine in firstAny:
+      if rl in firstSubstantive:
+        mapped[rl] = firstSubstantive[rl]
+      elif rl in firstNonBk:
+        mapped[rl] = firstNonBk[rl]
+      else:
+        mapped[rl] = anyLine
+    vm.formattedCLineMapPath = cPath
+    vm.formattedCLineByRawLine = mapped
 
 proc formattedRowForCLine*(vm: LowLevelCodeVM; rawCLine1: int): int =
   ## Primary 0-based row in `vm.instructions` compiled from 1-based raw C line
@@ -950,6 +994,12 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
       let lineKey = sourceKey(groupPath, groupLine)
       let ordinal = lineSeen.getOrDefault(lineKey, 0)
       lineSeen[lineKey] = ordinal + 1
+      var displayLine = groupLine
+      if kind == llkDisassembly and vm.formattedCLineMapPath.len > 0 and
+         sameSourcePath(groupPath, vm.formattedCLineMapPath):
+        let mapped = vm.formattedCLineByRawLine.getOrDefault(groupLine, 0)
+        if mapped > 0:
+          displayLine = mapped
       result.add LowLevelRowView(
         kind: lrkSource,
         key: "src:" & lineKey & "#" & $ordinal,
@@ -957,7 +1007,7 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
                 (activePath.len == 0 or sameSourcePath(groupPath, activePath)),
         linked: sameSourceLine(groupPath, groupLine, crossRef),
         path: groupPath,
-        line: groupLine,
+        line: displayLine,
         text: sources.getOrDefault(lineKey, ""),
         index: -1)
     elif not hasSource:

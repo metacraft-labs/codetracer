@@ -2196,18 +2196,28 @@ proc applyEventLogRows*(store: ReplayDataStore;
 
 func isDefaultHiddenBinarySyscallRow(r: EventLogRow): bool =
   ## Raw non-stdout/stderr binary syscall payloads (`fstat` 144B, `ioctl` 36B,
-  ## loader ELF header reads `<832 bytes of binary data>`, etc.) are hidden
-  ## from the default unfiltered Event Log view.
-  if r.kindId == 0 or r.kindId == 14 or r.kind == "stdout":
+  ## loader ELF header reads `<832 bytes of binary data>`, etc.) and raw
+  ## startup `readlink("/proc/self/exe")` executable-path rows (`kindId == 5`,
+  ## `ReadOther`, bare absolute path with no source location) are hidden from
+  ## the default unfiltered Event Log view.
+  if r.kindId == 0 or r.kindId == 14 or r.kind == "stdout" or
+     r.kind == "stderr" or r.kind == "trace" or r.kind == "debugger-stop":
     return false
   let t = r.value.strip()
   const Suffix = " bytes of binary data>"
-  if t.len <= Suffix.len + 1 or t[0] != '<' or not t.endsWith(Suffix):
-    return false
-  for c in t[1 ..< t.len - Suffix.len]:
-    if c notin {'0'..'9'}:
-      return false
-  true
+  if t.len > Suffix.len + 1 and t[0] == '<' and t.endsWith(Suffix):
+    var allDigits = true
+    for c in t[1 ..< t.len - Suffix.len]:
+      if c notin {'0'..'9'}:
+        allDigits = false
+        break
+    if allDigits:
+      return true
+  if r.kindId == 5 and t.len > 1 and t[0] == '/' and
+     r.file.len == 0 and r.line <= 0 and
+     '\n' notin t and '\r' notin t and ' ' notin t and '\t' notin t:
+    return true
+  false
 
 proc applyEventLogResponse*(store: ReplayDataStore;
                             payload: JsonNode;

@@ -6,7 +6,7 @@
 ## Without `-d:nodejs` `std/unittest` cannot set the exit status, so this
 ## suite sets it explicitly.
 
-import std/[jsffi, sets, strutils, tables, unittest]
+import std/[jsffi, json, sets, strutils, tables, unittest]
 
 import isonim/core/[owner, signals]
 import isonim/web/[web_renderer, dom_api]
@@ -190,6 +190,29 @@ suite "FDR-1 JS-DOM regressions":
     let cutAttr = $cast[Element](pair.cell).attrOf(cstring"data-ct-cut")
     ck cutAttr == "call"
     inc passedTests
+
+  test "FDR-5.4a: 64-bit hex disassembly address renders cleanly and highlights active movzwl":
+    clearBody()
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let store = createReplayDataStore(mock.toBackendService())
+      let vm = createLowLevelCodeVM(store)
+      vm.applyAsmAnswer(parseJson("""{"address":100325353090459,"error":"","instructions":[
+        {"name":"pushq","args":"%rbp","other":"","offset":100325353090459,"highLevelPath":"/tmp/run-a/nimcache/@pcodec_runtime.nim.c","highLevelLine":439},
+        {"name":"movzwl","args":"-0xa(%rbp), %eax","other":"","offset":100325353090640,"highLevelPath":"/tmp/run-a/nimcache/@pcodec_runtime.nim.c","highLevelLine":456}]}"""),
+        AsmFunctionLocation(path: "/tmp/run-b/nimcache/@pcodec_runtime.nim.c", name: "zigzagDecode", line: 456))
+      let panel = renderLowLevelCodePanel[WebRenderer, Element](WebRenderer(), vm)
+      discard appendChild(documentBody(), Node(panel))
+      let execRow = panel.queryOne(cstring".low-level-code-instruction.execution-pointer")
+      ck not execRow.isNil
+      if not execRow.isNil:
+        let offsetEl = execRow.queryOne(cstring".low-level-code-instruction-offset")
+        let nameEl = execRow.queryOne(cstring".low-level-code-instruction-name")
+        ck not offsetEl.isNil and not nameEl.isNil
+        if not offsetEl.isNil and not nameEl.isNil:
+          ck $textOf(offsetEl) == "0x5b3ed1086e50"
+          ck $textOf(nameEl) == "movzwl"
+      dispose()
 
 let exitCode = if failed > 0 or passedTests < 1: 1 else: 0
 {.emit: """

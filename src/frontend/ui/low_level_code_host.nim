@@ -87,6 +87,37 @@ when defined(js):
   proc toggleClassJs(el: JsObject; cls: cstring; on: bool) {.
     importjs: "((e, c, on) => { if (e && e.classList) e.classList.toggle(c, on); })(#, #, #)".}
 
+  proc revealDisassemblyActiveRow(panel: JsObject): bool {.importjs: """
+    (function(panel) {
+      if (!panel || !panel.querySelector) return false;
+      var row = panel.querySelector('.low-level-code-instructions .execution-pointer') ||
+                panel.querySelector('.low-level-code-instructions .active-instruction');
+      if (!row) return false;
+      var pr = panel.getBoundingClientRect ? panel.getBoundingClientRect() : null;
+      var rr = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
+      if (pr && rr && pr.height > 0 && rr.height > 0) {
+        var header = panel.querySelector('.low-level-code-header');
+        var headerH = (header && header.getBoundingClientRect) ? (header.getBoundingClientRect().height || 0) : 0;
+        var visibleH = Math.max(1, pr.height - headerH);
+        var rowTopInScroll = (rr.top - pr.top) + (panel.scrollTop || 0);
+        var target = Math.max(0, rowTopInScroll - headerH - Math.floor((visibleH - rr.height) / 2));
+        panel.scrollTop = target;
+        panel.scrollLeft = 0;
+      } else if (typeof row.scrollIntoView === 'function') {
+        row.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
+      return true;
+    })(#)""".}
+
+  proc scheduleAnimationFrameJs(cb: proc()) {.importjs: """
+    (function(fn) {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(fn);
+      } else {
+        setTimeout(fn, 0);
+      }
+    })(#)""".}
+
   proc findLowLevelTabForHost(host: JsObject): JsObject {.importjs: """
     (function(h) {
       if (!h || !h.closest) return null;
@@ -206,6 +237,7 @@ when defined(js):
     var lastText = ""
     var lastPath = ""
     var lastRevealedLine = 0
+    var lastRevealedAsmKey = ""
     var decoIds: seq[string] = @[]
     var disposed = false
 
@@ -250,6 +282,34 @@ when defined(js):
       if not useEditor:
         setAttrJs(editorHost, cstring"data-ct-line-count", cstring"0")
         setAttrJs(editorHost, cstring"data-ct-active-line", cstring"0")
+        # Subscribe to stop/active signals so disassembly & IR listings scroll
+        # the active `.execution-pointer` / `.active-instruction` row into view
+        # whenever a function listing loads or the debugger moves (including
+        # Nim-compiled C functions where the active line is deep below prologue).
+        let activeAsmLine = vm.activeLine.val
+        let activeAsmPath = vm.activePath.val
+        let activeAsmOffset = vm.activeOffset.val
+        let asmAddr = vm.address.val
+        let stopPc = if vm.store.isNil: -1'i64 else: vm.store.stop.val.frameOffset
+        let execIdx = vm.executionIndex()
+        if rows.len > 0 and (execIdx >= 0 or activeAsmLine > 0 or activeAsmOffset >= 0):
+          let asmKey = $asmAddr & ":" & $rows.len & ":" & $execIdx & ":" &
+                       $activeAsmLine & ":" & activeAsmPath & ":" & $stopPc
+          if asmKey != lastRevealedAsmKey:
+            lastRevealedAsmKey = asmKey
+            let expectedKey = asmKey
+            scheduleAnimationFrameJs(proc() =
+              if disposed or lastRevealedAsmKey != expectedKey:
+                return
+              if not revealDisassemblyActiveRow(panelEl):
+                # Command-frame (`wasm-panes`) renders asynchronously after the
+                # signal update; retry once on a short timer if the active row
+                # has not landed in the DOM yet.
+                jsSetTimeout(proc() =
+                  if not disposed and lastRevealedAsmKey == expectedKey:
+                    discard revealDisassemblyActiveRow(panelEl), 60))
+        else:
+          lastRevealedAsmKey = ""
         return
 
       let text = vm.generatedCEditorText()
