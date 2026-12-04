@@ -3975,14 +3975,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-nix-package-ct-test-run
 
-      - name: "`ct` from the Nix package completes in fresh shells"
-        # The package installs `ct completion <shell>`'s scripts under its
-        # `share/`. `ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh`
-        # installs the same `bin/` slice as the step above (already built, so
-        # this costs no second build) into a scratch profile and requires
-        # `ct rec<Tab>` to complete in bash, zsh and fish that find the
-        # scripts only through that profile. The default dev shell has the
-        # three shells and bash-completion.
+      - name: "`ct` from the Nix packages completes in fresh shells"
+        # The packages install ct's completion scripts under their `share/`.
+        # `ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh` installs each
+        # into a scratch profile and requires `ct rec<Tab>` to complete in
+        # bash, zsh and fish that find the scripts only through that
+        # profile: the `codetracer` package (the same `bin/` slice as the
+        # step above, already built, so no second build), and the
+        # `codetracer-appimage` package wrapped around a stand-in AppImage
+        # packed around that slice's `ct`, whose files must also be the
+        # image's own. The default dev shell has the three shells and
+        # bash-completion; appimagetool is fetched pinned by
+        # ci/test/appimagetool.nix, and the AppImage's wrapper runs the image
+        # in a bubblewrap FHS environment (unprivileged user namespaces).
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-nix-installed-ct-completes
 

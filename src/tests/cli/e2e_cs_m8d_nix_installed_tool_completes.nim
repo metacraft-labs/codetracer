@@ -1,9 +1,12 @@
-## `ct` installed through its Nix package into a scratch profile completes
-## in a fresh Bash, Zsh and Fish with no setup of its own.
+## `ct` installed through one of its Nix packages into a scratch profile
+## completes in a fresh Bash, Zsh and Fish with no setup of its own.
 ##
-## The package installs `ct completion <shell>`'s scripts under its `share/`
-## (`installShellCompletion`, `nix/packages/default.nix`), and a Nix profile
-## links them where the shells' standard search paths look:
+## The package installs `ct`'s completion scripts under its `share/`: the
+## `codetracer` package runs `ct completion <shell>` at build time
+## (`installShellCompletion`, `nix/packages/default.nix`), the
+## `codetracer-appimage` package copies the files the AppImage carries
+## (`nix/packages/codetracer-appimage`). A Nix profile links them where the
+## shells' standard search paths look:
 ##
 ##   * `share/bash-completion/completions/ct`, which bash-completion's
 ##     on-demand loader finds through `XDG_DATA_DIRS`;
@@ -17,7 +20,10 @@
 ## add`. This program:
 ##
 ##   * checks the three files are in the profile and that each is exactly
-##     what the installed `ct completion <shell>` prints;
+##     what the installed `ct completion <shell>` prints, and, when
+##     `$CT_NIX_IMAGE_TREE` names an extracted AppImage, exactly the file the
+##     image carries under its `usr/share/` (the AppImage's package copies
+##     them and must not regenerate or alter them);
 ##   * starts each shell on a pseudo-terminal (`shell_pty.nim`) without the
 ##     user's or the host's startup files, with a fresh `HOME`, `PATH` the
 ##     profile's `bin` and the shells, and the two variables a Nix profile
@@ -56,8 +62,16 @@ import ./shell_pty
 
 let profile = getEnv("CT_NIX_PROFILE")
 doAssert profile.len > 0 and dirExists(profile / "bin"),
-  "CT_NIX_PROFILE must name a Nix profile holding the codetracer package " &
+  "CT_NIX_PROFILE must name a Nix profile holding a CodeTracer package " &
   "(ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh makes one)"
+# Which package the profile holds, for the suite names (`codetracer`,
+# `appimage`).
+let label = getEnv("CT_NIX_LABEL", "codetracer")
+# The extracted AppImage the package wraps, or "" for a package that does
+# not copy its files from an image.
+let imageTree = getEnv("CT_NIX_IMAGE_TREE")
+doAssert imageTree.len == 0 or dirExists(imageTree / "usr" / "share"),
+  "CT_NIX_IMAGE_TREE names no extracted AppImage: " & imageTree
 
 const CompletionFiles = [
   ("bash", "share/bash-completion/completions/ct"),
@@ -166,7 +180,7 @@ template withShell(w: World; shell: string; body: untyped) =
       "not name it, so its case fails rather than being skipped)"
     fail()
 
-suite "the Nix package installs ct's completion under share/":
+suite label & ": the Nix package installs ct's completion under share/":
   for (shell, rel) in CompletionFiles:
     test shell & ": " & rel & " is what `ct completion " & shell & "` prints":
       let file = profile / rel
@@ -179,7 +193,17 @@ suite "the Nix package installs ct's completion under share/":
       if fileExists(file):
         check readFile(file) == printed
 
-suite "fresh shells complete ct from the profile with no setup of ct's":
+  if imageTree.len > 0:
+    for (shell, rel) in CompletionFiles:
+      test shell & ": " & rel & " is the AppImage's usr/" & rel:
+        let file = profile / rel
+        let carried = imageTree / "usr" / rel
+        check fileExists(carried)
+        check fileExists(file)
+        if fileExists(carried) and fileExists(file):
+          check readFile(file) == readFile(carried)
+
+suite label & ": fresh shells complete ct from the profile with no setup of ct's":
   for shell in ["bash", "zsh", "fish"]:
     test shell & ": ct rec<Tab> and ct compl<Tab>":
       let w = newWorld(shell, profile)

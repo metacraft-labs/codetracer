@@ -43,22 +43,18 @@
 # built or read here.
 #
 # The stand-in AppImage. build_appimage.sh builds the whole product and is
-# the release workflow's job, so locally this builds an AppImage whose AppDir
-# holds AppRun and bin/ct exactly as build_appimage.sh writes them (read out
-# of the script), a bin/ct_unwrapped that execs a real `ct` (CT_BIN, or the
-# Nix package's bin/ct built from ci/test/nix-package-bin-slice.nix), the
-# desktop entry and icon, and then runs build_appimage.sh's own completion
-# step: the line that calls ct-stage-completion.sh, read out of the script
-# and run with its APP_DIR and ROOT_PATH. So a build script that stops
-# staging the files, or a packager that stops installing one, fails here.
-# appimagetool packs it, as in build_appimage.sh. Only the compiled program
-# behind bin/ct_unwrapped differs from a release AppImage, and the completion
-# scripts come from that program either way.
+# the release workflow's job, so locally this packs a stand-in with
+# ci/test/cs-m8d-standin-appimage.sh: AppRun and bin/ct exactly as
+# build_appimage.sh writes them, a real `ct` (CT_BIN, or the Nix package's
+# bin/ct built from ci/test/nix-package-bin-slice.nix) behind
+# bin/ct_unwrapped, and build_appimage.sh's own completion step, read out of
+# the script and run. So a build script that stops staging the files, or a
+# packager that stops installing one, fails here.
 #
 # Needs: bash, od, unsquashfs (squashfs-tools), dpkg-deb, rpm, rpmbuild,
-# rpm2cpio, cpio, appimagetool (stand-in mode), nix (stand-in mode without
-# CT_BIN), nim, zsh, fish and bash-completion. The dev shell has all but
-# rpm and squashfs-tools:
+# rpm2cpio, cpio, nix (stand-in mode: the pinned appimagetool when none is
+# on PATH, and the slice without CT_BIN), nim, zsh, fish and
+# bash-completion. The dev shell has all but rpm and squashfs-tools:
 #
 #   nix shell nixpkgs#rpm nixpkgs#squashfsTools -c \
 #       bash ci/test/cs-m8d-packages-carry-completion-files.sh
@@ -142,10 +138,6 @@ static_has resources/CodeTracer.nsi 'File /r "${STAGING_DIR}\*.*"' \
 # ── the packages ─────────────────────────────────────────────────────────────
 version='26.11.1'
 if [ -z "$appimage$deb$rpm" ]; then
-	command -v appimagetool >/dev/null || {
-		echo "cs-m8d-packages-carry-completion-files: 'appimagetool' is not on PATH" >&2
-		exit 1
-	}
 	if [ -n "${CT_BIN:-}" ]; then
 		ct_bin="$CT_BIN"
 	else
@@ -155,59 +147,22 @@ if [ -z "$appimage$deb$rpm" ]; then
 			--out-link "$WORK/package"
 		ct_bin="$(readlink -f "$WORK/package")/bin/ct"
 	fi
-	[ -x "$ct_bin" ] || {
-		echo "cs-m8d-packages-carry-completion-files: no executable ct at $ct_bin" >&2
-		exit 1
-	}
 	echo "ct behind the stand-in AppImage: $ct_bin"
 
-	APP_DIR="$WORK/AppDir"
-	ROOT_PATH="$REPO_ROOT"
-	mkdir -p "$APP_DIR/bin"
-	# heredoc <file under APP_DIR>: the text build_appimage.sh writes there.
-	heredoc() {
-		awk -v target="$1" '
-			$0 == "cat <<'"'"'EOF'"'"' >\"${APP_DIR}/" target "\"" {on=1; next}
-			on && /^EOF$/ {exit}
-			on' "$REPO_ROOT/appimage-scripts/build_appimage.sh"
-	}
-	heredoc AppRun >"$APP_DIR/AppRun"
-	heredoc bin/ct >"$APP_DIR/bin/ct"
-	grep -q 'exec ${HERE}/bin/ct "$@"' "$APP_DIR/AppRun" ||
-		{
-			echo "could not read AppRun out of build_appimage.sh" >&2
-			exit 1
-		}
-	grep -q 'bin/ct_unwrapped' "$APP_DIR/bin/ct" ||
-		{
-			echo "could not read bin/ct out of build_appimage.sh" >&2
-			exit 1
-		}
-	printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$ct_bin" >"$APP_DIR/bin/ct_unwrapped"
-	chmod +x "$APP_DIR/AppRun" "$APP_DIR/bin/ct" "$APP_DIR/bin/ct_unwrapped"
-	cp "$REPO_ROOT/resources/codetracer.desktop" "$APP_DIR/"
-	cp "$REPO_ROOT/resources/Icon.iconset/icon_256x256.png" "$APP_DIR/codetracer.png"
-	# One hicolor icon: the rpm's %files names them by glob.
-	mkdir -p "$APP_DIR/usr/share/icons/hicolor/256x256/apps"
-	cp "$REPO_ROOT/resources/Icon.iconset/icon_256x256.png" "$APP_DIR/usr/share/icons/hicolor/256x256/apps/codetracer.png"
-
-	# build_appimage.sh's completion step, exactly as it is written there.
-	stage_lines="$(grep -E '^[^#]*ct-stage-completion\.sh' "$REPO_ROOT/appimage-scripts/build_appimage.sh" || true)"
-	if [ "$(printf '%s' "$stage_lines" | grep -c .)" != 1 ]; then
-		bad "appimage-scripts/build_appimage.sh: one line runs scripts/release/ct-stage-completion.sh (found: ${stage_lines:-none})"
-	else
-		echo "running build_appimage.sh's step: $stage_lines"
-		(export APP_DIR ROOT_PATH && eval "$stage_lines") ||
-			bad 'build_appimage.sh: its completion step failed'
-	fi
 	appimage="$WORK/CodeTracer.AppImage"
-	# --no-appstream: the AppDir has no metainfo, as build_appimage.sh's has
-	# none; appimagetool then only warns.
-	ARCH=x86_64 appimagetool --no-appstream "$APP_DIR" "$appimage" >"$WORK/appimagetool.log" 2>&1 || {
-		tail -20 "$WORK/appimagetool.log" >&2
-		echo "appimagetool failed" >&2
+	# Exit 3: built, but build_appimage.sh's completion step is missing or
+	# failed (the helper printed which); the checks below then name every
+	# file the packages lack.
+	rc=0
+	bash "$REPO_ROOT/ci/test/cs-m8d-standin-appimage.sh" "$ct_bin" "$WORK/standin" "$appimage" || rc=$?
+	case "$rc" in
+	0) ;;
+	3) failures=$((failures + 1)) ;;
+	*)
+		echo "cs-m8d-packages-carry-completion-files: could not build the stand-in AppImage" >&2
 		exit 1
-	}
+		;;
+	esac
 	ok "built the stand-in AppImage"
 
 	# One ecosystem at a time, so a failure of one leaves the other checked.

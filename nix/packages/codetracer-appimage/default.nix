@@ -11,6 +11,14 @@
 #
 # Or via the flake:
 #   nix build .#codetracer-appimage
+#
+# Shell completion: the AppImage carries `ct`'s Bash, Zsh and Fish
+# completion scripts in its AppDir, under `usr/share/` (appimage-scripts/
+# build_appimage.sh writes what the image's own `ct completion <shell>`
+# prints). This package copies those files out of the extracted image into
+# `$out/share/`, where a Nix profile links them for the shells to find. It
+# does not run `ct` to print them again: the image that is installed is the
+# one source of the scripts. An image without them fails the build.
 
 {
   lib,
@@ -18,22 +26,31 @@
   appimageTools,
   makeWrapper,
   bpftrace,
+  installShellFiles,
+  # The AppImage to wrap. Overridable so that a locally built image (a
+  # release candidate, or the stand-in ci/test/e2e-cs-m8d-nix-installed-
+  # tool-completes.sh builds) can be packaged the same way.
+  src ? fetchurl {
+    url = "https://downloads.codetracer.com/CodeTracer-latest-amd64.AppImage";
+    # Hash must be filled in by the build pipeline or manually after download.
+    hash = lib.fakeHash;
+  },
 }:
 
 let
   pname = "codetracer";
   version = "latest"; # Parameterized at build time or by the CI pipeline.
 
-  src = fetchurl {
-    url = "https://downloads.codetracer.com/CodeTracer-latest-amd64.AppImage";
-    # Hash must be filled in by the build pipeline or manually after download.
-    hash = lib.fakeHash;
-  };
-
   extracted = appimageTools.extractType2 { inherit pname version src; };
 in
 appimageTools.wrapType2 {
   inherit pname version src;
+
+  nativeBuildInputs = [ installShellFiles ];
+
+  # The extracted image, for tests that compare what this package installs
+  # with what the image carries.
+  passthru = { inherit extracted; };
 
   extraInstallCommands = ''
     # Install desktop file and icons from the extracted AppImage.
@@ -52,6 +69,25 @@ appimageTools.wrapType2 {
     # the user can manually setcap or rely on the ct install --bpf flow.
     mkdir -p $out/libexec
     cp ${bpftrace}/bin/bpftrace $out/libexec/codetracer-bpftrace
+
+    # `ct`'s shell completion, copied from the image (see the header). The
+    # names are the ones every CodeTracer package uses: an unsuffixed `ct`
+    # for Bash, `_ct` for Zsh, `ct.fish` for Fish. A missing or empty file,
+    # or one that does not call `ct __complete`, fails the build rather than
+    # installing a package that does not complete.
+    for f in \
+      usr/share/bash-completion/completions/ct \
+      usr/share/zsh/site-functions/_ct \
+      usr/share/fish/vendor_completions.d/ct.fish; do
+      if [ ! -s "${extracted}/$f" ] || ! grep -q __complete "${extracted}/$f"; then
+        echo "codetracer-appimage: the AppImage has no completion script at $f (missing, empty, or not calling __complete)" >&2
+        exit 1
+      fi
+    done
+    installShellCompletion --cmd ct \
+      --bash --name ct ${extracted}/usr/share/bash-completion/completions/ct \
+      --zsh ${extracted}/usr/share/zsh/site-functions/_ct \
+      --fish ${extracted}/usr/share/fish/vendor_completions.d/ct.fish
   '';
 
   meta = with lib; {

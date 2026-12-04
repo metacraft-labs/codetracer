@@ -4562,12 +4562,15 @@ test-ct-test-certificates:
 test-nix-package-ct-test-run:
   bash ci/test/nix-package-ct-test-run.sh
 
-# `ct` installed through its Nix package into a scratch profile completes in a
-# fresh bash, zsh and fish: the package installs `ct completion <shell>`'s
-# scripts under its `share/`, and the shells find them through the profile
-# alone. Builds the same slice as above unless `CT_NIX_PACKAGE` names the
-# package to test (e.g. `.#codetracer`). Needs nix, nim, bash, zsh, fish and
-# bash-completion (the CI dev shell has them).
+# `ct` installed through each of its Nix packages into a scratch profile
+# completes in a fresh bash, zsh and fish: `codetracer` installs `ct
+# completion <shell>`'s scripts under its `share/`, `codetracer-appimage`
+# copies the ones its AppImage carries, and the shells find them through the
+# profile alone. Builds the same slice as above unless `CT_NIX_PACKAGE` names
+# the package to test (e.g. `.#codetracer`), and wraps a stand-in AppImage
+# unless `CT_APPIMAGE` names one; `CT_E2E_NIX_PACKAGES` picks the packages.
+# Needs nix, nim, bash, zsh, fish and bash-completion (the CI dev shell has
+# them).
 test-nix-installed-ct-completes:
   bash ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh
 
