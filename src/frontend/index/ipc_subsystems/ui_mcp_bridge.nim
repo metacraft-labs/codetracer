@@ -134,19 +134,19 @@ proc resolveUiMcpNodeCommand*(): tuple[command: string, extraEnv: seq[UiMcpEnvEn
     extra.add(UiMcpEnvEntry(name: "ELECTRON_RUN_AS_NODE", value: "1"))
   (cmd, extra)
 
-proc canDispatchToMainWindow(): bool {.importjs: """
-((w) => !!(w && w.webContents && typeof w.webContents.send === 'function'))(mainWindow)
+proc canDispatchToWindow(win: JsObject): bool {.importjs: """
+((w) => !!(w && w.webContents && typeof w.webContents.send === 'function'))(#)
 """.}
 
-proc sendToMainWindowUiMcp(payload: JsObject) {.importjs: """
-mainWindow.webContents.send('CODETRACER::ui-mcp-request', #)
+proc sendToWindowUiMcp(win: JsObject; payload: JsObject) {.importjs: """
+(#).webContents.send('CODETRACER::ui-mcp-request', #)
 """.}
 
 proc dispatchUiMcpToRenderer(payload: JsObject): bool =
   if not uiMcpRequestDispatcher.isNil:
     return uiMcpRequestDispatcher(payload)
-  if canDispatchToMainWindow():
-    sendToMainWindowUiMcp(payload)
+  if canDispatchToWindow(mainWindow):
+    sendToWindowUiMcp(mainWindow, payload)
     return true
   false
 

@@ -20,6 +20,7 @@ const { spawn } = require('node:child_process');
 
 let capturedNewSessionParams = null;
 const dispatchedRequests = [];
+const mainWindowDispatched = [];
 let nextToolOutcomeMode = 'ok';
 
 function httpPostRaw(urlStr, headers, bodyStr) {
@@ -107,7 +108,17 @@ function createMcpStdioClient(serverEntry) {
 }
 """.}
 
-proc fakeWindow(): JsObject {.importjs: "({webContents: {send: () => {}}})".}
+proc fakeWindowWithReply(onRequest: proc(payload: JsObject)): JsObject {.importjs: """
+((onRequest) => ({
+  webContents: {
+    send: (ch, payload) => {
+      if (ch === 'CODETRACER::ui-mcp-request') {
+        mainWindowDispatched.push(payload);
+        onRequest(payload);
+      }
+    }
+  }
+}))(#)""".}
 proc fakeAcpConnection(): ClientSideConnection {.importjs: """
 ({
   newSession: (params) => {
@@ -117,8 +128,8 @@ proc fakeAcpConnection(): ClientSideConnection {.importjs: """
 })
 """.}
 
-proc runAssertions(replyFn: proc(resp: JsObject)): Future[void] {.importjs: """
-(async (replyFn) => {
+proc runAssertions(clearDispatcherFn: proc()): Future[void] {.importjs: """
+(async (clearDispatcherFn) => {
   assert.ok(capturedNewSessionParams, 'newSession must have been called');
   assert.ok(Array.isArray(capturedNewSessionParams.mcpServers), 'mcpServers must be an array');
   assert.equal(capturedNewSessionParams.mcpServers.length, 1, 'expected 1 injected codetracer-ui MCP server');
@@ -238,7 +249,23 @@ proc runAssertions(replyFn: proc(resp: JsObject)): Future[void] {.importjs: """
   } finally {
     await mcp.close();
   }
-  console.log('PASS: UI MCP loopback bridge + stdio MCP server integration (auth, 5 tools, error, timeout)');
+    // Regression check for Fix 1: clear test dispatcher and exercise the real
+    // default mainWindow.webContents.send path (must not throw ReferenceError
+    // on Nim-mangled mainWindow inside real Electron index.js).
+    clearDispatcherFn();
+    const mwRes = await httpPostRaw(
+      envMap.CODETRACER_UI_MCP_URL + '/rpc',
+      { Authorization: 'Bearer ' + envMap.CODETRACER_UI_MCP_TOKEN },
+      JSON.stringify({ tool: 'codetracer_get_state', arguments: {}, sessionId: 'main-window-direct' })
+    );
+    assert.equal(mwRes.statusCode, 200, 'default mainWindow dispatch must return 200');
+    const mwParsed = JSON.parse(mwRes.body);
+    assert.equal(mwParsed.ok, true, 'default mainWindow dispatch must succeed');
+    assert.equal(mwParsed.result.viaMainWindow, true);
+    assert.equal(mainWindowDispatched.length, 1, 'expected 1 direct mainWindow.webContents.send call');
+
+    // Switch back to custom dispatcher assertions below (already verified via runAssertions)
+    console.log('PASS: UI MCP loopback bridge + stdio MCP server integration (mainWindow mangling, auth, 5 tools, error, timeout)');
 })(#)""".}
 
 proc recordDispatched(payload: JsObject): cstring {.importjs: """
@@ -248,7 +275,14 @@ proc recordDispatched(payload: JsObject): cstring {.importjs: """
 })(#)""".}
 
 proc run() {.async.} =
-  mainWindow = fakeWindow()
+  mainWindow = fakeWindowWithReply(proc(payload: JsObject) =
+    let reqId = payload[cstring"requestId"].to(cstring)
+    onUiMcpResponse(jsUndefined, js{
+      "requestId": reqId,
+      "ok": true,
+      "result": js{ "viaMainWindow": true }
+    })
+  )
   acpClient = fakeAcpConnection()
   acpInitialized = true
   uiMcpTimeoutOverrideMs = 200
@@ -280,7 +314,7 @@ proc run() {.async.} =
 
   try:
     await onAcpSessionInit(jsUndefined, js{"clientSessionId": cstring"client-session-ui-mcp"})
-    await runAssertions(proc(resp: JsObject) = onUiMcpResponse(jsUndefined, resp))
+    await runAssertions(proc() = uiMcpRequestDispatcher = nil)
   finally:
     uiMcpRequestDispatcher = nil
     uiMcpTimeoutOverrideMs = 0

@@ -429,6 +429,24 @@ proc shouldQueryOriginChain*(cmd: AgentDebuggerCommand): bool =
   ## steal focus.
   cmd.line <= 0 and cmd.variable.len > 0
 
+proc resolveJumpTargetPath*(targetPath, workdir: string): string =
+  ## Resolve a relative source file path against the active trace's `workdir`
+  ## for `CtSourceLineJump`, leaving absolute paths unchanged.
+  let cleaned = targetPath.strip()
+  if cleaned.len == 0:
+    return ""
+  if cleaned.startsWith("/") or
+     (cleaned.len >= 3 and cleaned[1] == ':' and cleaned[2] in {'/', '\\'}):
+    return cleaned
+  let wd = workdir.strip().strip(leading = false, chars = {'/', '\\'})
+  var rel = cleaned
+  while rel.startsWith("./") or rel.startsWith(".\\"):
+    rel = rel[2 .. ^1]
+  if wd.len > 0:
+    wd & "/" & rel
+  else:
+    rel
+
 proc pathsMatchSuffix*(candidate, target: string): bool =
   ## Compare a workspace/editor path `candidate` against a relative or full
   ## `target` path (normalizing path separators).
@@ -464,13 +482,14 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
   var mcpCallDedup = initUiMcpCallDeduplicator()
   var activePulseDecorations = initTable[string, seq[cstring]]()
   var activePulseTimers = initTable[string, int]()
-  var installedViewsApiRef: JsObject = jsNull
+  var installedDapApiRef: JsObject = jsNull
   var pendingOriginPulse = false
   var originChainWaiters: seq[proc(payload: JsObject)] = @[]
   var traceUpdateWaiters: seq[proc()] = @[]
   var completeMoveWaiters: seq[proc()] = @[]
 
-  proc jsNowMs(): int64 {.importjs: "Date.now()".}
+  proc jsNowMs*(): int64 {.importjs: "BigInt(Date.now())".}
+  proc jsNowNumber(): float {.importjs: "Date.now()".}
   proc jsHasKeySync(obj: JsObject; key: cstring): bool {.
     importjs: "((o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k))(#, #)".}
   proc jsStringifySync(obj: JsObject): cstring {.importjs: """
@@ -479,6 +498,35 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
   if (typeof v === 'string') return v;
   try { return JSON.stringify(v); } catch (e) { return ''; }
 })(#)""".}
+  proc stopLocationRRTicksSafe(stop: Stop): int {.importjs: """
+((s) => (s && s.location && typeof s.location.rrTicks === 'number') ? s.location.rrTicks : 0)(#)
+""".}
+  proc activateEditorLayoutTab(editor: EditorViewComponent) {.importjs: """
+((ed) => {
+  try {
+    if (ed && ed.layoutItem && ed.layoutItem.parent &&
+        typeof ed.layoutItem.parent.setActiveContentItem === 'function') {
+      ed.layoutItem.parent.setActiveContentItem(ed.layoutItem);
+    }
+  } catch (e) {}
+})(#)""".}
+  proc isSessionStatusBusy(d: Data): bool {.importjs: """
+((d) => {
+  try {
+    const sess = d && d.sessions && d.sessions[d.activeSessionIndex];
+    const st = sess && sess.status;
+    return !!(st && (st.stableBusy || st.busy));
+  } catch (e) { return false; }
+})(#)""".}
+  proc hasRenderedTracepointRowsDom(): bool {.importjs: """
+(() => {
+  try {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return false;
+    const rows = document.querySelectorAll("[id^='trace-'] .trace-table tbody tr td.direct-location-rr-ticks");
+    const loading = Array.from(document.querySelectorAll("[id^='trace-']")).some((el) => ((el && el.innerText) || '').includes('Loading...'));
+    return rows.length > 0 && !loading;
+  } catch (e) { return false; }
+})()""".}
   proc setMonacoCursorPosition(editor: MonacoEditor; line, col: int) {.
     importjs: "((ed, l, c) => { try { if (ed && ed.setPosition) ed.setPosition({ lineNumber: l, column: c }); } catch (e) {} })(#, #, #)".}
   proc setTraceEditorValue(editor: MonacoEditor; text: cstring) {.
@@ -559,12 +607,65 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     let editor = resolveEditorForPath(targetPath)
     if editor.isNil:
       return
-    if not data.isNil and not data.services.isNil and not data.services.editor.isNil and
-       not editor.name.isNil and editor.name.len > 0:
-      data.services.editor.active = editor.name
-    if not editor.monacoEditor.isNil:
-      revealLineCenterSafe(editor.monacoEditor, line)
-    applyEditorLinePulse(editor, line, durationMs)
+    let edPath =
+      if not editor.path.isNil and editor.path.len > 0: $editor.path
+      elif not editor.name.isNil and editor.name.len > 0: $editor.name
+      else: ""
+    let edMatches = targetPath.len == 0 or pathsMatchSuffix(edPath, targetPath)
+    if edMatches:
+      if not data.isNil and not data.services.isNil and not data.services.editor.isNil and
+         not editor.name.isNil and editor.name.len > 0:
+        data.services.editor.active = editor.name
+      activateEditorLayoutTab(editor)
+      if not editor.monacoEditor.isNil:
+        revealLineCenterSafe(editor.monacoEditor, line)
+      applyEditorLinePulse(editor, line, durationMs)
+
+    var curPath = ""
+    if not data.isNil and not data.services.isNil and not data.services.debugger.isNil:
+      let curLoc = data.services.debugger.location
+      if not curLoc.highLevelPath.isNil and curLoc.highLevelPath.len > 0:
+        curPath = $curLoc.highLevelPath
+      elif not curLoc.path.isNil and curLoc.path.len > 0:
+        curPath = $curLoc.path
+
+    if targetPath.len > 0 and (not edMatches or not pathsMatchSuffix(curPath, targetPath)):
+      let workdir =
+        if not data.isNil and not data.trace.isNil and not data.trace.workdir.isNil:
+          $data.trace.workdir
+        else:
+          ""
+      let fullPath = resolveJumpTargetPath(targetPath, workdir)
+      if fullPath.len > 0 and not editor.api.isNil:
+        editor.api.emit(
+          CtSourceLineJump,
+          SourceLineJumpTarget(
+            path: cstring(fullPath),
+            line: line,
+            behaviour: BackwardJump,
+          ),
+        )
+        editor.api.emit(
+          InternalNewOperation,
+          NewOperation(
+            name: "Source line jump - " & $line,
+            stableBusy: true,
+          ),
+        )
+        let capturedTarget = targetPath
+        let capturedLine = line
+        let capturedDur = max(durationMs, 1800)
+        discard windowSetTimeout(proc() =
+          let ed2 = resolveEditorForPath(capturedTarget)
+          if not ed2.isNil:
+            if not data.isNil and not data.services.isNil and not data.services.editor.isNil and
+               not ed2.name.isNil and ed2.name.len > 0:
+              data.services.editor.active = ed2.name
+            activateEditorLayoutTab(ed2)
+            if not ed2.monacoEditor.isNil:
+              revealLineCenterSafe(ed2.monacoEditor, capturedLine)
+            applyEditorLinePulse(ed2, capturedLine, capturedDur)
+        , 520)
 
   proc extractOriginTarget(payload: JsObject): tuple[path: string, line: int] =
     result = ("", 0)
@@ -611,14 +712,18 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         except CatchableError: discard
 
   proc ensureOriginPulseListener() =
-    if data.isNil or data.viewsApi.isNil:
+    ## Subscribe directly on `data.dapApi` (the live DAP event emitter), NOT on
+    ## publisher-side `data.viewsApi.subscribe` (which only queues local handlers
+    ## that `viewsApi.emit` does not dispatch). Re-installs cleanly if a new
+    ## session/re-record replaces `data.dapApi`.
+    if data.isNil or data.dapApi.isNil:
       return
-    let apiJs = cast[JsObject](data.viewsApi)
-    if installedViewsApiRef == apiJs:
+    let apiJs = cast[JsObject](data.dapApi)
+    if installedDapApiRef == apiJs:
       return
-    installedViewsApiRef = apiJs
-    data.viewsApi.subscribe(CtUpdatedOriginChain,
-      proc(kind: CtEventKind, payload: JsObject, sub: Subscriber) =
+    installedDapApiRef = apiJs
+    data.dapApi.on(CtUpdatedOriginChain,
+      proc(kind: CtEventKind, payload: JsObject) =
         if originChainWaiters.len > 0:
           let waiters = originChainWaiters
           originChainWaiters = @[]
@@ -633,16 +738,17 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         if hopLine > 0:
           revealAndPulseLine(hopPath, hopLine, AgentFocusPulseDurationMs)
     )
-    data.viewsApi.subscribe(CtUpdatedTrace,
-      proc(kind: CtEventKind, payload: TraceUpdate, sub: Subscriber) =
+    data.dapApi.on(CtUpdatedTrace,
+      proc(kind: CtEventKind, payload: TraceUpdate) =
+        if payload.count > 0 or not payload.firstUpdate:
+          notifyTraceUpdateWaiters()
+    )
+    data.dapApi.on(CtTracepointResults,
+      proc(kind: CtEventKind, payload: TracepointResultsAggregate) =
         notifyTraceUpdateWaiters()
     )
-    data.viewsApi.subscribe(CtTracepointResults,
-      proc(kind: CtEventKind, payload: TracepointResultsAggregate, sub: Subscriber) =
-        notifyTraceUpdateWaiters()
-    )
-    data.viewsApi.subscribe(CtCompleteMove,
-      proc(kind: CtEventKind, payload: MoveState, sub: Subscriber) =
+    data.dapApi.on(CtCompleteMove,
+      proc(kind: CtEventKind, payload: MoveState) =
         notifyCompleteMoveWaiters()
     )
 
@@ -708,8 +814,9 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
             textVal = ""
         if varName.len > 0:
           valuesObj[varName] = cstring(textVal)
+    let locTicks = stopLocationRRTicksSafe(stop)
     let ticks =
-      if not stop.isNil and stop.location.rrTicks > 0: stop.location.rrTicks
+      if locTicks > 0: locTicks
       elif not stop.isNil: stop.rrTicks
       else: 0
     js{
@@ -893,9 +1000,12 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       if not tc.isNil and not tc.tracepoint.isNil and
          cmd.row < tc.tracepoint.results.len:
         let stop = tc.tracepoint.results[cmd.row]
+        let locTicks = stopLocationRRTicksSafe(stop)
         let ticks =
-          if stop.location.rrTicks > 0:
-            stop.location.rrTicks
+          if locTicks > 0:
+            locTicks
+          elif stop.rrTicks > 0:
+            stop.rrTicks
           else:
             stop.event
         let targetPath =
@@ -977,43 +1087,86 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         if not settled:
           settled = true
           resolve(jsNull)
-      , timeoutMs)
+      , min(timeoutMs, 2_500))
     )
 
-  proc waitForTraceUpdate(timeoutMs: int): Future[bool] =
+  proc waitForTraceUpdate(timeoutMs: int; targetPath: string = "";
+                          targetLine: int = 0): Future[bool] =
     newPromise(proc(resolve: proc(val: bool)) =
       var settled = false
-      var timerId = -1
+      var pollTimerId = -1
+      let deadline = jsNowNumber() + float(min(timeoutMs, 10_000))
+      proc finish(ok: bool) =
+        if not settled:
+          settled = true
+          if pollTimerId >= 0:
+            windowClearTimeout(pollTimerId)
+          resolve(ok)
+
       let cb = proc() =
-        if not settled:
-          settled = true
-          if timerId >= 0:
-            windowClearTimeout(timerId)
-          resolve(true)
+        finish(true)
       traceUpdateWaiters.add(cb)
-      timerId = windowSetTimeout(proc() =
-        if not settled:
-          settled = true
-          resolve(false)
-      , timeoutMs)
+
+      proc poll() =
+        if settled:
+          return
+        var ready = false
+        if targetLine > 0:
+          let ed = resolveEditorForPath(targetPath)
+          if not ed.isNil and ed.traces.hasKey(targetLine):
+            let tc = ed.traces[targetLine]
+            if not tc.isNil and not tc.tracepoint.isNil and not tc.isLoading and
+               (tc.tracepoint.results.len > 0 or
+                (not tc.tracepoint.tracepointError.isNil and tc.tracepoint.tracepointError.len > 0)):
+              ready = true
+        if not ready and hasRenderedTracepointRowsDom():
+          ready = true
+        if ready:
+          finish(true)
+          return
+        if jsNowNumber() >= deadline:
+          finish(false)
+          return
+        pollTimerId = windowSetTimeout(poll, 60)
+
+      pollTimerId = windowSetTimeout(poll, 120)
     )
 
   proc waitForCompleteMove(timeoutMs: int): Future[bool] =
+    let startTicks =
+      if not data.isNil and not data.services.isNil and not data.services.debugger.isNil:
+        data.services.debugger.location.rrTicks
+      else:
+        -1
     newPromise(proc(resolve: proc(val: bool)) =
       var settled = false
-      var timerId = -1
+      var pollTimerId = -1
+      let deadline = jsNowNumber() + float(min(timeoutMs, 6_000))
+      proc finish(ok: bool) =
+        if not settled:
+          settled = true
+          if pollTimerId >= 0:
+            windowClearTimeout(pollTimerId)
+          resolve(ok)
+
       let cb = proc() =
-        if not settled:
-          settled = true
-          if timerId >= 0:
-            windowClearTimeout(timerId)
-          resolve(true)
+        finish(true)
       completeMoveWaiters.add(cb)
-      timerId = windowSetTimeout(proc() =
-        if not settled:
-          settled = true
-          resolve(false)
-      , timeoutMs)
+
+      proc poll() =
+        if settled:
+          return
+        if not data.isNil and not data.services.isNil and not data.services.debugger.isNil:
+          let curTicks = data.services.debugger.location.rrTicks
+          if curTicks != startTicks and not isSessionStatusBusy(data):
+            finish(true)
+            return
+        if jsNowNumber() >= deadline:
+          finish(false)
+          return
+        pollTimerId = windowSetTimeout(poll, 60)
+
+      pollTimerId = windowSetTimeout(poll, 150)
     )
 
   proc executeDesktopUiMcpTool*(toolName: cstring;
@@ -1045,8 +1198,8 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         return js{ "ok": false, "error": cstring"codetracer_jump_to_value_origin requires a variable name or line number." }
       var originPayload: JsObject = jsNull
       var timedOut = false
-      if cmd.variable.len > 0 and not data.dapApi.isNil:
-        let waitFut = waitForOriginChain(8_000)
+      if shouldQueryOriginChain(cmd) and not data.dapApi.isNil:
+        let waitFut = waitForOriginChain(2_500)
         let reqArgs = js{
           variableName: cstring(cmd.variable),
           variablePath: [],
@@ -1088,7 +1241,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     of ToolAddTracepoint:
       if cmd.line <= 0:
         return js{ "ok": false, "error": cstring"codetracer_add_tracepoint requires a positive 1-based line number." }
-      let waitFut = waitForTraceUpdate(10_000)
+      let waitFut = waitForTraceUpdate(10_000, cmd.path, cmd.line)
       let ok = executeDesktopAddTracepoint(cmd)
       if not ok:
         return js{ "ok": false, "error": cstring("Failed to create tracepoint at " & cmd.path & ":" & $cmd.line) }
@@ -1153,8 +1306,8 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       if not ok:
         return js{ "ok": false, "error": cstring"Failed to start re-record for the active trace." }
       var settled = false
-      let deadline = jsNowMs() + 24_000
-      while jsNowMs() < deadline:
+      let deadline = jsNowNumber() + 24_000.0
+      while jsNowNumber() < deadline:
         ensureOriginPulseListener()
         let curRecordingId =
           if not data.isNil and not data.trace.isNil: $safeCstr(data.trace.recordingId)

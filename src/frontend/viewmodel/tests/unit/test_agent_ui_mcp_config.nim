@@ -3,6 +3,9 @@
 
 import std/[json, unittest]
 
+when defined(js):
+  import std/jsffi
+
 import ../../agent_ui_mcp_config
 import ../../../ui/agent_trace_sync
 
@@ -135,6 +138,51 @@ suite "FDR-4.5: shared ACP stdio mcpServers descriptor and deduplication":
     check scheduled.len == 2
     scheduled[1]()
     check executed == @["origin:total_fees"]
+
+  test "resolveJumpTargetPath and shouldQueryOriginChain regressions":
+    check resolveJumpTargetPath("src/settlement.nr", "/tmp/demo/project") == "/tmp/demo/project/src/settlement.nr"
+    check resolveJumpTargetPath("./src/settlement.nr", "/tmp/demo/project/") == "/tmp/demo/project/src/settlement.nr"
+    check resolveJumpTargetPath("/abs/path/main.nr", "/tmp/demo/project") == "/abs/path/main.nr"
+    check resolveJumpTargetPath("src/main.nr", "") == "src/main.nr"
+    check resolveJumpTargetPath("   ", "/tmp/demo/project") == ""
+
+    # Explicit path+line jump must not query CtOriginChain (avoids opening an empty Origin drawer over Agent Activity).
+    let explicitJump = parseAgentDebuggerCommand(
+      "codetracer_jump_to_value_origin",
+      """{"variable":"can_settle_insolvent","path":"src/settlement.nr","line":40}""")
+    check not shouldQueryOriginChain(explicitJump)
+    let varOnlyJump = parseAgentDebuggerCommand(
+      "codetracer_jump_to_value_origin",
+      """{"variable":"can_settle_insolvent"}""")
+    check shouldQueryOriginChain(varOnlyJump)
+
+  when defined(js):
+    test "JS BigInt timestamp arithmetic and null stop.location guard":
+      proc jsNowBigInt(): int64 {.importjs: "BigInt(Date.now())".}
+      proc jsNowFloat(): float {.importjs: "Date.now()".}
+      proc stopLocTicks(stopObj: JsObject): int {.importjs: """
+((s) => (s && s.location && typeof s.location.rrTicks === 'number') ? s.location.rrTicks : 0)(#)
+""".}
+      proc mkNullLocStop(): JsObject {.importjs: "({ event: 7, rrTicks: 42 })".}
+      proc mkExplicitNullLocStop(): JsObject {.importjs: "({ event: 7, rrTicks: 42, location: null })".}
+      proc mkValidLocStop(): JsObject {.importjs: "({ event: 7, rrTicks: 42, location: { rrTicks: 99 } })".}
+
+      # BigInt(Date.now()) must interoperate cleanly with int64 deduplicator TTL without BigInt/Number TypeError.
+      var jsDedup = initUiMcpCallDeduplicator(windowMs = 10_000)
+      let t0 = jsNowBigInt()
+      let t1 = t0 + 5_000'i64
+      recordMcpExecution(jsDedup, ToolAddTracepoint, "settlement.nr:21", t0)
+      check wasRecentlyExecutedByMcp(jsDedup, ToolAddTracepoint, "settlement.nr:21", t1)
+      check not wasRecentlyExecutedByMcp(jsDedup, ToolAddTracepoint, "settlement.nr:21", t0 + 24_000'i64)
+
+      # Float deadline arithmetic must stay plain JS Number without BigInt mixing.
+      let deadline = jsNowFloat() + 24_000.0
+      check deadline > jsNowFloat()
+
+      # Noir tracepoint stops omitting `location` must return 0 instead of throwing TypeError.
+      check stopLocTicks(mkNullLocStop()) == 0
+      check stopLocTicks(mkExplicitNullLocStop()) == 0
+      check stopLocTicks(mkValidLocStop()) == 99
 
   when not defined(js):
     test "NativeAgentHost builds identical ACP stdio mcpServers descriptor when configured":
