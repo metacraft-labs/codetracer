@@ -7355,11 +7355,11 @@
     "io-mon": {
       "flake": false,
       "locked": {
-        "lastModified": 1796214994,
-        "narHash": "sha256-o3Z4t0uuGZ3NJikrMNkHn4WRFUHs7vg+lNTR+T5c5W8=",
+        "lastModified": 1796219987,
+        "narHash": "sha256-BBPHjVXMnbhoehCHAmuWXXZDMAm22Jdc7jW69Ks9DsE=",
         "owner": "metacraft-labs",
         "repo": "io-mon",
-        "rev": "3171885a99286a1e17f916c39c1956ffef73d351",
+        "rev": "a193a6c7ef9b399f40054f0bc98eba2d55fe1a5f",
         "type": "github"
       },
       "original": {
