@@ -23,7 +23,7 @@
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readSurface, surfaceExpression } from "./codetracer-binding.ts";
+import { readSurface, readSurfaceInPage, surfaceExpression } from "./codetracer-binding.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../../../../..");
@@ -142,6 +142,25 @@ try {
   check(typeof text === "string", `the read returns one string (${typeof text})`);
   check(typeof text === "string" && JSON.stringify(JSON.parse(text)) === JSON.stringify(tree),
         "the string is the tree the object read returns");
+
+  // The binding installs its reader once and then only calls it: after the
+  // first read, a read sends a few dozen bytes, not the reader's source.
+  const sent: number[] = [];
+  const counting = { evaluate: (e: string) => { sent.push(e.length); return page.evaluate(e); } };
+  const first = await readSurfaceInPage(counting);
+  const firstSent = sent.reduce((a, b) => a + b, 0);
+  sent.length = 0;
+  const second = await readSurfaceInPage(counting);
+  check(firstSent > 10000, `the first read installs the reader (${firstSent} bytes sent)`);
+  check(sent.length === 1 && sent[0] < 200, `a later read sends only the call (${JSON.stringify(sent)} bytes)`);
+  check(JSON.stringify(first) === JSON.stringify(second) && JSON.stringify(second) === JSON.stringify(JSON.parse(text as string)),
+        "the installed reader reads the same tree");
+  // A page that navigates has lost the reader, and gets it again.
+  await page.goto("data:text/html," + encodeURIComponent(page_html));
+  sent.length = 0;
+  const again = await readSurfaceInPage(counting);
+  check(sent.length === 3 && (again.children ?? []).some((c: any) => c.role === "editor"),
+        `after a navigation the reader is installed again (${sent.length} evaluations)`);
 } finally {
   await browser.close();
 }

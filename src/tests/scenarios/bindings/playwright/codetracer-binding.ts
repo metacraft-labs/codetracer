@@ -3445,6 +3445,24 @@ export function surfaceExpression(): string {
     `return JSON.stringify(root); })()`;
 }
 
+// The reader is INSTALLED IN THE PAGE ONCE (`globalThis.__ctReadSurface`)
+// and each read only calls it. Sent whole on every read, its ~170 KB of
+// source was compiled again each time, on the renderer's main thread: about
+// 3 s of Playwright's `evaluate` over a Pascal sudoku run. A page that
+// reloaded has lost it, and gets it again. `page` is anything with
+// Playwright's `evaluate`; tested by `editor-surface-reader.test.ts`.
+const SURFACE_READ_CALL =
+  `(typeof globalThis.__ctReadSurface === "function" ? globalThis.__ctReadSurface() : null)`;
+export async function readSurfaceInPage(page: { evaluate(expr: string): Promise<unknown> }): Promise<any> {
+  let text = await page.evaluate(SURFACE_READ_CALL) as string | null;
+  if (text === null) {
+    // `surfaceExpression` is `(() => {...})()`: install the function itself.
+    await page.evaluate(`globalThis.__ctReadSurface = ${surfaceExpression().slice(0, -2)}; true`);
+    text = await page.evaluate(SURFACE_READ_CALL) as string | null;
+  }
+  return JSON.parse(text as string);
+}
+
 // --- the binding ----------------------------------------------------------------
 
 // pw3: a visual recording's graphics stream (`gfx_stream/`) is a companion of
@@ -3757,9 +3775,9 @@ const binding = {
   },
 
   async surface(ctx: Ctx): Promise<Node> {
-    // One evaluation: `readSurface`, then each extension over its tree
-    // (`surfaceExpression`). The tree comes back as one string.
-    return JSON.parse(await ctx.page.evaluate(surfaceExpression()) as string);
+    // One evaluation of the installed reader (`readSurfaceInPage`):
+    // `readSurface`, then each extension over its tree, as one string.
+    return await readSurfaceInPage(ctx.page);
   },
 
   async condition(ctx: Ctx, name: string): Promise<boolean | undefined> {
