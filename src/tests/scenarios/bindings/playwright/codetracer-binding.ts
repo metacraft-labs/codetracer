@@ -3433,6 +3433,18 @@ function readSurfacePw5(root: any): void {
 
 const SURFACE_EXTENSIONS: Array<(root: any) => void> = [readSurfacePw1, readSurfacePw3, readSurfacePw4, readSurfacePw8, readSurfacePw7, readSurfacePw5Review, readSurfacePw5, readSurfacePw6];
 
+// The page-side expression of one surface read: `readSurface`, then each
+// extension over its tree, returned as ONE JSON STRING. Returned as an
+// object, Playwright serialized the tree node by node in the renderer: 1.2 s
+// of its serializer over 867 reads of the Pascal sudoku scenario, on the
+// thread the flow is drawn on. The runner takes the tree as JSON anyway, so
+// nothing a reader sees changes. Tested by `editor-surface-reader.test.ts`.
+export function surfaceExpression(): string {
+  return `(() => { const root = (${readSurface.toString()})(); ` +
+    `for (const ext of [${SURFACE_EXTENSIONS.map((f) => f.toString()).join(", ")}]) ext(root); ` +
+    `return JSON.stringify(root); })()`;
+}
+
 // --- the binding ----------------------------------------------------------------
 
 // pw3: a visual recording's graphics stream (`gfx_stream/`) is a companion of
@@ -3745,11 +3757,9 @@ const binding = {
   },
 
   async surface(ctx: Ctx): Promise<Node> {
-    // One evaluation: `readSurface`, then each extension over its tree.
-    return await ctx.page.evaluate(
-      `(() => { const root = (${readSurface.toString()})(); ` +
-      `for (const ext of [${SURFACE_EXTENSIONS.map((f) => f.toString()).join(", ")}]) ext(root); ` +
-      `return root; })()`);
+    // One evaluation: `readSurface`, then each extension over its tree
+    // (`surfaceExpression`). The tree comes back as one string.
+    return JSON.parse(await ctx.page.evaluate(surfaceExpression()) as string);
   },
 
   async condition(ctx: Ctx, name: string): Promise<boolean | undefined> {

@@ -23,7 +23,7 @@
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readSurface } from "./codetracer-binding.ts";
+import { readSurface, surfaceExpression } from "./codetracer-binding.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../../../../..");
@@ -130,6 +130,18 @@ try {
   // The control: the same read without the memo measures the same elements
   // many times over, so the bound above is not one any read meets.
   check(plain.rects > 3 * memo.all, `without the memo the read measures far more (${plain.rects} > 3 x ${memo.all})`);
+
+  // The binding's whole read (`surfaceExpression`: readSurface and every
+  // extension) comes back as one string, and that string is the tree the
+  // same read returns as an object.
+  const expr = surfaceExpression();
+  const asObject = expr.replace(/return JSON\.stringify\(root\); \}\)\(\)$/, "return root; })()");
+  check(asObject !== expr, "the object form of the read is derived from the binding's own");
+  const text = await page.evaluate(expr);
+  const tree = await page.evaluate(asObject);
+  check(typeof text === "string", `the read returns one string (${typeof text})`);
+  check(typeof text === "string" && JSON.stringify(JSON.parse(text)) === JSON.stringify(tree),
+        "the string is the tree the object read returns");
 } finally {
   await browser.close();
 }
