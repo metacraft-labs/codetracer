@@ -161,8 +161,9 @@
     "The progress pie's story (`Pie Indicator: Every State`): its `surface`",
     "is the story's whole window (`.ah-pie-story`); `pie-first` is the first pie",
     "drawn (the window band's needs-input row at 0 %), `pie-band-menu` the menu's",
-    "band and `pie-band-band` the band ground's (Dark's banded rows; in Light the",
-    "menu's band stands for it, so neither side draws it), each compared in pixels",
+    "band, `pie-band-band` the band ground's (Dark's banded rows; in Light the",
+    "menu's band stands for it, so neither side draws it) and `pie-band-strip` the",
+    "tab strip's (Light only; in Dark the window's band stands for it), each compared in pixels",
     "too (`px`): a pie a pixel larger, or a row a",
     "pixel taller, moves every pie below it. `pie-first` is taken only `within`",
     "the story's window, so the pies the other stories draw at their tabs, lines",
@@ -1180,6 +1181,17 @@
       "web": ".ah-pie-band-band",
       "gpui": {
         "data-ah-pie-ground": "band"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "pie-band-strip",
+      "web": ".ah-pie-band-strip",
+      "gpui": {
+        "data-ah-pie-ground": "strip"
       },
       "px": [
         "y",

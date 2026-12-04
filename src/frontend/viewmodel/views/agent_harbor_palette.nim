@@ -30,6 +30,11 @@ type
     mode*: DesignMode
     ground*: string          ## surface/primary/default: the caption bar, the window
     panel*: string           ## surface/base/panel
+    canvas*: string
+      ## surface/base/canvas: the frame, which the web's caption bar
+      ## (`#menu`, `menu_bar.styl`) and so its tab strips are drawn on in
+      ## Light (#e4e2df); in Dark the bar is the window's surface, the same
+      ## #1b1b1b as the canvas.
     hover*: string           ## surface/primary/secondary-hover: active tab, selected row
     tertiary*: string        ## surface/primary/tertiary
     secondary*: string       ## surface/primary/secondary: a Retry button
@@ -152,6 +157,7 @@ proc ahPalette*(mode: DesignMode): AhPalette =
     mode: mode,
     ground: t(dtColorsUiSurfacePrimaryDefault),
     panel: t(dtColorsUiSurfaceBasePanel),
+    canvas: t(dtColorsUiSurfaceBaseCanvas),
     hover: t(dtColorsUiSurfacePrimarySecondaryHover),
     tertiary: t(dtColorsUiSurfacePrimaryTertiary),
     secondary: t(dtColorsUiSurfacePrimarySecondary),
@@ -374,9 +380,8 @@ const
 
 type
   PieGround* = enum
-    ## The grounds a pie sits on: the window (the caption bar, a tab
-    ## strip), a panel, the active tab, a selected row, a menu, and a
-    ## band.
+    ## The grounds a pie sits on: the window, a panel, the active tab, a
+    ## selected row, a menu, a band, and the tab strip.
     pgWindow = "window"
     pgPanel = "panel"
     pgActiveTab = "active-tab"
@@ -389,6 +394,16 @@ type
       ## surface, a band lighter than the panel (the card is darker and
       ## reads as a hole); in Light the band is the card, the menu's ground,
       ## so the pie story's menu band stands for it there (`Menu / Band`).
+    pgStrip = "strip"
+      ## The surface the web's tab strips are drawn on: the caption bar
+      ## (`#menu`: `by-mode(colors-ui-surface-primary-default,
+      ## colors-ui-surface-base-canvas)`, `menu_bar.styl`). Its colour is the
+      ## canvas token's (`colors-ui-surface-base-canvas`) in both modes:
+      ## #e4e2df in Light, and #1b1b1b in Dark, where the window's surface
+      ## is the same colour. So the pie story's window band stands for it in
+      ## Dark (`Window / Strip`); in Light it is a ground of its own, and a
+      ## pie drawn on it (the `+N` chip's at rest, `chipPieGround`) takes its
+      ## own inks rather than the window's (#f7f6f4).
 
   PieInks* = object
     ## The inks of one pie on one ground, as `#rrggbb`: the wedge and the
@@ -406,12 +421,46 @@ proc pieGroundColour*(p: AhPalette; ground: PieGround): string =
   of pgSelectedRow: p.activeRow
   of pgMenu: p.menu
   of pgBand: (if p.mode == dmDark: p.hover else: p.menu)
+  of pgStrip: p.canvas
 
 proc tabPieGround*(active: bool): PieGround =
   ## The ground a tab's pie sits on in every host: the active tab's fill,
-  ## or the window (the caption bar the strips sit in) under an inactive
-  ## tab.
+  ## or the window under an inactive tab.
+  ##
+  ## On the web an inactive tab is not drawn on the window itself: it is
+  ## filled with the tertiary-hover surface at 0.357 alpha (`.session-tab`,
+  ## `session_tabs.styl`: `rgba(colors-ui-surface-primary-tertiary-hover,
+  ## 0.25 / 0.7)`, which Stylus writes with three decimals) over the caption
+  ## bar (`pgStrip`), and its opacity is 1 (`.session-tab.ah-tab:not(.active)`,
+  ## `agent_harbor.styl`). That composites to #dddad6 in Light and #292929
+  ## in Dark (`inactiveTabFill`), a colour no pie ground has. The window's
+  ## inks hold both floors there, the thinnest margin being Light's error
+  ## ink, 3.34:1 against the 3.3:1 ink floor (`PieInkFloor`), so the tab
+  ## keeps the window's inks; the unit test holds that, and moves the tab to
+  ## a ground of its own the day a fill or an ink change breaks it. Under the
+  ## pointer the tab is opaque, and takes that fill's inks
+  ## (`hoveredTabPieGround`).
   if active: pgActiveTab else: pgWindow
+
+const InactiveTabFillAlpha* = 0.357
+  ## The alpha of an inactive tab's fill on the web, as the compiled sheet
+  ## states it (`rgba(..., 0.357)`, from `0.25 / 0.7`).
+
+proc inactiveTabFill*(p: AhPalette): string =
+  ## The colour the browser composites under an inactive tab's pie on the
+  ## web (`tabPieGround`): the tertiary-hover surface at
+  ## `InactiveTabFillAlpha` over the strip's surface (`pgStrip`), source-over
+  ## per sRGB channel (https://www.w3.org/TR/compositing-1/#simplealphacompositing),
+  ## rounded to whole channels. Measured in Chromium off the session-tabs
+  ## stories: #dddad6 in Light, #292929 in Dark.
+  let fill = DesignTokenHex[dtColorsUiSurfacePrimaryTertiaryHover][p.mode]
+  let under = p.canvas
+  result = "#"
+  for i in 0 .. 2:
+    let f = parseHexInt(fill[1 + 2 * i .. 2 + 2 * i]).float
+    let u = parseHexInt(under[1 + 2 * i .. 2 + 2 * i]).float
+    let v = InactiveTabFillAlpha * f + (1.0 - InactiveTabFillAlpha) * u
+    result.add toHex(int(round(v)), 2).toLowerAscii
 
 proc tertiaryPieGround*(p: AhPalette): PieGround =
   ## The ground a pie drawn on the tertiary surface
@@ -422,18 +471,20 @@ proc tertiaryPieGround*(p: AhPalette): PieGround =
   ## (`sessionGroupPieGround`).
   if p.mode == dmDark: pgBand else: pgActiveTab
 
-proc chipPieGround*(p: AhPalette; open: bool): PieGround =
+proc chipPieGround*(p: AhPalette; open: bool; strip = pgStrip): PieGround =
   ## The ground a `+N` chip's pie (`agent_harbor_words.chipPie`) takes its
   ## inks for on the web and in GPUI: the fill drawn under it. At rest the
-  ## chip has no fill, so the pie sits on the window (the caption bar the
-  ## strips sit in). While its menu is open the chip takes the tertiary
-  ## surface (`colors-ui-surface-primary-tertiary`), which is the active
-  ## tab's colour in Light and the band's (the secondary-hover surface) in
-  ## Dark, so the pie takes that ground's inks. The web resolves it per
-  ## theme through the generated class `ah-pie-on-open-chip`
-  ## (`OpenChipPieGround`, `pieStylesheet`). The terminal resolves the inks
-  ## for the cell the chip is drawn on.
-  if not open: pgWindow
+  ## chip has no fill, so the pie sits on the surface its strip is drawn on,
+  ## `strip`: on the web the caption bar (`pgStrip`, the canvas in Light,
+  ## #e4e2df), which GPUI, drawing its strips on the window's surface,
+  ## passes as `pgWindow` (`GpuiStripPieGround`). While its menu is open the
+  ## chip takes the tertiary surface (`colors-ui-surface-primary-tertiary`),
+  ## which is the active tab's colour in Light and the band's (the
+  ## secondary-hover surface) in Dark, so the pie takes that ground's inks.
+  ## The web resolves it per theme through the generated class
+  ## `ah-pie-on-open-chip` (`OpenChipPieGround`, `pieStylesheet`). The
+  ## terminal resolves the inks for the cell the chip is drawn on.
+  if not open: strip
   else: p.tertiaryPieGround
 
 proc menuItemPieGround*(active: bool): PieGround =
@@ -582,10 +633,62 @@ const HoveredCaptionPieSelector* =
   ## fill (`caption_bar_progress.styl`), and the generated sheet gives the
   ## pie that fill's inks (`hoveredCaptionPieGround`).
 
+proc hoveredTabPieGround*(p: AhPalette): PieGround =
+  ## The ground an inactive tab's pie takes its inks for while the pointer is
+  ## over the tab on the web: the session strip fills it with the
+  ## secondary-hover surface (`.session-tab:hover`, `session_tabs.styl`:
+  ## `colors-ui-surface-primary-secondary-hover`, opaque), the fill a
+  ## hovered session list row takes (`hoveredSessionRowPieGround`: the
+  ## selected-row ground's colour in Light, #d9d6d1, the band's in Dark). Of
+  ## the window's inks the tab rests in, the error ink measures 3.21:1 on
+  ## Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`). The
+  ## active tab keeps its own fill. An initiative tab takes the same hover
+  ## fill, but its progress popup is drawn inside it with pies on the
+  ## window's ground (`PopupPieGround`), which a rule for the hovered tab's
+  ## window pies would also reach, so the generated rule leaves initiative
+  ## tabs out and their hovered pies keep the window's inks. The web
+  ## applies it through the generated sheet (`HoveredTabPieSelector`,
+  ## `pieStylesheet`); GPUI and the terminal draw no hover fill under a tab.
+  p.hoveredSessionRowPieGround
+
+const HoveredTabPieSelector* =
+  ".ah-tab-strip .session-tab.ah-tab:not(.active):not(.ah-initiative-tab):hover " &
+  ".ah-pie-on-" & $tabPieGround(false)
+  ## The web's selector for the pie of a hovered inactive tab that takes the
+  ## hover fill (`hoveredTabPieGround`): a session tab, in the session strip
+  ## or in the initiative bar; not an initiative tab, whose popup's window
+  ## pies (`PopupPieGround`) are drawn inside it and would match too, and
+  ## not the active tab, which keeps its own fill.
+
 const OpenChipPieGround* = "open-chip"
   ## The web's ground class for the open `+N` chip's pie
   ## (`ah-pie-on-open-chip`): a ground that is another `PieGround` in each
   ## theme (`chipPieGround`), so its rules carry each theme's own inks.
+
+proc hoveredChipPieGround*(p: AhPalette): PieGround =
+  ## The ground a `+N` chip's pie takes its inks for while the pointer is
+  ## over the chip on the web: a chip whose menu is closed rests on its
+  ## strip (`chipPieGround`, `pgStrip`) and under the pointer is filled
+  ## with the secondary-hover surface (`.ah-tab-strip .ah-tab-overflow-count`
+  ## `:hover`: `colors-ui-surface-primary-secondary-hover`), the fill a
+  ## hovered session list row takes (`hoveredSessionRowPieGround`: the
+  ## selected-row ground's colour in Light, #d9d6d1, the band's in Dark).
+  ## Of the strip's inks the chip rests in, the error ink measures 3.21:1 on
+  ## Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`). The open
+  ## chip keeps its own fill when hovered, and so its inks. The web applies
+  ## it through the generated sheet (`HoveredChipPieSelector`,
+  ## `pieStylesheet`); GPUI and the terminal draw no hover fill under the
+  ## chip.
+  p.hoveredSessionRowPieGround
+
+const HoveredChipPieSelector* =
+  ".ah-tab-strip .ah-tab-overflow-count:hover .ah-pie-on-" & $pgStrip
+  ## The web's selector for the pie of a hovered `+N` chip whose menu is
+  ## closed: at rest it is drawn on its strip (`ah-pie-on-strip`); under the
+  ## pointer the chip takes the secondary-hover fill (`agent_harbor.styl`),
+  ## and the generated sheet gives the pie that fill's inks
+  ## (`hoveredChipPieGround`). The open chip's pie is `ah-pie-on-open-chip`,
+  ## which this does not select.
 
 proc pieGroundShown*(p: AhPalette; ground: PieGround): bool =
   ## Whether `ground` has a colour no earlier ground (in `PieGround`'s
@@ -1206,6 +1309,22 @@ proc pieStylesheet*(): string =
     let d = dark.pieInks(role, dark.chipPieGround(true))
     let l = light.pieInks(role, light.chipPieGround(true))
     result.add "\n.ah-pie-on-" & OpenChipPieGround & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # A hovered inactive tab's pie: the tab's hover fill is another ground
+  # than the window it rests on (`hoveredTabPieGround`).
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredTabPieGround)
+    let l = light.pieInks(role, light.hoveredTabPieGround)
+    result.add "\n" & HoveredTabPieSelector & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # A hovered `+N` chip's pie: the chip's hover fill is another ground than
+  # the strip it rests on (`hoveredChipPieGround`).
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredChipPieGround)
+    let l = light.pieInks(role, light.hoveredChipPieGround)
+    result.add "\n" & HoveredChipPieSelector & ".ah-pie-" & $role & "\n"
     result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
     result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
   # A hovered session list row's pie: the row's fill is another ground in

@@ -20,7 +20,7 @@
 ## initiative's `n/m` only in its tooltip), and both strips' `+N` chips:
 ## the pie of the most severe tab the chip hides (`chipPie`), the unknown
 ## shape with no wedge, named by the chip's own words (`chipTitle`), on
-## the ground of the fill under the chip (the window at rest, the
+## the ground of the fill under the chip (the strip's at rest, the
 ## generated per-theme `ah-pie-on-open-chip` while open), beside the
 ## count; no pie when nothing hidden waits or failed, and no old mark
 ## (`ah-tab-mark`); and the items of the dropdowns (the strips' `+N` menus,
@@ -54,7 +54,7 @@
 ## No mocks of the subject: the viewmodels read the committed synthetic
 ## fixture set; the mock renderer is the one both `vm-unit` lanes drive.
 
-import std/[options, sequtils, strutils, tables, unittest]
+import std/[math, options, sequtils, strutils, tables, unittest]
 
 import isonim/core/owner
 import isonim/testing/mock_dom
@@ -74,6 +74,12 @@ const
   AgentHarborSheet = staticRead("../../../styles/components/agent_harbor.styl")
     ## The stylesheet the browser draws the session list with: the fill a
     ## hovered row takes is read off it.
+  MenuBarSheet = staticRead("../../../styles/components/menu_bar.styl")
+    ## The stylesheet the browser draws the caption bar with: the fill a
+    ## resting `+N` chip's pie is drawn on is read off it.
+  SessionTabsSheet = staticRead("../../../styles/components/session_tabs.styl")
+    ## The stylesheet the browser draws a tab's fills with: at rest and
+    ## under the pointer.
   PieInksSheet = staticRead("../../../styles/components/agent_harbor_pie_inks.styl")
     ## The committed pie inks sheet (`pieStylesheet`, written by
     ## `tools/stories/emit_pie_inks.nim`).
@@ -222,10 +228,10 @@ proc chipProblems(view: MockNode; h: HiddenSummary; open: bool; at: string;
   let hosts = chip.children.filterIt(it.hasClass("ah-chip-pie"))
   if hosts.len != 1:
     return result & @[at & ": " & $hosts.len & " chip pie holders, not one"]
-  # At rest the window's inks; open, the generated per-theme class, whose
-  # inks are those of the ground the chip's fill is in each theme (the suite
-  # below holds that).
-  result.add pieProblems(chip, want.get, if open: OpenChipPieGround else: $pgWindow, at)
+  # At rest the inks of the strip the chip draws no fill over; open, the
+  # generated per-theme class, whose inks are those of the ground the chip's
+  # fill is in each theme (the suite below holds both).
+  result.add pieProblems(chip, want.get, if open: OpenChipPieGround else: $pgStrip, at)
   if pies.len == 1 and pies[0].attr("aria-label") != chipTitle(h, "tab", "tabs"):
     result.add at & ": the pie is named '" & pies[0].attr("aria-label") & "', not the chip's words"
   if pies.len == 1 and not pies[0].hasClass("ah-pie-unknown"):
@@ -233,6 +239,61 @@ proc chipProblems(view: MockNode; h: HiddenSummary; open: bool; at: string;
 
 var chipsCompared: ChipCount
   ## Every chip the strip and bar stories drew, for the suite's floor.
+
+const RingInkStep = 12
+  ## How far, per channel, a pie's drawn 1px ring may be blended toward the
+  ## fill and still be read as its ink (the layout judge's
+  ## `RingInkTolerance`, which a capture's ring pixel is held to).
+
+proc ringInk(ink, fill: string): string =
+  ## `ink` as a 1px ring drawn on `fill` may show: each channel moved
+  ## `RingInkStep` toward the fill's (never past it).
+  result = "#"
+  for i in 0 .. 2:
+    let a = parseHexInt(ink[1 + 2 * i .. 2 + 2 * i])
+    let b = parseHexInt(fill[1 + 2 * i .. 2 + 2 * i])
+    let v = if b > a: min(b, a + RingInkStep) else: max(b, a - RingInkStep)
+    result.add toHex(v, 2).toLowerAscii
+
+proc chipInkProblems(ink, fill, at: string): seq[string] =
+  ## A chip pie's ink against the fill drawn under it: the ink at the 3.3:1
+  ## ink floor (`PieInkFloor`), its 1px ring as drawn (`ringInk`) at WCAG 2.2
+  ## SC 1.4.11's 3:1 (`PieRingFloor`).
+  let r = inkContrast(ink, fill)
+  if r < PieInkFloor:
+    result.add at & ": " & ink & " is " & formatFloat(r, ffDecimal, 2) & ":1 on " & fill &
+      ", under the " & $PieInkFloor & ":1 ink floor"
+  let ring = ringInk(ink, fill)
+  let rr = inkContrast(ring, fill)
+  if rr < PieRingFloor:
+    result.add at & ": its ring " & ring & " is " & formatFloat(rr, ffDecimal, 2) & ":1 on " &
+      fill & ", under the " & $PieRingFloor & ":1 ring floor"
+
+proc chipRestProblems(p: AhPalette; ground: PieGround; fill, sheet: string): seq[string] =
+  ## A resting chip whose pie takes `ground`'s inks, drawn on `fill`: the
+  ## ground must be that fill, each role's ink the one resolved for the fill
+  ## and held to the floors (`chipInkProblems`), and `sheet` must give the
+  ## chip's pie class (`ah-pie-on-<ground>`) that ink in `p`'s theme.
+  let at = $p.mode & " chip on " & $ground
+  if p.pieGroundColour(ground) != fill:
+    result.add at & ": the ground " & p.pieGroundColour(ground) & " is not the fill " & fill &
+      " drawn under the chip"
+  let wanted = p.roleInks(fill)
+  for role in PieRole:
+    let ink = p.pieInks(role, ground).wedge
+    if ink != wanted[role]:
+      result.add at & " " & $role & ": " & ink & ", not the ink resolved for " & fill & ", " &
+        wanted[role]
+    result.add chipInkProblems(ink, fill, at & " " & $role)
+    let head = "\n.ah-pie-on-" & $ground & ".ah-pie-" & $role & "\n  --ah-pie-wedge: by-mode("
+    let k = sheet.find(head)
+    if k < 0:
+      result.add at & " " & $role & ": the sheet has no rule for the chip's pie"
+    else:
+      let inks = sheet[k + head.len ..< sheet.find(")", k + head.len)].split(", ")
+      let drawn = inks[if p.mode == dmDark: 0 else: 1]
+      if drawn != wanted[role]:
+        result.add at & " " & $role & ": the sheet draws " & drawn & ", not " & wanted[role]
 
 type MenuCount = object
   ## How many dropdown items drew their one pie, per menu, and how many of
@@ -940,7 +1001,192 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
       let rule = ".ah-pie-on-" & OpenChipPieGround & ".ah-pie-" & $role & "\n" &
         "  --ah-pie-wedge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n"
       check rule in sheet
-    check ahPalette(dmLight).chipPieGround(false) == pgWindow
+
+  test "the resting chip's pie takes the inks of the strip it is drawn on, in each theme":
+    # Written out here: a chip whose menu is closed draws no fill
+    # (`.ah-tab-strip .ah-tab-overflow-count`: transparent), so its pie is
+    # drawn on the caption bar the strip sits in (`#menu`, `menu_bar.styl`:
+    # `by-mode(colors-ui-surface-primary-default,
+    # colors-ui-surface-base-canvas)`), #e4e2df in Light. That fill must be
+    # the colour of the ground `chipPieGround` names, and the inks the chip
+    # draws (the generated sheet's `ah-pie-on-<ground>` rules) must be the
+    # inks resolved for that fill, each at the 3.3:1 ink floor
+    # (`PieInkFloor`) and its 1px ring, blended toward the fill as far as the
+    # layout judge allows (`ringInk`), at 3:1 (`PieRingFloor`). The
+    # StoryBook play check reads the same off the browser's computed colours.
+    # The `#menu` rules' own fills (a top-level rule ends where the next
+    # unindented line starts).
+    const BarFill = "\n  background-color: "
+    var fills: seq[string]
+    var at = MenuBarSheet.find("\n#menu\n")
+    while at >= 0:
+      var stop = at + 1
+      while true:
+        stop = MenuBarSheet.find('\n', stop + 1)
+        if stop < 0 or stop + 1 >= MenuBarSheet.len or
+           MenuBarSheet[stop + 1] notin {' ', '\n'}: break
+      let body = MenuBarSheet[at ..< (if stop < 0: MenuBarSheet.len else: stop)]
+      let k = body.find(BarFill)
+      if k >= 0: fills.add body[k + BarFill.len ..< body.find('\n', k + BarFill.len)]
+      at = MenuBarSheet.find("\n#menu\n", at + 1)
+    check fills == @["by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)"]
+    let strip: array[DesignMode, string] = [
+      DesignTokenHex[dtColorsUiSurfacePrimaryDefault][dmDark],
+      DesignTokenHex[dtColorsUiSurfaceBaseCanvas][dmLight]]
+    check strip[dmLight] == "#e4e2df"
+    let sheet = pieStylesheet()
+    for mode in DesignMode:
+      let p = ahPalette(mode)
+      let g = p.chipPieGround(false)
+      check g == pgStrip
+      checkpoint $mode & ": the chip's ground " & $g
+      check chipRestProblems(p, g, strip[mode], sheet).len == 0
+      check chipRestProblems(p, g, strip[mode], PieInksSheet).len == 0
+      for role in PieRole:
+        let ink = p.pieInks(role, g).wedge
+        echo "  resting chip, ", mode, ", ", role, ": ", ink, " on ", strip[mode], " ",
+             formatFloat(inkContrast(ink, strip[mode]), ffDecimal, 2), ":1, ring ",
+             formatFloat(inkContrast(ringInk(ink, strip[mode]), strip[mode]), ffDecimal, 2), ":1"
+    # Planted: the ground the chip took before (the window's, #f7f6f4 in
+    # Light), which is not the fill drawn under it. The check names it.
+    let planted = chipRestProblems(ahPalette(dmLight), pgWindow, strip[dmLight], sheet)
+    for problem in planted: echo "  planted (the window's ground): ", problem
+    check planted.len > 0
+    check planted.anyIt("is not the fill" in it)
+    # In Dark the strip is the window's colour, so the window's ground would
+    # pass there: the planted fault shows in Light alone.
+    check chipRestProblems(ahPalette(dmDark), pgWindow, strip[dmDark], sheet).len == 0
+    # A planted ink under the floor is caught as well: the strip's error ink
+    # taken 40 % toward the strip.
+    let weak = mixInk(ahPalette(dmLight).pieInks(prError, pgStrip).wedge, strip[dmLight], 40)
+    let weakProblems = chipInkProblems(weak, strip[dmLight], "planted weak ink")
+    for problem in weakProblems: echo "  planted (a weak ink): ", problem
+    check weakProblems.len > 0
+    # GPUI draws its strips on the window's surface, so its chip at rest
+    # takes that ground (`GpuiStripPieGround`); the web's is the strip's.
+    check ahPalette(dmLight).chipPieGround(false, pgWindow) == pgWindow
+
+  test "an inactive tab's pie holds the floors on the fill composited under it, in each theme":
+    # Written out here: an inactive tab is filled with the tertiary-hover
+    # surface at 0.25 / 0.7 alpha (`.session-tab`, `session_tabs.styl`),
+    # which the compiled sheet writes as 0.357, and the Agent Harbor strips
+    # set its opacity to 1 (`.session-tab.ah-tab:not(.active)`), so the fill
+    # under its pie is that colour composited over the strip: #dddad6 in
+    # Light, #292929 in Dark, as measured in Chromium off the session-tabs
+    # stories. No pie ground has that colour. The tab's pie keeps the
+    # window's inks (`tabPieGround`), and each must hold the 3.3:1 ink floor
+    # and its drawn ring 3:1 there (`chipInkProblems`); the margins are
+    # printed. The day a fill or an ink change breaks one, the tab needs a
+    # ground of its own.
+    check "\n.session-tab\n" in SessionTabsSheet
+    check "  background-color rgba(colors-ui-surface-primary-tertiary-hover, (0.25 / 0.7))\n" in
+      SessionTabsSheet
+    check "  .session-tab.ah-tab:not(.active)\n    opacity: 1\n" in AgentHarborSheet
+    check InactiveTabFillAlpha == round(0.25 / 0.7, 3)
+    check ahPalette(dmLight).inactiveTabFill == "#dddad6"
+    check ahPalette(dmDark).inactiveTabFill == "#292929"
+    for mode in DesignMode:
+      let p = ahPalette(mode)
+      let fill = p.inactiveTabFill
+      for role in PieRole:
+        let ink = p.pieInks(role, tabPieGround(false)).wedge
+        check chipInkProblems(ink, fill, $mode & " inactive tab " & $role).len == 0
+        echo "  inactive tab, ", mode, ", ", role, ": ", ink, " on ", fill, " ",
+             formatFloat(inkContrast(ink, fill), ffDecimal, 2), ":1 (margin ",
+             formatFloat(inkContrast(ink, fill) - PieInkFloor, ffDecimal, 2), "), ring ",
+             formatFloat(inkContrast(ringInk(ink, fill), fill), ffDecimal, 2), ":1 (margin ",
+             formatFloat(inkContrast(ringInk(ink, fill), fill) - PieRingFloor, ffDecimal, 2), ")"
+
+  test "a hovered inactive tab's pie takes the inks of the hover fill, in each theme":
+    # The fill a hovered tab draws is read off the stylesheet the browser
+    # draws (`.session-tab`'s `&:hover` background), so a change of that
+    # fill shows here; its colour must be the ground the palette names for
+    # a hovered tab (`hoveredTabPieGround`), and every role's ink on it holds
+    # the 3.3:1 ink floor (`PieInkFloor`) and its ring 3:1. The window's inks
+    # the tab rests in fall under the floor there (the planted fault below).
+    let tabRule = SessionTabsSheet.find("\n.session-tab\n")
+    check tabRule >= 0
+    const HoverAt = "\n  &:hover\n"
+    let hoverAt = SessionTabsSheet.find(HoverAt, tabRule)
+    let nextRule = SessionTabsSheet.find("\n.", tabRule + 1)
+    check hoverAt > tabRule and hoverAt < nextRule
+    let blockEnd = SessionTabsSheet.find("\n  &", hoverAt + HoverAt.len)
+    let hoverBlock = SessionTabsSheet[hoverAt ..< blockEnd]
+    check "\n    background-color colors-ui-surface-primary-secondary-hover\n" in hoverBlock & "\n"
+    let sheet = pieStylesheet()
+    for role in PieRole:
+      var inks: array[DesignMode, string]
+      for mode in DesignMode:
+        let p = ahPalette(mode)
+        let fill = DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+        let g = p.hoveredTabPieGround
+        check p.pieGroundColour(g) == fill
+        inks[mode] = p.pieInks(role, g).wedge
+        check chipInkProblems(inks[mode], fill, $mode & " hovered tab " & $role).len == 0
+        echo "  hovered tab, ", mode, ", ", role, ": ", inks[mode], " on ", fill, " ",
+             formatFloat(inkContrast(inks[mode], fill), ffDecimal, 2), ":1 (resting ink ",
+             formatFloat(inkContrast(p.pieInks(role, tabPieGround(false)).wedge, fill), ffDecimal, 2), ":1)"
+      let rule = HoveredTabPieSelector & ".ah-pie-" & $role & "\n" &
+        "  --ah-pie-wedge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n" &
+        "  --ah-pie-edge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n"
+      check rule in sheet
+      check rule in PieInksSheet
+    # Planted: the hovered tab left in the window's inks it rests in. The
+    # check names Light's error ink on the hover fill.
+    let l = ahPalette(dmLight)
+    let hoverFill = DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][dmLight]
+    var planted: seq[string]
+    for role in PieRole:
+      planted.add chipInkProblems(l.pieInks(role, tabPieGround(false)).wedge, hoverFill,
+                                  "planted hovered tab " & $role)
+    for problem in planted: echo "  planted (the window's inks): ", problem
+    check planted.len > 0
+    check planted.anyIt("error" in it and "ink floor" in it)
+    # The rule names the ground the tab rests on, and never an initiative
+    # tab (its popup's window pies are drawn inside it and would match too)
+    # or the active tab (its own fill).
+    check HoveredTabPieSelector.endsWith(".ah-pie-on-" & $tabPieGround(false))
+    check ":not(.active)" in HoveredTabPieSelector
+    check ":not(.ah-initiative-tab)" in HoveredTabPieSelector
+
+  test "a hovered chip's pie takes the inks of the hover fill, in each theme":
+    # The fill a hovered chip whose menu is closed draws is read off the
+    # stylesheet the browser draws (`.ah-tab-strip .ah-tab-overflow-count:hover`),
+    # so a change of that fill shows here; its colour must be the ground the
+    # palette names for a hovered chip (`hoveredChipPieGround`), and every
+    # role's ink on it holds the 3.3:1 ink floor (`PieInkFloor`), where the
+    # strip's error ink falls to 3.21:1 on Light's hover fill.
+    const HoverRule = "\n.ah-tab-strip .ah-tab-overflow-count:hover,\n"
+    let hoverAt = AgentHarborSheet.find(HoverRule)
+    check hoverAt >= 0
+    const HoverFill = "\n  background-color: "
+    let fillAt = AgentHarborSheet.find(HoverFill, hoverAt + 1)
+    check fillAt > hoverAt and fillAt < AgentHarborSheet.find("\n\n", hoverAt + 1)
+    let tokenAt = fillAt + HoverFill.len
+    check AgentHarborSheet[tokenAt ..< AgentHarborSheet.find('\n', tokenAt)] ==
+      "colors-ui-surface-primary-secondary-hover !important"
+    let sheet = pieStylesheet()
+    for role in PieRole:
+      var inks: array[DesignMode, string]
+      for mode in DesignMode:
+        let p = ahPalette(mode)
+        let fill = DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+        let g = p.hoveredChipPieGround
+        check p.pieGroundColour(g) == fill
+        inks[mode] = p.pieInks(role, g).wedge
+        check chipInkProblems(inks[mode], fill, $mode & " hovered chip " & $role).len == 0
+        echo "  hovered chip, ", mode, ", ", role, ": ", inks[mode], " on ", fill, " ",
+             formatFloat(inkContrast(inks[mode], fill), ffDecimal, 2), ":1 (resting ink ",
+             formatFloat(inkContrast(p.pieInks(role, pgStrip).wedge, fill), ffDecimal, 2), ":1)"
+      let rule = HoveredChipPieSelector & ".ah-pie-" & $role & "\n" &
+        "  --ah-pie-wedge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n" &
+        "  --ah-pie-edge: by-mode(" & inks[dmDark] & ", " & inks[dmLight] & ")\n"
+      check rule in sheet
+      check rule in PieInksSheet
+    # The rule names the ground the chip rests on, so it overrides that
+    # ground's inks only under the pointer, and never the open chip's.
+    check HoveredChipPieSelector.endsWith(".ah-pie-on-" & $ahPalette(dmLight).chipPieGround(false))
+    check OpenChipPieGround notin HoveredChipPieSelector
 
   test "a recomputed pie is a mismatch":
     var fleet: seq[string]

@@ -54,12 +54,12 @@
 //                the control's own background that it reads as none (below
 //                2:1; an inert control needs only to show a mark), measured
 //                on the rendered pixels.
-//   pie-ink      A progress pie of a session list row, or of an initiative
+//   pie-ink      A progress pie of a session list row, of an initiative
 //                row of the Initiatives panel (its own and its session
-//                lines'), under the pointer whose ink falls below the 3.3:1
-//                ink floor against the fill the hovered row is drawn on
-//                (`probeHoveredPies`), measured on the browser's computed
-//                colours.
+//                lines'), or of an inactive session tab, under the pointer
+//                whose ink falls below the 3.3:1 ink floor against the fill
+//                the hovered row or tab is drawn on (`probeHoveredPies`),
+//                measured on the browser's computed colours.
 //   name-cut     A variable's name (`.value-name`, the Variables pane, the
 //                Scratchpad, a value popup) drawn cut, with no ellipsis: the
 //                name is a fixed part of the row and the value is what gives
@@ -734,10 +734,10 @@ export function judge(story, observed) {
   for (const h of page.hoveredPies ?? []) {
     const what = h.site ?? "session list";
     if (h.problem === "none-hovered") {
-      add("pie-ink", `the ${what} has ${h.rows} row(s) off the active one, and none was measured under the pointer`);
+      add("pie-ink", `the ${what} has ${h.rows} ${h.item ?? "row"}(s) off the active one, and none was measured under the pointer`);
     } else {
-      add("pie-ink", `a hovered ${what} row's ${h.role} pie paints ${h.ink} at ${h.ratio.toFixed(2)}:1 on its hover fill ${h.fill}, below the ${PIE_INK_FLOOR}:1 ink floor` +
-        (h.hovered ? "" : " (the row did not take the pointer)"));
+      add("pie-ink", `a hovered ${what} ${h.item ?? "row"}'s ${h.role} pie paints ${h.ink} at ${h.ratio.toFixed(2)}:1 on its hover fill ${h.fill}, below the ${PIE_INK_FLOOR}:1 ink floor` +
+        (h.hovered ? "" : ` (the ${h.item ?? "row"} did not take the pointer)`));
     }
   }
   for (const n of page.cutNames ?? []) {
@@ -930,16 +930,23 @@ export async function inspectRenderedStory(page, story, observed) {
 export const PIE_INK_FLOOR = 3.3;
 
 // The rows the hovered-pie probe moves the pointer over: a session list's
-// rows other than the active one, and an Initiatives panel's initiative rows
-// other than the selected one (each keeps its own fill when hovered); and,
-// within a row, the pies it measures (a session row's own; an initiative
-// row's own on its line and its session lines').
+// rows other than the active one, an Initiatives panel's initiative rows
+// other than the selected one (each keeps its own fill when hovered), and a
+// tab strip's inactive session tabs (`.session-tab:hover` fills them; the
+// active tab keeps its fill; an initiative tab is left out, as the generated
+// hover rule leaves it out, and because hovering it opens its popup, which
+// draws it anew and detaches the handle measured here); and, within
+// a row, the pies it measures (a session row's own; an initiative row's own
+// on its line and its session lines'; a tab's own).
 const HOVERED_PIE_SITES = [
   { site: "session list", rows: ".ah-session-list .ah-session-row:not(.ah-session-row-active)",
     pies: ":scope > .ah-line-pie > .ah-pie" },
   { site: "Initiatives panel",
     rows: ".agent-harbor-initiatives .ah-initiative-row:not(.ah-initiative-row-selected)",
     pies: ".ah-line-pie > .ah-pie" },
+  { site: "strip", item: "tab",
+    rows: ".ah-tab-strip .session-tab.ah-tab:not(.active):not(.ah-initiative-tab)",
+    pies: ":scope > .ah-tab-pie > .ah-pie" },
 ];
 
 // probeHoveredPies(page) -> problems (verdict `pie-ink`). Each row of a
@@ -962,7 +969,7 @@ export async function probeHoveredPies(page) {
   return problems;
 }
 
-async function probeHoveredSite(page, { site, rows: rowSelector, pies: pieSelector }) {
+async function probeHoveredSite(page, { site, item = "row", rows: rowSelector, pies: pieSelector }) {
   const problems = [];
   const rows = await page.$$(rowSelector);
   let measured = 0;
@@ -997,10 +1004,22 @@ async function probeHoveredSite(page, { site, rows: rowSelector, pies: pieSelect
       const hex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
       const out = [];
       for (const pie of el.querySelectorAll(pieSelector)) {
+        // Each background read settled: a fill still fading in (a tab's
+        // `transition: background-color 150ms`) would read translucent and be
+        // passed over for the ground behind it. Cancelling the transition
+        // puts the end value in place (CSS Transitions 1 §3,
+        // https://www.w3.org/TR/css-transitions-1/#starting), as the plays'
+        // `pieFillUnder` reads it.
         let fill = null;
         for (let n = pie.parentElement; n && !fill; n = n.parentElement) {
-          const c = rgb(getComputedStyle(n).backgroundColor);
-          if (c && c[3] >= 0.999) fill = c;
+          const before = n.style.transition;
+          n.style.transition = "none";
+          try {
+            const c = rgb(getComputedStyle(n).backgroundColor);
+            if (c && c[3] >= 0.999) fill = c;
+          } finally {
+            n.style.transition = before;
+          }
         }
         const ink = rgb(getComputedStyle(pie).getPropertyValue("--ah-pie-wedge"));
         if (!fill || !ink) continue;
@@ -1016,10 +1035,10 @@ async function probeHoveredSite(page, { site, rows: rowSelector, pies: pieSelect
     if (found.length === 0) continue;
     measured += 1;
     for (const m of found) {
-      if (m.ratio < PIE_INK_FLOOR || !m.hovered) problems.push({ problem: "under-floor", site, ...m });
+      if (m.ratio < PIE_INK_FLOOR || !m.hovered) problems.push({ problem: "under-floor", site, item, ...m });
     }
   }
-  if (rows.length > 0 && measured === 0) problems.push({ problem: "none-hovered", site, rows: rows.length });
+  if (rows.length > 0 && measured === 0) problems.push({ problem: "none-hovered", site, item, rows: rows.length });
   return problems;
 }
 

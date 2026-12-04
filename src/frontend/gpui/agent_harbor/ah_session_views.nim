@@ -60,6 +60,13 @@ const
   RailPx* = 40             ## collapsed: 2.5rem
   DockedColumnsFromPx = 768  ## `@container ah-session-list (min-width: 48rem)`
   DockedAgePx = 64           ## the docked grid's age column: 4rem
+  GpuiStripPieGround* = pgWindow
+    ## The ground GPUI draws its tab strips on (the session strip's and the
+    ## initiative bar's host, `drawSessionTabStrip`, `drawInitiativeTabBar`):
+    ## the window's surface. A `+N` chip at rest draws no fill over it, so
+    ## its pie takes this ground's inks (`chipPieGround`). The web's caption
+    ## bar is the canvas in Light (`pgStrip`, #e4e2df), not this surface
+    ## (#f7f6f4); in Dark the two are one colour.
 
 # ---------------------------------------------------------------------------
 # The strip
@@ -342,7 +349,8 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   r.tag(result, "tooltip", chipTitle(h, "tab", "tabs"))
   let pie = chipPie(h, "tab", "tabs")
   if pie.isSome:
-    r.appendChild(result, r.drawPie(p, pie.get, p.pieGroundColour(p.chipPieGround(open)),
+    r.appendChild(result, r.drawPie(p, pie.get,
+                                    p.pieGroundColour(p.chipPieGround(open, GpuiStripPieGround)),
                                     PieTabPx))
   let ink = if h.severity == hsFailed: p.textError
             elif open: p.textBody else: p.textLabel
@@ -421,7 +429,8 @@ proc drawSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;
   ## The strip into `host` (its children replaced), `widthPx` wide: one line
   ## or several by `vm.mode`.
   r.clearChildren(host)
-  r.styles(host, [("position", "relative"), ("background", p.ground),
+  r.styles(host, [("position", "relative"),
+                  ("background", p.pieGroundColour(GpuiStripPieGround)),
                   ("width", $widthPx & "px"), ("display", "flex"),
                   ("flex-direction", "column"), ("padding-top", $StripTopPx & "px")])
   r.tag(host, "surface", "agent-harbor-session-tabs")

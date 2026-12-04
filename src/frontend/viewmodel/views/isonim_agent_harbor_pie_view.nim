@@ -114,12 +114,13 @@ proc linePie*[R](r: R; pie: ProgressPie; ground: PieGround): auto =
 
 proc chipPieIndicator*[R](r: R; pie: ProgressPie; open: bool): auto =
   ## A `+N` chip's pie (`agent_harbor_words.chipPie`): `PieTabPx` across,
-  ## with the inks of the fill under the chip (`chipPieGround`): the
-  ## window's at rest; while open, the generated `ah-pie-on-open-chip`,
-  ## which takes each theme's own ground (the view is drawn once for both).
+  ## with the inks of the fill under the chip (`chipPieGround`): at rest the
+  ## strip's surface the chip has no fill over (`pgStrip`, the caption
+  ## bar's); while open, the generated `ah-pie-on-open-chip`, which takes
+  ## each theme's own ground (the view is drawn once for both).
   mixin createElement
   pieIndicatorOn[R, typeof(r.createElement("span"))](r, pie,
-    if open: OpenChipPieGround else: $pgWindow, PieTabPx)
+    if open: OpenChipPieGround else: $pgStrip, PieTabPx)
 
 proc renderAgentHarborPieStory*[R, N](r: R; fixture: string): N =
   ## The story: a head naming the columns, then one band per ground, each a

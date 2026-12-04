@@ -90,7 +90,7 @@ const CHIP_ROLES = { "ah-att-failed": "error", "ah-att-needs-input": "warning" }
 // The pie's grounds (the palette's `PieGround`), each probed for its colour
 // through the generated sheet's band rule (`.ah-pie-band-<ground>`), and the
 // 3.3:1 ink floor (the palette's `PieInkFloor`).
-const PIE_GROUNDS = ["window", "panel", "active-tab", "selected-row", "menu", "band"];
+const PIE_GROUNDS = ["window", "panel", "active-tab", "selected-row", "menu", "band", "strip"];
 const PIE_INK_FLOOR = 3.3;
 const pieRgb = (css) => (css.match(/[\d.]+/g) ?? []).map(Number);
 const pieOpaque = (css) => { const c = pieRgb(css); return c.length >= 3 && (c.length < 4 || c[3] > 0); };

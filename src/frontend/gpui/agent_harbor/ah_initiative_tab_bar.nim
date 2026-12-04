@@ -691,7 +691,8 @@ proc drawElsewhere(r: GpuiRenderer; p: AhPalette; vm: InitiativeTabStripVM): Gpu
 proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
                            vm: InitiativeTabStripVM; p: AhPalette; widthPx: int) =
   r.clearChildren(host)
-  r.styles(host, [("position", "relative"), ("background", p.ground),
+  r.styles(host, [("position", "relative"),
+                  ("background", p.pieGroundColour(GpuiStripPieGround)),
                   ("width", $widthPx & "px"), ("display", "flex"),
                   ("flex-direction", "column"), ("padding-top", $StripTopPx & "px")])
   r.tag(host, "surface", "agent-harbor-initiative-tabs")

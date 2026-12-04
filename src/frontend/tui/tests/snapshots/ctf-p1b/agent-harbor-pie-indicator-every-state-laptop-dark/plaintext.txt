@@ -1,6 +1,6 @@
                 0% 16% 50% 84%  100%  unknown
                                                                                                                                                                                     
- Window
+ Window / Strip
  needs input     ○  ◔   ◑   ◕     ●      ◌
  running/working ○  ◔   ◑   ◕     ●      ◌
  queued          ○  ◔   ◑   ◕     ●      ◌

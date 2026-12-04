@@ -438,18 +438,22 @@ suite "the pie's shapes":
         if "ah-pie-title-dark" in cls: dark = c.children[0].text
         if "ah-pie-title-light" in cls: light = c.children[0].text
       titles.add (band.attributes["data-ah-pie-ground"], dark, light)
-    check titles.len == 6
+    check titles.len == 7
     check ("active-tab", "Active tab / Selected row", "Active tab / Selected row") in titles
     check ("selected-row", "Active tab / Selected row", "Active tab / Selected row") in titles
-    check ("window", "Window", "Window / Menu / Band") in titles
+    check ("window", "Window / Strip", "Window / Menu / Band") in titles
     check ("menu", "Menu", "Window / Menu / Band") in titles
     check ("band", "Band", "Window / Menu / Band") in titles
+    check ("strip", "Window / Strip", "Strip") in titles
     # The selected row has the active tab's colour in both modes (#3c3c3c,
     # #d9d6d1), so its band is never shown; Light's menu and band are the
     # window's colour, so theirs is shown in Dark only.
     check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n" in PieInksSheet
     check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(none, none)\n" in PieInksSheet
     check ".ah-pie-band-band\n  background: by-mode(#333333, #f7f6f4)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(block, none)\n" in PieInksSheet
+    # The strip is the window's colour in Dark and the canvas (#e4e2df) in
+    # Light, so its band is shown in Light only.
+    check ".ah-pie-band-strip\n  background: by-mode(#1b1b1b, #e4e2df)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(none, block)\n" in PieInksSheet
     # A mode's title for a ground names every ground that has the SAME
     # colour in that mode, in order: one band stands for all of them. Which
     # grounds coincide is the design system's to decide (in Dark the active
@@ -458,7 +462,7 @@ suite "the pie's shapes":
     # derived from the palette here rather than written down, and the
     # wording from the band names the story shows.
     const Word: array[PieGround, string] =
-      ["Window", "Panel", "Active tab", "Selected row", "Menu", "Band"]
+      ["Window", "Panel", "Active tab", "Selected row", "Menu", "Band", "Strip"]
     proc expectedTitle(mode: DesignMode; ground: PieGround): string =
       let p = ahPalette(mode)
       for g in PieGround:
@@ -571,17 +575,23 @@ suite "the story's data":
   test "each distinct ground once per theme, named by every ground it is":
     let dark = pieStoryBands("every-state", dmDark)
     check dark.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgMenu, pgBand]
+    # The strip is the window's colour in Dark (#1b1b1b), so the window's
+    # band stands for it.
+    check dark[0].grounds == @[pgWindow, pgStrip]
+    check dark[0].bandTitle == "Window / Strip"
     check dark[2].grounds == @[pgActiveTab, pgSelectedRow]
     check dark[2].bandTitle == "Active tab / Selected row"
     check dark[4].bandTitle == "Band"
     # Light's grounds are the design system's to group: since 59049b9af
     # the menu (and with it the band ground, the card) is the window's
     # colour and the selected row the active tab's, so Light has three
-    # bands. The rule, in both modes: every ground is in exactly one band, a
-    # band's grounds share one colour, no two bands share a colour, and a
-    # ground's band is shown only under its first ground.
+    # bands, and a fourth for the strip (the canvas the web's caption bar
+    # is, #e4e2df). The rule, in both modes: every ground is in exactly one
+    # band, a band's grounds share one colour, no two bands share a colour,
+    # and a ground's band is shown only under its first ground.
     let light = pieStoryBands("every-state", dmLight)
-    check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab]
+    check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgStrip]
+    check light[3].bandTitle == "Strip"
     check light[0].grounds == @[pgWindow, pgMenu, pgBand]
     check light[0].bandTitle == "Window / Menu / Band"
     check light[2].grounds == @[pgActiveTab, pgSelectedRow]
