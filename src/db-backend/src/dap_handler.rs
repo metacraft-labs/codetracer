@@ -1947,10 +1947,66 @@ impl Handler {
         Ok((call, count))
     }
 
+    /// Step In: to the next source line, or into the call the current line
+    /// makes, whichever comes first (backwards: the previous one).
+    ///
+    /// A replay's `StepIn` moves one recorded step. On rr and MCR traces, and
+    /// on materialized traces recorded one step per line, that is already the
+    /// next line or the callee's first line. A column-aware materialized trace
+    /// records one step per statement or sub-expression on a line: the Nim VM
+    /// tracer writes `let name = counterName(prefix, i)` as five steps (the
+    /// `let`, the callee, each argument, the call) before the call's first
+    /// step. One recorded step there would leave the cursor on the same line,
+    /// and the user would have to press Step In once per column to enter the
+    /// call. So on those traces Step In keeps going while it stays on the same
+    /// line of the same frame, as Step Over ([`Self::next`]) does: it stops at
+    /// the first step on another line, in another call (the callee entered, or
+    /// the caller returned to), or at the end of the trace. A line without a
+    /// call therefore steps to the next line. The column-granular motions
+    /// (`StepI`, the statement step) are unchanged.
     pub fn step_in(&mut self, forward: bool) -> Result<(), Box<dyn Error>> {
+        let origin = self.step_id;
         self.replay.step(Action::StepIn, forward)?;
         self.step_id = self.replay.current_step_id();
+        if self.trace_kind == TraceKind::Materialized {
+            self.step_in_past_origin_line(origin, forward)?;
+        }
 
+        Ok(())
+    }
+
+    /// The column-aware half of [`Self::step_in`]: while the cursor is still
+    /// on `origin`'s line in `origin`'s call, take another recorded step. A
+    /// trace without columns (`column` is `None`) is left as the replay put it.
+    fn step_in_past_origin_line(&mut self, origin: StepId, forward: bool) -> Result<(), Box<dyn Error>> {
+        let Some(origin_step) = self.reader.step(origin).copied() else {
+            return Ok(());
+        };
+        if origin_step.column.is_none() {
+            return Ok(());
+        }
+        let mut count: usize = 0;
+        loop {
+            let Some(current) = self.reader.step(self.step_id).copied() else {
+                break;
+            };
+            if current.path_id != origin_step.path_id
+                || current.line != origin_step.line
+                || current.call_key != origin_step.call_key
+            {
+                break;
+            }
+            let before = self.step_id;
+            self.replay.step(Action::StepIn, forward)?;
+            self.step_id = self.replay.current_step_id();
+            count += 1;
+            if self.step_id == before
+                || count >= crate::db::NEXT_INTERNAL_STEP_OVERS_LIMIT
+                || crate::move_cancel::requested()
+            {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -7604,6 +7660,25 @@ impl Handler {
     /// The DAP frame for `call_record`. `Err` when the replay's current step
     /// is not one the trace records, which `stackTrace` answers as a named
     /// failure rather than a panic.
+    /// The caller's last step before `callee` began: the step that made
+    /// the call, or the nearest earlier step of the caller when the
+    /// recorder kept steps of unrecorded calls in between.  `None` when
+    /// none of the 64 steps before the callee's first step belongs to the
+    /// caller.
+    fn caller_step_before(&self, callee: &DbCall, caller_key: CallKey) -> Option<StepId> {
+        let mut step = callee.step_id.0;
+        for _ in 0..64 {
+            if step <= 0 {
+                return None;
+            }
+            step -= 1;
+            if self.reader.step(StepId(step)).is_some_and(|s| s.call_key == caller_key) {
+                return Some(StepId(step));
+            }
+        }
+        None
+    }
+
     pub fn produce_stack_frame(&mut self, call_record: &DbCall) -> Result<dap_types::StackFrame, Box<dyn Error>> {
         // for this simplified scenario:
         // step 1: call 1
@@ -7854,7 +7929,13 @@ impl Handler {
                     can_restart: None,
                 });
 
-                let callstack_lines = self.replay.load_callstack()?;
+                let mut callstack_lines = self.replay.load_callstack()?;
+                // DAP frames go innermost first. The MCR emulator's unwinder
+                // already answers in that order; the rr worker answers the
+                // stack from its root (`main` first), so it is turned round.
+                if self.trace_kind == TraceKind::Recreator {
+                    callstack_lines.reverse();
+                }
                 for line in callstack_lines.into_iter() {
                     if line.content.kind != CallLineContentKind::Call {
                         continue;
@@ -7893,15 +7974,28 @@ impl Handler {
 
                 stack_frames
             } else {
-                let frames = self
-                    .calltrace
-                    .load_callstack(self.step_id, &*self.reader)
-                    .iter()
-                    .map(|call_record| {
-                        // expanded children count not relevant in raw callstack
-                        self.produce_stack_frame(call_record)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let callstack = self.calltrace.load_callstack(self.step_id, &*self.reader);
+                let mut frames = Vec::with_capacity(callstack.len());
+                for (i, call_record) in callstack.iter().enumerate() {
+                    // expanded children count not relevant in raw callstack
+                    let mut frame = self.produce_stack_frame(call_record)?;
+                    // A caller's frame shows where it is: the line that made
+                    // the call below it, not its function-entry line.
+                    if i > 0
+                        && let Some(step) = self.caller_step_before(&callstack[i - 1], call_record.key)
+                    {
+                        let location = self.reader.load_location(step, call_record.key, &mut self.expr_loader);
+                        let column = self.reader.step(step).and_then(|s| s.column).map(|c| c.0).unwrap_or(1);
+                        let (path, line, column) =
+                            self.apply_sourcemap_translation(&location.path, location.line, column);
+                        if let Some(source) = frame.source.as_mut() {
+                            source.path = Some(path);
+                        }
+                        frame.line = if line >= 0 { line } else { 0 };
+                        frame.column = column;
+                    }
+                    frames.push(frame);
+                }
                 if frames.is_empty() && self.reader.step(self.step_id).is_some() {
                     // A step outside every recorded call (a Nim `static:`
                     // block's trace, code before a trace's first call): one

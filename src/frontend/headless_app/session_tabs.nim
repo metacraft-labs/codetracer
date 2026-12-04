@@ -41,6 +41,32 @@ type
     completed*, total*: int
       ## Milestones done, and in all (0 when the agent declared none).
 
+  SessionSubTabKind* = enum
+    sstkMain = "main"
+    sstkMacro = "macro"
+    sstkStaticBlock = "static-block"
+    sstkConstant = "constant"
+    sstkTest = "test"
+    sstkTrace = "trace"
+
+  SessionSubTabState* = enum
+    sstsReady = "ready"
+    sstsLoading = "loading"
+    sstsFailed = "failed"
+
+  SessionSubTabView* = object
+    ## One numbered trace sub-tab inside a same-workspace session tab
+    ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and
+    ## calm in-place loading").
+    id*: string
+    number*: int
+    label*: string
+    tooltip*: string
+    kind*: SessionSubTabKind
+    state*: SessionSubTabState
+    sessionId*: HeadlessSessionId
+    active*: bool
+
   SessionTabView* = object
     id*: HeadlessSessionId
     title*: string
@@ -57,6 +83,9 @@ type
       ## Draw a close control: the desktop's `.session-tab-close`, present
       ## only while there are several tabs (`multiSession`).
     agent*: SessionTabAgent
+    subTabs*: seq[SessionSubTabView]
+      ## Same-workspace trace sub-tabs (`1`, `2`, …) attached to this workspace
+      ## tab. Empty when the workspace has only a single trace.
 
 const
   SessionTabCloseGlyph* = "×"

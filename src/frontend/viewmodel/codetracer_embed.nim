@@ -576,8 +576,8 @@ export menu_vm, product_menu, omnibar_vm, omnibar_sources, transport_icons,
 # answers nothing) and the layout settings both native products read from
 # their command lines and the omnibox (`layout_settings`, also re-exported by
 # `omnibar_sources`). Plain Nim over the ViewModels above: no renderer, no I/O.
-import viewmodels/[native_welcome, layout_settings]
-export native_welcome, layout_settings
+import viewmodels/[native_welcome, layout_settings, editor_settings]
+export native_welcome, layout_settings, editor_settings
 
 # PLAT-54: the Agent Activity pane's words and rows (`agent_activity_feed`,
 # re-exporting `agent_activity_text`) — the one projection of the desktop's

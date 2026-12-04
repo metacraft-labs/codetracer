@@ -87,6 +87,9 @@ type
       next: string
       switchTo: string
       goBack: int
+      nextEmbedded: string
+        ## Monaco's `nextEmbedded`: a language name (`$1` substituted) the
+        ## rest of the input is tokenized in, or `@pop` to leave it.
     of makGroup:
       group: seq[MonarchAction]
     of makCases:
@@ -119,6 +122,18 @@ type
     ## The tokenizer's state stack, bottom first; `[^1]` is the current state.
 
   MonarchError = object of CatchableError
+
+  EmbedSignal* = object
+    ## What a line did about an EMBEDDED language (Monaco's
+    ## `embeddedLanguageData`), which only the caller can tokenize: Monarch
+    ## stops at a `nextEmbedded` and hands the rest of the line over.
+    entering*: string
+      ## The language name a `nextEmbedded` rule named ("" when none). The
+      ## line's own tokens END there.
+    enterAt*: int
+      ## The byte where the embedded text starts: the rest of the line.
+    popped*: bool
+      ## A `nextEmbedded: "@pop"` rule matched: the embedded language ended.
 
 const
   MonarchJson = staticRead("monarch_languages.json")
@@ -241,7 +256,8 @@ proc compileAction(lang: MonarchLanguage; n: JsonNode): MonarchAction =
                              tokenSubst: '$' in token,
                              next: n{"next"}.getStr(""),
                              switchTo: n{"switchTo"}.getStr(""),
-                             goBack: n{"goBack"}.getInt(0))
+                             goBack: n{"goBack"}.getInt(0),
+                             nextEmbedded: n{"nextEmbedded"}.getStr(""))
   else:
     result = MonarchAction(kind: makToken, token: "")
 
@@ -490,7 +506,8 @@ proc initialState*(lang: MonarchLanguage): MonarchState =
   @[lang.start]
 
 proc tokenizeLineUnsafe(lang: MonarchLanguage; line: string;
-                        stack: var MonarchState): seq[MonarchToken] =
+                        stack: var MonarchState;
+                        embed: var EmbedSignal): seq[MonarchToken] =
   type Pending = object
     action: MonarchAction
     matched: string
@@ -567,11 +584,18 @@ proc tokenizeLineUnsafe(lang: MonarchLanguage; line: string;
       if picked.isNil:
         picked = MonarchAction(kind: makToken, token: lang.defaultToken)
       action = picked
+    var entering = ""
     case action.kind
     of makGroup:
       isGroup = true
       resultGroup = action.group
     of makToken:
+      if action.nextEmbedded.len > 0:
+        if action.nextEmbedded == "@pop":
+          embed.popped = true
+        else:
+          entering = lang.substituteMatches(action.nextEmbedded, matched,
+                                            matches, state)
       resultToken =
         if action.tokenSubst:
           lang.substituteMatches(action.token, matched, matches, state)
@@ -628,6 +652,10 @@ proc tokenizeLineUnsafe(lang: MonarchLanguage; line: string;
       pos -= matched.len
       matched = ""
       resultToken = ""
+      if entering.len > 0:
+        embed.entering = entering
+        embed.enterAt = pos
+        return
     if matched.len == 0:
       if line.len == 0 or stackLen0 != stack.len or state != stack[^1] or
           groups.len != groupLen0:
@@ -650,20 +678,67 @@ proc tokenizeLineUnsafe(lang: MonarchLanguage; line: string;
                                                          lang.tokenPostfix)
     if pos0 < line.len:
       result.emit(pos0, tokenType)
+    if entering.len > 0:
+      # Monaco's `computeNewStateForEmbeddedLanguage`: this line's own
+      # tokenizing ends here, and the rest of it is the embedded language's.
+      embed.entering = entering
+      embed.enterAt = pos
+      return
 
 proc tokenizeLine*(lang: MonarchLanguage; line: string;
-                   state: var MonarchState): seq[MonarchToken] =
+                   state: var MonarchState;
+                   embed: var EmbedSignal): seq[MonarchToken] =
   ## One line's tokens, starting in `state` and leaving `state` as the line
-  ## leaves it. A definition error makes the line one default token and
-  ## leaves `state` unchanged (Monaco's `nullTokenize`).
+  ## leaves it, and what it did about an embedded language (`EmbedSignal`).
+  ## A definition error makes the line one default token and leaves `state`
+  ## unchanged (Monaco's `nullTokenize`).
+  embed = EmbedSignal()
   if state.len == 0:
     state = lang.initialState()
   var working = state
   try:
-    result = lang.tokenizeLineUnsafe(line, working)
+    result = lang.tokenizeLineUnsafe(line, working, embed)
     state = working
   except MonarchError, JsRegexError:
+    embed = EmbedSignal()
     result = @[MonarchToken(start: 0, tokenType: "")]
+
+proc tokenizeLine*(lang: MonarchLanguage; line: string;
+                   state: var MonarchState): seq[MonarchToken] =
+  ## `tokenizeLine` for a caller with no embedded language to hand over to.
+  var embed: EmbedSignal
+  lang.tokenizeLine(line, state, embed)
+
+proc leavingEmbeddedOffset*(lang: MonarchLanguage; line: string;
+                            state: MonarchState): int =
+  ## Where, in `line`, the embedded language the tokenizer is inside ends:
+  ## the earliest match of a `nextEmbedded: "@pop"` rule of the current
+  ## state, searched anywhere in the line, or -1 (Monaco's
+  ## `_findLeavingNestedLanguageOffset`). The text before it is the embedded
+  ## language's; the tokenizer itself resumes there.
+  result = -1
+  if state.len == 0:
+    return
+  let current = state[^1]
+  lang.states.withValue(lang.ruleStateOf(current), rules):
+    for i in 0 ..< rules[].len:
+      let rule = rules[][i]
+      let a = rule.action
+      if a.isNil or a.kind != makToken or a.nextEmbedded != "@pop":
+        continue
+      var at = -1
+      var caps: Captures
+      for p in 0 .. line.len:
+        if rule.atStart and p > 0:
+          break
+        let hit =
+          if rule.hasSn: lang.ruleRegex(rule, current).matchAt(line, p, caps)
+          else: rule.re.matchAt(line, p, caps)
+        if hit:
+          at = p
+          break
+      if at >= 0 and (result < 0 or at < result):
+        result = at
 
 proc encodeState*(s: MonarchState): string =
   ## A state as one opaque string (the stack, bottom first).

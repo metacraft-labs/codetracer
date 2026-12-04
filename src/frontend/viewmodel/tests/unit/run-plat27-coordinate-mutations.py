@@ -263,12 +263,16 @@ ARMS = [
         "M3", WRAP,
         "  result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,\n"
         "                        startColumn: startColumn,\n"
-        "                        width: (if wrapColumn > 0: m.width - startColumn\n"
-        "                                else: cells))\n",
+        "                        width: (if wrapColumn > 0:\n"
+        "                                  rowIndent + m.width - startColumn\n"
+        "                                else: cells),\n"
+        "                        indent: rowIndent)\n",
         "  result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,\n"
         "                        startColumn: startColumn,\n"
-        "                        width: (if wrapColumn > 0: m.width - startColumn\n"
-        "                                else: cells))\n"
+        "                        width: (if wrapColumn > 0:\n"
+        "                                  rowIndent + m.width - startColumn\n"
+        "                                else: cells),\n"
+        "                        indent: rowIndent)\n"
         "  if result.len > 1:\n"
         "    var rev: seq[DisplayRow] = @[]\n"
         "    for k in countdown(result.len - 1, 0): rev.add result[k]\n"
@@ -314,8 +318,8 @@ ARMS = [
     ),
     Arm(
         "M6", WRAP,
-        "  let firstLine = max(0, c.lineStart.upperBound(loA) - 1)\n",
-        "  let firstLine = max(0, c.lineStart.upperBound(loA) - 1) + 1\n",
+        "  let firstLine = max(0, c.lineAtOffset(loA))\n",
+        "  let firstLine = max(0, c.lineAtOffset(loA)) + 1\n",
         C6_TABS,
         "INVALIDATION SKIPS THE REGION ABOVE THE EDIT. The recomputed span now "
         "starts at the edit's LAST line rather than its first, so an edit "
@@ -381,8 +385,8 @@ ARMS = [
     ),
     Arm(
         "M11", WRAP,
-        "    if col < rs[k].startColumn + rs[k].width:\n",
-        "    if col <= rs[k].startColumn + rs[k].width:\n",
+        "    if col < rs[k].startColumn + rs[k].width - rs[k].indent:\n",
+        "    if col <= rs[k].startColumn + rs[k].width - rs[k].indent:\n",
         X_BOUNDARY,
         "A POSITION AT A WRAP BOUNDARY RESOLVES TO THE END OF THE PRECEDING "
         "ROW instead of the start of the following one. Both answers name the "
@@ -401,8 +405,8 @@ ARMS = [
     # `X_WIDE`'s `c2.rowCount == 3` reads.
     Arm(
         "M12", WRAP,
-        "      if cells > 0 and cells + c.cells > wrapColumn:\n",
-        "      if (cells > 0 or result.len == 0) and cells + c.cells > wrapColumn:\n",
+        "      if cells > 0 and cells + c.cells > wrapColumn - rowIndent:\n",
+        "      if (cells > 0 or result.len == 0) and cells + c.cells > wrapColumn - rowIndent:\n",
         X_WIDE,
         "A CLUSTER WIDER THAN THE WRAP COLUMN THAT STARTS A LINE IS PUSHED "
         "ONTO AN EMPTY ROW FIRST — the loop emits a zero-width row before it. "

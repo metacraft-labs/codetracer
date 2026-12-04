@@ -126,6 +126,26 @@ suite "the pie's inks hold the floors":
     check inks.wedge == p.iconWarning
     check ratio(inks.wedge, p.activeTab) >= 3.3
 
+  test "a warning under 3.3:1 on its ground is darkened to hold it":
+    # Which grounds need it is the tokens' business: Light's active tab did
+    # until 59049b9af lightened it (#c8c2b5 -> #d9d6d1) and
+    # darkened the warning (#9a3412), and on the design system's own grounds
+    # none does now. So the rule is held on every real ground, and its
+    # darkening branch on a mid grey the warning does not hold 3.3:1 on — a
+    # ground the pie must still handle the day a token moves back.
+    for mode in [dmDark, dmLight]:
+      let p = ahPalette(mode)
+      for ground in PieGround:
+        let g = p.pieGroundColour(ground)
+        checkpoint $mode & " " & $ground
+        check ratio(p.pieInks(prWarning, ground).wedge, g) >= 3.3
+    let p = ahPalette(dmLight)
+    const MidGrey = "#a0a0a0"
+    check ratio(p.iconWarning, MidGrey) < 3.3
+    let inks = p.pieInks(prWarning, MidGrey)
+    check inks.wedge != p.iconWarning
+    check ratio(inks.wedge, MidGrey) >= 3.3
+
   test "the band ground: Dark's hover surface, Light's card":
     # The Initiatives panel's banded rows (`agent_harbor.styl`,
     # `.ah-initiative-row:nth-child(even)`): `by-mode(surface/primary/
@@ -323,6 +343,19 @@ suite "two roles are told apart on every ground":
       check inks[prIdle] == p.iconDefault
       check inks[prEnded] != p.endedMark
       check inkLab(inks[prEnded])[0] > inkLab(inks[prIdle])[0]
+    # The give-way branch, on the ground that needed it before: there idle
+    # cannot keep its ink and stand 20 from ended, so idle gives way, and
+    # the two that result are apart and both hold 3.3:1. (Which of the two
+    # is the lighter is no longer fixed: ended's own mark is near-black
+    # since 59049b9af, a token question open with the design system's owner
+    # in metacraft-labs/codetracer-design-system#15.)
+    const OldLightActiveTab = "#c8c2b5"
+    let inks = p.roleInks(OldLightActiveTab)
+    check p.roleInkReport(OldLightActiveTab).gaveWay == @[prIdle]
+    check inks[prIdle] != p.iconDefault
+    check deltaE2000(inks[prIdle], inks[prEnded]) >= 20.0
+    check ratio(inks[prIdle], OldLightActiveTab) >= 3.3
+    check ratio(inks[prEnded], OldLightActiveTab) >= 3.3
 
   test "Light's error gives way to its warning on the active tab":
     let p = ahPalette(dmLight)
@@ -417,6 +450,24 @@ suite "the pie's shapes":
     check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n" in PieInksSheet
     check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(none, none)\n" in PieInksSheet
     check ".ah-pie-band-band\n  background: by-mode(#333333, #f7f6f4)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(block, none)\n" in PieInksSheet
+    # A mode's title for a ground names every ground that has the SAME
+    # colour in that mode, in order: one band stands for all of them. Which
+    # grounds coincide is the design system's to decide (in Dark the active
+    # tab and the selected row; since 59049b9af also in Light,
+    # where the menu is the window's colour as well), so the expectation is
+    # derived from the palette here rather than written down, and the
+    # wording from the band names the story shows.
+    const Word: array[PieGround, string] =
+      ["Window", "Panel", "Active tab", "Selected row", "Menu", "Band"]
+    proc expectedTitle(mode: DesignMode; ground: PieGround): string =
+      let p = ahPalette(mode)
+      for g in PieGround:
+        if p.pieGroundColour(g) == p.pieGroundColour(ground):
+          if result.len > 0: result.add " / "
+          result.add Word[g]
+    for ground in PieGround:
+      check ($ground, expectedTitle(dmDark, ground),
+             expectedTitle(dmLight, ground)) in titles
 
   test "the unknown dot is well short of the wedge's disc":
     # At native size (12 px): the dot a quarter (3 px), the wedge's disc
@@ -523,6 +574,12 @@ suite "the story's data":
     check dark[2].grounds == @[pgActiveTab, pgSelectedRow]
     check dark[2].bandTitle == "Active tab / Selected row"
     check dark[4].bandTitle == "Band"
+    # Light's grounds are the design system's to group: since 59049b9af
+    # the menu (and with it the band ground, the card) is the window's
+    # colour and the selected row the active tab's, so Light has three
+    # bands. The rule, in both modes: every ground is in exactly one band, a
+    # band's grounds share one colour, no two bands share a colour, and a
+    # ground's band is shown only under its first ground.
     let light = pieStoryBands("every-state", dmLight)
     check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab]
     check light[0].grounds == @[pgWindow, pgMenu, pgBand]
@@ -530,10 +587,18 @@ suite "the story's data":
     check light[2].grounds == @[pgActiveTab, pgSelectedRow]
     check light[2].bandTitle == "Active tab / Selected row"
     for mode in [dmDark, dmLight]:
+      let p = ahPalette(mode)
       var colours: seq[string]
+      var covered: seq[PieGround]
       for band in pieStoryBands("every-state", mode):
-        colours.add ahPalette(mode).pieGroundColour(band.ground)
+        colours.add p.pieGroundColour(band.ground)
+        check band.grounds[0] == band.ground
+        for g in band.grounds:
+          check p.pieGroundColour(g) == p.pieGroundColour(band.ground)
+          check bandShown(g, mode) == (g == band.ground)
+          covered.add g
       check colours.deduplicate.len == colours.len
+      check covered.sorted == toSeq(PieGround)
     check not bandShown(pgSelectedRow, dmDark)
     check not bandShown(pgSelectedRow, dmLight)
 

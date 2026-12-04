@@ -84,7 +84,8 @@ const initiativeTabsCheck = (assert) => hostCheck(".ah-initiative-tab-bar", asse
 // What a strip's `+N` chip draws: its count, and, when a tab it hides failed
 // or waits, one pie of that tab's role with no wedge (the unknown shape: a
 // chip has no progress), named by the chip's own words; no pie when nothing
-// hidden waits or failed; and never the old status mark (a `::before` dot).
+// hidden waits or failed; and never the old status mark (a `::before` dot;
+// the chip's `::before` is the overflow control's chevron).
 const CHIP_ROLES = { "ah-att-failed": "error", "ah-att-needs-input": "warning" };
 // The pie's grounds (the palette's `PieGround`), each probed for its colour
 // through the generated sheet's band rule (`.ah-pie-band-<ground>`), and the
@@ -176,7 +177,16 @@ async function chipsDrawn(el, least = { chips: 0, pies: 0 }) {
   for (const chip of el.querySelectorAll(".ah-tab-overflow-count")) {
     chips += 1;
     expect(chip.textContent).toMatch(/^\+\d+$/);
-    expect(getComputedStyle(chip, "::before").content).toBe("none");
+    // The chip is CodeTracer's own overflow control (`.session-tab-overflow`,
+    // session_tabs.styl), whose `::before` is its chevron, painted in the
+    // chip's own colour. The old status mark was a round `::before` dot in a
+    // status ink. So a `::before` the chip draws is that chevron, never a dot.
+    const mark = getComputedStyle(chip, "::before");
+    if (mark.content !== "none") {
+      expect(mark.maskImage).toContain("build_chevron_down");
+      expect(mark.borderRadius).not.toBe("50%");
+      expect(mark.backgroundColor).toBe(getComputedStyle(chip).color);
+    }
     const role = Object.entries(CHIP_ROLES).find(([c]) => chip.classList.contains(c))?.[1];
     const pies = chip.querySelectorAll(":scope > .ah-chip-pie > .ah-pie");
     if (!role) {

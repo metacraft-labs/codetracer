@@ -879,4 +879,17 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
         compiles(attachNativeTableOverflow(r, panel, EventLogTablePane)):
       discard attachNativeTableOverflow(r, panel, EventLogTablePane,
                                         tableRows = true)
+    # The footer's row field shows the first row on screen (`footerStart`),
+    # as the browser's effect writes it (`decorateEventLogPanel`): the view
+    # draws it with a fixed value. Not while the user is typing a row into
+    # it, where the host can say so (`fieldHasFocus`); elsewhere the effect
+    # runs only when the shown range moves.
+    mixin setFieldValue, fieldHasFocus
+    when compiles(setFieldValue(r, footerInput, "")):
+      let field = footerInput
+      createEffect proc() =
+        let shown = $vm.footerStart
+        when compiles(fieldHasFocus(r, field)):
+          if fieldHasFocus(r, field): return
+        setFieldValue(r, field, shown)
   panel

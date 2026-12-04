@@ -165,8 +165,8 @@ jobs:
           #   ct-mcr accepts the `replay-worker --parent-pid` that this
           #   native-backend passes (see setup-db-backend-siblings/action.yml).
           siblings: |
-            codetracer-native-recorder=${{ github.event.inputs.native_recorder_ref || '2a1a1c4e4e796008c077d90b79773f79258dcf5c' }}
-            codetracer-native-backend=${{ github.event.inputs.native_backend_ref || '7411b00bc0dff57b359e60bce9d71e03df83d815' }}
+            codetracer-native-recorder=${{ github.event.inputs.native_recorder_ref || 'd53a6c7c0e3b9fc8d9c3dde73738b6c6fec1eedd' }}
+            codetracer-native-backend=${{ github.event.inputs.native_backend_ref || 'f77457eb1817368829f8750dd46500dadfda5ad2' }}
             # codetracer-trace-format{,-nim} BY COMMIT, not `=dev`: the two halves of
             # the FFI pair are `/agents` inputs in flake.nix, and trace-format's `dev`
             # tip (051a298, 2026-09-30) predates the FileTable / PathTableKind API that
@@ -176,7 +176,7 @@ jobs:
             codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
             codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
             # Private, so the public repro.lock cannot pin it: flake.lock's revision.
-            codetracer-visual-replay=cdbcf293486b53d1e2a89bc6ae0f0a3b73080342
+            codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
 
       - name: Run MCR DAP flow tests
         # The single canonical target. scripts/detect-siblings.sh (sourced

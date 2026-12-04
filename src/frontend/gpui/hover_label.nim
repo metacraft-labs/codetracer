@@ -23,6 +23,17 @@
 ## width (`iconSlotPx` is 0), no element is drawn for it, and the label is
 ## drawn exactly as a label without the slot.
 ##
+## THE LOOK. By default the label is drawn in the window's own chrome: its
+## ground, the focus outline, and the ink it inherits. A host whose views
+## draw in another palette (the Agent Harbor views, in Dark and Light) hands
+## `drawHoverLabel` a `HoverLabelLook` naming its ground, ink and outline;
+## the zero `HoverLabelLook` is the chrome, so the window's own callers draw
+## exactly what they drew before the look existed.
+##
+## KEEPING A TOOLTIP'S LINES. `hoverLabelLinesKeepingBreaks` breaks a text
+## at its own newlines first and wraps each line on its own, as a desktop
+## tooltip and a browser's `title` keep the author's line breaks.
+##
 ## The functions here are pure geometry over `PxRect`, apart from
 ## `drawHoverLabel`, so a placement is unit-tested without a window.
 
@@ -59,6 +70,15 @@ type
     ## zero value is no icon.
     src*: string
     sizePx*: int
+
+  HoverLabelLook* = object
+    ## The label's colours, each a CSS colour; an empty field is the window
+    ## chrome's (`chromeOf(crWindowBackground)` for the ground,
+    ## `paneOutlineStyle(true)` for the outline, the inherited ink for the
+    ## words). The zero value is the chrome throughout.
+    ground*: string
+    ink*: string
+    outline*: string
 
   HoverLabelSide* = enum
     ## Where `hoverLabelBeside` put the label.
@@ -98,6 +118,13 @@ func hoverLabelLines*(text: string; maxChars: int): seq[string] =
       line = word
   if line.len > 0:
     result.add line
+
+func hoverLabelLinesKeepingBreaks*(text: string; maxChars: int): seq[string] =
+  ## `text`'s own lines (split at its newlines), each wrapped by
+  ## `hoverLabelLines` at `maxChars`; a blank line is dropped, as a wrapped
+  ## line has no empty rows.
+  for line in text.splitLines:
+    result.add hoverLabelLines(line, maxChars)
 
 func hoverLabelWidthPx*(lines: openArray[string];
                         icon = HoverLabelIcon()): int =
@@ -187,12 +214,14 @@ proc iconElement(r: GpuiRenderer; icon: HoverLabelIcon): GpuiElement =
 
 proc drawHoverLabel*(r: GpuiRenderer; at: PxRect; text: string;
                      lines: openArray[string] = [];
-                     icon = HoverLabelIcon()): GpuiElement =
+                     icon = HoverLabelIcon();
+                     look = HoverLabelLook()): GpuiElement =
   ## The label's element, absolutely placed at `at`, for the caller to add
   ## over the window. `text` is its whole text (`HoverLabelAttribute`); with
   ## more than one entry in `lines` the label is those lines stacked, one
   ## `HoverLabelPx` row each, else `text` on one line. `icon` leads the first
-  ## line; the further lines are indented under its words.
+  ## line; the further lines are indented under its words. `look` names its
+  ## colours (the zero look: the window chrome).
   result = r.createElement("div")
   r.setStyle(result, "position", "absolute")
   r.setStyle(result, "left", $at.x & "px")
@@ -201,11 +230,15 @@ proc drawHoverLabel*(r: GpuiRenderer; at: PxRect; text: string;
   r.setStyle(result, "height", $max(1, at.h) & "px")
   r.setStyle(result, "flex-direction", "row")
   r.setStyle(result, "items", "center")
-  r.setStyle(result, "background-color", chromeOf(crWindowBackground))
+  r.setStyle(result, "background-color",
+             if look.ground.len > 0: look.ground else: chromeOf(crWindowBackground))
+  if look.ink.len > 0: r.setStyle(result, "color", look.ink)
   r.setAttribute(result, HoverLabelAttribute, text)
   r.setStyle(result, "padding-left", $TabPadPx & "px")
   r.setStyle(result, "white-space", "nowrap")
-  for (k, v) in paneOutlineStyle(true): r.setStyle(result, k, v)
+  for (k, v) in paneOutlineStyle(true):
+    if k == "border-color" and look.outline.len > 0: r.setStyle(result, k, look.outline)
+    else: r.setStyle(result, k, v)
   if lines.len > 1:
     # Wrapped: one row per line, stacked.
     r.setStyle(result, "flex-direction", "column")

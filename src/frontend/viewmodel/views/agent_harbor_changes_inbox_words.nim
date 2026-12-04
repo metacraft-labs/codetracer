@@ -58,6 +58,12 @@ type
       ## The host's action behind a login request's `Open sign-in` (it opens
       ## the sign-in window on this desktop); the button is drawn only when
       ## the host has one.
+    onOpenInAgentHarbor*: proc(sessionId: string)
+      ## The host's action behind an approval's `Open in Agent Harbor`: an
+      ## approval decided only in Agent Harbor (`approvalHandoff`) opens its
+      ## session there (`ShellFacade.openAgentHarborTask`). The button is
+      ## drawn only when the host has one; without it the page shows the
+      ## link.
 
   AgentHarborInboxItemContext* = object
     ## What the host tells an item's page.
@@ -70,6 +76,8 @@ type
     onTyping*: proc(typing: bool)
       ## Told whether the page's text field holds typed text, so the inbox's
       ## auto-switch holds still while the operator types.
+    onOpenInAgentHarbor*: proc(sessionId: string)
+      ## As `AgentHarborInboxContext.onOpenInAgentHarbor`.
     onContinue*: proc()
       ## The host's action behind a completed sign-in's `Continue`: moving
       ## on from the item (the Inbox panel's Next); the button is drawn only
@@ -146,6 +154,10 @@ const
   AcknowledgeLabel* = "Acknowledge"
   OpenSignInLabel* = "Open sign-in"
   ContinueLabel* = "Continue"
+  OpenInAgentHarborLabel* = "Open in Agent Harbor"
+  HandoffLinkPrefix* = "Decided in Agent Harbor: "
+    ## Before an approval's link, when it is decided in Agent Harbor
+    ## (`approvalHandoff`) rather than here.
     ## A completed sign-in's press: move on from the item.
   PasswordPlaceholder* = "Password"
   AnswerPlaceholder* = "Your answer"

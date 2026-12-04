@@ -37,7 +37,7 @@ import ../ui/[agent_activity, agent_workspace, layout, editor, trace, session_sw
 proc failExit() {.importjs: "(function() { process.exitCode = 1; })()".}
 proc isConnected(n: Element): bool {.importjs: "(!!#.isConnected)".}
 
-const ExpectedChecks = 7
+const ExpectedChecks = 12
 var checks = 0
 var failedChecks = 0
 var caseFailed = false
@@ -91,6 +91,36 @@ block:
   requestSessionTabsRender(data)
   ck tabLabels() == @["Trace 1", "project"], "a renamed tab is drawn: " & $tabLabels()
   endCase("a new, renamed or newly active tab draws the strip again")
+
+block:
+  let child = newReplaySession(ReplaySessionId(data.sessions.len))
+  child.startOptions = StartOptions()
+  child.parentSessionId = int(data.sessions[0].id)
+  child.subTabKind = cstring"macro"
+  child.subTabLabel = cstring"Macro: defOpcodes"
+  child.subTabState = cstring"loading"
+  child.calmSubTabLoad = true
+  data.sessions.add child
+  requestSessionTabsRender(data)
+  let loadingPill = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']")
+  ck not loadingPill.isNil, "child sub-tab 2 is rendered inside workspace tab 0"
+  ck loadingPill.getAttribute(cstring"data-state") == cstring"loading",
+    "sub-tab 2 renders in loading state"
+  # Unchanged redraw preserves the pill node.
+  requestSessionTabsRender(data)
+  ck document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']") == loadingPill,
+    "unchanged sub-tab redraw preserves DOM node"
+  # Transitioning loading -> ready redraws cleanly.
+  child.subTabState = cstring"ready"
+  child.calmSubTabLoad = false
+  data.activeSessionIndex = data.sessions.len - 1
+  requestSessionTabsRender(data)
+  let readyPill = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']")
+  ck not readyPill.isNil and readyPill.getAttribute(cstring"data-state") == cstring"ready",
+    "sub-tab 2 transitions to ready state"
+  ck readyPill.getAttribute(cstring"data-active") == cstring"true",
+    "sub-tab 2 becomes active"
+  endCase("same-workspace sub-tab loading -> ready transitions redraw cleanly")
 
 echo "CHECKS: " & $checks
 if checks != ExpectedChecks:

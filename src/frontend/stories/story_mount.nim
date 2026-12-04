@@ -28,7 +28,8 @@ import ../viewmodel/views/[isonim_agent_activity_view, isonim_build_view,
   isonim_menu_shell_view, isonim_debug_controls_view, isonim_debug_shell_view,
   isonim_session_tabs_view, debug_control_marks]
 import ../lib/monaco_appearance
-import ../view_vocabulary/editor_frame_view
+import ../view_vocabulary/editor_frame_model
+from ../view_vocabulary/editor_replay_classes import executionLineClass
 from ../viewmodel/editor/document_version import DocumentVersion
 from ../viewmodel/viewmodels/diff_document import editorLanguageForPath
 import ./story_fixtures
@@ -72,6 +73,26 @@ template panelStory(r, container, createVm, applyFixture, renderCall: untyped): 
     r.appendChild(container, renderCall)
     result = proc() = vm.dispose())
 
+const MonacoStorySheet* = "/public/third_party/monaco-editor/min/vs/editor/editor.main.css"
+  ## Monaco's stylesheet, as the page serves it. StoryBook's editor story
+  ## loads it into the page before it makes the editor
+  ## (`storybook_components.whenStoryMonacoLoaded`), as the app has it: its
+  ## rules lay out the editor's margin (the current line's box, the line
+  ## numbers) and draw the folding chevrons with the codicon font it embeds.
+
+proc storyMountsEditor*(kind, surface: string): bool =
+  ## Whether the story draws the editor: its own panel story, or the default
+  ## debugging layout, whose editor tab holds it.
+  (kind == "panel" and surface == "editor") or
+    (kind == "layout" and surface == "default-debug")
+
+proc editorStorySheets*(kind, surface: string): seq[string] =
+  ## The stylesheets the DOM arm's page gains when the story makes the
+  ## editor, as the page serves them, in the order it gains them (after the
+  ## app's own); none for a story without the editor. A native host
+  ## installs them after its story sheet and before `editorFrameStylesheet`.
+  if storyMountsEditor(kind, surface): @[MonacoStorySheet] else: @[]
+
 var panelStoryRelayout*: proc() = nil
   ## Set by a story whose drawing depends on its laid-out size (the editor:
   ## the browser's shared editor draws for its host's size and its font's
@@ -99,7 +120,7 @@ proc editorStoryFrame*(width, height: int; charWidth: float;
   let lineStart = ix.lineStart(StoryStopLine - 1)
   discard decos.deltaDecorations([], [DecoRequest(fromOffset: lineStart,
     toOffset: lineStart, options: DecoOptions(isWholeLine: true,
-      className: "on on-" & $StoryStopLine))])
+      className: executionLineClass(StoryStopLine)))])
   let lineHeight = defaultLineHeight(DefaultEditorFontSize, mac = defined(macosx))
   # Monaco's `revealLineInCenter` without `scrollBeyondLastLine`.
   let content = ix.lineCount * lineHeight
@@ -175,6 +196,8 @@ proc mountPanelStory*[R, N](r: R; container: N; surface, fixture: string;
   case surface
   of "event-log":
     panelStory(r, container, createEventLogVM):
+      # Set directly: no event log request marks the log loading while it
+      # waits, so a request held unanswered would not show the mark.
       if fixture == "loading": vm.loadingState.val = lsLoading
       else: vm.applyEventLog()
     do: renderEventLogPanel[R, N](r, vm)
@@ -187,9 +210,7 @@ proc mountPanelStory*[R, N](r: R; container: N; surface, fixture: string;
       let vm = createStateVM(store)
       if fixture == "empty": store.applyEmptyState()
       else: vm.applyState()
-      store.locals.loadingState.val = lsIdle
       r.appendChild(container, renderStatePanel[R, N](r, vm))
-      store.locals.loadingState.val = lsIdle
       result = proc() = vm.dispose())
   of "filesystem":
     panelStory(r, container, createFilesystemVM):

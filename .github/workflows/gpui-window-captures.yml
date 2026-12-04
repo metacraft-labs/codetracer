@@ -4,6 +4,14 @@ name: GPUI window captures
 # reached GitHub's 512,000-byte limit (ci/test/workflow-file-size-test.sh).
 on:
   workflow_call:
+    inputs:
+      exclude:
+        # A filtered dispatch (codetracer.yml's `jobs` input,
+        # ci/ci-job-select.sh): the shards NOT to run, as matrix excludes
+        # (`[{"shard": 1}, ...]`). Empty list: every shard.
+        type: string
+        required: false
+        default: "[]"
 
 permissions:
   contents: read
@@ -52,6 +60,7 @@ jobs:
       max-parallel: 3
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        exclude: ${{ fromJSON(inputs.exclude) }}
     name: GPUI window captures (headless sway) (${{ matrix.shard }}/20)
     # WHY THIS JOB EXISTS. The GPUI window suites assert records measured off
     # a real window (`src/tests/visual/plat4{5,7,8}-…json`); until this job
@@ -154,6 +163,15 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ secrets.ATTIC_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
+          extra-siblings: |
+            # The native fixture the `native-recording` stage records
+            # (`c/sudoku_solver`, `fixtures/native_recording`), for the
+            # GPUI lane's native Low Level Code scenario. Every shard takes it:
+            # the lane is dealt by position, so which shard holds that
+            # scenario moves when the lane does, and a shard without it failed
+            # "MISSING-PREREQ SKIP: native_sudoku_c" (runs 46311652441,
+            # 46568972886, shard 5). At ci/toolchain.pin's revision.
+            codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
 
       - name: Provision dependency siblings from repro.lock
         id: provision
@@ -289,7 +307,7 @@ jobs:
         if: ${{ steps.unpack.outcome == 'failure' }}
         run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build-retry"
 
-      - name: Does this shard's scenario slice need the visual replay player?
+      - name: Does this shard's scenario slice need the visual replay player or rr?
         # Decided from the slice, as tui-tests does, not from the shard number:
         # the lane's entries are dealt to shards by position, so adding entries
         # moved gpui/visual-replay-video-player from shard 1 to shard 5, which
@@ -302,7 +320,48 @@ jobs:
           result="$(nix develop .#devShells.x86_64-linux.default --command bash ci/test/scenario-slice-uses-stage.sh gpui "${{ matrix.shard }}/20" visual-recording | tail -n 1)"
           [[ $result =~ ^needed=(true|false)$ ]] || { echo "scenario-slice-uses-stage printed '${result}', not needed=true|false" >&2; exit 1; }
           echo "$result" | tee -a "$GITHUB_OUTPUT"
+          # A slice with a `native-recording` scenario records the native
+          # fixture under rr and replays it through ct-native-replay: rr set up
+          # below, decided from the slice the same way.
+          native="$(nix develop .#devShells.x86_64-linux.default --command bash ci/test/scenario-slice-uses-stage.sh gpui "${{ matrix.shard }}/20" native-recording | tail -n 1)"
+          [[ $native =~ ^needed=(true|false)$ ]] || { echo "scenario-slice-uses-stage printed '${native}', not needed=true|false" >&2; exit 1; }
+          echo "native=${native#needed=}" | tee -a "$GITHUB_OUTPUT"
           if [ "${{ matrix.shard }}" = 1 ]; then echo "tools=true"; else echo "tools=${result#needed=}"; fi | tee -a "$GITHUB_OUTPUT"
+
+      - name: Refresh the GitHub token for the rr setup
+        # The token minted at the top can be over an hour old here.
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.native == 'true' }}
+        id: rr_token
+        uses: ./.github/actions/refresh-github-token
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+
+      - name: Set up rr for this shard's native-recording scenarios
+        # The `native-recording` stage records the native fixture with
+        # `ct-native-replay record` under rr and the scenario replays it
+        # (src/frontend/tui/tests/fixtures/native_recording.nim): rr on the
+        # PATH and ct-native-replay built, as `test-ui-tests-rr` sets them up
+        # for its native lanes. Before the visual replay tools are restored,
+        # because this clones ../codetracer-native-backend afresh. Only on the
+        # shard whose slice holds such a scenario.
+        # ci/test/native-recording-suites-run-where-rr-is-test.py fails a job
+        # whose scenario lane records the native fixture without this.
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.native == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.rr_token.outputs.token }}
+          RR_BACKEND_REF: f77457eb1817368829f8750dd46500dadfda5ad2
+        run: |
+          ./ci/setup-rr-backend.sh
+          # The fixture looks for ct-native-replay by variable or at the
+          # sibling's target/debug, not on the PATH; the script built it into
+          # result/bin (or target/debug when nix build fell back to cargo).
+          for replay in ../codetracer-native-backend/result/bin/ct-native-replay ../codetracer-native-backend/target/debug/ct-native-replay; do
+            if [ -x "${replay}" ]; then
+              echo "CT_NATIVE_REPLAY_PATH=$(cd "$(dirname "${replay}")" && pwd)/ct-native-replay" | tee -a "$GITHUB_ENV"
+              break
+            fi
+          done
 
       - name: Wait for the visual replay tools
         # The tools job runs beside ct-build and is not a `needs` of this
@@ -416,7 +475,7 @@ jobs:
 
       - name: Upload the failed scenario runs (GPUI)
         if: ${{ failure() }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@b9652f14e7f7d645e72cfbc8995f36bf1cee429d
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@9d6abfa878da9c4e8adaad45c599fc9dd7012883
         with:
           build-dir: build
           name: scenario-runs-gpui-${{ matrix.shard }}

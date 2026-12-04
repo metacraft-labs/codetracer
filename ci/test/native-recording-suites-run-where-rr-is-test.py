@@ -38,6 +38,25 @@ must, in steps BEFORE the first step that runs such a lane:
      `../codetracer-native-backend/target/debug/ct-native-replay`, the path
      the fixture's `findCtNativeReplay` looks at.
 
+SCENARIO LANES TOO
+------------------
+A scenario lane records the same fixture through its `native-recording` stage
+(`src/tests/scenarios/stages/ct_stages.nim` -> `nativeRecording`). The GPUI
+lane's `gpui/low-level-code-native-steps-by-instruction` did, on whichever
+`gpui-window-captures` shard the lane's slicing dealt it to, and that shard had
+neither the fixture's checkout nor rr: "native-recording: MISSING-PREREQ SKIP:
+native_sudoku_c" (runs 46311652441 and 46568972886, shard 5; codetracer-pm
+issues/2026-12-01-gpui-shard-5-has-no-native-sudoku-c-fixture.md). So a job
+that runs `ci/test/scenarios.sh lane <L>`, where lane <L> applies a scenario
+that uses `native-recording`, must, in steps BEFORE that one:
+
+  3. provision `codetracer-native-test-programs` (an `extra-siblings` entry,
+     or a clone of it), which the fixture's `nativeTestPrograms` reads;
+  4. run `ci/setup-rr-backend.sh` (rr on the PATH, ct-native-replay built);
+     a step that runs it only on some shards must decide that from the slice,
+     through `scenario-slice-uses-stage.sh <L> ... native-recording`, so a
+     rebalance moves the setup with the scenario.
+
 Not asserted here: that the job is ROUTED to a host where rr works. That is a
 fact about the runner pool, not about the workflow file; the comment on
 `test-ui-tests-rr` records it.
@@ -102,6 +121,17 @@ RR_SETUP_RE = re.compile(r"(^|[\s/])ci/setup-rr-backend\.sh\b")
 # sibling builder `build-siblings` drives (codetracer-native-backend among the
 # siblings it builds).
 NATIVE_REPLAY_RECIPE = "ensure-ct-native-replay"
+# The scenario lanes: a step that runs one, the lane files, and a scenario's
+# `use: native-recording` stage line.
+SCENARIO_LANE_RE = re.compile(r"\bci/test/scenarios\.sh\s+lane\s+([A-Za-z0-9_-]+)")
+SCENARIO_LANES = REPO_ROOT / "src" / "tests" / "scenarios" / "lanes"
+NATIVE_STAGE_RE = re.compile(r"^\s*-\s*use:\s*native-recording\s*$")
+KNOWN_NATIVE_SCENARIO = "gpui/low-level-code-native-steps-by-instruction.yaml"
+SCENARIO_JOB = "gpui-window-captures"
+FIXTURE_SIBLING = "codetracer-native-test-programs"
+# The shard argument is usually an expression with spaces (`"${{ matrix.shard }}/20"`).
+SLICE_NATIVE_RE = re.compile(r"scenario-slice-uses-stage\.sh\s+([A-Za-z0-9_-]+)\s+[^\n]*?\bnative-recording\b")
+STEP_OUTPUT_RE = re.compile(r"steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
 BUILD_SIBLINGS_RE = re.compile(r"\bscripts/build-siblings\.sh\b")
 
 
@@ -237,6 +267,96 @@ def check_workflow(workflow, recipes):
     return violations, examined
 
 
+def lane_scenarios(lane):
+    """The scenario files lane `lane` applies (`- ../<dir>/<file>.yaml` entries)."""
+    path = SCENARIO_LANES / f"{lane}.lane.yaml"
+    if not path.is_file():
+        return []
+    entries = []
+    for ln in code_lines(path.read_text()):
+        m = re.match(r"^\s*-\s*\.\./(\S+\.yaml)\s*$", ln)
+        if m:
+            entries.append(m.group(1))
+    return entries
+
+
+def uses_native_stage(rel):
+    path = SCENARIO_LANES.parent / rel
+    return path.is_file() and any(NATIVE_STAGE_RE.match(ln) for ln in code_lines(path.read_text()))
+
+
+def native_scenarios_of_lane(lane):
+    return [e for e in lane_scenarios(lane) if uses_native_stage(e)]
+
+
+def provisions_fixture(step):
+    if not isinstance(step, dict):
+        return False
+    with_ = step.get("with") or {}
+    extra = with_.get("extra-siblings") if isinstance(with_, dict) else None
+    if isinstance(extra, str) and any(
+            ln.strip().startswith(FIXTURE_SIBLING + "=") or ln.strip() == FIXTURE_SIBLING
+            for ln in code_lines(extra)):
+        return True
+    repo = with_.get("repo") if isinstance(with_, dict) else None
+    return isinstance(repo, str) and repo.endswith("/" + FIXTURE_SIBLING)
+
+
+def native_slice_outputs(steps, lane):
+    """{(step id, output)} of the steps that decide `native-recording` from
+    lane `lane`'s slice: the output a later step may be conditioned on."""
+    found = set()
+    for step in steps:
+        run = step_run(step)
+        if not isinstance(step, dict) or not step.get("id"):
+            continue
+        if any(m.group(1) == lane for m in SLICE_NATIVE_RE.finditer(run)):
+            # An output the step writes from its native-recording answer.
+            for ln in run.splitlines():
+                if "native" in ln:
+                    for name in re.findall(r"echo\s+\"([A-Za-z0-9_-]+)=", ln):
+                        found.add((step["id"], name))
+    return found
+
+
+def check_scenario_lanes(workflow):
+    """(violations, {job: sorted native-recording scenarios}) for the jobs that
+    run a scenario lane applying a `native-recording` scenario."""
+    violations = []
+    examined = {}
+    for job_id, job in (workflow.get("jobs") or {}).items():
+        steps = job.get("steps") or [] if isinstance(job, dict) else []
+        for i, step in enumerate(steps):
+            for lane in SCENARIO_LANE_RE.findall(step_run(step)):
+                found = native_scenarios_of_lane(lane)
+                if not found:
+                    continue
+                examined.setdefault(job_id, set()).update(found)
+                what = f"job `{job_id}` runs the `{lane}` scenario lane ({', '.join(found)})"
+                before = steps[:i]
+                if not any(provisions_fixture(s) for s in before):
+                    violations.append(
+                        f"{what}, but no step before it provisions `{FIXTURE_SIBLING}` "
+                        "(an `extra-siblings` entry or a clone), the fixture's source")
+                rr_steps = [s for s in before if sets_up_rr(s)]
+                if not rr_steps:
+                    violations.append(
+                        f"{what}, but no step before it runs `ci/setup-rr-backend.sh` "
+                        "(rr on the PATH, ct-native-replay built)")
+                deciders = native_slice_outputs(before, lane)
+                for s in rr_steps:
+                    cond = s.get("if") if isinstance(s, dict) else None
+                    if cond is None:
+                        continue
+                    refs = set(STEP_OUTPUT_RE.findall(str(cond)))
+                    if not refs & deciders:
+                        violations.append(
+                            f"{what}, but its rr setup runs only `if: {cond}`, which no "
+                            f"`scenario-slice-uses-stage.sh {lane} <shard> native-recording` "
+                            "decision feeds: a shard can hold the scenario without rr")
+    return violations, {j: sorted(v) for j, v in examined.items()}
+
+
 # --- the test itself ---------------------------------------------------------
 
 checks = 0
@@ -351,6 +471,58 @@ def main():
     else:
         arm("with the native-lane step copied into `tui-tests`", TUI_JOB, add_native_lane)
 
+    print()
+    print("Step 4: scenario lanes that record the native fixture get it, and rr")
+    if any(KNOWN_NATIVE_SCENARIO in native_scenarios_of_lane(p.name[:-len(".lane.yaml")])
+           for p in SCENARIO_LANES.glob("*.lane.yaml")):
+        ok(f"{KNOWN_NATIVE_SCENARIO} is detected as using the `native-recording` stage")
+    else:
+        bad(f"{KNOWN_NATIVE_SCENARIO} is NOT detected — the detector or the lanes moved")
+    sv, sexamined = check_scenario_lanes(workflow)
+    if SCENARIO_JOB in sexamined:
+        ok(f"{len(sexamined)} job(s) run such a lane, `{SCENARIO_JOB}` among them")
+    else:
+        bad(f"`{SCENARIO_JOB}` is not seen running a native-recording scenario lane — found: "
+            + (", ".join(sexamined) or "nothing"))
+    if sv:
+        bad(f"{len(sv)} violation(s) in the scenario-lane jobs", *sv)
+    else:
+        ok("every such job provisions the fixture and sets rr up, decided from its slice")
+
+    def sarm(label, mutate):
+        wf = copy.deepcopy(workflow)
+        steps = (wf["jobs"].get(SCENARIO_JOB) or {}).get("steps")
+        if not steps or not mutate(steps):
+            bad(f"{label}: nothing to change in the live `{SCENARIO_JOB}` — the arm proves nothing")
+            return
+        v, _ = check_scenario_lanes(wf)
+        if any(f"`{SCENARIO_JOB}`" in x for x in v):
+            ok(f"{label}: reported for `{SCENARIO_JOB}`")
+        else:
+            bad(f"{label}: NOT reported — the checker cannot see this absence")
+
+    def drop_fixture(steps):
+        hit = False
+        for st in steps:
+            w = st.get("with") if isinstance(st, dict) else None
+            if isinstance(w, dict) and provisions_fixture(st):
+                w.pop("extra-siblings", None)
+                if isinstance(w.get("repo"), str) and w["repo"].endswith("/" + FIXTURE_SIBLING):
+                    w["repo"] = "metacraft-labs/elsewhere"
+                hit = True
+        return hit
+
+    def rr_on_other_decision(steps):
+        hit = False
+        for st in steps:
+            if sets_up_rr(st) and isinstance(st, dict) and st.get("if"):
+                st["if"] = "${{ steps.player.outputs.needed == 'true' }}"
+                hit = True
+        return hit
+
+    sarm("without the fixture's checkout", drop_fixture)
+    sarm("without the rr setup step", drop(sets_up_rr))
+    sarm("with the rr setup decided from the visual-recording slice instead", rr_on_other_decision)
     print()
     print(f"{checks} check(s), {failures} failure(s)")
     print("RESULT: " + ("FAILED" if failures else "OK"))

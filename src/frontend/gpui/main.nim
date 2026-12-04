@@ -1686,6 +1686,11 @@ var
     ## A shell of its own because a pane is in one window of a set at most
     ## (`wpPaneInTwoWindows`), and the editor is in both arrangements.
 
+proc gEditorSettings(): EditorSettings =
+  ## The window's editor settings (`viewmodels/editor_settings`): the
+  ## defaults with the layout preferences' editor entries over them.
+  defaultEditorSettings().withLayoutSettings(gLayoutSettings)
+
 proc mainShell(): GpuiShell =
   if gMainShell.isNil: gShell else: gMainShell
 
@@ -3156,7 +3161,8 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
               else: surface.viewportTop
     result = editorSurfaceForDocument(
       d, GpuiMedium, mutableHere = true,
-      viewportTop = followedViewportTop(max(1, top), d.caretLine, rows),
+      viewportTop = followedViewportTop(max(1, top), d.caretLine, rows,
+                                        gEditorSettings().scrollMarginOf),
       viewportHeight = rows)
   else:
     result.caretLine = d.caretLine
@@ -6598,7 +6604,7 @@ proc stickyLinesOf(surface: EditorSurface):
   let file = gSourceService.fileLines[surface.path]
   let offset = editorTopInsetPx() - EditorPadTopPx
   for (line, top) in stickyScopeLines(file, surface.viewportTop, offset):
-    result.add (line, file[line - 1], top)
+    result.add (line, expandTabs(file[line - 1], ViewColumnPolicy), top)
 
 proc redrawReplayEditor(r: GpuiRenderer) =
   ## The replay editor drawn again from the source window as it now holds,
@@ -9740,7 +9746,8 @@ proc openProblemFile(r: GpuiRenderer; path: string; line, col: int): string =
     openArm.doc.moveCaretTo(max(1, line) - 1, max(1, col) - 1)
     openArm.viewportTop = followedViewportTop(openArm.viewportTop,
                                               caretLine(openArm.doc),
-                                              max(1, openArm.viewportRows))
+                                              max(1, openArm.viewportRows),
+                                              gEditorSettings().scrollMarginOf)
     redrawEditor()
     focusEditKeys()
     # `caretLine` is 1-based, `caretColumn` 0-based (`editing_core`).
@@ -10013,7 +10020,7 @@ proc lowLevelGoTo(r: GpuiRenderer; target: SourceLineRef) =
       return
     openArm.doc.moveCaretTo(target.line - 1, 0)
     openArm.viewportTop = followedViewportTop(openArm.viewportTop,
-      target.line, openArm.viewportRows)
+      target.line, openArm.viewportRows, gEditorSettings().scrollMarginOf)
     traceGesture("low-level: caret to " & $target.line)
     redrawEditor()
     drawLowLevelPane(r)
@@ -11384,8 +11391,11 @@ proc showViewedFile(r: GpuiRenderer; atLine = 1; topLine = 0) =
     for p in points:
       if p.path == gViewedFile and p.line == i + 1:
         mark = markFor(points, gViewedFile, i + 1)
-    surface.rows.add EditorRow(line: i + 1, text: lines[i], held: true,
-                               mark: mark)
+    # The line as drawn: tabs expanded to the editing core's tab stops, as
+    # every surface row is (`row_projection.RowProjection.policy`).
+    surface.rows.add EditorRow(line: i + 1,
+                               text: expandTabs(lines[i], ViewColumnPolicy),
+                               held: true, mark: mark)
   # PLAT-68: the surface the editor was drawn from is the one its caret,
   # selection and horizontal scroll are redrawn from.
   gEditorSurface = withDebugDocument(surface)
@@ -12809,7 +12819,7 @@ proc pressEditorAt(r: GpuiRenderer; c: GPaneClick; path: string;
   # A document opened before the window's base was known takes it now.
   if dp[].model != gRouter.base:
     dp[].switchModel(gRouter.base)
-  dp[].state.wordSeparators = gLayoutSettings.wordSeparators
+  gEditorSettings().applyTo(dp[].state)
   gEditorPointer.counter.intervalMs = gLayoutSettings.multiClickIntervalMs
   let button = case c.button
                of gbRight: pbRight
@@ -15379,7 +15389,7 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
           # HSF-E11: an Edit window's caret is its arm's.
           openArm.doc.moveCaretTo(at(2) - 1, 0)
           openArm.viewportTop = followedViewportTop(openArm.viewportTop,
-            at(2), openArm.viewportRows)
+            at(2), openArm.viewportRows, gEditorSettings().scrollMarginOf)
           redrawEditor()
           drawLowLevelPane(r)
           return ""

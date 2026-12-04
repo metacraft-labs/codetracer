@@ -134,14 +134,22 @@ suite "a drawn pie":
       check n.attr("pie-fraction") == "50%"
       check n.attr("pie-label") == "failed, 25 of 50 steps, 50%"
 
-  test "Light draws five bands, the menu's standing for the band ground":
-    var c = newAhCanvas(45, 56, ahPalette(dmLight))
+  test "Light draws one band per distinct ground":
+    # Since Light took Figma's Light mode the menu and the band ground (the
+    # card) are the window's colour and the selected row the active tab's,
+    # so Light has three distinct grounds; a band stands for every ground of
+    # its colour, as in Dark.
+    let p = ahPalette(dmLight)
+    var grounds: seq[string]
+    for g in PieGround:
+      if p.pieGroundColour(g) notin grounds: grounds.add p.pieGroundColour(g)
+    var c = newAhCanvas(45, 56, p)
     c.drawPieStory("every-state", 0, 0, 45, 56)
     let bands = c.root.all("pie-ground").filterIt(it.attr("pie").len == 0)
-    check bands.len == 5
-    # Light's band ground is the card, the menu's: one band, titled with both.
-    check bands[4].attr("pie-ground") == "menu"
-    check cellsText(c.grid, bands[4].row, 1, 11) == "Menu / Band"
+    check bands.len == grounds.len
+    check bands.mapIt(it.attr("pie-ground")) == @["window", "panel", "active-tab"]
+    # The window's band stands for the menu and the band ground too.
+    check cellsText(c.grid, bands[0].row, 1, 20) == "Window / Menu / Band"
     # The rows name each state in a session's word and an initiative's
     # (`running/working`), cut nowhere in 45 cells.
     let rows = c.root.all("pie-row")

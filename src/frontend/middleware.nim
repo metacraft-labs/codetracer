@@ -317,6 +317,8 @@ proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.e
       # The same session's run state as its status bar above (`owner`).
       owner.status.stableBusy = false
       owner.status.hasStarted = true
+      if not owner.isNil and owner.calmSubTabLoad and not owner.onCalmSubTabMove.isNil:
+        owner.onCalmSubTabMove(owner)
   dapApi.on(CtCompleteMove, proc(kind: CtEventKind, value: MoveState) =
     # TEST-ONLY (`testStopDelayMs`): the answer held before it is drawn.
     let held = testStopDelayMs()

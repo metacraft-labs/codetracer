@@ -315,18 +315,20 @@ proc regionsOf(positions: seq[MappedPosition]; text: string;
       k = last + 1
 
 proc nimCListing*(cText, sourcePath: string;
-                  mapText = ""; autoFormat = true): GeneratedListing =
+                  mapText = ""; autoFormat = true;
+                  demangleNim = true): GeneratedListing =
   ## The `nim.c` listing of one generated C file, described as the listing of
   ## `sourcePath` (the file the cursor is in, which `GeneratedCodeVM`
   ## compares against). When `autoFormat` is true (the default), `cText` is
-  ## formatted by `formatGeneratedC` and both `#line` directives and column-level
-  ## `.c.map` Source Map v3 VLQ segments are composed onto the formatted row
-  ## space while recording 1-based raw C line provenance in `rawLineByRow`.
+  ## formatted by `formatGeneratedC(..., demangleNim = demangleNim)` and both
+  ## `#line` directives and column-level `.c.map` Source Map v3 VLQ segments are
+  ## composed onto the formatted row space while recording 1-based raw C line
+  ## provenance in `rawLineByRow`.
   result = GeneratedListing(targetId: NimCTargetId, sourcePath: sourcePath,
                             producer: NimCProducer, support: NimCSupport,
                             formattedC: autoFormat)
   if autoFormat:
-    let formatted = formatGeneratedC(cText)
+    let formatted = formatGeneratedC(cText, demangleNim = demangleNim)
     let count = formatted.rows.len
     if count == 0:
       return

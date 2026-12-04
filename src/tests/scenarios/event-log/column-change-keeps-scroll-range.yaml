@@ -24,7 +24,7 @@ steps:
   - wheel: { at: event-log, direction: up, amount: 30 }
   - wait: { until: { at: event-log, last-shown: { lt: 80 } }, timeout: 30s }
   # The three column changes.
-  - expect: { at: event-log, columns: ["tick", "#", "", "output"] }
+  - expect: { at: event-log, columns: ["tick", "#", "kind", "output"] }
   - click: event-log/columns-button
   - wait: { until: { at: event-log/columns-menu, present: true }, timeout: 10s }
   - click: { at: 'event-log/columns-menu/column-option[name="kind"]', anchor: check }

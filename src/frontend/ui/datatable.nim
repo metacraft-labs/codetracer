@@ -157,19 +157,22 @@ proc measureRenderedRowHeight(self: DataTableComponent): float =
   result = self.rowHeight
 
 proc visibleViewportRows(self: DataTableComponent): int =
-  # Measure from the .data-table flex-item (tableViewport) rather than the
-  # scroll body's inline style, so the count reflects the event log's actual
-  # rendered height and stays correct after panel resize.
-  var viewportHeight = measuredNodeHeight(self.tableViewport())
+  # Prefer the scroll body's inner `clientHeight` (which automatically excludes
+  # any horizontal scrollbar, header, and footer) so the reported `endRow`
+  # matches the rows actually visible in the viewport instead of claiming a
+  # row that is clipped off or hidden behind the horizontal scrollbar.
+  var viewportHeight = 0
+  let scrollBody = self.tableScrollBody()
+  if not scrollBody.isNil:
+    viewportHeight = scrollBody.toJs.clientHeight.to(int)
   if viewportHeight <= 0:
-    # Fall back to the scroll body if the viewport isn't measurable yet.
-    viewportHeight = measuredNodeHeight(self.tableScrollBody())
+    viewportHeight = measuredNodeHeight(self.tableViewport())
   let rowHeight = self.measureRenderedRowHeight()
 
   if viewportHeight <= 0 or rowHeight <= 0.0:
     return 0
 
-  result = max(1, int(ceil(viewportHeight.float / rowHeight)))
+  result = max(1, int(math.floor((viewportHeight.float + 1.0) / rowHeight)))
 
 proc syncScrollerMeasurements(self: DataTableComponent) =
   if self.context.isNil:
@@ -190,7 +193,12 @@ proc syncScrollerMeasurements(self: DataTableComponent) =
   scroller.s.heights.row = rowHeight
   scroller.s.autoHeight = false
 
-  let scrollBodyHeight = measuredNodeHeight(self.tableScrollBody())
+  let scrollBody = self.tableScrollBody()
+  let scrollBodyHeight =
+    if not scrollBody.isNil and scrollBody.toJs.clientHeight.to(int) > 0:
+      scrollBody.toJs.clientHeight.to(int)
+    else:
+      measuredNodeHeight(scrollBody)
   if scrollBodyHeight > 0:
     # Tell the Scroller the current viewport height so measure() uses the
     # correct value rather than re-reading from a potentially stale DOM state.

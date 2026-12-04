@@ -1447,9 +1447,9 @@ proc marksInWindow*(f: var FindVM; d: EditingDocument;
       let stop = min(s.b, lineEnd)
       if line >= firstLine and line <= lastLine:
         let text = doc[lineStart ..< lineEnd]
-        let fromCol = columnAt(text, at - lineStart)
-        let toCol = if s.b > lineEnd: columnAt(text, text.len) + 1
-                    else: columnAt(text, stop - lineStart)
+        let fromCol = columnAt(text, at - lineStart, d.viewPolicy)
+        let toCol = if s.b > lineEnd: columnAt(text, text.len, d.viewPolicy) + 1
+                    else: columnAt(text, stop - lineStart, d.viewPolicy)
         if toCol > fromCol:
           result.add FindMark(line: line, fromColumn: fromCol + 1,
                               toColumn: toCol + 1,

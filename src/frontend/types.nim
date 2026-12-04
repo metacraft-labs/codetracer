@@ -1734,7 +1734,9 @@ type
     newRecord*: NewTraceRecord
     newDownload*: NewDownloadRecord
     loading*: bool
-    loadingTrace*: Trace
+      ## Copy of the welcome ViewModel's ``loading`` after each load event,
+      ## for scripted observers. The ViewModel owns the overlay; nothing in
+      ## the renderer decides from this field.
     loadError*: cstring
     recentTracesScroll*: int
     recentFoldersScroll*: int
@@ -2158,6 +2160,20 @@ type
     # the tab is next shown (`ui/tab_answer_routing.deliverTabAnswer`,
     # `switchSession`). Dropped with the tab when it closes.
     pendingTabAnswers*: seq[PendingTabAnswer]
+    # Same-workspace trace sub-tab metadata (Multi-Window-Tab-Management.md
+    # §"Same-workspace trace sub-tabs and calm in-place loading").
+    # `parentSessionId < 0` marks a top-level workspace tab; `>= 0` attaches
+    # this session as a numbered sub-tab of that workspace root session.
+    parentSessionId*: int
+    subTabKind*: cstring
+    subTabLabel*: cstring
+    subTabState*: cstring
+    subTabError*: cstring
+    calmSubTabLoad*: bool
+    calmSubTabReadyScheduled*: bool
+    onCalmSubTabMove*: proc(target: ReplaySession)
+    pendingCalmReplaySelection*: JsObject
+    pendingCalmMoveState*: MoveState
 
   Data* = ref object
     redraw*:                proc: void
@@ -2185,6 +2201,11 @@ type
     lastRestartKind*:       RestartKind
     workspaceFolder*:       cstring  # The folder opened in edit mode (persists across mode switches)
     pendingReRecord*:       JsObject
+
+    # True while `deliverTabAnswer` / `onTraceLoaded` temporarily binds
+    # `activeSessionIndex` to a background-loading same-workspace sub-tab
+    # so global window chrome (title, toolbar, welcome overlay) stays calm.
+    backgroundPreparingSession*: bool
 
     # DeepReview data: populated when DeepReview mode is active.
     # Stored at the Data level because a review has no panel of its own —
@@ -2487,7 +2508,7 @@ proc newReplaySession*(id: ReplaySessionId): ReplaySession =
   ## Create a new, minimally-initialized ReplaySession.
   ## The caller is responsible for populating the heavyweight fields
   ## (dapApi, services, etc.) after construction.
-  ReplaySession(id: id, replayId: -1)
+  ReplaySession(id: id, replayId: -1, parentSessionId: -1)
 
 proc allocateSessionId*(data: Data): int =
   ## The id of a new tab of this window: its `ReplaySession.id` and its
@@ -2607,8 +2628,13 @@ when defined(ctRenderer):
           discard debugger.onCompleteMove(debugger, value)
         let editor = owner.services.editor
         if owner == data.sessions[data.activeSessionIndex] and
+            not data.backgroundPreparingSession and
             not editor.isNil and not editor.onCompleteMove.isNil:
-          discard editor.onCompleteMove(editor, value))
+          discard editor.onCompleteMove(editor, value)
+        elif owner.calmSubTabLoad:
+          # Remember the initial stop so the editor opens/scrolls cleanly the
+          # moment this background-prepared sub-tab becomes active.
+          owner.pendingCalmMoveState = value)
 
   var data* = Data(
     lastAgentPrompt: "",

@@ -358,19 +358,20 @@ suite "PLAT-49 on a real terminal: panes, strips and dividers":
     let initial = sess.snap()
     let initialEditorAt = initial.text(1).cellFind(EditorTabText) + 1
     let initialFilesAt = initial.text(1).cellFind(" Files ") + 1
-    # A replay starts in its editor. Establish the Files focus this colour
+    # A replay starts in its editor: its lone tab is the FOCUSED active tab
+    # (since 2026-11-30 only the focused pane's active tab marks the focus,
+    # roles.nim `srTabActiveFocused`). Establish the Files focus this colour
     # comparison needs through the tab the user can see and press.
+    let focusedActiveBg = dark(dtColorsUiSurfacePrimaryTertiaryHover)
     ck initialEditorAt > 0 and initialFilesAt > 0 and
-       hexOfColor(initial[1][initialEditorAt + 1].bg) ==
-         dark(dtColorsUiSurfacePrimaryDefault)
+       hexOfColor(initial[1][initialEditorAt + 1].bg) == focusedActiveBg
     sess.click(1, initialFilesAt + 1)
     let s = sess.settle(20000, proc(frame: Snapshot): bool =
-      let at = frame.text(1).cellFind(" VCS ") + 1
-      at > 0 and hexOfColor(frame[1][at + 1].bg) ==
-        dark(dtColorsUiBorderSecondary))
-    let focusedVcsAt = s.text(1).cellFind(" VCS ") + 1
-    ck focusedVcsAt > 0 and hexOfColor(s[1][focusedVcsAt + 1].bg) ==
-       dark(dtColorsUiBorderSecondary)
+      let at = frame.text(1).cellFind(" Files ") + 1
+      at > 0 and hexOfColor(frame[1][at + 1].bg) == focusedActiveBg)
+    let focusedFilesAt = s.text(1).cellFind(" Files ") + 1
+    ck focusedFilesAt > 0 and
+       hexOfColor(s[1][focusedFilesAt + 1].bg) == focusedActiveBg
     # 3. NO TITLE ROW anywhere in the body.
     for r in 1 ..< Rows - 2:
       let line = s.text(r)
@@ -384,29 +385,30 @@ suite "PLAT-49 on a real terminal: panes, strips and dividers":
     let activeBg = dark(dtColorsUiSurfacePrimaryTertiary)
     let activeFg = dark(dtColorsUiTextPrimaryHeadings)
     let panel = dark(dtColorsUiSurfaceBasePanel)
-    # PLAT-51 (Native-Front-End-Parity.md §2): the Files stack now holds the
-    # focus, so ITS strip is on the focus colour (ui/border/
-    # secondary), the selected tab keeping its foreground and weight, the
-    # others in the subdued body tier; every other strip keeps its own.
-    let focusGround = dark(dtColorsUiBorderSecondary)
-    let focusInactiveFg = dark(dtColorsUiTextPrimaryBodySubtle)
+    # The Files stack now holds the focus. Since 2026-11-30 (the user: "not
+    # modifying the background of the tab strip when a panel is selected,
+    # but rather only the background of the active tab") its strip is an
+    # unfocused strip cell for cell — the strip's ground, its other tabs in
+    # the strip's tier — but for its selected tab, on the focused active
+    # tab's ground with its foreground and weight.
+    let focusGround = strip
+    let focusInactiveFg = dark(dtColorsUiTextPrimaryDisabled)
     let row1 = s.text(1)
     let filesAt = row1.cellFind(" Files ") + 1
     let vcsAt = row1.cellFind(" VCS ") + 1
     let editorAt = row1.cellFind(EditorTabText) + 1
     ck filesAt > 0 and vcsAt > 0 and editorAt > 0
     # 4. The strip's own ground, distinct from the pane body below it — the
-    # focused one on the focus colour.
+    # focused one on the SAME ground as every other strip.
     ck hexOfColor(s[1][vcsAt + 6].bg) == focusGround
     ck hexOfColor(s[3][vcsAt + 6].bg) == panel
-    ck strip != panel and focusGround != strip
-    # The selected tab: its foreground, bold — on its OWN ground, apart from
-    # the focused strip's (PLAT-68: ui/surface/primary/default, by the
-    # contrast floor).
-    ck hexOfColor(s[1][filesAt + 1].bg) == dark(dtColorsUiSurfacePrimaryDefault)
+    ck strip != panel and focusedActiveBg != activeBg
+    # The selected tab: its foreground, bold — on its OWN ground, the focused
+    # active tab's, a step beyond an unfocused active tab's.
+    ck hexOfColor(s[1][filesAt + 1].bg) == focusedActiveBg
     ck hexOfColor(s[1][filesAt + 1].fg) == activeFg
     ck caBold in s[1][filesAt + 1].attrs
-    # An inactive tab of the focused strip: the subdued tier, not bold.
+    # An inactive tab of the focused strip: an unfocused strip's, not bold.
     ck hexOfColor(s[1][vcsAt + 1].bg) == focusGround
     ck hexOfColor(s[1][vcsAt + 1].fg) == focusInactiveFg
     ck caBold notin s[1][vcsAt + 1].attrs
