@@ -2,7 +2,7 @@
 # subjects AND the suites the arms are graded by.
 # Refreshed with --record-control-hashes, gated by the
 # needle scan.
-05bc6181a33e1debd770ed6e3fe0734ec28ae9ba37a056fa20f86faba7917043  src/frontend/viewmodel/plugin_host/supervisor.nim
+52a619e7ea77b220dffb9c47dc73333ac00a7bcbf82c60c15fed6ddc09d6cb28  src/frontend/viewmodel/plugin_host/supervisor.nim
 f7b71b2abcdd832adc2fd7967c6c708dea988d1bbafc5c93c72f2791691634d5  src/frontend/viewmodel/plugin_host/process_link.nim
 e2c939f3be8c6038dff6f10c0bb7c71b0faf5657f99ebcae999ea82b523483a1  src/plugin_sdk/codetracer_plugin_sdk.nim
 8865847078cd9069068d6e9c24e4111507a49784b4d0eef0d6fe4662371787b4  src/common/plugin_model/package.nim
