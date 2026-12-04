@@ -304,10 +304,18 @@ proc drawAddButton(r: GpuiRenderer; p: AhPalette): GpuiElement =
   r.tag(result, "add", "+")
   r.appendChild(result, r.plusIcon(p))
 
+const
+  ChipChevronPx* = 18
+    ## The `+N` chip's chevron-down before its count when it hides nothing
+    ## that asks for the reader (`.session-tab-overflow::before`, 1.125rem,
+    ## at 0.7 of the chip's ink), with no gap to the count.
+  ChipChevronOpacity = 0.7
+
 proc overflowChipSpan(words: float; marked: bool): float =
-  ## The chip around `+N` words `words` wide: 8px in on either side, the
-  ## mark and its 4px when what it hides waits or failed; at least 28px.
-  max(28.0, 16.0 + words + (if marked: float(MarkPx + 4) else: 0.0))
+  ## The chip around `+N` words `words` wide: 8px in on either side, and
+  ## before the words the chip's `::before`: the 18px chevron, or, when what
+  ## it hides waits or failed, the status mark and its 4px; at least 28px.
+  max(28.0, 16.0 + words + (if marked: float(MarkPx + 4) else: float(ChipChevronPx)))
 
 proc overflowChipWidth*(hidden: int; marked: bool): int =
   ## How wide `drawOverflowChip` draws, in whole pixels.
@@ -330,8 +338,10 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   let hidden = h.hidden
   # A chip the shape of "+" beside it (`.ah-tab-overflow-count`): 24px
   # high on the secondary-hover surface, 12px clear of "+".
+  let marked = h.severity != hsNone
   result = r.box(pairs = [("height", "24px"), ("min-width", "28px"),
-                          ("items", "center"), ("justify", "center"), ("gap", "4px"),
+                          ("items", "center"), ("justify", "center"),
+                          ("gap", (if marked: "4px" else: "0px")),
                           ("padding-left", "8px"), ("padding-right", "8px"),
                           ("rounded", $ControlRadiusPx & "px"), ("flex-shrink", "0"),
                           ("cursor", cursorOf(hkControl))])
@@ -346,12 +356,23 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   r.tag(result, "overflow-failed", $h.failed)
   r.tag(result, "overflow-severity", $h.severity)
   r.tag(result, "tooltip", chipTitle(h, "tab", "tabs"))
-  case h.severity
-  of hsFailed: r.appendChild(result, r.mark(p.markOf(saFailed)))
-  of hsNeedsInput: r.appendChild(result, r.mark(p.markOf(saNeedsInput)))
-  of hsNone: discard
   let ink = if h.severity == hsFailed: p.textError
             elif open: p.textBody else: p.textLabel
+  # Before the count, the chip's `::before` (`.session-tab-overflow`): the
+  # chevron-down in the chip's ink at 0.7; when what it hides waits or
+  # failed, the status mark (`AH_MARK`, its colour) in its place, which the
+  # web still paints through the chevron's mask, at the same 0.7.
+  let glyph =
+    case h.severity
+    of hsFailed: r.chevronIcon(p.markOf(saFailed).colour, float(MarkPx), ChipChevronOpacity)
+    of hsNeedsInput: r.chevronIcon(p.markOf(saNeedsInput).colour, float(MarkPx),
+                                   ChipChevronOpacity)
+    of hsNone: r.chevronIcon(ink, float(ChipChevronPx), ChipChevronOpacity)
+  r.tag(glyph, "chevron", if marked: "mark" else: "chevron")
+  if marked:
+    let m = p.markOf(if h.severity == hsFailed: saFailed else: saNeedsInput)
+    r.tag(glyph, "mark", m.colour)
+  r.appendChild(result, glyph)
   let words = r.text("+" & $hidden, CaptionPx, ink, shrink = false)
   r.tag(words, "ink", ink)
   r.appendChild(result, words)

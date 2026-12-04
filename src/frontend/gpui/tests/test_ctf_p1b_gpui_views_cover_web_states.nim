@@ -68,7 +68,7 @@ from nim_agents_isonim_viewmodels/agent_harbor/tab_layout import nil
 import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, data_source, fixture_source]
 from ../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
-  activityLineIsError, countsFloor
+  activityLineIsError, countsFloor, HiddenSummary, HiddenSeverity, hsNone
 
 const
   AgentHarborSectionTitle = "CodeTracer/Agent Harbor"
@@ -1531,6 +1531,56 @@ suite "CTF-P1b: the initiative bar's tabs are the shared tab gap apart":
       ck gap == $tab_layout.TabGapPx & "px"
       m.dispose()
 
+suite "CTF-P1b: the +N chip is the web's":
+  # The web's `+N` chip (`.session-tab-overflow.ah-tab-overflow-count`)
+  # draws its `::before` before the count: the design's 18px chevron-down
+  # (`build_chevron_down.svg`, 1.125rem) when what it hides asks nothing of
+  # the reader, and when it hides a waiting or a failed tab the status mark
+  # (0.5rem, its colour) shaped by the same chevron mask, 0.25rem from the
+  # count. The chip's width is its padding, that glyph and its words.
+  # Each session strip and initiative bar story at the laptop size is held
+  # to the committed web record's chip (`strip-overflow`, `bar-overflow`).
+  test "each strip's +N chip draws the web's glyph at the web's width":
+    const repoDir = currentSourcePath().parentDir.parentDir.parentDir.parentDir.parentDir
+    let record = parseJson(readFile(repoDir / "src" / "tests" / "visual" /
+                                    "agent-harbor-web-regions.json"))["captures"]
+    var problems: seq[string]
+    var compared = 0
+    for story in section.stories:
+      if story.surface notin ["agent-harbor-initiative-tabs", "agent-harbor-session-tabs"]:
+        continue
+      let sid = storybookId(section, story)
+      let id = "agent-harbor-" & sid["codetracer-agent-harbor--".len .. ^1] & "-laptop-dark"
+      let region = if story.surface == "agent-harbor-initiative-tabs": "bar-overflow"
+                   else: "strip-overflow"
+      let web = record{id}{"regions"}{region}
+      if web.isNil: continue
+      gpui_reset_tree()
+      let m = r.mountAgentHarborStoryGpui(story.surface, story.fixture, 1440, 900, dmDark)
+      let chip = m.view.first("overflow")
+      if chip.isNil:
+        problems.add id & ": GPUI draws no +N chip; the web's is " & $web["w"].getFloat & "px"
+        m.dispose()
+        continue
+      inc compared
+      let severity = parseEnum[HiddenSeverity](chip.attr("overflow-severity"))
+      let h = HiddenSummary(hidden: parseInt(chip.attr("overflow")), severity: severity)
+      let w = overflowChipExactWidth(h)
+      if abs(w - web["w"].getFloat) > 2.0:
+        problems.add id & ": the +N chip is " & formatFloat(w, ffDecimal, 1) &
+                     "px wide in GPUI, " & formatFloat(web["w"].getFloat, ffDecimal, 1) &
+                     "px on the web"
+      let want = if severity == hsNone: "chevron" else: "mark"
+      let glyph = chip.first("chevron")
+      if glyph.isNil or glyph.attr("chevron") != want:
+        problems.add id & ": the +N chip draws " &
+                     (if glyph.isNil: "no chevron" else: "a " & glyph.attr("chevron") & " chevron") &
+                     ", the web's a " & want & " chevron"
+      m.dispose()
+    for p in problems: echo "  CHIP ", p
+    ck compared >= 4
+    ck problems.len == 0
+
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 85
+    check countedAssertions == 87
