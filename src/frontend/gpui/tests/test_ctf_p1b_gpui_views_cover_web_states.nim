@@ -64,6 +64,7 @@ from ../../viewmodel/views/agent_harbor_palette import timelineInk
 import ../../viewmodel/agent_harbor_activity_cards
 import ../../viewmodel/viewmodels/agent_activity_feed
 import nim_agents/agent_harbor/fleet_records
+from nim_agents_isonim_viewmodels/agent_harbor/tab_layout import nil
 import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, data_source, fixture_source]
 from ../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
@@ -1509,6 +1510,27 @@ suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
     if offenders.len > 0: echo "  web imports:\n    " & offenders.join("\n    ")
     ck offenders.len == 0
 
+suite "CTF-P1b: the initiative bar's tabs are the shared tab gap apart":
+  # The web's initiative tabs are session tabs (`.session-tab`), so they sit
+  # the tab's own margin apart (`CONTROL_GAP`, 6px), the gap the shared
+  # tab fit counts (`tab_layout.TabGapPx`). GPUI's bar lays its tabs out in
+  # a flex line whose `gap` is that space; a gap of its own would place
+  # every tab after the first off the web's.
+  test "the GPUI bar's line spaces its tabs by the shared tab_layout.TabGapPx":
+    for fixture in ["overflow-40", "next"]:
+      gpui_reset_tree()
+      let m = r.mountAgentHarborStoryGpui("agent-harbor-initiative-tabs", fixture,
+                                          1440, 900, dmDark)
+      let tabs = m.view.all("bar-tab")
+      ck tabs.len >= 2
+      let line = parseJson(r.renderPlanJson(r.parentNode(tabs[0])))
+      let gap = line{"styles"}{"gap"}.getStr
+      if gap != $tab_layout.TabGapPx & "px":
+        echo "  the initiative bar's tabs (", fixture, ") are ", gap,
+             " apart; the shared tab gap is ", tab_layout.TabGapPx, "px"
+      ck gap == $tab_layout.TabGapPx & "px"
+      m.dispose()
+
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 81
+    check countedAssertions == 85

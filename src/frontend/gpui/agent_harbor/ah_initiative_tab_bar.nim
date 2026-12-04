@@ -22,6 +22,7 @@ import std/[math, strutils]
 import ../../../common/pointer_shape
 import isonim/core/[signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/initiative_tabs_vm
+from nim_agents_isonim_viewmodels/agent_harbor/tab_layout import nil
 from ../../viewmodel/views/agent_harbor_words import stateSuffix, HiddenSeverity,
   hiddenRecordings, hiddenBarTabs, chipTitle
 
@@ -45,7 +46,9 @@ const
   RecordingButtonGapPx* = 2
   PopupWidthPx = 384          ## `.ah-initiative-popup`: 24rem, at most 80vw
   ElsewhereMenuPx = 608       ## `.ah-elsewhere-menu`: 38rem, at most 100vw - 1rem
-  BarGapPx = 4
+  BarRowGapPx = 4             ## a stacked bar's row gap (`.ah-bar-stacked`,
+                              ## `row-gap: 0.25rem`): what an empty second line
+                              ## keeps. Between two tabs is `TabGapPx` (below).
   BarChipGapPx = 8            ## the bar's `+N` chip: 6px margin, "+" 2px more
   AddMarginPx = 2             ## "+" (`.ah-initiative-tab-bar .session-tab-add`):
                               ## margin-left 0.125rem, after a tab as after the chip
@@ -194,8 +197,8 @@ proc barTabPlaces*(vm: InitiativeTabStripVM; tabs: seq[StripTab]; visible: seq[i
     bases.add initiativeTabContent(vm, tabs[i])
     lo.add tabMinPx(vm, tabs[i])
     hi.add initiativeTabWidth(vm, tabs[i], widthPx - 8)
-  let exact = fitExactWidths(bases, lo, hi, budgetPx, float(BarGapPx))
-  for k, place in snapRow(exact, BarGapPx):
+  let exact = fitExactWidths(bases, lo, hi, budgetPx, float(tab_layout.TabGapPx))
+  for k, place in snapRow(exact, tab_layout.TabGapPx):
     result.add (x: place.x, w: place.w, lostPx: exact[k] - float(place.w))
 
 const RingMarginPx* = 4
@@ -694,8 +697,11 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
   r.tag(host, "stacked", $vm.stacked)
   # The tabs start at the bar's left edge, as `.session-tab-bar` does; the
   # bar ends 8px short of the window.
+  # Between two tabs, and after the last before the chip or "+", the
+  # session tab's own margin (`.session-tab` `margin-right: CONTROL_GAP`,
+  # 6px): the gap the shared tab fit counts (`tab_layout.TabGapPx`).
   let line = r.box(pairs = [("height", $StripLinePx & "px"), ("items", "center"),
-                            ("gap", $BarGapPx & "px"), ("padding-right", "8px")])
+                            ("gap", $tab_layout.TabGapPx & "px"), ("padding-right", "8px")])
   let controls = r.box(pairs = [("gap", $ControlsGapPx & "px"), ("items", "center"),
                                 ("flex-shrink", "0")])
   r.tag(controls, "controls", "bar controls")
@@ -743,7 +749,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     # or failed (`hidden`): counted as always marked it was 12px wider than
     # drawn, and the tabs shrank that much more than the web's.
     let hidden = hiddenBarTabs(tabs, overflow)
-    var controlsPx = float(26 + AddMarginPx + BarGapPx)
+    var controlsPx = float(26 + AddMarginPx + tab_layout.TabGapPx)
     if overflow.len > 0:
       controlsPx += overflowChipExactWidth(hidden) + float(BarChipGapPx - AddMarginPx)
     if not vm.stacked:
@@ -760,14 +766,14 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
       if tabs[i].kind == stkInitiative and vm.popupId.val == tabs[i].id:
         popupLeft = places[k].x
       r.appendChild(line, r.drawBarTab(p, vm, tabs[i], places[k].w, places[k].lostPx))
-      x = places[k].x + places[k].w + BarGapPx
+      x = places[k].x + places[k].w + tab_layout.TabGapPx
     if overflow.len > 0:
       let target = vm
       # 8px from "+"; filled only while its menu is open.
       let chip = r.drawOverflowChip(p, hidden, proc() =
         target.overflowOpen.val = not target.overflowOpen.val, open = vm.overflowOpen.val)
       # The chip's margin and the gap, with "+"'s own margin after them.
-      r.setStyle(chip, "margin-right", $(BarChipGapPx - BarGapPx - AddMarginPx) & "px")
+      r.setStyle(chip, "margin-right", $(BarChipGapPx - tab_layout.TabGapPx - AddMarginPx) & "px")
       r.tag(chip, "bar-overflow", $overflow.len)
       r.appendChild(line, chip)
       chipRight = x + overflowChipWidth(hidden)
@@ -798,7 +804,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     # web's empty `.ah-bar-controls` is 0px high after the bar's 4px row
     # gap: the line is that gap alone, not 30px of empty bar.
     let empty = vm.state.val in {asIdle, asLoading}
-    let second = r.box(pairs = [("height", $(if empty: BarGapPx else: StripLinePx) & "px"),
+    let second = r.box(pairs = [("height", $(if empty: BarRowGapPx else: StripLinePx) & "px"),
                                 ("items", "center"), ("padding-right", "8px")])
     # And the caption keeps 6px under the bar (`.ah-tab-caption`'s
     # `padding-bottom: 0.375rem`); a 30px line already holds its tab or
@@ -811,7 +817,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     # The controls at the bar's end (`margin-left: auto`): right after "+"
     # when the tabs fill the bar.
     r.appendChild(line, r.box(pairs = [("flex-grow", "1")]))
-    r.setStyle(controls, "margin-left", "-" & $(2 * BarGapPx) & "px")
+    r.setStyle(controls, "margin-left", "-" & $(2 * tab_layout.TabGapPx) & "px")
     r.appendChild(line, controls)
     r.appendChild(host, line)
   # A menu or the popup hangs 6px below the line it drops from.
