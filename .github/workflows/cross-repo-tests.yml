@@ -112,9 +112,9 @@ jobs:
         # the former Checkout-manifests / Resolve-lock / per-sibling
         # clone-repo machinery. The rr_backend_ref workflow_dispatch input
         # overrides codetracer-native-backend's ref. Empty means the commit
-        # flake.lock and repro.lock lock, not `dev`: native-backend is an
-        # `/agents` input in flake.nix, so `dev` is a tree the Nix lane does
-        # not build. Refresh it with the lock.
+        # flake.lock locks, not `dev`: native-backend is private, so the
+        # public repro.lock cannot carry it, and `dev` is a tree the Nix lane
+        # does not build. Refresh it with flake.lock.
         # The native-backend submodule unfold below is still bespoke
         # because the path:-flake-input visibility fix is specific to this
         # repo's flake.
@@ -128,15 +128,12 @@ jobs:
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             codetracer-native-backend=${{ github.event.inputs.rr_backend_ref || '51387678cfdb28dda236fbb1b941c2b088cc73f8' }}
-            # codetracer-trace-format{,-nim} BY COMMIT, not `=dev`: the two halves of
-            # the FFI pair are `/agents` inputs in flake.nix, and trace-format's `dev`
-            # tip (051a298, 2026-09-30) predates the FileTable / PathTableKind API that
-            # src/db-backend's ctfs_trace_reader has called since 2026-10-03, so a
-            # sibling cloned at `dev` fails to compile. Full account and the refresh
-            # rule: .github/actions/setup-db-backend-siblings/action.yml.
-            codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
-            codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
-            codetracer-native-recorder=d53a6c7c0e3b9fc8d9c3dde73738b6c6fec1eedd
+            # A bare name takes the revision this commit's repro.lock pins. Only a
+            # sibling the public lock cannot carry is named by commit, at its home's
+            # revision (setup-db-backend-siblings/action.yml explains both).
+            codetracer-trace-format
+            codetracer-trace-format-nim
+            codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
 
       - name: Unfold native-backend submodules into parent index
         # codetracer-native-backend's flake.nix has
@@ -420,10 +417,11 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
-      # The recorder siblings, cloned with `clone-repo` rather than added to the
-      # `extra-siblings` block above: those entries are `=dev` branch tips, and
-      # ci/test/sibling-provisioning-test.sh's branch-tip ceiling is lowered,
-      # never raised. Same shape `test-non-gui` uses for the js recorder.
+      # The recorder siblings, cloned with `clone-repo` after the late token
+      # above. Each is cloned at its `dev` branch tip, NOT at a lock revision:
+      # moving one into a `siblings:` block (a bare name there takes the
+      # revision repro.lock or the test lock pins) is what would pin it.
+      # Same shape `test-non-gui` uses for the js recorder.
       - name: Clone codetracer-cairo-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:

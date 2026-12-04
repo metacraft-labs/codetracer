@@ -37,11 +37,11 @@ on:
   workflow_dispatch:
     inputs:
       beam_recorder_ref:
-        description: 'codetracer-beam-recorder ref (default: dev)'
+        description: 'codetracer-beam-recorder ref (default: the revision repro.lock pins)'
         required: false
         default: ''
       trace_format_ref:
-        description: 'codetracer-trace-format ref (default: dev)'
+        description: 'codetracer-trace-format ref (default: the revision repro.lock pins)'
         required: false
         default: ''
 
@@ -96,10 +96,10 @@ jobs:
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
         # clones the cross-repo siblings adjacent to this checkout at the
-        # pinned `dev` refs, replacing the former
+        # revisions this commit's repro.lock pins, replacing the former
         # Checkout-manifests / Resolve-lock / Resolve-refs / clone-repo
         # machinery. The beam_recorder_ref / trace_format_ref
-        # workflow_dispatch inputs override the refs (empty => `dev`).
+        # workflow_dispatch inputs override the refs (empty => repro.lock).
         # codetracer-trace-format is also cloned as a sibling here so
         # its pinned SHA is available for the in-repo
         # libs/codetracer-trace-format swap below (the beam recorder reads
@@ -129,26 +129,26 @@ jobs:
           # path-dep from codetracer-shell-recorders (run 31719867246, job
           # 94513828226, step "Build shell trace writer").
           #
-          # Pinned `=dev` rather than reusing `trace_format_ref`: that input names
-          # a ref in the *Rust* repo and must not be applied to a different
+          # The -nim half does not reuse `trace_format_ref`: that input names a
+          # ref in the *Rust* repo and must not be applied to a different
           # repository. A dispatch overriding trace_format_ref therefore still
           # moves only one half of the pair -- a pre-existing gap in this
           # workflow's dispatch interface, recorded rather than silently widened.
+          #
+          # An empty dispatch input (every push and pull request) leaves
+          # `name=`, which clone-siblings resolves exactly like a bare `name`:
+          # from this commit's repro.lock, the single source of sibling
+          # revisions (ci/test/sibling-provisioning-test.sh rejects any other
+          # fallback for a sibling the lock pins).
           siblings: |
-            codetracer-beam-recorder=${{ github.event.inputs.beam_recorder_ref || 'dev' }}
-            codetracer-trace-format=${{ github.event.inputs.trace_format_ref || 'dev' }}
-            # codetracer-trace-format{,-nim} BY COMMIT, not `=dev`: the two halves of
-            # the FFI pair are `/agents` inputs in flake.nix, and trace-format's `dev`
-            # tip (051a298, 2026-09-30) predates the FileTable / PathTableKind API that
-            # src/db-backend's ctfs_trace_reader has called since 2026-10-03, so a
-            # sibling cloned at `dev` fails to compile. Full account and the refresh
-            # rule: .github/actions/setup-db-backend-siblings/action.yml.
-            codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
+            codetracer-beam-recorder=${{ github.event.inputs.beam_recorder_ref || '' }}
+            codetracer-trace-format=${{ github.event.inputs.trace_format_ref || '' }}
+            codetracer-trace-format-nim
 
       - name: Swap libs/codetracer-trace-format for the pinned sibling clone
         # The beam recorder's trace shim reuses the shared CTFS writer at
         # the in-repo path libs/codetracer-trace-format. setup-dev-env
-        # cloned codetracer-trace-format at the pinned `dev` (or
+        # cloned codetracer-trace-format at the repro.lock (or
         # dispatch-overridden) revision adjacent to this checkout; mirror
         # it into libs/ so the recorder build picks up the pinned source
         # instead of the submodule-pinned copy.

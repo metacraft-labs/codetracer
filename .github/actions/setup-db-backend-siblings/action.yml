@@ -2,8 +2,9 @@ name: Setup db-backend siblings
 description: >
   Clone the sibling repositories required by ``src/db-backend``'s path
   dependencies (codetracer-trace-format, codetracer-trace-format-nim,
-  codetracer-native-recorder), each at the revision pinned by the
-  repo-workspaces workspace lock. This is a thin wrapper over the shared
+  codetracer-native-recorder): the first two at the revision this commit's
+  repro.lock pins, the private recorder at the revision flake.lock locks.
+  This is a thin wrapper over the shared
   ``setup-dev-env`` action: it clones the three siblings adjacent to the
   host checkout (``../<name>``) and installs the ``dev-exec`` wrapper.
 
@@ -91,14 +92,7 @@ runs:
   using: composite
   steps:
     - name: Setup dev env (clone db-backend siblings + materialise the dev env)
-      # setup-dev-env clones each sibling to ../<name> at the ref named
-      # below. The refs are explicit because a bare entry resolves through a
-      # per-commit workspace lock in the shared manifests repo, which has
-      # published nothing since 2026-08-02 -- see the note at the top of
-      # .github/workflows/codetracer.yml. All three are named by commit
-      # rather than by branch, for the reason set out below. This
-      # composite is used by six jobs, and every one of them died in this
-      # step until the refs were pinned.
+      # setup-dev-env clones each sibling to ../<name>.
       # codetracer-native-recorder /
       # codetracer-trace-format / codetracer-trace-format-nim have no
       # .gitmodules; the recursive-submodule update is best-effort and a
@@ -106,50 +100,34 @@ runs:
       # here is left to the calling jobs (only the db-backend build.rs path
       # needs it, and those jobs already perform it).
       #
-      # THE TWO TRACE-FORMAT HALVES ARE NAMED BY COMMIT, NOT BY `dev`, AND
-      # THAT IS THE WHOLE POINT. They used to say `=dev`, while `flake.nix`
-      # declares the same two inputs at `/agents` and `flake.lock` /
-      # `repro.lock` record the commit each resolves to. One pin spelled in
-      # two places with nothing keeping the two spellings equal -- and they
-      # stopped being equal on 2026-10-02, when
-      # `codetracer-trace-format@agents` be682b8 ("feat(ctfs): the
-      # conventional column table is written as line_count 0") and ac2d1fa
-      # ("feat(nim-adapter): a path's table kind is explicit through the Nim
-      # reader") added `column_aware::FileTable`,
-      # `GlobalPositionDecoder::from_file_tables`, the `FileTable` re-export
-      # in `global_position_decoder`, `PathTableKind` and
-      # `NimTraceReaderHandle::path_table_kind`. Neither commit is on
-      # trace-format's `dev`, whose tip is still 051a298 (2026-09-30).
-      #
-      # `src/db-backend/src/ctfs_trace_reader` started calling all five the
-      # next day (fde50d689, "fix(db-backend): read line_count 0 as the
-      # conventional column table"), so from 2026-10-03 every job that
-      # cloned the sibling at `dev` and ran cargo against src/db-backend
-      # failed to compile with seven errors -- three E0432, one E0433 and
-      # three E0599. rustc said so precisely, pointing at the sibling
-      # checkout's own `global_position_decoder.rs:197` and offering
-      # `from_line_lengths`, which is what that line holds on `dev`.
-      #
-      # TO REFRESH: `bash scripts/sibling-pins.sh` prints these lines. Its
-      # output is read out of this commit's `flake.lock`; `repro.lock` pins the
-      # two trace-format halves at the same revisions
+      # WHERE THE REVISIONS COME FROM: ONE SOURCE, THIS COMMIT'S repro.lock.
+      # A bare entry makes `clone-siblings` (lock-store `committed`, its
+      # default) clone the revision the triggering commit's own committed
+      # repro.lock pins. That is the revision the reprobuild lane builds, and
+      # flake.lock locks the same one for the Nix lane
       # (ci/test/sibling-provisioning-test.sh fails when the two locks
-      # disagree), so the sibling checkout and the Nix lane compile the same
-      # revision by construction. `ci/test/sibling-provisioning-test.sh`
-      # fails when a spelling here drifts from `flake.lock`.
+      # disagree), so a lock refresh moves every lane at once and there is
+      # nothing in a workflow to refresh by hand.
       #
-      # CODETRACER-NATIVE-RECORDER IS NAMED BY COMMIT FOR THE SAME REASON.
+      # The trace-format halves used to be spelled `=dev` and then by commit,
+      # and both spellings drifted from the locks: `dev` lacked the
+      # FileTable / PathTableKind API src/db-backend's ctfs_trace_reader has
+      # called since 2026-10-03, and the hand-copied commits trailed the lock
+      # by weeks. ci/test/sibling-provisioning-test.sh now fails on any
+      # explicit revision for a sibling repro.lock pins.
+      #
+      # CODETRACER-NATIVE-RECORDER IS THE EXCEPTION, NAMED BY COMMIT.
       # It is private, so `flake.lock` is its only lock: `repro.lock` is public
       # and cannot carry it (repro.nim, the paragraph above the develop set's
       # `"isonim-gpui >=0"`; UNLOCKED_SIBLINGS in
       # ci/test/sibling-provisioning-test.sh). A local build clones it at that
-      # revision through scripts/provision-flake-only-siblings.sh. The commit
-      # `flake.lock` locks is not on the recorder's `dev`: `dev` (a18db9bd5,
-      # 2026-10-09) predates `ct-mcr replay-worker --parent-pid`
-      # (codetracer-native-recorder 9c793cacd), which the
-      # codetracer-native-backend these lanes build passes when it starts an
-      # MCR replay worker, so a recorder cloned at `dev` refuses the option
-      # and no MCR replay starts. Refresh it with the lock, as above.
+      # revision through scripts/provision-flake-only-siblings.sh. A branch
+      # will not do: the recorder's `dev` (a18db9bd5, 2026-10-09) predates
+      # `ct-mcr replay-worker --parent-pid` (codetracer-native-recorder
+      # 9c793cacd), which the codetracer-native-backend these lanes build
+      # passes when it starts an MCR replay worker. TO REFRESH: copy the
+      # revision flake.lock locks (`bash scripts/sibling-pins.sh` prints it);
+      # ci/test/sibling-provisioning-test.sh fails while the two differ.
       uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
       with:
         env-flavor: ${{ inputs.env-flavor }}
@@ -162,11 +140,11 @@ runs:
         # `#` comments, so an empty `extra-siblings` contributes nothing and a
         # multi-line one needs no particular indentation.
         #
-        # The two trace-format halves and the native recorder are named by
-        # COMMIT, not by `dev`; the reasons, and the refresh rule, are above
-        # the `uses:` line.
+        # Bare entries take repro.lock's revisions; the private native
+        # recorder is named by commit. The reasons, and the refresh rule, are
+        # above the `uses:` line.
         siblings: |
-          codetracer-trace-format=2f01e602e70f69a04675293f3fa0d5bad9f196a1
-          codetracer-trace-format-nim=3baa6ff303a2aafbe490563e58eb659ba52576e2
-          codetracer-native-recorder=d53a6c7c0e3b9fc8d9c3dde73738b6c6fec1eedd
+          codetracer-trace-format
+          codetracer-trace-format-nim
+          codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
           ${{ inputs.extra-siblings }}
