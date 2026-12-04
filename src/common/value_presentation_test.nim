@@ -37,7 +37,7 @@ template ck(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 250
+const ExpectedAssertions = 333
   ## Written from a run. See the final case.
   ##
   ## Was 179 before 2026-09-07. PLAT-3 extended `PresentationKind` from five
@@ -327,13 +327,53 @@ suite "PLAT-2: the budget is an input, and the presenter returns what fits":
     let field = str("0x00000000000000000000000000000000000000000000000000000000000007d0",
                     "Field")
     ck present(field, tuiRowBudget(80, focused = false)).root.text ==
-       "0x7d0"
+       "2000"
     ck present(field, tuiRowBudget(80, focused = true)).root.text ==
-       "0x7d0 (2000)"
+       "2000 (0x7d0)"
     # And the SAME value at a narrower row is the same rendering, clipped —
-    # not a different one. "0x7d0" is 5 chars so it is never clipped at 20.
+    # not a different one. "2000" is 4 chars so it is never clipped at 20.
     ck present(field, tuiRowBudget(20, focused = false)).root.text ==
-       "0x7d0"
+       "2000"
+    # Non-Field hex literals (e.g. addresses) keep normalised hex as primary.
+    let addrVal = str("0x00000000000000000000000000000000000000000000000000000000000007d0",
+                      "AztecAddress")
+    ck present(addrVal, tuiRowBudget(80, focused = false)).root.text == "0x7d0"
+    ck present(addrVal, tuiRowBudget(80, focused = true)).root.text == "0x7d0 (2000)"
+
+  test "Noir Field formats decimal by default and compact BN254 prime-proximity near p":
+    let zero = str("0x0000000000000000000000000000000000000000000000000000000000000000", "Field")
+    let tenK = str("0x0000000000000000000000000000000000000000000000000000000000002710", "Field")
+    let thirty = str("0x000000000000000000000000000000000000000000000000000000000000001e", "Field")
+    let u64Max = str("0x000000000000000000000000000000000000000000000000ffffffffffffffff", "Field")
+    let pMinus1 = str("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000", "Field")
+    let pMinus250 = str("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffff07", "Field")
+    let pMinusLimit = str("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af001", "Field")
+    let pMinusPast = str("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af000", "Field")
+    let midHash = str("0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809", "Field")
+
+    # Consistent across every surface budget (StatePanel, Flow, Calltrace, Tracepoint, EventLog, TUI)
+    for b in SurfaceBudgets:
+      ck present(zero, b).root.text == "0"
+      ck present(tenK, b).root.text == "10000"
+      ck present(thirty, b).root.text == "30"
+      ck present(u64Max, b).root.text == "18446744073709551615"
+      ck present(pMinus1, b).root.text == "p - 1 (0x3064…0000)"
+      ck present(pMinus250, b).root.text == "p - 250 (0x3064…ff07)"
+
+    # Exact 10^12 proximity threshold and mid-range hash fallback
+    ck present(pMinusLimit, StatePanelBudget).root.text == "p - 1000000000000 (0x3064…f001)"
+    ck present(pMinusPast, StatePanelBudget).root.text ==
+       "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af000"
+    ck present(midHash, StatePanelBudget).root.text ==
+       "0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
+
+    # Full 64-digit hex in hover tooltip and annotated budget
+    ck valueTooltip(tenK) == "10000 (0x2710)"
+    ck valueTooltip(pMinus250) ==
+       "p - 250 (0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffff07)"
+    ck present(pMinus250, tuiRowBudget(100, focused = true)).root.text ==
+       "p - 250 (0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffff07)"
+    ck valueTooltip(i("42")) == ""
 
 suite "PLAT-2: presentation is pure":
 
@@ -546,6 +586,117 @@ suite "PLAT-2: the wire ordinals are the engine's":
     let p = present(toPValue(node), TracepointBudget)
     ck p.root.text == "7"
     ck p.attribution.presenter == "builtin.opaque"
+
+suite "Nim AST (NimNode) presentation":
+
+  proc astLeaf(kind: string; payload: PValue = nil): PValue =
+    let inner = if payload.isNil: PValue(kind: pvkNil, typeName: "NimNode") else: payload
+    PValue(
+      kind: pvkVariant,
+      typeName: "NimNode",
+      variantName: kind,
+      members: @[PMember(label: kind, value: inner)],
+    )
+
+  proc astBranch(kind: string; kids: varargs[PValue]): PValue =
+    var seqMembers: seq[PMember] = @[]
+    for i, k in kids:
+      seqMembers.add PMember(label: "[" & $i & "]", value: k)
+    PValue(
+      kind: pvkVariant,
+      typeName: "NimNode",
+      variantName: kind,
+      members: @[PMember(
+        label: kind,
+        value: PValue(kind: pvkSequence, typeName: "NimNode", members: seqMembers),
+      )],
+    )
+
+  test "builtin.nim-ast beats builtin.variant for NimNode and leaves other variants alone":
+    let ident = astLeaf("Ident", PValue(kind: pvkString, typeName: "NimNode", text: "opReset"))
+    let pAst = present(ident, StatePanelBudget)
+    ck pAst.attribution.presenter == "builtin.nim-ast"
+    ck pAst.root.text == "Ident \"opReset\""
+    ck pAst.root.children.len == 0
+
+    let other = PValue(
+      kind: pvkVariant,
+      typeName: "Option[int]",
+      variantName: "Some",
+      members: @[PMember(label: "Some", value: PValue(kind: pvkInt, typeName: "int", text: "7"))],
+    )
+    let pOther = present(other, StatePanelBudget)
+    ck pOther.attribution.presenter == "builtin.variant"
+
+  test "leaf and branch summaries match Nim AST conventions":
+    ck present(astLeaf("Empty"), TracepointBudget).root.text == "Empty"
+    ck present(astLeaf("Ident", PValue(kind: pvkString, typeName: "NimNode", text: "opDelta")),
+               TracepointBudget).root.text == "Ident \"opDelta\""
+    ck present(astLeaf("UInt8Lit", PValue(kind: pvkInt, typeName: "NimNode", text: "17")),
+               TracepointBudget).root.text == "UInt8Lit 17"
+    ck present(astLeaf("StrLit", PValue(kind: pvkString, typeName: "NimNode", text: "hi")),
+               TracepointBudget).root.text == "StrLit \"hi\""
+    ck present(astLeaf("CharLit", PValue(kind: pvkChar, typeName: "NimNode", text: "x")),
+               TracepointBudget).root.text == "CharLit 'x'"
+    ck present(astBranch("StmtList"), TracepointBudget).root.text == "StmtList (0 children)"
+    ck present(astBranch("ConstSection", astLeaf("Empty")), TracepointBudget).root.text ==
+       "ConstSection (1 child)"
+    ck present(astBranch("ArgList", astLeaf("Empty"), astLeaf("Empty"), astLeaf("Empty")),
+               TracepointBudget).root.text == "ArgList (3 children)"
+
+  test "tree budget expands direct AST children without sequence wrapper":
+    let constDef = astBranch("ConstDef",
+      astBranch("Postfix",
+        astLeaf("Ident", PValue(kind: pvkString, typeName: "NimNode", text: "*")),
+        astLeaf("Ident", PValue(kind: pvkString, typeName: "NimNode", text: "opReset")),
+      ),
+      astLeaf("Empty"),
+      astLeaf("UInt8Lit", PValue(kind: pvkInt, typeName: "NimNode", text: "17")),
+    )
+    let stmtList = astBranch("StmtList", astBranch("ConstSection", constDef))
+    let p = present(stmtList, StatePanelBudget)
+    ck p.root.text == "StmtList (1 child)"
+    ck p.root.children.len == 1
+    ck p.root.children[0].label == "[0]"
+    ck p.root.children[0].text == "ConstSection (1 child)"
+    ck p.root.children[0].children.len == 1
+    let cdNode = p.root.children[0].children[0]
+    ck cdNode.text == "ConstDef (3 children)"
+    ck cdNode.children.len == 3
+    ck cdNode.children[0].text == "Postfix (2 children)"
+    ck cdNode.children[1].text == "Empty"
+    ck cdNode.children[2].text == "UInt8Lit 17"
+
+  test "nimAstTreeRepr formats indented tree and caps huge ASTs cleanly":
+    let constDef = astBranch("ConstDef",
+      astBranch("Postfix",
+        astLeaf("Ident", PValue(kind: pvkString, typeName: "NimNode", text: "*")),
+        astLeaf("Ident", PValue(kind: pvkString, typeName: "NimNode", text: "opReset")),
+      ),
+      astLeaf("Empty"),
+      astLeaf("UInt8Lit", PValue(kind: pvkInt, typeName: "NimNode", text: "17")),
+    )
+    let tree = astBranch("StmtList", astBranch("ConstSection", constDef))
+    let expected =
+      "StmtList\n" &
+      "  ConstSection\n" &
+      "    ConstDef\n" &
+      "      Postfix\n" &
+      "        Ident \"*\"\n" &
+      "        Ident \"opReset\"\n" &
+      "      Empty\n" &
+      "      UInt8Lit 17"
+    ck nimAstTreeRepr(tree) == expected
+
+    # Cap large ASTs cleanly with `... (+N more nodes)` footer.
+    var many: seq[PValue] = @[]
+    for i in 0 ..< 80:
+      many.add astLeaf("IntLit", PValue(kind: pvkInt, typeName: "NimNode", text: $i))
+    let big = astBranch("Bracket", many)
+    let capped = nimAstTreeRepr(big, maxNodes = 10)
+    ck capped.startsWith("Bracket\n  IntLit 0\n")
+    ck capped.contains("... (+71 more nodes)")
+    ck capped.splitLines().len == 11
 
 suite "PLAT-2: the suite measured itself":
 

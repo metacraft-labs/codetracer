@@ -44,7 +44,7 @@
 import std/[algorithm, json, options, strutils, tables]
 import ./action_sink
 
-import isonim/core/[signals, computation, owner, async_compat]
+import isonim/core/[signals, computation, owner, async_compat, batch]
 import isonim/viewmodel
 
 import ../backend/backend_service
@@ -557,15 +557,49 @@ var flowValuePresentations*: int
   ## window on the renderer's thread before the editor could mount (560 ms of
   ## the second pass alone on a loaded host, for a Noir loop's window).
 
-proc presentFlowValue(value: JsonNode): tuple[text: string; truncated: bool] =
+const
+  FlowWriteEventKinds = {1, 14}
+    ## `EventLogKind.Write` (1) and `EventLogKind.WriteStderr` (14): output
+    ## events that should never render as empty `"" <stdout>` inline chips.
+
+func sanitizeInlineFlowText*(s: string): string =
+  ## Collapse embedded newlines for single-line inline Flow chips while
+  ## trimming surrounding line breaks.
+  result = s.strip(chars = {'\r', '\n'})
+  result = result.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+
+func isSyntheticFlowExpression*(name: string; value: JsonNode): bool =
+  ## Filter out Noir compiler-desugared `FmtStr` fragments and raw string
+  ## literal tokens that are not real user variables.
+  let trimmed = name.strip()
+  if trimmed.len == 0:
+    return true
+  if (trimmed.startsWith("\"") and trimmed.endsWith("\"")) or
+      trimmed.startsWith("f\"") or '\n' in name or '\r' in name:
+    return true
+  if not value.isNil and value.kind == JObject:
+    let typ = value{"typ"}
+    if not typ.isNil and typ.kind == JObject:
+      let langType = typ{"langType"}.getStr("")
+      if langType.startsWith("FmtStr") or langType.startsWith("fmtstr"):
+        return true
+  false
+
+proc presentFlowValue(value: JsonNode):
+    tuple[text: string; truncated: bool; tooltip: string] =
   ## One recorded value at the flow surface's budget: PLAT-2's pipeline, so it
   ## reads as every other surface reads it.
   inc flowValuePresentations
-  let presented = present(json_adapter.toPValue(value), FlowBudget)
-  (presented.root.text, presented.truncated)
+  let pv = json_adapter.toPValue(value)
+  let presented = present(pv, FlowBudget)
+  (sanitizeInlineFlowText(presented.root.text), presented.truncated, valueTooltip(pv))
 
-const FlowReturnExpression = "return"
-  ## The pseudo-expression a step records its return value under.
+const
+  FlowReturnExpression = "return"
+    ## The pseudo-expression a step records its return value under.
+  NoneValueKind = 30
+    ## `TypeKind.None` (`common_types`): void / no-return sentinel emitted by
+    ## the flow preloader on boundary steps (`flow_preloader.rs::add_return_value`).
 
 proc flowValueOf(name: string; value: JsonNode): FlowValueText =
   ## One recorded value: PLAT-2's text at the flow budget, whether it was cut,
@@ -573,13 +607,23 @@ proc flowValueOf(name: string; value: JsonNode): FlowValueText =
   result = FlowValueText(expression: name)
   if value.isNil or value.kind == JNull:
     return
-  (result.text, result.truncated) = presentFlowValue(value)
+  (result.text, result.truncated, result.tooltip) = presentFlowValue(value)
   result.value = value
+
+proc flowReturnValueOf(value: JsonNode): FlowValueText =
+  ## A step's recorded return value. A `TypeKind.None` (`kind == 30`) sentinel
+  ## means no return value was recorded — never present it as `return nil`
+  ## (matches `flowWindowReturnsOf` and `replay_data_store.callReturnTextOf`).
+  if value.isNil or value.kind != JObject or
+     value{"kind"}.getInt(-1) == NoneValueKind:
+    return FlowValueText(expression: FlowReturnExpression)
+  flowValueOf(FlowReturnExpression, value)
 
 proc flowValueList(node: JsonNode): seq[FlowValueText] =
   if node.isNil or node.kind != JObject: return
   for name, value in node:
     if name == FlowReturnExpression: continue
+    if isSyntheticFlowExpression(name, value): continue
     result.add flowValueOf(name, value)
 
 proc flowLayoutLoopOf(node, passes: JsonNode): FlowLayoutLoop =
@@ -617,8 +661,15 @@ proc flowEventsOf(node: JsonNode): seq[FlowLayoutEvent] =
   if node.isNil or node.kind != JArray: return
   for ev in node:
     if ev.kind != JObject: continue
-    result.add FlowLayoutEvent(kind: jsonInt(ev{"kind"}, -1),
-                               text: ev{"text"}.getStr(""),
+    let kind = jsonInt(ev{"kind"}, -1)
+    let rawText = ev{"text"}.getStr("")
+    let cleaned = sanitizeInlineFlowText(rawText)
+    # Never emit an empty `"" <stdout>` / `"" <stderr>` inline chip for
+    # blank or newline-only write records.
+    if kind in FlowWriteEventKinds and cleaned.strip().len == 0:
+      continue
+    result.add FlowLayoutEvent(kind: kind,
+                               text: cleaned,
                                metadata: ev{"metadata"}.getStr(""))
 
 proc flowBranchTableOf(node: JsonNode): FlowBranchTable =
@@ -703,6 +754,19 @@ proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
         if e.kind == JString: order.add e.getStr
     let before = st{"beforeValues"}
     let after = st{"afterValues"}
+    let beforeRet = flowReturnValueOf(
+      if before.isNil or before.kind != JObject: nil
+      else: before{FlowReturnExpression})
+    let afterRet = flowReturnValueOf(
+      if after.isNil or after.kind != JObject: nil
+      else: after{FlowReturnExpression})
+    if beforeRet.value.isNil and afterRet.value.isNil and
+       FlowReturnExpression in order:
+      var filteredOrder: seq[string] = @[]
+      for expr in order:
+        if expr != FlowReturnExpression:
+          filteredOrder.add expr
+      order = filteredOrder
     result.steps.add FlowLayoutStep(
       stepCount: jsonInt(st{"stepCount"}, 0),
       line: jsonInt(st{"position"}, 0),
@@ -712,12 +776,8 @@ proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
       exprOrder: order,
       beforeValues: flowValueList(before),
       afterValues: flowValueList(after),
-      beforeReturn: flowValueOf(FlowReturnExpression,
-        if before.isNil or before.kind != JObject: nil
-        else: before{FlowReturnExpression}),
-      afterReturn: flowValueOf(FlowReturnExpression,
-        if after.isNil or after.kind != JObject: nil
-        else: after{FlowReturnExpression}),
+      beforeReturn: beforeRet,
+      afterReturn: afterRet,
       events: flowEventsOf(st{"events"}),
       originSummaries: st{"originSummaries"})
 
@@ -778,7 +838,6 @@ proc flowWindowReturnsOf*(view: JsonNode): seq[FlowWindowReturn] =
   if view.isNil or view.kind != JObject: return
   let stepNodes = view{"steps"}
   if stepNodes.isNil or stepNodes.kind != JArray: return
-  const NoneValueKind = 30   # `TypeKind.None` (`common_types`)
   for st in stepNodes:
     if st.isNil or st.kind != JObject: continue
     var text = ""
@@ -1190,3 +1249,22 @@ proc createFlowVM*(store: ReplayDataStore): FlowVM =
     # window whichever request it answers.
 
     vm
+
+proc clearFlowWindow*(vm: FlowVM) =
+  ## Reset the current flow window (e.g. across a `Ctrl+R` re-record) so
+  ## editor watchers cannot re-adopt the previous recording's flow overlay.
+  if vm.isNil:
+    return
+  batch(proc() =
+    vm.layoutWindow.val = FlowLayoutWindow(tabSize: 4)
+    vm.layoutWindows.val = @[]
+    vm.windowReturns.val = @[]
+    vm.loops.val = @[]
+    vm.focusedLoop.val = -1
+    vm.steps.val = @[]
+    vm.events.val = @[]
+    vm.windowPath.val = ""
+    vm.windowFunction.val = ""
+    vm.styledLines.val = @[]
+    vm.iterationCount.val = 0
+    vm.loadingState.val = lsIdle)

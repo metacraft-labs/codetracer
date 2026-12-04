@@ -2,6 +2,7 @@ import
   std/[jsffi, jsconsole, strutils],
   lib/[ jslib, electron_lib ],
   index/[ args, ipc_utils, electron_vars, server_config, config, window ],
+  index/ipc_subsystems/ui_mcp_bridge,
   ../common/ct_home
 
 when defined(server):
@@ -123,27 +124,36 @@ when not defined(server):
           console.log cstring"index: second-instance argv did not contain an edit command or trace ID"
 
   electron_vars.app.on("window-all-closed") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   electron_vars.app.on("before-quit") do ():
+    stopUiMcpBridge()
     stopBackendManager()
+
+  electron_vars.app.on("will-quit") do ():
+    stopUiMcpBridge()
 
   # Ensure signal-driven exits also terminate the session-manager.
   nodeProcess.on(cstring"SIGINT") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   nodeProcess.on(cstring"SIGTERM") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   nodeProcess.on(cstring"SIGHUP") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   # As a last resort, cleanup on process exit as well.
   nodeProcess.on(cstring"exit") do (code: int):
+    stopUiMcpBridge()
     stopBackendManager()
 
   electron_vars.app.on("ready") do ():

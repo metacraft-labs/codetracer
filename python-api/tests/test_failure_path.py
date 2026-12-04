@@ -20,6 +20,8 @@ from codetracer.failure_path import (
     FailurePath,
     Hop,
     failure_locations,
+    program_failure_location,
+    symptom_description,
     fit_to_budget,
     identifiers,
     is_condition,
@@ -63,6 +65,13 @@ def test_failure_locations_are_innermost_first_per_language():
     assert first_recorded[:2] == ("/w/main.nim", 27)
     assert failure_locations(C_ASSERT)[0] == ("/w/main.c", 25, "mean")
     assert failure_locations("nothing here") == []
+
+
+def test_a_nim_error_line_on_its_own_names_its_line():
+    # A native (rr) recording logs each line Nim writes as its own event, so
+    # the failure's write is the error line alone, without the traceback.
+    message = "Error: unhandled exception: main.nim(25, 3) `n > 0` mean of an empty group [AssertionDefect]"
+    assert failure_locations(message) == [("main.nim", 25, "")]
 
 
 def test_match_source_by_exact_path_and_suffix():
@@ -154,3 +163,28 @@ def test_fit_to_budget_reports_what_it_dropped():
     out = fit_to_budget(fp, 200, "text")
     if len(out.splitlines()) < len(hops) + 2:
         assert "truncated:" in out
+
+
+def test_the_failing_location_is_the_program_s_innermost_frame_before_the_runtime_s():
+    # A native Nim recording lists its program's sources before the
+    # runtime's; the runtime frames that raised come last in the traceback.
+    sources = ["/w/main.nim", "/nix/store/x-nim/lib/system/fatal.nim",
+               "/nix/store/x-nim/lib/std/assertions.nim"]
+    assert program_failure_location(NIM_TRACE, sources) == ("/w/main.nim", 27, "main")
+    assert program_failure_location(PYTHON_TRACEBACK, ["/w/main.py"]) == ("/w/main.py", 29, "mean")
+    assert program_failure_location("nothing here", sources) is None
+
+
+def test_a_traceback_written_with_literal_newlines_is_read_line_by_line():
+    # rr recordings keep a write's newlines as the two characters `\` `n`.
+    escaped = NIM_TRACE.replace("\n", "\\n")
+    assert failure_locations(escaped) == failure_locations(NIM_TRACE)
+
+
+def test_the_symptom_quotes_the_failure_s_last_line_even_with_literal_newlines():
+    # The error line, not the whole traceback with `\\n` left in it.
+    escaped = NIM_TRACE.replace("\n", "\\n")
+    assert symptom_description(escaped, "stderr") == \
+        "Error: unhandled exception: main.nim(27, 3) `diff == 0` [AssertionDefect]"
+    assert symptom_description(NIM_TRACE, "stderr") == symptom_description(escaped, "stderr")
+    assert symptom_description("", "error") == "error"

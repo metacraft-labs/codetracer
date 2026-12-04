@@ -155,6 +155,7 @@ import ./app/pane_names
 import ./app/edit_arm
 import ../view_vocabulary/pane_views   # `sourcePaneView`, for the redraw
 import ../viewmodel/host/keymap_preference
+import ../viewmodel/viewmodels/find_dispatch   # the in-document find's operations, shared with zgui
 import ../viewmodel/keymap/alt_tap
 import ../viewmodel/host/keybindings_file
 import ../viewmodel/host/layout_preferences
@@ -12996,15 +12997,7 @@ proc syncOverlayLayers() =
       discard gRouter.popLayer(gRouter.stack.layers[at].token)
   let palette = not gOmnibar.isNil and gOmnibar.isOpen
   # PLAT-70 Part C: the find widget's layer, owned by the editor it searches.
-  let findAt = block:
-    var at = -1
-    for i, l in gRouter.stack.layers:
-      if l.table == FindTable: at = i
-    at
-  if not gFind.open and findAt >= 0:
-    discard gRouter.popLayer(gRouter.stack.layers[findAt].token)
-  elif gFind.open and findAt < 0:
-    discard gRouter.pushLayer(FindTable, gFind.owner, "FIND")
+  discard gRouter.syncFindLayer(gFind)
   let menuOpen = not gMenu.isNil and gMenu.isOpen
   # A layout gesture in flight pushes its own layer (`Escape` ->
   # `layout.cancel-drag`), as the terminal's does.
@@ -13217,111 +13210,53 @@ proc findTyped(r: GpuiRenderer; text: string) =
   ## Characters typed into the widget's field (§3.3).
   let path = findDocPath()
   if not findDocReady(path): return
-  findRevealed(r, path, gFind.typeText(findDoc(path)[], text))
+  findRevealed(r, path, gFind.typeFind(findDoc(path)[], text).reveal)
 
 proc findFieldOperation(r: GpuiRenderer; operation: string) =
   ## The field's own editing operations (`input.*`), and its `Enter` /
-  ## `Escape` where a base resolves them as the field's.
+  ## `Escape` where a base resolves them as the field's — the shared
+  ## dispatch's (`find_dispatch.runFindField`).
   let path = findDocPath()
   if not findDocReady(path): return
-  template d: untyped = findDoc(path)[]
-  var reveal = FindReveal()
-  case operation
-  of "input.delete-backward": reveal = gFind.deleteBackward(d)
-  of "input.delete-forward": reveal = gFind.deleteForward(d)
-  of "input.move-left": gFind.moveFieldCursor(-1)
-  of "input.move-right": gFind.moveFieldCursor(1)
-  of "input.move-start": gFind.fieldHome()
-  of "input.move-end": gFind.fieldEnd()
-  of "input.paste":
-    let pasted = clipboardText().splitLines()
-    if pasted.len > 0 and pasted[0].len > 0:
-      reveal = gFind.typeText(d, pasted[0])
-  of "input.commit":
-    reveal = gFind.accept(d)
-    gFindBrowsing = isModal(gRouter.base)
-  of "input.cancel":
-    if gRouter.base == bkCua:
-      reveal = gFind.accept(d)
-    else:
-      discard gFind.cancel(d)
-      gFindBrowsing = false
-  else:
+  let o = gFind.runFindField(findDoc(path)[], operation, gRouter.base,
+                             (if operation == "input.paste": clipboardText()
+                              else: ""))
+  if not o.handled:
     traceGesture("`" & operation & "` is not available in the find field")
-  findRevealed(r, path, reveal)
+  applyBrowsing(gFindBrowsing, o.browsing)
+  findRevealed(r, path, o.reveal)
 
 proc runFindOperation(r: GpuiRenderer; operation: string; nowMs: int64) =
-  ## The find session's operations, onto the shared session — over the
-  ## replay editor's document, or the folder window's (OQ-F7).
+  ## The find session's operations, onto the shared session through the
+  ## shared dispatch (`find_dispatch.runFind`) — over the replay editor's
+  ## document, or the folder window's (OQ-F7). This window only scrolls,
+  ## focuses and draws what the outcome asks for.
   let path = findDocPath()
   if not findDocReady(path):
-    traceGesture("find: there is no document in the editor to search")
+    traceGesture("find: " & NoFindDocumentText)
     return
   template d: untyped = findDoc(path)[]
   let owner = if openArm.isNil: "editor:" & path else: "editor:" & openArm.path
   let top = if openArm.isNil: editorTopLine() else: openArm.viewportTop
-  var reveal = FindReveal()
-  case operation
-  of "find.open", "find.open-backward":
-    # §4.1: CUA seeds from the selection or the word at the caret; the
-    # other bases' prompts open empty.
-    gFindBrowsing = false
-    reveal = gFind.openFind(d, gRouter.base, owner,
-                            operation == "find.open-backward",
-                            (if gRouter.base == bkCua: fsSelectionOrWord
-                             else: fsNone),
-                            top, gEditorView.leftCol)
-  of "find.open-symbol-at-caret":
-    reveal = gFind.openSymbolAtCaret(d, gRouter.base, owner, top,
-                                     gEditorView.leftCol)
-  of "find.next", "find.previous":
-    if gFind.open:
-      reveal = gFind.step(d, operation == "find.next")
+  let o = gFind.runFind(d, operation,
+                        FindCall(base: gRouter.base, owner: owner, top: top,
+                                 leftCol: gEditorView.leftCol, nowMs: nowMs))
+  applyBrowsing(gFindBrowsing, o.browsing)
+  if o.message.len > 0: traceGesture("find: " & o.message)
+  if o.restoreOrigin:
+    if openArm.isNil:
+      scrollEditorTo(r, o.originTop)
+      followEditorView()
+      discard gEditorView.scrollBy(o.originLeft - gEditorView.leftCol)
+      gEditorFollow = d.caretFollowOf
     else:
-      let walked = walkClosed(d, gRouter.base, operation == "find.next")
-      reveal = walked.reveal
-      if walked.message.len > 0: traceGesture("find: " & walked.message)
-  of "find.close", "find.accept":
-    if gFind.open:
-      reveal = gFind.accept(d)
-      gFindBrowsing = isModal(gRouter.base)
-  of "find.cancel":
-    gFindBrowsing = false
-    if gFind.open:
-      let (originTop, originLeft) = gFind.cancel(d)
-      if openArm.isNil:
-        scrollEditorTo(r, originTop)
-        followEditorView()
-        discard gEditorView.scrollBy(originLeft - gEditorView.leftCol)
-        gEditorFollow = d.caretFollowOf
-      else:
-        openArm.viewportTop = originTop
-        discard gEditorView.scrollBy(originLeft - gEditorView.leftCol)
-  of "find.toggle-case":
-    if gFind.open: reveal = gFind.toggleCase(d)
-  of "find.toggle-whole-word":
-    if gFind.open: reveal = gFind.toggleWholeWord(d)
-  of "find.toggle-regex":
-    if gFind.open: reveal = gFind.toggleRegex(d)
-  of "find.toggle-in-selection":
-    if gFind.open:
-      let scopedBefore = gFind.hasScope
-      reveal = gFind.toggleInSelection(d)
-      if not scopedBefore and not gFind.hasScope:
-        traceGesture("find: " & NoSelectionScopeText)
-  of "find.yank-word":
-    if gFind.open: reveal = gFind.yankWord(d)
-  of "find.next-selection-match", "find.previous-selection-match":
-    let ran = nextSelectionMatch(d, operation == "find.previous-selection-match",
-                                 nowMs)
-    reveal = ran.reveal
-    if ran.message.len > 0: traceGesture("find: " & ran.message)
-  else: discard
+      openArm.viewportTop = o.originTop
+      discard gEditorView.scrollBy(o.originLeft - gEditorView.leftCol)
   # The editor holds the focus while the widget is open: its field is the
   # focused element's (the scope path's `find-query`).
-  if gFind.open and not editorFocused():
+  if o.open and not editorFocused():
     focusWindowPane(r, $paneEditor)
-  findRevealed(r, path, reveal)
+  findRevealed(r, path, o.reveal)
 
 proc calltraceKey(r: GpuiRenderer; operation: string): bool =
   ## The call trace's routed list operations, using the ViewModel's row

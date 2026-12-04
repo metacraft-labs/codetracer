@@ -49,7 +49,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 75
+const ExpectedAssertions = 82
 
 # ---------------------------------------------------------------------------
 
@@ -369,6 +369,44 @@ suite "Low-level syntax highlighting, blank C rows, and formatted C StopLocation
       @[], PositionalSupport, "src/main.nr", 1, "", listingKind = llkGeneratedOpcodes)
     let cirRows = findAll(panel, "low-level-code-instruction")
     counted findAll(cirRows[0], "ll-tok-tcKeyword").len >= 1
+
+  test "tab_titles_generated_c_editor_projection_and_hex_disassembly_addresses":
+    let vm = createLowLevelCodeVM(newStore())
+    defer: vm.dispose()
+
+    # Generated C: tab title matches generated C filename, editor text joins
+    # formatted rows 1-to-1, and active line maps cleanly to 1-based line.
+    let cText = "#define FX_0 \"/proj/src/framecodec.nim\"\n#line 2 FX_0\nN_LIB_PRIVATE void run(NI n) {\n\tnimln_(2);NI x = 42;\n}\n"
+    let listing = nimCListing(cText, "/proj/src/framecodec.nim")
+    var cInsns: seq[LowLevelInstruction] = @[]
+    for r in listing.rows:
+      cInsns.add LowLevelInstruction(name: r.text, offset: r.index + 1)
+    counted vm.showGeneratedListing(cInsns, listing.anchors, listing.support,
+                                    "/proj/src/framecodec.nim", 2, "",
+                                    listingKind = llkGeneratedC)
+    vm.setGeneratedCMapping("/proj/nimcache/@mframecodec.nim.c",
+                            listing.rawLineByRow, listing.bookkeepingByRow)
+    counted vm.lowLevelTabTitle() == "@mframecodec.nim.c"
+    counted vm.generatedCEditorText().splitLines().len == listing.rows.len
+    let execRow = vm.formattedRowForCLine(4)
+    vm.markStopCLine(4)
+    counted vm.generatedCActiveLine() == execRow + 1
+
+    # Disassembly: tab title names the module being listed and native addresses
+    # render in hex (`0x...`) matching `Originating address: 0x...`.
+    vm.setInstructions(@[
+      LowLevelInstruction(name: "movq", args: "$0x3c, -0x100(%rbp)",
+                          offset: 0x5f6ca0cf3666'i64,
+                          highLevelPath: "/proj/nimcache/@m..@ssrc@sframecodec.nim.c",
+                          highLevelLine: 42)])
+    vm.address.val = 0x5f6ca0cf3660'i64
+    vm.setActiveLine("/proj/src/framecodec.nim", 12)
+    counted vm.lowLevelTabTitle() == "framecodec (asm)"
+    let r = MockRenderer()
+    let panel = renderLowLevelCodePanel[MockRenderer, MockNode](r, vm)
+    let offsets = findAll(panel, "low-level-code-instruction-offset")
+    counted offsets.len == 1
+    counted offsets[0].textContent == "0x5f6ca0cf3666"
 
 suite "NS4 view suite self-check":
 

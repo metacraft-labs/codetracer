@@ -4,14 +4,95 @@ import
   ../../../common/ct_logging,
   ../../../ct/acp/acp,
   ../../../frontend/index/electron_vars,
-  ../served_client
+  ../served_client,
+  ../../viewmodel/agent_ui_mcp_config,
+  ./ui_mcp_bridge
 
 from ../../viewmodel/platform/vcs import noIndexLockGitArgs
 from ../../viewmodel/viewmodels/agent_prompt_context import contextPromptText
 
 proc getEnv(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
-proc parseArgs(env: cstring): seq[cstring] {.importjs: "((val) => val ? val.split(' ').filter(Boolean) : [])(#)".}
 proc normalizePath(p: cstring): cstring {.importjs: "require('path').resolve(#)".}
+proc tryParseJsonStringArray(raw: cstring): JsObject {.importjs: """
+(function(val) {
+  try {
+    var parsed = JSON.parse(val);
+    if (Array.isArray(parsed)) {
+      return parsed.map(function(item) { return String(item); });
+    }
+  } catch (e) {}
+  return null;
+})(#)""".}
+proc safeJsonStringify(obj: JsObject): cstring {.importjs: """
+(function(v) {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch (e) { return ''; }
+})(#)""".}
+
+const
+  AgentCommandEnvVar* = "CODETRACER_AGENT_ACP_COMMAND"
+  AgentArgsEnvVar* = "CODETRACER_AGENT_ACP_ARGS"
+  defaultCmd = cstring"codex-acp"
+  defaultArgs: seq[cstring] = @[]
+
+proc parseAcpArgs*(raw: string): seq[cstring] =
+  ## Parse `CODETRACER_AGENT_ACP_ARGS` from either a JSON string array
+  ## (e.g. `["--scenario", "/path/with spaces/s.yaml", "--disable-follower"]`)
+  ## or shell-style whitespace/quote-delimited arguments matching
+  ## `native_agent_host.nim`.
+  let trimmed = raw.strip()
+  if trimmed.len == 0:
+    return @[]
+  if trimmed[0] == '[':
+    let parsed = tryParseJsonStringArray(cstring(trimmed))
+    if not parsed.isNull and not parsed.isUndefined:
+      let arr = parsed.to(seq[cstring])
+      for item in arr:
+        if item.len > 0:
+          result.add(item)
+      return result
+  var current = ""
+  var inSingle = false
+  var inDouble = false
+  var escaped = false
+  var hasToken = false
+  for ch in trimmed:
+    if escaped:
+      current.add(ch)
+      hasToken = true
+      escaped = false
+    elif ch == '\\' and not inSingle:
+      escaped = true
+      hasToken = true
+    elif ch == '\'' and not inDouble:
+      inSingle = not inSingle
+      hasToken = true
+    elif ch == '"' and not inSingle:
+      inDouble = not inDouble
+      hasToken = true
+    elif ch in {' ', '\t', '\r', '\n'} and not inSingle and not inDouble:
+      if hasToken:
+        result.add(cstring(current))
+        current = ""
+        hasToken = false
+    else:
+      current.add(ch)
+      hasToken = true
+  if hasToken:
+    result.add(cstring(current))
+
+proc resolveAcpLaunchConfig*(envCmd, envArgs: string): tuple[cmd: cstring, args: seq[cstring]] =
+  ## Resolve the ACP command and arguments from `CODETRACER_AGENT_ACP_COMMAND`
+  ## and `CODETRACER_AGENT_ACP_ARGS`, falling back to `codex-acp` and `@[]`.
+  let trimmedCmd = envCmd.strip()
+  let cmd = if trimmedCmd.len > 0: cstring(trimmedCmd) else: defaultCmd
+  let args =
+    if envArgs.strip().len > 0:
+      parseAcpArgs(envArgs)
+    else:
+      defaultArgs
+  (cmd, args)
 
 proc spawnProcess(cmd: cstring, args: seq[cstring]): JsObject {.
   importjs: "require('child_process').spawn(#, #, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })".}
@@ -29,8 +110,8 @@ proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#
 proc jsTypeof(obj: JsObject): cstring {.importjs: "typeof #".}
 
 proc initRequest(): JsObject {.importjs: "({ protocolVersion: __acpSdk.PROTOCOL_VERSION, clientCapabilities: {} })".}
-proc newSessionRequest(): JsObject {.importjs: "({ cwd: process.cwd(), mcpServers: [] })".}
-proc loadSessionRequest(sessionId: cstring): JsObject {.importjs: "({ cwd: process.cwd(), mcpServers: [], sessionId: # })".}
+proc newSessionRequest(mcpServers: JsObject): JsObject {.importjs: "({ cwd: process.cwd(), mcpServers: # || [] })".}
+proc loadSessionRequest(sessionId: cstring, mcpServers: JsObject): JsObject {.importjs: "({ cwd: process.cwd(), sessionId: #, mcpServers: # || [] })".}
 
 proc promptRequest(sessionId: cstring, message: cstring): JsObject {.importjs: "({ sessionId: #, prompt: [{ type: 'text', text: # }] })".}
 
@@ -111,12 +192,6 @@ proc sessionIdFrom(response: JsObject): cstring {.importjs: "((resp) => (resp &&
 proc stopReasonFrom(response: JsObject): cstring {.importjs: "((resp) => (resp && resp.stopReason) || '')(#)".}
 
 proc log(obj: JsObject) {.importjs: "console.log(#)"}
-
-const
-  defaultCmd = cstring"codex-acp"
-  defaultArgs: seq[cstring] = @[]
-  # defaultCmd = cstring"ah"
-  # defaultArgs: seq[cstring] = @[cstring"acp"]
 
 type
   SessionState = object
@@ -261,7 +336,7 @@ let handleReadTextFile = functionAsJS(proc(params: JsObject): Future[JsObject] {
 )
 
 let handleWriteTextFile = functionAsJS(proc(params: JsObject): Future[JsObject] {.async.} =
-  let path =
+  let rawPath =
     if jsHasKey(params, cstring"path"):
       params[cstring"path"].to(cstring)
     else:
@@ -271,6 +346,7 @@ let handleWriteTextFile = functionAsJS(proc(params: JsObject): Future[JsObject] 
       params[cstring"content"].to(cstring)
     else:
       cstring""
+  let path = if rawPath.len > 0: resolveFromCwd(rawPath) else: rawPath
 
   if path.len == 0:
     return js{ "error": "missing path" }
@@ -405,15 +481,24 @@ let handleSessionUpdate = functionAsJS(proc(params: JsObject) {.async.} =
               updateObj[cstring"title"].to(cstring)
             else:
               cstring""
-          # Forward tool call info to the renderer so it can display it in real-time.
-          mainWindow.webContents.send("CODETRACER::acp-tool-call", js{
+          # Forward tool call info (including rawInput) to the renderer so it can
+          # display tool pills and drive live debugger sync in real-time.
+          let toolCallPayload = js{
             "sessionId": acpSessionId,
             "clientSessionId": clientSessionId,
             "messageId": state.currentMessageId,
             "id": cstring("tool-" & $toolCallId),
             "toolCallId": toolCallId,
             "toolName": toolTitle
-          })
+          }
+          if jsHasKey(updateObj, cstring"rawInput") and
+             not updateObj[cstring"rawInput"].isNull and
+             not updateObj[cstring"rawInput"].isUndefined:
+            toolCallPayload[cstring"rawInput"] = updateObj[cstring"rawInput"]
+            let rawJson = safeJsonStringify(updateObj[cstring"rawInput"])
+            if rawJson.len > 0:
+              toolCallPayload[cstring"rawInputJson"] = rawJson
+          mainWindow.webContents.send("CODETRACER::acp-tool-call", toolCallPayload)
           if jsHasKey(updateObj, cstring"options"):
             # Permission-like tool call: auto-allow the allow_always option when present.
             try:
@@ -568,7 +653,7 @@ let handleSessionUpdate = functionAsJS(proc(params: JsObject) {.async.} =
               (if s.len > 200: (s[0 .. 199] & "...") else: s).cstring
           echo fmt"[acp_ipc] render-diff payload path={path} origLen={original.len} modLen={modified.len} origPreview={origPreview} modPreview={modPreview}"
 
-          if path.len > 0 and (original.len > 0 or modified.len > 0):
+          if path.len > 0 and (original.len > 0 or modified.len > 0) and original != modified:
             mainWindow.webContents.send("CODETRACER::acp-render-diff", js{
               "sessionId": acpSessionId,
               "clientSessionId": clientSessionId,
@@ -601,16 +686,49 @@ let handleSessionUpdate = functionAsJS(proc(params: JsObject) {.async.} =
             else:
               cstring"completed"
           if toolCallIdForUpdate.len > 0:
-            mainWindow.webContents.send("CODETRACER::acp-tool-call-update", js{
+            let updatePayload = js{
               "sessionId": acpSessionId,
               "clientSessionId": clientSessionId,
               "toolCallId": toolCallIdForUpdate,
               "status": statusForUpdate
-            })
+            }
+            if jsHasKey(updateObj, cstring"title"):
+              let updateTitle = updateObj[cstring"title"].to(cstring)
+              if updateTitle.len > 0:
+                updatePayload[cstring"toolName"] = updateTitle
+            if jsHasKey(updateObj, cstring"rawInput") and
+               not updateObj[cstring"rawInput"].isNull and
+               not updateObj[cstring"rawInput"].isUndefined:
+              updatePayload[cstring"rawInput"] = updateObj[cstring"rawInput"]
+              let rawJson = safeJsonStringify(updateObj[cstring"rawInput"])
+              if rawJson.len > 0:
+                updatePayload[cstring"rawInputJson"] = rawJson
+            mainWindow.webContents.send("CODETRACER::acp-tool-call-update", updatePayload)
         if updateKind == cstring"tool_call_update":
           try:
+            let updateTitleStr =
+              if jsHasKey(updateObj, cstring"title"):
+                ($updateObj[cstring"title"].to(cstring)).toLowerAscii()
+              else:
+                ""
+            let isDebuggerSyncTool =
+              isUiMcpToolName(updateTitleStr) or
+              updateTitleStr.contains("get_state") or
+              updateTitleStr.contains("jump_to_value_origin") or
+              updateTitleStr.contains("add_tracepoint") or
+              updateTitleStr.contains("step_to_tracepoint_row") or
+              updateTitleStr.contains("step_to_event") or
+              updateTitleStr.contains("re_record_trace") or
+              (jsHasKey(updateObj, cstring"rawInput") and
+               not updateObj[cstring"rawInput"].isNull and
+               not updateObj[cstring"rawInput"].isUndefined and
+               not jsHasKey(updateObj[cstring"rawInput"], cstring"content") and
+               (jsHasKey(updateObj[cstring"rawInput"], cstring"expression") or
+                jsHasKey(updateObj[cstring"rawInput"], cstring"variable") or
+                jsHasKey(updateObj[cstring"rawInput"], cstring"varName") or
+                jsHasKey(updateObj[cstring"rawInput"], cstring"row")))
             var path = cstring""
-            if jsHasKey(updateObj, cstring"rawInput"):
+            if not isDebuggerSyncTool and jsHasKey(updateObj, cstring"rawInput"):
               let rawIn = updateObj[cstring"rawInput"]
               if jsHasKey(rawIn, cstring"filepath"):
                 path = rawIn[cstring"filepath"].to(cstring)
@@ -619,7 +737,7 @@ let handleSessionUpdate = functionAsJS(proc(params: JsObject) {.async.} =
               elif jsHasKey(rawIn, cstring"path"):
                 path = rawIn[cstring"path"].to(cstring)
 
-            if path.len == 0 and jsHasKey(updateObj, cstring"content"):
+            if not isDebuggerSyncTool and path.len == 0 and jsHasKey(updateObj, cstring"content"):
               try:
                 let contentItems = updateObj[cstring"content"].to(seq[JsObject])
                 for item in contentItems:
@@ -666,7 +784,11 @@ proc ensureAcpConnection(): Future[void] {.async.} =
     return
 
   try:
-    acpProcess = spawnProcess(defaultCmd, defaultArgs)
+    let (launchCmd, launchArgs) = resolveAcpLaunchConfig(
+      $getEnv(cstring(AgentCommandEnvVar)),
+      $getEnv(cstring(AgentArgsEnvVar)))
+    echo fmt"[acp_ipc] spawning ACP agent cmd={launchCmd} argsLen={launchArgs.len}"
+    acpProcess = spawnProcess(launchCmd, launchArgs)
 
     acpStream = ndJsonStream(
       toWebWritable(stdinOf(acpProcess)),
@@ -964,7 +1086,8 @@ proc onAcpSessionInit*(sender: js, response: JsObject) {.async.} =
   await ensureAcpConnection()
 
   try:
-    let sessionResp = await acpClient.newSession(newSessionRequest())
+    let mcpServers = await buildActiveUiMcpServersJs(clientSessionId)
+    let sessionResp = await acpClient.newSession(newSessionRequest(mcpServers))
     let acpSessionId = sessionIdFrom(sessionResp)
     let state = SessionState(
       currentMessageId: cstring"",

@@ -112,7 +112,7 @@ jobs:
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
-            codetracer-native-backend=f77457eb1817368829f8750dd46500dadfda5ad2
+            codetracer-native-backend=51387678cfdb28dda236fbb1b941c2b088cc73f8
             # The BEAM recorder, at repro.lock's pin.
             codetracer-beam-recorder=e8ba8f7b77ac609faca152b7139b19ed4db7cffb
             # codetracer-visual-replay's config.nims puts both on its --path

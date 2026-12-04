@@ -58,7 +58,7 @@ import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 94
+const ExpectedAssertions = 97
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -98,6 +98,12 @@ const CallRowsDoNotWrap = ".calltrace-call-line{white-space:nowrap}"
   ## the surface sheet alone a row wraps at the pane's edge, so its height
   ## depends on the widths the fit has just written, and the advance moves
   ## with every pass.
+
+const EventLogIndexCentred = ".eventLog .eventLog-index{text-align:center}"
+  ## The app's stylesheet's rule (`event_log.styl`) that centres the Event
+  ## Log's numbers. `charPxOf`'s probe carries the `#` cell's classes, so the
+  ## rule centres it too, and zgui laid a centred shrink-to-fit box out as wide
+  ## as its centring offset and its text together: 844 px for ten `0`s.
 
 proc withClass(node: ZguiNode; class: string): seq[ZguiNode] =
   allWithClass(node, class, result)
@@ -619,6 +625,44 @@ suite "a panel story mounted through ZguiRenderer":
       ck probes.len == 1 and probes[0].getAttribute("aria-hidden") == "true" and
         (r.layoutBoxOf(cells[0]), r.layoutBoxOf(cells[1])) == before
     finally:
+      closeHeadless()
+
+  test "an Event Log row cell's character advance is one character of its font":
+    # The Event Log centres its numbers, and `charPxOf`'s probe for a `#` cell
+    # carries the cell's classes, so it was centred too. zgui laid that
+    # centred probe out as wide as its centring offset and its ten `0`s
+    # together (844 px), so a `#` cell read 84.4 px a character, held no
+    # character at all, and drew its number as nothing. Ten `0`s laid out in
+    # the cell itself are the reference, whatever the host's fonts.
+    let (host, dispose) = mountStory("event-log", "Event Log",
+                                     storySurfaceCss & EventLogIndexCentred)
+    try:
+      let r = ZguiRenderer()
+      for _ in 0 ..< 2:
+        runLayoutPasses(1.0)
+        discard settle()
+      var cell: ZguiNode
+      for c in withClass(host, "eventLog-index"):
+        if elementName(c) == "td":
+          cell = c
+          break
+      ck not cell.isNil
+      if not cell.isNil:
+        runLayoutPasses(1.0)
+        let px = r.charPxOf(cell)
+        let reference = r.createElement("span")
+        r.setAttribute(reference, "style",
+          "display: inline-block; width: max-content; white-space: nowrap; " &
+          "padding: 0; margin: 0; border: 0; text-align: left")
+        r.appendChild(reference, r.createTextNode("0000000000"))
+        r.appendChild(cell, reference)
+        discard settle()
+        let zero = float(borderBox(reference).w) / 10.0
+        checkpoint "advance " & $px & " reference " & $zero
+        ck zero > 4.0 and zero < 20.0
+        ck abs(px - zero) < 0.5
+    finally:
+      dispose()
       closeHeadless()
 
   test "the frame's one tab is active and names the panel":

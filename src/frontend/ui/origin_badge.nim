@@ -79,11 +79,14 @@ when defined(js):
     let iconSpan = document.createElement(cstring"span")
     iconSpan.setAttribute(cstring"class", cstring(BadgeIconClass))
     button.appendChild(iconSpan)
-    # Text — collapsed to "[?]" for placeholders by badgeTextForSummary
+    # Text — collapsed to "[?]" for placeholders by badgeTextForSummary.
+    # Placeholders hide `.ct-origin-badge-icon` via CSS, so they must always
+    # append `textSpan` (even when `iconOnly = true`) rather than rendering an
+    # empty dashed-border rectangle.
     let textSpan = document.createElement(cstring"span")
     textSpan.setAttribute(cstring"class", cstring(BadgeTextClass))
-    textSpan.innerText = cstring(badgeTextForSummary(summary, prefs, atSidePanel))
-    if not iconOnly:
+    textSpan.textContent = cstring(badgeTextForSummary(summary, prefs, atSidePanel))
+    if not iconOnly or summary.isPlaceholder:
       button.appendChild(textSpan)
     # Optional `@ function_name` suffix is folded into the badge text
     # by `badgeTextForSummary`; rendering it as a separate <span>

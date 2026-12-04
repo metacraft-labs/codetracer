@@ -79,7 +79,7 @@ import ./monarch
 import ./json_tokens
 import ./lexical
 import ../theme/editor_theme
-from ../../../viewmodel/editor/selection import DefaultColumnPolicy
+from codetracer_embed import DefaultColumnPolicy
 
 export lexical
 

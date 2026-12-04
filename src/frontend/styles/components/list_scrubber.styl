@@ -31,18 +31,18 @@
   background: transparent
 
 .ct-list-scrubber-thumb
-  // Drawn exactly as the app-wide scrollbar thumb (shared_widgets.styl):
-  // the track's full width, square, flush with the panel's right edge, and
-  // the same tokens — `tertiary`, stepping LIGHTER to `tertiary-hover` under
-  // the pointer and while dragged.
+  // Drawn as the app-wide scrollbar thumb (shared_widgets.styl):
+  // subtle translucent rest tone, stepping gently brighter on hover and drag.
   position: absolute
   left: 0
   right: 0
-  background: colors-ui-surface-primary-tertiary
+  background: PANEL_SCROLLBAR_THUMB
 
-  &:hover,
+  &:hover
+    background: PANEL_SCROLLBAR_THUMB_HOVER
+
   .ct-list-scrubber:active &
-    background: colors-ui-surface-primary-tertiary-hover
+    background: PANEL_SCROLLBAR_THUMB_ACTIVE
 
 .ct-list-scrubber-mark
   position: absolute
@@ -77,12 +77,14 @@
 
 .ct-hscrubber-thumb
   // Drawn as the vertical thumb is: the track's full height, square, the
-  // app-wide scrollbar's tokens.
+  // app-wide subtle translucent scrollbar tokens.
   position: absolute
   top: 0
   bottom: 0
-  background: colors-ui-surface-primary-tertiary
+  background: PANEL_SCROLLBAR_THUMB
 
-  &:hover,
+  &:hover
+    background: PANEL_SCROLLBAR_THUMB_HOVER
+
   .ct-hscrubber:active &
-    background: colors-ui-surface-primary-tertiary-hover
+    background: PANEL_SCROLLBAR_THUMB_ACTIVE

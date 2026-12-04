@@ -55,7 +55,7 @@ when defined(js):
   # and fitted rows are table cells (Part B's cut, hover, detail and copy).
   from ./table_fit_dom import attachCallTraceFit
   from ./table_fit_plan import CalleeAttribute
-  from ./table_overflow_dom import attachTableOverflow
+  from ./table_overflow_dom import attachTableOverflow, refreshTablePanes
   from ../viewmodels/table_overflow import CallTraceTablePane
 
 import ../store/types
@@ -140,6 +140,16 @@ proc returnValueForRow(vm: CalltraceVM; item: proc(): CallLine): string =
   for arg in argsTable[line.callKey]:
     if arg.name == "__return":
       return arg.text
+  ""
+
+proc returnTooltipForRow(vm: CalltraceVM; item: proc(): CallLine): string =
+  let line = item()
+  let argsTable = vm.store.calltrace.args.val
+  if line.callKey.len == 0 or line.callKey notin argsTable:
+    return ""
+  for arg in argsTable[line.callKey]:
+    if arg.name == "__return":
+      return arg.tooltip
   ""
 
 proc returnArrowForRow(vm: CalltraceVM; item: proc(): CallLine): string =
@@ -558,10 +568,11 @@ when defined(js):
     # awaiting the user's confirmation): the rows are cut at the pane while
     # every row's indent and callee name fit, and scroll sideways only when
     # they do not; a cut row's whole text is on hover, under it, and copied.
-    attachCallTraceFit(cast[JsObject](scrollContainer),
-                       cast[JsObject](linesContainer))
     discard attachTableOverflow(cast[JsObject](panel), CallTraceTablePane,
                                 cstring".calltrace-call-line")
+    attachCallTraceFit(cast[JsObject](scrollContainer),
+                       cast[JsObject](linesContainer),
+                       onFitted = proc() = refreshTablePanes())
     # What the pane shows — its rows, the row it is scrolled to, the depth
     # levels across it — is reported by the panel host that mounted it
     # (`ui/panel_host`, HSF-V2), not measured here.
@@ -656,7 +667,8 @@ proc renderCallArg[R, N](r: R; line: proc(): CallLine;
                id = "call-arg-name-" & $line().index & "-" & arg().name):
             text arg().name & "="
           tdiv(class = "call-arg-text",
-               id = "call-arg-text-" & $line().index & "-" & arg().name):
+               id = "call-arg-text-" & $line().index & "-" & arg().name,
+               title = arg().tooltip):
             text arg().text
 
 proc toggleRole(item: proc(): CallLine): string =
@@ -763,7 +775,7 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
           span(class = "return"):
             span(class = "return-arrow"):
               text returnArrowForRow(vm, item)
-            span(class = "return-text"):
+            span(class = "return-text", title = returnTooltipForRow(vm, item)):
               text returnValueForRow(vm, item)
   r.insertBefore(childBoxEl,
                  renderCallText[R, N](r, vm, item, links, slot,

@@ -2898,9 +2898,12 @@ export function readSurfacePw4(root: any): void {
   const llc = Array.from(document.querySelectorAll(".low-level-code")).find((e) => vis(e)) as HTMLElement | undefined;
   if (llc) {
     const stepping = llc.querySelector(".low-level-code-stepping");
+    const stack = llc.closest(".lm_stack");
+    const tabSync = stack?.querySelector(":scope > .lm_header .lm_tab[data-ct-panel-content='LowLevelCode'] .lm-tab-sync-toggle") as HTMLElement | null;
+    const syncEl = (tabSync && vis(tabSync)) ? tabSync : llc.querySelector(".low-level-code-sync");
     const v = node("low-level-code", llc, {
       count: 0, focused: within(llc.closest("[data-scope-kind='pane']") ?? llc),
-      sync: text(llc.querySelector(".low-level-code-sync")),
+      sync: text(syncEl),
       stepping: text(llc.querySelector(".low-level-code-stepping")),
       address: text(llc.querySelector(".low-level-code-address")),
       // the pane's own statement in place of a listing ("compiling …",

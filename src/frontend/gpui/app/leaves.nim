@@ -3763,41 +3763,6 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
     head
   r.appendChild(body, head)
 
-  # The stop's code line.
-  let formatted = vm.codeStateLine.val
-  let sep = formatted.find(CodeStateLineSeparator)
-  let (number, source) =
-    if sep < 0: ("", formatted)
-    else: (formatted[0 ..< sep], formatted[sep + CodeStateLineSeparator.len .. ^1])
-  let code = pool.keyed("code", hash((formatted, vm.hasCodeState.val))):
-    let code = r.createElement("div")
-    r.setAttribute(code, "data-ct-code-state-line", formatted)
-    r.setStyle(code, "display", "flex")
-    r.setStyle(code, "items", "center")
-    r.setStyle(code, "flex-shrink", "0")
-    r.setStyle(code, "height", $StateValueRowPx & "px")
-    r.setStyle(code, "margin-top", "8px")
-    r.setStyle(code, "padding-left", $StateInsetPx & "px")
-    r.setStyle(code, "white-space", "nowrap")
-    r.setStyle(code, "overflow", "hidden")
-    r.setStyle(code, "background-color", StateCodeLineGround)
-    if vm.hasCodeState.val:
-      let arrow = r.createElement("img")
-      r.setAttribute(arrow, "src", executionMarkPath())
-      r.setStyle(arrow, "width", "7px")
-      r.setStyle(arrow, "height", "10px")
-      r.setStyle(arrow, "flex-shrink", "0")
-      r.appendChild(code, arrow)
-      let n = stateText(r, number, DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark],
-                        14, GutterNumberWeight)
-      r.setStyle(n, "padding-left", "6px")
-      r.appendChild(code, n)
-      let src = stateText(r, source, DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
-      r.setStyle(src, "padding-left", "12px")
-      r.appendChild(code, src)
-    code
-  r.appendChild(body, code)
-
   let table = r.createElement("div")
   r.setAttribute(table, StateTableAttribute, "rows")
   r.setAttribute(table, ViewIdAttribute, StateTreeViewId)

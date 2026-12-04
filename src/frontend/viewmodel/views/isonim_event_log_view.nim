@@ -172,10 +172,12 @@ proc desktopFit*(vm: EventLogVM): TableFit =
   let m = vm.tableMetrics.val
   let columns = vm.columns.val
   let rows = vm.eventRows.val
-  var key = $m.cells & "|" & $columns.visibleColumns & "|" & $rows.len
+  var key = $m.cells & "|" & $columns.visibleColumns & "|" & $rows.len & "|" &
+            $vm.reloadToken.val
   for col in EventLogColumn: key.add "," & $columns.widths[col]
   if rows.len > 0:
-    key.add "|" & $rows[0].eventId & "|" & $rows[^1].eventId
+    key.add "|" & $rows[0].eventId & "|" & $rows[rows.len div 2].eventId &
+            "|" & $rows[^1].eventId
   if fitCache.key == key:
     return fitCache.fit
   var widest: array[EventLogColumn, int]
@@ -578,6 +580,12 @@ when defined(js):
   proc isFocused(el: isonim_dom.Element): bool
     {.importjs: "(document.activeElement === #)".}
 
+  proc focusWithoutScroll(el: isonim_dom.Element)
+    {.importjs: "(function(e){ try { if (e && e.focus) e.focus({ preventScroll: true }); } catch(_) {} })(#)".}
+  proc rowIntersectsBody(row, body: isonim_dom.Element): bool
+    {.importjs: "(function(r,b){ if (!r || !b) return false; var rr = r.getBoundingClientRect(), br = b.getBoundingClientRect(); return rr.bottom > br.top && rr.top < br.bottom; })(#, #)".}
+  proc preventDefaultOf(ev: JsObject) {.importjs: "#.preventDefault()".}
+
   proc projectEventLogScrollExtent*(vm: EventLogVM;
                                     scrollBody: isonim_dom.Element) =
     ## The pane host calls this with its ordinary viewport measurement. Keep
@@ -620,6 +628,18 @@ when defined(js):
           scrollBody.setScrollTop(float(row - 1) * rowPx())
         except ValueError:
           discard, false)
+
+    # Clicking a row that is already visible in the viewport must NEVER scroll
+    # the Event Log (Chromium otherwise scrolls partially-clipped `tabindex=0`
+    # rows on mousedown focus). Prevent default focus-scroll and focus cleanly
+    # with `preventScroll: true`.
+    onDomEvent(scrollBody, cstring"mousedown", proc(ev: JsObject) =
+      if not isonim_dom.isNodeNil(isonim_dom.Node(closestOf(ev.targetOf, cstring".row-expander"))):
+        return
+      let row = closestOf(ev.targetOf, cstring"tr.eventLog-row")
+      if not isonim_dom.isNodeNil(isonim_dom.Node(row)) and rowIntersectsBody(row, scrollBody):
+        ev.preventDefaultOf()
+        row.focusWithoutScroll(), true)
 
     onDomEvent(scrollBody, cstring"click", proc(ev: JsObject) =
       let expander = closestOf(ev.targetOf, cstring".row-expander")

@@ -268,11 +268,15 @@ proc nodeForPathContent*(root: CodetracerFile; parentIndices: seq[int];
   findFileByPath(root, path)
 
 proc isLoadingStub(file: CodetracerFile): bool =
-  ## A folder whose entries were not loaded yet: its only child is the
-  ## "Loading..." placeholder (`index/files.loadFile`).
-  file.children.len > 0 and $file.children[0].text == "Loading..."
+  ## A folder whose entries were not loaded yet: it carries the "Loading..."
+  ## placeholder (`index/files.loadFile`).
+  for child in file.children:
+    if not child.isNil and not child.text.isNil and $child.text == "Loading...":
+      return true
+  false
 
 proc requestFolderContent(file: CodetracerFile)
+proc findFolderNamed(file: CodetracerFile; path: string): CodetracerFile
 
 proc loadFolderContentIfNeeded*(path: string) =
   ## Ask the index process for the entries of the folder at ``path`` when
@@ -283,7 +287,9 @@ proc loadFolderContentIfNeeded*(path: string) =
   ## not say for a folder overlaid from the payload's top level.
   if data.isNil or data.services.editor.filesystem.isNil:
     return
-  let file = findFileByPath(data.services.editor.filesystem, path)
+  var file = findFileByPath(data.services.editor.filesystem, path)
+  if file.isNil:
+    file = findFolderNamed(data.services.editor.filesystem, path)
   if file.isNil:
     return
   if file.isLoadingStub:
@@ -516,8 +522,19 @@ proc legacyFileToVm*(file: CodetracerFile): FilesystemEntryNode =
     diffClass: resolveDiffClass(path),
     children: @[],
   )
+  var converted: seq[FilesystemEntryNode] = @[]
+  var hasRealChild = false
   for child in file.children:
-    result.children.add(legacyFileToVm(child))
+    let vmChild = legacyFileToVm(child)
+    if vmChild.path.len > 0 or vmChild.text != "Loading...":
+      hasRealChild = true
+    converted.add(vmChild)
+  if hasRealChild:
+    for c in converted:
+      if c.path.len > 0 or c.text != "Loading...":
+        result.children.add(c)
+  else:
+    result.children = converted
 
 proc legacyFileIsOpened(file: CodetracerFile): bool =
   if file.isNil or file.state.isNil:
@@ -623,6 +640,9 @@ proc initFilesystemVMFromSession*(vm: FilesystemVM) =
       for _, component in data.ui.componentMapping[Content.Filesystem]:
         syncLegacyFilesystemIntoVM(FilesystemComponent(component))
         break
+      if not data.services.editor.isNil and
+         not data.services.editor.filesystem.isNil:
+        loadExpandedStubsBelow(data.services.editor.filesystem)
 
 # ---------------------------------------------------------------------------
 # Component registration. The pane's view is mounted by the panel host.

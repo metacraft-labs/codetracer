@@ -110,3 +110,53 @@ suite "native listing addresses survive native and JS boundaries":
       let relayed = parseJson($stringifyWire(listing.toJs))
       check relayed["address"].getBiggestInt == NativeBase
       check relayed["instructions"][1]["offset"].getBiggestInt == NativePC
+
+  test "Bug #5: relocated .nim.c paths match sameSourcePath and select executionIndex by cLine fallback":
+    let vm = setup()
+    defer: vm.dispose()
+    vm.applyAsmAnswer(parseJson("""{"address":100325353090459,"error":"","instructions":[
+      {"name":"pushq","args":"%rbp","other":"","offset":100325353090459,"highLevelPath":"/tmp/run-a/nimcache/@pcodec_runtime.nim.c","highLevelLine":439},
+      {"name":"movzwl","args":"-0xa(%rbp), %eax","other":"","offset":100325353090640,"highLevelPath":"/tmp/run-a/nimcache/@pcodec_runtime.nim.c","highLevelLine":456}]}"""),
+      AsmFunctionLocation(path: "/tmp/run-b/nimcache/@pcodec_runtime.nim.c", name: "zigzagDecode", line: 456))
+    check sameSourcePath("/tmp/run-a/nimcache/@pcodec_runtime.nim.c",
+                         "/tmp/run-b/nimcache/@pcodec_runtime.nim.c")
+    check vm.executionIndex == 1
+    let rows = vm.displayRows()
+    var execFound = false
+    for r in rows:
+      if r.kind == lrkInstruction and r.executing:
+        check r.name == "movzwl"
+        execFound = true
+    check execFound
+
+  test "Disassembly source-line headers align 1-to-1 with formatted Generated C line numbers":
+    let vm = setup()
+    defer: vm.dispose()
+    # Simulate opening formatted Generated C where raw line 461 splits across
+    # formatted lines 507 (bookkeeping `nimln_(34);`) and 508 (`result = ...;`).
+    var genRows = newSeq[LowLevelInstruction](508)
+    var rawByRow = newSeq[int](508)
+    var bkByRow = newSeq[bool](508)
+    for i in 0 ..< 506:
+      genRows[i] = LowLevelInstruction(name: "/* line */", offset: int64(i + 1))
+      rawByRow[i] = min(i + 1, 460)
+    genRows[506] = LowLevelInstruction(name: "nimln_(34);", offset: 507)
+    rawByRow[506] = 461
+    bkByRow[506] = true
+    genRows[507] = LowLevelInstruction(name: "result = ((NI32) (decodedU16_1));", offset: 508)
+    rawByRow[507] = 461
+    bkByRow[507] = false
+    vm.instructions.val = genRows
+    vm.setGeneratedCMapping("/tmp/run-b/nimcache/@pcodec_runtime.nim.c", rawByRow, bkByRow)
+    # Switching to Disassembly clears instructions but keeps formatted line mapping.
+    vm.clearInstructions()
+    vm.applyAsmAnswer(parseJson("""{"address":100325353090459,"error":"","instructions":[
+      {"name":"movzwl","args":"-0xa(%rbp), %eax","other":"","offset":100325353090640,"highLevelPath":"/tmp/run-a/nimcache/@pcodec_runtime.nim.c","highLevelLine":461}]}"""),
+      AsmFunctionLocation(path: "/tmp/run-b/nimcache/@pcodec_runtime.nim.c", name: "zigzagDecode", line: 461))
+    let rows = vm.displayRows()
+    check rows.len == 2
+    check rows[0].kind == lrkSource
+    check rows[0].line == 508
+    check rows[0].active
+    check rows[1].kind == lrkInstruction
+    check rows[1].executing

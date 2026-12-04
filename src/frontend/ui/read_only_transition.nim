@@ -83,13 +83,20 @@ func readOnlyTransitionAppliesEditability*(flagChanged: bool): bool =
 
 func panelAction*(flagChanged: bool; readOnly: bool;
                   rearrangePanels: bool; modeIsEdit: bool): AuxiliaryPanelAction =
-  ## Unchanged behaviour, restated. See the module header for why it is not
-  ## being fixed here.
+  ## What the transition does to the debugger's auxiliary panels.
+  ##
+  ## Toggling readOnly off while still in Debug mode (`not modeIsEdit`, e.g.
+  ## `Ctrl+E` to edit a fix while referencing live variables) leaves the
+  ## debugger's auxiliary panels (`VARIABLES`, `CALLTRACE`, `EVENT LOG`) in
+  ## place rather than hiding them and expanding `AGENT ACTIVITY`.
   if not rearrangePanels:
-    # The caller has already installed the entering mode's whole layout.
+    # The caller has already installed the entering mode's whole layout, or
+    # explicitly requested a read-only toggle without touching workspace panes.
     apaLeaveAlone
   elif flagChanged:
-    if readOnly: apaReopenDebugPanels else: apaCloseDebugPanels
+    if readOnly: apaReopenDebugPanels
+    elif modeIsEdit: apaCloseDebugPanels
+    else: apaLeaveAlone
   else:
     # The no-change arm `setEditorsReadOnlyState` has always had: entering Edit
     # mode still closes the debugger's auxiliary panels even when the flag was
@@ -104,3 +111,13 @@ func planReadOnlyTransition*(flagChanged: bool; readOnly: bool;
     applyEditability: readOnlyTransitionAppliesEditability(flagChanged),
     applyShortcutContextKeys: readOnlyTransitionAppliesEditability(flagChanged),
     panels: panelAction(flagChanged, readOnly, rearrangePanels, modeIsEdit))
+
+func planToggleReadOnly*(flagChanged: bool;
+                         readOnly: bool): ReadOnlyTransitionPlan =
+  ## Decision for manual `Ctrl+E` (`aToggleReadOnly`): toggle editor
+  ## editability and shortcut context keys without rearranging workspace panes.
+  planReadOnlyTransition(
+    flagChanged = flagChanged,
+    readOnly = readOnly,
+    rearrangePanels = false,
+    modeIsEdit = false)

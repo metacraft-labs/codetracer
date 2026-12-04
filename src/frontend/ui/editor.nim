@@ -2161,7 +2161,8 @@ proc getSourceLineDomIndex(self:EditorViewComponent, position: int): int =
 
 proc valueTooltipDom(name, valueText: string; column: int): Node =
   ## The value of a clicked name, as a row under its line: `name = value`,
-  ## indented to the name's column.
+  ## indented to the name's column. Multi-line structured previews (such as
+  ## Nim AST `treeRepr`) preserve indentation with `white-space: pre`.
   let row = document.createElement(cstring"div")
   row.class = cstring"ct-editor-value-tooltip"
   row.style.paddingLeft = cstring(&"{max(0, column - 1) * 9}px")
@@ -2170,6 +2171,9 @@ proc valueTooltipDom(name, valueText: string; column: int): Node =
   nameSpan.textContent = cstring(name & " = ")
   let valueSpan = document.createElement(cstring"span")
   valueSpan.class = cstring"value-expanded-text"
+  if '\n' in valueText:
+    valueSpan.style.whiteSpace = cstring"pre"
+    valueSpan.style.display = cstring"block"
   valueSpan.textContent = cstring(valueText)
   row.appendChild(nameSpan)
   row.appendChild(valueSpan)
@@ -2178,24 +2182,31 @@ proc valueTooltipDom(name, valueText: string; column: int): Node =
 proc renderValueTooltip(self: EditorViewComponent) =
   ## Editor-Pane.md gesture 5: a plain click on a name shows its value at
   ## the stop, in a row under the clicked line. The name is the word Monaco
-  ## finds at the click; its value is the session's (`valueInScope`), the
-  ## values every front-end shows. A click on anything with no value in
-  ## scope shows nothing.
+  ## finds at the click; its value is the session's (`valueTooltipInScope`),
+  ## using the `treeRepr`-style representation for Nim AST nodes and the
+  ## shared inline value for everything else. A click on anything with no
+  ## value in scope shows nothing.
   if self.monacoEditor.isNil:
     return
   self.currentTooltip = (0, 0, 0)
   if not self.viewZones.isNil:
     self.clearViewZones()
   let name = self.nameAt(self.lastMouseClickLine, self.lastMouseClickCol)
-  let value = valueInScope(name)
+  let value = valueTooltipInScope(name)
   if value.isNone:
     return
   let line = self.lastMouseClickLine
+  let text = value.get
+  let heightLines =
+    if '\n' in text:
+      min(18, text.splitLines().len + 1)
+    else:
+      1
   self.currentTooltip = (self.lastMouseClickCol, self.lastMouseClickCol, line)
   let viewZone = js{
     afterLineNumber: line,
-    heightInLines: 1,
-    domNode: valueTooltipDom(name, value.get, self.lastMouseClickCol)
+    heightInLines: heightLines,
+    domNode: valueTooltipDom(name, text, self.lastMouseClickCol)
   }
   self.monacoEditor.changeViewZones do (view: js):
     var zoneId = cast[int](view.addZone(viewZone))

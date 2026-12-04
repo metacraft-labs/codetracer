@@ -55,6 +55,9 @@ const
     ## §5.3: the tooltip wraps at `min(80 columns, the window width)`.
   DetailLineCap* = 10
     ## §5.3 (OQ-H4): `DetailMaxLines = min(10, half the pane's body rows)`.
+  TreeTooltipLineCap* = 28
+    ## Structured multi-line tooltips (such as Nim AST `treeRepr` previews)
+    ## show up to this many indented lines before capping.
   TableColumnsFileName* = "table-columns"
     ## The remembered widths, in the native state root beside the layout and
     ## preference documents (one file for every front-end).
@@ -318,11 +321,13 @@ func presentedCell*(text, full: string; truncated: bool): FittedCell =
 
 func fullValueText*(v: PValue; fallback: string;
                     presenters: PresenterSet = BuiltinPresenters): string =
-  ## A value cell's WHOLE text (§5.3): the presenter at `tableFullBudget` —
-  ## the state panel's caps on one line — so the tooltip, the detail and
-  ## `list.copy` show the same untruncated value on every front-end.
-  ## `fallback` (the store's own rendering) when there is no value.
+  ## A value cell's WHOLE text (§5.3): for a Nim AST node (`NimNode`), its
+  ## multi-line `treeRepr`-style representation; otherwise the presenter at
+  ## `tableFullBudget` — the state panel's caps on one line — so the tooltip,
+  ## the detail and `list.copy` show the same untruncated value on every
+  ## front-end. `fallback` (the store's own rendering) when there is no value.
   if v.isNil: fallback
+  elif isNimAstNode(v): nimAstTreeRepr(v)
   else: present(v, tableFullBudget(), presenters = presenters).root.text
 
 func cellsOfPx*(px: int): int =
@@ -436,9 +441,16 @@ func tooltipColumns*(windowCols: int): int =
 func tooltipView*(full: string; windowCols, bodyRows: int; copyChord: string;
                   measure: PresentationMeasure = runeMeasure): DetailView =
   ## §5.3's tooltip: the same text wrapped at `tooltipColumns`, at most
-  ## `detailMaxLines` lines.
+  ## `detailMaxLines` lines (or up to `TreeTooltipLineCap` for structured
+  ## multi-line previews such as Nim AST `treeRepr` tooltips).
   let cols = tooltipColumns(windowCols)
-  capLines(wrapCells(full, cols, measure), detailMaxLines(bodyRows),
+  let baseCap = detailMaxLines(bodyRows)
+  let cap =
+    if '\n' in full:
+      max(baseCap, min(TreeTooltipLineCap, max(1, bodyRows - 2)))
+    else:
+      baseCap
+  capLines(wrapCells(full, cols, measure), cap,
            copyChord, cols, measure)
 
 # ---------------------------------------------------------------------------
