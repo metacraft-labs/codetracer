@@ -58,7 +58,7 @@ import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
 
 var countedAssertions = 0
-const ExpectedAssertions = 97
+const ExpectedAssertions = 98
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -624,6 +624,13 @@ suite "a panel story mounted through ZguiRenderer":
       # was made beside are where they were.
       ck probes.len == 1 and probes[0].getAttribute("aria-hidden") == "true" and
         (r.layoutBoxOf(cells[0]), r.layoutBoxOf(cells[1])) == before
+      # Undrawn and never hit, as its inline style says. zgui reads a style
+      # attribute back as written since c791e569 (isonim-zgui 3bb5ac5); before
+      # it, the attribute read back empty and this could not be asked.
+      let style = if probes.len == 1: probes[0].getAttribute("style") else: ""
+      checkpoint "probe style: " & style
+      ck "position: absolute" in style and "visibility: hidden" in style and
+        "pointer-events: none" in style
     finally:
       closeHeadless()
 
