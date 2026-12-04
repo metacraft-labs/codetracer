@@ -643,22 +643,24 @@ proc hoveredTabPieGround*(p: AhPalette): PieGround =
   ## the window's inks the tab rests in, the error ink measures 3.21:1 on
   ## Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`). The
   ## active tab keeps its own fill. An initiative tab takes the same hover
-  ## fill, but its progress popup is drawn inside it with pies on the
-  ## window's ground (`PopupPieGround`), which a rule for the hovered tab's
-  ## window pies would also reach, so the generated rule leaves initiative
-  ## tabs out and their hovered pies keep the window's inks. The web
+  ## fill, and so its own pie takes the same inks; its progress popup, which
+  ## the pointer opens inside it, is drawn on the window's surface with pies
+  ## on that ground (`PopupPieGround`), and they keep its inks. The web
   ## applies it through the generated sheet (`HoveredTabPieSelector`,
   ## `pieStylesheet`); GPUI and the terminal draw no hover fill under a tab.
   p.hoveredSessionRowPieGround
 
 const HoveredTabPieSelector* =
-  ".ah-tab-strip .session-tab.ah-tab:not(.active):not(.ah-initiative-tab):hover " &
+  ".ah-tab-strip .session-tab.ah-tab:not(.active):hover > .ah-tab-pie > " &
   ".ah-pie-on-" & $tabPieGround(false)
-  ## The web's selector for the pie of a hovered inactive tab that takes the
-  ## hover fill (`hoveredTabPieGround`): a session tab, in the session strip
-  ## or in the initiative bar; not an initiative tab, whose popup's window
-  ## pies (`PopupPieGround`) are drawn inside it and would match too, and
-  ## not the active tab, which keeps its own fill.
+  ## The web's selector for the pie of a hovered inactive tab, which takes
+  ## the hover fill (`hoveredTabPieGround`): a session tab, in the session
+  ## strip or in the initiative bar, or an initiative tab; not the active
+  ## tab, which keeps its own fill. It names the tab's own pie only, the
+  ## child of the tab's pie holder (`.ah-tab-pie`): an initiative tab's
+  ## popup is drawn inside the tab, on the window's surface, and its pies
+  ## carry the same ground class (`PopupPieGround`), so a descendant
+  ## selector would give them the hover fill's inks too.
 
 const OpenChipPieGround* = "open-chip"
   ## The web's ground class for the open `+N` chip's pie

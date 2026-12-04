@@ -38,7 +38,9 @@
 ## line of the Initiatives panel one pie, its row's (`InitiativeRow.pie`),
 ## after its fold control, on its row's ground, no old mark, no `n/m · p%`
 ## on the line and its tooltip saying its milestones; under the pointer a
-## row's pies take the hover fill's inks; and the session
+## row's pies take the hover fill's inks, and so does an inactive tab's own
+## pie, an initiative tab's too, while the popup the pointer opens inside
+## that tab keeps the window's inks; and the session
 ## list (the sidebar, the docked panel and the collapsed rail): each row one
 ## pie, its session's, on the fill drawn under it (the panel, or the
 ## selected-row ground for the active row; under the pointer, the hover
@@ -715,6 +717,182 @@ proc initiativeTabsProblems(fixture: string): (seq[string], int) =
     done()
   (problems, tabs)
 
+type InkRule = object
+  ## One rule of the generated pie inks sheet that sets a pie's inks: its
+  ## selector, its specificity and its `by-mode(<Dark>, <Light>)` inks.
+  selector: string
+  specificity: int
+  wedge, edge: array[DesignMode, string]
+
+proc byModeOf(value: string): array[DesignMode, string] =
+  ## `by-mode(<Dark>, <Light>)`'s two colours.
+  let open = value.find("by-mode(")
+  let close = value.rfind(')')
+  doAssert open >= 0 and close > open, "not a by-mode value: " & value
+  let parts = value[open + "by-mode(".len ..< close].split(',')
+  doAssert parts.len == 2, "not a two-mode value: " & value
+  result[dmDark] = parts[0].strip
+  result[dmLight] = parts[1].strip
+
+proc compoundSupported(compound: string): bool =
+  ## Whether `compound` is of the grammar the generated sheet's pie rules are
+  ## written in, which `compoundMatches` reads: classes (`.x`), negated
+  ## classes (`:not(.x)`) and `:hover`.
+  var i = 0
+  while i < compound.len:
+    if compound.continuesWith(":not(.", i):
+      let close = compound.find(')', i)
+      if close < 0: return false
+      i = close + 1
+    elif compound.continuesWith(":hover", i):
+      i += ":hover".len
+    elif compound[i] == '.':
+      inc i
+      while i < compound.len and compound[i] notin {'.', ':'}: inc i
+    else:
+      return false
+  compound.len > 0
+
+proc inkRules(sheet: string): (seq[InkRule], seq[string]) =
+  ## The rules of `sheet` that set a pie's wedge ink, in the sheet's order,
+  ## and the selectors of any such rule written outside the grammar this
+  ## test reads (a selector list is split into its selectors).
+  var selectors: seq[string]
+  var open = false
+  for line in sheet.splitLines:
+    if line.len == 0 or line.startsWith("//"): continue
+    if line[0] != ' ':
+      if not open: selectors.setLen(0)
+      for s in line.split(','):
+        if s.strip.len > 0: selectors.add s.strip
+      open = line.endsWith(",")
+    elif line.startsWith("  --ah-pie-wedge: ") or line.startsWith("  --ah-pie-edge: "):
+      let wedge = line.startsWith("  --ah-pie-wedge: ")
+      for s in selectors:
+        var found = -1
+        for i, rule in result[0]:
+          if rule.selector == s: found = i
+        if found < 0 or wedge:
+          let parts = s.splitWhitespace
+          if not parts.allIt(it == ">" or compoundSupported(it)):
+            if s notin result[1]: result[1].add s
+            continue
+          result[0].add InkRule(selector: s,
+            specificity: s.count('.') + s.count(":hover"))
+          found = result[0].high
+        if wedge: result[0][found].wedge = byModeOf(line)
+        else: result[0][found].edge = byModeOf(line)
+
+proc hoverOn(n, hovered: MockNode): bool =
+  ## Whether `:hover` matches `n` with the pointer over `hovered`: the
+  ## element under the pointer and each of its ancestors
+  ## (https://www.w3.org/TR/selectors-4/#the-hover-pseudo).
+  var a = hovered
+  while not a.isNil:
+    if a == n: return true
+    a = a.parent
+
+proc compoundMatches(n: MockNode; compound: string; hovered: MockNode): bool =
+  ## Whether `n` matches `compound`, of the grammar `compoundSupported` reads.
+  if n.isNil or n.kind != mnkElement: return false
+  var i = 0
+  while i < compound.len:
+    if compound.continuesWith(":not(.", i):
+      let close = compound.find(')', i)
+      if n.hasClass(compound[i + ":not(.".len ..< close]): return false
+      i = close + 1
+    elif compound.continuesWith(":hover", i):
+      if not n.hoverOn(hovered): return false
+      i += ":hover".len
+    else:
+      var j = i + 1
+      while j < compound.len and compound[j] notin {'.', ':'}: inc j
+      if not n.hasClass(compound[i + 1 ..< j]): return false
+      i = j
+  true
+
+proc matchesFrom(n: MockNode; parts: seq[string]; k: int; hovered: MockNode): bool =
+  ## Whether `n` matches the selector `parts[0 .. k]` (compounds and `>`
+  ## combinators; adjacent compounds are joined by a descendant combinator).
+  if not compoundMatches(n, parts[k], hovered): return false
+  if k == 0: return true
+  if parts[k - 1] == ">": return matchesFrom(n.parent, parts, k - 2, hovered)
+  var a = n.parent
+  while not a.isNil:
+    if matchesFrom(a, parts, k - 1, hovered): return true
+    a = a.parent
+
+proc winningRule(rules: seq[InkRule]; pie, hovered: MockNode): int =
+  ## The index of the rule that sets `pie`'s inks with the pointer over
+  ## `hovered`: of the rules that match it, the most specific, the later on a
+  ## tie (CSS Cascade 4 §6.4, https://www.w3.org/TR/css-cascade-4/#cascade-sort);
+  ## -1 for none.
+  result = -1
+  for i, rule in rules:
+    let parts = rule.selector.splitWhitespace
+    if matchesFrom(pie, parts, parts.high, hovered) and
+       (result < 0 or rule.specificity >= rules[result].specificity):
+      result = i
+
+proc hoveredBarInkProblems(view, hovered: MockNode; sheet, at: string): seq[string] =
+  ## Every pie of the initiative bar `view`, drawn with the pointer over the
+  ## initiative tab `hovered` and its popup open, given the inks `sheet`'s
+  ## winning rule sets for it, for every role (the pie's role class set to
+  ## each in turn) and in each theme: the tab's own pie (the child of its pie
+  ## holder) the hover fill's inks (`hoveredTabPieGround`), held to the
+  ## floors on that fill (`chipInkProblems`); the popup's pies the window's
+  ## (`PopupPieGround`), held to the floors on the window; every other pie
+  ## its own ground's rule, which no pointer changes.
+  let (rules, unread) = inkRules(sheet)
+  for s in unread: result.add at & ": a pie ink rule this test cannot read: " & s
+  for pie in view.byClass("ah-pie"):
+    let own = not pie.parent.isNil and pie.parent.hasClass("ah-tab-pie") and
+              pie.parent.parent == hovered
+    var inPopup = false
+    var a = pie.parent
+    while not a.isNil:
+      if a.hasClass("ah-initiative-popup"): inPopup = true
+      a = a.parent
+    let what = if own: "the tab's own pie" elif inPopup: "a popup pie" else: "another pie"
+    let grounds = pie.classes.filterIt(it.startsWith("ah-pie-on-"))
+    if grounds.len != 1:
+      result.add at & ": " & what & " carries " & $grounds.len & " ground classes"
+      continue
+    let ground = grounds[0]["ah-pie-on-".len .. ^1]
+    let drawnRole = pie.attr("data-ah-pie-role")
+    let drawnClass = pie.attr("class")
+    if ("ah-pie-" & drawnRole) notin pie.classes:
+      result.add at & ": " & what & " lacks its role's class ah-pie-" & drawnRole
+      continue
+    for role in PieRole:
+      pie.attributes["class"] = drawnClass.splitWhitespace.mapIt(
+        if it == "ah-pie-" & drawnRole: "ah-pie-" & $role else: it).join(" ")
+      let won = winningRule(rules, pie, hovered)
+      if won < 0:
+        result.add at & ": " & what & " " & $role & " takes no ink rule"
+        continue
+      let rule = rules[won]
+      for mode in DesignMode:
+        let p = ahPalette(mode)
+        let side = at & " " & ($mode).toLowerAscii & " " & what & " " & $role
+        if own:
+          let fill = DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+          let want = p.pieInks(role, p.hoveredTabPieGround).wedge
+          if rule.wedge[mode] != want or rule.edge[mode] != want:
+            result.add side & ": takes " & rule.wedge[mode] & " (" & rule.selector &
+                       "), not the hover fill's " & want
+          result.add chipInkProblems(rule.wedge[mode], fill, side)
+        elif inPopup:
+          let want = p.pieInks(role, PopupPieGround).wedge
+          if ground != $PopupPieGround or rule.wedge[mode] != want or rule.edge[mode] != want:
+            result.add side & ": takes " & rule.wedge[mode] & " (" & rule.selector &
+                       ") on " & ground & ", not the popup's " & want
+          result.add chipInkProblems(rule.wedge[mode], p.pieGroundColour(PopupPieGround), side)
+      if not own and rule.selector != ".ah-pie-on-" & ground & ".ah-pie-" & $role:
+        result.add at & " " & what & " " & $role & ": takes " & rule.selector &
+                   ", not its ground's own rule"
+    pie.attributes["class"] = drawnClass
+
 suite "CTF-P1d: the web draws each site's pie from its viewmodel":
   test "the fleet: every row of every fleet story":
     var problems: seq[string]
@@ -1142,12 +1320,76 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
     for problem in planted: echo "  planted (the window's inks): ", problem
     check planted.len > 0
     check planted.anyIt("error" in it and "ink floor" in it)
-    # The rule names the ground the tab rests on, and never an initiative
-    # tab (its popup's window pies are drawn inside it and would match too)
-    # or the active tab (its own fill).
+    # The rule names the ground the tab rests on, and never the active tab
+    # (its own fill). Which pies of a hovered initiative tab it reaches is
+    # held by the next test, on the drawn tab.
     check HoveredTabPieSelector.endsWith(".ah-pie-on-" & $tabPieGround(false))
     check ":not(.active)" in HoveredTabPieSelector
-    check ":not(.ah-initiative-tab)" in HoveredTabPieSelector
+
+  test "a hovered initiative tab's own pie takes the hover fill's inks, its popup's pies keep the window's":
+    # The pointer over an inactive initiative tab fills it with the hover
+    # surface, as it fills a session tab (`.session-tab:hover`), and opens
+    # the initiative's progress popup inside the tab, on the window's
+    # surface (`PopupPieGround`), whose pies carry the ground class the
+    # tab's own pie rests in. Each inactive initiative tab of the bar's
+    # `popup` story is drawn hovered, with its popup open, and every pie of
+    # the bar is given the ink the committed sheet's winning rule sets for
+    # it, in each theme and for every role (`hoveredBarInkProblems`): the
+    # tab's own pie must take the hover fill's inks (`hoveredTabPieGround`)
+    # and hold the floors on that fill, the popup's pies the window's inks,
+    # and every other pie the inks of its ground.
+    let r = MockRenderer()
+    var problems: seq[string]
+    var tabsHovered, popupPies = 0
+    # Planted: the rule as it stood when it left initiative tabs out, and the
+    # rule reaching every window pie under the hovered tab, the popup's too.
+    const LeftOut = ".ah-tab-strip .session-tab.ah-tab:not(.active):not(.ah-initiative-tab):hover " &
+                    ".ah-pie-on-window"
+    const Descendant = ".ah-tab-strip .session-tab.ah-tab:not(.active):hover .ah-pie-on-window"
+    let leftOutSheet = PieInksSheet.replace(HoveredTabPieSelector & ".", LeftOut & ".")
+    let descendantSheet = PieInksSheet.replace(HoveredTabPieSelector & ".", Descendant & ".")
+    check leftOutSheet != PieInksSheet and descendantSheet != PieInksSheet
+    var plantedLeftOut, plantedDescendant: seq[string]
+    createRoot proc(done: proc()) =
+      let vm = createInitiativeTabsStoryVM("popup")
+      vm.stripWidth.val = StripWidthPx
+      for tab in vm.tabs:
+        if tab.kind != stkInitiative or tab.active: continue
+        # What the tab's `mouseenter` does: its popup opens.
+        vm.popupId.val = tab.id
+        let view = renderAgentHarborInitiativeTabBar[MockRenderer, MockNode](r, vm)
+        var hovered: MockNode
+        for t in view.byClass("ah-initiative-tab"):
+          for ch in t.children:
+            if ch.hasClass("ah-initiative-popup"): hovered = t
+        # A tab the bar hides behind its `+N` chip is not drawn to be hovered.
+        if hovered.isNil: continue
+        inc tabsHovered
+        let at = "hovered initiative tab " & tab.title
+        popupPies += hovered.byClass("ah-initiative-popup")[0].byClass("ah-pie").len
+        problems.add hoveredBarInkProblems(view, hovered, PieInksSheet, at)
+        plantedLeftOut.add hoveredBarInkProblems(view, hovered, leftOutSheet, at)
+        plantedDescendant.add hoveredBarInkProblems(view, hovered, descendantSheet, at)
+      vm.popupId.val = ""
+      vm.dispose()
+      done()
+    for p in problems: echo "  ", p
+    check problems.len == 0
+    # Tabs were hovered and their popups drew pies: a story that lost its
+    # inactive initiative tabs cannot pass by hovering none.
+    echo "  initiative tabs hovered: ", tabsHovered, ", popup pies: ", popupPies
+    check tabsHovered > 0
+    check popupPies > 0
+    # The old rule leaves the hovered tab's pie in the window's inks: Light's
+    # error ink falls under the ink floor on the hover fill.
+    echo "  planted (initiative tabs left out): ", plantedLeftOut.len, " problems"
+    for p in plantedLeftOut.filterIt("ink floor" in it): echo "    ", p
+    check plantedLeftOut.anyIt("light" in it and "error" in it and "ink floor" in it)
+    # A descendant rule gives the popup's pies the hover fill's inks.
+    echo "  planted (descendant selector): ", plantedDescendant.len, " problems, the first:"
+    for p in plantedDescendant[0 ..< min(3, plantedDescendant.len)]: echo "    ", p
+    check plantedDescendant.anyIt("popup pie" in it)
+    check plantedDescendant.allIt("tab's own pie" notin it)
 
   test "a hovered chip's pie takes the inks of the hover fill, in each theme":
     # The fill a hovered chip whose menu is closed draws is read off the
