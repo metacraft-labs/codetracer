@@ -189,10 +189,14 @@ Section "Uninstall"
   ; Remove the shell completion the installer registered, while ct is still
   ; there to do it: the blocks in each PowerShell's $PSHOME\Profile.ps1 (only
   ; ct's own; every other line stays). Logged and ignored, as on install.
-  IfFileExists "$INSTDIR\bin\ct.bat" 0 +4
+  ; A label, not a relative jump: a plug-in call compiles to several
+  ; instructions (the DLL's extraction, the pushed argument, the call), so
+  ; `+4` would land inside nsExec's and run it half set up.
+  IfFileExists "$INSTDIR\bin\ct.bat" 0 completion_removed
     DetailPrint "Removing shell completion for every user"
     nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\bin\ct.bat" uninstall --system""'
     Pop $0
+  completion_removed:
 
   ; Recursively remove the install root. NSIS does not provide a
   ; recursive directory delete that respects file count; the

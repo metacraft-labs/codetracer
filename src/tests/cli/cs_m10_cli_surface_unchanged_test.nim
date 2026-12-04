@@ -396,8 +396,8 @@ proc installCases(): seq[Case] =
   c.switchOption(["--bpf"], pre, post)
   c.switchOption(["--agent-harbor"], pre, post)
   c.switchOption(["--json"], pre, post)
-  # Added with the options (CS-M8d round 8d11): shell completion's
-  # registration, and its system-wide form.
+  # Added with the options: shell completion's registration, and its
+  # system-wide form.
   c.switchOption(["--completion"], pre, post)
   c.switchOption(["--system"], pre, post)
   c.add "env <APP>_COMPLETION=false", pre, @[("<APP>_COMPLETION", "false")]
@@ -409,7 +409,7 @@ proc installCases(): seq[Case] =
   c
 
 proc uninstallCases(): seq[Case] =
-  ## `ct uninstall`, added with the command (CS-M8d round 8d11).
+  ## `ct uninstall`, added with the command.
   var c: seq[Case]
   let pre = @["uninstall"]
   let post: seq[string] = @[]
