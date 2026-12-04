@@ -676,8 +676,8 @@ else
 		"every \`deps\` entry must be reached from the root's \`depends\`, and every" \
 		"name an edge reaches must have its own entry; anything else is a lock" \
 		"'repro lock refresh' did not write" \
-		"reached but no entry:   $(comm -23 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
-		"entry but not reached:  $(comm -13 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
+		"reached but no entry:   $(LC_ALL=C comm -23 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
+		"entry but not reached:  $(LC_ALL=C comm -13 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
 		"root depends: ${lock_root_depends:-<none>}"
 fi
 
@@ -963,8 +963,8 @@ else
 	fail "the test lock declares the test siblings" \
 		"ci/test/siblings/repro.lock is what provision-repro-lock-siblings clones" \
 		"every test-siblings name from" \
-		"missing from the test lock: $(comm -23 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)" \
-		"not declared here:          $(comm -13 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)"
+		"missing from the test lock: $(LC_ALL=C comm -23 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)" \
+		"not declared here:          $(LC_ALL=C comm -13 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)"
 fi
 
 test_lock_defects=()
