@@ -111,8 +111,8 @@ proc ringUnderlineInk*(p: AhPalette): string =
   ## outline and GPUI's `ringInk` (P2c study D81). The action border
   ## (brand/500) it replaced was 3.3:1 and 3.5:1 on the buttons' ground, under
   ## the ring step's 4.9:1 and 6.1:1 (terminal review, 2026-11-25). The
-  ## palette has neither step; each is the other mode's
-  ## `surface/action/primary-hover` (`actionRingInk`).
+  ## palette has neither step as a role; `actionRingInk` names them as the
+  ## brand layer's indigo/400 and indigo/700.
   p.actionRingInk
 
 proc drawRecordingButton*(c: var AhCanvas; parent: AhNode; vm: InitiativeTabStripVM;

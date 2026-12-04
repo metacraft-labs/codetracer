@@ -976,8 +976,11 @@ proc pieInks*(p: AhPalette; role: PieRole; ground: string): PieInks =
 proc actionRingInk*(p: AhPalette): string =
   ## The action colour's ring step: brand/400 in Dark, brand/700 in Light,
   ## the web's `by-mode(colors-brand-400, colors-brand-700)`. The palette has
-  ## neither step as a role; each is the other mode's
-  ## `surface/action/primary-hover`. It is the action colour wherever it is
+  ## neither step as a role, so both are named as the brand layer's
+  ## primitives (indigo/400, indigo/700). They were read as the other mode's
+  ## `surface/action/primary-hover` until the design system made that token
+  ## indigo/700 in both modes (cc6a6359c), which put indigo/700 under Dark's
+  ## selected row at 1.4:1. It is the action colour wherever it is
   ## the only mark of a state and must hold WCAG 2.2 SC 1.4.11's 3:1
   ## (https://www.w3.org/TR/WCAG22/#non-text-contrast) on a ground the action
   ## border itself (brand/500, #6366f1) falls under it on: the correlation
@@ -985,8 +988,8 @@ proc actionRingInk*(p: AhPalette): string =
   ## selected-row ground (#4338ca 4.46:1 on Light's #c8c2b5, #818cf8 3.70:1
   ## on Dark's #3c3c3c, where brand/500 is 2.52 and 2.47:1; terminal review
   ## round 3, 2026-11-26).
-  let other = if p.mode == dmDark: dmLight else: dmDark
-  DesignTokenHex[dtColorsUiSurfaceActionPrimaryHover][other]
+  DesignPrimitiveHex[if p.mode == dmDark: dpColorsIndigo400
+                     else: dpColorsIndigo700][p.mode]
 
 proc readableInk*(p: AhPalette; ground: string; floor = StoryTextFloor): string =
   ## The quietest of the text roles (caption, label, body) that holds

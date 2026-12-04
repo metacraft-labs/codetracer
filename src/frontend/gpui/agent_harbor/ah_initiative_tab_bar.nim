@@ -211,8 +211,8 @@ proc ringInk*(p: AhPalette): string =
   ## the ring is the only mark of its state, so it holds 3:1 (WCAG 2.2
   ## SC 1.4.11) against the active tab's fill it sits on as well as its halo.
   ## The action border (brand/500) does not: 2.5:1 on Dark's fill, 2.8:1 on
-  ## Light's halo. The palette has neither step; each is the other mode's
-  ## `surface/action/primary-hover` (`actionRingInk`).
+  ## Light's halo. The palette has neither step as a role; `actionRingInk`
+  ## names them as the brand layer's indigo/400 and indigo/700.
   p.actionRingInk
 
 proc recordingRing(r: GpuiRenderer; p: AhPalette): GpuiElement =

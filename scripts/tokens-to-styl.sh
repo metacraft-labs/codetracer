@@ -443,6 +443,12 @@ NIM_PRIMITIVES = [
     # the lightest grey that holds WCAG 2.2 SC 1.4.11's 3:1 on every panel
     # ground (`agent_harbor_palette.trackPlanned`).
     ("colors", "grey", "400"),
+    # The action colour's ring step (`agent_harbor_palette.actionRingInk`):
+    # indigo/400 in Dark, indigo/700 in Light. It used to be read as the
+    # OTHER mode's `surface/action/primary-hover`, which held only while
+    # those two tokens happened to be these steps.
+    ("colors", "indigo", "400"),
+    ("colors", "indigo", "700"),
 ]
 
 def nim_ident(path_parts):

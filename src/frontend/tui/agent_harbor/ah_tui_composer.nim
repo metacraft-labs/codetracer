@@ -951,10 +951,11 @@ proc busyInk*(c: AhCanvas): string =
   ## Dark, brand/700 in Light), the web's `.ah-busy-spinner` and GPUI's
   ## `busySpinner`. It is the only mark of the busy state, so it holds 3:1
   ## (WCAG 2.2 SC 1.4.11) on the disabled button's ground, which the action
-  ## border (brand/500) does not in Light (2.5:1). The palette has neither
-  ## step; each is the other mode's `surface/action/primary-hover`.
-  let other = if c.p.mode == dmDark: dmLight else: dmDark
-  tokenHexOf(dtColorsUiSurfaceActionPrimaryHover, other)
+  ## border (brand/500) does not in Light (2.5:1). It is `actionRingInk`,
+  ## which names both steps; reading them as the other mode's
+  ## `surface/action/primary-hover` drew indigo/700 in Dark too once that
+  ## token became indigo/700 in both modes (cc6a6359c), 2.18:1 there.
+  c.p.actionRingInk
 
 proc drawSendLine*(c: var AhCanvas; ink: Inks; press: ComposerPress; vm: OmniboxComposerVM;
                   host: AhNode;

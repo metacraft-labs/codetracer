@@ -730,8 +730,7 @@ proc busySpinner*(r: GpuiRenderer; p: AhPalette; ground: string): GpuiElement =
   ## colour's ring step (brand/400 Dark, brand/700 Light, the correlation
   ## ring's `ringInk`), its last quarter open, on `ground`. Painted as the
   ## pies are: a disc with a conic gradient, a disc of the ground inside it.
-  let other = if p.mode == dmDark: dmLight else: dmDark
-  let ink = DesignTokenHex[dtColorsUiSurfaceActionPrimaryHover][other]
+  let ink = p.actionRingInk
   result = r.createElement("div")
   r.styles(result, [("width", $BusySpinnerPx & "px"), ("height", $BusySpinnerPx & "px"),
                     ("min-width", $BusySpinnerPx & "px"), ("flex-shrink", "0"),
