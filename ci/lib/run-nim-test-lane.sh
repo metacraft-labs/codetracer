@@ -1052,7 +1052,16 @@ while [ "${_ct_i}" -lt "${_ct_count}" ]; do
 	lane_flush
 	_ct_i=$((_ct_i + 1))
 done
-wait
+# Only the file subshells: a bare `wait` also waits for every other job of
+# this shell, and the user-state sandbox's RunQuota relay is one that exits
+# only when this shell does, so the lane hung after its last file once a
+# host had an endpoint to relay (ci/test/lane-runner-relay-wait-test.sh).
+# With no file in the background there is nothing to wait for; `wait` with
+# no pids would wait for everything again.
+if [ -n "${_ct_pids// /}" ]; then
+	# shellcheck disable=SC2086 # a list of pids
+	wait ${_ct_pids} 2>/dev/null
+fi
 lane_flush
 # A file whose subshell died before it could write its report (killed from
 # outside) has no verdict; that is a failure of the lane, never a gap in it.

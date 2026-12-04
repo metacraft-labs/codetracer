@@ -887,6 +887,14 @@ lint_step "contract suite: lane not-provided lists name real tests and the lane 
 lint_step "contract suite: a test lane's user-state guard names the file that touched real state" \
 	bash ci/test/lane-user-state-guard-test.sh
 
+# A Nim test lane ends when its files do: the runner waits for its file
+# subshells only, not for the user-state sandbox's RunQuota relay, which
+# exits only with the runner's shell. A bare `wait` there hung every lane
+# once a host had an endpoint to relay. The suite runs the real runner with a
+# relay-shaped job in its shell and a `nim` stub; python3 for the stand-in.
+lint_step "contract suite: a test lane does not wait for its own RunQuota relay" \
+	bash ci/test/lane-runner-relay-wait-test.sh
+
 # No committed lock file names a path on the machine that wrote it (a
 # /home/ checkout or a /tmp/ worktree instead of a sibling's remote): one
 # landed on agents and was fixed in 44f2a89ac1e. Pure grep, with a planted
