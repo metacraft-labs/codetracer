@@ -217,7 +217,7 @@ const
     ## members follow them in the enum.
   DesignTokenHex*: array[DesignToken, array[DesignMode, string]] = [
     dtColorsEditorActionPrimary: ["#818cf8", "#4f46e5"],
-    dtColorsEditorActionSecondary: ["#facc15", "#facc15"],
+    dtColorsEditorActionSecondary: ["#facc15", "#eab308"],
     dtColorsEditorActionTertiary: ["#f3f3f3", "#1d1c1a"],
     dtColorsEditorSurfaceFindMatch: ["#1e3a8a", "#93c5fd"],
     dtColorsEditorSurfaceFindMatchHighlight: ["#c2410c", "#fdba74"],
