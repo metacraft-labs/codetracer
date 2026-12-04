@@ -2,14 +2,14 @@
 # subjects AND the suites the arms are graded by (§16c).
 # Refreshed with --record-control-hashes, gated by the needle
 # scan (§39a).
-2709b9364df4cafb4857136061f86cb343468cf7b2836fe36ce770ba61a9996f  src/frontend/view_vocabulary/editor_surface.nim
-16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d  src/frontend/gpui/app/leaves.nim
-9b1379484192c6a80981ce0379e1d9c8f40bdceca93bb2f04bb1504591e759f3  src/frontend/tui/app/views/source_pane.nim
-2033479fbca831d9c87258ebe7eb76a735d291155f76b98b8a08c27241ff56b2  src/frontend/tui/host/tui_session.nim
+178daf25645afc9df62aa01feab7c11af0aa9432c1702491836f8787eb8eba82  src/frontend/view_vocabulary/editor_surface.nim
+5420b26912bf7423f04a1623574a7d5ac30efd3eea16fb3acc184c3aa4558451  src/frontend/gpui/app/leaves.nim
+a7404ef62e1fe5c95081795a52bcca4f0ac511c6bed9bf3c2d6fcb343f191378  src/frontend/tui/app/views/source_pane.nim
+1b556686c9a722f0dcf7c6b8cf8c9c727656506faeea236654b4ac3072871f5c  src/frontend/tui/host/tui_session.nim
 02dfa445da808d552fc0d9f47e08133baff4143b0d150afa90d47c9a69bc7d58  src/frontend/viewmodel/backend/stdio_backend.nim
 c9d9a4a35391d222f471db2fab2702ac7f3916f8280db3f1d6e886ad4034ea52  src/common/flow_line_rule.nim
 16807682651cea0d2bce2ab2e5879e23dbf2ef91a8c2c13a6200eeed00f22422  src/frontend/viewmodel/viewmodels/flow_vm.nim
-7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0  src/frontend/tui/app/runtime.nim
+7aeadb7cdfdd20e3fd1d5e8fa0b46071a0c67812c48dd189408bfbd049d55be4  src/frontend/tui/app/runtime.nim
 50cbd359a8a91ae7a2b878d4abfed0ae54c86d6676b8ab6061c1e01c65dc8c7c  src/frontend/viewmodel/headless_session.nim
 eae7718726d2ad00483b9cdc7fb35bb3d15b4fdaaaabbda8c72ab546e7a34bd8  src/frontend/viewmodel/sdk/breakpoints.nim
 0607a4642c820df394460d441c3c2cf27c4f81b289ead7f319ad12cc2945a45a  src/frontend/tui/tests/test_plat42_laws.nim
