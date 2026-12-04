@@ -3,9 +3,9 @@
 # Refreshed with --record-control-hashes, gated by the needle
 # scan (§39a).
 50cbd359a8a91ae7a2b878d4abfed0ae54c86d6676b8ab6061c1e01c65dc8c7c  src/frontend/viewmodel/headless_session.nim
-6f79f897a4e2546df7eabbbe85f25e1c3ad84f662b2341c3e0e48bcb12bd8692  src/frontend/viewmodel/store/replay_data_store.nim
-dad25aaa6424cdf31eb5d9d30dc4bbfe2fa7b8bdfe06fc4d10c8d4da0760b3b5  src/frontend/host/native_host.nim
-01afbfff1e2e54ba10ad8e936c784f2687d9e19397def5044bc71e1291c32aec  src/frontend/tui/host/tui_session.nim
-a285c9c805308ea2db238ef83377ae4b10831326807699a2c2cdaeca708b044c  src/frontend/tui/app/views/shell.nim
+d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c  src/frontend/viewmodel/store/replay_data_store.nim
+61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b  src/frontend/host/native_host.nim
+1b556686c9a722f0dcf7c6b8cf8c9c727656506faeea236654b4ac3072871f5c  src/frontend/tui/host/tui_session.nim
+9aab9b2e06b9812d6571f025b63ce1ad67cbaf6200cba83dd8935900894e80ac  src/frontend/tui/app/views/shell.nim
 fdb065e1c5b34db8e9a9d384d157c03dc2a35cd5bfd5f0baed938b793ebf0469  src/frontend/viewmodel/viewmodels/point_list_vm.nim
-6a4fee53fd4db8382d3a7b5692cb2b65f1fef3c1ec244e0dde72fd2f9cb554f1  src/frontend/tui/tests/test_plat40_producers.nim
+6c58f03db66b1c654f676128b3efaa4e56e99918b57a4f7e5ea0d5ba50ed85df  src/frontend/tui/tests/test_plat40_producers.nim
