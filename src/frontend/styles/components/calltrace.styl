@@ -645,19 +645,6 @@
 .excerpt-code
   color: colors-ui-text-primary-body
 
-.code-state-line
-  font-family: "SpaceMono", monospace
-  text-overflow: ellipsis
-  overflow: hidden
-  white-space: nowrap
-
-  &:hover .code-tooltip
-    display: block
-    transition-delay: TOOLTIP_DELAY_TIMER
-    opacity: 1
-    visibility: visible
-
-
 .active-trace2, .active-history, .active-dialog
   display: block
   height: 100%
@@ -815,11 +802,6 @@
 // light theme, a dark bar under the light theme's dark text.
 .event-selected
   background: colors-editor-surface-select !important
-
-.code-state-line
-  color:colors-ui-text-primary-body
-  // margin-left: 1.5em
-  margin-bottom: .5em
 
 .call-search-results
   max-height: 5.5em

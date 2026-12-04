@@ -14,7 +14,7 @@
 
 import std/options
 
-import isonim/core/signals
+import isonim/core/[signals, computation]
 
 import ../viewmodel/store/[replay_data_store, types]
 import ../viewmodel/sdk/breakpoints
@@ -24,7 +24,9 @@ from ../viewmodel/viewmodels/state_vm import StateVM
 from ../viewmodel/viewmodels/flow_vm import FlowVM
 from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow
 from ../viewmodel/viewmodels/scratchpad_vm import ScratchpadVM, addValue
+from ../viewmodel/viewmodels/table_overflow import fullValueText
 from ../../common/value_presentation/surfaces import FlowBudget
+from ../../common/value_presentation/value_model import isNimAstNode
 
 export breakpoints, editor_surface
 
@@ -64,6 +66,18 @@ proc valueInScope*(name: string): Option[string] =
     if v.name == name:
       return some(v.value)
   none(string)
+
+proc valueTooltipInScope*(name: string): Option[string] =
+  ## Tooltip value for a clicked name in the editor: for a Nim AST node
+  ## (`NimNode`), its multi-line `treeRepr`-style representation; otherwise
+  ## the inline one-line value from `valueInScope`.
+  if name.len == 0:
+    return none(string)
+  if not sessionState.isNil:
+    for v in sessionState.currentVariables.val:
+      if v.name == name and isNimAstNode(v.presented):
+        return some(fullValueText(v.presented, v.value))
+  valueInScope(name)
 
 proc addToScratchpad*(name, valueText: string): bool =
   ## Pin `name = valueText` to the session's scratchpad; false when there is

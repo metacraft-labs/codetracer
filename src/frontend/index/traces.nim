@@ -1135,13 +1135,17 @@ proc replayTx(txHash: cstring, pid: int): Future[(cstring, cstring)] {.async.} =
     output = JSON.stringify(outputResult.error)
   return (output, cstring"")
 
+proc jsIsTruthyField(obj: JsObject; key: cstring): bool {.
+  importjs: "((o, k) => o != null && Boolean(o[k]))(#, #)".}
+
 proc onLoadRecentTrace*(sender: js, response: jsobject(traceId=cstring)) {.async.} =
   ## IPC field name ``traceId`` preserved (M-REC-5 wire format).  The
   ## payload value is our local recording id.
   # Every message of the load this starts answers the tab that asked.
   startLoadFor(response.toJs)
+  let calmLoad = jsIsTruthyField(response.toJs, cstring"calmLoad")
   if await prepareForLoadingTrace(response.traceId, nodeProcess.pid.to(int)):
-    await loadExistingRecord(response.traceId)
+    await loadExistingRecord(response.traceId, calmLoad = calmLoad)
 
 proc onOpenTraceInTab*(sender: js, response: jsobject(traceId=cstring)) {.async.} =
   ## Open a trace as a new tab in the current window, rather than
@@ -1245,9 +1249,6 @@ proc loadFoundTrace(trace: Trace; calmLoad = false) {.async.} =
 
 proc jsIsNullish(value: cstring): bool {.importjs: "(# == null)".}
   ## True for both `null` and `undefined`: a field the sender left out.
-
-proc jsIsTruthyField(obj: JsObject; key: cstring): bool {.
-  importjs: "((o, k) => o != null && Boolean(o[k]))(#, #)".}
 
 proc onLoadNimTraceFile*(sender: js,
     response: jsobject(tracePath=cstring, sourcePath=cstring)) {.async.} =

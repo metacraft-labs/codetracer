@@ -216,8 +216,8 @@ let
   NO_RESULTS_MESSAGE: cstring = "No results. Line was not reached (or errors while evaluating logs)."
 
 const
-  TRACE_EDITOR_EXTRA_HEIGHT_PX = 20
-  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 12
+  TRACE_EDITOR_EXTRA_HEIGHT_PX = 6
+  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 8
   TRACE_COLLAPSED_RESULTS_EXTRA_PX = 15
   TRACE_MIN_RESULTS_HEIGHT_PX = 36
   TRACE_MENU_MIN_HEIGHT_PX = 36
@@ -320,41 +320,29 @@ proc calcTraceWidth(self: TraceComponent) =
   let editor = self.editorUI.monacoEditor
   let editorLayout = editor.config.layoutInfo
   let editorWidth = editorLayout.width
-  let contentLeft = editorLayout.contentLeft
   let minimapWidth = editorLayout.minimapWidth
-
-  if self.usesExpandedTraceResults():
-    # Once results are loaded/expanded, use the full width of the editor area
-    # (including the gutter area), stopping cleanly before the 10px scrollbar.
-    self.traceWidth = max(200, editorWidth - minimapWidth - 10)
-  else:
-    self.traceWidth = max(200, editorWidth - minimapWidth - contentLeft - 8)
+  # Always span the full editor width (x=0 to right edge before scrollbar) in
+  # both pre-run and post-run states so pressing Ctrl+Enter never jumps the
+  # tracepoint editor horizontally and the tracepoint gutter stays pixel-aligned
+  # with the main editor gutter.
+  self.traceWidth = max(200, editorWidth - minimapWidth - 10)
 
 proc syncTraceFullWidthAttr(self: TraceComponent): bool {.discardable.} =
-  ## Toggle `data-ct-full-width="1"` on the tracepoint view zone and
-  ## `.trace-full-width` on `.trace-main` once results are loaded/expanded.
-  ## Returns true when the full-width attribute changed so the caller can
-  ## trigger `layoutMonacoViewZone`.
+  ## Keep `data-ct-full-width="1"` on the tracepoint view zone and
+  ## `.trace-full-width` on `.trace-main` in both pre-run and post-run states.
   result = false
-  let wantFull = self.usesExpandedTraceResults()
   if not self.viewZone.isNil and not self.viewZone.domNode.isNil:
     let zoneNode = cast[Element](self.viewZone.domNode)
     let curAttr = zoneNode.getAttribute(cstring"data-ct-full-width")
     let isFull = not curAttr.isNil and curAttr == cstring"1"
-    if wantFull != isFull:
-      if wantFull:
-        zoneNode.setAttribute(cstring"data-ct-full-width", cstring"1")
-      else:
-        zoneNode.removeAttribute(cstring"data-ct-full-width")
+    if not isFull:
+      zoneNode.setAttribute(cstring"data-ct-full-width", cstring"1")
       result = true
   let traceRoot = document.getElementById(cstring(fmt"trace-{self.id}"))
   if not traceRoot.isNil:
     let mainEl = cast[Element](traceRoot.findNodeInElement(cstring".trace-main"))
     if not mainEl.isNil:
-      if wantFull:
-        mainEl.classList.add(cstring"trace-full-width")
-      else:
-        mainEl.classList.remove(cstring"trace-full-width")
+      mainEl.classList.add(cstring"trace-full-width")
 
 proc traceMeasuredNodeHeight(node: Node): int =
   if node.isNil:
@@ -519,6 +507,33 @@ proc doRefreshTraceTableLayout(data: TraceLayoutData) {.cdecl.} =
   if not data.self.isNil:
     data.self.refreshTraceTableLayout()
 
+proc applyTraceRowTooltips(self: TraceComponent) =
+  ## Stamp full hover tooltips (including 64-digit BN254 hex for Noir `Field`
+  ## witnesses) onto rendered `.trace-values` cells in the inline table.
+  let rows = document.querySelectorAll(cstring(fmt"#trace-table-{self.id} tbody tr"))
+  if rows.len == 0:
+    return
+  for idx in 0 ..< rows.len:
+    let tr = rows[idx]
+    let cells = tr.querySelectorAll(cstring".trace-values")
+    if cells.len == 0:
+      continue
+    let cell = cells[0]
+    var parts: seq[string] = @[]
+    if idx < self.locals.len:
+      for (name, val) in self.locals[idx]:
+        let tip = valueHoverTooltip(val)
+        if tip.len > 0:
+          parts.add($name & "=" & tip)
+        else:
+          parts.add($name & "=" & tracepointValue(val).root.text)
+    if parts.len > 0:
+      cell.setAttribute(cstring"title", cstring(parts.join("  ")))
+    else:
+      let text = cell.textContent
+      if not text.isNil and text.len > 0:
+        cell.setAttribute(cstring"title", text)
+
 method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBody) {.async.} =
   # The DataTable that issued this request may have been torn down while the
   # response was in flight (`releaseDataTable` nils the callback, #566).
@@ -534,6 +549,7 @@ method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBod
     self.dataTable.rowsCount = response.tableUpdate.data.recordsTotal
     self.dataTable.updateTableRows()
     self.dataTable.updateTableFooter()
+    self.applyTraceRowTooltips()
     self.redraw()
 
 proc findTracepoint(self: TraceComponent, session: TraceSession, id: int): Tracepoint =
@@ -706,7 +722,8 @@ proc runTracepoints*(data: Data) {.exportc.} =
     id: data.services.trace.traceSessions.len))
   data.pointList.lastTracepoint = 0
   data.pointList.redrawTracepoints = true
-  traceResultsChanged()
+  # Wait for the backend sweep (`onUpdatedTrace` / `onTracepointResultsAggregate`)
+  # before reloading the Event Log so we never race ahead of tracepoint registration.
   data.dapApi.sendCtRequest(
     CtRunTracepoints,
     RunTracepointsArg(
@@ -745,6 +762,10 @@ method onUpdatedTrace*(traceComponent: TraceComponent, response: TraceUpdate) {.
         if cast[int](traceComponent.dataTable.context.scroller.page()["end"]) == traceComponent.dataTable.endRow - 1 and
             traceComponent.dataTable.endRow != traceComponent.dataTable.rowsCount:
           traceComponent.dataTable.context.ajax.reload(nil, false)
+
+    if response.firstUpdate:
+      # Sweep results are registered in the backend EventDb; refresh Event Log.
+      traceResultsChanged()
 
     # let duration = timeInMs - tracepointStart
 
@@ -907,9 +928,10 @@ proc renderTableResults(
           serverSide: true,
           deferRender: true,
           scrollY: 150,
+          scrollX: true,
+          autoWidth: false,
           scrollCollapse: true,
           processing: true,
-          fixedColumns: true,
           info: false,
           lengthChange: false,
           search: false,
@@ -1020,6 +1042,7 @@ proc showErrorMessage(self: TraceComponent, tracepointError: cstring) =
 method onTracepointLocals*(self: TraceComponent, response: TraceValues) {.async.} =
   if self.tracepoint.tracepointId == response.id:
     self.locals = response.locals
+    self.applyTraceRowTooltips()
 
 method refreshTrace*(self: TraceComponent) =
   if self.isDisabled:
@@ -1821,6 +1844,80 @@ proc traceEditorVirtualPath(self: TraceComponent): string =
       return "tracepoint" & ext
   ""
 
+proc hostEditorLineText(editor: MonacoEditor; line1: int): string =
+  var res: cstring = cstring""
+  {.emit: """
+  try {
+    const m = `editor` && typeof `editor`.getModel === 'function' ? `editor`.getModel() : null;
+    if (m && typeof m.getLineCount === 'function' && `line1` >= 1 && `line1` <= m.getLineCount()) {
+      `res` = m.getLineContent(`line1`) || '';
+    }
+  } catch (_) {}
+  """.}
+  $res
+
+proc leadingIndentCols(lineText: string): int =
+  for ch in lineText:
+    if ch == ' ':
+      inc result
+    elif ch == '\t':
+      result += 4
+    else:
+      break
+
+proc traceTargetIndentCols(self: TraceComponent): int =
+  if self.editorUI.isNil or self.editorUI.monacoEditor.isNil:
+    return 0
+  let ed = self.editorUI.monacoEditor
+  let curLine = hostEditorLineText(ed, self.line)
+  let trimmed = curLine.strip()
+  if trimmed.len > 0:
+    result = leadingIndentCols(curLine)
+    if trimmed.endsWith("{") or trimmed.endsWith(":"):
+      let nextLine = hostEditorLineText(ed, self.line + 1)
+      if nextLine.strip().len > 0:
+        result = max(result, leadingIndentCols(nextLine))
+      else:
+        result += 4
+  else:
+    let nextLine = hostEditorLineText(ed, self.line + 1)
+    if nextLine.strip().len > 0:
+      result = leadingIndentCols(nextLine)
+    elif self.line > 1:
+      result = leadingIndentCols(hostEditorLineText(ed, self.line - 1))
+
+proc traceHostGutterMetrics(self: TraceComponent): tuple[gutterPx, sepLeftPx, contentLeftPx: int] =
+  result = (0, 0, 0)
+  if self.editorUI.isNil or self.editorUI.monacoEditor.isNil:
+    return
+  let ed = self.editorUI.monacoEditor
+  var gutterPx = 0
+  var sepLeftPx = 0
+  var baseContentLeft = 0
+  var charW = 0.0
+  {.emit: """
+  try {
+    const li = (typeof `ed`.getLayoutInfo === 'function')
+      ? `ed`.getLayoutInfo()
+      : (`ed`.config && `ed`.config.layoutInfo ? `ed`.config.layoutInfo : null);
+    if (li) {
+      `baseContentLeft` = Math.round(Number(li.contentLeft) || 0);
+      `gutterPx` = Math.round(Number(li.gutterPx) || Math.max(0, `baseContentLeft` - 10));
+      `sepLeftPx` = Math.round(Number(li.separatorLeftPx) || Math.max(0, `gutterPx` - 16));
+      `charW` = Number(li.charWidth) || 0;
+    }
+  } catch (_) {}
+  """.}
+  if charW <= 0.0:
+    charW = float(self.data.ui.fontSize) * 0.6
+  let indentCols = self.traceTargetIndentCols()
+  let indentPx = int(float(indentCols) * charW + 0.5)
+  result = (
+    gutterPx: gutterPx,
+    sepLeftPx: sepLeftPx,
+    contentLeftPx: (if baseContentLeft > 0: baseContentLeft + indentPx else: 0)
+  )
+
 proc mountMonacoEditor(self: TraceComponent): bool =
   if traceInEditState(self.editorUI):
     return false
@@ -1856,32 +1953,33 @@ proc mountMonacoEditor(self: TraceComponent): bool =
       if not self.editorUI.isNil: cstring(toCLang(self.editorUI.lang))
       else: cstring""
     let tracePath = self.traceEditorVirtualPath()
+    let hostMetrics = self.traceHostGutterMetrics()
+    let traceOpts = cast[JsObject](MonacoEditorOptions(
+      value: self.traceSourceValue(),
+      language: traceLang,
+      theme: theme,
+      readOnly: false,
+      automaticLayout: true,
+      lineNumbers: traceLine,
+      folding: false,
+      glyphMargin: false,
+      fontSize: data.ui.fontSize,
+      fontFamily: codeFontFamily(data.ui),
+      minimap: js{ enabled: false },
+      overflowWidgetsDomNode: overflowHost,
+      fixedOverflowWidgets: true
+    ))
+    if hostMetrics.gutterPx > 0:
+      traceOpts["ctFixedGutterPx"] = hostMetrics.gutterPx
+    if hostMetrics.sepLeftPx > 0:
+      traceOpts["ctFixedSeparatorLeftPx"] = hostMetrics.sepLeftPx
+    if hostMetrics.contentLeftPx > 0:
+      traceOpts["ctFixedContentLeftPx"] = hostMetrics.contentLeftPx
     # Monaco, or the shared editor under the developer setting
     # `sharedEditor` (`editor_surface`).
     let editor = cast[MonacoEditor](createEditorSurface(
       cast[JsObject](editorHost),
-      cast[JsObject](MonacoEditorOptions(
-        value: self.traceSourceValue(),
-        language: traceLang,
-        theme: theme,
-        readOnly: false,
-        automaticLayout: true,
-        lineNumbers: traceLine,
-        folding: false,
-        glyphMargin: false,
-        fontSize: data.ui.fontSize,
-        fontFamily: codeFontFamily(data.ui),
-        minimap: js{ enabled: false },
-        # scrollbar: js{
-        #   vertical: "visible",
-        #   horizontalScrollbarSize: 4,
-        #   horizontalSliderSize: 4,
-        #   verticalScrollbarSize: 4,
-        #   verticalSliderSize: 4
-        # },
-        overflowWidgetsDomNode: overflowHost,
-        fixedOverflowWidgets: true
-      )),
+      traceOpts,
       data.config, tracePath, data.ui.fontSize, $codeFontFamily(data.ui),
       darkTheme = $theme != "codetracerWhite", embeddedField = true))
     self.monacoEditor = editor
@@ -1983,6 +2081,7 @@ proc traceViewZoneBaseDom(self: TraceComponent): Node =
   result = document.createElement(cstring"div")
   result.setAttribute(cstring"id", cstring(fmt"trace-{self.id}"))
   result.setAttribute(cstring"class", cstring"trace")
+  result.setAttribute(cstring"data-ct-full-width", cstring"1")
 
   let editorHost = document.createElement(cstring"div")
   editorHost.setAttribute(cstring"id", cstring(fmt"trace-editor-{self.id}"))
@@ -2076,7 +2175,8 @@ proc refreshTraceViewZoneDom*(self: TraceComponent) =
   ## Destructive by design — only call it when there is nothing live to
   ## preserve (`traceResultsDomMounted() == false`); `editorAfterRedraw`
   ## dispatches on `traceRedrawAction` to make that choice (#566).
-  if self.viewZone.isNil:
+  if self.viewZone.isNil or self.viewZone.domNode.isNil or
+      not self.viewZone.domNode.isConnected.to(bool):
     return
   # The old DataTables instance is about to lose its table element; tear it
   # down first so `renderTableResults` will build a new one afterwards.

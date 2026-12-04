@@ -24,15 +24,15 @@ steps:
   - expect: { at: event-log, dimmed: 34, dimmed-tail: true }
   - click: 'pane-tab[label="CALLTRACE"]'
   - wait: { until: call-trace.loaded, timeout: 60s }
-  - click: { at: 'call-trace/call[name="status_report", arguments="(iteration=1, initial_shield=0x2710, remaining_shield=0x2328, damage=0x7d0, regenerated_shield=0x3e8)"]', anchor: name }
+  - click: { at: 'call-trace/call[name="status_report", arguments="(iteration=1, initial_shield=10000, remaining_shield=9000, damage=2000, regenerated_shield=1000)"]', anchor: name }
     # A jump: the `current` wait after it is the condition.
     settle: false
-  - wait: { until: { at: 'call-trace/call[name="status_report", arguments="(iteration=1, initial_shield=0x2710, remaining_shield=0x2328, damage=0x7d0, regenerated_shield=0x3e8)"]', current: true }, timeout: 60s }
+  - wait: { until: { at: 'call-trace/call[name="status_report", arguments="(iteration=1, initial_shield=10000, remaining_shield=9000, damage=2000, regenerated_shield=1000)"]', current: true }, timeout: 60s }
   - wait: { until: replay-idle, timeout: 60s }
-  - click: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=0x2710, remaining_shield=0x2328, mass=0xc8)"]', anchor: name }
+  - click: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=10000, remaining_shield=9000, mass=200)"]', anchor: name }
     # A jump: the `current` wait after it is the condition.
     settle: false
-  - wait: { until: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=0x2710, remaining_shield=0x2328, mass=0xc8)"]', current: true }, timeout: 60s }
+  - wait: { until: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=10000, remaining_shield=9000, mass=200)"]', current: true }, timeout: 60s }
   - wait: { until: replay-idle, timeout: 60s }
   - click: 'pane-tab[label="EVENT LOG"]'
   - wait: { until: settled, timeout: 30s }

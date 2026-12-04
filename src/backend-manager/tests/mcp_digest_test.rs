@@ -20,10 +20,9 @@
 //! section order, argument refusals, and the Failure Path's symptom, data,
 //! call and root hops.
 //!
-//! Python runs green. Ruby, C, Rust and Nim are `#[ignore]`d with the reason
-//! on each: they have not passed yet, and the digest's gaps on native (rr)
-//! recordings are tracked in codetracer-pm issues. `cargo test -- --ignored`
-//! runs them.
+//! Python, C, Rust and Nim run green. Ruby is `#[ignore]`d with the reason
+//! on it: its recorder extension has not been built where these tests were
+//! last run. `cargo test -- --ignored` runs it.
 //!
 //! Prerequisites (a recorder, `rr` and `ct-native-replay` for the native
 //! languages) are hard failures, as in `real_recording_integration.rs`;
@@ -119,9 +118,8 @@ impl Lang {
         }
     }
     /// Whether the program prints its report line before failing.
-    /// Whether the recording replays natively (rr): its call trace is the
-    /// call stack, not a tree of every call, so call counts and a function
-    /// focus are not available.
+    /// Whether the recording replays natively (rr): it stores no calls, so
+    /// its call tree comes from a call search over the program's functions.
     fn is_native(self) -> bool {
         matches!(self, Lang::C | Lang::Rust | Lang::Nim)
     }
@@ -357,7 +355,11 @@ async fn digest(mcp: &mut Mcp, trace: &Path, args: Value) -> Result<String, Stri
 async fn failure_path(mcp: &mut Mcp, trace: &Path, args: Value) -> Result<String, String> {
     let mut a = args;
     a["trace_path"] = json!(trace);
-    mcp.call_tool("get_failure_path", a).await
+    // Timed: on a native (rr) recording each origin hop is a reverse execution.
+    let started = std::time::Instant::now();
+    let out = mcp.call_tool("get_failure_path", a.clone()).await;
+    eprintln!("get_failure_path {a} took {:.1?}", started.elapsed());
+    out
 }
 
 fn section_order(json_text: &str) -> Vec<String> {
@@ -431,17 +433,16 @@ async fn check_language(lang: Lang) {
         "{lang:?}: failure should be at {}:{fail_line} in mean, got {failure:?}",
         lang.file()
     );
-    if lang.is_native() {
-        assert!(
-            text.contains("keeps no call tree"),
-            "{lang:?}: a native recording's digest should say it has only a stack:\n{text}"
-        );
-    } else {
-        assert!(
-            text.contains(&format!("{parse_fn} ×{parse_count}")),
-            "{lang:?}: {parse_fn} ×{parse_count} missing:\n{text}"
-        );
-    }
+    // A native (rr) recording keeps no call tree; the digest enumerates its
+    // program's calls instead of showing only a stack.
+    assert!(
+        text.contains(&format!("{parse_fn} ×{parse_count}")),
+        "{lang:?}: {parse_fn} ×{parse_count} missing:\n{text}"
+    );
+    assert!(
+        !text.contains("keeps no call tree"),
+        "{lang:?}: the digest fell back to the stack:\n{text}"
+    );
     // The caller's frame names its call site, not its function's first line.
     let (caller_fn, call_statement) = lang.caller();
     let call_line = line_of(&source, call_statement);
@@ -462,6 +463,15 @@ async fn check_language(lang: Lang) {
         assert!(
             big.contains("report at 2023-11-14 22:13"),
             "{lang:?}: fixed-clock report line missing:\n{big}"
+        );
+        // The failure message went to stderr: it is not program output.
+        assert!(
+            !big.lines()
+                .skip_while(|l| !l.starts_with("output (stdout"))
+                .skip(1)
+                .take_while(|l| l.starts_with("  "))
+                .any(|l| l.contains("Assertion") || l.contains("unhandled exception")),
+            "{lang:?}: the failure message is shown as stdout:\n{big}"
         );
     }
     // Facts the program never produced.
@@ -571,19 +581,17 @@ async fn check_language(lang: Lang) {
     );
 
     // --- Focus from the question (a function focus needs a call tree). --
-    if !lang.is_native() {
-        let focus = digest(
-            &mut mcp,
-            &trace,
-            json!({"question": format!("what did {parse_fn} return?")}),
-        )
-        .await
-        .unwrap();
-        assert!(
-            focus.contains("focus function") && focus.contains(parse_fn),
-            "{lang:?}: no focus on {parse_fn}:\n{focus}"
-        );
-    }
+    let focus = digest(
+        &mut mcp,
+        &trace,
+        json!({"question": format!("what did {parse_fn} return?")}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        focus.contains("focus function") && focus.contains(parse_fn),
+        "{lang:?}: no focus on {parse_fn}:\n{focus}"
+    );
 
     // --- Failure Path from the error. ------------------------------------
     let path = failure_path(&mut mcp, &trace, json!({}))
@@ -632,6 +640,20 @@ async fn check_language(lang: Lang) {
             hops.iter()
                 .any(|h| h["kind"] == "data" || h["kind"] == "root"),
             "{lang:?}: no data or root hop: {fp_json}"
+        );
+        // A Nim program's hops are shown at its Nim lines, not at the
+        // generated C its debug info names.
+        assert!(
+            hops.iter()
+                .all(|h| !h["path"].as_str().unwrap_or("").ends_with(".nim.c")),
+            "{lang:?}: a hop is shown in generated C: {fp_json}"
+        );
+        // The symptom quotes the failure's last line, not the traceback
+        // with its newlines escaped.
+        assert!(
+            !hops[0]["because"].as_str().unwrap_or("").contains("\\n"),
+            "{lang:?}: the symptom quotes escaped newlines: {}",
+            hops[0]
         );
     } else {
         assert!(
@@ -707,7 +729,6 @@ async fn digest_and_failure_path_on_a_rust_recording() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "native (rr) recordings give the digest no call tree, no event kinds and a reversed stack, and Nim sources map to generated C: codetracer-pm issue 2026-12-01-rr-recordings-give-the-digest-no-call-tree-events-or-ordered-stack"]
 async fn digest_and_failure_path_on_a_nim_recording() {
     check_language(Lang::Nim).await;
 }

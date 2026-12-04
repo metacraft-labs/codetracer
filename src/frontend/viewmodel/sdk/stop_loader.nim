@@ -276,15 +276,18 @@ proc loadLocals(l: StopLoader; key: string) =
   store.locals.loadingState.val = lsLoading
   onComplete(store.backend.send("ct/load-locals", args),
     onSuccess = proc(resp: JsonNode) =
+      let isCurrent = loader.sentFor[spLocals] == key
       var answer =
         if responseSucceeded(resp): localsAnswerOf(responseBody(resp))
         else: LocalsAnswer()
       answer.requestedAt = requestedAt
       if not answer.ok:
-        store.locals.loadingState.val = lsError
+        if isCurrent:
+          store.locals.loadingState.val = lsError
         loader.settle(spLocals, key, plsFailed)
         return
-      store.locals.loadingState.val = lsIdle
+      if isCurrent:
+        store.locals.loadingState.val = lsIdle
       if not store.applyLocalsResponse(answer.rows, answer.requestedAt):
         loader.settle(spLocals, key, plsDropped)
         return
@@ -293,7 +296,8 @@ proc loadLocals(l: StopLoader; key: string) =
         loader.session.stateVM.updateOriginSummaries(answer.origins)
       loader.settle(spLocals, key, plsApplied),
     onError = proc(message: string) =
-      store.locals.loadingState.val = lsError
+      if loader.sentFor[spLocals] == key:
+        store.locals.loadingState.val = lsError
       loader.settle(spLocals, key, plsFailed))
 
 proc loadCallStackFallback(l: StopLoader; key: string) =
@@ -395,7 +399,11 @@ proc loadStop*(l: StopLoader; sameStopReport = false) =
     l.status[pane].val = plsInFlight
     if key.len == 0:
       # Nothing to load for this pane in this session (`spDiffFlow` outside a
-      # diff session).
+      # diff session). Clear any stale locals loading state so the UI never
+      # pins "Loading..." when no request will be sent.
+      if pane == spLocals and not l.session.isNil and not l.session.store.isNil and
+         l.session.store.locals.loadingState.val == lsLoading:
+        l.session.store.locals.loadingState.val = lsIdle
       continue
     case pane
     of spLocals: l.loadLocals(key)
@@ -437,6 +445,9 @@ proc setPaneOpen*(l: StopLoader; pane: StopPane; open: bool) =
   if not open:
     l.sentFor[pane] = ""
     l.status[pane].val = plsNone
+    if pane == spLocals and not l.session.isNil and not l.session.store.isNil and
+       l.session.store.locals.loadingState.val == lsLoading:
+      l.session.store.locals.loadingState.val = lsIdle
   l.openPanes.val = panes
 
 proc follow*(l: StopLoader) =

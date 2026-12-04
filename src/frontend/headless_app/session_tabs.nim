@@ -54,6 +54,12 @@ type
     sstsLoading = "loading"
     sstsFailed = "failed"
 
+  SessionSubTabDisplayMode* = enum
+    ## Adaptive sub-tab display mode: descriptive labels when the strip has
+    ## horizontal room, compact 1-based numbers with tooltips when tight.
+    sstdmExpanded = "expanded"
+    sstdmCompact = "compact"
+
   SessionSubTabView* = object
     ## One numbered trace sub-tab inside a same-workspace session tab
     ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and

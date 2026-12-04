@@ -41,8 +41,8 @@ import
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
   index/[layout_config_repair, editor_working_set],
-  ui/[test_results, constraints, generated_code, point_list, editor_points,
-      verification],
+  ui/[test_results, constraints, generated_code, low_level_code_host,
+      editor_chrome, point_list, editor_points, verification],
   # Extensibility-Model.md §11: the installed plugins' panes, palette
   # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
   ui/[plugin_panes, plugin_hooks],
@@ -110,6 +110,7 @@ import
   .. / common / ct_event
 # Find in Files' toggles: the operations the pane's field keys run.
 from viewmodel/viewmodels/search_results_vm import SearchOptionOperations
+from viewmodel/viewmodels/flow_vm import clearFlowWindow
 # PLAT-70 Part B: the table panes' palette entries.
 from viewmodel/viewmodels/omnibar_sources import ShowDetailLabel,
   WidenColumnLabel, NarrowColumnLabel, ScrollLeftLabel, ScrollRightLabel,
@@ -1416,12 +1417,15 @@ proc finishReadOnlyTransition(data: Data, readOnly: bool, changed: bool;
     modeIsEdit = data.ui.mode == EditMode)
   data.applyReadOnlyToEditors(readOnly, plan)
 
-proc setEditorsReadOnlyState(data: Data, readOnly: bool) =
+proc setEditorsReadOnlyState(data: Data, readOnly: bool;
+                             rearrangePanels: bool = true) =
   ## Keep Monaco editor options and context keys aligned with the requested
   ## read-only flag, for callers that are NOT rearranging the layout between
-  ## the two halves.
+  ## the two halves. Pass `rearrangePanels = false` when toggling editability
+  ## without touching workspace panels (`Ctrl+E`).
   let changed = data.beginReadOnlyTransition(readOnly)
-  data.finishReadOnlyTransition(readOnly, changed)
+  data.finishReadOnlyTransition(readOnly, changed,
+                                rearrangePanels = rearrangePanels)
 
 proc reportLayoutDegraded(data: Data; sentence: string) =
   ## SAY IT ON THE SURFACE THE USER IS LOOKING AT, not only in the console.
@@ -1786,7 +1790,7 @@ proc toggleReadOnly*(data: Data) =
   ## in `types.nim` ("not the same: we might want DebugMode layout with
   ## readonly off"). This makes the code agree with the type.
   let goingReadOnly = not data.ui.readOnly
-  data.setEditorsReadOnlyState(goingReadOnly)
+  data.setEditorsReadOnlyState(goingReadOnly, rearrangePanels = false)
   if not data.ui.isNil and not data.ui.status.isNil:
     data.ui.status.redraw()
   redrawAfterModeSwitch()
@@ -2459,16 +2463,15 @@ proc onInit*(
   data.homedir = response.home
   data.config = response.config
   bootstrapCollabJoinFromLocation()
+  let preserveLiveLayout =
+    response.bypass and not data.ui.layout.isNil and
+    data.lastRestartKind in {RestartSubsystem, RestartRerecord}
   if response.bypass:
-    # if subsystem: DON'T reset the layout:
-    #   keep it, and expect that the event log/other global panels
-    #   are ok with the same info, as we use the same trace
-    #   and more local panels like state/calltrace would be updated
-    #   from the next complete move after resstart: probably entrypoint
-    #
-    #   the goal is for the interface to not change drastically and for this restart
-    #   to be not very visible/jarring
-    if data.lastRestartKind != RestartSubsystem:
+    # Keep the live GoldenLayout & open editors intact across subsystem
+    # restarts and Ctrl+R re-recordings so the center editor never unmounts or
+    # flashes missing while the new trace loads (nor drops editModeHiddenPanels
+    # / layoutBeforeAuxiliaryClose or resets the status bar to blank).
+    if not preserveLiveLayout:
       renderer.resetLayoutState(data)
 
   # THE EDITOR'S DECLARED SHARE, read before GoldenLayout renormalises the
@@ -2478,9 +2481,10 @@ proc onInit*(
   # 1920 px where the debug-mode default declares 20 / 25 / 55 — the shares
   # the terminal and the native window open with. A saved layout that already
   # fills its row reads 0 and is left alone.
-  data.ui.editorAreaPercent =
-    max(0, unclaimedTopLevelPercent(response.layout))
-  data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
+  if not preserveLiveLayout:
+    data.ui.editorAreaPercent =
+      max(0, unclaimedTopLevelPercent(response.layout))
+    data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
   data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
   data.services.flow.enabledFlow = response.config.flow.enabled
 
@@ -2490,7 +2494,8 @@ proc onInit*(
 
   # SILENT_LOG = not data.config.debug
 
-  data.createUIComponents()
+  if not preserveLiveLayout:
+    data.createUIComponents()
 
   loadTheme(data.config.theme)
 
@@ -3688,7 +3693,29 @@ proc onTraceLoaded(
     response.trace.outputFolder)
   data.trace = response.trace
   requestSessionTabsRender(data)
+  let wasRerecord = data.lastRestartKind == RestartRerecord
+  if wasRerecord:
+    let session = shownSessionVM()
+    if not session.isNil and not session.flowVM.isNil:
+      session.flowVM.clearFlowWindow()
+    for _, editor in data.ui.editors:
+      if not editor.isNil:
+        if not editor.flow.isNil:
+          editor.flow.clear()
+          editor.flow = nil
+        if not editor.monacoEditor.isNil:
+          editor.clearViewZones()
+          {.emit: """
+            (function(ed) {
+              if (ed && typeof ed.clearContentWidgetsByPrefix === 'function') {
+                ed.clearContentWidgetsByPrefix('ct-flow-');
+                ed.clearContentWidgetsByPrefix('flow-status-widget-');
+              }
+            })(`editor`.monacoEditor);
+          """.}
   data.setEditorsReadOnlyState(true)
+  if wasRerecord:
+    data.lastRestartKind = NoRestart
   data.services.debugger.functions = response.functions
   data.services.editor.tags = response.tags
   data.save = response.save
@@ -5289,20 +5316,35 @@ proc sessionIndexOfId(data: Data; id: int): int =
       return i
   -1
 
+proc testSubTabLabelOf(vm: TestResultsVM; testId: string): tuple[kind, label: string] =
+  ## Derive the sub-tab kind and descriptive label for a test or project run
+  ## opened from the Tests pane or editor test action.
+  if testId.startsWith(ProgramRunKeyPrefix):
+    let tail = testId[ProgramRunKeyPrefix.len .. ^1]
+    let base = cleanPathBaseName(tail)
+    return (kind: "trace", label: if base.len > 0: base else: "Run")
+  if not vm.isNil:
+    for item in vm.catalog.val:
+      if item.id == testId and item.name.len > 0:
+        return (kind: "test", label: "Test: " & item.name)
+  let sep = testId.rfind("::")
+  let name = if sep >= 0 and sep + 2 < testId.len: testId[sep + 2 .. ^1] else: testId
+  (kind: "test", label: if name.len > 0: "Test: " & name else: "Test")
+
 proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
                                testId, recordingId: string;
                                policy: TraceOpenPolicy): string =
-  ## Test-Results-Pane.md §9.5 ON THE DESKTOP: test `testId`'s recording
-  ## placed by the shared rule (`placeTestRecording`).
+  ## Test-Results-Pane.md §9.5 + Multi-Window-Tab-Management.md §"Same-workspace
+  ## trace sub-tabs" ON THE DESKTOP: test `testId`'s recording placed by the
+  ## shared rule (`placeTestRecording`).
   ##
-  ##   * a new tab — `createNewSession`, then `CODETRACER::load-recent-trace`
-  ##     for it: `onOpenTraceInTabReady`'s two calls (the load answers the tab
-  ##     the request is stamped with, which is the new one);
-  ##   * the test's own tab, already showing it — switched to;
-  ##   * a tab replaced in place — switched to, its replay stopped
-  ##     (`CODETRACER::close-replay-session`, rule 2), and the recording loaded
-  ##     into it (`openRecordingById`): the session id and its strip position
-  ##     stay (rule 4).
+  ##   * a new trace in the active workspace (`ttpNewTab`) — opens calmly as a
+  ##     same-workspace sub-tab (`createBackgroundSubTabSession`) with an inline
+  ##     loading indicator and `calmLoad: true`, keeping Files/VCS/Editor calm;
+  ##   * the test's own tab/sub-tab, already showing it (`ttpShowTab`) — switched to;
+  ##   * a tab/sub-tab replaced in place (`ttpReplaceTab`) — stops its previous
+  ##     replay and reloads into that slot (staying calm in-place when it is a
+  ##     same-workspace sub-tab).
   ##
   ## The edit session the pane lives in is never the one replaced (rule 3):
   ## the host told the pane it is not replaceable (`setCurrentTab`).
@@ -5312,21 +5354,45 @@ proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
   if place.kind != ttpNewTab and at < 0:
     vm.forgetTestTab(place.tab)
     place = TestTabPlacement(kind: ttpNewTab, tab: -1)
+  var placedSessionId = -1
+  let (subKind, subLabel) = testSubTabLabelOf(vm, testId)
   case place.kind
   of ttpShowTab:
     switchSession(data, at)
+    placedSessionId = int(data.sessions[at].id)
   of ttpReplaceTab:
-    switchSession(data, at)
     let replaced = data.sessions[at]
+    placedSessionId = int(replaced.id)
     if replaced.replayId >= 0:
       data.ipc.send cstring"CODETRACER::close-replay-session",
         js{"replayId": replaced.replayId}
-    data.openRecordingById(recordingId)
+    if replaced.parentSessionId >= 0:
+      replaced.subTabKind = cstring(subKind)
+      replaced.subTabLabel = cstring(subLabel)
+      replaced.subTabState = cstring"loading"
+      replaced.subTabError = cstring""
+      replaced.calmSubTabLoad = true
+      replaced.calmSubTabReadyScheduled = false
+      requestSessionTabsRender(data)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(replaced.id), calmLoad: true}
+    else:
+      switchSession(data, at)
+      data.openRecordingById(recordingId)
   of ttpNewTab:
-    createNewSession(data)
-    data.ipc.send cstring"CODETRACER::load-recent-trace",
-      js{traceId: cstring(recordingId)}
-  vm.noteTestTab(testId, int(data.activeSession.id), recordingId)
+    if data.sessions.len > 0 and not data.activeSession.isNil:
+      let subSession = createBackgroundSubTabSession(
+        data, data.activeSession, cstring(subKind), cstring(subLabel))
+      placedSessionId = int(subSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(subSession.id), calmLoad: true}
+    else:
+      createNewSession(data)
+      placedSessionId = int(data.activeSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId)}
+  if placedSessionId >= 0:
+    vm.noteTestTab(testId, placedSessionId, recordingId)
   ""
 
 proc onTestRunSettled(
@@ -5896,6 +5962,7 @@ proc configureIPC(data: Data) =
     "acp-tool-call"
     "acp-tool-call-update"
     "acp-files-selected"
+    "ui-mcp-request"
 
     "reload-file"
 
@@ -8827,6 +8894,32 @@ when not defined(ctWeb):
         resolvedHostClientId = id
         startIPC()))
 
+
+# Generated C renders inside a regular `SharedEditor` (`ui/low_level_code_host`);
+# supply the live editor's font, theme, and chrome settings so it matches the
+# adjacent source editor pixel-for-pixel.
+setLowLevelEditorStyleProvider(proc(): LowLevelEditorStyle =
+  let fSize = if not data.isNil and not data.ui.isNil and data.ui.fontSize > 0:
+                data.ui.fontSize
+              else:
+                14
+  let fFam = if not data.isNil and not data.ui.isNil:
+               $codeFontFamily(data.ui)
+             else:
+               "\"SpaceMono\", \"FiraMono\", monospace"
+  let dark = if not data.isNil and not data.config.isNil:
+               monacoThemeName(data.config.theme) != cstring"codetracerWhite"
+             else:
+               true
+  let chrome = if not data.isNil and not data.config.isNil:
+                 chromeSettingsOfConfig(data.config).settings
+               else:
+                 DefaultEditorChromeSettings
+  LowLevelEditorStyle(
+    fontSize: fSize,
+    fontFamily: fFam,
+    darkTheme: dark,
+    chrome: chrome))
 
 if inElectron:
   once:

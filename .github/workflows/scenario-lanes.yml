@@ -152,7 +152,7 @@ jobs:
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
-            codetracer-native-backend=f77457eb1817368829f8750dd46500dadfda5ad2
+            codetracer-native-backend=51387678cfdb28dda236fbb1b941c2b088cc73f8
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their
@@ -463,7 +463,7 @@ jobs:
 
       - name: Upload the failed scenario runs
         if: ${{ failure() && steps.lane.outcome == 'failure' }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@9d6abfa878da9c4e8adaad45c599fc9dd7012883
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@febe30fd571a600268e4710624ee51911d50e785
         with:
           build-dir: build
           name: scenario-runs-${{ matrix.leg }}

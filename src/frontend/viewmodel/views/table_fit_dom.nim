@@ -36,6 +36,7 @@ when defined(js):
       const s = getComputedStyle(el);
       const c = (window.__ctCharCanvas = window.__ctCharCanvas ||
                  document.createElement('canvas')).getContext('2d');
+      if (!c) return 8;
       c.font = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' +
                s.fontFamily;
       const w = c.measureText('0000000000').width / 10;
@@ -163,15 +164,20 @@ when defined(js):
       box.setStyle("overflow", "hidden")
     applyMode(scroller, lines, result, plan.layoutPx)
 
-  proc attachCallTraceFit*(scroller, lines: JsObject) =
+  proc attachCallTraceFit*(scroller, lines: JsObject;
+                           onFitted: proc() = nil) =
     ## Fit the call rows after every change of the rows and every resize.
+    ## Invokes `onFitted` after setting row `max-width` constraints so table
+    ## overflow passes (`table_overflow_dom`) can re-measure truncated cells.
     var scheduled = false
     let run = proc() =
       if scheduled: return
       scheduled = true
       rafJs(proc() =
         scheduled = false
-        discard fitCallTrace(scroller, lines))
+        discard fitCallTrace(scroller, lines)
+        if not onFitted.isNil:
+          onFitted())
     newResizeObserver(run).observeSize(scroller)
     newMutationObserver(run).observeTree(lines)
     run()

@@ -5,6 +5,7 @@
 ## provide plain records derived from ``Data.sessions`` and trigger a refresh
 ## when that session list, active index, or visible trace label changes.
 
+import std/strutils
 import isonim/dsl/ui
 import isonim/core/[signals, computation]
 import isonim/dsl/components
@@ -22,6 +23,16 @@ type
     sstReady = "ready"
     sstLoading = "loading"
     sstFailed = "failed"
+
+  SessionSubTabDisplayMode* = enum
+    ## Adaptive presentation of same-workspace sub-tab pills
+    ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs"):
+    ## - `sstdExpanded`: horizontal room allows descriptive labels
+    ##   (`static@19`, `defOpcodes`, test name) cleanly truncated if long.
+    ## - `sstdCompact`: narrow strip collapses sub-tabs to compact 1-based
+    ##   numeric pills (`1`, `2`, `3`, …) while preserving full tooltips.
+    sstdExpanded = "expanded"
+    sstdCompact = "compact"
 
   SessionSubTabRecord* = object
     ## One numbered trace sub-tab inside a same-workspace session tab
@@ -73,7 +84,13 @@ const
   SessionTabBarSingleClass* = "session-tab-bar single-session"
   SessionTabBarOverflowClass* = "session-tab-bar has-overflow"
   SessionTabBarSubTabsClass* = "session-tab-bar has-subtabs"
+  SessionTabBarSubTabsExpandedClass* = "subtabs-expanded"
+  SessionTabBarSubTabsCompactClass* = "subtabs-compact"
   SessionTabMinWidthPx* = 96
+  SessionTabLabelMinWidthPx* = 72
+  SessionSubTabMinWidthPx* = 28
+  SessionSubTabExpandedMaxWidthPx* = 148
+  SessionSubTabGapPx* = 4
   SessionTabButtonWidthPx* = 28
   SessionTabHorizontalPaddingPx* = 8
   SessionTabGapPx* = 2
@@ -83,6 +100,7 @@ const
   SessionTabCloseClass* = "session-tab-close"
   SessionSubTabsClass* = "session-subtabs ah-rec-switch"
   SessionSubTabClass* = "session-subtab ah-rec-button"
+  SessionSubTabLabelClass* = "session-subtab-label"
   SessionSubTabSpinnerClass* = "session-subtab-spinner"
   SessionSubTabMarkClass* = "session-subtab-mark"
   SessionTabAddClass* = "session-tab-add"
@@ -154,11 +172,118 @@ proc hasVisibleSubTabs*(tabs: openArray[SessionTabRecord]): bool =
       return true
   false
 
+proc cleanPathBaseName*(rawPath: string): string =
+  ## Pure basename helper that strips trailing slashes and ignores empty or
+  ## non-descriptive path placeholders (`.`, `/`, `trace`).
+  var p = rawPath.strip()
+  while p.len > 1 and (p[^1] == '/' or p[^1] == '\\'):
+    p.setLen(p.len - 1)
+  if p.len == 0 or p == "." or p == "/" or p == "\\":
+    return ""
+  var cut = max(p.rfind('/'), p.rfind('\\'))
+  let tail = if cut >= 0: p[cut + 1 .. ^1] else: p
+  if tail.len == 0 or tail == "." or tail == "..":
+    ""
+  else:
+    tail
+
+proc workspaceTabTitle*(folder, workspaceFolder, workdir, program: string;
+                        hasSubTabs: bool; fallbackIndex: int): string =
+  ## Derive the top-level `.session-tab-label` for a session tab:
+  ## - Whenever a session belongs to a workspace folder (`folder` is set) or
+  ##   holds same-workspace trace sub-tabs (`hasSubTabs`), the tab is named
+  ##   after the **workspace folder** (`failing-test`), never the first
+  ##   recording (`static@19`).
+  ## - Standalone single-trace tabs with no workspace folder keep their
+  ##   recorded program basename (`main.py`, `basics.py`, `main.c`).
+  let folderName = cleanPathBaseName(folder)
+  if folderName.len > 0:
+    return folderName
+  if hasSubTabs:
+    let wsName = cleanPathBaseName(workspaceFolder)
+    if wsName.len > 0:
+      return wsName
+    let wdName = cleanPathBaseName(workdir)
+    if wdName.len > 0 and wdName != "trace":
+      return wdName
+  let progName = cleanPathBaseName(program)
+  if progName.len > 0:
+    return progName
+  "Trace " & $(fallbackIndex + 1)
+
+proc shortSubTabLabel*(sub: SessionSubTabRecord): string =
+  ## Concise display text for an expanded sub-tab pill while the full
+  ## descriptive name + state stays in `title` / `aria-label`.
+  var raw = sub.label.strip()
+  if raw.len == 0:
+    return $sub.number
+  if raw.startsWith("Macro: "):
+    let tail = raw["Macro: ".len .. ^1].strip()
+    if tail.len > 0: return tail
+  elif raw.startsWith("Test: "):
+    let tail = raw["Test: ".len .. ^1].strip()
+    if tail.len > 0: return tail
+  elif raw.startsWith("Const: "):
+    let tail = raw["Const: ".len .. ^1].strip()
+    if tail.len > 0: return tail
+  elif raw.startsWith("Eval: "):
+    let tail = raw["Eval: ".len .. ^1].strip()
+    if tail.len > 0: return tail
+  elif raw.startsWith("Static block (line ") and raw.endsWith(")"):
+    let numPart = raw["Static block (line ".len ..< raw.len - 1].strip()
+    if numPart.len > 0: return "static@" & numPart
+  raw
+
+proc estimateExpandedSubTabWidthPx*(sub: SessionSubTabRecord): int =
+  ## Deterministic width estimate (CSS px) for one sub-tab pill in expanded
+  ## label mode, clamped to `SessionSubTabExpandedMaxWidthPx`.
+  let shown = min(shortSubTabLabel(sub).len, 22)
+  let textPx = shown * 7
+  let stateChromePx =
+    case sub.state
+    of sstLoading: 16
+    of sstFailed: 14
+    of sstReady: 0
+  let chromePx = 16 + stateChromePx
+  min(SessionSubTabExpandedMaxWidthPx, max(SessionSubTabMinWidthPx, textPx + chromePx))
+
+proc resolveSubTabDisplayMode*(tabs: openArray[SessionTabRecord];
+                               stripWidthPx: int): SessionSubTabDisplayMode =
+  ## Decide whether workspace sub-tabs fit with descriptive labels
+  ## (`sstdExpanded`) or must collapse to compact numeric pills (`sstdCompact`)
+  ## with full tooltips.
+  if not hasVisibleSubTabs(tabs):
+    return sstdCompact
+  if stripWidthPx <= 0:
+    return sstdExpanded
+  let multiSession = tabs.len > 1
+  let chromeBudget = SessionTabButtonWidthPx + SessionTabHorizontalPaddingPx +
+    (if multiSession: SessionTabButtonWidthPx else: 0)
+  let available = max(0, stripWidthPx - chromeBudget)
+  var required = 0
+  for tab in tabs:
+    if tabShowsSubTabs(tab):
+      let labelPx = max(SessionTabLabelMinWidthPx, min(140, tab.label.len * 8 + 16))
+      var pillsPx = 0
+      for idx, sub in tab.subTabs:
+        pillsPx += estimateExpandedSubTabWidthPx(sub)
+        if idx > 0:
+          pillsPx += SessionSubTabGapPx
+      let closePx = if multiSession: 16 else: 0
+      required += labelPx + 12 + pillsPx + closePx + 14 + SessionTabGapPx
+    else:
+      required += SessionTabMinWidthPx + SessionTabGapPx
+  if required <= available:
+    sstdExpanded
+  else:
+    sstdCompact
+
 proc tabBarClass*(tabCount: int; visibleTabCount: int = -1;
-                  hasSubTabs: bool = false): string =
+                  hasSubTabs: bool = false;
+                  subTabMode: SessionSubTabDisplayMode = sstdExpanded): string =
   if tabCount <= 1 and not hasSubTabs:
-    SessionTabBarSingleClass
-  elif hasTabOverflow(tabCount, visibleTabCount):
+    return SessionTabBarSingleClass
+  if hasTabOverflow(tabCount, visibleTabCount):
     if hasSubTabs: SessionTabBarOverflowClass & " has-subtabs"
     else: SessionTabBarOverflowClass
   elif hasSubTabs:
@@ -170,7 +295,8 @@ proc anyAgentSession(tabs: seq[SessionTabRecord]): bool =
   for tab in tabs:
     if tab.agentSession: return true
 
-proc tabBarClass*(tabs: seq[SessionTabRecord]; visibleTabCount: int = -1): string =
+proc tabBarClass*(tabs: seq[SessionTabRecord]; visibleTabCount: int = -1;
+                  subTabMode: SessionSubTabDisplayMode = sstdExpanded): string =
   ## As above, counting the strip's visible sub-tabs, except that a strip
   ## holding an Agent Harbor session's tab is drawn even when that tab is its
   ## only one (D88).
@@ -178,7 +304,7 @@ proc tabBarClass*(tabs: seq[SessionTabRecord]; visibleTabCount: int = -1): strin
   if tabs.len == 1 and tabs.anyAgentSession and not hasSubTabs:
     SessionTabBarClass
   else:
-    tabBarClass(tabs.len, visibleTabCount, hasSubTabs)
+    tabBarClass(tabs.len, visibleTabCount, hasSubTabs, subTabMode)
 
 
 proc tabClass*(active: bool; hasSubTabs: bool = false): string =
@@ -186,8 +312,10 @@ proc tabClass*(active: bool; hasSubTabs: bool = false): string =
   if hasSubTabs:
     result.add " has-subtabs"
 
-proc subTabClass*(sub: SessionSubTabRecord): string =
+proc subTabClass*(sub: SessionSubTabRecord;
+                  subTabMode: SessionSubTabDisplayMode = sstdExpanded): string =
   result = SessionSubTabClass & " ah-rec-" & $sub.state
+  result.add(if subTabMode == sstdCompact: " is-compact" else: " is-expanded")
   if sub.active:
     result.add " ah-rec-active is-active"
   case sub.state
@@ -258,6 +386,7 @@ proc renderSubTabButton[R, N](
     r: R;
     tabIndex: int;
     sub: SessionSubTabRecord;
+    subTabMode: SessionSubTabDisplayMode;
     callbacks: SessionTabsCallbacks): N =
   mixin createElement, createTextNode, setAttribute, appendChild
   let tip = if sub.tooltip.len > 0: sub.tooltip
@@ -265,21 +394,27 @@ proc renderSubTabButton[R, N](
             else: "Trace " & $sub.number
   let kindAttr = if sub.kind.len > 0: sub.kind else: "trace"
   let activeAttr = if sub.active: "true" else: "false"
+  let expandedLabel = shortSubTabLabel(sub)
   var pill: N
   result = ui(r):
     button(ref = pill,
            `type` = "button",
-           class = subTabClass(sub),
+           class = subTabClass(sub, subTabMode),
            title = tip,
            `aria-label` = tip,
            `data-ct-subtab` = $sub.number,
            `data-subtab-id` = sub.id,
            `data-subtab-kind` = kindAttr,
+           `data-subtab-mode` = $subTabMode,
            `data-state` = $sub.state,
            `data-active` = activeAttr,
            onclick = subTabSelectHandler(callbacks, tabIndex, sub)):
-      span(class = "session-subtab-num"):
-        text $sub.number
+      if subTabMode == sstdExpanded and expandedLabel.len > 0:
+        span(class = SessionSubTabLabelClass):
+          text expandedLabel
+      else:
+        span(class = "session-subtab-num"):
+          text $sub.number
       if sub.state == sstLoading:
         span(class = SessionSubTabSpinnerClass, `aria-hidden` = "true"):
           discard
@@ -299,6 +434,7 @@ proc renderSessionTab[R, N](
     index: int;
     active: bool;
     multiSession: bool;
+    subTabMode: SessionSubTabDisplayMode;
     callbacks: SessionTabsCallbacks): N =
   mixin createElement, createTextNode, setAttribute, appendChild
   var closeBtn: N
@@ -324,7 +460,7 @@ proc renderSessionTab[R, N](
   if showSubTabs:
     for sub in tab.subTabs:
       r.appendChild(subTabsHost,
-        renderSubTabButton[R, N](r, index, sub, callbacks))
+        renderSubTabButton[R, N](r, index, sub, subTabMode, callbacks))
   when defined(js):
     when N is isonim_dom.Element:
       if multiSession:
@@ -386,6 +522,7 @@ proc renderSessionTabsPanel*[R, N](
     activeIndex: int;
     visibleTabCount: int = -1;
     callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
+    subTabMode: SessionSubTabDisplayMode = sstdExpanded;
     agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()): N =
   ## The session tab bar, for every renderer. `tabs` is a value the caller
   ## re-derives and redraws (`renderSessionTabsInto`). Each handler is built
@@ -397,11 +534,14 @@ proc renderSessionTabsPanel*[R, N](
   let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
   let visibleIndexes = visibleTabIndexes(tabs.len, activeIndex, visibleCount)
   result = ui(r):
-    tdiv(id = SessionTabBarId, class = tabBarClass(tabs, visibleCount))
+    tdiv(id = SessionTabBarId,
+         class = tabBarClass(tabs, visibleCount, subTabMode),
+         `data-subtab-mode` = $subTabMode)
   for i in visibleIndexes:
     r.appendChild(result,
       renderSessionTab[R, N](r, tabs[i], i, i == activeIndex,
-                             multiSession or tabs[i].agentSession, callbacks))
+                             multiSession or tabs[i].agentSession, subTabMode,
+                             callbacks))
   r.appendChild(result, renderOverflowButton[R, N](r, callbacks))
   r.appendChild(result, renderAddButton[R, N](r, callbacks))
   if agentHarbor.text.len > 0:
@@ -415,6 +555,7 @@ proc renderSessionTabsInto*[R, N](
     activeIndex: int;
     visibleTabCount: int = -1;
     callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
+    subTabMode: SessionSubTabDisplayMode = sstdExpanded;
     agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()) =
   ## Redraw the tab bar into the menu shell's `#session-tab-bar` host, for a
   ## renderer other than the browser's: the host is emptied and given the
@@ -426,9 +567,11 @@ proc renderSessionTabsInto*[R, N](
     appendChild
   r.clearChildren(container)
   let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
-  r.setAttribute(container, "class", tabBarClass(tabs, visibleCount))
+  r.setAttribute(container, "class",
+                 tabBarClass(tabs, visibleCount, subTabMode))
+  r.setAttribute(container, "data-subtab-mode", $subTabMode)
   let panel = renderSessionTabsPanel[R, N](
-    r, tabs, activeIndex, visibleCount, callbacks, agentHarbor)
+    r, tabs, activeIndex, visibleCount, callbacks, subTabMode, agentHarbor)
   var child = r.firstChild(panel)
   while not r.isNilNode(child):
     # Read before the move: `appendChild` detaches `child` from the panel.
@@ -444,15 +587,18 @@ when defined(js):
       activeIndex: int;
       visibleTabCount: int = -1;
       callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
+      subTabMode: SessionSubTabDisplayMode = sstdExpanded;
       agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord()) =
     let containerNode = isonim_dom.Node(container)
     while not isonim_dom.isNodeNil(containerNode.firstChild):
       discard isonim_dom.removeChild(containerNode, containerNode.firstChild)
 
     let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
-    r.setAttribute(container, "class", tabBarClass(tabs, visibleCount))
+    r.setAttribute(container, "class",
+                   tabBarClass(tabs, visibleCount, subTabMode))
+    r.setAttribute(container, "data-subtab-mode", $subTabMode)
     let panel = renderSessionTabsPanel[WebRenderer, isonim_dom.Element](
-      r, tabs, activeIndex, visibleCount, callbacks, agentHarbor)
+      r, tabs, activeIndex, visibleCount, callbacks, subTabMode, agentHarbor)
     let panelNode = isonim_dom.Node(panel)
     while not isonim_dom.isNodeNil(panelNode.firstChild):
       discard isonim_dom.appendChild(containerNode, panelNode.firstChild)

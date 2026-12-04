@@ -740,7 +740,9 @@ class Trace:
 
         ticks = loc_data.get("rrTicks")
         return Call(
-            function_name=data.get("name", ""),
+            # A call search answers raw `Call` objects, which name the function
+            # in ``rawName``; call-trace rows say ``name``.
+            function_name=data.get("name") or data.get("rawName", ""),
             location=location,
             arguments=arguments,
             return_value=return_value,

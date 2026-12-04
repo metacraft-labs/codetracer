@@ -72,22 +72,26 @@ proc bundleNimSources*(traceFolder: string): seq[string] =
         continue
     result.add source
 
-proc addToTracePaths*(traceFolder: string; sources: seq[string]) =
-  ## List `sources` in `<traceFolder>/trace_paths.json` (the rr recorder's
-  ## sidecar of the recording's sources, a JSON array) when there is one, so
-  ## the recording's source folders include the program's own.
-  let pathsFile = traceFolder / "trace_paths.json"
-  if not fileExists(pathsFile) or sources.len == 0:
+proc mergePathsJsonFile(pathsFile: string; sources: seq[string];
+                        createIfMissing: bool) =
+  if sources.len == 0:
     return
-  var doc =
-    try: parseJson(readFile(pathsFile))
-    except CatchableError: return
-  if doc.kind != JArray:
+  var doc: JsonNode
+  if fileExists(pathsFile):
+    try:
+      doc = parseJson(readFile(pathsFile))
+    except CatchableError:
+      return
+    if doc.kind != JArray:
+      return
+  elif createIfMissing:
+    doc = newJArray()
+  else:
     return
   var have: seq[string]
   for p in doc:
     if p.kind == JString: have.add p.getStr
-  var changed = false
+  var changed = not fileExists(pathsFile)
   for s in sources:
     if s notin have:
       doc.add %s
@@ -95,3 +99,12 @@ proc addToTracePaths*(traceFolder: string; sources: seq[string]) =
       changed = true
   if changed:
     writeFile(pathsFile, doc.pretty)
+
+proc addToTracePaths*(traceFolder: string; sources: seq[string]) =
+  ## List `sources` in `<traceFolder>/paths.json` (the M-REC-1.5 sidecar read
+  ## by the frontend and native hosts) and, when present, in the legacy
+  ## `<traceFolder>/trace_paths.json` sidecar so local Nim MCR and rr
+  ## recordings expose their real source files instead of falling back to a
+  ## raw `files/` directory walk.
+  mergePathsJsonFile(traceFolder / "paths.json", sources, createIfMissing = true)
+  mergePathsJsonFile(traceFolder / "trace_paths.json", sources, createIfMissing = false)

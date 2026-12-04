@@ -170,3 +170,64 @@ suite "Caption session tabs overflow":
     pills[2].fireEvent("click")
     check selectedSub == @[0]
     check dismissedSub == @[2]
+
+  test "workspace tab title uses workspace folder name while adaptive sub-tabs expand with room and collapse to numbers when narrow":
+    # Workspace tab title rules:
+    # - Workspace folder or sub-tabs -> workspace basename (`failing-test`), not `static@19`.
+    # - Standalone single-trace tab with no workspace folder -> program basename (`main.py`).
+    check workspaceTabTitle("/tmp/failing-test", "", "/tmp/failing-test", "static@19", false, 0) == "failing-test"
+    check workspaceTabTitle("", "", "/tmp/failing-test", "static@19", true, 0) == "failing-test"
+    check workspaceTabTitle("", "/tmp/failing-test", "", "static@19", true, 0) == "failing-test"
+    check workspaceTabTitle("", "", "/tmp/standalone", "/tmp/standalone/main.py", false, 0) == "main.py"
+
+    let workspaceTabs = @[
+      SessionTabRecord(
+        label: "failing-test",
+        sessionIndex: 0,
+        subTabs: @[
+          SessionSubTabRecord(
+            id: "0", sessionIndex: 0, number: 1, label: "static@19",
+            tooltip: "static@19", kind: "main", state: sstReady, active: false),
+          SessionSubTabRecord(
+            id: "1", sessionIndex: 1, number: 2, label: "Macro: defOpcodes",
+            tooltip: "Macro: defOpcodes", kind: "macro", state: sstReady, active: false),
+          SessionSubTabRecord(
+            id: "2", sessionIndex: 2, number: 3,
+            label: "Test: decodes positive sensor deltas",
+            tooltip: "Test: decodes positive sensor deltas",
+            kind: "test", state: sstReady, active: true)
+        ])
+    ]
+
+    # Plenty of width -> expanded descriptive labels.
+    check resolveSubTabDisplayMode(workspaceTabs, 800) == sstdExpanded
+    let r = MockRenderer()
+    let expandedPanel = renderSessionTabsPanel[MockRenderer, MockNode](
+      r, workspaceTabs, activeIndex = 0, visibleTabCount = 1,
+      subTabMode = sstdExpanded)
+    check expandedPanel.attributes["data-subtab-mode"] == "expanded"
+    check findByClass(expandedPanel, SessionTabLabelClass).textContent == "failing-test"
+    let expPills = findAllByClass(expandedPanel, "session-subtab")
+    check expPills.len == 3
+    check expPills[0].attributes["data-subtab-mode"] == "expanded"
+    check findByClass(expPills[0], SessionSubTabLabelClass).textContent == "static@19"
+    check findByClass(expPills[1], SessionSubTabLabelClass).textContent == "defOpcodes"
+    check findByClass(expPills[2], SessionSubTabLabelClass).textContent == "decodes positive sensor deltas"
+    check expPills[2].attributes["data-subtab-kind"] == "test"
+    check expPills[2].attributes["title"] == "Test: decodes positive sensor deltas"
+
+    # Tight width -> automatically collapses to numeric pills (`1`, `2`, `3`) with full tooltips.
+    check resolveSubTabDisplayMode(workspaceTabs, 260) == sstdCompact
+    let compactPanel = renderSessionTabsPanel[MockRenderer, MockNode](
+      r, workspaceTabs, activeIndex = 0, visibleTabCount = 1,
+      subTabMode = sstdCompact)
+    check compactPanel.attributes["data-subtab-mode"] == "compact"
+    let cmpPills = findAllByClass(compactPanel, "session-subtab")
+    check cmpPills.len == 3
+    check cmpPills[0].attributes["data-subtab-mode"] == "compact"
+    check findByClass(cmpPills[0], "session-subtab-num").textContent == "1"
+    check findByClass(cmpPills[1], "session-subtab-num").textContent == "2"
+    check findByClass(cmpPills[2], "session-subtab-num").textContent == "3"
+    check cmpPills[0].attributes["title"] == "static@19"
+    check cmpPills[1].attributes["title"] == "Macro: defOpcodes"
+    check cmpPills[2].attributes["title"] == "Test: decodes positive sensor deltas"

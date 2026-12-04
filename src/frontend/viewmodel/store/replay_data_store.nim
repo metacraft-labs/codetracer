@@ -2194,6 +2194,31 @@ proc applyEventLogRows*(store: ReplayDataStore;
   store.raiseEventLogExtent(rows)
   store.eventLog.loadingState.val = lsIdle
 
+func isDefaultHiddenBinarySyscallRow(r: EventLogRow): bool =
+  ## Raw non-stdout/stderr binary syscall payloads (`fstat` 144B, `ioctl` 36B,
+  ## loader ELF header reads `<832 bytes of binary data>`, etc.) and raw
+  ## startup `readlink("/proc/self/exe")` executable-path rows (`kindId == 5`,
+  ## `ReadOther`, bare absolute path with no source location) are hidden from
+  ## the default unfiltered Event Log view.
+  if r.kindId == 0 or r.kindId == 14 or r.kind == "stdout" or
+     r.kind == "stderr" or r.kind == "trace" or r.kind == "debugger-stop":
+    return false
+  let t = r.value.strip()
+  const Suffix = " bytes of binary data>"
+  if t.len > Suffix.len + 1 and t[0] == '<' and t.endsWith(Suffix):
+    var allDigits = true
+    for c in t[1 ..< t.len - Suffix.len]:
+      if c notin {'0'..'9'}:
+        allDigits = false
+        break
+    if allDigits:
+      return true
+  if r.kindId == 5 and t.len > 1 and t[0] == '/' and
+     r.file.len == 0 and r.line <= 0 and
+     '\n' notin t and '\r' notin t and ' ' notin t and '\t' notin t:
+    return true
+  false
+
 proc applyEventLogResponse*(store: ReplayDataStore;
                             payload: JsonNode;
                             start: int = 0;
@@ -2257,10 +2282,24 @@ proc applyEventLogResponse*(store: ReplayDataStore;
   # A SEARCHED (or kind-filtered) answer's `total` is the number of MATCHING
   # events — the filtered count; the log's size is its `unfilteredTotal` when
   # the engine says it, and otherwise stays what it was.
-  store.applyEventLogRows(eventLogRowsFromJson(payload, start), start,
-                          recordsTotal = (if unfilteredTotal >= 0: unfilteredTotal
+  var rows = eventLogRowsFromJson(payload, start)
+  var dropped = 0
+  if not searched:
+    var filtered: seq[EventLogRow] = @[]
+    for r in rows:
+      if isDefaultHiddenBinarySyscallRow(r):
+        inc dropped
+      else:
+        var kept = r
+        kept.eventIndex = start + filtered.len
+        filtered.add kept
+    rows = filtered
+  let adjTotal = if total >= 0: max(0, total - dropped) else: total
+  let adjUnfiltered = if unfilteredTotal >= 0: max(0, unfilteredTotal - dropped) else: unfilteredTotal
+  store.applyEventLogRows(rows, start,
+                          recordsTotal = (if adjUnfiltered >= 0: adjUnfiltered
                                           elif searched: -1
-                                          else: total),
+                                          else: adjTotal),
                           recordsFiltered = (if searched: total else: -1),
                           source = elwsEventLoad)
 
@@ -2943,6 +2982,13 @@ proc callArgTextOf*(arg: JsonNode): string =
   if v.isNil or v.kind != JObject: return ""
   present(toPValue(v), CalltraceArgBudget).root.text
 
+proc callArgTooltipOf*(arg: JsonNode): string =
+  ## Hover tooltip for a call argument (full 64-digit hex for Noir `Field`).
+  if arg.isNil or arg.kind != JObject: return ""
+  let v = arg.getOrDefault("value")
+  if v.isNil or v.kind != JObject: return ""
+  valueTooltip(toPValue(v))
+
 proc callReturnTextOf*(call: JsonNode): string =
   ## A call's return value as text, "" when it returned none — the rule both
   ## decoders apply (the desktop's in `ui/calltrace.syncCalltraceData`).
@@ -2952,6 +2998,13 @@ proc callReturnTextOf*(call: JsonNode): string =
   if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""
   present(toPValue(v), CalltraceArgBudget).root.text
 
+proc callReturnTooltipOf*(call: JsonNode): string =
+  if call.isNil or call.kind != JObject: return ""
+  let v = call.getOrDefault("returnValue")
+  if v.isNil or v.kind != JObject: return ""
+  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""
+  valueTooltip(toPValue(v))
+
 proc callArgsOf*(call: JsonNode): seq[CallArg] =
   ## A call's `CallArg`s — its arguments, then its return value as
   ## `__return` when it returned one (PLAT-49 part B).
@@ -2960,10 +3013,12 @@ proc callArgsOf*(call: JsonNode): seq[CallArg] =
   if not args.isNil and args.kind == JArray:
     for a in args:
       result.add CallArg(name: a.getOrDefault("name").getStr(""),
-                         text: callArgTextOf(a))
+                         text: callArgTextOf(a),
+                         tooltip: callArgTooltipOf(a))
   let r = callReturnTextOf(call)
   if r.len > 0:
-    result.add CallArg(name: "__return", text: r)
+    result.add CallArg(name: "__return", text: r,
+                       tooltip: callReturnTooltipOf(call))
 
 proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int =
   ## Decode a `ct/load-calltrace-section` response body into the store.
@@ -2987,7 +3042,8 @@ proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int =
       if list.kind == JArray:
         for a in list:
           converted.add CallArg(name: a.getOrDefault("name").getStr(""),
-                                text: callArgTextOf(a))
+                                text: callArgTextOf(a),
+                                tooltip: callArgTooltipOf(a))
       argsTable[key] = converted
   for i in 0 ..< entries.len:
     let w = callLineWireOf(entries[i])

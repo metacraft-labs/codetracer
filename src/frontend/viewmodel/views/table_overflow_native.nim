@@ -42,6 +42,10 @@ export table_overflow
 const
   TableFullAttribute* = "data-ct-full"
     ## A cell's whole text.
+  TableRichTooltipAttribute* = "data-ct-rich-tooltip"
+    ## Marks a cell whose full value carries a structured multi-line preview
+    ## (such as a Nim AST `treeRepr`) that should show on hover even when the
+    ## cell's inline summary fits without horizontal truncation.
   TableFullOfAttribute = "data-ct-full-of"
     ## The drawn text a lazily asked `data-ct-full` belongs to.
   MidCutTextAttribute = "data-ct-mid-text"
@@ -168,12 +172,15 @@ proc fitPass*[R, N](r: R; t: NativeTablePane[N]): int =
       if r.getAttribute(cell, TableCutAttribute).len > 0: inc result
       continue
     let drawn = r.drawnOf(cell)
-    if fitCell(drawn, r.cellsOf(cell)).truncated:
+    let rich = r.getAttribute(cell, TableRichTooltipAttribute).len > 0
+    let truncated = fitCell(drawn, r.cellsOf(cell)).truncated
+    if truncated or rich:
       if not t.fullValueOf.isNil and
           r.getAttribute(cell, TableFullOfAttribute) != drawn:
         let whole = t.fullValueOf(parts.key)
         r.setAttr(cell, TableFullAttribute, if whole.len > 0: whole else: drawn)
         r.setAttr(cell, TableFullOfAttribute, drawn)
+    if truncated:
       r.setAttr(cell, TableCutAttribute, parts.column)
       inc result
     else:
@@ -338,7 +345,9 @@ proc onEllipsis*[R, N](r: R; cell: N; x: float): bool =
 proc onMove[R, N](r: R; t: NativeTablePane[N]; target: N) =
   mixin getAttribute, afterMs, tooltipLayerOf, isNil
   let cell = r.cellAt(t, target)
-  let cut = not cell.isNil and r.getAttribute(cell, TableCutAttribute).len > 0
+  let cut = not cell.isNil and (
+    r.getAttribute(cell, TableCutAttribute).len > 0 or
+    r.getAttribute(cell, TableRichTooltipAttribute).len > 0)
   let now = nowMs()
   let changed =
     if cut:

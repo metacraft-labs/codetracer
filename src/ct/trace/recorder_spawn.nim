@@ -14,7 +14,8 @@
 ## stderr, and the recorder writes the recording id to a file
 ## (`--recording-id-file`) instead of `ct` reading it off a stream the program
 ## shares. Without a terminal (the GUI, CI, a script capturing `ct record`) the
-## relay stays as it was: those callers read the merged output.
+## relay stays as it was: those callers read the merged output, and the
+## recorder's stdin is closed (end-of-file) rather than a pipe nobody writes.
 ##
 ## "On a terminal" is stdin OR stdout: a caller that captures ct's stdout
 ## from a terminal session still gets the recording id on stdout (the
@@ -55,6 +56,16 @@ proc runRecorder*(exe: string; args: seq[string]; interactive: bool;
   ## wrote (`interactive`, which hands it our own streams).
   if not interactive:
     let p = startProcess(exe, args = args, options = {poStdErrToStdOut, poUsePath})
+    # NOTHING WILL EVER WRITE THE RECORDER'S STDIN, so it is closed at once:
+    # the recorder, and whatever it runs, reads end-of-file there rather than
+    # waiting on a pipe that stays open for as long as `ct` does. A tool that
+    # asks before it acts takes its default answer. The Move recorder's
+    # `sui move test --trace`, on a HOME without a Sui client config, asks
+    # "No sui config found ..., create one [Y/n]?" and, on the open pipe,
+    # waited until the scenario stage's 900 s limit killed it
+    # (languages/move-recording-smoke and move-column-breakpoint, codetracer
+    # CI run 46816694724); on end-of-file it creates the config and records.
+    p.inputStream.close()
     result = relayRecorderOutput(p)
     p.close()
     return

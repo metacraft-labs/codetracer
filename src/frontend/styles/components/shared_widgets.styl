@@ -7,6 +7,9 @@
 // 7px at 14px, 12px at 24px.  A 12px panel landed on 6px, the same as a menu,
 // collapsing the distinction DROPDOWN_SCROLLBAR_SIZE exists to draw.
 PANEL_SCROLLBAR_SIZE = 0.5rem
+PANEL_SCROLLBAR_THUMB = by-mode(rgba(140, 140, 140, 0.08), rgba(29, 28, 26, 0.11))
+PANEL_SCROLLBAR_THUMB_HOVER = by-mode(rgba(180, 180, 180, 0.18), rgba(29, 28, 26, 0.22))
+PANEL_SCROLLBAR_THUMB_ACTIVE = by-mode(rgba(200, 200, 200, 0.26), rgba(29, 28, 26, 0.32))
 
 if !IS_EXTENSION
   ::-webkit-scrollbar
@@ -22,18 +25,15 @@ if !IS_EXTENSION
 
   ::-webkit-scrollbar-thumb:vertical,
   ::-webkit-scrollbar-thumb:horizontal
-    background-color: colors-ui-surface-primary-tertiary
+    background-color: PANEL_SCROLLBAR_THUMB
 
-  // Under the pointer and while dragged, the thumb steps LIGHTER — the same
-  // step a tertiary button takes on hover (`surface/primary/tertiary` #333333
-  // → `tertiary-hover` #414141, button.styl).  The dragged thumb used to be
-  // `surface/primary/secondary`, #282828: exactly the panel background
-  // (`surface/base/panel`), so the thumb vanished the moment you grabbed it.
   ::-webkit-scrollbar-thumb:vertical:hover,
-  ::-webkit-scrollbar-thumb:horizontal:hover,
+  ::-webkit-scrollbar-thumb:horizontal:hover
+    background-color: PANEL_SCROLLBAR_THUMB_HOVER
+
   ::-webkit-scrollbar-thumb:vertical:active,
   ::-webkit-scrollbar-thumb:horizontal:active
-    background-color: colors-ui-surface-primary-tertiary-hover
+    background-color: PANEL_SCROLLBAR_THUMB_ACTIVE
 
 if IS_EXTENSION
   .component-container-html

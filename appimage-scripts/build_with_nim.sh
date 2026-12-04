@@ -123,6 +123,8 @@ nim \
 	-d:ctIndex -d:chronicles_sinks=json \
 	-d:nodejs --out:"${APP_DIR}/content_id_worker.js" js src/frontend/index/content_id_worker.nim
 cp "${APP_DIR}/content_id_worker.js" "${APP_DIR}/src/content_id_worker.js"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "${APP_DIR}/codetracer_ui_mcp_server.mjs"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "${APP_DIR}/src/codetracer_ui_mcp_server.mjs"
 
 # ui.js
 nim \

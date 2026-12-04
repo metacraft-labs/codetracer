@@ -244,6 +244,10 @@ pub struct Handler {
     /// each write's text and tick; built from `cached_terminal_events` and
     /// dropped with it.
     cached_terminal_lines: Option<CachedTerminalLines>,
+    /// A native (rr) recording's whole call tree, as rows in pre-order, and
+    /// the number of calls the search counted: built once, on the first
+    /// `ct/load-calltrace-section` that asks for it (`wholeTree`).
+    native_call_tree: Option<(Vec<CallLine>, usize)>,
 
     /// Macro sourcemaps loaded from the trace directory.
     /// Used for resolving macro expansion locations (ALT+E shortcut).
@@ -721,6 +725,7 @@ impl Handler {
             flow_held_back: std::collections::VecDeque::new(),
             cached_terminal_events: None,
             cached_terminal_lines: None,
+            native_call_tree: None,
             macro_sourcemaps: MacroSourceMapCollection::default(),
             sourcemap_cache,
             sourcemap_cache_dir: None,
@@ -1600,13 +1605,92 @@ impl Handler {
         self.reader.call_count() - collapsed_count
     }
 
+    /// A native (rr) recording's whole call tree: every call of the
+    /// program's own functions, in the order they were made (pre-order),
+    /// each row at its depth below the outermost of them.
+    ///
+    /// The recording stores no calls, so they are enumerated by a call
+    /// search (`search_calls`: a companion replay that stops at each entry
+    /// of a function the pattern names). The pattern names the functions the
+    /// program's binary defines in its own compile units
+    /// (`own_function_pattern`), so the search stops in no library and in no
+    /// language runtime. Built once and cached; the search keeps at most
+    /// `NATIVE_CALL_TREE_ROWS` rows but counts every call.
+    fn native_call_tree(&mut self) -> Result<(Vec<CallLine>, usize), Box<dyn Error>> {
+        if let Some(tree) = &self.native_call_tree {
+            return Ok(tree.clone());
+        }
+        let pattern = own_function_pattern(&self.ct_rr_args.rr_trace_folder)?;
+        let (calls, total) = self.replay.search_calls(&pattern, NATIVE_CALL_TREE_ROWS)?;
+        // A call with no source line is no call the program's source makes:
+        // the C `main` a Rust program's runtime is entered through.
+        let found = calls.len();
+        let calls: Vec<Call> = calls
+            .into_iter()
+            .filter(|call| {
+                call.location.line > 0 && !call.location.path.is_empty() && call.location.path != "<unknown>"
+            })
+            .collect();
+        let total = total.saturating_sub(found - calls.len());
+        let hits: Vec<NativeHit> = calls
+            .iter()
+            .map(|call| NativeHit {
+                name: call.raw_name.clone(),
+                depth: call.depth,
+                caller: call
+                    .parent
+                    .as_ref()
+                    .map(|caller| (caller.raw_name.clone(), caller.depth)),
+            })
+            .collect();
+        let depths = native_call_tree_depths(&hits);
+        let rows: Vec<CallLine> = calls
+            .into_iter()
+            .zip(depths)
+            .map(|(mut call, depth)| {
+                // The row's depth is the call's: the query path reads the
+                // call's own `depth`, which the search set to the stack depth.
+                call.depth = depth;
+                CallLine::call(call, false, 1, depth)
+            })
+            .collect();
+        self.native_call_tree = Some((rows, total));
+        Ok(self.native_call_tree.clone().unwrap_or_default())
+    }
+
     pub fn load_calltrace_section(
         &mut self,
         req: dap::Request,
         args: CalltraceLoadArgs,
         sender: Sender<DapMessage>,
     ) -> Result<(), Box<dyn Error>> {
-        let update = if self.trace_kind == TraceKind::Recreator {
+        // The agent query path asks for the whole call tree, which a native
+        // recording does not store: the program's own functions' calls,
+        // enumerated by a call search (`native_call_tree`). The call-trace
+        // pane does not ask, and keeps the stack below; so does a recording
+        // whose calls cannot be enumerated.
+        let whole_tree = if self.trace_kind == TraceKind::Recreator && args.whole_tree {
+            match self.native_call_tree() {
+                Ok(tree) => Some(tree),
+                Err(e) => {
+                    warn!("native call tree unavailable, answering the stack: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let update = if let Some((rows, total)) = whole_tree {
+            let start = args.start_call_line_index.0.min(rows.len());
+            let end = start.saturating_add(args.height).min(rows.len());
+            CallArgsUpdateResults::finished_update_call_lines(
+                rows[start..end].to_vec(),
+                args.start_call_line_index,
+                total,
+                0,
+                self.calltrace.depth_offset,
+            )
+        } else if self.trace_kind == TraceKind::Recreator {
             // TODO: calltrace? eventually in the future
             // for now callstack!
 
@@ -1986,10 +2070,7 @@ impl Handler {
             return Ok(());
         }
         let mut count: usize = 0;
-        loop {
-            let Some(current) = self.reader.step(self.step_id).copied() else {
-                break;
-            };
+        while let Some(current) = self.reader.step(self.step_id).copied() {
             if current.path_id != origin_step.path_id
                 || current.line != origin_step.line
                 || current.call_key != origin_step.call_key
@@ -8352,6 +8433,234 @@ pub fn event_tick_index_of(events: &[ProgramEvent]) -> Vec<(i64, usize)> {
     by_tick
 }
 
+/// How many rows of a native recording's call tree are kept
+/// ([`Handler::native_call_tree`]); the search counts calls past it.
+const NATIVE_CALL_TREE_ROWS: usize = 5000;
+
+/// The call-search pattern that names a native recording's own functions:
+/// every function its program's binary declares in one of its own sources,
+/// matched as LLDB names them (`main::parse_row` for Rust's
+/// `parse_row`, a Nim proc with its parameter list).
+///
+/// A source (the function's declaring file, else its compile unit) is the
+/// program's own when it lies under the recording's working directory, or
+/// when it is a Nim module of the program (the generated `@m<module>.nim.c`;
+/// the runtime's and the libraries' are `@p…`). The binary and the working directory come from
+/// [`native_program_binaries`]. A recording whose binary is gone, or that
+/// defines no function of its own, has no call tree to give, and says why.
+fn own_function_pattern(trace: &Path) -> Result<String, Box<dyn Error>> {
+    let (workdir, binaries) = native_program_binaries(trace)?;
+    // The first candidate that parses: the recording's own copy of the
+    // binary, else the binary where it was recorded.
+    let mut last_error = String::from("no candidate binary");
+    let mut defined = None;
+    for binary in &binaries {
+        match std::fs::read(binary)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| crate::dwarf_index::defined_functions(&bytes).map_err(|e| e.to_string()))
+        {
+            Ok(functions) => {
+                defined = Some(functions);
+                break;
+            }
+            Err(e) => last_error = format!("{}: {e}", binary.display()),
+        }
+    }
+    let defined = defined.ok_or_else(|| {
+        format!("this native recording keeps no call tree, and its program cannot be read to enumerate its calls ({last_error})")
+    })?;
+    let program = binaries.first().cloned().unwrap_or_default();
+    let own = |unit: &Path| {
+        (!workdir.as_os_str().is_empty() && unit.starts_with(&workdir))
+            || unit
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("@m") && name.ends_with(".nim.c"))
+    };
+    let mut names: Vec<String> = defined
+        .into_iter()
+        // Where the function is declared, else its compile unit: a Rust
+        // crate's unit also holds the library generics it instantiates.
+        .filter(|function| own(function.decl_file.as_deref().unwrap_or(&function.unit)))
+        .filter_map(|function| call_search_name(&function.name, &function.unit))
+        .collect();
+    names.sort();
+    names.dedup();
+    if names.is_empty() {
+        return Err(format!(
+            "this native recording keeps no call tree, and its program {} defines no function in its own sources",
+            program.display()
+        )
+        .into());
+    }
+    Ok(own_function_regex(&names))
+}
+
+/// A call the native call search found: its function, the stack depth it
+/// was entered at, and its nearest caller of the program's own (`parent` of
+/// the search's `Call`), by function and stack depth.
+struct NativeHit {
+    name: String,
+    depth: usize,
+    caller: Option<(String, usize)>,
+}
+
+/// Each found call's depth in the tree of the program's own calls, in the
+/// order they were made.
+///
+/// The search sees calls start, never return, so a call is put under the
+/// latest earlier call of its nearest own caller: the same function entered
+/// at the same stack depth. Library frames between them (a Rust iterator's
+/// adapters between `main` and the `parse_row` it maps) neither deepen the
+/// tree nor make one `parse_row` look like the next one's caller. A call with
+/// no own caller is a root.
+fn native_call_tree_depths(hits: &[NativeHit]) -> Vec<usize> {
+    let mut depths: Vec<usize> = Vec::with_capacity(hits.len());
+    for (i, hit) in hits.iter().enumerate() {
+        let parent = hit
+            .caller
+            .as_ref()
+            .and_then(|(name, depth)| (0..i).rev().find(|&j| hits[j].depth == *depth && &hits[j].name == name));
+        depths.push(parent.map_or(0, |j| depths[j] + 1));
+    }
+    depths
+}
+
+/// The name a call search matches for a function the debug info calls `name`,
+/// defined in compile unit `unit`; `None` for a function that is not the
+/// program's own code.
+///
+/// The codetracer Nim fork names a proc by its Itanium-mangled path
+/// (`_ZN4main8parseRowE6string`), which LLDB shows demangled
+/// (`main::parseRow(string)`): the search matches it by module and name, and
+/// only a proc of the module the generated `@m<module>.nim.c` holds is the
+/// program's. That unit also holds the runtime's C helpers the module calls
+/// (`nimFrame`, `popFrame`, `NimMain`), which are not mangled, and the
+/// compiler's lifetime hooks (`=destroy`, mangled `eqdestroy_`); a call of
+/// either is no call the program's source makes. Other languages' names are
+/// taken as they are, but for a Rust closure's, which no search can stop at.
+fn call_search_name(name: &str, unit: &Path) -> Option<String> {
+    let nim_module = unit
+        .file_name()
+        .and_then(|file| file.to_str())
+        .and_then(|file| file.strip_prefix("@m"))
+        .and_then(|file| file.strip_suffix(".nim.c"));
+    let Some(module) = nim_module else {
+        // A Rust closure (`{closure#0}`) is named by no symbol LLDB can stop
+        // at, so a search never finds it: left in, it would be the nearest
+        // "own" caller of the calls it makes, and they would have no parent.
+        if name.starts_with('{') {
+            return None;
+        }
+        return Some(
+            itanium_path(name)
+                .and_then(|path| path.last().cloned())
+                .unwrap_or_else(|| name.to_string()),
+        );
+    };
+    let path = itanium_path(name)?;
+    let (first, last) = (path.first()?, path.last()?);
+    const HOOKS: &[&str] = &["eqdestroy_", "eqcopy_", "eqsink_", "eqwasMoved_", "eqdup_", "eqtrace_"];
+    // Qualified by its module, as LLDB shows it: a bare `main` would also
+    // name the C `main` the compiler wraps the program in.
+    (first == module && path.len() > 1 && !HOOKS.contains(&last.as_str())).then(|| format!("{module}::{last}"))
+}
+
+/// The components of an Itanium-mangled nested name (`_ZN4main8parseRowE…` is
+/// `["main", "parseRow"]`), or `None` for a name that is not one.
+fn itanium_path(name: &str) -> Option<Vec<String>> {
+    let mut rest = name.strip_prefix("_ZN")?;
+    let mut path = Vec::new();
+    while !rest.starts_with('E') {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let len: usize = rest[..digits].parse().ok()?;
+        let component = rest.get(digits..digits + len)?;
+        path.push(component.to_string());
+        rest = &rest[digits + len..];
+    }
+    (!path.is_empty()).then_some(path)
+}
+
+/// The `.ct` container of a native recording, given the path its replay
+/// session was opened with: the container itself, or the recording's `rr/`
+/// folder (`resolve_replay_trace_path`), whose container lies beside it.
+fn recording_container(trace: &Path) -> Option<PathBuf> {
+    if trace.is_file() {
+        return Some(trace.to_path_buf());
+    }
+    if !trace.is_dir() {
+        return None;
+    }
+    let in_dir = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "ct"))
+    };
+    in_dir(trace).or_else(|| trace.parent().and_then(in_dir))
+}
+
+/// A native recording's working directory and the binaries that may be its
+/// program, best first: the copy rr keeps in its trace folder
+/// (`mmap_copy_*_<name>` / `mmap_pack_*_<name>`), then the program where it
+/// was recorded. Both come from the recording's `trace_db_metadata.json`
+/// (`program`, `workdir`), or else its `meta.dat`, which names the program's
+/// source rather than its binary for a program `ct-native-replay` built.
+fn native_program_binaries(trace: &Path) -> Result<(PathBuf, Vec<PathBuf>), Box<dyn Error>> {
+    let ct = recording_container(trace).ok_or_else(|| format!("no .ct container at {}", trace.display()))?;
+    let dir = ct.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (program, workdir) = match std::fs::read_to_string(dir.join("trace_db_metadata.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    {
+        Some(json) => (
+            json["program"].as_str().unwrap_or_default().to_string(),
+            json["workdir"].as_str().unwrap_or_default().to_string(),
+        ),
+        None => {
+            let meta = CtfsReader::open(&ct)?.read_file("meta.dat")?;
+            let meta = crate::ctfs_trace_reader::meta_dat::parse_meta_dat(&meta)
+                .map_err(|e| format!("{}: meta.dat: {e}", ct.display()))?;
+            (meta.program, meta.workdir)
+        }
+    };
+    let workdir = PathBuf::from(workdir);
+    let recorded = workdir.join(&program);
+    let mut binaries = Vec::new();
+    if let Some(name) = recorded.file_name().and_then(|name| name.to_str()) {
+        let suffix = format!("_{name}");
+        let mut copies: Vec<PathBuf> = std::fs::read_dir(dir.join("rr"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|file| file.to_str())
+                    .is_some_and(|file| file.starts_with("mmap_") && file.ends_with(&suffix))
+            })
+            .collect();
+        copies.sort();
+        binaries.extend(copies);
+    }
+    binaries.push(recorded);
+    Ok((workdir, binaries))
+}
+
+/// The call-search pattern naming exactly `names`, as LLDB names a function:
+/// bare (`mean`), under a path (`main::parse_row`), or with a parameter list
+/// (`main::mean(seq[float])`). It starts at a word boundary rather than at
+/// `^|::`: the search derives LLDB's function-entry filter from the pattern's
+/// literal prefixes (`call_search_name_filter`), and an alternation starting
+/// with `^` has none, which would put a breakpoint on every function of every
+/// module. A name is not matched inside a longer one (`main` not in
+/// `__libc_start_main`).
+fn own_function_regex(names: &[String]) -> String {
+    let alternatives: Vec<String> = names.iter().map(|name| regex::escape(name)).collect();
+    format!("\\b({})(\\(.*\\))?$", alternatives.join("|"))
+}
+
 /// Make a native call trace's display depths count from its visible root.
 ///
 /// The native replay worker serves the call stack of the current position,
@@ -10632,6 +10941,7 @@ mod tests {
             auto_collapsing: true,
             optimize_collapse: true,
             render_call_line_index: 0,
+            whole_tree: false,
         };
         let _call_lines = handler.load_local_calltrace(calltrace_load_args)?;
 
@@ -10648,6 +10958,130 @@ mod tests {
         Ok(())
     }
 
+    /// An rr recording's replay session is opened on its `rr/` folder; its
+    /// `trace.ct` lies beside that folder.
+    #[test]
+    fn a_native_recording_s_container_is_found_beside_its_rr_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let rr = dir.path().join("rr");
+        std::fs::create_dir(&rr).unwrap();
+        let ct = dir.path().join("trace.ct");
+        std::fs::write(&ct, b"").unwrap();
+        assert_eq!(recording_container(&rr), Some(ct.clone()));
+        assert_eq!(recording_container(dir.path()), Some(ct.clone()));
+        assert_eq!(recording_container(&ct), Some(ct));
+        assert_eq!(recording_container(&dir.path().join("missing")), None);
+    }
+
+    /// The Rust fixture's calls as the search finds them: `parse_row` five
+    /// times under `main::main`, at stack depths that vary with the iterator
+    /// code between them, then `split_by_key` and `mean` under `main::main`,
+    /// and a recursive `fib` under the last `mean`.
+    #[test]
+    fn a_native_call_tree_nests_each_call_under_its_own_caller() {
+        let hit = |name: &str, depth: usize, caller: Option<(&str, usize)>| NativeHit {
+            name: name.into(),
+            depth,
+            caller: caller.map(|(n, d)| (n.to_string(), d)),
+        };
+        let main = Some(("main::main", 17));
+        let hits = [
+            hit("main::main", 17, None),
+            hit("main::parse_row", 26, main),
+            hit("main::parse_row", 28, main),
+            hit("main::parse_row", 28, main),
+            hit("main::split_by_key", 18, main),
+            hit("main::mean", 18, main),
+            hit("fib", 19, Some(("main::mean", 18))),
+            hit("fib", 20, Some(("fib", 19))),
+        ];
+        assert_eq!(native_call_tree_depths(&hits), [0, 1, 1, 1, 1, 1, 2, 3]);
+        assert_eq!(native_call_tree_depths(&[]), Vec::<usize>::new());
+    }
+
+    /// A Nim proc is searched by its own name, and only the program module's
+    /// procs are the program's; C and Rust names are taken as they are.
+    #[test]
+    fn a_nim_proc_is_searched_by_its_name_and_module() {
+        let main_unit = Path::new("/home/u/.cache/nim/main_d/@mmain.nim.c");
+        let name = |n: &str| call_search_name(n, main_unit);
+        assert_eq!(name("_ZN4main8parseRowE6string"), Some("main::parseRow".into()));
+        assert_eq!(
+            name("_ZN4main9summarizeE12OrderedTableI6string3seqI3intEE"),
+            Some("main::summarize".into())
+        );
+        assert_eq!(
+            name("_ZN4main4mainE"),
+            Some("main::main".into()),
+            "the program's `proc main`, not C's"
+        );
+        assert_eq!(name("_ZN4main10eqdestroy_E3seqI3intE"), None, "a lifetime hook");
+        assert_eq!(name("_ZN6system7copyMemE7pointer7pointer"), None, "the runtime's");
+        assert_eq!(name("nimFrame"), None, "a C helper");
+        assert_eq!(name("NimMain"), None);
+        let c_unit = Path::new("/w/main.c");
+        assert_eq!(call_search_name("parse_value", c_unit), Some("parse_value".into()));
+        assert_eq!(
+            call_search_name("parse_row", Path::new("/w/main.rs")),
+            Some("parse_row".into())
+        );
+        assert_eq!(
+            call_search_name("{closure#0}", Path::new("/w/main.rs")),
+            None,
+            "a Rust closure"
+        );
+        assert_eq!(
+            itanium_path("_ZN4main4meanE3seqI3intE"),
+            Some(vec!["main".into(), "mean".into()])
+        );
+        assert_eq!(itanium_path("_ZN4mainE"), Some(vec!["main".into()]));
+        assert_eq!(itanium_path("_ZN99tooshortE"), None);
+        assert_eq!(itanium_path("mean"), None);
+    }
+
+    /// The program of an rr recording is the copy rr keeps in its trace folder
+    /// first, then the binary where it was recorded; `trace_db_metadata.json`
+    /// names it (`meta.dat` names a built program's source instead).
+    #[test]
+    fn a_native_recording_s_program_is_its_rr_copy_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let rr = dir.path().join("rr");
+        std::fs::create_dir(&rr).unwrap();
+        std::fs::write(dir.path().join("trace.ct"), b"").unwrap();
+        std::fs::write(
+            dir.path().join("trace_db_metadata.json"),
+            r#"{"program": "./main", "workdir": "/w"}"#,
+        )
+        .unwrap();
+        for file in ["mmap_copy_5_main", "mmap_pack_0_libc.so.6", "mmap_copy_7_domain"] {
+            std::fs::write(rr.join(file), b"").unwrap();
+        }
+        let (workdir, binaries) = native_program_binaries(&rr).unwrap();
+        assert_eq!(workdir, PathBuf::from("/w"));
+        assert_eq!(binaries, vec![rr.join("mmap_copy_5_main"), PathBuf::from("/w/./main")]);
+    }
+
+    /// A function name goes into a native call search's pattern as a literal,
+    /// matched whole, and the pattern keeps literal prefixes for LLDB's
+    /// function-entry filter.
+    #[test]
+    fn the_call_search_pattern_names_exactly_the_program_s_functions() {
+        let names = ["mean", "parse_row", "main", "a.b"].map(String::from);
+        let pattern = own_function_regex(&names);
+        let re = regex::Regex::new(&pattern).unwrap();
+        for name in ["mean", "main::parse_row", "main::mean(seq[float])", "main", "a.b"] {
+            assert!(re.is_match(name), "{name} should match {pattern}");
+        }
+        for name in ["meaning", "parse_rows", "xmean", "__libc_start_main", "axb"] {
+            assert!(!re.is_match(name), "{name} should not match {pattern}");
+        }
+        assert_ne!(
+            crate::recreator_session::call_search_name_filter(&pattern).unwrap(),
+            ".*",
+            "the filter must not stop at every function"
+        );
+    }
+
     /// The `ct/load-calltrace-section` arguments the Python bridge sends
     /// (backend-manager `handle_py_calltrace`): no location, no collapsing.
     fn python_bridge_calltrace_args() -> CalltraceLoadArgs {
@@ -10660,6 +11094,7 @@ mod tests {
             auto_collapsing: false,
             optimize_collapse: false,
             render_call_line_index: 0,
+            whole_tree: true,
         }
     }
 
@@ -10841,6 +11276,7 @@ mod tests {
             auto_collapsing,
             optimize_collapse: true,
             render_call_line_index: 0,
+            whole_tree: false,
         }
     }
 

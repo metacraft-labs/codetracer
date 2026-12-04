@@ -80,7 +80,9 @@ fn at(handler: &mut Handler, step: StepId) {
 }
 
 fn step_of(reader: &dyn TraceReader, id: StepId) -> DbStep {
-    *reader.step(id).unwrap_or_else(|| panic!("step {id:?} is not in the trace"))
+    *reader
+        .step(id)
+        .unwrap_or_else(|| panic!("step {id:?} is not in the trace"))
 }
 
 /// The first step on `line`, and the call it is in.
@@ -128,7 +130,10 @@ fn step_in_enters_the_call_a_line_makes_and_otherwise_goes_to_the_next_line() {
         landed
     );
     let callee = reader.call(landed.call_key).unwrap();
-    assert_eq!(callee.parent_key, line15.call_key, "the call entered is the one line 15 makes");
+    assert_eq!(
+        callee.parent_key, line15.call_key,
+        "the call entered is the one line 15 makes"
+    );
     assert_eq!(callee.step_id, landed.step_id, "Step In lands on the call's first step");
 
     // 3. Step In on line 16 (no recorded call) goes to line 17 in the macro.
@@ -227,12 +232,20 @@ fn step_in_line_only_trace_is_one_step() {
     let mut handler = handler_on(two_step_line_trace(false));
     at(&mut handler, StepId(0));
     handler.step_in(true).unwrap();
-    assert_eq!(handler.step_id, StepId(1), "a trace without columns keeps one-step Step In");
+    assert_eq!(
+        handler.step_id,
+        StepId(1),
+        "a trace without columns keeps one-step Step In"
+    );
 
     let mut handler = handler_on(two_step_line_trace(true));
     at(&mut handler, StepId(0));
     handler.step_in(true).unwrap();
-    assert_eq!(handler.step_id, StepId(2), "with columns, Step In goes to the next line");
+    assert_eq!(
+        handler.step_id,
+        StepId(2),
+        "with columns, Step In goes to the next line"
+    );
 }
 
 /// rr (`TraceKind::Recreator`) and MCR (`TraceKind::Emulator`) sessions keep

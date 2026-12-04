@@ -1412,6 +1412,16 @@ package codeTracer:
       output = buildDebugPath("src/content_id_worker.js"))
     target("frontend-src-content-id-worker-js", frontendSrcContentIdWorkerJs)
 
+    let frontendUiMcpServerMjs = fs.copyFile(
+      source = "src/frontend/index/codetracer_ui_mcp_server.mjs",
+      output = buildDebugPath("codetracer_ui_mcp_server.mjs"))
+    target("frontend-ui-mcp-server-mjs", frontendUiMcpServerMjs)
+
+    let frontendSrcUiMcpServerMjs = fs.copyFile(
+      source = buildDebugPath("codetracer_ui_mcp_server.mjs"),
+      output = buildDebugPath("src/codetracer_ui_mcp_server.mjs"))
+    target("frontend-src-ui-mcp-server-mjs", frontendSrcUiMcpServerMjs)
+
     let frontendSubwindowJs = ctNimJs(
       definesValue = CommonNimDefines & RendererDefines,
       outputPath = buildDebugPath("subwindow.js"),
@@ -1535,6 +1545,8 @@ package codeTracer:
       frontendServerIndexJs,
       frontendContentIdWorkerJs,
       frontendSrcContentIdWorkerJs,
+      frontendUiMcpServerMjs,
+      frontendSrcUiMcpServerMjs,
       frontendSubwindowJs,
       frontendSrcSubwindowJs,
       frontendIndexHtml,

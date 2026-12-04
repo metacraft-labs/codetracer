@@ -381,19 +381,20 @@ table.dataTable tbody tr:not(.active):hover
   /* thanks to https://stackoverflow.com/a/52977310 */
 
   .eventLog-index
-    min-width: 5ch
-    max-width: 5ch
-    padding-left: 0.5em
+    min-width: 7.5ch
+    max-width: 7.5ch
+    padding-left: 0.25em
+    padding-right: 0.375em
     text-align: center
 
   .eventLog-event
     // background-image: EVENT_LOG_EVENT_ICON_PATH
     background-repeat: no-repeat
-    width: 1.125em
+    width: auto
     // height: 13px
     position: relative
-    min-width: 2.3ch !important
-    max-width: 2.3ch !important
+    min-width: 5.5ch
+    max-width: 5.5ch
     height: 1.5em
     display: flex
     align-items: center
@@ -618,6 +619,10 @@ label
       // `text-align`, so its label is centred the flex way.
       .eventLog-index
         justify-content: center
+      // Body `.eventLog-event` carries a fixed `height: 1.5em`; clear it in the
+      // header strip so `KIND` aligns to the same baseline as `TICK`, `#`, and `OUTPUT`.
+      .eventLog-event
+        height: auto
       .eventLog-column-label
         font-family: "SpaceGrotesk"
         font-size: 0.6875rem
@@ -691,9 +696,12 @@ label
     border-collapse: collapse
 
   .eventLog-row
+    &.past
+      opacity: 1
 
-    &.event-selected, &.selected
-      background-color: colors-ui-surface-primary-secondary-hover
+    &.active, &.event-selected, &.selected
+      background-color: colors-editor-surface-select
+      opacity: 1
 
     &.eventLog-expanded .eventLog-text
       max-height: 20ch

@@ -233,6 +233,8 @@ const
       # behaviour so a later narrowing is a visible decision.
     PresenterRule(id: "builtin.pointer", tier: ptBuiltin,
                   kinds: {pvkPointer, pvkReference}, rank: 60),
+    PresenterRule(id: "builtin.nim-ast", tier: ptBuiltin,
+                  kinds: {pvkVariant}, rank: 58),
     PresenterRule(id: "builtin.variant", tier: ptBuiltin,
                   kinds: {pvkVariant}, rank: 55),
     PresenterRule(id: "builtin.map", tier: ptBuiltin,
@@ -415,6 +417,8 @@ func resolveBuiltin*(v: PValue;
     # decided.
     if rule.id == "builtin.byte-buffer" and byteBufferOf(v).len == 0:
       continue
+    if rule.id == "builtin.nim-ast" and not isNimAstNode(v):
+      continue
     candidates.add rule.id
     if winner < 0:
       winner = i
@@ -587,6 +591,139 @@ func normalisedHexLiteral*(hex: string): string =
     inc i
   "0x" & body[i .. ^1].toLowerAscii()
 
+const
+  Bn254PrimeHex* =
+    "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001"
+    ## Scalar field modulus p of BN254 (Noir's default `Field`).
+  Bn254ProximityMaxHex* =
+    "000000000000000000000000000000000000000000000000000000e8d4a51000"
+    ## 10^12 (`0xe8d4a51000`): maximum `p - v` rendered in prime-relative form.
+  Bn254HexDigits = 64
+  U64MaxHexDigits = 16
+
+func isFieldTypeName*(typeName: string): bool =
+  ## Whether a language type name identifies a Noir `Field` element.
+  typeName == "Field" or typeName.endsWith("::Field")
+
+func isNoirFieldValue*(v: PValue): bool =
+  ## Whether `v` is a hex-encoded Noir `Field` witness.
+  not v.isNil and v.kind in {pvkString, pvkCString} and
+    isFieldTypeName(v.typeName) and isHexLiteralText(v.text)
+
+func hexNibbleValue(c: char): int =
+  if c in {'0' .. '9'}: ord(c) - ord('0')
+  elif c in {'a' .. 'f'}: ord(c) - ord('a') + 10
+  elif c in {'A' .. 'F'}: ord(c) - ord('A') + 10
+  else: 0
+
+func nibbleToHexChar(n: int): char =
+  if n < 10: chr(ord('0') + n)
+  else: chr(ord('a') + n - 10)
+
+func hexDigitsToDecimal*(digits: string): string =
+  ## Exact arbitrary-precision hex-digit string to decimal string.
+  ## Uses base-10 digits in `0..9` so C, WASM, and JS agree bit-for-bit without
+  ## hitting JS's 53-bit integer limit or `BiggestInt` overflow.
+  var dec = @[0]
+  for ch in digits:
+    var carry = hexNibbleValue(ch)
+    for i in 0 ..< dec.len:
+      let sum = dec[i] * 16 + carry
+      dec[i] = sum mod 10
+      carry = sum div 10
+    while carry > 0:
+      dec.add(carry mod 10)
+      carry = carry div 10
+  var top = dec.high
+  while top > 0 and dec[top] == 0:
+    dec top
+  result = newStringOfCap(top + 1)
+  for i in countdown(top, 0):
+    result.add chr(ord('0') + dec[i])
+
+func normaliseFieldHexParts(hex: string):
+    tuple[ok: bool; stripped: string; padded64: string] =
+  let body = unquotedText(hex)
+  if not isHexLiteralText(body):
+    return (false, body, "")
+  let lower = body[2 .. ^1].toLowerAscii()
+  var i = 0
+  while i < lower.high and lower[i] == '0':
+    inc i
+  let stripped = lower[i .. ^1]
+  let padded64 =
+    if stripped.len <= Bn254HexDigits:
+      repeat('0', Bn254HexDigits - stripped.len) & stripped
+    else:
+      ""
+  (true, stripped, padded64)
+
+func bn254PrimeProximity(padded64: string): tuple[near: bool; deltaDec: string] =
+  ## When `0 < p - v <= 10^12`, returns `(true, decimal(p - v))`.
+  if padded64.len != Bn254HexDigits or padded64 >= Bn254PrimeHex:
+    return (false, "")
+  var diff = newString(Bn254HexDigits)
+  var borrow = 0
+  for i in countdown(Bn254HexDigits - 1, 0):
+    let pNib = hexNibbleValue(Bn254PrimeHex[i])
+    let vNib = hexNibbleValue(padded64[i]) + borrow
+    if pNib >= vNib:
+      diff[i] = nibbleToHexChar(pNib - vNib)
+      borrow = 0
+    else:
+      diff[i] = nibbleToHexChar(pNib + 16 - vNib)
+      borrow = 1
+  if borrow != 0 or diff > Bn254ProximityMaxHex:
+    return (false, "")
+  var first = 0
+  while first < diff.high and diff[first] == '0':
+    inc first
+  let deltaHex = diff[first .. ^1]
+  if deltaHex == "0":
+    return (false, "")
+  (true, hexDigitsToDecimal(deltaHex))
+
+func formatNoirField*(hex: string): string =
+  ## Format a Noir `Field` witness for display:
+  ## - Values close to the BN254 modulus `p` (`0 < p - v <= 10^12`):
+  ##   `p - <delta> (0x<first4>…<last4>)`
+  ## - Normal values fitting in 64-bit unsigned (`<= 16` hex digits):
+  ##   decimal (`10000`, `30`, `0`)
+  ## - Large mid-range 256-bit elements (e.g. hashes): normalised hex (`0x…`)
+  let parts = normaliseFieldHexParts(hex)
+  if not parts.ok:
+    return parts.stripped
+  let prox = bn254PrimeProximity(parts.padded64)
+  if prox.near:
+    return "p - " & prox.deltaDec & " (0x" & parts.padded64[0 .. 3] &
+      Ellipsis & parts.padded64[60 .. 63] & ")"
+  if parts.stripped.len <= U64MaxHexDigits:
+    return hexDigitsToDecimal(parts.stripped)
+  "0x" & parts.stripped
+
+func noirFieldTooltip*(hex: string): string =
+  ## Full hover/annotated representation of a Noir `Field` witness, carrying the
+  ## full 64-digit hex (for prime-proximate/large values) or normalised hex
+  ## alongside decimal.
+  let parts = normaliseFieldHexParts(hex)
+  if not parts.ok:
+    return ""
+  let prox = bn254PrimeProximity(parts.padded64)
+  if prox.near:
+    return "p - " & prox.deltaDec & " (0x" & parts.padded64 & ")"
+  if parts.stripped.len <= U64MaxHexDigits:
+    return hexDigitsToDecimal(parts.stripped) & " (0x" & parts.stripped & ")"
+  if parts.padded64.len == Bn254HexDigits:
+    "0x" & parts.padded64
+  else:
+    "0x" & parts.stripped
+
+func valueTooltip*(v: PValue): string =
+  ## Optional hover tooltip text for `v` (full 64-digit hex / companion base
+  ## for Noir `Field` witnesses; empty for ordinary values).
+  if isNoirFieldValue(v): noirFieldTooltip(v.text)
+  else: ""
+
 func formatByteBuffer*(bytes: openArray[int]; maxBytes: int): string =
   ## `01 02 ff … (12 bytes)` — a hex dump bounded by `maxBytes`, with the full
   ## length always reported so the bound cannot be mistaken for the buffer.
@@ -632,6 +769,8 @@ func vocabularyKindOf(v: PValue): PresentationKind =
   ## The PLAT-3 view a value inhabits.
   if v.isNil:
     return pkText
+  if isNimAstNode(v):
+    return (if isNimAstBranch(v) and nimAstChildren(v).len > 0: pkTree else: pkText)
   case v.kind
   of pvkMedia: pkImage
   of pvkMap: pkTable
@@ -640,6 +779,115 @@ func vocabularyKindOf(v: PValue): PresentationKind =
   of pvkPointer, pvkReference:
     if v.target.isNil: pkText else: pkTree
   else: pkText
+
+func nimAstLeafSummary(v: PValue): string =
+  ## Crisp single-line summary for a leaf Nim AST node (e.g. `Ident "opReset"`,
+  ## `IntLit 17`, `UInt8Lit 17`, `StrLit "hello"`, `CharLit 'x'`, `Empty`).
+  let payload = nimAstPayload(v)
+  if payload.isNil or payload.kind == pvkNil:
+    return v.variantName
+  case payload.kind
+  of pvkString, pvkCString:
+    v.variantName & " \"" & payload.text & "\""
+  of pvkChar:
+    v.variantName & " '" & payload.text & "'"
+  of pvkInt, pvkFloat, pvkBool:
+    v.variantName & " " & payload.text
+  of pvkRaw:
+    if payload.text.len > 0: v.variantName & " " & payload.text
+    else: v.variantName
+  else:
+    v.variantName
+
+func nimAstSummary*(v: PValue): string =
+  ## Concise single-line summary for any `NimNode` AST value:
+  ## - Branch: `StmtList (3 children)`, `ConstSection (1 child)`,
+  ##   `StmtList (0 children)`
+  ## - Leaf: `Ident "opReset"`, `UInt8Lit 17`, `Empty`
+  if not isNimAstNode(v):
+    return ""
+  if isNimAstBranch(v):
+    let payload = nimAstPayload(v)
+    let count = max(payload.members.len, payload.elementsTotal)
+    let noun = if count == 1: "child" else: "children"
+    return v.variantName & " (" & $count & " " & noun & ")"
+  nimAstLeafSummary(v)
+
+const
+  DefaultAstTreeReprMaxNodes* = 48
+    ## Maximum AST nodes printed in a `treeRepr`-style tooltip before
+    ## appending a `... (+N more nodes)` truncation footer.
+  DefaultAstTreeReprMaxDepth* = 12
+    ## Maximum AST nesting depth expanded in a `treeRepr`-style tooltip.
+  AstCountWalkCap = 4096
+    ## Safety ceiling when counting omitted AST nodes for the truncation footer.
+
+func countAstNodesBounded(v: PValue; cap: var int): int =
+  ## Count nodes in an AST subtree up to `cap` so huge ASTs never take
+  ## unbounded time to compute a truncation footer.
+  if v.isNil or cap <= 0:
+    return 0
+  dec cap
+  result = 1
+  if isNimAstBranch(v):
+    let payload = nimAstPayload(v)
+    for m in payload.members:
+      result += countAstNodesBounded(m.value, cap)
+      if cap <= 0:
+        break
+    if payload.elementsTotal > payload.members.len:
+      result += payload.elementsTotal - payload.members.len
+
+func appendAstTreeLines(v: PValue; depth, maxDepth: int;
+                        remaining: var int; omitted: var int;
+                        countCap: var int; lines: var seq[string]) =
+  if v.isNil:
+    return
+  if remaining <= 0:
+    omitted += countAstNodesBounded(v, countCap)
+    return
+  dec remaining
+  let indent = "  ".repeat(depth)
+  if not isNimAstNode(v):
+    lines.add indent & (if v.text.len > 0: v.text else: "<node>")
+    return
+  if not isNimAstBranch(v):
+    lines.add indent & nimAstLeafSummary(v)
+    return
+  lines.add indent & v.variantName
+  let payload = nimAstPayload(v)
+  let kids = payload.members
+  if kids.len == 0 and payload.elementsTotal == 0:
+    return
+  if depth >= maxDepth:
+    for m in kids:
+      omitted += countAstNodesBounded(m.value, countCap)
+    if payload.elementsTotal > kids.len:
+      omitted += payload.elementsTotal - kids.len
+    return
+  for m in kids:
+    appendAstTreeLines(m.value, depth + 1, maxDepth, remaining, omitted,
+                       countCap, lines)
+  if payload.elementsTotal > kids.len:
+    omitted += payload.elementsTotal - kids.len
+
+func nimAstTreeRepr*(v: PValue; maxNodes = DefaultAstTreeReprMaxNodes;
+                     maxDepth = DefaultAstTreeReprMaxDepth): string =
+  ## Multi-line `treeRepr`-style representation of a `NimNode` AST for hover
+  ## tooltips and detail panes. Indents each nesting level by two spaces and
+  ## appends `... (+N more nodes)` when capped by `maxNodes` or `maxDepth`.
+  if not isNimAstNode(v):
+    return ""
+  var lines: seq[string] = @[]
+  var remaining = max(1, maxNodes)
+  var omitted = 0
+  var countCap = AstCountWalkCap
+  appendAstTreeLines(v, 0, max(0, maxDepth), remaining, omitted, countCap, lines)
+  if omitted > 0:
+    let noun = if omitted == 1: "node" else: "nodes"
+    let plus = if countCap <= 0: "+" else: ""
+    lines.add "... (+" & $omitted & plus & " more " & noun & ")"
+  lines.join("\n")
 
 type
   RenderTally = object
@@ -978,6 +1226,8 @@ func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
       inlineText(v.target, ctx, depth, presenters, tally)
     else:
       address & " -> (" & inlineText(v.target, ctx, depth + 1, presenters, tally) & ")"
+  of "builtin.nim-ast":
+    nimAstSummary(v)
   of "builtin.variant":
     let head =
       if v.typeName.len > 0 and v.variantName.len > 0:
@@ -1013,10 +1263,13 @@ func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
     of pvkNil: "nil"
     of pvkString, pvkCString:
       # A `String`-encoded field element (`0x…` — Noir's `Field`, Aztec's
-      # address) is a number, not a string literal; show it without quotes and
-      # with leading zeros stripped so a reader can see the value at a glance.
-      # The annotated budget adds the other base alongside it.
-      if isHexLiteralText(v.text): normalisedHexLiteral(v.text)
+      # address) is a number, not a string literal; show it without quotes.
+      # Noir `Field` defaults to decimal (and compact `p - <delta> (0x…)` near
+      # the BN254 prime `p`); non-`Field` hex literals (e.g. addresses) keep
+      # normalised hex. The annotated budget adds the companion base / full hex.
+      if isHexLiteralText(v.text):
+        if isFieldTypeName(v.typeName): formatNoirField(v.text)
+        else: normalisedHexLiteral(v.text)
       else: "\"" & v.text & "\""
     of pvkChar: "'" & v.text & "'"
     else:
@@ -1443,9 +1696,12 @@ func annotatedText(v: PValue; class: PresentationClass; text: string): string =
     let hex = toHexLiteral(text)
     if hex.len == 0: text else: text & " (" & hex & ")"
   of pcHexLiteral:
-    let shown = normalisedHexLiteral(text)
-    let decimal = fromHexLiteral(text)
-    if decimal.len == 0: shown else: shown & " (" & decimal & ")"
+    if not v.isNil and isNoirFieldValue(v):
+      noirFieldTooltip(v.text)
+    else:
+      let shown = normalisedHexLiteral(text)
+      let decimal = fromHexLiteral(text)
+      if decimal.len == 0: shown else: shown & " (" & decimal & ")"
   else:
     text
 
@@ -1515,6 +1771,8 @@ func renderNode(v: PValue; ctx: PresentationContext; depth: int; label: string;
   # which removes the expansion caret and says "this value has no members",
   # and a node whose line is already the elision glyph is one a reader is being
   # told to expand.
+  let astNode = isNimAstNode(v)
+  let astKids = if astNode: nimAstChildren(v) else: @[]
   var visible: seq[int] = @[]
   if not v.isNil and v.kind != pvkMap and not tally.exhausted:
     # CHARGED HERE TOO, because this is a SECOND walk of the same members and a
@@ -1523,9 +1781,10 @@ func renderNode(v: PValue; ctx: PresentationContext; depth: int; label: string;
     # `memberScanCost` is the one function that says how much).
     tally.work += memberScanCost(v)
     for i in 0 ..< v.members.len:
-      if not isHidden(hide, v.members[i].label): visible.add i
+      if not astNode and not isHidden(hide, v.members[i].label): visible.add i
   let shownMembers =
     if v.isNil: 0
+    elif astNode: astKids.len
     elif v.kind == pvkMap: v.entries.len
     elif tally.exhausted: v.members.len
     else: visible.len
@@ -1582,7 +1841,14 @@ func renderNode(v: PValue; ctx: PresentationContext; depth: int; label: string;
     return
 
   let cap = if ctx.budget.members <= 0: 0 else: ctx.budget.members
-  if v.kind == pvkMap:
+  if astNode:
+    for i in 0 ..< min(cap, astKids.len):
+      let m = astKids[i]
+      let childLabel = if m.label.len > 0: m.label else: "[" & $i & "]"
+      result.children.add renderNode(m.value, ctx, depth + 1, childLabel,
+                                     presenters, tally)
+    result.elided = max(0, astKids.len - cap)
+  elif v.kind == pvkMap:
     for i in 0 ..< min(cap, v.entries.len):
       result.keys.add renderNode(v.entries[i].key, ctx, depth + 1, "",
                                  presenters, tally)

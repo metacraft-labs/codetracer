@@ -72,6 +72,7 @@ MONACO = "src/frontend/lib/monaco_appearance.nim"
 GPUI_MAIN = "src/frontend/gpui/main.nim"
 GPUI_LEAVES = "src/frontend/gpui/app/leaves.nim"
 EDIT_ARM = "src/frontend/gpui/app/edit_arm.nim"
+DISPATCH = "src/frontend/viewmodel/viewmodels/find_dispatch.nim"
 
 # Suites.
 VMU = "src/frontend/viewmodel/tests/unit/test_plat70_find_regex.nim"
@@ -81,7 +82,7 @@ PTY = "src/frontend/tui/tests/real_terminal/test_plat70_find_regex_pty.nim"
 PLAN = "src/frontend/gpui/tests/test_plat70_find_decisions_gpui_plan.nim"
 
 SUBJECTS = [MATCH, OPS, FINDVM, ADMISSION, GATE, RUNTIME, ROLES, MONACO,
-            GPUI_MAIN, GPUI_LEAVES, EDIT_ARM]
+            GPUI_MAIN, GPUI_LEAVES, EDIT_ARM, DISPATCH]
 SUITES = [VMU, CLOSURE_GATE, COLOURS, PTY, PLAN]
 
 PTY_RX = "*::Alt+R reads the field as a regular expression, and back"
@@ -175,7 +176,7 @@ ARMS = [
              "                  \"find.toggle-regex\",")],
      [(PTY, PTY_SCOPE)],
      "the terminal's Alt+L is not bound to the session"),
-    ("G1", [(GPUI_MAIN, "    if gFind.open: reveal = gFind.toggleRegex(d)",
+    ("G1", [(DISPATCH, "    if f.open: result.reveal = f.toggleRegex(d)",
              "    discard")],
      [(PLAN, PLAN_RX)],
      "GPUI's Alt+R does nothing"),
@@ -216,7 +217,7 @@ DECLARED_SURVIVORS = {"N1"}
 
 IN_BINARY = {MATCH, OPS, FINDVM, RUNTIME, ROLES}
   # Subjects compiled into `codetracer-tui`.
-IN_GPUI = {MATCH, OPS, FINDVM, GPUI_MAIN, GPUI_LEAVES, EDIT_ARM}
+IN_GPUI = {MATCH, OPS, FINDVM, GPUI_MAIN, GPUI_LEAVES, EDIT_ARM, DISPATCH}
   # Subjects compiled into `codetracer-gpui`.
 IN_DESKTOP = set()
   # No arm here is graded through the desktop's bundle: its one subject
