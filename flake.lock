@@ -7406,11 +7406,11 @@
     "isonim": {
       "flake": false,
       "locked": {
-        "lastModified": 1796174976,
-        "narHash": "sha256-GKdOIrDKYLvkvpcw63dvx2CvouBBQiylO25yceQ4iUQ=",
+        "lastModified": 1796232242,
+        "narHash": "sha256-H8LTMn+ntf7P63HrwTwl2PtQZ7NBdaaTROqqYZ3PcP4=",
         "owner": "metacraft-labs",
         "repo": "isonim",
-        "rev": "dc7e45c78b0feda0be51668c2c3851f2b9aed4d0",
+        "rev": "473475a93bbf3912ebe69dbd1e738bb1605f0f48",
         "type": "github"
       },
       "original": {
@@ -7847,11 +7847,11 @@
     "nim-agents-isonim-viewmodels": {
       "flake": false,
       "locked": {
-        "lastModified": 1796220891,
-        "narHash": "sha256-VfbjGJXaAmrzq3tfI5uGCSfydBt/qhvCFHmjKtPm1V0=",
+        "lastModified": 1796293144,
+        "narHash": "sha256-Onl4fCFEigZI6eO7n0p3GrfDU6cTK5LUi31g5k8FqtM=",
         "owner": "metacraft-labs",
         "repo": "nim-agents-isonim-viewmodels",
-        "rev": "b9cd991e910bd3a649861a87c9dcaece02c51270",
+        "rev": "c0b5273013de75cce491da7f6371f69eeb4ab90d",
         "type": "github"
       },
       "original": {

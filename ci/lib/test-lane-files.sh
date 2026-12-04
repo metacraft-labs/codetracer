@@ -1264,6 +1264,11 @@ test_lane_files() {
 		# Entry and history jump reach the active tab's views mediator, not
 		# the one that was active when the toolbar's routes were built.
 		echo src/frontend/tests/debug_toolbar_follows_active_tab_test.nim
+		# `launch_welcome_caption_model_test.nim` holds the welcome screen a
+		# launch opens on to a complete caption-bar model (issue #884): the
+		# menu component and the program menu, so the menu shell shows the
+		# navigation menu and, on Linux and Windows, the window buttons.
+		echo src/frontend/tests/launch_welcome_caption_model_test.nim
 		# `menu_chord_lookups_dom_test.nim` holds one menu build (every
 		# `data.redraw()` makes one) to asking the key router for each item's
 		# chord once, not once per item per sibling.

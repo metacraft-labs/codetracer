@@ -28,7 +28,8 @@
 ##   declaration), CTF_P1B_OUT; optional CTF_P1B_ONLY (comma-separated
 ##   substrings of the story ids to keep), CTF_P1B_SIZES (default `laptop,sidebar`,
 ##   and `panel` too for the session activity timeline's and the suggested
-##   UI actions' stories; the control center's `wide` is not taken: the
+##   UI actions' stories; `laptop,wide` for the sessions bar's frames, which
+##   draw a whole window; the control center's `wide` is not taken: the
 ##   web record holds no `wide` capture to judge it against),
 ##   CTF_P1B_THEMES (default `dark,light`), CTF_P1B_MOMENTS, CTF_P1B_SHARD.
 ##
@@ -66,7 +67,8 @@ const
   StoryIdPrefix = "codetracer-agent-harbor--"
   ViewPrefix = "agent-harbor-"
   # The design brief's named sizes, as `capture-storybook.mjs` names them.
-  Sizes = [("laptop", 1440, 900), ("panel", 760, 640), ("sidebar", 360, 900)]
+  Sizes = [("laptop", 1440, 900), ("panel", 760, 640), ("sidebar", 360, 900),
+           ("wide", 1920, 1080)]
 
 proc need(name: string): string =
   result = getEnv(name)
@@ -97,9 +99,17 @@ const PanelFamilies = [StoryIdPrefix & "session-activity",
   ## and the suggested UI actions' (the P2c study's captures list them at
   ## `panel`; the web record holds them there).
 
+const WindowFamilies = [StoryIdPrefix & "sessions-bar"]
+  ## The stories that draw a whole window (the sessions bar's frames),
+  ## taken at the laptop's and the wide window's sizes instead unless
+  ## CTF_P1B_SIZES names the sizes: a window is not drawn at a panel's or a
+  ## sidebar's (the web record holds them at `laptop` and `wide`).
+
 proc sizesFor(id: string): seq[string] =
   result = sizes
   if not sizesGiven:
+    for family in WindowFamilies:
+      if id.startsWith(family): return @["laptop", "wide"]
     for family in PanelFamilies:
       if id.startsWith(family):
         result.add "panel"
