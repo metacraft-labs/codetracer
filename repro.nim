@@ -800,6 +800,9 @@ package codeTracer:
       "flock"
       "pgrep"
       "setsid"
+      # glibc's: io-mon's shim build under `ct-io-mon` probes the C library
+      # with it (see repro_support/linux_shell_tools.nim).
+      "getconf"
       "bpftrace >=0"
       "bpftool >=0"
       "dpkg >=0"
@@ -1883,6 +1886,89 @@ package codeTracer:
       codetracerActions.add(ctTest)
       auxiliaryActionIds.add(ctTest.id)
 
+    # The io-mon file monitor `ct test run` captures the files its tests read
+    # with: the `io-mon` CLI and its interpose shim, built into this build
+    # tree's `bin/` and `lib/`, where `ct-test` and io-mon look for them
+    # (scripts/build-io-mon.sh names both lookups). It joins
+    # `codetracerActions`, so `macos-app` and `windows-app`, which copy this
+    # whole tree, put both in the `.app` and the installer beside `ct-test`,
+    # and a development `ct test run` finds them too. Without them a packaged
+    # `ct test run` cannot tell which files its tests read: it issues every
+    # certificate with `read_set = not-captured` and `untracked = true`, and can
+    # never withhold one for an untracked file a test read.
+    #
+    # scripts/build-io-mon.sh builds them by io-mon's own recipe from the
+    # io-mon checkout beside this one, which is the revision `repro.lock` pins
+    # (the lanes provision siblings from it). The Nix package and the AppImage
+    # build the same pair with the same recipe (`ct-io-mon`,
+    # nix/packages/default.nix).
+    #
+    # Left out when io-mon or a library it builds on is not checked out beside
+    # this repository, so a checkout without them still builds `ct`.
+    # `macos-app` and `windows-app` then refuse to stage a bundle without the
+    # monitor, naming what is missing, rather than ship one whose
+    # `ct test run` silently captures nothing.
+    var ioMonMissingSiblings: seq[string]
+    for sibling in ["io-mon", "nim-stackable-hooks", "nim-shm-queue",
+                    "nim-shm-gset"]:
+      if siblingPath(workspaceRootPath, sibling).len == 0:
+        ioMonMissingSiblings.add(sibling)
+    # What `macos-app` and `windows-app` say when the tree has no monitor:
+    # the siblings this checkout lacks, by name, or (when none is missing) the
+    # action that builds it.
+    let ioMonRefusalReason =
+      if ioMonMissingSiblings.len > 0:
+        "not checked out beside this repository: " &
+          ioMonMissingSiblings.join(", ") &
+          "; the ct-io-mon action builds the monitor from them"
+      else:
+        "the ct-io-mon action did not build it"
+    block ctIoMonMonitor:
+      if ioMonMissingSiblings.len > 0:
+        break ctIoMonMonitor
+      const
+        ioMonShimFile =
+          when defined(windows): "librepro_monitor_shim.dll"
+          elif defined(macosx): "librepro_monitor_shim.dylib"
+          else: "librepro_monitor_shim.so"
+        ioMonBackendCompiler = (when defined(macosx): "clang" else: "gcc")
+      # The shim's C backend and its compiler and linker executables bound to
+      # the declared tool, as io-mon's own repro.nim binds them.
+      const ioMonShimArgs = "--cc:" & ioMonBackendCompiler &
+        " --" & ioMonBackendCompiler & ".exe:" & ioMonBackendCompiler &
+        " --" & ioMonBackendCompiler & ".linkerexe:" & ioMonBackendCompiler
+      let ioMonBuild = ctShell(
+        "ct-io-mon",
+        "bash scripts/build-io-mon.sh " & buildDebugRoot() &
+          " build/io-mon-nimcache",
+        extraInputsValue = @["scripts/build-io-mon.sh"],
+        extraOutputsValue = @[
+          buildDebugPath("bin/io-mon" & ExeSuffix),
+          buildDebugPath("lib/" & ioMonShimFile)
+        ],
+        extraEnvValue = @[("IO_MON_SHIM_ARGS", ioMonShimArgs)])
+      # The tools io-mon's own repro.nim declares for these two builds: the
+      # scripts run bash, Nim and its C backend inside the action's isolated
+      # PATH. On Linux the shim build also runs `getconf GNU_LIBC_VERSION` to
+      # decide whether to link with the version script that defines the
+      # shim's versioned `dlsym`; without it a glibc link fails with
+      # `version node not found for symbol dlsym@@GLIBC_2.34`. `getconf` must
+      # also be a package this recipe defines (repro_support/
+      # linux_shell_tools.nim): a reference to a name no package defines
+      # resolves to nothing, and the action runs without it.
+      appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+        ["bash", "nim", ioMonBackendCompiler, "mkdir"])
+      when defined(windows):
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id, ["install-file"])
+      else:
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+          ["dirname", "uname"])
+      when defined(linux):
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+          ["getconf", "mv", "rmdir", "sed", "readelf"])
+      target("ct-io-mon", ioMonBuild)
+      codetracerActions.add(ioMonBuild)
+
     if fileExists("src/plugin-host/engine/Cargo.toml"):
       # The WebAssembly plugin host (Extensibility-Model.md §11.9): its engine
       # layer, wasmi only, as a static library, then `ct-plugin-host` linked
@@ -1947,6 +2033,17 @@ package codeTracer:
           "rm -rf \"$APP_ROOT\"\n" &
           "mkdir -p \"$MACOS\" \"$RESOURCES\"\n" &
           "cp -a " & buildDebugPath(".") & "/. \"$MACOS\"/\n" &
+          # The io-mon monitor `ct test run` captures its tests' reads with
+          # (`ct-io-mon` above): `bin/io-mon` beside `ct-test`, the shim in
+          # `lib/`. A bundle without it would install cleanly and never
+          # capture a read, so it is refused here, before it is staged.
+          "if [ ! -x \"$MACOS/bin/io-mon\" ] || " &
+            "[ ! -f \"$MACOS/lib/librepro_monitor_shim.dylib\" ]; then\n" &
+          "  echo 'macos-app: the build tree has no io-mon monitor " &
+            "(bin/io-mon, lib/librepro_monitor_shim.dylib): " &
+            ioMonRefusalReason & ".' >&2\n" &
+          "  exit 1\n" &
+          "fi\n" &
           "mkdir -p \"$MACOS/bin\" \"$MACOS/src\"\n" &
           "cp resources/electron \"$MACOS/bin/electron\"\n" &
           "cp src/helpers.js \"$MACOS/src/helpers.js\"\n" &
@@ -2052,7 +2149,12 @@ package codeTracer:
           "  otool -L \"$1\" 2>/dev/null | awk '/^[[:space:]]*\\/(nix\\/store|tmp)\\// { print $1 }'\n" &
           "}\n" &
           ": >\"$FRAMEWORKS/.deps.queue\"\n" &
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          # `lib/` as well as `bin/`: io-mon's shim lives there (its own
+          # discovery reads `<bin>/../lib`), and it is a Mach-O like the
+          # programs beside it, so its load commands are rewritten and it is
+          # re-signed with them. `lib/` is the same depth below `Contents`
+          # as `bin/`, so the same `../../Frameworks` prefix reaches it.
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           "  bundle_deps_for \"$binary\" | while IFS= read -r dep; do copy_bundle_dep \"$dep\"; done\n" &
           "done\n" &
@@ -2097,7 +2199,7 @@ package codeTracer:
           # the exec bit, and if a dylib ever lands there @executable_path would
           # silently mean some other program's directory. @loader_path is the
           # file's own directory in every case.
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           # Copied from the Nix store, which is 0555/0444, and install_name_tool
           # writes in place -- the same read-only trap that stopped patchelf in
@@ -2124,7 +2226,7 @@ package codeTracer:
           "find \"$FRAMEWORKS\" -type f -print | while IFS= read -r dylib; do\n" &
           "  codesign -s - --force \"$dylib\" 2>/dev/null || true\n" &
           "done\n" &
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           "  codesign -s - --force \"$binary\" 2>/dev/null || true\n" &
           "done\n" &
@@ -2259,6 +2361,13 @@ package codeTracer:
           "fs.mkdirSync(path.join(APP_ROOT,'bin'),{recursive:true});" &
           "fs.mkdirSync(path.join(APP_ROOT,'src'),{recursive:true});" &
           "fs.cpSync(" & escape(buildDebugRootPath) & ",APP_ROOT,{recursive:true});" &
+          # The io-mon monitor `ct test run` captures its tests' reads with
+          # (`ct-io-mon` above), refused here when absent, as `macos-app` does.
+          "for(const p of ['bin/io-mon.exe','lib/librepro_monitor_shim.dll']){" &
+            "if(!fs.existsSync(path.join(APP_ROOT,p)))" &
+              "throw new Error('windows-app: the build tree has no io-mon " &
+                "monitor ('+p+'): " & ioMonRefusalReason & ".');" &
+          "}" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'src/helpers.js'));" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'helpers.js'));" &
           # node_modules is NOT copied here any more. `dereference:false` had

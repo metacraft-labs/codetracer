@@ -392,6 +392,14 @@ NIM_FORK=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURREN
 NIMLANGSERVER=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.nimlangserver")
 bash "${ROOT_PATH}"/appimage-scripts/bundle_nim_tracing.sh "${APP_DIR}" "${NIM_FORK}" "${NIMLANGSERVER}"
 
+# The io-mon file monitor `ct test run` captures its tests' reads with: the
+# `io-mon` CLI beside `ct-test` and its shim in lib/, with its own loader
+# wrapper. `ct-io-mon` is the Nix package's monitor, built by io-mon's own
+# recipe from the revision flake.lock pins, so both packages ship one build.
+# After glibc is bundled (it reuses that loader) and before the closure pass.
+CT_IO_MON=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.ct-io-mon")
+bash "${ROOT_PATH}"/appimage-scripts/bundle_io_mon.sh "${APP_DIR}" "${CT_IO_MON}"
+
 ls -al "${APP_DIR}"/lib
 
 # Helper: skip patchelf on statically-linked binaries (e.g. Go binaries built with CGO_ENABLED=0)
@@ -494,6 +502,11 @@ for lib in "${APP_DIR}"/lib/*.so*; do
 	ld-linux* | libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | librt.so.1 | \
 		libutil.so.1 | libresolv.so.2 | libanl.so.1 | libnsl.so.1 | \
 		libBrokenLocale.so.1 | libthread_db.so.1 | libnss_*)
+		continue
+		;;
+	# io-mon's shim is LD_PRELOADed into the programs the tests run, and must
+	# carry no RUNPATH (appimage-scripts/bundle_io_mon.sh says why).
+	librepro_monitor_shim*)
 		continue
 		;;
 	esac
