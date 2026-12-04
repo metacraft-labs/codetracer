@@ -130,20 +130,33 @@ suite "the panel half is unchanged, and is the only thing `changed` decides":
                       rearrangePanels = true,
                       modeIsEdit = false) == apaLeaveAlone
 
-suite "FDR-1.4: Ctrl+E in Debug mode keeps debugger panels visible":
+suite "Ctrl+E toggles between Editor layout and Debug layout":
 
-  test "toggling readOnly off in Debug mode never closes VARIABLES/CALLTRACE/EVENT LOG":
+  test "toggling readOnly off in Debug mode closes debugging panels (Editor layout)":
     # Pressing Ctrl+E while debugging (`modeIsEdit = false`, `readOnly = false`)
-    # must leave the debugger's panels on screen so the user can keep reading
-    # variable values while typing a fix, leaving AGENT ACTIVITY as a tab.
+    # switches to the Editor layout by closing VARIABLES/CALLTRACE/EVENT LOG/WATCH.
     check panelAction(flagChanged = true, readOnly = false,
                       rearrangePanels = true,
-                      modeIsEdit = false) == apaLeaveAlone
+                      modeIsEdit = false) == apaCloseDebugPanels
 
-  test "planToggleReadOnly always preserves workspace panels while toggling editability":
-    for flagChanged in [false, true]:
-      for readOnly in [false, true]:
-        let plan = planToggleReadOnly(flagChanged, readOnly)
-        check plan.panels == apaLeaveAlone
-        check plan.applyEditability == readOnlyTransitionAppliesEditability(flagChanged)
-        check plan.applyShortcutContextKeys == plan.applyEditability
+  test "toggling readOnly back on in Debug mode reopens debugging panels":
+    check panelAction(flagChanged = true, readOnly = true,
+                      rearrangePanels = true,
+                      modeIsEdit = false) == apaReopenDebugPanels
+
+  test "planToggleReadOnly closes debug panels on edit and reopens them on debug":
+    let toEdit = planToggleReadOnly(flagChanged = true, readOnly = false)
+    check toEdit.panels == apaCloseDebugPanels
+    check toEdit.applyEditability == readOnlyTransitionAppliesEditability(true)
+    check toEdit.applyShortcutContextKeys == toEdit.applyEditability
+
+    let toDebug = planToggleReadOnly(flagChanged = true, readOnly = true)
+    check toDebug.panels == apaReopenDebugPanels
+    check toDebug.applyEditability == readOnlyTransitionAppliesEditability(true)
+    check toDebug.applyShortcutContextKeys == toDebug.applyEditability
+
+    for readOnly in [false, true]:
+      let noChange = planToggleReadOnly(flagChanged = false, readOnly = readOnly)
+      check noChange.panels == apaLeaveAlone
+      check noChange.applyEditability == readOnlyTransitionAppliesEditability(false)
+      check noChange.applyShortcutContextKeys == noChange.applyEditability

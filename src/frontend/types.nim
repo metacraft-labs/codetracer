@@ -2578,6 +2578,23 @@ when defined(ctRenderer):
     let x = Transport()
     newMediatorWithSubscribers(name, isRemote=true, singleSubscriber=false, transport=x)
 
+  proc inheritSessionServiceCallbacks*(target, source: Services) =
+    ## Copy module-level service callbacks (installed on `sessions[0]` when
+    ## `services/*_service.nim` load) onto a newly created or switched session's
+    ## services whenever its own callback slots are nil.
+    if target.isNil or source.isNil:
+      return
+    if not target.debugger.isNil and not source.debugger.isNil and
+       target.debugger.onCompleteMove.isNil:
+      target.debugger.onCompleteMove = source.debugger.onCompleteMove
+    if not target.editor.isNil and not source.editor.isNil:
+      if target.editor.onCompleteMove.isNil:
+        target.editor.onCompleteMove = source.editor.onCompleteMove
+      if target.editor.onOpenedTab.isNil:
+        target.editor.onOpenedTab = source.editor.onOpenedTab
+      if target.editor.onExpansionResponse.isNil:
+        target.editor.onExpansionResponse = source.editor.onExpansionResponse
+
   proc wireSessionServiceMoves*(data: Data; session: ReplaySession;
                                 source: Services = nil) =
     ## Make `session`'s own legacy services follow `session`'s moves: its
@@ -2592,25 +2609,21 @@ when defined(ctRenderer):
     ## `services/*_service.nim` on the first session's services when those
     ## modules load; a tab opened later gets copies of them from `source` (the
     ## services of a session that has them, `session_switch.createNewSession`
-    ## passes the tab it was opened from). They act on `self` — the service
-    ## object they are called on — so a copy updates this tab's services.
-    ## Before this, a later tab's debugger service never took a move, and the
-    ## status bar refresh in `ui_js.onTraceLoaded` copied its empty location
-    ## over the tab's real one.
+    ## passes the tab it was opened from) with fallback to `sessions[0]`. They
+    ## act on `self` — the service object they are called on — so a copy updates
+    ## this tab's services.
     ##
     ## A move is routed to the `DapApi` of the session it was tagged for
     ## (`event_helpers.deliverDapEvent`), so this handler runs for `session`'s
     ## moves whichever tab is on screen.
     if session.isNil or session.dapApi.isNil:
       return
-    if not source.isNil and not session.services.isNil:
-      let target = session.services
-      if not target.debugger.isNil and not source.debugger.isNil and
-         target.debugger.onCompleteMove.isNil:
-        target.debugger.onCompleteMove = source.debugger.onCompleteMove
-      if not target.editor.isNil and not source.editor.isNil and
-         target.editor.onCompleteMove.isNil:
-        target.editor.onCompleteMove = source.editor.onCompleteMove
+    if not session.services.isNil:
+      if not source.isNil:
+        inheritSessionServiceCallbacks(session.services, source)
+      if data.sessions.len > 0 and not data.sessions[0].isNil and
+         data.sessions[0] != session:
+        inheritSessionServiceCallbacks(session.services, data.sessions[0].services)
     let sessionDapApi = session.dapApi
     sessionDapApi.on(CtCompleteMove, proc(kind: CtEventKind, value: MoveState) =
       # Guard against -1 sentinel: activeSessionIndex is -1 when no session

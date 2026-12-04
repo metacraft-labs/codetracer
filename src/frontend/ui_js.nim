@@ -1419,10 +1419,9 @@ proc finishReadOnlyTransition(data: Data, readOnly: bool, changed: bool;
 
 proc setEditorsReadOnlyState(data: Data, readOnly: bool;
                              rearrangePanels: bool = true) =
-  ## Keep Monaco editor options and context keys aligned with the requested
-  ## read-only flag, for callers that are NOT rearranging the layout between
-  ## the two halves. Pass `rearrangePanels = false` when toggling editability
-  ## without touching workspace panels (`Ctrl+E`).
+  ## Keep Monaco editor options, context keys, and auxiliary debug panels
+  ## aligned with the requested read-only flag, for callers that are NOT
+  ## swapping the whole mode layout between the two halves (such as `Ctrl+E`).
   let changed = data.beginReadOnlyTransition(readOnly)
   data.finishReadOnlyTransition(readOnly, changed,
                                 rearrangePanels = rearrangePanels)
@@ -1790,7 +1789,7 @@ proc toggleReadOnly*(data: Data) =
   ## in `types.nim` ("not the same: we might want DebugMode layout with
   ## readonly off"). This makes the code agree with the type.
   let goingReadOnly = not data.ui.readOnly
-  data.setEditorsReadOnlyState(goingReadOnly, rearrangePanels = false)
+  data.setEditorsReadOnlyState(goingReadOnly, rearrangePanels = true)
   if not data.ui.isNil and not data.ui.status.isNil:
     data.ui.status.redraw()
   redrawAfterModeSwitch()

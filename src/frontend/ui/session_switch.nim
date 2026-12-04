@@ -600,6 +600,10 @@ proc switchSession*(data: Data, targetIndex: int) =
   #    showed in its own ViewModels; there is nothing to save or restore.
   let fromSessionId = int(data.activeSession.id)
   data.activeSessionIndex = targetIndex
+  if data.sessions.len > 0 and not data.sessions[0].isNil and
+     data.sessions[0] != data.activeSession:
+    inheritSessionServiceCallbacks(data.activeSession.services,
+                                   data.sessions[0].services)
   bindWindowTo(data.activeSession)
   # The edge strips are the tab's too: swap them before the target's layout
   # is first built below, so its `initLayout` fills the target's own.

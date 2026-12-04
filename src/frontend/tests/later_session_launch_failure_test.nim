@@ -91,7 +91,7 @@ import ../utils
 import ../ui/status
 import ../../common/ct_event
 
-const ExpectedChecks = 34
+const ExpectedChecks = 38
 var checks = 0
 var failedChecks = 0
 template ck(cond: untyped) =
@@ -342,6 +342,35 @@ proc runChecks() {.async.} =
     ck firstTab.notificationTexts().filterIt(
       it.startsWith("The replay could not start:")).len == 2
     ck firstTab.notificationTexts().filterIt(it.startsWith(workerFailure)).len == 1
+
+  scenario "sub-tab inherits onExpansionResponse and onOpenedTab and handles CtUpdateExpansionResponse":
+    # Install callbacks on sessions[0] as services/editor_service.nim does at boot.
+    var expansionCalledOn: EditorService = nil
+    var expansionLine = -1
+    firstTab.services.editor.onOpenedTab = proc(self: EditorService,
+        response: OpenedTab) {.async.} =
+      discard
+    firstTab.services.editor.onExpansionResponse = proc(self: EditorService,
+        location: types.Location) {.async.} =
+      expansionCalledOn = self
+      expansionLine = location.expansionFirstLine
+
+    # Wire the later tab (sub-tab) and configure its middleware, then switch to it.
+    wireSessionServiceMoves(data, laterTab, firstTab.services)
+    setupMiddlewareApis(laterTab.dapApi, laterTab.viewsApi)
+    ck not laterTab.services.editor.onOpenedTab.isNil
+    ck not laterTab.services.editor.onExpansionResponse.isNil
+
+    showTab(1)
+    let expLoc = types.Location(
+      path: cstring"/src/framecodec.nim",
+      line: 12,
+      isExpanded: true,
+      expansionFirstLine: 42)
+    laterTab.dapApi.receiveResponse(cstring"ct/update-expansion", expLoc.toJs)
+    await settle()
+    ck expansionCalledOn == laterTab.services.editor
+    ck expansionLine == 42
 
   # Every check above ran: a scenario that stopped early is a failure, not a
   # shorter pass.

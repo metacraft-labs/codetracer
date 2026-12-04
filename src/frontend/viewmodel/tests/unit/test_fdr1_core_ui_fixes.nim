@@ -329,3 +329,11 @@ suite "FDR-1.5: Event Log header sizing and Low Level Code / Call Trace tooltips
       check args.len == 1
       check args[0].attributes.getOrDefault("title", "") == "0x5959541c5481"
       dispose()
+
+  test "inline macro expansion container uses height: 100% instead of fixed 12.5em":
+    let styl = readFile(RepoRoot / "src/frontend/styles/components/text_editor.styl")
+    let startIdx = styl.find(".expansion\n")
+    check startIdx >= 0
+    let blockSlice = styl[startIdx ..< min(styl.len, startIdx + 200)]
+    check "height: 100%" in blockSlice
+    check "height: 12.5em" notin blockSlice
