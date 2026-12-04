@@ -1458,10 +1458,9 @@ jobs:
     # The job is in gpui-shell.yml: the `gpui-shell` lane over the featureless
     # isonim-gpui shim. It takes ct and replay-server from ct-build, and
     # ct_gfx_player and the shim from visual-replay-tools' artifact, which it
-    # waits for itself as the GPUI window shards do. On `agents` pushes,
-    # gpui-shell-agents.yml runs it.
-    needs: [ct-build]
-    if: ${{ !cancelled() && needs.ct-build.result == 'success' }}
+    # waits for itself as the GPUI window shards do.
+    needs: [select, ct-build]
+    if: ${{ !cancelled() && needs.ct-build.result == 'success' && (!inputs.jobs || fromJSON(needs.select.outputs.run)['gpui-shell']) }}
     permissions:
       contents: read
       id-token: write
