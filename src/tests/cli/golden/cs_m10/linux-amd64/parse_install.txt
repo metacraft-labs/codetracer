@@ -1,4 +1,4 @@
-# ct install: 109 argv cases through ct's loader (the parse probe)
+# ct install: 144 argv cases through ct's loader (the parse probe)
 
 ### 1: bare
 argv: ct "install"
@@ -22,6 +22,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -48,6 +50,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -74,6 +78,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -110,6 +116,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -136,6 +144,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -162,6 +172,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -188,6 +200,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -214,6 +228,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -240,6 +256,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -266,6 +284,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -292,6 +312,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -318,6 +340,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -354,6 +378,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -380,6 +406,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -416,6 +444,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -452,6 +482,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -478,6 +510,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -504,6 +538,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -530,6 +566,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -566,6 +604,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -592,6 +632,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -618,6 +660,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -644,6 +688,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -670,6 +716,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -696,6 +744,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -722,6 +772,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -748,6 +800,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -774,6 +828,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -810,6 +866,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -836,6 +894,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -872,6 +932,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -908,6 +970,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -934,6 +998,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -960,6 +1026,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -986,6 +1054,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1012,6 +1082,8 @@ PARSED
   installBpf = false
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1038,6 +1110,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1064,6 +1138,8 @@ PARSED
   installBpf = false
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1090,6 +1166,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1116,6 +1194,8 @@ PARSED
   installBpf = false
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1142,6 +1222,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1168,6 +1250,8 @@ PARSED
   installBpf = false
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1204,6 +1288,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1230,6 +1316,8 @@ PARSED
   installBpf = false
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1266,6 +1354,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1302,6 +1392,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1328,6 +1420,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1354,6 +1448,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1380,6 +1476,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1406,6 +1504,8 @@ PARSED
   installBpf = true
   installAgentHarbor = false
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1432,6 +1532,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1458,6 +1560,8 @@ PARSED
   installBpf = true
   installAgentHarbor = false
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1484,6 +1588,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1510,6 +1616,8 @@ PARSED
   installBpf = true
   installAgentHarbor = false
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1536,6 +1644,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1562,6 +1672,8 @@ PARSED
   installBpf = true
   installAgentHarbor = false
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1598,6 +1710,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1624,6 +1738,8 @@ PARSED
   installBpf = true
   installAgentHarbor = false
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1660,6 +1776,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1696,6 +1814,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1722,6 +1842,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1768,6 +1890,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1794,6 +1918,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1820,6 +1946,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1846,6 +1974,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1872,6 +2002,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1898,6 +2030,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1924,6 +2058,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1950,6 +2086,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -1976,6 +2114,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -2012,6 +2152,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -2038,6 +2180,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -2074,6 +2218,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -2110,6 +2256,8 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -2136,11 +2284,903 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = true
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 95: -pd (cluster)
+### 95: --completion
+argv: ct "install" "--completion"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 96: --completion=true
+argv: ct "install" "--completion=true"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 97: --completion=false
+argv: ct "install" "--completion=false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = false
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 98: --completion=on
+argv: ct "install" "--completion=on"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 99: --completion=off
+argv: ct "install" "--completion=off"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = false
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 100: --completion=yes
+argv: ct "install" "--completion=yes"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 101: --completion=no
+argv: ct "install" "--completion=no"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = false
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 102: --completion=1
+argv: ct "install" "--completion=1"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 103: --completion=0
+argv: ct "install" "--completion=0"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = false
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 104: --completion=maybe
+argv: ct "install" "--completion=maybe"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Error while processing the \e[34mcompletion=maybe\e[0m parameter: 'maybe' is not a valid boolean value. Supported values are on/off, yes/no, true/false or 1/0\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 105: --completion=
+argv: ct "install" "--completion="
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 106: --completion:false
+argv: ct "install" "--completion:false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = false
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 107: --completion false (next word)
+argv: ct "install" "--completion" "false"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+The subcommand 'install' does not accept arguments\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 108: --completion twice
+argv: ct "install" "--completion" "--completion"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 109: --no-completion
+argv: ct "install" "--no-completion"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = false
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 110: --COMPLETION (style variant)
+argv: ct "install" "--COMPLETION"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 111: --c_ompletion (style variant)
+argv: ct "install" "--c_ompletion"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 112: --system
+argv: ct "install" "--system"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 113: --system=true
+argv: ct "install" "--system=true"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 114: --system=false
+argv: ct "install" "--system=false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 115: --system=on
+argv: ct "install" "--system=on"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 116: --system=off
+argv: ct "install" "--system=off"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 117: --system=yes
+argv: ct "install" "--system=yes"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 118: --system=no
+argv: ct "install" "--system=no"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 119: --system=1
+argv: ct "install" "--system=1"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 120: --system=0
+argv: ct "install" "--system=0"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 121: --system=maybe
+argv: ct "install" "--system=maybe"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Error while processing the \e[34msystem=maybe\e[0m parameter: 'maybe' is not a valid boolean value. Supported values are on/off, yes/no, true/false or 1/0\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 122: --system=
+argv: ct "install" "--system="
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 123: --system:false
+argv: ct "install" "--system:false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 124: --system false (next word)
+argv: ct "install" "--system" "false"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+The subcommand 'install' does not accept arguments\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 125: --system twice
+argv: ct "install" "--system" "--system"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 126: --no-system
+argv: ct "install" "--no-system"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'no-system'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 127: --SYSTEM (style variant)
+argv: ct "install" "--SYSTEM"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 128: --s_ystem (style variant)
+argv: ct "install" "--s_ystem"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = true
+  installSystem = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 129: env <APP>_COMPLETION=false
+argv: ct "install"
+env: <APP>_COMPLETION="false"
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+  installCompletion = false
+  installSystem = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 130: -pd (cluster)
 argv: ct "install" "-pd"
 env: (none)
 exit: 0
@@ -2162,11 +3202,13 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 96: -p=false -d=false
+### 131: -p=false -d=false
 argv: ct "install" "-p=false" "-d=false"
 env: (none)
 exit: 0
@@ -2188,11 +3230,13 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 97: env <APP>_PATH=false
+### 132: env <APP>_PATH=false
 argv: ct "install"
 env: <APP>_PATH="false"
 exit: 0
@@ -2214,11 +3258,13 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 98: env <APP>_AGENT_HARBOR=0
+### 133: env <APP>_AGENT_HARBOR=0
 argv: ct "install"
 env: <APP>_AGENT_HARBOR="0"
 exit: 0
@@ -2240,11 +3286,13 @@ PARSED
   installBpf = true
   installAgentHarbor = false
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 99: unknown long option
+### 134: unknown long option
 argv: ct "install" "--bogus"
 env: (none)
 exit: 1
@@ -2254,7 +3302,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 100: unknown long option with value
+### 135: unknown long option with value
 argv: ct "install" "--bogus=1"
 env: (none)
 exit: 1
@@ -2264,7 +3312,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 101: unknown short option
+### 136: unknown short option
 argv: ct "install" "-Z"
 env: (none)
 exit: 1
@@ -2274,7 +3322,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 102: lone -
+### 137: lone -
 argv: ct "install" "-"
 env: (none)
 exit: 1
@@ -2284,7 +3332,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 103: lone -- then a word
+### 138: lone -- then a word
 argv: ct "install" "--" "w"
 env: (none)
 exit: 1
@@ -2294,7 +3342,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 104: --=v
+### 139: --=v
 argv: ct "install" "--=v"
 env: (none)
 exit: 1
@@ -2304,7 +3352,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 105: extra positional
+### 140: extra positional
 argv: ct "install" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -2314,7 +3362,7 @@ The subcommand 'install' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 106: global --cwd after the command
+### 141: global --cwd after the command
 argv: ct "install" "--cwd" "/w"
 env: (none)
 exit: 0
@@ -2336,11 +3384,13 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 107: global --new-tab after the command
+### 142: global --new-tab after the command
 argv: ct "install" "--new-tab"
 env: (none)
 exit: 0
@@ -2362,11 +3412,13 @@ PARSED
   installBpf = true
   installAgentHarbor = true
   installJson = false
+  installCompletion = true
+  installSystem = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 108: --version after the command
+### 143: --version after the command
 argv: ct "install" "--version"
 env: (none)
 exit: 0
@@ -2377,7 +3429,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 109: -h after the command
+### 144: -h after the command
 argv: ct "install" "-h"
 env: (none)
 exit: 0

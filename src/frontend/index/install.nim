@@ -97,7 +97,8 @@ proc forwardJsonLine(line: cstring) =
     discard  # Ignore malformed JSON.
 
 proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
-  # Step 1: Non-privileged install (PATH + desktop file).
+  # Step 1: Non-privileged install (PATH, desktop file and the user's shell
+  # completion, which `ct install` registers unless told --no-completion).
   # BPF and Agent Harbor are excluded — they require privilege elevation
   # and are handled in step 2 via pkexec.
   var args = @[
@@ -136,6 +137,9 @@ proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
         cstring"install",
         cstring"--no-path",
         cstring"--no-desktop",
+        # Run as root: completion is registered by the unprivileged run
+        # above, for the user, and must not land in root's home.
+        cstring"--no-completion",
         cstring"--json",
       ]
       if needsBpf:

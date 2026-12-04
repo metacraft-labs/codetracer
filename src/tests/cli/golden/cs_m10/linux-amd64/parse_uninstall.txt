@@ -1,0 +1,887 @@
+# ct uninstall: 47 argv cases through ct's loader (the parse probe)
+
+### 1: bare
+argv: ct "uninstall"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 2: --system
+argv: ct "uninstall" "--system"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 3: --system=true
+argv: ct "uninstall" "--system=true"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 4: --system=false
+argv: ct "uninstall" "--system=false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 5: --system=on
+argv: ct "uninstall" "--system=on"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 6: --system=off
+argv: ct "uninstall" "--system=off"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 7: --system=yes
+argv: ct "uninstall" "--system=yes"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 8: --system=no
+argv: ct "uninstall" "--system=no"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 9: --system=1
+argv: ct "uninstall" "--system=1"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 10: --system=0
+argv: ct "uninstall" "--system=0"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 11: --system=maybe
+argv: ct "uninstall" "--system=maybe"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Error while processing the \e[34msystem=maybe\e[0m parameter: 'maybe' is not a valid boolean value. Supported values are on/off, yes/no, true/false or 1/0\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 12: --system=
+argv: ct "uninstall" "--system="
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 13: --system:false
+argv: ct "uninstall" "--system:false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 14: --system false (next word)
+argv: ct "uninstall" "--system" "false"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+The subcommand 'uninstall' does not accept arguments\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 15: --system twice
+argv: ct "uninstall" "--system" "--system"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 16: --no-system
+argv: ct "uninstall" "--no-system"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'no-system'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 17: --SYSTEM (style variant)
+argv: ct "uninstall" "--SYSTEM"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 18: --s_ystem (style variant)
+argv: ct "uninstall" "--s_ystem"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 19: --json
+argv: ct "uninstall" "--json"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 20: --json=true
+argv: ct "uninstall" "--json=true"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 21: --json=false
+argv: ct "uninstall" "--json=false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 22: --json=on
+argv: ct "uninstall" "--json=on"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 23: --json=off
+argv: ct "uninstall" "--json=off"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 24: --json=yes
+argv: ct "uninstall" "--json=yes"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 25: --json=no
+argv: ct "uninstall" "--json=no"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 26: --json=1
+argv: ct "uninstall" "--json=1"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 27: --json=0
+argv: ct "uninstall" "--json=0"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 28: --json=maybe
+argv: ct "uninstall" "--json=maybe"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Error while processing the \e[34mjson=maybe\e[0m parameter: 'maybe' is not a valid boolean value. Supported values are on/off, yes/no, true/false or 1/0\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 29: --json=
+argv: ct "uninstall" "--json="
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 30: --json:false
+argv: ct "uninstall" "--json:false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 31: --json false (next word)
+argv: ct "uninstall" "--json" "false"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+The subcommand 'uninstall' does not accept arguments\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 32: --json twice
+argv: ct "uninstall" "--json" "--json"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 33: --no-json
+argv: ct "uninstall" "--no-json"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'no-json'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 34: --JSON (style variant)
+argv: ct "uninstall" "--JSON"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 35: --j_son (style variant)
+argv: ct "uninstall" "--j_son"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 36: env <APP>_SYSTEM=true
+argv: ct "uninstall"
+env: <APP>_SYSTEM="true"
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = true
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 37: unknown long option
+argv: ct "uninstall" "--bogus"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'bogus'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 38: unknown long option with value
+argv: ct "uninstall" "--bogus=1"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'bogus'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 39: unknown short option
+argv: ct "uninstall" "-Z"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'Z'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 40: lone -
+argv: ct "uninstall" "-"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option ''\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 41: lone -- then a word
+argv: ct "uninstall" "--" "w"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option ''\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 42: --=v
+argv: ct "uninstall" "--=v"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option ''\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 43: extra positional
+argv: ct "uninstall" "extra1" "extra2" "extra3" "extra4" "extra5"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+The subcommand 'uninstall' does not accept arguments\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 44: global --cwd after the command
+argv: ct "uninstall" "--cwd" "/w"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = some("/w")
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 45: global --new-tab after the command
+argv: ct "uninstall" "--new-tab"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = true
+  newWindow = false
+  cmd = uninstall
+  uninstallSystem = false
+  uninstallJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 46: --version after the command
+argv: ct "uninstall" "--version"
+env: (none)
+exit: 0
+--- stdout
+CodeTracer version: <VERSION>
+\e[0m
+(no newline at end of stdout)
+--- stderr
+--- end
+
+### 47: -h after the command
+argv: ct "uninstall" "-h"
+env: (none)
+exit: 0
+--- stdout
+<the short help page clispec renders for this request: ct uninstall>
+--- stderr
+--- end

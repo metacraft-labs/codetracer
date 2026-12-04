@@ -67,6 +67,7 @@ proc stepDisplayName(step: string): string =
   of "desktop": "Desktop file"
   of "bpf": "BPF monitoring"
   of "agent-harbor": "Agent Harbor"
+  of "completion": "Shell completion"
   else: step
 
 proc stepStatusIcon(status: string): string =

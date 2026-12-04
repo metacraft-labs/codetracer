@@ -1,4 +1,4 @@
-# help screens, the version and the help-delegate commands, through ct: 78 cases
+# help screens, the version and the help-delegate commands, through ct: 79 cases
 
 ### 1: top: --help
 argv: ct "--help"
@@ -148,7 +148,16 @@ exit: 0
 --- stderr
 --- end
 
-### 17: list --help
+### 17: uninstall --help
+argv: ct "uninstall" "--help"
+env: (none)
+exit: 0
+--- stdout
+<the long help page clispec renders for this request: ct uninstall>
+--- stderr
+--- end
+
+### 18: list --help
 argv: ct "list" "--help"
 env: (none)
 exit: 0
@@ -157,7 +166,7 @@ exit: 0
 --- stderr
 --- end
 
-### 18: print --help
+### 19: print --help
 argv: ct "print" "--help"
 env: (none)
 exit: 0
@@ -166,7 +175,7 @@ exit: 0
 --- stderr
 --- end
 
-### 19: replay --help
+### 20: replay --help
 argv: ct "replay" "--help"
 env: (none)
 exit: 0
@@ -175,7 +184,7 @@ exit: 0
 --- stderr
 --- end
 
-### 20: console --help
+### 21: console --help
 argv: ct "console" "--help"
 env: (none)
 exit: 0
@@ -184,7 +193,7 @@ exit: 0
 --- stderr
 --- end
 
-### 21: upload --help
+### 22: upload --help
 argv: ct "upload" "--help"
 env: (none)
 exit: 0
@@ -193,7 +202,7 @@ exit: 0
 --- stderr
 --- end
 
-### 22: host --help
+### 23: host --help
 argv: ct "host" "--help"
 env: (none)
 exit: 0
@@ -202,7 +211,7 @@ exit: 0
 --- stderr
 --- end
 
-### 23: import --help
+### 24: import --help
 argv: ct "import" "--help"
 env: (none)
 exit: 0
@@ -211,7 +220,7 @@ exit: 0
 --- stderr
 --- end
 
-### 24: build --help
+### 25: build --help
 argv: ct "build" "--help"
 env: (none)
 exit: 0
@@ -220,7 +229,7 @@ exit: 0
 --- stderr
 --- end
 
-### 25: record --help
+### 26: record --help
 argv: ct "record" "--help"
 env: (none)
 exit: 0
@@ -229,7 +238,7 @@ exit: 0
 --- stderr
 --- end
 
-### 26: record-test --help
+### 27: record-test --help
 argv: ct "record-test" "--help"
 env: (none)
 exit: 0
@@ -238,7 +247,7 @@ exit: 0
 --- stderr
 --- end
 
-### 27: run --help
+### 28: run --help
 argv: ct "run" "--help"
 env: (none)
 exit: 0
@@ -247,17 +256,17 @@ exit: 0
 --- stderr
 --- end
 
-### 28: remote --help
+### 29: remote --help
 argv: ct "remote" "--help"
 env: (none)
 NOT RUN: the parse succeeds, so ct would go on to run it
 
-### 29: electron --help
+### 30: electron --help
 argv: ct "electron" "--help"
 env: (none)
 NOT RUN: the parse succeeds, so ct would go on to run it
 
-### 30: download --help
+### 31: download --help
 argv: ct "download" "--help"
 env: (none)
 exit: 0
@@ -266,7 +275,7 @@ exit: 0
 --- stderr
 --- end
 
-### 31: login --help
+### 32: login --help
 argv: ct "login" "--help"
 env: (none)
 exit: 0
@@ -275,7 +284,7 @@ exit: 0
 --- stderr
 --- end
 
-### 32: set-default-org --help
+### 33: set-default-org --help
 argv: ct "set-default-org" "--help"
 env: (none)
 exit: 0
@@ -284,7 +293,7 @@ exit: 0
 --- stderr
 --- end
 
-### 33: get-default-org --help
+### 34: get-default-org --help
 argv: ct "get-default-org" "--help"
 env: (none)
 exit: 0
@@ -293,7 +302,7 @@ exit: 0
 --- stderr
 --- end
 
-### 34: activate --help
+### 35: activate --help
 argv: ct "activate" "--help"
 env: (none)
 exit: 0
@@ -302,7 +311,7 @@ exit: 0
 --- stderr
 --- end
 
-### 35: check-license --help
+### 36: check-license --help
 argv: ct "check-license" "--help"
 env: (none)
 exit: 0
@@ -311,7 +320,7 @@ exit: 0
 --- stderr
 --- end
 
-### 36: arb --help
+### 37: arb --help
 argv: ct "arb" "--help"
 env: (none)
 exit: 0
@@ -320,7 +329,7 @@ exit: 0
 --- stderr
 --- end
 
-### 37: ci --help
+### 38: ci --help
 argv: ct "ci" "--help"
 env: (none)
 exit: 0
@@ -329,7 +338,7 @@ exit: 0
 --- stderr
 --- end
 
-### 38: index-diff --help
+### 39: index-diff --help
 argv: ct "index-diff" "--help"
 env: (none)
 exit: 0
@@ -338,7 +347,7 @@ exit: 0
 --- stderr
 --- end
 
-### 39: edit --help
+### 40: edit --help
 argv: ct "edit" "--help"
 env: (none)
 exit: 0
@@ -347,7 +356,7 @@ exit: 0
 --- stderr
 --- end
 
-### 40: trace-metadata --help
+### 41: trace-metadata --help
 argv: ct "trace-metadata" "--help"
 env: (none)
 exit: 0
@@ -356,7 +365,7 @@ exit: 0
 --- stderr
 --- end
 
-### 41: start_backend --help
+### 42: start_backend --help
 argv: ct "start_backend" "--help"
 env: (none)
 exit: 0
@@ -365,7 +374,7 @@ exit: 0
 --- stderr
 --- end
 
-### 42: trace --help
+### 43: trace --help
 argv: ct "trace" "--help"
 env: (none)
 exit: 0
@@ -374,7 +383,7 @@ exit: 0
 --- stderr
 --- end
 
-### 43: gfx-replay --help
+### 44: gfx-replay --help
 argv: ct "gfx-replay" "--help"
 env: (none)
 exit: 0
@@ -383,7 +392,7 @@ exit: 0
 --- stderr
 --- end
 
-### 44: doctor --help
+### 45: doctor --help
 argv: ct "doctor" "--help"
 env: (none)
 exit: 0
@@ -392,7 +401,7 @@ exit: 0
 --- stderr
 --- end
 
-### 45: ct-describe-commands --help
+### 46: ct-describe-commands --help
 argv: ct "ct-describe-commands" "--help"
 env: (none)
 exit: 0
@@ -401,7 +410,7 @@ exit: 0
 --- stderr
 --- end
 
-### 46: ct-help --help
+### 47: ct-help --help
 argv: ct "ct-help" "--help"
 env: (none)
 exit: 0
@@ -410,7 +419,7 @@ exit: 0
 --- stderr
 --- end
 
-### 47: review --help (intercepted)
+### 48: review --help (intercepted)
 argv: ct "review" "--help"
 env: (none)
 exit: 0
@@ -440,7 +449,7 @@ Usage:
 --- stderr
 --- end
 
-### 48: review -h (intercepted)
+### 49: review -h (intercepted)
 argv: ct "review" "-h"
 env: (none)
 exit: 0
@@ -470,7 +479,7 @@ Usage:
 --- stderr
 --- end
 
-### 49: review help (intercepted)
+### 50: review help (intercepted)
 argv: ct "review" "help"
 env: (none)
 exit: 0
@@ -500,7 +509,7 @@ Usage:
 --- stderr
 --- end
 
-### 50: review x --help
+### 51: review x --help
 argv: ct "review" "x" "--help"
 env: (none)
 exit: 0
@@ -509,7 +518,7 @@ exit: 0
 --- stderr
 --- end
 
-### 51: arb explorer --help
+### 52: arb explorer --help
 argv: ct "arb" "explorer" "--help"
 env: (none)
 exit: 0
@@ -518,7 +527,7 @@ exit: 0
 --- stderr
 --- end
 
-### 52: arb record --help
+### 53: arb record --help
 argv: ct "arb" "record" "--help"
 env: (none)
 exit: 0
@@ -527,7 +536,7 @@ exit: 0
 --- stderr
 --- end
 
-### 53: arb replay --help
+### 54: arb replay --help
 argv: ct "arb" "replay" "--help"
 env: (none)
 exit: 0
@@ -536,7 +545,7 @@ exit: 0
 --- stderr
 --- end
 
-### 54: arb deploy --help
+### 55: arb deploy --help
 argv: ct "arb" "deploy" "--help"
 env: (none)
 exit: 0
@@ -545,7 +554,7 @@ exit: 0
 --- stderr
 --- end
 
-### 55: arb listRecentTx --help
+### 56: arb listRecentTx --help
 argv: ct "arb" "listRecentTx" "--help"
 env: (none)
 exit: 0
@@ -554,7 +563,7 @@ exit: 0
 --- stderr
 --- end
 
-### 56: ci start --help
+### 57: ci start --help
 argv: ct "ci" "start" "--help"
 env: (none)
 exit: 0
@@ -563,7 +572,7 @@ exit: 0
 --- stderr
 --- end
 
-### 57: ci attach --help
+### 58: ci attach --help
 argv: ct "ci" "attach" "--help"
 env: (none)
 exit: 0
@@ -572,7 +581,7 @@ exit: 0
 --- stderr
 --- end
 
-### 58: ci exec --help
+### 59: ci exec --help
 argv: ct "ci" "exec" "--help"
 env: (none)
 exit: 0
@@ -581,7 +590,7 @@ exit: 0
 --- stderr
 --- end
 
-### 59: ci finish --help
+### 60: ci finish --help
 argv: ct "ci" "finish" "--help"
 env: (none)
 exit: 0
@@ -590,7 +599,7 @@ exit: 0
 --- stderr
 --- end
 
-### 60: ci run --help
+### 61: ci run --help
 argv: ct "ci" "run" "--help"
 env: (none)
 exit: 0
@@ -599,7 +608,7 @@ exit: 0
 --- stderr
 --- end
 
-### 61: ci log --help
+### 62: ci log --help
 argv: ct "ci" "log" "--help"
 env: (none)
 exit: 0
@@ -608,7 +617,7 @@ exit: 0
 --- stderr
 --- end
 
-### 62: ci status --help
+### 63: ci status --help
 argv: ct "ci" "status" "--help"
 env: (none)
 exit: 0
@@ -617,7 +626,7 @@ exit: 0
 --- stderr
 --- end
 
-### 63: ci cancel --help
+### 64: ci cancel --help
 argv: ct "ci" "cancel" "--help"
 env: (none)
 exit: 0
@@ -626,7 +635,7 @@ exit: 0
 --- stderr
 --- end
 
-### 64: trace extract-gfx --help
+### 65: trace extract-gfx --help
 argv: ct "trace" "extract-gfx" "--help"
 env: (none)
 exit: 0
@@ -635,7 +644,7 @@ exit: 0
 --- stderr
 --- end
 
-### 65: trace export --help
+### 66: trace export --help
 argv: ct "trace" "export" "--help"
 env: (none)
 exit: 0
@@ -644,7 +653,7 @@ exit: 0
 --- stderr
 --- end
 
-### 66: trace omniscient-prep --help
+### 67: trace omniscient-prep --help
 argv: ct "trace" "omniscient-prep" "--help"
 env: (none)
 exit: 0
@@ -653,7 +662,7 @@ exit: 0
 --- stderr
 --- end
 
-### 67: ci help (a word)
+### 68: ci help (a word)
 argv: ct "ci" "help"
 env: (none)
 exit: 0
@@ -662,7 +671,7 @@ exit: 0
 --- stderr
 --- end
 
-### 68: trace help (a word)
+### 69: trace help (a word)
 argv: ct "trace" "help"
 env: (none)
 exit: 0
@@ -671,7 +680,7 @@ exit: 0
 --- stderr
 --- end
 
-### 69: arb version (a word)
+### 70: arb version (a word)
 argv: ct "arb" "version"
 env: (none)
 exit: 0
@@ -682,7 +691,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 70: record --help, COLUMNS=60
+### 71: record --help, COLUMNS=60
 argv: ct "record" "--help"
 env: COLUMNS="60"
 exit: 0
@@ -691,7 +700,7 @@ exit: 0
 --- stderr
 --- end
 
-### 71: record --help, COLUMNS=200
+### 72: record --help, COLUMNS=200
 argv: ct "record" "--help"
 env: COLUMNS="200"
 exit: 0
@@ -700,7 +709,7 @@ exit: 0
 --- stderr
 --- end
 
-### 72: record: options then --help
+### 73: record: options then --help
 argv: ct "record" "-o" "/o" "--lang=python" "--help"
 env: (none)
 exit: 0
@@ -709,7 +718,7 @@ exit: 0
 --- stderr
 --- end
 
-### 73: record: --help after a bad option
+### 74: record: --help after a bad option
 argv: ct "record" "--bogus" "--help"
 env: (none)
 exit: 1
@@ -719,7 +728,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 74: record: --help after a bad value
+### 75: record: --help after a bad value
 argv: ct "record" "--store-trace-folder-for-pid=x" "--help"
 env: (none)
 exit: 1
@@ -729,7 +738,7 @@ Error while processing the \e[34mstore-trace-folder-for-pid=x\e[0m parameter: in
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 75: print -h
+### 76: print -h
 argv: ct "print" "-h"
 env: (none)
 exit: 0
@@ -738,7 +747,7 @@ exit: 0
 --- stderr
 --- end
 
-### 76: upload --version
+### 77: upload --version
 argv: ct "upload" "--version"
 env: (none)
 exit: 0
@@ -749,7 +758,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 77: ct-describe-commands
+### 78: ct-describe-commands
 argv: ct "ct-describe-commands"
 env: (none)
 exit: 0
@@ -766,6 +775,9 @@ description Manage remote trace sharing
 
 command install
 description Install CodeTracer integration into the host environment
+
+command uninstall
+description Remove the shell completion `ct install` registered
 
 command upload
 description Upload a recorded trace
@@ -845,7 +857,7 @@ description Print a shell's completion script
 --- stderr
 --- end
 
-### 78: ct-help
+### 79: ct-help
 argv: ct "ct-help"
 env: (none)
 exit: 0
@@ -859,6 +871,7 @@ Commands:
   run                   Record and immediately replay
   remote                Manage remote trace sharing
   install               Install CodeTracer integration into the host environment
+  uninstall             Remove the shell completion `ct install` registered
   upload                Upload a recorded trace
   download              Download a shared trace
   login                 Sign in to CodeTracer cloud

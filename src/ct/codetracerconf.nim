@@ -79,6 +79,7 @@ type
     run,
     remote,
     install,
+    uninstall,     ## ct uninstall: remove what `ct install` registered for completion
     upload,
     download,
     login,
@@ -252,6 +253,17 @@ type
       # newline-delimited JSON events instead of
       # human-readable text.
       installJson*: bool
+      # Shell completion for the shells on PATH, through nim-cli-spec's
+      # shared writer (`clispec/completion_register`). Enabled by default;
+      # --no-completion skips it. `installSystem` registers it for every
+      # user instead and skips the per-user steps above.
+      installCompletion*: bool
+      installSystem*: bool
+    of StartUpCommand.uninstall:
+      # `ct uninstall` removes the completion registration `ct install`
+      # (or `ct install --system`) wrote.
+      uninstallSystem*: bool
+      uninstallJson*: bool
     of StartUpCommand.list:
       listFormat*: string
       listTarget*: string
@@ -738,6 +750,12 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
     result.installBpf = c.`install`.installBpf
     result.installAgentHarbor = c.`install`.installAgentHarbor
     result.installJson = c.`install`.installJson
+    result.installCompletion = c.`install`.installCompletion
+    result.installSystem = c.`install`.installSystem
+  of CtCliCommand.`uninstall`:
+    result = CodetracerConf(cmd: StartUpCommand.`uninstall`)
+    result.uninstallSystem = c.`uninstall`.uninstallSystem
+    result.uninstallJson = c.`uninstall`.uninstallJson
   of CtCliCommand.`upload`:
     result = CodetracerConf(cmd: StartUpCommand.`upload`)
     result.uploadRecordingId = c.`upload`.uploadRecordingId

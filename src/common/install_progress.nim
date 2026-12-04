@@ -26,6 +26,7 @@ type
     stepDesktop = "desktop"
     stepBpf = "bpf"
     stepAgentHarbor = "agent-harbor"
+    stepCompletion = "completion"
 
   InstallStatus* = enum
     ## Status of an individual install step.

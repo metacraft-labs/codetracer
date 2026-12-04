@@ -8,7 +8,8 @@
 ## Tab, `\r` is Enter); `ready` runs a setup command and waits for it;
 ## `completedLine` types a partial line and Tab and returns the line as the
 ## shell completed it; `stop` ends the session, signalling only the shell it
-## started.  Shared by `cs_m8d_ct_completion_test.nim` and
+## started.  Shared by `cs_m8d_ct_completion_test.nim`,
+## `cs_m8d_ct_install_registers_completion_test.nim` and
 ## `e2e_cs_m8d_nix_installed_tool_completes.nim`.
 
 when not (defined(linux) or defined(macosx)):

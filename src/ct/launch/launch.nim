@@ -24,10 +24,62 @@ import
   help_delegate,
   recording_id_env,
   results,
-  json_serialization
+  json_serialization,
+  clispec/[completion, completion_register]
 
 when defined(linux):
   import ../../common/bpf_install
+
+proc runCompletionStep(reporter: InstallReporter;
+                       system, remove: bool): bool =
+  ## The `completion` step of `ct install`, and all of `ct uninstall`:
+  ## registers (or, with `remove`, removes) ct's shell completion for this
+  ## user, or with `system` for every user of the machine, through
+  ## nim-cli-spec's shared writer (`ct_completion.ctCompletionRegistration`).
+  ## Every target is reported (one line each in text mode). A refused or
+  ## failed target makes the step `failed`, never fatal: ct works without
+  ## completion. Returns whether nothing was refused or failed.
+  let command = if remove: "ct uninstall" else: "ct install"
+  let scope = if system: "for every user" else: "for this user"
+  reporter.report(stepCompletion, statusStarted,
+    (if remove: "Removing shell completion " else:
+      "Registering shell completion ") & scope)
+  # On Windows the system-wide script is the one the installer put under the
+  # installation's root; elsewhere the local administrator's locations have
+  # a fixed prefix.
+  let prefix = when defined(windows): codetracerPrefix else: ""
+  let reg = ctCompletionRegistration(system, prefix)
+  let entries =
+    if remove: cliUnregisterCompletion(reg)
+    else: cliRegisterCompletion(reg)
+  var failures: seq[string] = @[]
+  for e in entries:
+    let (line, toStderr) = cliRegisterReportLine(e, command)
+    if not reporter.jsonMode:
+      if toStderr: stderr.writeLine(line) else: echo line
+    if e.outcome.cliRegisterFailed:
+      failures.add(line)
+  if failures.len > 0:
+    reporter.report(stepCompletion, statusFailed,
+      failures.join("\n") & "\nRe-run `" & command &
+        (if system: " --system" else: "") & "` once that is resolved",
+      fatal = false)
+    return false
+  var removedAny = false
+  for e in entries:
+    if e.outcome == crRemoved:
+      removedAny = true
+  if not remove and reg.shells.len == 0:
+    reporter.report(stepCompletion, statusCompleted,
+      "No shell found on PATH; no completion registered")
+  elif remove and not removedAny:
+    reporter.report(stepCompletion, statusCompleted,
+      "No shell completion was registered " & scope)
+  else:
+    reporter.report(stepCompletion, statusCompleted,
+      (if remove: "Shell completion removed " else:
+        "Shell completion registered ") & scope)
+  true
 
 proc unescapeEnvValue(s: string): string =
   ## Unescape common escape sequences in .env file values.
@@ -164,7 +216,11 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
 
   case conf.cmd:
     of StartupCommand.install:
-      let rootDir = when defined(ctDevTree):
+      # The tree the desktop file's icons come from. Asked only by that step:
+      # in a development build it is the git checkout around the working
+      # directory, which no other step needs (`--system`, completion).
+      proc rootDir(): string =
+        when defined(ctDevTree):
           let gitTopLevelResult = getGitTopLevel(".")
           if gitTopLevelResult.isOk:
             gitTopLevelResult.value & "/"
@@ -176,34 +232,39 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         else:
           codetracerPrefix & "/"
 
+      # `--system` registers completion for every user and nothing else:
+      # the other steps are this user's and have no system-wide form.
+      let perUser = not conf.installSystem
+
       when defined(macosx):
-        let
-          appDir = getAppDir()
-          parentDir = appDir.parentDir
-          inBundle = appDir.endsWith("/bin") and parentDir.endsWith("/MacOS")
-          appLocation = if inBundle:
-            # Skip over the Contents directory
-            parentDir.parentDir.parentDir
-          else:
-            ctAppFilename()
-          appLocationFile = appInstallFsLocationPath()
+        if perUser:
+          let
+            appDir = getAppDir()
+            parentDir = appDir.parentDir
+            inBundle = appDir.endsWith("/bin") and parentDir.endsWith("/MacOS")
+            appLocation = if inBundle:
+              # Skip over the Contents directory
+              parentDir.parentDir.parentDir
+            else:
+              ctAppFilename()
+            appLocationFile = appInstallFsLocationPath()
 
-        try:
-          createDir appLocationFile.parentDir
-        except CatchableError as err:
-          echo "Failed to create directory for app location file: " & err.msg
-          quit 1
+          try:
+            createDir appLocationFile.parentDir
+          except CatchableError as err:
+            echo "Failed to create directory for app location file: " & err.msg
+            quit 1
 
-        try:
-          writeFile appLocationFile, appLocation
-        except CatchableError as err:
-          echo "Failed to create the app location file: " & err.msg
-          quit 1
+          try:
+            writeFile appLocationFile, appLocation
+          except CatchableError as err:
+            echo "Failed to create the app location file: " & err.msg
+            quit 1
 
       let reporter = newInstallReporter(conf.installJson)
 
       # Step 1: PATH setup (all platforms, non-privileged).
-      if conf.installCtOnPath:
+      if conf.installCtOnPath and perUser:
         reporter.report(stepPath, statusStarted, "Adding ct to PATH")
         let status = installCodetracerOnPath(codetracerExe)
         if status.isErr:
@@ -218,9 +279,9 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
 
       # Step 2: Desktop file (Linux only, non-privileged).
       when defined(linux):
-        if conf.installCtDesktopFile:
+        if conf.installCtDesktopFile and perUser:
           reporter.report(stepDesktop, statusStarted, "Installing desktop file")
-          installCodetracerDesktopFile(codetracerPrefix, rootDir, codetracerExe)
+          installCodetracerDesktopFile(codetracerPrefix, rootDir(), codetracerExe)
           reporter.report(
             stepDesktop, statusCompleted,
             "Desktop file installed")
@@ -230,7 +291,7 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
             "Desktop file setup skipped")
 
         # Step 3: BPF capabilities (Linux only, requires sudo).
-        if conf.installBpf:
+        if conf.installBpf and perUser:
           if isNixManagedBpf():
             reporter.report(
               stepBpf, statusSkipped,
@@ -253,7 +314,7 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
           reporter.report(stepBpf, statusSkipped, "BPF setup skipped")
 
       # Step 4: Agent Harbor (all platforms, requires root for Linux).
-      if conf.installAgentHarbor:
+      if conf.installAgentHarbor and perUser:
         reporter.report(
           stepAgentHarbor, statusStarted,
           "Installing Agent Harbor")
@@ -269,7 +330,25 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
           stepAgentHarbor, statusSkipped,
           "Agent Harbor installation skipped")
 
+      # Step 5: shell completion (all platforms). Per user unless
+      # `--system`. Never fatal: ct works without it, and each refusal is
+      # reported with what to do about it.
+      if conf.installCompletion:
+        discard runCompletionStep(reporter, conf.installSystem,
+          remove = false)
+      else:
+        reporter.report(stepCompletion, statusSkipped,
+          "Shell completion skipped")
+
       quit(0)
+
+    of StartupCommand.uninstall:
+      # Removes what `ct install` registered for shell completion, in the
+      # scope `--system` selects. The other steps of `ct install` are not
+      # undone.
+      let reporter = newInstallReporter(conf.uninstallJson)
+      quit(if runCompletionStep(reporter, conf.uninstallSystem,
+                                remove = true): 0 else: 1)
 
     of StartupCommand.replay:
       # Replay-engine options (`--thread-sync-order`, `--os-simulation`) are

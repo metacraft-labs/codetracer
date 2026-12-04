@@ -82,7 +82,12 @@ cliConfiguration(CtCli, "ct", exported = true):
     boolFlag installCtDesktopFile is bool, perSource = [cli = "desktop"], short = 'd', alias = "--d", default = true, help = "Install .desktop file " & "(pass --no-desktop to skip, " & "Linux only)", env = ["DESKTOP"]
     boolFlag installBpf is bool, perSource = [cli = "bpf"], default = true, help = "Set up BPF monitoring " & "(--no-bpf to skip)", env = ["BPF"]
     boolFlag installAgentHarbor is bool, perSource = [cli = "agent-harbor"], default = true, help = "Install Agent Harbor " & "(pass --no-agent-harbor to skip)", env = ["AGENT_HARBOR"]
+    boolFlag installCompletion is bool, perSource = [cli = "completion"], default = true, negatable = true, help = "Register shell completion for " & "the shells on PATH " & "(pass --no-completion to skip)", env = ["COMPLETION"]
+    boolFlag installSystem is bool, perSource = [cli = "system"], default = false, help = "Register shell completion for " & "every user of the machine " & "instead, and skip the per-user " & "steps (needs an administrator)", env = ["SYSTEM"]
     boolFlag installJson is bool, perSource = [cli = "json"], default = false, help = "Output newline-delimited " & "JSON progress events", env = ["JSON"]
+  subcmd "uninstall", help = "Remove the shell completion `ct install` registered":
+    boolFlag uninstallSystem is bool, perSource = [cli = "system"], default = false, help = "Remove the registration for " & "every user of the machine " & "(what `ct install --system` wrote)", env = ["SYSTEM"]
+    boolFlag uninstallJson is bool, perSource = [cli = "json"], default = false, help = "Output newline-delimited " & "JSON progress events", env = ["JSON"]
   subcmd "upload":
     flag uploadRecordingId is Option[string], perSource = [cli = "id"], help = "a recording id (UUIDv7) — accepts 8+ char short prefix", env = ["ID"]
     flag uploadTraceFolder is Option[string], perSource = [cli = "trace-folder"], short = 't', alias = "--t", help = "the trace output folder", env = ["TRACE_FOLDER"]

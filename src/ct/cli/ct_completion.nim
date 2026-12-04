@@ -16,6 +16,11 @@
 ## * `ctCompletionScript`, the text `ct completion <shell>` prints: clispec's
 ##   thin script for that shell (`cliCompletionScript`), which holds no
 ##   knowledge of the command line and so never needs regenerating.
+## * `ctCompletionRegistration`, what `ct install` registers and
+##   `ct uninstall` removes: that script for each shell on `PATH`, written
+##   where the shell loads it, through nim-cli-spec's shared writer
+##   (`clispec/completion_register`), which every program on clispec
+##   installs its completion with; ct carries no writer of its own.
 ##
 ## The extension lists are the help delegate's (`ct_file_types.nim`), so
 ## what `ct --help` says a command accepts is what completion offers.
@@ -84,3 +89,15 @@ func ctCompletionScript*(shellName, program: string;
   if not cliParseShell(shellName, shell):
     return (false, "")
   (true, cliCompletionScript(shell, program, options = options))
+
+proc ctCompletionRegistration*(system: bool; prefix = ""):
+    CliCompletionRegistration =
+  ## The registration of ct's completion, for `ct install` and
+  ## `ct uninstall`: the script `ct completion <shell>` prints, for every
+  ## shell on `PATH`, per user or, with `system`, for every user of the
+  ## machine (the local administrator's locations; on Windows under
+  ## `prefix`, the installation's root, where the installer already put
+  ## `share\ct\completions\ct.ps1`).
+  cliCompletionRegistration("ct", (if system: cisSystem else: cisUser),
+    proc (shell: CliShell): string = ctCompletionScript($shell, "ct").script,
+    prefix = prefix)

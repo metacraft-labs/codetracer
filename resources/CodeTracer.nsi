@@ -110,10 +110,9 @@ Section "${APP_NAME} (required)" SecMain
   ; copies all files at every depth. That includes ct's PowerShell
   ; completion script, share\ct\completions\ct.ps1, which the recipe's
   ; `windows-app` action stages from the staged ct's own
-  ; `ct completion powershell`. No profile block loads it yet:
-  ; PowerShell loads no completion file by itself, so a user adds
-  ;   Get-Content -Raw "<install dir>\share\ct\completions\ct.ps1" | Invoke-Expression
-  ; to their $PROFILE.
+  ; `ct completion powershell`. PowerShell loads no completion file by
+  ; itself: the "Shell completion" step below has ct write the block that
+  ; loads it.
   File /r "${STAGING_DIR}\*.*"
 
   ; Persist the install root so subsequent installs default to the
@@ -133,6 +132,20 @@ Section "${APP_NAME} (required)" SecMain
   WriteRegDWORD HKLM "${UNINSTALL_REG_ROOT}" "NoRepair" 1
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  ; Shell completion for every user, as repro's MSI registers its own
+  ; (`repro hooks ensure --shell-autocomplete --system`): the installed ct
+  ; writes a block that loads share\ct\completions\ct.ps1 into
+  ; $PSHOME\Profile.ps1 of each PowerShell on PATH whose $PSHOME is
+  ; writable, between `# >>> clispec-completion:ct >>>` and
+  ; `# <<< clispec-completion:ct <<<`. `--system` does nothing else.
+  ; ct.bat (the staged wrapper that sets CODETRACER_PREFIX, from which ct
+  ; finds the script) is a batch file, so it runs through cmd. Its result is
+  ; logged and ignored: ct works without completion, and the log names what
+  ; was refused.
+  DetailPrint "Registering shell completion for every user"
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\bin\ct.bat" install --system""'
+  Pop $0
 SectionEnd
 
 Section "Start Menu shortcut" SecStartMenu
@@ -172,6 +185,14 @@ Section "Uninstall"
   StrCmp $INSTDIR "" 0 +2
     SetOutPath "$EXEDIR"
     StrCpy $INSTDIR "$EXEDIR"
+
+  ; Remove the shell completion the installer registered, while ct is still
+  ; there to do it: the blocks in each PowerShell's $PSHOME\Profile.ps1 (only
+  ; ct's own; every other line stays). Logged and ignored, as on install.
+  IfFileExists "$INSTDIR\bin\ct.bat" 0 +4
+    DetailPrint "Removing shell completion for every user"
+    nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\bin\ct.bat" uninstall --system""'
+    Pop $0
 
   ; Recursively remove the install root. NSIS does not provide a
   ; recursive directory delete that respects file count; the

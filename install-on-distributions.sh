@@ -4,6 +4,7 @@
 #   curl -fsSL https://get.codetracer.com/sh | sh
 #   curl -fsSL https://get.codetracer.com/sh | sh -s -- --version 26.09.1
 #   curl -fsSL https://get.codetracer.com/sh | sh -s -- --uninstall
+#   curl -fsSL https://get.codetracer.com/sh | sh -s -- --no-completion
 #
 # The job of this script is to make the system's own package manager able to
 # install and update CodeTracer, and then ask it to. After one run, updates
@@ -80,6 +81,9 @@ method='auto'
 want_version="${VERSION:-}"
 do_uninstall=0
 dry_run=0
+# Where no package installs CodeTracer (the AppImage, the DMG), `ct install`
+# registers ct's shell completion for you; --no-completion skips that.
+completion_flag=''
 
 log() { printf '[CodeTracer installer] %s\n' "$*" >&2; }
 warn() { printf '[CodeTracer installer] WARNING: %s\n' "$*" >&2; }
@@ -98,6 +102,9 @@ Usage: curl -fsSL https://get.codetracer.com/sh | sh -s -- [OPTIONS]
   --version X.Y.Z    Install this version instead of the newest (also VERSION=).
   --uninstall        Remove CodeTracer; remove the Metacraft Labs repository
                      entry too, unless another Metacraft product still uses it.
+  --no-completion    With the AppImage or the DMG: do not register shell
+                     completion for you (`ct install --no-completion`).
+                     Packages carry their completion files regardless.
   --dry-run          Print what would be run; change nothing.
   -h, --help         This text.
 USAGE
@@ -121,6 +128,10 @@ while [ $# -gt 0 ]; do
 		;;
 	--dry-run)
 		dry_run=1
+		shift
+		;;
+	--no-completion)
+		completion_flag='--no-completion'
 		shift
 		;;
 	--yes | -y) shift ;; # accepted for habit's sake; this script never prompts
@@ -543,7 +554,7 @@ install_dmg() {
 	xattr -cr /Applications/CodeTracer.app
 	ct='/Applications/CodeTracer.app/Contents/MacOS/bin/ct'
 	if [ -x "$ct" ]; then
-		"$ct" install || warn "ct install failed; retry it with: $ct install"
+		"$ct" install ${completion_flag:+"$completion_flag"} || warn "ct install failed; retry it with: $ct install $completion_flag"
 	fi
 	log 'NOTE: this install does not update itself. Re-run this installer to upgrade.'
 }
@@ -558,8 +569,9 @@ install_appimage() {
 	}
 	mkdir -p "$HOME/.local/bin"
 	install -m 0755 "$TMP/$asset" "$HOME/.local/bin/ct"
-	# `ct install` adds the desktop entry and icons and puts ~/.local/bin on PATH.
-	"$HOME/.local/bin/ct" install || warn "ct install failed; retry it with: $HOME/.local/bin/ct install"
+	# `ct install` adds the desktop entry and icons, puts ~/.local/bin on PATH
+	# and registers shell completion for you (unless --no-completion).
+	"$HOME/.local/bin/ct" install ${completion_flag:+"$completion_flag"} || warn "ct install failed; retry it with: $HOME/.local/bin/ct install $completion_flag"
 	log 'NOTE: this install does not update itself. Re-run this installer to upgrade.'
 }
 
@@ -578,14 +590,28 @@ NIX
 }
 
 # ── uninstall ─────────────────────────────────────────────────────────────────
+# Removes the shell completion `ct install` registered, with the ct about to
+# be removed, before it goes. A failure is reported and does not stop the
+# removal: the files it left are named in ct's own report.
+unregister_completion() {
+	[ -x "$1" ] || return 0
+	run "$1" uninstall || warn "ct uninstall failed; the shell completion it registered may remain. Retry with: $1 uninstall"
+}
+
 uninstall() {
 	case "$method" in
 	apt) remove_apt ;;
 	dnf) remove_dnf ;;
 	aur) remove_aur ;;
 	portage) remove_portage ;;
-	dmg) run rm -rf /Applications/CodeTracer.app ;;
-	appimage) run rm -f "$HOME/.local/bin/ct" ;;
+	dmg)
+		unregister_completion /Applications/CodeTracer.app/Contents/MacOS/bin/ct
+		run rm -rf /Applications/CodeTracer.app
+		;;
+	appimage)
+		unregister_completion "$HOME/.local/bin/ct"
+		run rm -f "$HOME/.local/bin/ct"
+		;;
 	nix)
 		print_nix
 		return

@@ -396,10 +396,27 @@ proc installCases(): seq[Case] =
   c.switchOption(["--bpf"], pre, post)
   c.switchOption(["--agent-harbor"], pre, post)
   c.switchOption(["--json"], pre, post)
+  # Added with the options (CS-M8d round 8d11): shell completion's
+  # registration, and its system-wide form.
+  c.switchOption(["--completion"], pre, post)
+  c.switchOption(["--system"], pre, post)
+  c.add "env <APP>_COMPLETION=false", pre, @[("<APP>_COMPLETION", "false")]
   c.add "-pd (cluster)", pre & @["-pd"]
   c.add "-p=false -d=false", pre & @["-p=false", "-d=false"]
   c.add "env <APP>_PATH=false", pre, @[("<APP>_PATH", "false")]
   c.add "env <APP>_AGENT_HARBOR=0", pre, @[("<APP>_AGENT_HARBOR", "0")]
+  c.commonTail(pre, post)
+  c
+
+proc uninstallCases(): seq[Case] =
+  ## `ct uninstall`, added with the command (CS-M8d round 8d11).
+  var c: seq[Case]
+  let pre = @["uninstall"]
+  let post: seq[string] = @[]
+  c.add "bare", pre
+  c.switchOption(["--system"], pre, post)
+  c.switchOption(["--json"], pre, post)
+  c.add "env <APP>_SYSTEM=true", pre, @[("<APP>_SYSTEM", "true")]
   c.commonTail(pre, post)
   c
 
@@ -863,6 +880,7 @@ proc firstRefusalCases(): seq[Case] =
 proc groups(): seq[Group] =
   result.add Group(name: "root", title: "ct (no command) and the global options", cases: rootCases())
   result.add Group(name: "install", title: "ct install", cases: installCases())
+  result.add Group(name: "uninstall", title: "ct uninstall", cases: uninstallCases())
   result.add Group(name: "list", title: "ct list", cases: listCases())
   result.add Group(name: "print", title: "ct print", cases: printCases())
   result.add Group(name: "replay", title: "ct replay", cases: traceSelectorCases("replay", replayExtra))
@@ -914,7 +932,7 @@ proc binaryHelpCases(): seq[Case] =
   c.add "top: --help, COLUMNS=120", @["--help"], @[("COLUMNS", "120")]
   c.add "top: --help, COLUMNS=250", @["--help"], @[("COLUMNS", "250")]
   c.add "top: --help, COLUMNS=x", @["--help"], @[("COLUMNS", "x")]
-  for cmd in ["install", "list", "print", "replay", "console", "upload", "host",
+  for cmd in ["install", "uninstall", "list", "print", "replay", "console", "upload", "host",
               "import", "build", "record", "record-test", "run", "remote",
               "electron", "download", "login", "set-default-org",
               "get-default-org", "activate", "check-license", "arb", "ci",
