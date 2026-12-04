@@ -4,7 +4,9 @@ import
   ../../../common/ct_logging,
   ../../../ct/acp/acp,
   ../../../frontend/index/electron_vars,
-  ../served_client
+  ../served_client,
+  ../../viewmodel/agent_ui_mcp_config,
+  ./ui_mcp_bridge
 
 from ../../viewmodel/platform/vcs import noIndexLockGitArgs
 from ../../viewmodel/viewmodels/agent_prompt_context import contextPromptText
@@ -108,8 +110,8 @@ proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#
 proc jsTypeof(obj: JsObject): cstring {.importjs: "typeof #".}
 
 proc initRequest(): JsObject {.importjs: "({ protocolVersion: __acpSdk.PROTOCOL_VERSION, clientCapabilities: {} })".}
-proc newSessionRequest(): JsObject {.importjs: "({ cwd: process.cwd(), mcpServers: [] })".}
-proc loadSessionRequest(sessionId: cstring): JsObject {.importjs: "({ cwd: process.cwd(), mcpServers: [], sessionId: # })".}
+proc newSessionRequest(mcpServers: JsObject): JsObject {.importjs: "({ cwd: process.cwd(), mcpServers: # || [] })".}
+proc loadSessionRequest(sessionId: cstring, mcpServers: JsObject): JsObject {.importjs: "({ cwd: process.cwd(), sessionId: #, mcpServers: # || [] })".}
 
 proc promptRequest(sessionId: cstring, message: cstring): JsObject {.importjs: "({ sessionId: #, prompt: [{ type: 'text', text: # }] })".}
 
@@ -710,6 +712,8 @@ let handleSessionUpdate = functionAsJS(proc(params: JsObject) {.async.} =
               else:
                 ""
             let isDebuggerSyncTool =
+              isUiMcpToolName(updateTitleStr) or
+              updateTitleStr.contains("get_state") or
               updateTitleStr.contains("jump_to_value_origin") or
               updateTitleStr.contains("add_tracepoint") or
               updateTitleStr.contains("step_to_tracepoint_row") or
@@ -1082,7 +1086,8 @@ proc onAcpSessionInit*(sender: js, response: JsObject) {.async.} =
   await ensureAcpConnection()
 
   try:
-    let sessionResp = await acpClient.newSession(newSessionRequest())
+    let mcpServers = await buildActiveUiMcpServersJs(clientSessionId)
+    let sessionResp = await acpClient.newSession(newSessionRequest(mcpServers))
     let acpSessionId = sessionIdFrom(sessionResp)
     let state = SessionState(
       currentMessageId: cstring"",

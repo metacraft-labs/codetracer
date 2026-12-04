@@ -860,6 +860,7 @@
             cp ./server_index.js $out/bin/
             cp ./index.js $out/bin/
             cp ./content_id_worker.js $out/bin/
+            cp ./src/frontend/index/codetracer_ui_mcp_server.mjs $out/bin/
           '';
         };
 
@@ -1832,6 +1833,7 @@
 
             cp -L ${indexJavascript}/bin/server_index.js $out/src/
             cp -L ${indexJavascript}/bin/content_id_worker.js $out/src/
+            cp -L ${indexJavascript}/bin/codetracer_ui_mcp_server.mjs $out/src/
             ln -sf ${node-modules-derivation.out}/bin/node_modules $out/node_modules
             cp -L ${uiJavascript}/bin/ui.js $out/
             # The renderer's WebAssembly panes, which ui.js loads from beside itself.
@@ -1883,6 +1885,7 @@
             cp -L ${indexJavascript}/bin/index.js $out/src/
             cp -L ${indexJavascript}/bin/server_index.js $out/src/
             cp -L ${indexJavascript}/bin/content_id_worker.js $out/src/
+            cp -L ${indexJavascript}/bin/codetracer_ui_mcp_server.mjs $out/src/
 
             cp -L ${subwindowJavascript}/bin/subwindow.js $out/src/
 
@@ -2369,6 +2372,8 @@
             cp -L ${indexJavascript}/bin/index.js $out/src/index.js
             cp -L ${indexJavascript}/bin/content_id_worker.js $out/content_id_worker.js
             cp -L ${indexJavascript}/bin/content_id_worker.js $out/src/content_id_worker.js
+            cp -L ${indexJavascript}/bin/codetracer_ui_mcp_server.mjs $out/codetracer_ui_mcp_server.mjs
+            cp -L ${indexJavascript}/bin/codetracer_ui_mcp_server.mjs $out/src/codetracer_ui_mcp_server.mjs
 
             cp -L ${codetracer-electron}/src/helpers.js $out/
 

@@ -118,6 +118,8 @@ $NIM \
 	-d:ctmacos \
 	-d:nodejs --out:"$DIST_DIR/content_id_worker.js" js src/frontend/index/content_id_worker.nim
 cp "$DIST_DIR/content_id_worker.js" "$DIST_DIR/src/content_id_worker.js"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "$DIST_DIR/codetracer_ui_mcp_server.mjs"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "$DIST_DIR/src/codetracer_ui_mcp_server.mjs"
 
 # ui.js
 $NIM \

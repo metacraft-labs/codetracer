@@ -23,6 +23,7 @@
 ## beat, and no-trace graceful degradation without Electron or Monaco.
 
 import std/[json, strutils]
+import ../viewmodel/agent_ui_mcp_config
 
 const
   DefaultAgentSyncDelayMs* = 400
@@ -52,6 +53,7 @@ type
 
   AgentTraceSyncHooks* = object
     hasActiveTrace*: proc(): bool
+    shouldSkip*: proc(cmd: AgentDebuggerCommand): bool
     schedule*: proc(delayMs: int; action: proc())
     onJumpToValueOrigin*: proc(cmd: AgentDebuggerCommand): bool
     onAddTracepoint*: proc(cmd: AgentDebuggerCommand): bool
@@ -204,14 +206,21 @@ proc parseAgentDebuggerCommand*(toolName: string;
       discard
 
   if not inputNode.isNil:
-    result.variable = jsonFirstStr(inputNode, ["variable", "varName", "var", "name", "expression"])
-    result.path = jsonFirstStr(inputNode, ["path", "file", "filePath", "filepath", "targetPath"])
-    result.line = jsonFirstInt(inputNode, ["line", "lineNumber", "targetLine"], 0)
-    result.expression = jsonFirstStr(inputNode, ["expression", "expr", "code"])
-    result.row = jsonFirstInt(inputNode, ["row", "rowIndex", "iteration"], -1)
-    result.step = jsonFirstInt(inputNode, ["step", "stepId", "event", "eventId", "ticks", "rrTicks"], -1)
-    result.delayMs = max(0, jsonFirstInt(inputNode, ["delayMs", "delay_ms"], DefaultAgentSyncDelayMs))
-    result.projectOnly = jsonFirstBool(inputNode, ["projectOnly", "project_only"], false)
+    # Real ACP agents (e.g. codex-acp) wrap MCP tool arguments inside
+    # `{ "server": "codetracer-ui", "tool": "...", "arguments": { ... } }`.
+    let argNode =
+      if inputNode.hasKey("arguments") and inputNode["arguments"].kind == JObject:
+        inputNode["arguments"]
+      else:
+        inputNode
+    result.variable = jsonFirstStr(argNode, ["variable", "varName", "var", "name", "expression"])
+    result.path = jsonFirstStr(argNode, ["path", "file", "filePath", "filepath", "targetPath"])
+    result.line = jsonFirstInt(argNode, ["line", "lineNumber", "targetLine"], 0)
+    result.expression = jsonFirstStr(argNode, ["expression", "expr", "code"])
+    result.row = jsonFirstInt(argNode, ["row", "rowIndex", "iteration"], -1)
+    result.step = jsonFirstInt(argNode, ["step", "stepId", "event", "eventId", "ticks", "rrTicks"], -1)
+    result.delayMs = max(0, jsonFirstInt(argNode, ["delayMs", "delay_ms"], DefaultAgentSyncDelayMs))
+    result.projectOnly = jsonFirstBool(argNode, ["projectOnly", "project_only"], false)
 
   # Fallback: extract arguments embedded in the formatted tool title, e.g.:
   #   jump_to_value_origin("can_settle_insolvent")
@@ -301,19 +310,62 @@ proc formatToolCallDisplayName*(toolName: string; rawInputJson: string = ""): st
       except CatchableError:
         discard
 
+proc commandFingerprint*(cmd: AgentDebuggerCommand): string =
+  ## Canonical deduplication fingerprint for a debugger command, used to match
+  ## a real MCP `tools/call` execution against the corresponding ACP
+  ## `tool_call` / `tool_call_update` notification.
+  case cmd.kind
+  of adaJumpToValueOrigin:
+    if cmd.variable.len > 0:
+      return cmd.variable.strip().toLowerAscii()
+    if cmd.path.len > 0 and cmd.line > 0:
+      let norm = cmd.path.replace('\\', '/').strip()
+      let slash = norm.rfind('/')
+      let base = if slash >= 0: norm[slash + 1 .. ^1] else: norm
+      return base.toLowerAscii() & ":" & $cmd.line
+    ""
+  of adaAddTracepoint:
+    let norm = cmd.path.replace('\\', '/').strip()
+    let slash = norm.rfind('/')
+    let base = if slash >= 0: norm[slash + 1 .. ^1] else: norm
+    if base.len > 0 and cmd.line > 0:
+      base.toLowerAscii() & ":" & $cmd.line
+    elif cmd.line > 0:
+      ":" & $cmd.line
+    else:
+      ""
+  of adaStepToTracepointRow:
+    if cmd.row >= 0:
+      "row:" & $cmd.row
+    elif cmd.step >= 0:
+      "step:" & $cmd.step
+    else:
+      ""
+  of adaReRecordTrace:
+    if cmd.projectOnly: "project" else: "full"
+  of adaNone:
+    ""
+
 proc dispatchAgentDebuggerCommand*(cmd: AgentDebuggerCommand;
                                    hooks: AgentTraceSyncHooks): bool =
   ## Dispatch a parsed `AgentDebuggerCommand` through `hooks`.
-  ## Degrades gracefully (returns `false`) when `cmd.kind == adaNone` or when
-  ## no active trace is loaded. Honors `cmd.delayMs` (default 400ms visual beat)
-  ## via `hooks.schedule` and triggers `hooks.onPulseLine` when a target line is
-  ## resolved.
+  ## Degrades gracefully (returns `false`) when `cmd.kind == adaNone`, when
+  ## `hooks.shouldSkip` indicates the call was already executed via the real
+  ## UI MCP bridge, or when no active trace is loaded. Honors `cmd.delayMs`
+  ## (default 400ms visual beat) via `hooks.schedule` and triggers
+  ## `hooks.onPulseLine` when a target line is resolved.
   if cmd.kind == adaNone:
+    return false
+  if hooks.shouldSkip != nil and hooks.shouldSkip(cmd):
     return false
   if hooks.hasActiveTrace != nil and not hooks.hasActiveTrace():
     return false
 
   let runAction = proc() =
+    # Re-check deduplication at fire time in case the real MCP `tools/call`
+    # arrived during the 400ms visual-beat delay after the ACP notification.
+    if hooks.shouldSkip != nil and hooks.shouldSkip(cmd):
+      return
     case cmd.kind
     of adaJumpToValueOrigin:
       var ok = false
@@ -401,26 +453,42 @@ proc pathsMatchSuffix*(candidate, target: string): bool =
 # ---------------------------------------------------------------------------
 
 when defined(js) and not defined(ctAgentTraceSyncPureTest):
-  import std/[sets, tables]
+  import std/[asyncjs, sets, tables]
   import ./ui_imports
   import ../[communication, dap]
   import ../../common/ct_event
   import ./trace
+  import ./presented_value
 
   var dispatchedToolCallIds = initHashSet[string]()
+  var mcpCallDedup = initUiMcpCallDeduplicator()
   var activePulseDecorations = initTable[string, seq[cstring]]()
   var activePulseTimers = initTable[string, int]()
-  var originPulseListenerInstalled = false
+  var installedViewsApiRef: JsObject = jsNull
   var pendingOriginPulse = false
+  var originChainWaiters: seq[proc(payload: JsObject)] = @[]
+  var traceUpdateWaiters: seq[proc()] = @[]
+  var completeMoveWaiters: seq[proc()] = @[]
 
+  proc jsNowMs(): int64 {.importjs: "Date.now()".}
   proc jsHasKeySync(obj: JsObject; key: cstring): bool {.
     importjs: "((o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k))(#, #)".}
+  proc jsStringifySync(obj: JsObject): cstring {.importjs: """
+((v) => {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch (e) { return ''; }
+})(#)""".}
   proc setMonacoCursorPosition(editor: MonacoEditor; line, col: int) {.
     importjs: "((ed, l, c) => { try { if (ed && ed.setPosition) ed.setPosition({ lineNumber: l, column: c }); } catch (e) {} })(#, #, #)".}
   proc setTraceEditorValue(editor: MonacoEditor; text: cstring) {.
     importjs: "((ed, t) => { try { if (ed && ed.setValue) ed.setValue(t); } catch (e) {} })(#, #)".}
   proc revealLineCenterSafe(editor: MonacoEditor; line: int) {.
     importjs: "((ed, l) => { try { if (ed && ed.revealLineInCenter) ed.revealLineInCenter(l, 1); } catch (e) {} })(#, #)".}
+  proc jsSleepMs(ms: int): Future[void] =
+    newPromise(proc(resolve: proc()) =
+      discard windowSetTimeout(resolve, ms)
+    )
 
   proc resolveEditorForPath*(targetPath: string): EditorViewComponent =
     if data.isNil or data.ui.isNil:
@@ -498,43 +566,250 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       revealLineCenterSafe(editor.monacoEditor, line)
     applyEditorLinePulse(editor, line, durationMs)
 
-  proc ensureOriginPulseListener() =
-    if originPulseListenerInstalled or data.isNil or data.viewsApi.isNil:
+  proc extractOriginTarget(payload: JsObject): tuple[path: string, line: int] =
+    result = ("", 0)
+    if payload.isNil or payload.isUndefined:
       return
-    originPulseListenerInstalled = true
+    try:
+      if jsHasKeySync(payload, cstring"hops"):
+        let hops = payload[cstring"hops"]
+        let hopCount = hops.length.to(int)
+        if hopCount > 0:
+          let targetHop = hops[hopCount - 1]
+          if jsHasKeySync(targetHop, cstring"location"):
+            let loc = targetHop[cstring"location"]
+            if jsHasKeySync(loc, cstring"path"):
+              result.path = $loc[cstring"path"].to(cstring)
+            if jsHasKeySync(loc, cstring"line"):
+              result.line = loc[cstring"line"].to(int)
+          else:
+            if jsHasKeySync(targetHop, cstring"path"):
+              result.path = $targetHop[cstring"path"].to(cstring)
+            if jsHasKeySync(targetHop, cstring"line"):
+              result.line = targetHop[cstring"line"].to(int)
+    except CatchableError:
+      discard
+
+  proc notifyTraceUpdateWaiters() =
+    if traceUpdateWaiters.len == 0:
+      return
+    let current = traceUpdateWaiters
+    traceUpdateWaiters = @[]
+    for cb in current:
+      if not cb.isNil:
+        try: cb()
+        except CatchableError: discard
+
+  proc notifyCompleteMoveWaiters() =
+    if completeMoveWaiters.len == 0:
+      return
+    let current = completeMoveWaiters
+    completeMoveWaiters = @[]
+    for cb in current:
+      if not cb.isNil:
+        try: cb()
+        except CatchableError: discard
+
+  proc ensureOriginPulseListener() =
+    if data.isNil or data.viewsApi.isNil:
+      return
+    let apiJs = cast[JsObject](data.viewsApi)
+    if installedViewsApiRef == apiJs:
+      return
+    installedViewsApiRef = apiJs
     data.viewsApi.subscribe(CtUpdatedOriginChain,
       proc(kind: CtEventKind, payload: JsObject, sub: Subscriber) =
+        if originChainWaiters.len > 0:
+          let waiters = originChainWaiters
+          originChainWaiters = @[]
+          for cb in waiters:
+            if not cb.isNil:
+              try: cb(payload)
+              except CatchableError: discard
         if not pendingOriginPulse or payload.isNil:
           return
         pendingOriginPulse = false
-        try:
-          var hopPath = ""
-          var hopLine = 0
-          if jsHasKeySync(payload, cstring"hops"):
-            let hops = payload[cstring"hops"]
-            let hopCount = hops.length.to(int)
-            if hopCount > 0:
-              let targetHop = hops[hopCount - 1]
-              if jsHasKeySync(targetHop, cstring"location"):
-                let loc = targetHop[cstring"location"]
-                if jsHasKeySync(loc, cstring"path"):
-                  hopPath = $loc[cstring"path"].to(cstring)
-                if jsHasKeySync(loc, cstring"line"):
-                  hopLine = loc[cstring"line"].to(int)
-              else:
-                if jsHasKeySync(targetHop, cstring"path"):
-                  hopPath = $targetHop[cstring"path"].to(cstring)
-                if jsHasKeySync(targetHop, cstring"line"):
-                  hopLine = targetHop[cstring"line"].to(int)
-          if hopLine > 0:
-            revealAndPulseLine(hopPath, hopLine, AgentFocusPulseDurationMs)
-        except CatchableError:
-          discard
+        let (hopPath, hopLine) = extractOriginTarget(payload)
+        if hopLine > 0:
+          revealAndPulseLine(hopPath, hopLine, AgentFocusPulseDurationMs)
+    )
+    data.viewsApi.subscribe(CtUpdatedTrace,
+      proc(kind: CtEventKind, payload: TraceUpdate, sub: Subscriber) =
+        notifyTraceUpdateWaiters()
+    )
+    data.viewsApi.subscribe(CtTracepointResults,
+      proc(kind: CtEventKind, payload: TracepointResultsAggregate, sub: Subscriber) =
+        notifyTraceUpdateWaiters()
+    )
+    data.viewsApi.subscribe(CtCompleteMove,
+      proc(kind: CtEventKind, payload: MoveState, sub: Subscriber) =
+        notifyCompleteMoveWaiters()
     )
 
   proc hasActiveDesktopTrace*(): bool =
     not data.isNil and not data.trace.isNil and
       data.sessions.len > 0 and data.activeSessionIndex >= 0
+
+  proc safeCstr(s: cstring): cstring =
+    if s.isNil: cstring"" else: s
+
+  proc serializeCurrentLocation(): JsObject =
+    if data.isNil or data.services.isNil or data.services.debugger.isNil:
+      return jsNull
+    let loc = data.services.debugger.location
+    let resolvedPath =
+      if not loc.highLevelPath.isNil and loc.highLevelPath.len > 0: loc.highLevelPath
+      else: safeCstr(loc.path)
+    let resolvedLine =
+      if loc.highLevelLine > 0: loc.highLevelLine
+      else: loc.line
+    let resolvedFunc =
+      if not loc.highLevelFunctionName.isNil and loc.highLevelFunctionName.len > 0:
+        loc.highLevelFunctionName
+      else:
+        safeCstr(loc.functionName)
+    js{
+      "path": safeCstr(resolvedPath),
+      "line": resolvedLine,
+      "column": loc.column,
+      "functionName": safeCstr(resolvedFunc),
+      "event": loc.event,
+      "rrTicks": loc.rrTicks
+    }
+
+  proc serializeCurrentLocals(): seq[JsObject] =
+    result = @[]
+    if data.isNil or data.services.isNil or data.services.debugger.isNil:
+      return
+    for v in data.services.debugger.locals:
+      if v.isNil:
+        continue
+      var presentedText = ""
+      if not v.value.isNil:
+        try:
+          presentedText = statePanelValue(v.value).root.text
+        except CatchableError:
+          presentedText = ""
+      result.add(js{
+        "name": safeCstr(v.expression),
+        "value": cstring(presentedText)
+      })
+
+  proc serializeTracepointStop(rowIdx: int; stop: Stop): JsObject =
+    let valuesObj = js{}
+    if not stop.isNil:
+      for pair in stop.locals:
+        let varName = safeCstr(pair[0])
+        var textVal = ""
+        if not pair[1].isNil:
+          try:
+            textVal = tracepointValue(pair[1]).root.text
+          except CatchableError:
+            textVal = ""
+        if varName.len > 0:
+          valuesObj[varName] = cstring(textVal)
+    let ticks =
+      if not stop.isNil and stop.location.rrTicks > 0: stop.location.rrTicks
+      elif not stop.isNil: stop.rrTicks
+      else: 0
+    js{
+      "row": rowIdx,
+      "tracepointId": (if stop.isNil: -1 else: stop.tracepointId),
+      "path": (if stop.isNil: cstring"" else: safeCstr(stop.path)),
+      "line": (if stop.isNil: 0 else: stop.line),
+      "iteration": (if stop.isNil: 0 else: stop.iteration),
+      "resultIndex": (if stop.isNil: 0 else: stop.resultIndex),
+      "event": (if stop.isNil: 0 else: stop.event),
+      "rrTicks": ticks,
+      "functionName": (if stop.isNil: cstring"" else: safeCstr(stop.functionName)),
+      "errorMessage": (if stop.isNil: cstring"" else: safeCstr(stop.errorMessage)),
+      "values": valuesObj
+    }
+
+  proc serializeTraceComponent(tc: TraceComponent): JsObject =
+    var rows: seq[JsObject] = @[]
+    var expr = cstring""
+    var errMsg = cstring""
+    if not tc.tracepoint.isNil:
+      expr = safeCstr(tc.tracepoint.expression)
+      errMsg = safeCstr(tc.tracepoint.tracepointError)
+      for i, stop in tc.tracepoint.results:
+        rows.add(serializeTracepointStop(i, stop))
+    elif not tc.source.isNil:
+      expr = tc.source
+    js{
+      "id": tc.id,
+      "path": safeCstr(tc.name),
+      "line": tc.line,
+      "expression": expr,
+      "disabled": tc.isDisabled,
+      "isLoading": tc.isLoading,
+      "error": errMsg,
+      "resultCount": rows.len,
+      "rows": rows
+    }
+
+  proc collectDesktopUiState*(): JsObject =
+    ## Collect live CodeTracer renderer state for `codetracer_get_state`.
+    let activeTrace = hasActiveDesktopTrace()
+    var traceObj: JsObject = jsNull
+    if not data.isNil and not data.trace.isNil:
+      traceObj = js{
+        "recordingId": safeCstr(data.trace.recordingId),
+        "program": safeCstr(data.trace.program),
+        "lang": cstring($data.trace.lang),
+        "workdir": safeCstr(data.trace.workdir)
+      }
+
+    var activeEditorKey = cstring""
+    var activeFilePath = cstring""
+    if not data.isNil and not data.services.isNil and not data.services.editor.isNil:
+      activeEditorKey = safeCstr(data.services.editor.active)
+
+    var openEditors: seq[JsObject] = @[]
+    if not data.isNil and not data.ui.isNil:
+      for key, ed in data.ui.editors:
+        if ed.isNil:
+          continue
+        let edPath =
+          if not ed.path.isNil and ed.path.len > 0: ed.path
+          else: safeCstr(ed.name)
+        let isActive = activeEditorKey.len > 0 and (key == activeEditorKey or ed.name == activeEditorKey)
+        if isActive and activeFilePath.len == 0:
+          activeFilePath = edPath
+        openEditors.add(js{
+          "name": safeCstr(ed.name),
+          "path": safeCstr(edPath),
+          "active": isActive
+        })
+
+    if activeFilePath.len == 0:
+      activeFilePath = activeEditorKey
+
+    var tracepoints: seq[JsObject] = @[]
+    if not data.isNil and not data.ui.isNil:
+      for _, comp in data.ui.componentMapping[Content.Trace]:
+        let tc = TraceComponent(comp)
+        if tc.isNil:
+          continue
+        tracepoints.add(serializeTraceComponent(tc))
+
+    let eventCount =
+      if not data.isNil and not data.services.isNil and not data.services.eventLog.isNil:
+        data.services.eventLog.events.len
+      else:
+        0
+
+    js{
+      "hasActiveTrace": activeTrace,
+      "trace": traceObj,
+      "activeFile": activeFilePath,
+      "currentLocation": serializeCurrentLocation(),
+      "openEditors": openEditors,
+      "locals": serializeCurrentLocals(),
+      "tracepoints": tracepoints,
+      "eventCount": eventCount
+    }
 
   proc executeDesktopJumpToValueOrigin*(cmd: AgentDebuggerCommand): bool =
     if not hasActiveDesktopTrace():
@@ -687,9 +962,267 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     reRecordCurrent(data, projectOnly = cmd.projectOnly)
     true
 
+  proc waitForOriginChain(timeoutMs: int): Future[JsObject] =
+    newPromise(proc(resolve: proc(val: JsObject)) =
+      var settled = false
+      var timerId = -1
+      let cb = proc(payload: JsObject) =
+        if not settled:
+          settled = true
+          if timerId >= 0:
+            windowClearTimeout(timerId)
+          resolve(payload)
+      originChainWaiters.add(cb)
+      timerId = windowSetTimeout(proc() =
+        if not settled:
+          settled = true
+          resolve(jsNull)
+      , timeoutMs)
+    )
+
+  proc waitForTraceUpdate(timeoutMs: int): Future[bool] =
+    newPromise(proc(resolve: proc(val: bool)) =
+      var settled = false
+      var timerId = -1
+      let cb = proc() =
+        if not settled:
+          settled = true
+          if timerId >= 0:
+            windowClearTimeout(timerId)
+          resolve(true)
+      traceUpdateWaiters.add(cb)
+      timerId = windowSetTimeout(proc() =
+        if not settled:
+          settled = true
+          resolve(false)
+      , timeoutMs)
+    )
+
+  proc waitForCompleteMove(timeoutMs: int): Future[bool] =
+    newPromise(proc(resolve: proc(val: bool)) =
+      var settled = false
+      var timerId = -1
+      let cb = proc() =
+        if not settled:
+          settled = true
+          if timerId >= 0:
+            windowClearTimeout(timerId)
+          resolve(true)
+      completeMoveWaiters.add(cb)
+      timerId = windowSetTimeout(proc() =
+        if not settled:
+          settled = true
+          resolve(false)
+      , timeoutMs)
+    )
+
+  proc executeDesktopUiMcpTool*(toolName: cstring;
+                                argsObj: JsObject;
+                                sessionId: cstring = cstring""): Future[JsObject] {.async.} =
+    ## Execute one of the 5 real CodeTracer UI-control MCP tools directly
+    ## against the live desktop renderer and return `{ ok, result }` or `{ ok: false, error }`.
+    let rawTool = if toolName.isNil: "" else: $toolName
+    let canonical = canonicalUiMcpToolName(rawTool)
+    if canonical.len == 0:
+      return js{ "ok": false, "error": cstring("Unknown CodeTracer UI MCP tool: " & rawTool) }
+
+    let argsJsonStr = $jsStringifySync(argsObj)
+
+    if canonical == ToolGetState:
+      return js{ "ok": true, "result": collectDesktopUiState() }
+
+    if not hasActiveDesktopTrace():
+      return js{ "ok": false, "error": cstring"No active trace is loaded in CodeTracer." }
+
+    ensureOriginPulseListener()
+    var cmd = parseAgentDebuggerCommand(canonical, argsJsonStr)
+    cmd.delayMs = 0
+    recordMcpExecution(mcpCallDedup, canonical, commandFingerprint(cmd), jsNowMs())
+
+    case canonical
+    of ToolJumpToValueOrigin:
+      if cmd.variable.len == 0 and cmd.line <= 0:
+        return js{ "ok": false, "error": cstring"codetracer_jump_to_value_origin requires a variable name or line number." }
+      var originPayload: JsObject = jsNull
+      var timedOut = false
+      if cmd.variable.len > 0 and not data.dapApi.isNil:
+        let waitFut = waitForOriginChain(8_000)
+        let reqArgs = js{
+          variableName: cstring(cmd.variable),
+          variablePath: [],
+          frameId: -1,
+          stepId: -1,
+          threadId: 0,
+          maxHops: 16,
+          lazy: false,
+          sessionId: cstring"",
+          classifySource: true,
+        }
+        data.dapApi.sendCtRequest(CtOriginChain, reqArgs)
+        originPayload = await waitFut
+        timedOut = originPayload.isNull or originPayload.isUndefined
+      let (hopPath, hopLine) = extractOriginTarget(originPayload)
+      let targetPath = if hopPath.len > 0: hopPath else: cmd.path
+      let targetLine = if hopLine > 0: hopLine else: cmd.line
+      if targetLine > 0:
+        revealAndPulseLine(targetPath, targetLine, AgentFocusPulseDurationMs)
+      let hopsVal =
+        if not originPayload.isNull and not originPayload.isUndefined and
+           jsHasKeySync(originPayload, cstring"hops"):
+          originPayload[cstring"hops"]
+        else:
+          toJs(newSeq[JsObject]())
+      return js{
+        "ok": true,
+        "result": js{
+          "variable": cstring(cmd.variable),
+          "targetPath": cstring(targetPath),
+          "targetLine": targetLine,
+          "timedOutWaitingForOriginChain": timedOut,
+          "hops": hopsVal,
+          "originChain": originPayload,
+          "currentLocation": serializeCurrentLocation()
+        }
+      }
+
+    of ToolAddTracepoint:
+      if cmd.line <= 0:
+        return js{ "ok": false, "error": cstring"codetracer_add_tracepoint requires a positive 1-based line number." }
+      let waitFut = waitForTraceUpdate(10_000)
+      let ok = executeDesktopAddTracepoint(cmd)
+      if not ok:
+        return js{ "ok": false, "error": cstring("Failed to create tracepoint at " & cmd.path & ":" & $cmd.line) }
+      revealAndPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
+      let updated = await waitFut
+      # Brief settle so TraceComponent.onUpdatedTrace / onTracepointResultsAggregate finishes storing results.
+      if updated:
+        await jsSleepMs(60)
+      let editorUI = resolveEditorForPath(cmd.path)
+      var tc: TraceComponent = nil
+      if not editorUI.isNil and editorUI.traces.hasKey(cmd.line):
+        tc = editorUI.traces[cmd.line]
+      if tc.isNil:
+        tc = findTraceComponentForStep(cmd)
+      let normalizedExpr = normalizeTracepointExpression(cmd.expression)
+      if tc.isNil:
+        return js{
+          "ok": true,
+          "result": js{
+            "path": cstring(cmd.path),
+            "line": cmd.line,
+            "expression": cstring(cmd.expression),
+            "normalizedExpression": cstring(normalizedExpr),
+            "timedOutWaitingForResults": not updated,
+            "resultCount": 0,
+            "rows": newSeq[JsObject]()
+          }
+        }
+      let serialized = serializeTraceComponent(tc)
+      serialized[cstring"normalizedExpression"] = cstring(normalizedExpr)
+      serialized[cstring"timedOutWaitingForResults"] = not updated
+      return js{ "ok": true, "result": serialized }
+
+    of ToolStepToTracepointRow:
+      if cmd.row < 0 and cmd.step < 0:
+        return js{ "ok": false, "error": cstring"codetracer_step_to_tracepoint_row requires a non-negative row or step." }
+      let waitFut = waitForCompleteMove(8_000)
+      let ok = executeDesktopStepToTracepointRow(cmd)
+      if not ok:
+        return js{ "ok": false, "error": cstring"Could not jump to the requested tracepoint row or execution step." }
+      let moved = await waitFut
+      if moved:
+        await jsSleepMs(120)
+      return js{
+        "ok": true,
+        "result": js{
+          "jumped": true,
+          "row": cmd.row,
+          "step": cmd.step,
+          "timedOutWaitingForStop": not moved,
+          "currentLocation": serializeCurrentLocation(),
+          "locals": serializeCurrentLocals()
+        }
+      }
+
+    of ToolReRecordTrace:
+      let prevRecordingId =
+        if not data.isNil and not data.trace.isNil: $safeCstr(data.trace.recordingId)
+        else: ""
+      let waitFut = waitForCompleteMove(24_000)
+      let ok = executeDesktopReRecordTrace(cmd)
+      if not ok:
+        return js{ "ok": false, "error": cstring"Failed to start re-record for the active trace." }
+      var settled = false
+      let deadline = jsNowMs() + 24_000
+      while jsNowMs() < deadline:
+        ensureOriginPulseListener()
+        let curRecordingId =
+          if not data.isNil and not data.trace.isNil: $safeCstr(data.trace.recordingId)
+          else: ""
+        if curRecordingId.len > 0 and curRecordingId != prevRecordingId and
+           not data.services.isNil and not data.services.debugger.isNil and
+           data.services.debugger.location.line > 0:
+          settled = true
+          break
+        await jsSleepMs(250)
+      if not settled:
+        # Also accept a same-recording reload if CtCompleteMove already settled.
+        discard waitFut
+      await jsSleepMs(120)
+      let stateSnap = collectDesktopUiState()
+      stateSnap[cstring"triggered"] = true
+      stateSnap[cstring"reloadSettled"] = settled
+      stateSnap[cstring"previousRecordingId"] = cstring(prevRecordingId)
+      return js{ "ok": true, "result": stateSnap }
+
+    else:
+      return js{ "ok": false, "error": cstring("Unsupported CodeTracer UI MCP tool: " & canonical) }
+
+  proc onUiMcpRequest*(sender: js, request: JsObject) {.async.} =
+    ## Renderer IPC handler for `CODETRACER::ui-mcp-request` sent by
+    ## `index/ipc_subsystems/ui_mcp_bridge.nim`.
+    if request.isNil or request.isUndefined:
+      return
+    let requestId =
+      if jsHasKeySync(request, cstring"requestId"):
+        request[cstring"requestId"].to(cstring)
+      else:
+        cstring""
+    if requestId.len == 0:
+      return
+    let toolName =
+      if jsHasKeySync(request, cstring"tool"):
+        request[cstring"tool"].to(cstring)
+      else:
+        cstring""
+    let argsObj =
+      if jsHasKeySync(request, cstring"arguments"):
+        request[cstring"arguments"]
+      else:
+        js{}
+    let sessionId =
+      if jsHasKeySync(request, cstring"sessionId"):
+        request[cstring"sessionId"].to(cstring)
+      else:
+        cstring""
+    try:
+      let outcome = await executeDesktopUiMcpTool(toolName, argsObj, sessionId)
+      outcome[cstring"requestId"] = requestId
+      if not data.isNil and not data.ipc.isNil:
+        data.ipc.send("CODETRACER::ui-mcp-response", outcome)
+    except CatchableError as e:
+      if not data.isNil and not data.ipc.isNil:
+        data.ipc.send("CODETRACER::ui-mcp-response", js{
+          "requestId": requestId,
+          "ok": false,
+          "error": cstring(e.msg)
+        })
+
   proc buildDesktopAgentTraceSyncHooks*(): AgentTraceSyncHooks =
     AgentTraceSyncHooks(
       hasActiveTrace: hasActiveDesktopTrace,
+      shouldSkip: proc(cmd: AgentDebuggerCommand): bool =
+        wasRecentlyExecutedByMcp(mcpCallDedup, $cmd.kind, commandFingerprint(cmd), jsNowMs()),
       schedule: proc(delayMs: int; action: proc()) =
         discard windowSetTimeout(action, delayMs),
       onJumpToValueOrigin: executeDesktopJumpToValueOrigin,
@@ -703,8 +1236,9 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
                               rawInputJson: cstring = cstring"";
                               toolCallId: cstring = cstring""): bool =
     ## Entry point called by `ui/agent_activity.nim` when an ACP tool call
-    ## arrives. Deduplicates by `toolCallId` so a tool call carrying `rawInput`
-    ## on both `tool_call` and `tool_call_update` only triggers once.
+    ## arrives. Deduplicates by `toolCallId` (across `tool_call` and
+    ## `tool_call_update`) AND skips calls already executed through the real
+    ## `ui_mcp_bridge` MCP path.
     let idStr = if toolCallId.isNil: "" else: $toolCallId
     if idStr.len > 0 and idStr in dispatchedToolCallIds:
       return false
@@ -713,6 +1247,8 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       if rawInputJson.isNil: "" else: $rawInputJson,
       idStr)
     if cmd.kind == adaNone:
+      return false
+    if wasRecentlyExecutedByMcp(mcpCallDedup, $cmd.kind, commandFingerprint(cmd), jsNowMs()):
       return false
     if idStr.len > 0:
       dispatchedToolCallIds.incl(idStr)

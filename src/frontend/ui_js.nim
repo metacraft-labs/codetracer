@@ -5962,6 +5962,7 @@ proc configureIPC(data: Data) =
     "acp-tool-call"
     "acp-tool-call-update"
     "acp-files-selected"
+    "ui-mcp-request"
 
     "reload-file"
 
