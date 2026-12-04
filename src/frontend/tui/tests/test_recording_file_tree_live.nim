@@ -56,7 +56,7 @@ import ../../host/project_listing   # the walk's own bounds, read directly
 # as the suite's static assertion count when no `CHECKS:` line is printed
 # (this file prints one, which the lane prefers). The macOS-only cases
 # (`when defined(macosx)`) add their 19 there.
-const ExpectedAssertions = 145 + (when defined(macosx): 19 else: 0)
+const ExpectedAssertions = 149 + (when defined(macosx): 19 else: 0)
 
 var countedAssertions = 0
 
@@ -1012,6 +1012,33 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     checkpoint($tree.rootLabels & " " & $files)
     ck tree.rootLabels == @["lib"]
     ck files.hitsOf("secret.py") == 0
+
+  guarded "a files/ store that is itself a symlink is not followed, nor listed":
+    let root = scratch("payloadstorelink")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    createDir(trace)
+    let outside = root / "outside"
+    writeSource(outside / "app" / "secret.py")
+    writeSource(outside / "lib" / "secret2.py")
+    # `<trace>/files` is a link to a folder outside the trace folder, with a
+    # `paths.json` naming its files (rules 0-3) ...
+    createSymlink(outside, trace / "files")
+    writeFile(trace / "paths.json", $(%*["app/secret.py", "lib/secret2.py"]))
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint($tree.rootLabels & " " & $files)
+    ck tree.children.len == 0
+    ck files.len == 0
+    # ... and without one (rule 4: the store's own scan).
+    removeFile(trace / "paths.json")
+    let scanned = recordingFileTree(trace)
+    var scannedFiles: seq[string] = @[]
+    filesUnder(scanned, scannedFiles)
+    checkpoint($scanned.rootLabels & " " & $scannedFiles)
+    ck scanned.children.len == 0
+    ck scannedFiles.len == 0
 
   guarded "a deadline that passes inside one big folder stops the walk there":
     let root = scratch("payloadbigfolder")

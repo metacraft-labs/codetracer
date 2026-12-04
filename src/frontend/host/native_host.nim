@@ -780,6 +780,13 @@ proc listedEntry(dir, relative: string; walk: var PayloadWalk): FilesystemEntryN
     result.children.add FilesystemEntryNode(text: f,
                                             path: "/" & relative & "/" & f)
 
+proc payloadStoreReadable(store: string): bool =
+  ## Whether `<trace>/files` is a folder the payload phase may read: a real
+  ## folder, not a symlink. `dirExists` follows a link, and a store that is
+  ## one (an imported or shared trace folder's `files` -> elsewhere) would
+  ## list whatever it points at; it is treated as no store at all.
+  not symlinkExists(store) and dirExists(store)
+
 proc storedSourcePaths(store: string; walk: var PayloadWalk;
                        firstOnly = false): seq[string] =
   ## Every file of the trace's `files/` store, as a path relative to it, in a
@@ -789,8 +796,9 @@ proc storedSourcePaths(store: string; walk: var PayloadWalk;
   ##
   ## What `walkDirRec`'s defaults read — regular files, no symlinked folder
   ## entered — within `walk`'s cap and deadline; a stop sets `walk.stopped`
-  ## and returns what was found so far.
-  if not dirExists(store):
+  ## and returns what was found so far. A symlinked store is not read
+  ## (`payloadStoreReadable`).
+  if not payloadStoreReadable(store):
     return
   var pending = @[""]
   while pending.len > 0:
@@ -1141,8 +1149,9 @@ proc recordingFileTree*(traceFolder: string;
   let recorded = recordedSourcePaths(traceFolder, walk)
   # Without a store there is nothing to look up: a `paths.json` of 100,000
   # folders would otherwise cost 100,000 `stat`s of a folder that is not
-  # there before the live phase and its budget begin.
-  if dirExists(store):
+  # there before the live phase and its budget begin. A store that is a
+  # symlink is not one (`payloadStoreReadable`).
+  if payloadStoreReadable(store):
     for root in outermostSourceRoots(sourceFolderRootsOf(recorded)):
       if not payloadRootInStore(store, root):
         continue
@@ -1202,8 +1211,13 @@ proc recordingSearchScope*(traceFolder: string): FindInFilesScope =
   ## (every recording the native front-ends open is read from it), else its
   ## source folders. The store's own scan (no `paths.json`) is bounded as
   ## the file tree's is (`payloadWalk`).
+  ## A store that is a symlink is not searched, nor anything named from it:
+  ## the scope is empty and says why.
+  let store = traceFolder / "files"
+  if symlinkExists(store):
+    return findInFilesScope("", preferStore = false, [])
   var walk = payloadWalk()
-  findInFilesScope(traceFolder / "files", preferStore = true,
+  findInFilesScope(store, preferStore = true,
                    sourceFolderRootsOf(recordedSourcePaths(traceFolder, walk)))
 
 var nativeFindInFiles* = newFindInFilesService()
