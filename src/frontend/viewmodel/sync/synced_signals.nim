@@ -23,7 +23,7 @@
 ##
 ## Works on both the C and JS backends.
 
-import std/[json, jsonutils, options, sets, strutils, tables]
+import std/[json, jsonutils, macros, options, sets, strutils, tables, typetraits]
   # `sets` and `tables` are not used by name: `jsonutils` finds its hooks for
   # `HashSet` and `Table` only when those modules are in scope where the
   # generic is instantiated. Without them a `HashSet` is written as an object
@@ -113,6 +113,63 @@ proc holdsNil(node: JsonNode): bool =
     discard
   false
 
+macro hasCaseBranches(T: typedesc): bool =
+  ## Whether object type `T` has a `case` section: `fields` reads only the
+  ## fields of its default branch, so such a type is not read field by field.
+  proc caseIn(n: NimNode): bool =
+    if n.kind == nnkRecCase: return true
+    for c in n:
+      if caseIn(c): return true
+    false
+  newLit(caseIn(getTypeImpl(getTypeImpl(T)[1])))
+
+var typesBeingRead {.compileTime.}: seq[string]
+  ## The types `carriesJsonNode` is inside of, so that a type that holds
+  ## itself (an object with a `seq` of its own type) ends the descent.
+
+proc carriesJsonNode*(T: typedesc): bool {.compileTime.} =
+  ## Whether a value of type `T` can carry a `JsonNode`, decided when the
+  ## program is compiled. Only a carried `JsonNode` can put a nil inside an
+  ## encoded tree: `jsonutils` writes a nil ref as `null` and builds every
+  ## other node itself. A ref is not followed, and counts as carrying one.
+  when T is JsonNode:
+    true
+  elif T is ref or T is ptr or T is pointer:
+    true
+  elif T is distinct:
+    carriesJsonNode(distinctBase(T))
+  elif T is (seq or array or openArray):
+    carriesJsonNode(elementType(default(T)))
+  elif T is Option:
+    carriesJsonNode(typeof(default(T).get))
+  elif T is (Table or OrderedTable):
+    carriesJsonNode(typeof(block: (for v in default(T).values: v)))
+  elif T is (object or tuple):
+    let name = $T
+    if name in typesBeingRead:
+      false
+    else:
+      typesBeingRead.add name
+      var carries = false
+      when not hasCaseBranches(T) and
+          compiles((for f in default(T).fields: discard)):
+        for f in default(T).fields:
+          # `if`, not `when`: the call runs once every instance of this
+          # proc is compiled, which a type that holds itself needs.
+          if carriesJsonNode(typeof(f)):
+            carries = true
+      else:
+        # A case object: `fields` would read only its default branch.
+        carries = true
+      discard typesBeingRead.pop
+      carries
+  else:
+    false
+
+var encodesWalkedForNil*: int
+  ## How many encodes walked their tree for a nil: the cost suites count
+  ## these to show a type with no `JsonNode` is never walked.
+
 proc toJsonHook*(node: JsonNode; opt: ToJsonOptions): JsonNode =
   ## A `JsonNode` inside a value, as the wire carries it: itself (the same
   ## reference, as `joptJsonNodeAsRef` passes it), and a nil one as a fresh
@@ -160,9 +217,14 @@ proc encode[T](value: T): JsonNode =
   ## A nil `JsonNode` FIELD is written as `null` by `toJsonHook` above, so
   ## the copy below is left for a nil inside a JSON tree a value carries,
   ## which no signal is known to hold.
+  ##
+  ## A value whose type carries no `JsonNode` cannot hold such a nil, and is
+  ## not walked (`carriesJsonNode`): most signals are of such types.
   result = toJson(value, EncodeOptions)
-  if result.holdsNil:
-    result = copyNilAsNull(result)
+  when carriesJsonNode(T):
+    inc encodesWalkedForNil
+    if result.holdsNil:
+      result = copyNilAsNull(result)
 
 proc add[T](reg: var SyncRegistry; key: string; sig: Signal[T]) =
   let s = sig

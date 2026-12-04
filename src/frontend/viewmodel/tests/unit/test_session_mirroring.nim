@@ -1842,4 +1842,50 @@ suite "the cost of looking for a nil in an encoded value":
     checkpoint "short keys: " & $short & " ns, long keys: " & $long & " ns"
     ck long <= 4 * short + 2_000_000
 
+suite "a value whose type carries no JsonNode is not walked":
+  # Only a `JsonNode` a value carries can put a nil inside its encoded tree,
+  # so `encode` walks for one only when the value's type can carry a
+  # `JsonNode`, decided at compile time (`carriesJsonNode`).
+
+  type
+    SelfHolding = object
+      ## A type that holds itself: the descent ends at the repeat.
+      name: string
+      children: seq[SelfHolding]
+    WithValue = object
+      label: string
+      value: Option[JsonNode]
+    Variant = object
+      case isText: bool
+      of true: text: string
+      of false: number: int
+
+  test "the types are told apart when the program is compiled":
+    static:
+      doAssert not carriesJsonNode(seq[CallLine])
+      doAssert not carriesJsonNode(SelfHolding)
+      doAssert not carriesJsonNode(Table[string, seq[int]])
+      doAssert carriesJsonNode(seq[FlowLayoutWindow])
+      doAssert carriesJsonNode(WithValue)
+      doAssert carriesJsonNode(Table[string, WithValue])
+      # A case object is walked: `fields` cannot read its branches.
+      doAssert carriesJsonNode(Variant)
+    ck true
+
+  test "the calltrace is encoded without a walk, the flow window with one":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var lines: seq[CallLine]
+      for i in 0 ..< 1000:
+        lines.add callLine(i, "f" & $i)
+      session.store.calltrace.lines.val = lines
+      session.flowVM.layoutWindows.val = @[FlowLayoutWindow(tabSize: 4)]
+      let reg = syncedSignalsOf(session)
+      let before = encodesWalkedForNil
+      discard reg.find("store.calltrace.lines").get.read()
+      ck encodesWalkedForNil == before
+      discard reg.find("flow.layoutWindows").get.read()
+      ck encodesWalkedForNil == before + 1
+      done()
+
 echo "CHECKS: ", checks
