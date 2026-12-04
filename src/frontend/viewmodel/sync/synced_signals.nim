@@ -90,16 +90,24 @@ proc fromJsonHook*[K: enum; V](t: var Table[K, V]; jsonNode: JsonNode;
 
 proc holdsNil(node: JsonNode): bool =
   ## Whether `node` is nil or holds a nil node at any depth.
+  ##
+  ## It reads the children in place, through `mvalues`. An iterator that
+  ## takes the table by value (`json.pairs`, and `tables.values` under it)
+  ## copied the WHOLE table, every key included, on each object it visited:
+  ## for an object of 1000 members with 4000-byte keys, 20 walks took 1.05 s
+  ## on the JS backend and 17.7 ms on C, against 0.36 ms and 0.12 ms through
+  ## `mvalues` (a micro-benchmark at codetracer ef03225213). Nothing is
+  ## written through it.
   if node.isNil:
     return true
   case node.kind
   of JObject:
-    for _, child in node.pairs:
+    for child in node.fields.mvalues:
       if child.holdsNil:
         return true
   of JArray:
-    for child in node.elems:
-      if child.holdsNil:
+    for i in 0 ..< node.elems.len:
+      if node.elems[i].holdsNil:
         return true
   else:
     discard

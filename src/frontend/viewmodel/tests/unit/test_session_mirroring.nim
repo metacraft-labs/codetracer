@@ -25,7 +25,9 @@
 ##
 ## Runs on the C and JS backends (`vm-unit`, `vm-unit-js`).
 
-import std/[json, jsonutils, options, sequtils, sets, tables, unittest]
+import std/[json, jsonutils, monotimes, options, sequtils, sets, strutils,
+            tables, unittest]
+from std/times import inNanoseconds
 
 import isonim/core/[async_compat, computation, owner, signals]
 
@@ -1795,5 +1797,49 @@ suite "the encoding of a recorded value that is nil":
         checkpoint "encoded: " & bytes
         ck bytes == FlowGolden
       done()
+
+suite "the cost of looking for a nil in an encoded value":
+  # `encode` walks the encoded tree for a nil node. The walk read an
+  # object's children through `json.pairs`, which takes the table by value:
+  # the WHOLE table, every key included, was copied for each object visited
+  # (a `nimCopy` on the JS backend; `tables.values` does the same). For
+  # main's flow window that was every recorded value's keys on every encode.
+  # The walk now reads the children in place (`mvalues`), so its cost does
+  # not grow with the length of the keys. Decisive on the JS backend (the
+  # renderer's); on C the copy is cheaper and the margin smaller.
+
+  proc windowWithKeys(keyLen: int): FlowLayoutWindow =
+    ## A window whose one value is an object of 1000 members, each named by
+    ## a key `keyLen` bytes long.
+    let obj = newJObject()
+    for i in 0 ..< 1000:
+      obj[$i & repeat('k', keyLen)] = newJInt(i)
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: 0, line: 3, beforeValues: @[
+        FlowValueText(expression: "x", text: "{...}", value: obj)])])
+
+  proc encodeNanos(keyLen: int): int64 =
+    ## The least time, over five rounds, to encode the window 20 times.
+    var best = int64.high
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithKeys(keyLen)]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows").get
+      for _ in 0 ..< 5:
+        let start = getMonoTime()
+        for _ in 0 ..< 20:
+          discard s.read()
+        best = min(best, (getMonoTime() - start).inNanoseconds)
+      done()
+    best
+
+  test "the walk does not copy the keys of the objects it visits":
+    # 4000-byte keys against 1-byte ones: a walk that copies the keys moves
+    # 4 MB per encode for the long ones and takes many times longer; one
+    # that reads them in place takes about as long for both.
+    let short = encodeNanos(1)
+    let long = encodeNanos(4000)
+    checkpoint "short keys: " & $short & " ns, long keys: " & $long & " ns"
+    ck long <= 4 * short + 2_000_000
 
 echo "CHECKS: ", checks
