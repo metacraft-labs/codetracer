@@ -336,7 +336,7 @@ src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/
 # memory manager: ci/lib/run-nim-test-lane.sh's native arm and the parity gate's
 # native build pass --mm:orc, and vm-unit-wasm-lane-test.sh asserts both. Every
 # harness that digests those bytes owes a re-grade.
-src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d13be1dd89481b28b8f77215445c36d1d26c3095a7783a06622fd9b41ee779eb	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
+src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d13be1dd89481b28b8f77215445c36d1d26c3095a7783a06622fd9b41ee779eb	bb4d2a4ab527c3271c64d8a75e6be99e7e6b187e83edf230138f21f6678c3ec5
 # The pointer suite waits for the state it reads (`test(tui,gpui): the pointer suite and the plat47
 # capture wait for the state they read`); the Agent Harbor worktree session fix (a7cf578ecb6), the
 # flow walk's worker report (382a437dfb0) and the scenario lanes' stage limit (66ba50a203e) moved
@@ -600,9 +600,9 @@ src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/view
 # clock now ends on the sweep's results event or the engine's answer (tui_session,
 # headless_session, replay_data_store, stdio_backend, session_driver, gpui/main).
 # Every harness digesting those subjects owes a re-grade of the arms that sit in them.
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	dd907fd2e95bc33cc1266ead0c38e5821b93d5184950f3563825a7a472c93e39	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	dd907fd2e95bc33cc1266ead0c38e5821b93d5184950f3563825a7a472c93e39	bb4d2a4ab527c3271c64d8a75e6be99e7e6b187e83edf230138f21f6678c3ec5
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmodel/headless_session.nim	2d07cc4c1938a04a1d0f643dc42c6ae85b34d8f9dbd3ecabfaf0cc545e2dec05	50cbd359a8a91ae7a2b878d4abfed0ae54c86d6676b8ab6061c1e01c65dc8c7c
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	47927cc31560ae8b18b51f86c3e8e25a126a1bfab7c2da237f055dbeebf9646e	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	47927cc31560ae8b18b51f86c3e8e25a126a1bfab7c2da237f055dbeebf9646e	bb4d2a4ab527c3271c64d8a75e6be99e7e6b187e83edf230138f21f6678c3ec5
 
 # 2026-11-24, the native host modules both front-ends share moved from src/frontend/tui/host/
 # to src/frontend/host/ (build_session to src/frontend/headless_app/); only import paths and
@@ -1114,6 +1114,14 @@ src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/f
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/app/edit_binding.nim	6b20a6b1edc779d66612a8da4f25877794046382ad6c414847d2b3f7a49e1d4a	e275228e0bf385fba986771f4d32d6111ced1557647f4b22e5543173cbb7fa56
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	7aeadb7cdfdd20e3fd1d5e8fa0b46071a0c67812c48dd189408bfbd049d55be4
 src/frontend/viewmodel/tests/unit/plat4-layout-mutation-control.sha256	src/frontend/tui/app/tui_app.nim	36b44e02e4573c8d7fbdf7c73e78017ebf7aa329abc206d5619ae1643fc97c32	e9afab37cae43275a087292edb05763719ba52cedf9e72bfb97febcf8150af63
+# requestLocals decodes its answer (adoptLocalsAnswer): not re-graded with that change,
+# because these harnesses grade terminal front-end suites (plat29-async among its own).
+src/frontend/tui/tests/plat40-producer-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	bb4d2a4ab527c3271c64d8a75e6be99e7e6b187e83edf230138f21f6678c3ec5
+src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	bb4d2a4ab527c3271c64d8a75e6be99e7e6b187e83edf230138f21f6678c3ec5
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	82d02910b6c7fd53710dafb9df101905e101ab3b5b4a07bbc65510bf6a97f5fd
+src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	bb4d2a4ab527c3271c64d8a75e6be99e7e6b187e83edf230138f21f6678c3ec5
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	bb4d2a4ab527c3271c64d8a75e6be99e7e6b187e83edf230138f21f6678c3ec5
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	82d02910b6c7fd53710dafb9df101905e101ab3b5b4a07bbc65510bf6a97f5fd
 # Retiring ct's hand-written shell completion (`ct-complete`, `ct-completions`, the COMP_LINE answer): shell_session_command.nim's header comment named `ct-complete` as a dispatch that no longer exists, and now names `ct review collect`. plat61-shell owes a re-grade for those bytes.
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/ct/shell_session_command.nim	cdf1e9a49654af4f1878b2f39ac4f4eaaeb92d3c7d81702faf53c82624107fa9	8c12880835a1e12b94fffd3bf3a6cdbdfdf5fcdd9fd32743c619d42b93bf2db2
 # The codetracer package installs ct's shell completion (just test-nix-installed-ct-completes): the justfile gained a recipe, so plat17-wasm's justfile line above records those bytes too.
