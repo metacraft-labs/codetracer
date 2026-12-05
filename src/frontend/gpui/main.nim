@@ -158,6 +158,7 @@ import ./app/edit_arm
 import ../view_vocabulary/pane_views   # `sourcePaneView`, for the redraw
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/viewmodels/find_dispatch   # the in-document find's operations, shared with zgui
+import ../view_vocabulary/find_widget_view   # the in-document find's widget, shared with zgui
 import ../viewmodel/keymap/alt_tap
 import ../viewmodel/host/keybindings_file
 import ../viewmodel/host/layout_preferences
@@ -2933,72 +2934,10 @@ proc editorCaretMark(): int =
 
 proc drawFindWidget(r: GpuiRenderer; pane: GpuiElement; d: EditingDocument) =
   ## PLAT-70 Part C: GPUI's IN-DOCUMENT FIND WIDGET (Find-And-Incremental-
-  ## Search.md §3.3 step 5), over the editor's top right as VS Code's: the
-  ## field (its caret drawn), the count — `3 of 17`, `no matches` — and the
-  ## Match Case / Match Whole Word toggles, each carrying its state. Drawn
-  ## from the session on every draw of the editor's body.
-  const WidgetPx = 380
-  r.setStyle(pane, "position", "relative")
-  let w = r.createElement("div")
-  r.setAttribute(w, FindWidgetAttribute, "open")
-  r.setAttribute(w, "data-ct-find-field", gFind.field)
-  r.setAttribute(w, "data-ct-find-count", gFind.countText(d))
-  r.setAttribute(w, "data-ct-find-case",
-                 (if d.state.search.options.caseSensitive: "on" else: "off"))
-  r.setAttribute(w, "data-ct-find-word",
-                 (if d.state.search.options.wholeWord: "on" else: "off"))
-  # OQ-F5: the regular-expression and Find in Selection toggles.
-  r.setAttribute(w, "data-ct-find-regex",
-                 (if d.state.search.options.regex: "on" else: "off"))
-  r.setAttribute(w, "data-ct-find-in-selection",
-                 (if gFind.hasScope: "on" else: "off"))
-  r.setStyle(w, "position", "absolute")
-  r.setStyle(w, "left", $max(0, gEditorViewportPx - WidgetPx) & "px")
-  r.setStyle(w, "top", $EditorTopPadPx & "px")
-  r.setStyle(w, "width", $WidgetPx & "px")
-  r.setStyle(w, "height", "28px")
-  r.setStyle(w, "display", "flex")
-  r.setStyle(w, "align-items", "center")
-  r.setStyle(w, "padding-left", "8px")
-  r.setStyle(w, "background-color",
-             DesignTokenHex[dtColorsUiSurfaceInputDefault][dmDark])
-  r.setStyle(w, "border-color", DesignTokenHex[dtColorsUiBorderSecondary][dmDark])
-  r.setStyle(w, "border-width", "1px")
-  let field = r.createElement("div")
-  r.setStyle(field, "flex-grow", "1")
-  r.setStyle(field, "white-space", "nowrap")
-  r.setStyle(field, "overflow", "hidden")
-  r.setStyle(field, "color", EditorTextColour)
-  let shown = gFind.field[0 ..< gFind.cursor] & "\u2502" &
-              gFind.field[gFind.cursor .. ^1]
-  r.appendChild(field, r.createTextNode(shown))
-  r.appendChild(w, field)
-  let count = r.createElement("div")
-  r.setStyle(count, "padding-left", "8px")
-  r.setStyle(count, "padding-right", "8px")
-  r.setStyle(count, "color",
-             DesignTokenHex[dtColorsUiTextPrimaryCaptionSubtle][dmDark])
-  let text = gFind.countText(d)
-  r.appendChild(count, r.createTextNode(if text.len > 0: text
-                                        else: NoMatchesText))
-  r.appendChild(w, count)
-  # VS Code's four toggles, in its order: Match Case, Match Whole Word, Use
-  # Regular Expression, Find in Selection.
-  for (label, on) in [("Aa", d.state.search.options.caseSensitive),
-                      ("ab", d.state.search.options.wholeWord),
-                      (".*", d.state.search.options.regex),
-                      ("\u2261", gFind.hasScope)]:
-    let t = r.createElement("div")
-    r.setAttribute(t, "data-ct-find-toggle", label)
-    r.setStyle(t, "padding-left", "4px")
-    r.setStyle(t, "padding-right", "4px")
-    r.setStyle(t, "color", EditorTextColour)
-    if on:
-      r.setStyle(t, "background-color",
-                 DesignTokenHex[dtColorsUiSurfaceActionPrimary][dmDark])
-    r.appendChild(t, r.createTextNode(label))
-    r.appendChild(w, t)
-  r.appendChild(pane, w)
+  ## Search.md §3.3 step 5), over the editor's top right as VS Code's — the
+  ## shared drawing (`find_widget_view`), from the session on every draw of
+  ## the editor's body.
+  discard renderFindWidget(r, pane, gFind, d, gEditorViewportPx)
 
 var
   gWordWrap: WordWrapState
