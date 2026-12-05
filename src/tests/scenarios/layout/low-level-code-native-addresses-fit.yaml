@@ -1,0 +1,21 @@
+scenario: 1
+name: layout/low-level-code-native-addresses-fit
+pack: codetracer
+summary: >-
+  A native recording's machine code lists each instruction at its runtime
+  address, 15 or more digits. Every address fits its column instead of
+  running over the mnemonic beside it.
+
+stage:
+  - use: record-program
+    with: { program: nim_compile_time_demo/main.nim, backend: rr }
+  - use: open-recording
+
+steps:
+  - wait: { until: replay-idle, timeout: 300s }
+  - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(25)" }, timeout: 120s }
+  - chord: { bound: view.disassembly }
+    settle: false
+  - wait: { until: { at: low-level-code, address: { matches: "^Originating address: 0x[0-9A-Fa-f]+$" } }, timeout: 180s }
+  - wait: { until: { at: low-level-code, count: { gt: 10 } }, timeout: 60s }
+  - expect: { at: low-level-code, assert: offsets-fit }

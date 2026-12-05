@@ -11,7 +11,8 @@
 ##   ``poParentStreams``) has OUR stdin and stdout -- the same open files,
 ##   which is what a TUI needs -- and the id comes back through the file;
 ## * not interactive: the merged-output relay, as the GUI and CI read it,
-##   still finds the marker and the exit code.
+##   still finds the marker and the exit code, and the recorder's stdin is at
+##   end-of-file rather than an open pipe nobody writes.
 ##
 ## Compile and run:
 ##   nim c -r src/ct/trace/recorder_spawn_test.nim
@@ -75,5 +76,23 @@ suite "recorder_spawn":
     check r.stdout.startsWith("pipe:")
     check r.stdout != expandSymlink("/proc/self/fd/1")
     check r.args == "-o out prog"
+
+  test "not interactive: the recorder reads end-of-file on stdin, it does not wait":
+    # A recorder (or the tool it runs) that reads stdin must not block on a
+    # pipe nobody writes: `sui move test` asks a question on a HOME without
+    # a client config and waited there until the scenario stage's limit.
+    # Bounded at 5 s inside the script, so a regression fails, not hangs.
+    let asker = dir / "fake-asking-recorder"
+    writeFile(asker, """#!/bin/sh
+if timeout 5 head -c1 >/dev/null 2>&1; then echo "stdin=eof"; else echo "stdin=blocked"; fi
+echo "recordingId:01a1e000-0000-7000-8000-000000000043"
+""")
+    setFilePermissions(asker, {fpUserRead, fpUserWrite, fpUserExec})
+    let (lines, code) = runRecorder(asker, @["-o", "out", "prog"],
+                                    interactive = false, idFileDir = dir / "ids")
+    check code == 0
+    check "stdin=eof" in lines
+    check "stdin=blocked" notin lines
+    check recordingIdFromLines(lines) == "01a1e000-0000-7000-8000-000000000043"
 
   removeDir(dir)

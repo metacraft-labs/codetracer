@@ -70,6 +70,9 @@ import std/[algorithm, json, strutils, tables]
 
 import ./generated_code_vm
 import ./generated_code_anchors
+import ./c_formatter
+
+export c_formatter
 
 const
   NimCTargetId* = "nim.c"
@@ -154,13 +157,22 @@ proc decodeVlq(s: string; i: var int; ok: var bool): int =
     shift += 5
   if (value and 1) == 1: -(value shr 1) else: value shr 1
 
-type MappedPosition* = tuple[path: string, line: int]
-  ## A Nim position a generated line came from (`line` 1-based).
+type
+  MappedPosition* = tuple[path: string, line: int]
+    ## A Nim position a generated line came from (`line` 1-based).
 
-proc mapRowsOf*(mapText: string): seq[seq[MappedPosition]] =
-  ## Per generated line of a Source Map v3, the distinct Nim positions its
-  ## mapped segments name, in the order they first appear (empty for a line
-  ## with no mapped segment). Empty when `mapText` is not a version-3 map.
+  MapColumnGroup* = object
+    ## All Source Map v3 segments sharing one 0-based `generatedColumn` on a
+    ## raw C line (`mapped = false` for a 1-field unmapped segment).
+    col*: int
+    mapped*: bool
+    positions*: seq[MappedPosition]
+
+proc mapColumnGroupsOf*(mapText: string): seq[seq[MapColumnGroup]] =
+  ## Per generated line of a Source Map v3, the column-grouped segments in
+  ## column order. Preserves 0-based `generatedColumn` offsets so a single raw
+  ## C line split into multiple formatted statements resolves each statement's
+  ## exact Nim provenance.
   if not mapText.strip.startsWith("{"):
     return
   var doc: JsonNode
@@ -185,24 +197,67 @@ proc mapRowsOf*(mapText: string): seq[seq[MappedPosition]] =
   # across lines; the column resets on each line.
   var source, origLine = 0
   for lineText in mappings.split(';'):
-    var row: seq[MappedPosition] = @[]
+    var groups: seq[MapColumnGroup] = @[]
+    var genCol = 0
     for segment in lineText.split(','):
       if segment.len == 0:
         continue
       var i = 0
       var ok = true
-      discard decodeVlq(segment, i, ok)          # generated column
-      if not ok or i >= segment.len:
-        continue                                  # a 1-field segment: unmapped
+      genCol += decodeVlq(segment, i, ok)
+      if not ok:
+        return @[]
+      if i >= segment.len:
+        # 1-field unmapped segment terminates active mapping at `genCol`.
+        groups.add MapColumnGroup(col: genCol, mapped: false, positions: @[])
+        continue
       source += decodeVlq(segment, i, ok)
       origLine += decodeVlq(segment, i, ok)
       if not ok:
         return @[]
       if source >= 0 and source < sources.len:
         let at = (path: sources[source], line: origLine + 1)
-        if at notin row:
-          row.add at
+        if groups.len > 0 and groups[^1].mapped and groups[^1].col == genCol:
+          if at notin groups[^1].positions:
+            groups[^1].positions.add at
+        else:
+          groups.add MapColumnGroup(col: genCol, mapped: true, positions: @[at])
+    result.add groups
+
+proc mapRowsOf*(mapText: string): seq[seq[MappedPosition]] =
+  ## Per generated line of a Source Map v3, the distinct Nim positions its
+  ## mapped segments name, in the order they first appear (empty for a line
+  ## with no mapped segment). Empty when `mapText` is not a version-3 map.
+  for groups in mapColumnGroupsOf(mapText):
+    var row: seq[MappedPosition] = @[]
+    for g in groups:
+      if g.mapped:
+        for p in g.positions:
+          if p notin row:
+            row.add p
     result.add row
+
+proc positionsForFormattedSpan(groups: openArray[MapColumnGroup];
+                               span: FormattedCSpan): seq[MappedPosition] =
+  ## Resolve the Nim positions active across `span` (`[rawStartCol, rawEndCol)`)
+  ## on `span.rawLine1`.
+  if groups.len == 0:
+    return @[]
+  var activeIdx = -1
+  for idx, g in groups:
+    if g.col <= span.rawStartCol:
+      activeIdx = idx
+    else:
+      break
+  if activeIdx >= 0 and groups[activeIdx].mapped:
+    for p in groups[activeIdx].positions:
+      if p notin result:
+        result.add p
+  for idx, g in groups:
+    if g.col > span.rawStartCol and g.col < span.rawEndCol and g.mapped:
+      for p in g.positions:
+        if p notin result:
+          result.add p
 
 proc stackTraceLineOf(text: string): int =
   ## The Nim line the fork's stack-trace call on a C line names —
@@ -219,14 +274,18 @@ proc stackTraceLineOf(text: string): int =
         return n
   0
 
-proc regionsOf(positions: seq[MappedPosition]; text: string): seq[SourceRegion] =
+proc regionsOf(positions: seq[MappedPosition]; text: string;
+               fallbackCallLine = 0): seq[SourceRegion] =
   ## A generated line's positions as source regions: the primary position
   ## first, alone (the stack-trace call's line when the line names it, else
-  ## the first named — the module header explains why; a row's
+  ## `fallbackCallLine` from a preceding bookkeeping call on the same raw C
+  ## line, else the first named — the module header explains why; a row's
   ## cross-reference is its first region's start), then the others,
   ## consecutive lines of one file merged.
   var primary = if positions.len > 0: positions[0] else: (path: "", line: 0)
-  let named = stackTraceLineOf(text)
+  var named = stackTraceLineOf(text)
+  if named <= 0:
+    named = fallbackCallLine
   if named > 0:
     for p in positions:
       if p.line == named:
@@ -256,25 +315,91 @@ proc regionsOf(positions: seq[MappedPosition]; text: string): seq[SourceRegion] 
       k = last + 1
 
 proc nimCListing*(cText, sourcePath: string;
-                  mapText = ""): GeneratedListing =
+                  mapText = ""; autoFormat = true;
+                  demangleNim = true): GeneratedListing =
   ## The `nim.c` listing of one generated C file, described as the listing of
   ## `sourcePath` (the file the cursor is in, which `GeneratedCodeVM`
-  ## compares against). Every directive's run is an anchor, whichever source
-  ## it names: a cursor in an included file's line still finds its C here.
-  ## A file with no directives is anchored by its Source Map v3, `mapText`
-  ## (the `.c.map` beside it), when there is one.
+  ## compares against). When `autoFormat` is true (the default), `cText` is
+  ## formatted by `formatGeneratedC(..., demangleNim = demangleNim)` and both
+  ## `#line` directives and column-level `.c.map` Source Map v3 VLQ segments are
+  ## composed onto the formatted row space while recording 1-based raw C line
+  ## provenance in `rawLineByRow`.
+  result = GeneratedListing(targetId: NimCTargetId, sourcePath: sourcePath,
+                            producer: NimCProducer, support: NimCSupport,
+                            formattedC: autoFormat)
+  if autoFormat:
+    let formatted = formatGeneratedC(cText, demangleNim = demangleNim)
+    let count = formatted.rows.len
+    if count == 0:
+      return
+    var formattedLines = newSeqOfCap[string](count)
+    result.rawLineByRow = newSeqOfCap[int](count)
+    result.bookkeepingByRow = newSeqOfCap[bool](count)
+    for i, r in formatted.rows:
+      result.rows.add GeneratedRow(index: i, text: r.text)
+      formattedLines.add r.text
+      result.rawLineByRow.add r.span.rawLine1
+      result.bookkeepingByRow.add r.span.isBookkeeping
+
+    let directives = lineDirectives(formattedLines)
+    if directives.len == 0 and mapText.len > 0:
+      let colGroups = mapColumnGroupsOf(mapText)
+      var regionsByRow = newSeq[seq[SourceRegion]](count)
+      var prevRawLine1 = 0
+      var activeRawCallLine = 0
+      for i, r in formatted.rows:
+        let rawLine1 = r.span.rawLine1
+        if rawLine1 != prevRawLine1:
+          prevRawLine1 = rawLine1
+          activeRawCallLine = 0
+        let ownCall = stackTraceLineOf(r.text)
+        if ownCall > 0:
+          activeRawCallLine = ownCall
+        if rawLine1 >= 1 and rawLine1 <= colGroups.len:
+          let pos = positionsForFormattedSpan(colGroups[rawLine1 - 1], r.span)
+          if pos.len > 0:
+            regionsByRow[i] = regionsOf(pos, r.text, activeRawCallLine)
+      var i = 0
+      while i < count:
+        if regionsByRow[i].len == 0:
+          inc i
+          continue
+        let regions = regionsByRow[i]
+        var last = i
+        while last + 1 < count and regionsByRow[last + 1] == regions:
+          inc last
+        result.anchors.add MappingAnchor(
+          generatedFirst: i, generatedLast: last, fidelity: mfCoarse,
+          sources: regions)
+        i = last + 1
+      return
+
+    for k, d in directives:
+      if d.path.len == 0:
+        continue
+      let last = if k + 1 < directives.len: directives[k + 1].row - 1
+                 else: count - 1
+      result.anchors.add MappingAnchor(
+        generatedFirst: d.row, generatedLast: max(d.row, last),
+        fidelity: mfCoarse,
+        sources: @[SourceRegion(path: d.path, startLine: d.line,
+                                endLine: d.line)])
+    return
+
+  # Unformatted raw mode (`autoFormat = false`).
   let lines = cText.splitLines()
-  # `splitLines` gives a trailing "" for a file that ends in a newline: that
-  # is not a row the compiler printed.
   let count = if lines.len > 0 and lines[^1].len == 0: lines.len - 1
               else: lines.len
-  result = GeneratedListing(targetId: NimCTargetId, sourcePath: sourcePath,
-                            producer: NimCProducer, support: NimCSupport)
+  if count == 0:
+    return
+  result.rawLineByRow = newSeqOfCap[int](count)
+  result.bookkeepingByRow = newSeqOfCap[bool](count)
   for i in 0 ..< count:
     result.rows.add GeneratedRow(index: i, text: lines[i])
+    result.rawLineByRow.add(i + 1)
+    result.bookkeepingByRow.add isBookkeepingStatement(lines[i])
   let directives = lineDirectives(lines.toOpenArray(0, count - 1))
   if directives.len == 0 and mapText.len > 0:
-    # A run is a stretch of lines whose first segments name one Nim line.
     let mapped = mapRowsOf(mapText)
     let n = min(count, mapped.len)
     var i = 0
@@ -302,6 +427,75 @@ proc nimCListing*(cText, sourcePath: string;
       fidelity: mfCoarse,
       sources: @[SourceRegion(path: d.path, startLine: d.line,
                               endLine: d.line)])
+
+proc formattedRowForRawLine*(listing: GeneratedListing; rawLine1: int): int =
+  ## Resolve a 1-based raw `.nim.c` line (`StopLocation.cLine` or DWARF
+  ## assembly `highLevelLine`) to its primary 0-based row in `listing`:
+  ## prefers the first non-bookkeeping substantive C statement from `rawLine1`,
+  ## falling back to its first non-bookkeeping row, then its first row, or `-1`.
+  if rawLine1 <= 0 or listing.rawLineByRow.len == 0:
+    return -1
+  var firstAny = -1
+  var firstNonBookkeeping = -1
+  for i, rl in listing.rawLineByRow:
+    if rl != rawLine1:
+      continue
+    if firstAny < 0:
+      firstAny = i
+    let isBk = i < listing.bookkeepingByRow.len and listing.bookkeepingByRow[i]
+    if not isBk:
+      if firstNonBookkeeping < 0:
+        firstNonBookkeeping = i
+      if i < listing.rows.len:
+        let t = listing.rows[i].text.strip()
+        if t.len > 0 and t notin ["{", "}", "};"]:
+          return i
+  if firstNonBookkeeping >= 0:
+    return firstNonBookkeeping
+  firstAny
+
+proc rawLineOfFormattedRow*(listing: GeneratedListing; formattedRow: int): int =
+  ## 1-based raw `.nim.c` line that 0-based `formattedRow` came from, or `0`.
+  if formattedRow < 0 or formattedRow >= listing.rawLineByRow.len:
+    0
+  else:
+    listing.rawLineByRow[formattedRow]
+
+proc sameGeneratedCFile(a, b: string): bool =
+  if a.len == 0 or b.len == 0:
+    return true
+  if a == b:
+    return true
+  let ba = a.rsplit({'/', '\\'}, maxsplit = 1)[^1]
+  let bb = b.rsplit({'/', '\\'}, maxsplit = 1)[^1]
+  ba == bb
+
+proc formattedRowForAsmInstruction*(instrHighLevelPath: string;
+                                    instrHighLevelLine: int;
+                                    listing: GeneratedListing;
+                                    cPath = ""): int =
+  ## Map a DWARF assembly instruction (`highLevelPath` / `highLevelLine`
+  ## referencing `<module>.nim.c`) to its primary 0-based row in `listing`.
+  if instrHighLevelLine <= 0:
+    return -1
+  if cPath.len > 0 and instrHighLevelPath.len > 0 and
+     not sameGeneratedCFile(instrHighLevelPath, cPath):
+    return -1
+  formattedRowForRawLine(listing, instrHighLevelLine)
+
+proc asmInstructionIndicesForFormattedRow*(
+    asmHighLevel: openArray[tuple[path: string, line: int]];
+    listing: GeneratedListing; formattedRow: int; cPath = ""): seq[int] =
+  ## Map a 0-based row in `listing` back to all assembly instruction indices
+  ## whose DWARF `highLevelLine` matches that row's 1-based raw C line.
+  let rawLine1 = rawLineOfFormattedRow(listing, formattedRow)
+  if rawLine1 <= 0:
+    return @[]
+  for idx, entry in asmHighLevel:
+    if entry.line == rawLine1 and
+       (cPath.len == 0 or entry.path.len == 0 or
+        sameGeneratedCFile(entry.path, cPath)):
+      result.add idx
 
 proc directiveCount*(cText, sourcePath: string; mapText = ""): int =
   ## How many `#line` directives of `cText` name `sourcePath` — or, for a

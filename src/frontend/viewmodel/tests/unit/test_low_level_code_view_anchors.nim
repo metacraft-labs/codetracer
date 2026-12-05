@@ -39,6 +39,8 @@ import ../../store/replay_data_store
 import ../../store/types
 import ../../viewmodels/generated_code_anchors
 import ../../viewmodels/low_level_code_vm
+import ../../viewmodels/low_level_syntax
+import ../../viewmodels/nim_c_producer
 import ../../views/isonim_low_level_code_view
 
 var countedAssertions = 0
@@ -47,7 +49,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 48
+const ExpectedAssertions = 82
 
 # ---------------------------------------------------------------------------
 
@@ -299,6 +301,112 @@ suite "NS4 view: the sync toggle has a visible state (§3, §9.4)":
     # And it is reactive rather than snapshotted: back on, back to the first.
     vm.setSyncEnabled(true)
     counted textOf(panel, "low-level-code-sync") == onText
+
+suite "Low-level syntax highlighting, blank C rows, and formatted C StopLocation (GCL-A35, GCL-A36)":
+
+  test "blank_lines_in_generated_c_never_render_no_instructions_while_disassembly_keeps_it":
+    let vm = createLowLevelCodeVM(newStore())
+    defer: vm.dispose()
+    let cText = "#define FX_0 \"/s.nim\"\n#line 2 FX_0\nN_LIB_PRIVATE void run(NI n, NimStringV2 s) {\n\n\tnimln_(2);NI x = 42; /* note */\n}\n"
+    let listing = nimCListing(cText, "/s.nim")
+    var cInsns: seq[LowLevelInstruction] = @[]
+    for r in listing.rows:
+      cInsns.add LowLevelInstruction(name: r.text, offset: r.index)
+    counted vm.showGeneratedListing(cInsns, listing.anchors, listing.support,
+                                    "/s.nim", 2, "", listingKind = llkGeneratedC)
+    vm.setGeneratedCMapping("/cache/@ms.nim.c", listing.rawLineByRow, listing.bookkeepingByRow)
+    let r = MockRenderer()
+    let panel = renderLowLevelCodePanel[MockRenderer, MockNode](r, vm)
+    counted panel.hasClass("low-level-code--generated-source")
+    let rows = findAll(panel, "low-level-code-instruction")
+    counted rows.len == listing.rows.len
+    counted rows[3].hasClass("generated-source-row")
+    # Blank line in generated C renders empty string, never `<no instructions>`.
+    counted textOf(rows[3], "low-level-code-instruction-name") == ""
+    # Token spans highlight C keywords, Nim C runtime types, numbers, comments,
+    # and muted trace-bookkeeping calls while preserving exact textContent!
+    counted findAll(panel, "ll-tok-tcKeyword").len >= 1
+    counted findAll(panel, "ll-tok-tcKeywordType").len >= 2
+    counted findAll(panel, "ll-tok-tcType").len >= 1
+    counted findAll(panel, "ll-tok-tcNumber").len >= 1
+    counted findAll(panel, "ll-tok-tcComment").len >= 1
+    counted findAll(panel, "ll-tok-muted").len >= 1
+    var allTextsMatch = true
+    for i, row in rows:
+      if textOf(row, "low-level-code-instruction-name") != listing.rows[i].text:
+        allTextsMatch = false
+    counted allTextsMatch
+    # StopLocation.cLine = 5 (`\tnimln_(2);NI x = 42;`) highlights the primary
+    # executable formatted row (`  NI x = 42;`), not `  nimln_(2);`.
+    let execRow = vm.formattedRowForCLine(5)
+    counted listing.rows[execRow].text == "  NI x = 42;"
+    vm.markStopCLine(5)
+    let rowsAfterStop = findAll(panel, "low-level-code-instruction")
+    counted rowsAfterStop[execRow].hasClass("active-instruction")
+    counted rowsAfterStop[execRow].hasClass("execution-pointer")
+    counted not rowsAfterStop[execRow - 1].hasClass("active-instruction")
+
+    # Control: an empty instruction in disassembly still renders `<no instructions>`
+    # and highlights mnemonics, registers, immediates, and annotations.
+    vm.setInstructions(@[
+      LowLevelInstruction(name: "", offset: 0x1000),
+      LowLevelInstruction(name: "je", args: "0x401020(%rip), %rax", other: "# jump target", offset: 0x1004)])
+    counted not panel.hasClass("low-level-code--generated-source")
+    let asmRows = findAll(panel, "low-level-code-instruction")
+    counted asmRows.len == 2
+    counted textOf(asmRows[0], "low-level-code-instruction-name") == "<no instructions>"
+    counted textOf(asmRows[1], "low-level-code-instruction-name") == "je"
+    counted textOf(asmRows[1], "low-level-code-instruction-args") == "0x401020(%rip), %rax"
+    counted textOf(asmRows[1], "low-level-code-instruction-other") == "# jump target"
+    counted findAll(asmRows[1], "ll-tok-tcKeyword").len == 1
+    counted findAll(asmRows[1], "ll-tok-tcVariable").len == 2
+    counted findAll(asmRows[1], "ll-tok-tcNumber").len == 1
+    counted findAll(asmRows[1], "ll-tok-tcComment").len == 1
+
+    # Noir ACIR circuit opcode highlighting (`ASSERT`, witness `_0`, constants).
+    discard vm.showGeneratedListing(
+      @[LowLevelInstruction(name: "ASSERT", args: "_0 = -_1 + 1", other: "gate 0", offset: 0)],
+      @[], PositionalSupport, "src/main.nr", 1, "", listingKind = llkGeneratedOpcodes)
+    let cirRows = findAll(panel, "low-level-code-instruction")
+    counted findAll(cirRows[0], "ll-tok-tcKeyword").len >= 1
+
+  test "tab_titles_generated_c_editor_projection_and_hex_disassembly_addresses":
+    let vm = createLowLevelCodeVM(newStore())
+    defer: vm.dispose()
+
+    # Generated C: tab title matches generated C filename, editor text joins
+    # formatted rows 1-to-1, and active line maps cleanly to 1-based line.
+    let cText = "#define FX_0 \"/proj/src/framecodec.nim\"\n#line 2 FX_0\nN_LIB_PRIVATE void run(NI n) {\n\tnimln_(2);NI x = 42;\n}\n"
+    let listing = nimCListing(cText, "/proj/src/framecodec.nim")
+    var cInsns: seq[LowLevelInstruction] = @[]
+    for r in listing.rows:
+      cInsns.add LowLevelInstruction(name: r.text, offset: r.index + 1)
+    counted vm.showGeneratedListing(cInsns, listing.anchors, listing.support,
+                                    "/proj/src/framecodec.nim", 2, "",
+                                    listingKind = llkGeneratedC)
+    vm.setGeneratedCMapping("/proj/nimcache/@mframecodec.nim.c",
+                            listing.rawLineByRow, listing.bookkeepingByRow)
+    counted vm.lowLevelTabTitle() == "@mframecodec.nim.c"
+    counted vm.generatedCEditorText().splitLines().len == listing.rows.len
+    let execRow = vm.formattedRowForCLine(4)
+    vm.markStopCLine(4)
+    counted vm.generatedCActiveLine() == execRow + 1
+
+    # Disassembly: tab title names the module being listed and native addresses
+    # render in hex (`0x...`) matching `Originating address: 0x...`.
+    vm.setInstructions(@[
+      LowLevelInstruction(name: "movq", args: "$0x3c, -0x100(%rbp)",
+                          offset: 0x5f6ca0cf3666'i64,
+                          highLevelPath: "/proj/nimcache/@m..@ssrc@sframecodec.nim.c",
+                          highLevelLine: 42)])
+    vm.address.val = 0x5f6ca0cf3660'i64
+    vm.setActiveLine("/proj/src/framecodec.nim", 12)
+    counted vm.lowLevelTabTitle() == "framecodec (asm)"
+    let r = MockRenderer()
+    let panel = renderLowLevelCodePanel[MockRenderer, MockNode](r, vm)
+    let offsets = findAll(panel, "low-level-code-instruction-offset")
+    counted offsets.len == 1
+    counted offsets[0].textContent == "0x5f6ca0cf3666"
 
 suite "NS4 view suite self-check":
 

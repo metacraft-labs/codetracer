@@ -4,6 +4,14 @@ name: TUI tests
 # reached GitHub's 512,000-byte limit (ci/test/workflow-file-size-test.sh).
 on:
   workflow_call:
+    inputs:
+      exclude:
+        # A filtered dispatch (codetracer.yml's `jobs` input,
+        # ci/ci-job-select.sh): the shards NOT to run, as matrix excludes
+        # (`[{"shard": 1}, ...]`). Empty list: every shard.
+        type: string
+        required: false
+        default: "[]"
 
 permissions:
   contents: read
@@ -44,8 +52,16 @@ jobs:
     # CTF-P1b).
     strategy:
       fail-fast: false
+      # AT MOST 3 AT ONCE. The generic metacraft-labs Linux pool is about 17
+      # slots, shared with infra's PR and helper jobs (the `kvm` label). On
+      # 2026-12-01 two codetracer.yml proof dispatches held all 16 busy `kvm`
+      # runners and infra CI queued for hours behind them. The three big
+      # matrices (scenario-lanes, TUI, GPUI captures) are each capped at 3,
+      # so one dispatch takes about half the pool and the rest keeps moving.
+      max-parallel: 3
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        exclude: ${{ fromJSON(inputs.exclude) }}
     name: TUI tests (Tier 1 + Tier 2) (${{ matrix.shard }}/8)
     # WHY THIS JOB EXISTS. `just test-tui` and `just test-tui-real-terminal` are
     # the only routes to the `tui` and `tui-real-terminal` lanes of
@@ -333,7 +349,7 @@ jobs:
         # state, the failure's screen, the cast. How to read one:
         # .agents/codebase-insights.txt, "Scenario run recordings".
         if: ${{ failure() }}
-        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@61aa3edc428a77f15bd4fdb58c14f7cb5c7b469e
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@febe30fd571a600268e4710624ee51911d50e785
         with:
           build-dir: build
           name: scenario-runs-terminal-${{ matrix.shard }}

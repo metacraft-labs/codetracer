@@ -40,13 +40,19 @@ proc fixtureView(): JsonNode =
 
 proc recordedValues(view: JsonNode): int =
   ## The values the window records: every non-null entry of each step's
-  ## before and after maps (the `return` pseudo-expression included).
+  ## before and after maps, excluding `TypeKind.None` (`kind == 30`) sentinel
+  ## return placeholders which are suppressed rather than presented.
+  const NoneValueKind = 30
   for st in view["steps"]:
     for field in ["beforeValues", "afterValues"]:
       let map = st{field}
       if map.isNil or map.kind != JObject: continue
-      for _, value in map:
-        if value.kind != JNull: inc result
+      for name, value in map:
+        if value.kind == JNull: continue
+        if name == "return" and value.kind == JObject and
+           value{"kind"}.getInt(-1) == NoneValueKind:
+          continue
+        inc result
 
 suite "flow value presentations":
 

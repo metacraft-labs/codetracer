@@ -276,15 +276,18 @@ proc loadLocals(l: StopLoader; key: string) =
   store.locals.loadingState.val = lsLoading
   onComplete(store.backend.send("ct/load-locals", args),
     onSuccess = proc(resp: JsonNode) =
+      let isCurrent = loader.sentFor[spLocals] == key
       var answer =
         if responseSucceeded(resp): localsAnswerOf(responseBody(resp))
         else: LocalsAnswer()
       answer.requestedAt = requestedAt
       if not answer.ok:
-        store.locals.loadingState.val = lsError
+        if isCurrent:
+          store.locals.loadingState.val = lsError
         loader.settle(spLocals, key, plsFailed)
         return
-      store.locals.loadingState.val = lsIdle
+      if isCurrent:
+        store.locals.loadingState.val = lsIdle
       if not store.applyLocalsResponse(answer.rows, answer.requestedAt):
         loader.settle(spLocals, key, plsDropped)
         return
@@ -293,7 +296,8 @@ proc loadLocals(l: StopLoader; key: string) =
         loader.session.stateVM.updateOriginSummaries(answer.origins)
       loader.settle(spLocals, key, plsApplied),
     onError = proc(message: string) =
-      store.locals.loadingState.val = lsError
+      if loader.sentFor[spLocals] == key:
+        store.locals.loadingState.val = lsError
       loader.settle(spLocals, key, plsFailed))
 
 proc loadCallStackFallback(l: StopLoader; key: string) =
@@ -347,7 +351,7 @@ proc loadLowLevelCode(l: StopLoader; key: string) =
   let vm = l.session.lowLevelCodeVM
   let fn = l.session.store.asmFunction
   let loader = l
-  vm.clearInstructions()
+  vm.beginListingLoad()
   # Over the connection of the side that shows the pane: a mirror's own
   # (`MirrorLoadedPanes`), the session's backend everywhere else.
   onComplete(l.session.store.directBackend.send("ct/load-asm-function",
@@ -395,7 +399,11 @@ proc loadStop*(l: StopLoader; sameStopReport = false) =
     l.status[pane].val = plsInFlight
     if key.len == 0:
       # Nothing to load for this pane in this session (`spDiffFlow` outside a
-      # diff session).
+      # diff session). Clear any stale locals loading state so the UI never
+      # pins "Loading..." when no request will be sent.
+      if pane == spLocals and not l.session.isNil and not l.session.store.isNil and
+         l.session.store.locals.loadingState.val == lsLoading:
+        l.session.store.locals.loadingState.val = lsIdle
       continue
     case pane
     of spLocals: l.loadLocals(key)
@@ -403,6 +411,19 @@ proc loadStop*(l: StopLoader; sameStopReport = false) =
     of spCallStackFallback: l.loadCallStackFallback(key)
     of spDiffFlow: l.loadDiffFlow(key)
     of spLowLevelCode: l.loadLowLevelCode(key)
+
+proc paneSettled*(l: StopLoader; pane: StopPane): bool =
+  ## Whether `pane` holds its answer for the stop the store is at NOW: its load
+  ## was issued for this stop and answered (applied, dropped or failed), or
+  ## the stop has nothing to load for it, or the pane is closed. A capture
+  ## waits on this before reading a frame that draws the pane, since a flow
+  ## window can take seconds to arrive after the move.
+  if l.isNil or pane notin l.openPanes.val:
+    return true
+  let key = l.stopKey(pane)
+  if l.sentFor[pane] != key:
+    return false          # not yet issued for this stop
+  key.len == 0 or l.status[pane].val in {plsApplied, plsDropped, plsFailed}
 
 proc reload*(l: StopLoader; pane: StopPane) =
   ## Load `pane` for the current stop even if it was already loaded there —
@@ -424,6 +445,9 @@ proc setPaneOpen*(l: StopLoader; pane: StopPane; open: bool) =
   if not open:
     l.sentFor[pane] = ""
     l.status[pane].val = plsNone
+    if pane == spLocals and not l.session.isNil and not l.session.store.isNil and
+       l.session.store.locals.loadingState.val == lsLoading:
+      l.session.store.locals.loadingState.val = lsIdle
   l.openPanes.val = panes
 
 proc follow*(l: StopLoader) =

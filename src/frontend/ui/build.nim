@@ -1,5 +1,6 @@
 import ui_imports, ../[types, communication, event_helpers], build_location_parser, auto_hide, errors
 import session_viewmodels
+from ../platform_host import ctPlatform, ctAwaitSync
 from ../viewmodel/viewmodels/errors_vm import ErrorsVM
 
 # ---------------------------------------------------------------------------
@@ -535,9 +536,13 @@ proc revealStep(self: BuildComponent): BuildRevealStep =
                       (if errs.isNil: 0 else: errs.warningCount.val),
                       dateNowMs())
 
-proc readProjectText(path: cstring): JsObject {.importjs: """(function(p) {
-  try { return {ok: true, text: require('fs').readFileSync(p, 'utf8')}; }
-  catch (e) { return {ok: false, text: ''}; } })(#)""".}
+proc readProjectText(path: string): tuple[ok: bool, text: string] =
+  ## The project file's text through the platform's file facade: the
+  ## renderer asks its platform rather than Node's `fs`
+  ## (ci/test/renderer-host-reach-budget.sh), so a platform that cannot read
+  ## files answers "absent" instead of the bundle reaching for `require`.
+  let outcome = ctAwaitSync(ctPlatform().fs.readText(path))
+  if outcome.ok: (true, outcome.value) else: (false, "")
 
 proc projectFolder(): string =
   if data.isNil or data.startOptions.folder.isNil: ""
@@ -554,8 +559,8 @@ proc desktopBuildTasks*(): BuildTaskConfig =
     inferred = $data.trace.compileCommand
   if folder.len == 0:
     return loadBuildTasks("", false, inferred)
-  let read = readProjectText(cstring(folder & "/" & BuildTasksFile))
-  loadBuildTasks($read["text"].to(cstring), read["ok"].to(bool), inferred)
+  let read = readProjectText(folder & "/" & BuildTasksFile)
+  loadBuildTasks(read.text, read.ok, inferred)
 
 proc desktopBuildRunning(): bool =
   not buildVMInstance.isNil and buildVMInstance.running.val
@@ -594,6 +599,36 @@ proc startDesktopBuild*(command, dir, task, matcher: string): string =
   data.ipc.send cstring"CODETRACER::build-start",
     js{command: cstring(command), cwd: cstring(dir)}
   ""
+
+var pendingDesktopBuildAfterSave: tuple[commandLine, folder: string]
+var pendingDesktopBuildSaves: int
+
+proc queueDesktopBuildAfterSave*(commandLine, folder: string; count: int) =
+  ## Defer a desktop build until `count` async (untitled-file) saves complete.
+  ## Called by `desktop_edit_toolbar` when the build button is pressed while
+  ## one or more untitled editors are open (issue #837).
+  pendingDesktopBuildAfterSave = (commandLine, folder)
+  pendingDesktopBuildSaves = count
+
+proc clearPendingDesktopBuild*() =
+  ## Drop any pending build — called when a save fails or is cancelled.
+  pendingDesktopBuildAfterSave = ("", "")
+  pendingDesktopBuildSaves = 0
+
+proc checkPendingDesktopBuild*() =
+  ## Called from `ui_js.onSavedAs` / `ui_js.onSaveFileError` after each
+  ## async save so the build starts once all untitled-file saves complete.
+  if pendingDesktopBuildAfterSave.commandLine.len == 0:
+    return
+  if pendingDesktopBuildSaves > 1:
+    dec pendingDesktopBuildSaves
+    return
+  let p = pendingDesktopBuildAfterSave
+  pendingDesktopBuildAfterSave = ("", "")
+  pendingDesktopBuildSaves = 0
+  let why = startDesktopBuild(p.commandLine, p.folder, "", "")
+  if why.len > 0:
+    cwarn "toolbar build (after save): " & why
 
 proc stopDesktopBuild*(): string =
   ## ■ Stop / `:build: stop`: the main process stops the build it runs.

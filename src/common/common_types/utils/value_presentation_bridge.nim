@@ -205,3 +205,9 @@ func presentValueText*(value: Value; budget: Budget;
                        visualisers: seq[Visualiser] = @[]): string =
   ## The one-line rendering alone, for the surfaces that are a line.
   presentValue(value, budget, lang, visualisers).root.text
+
+func nimAstTreeReprOf*(value: Value): string =
+  ## Multi-line `treeRepr`-style representation when `value` is a serialized
+  ## Nim AST node (`NimNode`), or "" otherwise.
+  let pv = toPValue(value)
+  if isNimAstNode(pv): nimAstTreeRepr(pv) else: ""

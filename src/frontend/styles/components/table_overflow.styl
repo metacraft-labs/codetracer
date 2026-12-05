@@ -29,17 +29,20 @@
   content: "…"
   position: sticky
   right: 0
+  // Paint above `.call-text` (`z-index: 2` in `calltrace.styl`) so long
+  // callee names truncated before any arguments still show a clean ellipsis.
+  z-index: 3
   flex-shrink: 0
   margin-left: auto
   align-self: stretch
   display: flex
   align-items: center
-  padding-left: 0.125em
-  background-color: colors-ui-surface-base-panel
+  padding: 0 0.25em 0 1.25em
+  background: linear-gradient(to right, transparent 0%, colors-ui-surface-base-panel 50%, colors-ui-surface-base-panel 100%)
   color: colors-ui-text-primary-body
 
 .isonim-calltrace .event-selected .call-child-box[data-ct-cut]::after
-  background-color: colors-editor-surface-select
+  background: linear-gradient(to right, transparent 0%, colors-editor-surface-select 50%, colors-editor-surface-select 100%)
 
 // The Variables pane's value takes what the row has left, and is cut there:
 // every box from the row down to the value gives up its content width
@@ -116,7 +119,7 @@ td > .ct-table-detail-line,
   background-color: colors-ui-surface-base-canvas
   color: colors-ui-text-primary-body
   padding: 0.25em 0.5em
-  border-radius: 0.25em
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   box-shadow: 0 0.25em 0.5em rgba(0, 0, 0, 0.2)
   font-family: inherit
   white-space: pre

@@ -37,11 +37,13 @@ import ../backend/backend_service
 import ../collab/[reducer, runtime_role, session_core, types]
 import ../store/[replay_data_store, types as store_types]
 from ../store/stop_timeline import stopIdentityOf
-from ../store/locals_answer import variableFromValue, presentedValueText
+from ../store/locals_answer import variableFromValue, presentedValueText,
+  LocalsAnswer
 import ../viewport
 export viewport
 import origin_chain_types
 import state_pane_keys
+import ./nim_display
 
 export state_pane_keys
 import value_changes
@@ -848,12 +850,16 @@ proc upsertOriginSummary*(vm: StateVM; name: string; summary: OriginSummary) =
 proc originSummaryFor*(vm: StateVM; name: string): Option[OriginSummary] =
   ## Look up the per-row origin summary for ``name``. Returns
   ## ``none`` when no summary has arrived yet — the State-Pane row
-  ## renderer skips the badge in that case.
+  ## renderer skips the badge in that case. Also checks Nim-demangled keys
+  ## so demangled runtime rows (e.g. ``peakDelta`` for ``peakDelta_1``) still
+  ## find their origin summary.
   let t = vm.originSummaries.val
   if t.hasKey(name):
-    some(t[name])
-  else:
-    none(OriginSummary)
+    return some(t[name])
+  for k, v in t:
+    if demangleNimVarName(k) == name:
+      return some(v)
+  none(OriginSummary)
 
 proc updateOriginMetadataMode*(vm: StateVM; modeLabel: string) =
   ## M21 — update the origin-metadata mode indicator the State Pane
@@ -931,10 +937,56 @@ proc createStateVM*(store: ReplayDataStore;
     # because a watch is never dropped for not evaluating. With "Hide watches
     # from other processes" on, a watch added in another recording is left out.
     let currentVariables = createMemo[seq[store_types.Variable]] proc(): seq[store_types.Variable] =
-      result = store.locals.locals.val
+      let locFile = store.debugger.val.location.file
+      let rawLocals = store.locals.locals.val
+      var hasNimMarker = false
+      if locFile.len == 0:
+        for row in rawLocals:
+          if row.name in ["nimErr_", "FR_", "nimErrorFlag"] or
+             row.name.startsWith("oldNimErrFin") or
+             row.name.startsWith("colontmpD_") or
+             isUnmistakableNimCType(row.typeName):
+            hasNimMarker = true
+            break
+      let isNimFocused =
+        (store.localsLanguage() == "nim" or isNimSourcePath(locFile) or hasNimMarker) and
+        not isGeneratedCPath(locFile)
+
+      # Native replay backends (ct-native-replay) prepend resolved watch
+      # expressions to `locals` without setting `isWatch = true`. Split any
+      # leading exact-matching watch rows out so they render cleanly as watch
+      # rows instead of duplicating as locals + bogus "not available" errors.
+      var answered = store.locals.watches.val
+      var localStartIdx = 0
+      if answered.len == 0 and watchExpressions.val.len > 0:
+        var leadingWatches: seq[store_types.Variable] = @[]
+        for expr in watchExpressions.val:
+          if localStartIdx < rawLocals.len and rawLocals[localStartIdx].name == expr:
+            var w = rawLocals[localStartIdx]
+            w.isWatch = true
+            leadingWatches.add w
+            inc localStartIdx
+          else:
+            break
+        if leadingWatches.len > 0:
+          answered = leadingWatches
+
+      result = @[]
+      for idx in localStartIdx ..< rawLocals.len:
+        let row = rawLocals[idx]
+        if isNimFocused:
+          if isNimCompilerTemp(row.name):
+            continue
+          result.add normalizeNimVariable(row)
+        else:
+          result.add row
       for g in store.locals.globals.val:
-        result.add g
-      let answered = store.locals.watches.val
+        if isNimFocused:
+          if isNimCompilerTemp(g.name):
+            continue
+          result.add normalizeNimVariable(g)
+        else:
+          result.add g
       let hide = hideOtherProcessWatches.val
       let origins = watchOrigins.val
       let loading = store.locals.loadingState.val == lsLoading
@@ -948,7 +1000,8 @@ proc createStateVM*(store: ReplayDataStore;
           if row.name == expression:
             # A row is a watch because the user typed it, whatever flag the
             # answer carried.
-            var watchRow = row
+            var watchRow = if isNimFocused: normalizeNimVariable(row) else: row
+            watchRow.name = expression
             watchRow.isWatch = true
             result.add watchRow
             found = true
@@ -1101,9 +1154,13 @@ proc createStateVM*(store: ReplayDataStore;
       # Untracked: the request reads the position (its tick, its file's
       # language, the stop it is sent at), and those reads must not subscribe
       # this effect to the whole `DebuggerState` again.
+      # The store decodes and applies the answer; the rows' origin summaries
+      # (the origin badges) are this ViewModel's, so they are taken here.
       untrack(proc() =
         store.requestLocals(store.debugger.val.rrTicks,
-                            watchExpressions = watches))
+                            watchExpressions = watches,
+                            onApplied = proc(answer: LocalsAnswer) =
+                              vm.updateOriginSummaries(answer.origins)))
 
     # A VALUE HISTORY IS ABOUT THE STOP IT WAS ASKED AT: the engine answers
     # with the history of the variable in the CALL the debugger is in. A

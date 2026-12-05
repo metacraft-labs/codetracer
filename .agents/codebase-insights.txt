@@ -1282,7 +1282,7 @@ The two callers are deliberate and asymmetric:
 * `src/ct/codetracer.nim` intercepts `ct review collect|inspect` **before**
   confutils parses argv, because those verbs carry flags that are not ct's
   (`--repo`, `--diff-file`, `--preset`) and confutils rejects any unknown
-  dash-prefixed token. Same technique as `ct-complete` and `ct record --`.
+  dash-prefixed token. Same technique as `ct shell-session` and `ct record --`.
 * `src/ct/launch/launch.nim` handles `ct review <PATH>` as an ordinary
   `StartupCommand.review`, so it keeps ct's global options (`--inspect`,
   `--remote-debugging-port`) that Playwright injects.
@@ -8894,3 +8894,47 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - Browser build's wrap runs in a real tab in ci/test/word-wrap-in-browser.sh
   (`just test-word-wrap-in-browser`); the /noir page's editor is Monaco, so
   "wraps" is read from `getTopForLineNumber` deltas, not the option alone.
+- The shared editor's DOM is written through any IsoNim renderer by `view_vocabulary/editor_frame_view` (2026-11-25): `buildEditorSkeleton` (Monaco's layers, minus the text area, the find widget and the listeners), `renderEditorFrame` (the FIRST write of a frame: layer geometry, `.view-line` + span per token, gutter rows, glyph cells, overlay rows; returns the line/span/overlay-row nodes the measure phase and the second write need) and the second write's pieces (`renderOverlayRect`, `renderEditorCarets`, `placeEditorZone`). Non-obvious: (1) the desktop's line numbers are MARKUP (`lineNumbers` answers `monaco_appearance.editorGutterLineMarkup`) and renderers have no innerHTML, so the module parses it (`parseMarkup`) into the tree innerHTML builds — attribute values verbatim (the gutter's class keeps a trailing space, `data-line=7` is bare); (2) it also holds the rules `ui/shared_editor` still has its own copies of (`defaultLineHeight`, `massagedFontFamily`, the stylesheet as `editorFrameStylesheet`, the lexer choice as `editorLexerFor`, the gutter width as `gutterWidthPx`) until the shared editor draws through it; (3) a native story host has no stylesheet the editor installed: `zgui/story_host` adds `editorFrameStylesheet()` to the page's CSS, and the editor story draws twice (`story_mount.panelStoryRelayout`: once unmeasured, once for its host's laid-out box and the measured width of 100 `x`).
+- A generic view (`viewmodel/views/*`) that only `MockRenderer` and `WebRenderer` ever instantiated may not compile for a native renderer (zgui) even though it is "generic": in the C build only `mock_dom`'s overload of `setAttribute`, `appendChild`, `firstElementChild`, ... is visible where the view is defined, so the call binds closed to `MockRenderer`. Add a `mixin` line for the renderer ops in every generic proc a native renderer reaches (the menu shell's rebuild helpers, the session tabs, the edit-mode toolbar, `reactiveDisabled`). `nim check` then reports cascaded "expression '...' has no type (or is ambiguous)" errors in views that compile fine on their own (the Event Log, the palette); fix the first "type mismatch ... Expected one of [1] proc ...(r: MockRenderer ...)" and they go. Host-specific needs go through `when compiles(...)` hooks the host answers (`drawsInlineSvg`, `bindNativePressMenu`), as `zgui/zgui_view_support.nim` does.
+- Config/preference writes (2026-12-01): every file a user may manage — the
+  config dir (`.config.yaml`, `keybindings.json`, desktop layouts, settings
+  keys, `remote.config`, `license.dat`) and the native state root (tui/gpui
+  layouts, `word-wrap`, `keymap`, column widths, …) — is written ONLY by
+  `src/common/config_file_write.nim` (C and Node). It resolves the symlink
+  chain (relative targets against the link's REAL dir) and rewrites the final
+  inode in place behind a journal `.<name>.ct-journal` beside the
+  destination, so Stow links, hardlinks, mode and owner survive; never
+  `moveFile`/`renameSync` over such a file. `native_state.writeStaged` now
+  delegates to it. Removing a LINKED file empties it instead of unlinking,
+  and the layout loaders read an empty linked file as "no document" (an
+  empty PLAIN tui/gpui layout is still `EmptyDocument`). Pass the read's
+  `stamp` to `writeConfigFile` to get `cwoConflict` on a concurrent hand
+  edit (content compare, not mtime). `ci/test/config-write-boundary.sh`
+  (in `ci/lint/nim.sh`) fails a raw write in any product file naming a
+  config/state location unless it is in `ci/test/config-write-boundary.allow`.
+  Spec: codetracer-pm spec/Configuration/CodeTracer-Configuration.md §4.
+- Agent digest tools (2026-12-01): `get_recording_digest` / `get_failure_path` are FIXED Python programs over `python-api/codetracer/{digest,failure_path}.py`, run through `handle_exec_script` (same confinement and daemon session); `agent_digest_tools.rs` validates arguments and embeds them as one JSON string literal. `trace mcp --tools a,b` filters both `tools/list` and `tools/call` (benchmark arms). Non-obvious facts learned on real recordings: (1) `ct/py-events` rows carry `kind` (the `EventLogKind` ordinal), `directLocationRRTicks` and `highLevelPath`/`highLevelLine` — the Python API used to read `type`/`ticks`/`location` and got nothing; (2) a Python recording keeps NO traceback or error event for an uncaught exception — only `Raw` return values carrying the message on every call it unwound (`digest.raising_call` finds the deepest); (3) `step_over` onto a DB recording's last source step moves there AND raises StopIteration — read `trace.ticks` after the stop; (4) on DB traces `ticks` is the step index, and `goto_ticks` refuses non-source steps; (5) a Python `.ct` has no source copy, so source reads need `trace mcp --allow-host-source-reads`; (6) value origin does not descend into a callee's return (`x = f(...)` ends "computational"): Failure Path does it itself (`_descend_into_returns`).
+
+## Editing core speed and the benchmark suite (2026-12-01)
+- `just bench-editor-core` (native; `-js`, `-wasm` for the desktop's JavaScript build and wasm32) runs `src/frontend/viewmodel/benchmarks/editor_core_bench.nim`: per-operation CPU-time medians over interleaved rounds, grouped by document (one `EditingDocument` alive at a time: a 1,000,000-line document's derived state is ~7 GB), `--check` against each scenario's ceiling. `--sizes=100k,1M` adds the 1M document. CI gates native in viewmodel-tests.yml. A scenario over budget because of a known defect carries the defect in `Budgets` and a ceiling ~2x its current cost.
+- The core keeps ONE derived-document cache (`operations.lastDerived`): a key in a second document derives it from the first (incremental splice of the whole difference), so alternating two documents costs a re-derivation per switch. `open` scenarios must use a different text per sample or they measure a few-ms splice.
+- `WrapCache` holds lines in chunks of 256 (`ChunkLines`), each line by reference, with prefix sums per chunk and over the chunks: a splice rebuilds the touched chunk and one entry per chunk. Natively the old by-value seqs were deep-copied on every keystroke (650 MB per key at 1M lines, memory growing ~3 GB per key). The JS backend already shared them via `slice`/`concat`.
+- Stock Nim 2.2.4's JS backend compiles `s.add t` to `s.push.apply(s, t)`, which throws RangeError above ~100,000 bytes. The editor core appends inserts through `change_set.appendText`; the desktop shared editor crashed on a key after switching between two files differing by >100 kB before that.
+- `editing_core.applyKey` hands a product (namespaced) operation resolved through the document's own keymap back in `KeyApplication.productOperation` (outcome `eoIgnored`) instead of executing it: the vocabulary raised `OperationError` on `editor.scroll-line-up` etc. The router-first front ends (desktop, TUI) never reached that path; GPUI's Edit window did.
+- Canonical key names for `applyKey` spell letters lower case (`Ctrl+a`, `Shift+Alt+i`); `Ctrl+A` resolves to nothing.
+- Front-end layering gate (2026-12-01): `ci/test/front-end-layering.sh` classifies every module under src/frontend and src/common into core-editor (`viewmodel/editor/`), core-layout (seven named `headless_app/` modules — the rest of `headless_app/` is ViewModel), vm, host (only the modules that do live I/O: `viewmodel/host/`, concrete backends, plugin I/O, sync/collab transports, `headless_session`), view, or other, and checks every import EDGE (cores: std + `regex` + own core only; vm: no view, no host, no osproc/net/httpclient/dom; `std/jsffi` is allowed because dual-target data types use it). Non-obvious: `viewmodel/platform/` is the capability INTERFACES and counts as vm; `codetracer_embed` (the SDK facade the headless app must import) is vm and `codetracer_ui_components` is view; a shared (`other`) module's view import is a finding only if a core/vm/host reaches it through a chain of shared modules (desktop-only top-level modules like `utils.nim` import `kdom` freely). `front-end-layering.allow` is a two-way ratchet: a fixed violation must delete its line. A full run took 146 s at load ~190 with 12 workers (one `nim_imports` awk per file; `classify`/`resolve` return through REPLY/RESOLVED instead of subshells, which made it ~9x faster); synthetic trees take seconds.
+- 2026-11-30 (Markdown fences, TOML without tree-sitter): `monarch.nim` now
+  honours Monaco's `nextEmbedded`: `tokenizeLine` stops at the rule and
+  reports it (`EmbedSignal`), `leavingEmbeddedOffset` finds the `@pop` rule
+  (searched anywhere in the line, as Monaco's
+  `_findLeavingNestedLanguageOffset`), and `lexical.monarchLineTokens` drives
+  the embedded tokenizer with its context appended to the outer one
+  (`<outer>\x1e<name>\x1d<inner>`). A fence naming a language the terminal has
+  no tokenizer for gets ONE default token, as Monaco's
+  `nestedLanguageTokenize` emits when the language has no tokenization
+  support — not Markdown's `variable.source`. GPUI/zgui pick their line
+  tokenizer with `lexical.lineLexerForPath`, which gives TOML
+  `tomlLineTokens` (a native tokenizer; Monaco has none);
+  `test_toml_line_tokenizer.nim` holds it to the tree-sitter walk's class on
+  every character.
+- In-document find (2026-12-03): the native front ends run `find.*` and the find field's `input.*` through `viewmodel/viewmodels/find_dispatch.nim` (`runFind`, `runFindField`, `typeFind`, `syncFindLayer`), which answers a `FindOutcome` (reveal line, origin to restore, find-layer push/pop, browsing start/end, message); GPUI only scrolls, focuses and draws it. Under Vim, the browsing `n` after a committed search resolves to the editor's `move-search-next`, not `find.next`. No front end calls `FindVM.continueScan` per frame yet (GPUI and the TUI rely on the keystroke's own scan budget); `findScanFrame` is that per-frame call.

@@ -29,18 +29,12 @@ import nim_agents/agent_harbor/initiatives
 import nim_agents_isonim_viewmodels/agent_harbor/[records, recording_switcher]
 import ../viewmodel/store/types
 import ../../ct_test/contracts as ct_test_contracts
+import ./layout_moments
 
-export recording_switcher
+export recording_switcher, layout_moments
 
 const
   ProjectRepository* = "noir-space-ship"
-  LayoutScenarios* = [
-    "debug-failing-test", "review-agent-change", "needs-input",
-    "harbor-arrangement", "remote-test-runs", "initiatives-popup",
-    "control-center", "agent-delivers-review", "session-sidebar",
-    "top-bar-one-row", "top-bar-rows", "omnibox-routing", "inbox-next",
-    "remote-test-triage"]
-    ## Every moment a layout story names (its fixture).
 
   ShieldInitiative* = "shield-hardening"
   FixturesInitiative* = "asteroid-fixtures"
@@ -466,7 +460,7 @@ proc projectConversation*(moment: string): AgentConversation =
   case moment
   of "needs-input":
     AgentConversation(sessionId: DrainedTestSession, branch: "test/drained-field",
-      model: "Codex GPT5", messages: @[
+      model: "Codex 6.2", messages: @[
         userTurn("u1", "Add a test with an asteroid field heavy enough to drain the " &
           "shield, so the clamp has something to fail on.", 0.0),
         agentTurn("a1", "Wrote `drained_field_fails` with masses [2000, 3000, 6000, " &

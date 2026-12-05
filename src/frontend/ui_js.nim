@@ -41,8 +41,8 @@ import
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
   index/[layout_config_repair, editor_working_set],
-  ui/[test_results, constraints, generated_code, point_list, editor_points,
-      verification],
+  ui/[test_results, constraints, generated_code, low_level_code_host,
+      editor_chrome, point_list, editor_points, verification],
   # Extensibility-Model.md §11: the installed plugins' panes, palette
   # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
   ui/[plugin_panes, plugin_hooks],
@@ -110,6 +110,7 @@ import
   .. / common / ct_event
 # Find in Files' toggles: the operations the pane's field keys run.
 from viewmodel/viewmodels/search_results_vm import SearchOptionOperations
+from viewmodel/viewmodels/flow_vm import clearFlowWindow
 # PLAT-70 Part B: the table panes' palette entries.
 from viewmodel/viewmodels/omnibar_sources import ShowDetailLabel,
   WidenColumnLabel, NarrowColumnLabel, ScrollLeftLabel, ScrollRightLabel,
@@ -317,7 +318,7 @@ from ui/key_router import userBindsKey   # a key a user row binds is the user's,
 from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
-from viewmodel/sdk/stop_loader import claimLocalsLoading
+from viewmodel/sdk/stop_loader import claimLocalsLoading, paneSettled, spLocals, spFlow
 import viewmodel/sync/[mirror_session, socket_transport]
 from viewmodel/platform/deployment_descriptor import SessionPlacement,
   spServer, decodePlacement, DescriptorError
@@ -1047,6 +1048,7 @@ proc setEditorsEditable*(data: Data, editable: bool) =
     editor.monacoEditor.monacoEditorSetEditable(
       not reallyEditable, minimapEnabled)
     editor.updateLineNumbersOnly()
+    editor.syncDebugOverlaysForEditState()
 
 const editModeAuxiliaryContents = [
   Content.State,
@@ -1102,6 +1104,60 @@ proc closeAuxiliaryPanels(data: Data) =
       except:
         cwarn fmt"edit-mode: failed to close {$content} layout tab {id}: {getCurrentExceptionMsg()}"
       component.layoutItem = nil
+
+  # Rebalance the top-level row after hiding debugger auxiliary panels:
+  # when Agent Activity survives in the right-hand column that previously held
+  # State / CallTrace / EventLog (~40-55% of viewport), narrow that column to
+  # ~22% (~25% of the non-Files area) and give the freed width to the Editor
+  # column (~75% of the center+right area). Debug mode's original proportions
+  # are restored verbatim by `reopenAuxiliaryPanels` from
+  # `layoutBeforeAuxiliaryClose`.
+  if not data.ui.layout.isNil and not data.ui.layout.groundItem.isNil and
+     data.ui.layout.groundItem.contentItems.len > 0:
+    let topRow = data.ui.layout.groundItem.contentItems[0]
+    let agentContentId = ord(Content.AgentActivity)
+    let editorContentId = ord(Content.EditorView)
+    {.emit: """
+    try {
+      var row_ = `topRow`;
+      var kids_ = row_ && row_.contentItems;
+      if (kids_ && kids_.length >= 2) {
+        var containsContent = function(item, target) {
+          if (!item) return false;
+          var cfg = item.config || item;
+          var st = cfg.componentState || (item.container && (item.container.state || item.container.initialState)) || (item.component && item.component.state);
+          if (st && Number(st.content) === target) return true;
+          var ch = item.contentItems;
+          if (Array.isArray(ch)) {
+            for (var i = 0; i < ch.length; i++) {
+              if (containsContent(ch[i], target)) return true;
+            }
+          }
+          return false;
+        };
+        var agentIdx = -1;
+        var editorIdx = -1;
+        for (var k = 0; k < kids_.length; k++) {
+          if (editorIdx < 0 && containsContent(kids_[k], `editorContentId`)) editorIdx = k;
+          if (agentIdx < 0 && containsContent(kids_[k], `agentContentId`)) agentIdx = k;
+        }
+        if (agentIdx >= 0 && editorIdx >= 0 && agentIdx !== editorIdx) {
+          var agentSize = Number(kids_[agentIdx].size) || 0;
+          var editorSize = Number(kids_[editorIdx].size) || 0;
+          var pairTotal = agentSize + editorSize;
+          if (pairTotal > 0 && agentSize > pairTotal * 0.27) {
+            var targetAgent = Math.min(22, Math.round(pairTotal * 0.25));
+            var delta = agentSize - targetAgent;
+            if (delta > 0) {
+              kids_[agentIdx].size = targetAgent;
+              kids_[editorIdx].size = editorSize + delta;
+              if (typeof row_.updateSize === 'function') row_.updateSize(false);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    """.}
 
 proc restoreSavedLayout(data: Data, saved: GoldenLayoutResolvedConfig,
                         what: string): bool {.discardable.} =
@@ -1364,12 +1420,15 @@ proc finishReadOnlyTransition(data: Data, readOnly: bool, changed: bool;
     modeIsEdit = data.ui.mode == EditMode)
   data.applyReadOnlyToEditors(readOnly, plan)
 
-proc setEditorsReadOnlyState(data: Data, readOnly: bool) =
+proc setEditorsReadOnlyState(data: Data, readOnly: bool;
+                             rearrangePanels: bool = true) =
   ## Keep Monaco editor options and context keys aligned with the requested
   ## read-only flag, for callers that are NOT rearranging the layout between
-  ## the two halves.
+  ## the two halves. Pass `rearrangePanels = false` when toggling editability
+  ## without touching workspace panels (`Ctrl+E`).
   let changed = data.beginReadOnlyTransition(readOnly)
-  data.finishReadOnlyTransition(readOnly, changed)
+  data.finishReadOnlyTransition(readOnly, changed,
+                                rearrangePanels = rearrangePanels)
 
 proc reportLayoutDegraded(data: Data; sentence: string) =
   ## SAY IT ON THE SURFACE THE USER IS LOOKING AT, not only in the console.
@@ -1642,6 +1701,8 @@ proc switchToEdit*(data: Data) =
             " raised a Defect and was skipped"
   data.finishReadOnlyTransition(false, readOnlyChanged,
                                 rearrangePanels = not switched)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -1691,6 +1752,8 @@ proc switchToDebug*(data: Data) =
 
   data.finishReadOnlyTransition(true, readOnlyChanged,
                                 rearrangePanels = not switched)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -1730,7 +1793,9 @@ proc toggleReadOnly*(data: Data) =
   ## in `types.nim` ("not the same: we might want DebugMode layout with
   ## readonly off"). This makes the code agree with the type.
   let goingReadOnly = not data.ui.readOnly
-  data.setEditorsReadOnlyState(goingReadOnly)
+  data.setEditorsReadOnlyState(goingReadOnly, rearrangePanels = false)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -2267,7 +2332,10 @@ proc tryInitLayout*(data: Data) =
         except:
           cerror "ui_js: could not report the layout failure: " &
             getCurrentExceptionMsg()
-    redrawAll()
+    if not data.backgroundPreparingSession:
+      redrawAll()
+    else:
+      panel_host.refreshPanelSessions()
 
     # DeepReview-GUI.md §7, "Transition into a Review", step 2: "The first
     # modified file opens in the editor with unified diff view."
@@ -2380,20 +2448,40 @@ proc onInit*(
       startOptions=StartOptions,
       bypass=bool,
       helpers=Helpers)) =
+  if data.backgroundPreparingSession:
+    # Background same-workspace sub-tab init: keep the workspace's cloned
+    # layout geometry if already saved, build this session's components, and
+    # leave global window chrome/theme/shortcuts completely undisturbed.
+    data.startOptions = response.startOptions
+    data.startOptions.welcomeScreen = false
+    data.startOptions.loading = false
+    data.homedir = response.home
+    data.config = response.config
+    if not data.activeSession.savedLayoutConfig.isNil:
+      data.ui.resolvedConfig = data.activeSession.savedLayoutConfig
+    else:
+      data.ui.editorAreaPercent =
+        max(0, unclaimedTopLevelPercent(response.layout))
+      data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
+    data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
+    data.services.flow.enabledFlow = response.config.flow.enabled
+    renderer.helpers = response.helpers
+    data.createUIComponents()
+    return
+
   data.startOptions = response.startOptions
   data.homedir = response.home
   data.config = response.config
   bootstrapCollabJoinFromLocation()
+  let preserveLiveLayout =
+    response.bypass and not data.ui.layout.isNil and
+    data.lastRestartKind in {RestartSubsystem, RestartRerecord}
   if response.bypass:
-    # if subsystem: DON'T reset the layout:
-    #   keep it, and expect that the event log/other global panels
-    #   are ok with the same info, as we use the same trace
-    #   and more local panels like state/calltrace would be updated
-    #   from the next complete move after resstart: probably entrypoint
-    #
-    #   the goal is for the interface to not change drastically and for this restart
-    #   to be not very visible/jarring
-    if data.lastRestartKind != RestartSubsystem:
+    # Keep the live GoldenLayout & open editors intact across subsystem
+    # restarts and Ctrl+R re-recordings so the center editor never unmounts or
+    # flashes missing while the new trace loads (nor drops editModeHiddenPanels
+    # / layoutBeforeAuxiliaryClose or resets the status bar to blank).
+    if not preserveLiveLayout:
       renderer.resetLayoutState(data)
 
   # THE EDITOR'S DECLARED SHARE, read before GoldenLayout renormalises the
@@ -2403,9 +2491,10 @@ proc onInit*(
   # 1920 px where the debug-mode default declares 20 / 25 / 55 — the shares
   # the terminal and the native window open with. A saved layout that already
   # fills its row reads 0 and is left alone.
-  data.ui.editorAreaPercent =
-    max(0, unclaimedTopLevelPercent(response.layout))
-  data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
+  if not preserveLiveLayout:
+    data.ui.editorAreaPercent =
+      max(0, unclaimedTopLevelPercent(response.layout))
+    data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
   data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
   data.services.flow.enabledFlow = response.config.flow.enabled
 
@@ -2415,14 +2504,18 @@ proc onInit*(
 
   # SILENT_LOG = not data.config.debug
 
-  data.createUIComponents()
+  if not preserveLiveLayout:
+    data.createUIComponents()
 
   loadTheme(data.config.theme)
 
   configureShortcuts()
 
   if not response.bypass:
-    redrawAll()
+    if not data.backgroundPreparingSession:
+      redrawAll()
+    else:
+      panel_host.refreshPanelSessions()
 
 import
   communication, middleware, dap
@@ -2535,6 +2628,95 @@ proc configureWindowMiddleware() =
         if not ocvm.isNil:
           ocvm.noteChainRequestSent($requestId),
       onAnswered = proc(requestId: cstring) = discard)
+
+proc findSessionIndex(data: Data; target: ReplaySession): int =
+  if data.isNil or target.isNil:
+    return -1
+  for i, s in data.sessions:
+    if s == target:
+      return i
+  -1
+
+proc calmSubTabPanelsReady(session: ReplaySession): bool =
+  ## True once the background-prepared trace sub-tab has its initial stop
+  ## and initial debugger panel data (locals, flow, calltrace) ready to swap
+  ## in cleanly without empty-panel flicker.
+  let vms = viewModelsOf(session)
+  if vms.isNil or vms.vm.isNil:
+    return true
+  if not vms.vm.calltraceVM.isNil and vms.vm.calltraceVM.isLoading.val:
+    return false
+  if not vms.debuggerSession.isNil and not vms.debuggerSession.stops.isNil:
+    if not vms.debuggerSession.stops.paneSettled(spLocals):
+      return false
+    if not vms.debuggerSession.stops.paneSettled(spFlow):
+      return false
+  true
+
+proc activateCalmSubTab(target: ReplaySession) =
+  ## Atomically promote a finished same-workspace trace sub-tab from
+  ## `loading` to `ready` and swap it in cleanly if the user is still in
+  ## that workspace tab.
+  if target.isNil or not target.calmSubTabLoad:
+    return
+  let idx = findSessionIndex(data, target)
+  if idx < 0:
+    target.calmSubTabLoad = false
+    return
+  target.subTabState = cstring"ready"
+  target.subTabError = cstring""
+  target.calmSubTabLoad = false
+  target.calmSubTabReadyScheduled = false
+  promoteBackgroundSessionContainer(idx)
+
+  # Only auto-switch when the user is still viewing the same workspace tab
+  # (either its root or another sibling sub-tab). If they navigated to a
+  # completely different workspace tab, leave them undisturbed — the sub-tab
+  # pill cleanly flips to `ready` so they can click it anytime.
+  let cur = data.activeSession
+  let curRootId =
+    if cur.isNil: -1
+    elif cur.parentSessionId >= 0: cur.parentSessionId
+    else: int(cur.id)
+  let sameWorkspace = (target.parentSessionId < 0) or (curRootId == target.parentSessionId)
+
+  if sameWorkspace:
+    switchSession(data, idx)
+    if not target.trace.isNil:
+      CURRENT_LANG = target.trace.lang
+      dom.document.title = cstring(
+        sessionDocumentTitle($baseName(target.trace.program), displayedProductName()))
+      data.refreshCommandPaletteMenuIndex()
+      if not data.ui.menu.isNil:
+        data.ui.menu.requestMenuRender()
+    if not target.pendingCalmMoveState.isNil:
+      let pendingMove = target.pendingCalmMoveState
+      target.pendingCalmMoveState = nil
+      if not target.services.isNil and not target.services.editor.isNil and
+         not target.services.editor.onCompleteMove.isNil:
+        discard target.services.editor.onCompleteMove(target.services.editor, pendingMove)
+    if not target.viewsApi.isNil:
+      target.viewsApi.emit(InternalLastCompleteMove, EmptyArg())
+  else:
+    requestSessionTabsRender(data)
+
+proc scheduleCalmSubTabActivation(target: ReplaySession) =
+  ## Wait briefly after the first `CtCompleteMove` for initial debugger panel
+  ## loads (Call Trace, Variables, Flow) to settle, bounded so a trace with
+  ## sparse data never stalls in loading state.
+  if target.isNil or not target.calmSubTabLoad or target.calmSubTabReadyScheduled:
+    return
+  target.calmSubTabReadyScheduled = true
+  var attempts = 0
+  proc checkReady() =
+    if not target.calmSubTabLoad or findSessionIndex(data, target) < 0:
+      return
+    inc attempts
+    if calmSubTabPanelsReady(target) or attempts >= 30:
+      activateCalmSubTab(target)
+    else:
+      discard windowSetTimeout(checkReady, 40)
+  discard windowSetTimeout(checkReady, 40)
 
 proc bindWindowToSession(session: ReplaySession) =
   ## Point every window-level pane bridge at `session`'s ViewModels:
@@ -3056,6 +3238,9 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   # that lets it tell which request each answer is for.
   state.wireLocalsAnswers(viewsApi, store)
 
+  session.onCalmSubTabMove = proc(target: ReplaySession) =
+    scheduleCalmSubTabActivation(target)
+
   viewsApi.subscribe(CtCompleteMove,
     proc(kind: CtEventKind, response: MoveState, sub: Subscriber) =
       cdebug ("[PIPELINE] viewsApi.CtCompleteMove: session=" &
@@ -3101,6 +3286,9 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
           # execution line from (`ReplayDataStore.stop`).
           store.applyStopLocation(parseJsonFromJsObject(rawResponse))
 
+      if session.calmSubTabLoad:
+        scheduleCalmSubTabActivation(session)
+
       # The status bar of THIS session's tab; it draws only while its tab
       # is shown (`ui/status.nim`).
       let status =
@@ -3111,7 +3299,8 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
         status.location = response.location
         status.state.stableBusy = false
         inc status.completeMoveId
-        status.redraw()
+        if not session.calmSubTabLoad:
+          status.redraw()
       else:
         # Stays at ERROR.  The "it just arrived early"
         # reading of this branch does not survive checking: the only
@@ -3142,7 +3331,7 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   # session loads into the tab the user is on — takes them now. Its panes
   # that GoldenLayout built before its ViewModels existed are rendered over
   # them either way (`refreshPanelSessions`, inside `setPanelSession`).
-  if session == data.activeSession:
+  if session == data.activeSession and not data.backgroundPreparingSession:
     bindWindowToSession(session)
     if pendingCollabJoinBootstrapRaw.len > 0:
       discard activateCollabJoinBootstrap(pendingCollabJoinBootstrapRaw)
@@ -3345,7 +3534,13 @@ proc flushPendingDapSessionSelections() =
 
 proc onDapReplaySelected(sender: js; response: JsObject) =
   data.activeSession.liveDebugSession = false
-  if dapSessionSelectionReady:
+  if data.activeSession.calmSubTabLoad and viewModelsOf(data.activeSession).isNil:
+    # Calm background sub-tab: record the replay id now and defer DapLaunch
+    # until `onTraceLoaded` finishes building this sub-tab's layout and
+    # SessionViewModels so the initial stop cannot race ahead of listeners.
+    data.activeSession.assignReplay(response["replayId"].to(int))
+    data.activeSession.pendingCalmReplaySelection = response
+  elif dapSessionSelectionReady:
     handleDapReplaySelected(response, shouldInitializeForDapSelection())
   else:
     # The tab takes its replay NOW, though the launch waits for its first
@@ -3381,6 +3576,17 @@ proc attachLoadedTrace(session: ReplaySession; folder: string) =
     return
   debuggerSession.attach(localFolderTrace(folder))
 
+proc ctFlowSettled*(): bool {.exportc.} =
+  ## Whether the active session's flow window is the CURRENT stop's: its load
+  ## was issued for this stop and answered (`StopLoader.paneSettled`). A
+  ## capture waits on it before taking a frame that draws the inline flow,
+  ## which can arrive seconds after the move. A tab with no debugger session
+  ## of its own (a mirror, edit mode) has nothing to wait for.
+  let vms = viewModelsOf(data.activeSession)
+  if vms.isNil or vms.debuggerSession.isNil or vms.debuggerSession.stops.isNil:
+    return true
+  vms.debuggerSession.stops.paneSettled(spFlow)
+
 proc onTraceLoaded(
   sender: js,
   response: jsobject(
@@ -3403,6 +3609,92 @@ proc onTraceLoaded(
   clog "trace loaded"
   # console.log response.withDiff, response.diff, response.rawDiffIndex
 
+  let targetSession = data.activeSession
+  let isBackgroundCalm = not targetSession.isNil and targetSession.calmSubTabLoad
+
+  if isBackgroundCalm:
+    # Calm same-workspace sub-tab load: prepare the session completely
+    # off-stage (`.bg-preparing` container) without touching the visible
+    # workspace's Welcome overlay, title, menu, toolbar, or panels. Once the
+    # initial stop & debugger panels settle, `activateCalmSubTab` swaps it in.
+    normalizeTraceProgramForUi(response.trace)
+    targetSession.services.editor.forgetSourceRevisions(
+      if targetSession.trace.isNil: cstring"" else: targetSession.trace.outputFolder,
+      response.trace.outputFolder)
+    targetSession.trace = response.trace
+    targetSession.services.debugger.functions = response.functions
+    targetSession.services.editor.tags = response.tags
+    data.save = response.save
+    data.save.fileMap = JsAssoc[cstring, int]{}
+    for i, file in data.save.files:
+      data.save.fileMap[file.path] = i
+    targetSession.ui.menuNode = data.webTechMenu(baseName(response.trace.program))
+
+    var loadedSourcemap = FrontendSourcemap(loaded: false)
+    if targetSession.trace.lang == LangNim and response.sourcemapPaths.len > 0:
+      loadedSourcemap = await loadFrontendSourcemap(response.sourcemapPaths, readFileUtf8)
+
+    let targetIdx = findSessionIndex(data, targetSession)
+    if targetIdx < 0 or not targetSession.calmSubTabLoad:
+      return
+
+    let prevIdx = data.activeSessionIndex
+    let prevBg = data.backgroundPreparingSession
+    data.activeSessionIndex = targetIdx
+    data.backgroundPreparingSession = true
+    try:
+      targetSession.sourcemap = loadedSourcemap
+      targetSession.nimcacheFiles = @[]
+      if targetSession.trace.lang == LangNim:
+        if not seqIsNil(response.generatedCPaths):
+          for p in response.generatedCPaths: targetSession.nimcacheFiles.add p
+        for p in response.sourcemapPaths: targetSession.nimcacheFiles.add p
+      targetSession.hasMacroSourcemap =
+        not response.macroSourcemapPath.isNil and response.macroSourcemapPath.len > 0
+      targetSession.visualReplayAvailable = response.visualReplayAvailable
+      targetSession.visualReplayPlayerUrl =
+        if response.visualReplayPlayerUrl.isNil: cstring""
+        else: response.visualReplayPlayerUrl
+      targetSession.visualReplayPlayerError =
+        if response.visualReplayPlayerError.isNil: cstring""
+        else: response.visualReplayPlayerError
+
+      if not targetSession.services.eventLog.isNil:
+        targetSession.services.eventLog.restart()
+      for id, component in targetSession.ui.componentMapping[Content.EventLog]:
+        if not component.isNil:
+          component.restart()
+      for id, component in targetSession.ui.componentMapping[Content.TerminalOutput]:
+        if not component.isNil:
+          component.restart()
+
+      targetSession.ui.mode = DebugMode
+      targetSession.ui.readOnly = true
+      targetSession.ui.initEventReceived = true
+      discard ensureBackgroundSessionContainer(targetIdx)
+      data.tryInitLayout()
+
+      configureSessionMiddleware(targetSession)
+      adoptServerSession(targetSession)
+      block:
+        let vms = viewModelsOf(targetSession)
+        if not vms.isNil and not vms.debuggerSurface:
+          vms.debuggerSurface = true
+      attachLoadedTrace(targetSession, $targetSession.trace.outputFolder)
+
+      dapSessionSelectionReady = true
+      if not targetSession.pendingCalmReplaySelection.isNil:
+        let payload = targetSession.pendingCalmReplaySelection
+        targetSession.pendingCalmReplaySelection = nil
+        handleDapReplaySelected(payload, shouldInitializeForDapSelection())
+
+      renderer.requestInitialPanelData(data)
+    finally:
+      data.activeSessionIndex = prevIdx
+      data.backgroundPreparingSession = prevBg
+    requestSessionTabsRender(data)
+    return
+
   hideWelcomeScreenSurface()
 
   normalizeTraceProgramForUi(response.trace)
@@ -3411,7 +3703,29 @@ proc onTraceLoaded(
     response.trace.outputFolder)
   data.trace = response.trace
   requestSessionTabsRender(data)
+  let wasRerecord = data.lastRestartKind == RestartRerecord
+  if wasRerecord:
+    let session = shownSessionVM()
+    if not session.isNil and not session.flowVM.isNil:
+      session.flowVM.clearFlowWindow()
+    for _, editor in data.ui.editors:
+      if not editor.isNil:
+        if not editor.flow.isNil:
+          editor.flow.clear()
+          editor.flow = nil
+        if not editor.monacoEditor.isNil:
+          editor.clearViewZones()
+          {.emit: """
+            (function(ed) {
+              if (ed && typeof ed.clearContentWidgetsByPrefix === 'function') {
+                ed.clearContentWidgetsByPrefix('ct-flow-');
+                ed.clearContentWidgetsByPrefix('flow-status-widget-');
+              }
+            })(`editor`.monacoEditor);
+          """.}
   data.setEditorsReadOnlyState(true)
+  if wasRerecord:
+    data.lastRestartKind = NoRestart
   data.services.debugger.functions = response.functions
   data.services.editor.tags = response.tags
   data.save = response.save
@@ -4316,9 +4630,10 @@ proc onFailedRecord(
 proc onLoadingTrace(
   sender: js,
   response: jsobject(trace=Trace)) =
-  data.ui.welcomeScreen.loading = true
-  data.ui.welcomeScreen.loadingTrace = response.trace
-  data.ui.welcomeScreen.requestWelcomeScreenRender()
+  if data.backgroundPreparingSession or
+     (not data.activeSession.isNil and data.activeSession.calmSubTabLoad):
+    return
+  data.ui.welcomeScreen.announceWelcomeLoad(response.trace)
 
 proc onFailedDownload(
   sender: js,
@@ -4367,6 +4682,22 @@ proc onWelcomeScreen(
     discard data.makeWelcomeScreenComponent()
   data.ui.welcomeScreen.syncLegacyWelcomeScreenIntoVM()
 
+  # THE CAPTION BAR'S MODEL, before the first layout (issue #884). `onInit`
+  # and `onNoTrace` make the menu component in `createUIComponents()`, and
+  # every other entry sets the navigation menu's model (`onTraceLoaded`,
+  # `onNoTrace`, `onStartShellUi`); this route did neither. Without the
+  # component `ensureSharedRenderers` skips the menu shell
+  # (`if not data.ui.menu.isNil`), so no window buttons were drawn; without
+  # `menuNode` the shell shows no navigation menu (`ui/menu.buildMenuShellModel`,
+  # `showNavigation`). See `session_switch.ensureLaunchCaptionModel` and
+  # `GUI/Welcome-And-Sessions/Welcome-Screen.md` § "The caption bar over a
+  # welcome screen". On macOS building the program menu also hands it to the
+  # OS menu bar (`webTechMenu` -> `registerMenu`).
+  data.ensureLaunchCaptionModel(data.webTechMenu(cstring"CodeTracer"))
+  # As every other writer of `menuNode` does; a no-op while the palette is
+  # not made yet.
+  data.refreshCommandPaletteMenuIndex()
+
   data.ui.initEventReceived = true
   data.tryInitLayout()
 
@@ -4410,19 +4741,74 @@ proc onCtInstallStatus(sender: js, status: (cstring, cstring)) =
   else:
     data.viewsApi.errorMessage($(status[1]))
 
-proc onSavedAs(sender: js, files: JsAssoc[cstring, cstring]) =
-  # discard
-  # TODO
-  for untitledName, newPath in files:
+proc setMonacoModelLanguage(model: JsObject, language: cstring)
+  {.importjs: "monaco.editor.setModelLanguage(#, #)".}
+
+proc onSavedAs(sender: js, response: jsobject(name=cstring, path=cstring)) =
+  ## The renderer side of `index/files.onSaveUntitled`'s success path.
+  ##
+  ## `response.name` is the untitled placeholder (`#untitled{N}`);
+  ## `response.path` is the destination the user chose.
+  ##
+  ## Key design constraint: GoldenLayout captured `editorPathForTab = "#untitled{N}"`
+  ## in the tab's click handler at creation time (layout.nim §"container.on tab").
+  ## That closure fires `data.services.editor.active = "#untitled{N}"` on every
+  ## subsequent click and cannot be patched.  We therefore keep
+  ## `data.ui.editors["#untitled{N}"]` pointing to the SAME editor object so the
+  ## status-bar lookup by `active` still finds it.  The save path uses
+  ## `services.editor.open` (not `active`), so we move only that map to the new
+  ## key to avoid a second save of the same file (issue #836).
+  let untitledName = response.name
+  let newPath = response.path
+  if data.services.editor.open.hasKey(untitledName):
     data.services.editor.open[newPath] = data.services.editor.open[untitledName]
     data.services.editor.open[newPath].untitled = false
     data.services.editor.open[newPath].changed = false
     data.services.editor.open[newPath].name = newPath
-    # data.services.editor.open[newPath].fileInfo.path = newPath
+    data.services.editor.open[newPath].path = newPath
+    data.services.editor.open[newPath].lang = fromPath(newPath)
     discard jsDelete(data.services.editor.open[untitledName])
-    data.ui.editors[newPath] = data.ui.editors[untitledName]
-    discard jsDelete(data.ui.editors[untitledName])
-    data.ui.editors[newPath].path = newPath
+  try:
+    if data.ui.editors.hasKey(untitledName):
+      let editor = data.ui.editors[untitledName]
+      # Register under the new path WITHOUT deleting the old key: the GoldenLayout
+      # click handler still fires with the old key (see note above), so both must
+      # find the same editor object.
+      data.ui.editors[newPath] = editor
+      let newLang = fromPath(newPath)
+      editor.path = newPath
+      editor.name = newPath
+      editor.lang = newLang
+      if not editor.tabInfo.isNil:
+        editor.tabInfo.untitled = false
+        editor.tabInfo.changed = false
+        editor.tabInfo.name = newPath
+        editor.tabInfo.path = newPath
+        editor.tabInfo.lang = newLang
+      # Register the new path in the Find-in-Files index.
+      if not data.services.search.paths.hasKey(newPath):
+        data.services.search.pathsPrepared.add(fuzzysort.prepare(newPath))
+        data.services.search.paths[newPath] = true
+      # Update the GoldenLayout tab label (the same steps onSavedFile takes).
+      var tokens = rsplit($newPath, {'/'}, maxsplit=1)
+      var label = $newPath
+      if tokens.len >= 2:
+        label = tokens[1]
+      if not editor.contentItem.isNil:
+        editor.contentItem.setTitle(cstring(label))
+        editor.contentItem.config.componentState.label = newPath
+        editor.contentItem.config.componentState.fullPath = newPath
+      # Re-colour the Monaco model for the new file extension.
+      let langId = cstring(toCLang(newLang))
+      if not editor.monacoEditor.isNil:
+        let model = editor.monacoEditor.toJs.getModel()
+        if not model.isNil:
+          setMonacoModelLanguage(model, langId)
+  except:
+    cerror "saved-as: could not update editor tab for " &
+      $newPath & ": " & getCurrentExceptionMsg()
+  checkPendingReRecord(data)
+  build.checkPendingDesktopBuild()
 
 proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
   if data.services.editor.open.hasKey(response.name):
@@ -4507,6 +4893,7 @@ proc onSaveFileError(sender: js, response: jsobject(name=cstring, error=cstring)
   data.viewsApi.errorMessage(
     cstring("Could not save " & $response.name & ": " & $response.error))
   data.noteReRecordSaveOutcome(failed = true)
+  build.clearPendingDesktopBuild()
   data.redraw()
 
 proc saveAllFiles*(data: Data): Future[void] =
@@ -4600,24 +4987,47 @@ proc onTraceLoadError*(sender: js, response: jsobject(error=cstring, preserveLoa
   ## Handler for trace loading errors (e.g. from the Trace Macro action).
   ## Displays the error message to the user via the views API.
   let errorMsg = response.error
+  if data.backgroundPreparingSession or
+     (not data.activeSession.isNil and data.activeSession.calmSubTabLoad):
+    # Calm same-workspace sub-tab load failed: mark the sub-tab failed without
+    # disturbing the visible workspace or mounting any welcome overlay.
+    let failedSession = data.activeSession
+    let failedIdx = findSessionIndex(data, failedSession)
+    failedSession.subTabState = cstring"failed"
+    failedSession.subTabError = errorMsg
+    failedSession.calmSubTabLoad = false
+    failedSession.calmSubTabReadyScheduled = false
+    if failedIdx >= 0:
+      destroyBackgroundSessionContainer(failedIdx)
+    cwarn "trace-load-error (calm sub-tab): " & errorMsg
+    requestSessionTabsRender(data)
+    # Surface the error toast on the parent workspace's visible viewsApi.
+    var notifySession: ReplaySession = nil
+    if failedSession.parentSessionId >= 0:
+      for s in data.sessions:
+        if not s.isNil and int(s.id) == failedSession.parentSessionId:
+          notifySession = s
+          break
+    if not notifySession.isNil and not notifySession.viewsApi.isNil:
+      notifySession.viewsApi.errorMessage(errorMsg)
+    elif not data.viewsApi.isNil:
+      data.viewsApi.errorMessage(errorMsg)
+    return
   # Welcome actions optimistically show a loading overlay before IPC. A
   # refused request in another tab must become retryable, while a second
-  # click in the active load's own tab must leave its overlay intact.
+  # click in the active load's own tab must leave its overlay intact. The
+  # welcome ViewModel decides both, and whether a hidden welcome component
+  # behind a replay is concerned at all.
   if not data.ui.welcomeScreen.isNil:
-    let welcome = data.ui.welcomeScreen
-    # Replay tabs retain this component after hiding it. Only refresh an
-    # actual welcome/form/loading surface; remounting a hidden component
-    # would cover the original replay with a welcome screen on refusal.
-    let welcomeVisible = welcome.welcomeScreen or welcome.newRecordScreen or
-      welcome.openOnlineTrace or welcome.loading
-    if welcomeVisible:
-      welcome.loadError = errorMsg
-      if not response.preserveLoading:
-        welcome.loading = false
-        welcome.loadingTrace = nil
-      welcome.requestWelcomeScreenRender()
+    data.ui.welcomeScreen.refuseWelcomeLoad(errorMsg, response.preserveLoading)
   cwarn "trace-load-error: " & errorMsg
-  data.viewsApi.errorMessage(errorMsg)
+  # `data.viewsApi` is nil when the tab's pipeline has not yet initialised
+  # (e.g. a native / C trace whose replay worker refused before the DAP
+  # handshake completed).  Without the guard the call throws and the handler
+  # exits silently — the user sees neither the loading overlay clear nor any
+  # message (issue #689).
+  if not data.viewsApi.isNil:
+    data.viewsApi.errorMessage(errorMsg)
 
 proc onReviewDatasetRead*(sender: js,
     response: jsobject(anchorId=cstring, datasetPath=cstring, kind=cstring,
@@ -4916,20 +5326,35 @@ proc sessionIndexOfId(data: Data; id: int): int =
       return i
   -1
 
+proc testSubTabLabelOf(vm: TestResultsVM; testId: string): tuple[kind, label: string] =
+  ## Derive the sub-tab kind and descriptive label for a test or project run
+  ## opened from the Tests pane or editor test action.
+  if testId.startsWith(ProgramRunKeyPrefix):
+    let tail = testId[ProgramRunKeyPrefix.len .. ^1]
+    let base = cleanPathBaseName(tail)
+    return (kind: "trace", label: if base.len > 0: base else: "Run")
+  if not vm.isNil:
+    for item in vm.catalog.val:
+      if item.id == testId and item.name.len > 0:
+        return (kind: "test", label: "Test: " & item.name)
+  let sep = testId.rfind("::")
+  let name = if sep >= 0 and sep + 2 < testId.len: testId[sep + 2 .. ^1] else: testId
+  (kind: "test", label: if name.len > 0: "Test: " & name else: "Test")
+
 proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
                                testId, recordingId: string;
                                policy: TraceOpenPolicy): string =
-  ## Test-Results-Pane.md §9.5 ON THE DESKTOP: test `testId`'s recording
-  ## placed by the shared rule (`placeTestRecording`).
+  ## Test-Results-Pane.md §9.5 + Multi-Window-Tab-Management.md §"Same-workspace
+  ## trace sub-tabs" ON THE DESKTOP: test `testId`'s recording placed by the
+  ## shared rule (`placeTestRecording`).
   ##
-  ##   * a new tab — `createNewSession`, then `CODETRACER::load-recent-trace`
-  ##     for it: `onOpenTraceInTabReady`'s two calls (the load answers the tab
-  ##     the request is stamped with, which is the new one);
-  ##   * the test's own tab, already showing it — switched to;
-  ##   * a tab replaced in place — switched to, its replay stopped
-  ##     (`CODETRACER::close-replay-session`, rule 2), and the recording loaded
-  ##     into it (`openRecordingById`): the session id and its strip position
-  ##     stay (rule 4).
+  ##   * a new trace in the active workspace (`ttpNewTab`) — opens calmly as a
+  ##     same-workspace sub-tab (`createBackgroundSubTabSession`) with an inline
+  ##     loading indicator and `calmLoad: true`, keeping Files/VCS/Editor calm;
+  ##   * the test's own tab/sub-tab, already showing it (`ttpShowTab`) — switched to;
+  ##   * a tab/sub-tab replaced in place (`ttpReplaceTab`) — stops its previous
+  ##     replay and reloads into that slot (staying calm in-place when it is a
+  ##     same-workspace sub-tab).
   ##
   ## The edit session the pane lives in is never the one replaced (rule 3):
   ## the host told the pane it is not replaceable (`setCurrentTab`).
@@ -4939,21 +5364,45 @@ proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
   if place.kind != ttpNewTab and at < 0:
     vm.forgetTestTab(place.tab)
     place = TestTabPlacement(kind: ttpNewTab, tab: -1)
+  var placedSessionId = -1
+  let (subKind, subLabel) = testSubTabLabelOf(vm, testId)
   case place.kind
   of ttpShowTab:
     switchSession(data, at)
+    placedSessionId = int(data.sessions[at].id)
   of ttpReplaceTab:
-    switchSession(data, at)
     let replaced = data.sessions[at]
+    placedSessionId = int(replaced.id)
     if replaced.replayId >= 0:
       data.ipc.send cstring"CODETRACER::close-replay-session",
         js{"replayId": replaced.replayId}
-    data.openRecordingById(recordingId)
+    if replaced.parentSessionId >= 0:
+      replaced.subTabKind = cstring(subKind)
+      replaced.subTabLabel = cstring(subLabel)
+      replaced.subTabState = cstring"loading"
+      replaced.subTabError = cstring""
+      replaced.calmSubTabLoad = true
+      replaced.calmSubTabReadyScheduled = false
+      requestSessionTabsRender(data)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(replaced.id), calmLoad: true}
+    else:
+      switchSession(data, at)
+      data.openRecordingById(recordingId)
   of ttpNewTab:
-    createNewSession(data)
-    data.ipc.send cstring"CODETRACER::load-recent-trace",
-      js{traceId: cstring(recordingId)}
-  vm.noteTestTab(testId, int(data.activeSession.id), recordingId)
+    if data.sessions.len > 0 and not data.activeSession.isNil:
+      let subSession = createBackgroundSubTabSession(
+        data, data.activeSession, cstring(subKind), cstring(subLabel))
+      placedSessionId = int(subSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(subSession.id), calmLoad: true}
+    else:
+      createNewSession(data)
+      placedSessionId = int(data.activeSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId)}
+  if placedSessionId >= 0:
+    vm.noteTestTab(testId, placedSessionId, recordingId)
   ""
 
 proc onTestRunSettled(
@@ -5523,6 +5972,7 @@ proc configureIPC(data: Data) =
     "acp-tool-call"
     "acp-tool-call-update"
     "acp-files-selected"
+    "ui-mcp-request"
 
     "reload-file"
 
@@ -6705,6 +7155,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
     dbg.formattedSourceView = t.on
     dbg.setActiveSourceView(cstring(t.viewPath))
     data.viewsApi.infoMessage(cstring(t.notice)),
+  aVcs: proc(actionData: JsObject) = data.openLayoutTab(Content.VCS),
   aToggleWordWrap: proc(actionData: JsObject) = # aToggleWordWrap
     ## View > Word Wrap: the active editor's file (`ui/word_wrap`), the
     ## operation `Alt+Z` and the palette run (`key_router`).
@@ -8453,6 +8904,32 @@ when not defined(ctWeb):
         resolvedHostClientId = id
         startIPC()))
 
+
+# Generated C renders inside a regular `SharedEditor` (`ui/low_level_code_host`);
+# supply the live editor's font, theme, and chrome settings so it matches the
+# adjacent source editor pixel-for-pixel.
+setLowLevelEditorStyleProvider(proc(): LowLevelEditorStyle =
+  let fSize = if not data.isNil and not data.ui.isNil and data.ui.fontSize > 0:
+                data.ui.fontSize
+              else:
+                14
+  let fFam = if not data.isNil and not data.ui.isNil:
+               $codeFontFamily(data.ui)
+             else:
+               "\"SpaceMono\", \"FiraMono\", monospace"
+  let dark = if not data.isNil and not data.config.isNil:
+               monacoThemeName(data.config.theme) != cstring"codetracerWhite"
+             else:
+               true
+  let chrome = if not data.isNil and not data.config.isNil:
+                 chromeSettingsOfConfig(data.config).settings
+               else:
+                 DefaultEditorChromeSettings
+  LowLevelEditorStyle(
+    fontSize: fSize,
+    fontFamily: fFam,
+    darkTheme: dark,
+    chrome: chrome))
 
 if inElectron:
   once:

@@ -81,3 +81,25 @@ suite "the Nim sources a native recording carries":
     addToTracePaths(root, copied)
     addToTracePaths(root, copied)
     check parseJson(readFile(root / "trace_paths.json")).len == 1
+    check fileExists(root / "paths.json")
+    check parseJson(readFile(root / "paths.json")).len == 1
+
+  test "Bug #3: addToTracePaths creates M-REC-1.5 paths.json for local MCR traces without trace_paths.json":
+    let root = scratch("mcr-paths")
+    defer: removeDir(root)
+    let proj = root / "netpulse"
+    createDir(proj / "src")
+    writeFile(proj / "src" / "codec_runtime.nim", "proc zigzagDecode*() = discard\n")
+    let trace = root / "trace"
+    createDir(trace / "nimcache")
+    writeFile(trace / "nimcache" / "@pcodec_runtime.nim.c.map", $(%*{
+      "version": 3, "file": "@pcodec_runtime.nim.c",
+      "sources": [proj / "src" / "codec_runtime.nim"],
+      "mappings": ""}))
+    let copied = bundleNimSources(trace)
+    addToTracePaths(trace, copied)
+    check fileExists(trace / "paths.json")
+    check not fileExists(trace / "trace_paths.json")
+    let listed = parseJson(readFile(trace / "paths.json"))
+    check listed.len == 1
+    check listed[0].getStr == proj / "src" / "codec_runtime.nim"

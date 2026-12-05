@@ -17,13 +17,16 @@
 ##     cells, run by `runLayoutPasses` once laid out, from zgui's layout;
 ##   * `onNativePointer`, `afterMs` and `tooltipLayerOf`
 ##     (`views/table_overflow_native`): a table cell's hover tooltip, its
-##     row's detail and the press on its `…`.
+##     row's detail and the press on its `…`;
+##   * `bindNativePressMenu` (`input/press_menu`): an element's own right-press
+##     menu (the toolbar's history buttons), opened from zgui's `contextmenu`.
 ##
 ## The host runs both post-layout hooks after a frame is laid out:
 ## `runLayoutPasses` first (it changes the layout, so settle again), then
 ## `refreshScrubbers`.
 
 from std/unicode import runeLen
+from std/strutils import split
 
 import isonim_zgui/renderer
 
@@ -51,6 +54,21 @@ proc setFieldValue*(r: ZguiRenderer; n: ZguiNode; value: string) =
   r.setAttribute(n, "value", value)
 
 proc isNil*(ev: ZguiDomEvent): bool {.inline.} = system.isNil(ev)
+
+const
+  ModShift = 1'u32
+  ModCtrl = 2'u32
+    ## zgui's modifier bits (`ZguiEvent.modifiers`).
+
+proc bindNativePressMenu*(r: ZguiRenderer; node: ZguiNode;
+                          open: proc(x, y: int; ctrl, shift: bool): bool {.closure.}) =
+  ## `node` opens `open`'s menu on a right press, as the browser's pointer
+  ## listener opens the menu an element carries; a menu that opened takes the
+  ## press (`preventDefault` and `stopPropagation`).
+  discard addListener(node, "contextmenu", proc(ev: ZguiEvent): uint32 =
+    if open(int(ev.x), int(ev.y), (ev.modifiers and ModCtrl) != 0,
+            (ev.modifiers and ModShift) != 0): 3'u32
+    else: 0'u32)
 
 # ---------------------------------------------------------------------------
 # The list scrubber (`views/list_scrubber_native`)
@@ -108,7 +126,29 @@ proc layoutBoxOf*(r: ZguiRenderer; n: ZguiNode): Box =
    float(b.w) / layoutScale, float(b.h) / layoutScale)
 
 var advanceOfClass: seq[tuple[class: string, px: float]]
-  ## This pass's character advance per text block class (`charPxOf`).
+  ## This pass's character advance per table and class (`charPxOf`).
+
+const
+  CharProbeAttribute* = "data-ct-char-probe"
+    ## Marks the hidden reference run `charPxOf` measures; its value is the
+    ## table and the classes it measures for.
+  CharProbeRun = "0000000000"
+    ## What the browser measures (`table_overflow_dom.jsCharPx`).
+  CharProbeReset = "display: inline-block; white-space: nowrap; " &
+    "width: auto; min-width: 0; max-width: none; height: auto; " &
+    "padding: 0; margin: 0; border: 0; flex: none; text-align: left"
+    ## The probe keeps its classes' font and drops their box: its width is
+    ## the run's. Not their alignment either: zgui lays a centred
+    ## shrink-to-fit box out as wide as its centring offset and its text
+    ## together, and the Event Log centres its `#` cells, so their probe read
+    ## 844 px for ten `0`s.
+  CharProbeStyle = "position: absolute; left: 0; top: 0; " &
+    "visibility: hidden; pointer-events: none; " & CharProbeReset
+    ## Out of the flow, undrawn and never hit.
+
+var charProbes: seq[tuple[key: string, probe, run: ZguiNode]]
+  ## One probe per table and class: `probe` is the element beside the cell,
+  ## `run` the one holding the text.
 
 proc textBlockOf(n: ZguiNode): (bool, int) =
   ## Whether `n` is an element holding exactly one text node, and that
@@ -128,57 +168,71 @@ proc firstTextBlock(n: ZguiNode): ZguiNode =
     let found = firstTextBlock(n.nthChild(i))
     if not found.isNil: return found
 
-proc collectTextBlocks(n: ZguiNode; class: string;
-                       found: var seq[tuple[runes: int, w: float]]) =
-  if n.getAttribute("class") == class:
-    let (isBlock, runes) = textBlockOf(n)
-    let b = borderBox(n)
-    if isBlock and b.ok and b.w > 0:
-      found.add (runes, float(b.w) / layoutScale)
-  for i in 0 ..< n.childCount:
-    collectTextBlocks(n.nthChild(i), class, found)
+proc tableOf(r: ZguiRenderer; n: ZguiNode): string =
+  ## The table `n` is a cell of: the pane its `data-ct-cell` names.
+  var at = n
+  while not at.isNil:
+    let cell = at.getAttribute("data-ct-cell")
+    if cell.len > 0: return cell.split('|')[0]
+    at = r.parentNode(at)
+
+proc charProbeRun(r: ZguiRenderer; cell, blk: ZguiNode; key: string): ZguiNode =
+  ## The table's probe for `key`, made beside `cell` when there is none: an
+  ## element with the cell's classes (and, when the text sits deeper, one
+  ## with the text block's inside it) holding `CharProbeRun`. Beside the
+  ## cell rather than in it, so the cell's text and its rewrites never meet
+  ## it; removed with its row, and made again beside the next cell asked.
+  var live: seq[tuple[key: string, probe, run: ZguiNode]]
+  for p in charProbes:
+    if p.probe.isLive: live.add p
+  charProbes = live
+  for p in charProbes:
+    if p.key == key: return p.run
+  let parent = r.parentNode(cell)
+  if parent.isNil: return ZguiNode(0)
+  let probe = r.createElement("span")
+  r.setAttribute(probe, "class", cell.getAttribute("class"))
+  r.setAttribute(probe, "style", CharProbeStyle)
+  r.setAttribute(probe, "aria-hidden", "true")
+  r.setAttribute(probe, CharProbeAttribute, key)
+  var run = probe
+  if blk != cell:
+    run = r.createElement("span")
+    r.setAttribute(run, "class", blk.getAttribute("class"))
+    r.setAttribute(run, "style", CharProbeReset)
+    r.appendChild(probe, run)
+  r.appendChild(run, r.createTextNode(CharProbeRun))
+  r.appendChild(parent, probe)
+  charProbes.add (key, probe, run)
+  run
 
 proc charPxOf*(r: ZguiRenderer; n: ZguiNode): float =
-  ## One character of `n`'s font in CSS pixels, as the browser measures ten
-  ## `0`s in it. zgui lays out no box for a text node, and has no text
-  ## metrics to ask, so it is read off the text BLOCKS of the pane: the
-  ## first element under `n` that holds only text, and the others of its
-  ## class around it. Two of them with different lengths give the advance
-  ## exactly for the panes' monospace code font, whatever padding the class
-  ## adds: `(w₂ − w₁) / (n₂ − n₁)`. The two shortest are taken (the least
-  ## likely to be cut). With no second length, the block's width over its
-  ## characters; with no block, the browser's 8 px fallback.
+  ## One character of `n`'s font in CSS pixels, as the browser measures it:
+  ## ten `0`s in the cell's font, over ten (`table_overflow_dom.jsCharPx`).
+  ## zgui has no text metrics to ask, so the run is laid out: a hidden probe
+  ## beside the cell, with its classes, one per table and class
+  ## (`charProbeRun`). It is read on the pass after it is made, and on every
+  ## pass after that, so a new scale or font is read too. Until it has a box,
+  ## the browser's 8 px fallback; the pass that reads it fits the cells
+  ## again, from their whole text.
+  ##
+  ## The advance was once inferred from the widths of the pane's text-sized
+  ## cells, `(w₂ − w₁) / (n₂ − n₁)` over the two shortest. Those widths
+  ## follow the font's hinting, and some were already cut, so the same pane
+  ## read 3 px on one host and 9.45 px on another.
   let blk = firstTextBlock(n)
-  if blk.isNil: return 8.0
-  let class = blk.getAttribute("class")
+  let src = if blk.isNil: n else: blk
+  let key = tableOf(r, n) & "|" & n.getAttribute("class") & "|" &
+    src.getAttribute("class")
   for (c, px) in advanceOfClass:
-    if c == class: return px
-  # The pane: the nearest ancestor holding another block of the class.
-  var scope = blk
-  var found: seq[tuple[runes: int, w: float]]
-  while true:
-    let up = r.parentNode(scope)
-    if up.isNil: break
-    scope = up
-    found.setLen(0)
-    collectTextBlocks(scope, class, found)
-    var varied = false
-    for f in found:
-      if f.runes != found[0].runes: varied = true
-    if varied: break
-  var a, b = -1
-  for i, f in found:
-    if a < 0 or f.runes < found[a].runes: a = i
-  for i, f in found:
-    if f.runes != found[a].runes and (b < 0 or f.runes < found[b].runes): b = i
-  result =
-    if a >= 0 and b >= 0:
-      (found[b].w - found[a].w) / float(found[b].runes - found[a].runes)
-    else:
-      let (_, runes) = textBlockOf(blk)
-      float(borderBox(blk).w) / layoutScale / float(max(1, runes))
-  if result <= 0.0: result = 8.0
-  advanceOfClass.add (class, result)
+    if c == key: return px
+  result = 8.0
+  let run = charProbeRun(r, n, src, key)
+  if not run.isNil:
+    let b = borderBox(run)
+    if b.ok and b.w > 0:
+      result = float(b.w) / layoutScale / float(CharProbeRun.len)
+  advanceOfClass.add (key, result)
 
 proc contentBoxOf*(r: ZguiRenderer; n: ZguiNode): Box =
   ## The box a cell's text is laid out (and cut) in, in CSS pixels: the border

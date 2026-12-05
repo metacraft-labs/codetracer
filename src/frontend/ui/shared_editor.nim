@@ -50,6 +50,8 @@ import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
+import ../viewmodel/viewmodels/editor_chrome_settings
+import ../viewmodel/viewmodels/editor_settings
 import ../viewmodel/editor/find_match
 from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
   wrapColumnsFor, wrapRowsOf, rowOfByte, wrapSettingsFor, DefaultWordWrapColumn,
@@ -59,7 +61,7 @@ from ../tui/app/syntax/monarch import addMonarchDefinitions
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 
-export editor_dom_frame.DecoOptions
+export editor_dom_frame.DecoOptions, editor_chrome_settings
 
 # ---------------------------------------------------------------------------
 # JavaScript helpers
@@ -70,6 +72,7 @@ proc jsArray(): JsObject {.importjs: "([])@".}
 proc jsPush(a, v: JsObject) {.importjs: "#.push(#)".}
 proc jsLen(a: JsObject): int {.importjs: "(#.length|0)".}
 proc createEl(tag: cstring): JsObject {.importjs: "document.createElement(#)".}
+proc createSvgEl(tag: cstring): JsObject {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
 proc createText(s: cstring): JsObject {.importjs: "document.createTextNode(#)".}
 proc appendChild(p, c: JsObject) {.importjs: "#.appendChild(#)".}
 proc removeEl(e: JsObject) {.importjs: "((e) => e && e.parentNode && e.parentNode.removeChild(e))(#)".}
@@ -144,10 +147,14 @@ const
   mtScrollbar = 11
   mtOverlayWidget = 12
 
-  GlyphMarginPx = 18
-  LineDecorationsPx = 10
+  GlyphMarginPx = 12
+  LineDecorationsPx = 6
   FoldingPx = 16
-  ScrollbarPx = 14
+  GutterPointerPadPx = 10
+  GutterTextGapPx* = 10
+  ScrollbarPx* = 10
+  FoldChevronCollapsedPath = "M6.25 4.5L9.75 8L6.25 11.5"
+  FoldChevronExpandedPath = "M4.5 6.25L8 9.75L11.5 6.25"
   SharedEditorAttribute* = "data-ct-shared-editor"
     ## On the editor's root: present on the shared editor, never on Monaco's.
   DesktopDelivery* = KeyDelivery(frontEnd: feDesktop, platform: hostPlatform(),
@@ -190,10 +197,15 @@ type
     lineNumbersFn: JsObject
     darkTheme*: bool
     # DOM
-    host*, root*, guard, margin, marginOverlays, glyphLayer, scrollable, linesContent,
-      overlays, zonesLayer, linesLayer, widgetsLayer, cursorsLayer,
-      textarea*, vbar, vslider, hbar, hslider, overlayWidgetsLayer,
+    host*, root*, guard, margin, marginOverlays, glyphLayer, gutterSeparator,
+      scrollable, linesContent, overlays, zonesLayer, fullWidthZonesLayer,
+      linesLayer, widgetsLayer, cursorsLayer,
+      textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
       measureSpan: JsObject
+    chromeSettings*: EditorChromeSettings
+    gitDiffLines*: Table[int, OverviewMarkerKind]
+      ## Optional explicit 1-based line -> git diff marker kind map, feeding
+      ## both the gutter VCS stripe and the scrollbar overview ruler.
     lineHeight*: int
     charWidth*: float
     fontSize*: int
@@ -230,6 +242,7 @@ type
       ## (`retokenizeChange`) — what the huge-file case holds a keystroke to.
     # input
     pointer*: EditorPointerState
+    scrollbarDragging: bool
     focused*: bool
     composing*: bool
     renderQueued: bool
@@ -255,8 +268,9 @@ type
     find*: FindVM
       ## The editor's find session — the shared one the terminal and GPUI
       ## run (`viewmodels/find_vm`, Find-And-Incremental-Search.md).
+    findScanQueued: bool
+      ## A frame of the session's bounded scan is queued (`pumpFindScan`).
     findWidget*, findInput*, replaceInput*, findCount: JsObject
-    replaceShown*: bool
     keyInterceptor*: proc(name: string): bool
       ## A widget that owns some keys while it is open (the suggestion list):
       ## asked first, by the key router, for a key in the text area.
@@ -600,9 +614,37 @@ proc topForByteCol*(ed: SharedEditor; line1, byteCol: int): int =
   ## top unwrapped.
   ed.topForLine(line1) + ed.rowOfByteCol(line1, byteCol) * ed.lineHeight
 
+proc optInt(ed: SharedEditor; name: string; dflt: int): int
+proc glyphPx(ed: SharedEditor): int
+proc decoPx(ed: SharedEditor): int
+proc foldPx(ed: SharedEditor): int
+
+proc fixedGutterPx(ed: SharedEditor): int =
+  ed.optInt("ctFixedGutterPx", 0)
+
+proc fixedSeparatorLeftPx(ed: SharedEditor): int =
+  ed.optInt("ctFixedSeparatorLeftPx", 0)
+
+proc fixedContentLeftPx(ed: SharedEditor): int =
+  ed.optInt("ctFixedContentLeftPx", 0)
+
+proc gutterSeparatorLeftPx*(ed: SharedEditor): int =
+  let fixed = ed.fixedSeparatorLeftPx
+  if fixed > 0: return fixed
+  if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+  else: max(0, ed.gutterPx - 1)
+
+proc gutterGapPx*(ed: SharedEditor): int =
+  if ed.monacoGutter: 0 else: GutterTextGapPx
+
+proc contentLeftPx*(ed: SharedEditor): int =
+  let fixed = ed.fixedContentLeftPx
+  if fixed > 0: fixed
+  else: ed.gutterPx + ed.gutterGapPx
+
 proc textViewportHeight(ed: SharedEditor): int = max(0, ed.height)
 proc textViewportWidth(ed: SharedEditor): int =
-  max(0, ed.width - ed.gutterPx - ScrollbarPx)
+  max(0, ed.width - ed.contentLeftPx - ScrollbarPx)
 
 proc optionOr(ed: SharedEditor; group, key: cstring; default: JsObject): JsObject =
   ## `options[group][key]` (or `options[key]` with an empty group), else
@@ -636,7 +678,7 @@ proc scrollWidthPx(ed: SharedEditor): float =
   ## (`flow.adjustEditorWidth`), so this is what brings a value drawn past a
   ## long line into reach.
   let beyondColumns = jsNum(ed.optionOr("", "scrollBeyondLastColumn", toJs(4)))
-  let vertical = jsNum(ed.optionOr("scrollbar", "verticalScrollbarSize", toJs(14)))
+  let vertical = jsNum(ed.optionOr("scrollbar", "verticalScrollbarSize", toJs(ScrollbarPx)))
   float(ed.maxLineWidthPx) + beyondColumns * ed.charWidth + vertical
 
 proc horizontalScrollbarPx(ed: SharedEditor): int =
@@ -645,7 +687,7 @@ proc horizontalScrollbarPx(ed: SharedEditor): int =
   ## what scrolls (`scrollWidthPx`) is wider than the text area.
   if $jsStr(ed.optionOr("scrollbar", "horizontal", toJs(cstring"auto"))) == "hidden":
     return 0
-  if float(max(0, ed.width - ed.gutterPx)) >= ed.scrollWidthPx: return 0
+  if float(max(0, ed.width - ed.contentLeftPx)) >= ed.scrollWidthPx: return 0
   int(jsNum(ed.optionOr("scrollbar", "horizontalScrollbarSize", toJs(12))))
 
 proc contentHeight*(ed: SharedEditor): int =
@@ -822,12 +864,56 @@ proc optInt(ed: SharedEditor; name: string; dflt: int): int =
   else: int(jsNum(v))
 
 proc glyphPx(ed: SharedEditor): int =
-  if ed.monacoGutter: ed.optInt("glyphMargin", GlyphMarginPx) else: GlyphMarginPx
+  if ed.monacoGutter or ed.embeddedField: ed.optInt("glyphMargin", GlyphMarginPx)
+  else: GlyphMarginPx
 proc decoPx(ed: SharedEditor): int =
   if ed.monacoGutter: ed.optInt("lineDecorationsWidth", LineDecorationsPx)
+  elif ed.embeddedField: ed.optInt("lineDecorationsWidth", 0)
   else: LineDecorationsPx
 proc foldPx(ed: SharedEditor): int =
-  if ed.monacoGutter: ed.optInt("folding", FoldingPx) else: FoldingPx
+  if ed.monacoGutter or ed.embeddedField: ed.optInt("folding", FoldingPx)
+  else: FoldingPx
+
+proc appendFoldChevron(parent: JsObject; folded: bool) =
+  let svg = createSvgEl("svg")
+  svg.setAttr("class", "ct-fold-chevron")
+  svg.setAttr("viewBox", "0 0 16 16")
+  svg.setAttr("width", "12")
+  svg.setAttr("height", "12")
+  svg.setAttr("aria-hidden", "true")
+  let path = createSvgEl("path")
+  path.setAttr("d", cstring(if folded: FoldChevronCollapsedPath else: FoldChevronExpandedPath))
+  path.setAttr("fill", "none")
+  path.setAttr("stroke", "currentColor")
+  path.setAttr("stroke-width", "1.2")
+  path.setAttr("stroke-linecap", "round")
+  path.setAttr("stroke-linejoin", "round")
+  svg.appendChild(path)
+  parent.appendChild(svg)
+
+func hasClassToken(classStr, token: string): bool =
+  for t in classStr.splitWhitespace:
+    if t == token:
+      return true
+  false
+
+func gutterVcsClassFor(ed: SharedEditor; line1: int; deco: LineDecorations): string =
+  if ed.gitDiffLines.hasKey(line1):
+    case ed.gitDiffLines[line1]
+    of omGitDeleted: return "ct-gutter-vcs-deleted"
+    of omGitModified: return "ct-gutter-vcs-modified"
+    of omGitAdded: return "ct-gutter-vcs-added"
+    else: discard
+  for classes in [deco.lineClasses, deco.lineDecoClasses, deco.marginClasses]:
+    for c in classes:
+      for tok in c.splitWhitespace:
+        if tok in ["line-diff-removed", "diff-deleted", "diff-deleted-gutter"]:
+          return "ct-gutter-vcs-deleted"
+        if tok in ["line-diff-modified", "diff-modified", "diff-modified-gutter"]:
+          return "ct-gutter-vcs-modified"
+        if tok in ["line-diff-added", "diff-added", "diff-added-gutter"]:
+          return "ct-gutter-vcs-added"
+  ""
 
 proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
                       active, foldable, folded: bool;
@@ -840,6 +926,12 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   row.setAttr("data-line", cstring($line1))
   var mcls = ""
   for c in deco.marginClasses: mcls.add c & " "
+  var isExecLine = false
+  for c in deco.lineClasses:
+    if hasClassToken(c, "on"):
+      isExecLine = true
+      break
+  if isExecLine: mcls.add "ct-gutter-exec-row "
   if active or highlighted: mcls.add "current-line-margin"
   if mcls.len > 0: row.setClass(cstring(mcls.strip))
   # Monaco's row: the current line's margin highlight, the line decorations
@@ -847,10 +939,19 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   # an element only where there is something to draw, in this order, since
   # the page paints every `div` of the margin's rows with the gutter's
   # ground (`text_editor.styl`) and an empty cell would cover the number.
+  let sepW =
+    if ed.fixedSeparatorLeftPx > 0: ed.fixedSeparatorLeftPx
+    elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+    else: ed.gutterPx
   if active or highlighted:
     let hl = createEl("div")
     hl.setClass("current-line current-line-margin-both")
-    hl.setStyle("width", cstring($ed.gutterPx & "px"))
+    hl.setStyle("position", "absolute")
+    hl.setStyle("top", "0px")
+    hl.setStyle("left", "0px")
+    hl.setStyle("width", cstring($sepW & "px"))
+    hl.setStyle("height", "100%")
+    hl.setStyle("pointer-events", "none")
     row.appendChild(hl)
   if deco.lineDecoClasses.len > 0:
     let ldeco = createEl("div")
@@ -863,11 +964,21 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     ldeco.setStyle("height", cstring($ed.lineHeight & "px"))
     ldeco.setAttr("data-ct-target", "decorations")
     row.appendChild(ldeco)
+  let vcsCls = ed.gutterVcsClassFor(line1, deco)
+  if vcsCls.len > 0 and ed.decoPx > 0:
+    let vcsBar = createEl("div")
+    vcsBar.setClass(cstring("ct-gutter-vcs-bar " & vcsCls))
+    vcsBar.setAttr("data-ct-target", "decorations")
+    vcsBar.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx + 1) & "px"))
+    row.appendChild(vcsBar)
   let num = createEl("div")
   num.setClass(cstring(if active: "line-numbers active-line-number" else: "line-numbers"))
   num.setStyle("position", "absolute")
   num.setStyle("left", cstring($ed.glyphPx & "px"))
-  num.setStyle("width", cstring($(ed.gutterPx - ed.glyphPx - ed.decoPx - ed.foldPx) & "px"))
+  let numW =
+    if ed.fixedSeparatorLeftPx > 0: max(0, sepW - ed.glyphPx - LineDecorationsPx)
+    else: max(0, ed.gutterPx - ed.glyphPx - ed.decoPx - ed.foldPx)
+  num.setStyle("width", cstring($numW & "px"))
   num.setStyle("height", cstring($ed.lineHeight & "px"))
   num.setStyle("line-height", cstring($ed.lineHeight & "px"))
   num.setAttr("data-ct-target", "number")
@@ -885,9 +996,9 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
                           else: "cldr codicon codicon-folding-expanded ct-fold-toggle"))
     fold.setAttr("data-folded", cstring(if folded: "true" else: "false"))
     # The chevron is the codicon font's where the page has Monaco's styles;
-    # a page without them gets a character.
+    # a page without them gets a geometric inline SVG chevron.
     if not codiconFontPresent():
-      fold.textContent = cstring(if folded: "›" else: "˅")
+      appendFoldChevron(fold, folded)
     row.appendChild(fold)
   row
 
@@ -916,6 +1027,136 @@ proc overlayRect(parent: JsObject; cls: string; left, width: float) =
   el.setStyle("height", "100%")
   parent.appendChild(el)
 
+proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
+  ## Extract scrollbar, overview-ruler, and gutter chrome settings from `opts`
+  ## (supporting both `ctScrollbar`/`ctGutter` and standard Monaco keys).
+  if isNilOrUndef(opts): return
+  var probs: seq[string] = @[]
+  let ctSb = opts["ctScrollbar"]
+  if not isNilOrUndef(ctSb):
+    if not isNilOrUndef(ctSb["visibility"]):
+      applyChromeEntry(ed.chromeSettings, "scrollbar.visibility",
+                       $jsStr(ctSb["visibility"]), probs)
+    let ruler = ctSb["overviewRuler"]
+    if not isNilOrUndef(ruler):
+      for key in ["enabled", "lanes", "showDiagnostics", "showGitChanges",
+                  "showExecutionLine", "showBreakpoints", "showSearchMatches",
+                  "showCursor"]:
+        let v = ruler[cstring(key)]
+        if not isNilOrUndef(v):
+          applyChromeEntry(ed.chromeSettings, "scrollbar.overviewRuler." & key,
+                           $jsStr(v), probs)
+  else:
+    if not isNilOrUndef(opts["overviewRulerLanes"]):
+      let n = int(jsNum(opts["overviewRulerLanes"]))
+      if n <= 0:
+        ed.chromeSettings.scrollbar.overviewRuler.enabled = false
+      else:
+        ed.chromeSettings.scrollbar.overviewRuler.enabled = true
+        ed.chromeSettings.scrollbar.overviewRuler.lanes =
+          clamp(n, MinOverviewLanes, MaxOverviewLanes)
+    if not isNilOrUndef(opts["hideCursorInOverviewRuler"]):
+      ed.chromeSettings.scrollbar.overviewRuler.showCursor =
+        not opts["hideCursorInOverviewRuler"].to(bool)
+    let sb = opts["scrollbar"]
+    if not isNilOrUndef(sb) and not isNilOrUndef(sb["vertical"]):
+      applyChromeEntry(ed.chromeSettings, "scrollbar.visibility",
+                       $jsStr(sb["vertical"]), probs)
+  let ctGut = opts["ctGutter"]
+  if not isNilOrUndef(ctGut):
+    for key in ["showGitChanges", "showFoldControls",
+                "highlightActiveLineNumber"]:
+      let v = ctGut[cstring(key)]
+      if not isNilOrUndef(v):
+        applyChromeEntry(ed.chromeSettings, "gutter." & key, $jsStr(v), probs)
+  elif not isNilOrUndef(opts["showFoldingControls"]):
+    applyChromeEntry(ed.chromeSettings, "gutter.showFoldControls",
+                     $jsStr(opts["showFoldingControls"]), probs)
+  ed.chromeSettings = ed.chromeSettings.normalized
+
+proc setChromeSettings*(ed: SharedEditor; settings: EditorChromeSettings) =
+  ed.chromeSettings = settings.normalized
+  ed.requestRender()
+
+proc setGitDiffLines*(ed: SharedEditor; lines: Table[int, OverviewMarkerKind]) =
+  ed.gitDiffLines = lines
+  ed.requestRender()
+
+proc collectOverviewMarkers*(ed: SharedEditor): seq[OverviewMarker] =
+  ## Gather live diagnostic, git-diff, execution-line, breakpoint/tracepoint,
+  ## search-match, and cursor markers for the scrollbar overview ruler.
+  ed.ensureIndex()
+  let nLines = max(1, ed.index.lineCount)
+  for m in ed.markers:
+    let kind = case m.severity
+               of 8: omError
+               of 4: omWarning
+               else: omInfo
+    let tip = if m.message.len > 0: "Line " & $m.line & ": " & m.message
+              else: defaultTooltip(kind, m.line)
+    result.add OverviewMarker(line1: clamp(m.line, 1, nLines), kind: kind, tooltip: tip)
+  for line1, kind in ed.gitDiffLines:
+    if kind in {omGitAdded, omGitModified, omGitDeleted}:
+      result.add OverviewMarker(line1: clamp(line1, 1, nLines), kind: kind)
+  for e in ed.decos.entries:
+    let r = ed.decos.rangeOf(e.id)
+    if not r.found: continue
+    let line1 = clamp(ed.index.lineOfOffset(r.fromOffset) + 1, 1, nLines)
+    let cls = e.options.className
+    if cls.len > 0:
+      if hasClassToken(cls, "on"):
+        result.add OverviewMarker(line1: line1, kind: omExecutionLine)
+      if hasClassToken(cls, "line-diff-removed") or hasClassToken(cls, "diff-deleted"):
+        result.add OverviewMarker(line1: line1, kind: omGitDeleted)
+      elif hasClassToken(cls, "line-diff-modified") or hasClassToken(cls, "diff-modified"):
+        result.add OverviewMarker(line1: line1, kind: omGitModified)
+      elif hasClassToken(cls, "line-diff-added") or hasClassToken(cls, "diff-added"):
+        result.add OverviewMarker(line1: line1, kind: omGitAdded)
+    let gcls = e.options.glyphMarginClassName
+    if gcls.len > 0:
+      if hasClassToken(gcls, "gutter-glyph-breakpoint") or
+         hasClassToken(gcls, "gutter-glyph-breakpoint-tracepoint"):
+        result.add OverviewMarker(line1: line1, kind: omBreakpoint,
+                                  tooltip: e.options.hoverMessage)
+      elif hasClassToken(gcls, "gutter-glyph-breakpoint-disabled"):
+        result.add OverviewMarker(line1: line1, kind: omBreakpointDisabled,
+                                  tooltip: e.options.hoverMessage)
+      elif hasClassToken(gcls, "gutter-glyph-tracepoint"):
+        result.add OverviewMarker(line1: line1, kind: omTracepoint,
+                                  tooltip: e.options.hoverMessage)
+  if ed.find.open and ed.doc.state.search.pattern.len > 0:
+    for m in ed.find.matches:
+      let line1 = clamp(ed.index.lineOfOffset(m.a) + 1, 1, nLines)
+      let isCurr = m.a == ed.find.current.a and m.b == ed.find.current.b
+      result.add OverviewMarker(line1: line1,
+        kind: if isCurr: omCurrentSearchMatch else: omSearchMatch)
+  for r in ed.doc.state.selection.ranges:
+    let line1 = clamp(ed.index.lineOfOffset(r.head) + 1, 1, nLines)
+    result.add OverviewMarker(line1: line1, kind: omCursor)
+
+proc renderOverviewRulerDom(ed: SharedEditor; vh: int) =
+  if ed.overviewRuler.isNil: return
+  ed.overviewRuler.clearChildren()
+  if vh <= 0 or not ed.chromeSettings.scrollbar.overviewRuler.enabled:
+    return
+  let markers = ed.collectOverviewMarkers()
+  let ticks = projectOverviewRuler(markers, max(1, ed.index.lineCount), vh,
+                                   ed.chromeSettings.scrollbar.overviewRuler,
+                                   ScrollbarPx)
+  for t in ticks:
+    let el = createEl("div")
+    el.setClass(cstring("ct-overview-tick ct-overview-tick-" & $t.kind))
+    el.setAttr("data-line", cstring($t.line1))
+    el.setAttr("data-kind", cstring($t.kind))
+    el.setAttr("data-lane", cstring($t.lane))
+    el.setAttr("data-ct-target", "overview-tick")
+    el.setAttr("title", cstring(t.tooltip))
+    el.setStyle("top", cstring($t.topPx & "px"))
+    el.setStyle("height", cstring($t.heightPx & "px"))
+    el.setStyle("left", cstring($t.leftPx & "px"))
+    el.setStyle("width", cstring($t.widthPx & "px"))
+    ed.overviewRuler.appendChild(el)
+
 proc updateTextarea(ed: SharedEditor; measuredX = NaN)
 proc updateWrapCols*(ed: SharedEditor): bool
 
@@ -936,32 +1177,50 @@ proc render*(ed: SharedEditor) =
   ed.decos.followDocument(ed.doc)
   var lay = ed.layoutNow
   ed.clampScroll()
-  # The gutter is as wide as the largest line number needs.
+  # The gutter is as wide as the largest line number needs, plus compact room
+  # for the pointer lane and glyph/deco/folding lanes.
   let chars = max(2, len($ed.index.lineCount))
   ed.numberChars = chars
   let lanes = ed.glyphPx + ed.decoPx + ed.foldPx
-  ed.gutterPx = int(ceil(ed.charWidth * float(chars + 1))) + lanes
-  if not ed.options.isNil and not isNilOrUndef(ed.options["lineNumbersMinChars"]):
-    let minChars = int(jsNum(ed.options["lineNumbersMinChars"]))
-    ed.gutterPx = max(ed.gutterPx,
-      int(ceil(ed.charWidth * float(minChars + 1))) + lanes)
-    if ed.monacoGutter:
-      # Monaco's own width for the numbers: `lineNumbersMinChars` digits (or
-      # the line count's, if more) at the font's digit width.
-      ed.gutterPx = int(round(ed.charWidth * float(max(minChars,
-        len($ed.index.lineCount))))) + lanes
+  let fixedG = ed.fixedGutterPx
+  if fixedG > 0:
+    ed.gutterPx = fixedG
+  elif ed.monacoGutter:
+    var digits = chars
+    if not ed.options.isNil and not isNilOrUndef(ed.options["lineNumbersMinChars"]):
+      digits = max(int(jsNum(ed.options["lineNumbersMinChars"])), len($ed.index.lineCount))
+    ed.gutterPx = int(round(ed.charWidth * float(digits))) + lanes
+  else:
+    let ptrPad = if ed.glyphPx > 0 or ed.foldPx > 0: GutterPointerPadPx else: 6
+    ed.gutterPx = int(ceil(ed.charWidth * float(chars))) + ptrPad + lanes
   # Soft wrap at the text area's width, now that the gutter's is known.
   if ed.updateWrapCols():
     lay = ed.layoutNow
     ed.clampScroll()
   ed.margin.setStyle("width", cstring($ed.gutterPx & "px"))
-  ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: "none" else: "block")
-  ed.scrollable.setStyle("left", cstring($ed.gutterPx & "px"))
-  ed.scrollable.setStyle("width", cstring($(max(0, ed.width - ed.gutterPx)) & "px"))
+  ed.margin.setClass(cstring(if ed.scrollLeft > 0: "margin margin-scrolled" else: "margin"))
+  if not ed.gutterSeparator.isNil:
+    if ed.gutterPx > 0:
+      let sepLeft = ed.gutterSeparatorLeftPx
+      let hlWidth =
+        if ed.fixedSeparatorLeftPx > 0: sepLeft
+        elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+        else: ed.gutterPx
+      {.emit: [ed.margin, ".style.setProperty('--ct-gutter-sep-left', ", cstring($hlWidth & "px"), ");"].}
+      ed.gutterSeparator.setStyle("display", "block")
+      ed.gutterSeparator.setStyle("left", cstring($sepLeft & "px"))
+    else:
+      ed.gutterSeparator.setStyle("display", "none")
+  ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: cstring"none" else: cstring"block")
+  ed.scrollable.setStyle("left", cstring($ed.contentLeftPx & "px"))
+  ed.scrollable.setStyle("width", cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
   ed.linesContent.setStyle("top", cstring($(-ed.scrollTop) & "px"))
   ed.linesContent.setStyle("left", cstring($(-ed.scrollLeft) & "px"))
   ed.marginOverlays.setStyle("top", cstring($(-ed.scrollTop) & "px"))
   ed.glyphLayer.setStyle("top", cstring($(-ed.scrollTop) & "px"))
+  if not ed.fullWidthZonesLayer.isNil:
+    ed.fullWidthZonesLayer.setStyle("top", cstring($(-ed.scrollTop) & "px"))
+    ed.fullWidthZonesLayer.setStyle("width", cstring($(max(0, ed.width - ScrollbarPx)) & "px"))
   let lines = lay.visibleLines(ed.scrollTop, ed.textViewportHeight)
   ed.visible = lines
   let firstL0 = if lines.len > 0: lines[0] - 1 else: 0
@@ -987,7 +1246,7 @@ proc render*(ed: SharedEditor) =
   # line, and from the document's start to the end of the text or of the
   # view, whichever comes first.
   let layerH = cstring($max(1, min(lay.contentHeight, ed.scrollTop + ed.height)) & "px")
-  let layerW = cstring($max(max(1, ed.width - ed.gutterPx), ed.contentWidthPx) & "px")
+  let layerW = cstring($max(max(1, ed.width - ed.contentLeftPx), ed.contentWidthPx) & "px")
   for layer in [ed.linesLayer, ed.overlays]:
     layer.setStyle("height", layerH)
     layer.setStyle("width", layerW)
@@ -1185,7 +1444,11 @@ proc render*(ed: SharedEditor) =
   # The find session's matches on the drawn lines (Monaco's `findMatch`
   # and `currentFindMatch`), the shared session's own spans.
   if ed.find.open and ed.doc.state.search.pattern.len > 0:
-    for m in ed.find.matches:
+    # The drawn lines' matches (`spansIn`): the session's set once its
+    # bounded scan has finished, the lines' own matches while it runs.
+    let winB = if lastL0 + 1 < ed.index.lineCount: ed.index.lineStart(lastL0 + 1)
+               else: ed.doc.state.doc.len
+    for m in ed.find.spansIn(ed.doc, ed.index.lineStart(max(0, firstL0)), winB):
       let l0 = ed.index.lineOfOffset(m.a)
       if l0 < firstL0: continue
       if l0 > lastL0: break
@@ -1254,6 +1517,17 @@ proc render*(ed: SharedEditor) =
       continue
     let zt = lay.zoneTop(ZoneSpec(id: z.id, afterLine: z.afterLine,
                                   heightPx: z.heightPx))
+    var wantsFullWidth = false
+    {.emit: [wantsFullWidth, " = (typeof ", z.domNode, ".getAttribute === 'function' && ",
+      z.domNode, ".getAttribute('data-ct-full-width') === '1');"].}
+    if wantsFullWidth and not ed.fullWidthZonesLayer.isNil:
+      if z.domNode.parentNode != ed.fullWidthZonesLayer:
+        ed.fullWidthZonesLayer.appendChild(z.domNode)
+      z.domNode.setStyle("pointer-events", "auto")
+      z.domNode.setStyle("left", "0px")
+      z.domNode.setStyle("width", "100%")
+    elif not ed.zonesLayer.isNil and z.domNode.parentNode != ed.zonesLayer:
+      ed.zonesLayer.appendChild(z.domNode)
     z.domNode.setStyle("display", "block")
     z.domNode.setStyle("position", "absolute")
     z.domNode.setStyle("top", cstring($zt & "px"))
@@ -1276,16 +1550,52 @@ proc render*(ed: SharedEditor) =
   else:
     ed.maxLineWidthPx = max(ed.maxLineWidthPx, drawnWidth)
   let ch = max(1, ed.contentHeight)
-  if ch > vh and vh > 0:
-    let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
-    let sliderTop = (float(vh) - sliderH) * float(ed.scrollTop) / float(max(1, ch - vh))
+  let sbVis = ed.chromeSettings.scrollbar.visibility
+  let overflows = ch > vh and vh > 0
+  let showVbar =
+    case sbVis
+    of svNever: false
+    of svAlways: vh > 0
+    of svAuto, svHover: overflows
+  if showVbar:
+    ed.vbar.setClass(cstring(if ed.scrollbarDragging: "visible scrollbar vertical dragging"
+                             else: "visible scrollbar vertical"))
     ed.vbar.setStyle("display", "block")
-    ed.vslider.setStyle("height", cstring($sliderH & "px"))
-    ed.vslider.setStyle("top", cstring($sliderTop & "px"))
+    if overflows:
+      let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
+      let sliderTop = (float(vh) - sliderH) * float(ed.scrollTop) / float(max(1, ch - vh))
+      ed.vslider.setStyle("display", "block")
+      ed.vslider.setStyle("height", cstring($sliderH & "px"))
+      ed.vslider.setStyle("top", cstring($sliderTop & "px"))
+    else:
+      ed.vslider.setStyle("display", "none")
+    ed.renderOverviewRulerDom(vh)
+    ed.scrollable.setStyle("width",
+      cstring($(max(0, ed.width - ed.contentLeftPx - ScrollbarPx)) & "px"))
+    if not ed.fullWidthZonesLayer.isNil:
+      ed.fullWidthZonesLayer.setStyle("width",
+        cstring($(max(0, ed.width - ScrollbarPx)) & "px"))
   else:
+    ed.vbar.setClass("invisible scrollbar vertical")
     ed.vbar.setStyle("display", "none")
+    if not ed.overviewRuler.isNil: ed.overviewRuler.clearChildren()
+    ed.scrollable.setStyle("width",
+      cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
+    if not ed.fullWidthZonesLayer.isNil:
+      ed.fullWidthZonesLayer.setStyle("width", cstring($max(0, ed.width) & "px"))
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.updateTextarea(textareaX)
+  ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
+  ed.root.setAttr("data-ct-overview-ruler",
+    cstring(if ed.chromeSettings.scrollbar.overviewRuler.enabled: "true" else: "false"))
+  ed.root.setAttr("data-ct-overview-lanes",
+    cstring($ed.chromeSettings.scrollbar.overviewRuler.lanes))
+  ed.root.setAttr("data-ct-fold-controls",
+    cstring($ed.chromeSettings.gutter.showFoldControls))
+  ed.root.setAttr("data-ct-gutter-git-changes",
+    cstring(if ed.chromeSettings.gutter.showGitChanges: "true" else: "false"))
+  ed.root.setAttr("data-ct-gutter-active-line-number",
+    cstring(if ed.chromeSettings.gutter.highlightActiveLineNumber: "true" else: "false"))
   ed.root.setAttr("data-ct-caret", cstring($(caretLine0 + 1)))
   ed.root.setAttr("data-ct-lines", cstring($ed.index.lineCount))
   ed.root.setAttr("data-ct-scroll-top", cstring($ed.scrollTop))
@@ -1344,7 +1654,7 @@ proc updateTextarea(ed: SharedEditor; measuredX = NaN) =
             else: measuredX
     let top = ed.topForByteCol(l0 + 1, head - ed.index.lineStart(l0)) - ed.scrollTop
     ed.textarea.setStyle("top", cstring($top & "px"))
-    ed.textarea.setStyle("left", cstring($(ed.gutterPx.float + x - ed.scrollLeft.float) & "px"))
+    ed.textarea.setStyle("left", cstring($(ed.contentLeftPx.float + x - ed.scrollLeft.float) & "px"))
   ed.textarea.setStyle("height", cstring($ed.lineHeight & "px"))
 
 # ---------------------------------------------------------------------------
@@ -1672,7 +1982,8 @@ proc hitAt(ed: SharedEditor; clientX, clientY: float; target: JsObject;
         of "zone": result.targetType = mtContentViewZone
         of "widget": result.targetType = mtContentWidget
         of "overlay-widget": result.targetType = mtOverlayWidget
-        of "scrollbar": result.targetType = mtScrollbar
+        of "scrollbar", "overview-ruler", "overview-tick":
+          result.targetType = mtScrollbar
         else: discard
         if result.targetType != 0: break
     node = node.parentNode
@@ -1924,6 +2235,21 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
 
 proc findOwner(ed: SharedEditor): string = "shared-editor-" & $ed.id
 
+const FindWidgetInitialWidthPx = 419
+  ## Monaco's `FIND_WIDGET_INITIAL_WIDTH`.
+
+proc layoutFindWidget(ed: SharedEditor) =
+  ## Where Monaco puts its find widget: in the top right corner, two
+  ## vertical scrollbars' width in from the edge (`OverlayWidgets`'
+  ## TOP_RIGHT_CORNER), 419 px wide but never closer than 15 px to the
+  ## editor's left edge (`FindWidget._layoutViewZone` / `layout`: max-width
+  ## is the editor's width less two scrollbars, the minimap's width and 15 px).
+  if ed.findWidget.isNil: return
+  ed.findWidget.setStyle("right", cstring($(2 * ScrollbarPx) & "px"))
+  ed.findWidget.setStyle("width", cstring($FindWidgetInitialWidthPx & "px"))
+  ed.findWidget.setStyle("max-width",
+    cstring($max(0, ed.width - 2 * ScrollbarPx - 15) & "px"))
+
 proc refreshFindWidget(ed: SharedEditor) =
   if ed.findWidget.isNil: return
   if not ed.find.open:
@@ -1931,6 +2257,7 @@ proc refreshFindWidget(ed: SharedEditor) =
     discard ed.findWidget.classList.remove(cstring"visible")
     ed.root.setAttr("data-ct-find", "closed")
     return
+  ed.layoutFindWidget()
   ed.findWidget.setStyle("display", "flex")
   discard ed.findWidget.classList.add(cstring"visible")
   ed.root.setAttr("data-ct-find", "open")
@@ -1950,7 +2277,9 @@ proc refreshFindWidget(ed: SharedEditor) =
   if not isNilOrUndef(sb): sb.setAttr("aria-pressed", cstring($ed.find.hasScope))
   let rp = ed.findWidget.querySelector(cstring".ct-replace-part")
   if not isNilOrUndef(rp):
-    rp.setStyle("display", cstring(if ed.replaceShown: "flex" else: "none"))
+    rp.setStyle("display", cstring(if ed.find.replaceShown: "flex" else: "none"))
+
+proc pumpFindScan(ed: SharedEditor)
 
 proc afterFindMove(ed: SharedEditor; r: FindReveal) =
   if r.line > 0:
@@ -1959,19 +2288,46 @@ proc afterFindMove(ed: SharedEditor; r: FindReveal) =
   ed.refreshFindWidget()
   ed.fireCursor("find")
   ed.render()
+  ed.pumpFindScan()
 
-proc openFindWidget*(ed: SharedEditor; replace: bool) =
-  ## `find.open` / `find.open-replace`: the session opens seeded from the
-  ## selection or the word at the caret (CUA's rule), the widget shows and
-  ## its field takes the keyboard with the seed selected.
+proc pumpFindScan(ed: SharedEditor) =
+  ## The session's bounded scan of a large document, one frame at a time
+  ## (`find_vm.continueScan`): the count and highlights follow it, and a
+  ## current match it decides is revealed as a typed character's would be.
+  if not ed.find.scanning or ed.findScanQueued: return
+  ed.findScanQueued = true
+  rafLater(proc() =
+    ed.findScanQueued = false
+    if not ed.find.scanning: return
+    var step: FindScanStep
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      step = ed.find.continueScan(d)
+      eoMoved)
+    if step.changed: ed.afterFindMove(step.reveal)
+    elif step.more: ed.pumpFindScan())
+
+proc openFindWidget*(ed: SharedEditor; replace: bool; backward = false) =
+  ## `find.open` / `find.open-backward` / `find.open-replace`: the session
+  ## opens seeded from the selection or the word at the caret (CUA's rule),
+  ## searching forward or backward, the widget shows and its field takes the
+  ## keyboard with the seed selected. `find.open-replace` on an open widget
+  ## shows the replace row and gives its field the keyboard (VS Code's
+  ## Ctrl+H).
+  if ed.find.open and replace:
+    ed.find.replaceShown = true
+    ed.find.focusField(ffReplace)
+    ed.refreshFindWidget()
+    discard ed.replaceInput.focus()
+    discard ed.replaceInput.select()
+    return
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.openFind(d, d.model, ed.findOwner, backward = false,
+    r = ed.find.openFind(d, d.model, ed.findOwner, backward = backward,
                          seed = fsSelectionOrWord, top = ed.scrollTop,
-                         leftCol = ed.scrollLeft)
+                         leftCol = ed.scrollLeft, replace = replace)
     eoMoved)
-  ed.replaceShown = replace
   ed.findInput.value = cstring(ed.find.field)
+  ed.replaceInput.value = cstring(ed.find.memory.replaceText)
   ed.afterFindMove(r)
   discard ed.findInput.focus()
   discard ed.findInput.select()
@@ -1990,47 +2346,66 @@ proc closeFindWidget*(ed: SharedEditor; restore: bool) =
   ed.render()
   ed.focusEditor()
 
+proc syncReplaceField(ed: SharedEditor) =
+  ## The replace field's DOM text into the session (an `input` event can be
+  ## missed by a programmatic value change).
+  if not isNilOrUndef(ed.replaceInput):
+    ed.find.setReplace($ed.replaceInput.value.to(cstring))
+
 proc replaceCurrent*(ed: SharedEditor): bool =
-  ## Replace the current match with the replace field's text and move on.
-  if not ed.find.open or not ed.find.hasCurrent or ed.readOnly: return false
-  let span = ed.find.current
-  let replacement = $ed.replaceInput.value.to(cstring)
-  discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    d.selectSpan(span.a, span.b)
-    d.applyNamed("insert-text", OpArgs(text: replacement), int64(nowMs())))
+  ## Replace the current match with the replace field's text and move on
+  ## (`find_vm.replaceOne`, one undo step).
+  if not ed.find.open or ed.readOnly: return false
+  ed.syncReplaceField()
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.setQuery(d, ed.find.field)
-    eoMoved)
+    let before = d.state.doc
+    r = ed.find.replaceOne(d, int64(nowMs()))
+    if d.state.doc != before: eoChanged else: eoMoved)
   ed.afterFindMove(r)
   true
 
 proc replaceAllMatches*(ed: SharedEditor): int =
-  ## Every match replaced, as ONE change (one undo), as Monaco's Replace All.
+  ## Every match replaced, as ONE change (one undo), as Monaco's Replace All
+  ## (`find_vm.replaceAll`).
   if not ed.find.open or ed.readOnly: return 0
-  let replacement = $ed.replaceInput.value.to(cstring)
-  var edits: seq[Edit] = @[]
-  for m in ed.find.matches:
-    edits.add Edit(fromPos: m.a, toPos: m.b, insert: replacement)
-  if edits.len == 0: return 0
+  ed.syncReplaceField()
+  var n = 0
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    if d.applyChangeSet(changeSetOrdered(d.state.doc.len, edits),
-                        int64(nowMs())): eoChanged
-    else: eoIgnored)
-  var r: FindReveal
-  discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    r = ed.find.setQuery(d, ed.find.field)
-    eoMoved)
-  ed.afterFindMove(r)
-  edits.len
+    n = ed.find.replaceAll(d, int64(nowMs()))
+    if n > 0: eoChanged else: eoIgnored)
+  ed.afterFindMove(FindReveal())
+  n
 
 proc findCommand*(ed: SharedEditor; op: string): bool =
   ## The `find.*` operations on this editor (the router's resolution, or a
   ## Monaco find command id read backwards by the facade).
   var r: FindReveal
   case op
-  of "find.open", "find.open-backward": ed.openFindWidget(replace = false)
+  of "find.open": ed.openFindWidget(replace = false)
+  of "find.open-backward": ed.openFindWidget(replace = false, backward = true)
   of "find.open-replace": ed.openFindWidget(replace = true)
+  of "find.next-selection-match", "find.previous-selection-match":
+    # VS Code's Ctrl+F3 / Ctrl+Shift+F3 (§4.2): the widget stays closed.
+    var ran: tuple[reveal: FindReveal; message: string]
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      ran = nextSelectionMatch(d, op == "find.previous-selection-match",
+                               int64(nowMs()))
+      eoMoved)
+    ed.afterFindMove(ran.reveal)
+  of "find.toggle-preserve-case":
+    if not ed.find.open: return false
+    ed.find.togglePreserveCase()
+    ed.refreshFindWidget()
+  of "input.history-previous", "input.history-next":
+    # Up / Down in the find field: the remembered queries.
+    if not ed.find.open or docActive() != ed.findInput: return false
+    discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
+      r = if op == "input.history-previous": ed.find.historyPrevious(d)
+          else: ed.find.historyNext(d)
+      eoMoved)
+    ed.findInput.value = cstring(ed.find.field)
+    ed.afterFindMove(r)
   of "find.next", "find.previous":
     let next = op == "find.next"
     if ed.find.open:
@@ -2061,12 +2436,12 @@ proc findCommand*(ed: SharedEditor; op: string): bool =
   of "find.replace-all": discard ed.replaceAllMatches()
   of "find.select-all-matches":
     if not ed.find.open or ed.find.matches.len == 0: return false
-    var ranges: seq[SelectionRange] = @[]
-    for m in ed.find.matches: ranges.add spanRange(m.a, m.b)
     discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-      d.state.selection = editorSelection(ranges)
+      discard ed.find.selectAllMatches(d)
       eoMoved)
-    ed.closeFindWidget(restore = false)
+    ed.refreshFindWidget()
+    ed.render()
+    ed.focusEditor()
   else: return false
   true
 
@@ -2080,9 +2455,17 @@ proc buildFindWidget(ed: SharedEditor) =
   w.setAttr("role", "dialog")
   w.setAttr("aria-label", "Find / Replace")
   w.setAttr("data-ct-target", "overlay-widget")
+  # The widget and its fields are scope elements, so the router's path ends
+  # in `find-query` / `replace-query` (`findInputFocus`,
+  # `replaceInputFocus`) and the pushed find layer's rows apply.
+  w.setAttr("data-scope-kind", "overlay")
+  w.setAttr("data-scope-id", "find")
   w.setStyle("position", "absolute")
   w.setStyle("top", "0px")
-  w.setStyle("right", cstring($(ScrollbarPx + 4) & "px"))
+  w.setStyle("right", cstring($(2 * ScrollbarPx) & "px"))
+  w.setStyle("width", cstring($FindWidgetInitialWidthPx & "px"))
+  w.setStyle("box-sizing", "border-box")
+  w.setStyle("overflow", "hidden")
   w.setStyle("display", "none")
   w.setStyle("flex-direction", "column")
   w.setStyle("z-index", "20")
@@ -2105,6 +2488,15 @@ proc buildFindWidget(ed: SharedEditor) =
   ed.findInput = w.querySelector(cstring".ct-find-input")
   ed.replaceInput = w.querySelector(cstring".ct-replace-input")
   ed.findCount = w.querySelector(cstring".ct-find-count")
+  for (field, id, which) in [(ed.findInput, "find-query", ffFind),
+                             (ed.replaceInput, "replace-query", ffReplace)]:
+    field.setAttr("data-scope-kind", "input")
+    field.setAttr("data-scope-id", cstring(id))
+    let theField = which
+    field.addListener("focus", proc(ev: JsObject) =
+      ed.find.focusField(theField))
+  ed.replaceInput.addListener("input", proc(ev: JsObject) =
+    ed.find.setReplace($ed.replaceInput.value.to(cstring)))
   ed.findInput.addListener("input", proc(ev: JsObject) =
     var r: FindReveal
     let value = $ed.findInput.value.to(cstring)
@@ -2165,7 +2557,7 @@ const DesktopMonarchDefinitions =
     ## `ci/test/monarch-languages-fresh.sh`.
 var desktopLanguagesAdded = false
 
-proc lexerForLanguage(path, language: string): LexerId =
+proc lexerForLanguage*(path, language: string): LexerId =
   # Nim, which the terminal colours with its grammar, is coloured here with
   # the desktop's own Monarch definition (`languages/nimLanguage.js`), as
   # Monaco colours it.
@@ -2174,6 +2566,8 @@ proc lexerForLanguage(path, language: string): LexerId =
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
     return lxNim
+  if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
+    return lxAsm
   result = lexerForPath(path)
   if result == lxNone and language.len > 0:
     result = lexerForPath("x." & (case language
@@ -2191,12 +2585,42 @@ proc lexerForLanguage(path, language: string): LexerId =
       of "nim": "nim"
       else: language))
 
+
+proc monacoTokenize*(text, language: string): JsObject =
+  ## Monaco's `monaco.editor.tokenize(text, languageId)`, answered by the
+  ## tokenizer the shared editor colours with: per line, its tokens as
+  ## `{offset, type, language}`, offsets in UTF-16 code units, the state
+  ## carried from line to line, and none for an empty line, as Monaco gives
+  ## them. `nil` for a language the shared editor does not colour, which the
+  ## caller leaves to Monaco.
+  let lexer = lexerForLanguage("", language)
+  if lexer == lxNone: return nil
+  result = jsArray()
+  var context = ""
+  for line in text.splitLines:
+    let tokens = jsArray()
+    for t in monacoLineTokens(lexer, line, context):
+      if line.len == 0: break
+      let tok = jsNew()
+      tok["offset"] = monacoColumnOf(line, min(t.start, line.len)) - 1
+      tok["type"] = cstring(t.tokenType)
+      tok["language"] = cstring(language)
+      tokens.jsPush(tok)
+    if line.len > 0 and jsLen(tokens) == 0:
+      let tok = jsNew()
+      tok["offset"] = 0
+      tok["type"] = cstring""
+      tok["language"] = cstring(language)
+      tokens.jsPush(tok)
+    result.jsPush(tokens)
+
 proc styleBox(e: JsObject; css: openArray[(string, string)]) =
   for (k, v) in css: e.setStyle(cstring(k), cstring(v))
 
 proc layoutTo*(ed: SharedEditor; width, height: int) =
   ed.width = width
   ed.height = height
+  ed.layoutFindWidget()
   ed.render()
 
 proc measureHost(ed: SharedEditor) =
@@ -2215,6 +2639,7 @@ proc measureHost(ed: SharedEditor) =
     ed.width = w
     ed.height = h
     ed.maxLineWidthPx = 0
+    ed.layoutFindWidget()
     ed.render()
     let ev = jsNew()
     ed.fire("layout", ev)
@@ -2253,16 +2678,48 @@ proc themeRules(dark: bool): string =
   # editors are now given them, rather than `vs-dark`'s colours.
   let findAll = themeHex(dtEditorThemeFindMatchHighlight, dark)
   let findCurrent = themeHex(dtEditorThemeFindMatch, dark)
+  let errCol = themeHex(dtColorsUiIconErrorPrimary, dark)
+  let warnCol = themeHex(dtColorsUiIconWarningPrimary, dark)
+  let infoCol = themeHex(dtColorsUiIconInformationPrimary, dark)
+  let addCol = themeHex(dtColorsUiIconSuccessPrimary, dark)
+  let actionCol = themeHex(dtColorsUiBorderAction, dark)
+  let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.09)"
+  let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
+  let execLineTint = themeHex(dtEditorThemeExecutionLine, dark)
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
-  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & "); }\n" &
+  scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
+  "  box-sizing: border-box; }\n" &
+  scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
+  scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
+  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
-  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); }\n" &
+  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
+  scope & "[data-ct-gutter-active-line-number=\"false\"] .line-numbers.active-line-number {\n" &
+  "  color: var(--vscode-editorLineNumber-foreground, " & num & "); font-weight: inherit; }\n" &
   scope & " .selected-text { background: var(--vscode-editor-inactiveSelectionBackground, " & sel & "); }\n" &
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
   scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
+  scope & " .scrollbar.vertical .slider { background: " & fg & "; }\n" &
+  scope & " .ct-gutter-vcs-added { background: " & addCol & "; }\n" &
+  scope & " .ct-gutter-vcs-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-gutter-vcs-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-error { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-warning { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-info { background: " & infoCol & "; }\n" &
+  scope & " .ct-overview-tick-git-added { background: " & addCol & "; }\n" &
+  scope & " .ct-overview-tick-git-modified { background: " & warnCol & "; }\n" &
+  scope & " .ct-overview-tick-git-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-execution-line { background: " & pointer & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint { background: " & errCol & "; }\n" &
+  scope & " .ct-overview-tick-breakpoint-disabled { background: " & num & "; }\n" &
+  scope & " .ct-overview-tick-tracepoint { background: " & actionCol & "; }\n" &
+  scope & " .ct-overview-tick-search-match { background: " & findAll & "; }\n" &
+  scope & " .ct-overview-tick-current-search-match { background: " & findCurrent & "; }\n" &
+  scope & " .ct-overview-tick-cursor { background: " & activeNum & "; opacity: 0.72; }\n" &
   scope & " .inputarea.ime-input { color: inherit; background: var(--vscode-editor-background, " & ground & ");\n" &
   "  border-bottom: 1px solid " & pointer & "; }\n" &
   scope & " .findMatch { background: var(--vscode-editor-findMatchHighlightBackground, " & findAll & "); }\n" &
@@ -2281,7 +2738,17 @@ proc installSharedEditorStyles() =
   if present: return
   let css = themeRules(true) & themeRules(false) & """
 .ct-shared-editor { cursor: text; }
-.ct-shared-editor .line-numbers { text-align: right; box-sizing: border-box; padding-right: 4px; cursor: default; }
+.ct-shared-editor .margin .ct-gutter-separator {
+  position: absolute; top: 0; bottom: 0; width: 1px;
+  pointer-events: none; z-index: 4; }
+.ct-shared-editor .margin.margin-scrolled .ct-gutter-separator {
+  background: var(--vscode-editorGroup-border, rgba(128,128,128,0.28)); }
+.ct-shared-editor .glyph-margin-widgets .cgmr { background: transparent; }
+.ct-shared-editor .line-numbers {
+  text-align: right; box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+  padding-left: 0; padding-right: 2px;
+  user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
 .ct-shared-editor .current-line { box-sizing: border-box;
@@ -2295,10 +2762,50 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .squiggly-warning { border-bottom: 2px wavy var(--vscode-editorWarning-foreground, #cca700); }
 .ct-shared-editor .squiggly-info, .ct-shared-editor .squiggly-hint {
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
-.ct-shared-editor .ct-fold-toggle { cursor: pointer; text-align: center; }
-.ct-shared-editor .scrollbar .slider { background: rgba(121,121,121,0.4); }
+.ct-shared-editor .ct-fold-toggle {
+  cursor: pointer; text-align: center;
+  display: flex; align-items: center; justify-content: center;
+  transition: opacity 120ms ease; }
+.ct-shared-editor .ct-fold-toggle[data-folded="false"] { opacity: 0; }
+.ct-shared-editor .margin:hover .ct-fold-toggle[data-folded="false"],
+.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
+.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
+.ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
+.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 0.78; }
+.ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
+.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .ct-gutter-vcs-bar {
+  position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1.5px;
+  pointer-events: none; }
+.ct-shared-editor[data-ct-gutter-git-changes="false"] .ct-gutter-vcs-bar { display: none; }
+.ct-shared-editor .monaco-scrollable-element { z-index: 1; }
+.ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
+.ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
+.ct-shared-editor .scrollbar.vertical { cursor: default; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-ruler {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick {
+  position: absolute; border-radius: 1px; pointer-events: auto; cursor: pointer;
+  opacity: 0.88; transition: opacity 100ms ease, transform 100ms ease; }
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick:hover { opacity: 1; }
+.ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
+.ct-shared-editor .scrollbar.vertical .slider {
+  position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
+  opacity: 0.10;
+  transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
+.ct-shared-editor[data-ct-scrollbar-visibility="hover"] .scrollbar.vertical .slider {
+  opacity: 0; }
+.ct-shared-editor:hover .scrollbar.vertical .slider,
+.ct-shared-editor .scrollbar.vertical:hover .slider {
+  right: 2px; width: 6px; opacity: 0.22; }
+.ct-shared-editor .scrollbar.vertical.dragging .slider,
+.ct-shared-editor .scrollbar.vertical .slider:active {
+  right: 2px; width: 6px; opacity: 0.38; }
+.ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.vertical { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
+.ct-shared-editor .ct-find-widget .ct-find-input,
+.ct-shared-editor .ct-find-widget .ct-replace-input { flex: 1 1 auto; min-width: 0; }
 @media (forced-colors: active) {
   .ct-shared-editor { forced-color-adjust: none; background: Canvas !important; color: CanvasText !important; }
   .ct-shared-editor .view-line span { color: CanvasText !important; }
@@ -2307,6 +2814,7 @@ proc installSharedEditorStyles() =
   .ct-shared-editor .current-line { border-color: Highlight; }
   .ct-shared-editor .line-numbers { color: GrayText !important; }
   .ct-shared-editor .line-numbers.active-line-number { color: CanvasText !important; }
+  .ct-shared-editor .scrollbar.vertical .slider { background: GrayText !important; opacity: 1 !important; }
 }
 """
   let el = createEl("style")
@@ -2321,9 +2829,18 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ## Build the editor in `host` over `text`.
   let ed = SharedEditor(id: nextEditorId, path: path, languageId: language,
     readOnly: readOnly, options: options, darkTheme: darkTheme,
-    fontSize: max(6, fontSize), charWidth: float(max(6, fontSize)) * 0.6)
+    fontSize: max(6, fontSize), charWidth: float(max(6, fontSize)) * 0.6,
+    chromeSettings: DefaultEditorChromeSettings,
+    gitDiffLines: initTable[int, OverviewMarkerKind]())
   inc nextEditorId
+  ed.applyChromeFromOptions(options)
   ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)
+  # The editor's settings (`viewmodels/editor_settings`), with the word
+  # separators the caller's Monaco-shaped options carry.
+  var settings = defaultEditorSettings()
+  if not options.isNil and not isNilOrUndef(options["wordSeparators"]):
+    settings.wordSeparators = $options["wordSeparators"].to(cstring)
+  settings.applyTo(ed.doc.state)
   ed.doc.setReadOnly(readOnly)
   ed.lastVersionSeen = ed.doc.timeline.version
   ed.decos = initDecorationTable(ed.doc.timeline.version)
@@ -2381,13 +2898,29 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
                ("width", $GlyphMarginPx & "px")])
   margin.appendChild(gl)
   ed.glyphLayer = gl
+  # Vertical gutter separator positioned to the LEFT of the folding lane so
+  # collapse/expand chevrons never graze or overlap the divider.
+  let gsep = createEl("div")
+  gsep.setClass("ct-gutter-separator")
+  gsep.setAttr("role", "presentation")
+  gsep.styleBox([("position", "absolute"), ("top", "0"), ("bottom", "0"),
+                 ("width", "1px"), ("pointer-events", "none"), ("z-index", "4")])
+  margin.appendChild(gsep)
+  ed.gutterSeparator = gsep
   let sc = createEl("div")
   sc.setClass("monaco-scrollable-element editor-scrollable")
   sc.setAttr("role", "presentation")
   sc.styleBox([("position", "absolute"), ("top", "0"), ("height", "100%"),
-               ("overflow", "hidden")])
+               ("overflow", "hidden"), ("z-index", "1")])
   guard.appendChild(sc)
   ed.scrollable = sc
+  let fwzl = createEl("div")
+  fwzl.setClass("ct-full-width-zones")
+  fwzl.setAttr("role", "presentation")
+  fwzl.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
+                 ("width", "100%"), ("z-index", "3"), ("pointer-events", "none")])
+  guard.appendChild(fwzl)
+  ed.fullWidthZonesLayer = fwzl
   let lc = createEl("div")
   lc.setClass("lines-content monaco-editor-background")
   # Monaco's: a strictly contained, composited box, so what the page's
@@ -2458,18 +2991,25 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   vbar.setClass("scrollbar vertical")
   vbar.setAttr("data-ct-target", "scrollbar")
   vbar.styleBox([("position", "absolute"), ("right", "0"), ("top", "0"),
-                 ("width", $ScrollbarPx & "px"), ("height", "100%")])
+                 ("width", $ScrollbarPx & "px"), ("height", "100%"),
+                 ("z-index", "10")])
+  let ovr = createEl("div")
+  ovr.setClass("ct-overview-ruler")
+  ovr.setAttr("role", "presentation")
+  ovr.setAttr("data-ct-target", "overview-ruler")
+  vbar.appendChild(ovr)
   let vs = createEl("div")
   vs.setClass("slider")
-  vs.styleBox([("position", "absolute"), ("left", "0"), ("width", "100%")])
+  vs.styleBox([("position", "absolute")])
   vbar.appendChild(vs)
   guard.appendChild(vbar)
   ed.vbar = vbar
+  ed.overviewRuler = ovr
   ed.vslider = vs
   let owl = createEl("div")
   owl.setClass("overlayWidgets")
   owl.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
-                ("width", "100%")])
+                ("width", "100%"), ("z-index", "4")])
   root.appendChild(owl)
   ed.overlayWidgetsLayer = owl
   let ms = createEl("span")
@@ -2480,6 +3020,66 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   host.appendChild(root)
   ed.buildFindWidget()
   ed.measureFont()
+  vbar.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: gesture (vertical scrollbar scrub & overview tick jump)
+    if int(jsNum(ev.button)) != 0: return
+    # Clicking an overview-ruler tick jumps straight to that line (centered).
+    if not isNilOrUndef(ev.target) and ev.target != vs and
+       hasFn(ev.target, "getAttribute"):
+      let tgt = ev.target.getAttribute(cstring"data-ct-target")
+      if not isNilOrUndef(tgt) and $jsStr(tgt) == "overview-tick":
+        let lineAttr = ev.target.getAttribute(cstring"data-line")
+        if not isNilOrUndef(lineAttr):
+          try:
+            let targetLine = parseInt($jsStr(lineAttr))
+            discard ev.preventDefault()
+            discard ev.stopPropagation()
+            ed.revealLine(targetLine, center = true)
+            let h = ed.hitAt(jsNum(ev.clientX), jsNum(ev.clientY), ev.target)
+            ed.fire("mouseDown", ed.mouseEventOf(ev, h))
+            return
+          except ValueError:
+            discard
+    let vh = ed.textViewportHeight
+    let ch = max(1, ed.contentHeight)
+    if ch <= vh or vh <= 0: return
+    discard ev.preventDefault()
+    discard ev.stopPropagation()
+    let barRect = rectOf(vbar)
+    let sliderRect = rectOf(vs)
+    let sliderH = max(20.0, float(vh) * float(vh) / float(ch))
+    let trackRange = max(1.0, float(vh) - sliderH)
+    let maxTop = float(max(1, ch - vh))
+    let clientY0 = jsNum(ev.clientY)
+    let hitThumb = ev.target == vs or
+      (clientY0 >= jsNum(sliderRect.top) and clientY0 <= jsNum(sliderRect.bottom))
+    var grabOffset = clientY0 - jsNum(sliderRect.top)
+    if not hitThumb:
+      grabOffset = sliderH / 2.0
+      let relY = clamp(clientY0 - jsNum(barRect.top) - grabOffset, 0.0, trackRange)
+      ed.setScroll(int(round(relY / trackRange * maxTop)), ed.scrollLeft)
+    ed.scrollbarDragging = true
+    discard vbar.classList.add(cstring"dragging")
+    var onMove: proc(mev: JsObject)
+    var onUp: proc(uev: JsObject)
+    onMove = proc(mev: JsObject) =
+      let curBarRect = rectOf(vbar)
+      let curVh = ed.textViewportHeight
+      let curCh = max(1, ed.contentHeight)
+      let curSliderH = max(20.0, float(curVh) * float(curVh) / float(curCh))
+      let curRange = max(1.0, float(curVh) - curSliderH)
+      let curMaxTop = float(max(1, curCh - curVh))
+      let relY = clamp(jsNum(mev.clientY) - jsNum(curBarRect.top) - grabOffset,
+                       0.0, curRange)
+      ed.setScroll(int(round(relY / curRange * curMaxTop)), ed.scrollLeft)
+    onUp = proc(uev: JsObject) =
+      ed.scrollbarDragging = false
+      discard vbar.classList.remove(cstring"dragging")
+      {.emit: ["window.removeEventListener('mousemove', ", onMove, ", true);"].}
+      {.emit: ["window.removeEventListener('mouseup', ", onUp, ", true);"].}
+    {.emit: ["window.addEventListener('mousemove', ", onMove, ", true);"].}
+    {.emit: ["window.addEventListener('mouseup', ", onUp, ", true);"].}
+    let h = ed.hitAt(jsNum(ev.clientX), clientY0, ev.target)
+    ed.fire("mouseDown", ed.mouseEventOf(ev, h)))
   # Listeners.
   # A press inside another shared editor placed in one of this editor's
   # zones (a tracepoint's expression field) is that editor's alone. It
@@ -2631,7 +3231,15 @@ proc addZone*(ed: SharedEditor; spec: JsObject): int =
     # Monaco's `ViewZones._addZone`: 100% wide once, when added. A width the
     # zone's owner sets afterwards (the tracepoint editor's) is kept.
     node.setStyle("width", "100%")
-    ed.zonesLayer.appendChild(node)
+    var wantsFullWidth = false
+    {.emit: [wantsFullWidth, " = (typeof ", node, ".getAttribute === 'function' && ",
+      node, ".getAttribute('data-ct-full-width') === '1');"].}
+    if wantsFullWidth and not ed.fullWidthZonesLayer.isNil:
+      node.setStyle("pointer-events", "auto")
+      node.setStyle("left", "0px")
+      ed.fullWidthZonesLayer.appendChild(node)
+    else:
+      ed.zonesLayer.appendChild(node)
   var mnode: JsObject = nil
   if not isNilOrUndef(spec["marginDomNode"]):
     mnode = spec["marginDomNode"]
@@ -2669,9 +3277,44 @@ proc layoutZone*(ed: SharedEditor; id: int) =
 
 proc zoneCount*(ed: SharedEditor): int = ed.zones.len
 
+proc removeWidget*(ed: SharedEditor; widget: JsObject) =
+  var kept: seq[WidgetRec] = @[]
+  for w in ed.widgets:
+    var same = false
+    let ww = w.widget
+    {.emit: [same, " = (", ww, " === ", widget, ") || (!!", ww, ".getId && !!", widget, ".getId && ", ww, ".getId() === ", widget, ".getId());"].}
+    if same:
+      w.node.removeEl()
+    else: kept.add w
+  ed.widgets = kept
+
+proc clearWidgetsByPrefix*(ed: SharedEditor; prefix: string) =
+  ## Remove every mounted widget whose `getId()` begins with `prefix` (e.g.
+  ## `"ct-flow-"` or `"flow-status-widget-"` on `Ctrl+R` re-record teardown).
+  if prefix.len == 0: return
+  var kept: seq[WidgetRec] = @[]
+  var removed = false
+  for w in ed.widgets:
+    var wid = ""
+    if not isNilOrUndef(w.widget["getId"]):
+      let idObj = callMethod0(w.widget, "getId")
+      if not isNilOrUndef(idObj):
+        wid = $jsStr(idObj)
+    if wid.startsWith(prefix):
+      w.node.removeEl()
+      removed = true
+    else:
+      kept.add w
+  ed.widgets = kept
+  if removed:
+    ed.requestRender()
+
 proc addWidget*(ed: SharedEditor; widget: JsObject; overlay: bool) =
   let node = callMethod0(widget, "getDomNode")
   if isNilOrUndef(node): return
+  # Replace any existing widget carrying the same id so repeated renders or
+  # re-record handoffs never stack duplicate DOM nodes in `widgetsLayer`.
+  ed.removeWidget(widget)
   node.setAttr("data-ct-target", cstring(if overlay: "overlay-widget" else: "widget"))
   # Monaco names each widget's node by the widget's id (`widgetid`, from
   # `getId()`), and what finds a widget in the page reads it there: the
@@ -2683,17 +3326,6 @@ proc addWidget*(ed: SharedEditor; widget: JsObject; overlay: bool) =
   if overlay: ed.overlayWidgetsLayer.appendChild(node)
   else: ed.widgetsLayer.appendChild(node)
   ed.widgets.add WidgetRec(widget: widget, node: node, overlay: overlay)
-
-proc removeWidget*(ed: SharedEditor; widget: JsObject) =
-  var kept: seq[WidgetRec] = @[]
-  for w in ed.widgets:
-    var same = false
-    let ww = w.widget
-    {.emit: [same, " = (", ww, " === ", widget, ") || (!!", ww, ".getId && !!", widget, ".getId && ", ww, ".getId() === ", widget, ".getId());"].}
-    if same:
-      w.node.removeEl()
-    else: kept.add w
-  ed.widgets = kept
 
 # ---------------------------------------------------------------------------
 # Decorations from the desktop

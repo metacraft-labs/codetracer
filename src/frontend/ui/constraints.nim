@@ -30,6 +30,7 @@ from ../viewmodel/viewmodels/constraints_answer import ConstraintsOnlyAsk,
   attachListing, placeOpcodes
 from ../viewmodel/viewmodels/build_diagnostics import resolvedPath
 import std/json
+import ../viewmodel/page_lifetime
 from isonim/web/dom_api import nil
 from ./pane_host_lookup import tabOfPaneHost
 import isonim/core/signals
@@ -135,7 +136,7 @@ proc initConstraintsVM*() =
   ## A page with no tab yet keeps one window-wide instance.
   if data.sessions.len == 0:
     if constraintsVMInstance.isNil:
-      constraintsVMInstance = createConstraintsVM()
+      constraintsVMInstance = createPageLived(proc(): ConstraintsVM = createConstraintsVM())
       installConstraintsCallbacks(constraintsVMInstance)
       clog "ConstraintsVM: instance created"
     return

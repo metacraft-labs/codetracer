@@ -226,8 +226,12 @@ ARMS = [
              '    BaseRow(chords: "Click", operation: "vcs.toggle-commit",')],
      [(UNIT, None)],
      "§5.1: a Points row declares another pane's operation"),
-    ("V5", [(KEYROUTER, "  syncVideoPickerLayer()\n  # A widget of the shared editor that owns keys while it is open (the",
-             "  # A widget of the shared editor that owns keys while it is open (the")],
+    # V5 RE-AIMED 2026-12-01: the router now syncs the find layer right after
+    # the picker's (`syncFindLayer`, the shared find session), so the call is
+    # named with the line that follows it. Same defect: the picker's layer is
+    # never pushed.
+    ("V5", [(KEYROUTER, "  syncVideoPickerLayer()\n  syncFindLayer()",
+             "  syncFindLayer()")],
      [(VPSPEC, None)],
      "the desktop never pushes the picker's layer: Escape does not cancel it"),
     # ---- the top bar, a tab's pin and a docked label ----------------------------

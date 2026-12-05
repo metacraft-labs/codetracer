@@ -7,8 +7,8 @@
 ## `ScriptedActionSource` holding invented items. It is the source the
 ## Agent Harbor stories run on; a test may not reach a real Agent Harbor
 ## server, and the scripted source keeps the server's own cursor rules
-## (Previous with nothing visited wraps to the last item), which are what
-## the group reads. The
+## (Previous wraps to the last item, so it can go whenever the inbox holds
+## one), which are what the group reads. The
 ## viewmodel, the words and the key-delivery rule are the production ones.
 
 import std/[strutils, unittest]
@@ -44,6 +44,8 @@ suite "the sessions bar's inbox group":
       check before.bellShown
       check not before.muted
       check before.nextEnabled
+      # Previous at the first item wraps to the last (the inbox cursor's
+      # rule), so it is enabled as soon as the inbox holds an item.
       check before.prevEnabled
       check vm.next()
       check vm.positionText == "1 of 5"

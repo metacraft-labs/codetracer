@@ -324,9 +324,15 @@ fn is_read_timeout(e: &std::io::Error) -> bool {
 /// an MCR call trace's flow undrawn for over a minute, where the timeout and
 /// a fresh worker had drawn it in seconds (C, D and Crystal sudoku,
 /// 2026-11-15).
+///
+/// A call search (`SearchCalls`) is waited on too: it replays the whole
+/// recording in a companion replay, so it is slow by nature, and a native
+/// recording's call tree is one (`Handler::native_call_tree`). On a loaded
+/// host a Rust or Nim program's search outlived the 10 s timeout while its
+/// companion rr was still replaying (2026-12-03).
 fn waits_on_a_busy_worker(worker_name: &str, raw_json: &str) -> bool {
     const SIDE_REPLAYS: &[&str] = &["flow", "tracepoint"];
-    !SIDE_REPLAYS.contains(&worker_name) && is_motion(raw_json)
+    (!SIDE_REPLAYS.contains(&worker_name) && is_motion(raw_json)) || replay_query_kind(raw_json) == "SearchCalls"
 }
 
 /// Whether a serialized replay query moves the replay (see
@@ -645,6 +651,11 @@ pub struct ReplayWorker {
     /// busy, even on a side replay (see
     /// [`ReplaySession::set_waits_on_busy_motions`]).
     waits_on_busy_motions: bool,
+    /// Whether this worker interrupts a motion on `SIGUSR1`
+    /// (`ReplayQuery::SupportsMotionInterrupt`), asked once per worker
+    /// process as it starts. An older worker would be KILLED by the signal
+    /// (its default action), so it is never sent one.
+    motion_interrupt: Option<bool>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -717,6 +728,7 @@ impl ReplayWorker {
             waits_on_busy_motions: false,
             last_death: None,
             cancel: None,
+            motion_interrupt: None,
         }
     }
 
@@ -778,6 +790,7 @@ impl ReplayWorker {
     }
 
     pub fn start(&mut self) -> Result<(), Box<dyn Error>> {
+        self.motion_interrupt = None;
         // A superseded flow starts no worker: its result would be discarded.
         self.refuse_if_superseded()?;
         if let Some(program) = &self.live_program {
@@ -864,7 +877,7 @@ impl ReplayWorker {
             .spawn()?;
 
         let worker_pid = ct_worker.id();
-        eprintln!("[rr-worker] spawned worker pid={}", worker_pid);
+        info!("[rr-worker] spawned worker pid={}", worker_pid);
         self.process = Some(ct_worker);
         self.live_pid.store(worker_pid, std::sync::atomic::Ordering::Relaxed);
         if let Err(err) = self.setup_worker_sockets() {
@@ -909,6 +922,14 @@ impl ReplayWorker {
         // A fresh worker replaces the one that died: the death no longer
         // describes this worker.
         self.last_death = None;
+        // Whether a `pause` may signal this worker. A worker that predates the
+        // query answers it with an error, and one that fails to answer is
+        // found dead by the next query: neither is ever signalled.
+        let supported = self.dispatch_replay_query(ReplayQuery::SupportsMotionInterrupt);
+        if let Err(e) = &supported {
+            info!("worker {}[{}] does not interrupt motions: {e}", self.name, self.index);
+        }
+        self.motion_interrupt = Some(supported.is_ok_and(|answer| answer.trim() == "true"));
         Ok(())
     }
 
@@ -919,7 +940,7 @@ impl ReplayWorker {
         // compute the same socket path.
         let socket_path = recreator_socket_path_in(&self.runtime_dir, "", &self.name, self.index, &self.run_id)?;
 
-        eprintln!("[rr-worker] connecting to socket {}", socket_path.display());
+        info!("[rr-worker] connecting to socket {}", socket_path.display());
 
         let startup_timeout = replay_worker_startup_timeout();
         let deadline = Instant::now() + startup_timeout;
@@ -928,7 +949,7 @@ impl ReplayWorker {
                 stream.set_read_timeout(Some(replay_query_timeout()))?;
                 self.register_interrupt(&stream)?;
                 self.stream = Some(stream);
-                eprintln!("[rr-worker] socket connected");
+                info!("[rr-worker] socket connected");
                 return Ok(());
             }
             self.refuse_if_superseded()?;
@@ -1159,7 +1180,6 @@ impl ReplayWorker {
     #[cfg(any(unix, windows))]
     pub fn dispatch_replay_query(&mut self, query: ReplayQuery) -> Result<String, Box<dyn Error>> {
         let raw_json = serde_json::to_string(&query)?;
-
         // A superseded flow sends nothing more: stop its worker now rather
         // than when the session is dropped.
         if self.superseded().is_some() {
@@ -1214,6 +1234,11 @@ impl ReplayWorker {
         // Its first look is taken once the answer is late (the first read
         // slice passes), so a query answered at once never pays for it.
         let mut progress = WorkerProgress::deferred(worker_pid);
+        // A DAP `pause` raised while this MOTION runs (`move_cancel`): the
+        // worker is told once, by `SIGUSR1`, to interrupt the replay where it
+        // has got to; it then answers the motion as usual, from there.
+        let interruptible = is_motion(&raw_json) && self.motion_interrupt == Some(true);
+        let mut interrupt_sent = false;
         let mut line = Vec::new();
         // The wait is read in short slices, and between them the worker's
         // process is checked: a worker that exits while its socket stays open
@@ -1233,6 +1258,17 @@ impl ReplayWorker {
                         if worker_has_exited(self.process.as_mut()) {
                             worker_exited = true;
                             break Err(e);
+                        }
+                        if interruptible && !interrupt_sent && crate::move_cancel::requested() {
+                            interrupt_sent = true;
+                            if let Some(pid) = worker_pid {
+                                info!("pause: interrupting worker {}[{}] pid {pid}", self.name, self.index);
+                                // SAFETY: `kill` with a valid signal number has no
+                                // memory-safety preconditions.
+                                unsafe {
+                                    libc::kill(pid as libc::pid_t, libc::SIGUSR1);
+                                }
+                            }
                         }
                         if waits_on_busy {
                             progress.begin();
@@ -1562,7 +1598,7 @@ fn connect_tcp_endpoint_with_timeout(address: &str, timeout: Duration) -> Result
 /// the pending resolver; the full Rust expression still decides each result.
 /// When no such set exists, all entries are candidates rather than omitting
 /// valid calls. Prefix extraction's contract is documented by regex-syntax.
-fn call_search_name_filter(pattern: &str) -> Result<String, Box<dyn Error>> {
+pub(crate) fn call_search_name_filter(pattern: &str) -> Result<String, Box<dyn Error>> {
     let hir = regex_syntax::Parser::new().parse(pattern)?;
     let extracted = regex_syntax::hir::literal::Extractor::new().extract(&hir);
     let Some(literals) = extracted.literals() else {
@@ -1709,16 +1745,15 @@ impl RecreatorReplaySession {
             {
                 return Err(Box::new(death.clone()));
             }
-            eprintln!("[rr-dispatcher] starting worker for '{}'", self.name);
+            info!("[rr-dispatcher] starting worker for '{}'", self.name);
             // The points a dead worker handed out went with it.
             self.drop_origin_continuations();
             let res = self.stable.start();
             if let Err(e) = res {
-                eprintln!("[rr-dispatcher] worker start FAILED: {:?}", e);
                 error!("can't start ct rr worker for {}! error is {:?}", self.name, e);
                 return Err(e);
             }
-            eprintln!("[rr-dispatcher] worker started successfully");
+            info!("[rr-dispatcher] worker started successfully");
         }
         // check again:
         if !self.stable.active {
@@ -2971,6 +3006,7 @@ while True:
                 waits_on_busy_motions: false,
                 last_death: None,
                 cancel: None,
+                motion_interrupt: None,
             },
             recreator_exe: PathBuf::new(),
             rr_trace_folder: PathBuf::new(),
@@ -3052,6 +3088,7 @@ while True:
                 waits_on_busy_motions: false,
                 last_death: None,
                 cancel: None,
+                motion_interrupt: None,
             },
             recreator_exe: PathBuf::new(),
             rr_trace_folder: PathBuf::new(),
@@ -3127,6 +3164,21 @@ while True:
     /// superseding request, the worker is killed and reaped, and no later
     /// query starts a new one (`flow_supersession`).
     #[cfg(unix)]
+    /// A call search replays the whole recording, so its worker is waited on
+    /// while it works, whichever worker runs it; a plain read is not.
+    #[test]
+    fn a_call_search_waits_on_its_busy_worker() {
+        let query = |q: ReplayQuery| serde_json::to_string(&q).unwrap();
+        let search = query(ReplayQuery::SearchCalls {
+            pattern: "mean".into(),
+            filter: "(mean)".into(),
+            limit: 0,
+        });
+        assert!(waits_on_a_busy_worker("stable", &search));
+        assert!(waits_on_a_busy_worker("flow", &search));
+        assert!(!waits_on_a_busy_worker("stable", &query(ReplayQuery::LoadCallstack)));
+    }
+
     #[test]
     fn a_superseded_flow_stops_its_busy_worker_at_once() {
         use crate::flow_supersession::FlowCancel;

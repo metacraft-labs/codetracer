@@ -36,8 +36,10 @@ import ../ui/[agent_activity, agent_workspace, layout, editor, trace, session_sw
 
 proc failExit() {.importjs: "(function() { process.exitCode = 1; })()".}
 proc isConnected(n: Element): bool {.importjs: "(!!#.isConnected)".}
+proc setClientWidth(el: Element; w: int) {.importjs: "Object.defineProperty(#, 'clientWidth', { configurable: true, value: # })".}
+proc dispatchWindowResize() {.importjs: "window.dispatchEvent(new window.Event('resize'))".}
 
-const ExpectedChecks = 7
+const ExpectedChecks = 22
 var checks = 0
 var failedChecks = 0
 var caseFailed = false
@@ -91,6 +93,90 @@ block:
   requestSessionTabsRender(data)
   ck tabLabels() == @["Trace 1", "project"], "a renamed tab is drawn: " & $tabLabels()
   endCase("a new, renamed or newly active tab draws the strip again")
+
+block:
+  let child = newReplaySession(ReplaySessionId(data.sessions.len))
+  child.startOptions = StartOptions()
+  child.parentSessionId = int(data.sessions[0].id)
+  child.subTabKind = cstring"macro"
+  child.subTabLabel = cstring"Macro: defOpcodes"
+  child.subTabState = cstring"loading"
+  child.calmSubTabLoad = true
+  data.sessions.add child
+  requestSessionTabsRender(data)
+  let loadingPill = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']")
+  ck not loadingPill.isNil, "child sub-tab 2 is rendered inside workspace tab 0"
+  ck loadingPill.getAttribute(cstring"data-state") == cstring"loading",
+    "sub-tab 2 renders in loading state"
+  # Unchanged redraw preserves the pill node.
+  requestSessionTabsRender(data)
+  ck document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']") == loadingPill,
+    "unchanged sub-tab redraw preserves DOM node"
+  # Transitioning loading -> ready redraws cleanly.
+  child.subTabState = cstring"ready"
+  child.calmSubTabLoad = false
+  data.activeSessionIndex = data.sessions.len - 1
+  requestSessionTabsRender(data)
+  let readyPill = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']")
+  ck not readyPill.isNil and readyPill.getAttribute(cstring"data-state") == cstring"ready",
+    "sub-tab 2 transitions to ready state"
+  ck readyPill.getAttribute(cstring"data-active") == cstring"true",
+    "sub-tab 2 becomes active"
+  endCase("same-workspace sub-tab loading -> ready transitions redraw cleanly")
+
+block:
+  # Workspace tab shows workspace folder name (`failing-test`) instead of
+  # `static@19`, test runs open as `kind="test"` sub-tabs, and sub-tabs adapt
+  # between expanded descriptive labels (wide strip) and compact numeric pills
+  # with tooltips (narrow strip).
+  data.sessions[0].trace = Trace(
+    program: cstring"/tmp/failing-test/static@19",
+    workdir: cstring"/tmp/failing-test")
+  let testChild = newReplaySession(ReplaySessionId(data.sessions.len))
+  testChild.startOptions = StartOptions()
+  testChild.parentSessionId = int(data.sessions[0].id)
+  testChild.subTabKind = cstring"test"
+  testChild.subTabLabel = cstring"Test: decodes positive sensor deltas"
+  testChild.subTabState = cstring"ready"
+  data.sessions.add testChild
+  data.activeSessionIndex = data.sessions.len - 1
+
+  let bar = document.getElementById(cstring"session-tab-bar")
+  setClientWidth(bar, 900)
+  dispatchWindowResize()
+  requestSessionTabsRender(data)
+  ck tabLabels()[0] == "failing-test",
+    "workspace tab shows workspace folder name, got: " & tabLabels()[0]
+  ck bar.getAttribute(cstring"data-subtab-mode") == cstring"expanded",
+    "wide strip renders expanded sub-tab labels"
+  let sub1 = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='1']")
+  let sub2 = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']")
+  let sub3 = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='3']")
+  ck not sub1.isNil and $sub1.textContent == "static@19",
+    "sub-tab 1 shows primary recording label static@19, got: " & (if sub1.isNil: "<nil>" else: $sub1.textContent)
+  ck not sub2.isNil and $sub2.textContent == "defOpcodes",
+    "sub-tab 2 shows macro label defOpcodes, got: " & (if sub2.isNil: "<nil>" else: $sub2.textContent)
+  ck not sub3.isNil and $sub3.textContent == "decodes positive sensor deltas",
+    "sub-tab 3 shows test label, got: " & (if sub3.isNil: "<nil>" else: $sub3.textContent)
+  ck sub3.getAttribute(cstring"data-subtab-kind") == cstring"test",
+    "sub-tab 3 carries data-subtab-kind=test"
+
+  # Shrink strip -> collapses to compact numeric pills (`1`, `2`, `3`) with full tooltips.
+  setClientWidth(bar, 240)
+  dispatchWindowResize()
+  requestSessionTabsRender(data)
+  ck bar.getAttribute(cstring"data-subtab-mode") == cstring"compact",
+    "narrow strip collapses sub-tabs to compact numeric pills"
+  let cSub1 = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='1']")
+  let cSub2 = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='2']")
+  let cSub3 = document.querySelector(cstring"#session-tab-0 [data-ct-subtab='3']")
+  ck not cSub1.isNil and $cSub1.textContent == "1" and cSub1.getAttribute(cstring"title") == cstring"static@19",
+    "compact sub-tab 1 shows '1' with static@19 tooltip"
+  ck not cSub2.isNil and $cSub2.textContent == "2" and cSub2.getAttribute(cstring"title") == cstring"Macro: defOpcodes",
+    "compact sub-tab 2 shows '2' with Macro: defOpcodes tooltip"
+  ck not cSub3.isNil and $cSub3.textContent == "3" and cSub3.getAttribute(cstring"title") == cstring"Test: decodes positive sensor deltas",
+    "compact sub-tab 3 shows '3' with full test tooltip"
+  endCase("workspace tab name and adaptive expanded/compact sub-tab labels")
 
 echo "CHECKS: " & $checks
 if checks != ExpectedChecks:

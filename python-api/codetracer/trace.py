@@ -13,6 +13,7 @@ and returns a simplified location response.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Optional, Union
 
@@ -621,9 +622,20 @@ class Trace:
         """Parse a variable dict from the daemon response into a
         :class:`Variable` instance, recursively parsing children."""
         children = [Trace._parse_variable(c) for c in data.get("children", [])]
+        value = data.get("value", "")
+        # A compound value can arrive as the backend's serialised ``Value``
+        # object rather than as display text; render it the way the backend
+        # renders values (``Value::text_repr``).
+        if isinstance(value, dict):
+            value = Trace._render_value(value)
+        elif isinstance(value, str) and value.startswith('{"activeVariant"'):
+            try:
+                value = Trace._render_value(json.loads(value))
+            except ValueError:
+                pass
         return Variable(
             name=data.get("name", ""),
-            value=data.get("value", ""),
+            value=value,
             type_name=data.get("type", None),
             children=children,
         )
@@ -644,61 +656,162 @@ class Trace:
         )
 
     @staticmethod
+    def _render_value(value) -> str:
+        """Render a backend ``Value`` (a dict) as short text.
+
+        Call arguments and return values come from the backend as
+        structured values, not the display strings locals carry.  This
+        mirrors the backend's own ``Value::text_repr``: strings quoted,
+        sequences in brackets, structs in parentheses.
+        """
+        if value is None:
+            return ""
+        if not isinstance(value, dict):
+            return str(value)
+        kind = value.get("kind")
+        elements = value.get("elements") or []
+        if kind in ("Bool", 12):
+            return "true" if value.get("b") else "false"
+        if kind in ("Struct", 6) and elements:
+            return "(" + ", ".join(Trace._render_value(e) for e in elements[:8]) + \
+                (", …" if len(elements) > 8 else "") + ")"
+        if elements:
+            return "[" + ", ".join(Trace._render_value(e) for e in elements[:8]) + \
+                (", …" if len(elements) > 8 else "") + "]"
+        if kind in ("Seq", "Array", 0, 4):
+            return "[]"
+        if value.get("text") or kind in ("String", 9):
+            return '"' + str(value.get("text", "")) + '"'
+        if value.get("cText"):
+            return '"' + str(value["cText"]) + '"'
+        if value.get("c"):
+            return "'" + str(value["c"]) + "'"
+        for key in ("i", "f", "r"):
+            if value.get(key) not in (None, ""):
+                return str(value[key])
+        if value.get("msg"):
+            return f"<error: {value['msg']}>"
+        if value.get("refValue"):
+            return Trace._render_value(value["refValue"])
+        if value.get("activeVariant"):
+            inner = Trace._render_value(value.get("activeVariantValue"))
+            return value["activeVariant"] + (f"({inner})" if inner else "")
+        if kind in ("None", "none"):
+            return "nil"
+        return ""
+
+    @staticmethod
     def _parse_call(data: dict) -> Call:
         """Parse a call dict from the daemon response into a
         :class:`Call` instance.
 
         The wire format uses ``name`` for the function name, ``location``
-        for the source position, ``returnValue`` for the return value
-        string, ``childrenCount`` for the number of child calls, and
+        for the source position (``rrTicks`` is the call's moment, the
+        value :meth:`goto_ticks` takes), ``args`` for the arguments
+        (``name``, ``text``, ``value``), ``returnValue`` for the return
+        value, ``childrenCount`` for the number of child calls, and
         ``depth`` for the call-tree nesting level.
         """
-        loc_data = data.get("location", {})
+        loc_data = data.get("location", {}) or {}
         location = Location(
             path=loc_data.get("path", ""),
             line=loc_data.get("line", 0),
-            column=loc_data.get("column", 0),
+            column=loc_data.get("column", 0) or 0,
         )
+
+        arguments = []
+        for arg in data.get("args", []) or []:
+            text = arg.get("text") or Trace._render_value(arg.get("value"))
+            arguments.append(Variable(name=arg.get("name", ""), value=text))
 
         return_value = None
         rv = data.get("returnValue")
         if rv is not None:
-            return_value = Variable(name="return", value=str(rv))
+            rendered = Trace._render_value(rv)
+            if rendered:
+                # ``type_name`` keeps the value's kind where it says more
+                # than the text: a recorder reports an exception unwinding
+                # through a call as a Raw (or Error) return carrying its
+                # message.
+                kind = rv.get("kind") if isinstance(rv, dict) else None
+                type_name = {16: "Raw", 24: "Error"}.get(kind) if isinstance(kind, int) else (
+                    kind if kind in ("Raw", "Error") else None)
+                return_value = Variable(name="return", value=rendered, type_name=type_name)
 
+        ticks = loc_data.get("rrTicks")
         return Call(
-            function_name=data.get("name", ""),
+            # A call search answers raw `Call` objects, which name the function
+            # in ``rawName``; call-trace rows say ``name``.
+            function_name=data.get("name") or data.get("rawName", ""),
             location=location,
+            arguments=arguments,
             return_value=return_value,
             id=data.get("id", 0),
             children_count=data.get("childrenCount", 0),
             depth=data.get("depth", 0),
+            ticks=ticks if isinstance(ticks, int) else None,
         )
+
+    #: ``EventLogKind`` ordinals (codetracer_trace_types), as the daemon
+    #: sends them in an event's ``kind``, mapped to the names
+    #: :attr:`Event.kind` reports.
+    EVENT_KINDS = (
+        "stdout", "write_file", "write_other", "stdin", "read_file", "read_other",
+        "read_dir", "open_dir", "close_dir", "socket", "open", "error",
+        "trace_log", "evm", "stderr", "exec", "read_env", "write_env", "stat",
+        "create_dir", "remove_dir", "remove_file", "rename", "change_dir",
+    )
 
     @staticmethod
     def _parse_event(data: dict) -> Event:
         """Parse an event dict from the daemon response into an
         :class:`Event` instance.
 
-        The wire format uses ``type`` for the event kind, ``content``
-        for the raw event text, ``ticks`` for the execution timestamp,
-        and ``location`` for the source position.
+        The daemon forwards the backend's event-log rows: ``kind`` is the
+        ``EventLogKind`` ordinal (named through :attr:`EVENT_KINDS`;
+        ``stdout``, ``stderr``, ``error``, ...), ``content`` the text,
+        ``directLocationRRTicks`` the event's moment (what
+        :meth:`goto_ticks` takes) and ``highLevelPath``/``highLevelLine``
+        the source line that produced it.  ``metadata`` is a JSON object
+        string (the stream, thread and frame) and becomes :attr:`Event.data`.
+        Older wire shapes (``type``, ``ticks``, ``location``) are still read.
         """
-        loc_data = data.get("location")
+        kind = data.get("kind", data.get("type", ""))
+        if isinstance(kind, int):
+            kinds = Trace.EVENT_KINDS
+            kind = kinds[kind] if 0 <= kind < len(kinds) else f"kind{kind}"
+        kind = str(kind or "")
+
         location = None
+        loc_data = data.get("location")
         if loc_data:
             location = Location(
                 path=loc_data.get("path", ""),
                 line=loc_data.get("line", 0),
-                column=loc_data.get("column", 0),
+                column=loc_data.get("column", 0) or 0,
             )
+        elif data.get("highLevelPath"):
+            location = Location(path=data["highLevelPath"], line=data.get("highLevelLine", 0) or 0)
+
+        ticks = data.get("directLocationRRTicks", data.get("ticks", 0))
+        meta = data.get("metadata")
+        parsed_meta = None
+        if isinstance(meta, dict):
+            parsed_meta = meta
+        elif isinstance(meta, str) and meta.strip().startswith("{"):
+            try:
+                parsed_meta = json.loads(meta)
+            except ValueError:
+                parsed_meta = None
 
         content = data.get("content", "")
         return Event(
-            kind=data.get("type", ""),
+            kind=kind,
             message=content,
             location=location,
-            id=data.get("id", 0),
-            ticks=data.get("ticks", 0),
+            data=parsed_meta,
+            id=data.get("eventIndex", data.get("id", 0)) or 0,
+            ticks=ticks if isinstance(ticks, int) else 0,
             content=content,
         )
 
@@ -1142,6 +1255,8 @@ class Trace:
         if not response.get("success"):
             raise TraceError(response.get("message", "calltrace() failed"))
         body = response.get("body", {})
+        total = body.get("totalCallsCount")
+        self._last_total_calls = total if isinstance(total, int) else None
         return [self._parse_call(c) for c in body.get("calls", [])]
 
     def search_calltrace(
@@ -1498,6 +1613,44 @@ class Trace:
         )
 
     # --- Lifecycle ---
+
+    def digest(
+        self,
+        question: Optional[str] = None,
+        focus: Optional[str] = None,
+        budget_tokens: int = 1500,
+        fmt: str = "text",
+    ):
+        """Summarise this recording within *budget_tokens*.
+
+        Returns a :class:`codetracer.digest.Digest`: ``.text`` to read,
+        ``.to_json()`` to parse.  *question* ranks the sections and may
+        name a focus; *focus* is ``function:<name>``, ``line:<path>:<line>``
+        or ``variable:<name>``.  Raises ``ValueError`` for a budget outside
+        200..8000 or a malformed focus.
+        """
+        from codetracer.digest import digest as _digest
+        return _digest(self, question=question, focus=focus,
+                       budget_tokens=budget_tokens, fmt=fmt)
+
+    def failure_path(
+        self,
+        symptom: Optional[dict] = None,
+        max_hops: int = 12,
+        budget_tokens: int = 1500,
+    ):
+        """Trace a symptom back to its cause.
+
+        *symptom* is ``{"kind": "error", "index": 0}`` (the default),
+        ``{"kind": "value", "path": ..., "line": ..., "variable": ..., "hit": 1}``
+        or ``{"kind": "output", "text": ...}``.  Returns a
+        :class:`codetracer.failure_path.FailurePath` with ``.hops``,
+        ``.root_candidates``, ``.text`` and ``.to_json()``.  Raises
+        ``ValueError`` when the symptom cannot be resolved.
+        """
+        from codetracer.failure_path import failure_path as _failure_path
+        return _failure_path(self, symptom=symptom, max_hops=max_hops,
+                             budget_tokens=budget_tokens)
 
     def close(self) -> None:
         """Release resources associated with this trace.

@@ -33,11 +33,37 @@ import ../keymap/scope_path   # the prompt's scope element
 export signals, computation, components, agent_activity_text
 
 var expandedToolRowIds = initHashSet[string]()
+var toggledToolHistoryIds = initHashSet[string]()
 
 proc isToolRowExpanded(rowId: string): bool =
   ## Whether the user expanded the tool-call row `rowId`. Not generic, so the
   ## set's `contains` binds here rather than where a panel is instantiated.
   rowId in expandedToolRowIds
+
+proc hasDebuggerSyncTool*(tools: openArray[AgentActivitySegment]): bool {.noSideEffect.} =
+  ## Whether any tool call in `tools` is one of CodeTracer's synchronized
+  ## debugger tools (`jump_to_value_origin`, `add_tracepoint`,
+  ## `step_to_tracepoint_row`, `step_to_event`, `re_record_trace`).
+  for tc in tools:
+    if isDebuggerSyncToolName(tc.toolName):
+      return true
+  false
+
+proc isToolHistoryExpanded*(historyId: string;
+                            tools: openArray[AgentActivitySegment]): bool =
+  ## Tool-call groups containing debugger sync pills default to expanded so
+  ## earlier debugger calls (e.g. `add_tracepoint`) stay visible alongside
+  ## subsequent calls (`step_to_tracepoint_row`) in the same turn. Regular tool
+  ## groups remain collapsed behind the "N tools used" toggle by default.
+  let defaultExpanded = hasDebuggerSyncTool(tools)
+  if historyId in toggledToolHistoryIds:
+    not defaultExpanded
+  else:
+    defaultExpanded
+
+proc resetToolHistoryToggleState*() =
+  ## Clear user toggle overrides (primarily for deterministic unit/DOM tests).
+  toggledToolHistoryIds.clear()
 
 const AgentActivityContainerClass* = "component-container agent-ha-container"
 const AgentActivityConversationClass* = "agent-com"
@@ -145,6 +171,10 @@ type
       ## Called when the user clicks the open-diff icon or "Unified diff"
       ## button.  ``target`` is ``"file:<msgId>:<diffId>"`` for a single
       ## file or ``"unified:<msgId>"`` for all files in the message.
+    onAcceptChanges*: proc(messageId: string)
+      ## Called when the user clicks "Accept Changes" on `.agent-diff-section`.
+    onDiscardChanges*: proc(messageId: string)
+      ## Called when the user clicks "Discard" on `.agent-diff-section`.
     onOpenTestRecording*: proc(anchorId, testId: string;
                                policy: TraceOpenPolicy)
       ## AA-2 — the host's hook for "the reviewer clicked into a recording".
@@ -269,7 +299,7 @@ when defined(js):
       ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.88);display:flex;align-items:center;justify-content:center;cursor:zoom-out;';
       var img = document.createElement('img');
       img.src = src;
-      img.style.cssText = 'max-width:90vw;max-height:90vh;object-fit:contain;border-radius:0.5em;box-shadow:0 0.5em 3em rgba(0,0,0,0.7);cursor:default;';
+      img.style.cssText = 'max-width:90vw;max-height:90vh;object-fit:contain;border-radius:calc(max(0rem, 0.5em - 0.125rem));box-shadow:0 0.5em 3em rgba(0,0,0,0.7);cursor:default;';
       img.onclick = function(e) { e.stopPropagation(); };
       ov.appendChild(img);
       function dismiss() {
@@ -516,12 +546,14 @@ proc imageLightboxHandler(src: string): proc() =
 proc toolHistoryToggleHandler(historyId: string): proc() =
   ## Expands or collapses THIS tool-call group's history.
   result = proc() =
+    if historyId in toggledToolHistoryIds:
+      toggledToolHistoryIds.excl(historyId)
+    else:
+      toggledToolHistoryIds.incl(historyId)
     when defined(js):
       let histEl = jsQuerySelector(cstring("#" & historyId))
       if not histEl.isNil:
         classListToggle(histEl, "agent-tc-history-expanded")
-    else:
-      discard historyId
 
 proc openFileDiffHandler(callbacks: AgentActivityCallbacks;
                          target: string): proc() =
@@ -538,7 +570,23 @@ proc removeContextPathHandler(vm: AgentActivityVM; idx: int): proc() =
   ## Removes THIS context path.
   result = proc() = vm.removeContextPath(idx)
 
-proc renderMessage[R](r: R; componentId: int;
+proc acceptChangesHandler(vm: AgentActivityVM;
+                          callbacks: AgentActivityCallbacks;
+                          messageId: string): proc() =
+  result = proc() =
+    vm.acceptMessageDiffs(messageId)
+    if callbacks.onAcceptChanges != nil:
+      callbacks.onAcceptChanges(messageId)
+
+proc discardChangesHandler(vm: AgentActivityVM;
+                           callbacks: AgentActivityCallbacks;
+                           messageId: string): proc() =
+  result = proc() =
+    vm.discardMessageDiffs(messageId)
+    if callbacks.onDiscardChanges != nil:
+      callbacks.onDiscardChanges(messageId)
+
+proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                       message: AgentActivityMessageEntry;
                       callbacks: AgentActivityCallbacks): auto =
   let contentId = AgentActivityMessageContentClass & "-" & message.id
@@ -554,6 +602,7 @@ proc renderMessage[R](r: R; componentId: int;
                 span: text " " & AgentCanceledText
           tdiv(class = "msg-controls"):
             tdiv(class = "agent-user-copy-button", title = "Copy message",
+                 role = "button", tabindex = "0",
                  onclick = proc() =
                    when defined(js):
                      let content = message.content
@@ -654,7 +703,7 @@ proc renderMessage[R](r: R; componentId: int;
     let failureText = turnFailureText(message)
     ui(r):
       tdiv(class = wrapperClass):
-        tdiv(class = "agent-thought-header",
+        tdiv(class = "agent-thought-header", role = "button", tabindex = "0",
              onclick = proc() =
                when defined(js):
                  let contentEl = jsQuerySelector(cstring("#" & contentId))
@@ -760,39 +809,65 @@ proc renderMessage[R](r: R; componentId: int;
                 # Tool-call group: expandable history + always-visible current
                 let grpHistId = "tool-history-" & message.id & "-" & $grpIdx
                 let grpTools = grp.tools
+                let histExpanded = isToolHistoryExpanded(grpHistId, grpTools)
+                let histClass =
+                  if histExpanded: "agent-tc-history agent-tc-history-expanded"
+                  else: "agent-tc-history"
                 tdiv(class = "agent-tc-section"):
                   if grpTools.len > 1:
-                    tdiv(class = "agent-tc-history", id = grpHistId):
+                    tdiv(class = histClass, id = grpHistId):
                       for i in 0 ..< grpTools.len - 1:
                         let tc = grpTools[i]
-                        let dotClass = "agent-tc-dot agent-tc-dot-" & $toolState(tc.toolStatus)
+                        let pill = parseToolCallPill(tc.toolName)
+                        let tcState = toolState(tc.toolStatus)
+                        let tcStateLabel = toolStatusLabel(tc.toolStatus)
+                        let dotClass = "agent-tc-dot agent-tc-dot-" & $tcState
                         let stableId = "tc-" & tc.toolCallId
                         let initExpanded = isToolRowExpanded(stableId)
-                        let rowClass = if initExpanded: "agent-tc-row agent-tc-row-expanded" else: "agent-tc-row"
+                        let rowClass =
+                          (if initExpanded: "agent-tc-row agent-tc-row-expanded" else: "agent-tc-row") &
+                          (if pill.isDebuggerTool: " agent-tc-pill-debugger" else: "") &
+                          " agent-tc-state-" & $tcState
                         let histClickHandler = makeToolRowClickHandler(stableId)
                         tdiv(class = rowClass, id = stableId):
                           span(class = "agent-tc-icon", title = "Show or hide this tool call",
+                               role = "button", tabindex = "0",
                                onclick = histClickHandler)
-                          span(class = "agent-tc-name"): text tc.toolName
-                          span(class = dotClass)
-                    tdiv(class = "agent-tc-toggle",
+                          span(class = "agent-tc-name"): text pill.name
+                          if pill.argsSummary.len > 0:
+                            span(class = "agent-tc-args"): text pill.argsSummary
+                          span(class = "agent-tc-status", title = tcStateLabel):
+                            span(class = dotClass)
+                            span(class = "agent-tc-status-label"): text tcStateLabel
+                    tdiv(class = "agent-tc-toggle", role = "button", tabindex = "0",
                          onclick = toolHistoryToggleHandler(grpHistId)):
                       span(class = "agent-tc-toggle-icon")
                       text toolsUsedText(grpTools.len)
                   let currentTc = grpTools[^1]
-                  let currentDotClass = "agent-tc-dot agent-tc-dot-" & $toolState(currentTc.toolStatus)
+                  let currentPill = parseToolCallPill(currentTc.toolName)
+                  let currentState = toolState(currentTc.toolStatus)
+                  let currentStateLabel = toolStatusLabel(currentTc.toolStatus)
+                  let currentDotClass = "agent-tc-dot agent-tc-dot-" & $currentState
                   let currentStableId = "tc-" & currentTc.toolCallId
                   let currentInitExpanded = isToolRowExpanded(currentStableId)
-                  let currentRowClass = if currentInitExpanded:
-                      "agent-tc-row agent-tc-row-current agent-tc-row-expanded"
-                    else:
-                      "agent-tc-row agent-tc-row-current"
+                  let currentRowClass =
+                    (if currentInitExpanded:
+                       "agent-tc-row agent-tc-row-current agent-tc-row-expanded"
+                     else:
+                       "agent-tc-row agent-tc-row-current") &
+                    (if currentPill.isDebuggerTool: " agent-tc-pill-debugger" else: "") &
+                    " agent-tc-state-" & $currentState
                   let currentClickHandler = makeToolRowClickHandler(currentStableId)
                   tdiv(class = currentRowClass, id = currentStableId):
                     span(class = "agent-tc-icon", title = "Show or hide this tool call",
+                         role = "button", tabindex = "0",
                          onclick = currentClickHandler)
-                    span(class = "agent-tc-name"): text currentTc.toolName
-                    span(class = currentDotClass)
+                    span(class = "agent-tc-name"): text currentPill.name
+                    if currentPill.argsSummary.len > 0:
+                      span(class = "agent-tc-args"): text currentPill.argsSummary
+                    span(class = "agent-tc-status", title = currentStateLabel):
+                      span(class = currentDotClass)
+                      span(class = "agent-tc-status-label"): text currentStateLabel
           else:
             # Fallback: no segments yet — render flat content (placeholder / old msgs)
             for segLent in parseInlineCode(message.content):
@@ -887,24 +962,49 @@ proc renderMessage[R](r: R; componentId: int;
             text " " & AgentWorkingText
         if message.diffs.len > 0 and not message.isLoading:
           let msgId = message.id
-          tdiv(class = "agent-diff-section"):
+          let diffState = vm.diffResolution(msgId)
+          let diffSectionClass =
+            case diffState
+            of adrPending: "agent-diff-section"
+            of adrAccepted: "agent-diff-section agent-diff-section-accepted"
+            of adrDiscarded: "agent-diff-section agent-diff-section-discarded"
+          tdiv(class = diffSectionClass, "data-diff-status" = $diffState):
             tdiv(class = "agent-diff-header"):
               span(class = "agent-diff-status-dot")
               span(class = "agent-diff-status-label"):
                 text filesChangedText(message.diffs.len)
-              tdiv(class = "ct-button-md-primary agent-diff-unified-btn",
-                   onclick = proc() =
-                     if callbacks.onOpenFileDiff != nil:
-                       callbacks.onOpenFileDiff("unified:" & msgId)):
-                span(class = "agent-diff-unified-icon")
-                text AgentUnifiedDiffLabel
+              tdiv(class = "agent-diff-actions"):
+                # A real button: Tab reaches it and Enter or Space press it (D-17).
+                button(class = "ct-button-md-secondary agent-diff-unified-btn",
+                       `type` = "button",
+                       onclick = proc() =
+                         if callbacks.onOpenFileDiff != nil:
+                           callbacks.onOpenFileDiff("unified:" & msgId)):
+                  span(class = "agent-diff-unified-icon")
+                  text AgentUnifiedDiffLabel
+                if diffState == adrPending:
+                  button(class = "ct-button-md-primary agent-diff-accept-btn",
+                         `type` = "button",
+                         onclick = acceptChangesHandler(vm, callbacks, msgId)):
+                    text AgentAcceptChangesLabel
+                  button(class = "ct-button-md-secondary agent-diff-discard-btn",
+                         `type` = "button",
+                         onclick = discardChangesHandler(vm, callbacks, msgId)):
+                    text AgentDiscardChangesLabel
+                elif diffState == adrAccepted:
+                  span(class = "agent-diff-decision-badge agent-diff-decision-accepted"):
+                    text AgentDiffAcceptedLabel
+                else:
+                  span(class = "agent-diff-decision-badge agent-diff-decision-discarded"):
+                    text AgentDiffDiscardedLabel
             for diffValue in message.diffs:
               let diff = diffValue
               let (added, removed) = computeDiffStats(diff.original, diff.modified)
               let singleTarget = "file:" & msgId & ":" & $diff.id
-              tdiv(class = "agent-diff-file-row",
+              let displayPath = formatDiffDisplayPath(diff.path)
+              tdiv(class = "agent-diff-file-row", role = "button", tabindex = "0",
                    onclick = openFileDiffHandler(callbacks, singleTarget)):
-                span(class = "agent-diff-file-path"): text diff.path
+                span(class = "agent-diff-file-path", title = diff.path): text displayPath
                 span(class = "agent-diff-stat-added"): text "+" & $added
                 span(class = "agent-diff-stat-removed"): text "-" & $removed
                 span(class = "agent-diff-open-icon")
@@ -940,7 +1040,7 @@ proc renderTestRow[R](r: R; vm: AgentActivityVM; anchorId: string;
       callbacks.onOpenTestRecording(anchorId, testId, policy)
   ui(r):
     tdiv(class = testRowClass(row), id = testRowId(anchorId, row.testId)):
-      tdiv(class = "agent-test-row-header",
+      tdiv(class = "agent-test-row-header", role = "button", tabindex = "0",
            onclick = proc() = vm.toggleTest(anchorId, testId)):
         span(class = "agent-test-row-status"):
           text $row.outcome
@@ -954,12 +1054,12 @@ proc renderTestRow[R](r: R; vm: AgentActivityVM; anchorId: string;
       # a trace, both fall through here and render no button at all.
       if row.hasRecording:
         tdiv(class = "agent-test-row-actions"):
-          button(class = "ct-button-sm-secondary " &
+          button(class = "ct-button-md-secondary " &
                    AgentActivityOpenRecordingClass,
                  `type` = "button",
                  onclick = proc() = open(topCurrentTab)):
             text AgentOpenRecordingLabel
-          button(class = "ct-button-sm-secondary " &
+          button(class = "ct-button-md-secondary " &
                    AgentActivityOpenRecordingClass & "-new-tab",
                  `type` = "button",
                  onclick = proc() = open(topNewTab)):
@@ -1006,7 +1106,7 @@ proc renderTestRun[R](r: R; vm: AgentActivityVM; entry: AgentTestRunEntry;
   var body: typeof(r.createElement("div"))
   let card = ui(r):
     tdiv(class = testRunStateClass(summary), id = testRunId(anchorId)):
-      tdiv(class = "agent-test-run-header",
+      tdiv(class = "agent-test-run-header", role = "button", tabindex = "0",
            onclick = proc() = vm.toggleTestRun(anchorId)):
         span(class = "agent-test-run-toggle"):
           text expansionGlyph(expanded)
@@ -1079,7 +1179,7 @@ proc renderEvidenceCall[R](r: R; vm: AgentActivityVM; callValue: EvidenceCall;
           text note
       if call.canOpenEvidence():
         tdiv(class = "agent-evidence-actions"):
-          button(class = "ct-button-sm-secondary " &
+          button(class = "ct-button-md-secondary " &
                    AgentActivityEvidenceOpenClass,
                  `type` = "button",
                  onclick = proc() = open()):
@@ -1106,9 +1206,9 @@ proc renderPasswordPrompt[R](r: R): auto =
   ui(r):
     tdiv(class = "prompt-wrapper"):
       tdiv(class = "password-wrapper"):
-        input(class = "password-prompt-input", `type` = "password",
+        input(class = "ct-input-panel password-prompt-input", `type` = "password",
               placeholder = AgentPasswordPlaceholder)
-        button(class = "ct-button-sm-primary password-continue-button",
+        button(class = "ct-button-md-primary password-continue-button",
                `type` = "button"):
           text AgentPasswordContinueLabel
 
@@ -1126,19 +1226,19 @@ proc renderPermissionPrompt[R](r: R; vm: AgentActivityVM;
       tdiv(class = "permission-subtitle"):
         text AgentPermissionSubtitle
       tdiv(class = "permission-buttons"):
-        button(class = "ct-button-sm-primary permission-allow-once",
+        button(class = "ct-button-md-primary permission-allow-once",
                `type` = "button",
                onclick = proc() =
                  if callbacks.onPermissionResponse != nil:
                    callbacks.onPermissionResponse("allow_once")):
           text AgentPermissionChoices[0][1]
-        button(class = "ct-button-sm-secondary permission-allow-always",
+        button(class = "ct-button-md-secondary permission-allow-always",
                `type` = "button",
                onclick = proc() =
                  if callbacks.onPermissionResponse != nil:
                    callbacks.onPermissionResponse("allow_always")):
           text AgentPermissionChoices[1][1]
-        button(class = "ct-button-sm-secondary permission-deny",
+        button(class = "ct-button-md-secondary permission-deny",
                `type` = "button",
                onclick = proc() =
                  if callbacks.onPermissionResponse != nil:
@@ -1157,13 +1257,13 @@ proc renderProgressButton[R](r: R): auto =
            `type` = "button",
            disabled = "disabled")
 
-const BranchSearchIcon = """<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.34766 0C8.30112 0.000204603 10.6963 2.39486 10.6963 5.34863C10.6962 6.64537 10.2336 7.8339 9.46582 8.75977L11.8184 11.1133L12.1719 11.4668L11.4648 12.1738L11.1113 11.8203L8.75879 9.4668C7.83288 10.2346 6.64431 10.6972 5.34766 10.6973C2.39429 10.6971 0.000262811 8.30224 0 5.34863C3.60726e-05 2.39483 2.39415 0.000157729 5.34766 0ZM5.34766 1C2.94658 1.00016 1.00004 2.94697 1 5.34863C1.00026 7.75011 2.94672 9.69711 5.34766 9.69727C7.74855 9.69706 9.69603 7.75008 9.69629 5.34863C9.69625 2.947 7.74869 1.0002 5.34766 1Z" fill="#DDDDDD"/></svg>"""
-const BranchCreateIcon = """<svg width="8" height="8" viewBox="0 0 8 8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.5 3.5H8V4.5H4.5V8H3.5V4.5H0V3.5H3.5V0H4.5V3.5Z" fill="#DDDDDD"/></svg>"""
+const BranchSearchIcon = """<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.34766 0C8.30112 0.000204603 10.6963 2.39486 10.6963 5.34863C10.6962 6.64537 10.2336 7.8339 9.46582 8.75977L11.8184 11.1133L12.1719 11.4668L11.4648 12.1738L11.1113 11.8203L8.75879 9.4668C7.83288 10.2346 6.64431 10.6972 5.34766 10.6973C2.39429 10.6971 0.000262811 8.30224 0 5.34863C3.60726e-05 2.39483 2.39415 0.000157729 5.34766 0ZM5.34766 1C2.94658 1.00016 1.00004 2.94697 1 5.34863C1.00026 7.75011 2.94672 9.69711 5.34766 9.69727C7.74855 9.69706 9.69603 7.75008 9.69629 5.34863C9.69625 2.947 7.74869 1.0002 5.34766 1Z" fill="currentColor"/></svg>"""
+const BranchCreateIcon = """<svg width="8" height="8" viewBox="0 0 8 8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.5 3.5H8V4.5H4.5V8H3.5V4.5H0V3.5H3.5V0H4.5V3.5Z" fill="currentColor"/></svg>"""
 
-const AgentAddContextUploadIcon = """<svg width="9" height="14" viewBox="0 0 9 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.83333 2.8333L5.83333 9.16663C5.83333 9.90301 5.23638 10.5 4.5 10.5C3.76362 10.5 3.16667 9.90301 3.16667 9.16663L3.16667 3.16663C3.16667 1.69387 4.36058 0.499963 5.83333 0.499963C7.30609 0.499963 8.5 1.69387 8.5 3.16663L8.5 9.04352C8.5 10.879 7.25081 12.4789 5.47014 12.9241C4.83318 13.0833 4.16682 13.0833 3.52986 12.9241C1.74919 12.4789 0.500001 10.879 0.500002 9.04352L0.500002 6.49996L0.500002 5.49996" stroke="#DDDDDD" stroke-linecap="round"/></svg>"""
-const AgentAddContextFolderIcon = """<svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0.910494 12.5192L0.503587 4.89092C0.495126 4.81407 0.501674 4.73612 0.522794 4.66227C0.543914 4.58842 0.579122 4.52036 0.626073 4.46262C0.673024 4.40488 0.73064 4.35879 0.795084 4.32741C0.859529 4.29603 0.929322 4.28009 0.999815 4.28065H5.57503C5.68627 4.28141 5.79418 4.32238 5.88208 4.39723C5.96999 4.47209 6.03298 4.57665 6.06134 4.69476L6.45832 6.46016H12.9093C12.9779 6.45992 13.0459 6.47532 13.1088 6.50539C13.1718 6.53546 13.2283 6.57954 13.275 6.63484C13.3216 6.69015 13.3573 6.75548 13.3798 6.82671C13.4022 6.89793 13.411 6.9735 13.4055 7.04863L13.0184 12.4974C12.9984 12.7711 12.8851 13.0263 12.7011 13.2122C12.5171 13.3981 12.276 13.5009 12.026 13.5H1.90295C1.65606 13.5013 1.41757 13.4016 1.23406 13.2202C1.05054 13.0389 0.93518 12.7889 0.910494 12.5192Z" stroke="#DDDDDD" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.51025 2.25139V0.824332C3.51025 0.738314 3.56205 0.655819 3.65425 0.594995C3.74644 0.534171 3.87149 0.5 4.00187 0.5H12.3594C12.4898 0.5 12.6148 0.534171 12.707 0.594995C12.7992 0.655819 12.851 0.738314 12.851 0.824332V4.28064" stroke="#DDDDDD" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-const AgentAddContextEditorIcon = """<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2.57865 12C1.79213 12 1.16292 11.7722 0.691011 11.3167C0.230337 10.8611 0 10.25 0 9.48333C0 8.67222 0.241573 8.04444 0.724719 7.6C1.2191 7.14444 1.94382 6.91667 2.89888 6.91667H3.89326V5.08333H2.89888C1.94382 5.08333 1.2191 4.86111 0.724719 4.41667C0.241573 3.96111 0 3.32778 0 2.51667C0 1.75 0.230337 1.13889 0.691011 0.683334C1.16292 0.227778 1.79213 0 2.57865 0C3.20787 0 3.70225 0.116667 4.0618 0.35C4.43258 0.583333 4.69101 0.894445 4.83708 1.28333C4.99438 1.67222 5.07303 2.1 5.07303 2.56667V3.95H6.92697V2.56667C6.92697 2.1 7 1.67222 7.14607 1.28333C7.30337 0.894445 7.5618 0.583333 7.92135 0.35C8.29214 0.116667 8.79214 0 9.42135 0C10.2079 0 10.8315 0.227778 11.2921 0.683334C11.764 1.13889 12 1.75 12 2.51667C12 3.32778 11.7584 3.96111 11.2753 4.41667C10.7921 4.86111 10.0674 5.08333 9.10112 5.08333H8.10674V6.91667H9.10112C10.0674 6.91667 10.7921 7.14444 11.2753 7.6C11.7584 8.04444 12 8.67222 12 9.48333C12 10.25 11.764 10.8611 11.2921 11.3167C10.8315 11.7722 10.2079 12 9.42135 12C8.79214 12 8.29214 11.8833 7.92135 11.65C7.5618 11.4167 7.30337 11.1056 7.14607 10.7167C7 10.3278 6.92697 9.9 6.92697 9.43333V8.05H5.07303V9.43333C5.07303 9.9 4.99438 10.3278 4.83708 10.7167C4.69101 11.1056 4.43258 11.4167 4.0618 11.65C3.70225 11.8833 3.20787 12 2.57865 12ZM8.10674 2.53333V3.95H9.10112C9.69663 3.95 10.1292 3.83333 10.3989 3.6C10.6685 3.35556 10.8034 2.99444 10.8034 2.51667C10.8034 2.02778 10.6685 1.67778 10.3989 1.46667C10.1405 1.25556 9.81461 1.15 9.42135 1.15C8.98315 1.15 8.65169 1.27778 8.42697 1.53333C8.21348 1.77778 8.10674 2.11111 8.10674 2.53333ZM2.89888 3.95H3.89326V2.53333C3.89326 2.11111 3.7809 1.77778 3.55618 1.53333C3.3427 1.27778 3.01685 1.15 2.57865 1.15C2.18539 1.15 1.85393 1.25556 1.58427 1.46667C1.32584 1.67778 1.19663 2.02778 1.19663 2.51667C1.19663 2.99444 1.33146 3.35556 1.60112 3.6C1.87079 3.83333 2.30337 3.95 2.89888 3.95ZM5.07303 6.91667H6.92697V5.08333H5.07303V6.91667ZM2.57865 10.85C3.01685 10.85 3.3427 10.7278 3.55618 10.4833C3.7809 10.2278 3.89326 9.88889 3.89326 9.46667V8.05H2.89888C2.30337 8.05 1.87079 8.17222 1.60112 8.41667C1.33146 8.65 1.19663 9.00556 1.19663 9.48333C1.19663 9.97222 1.32584 10.3222 1.58427 10.5333C1.85393 10.7444 2.18539 10.85 2.57865 10.85ZM8.10674 9.46667C8.10674 9.88889 8.21348 10.2278 8.42697 10.4833C8.65169 10.7278 8.98315 10.85 9.42135 10.85C9.81461 10.85 10.1405 10.7444 10.3989 10.5333C10.6685 10.3222 10.8034 9.97222 10.8034 9.48333C10.8034 9.00556 10.6685 8.65 10.3989 8.41667C10.1292 8.17222 9.69663 8.05 9.10112 8.05H8.10674V9.46667Z" fill="#DDDDDD"/></svg>"""
-const AgentAddContextTraceIcon = """<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.34766 0C8.30112 0.000204603 10.6963 2.39486 10.6963 5.34863C10.6962 6.64537 10.2336 7.8339 9.46582 8.75977L11.8184 11.1133L12.1719 11.4668L11.4648 12.1738L11.1113 11.8203L8.75879 9.4668C7.83288 10.2346 6.64431 10.6972 5.34766 10.6973C2.39429 10.6971 0.000262811 8.30224 0 5.34863C3.60726e-05 2.39483 2.39415 0.000157729 5.34766 0ZM5.34766 1C2.94658 1.00016 1.00004 2.94697 1 5.34863C1.00026 7.75011 2.94672 9.69711 5.34766 9.69727C7.74855 9.69706 9.69603 7.75008 9.69629 5.34863C9.69625 2.947 7.74869 1.0002 5.34766 1Z" fill="#DDDDDD"/></svg>"""
+const AgentAddContextUploadIcon = """<svg width="9" height="14" viewBox="0 0 9 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.83333 2.8333L5.83333 9.16663C5.83333 9.90301 5.23638 10.5 4.5 10.5C3.76362 10.5 3.16667 9.90301 3.16667 9.16663L3.16667 3.16663C3.16667 1.69387 4.36058 0.499963 5.83333 0.499963C7.30609 0.499963 8.5 1.69387 8.5 3.16663L8.5 9.04352C8.5 10.879 7.25081 12.4789 5.47014 12.9241C4.83318 13.0833 4.16682 13.0833 3.52986 12.9241C1.74919 12.4789 0.500001 10.879 0.500002 9.04352L0.500002 6.49996L0.500002 5.49996" stroke="currentColor" stroke-linecap="round"/></svg>"""
+const AgentAddContextFolderIcon = """<svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0.910494 12.5192L0.503587 4.89092C0.495126 4.81407 0.501674 4.73612 0.522794 4.66227C0.543914 4.58842 0.579122 4.52036 0.626073 4.46262C0.673024 4.40488 0.73064 4.35879 0.795084 4.32741C0.859529 4.29603 0.929322 4.28009 0.999815 4.28065H5.57503C5.68627 4.28141 5.79418 4.32238 5.88208 4.39723C5.96999 4.47209 6.03298 4.57665 6.06134 4.69476L6.45832 6.46016H12.9093C12.9779 6.45992 13.0459 6.47532 13.1088 6.50539C13.1718 6.53546 13.2283 6.57954 13.275 6.63484C13.3216 6.69015 13.3573 6.75548 13.3798 6.82671C13.4022 6.89793 13.411 6.9735 13.4055 7.04863L13.0184 12.4974C12.9984 12.7711 12.8851 13.0263 12.7011 13.2122C12.5171 13.3981 12.276 13.5009 12.026 13.5H1.90295C1.65606 13.5013 1.41757 13.4016 1.23406 13.2202C1.05054 13.0389 0.93518 12.7889 0.910494 12.5192Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.51025 2.25139V0.824332C3.51025 0.738314 3.56205 0.655819 3.65425 0.594995C3.74644 0.534171 3.87149 0.5 4.00187 0.5H12.3594C12.4898 0.5 12.6148 0.534171 12.707 0.594995C12.7992 0.655819 12.851 0.738314 12.851 0.824332V4.28064" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+const AgentAddContextEditorIcon = """<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2.57865 12C1.79213 12 1.16292 11.7722 0.691011 11.3167C0.230337 10.8611 0 10.25 0 9.48333C0 8.67222 0.241573 8.04444 0.724719 7.6C1.2191 7.14444 1.94382 6.91667 2.89888 6.91667H3.89326V5.08333H2.89888C1.94382 5.08333 1.2191 4.86111 0.724719 4.41667C0.241573 3.96111 0 3.32778 0 2.51667C0 1.75 0.230337 1.13889 0.691011 0.683334C1.16292 0.227778 1.79213 0 2.57865 0C3.20787 0 3.70225 0.116667 4.0618 0.35C4.43258 0.583333 4.69101 0.894445 4.83708 1.28333C4.99438 1.67222 5.07303 2.1 5.07303 2.56667V3.95H6.92697V2.56667C6.92697 2.1 7 1.67222 7.14607 1.28333C7.30337 0.894445 7.5618 0.583333 7.92135 0.35C8.29214 0.116667 8.79214 0 9.42135 0C10.2079 0 10.8315 0.227778 11.2921 0.683334C11.764 1.13889 12 1.75 12 2.51667C12 3.32778 11.7584 3.96111 11.2753 4.41667C10.7921 4.86111 10.0674 5.08333 9.10112 5.08333H8.10674V6.91667H9.10112C10.0674 6.91667 10.7921 7.14444 11.2753 7.6C11.7584 8.04444 12 8.67222 12 9.48333C12 10.25 11.764 10.8611 11.2921 11.3167C10.8315 11.7722 10.2079 12 9.42135 12C8.79214 12 8.29214 11.8833 7.92135 11.65C7.5618 11.4167 7.30337 11.1056 7.14607 10.7167C7 10.3278 6.92697 9.9 6.92697 9.43333V8.05H5.07303V9.43333C5.07303 9.9 4.99438 10.3278 4.83708 10.7167C4.69101 11.1056 4.43258 11.4167 4.0618 11.65C3.70225 11.8833 3.20787 12 2.57865 12ZM8.10674 2.53333V3.95H9.10112C9.69663 3.95 10.1292 3.83333 10.3989 3.6C10.6685 3.35556 10.8034 2.99444 10.8034 2.51667C10.8034 2.02778 10.6685 1.67778 10.3989 1.46667C10.1405 1.25556 9.81461 1.15 9.42135 1.15C8.98315 1.15 8.65169 1.27778 8.42697 1.53333C8.21348 1.77778 8.10674 2.11111 8.10674 2.53333ZM2.89888 3.95H3.89326V2.53333C3.89326 2.11111 3.7809 1.77778 3.55618 1.53333C3.3427 1.27778 3.01685 1.15 2.57865 1.15C2.18539 1.15 1.85393 1.25556 1.58427 1.46667C1.32584 1.67778 1.19663 2.02778 1.19663 2.51667C1.19663 2.99444 1.33146 3.35556 1.60112 3.6C1.87079 3.83333 2.30337 3.95 2.89888 3.95ZM5.07303 6.91667H6.92697V5.08333H5.07303V6.91667ZM2.57865 10.85C3.01685 10.85 3.3427 10.7278 3.55618 10.4833C3.7809 10.2278 3.89326 9.88889 3.89326 9.46667V8.05H2.89888C2.30337 8.05 1.87079 8.17222 1.60112 8.41667C1.33146 8.65 1.19663 9.00556 1.19663 9.48333C1.19663 9.97222 1.32584 10.3222 1.58427 10.5333C1.85393 10.7444 2.18539 10.85 2.57865 10.85ZM8.10674 9.46667C8.10674 9.88889 8.21348 10.2278 8.42697 10.4833C8.65169 10.7278 8.98315 10.85 9.42135 10.85C9.81461 10.85 10.1405 10.7444 10.3989 10.5333C10.6685 10.3222 10.8034 9.97222 10.8034 9.48333C10.8034 9.00556 10.6685 8.65 10.3989 8.41667C10.1292 8.17222 9.69663 8.05 9.10112 8.05H8.10674V9.46667Z" fill="currentColor"/></svg>"""
+const AgentAddContextTraceIcon = """<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.34766 0C8.30112 0.000204603 10.6963 2.39486 10.6963 5.34863C10.6962 6.64537 10.2336 7.8339 9.46582 8.75977L11.8184 11.1133L12.1719 11.4668L11.4648 12.1738L11.1113 11.8203L8.75879 9.4668C7.83288 10.2346 6.64431 10.6972 5.34766 10.6973C2.39429 10.6971 0.000262811 8.30224 0 5.34863C3.60726e-05 2.39483 2.39415 0.000157729 5.34766 0ZM5.34766 1C2.94658 1.00016 1.00004 2.94697 1 5.34863C1.00026 7.75011 2.94672 9.69711 5.34766 9.69727C7.74855 9.69706 9.69603 7.75008 9.69629 5.34863C9.69625 2.947 7.74869 1.0002 5.34766 1Z" fill="currentColor"/></svg>"""
 
 proc renderAddContextMenuItem[R](r: R; icon: string; label: string;
                                   action: proc(); disabledReason = ""): auto =
@@ -1242,20 +1342,29 @@ proc renderAddFilesButton[R](r: R; vm: AgentActivityVM;
           proc() = vm.addContextDropdownOpen.val = false))
   panel
 
-const AvailableAgentModels = ["Codex GPT5"]
+const AvailableAgentModels* = [
+  "Codex 6.2",
+  "Codex 5.4",
+  "Claude Opus 4.6",
+  "Claude Sonnet 4.6",
+  "Gemini 3.1 Pro",
+]
 
 proc renderModelOption[R](r: R; vm: AgentActivityVM; model: string): auto =
   let name = model
   let isActive = name == vm.selectedModel.val or
                  (vm.selectedModel.val.len == 0 and name == AvailableAgentModels[0])
-  let cls = if isActive: "agent-model-item agent-model-item--active"
-            else: "agent-model-item"
+  # The shared dropdown row (`ct-menu-item`, menu_item.styl): its hover, the
+  # chosen row's fill (D-18) and the arrow keys (keyboard_focus.nim) come with it.
+  let cls = if isActive: "agent-model-item ct-menu-item ct-menu-item--chosen"
+            else: "agent-model-item ct-menu-item"
   ui(r):
-    tdiv(class = cls,
+    tdiv(class = cls, role = "button", tabindex = "-1",
          onclick = proc() =
            vm.modelDropdownOpen.val = false
            vm.selectedModel.val = name):
-      text name
+      span(class = "ct-menu-item-label"):
+        text name
 
 proc renderModelButton[R](r: R; vm: AgentActivityVM;
                           callbacks: AgentActivityCallbacks): auto =
@@ -1325,8 +1434,8 @@ const SettingsPermissionsOptions = ["Ask before commands", "Allow all", "Deny al
 # ---------------------------------------------------------------------------
 
 proc settingsToggleClass(on: bool): string =
-  if on: "agent-settings-toggle agent-settings-toggle--on"
-  else: "agent-settings-toggle"
+  if on: "ct-toggle agent-settings-toggle agent-settings-toggle--on"
+  else: "ct-toggle agent-settings-toggle"
 
 proc settingsAgentChipText(selectedModel: string): string =
   (if selectedModel.len > 0: selectedModel else: "Claude·Sonnet") & " ×1"
@@ -1356,14 +1465,19 @@ proc renderSettingsDropdownItem[R](r: R; vm: AgentActivityVM; value: string;
   ## handler captures its own `value` (the JS backend shares a loop-local
   ## `let` between the closures created in a loop; see
   ## `makeToolRowClickHandler`).
-  let cls = if isActive: "agent-settings-dropdown-item agent-settings-dropdown-item--active"
-            else: "agent-settings-dropdown-item"
+  # The shared dropdown row, with the chosen row's fill (D-18) and, in these
+  # menus only, a tick (Nikolay, 2026-11-05).
+  let cls = if isActive:
+              "agent-settings-dropdown-item agent-settings-dropdown-item--active " &
+              "ct-menu-item ct-menu-item--chosen"
+            else: "agent-settings-dropdown-item ct-menu-item"
   ui(r):
-    tdiv(class = cls,
+    tdiv(class = cls, role = "button", tabindex = "-1",
          onclick = proc() =
            vm.settingsActiveDropdown.val = ""
            onSelect(value)):
-      text value
+      span(class = "ct-menu-item-label"):
+        text value
       if isActive:
         span(class = "agent-settings-check-icon")
 
@@ -1380,14 +1494,17 @@ proc renderSettingsDropdown[R](r: R; vm: AgentActivityVM; dropdownId: string;
   var wrapperRef: typeof(r.createElement("div"))
   let panel = ui(r):
     tdiv(ref = wrapperRef, class = "agent-settings-select-wrapper"):
-      tdiv(class = "agent-settings-select-trigger",
-           onclick = proc() =
-             if vm.settingsActiveDropdown.val == dropdownId:
-               vm.settingsActiveDropdown.val = ""
-             else:
-               vm.settingsActiveDropdown.val = dropdownId):
-        span(class = "agent-settings-select-text"): text currentValue()
-        span(class = "agent-settings-select-chevron")
+      # A real button with the shared look (`ct-button-md-secondary`): the
+      # keyboard reaches it, and Enter or Space opens the list (D-17, D-18).
+      button(class = "ct-button-md-secondary agent-settings-select-trigger",
+             `type` = "button",
+             onclick = proc() =
+               if vm.settingsActiveDropdown.val == dropdownId:
+                 vm.settingsActiveDropdown.val = ""
+               else:
+                 vm.settingsActiveDropdown.val = dropdownId):
+          span(class = "agent-settings-select-text"): text currentValue()
+          span(class = "agent-settings-select-chevron")
 
   # Narrowed to this dropdown, so opening a different one does not re-run
   # the list effect below (and churn its click-outside listener) unless this
@@ -1439,10 +1556,16 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
         tdiv(ref = twocolRef, class = "agent-settings-two-col")
         tdiv(class = "agent-settings-toggle-row"):
           span(class = "agent-settings-label"): text "Network access"
-          tdiv(class = settingsToggleClass(vm.settingsNetworkAccess.val),
+          # The shared switch (`.ct-toggle`, toggle.styl), small.  Its hidden
+          # checkbox is the Tab stop, and Space on it clicks through to here.
+          span(class = settingsToggleClass(vm.settingsNetworkAccess.val),
+               `data-size` = "sm",
+               `data-checked` = (if vm.settingsNetworkAccess.val: "true" else: "false"),
                onclick = proc() =
                  vm.settingsNetworkAccess.val = not vm.settingsNetworkAccess.val):
-            tdiv(class = "agent-settings-toggle-thumb")
+            input(class = "ct-toggle-input", `type` = "checkbox", role = "switch",
+                  `aria-label` = "Network access")
+            span(class = "ct-toggle-thumb")
       tdiv(ref = sDelRef, class = "agent-settings-section"):
         span(class = "agent-settings-section-header"): text "DELIVERY"
         span(class = "agent-settings-label"): text "Mode"
@@ -1452,7 +1575,10 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
         tdiv(class = "agent-settings-agents-row"):
           tdiv(class = "agent-settings-agent-chip"):
             text settingsAgentChipText(vm.selectedModel.val)
-          tdiv(class = "agent-settings-add-chip"): text "+ add"
+          button(class = "ct-button-md-secondary agent-settings-add-button",
+                 `type` = "button", title = "Add an agent"):
+            span(class = "agent-settings-add-icon")
+            text "Add"
       tdiv(ref = sPermRef, class = "agent-settings-section agent-settings-section--last"):
         span(class = "agent-settings-section-header"): text "PERMISSIONS"
         span(class = "agent-settings-label"): text "Permission level"
@@ -1550,18 +1676,20 @@ proc renderBranchOption[R](r: R; vm: AgentActivityVM;
                            branch: string): auto =
   let branchName = branch
   let isActive = branchName == vm.currentBranch.val
-  let itemClass = if isActive: "agent-branch-item agent-branch-item--active"
-                  else: "agent-branch-item"
+  # The shared dropdown row, as in the model menu above.
+  let itemClass = if isActive: "agent-branch-item ct-menu-item ct-menu-item--chosen"
+                  else: "agent-branch-item ct-menu-item"
   ui(r):
     # `title`: the full name on hover — a long one is cut with "…" in the row
-    # (agent_activity.styl, `.agent-branch-item`).
-    tdiv(class = itemClass,
+    # (`.ct-menu-item-label`, menu_item.styl).
+    tdiv(class = itemClass, role = "button", tabindex = "-1",
          title = branchName,
          onclick = proc() =
            vm.branchDropdownOpen.val = false
            if callbacks.onCheckoutBranch != nil:
              callbacks.onCheckoutBranch(branchName)):
-      text branchName
+      span(class = "ct-menu-item-label"):
+        text branchName
 
 proc renderBranchButton[R](r: R; vm: AgentActivityVM;
                            callbacks: AgentActivityCallbacks): auto =
@@ -1598,12 +1726,13 @@ proc renderBranchButton[R](r: R; vm: AgentActivityVM;
             input(ref = searchRef, class = "agent-branch-search-input",
                   `type` = "text", placeholder = "Search")
           tdiv(ref = listRef, class = "agent-branch-list")
-          tdiv(class = "agent-branch-create-row",
+          tdiv(class = "agent-branch-create-row ct-menu-item",
+               role = "button", tabindex = "-1",
                onclick = proc() =
                  vm.branchDropdownOpen.val = false
                  callbacks.invokeCreateBranch()):
-            tdiv(ref = createIconRef, class = "agent-branch-create-icon")
-            span:
+            tdiv(ref = createIconRef, class = "agent-branch-create-icon ct-menu-item-icon")
+            span(class = "ct-menu-item-label"):
               text "New branch"
   if isOpen:
     when defined(js):
@@ -1640,17 +1769,17 @@ proc renderIdleState[R](r: R; vm: AgentActivityVM;
         tdiv(class = "agent-idle-subtitle"):
           text AgentIdleSubtitle
       tdiv(class = "agent-idle-suggestions"):
-        button(class = "agent-idle-chip", `type` = "button",
+        button(class = "ct-button-md-secondary agent-idle-chip", `type` = "button",
                onclick = proc() =
                  vm.invokeInputChange(callbacks, chip1)
                  callbacks.invokeFocus()):
           text chip1
-        button(class = "agent-idle-chip", `type` = "button",
+        button(class = "ct-button-md-secondary agent-idle-chip", `type` = "button",
                onclick = proc() =
                  vm.invokeInputChange(callbacks, chip2)
                  callbacks.invokeFocus()):
           text chip2
-        button(class = "agent-idle-chip", `type` = "button",
+        button(class = "ct-button-md-secondary agent-idle-chip", `type` = "button",
                onclick = proc() =
                  vm.invokeInputChange(callbacks, chip3)
                  callbacks.invokeFocus()):
@@ -1796,7 +1925,7 @@ proc renderAgentActivityPanelImpl[R](r: R; vm: AgentActivityVM;
             conversation, renderEvidenceCall(r, vm, evidence.get, callbacks))
         else:
           r.appendRenderedChild(
-            conversation, renderMessage(r, componentId, message, callbacks))
+            conversation, renderMessage(r, vm, componentId, message, callbacks))
       for terminal in vm.terminals.val:
         r.appendRenderedChild(
           conversation,

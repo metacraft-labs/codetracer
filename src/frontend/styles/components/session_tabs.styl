@@ -42,6 +42,17 @@
     .session-tab-overflow-menu
       display flex
 
+    // Open: the chevron points up and the circle is the hover fill at 35%
+    // (Nikolay, 2026-11-03; D-33).
+    .session-tab-overflow
+      background-color rgba(colors-ui-surface-primary-tertiary-hover, 0.35)
+
+      &::before
+        transform rotate(180deg)
+
+      &:hover
+        background-color colors-ui-surface-primary-tertiary-hover
+
 .session-tab
   display flex
   align-items center
@@ -56,12 +67,18 @@
   // tab bar.
   color by-mode(#b0b0b0, colors-ui-text-primary-caption)
   opacity 0.7
+  // The hover colour (`surface/primary/tertiary-hover`) at 25% on screen
+  // (D-33). Written as 0.25 / 0.7 because the tab's 0.7 opacity above dims its
+  // fill too; change both together (Nikolay, 2026-11-03).
+  background-color rgba(colors-ui-surface-primary-tertiary-hover, (0.25 / 0.7))
   // The design system's control radius (`border/radius/control`, 6px) — the
   // same corners as the command prompt beside these tabs (command-palette.styl,
   // 0.375rem).  Was 0.25em (4px).  The token is unitless px, hence the rem
   // conversion against the 16px root.
   border-radius unit(border-border-radius-control / 16, 'rem')
-  margin-right 0.25em
+  // 6px to the next tab, the overflow button or the "+", as between any two
+  // controls (CONTROL_GAP, D-32).  Was 0.25em (4px) (Nikolay, 2026-11-03).
+  margin-right CONTROL_GAP
   white-space nowrap
   user-select none
   transition background-color 150ms ease, color 150ms ease, opacity 150ms ease
@@ -79,12 +96,134 @@
     color by-mode(#ffffff, colors-ui-text-primary-body)
     opacity 1.0
 
+  // A workspace tab carrying same-workspace trace sub-tabs (`1`, `2`, …)
+  // widens to keep its workspace label readable beside the numbered pills.
+  &.has-subtabs
+    flex 0 1 auto
+    max-width 22em
+    gap 0.375em
+    padding-right 0.375em
+
 .session-tab-label
   overflow hidden
   text-overflow ellipsis
   white-space nowrap
   min-width 0
   flex 1 1 auto
+
+// Same-workspace trace sub-tabs inside a `.session-tab`, reusing the compact
+// numbered pill grammar of the recording switcher (`agent_harbor.styl`).
+.session-subtabs
+  display inline-flex
+  align-items center
+  gap 0.1875rem
+  flex-shrink 0
+  -webkit-app-region no-drag
+
+.session-subtab
+  display inline-flex
+  align-items center
+  justify-content center
+  gap 0.25rem
+  min-width 1.125rem
+  height 1.125rem
+  padding 0 0.25rem
+  border 0.0625rem solid by-mode(rgba(255, 255, 255, 0.22), colors-ui-border-primary)
+  border-radius 0.25rem
+  background transparent
+  color by-mode(#d4d4d4, colors-ui-text-primary-label)
+  font-family inherit
+  font-size 0.6875rem
+  font-weight 600
+  line-height 1
+  font-variant-numeric tabular-nums
+  box-sizing border-box
+  transition background-color 150ms ease, border-color 150ms ease, color 150ms ease
+
+  &:hover
+    background-color colors-ui-surface-primary-secondary-hover
+    color colors-ui-text-primary-body
+
+  &.is-active
+    background colors-ui-surface-action-primary !important
+    border-color colors-ui-surface-action-primary
+    color colors-ui-text-on-action-primary !important
+
+  &.is-loading
+    padding 0 0.3125rem
+    border-style dashed
+    border-color by-mode(colors-brand-400, colors-brand-600)
+    background-color by-mode(rgba(99, 102, 241, 0.14), rgba(79, 70, 229, 0.10))
+    color by-mode(#e5e7eb, colors-ui-text-primary-body)
+
+  &.is-failed
+    padding 0 0.3125rem
+    border-color colors-ui-border-error
+    color colors-ui-text-error-primary
+    background transparent !important
+
+.session-subtab-num
+  display inline-block
+  line-height 1
+
+.session-subtab-spinner
+  display inline-block
+  width 0.625rem
+  height 0.625rem
+  border-radius 50%
+  border 0.125rem solid by-mode(rgba(255, 255, 255, 0.18), rgba(79, 70, 229, 0.18))
+  border-top-color by-mode(colors-brand-300, colors-brand-700)
+  border-right-color by-mode(colors-brand-300, colors-brand-700)
+  box-sizing border-box
+  flex-shrink 0
+  animation ct-subtab-spin 750ms linear infinite
+
+  @media (prefers-reduced-motion: reduce)
+    animation none
+
+.session-subtab-mark
+  display inline-block
+  font-size 0.75rem
+  line-height 1
+  font-weight 700
+
+@keyframes ct-subtab-spin
+  from
+    transform rotate(0deg)
+  to
+    transform rotate(360deg)
+
+// Adaptive sub-tab labels (Multi-Window-Tab-Management.md §"Same-workspace
+// trace sub-tabs"): expanded pills show descriptive trace/test/macro names
+// truncated cleanly with ellipsis; compact mode collapses pills to numeric
+// ordinals (`1`, `2`, `3`, ...) while preserving full tooltips.
+.session-tab-bar[data-subtab-mode="expanded"]
+  .session-tab.has-subtabs
+    max-width calc(100% - 2.5rem)
+
+.session-tab-bar[data-subtab-mode="compact"]
+  .session-tab.has-subtabs
+    max-width 22em
+
+.session-subtab.is-expanded
+  max-width 9.5rem
+  padding 0 0.4375rem
+  justify-content flex-start
+  font-weight 500
+  font-variant-numeric normal
+
+.session-subtab-label
+  display inline-block
+  overflow hidden
+  text-overflow ellipsis
+  white-space nowrap
+  max-width 100%
+  line-height 1.15
+
+.session-subtab.is-compact
+  min-width 1.25rem
+  padding 0 0.25rem
+  justify-content center
 
 .session-tab-close
   width 0.6em
@@ -108,6 +247,16 @@
 
 .session-container.hidden
   display none
+
+// Calm background preparation for a same-workspace trace sub-tab: keeps full
+// `#ROOT` layout dimensions so GoldenLayout and debugger panels populate
+// cleanly off-stage without flashing or disturbing the visible workspace.
+.session-container.bg-preparing
+  position absolute
+  inset 0
+  visibility hidden
+  pointer-events none
+  z-index -1
 
 .session-tab-add
   display flex
@@ -189,21 +338,57 @@
   display none
   align-items center
   justify-content center
-  flex 0 0 1.625em
-  width 1.625em
-  height 1.625em
-  margin-right 0.125em
-  // Caption text in the light theme, as the tabs (`.session-tab`).
-  color by-mode(#b0b0b0, colors-ui-text-primary-caption)
-  font-size 1.25em
-  line-height 1
+  // Looks and behaves like the "+" beside it (`#menu .session-tab-add`): a
+  // 26px circle (CONTROL_HEIGHT_MD) with the same fill, mark colour and 70%
+  // mark at rest, and the same hover and press (Nikolay, 2026-11-03; D-33).
+  flex 0 0 CONTROL_HEIGHT_MD
+  width CONTROL_HEIGHT_MD
+  height CONTROL_HEIGHT_MD
+  // 6px to the "+", as between any two controls (D-32).
+  margin-right CONTROL_GAP
+  background-color colors-ui-surface-primary-tertiary
+  color by-mode(#b0b0b0, colors-ui-text-primary-label)
   user-select none
-  border-radius 0.25em
+  border-radius 50%
   -webkit-app-region no-drag
-  transition color 150ms ease, background-color 150ms ease
+  transition BUTTON_TRANSITION
+
+  // The Design System's chevron-down (Figma `icons-lg=chevron-down`),
+  // painted in currentColor so it follows the caption/hover colours. It
+  // replaced a typed "⌄" character (Nikolay, 2026-11-03; D-33).
+  &::before
+    content ""
+    // 18px (Nikolay, 2026-11-03).
+    width 1.125rem
+    height 1.125rem
+    background-color currentColor
+    -webkit-mask-image url('../../public/resources/shared/build_chevron_down.svg')
+    mask-image url('../../public/resources/shared/build_chevron_down.svg')
+    -webkit-mask-repeat no-repeat
+    mask-repeat no-repeat
+    -webkit-mask-position center
+    mask-position center
+    -webkit-mask-size contain
+    mask-size contain
+    opacity 0.7
+    transition opacity BUTTON_TRANSITION_TIMING, transform 150ms ease
+
+    @media (prefers-reduced-motion: reduce)
+      transition opacity BUTTON_TRANSITION_TIMING
+
   &:hover
+    background-color colors-ui-surface-primary-tertiary-hover
     color colors-ui-text-primary-body
-    background-color colors-ui-surface-primary-secondary-hover
+
+    &::before
+      opacity 1
+
+  &:active
+    background-color by-mode(#3c3c3c, colors-ui-surface-primary-tertiary)
+    color by-mode(#ffffff, colors-ui-text-primary-body)
+
+    &::before
+      opacity 1
 
 .session-tab-overflow-menu
   display none
@@ -405,7 +590,7 @@
   box-sizing border-box
   background-color colors-ui-surface-primary-default
   color colors-ui-text-primary-body
-  border 1px solid colors-ui-border-primary
+  border 0.0625rem solid colors-ui-border-primary
   border-radius unit(border-border-radius-control / 16, 'rem')
   box-shadow 0 0.25em 1em rgba(0, 0, 0, 0.25)
 
@@ -415,7 +600,7 @@
   gap 1em
   flex 0 0 auto
   padding 0.25em 0.75em
-  border-bottom 1px solid colors-ui-border-secondary
+  border-bottom 0.0625rem solid colors-ui-border-secondary
   font-size 0.875em
   color colors-ui-text-primary-caption
 

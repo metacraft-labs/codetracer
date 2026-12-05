@@ -1,0 +1,707 @@
+## editor_core_bench.nim — how fast the shared editing core is, on the
+## documents an editor has to stay interactive on.
+##
+## What it measures: the per-operation CPU time of the work a front end asks
+## the core for — a keystroke through `editing_core.applyKey` (the one route
+## every front end takes), undo, paging, soft-wrap reflow, find over the
+## whole file, the selection operations that make many cursors, and the
+## derivations a front end paints a viewport from — on documents of 100,000
+## and 1,000,000 lines, on a document with very long lines, and with 1,000
+## cursors.
+##
+## HOW A NUMBER IS MADE. Every scenario keeps its own document between
+## samples. A run is `rounds` rounds; each round takes ONE sample of every
+## scenario, in a fixed order, so a burst of load on the host lands on all
+## scenarios alike instead of on whichever ran during it. A sample times `k`
+## operations and records their mean; a scenario's figure is the MEDIAN of
+## its samples. The clock is the process's CPU time (the thread's on native,
+## `process.cpuUsage()` under node for the wasm32 and JavaScript builds), not
+## the wall clock, so time the scheduler gives to other processes on a
+## loaded host is not counted.
+##
+## BUDGETS. `Budgets` below holds, per scenario, a target an interactive
+## editor has to meet and the regression ceiling `--check` enforces; the
+## reasoning is written beside them. The same table applies to every build:
+## the C build is what the terminal and the native windows run, the
+## JavaScript build is what the desktop's shared editor runs, and the wasm32
+## build is the core the browser panes ship.
+##
+## Usage:
+##   editor_core_bench [--rounds=N] [--sizes=100k,1M] [--json=PATH] [--check]
+##                     [--only=SUBSTR]
+##
+## `--sizes=100k` (the default, and what CI runs) measures the 100,000-line
+## document, the long-line documents and the wrapped document; `1M` adds the
+## 1,000,000-line document, which needs ~8 GB of memory today.
+##
+## No mocks: the documents are generated text, and every operation is the
+## shipped core's, reached the way a front end reaches it.
+
+import std/[algorithm, json, options, os, sequtils, strutils]
+
+import ../editing_core
+import ../editor/[change_set, document_version, editor_state, find_match,
+                  operations, selection,
+                  wrap]
+import ../keymap/context_keys
+import ../viewmodels/[find_vm, word_wrap_setting]
+import ../../view_vocabulary/editor_dom_frame
+
+# ---------------------------------------------------------------------------
+# The clock
+# ---------------------------------------------------------------------------
+
+when defined(js):
+  proc cpuMicros(): float =
+    {.emit: """
+      if (typeof process !== 'undefined' && process.cpuUsage) {
+        const u = process.cpuUsage(); `result` = u.user + u.system;
+      } else { `result` = performance.now() * 1000; }
+    """.}
+  const BackendName = "js"
+elif defined(emscripten):
+  {.emit: """/*INCLUDESECTION*/
+#include <emscripten.h>
+EM_JS(double, ct_bench_cpu_micros, (), {
+  if (typeof process !== 'undefined' && process.cpuUsage) {
+    const u = process.cpuUsage(); return u.user + u.system;
+  }
+  return performance.now() * 1000;
+});
+""".}
+  proc ct_bench_cpu_micros(): cdouble {.importc, nodecl.}
+  proc cpuMicros(): float = float(ct_bench_cpu_micros())
+  const BackendName = "wasm32"
+else:
+  type Timespec {.importc: "struct timespec", header: "<time.h>".} = object
+    tv_sec: clong
+    tv_nsec: clong
+  var CLOCK_THREAD_CPUTIME_ID {.importc, header: "<time.h>".}: cint
+  proc clock_gettime(clk: cint; ts: var Timespec): cint {.importc,
+    header: "<time.h>".}
+  proc cpuMicros(): float =
+    var ts: Timespec
+    discard clock_gettime(CLOCK_THREAD_CPUTIME_ID, ts)
+    float(ts.tv_sec) * 1e6 + float(ts.tv_nsec) / 1e3
+  const BackendName = "native"
+
+when defined(js):
+  proc writeReport(path, text: cstring) {.importjs:
+    "require('fs').writeFileSync(#, #)".}
+    ## `writeFile` is `fopen` underneath and does not exist under node.
+else:
+  proc writeReport(path, text: string) = writeFile(path, text)
+
+type
+  Stopwatch = object
+    total: float
+    started: float
+
+proc start(s: var Stopwatch) = s.started = cpuMicros()
+proc stop(s: var Stopwatch) = s.total += cpuMicros() - s.started
+
+# ---------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------
+
+proc codeLine(i: int): string =
+  ## A line of code-shaped text: indentation, identifiers, punctuation, a
+  ## string and a comment, ~50 bytes, deterministic in `i`.
+  let indent = repeat(' ', 2 * (i mod 4))
+  case i mod 5
+  of 0: indent & "proc value" & $i & "(x: int): int ="
+  of 1: indent & "let total" & $i & " = compute(x, " & $(i mod 97) & ") # sum"
+  of 2: indent & "if total > limit and not done: echo \"needle " & $i & "\""
+  of 3: indent & "result = result * 31 + item.weight"
+  else: ""
+
+proc generated(lines: int): string =
+  result = newStringOfCap(lines * 44)
+  for i in 0 ..< lines:
+    result.add codeLine(i)
+    result.add '\n'
+
+proc longLines(lines, width: int): string =
+  ## `lines` lines of `width` bytes of words, the shape of minified code or
+  ## a log line.
+  result = newStringOfCap(lines * (width + 1))
+  for i in 0 ..< lines:
+    var n = 0
+    var w = 0
+    while n < width:
+      let word = "token" & $(w mod 13) & " "
+      result.add word[0 ..< min(word.len, width - n)]
+      n += word.len
+      inc w
+    result.add '\n'
+
+# ---------------------------------------------------------------------------
+# Scenarios
+# ---------------------------------------------------------------------------
+#
+# Scenarios are grouped by the document they run on. A group builds ONE
+# `EditingDocument` (one per wrap setting), runs its rounds, and is dropped
+# before the next group starts: the core's derived state for a 1,000,000-line
+# document is about 7 GB today, so two such documents alive at once would
+# measure the allocator, not the editor.
+# Within a group the rounds interleave every scenario of the group.
+
+type
+  Scenario = object
+    name: string
+    run: proc (sw: var Stopwatch): int
+      ## One sample: time the measured part with `sw`, return how many
+      ## operations it timed.
+    samples: seq[float]
+
+  Group = object
+    name: string
+    build: proc (): seq[Scenario]
+
+const DesktopDelivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
+                                    keyProtocol: kpKitty)
+  ## The desktop's delivery: every chord arrives (no legacy-terminal
+  ## fallbacks), so each scenario's key is the CUA row's own chord.
+
+var clockMs = 1_000'i64
+proc tick(ms: int64): int64 =
+  clockMs += ms
+  clockMs
+
+proc docOver(text: string; rows = 50; wrapColumn = 0): ref EditingDocument =
+  new result
+  let settings = if wrapColumn > 0:
+                   wrapSettingsFor(wrapColumn, DefaultColumnPolicy)
+                 else: terminalWrapSettings()
+  result[] = initEditingDocument("bench.nim", text, bkCua, settings, rows,
+                                 DesktopDelivery)
+  # The first operation derives the document's line index and display
+  # metrics from scratch; that is the cost of OPENING the file, measured by
+  # the `open` scenario, not part of any keystroke's figure.
+  result[].moveCaretTo(0, 0)
+  discard result[].applyKey(editScopeOf(result[]), "Right", tick(1_000))
+
+proc key(d: ref EditingDocument; k: string; ms: int64 = 40) =
+  ## One key through the router, as a front end delivers it. A key the
+  ## editor does not take would time nothing, so it stops the run.
+  let r = d[].applyKey(editScopeOf(d[]), k, tick(ms))
+  doAssert r.outcome != eoIgnored or k == "Escape",
+    "the editor did not take " & k
+
+proc middle(d: ref EditingDocument; column = 4) =
+  d[].moveCaretTo(d[].lineCount div 2, column)
+
+proc warm(d: ref EditingDocument) =
+  ## One untimed motion, so the core's derivation is of THIS document. The
+  ## core memoises one document's derivation; the scenario run before this
+  ## one may have been on another document, and the first key after a
+  ## switch re-derives across the whole difference. That cost is real (it is
+  ## what switching files costs) but it is not a keystroke's.
+  d.key("Right")
+  d.key("Left")
+
+proc keys(name: string; d: ref EditingDocument; k: string; reps: int;
+          ms: int64 = 40;
+          setup: proc (d: ref EditingDocument) = nil): Scenario =
+  ## `reps` presses of `k`, 40 ms apart (fast typing: one undo group), after
+  ## an untimed `setup` that puts the caret where the scenario needs it.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if setup != nil: setup(d)
+    d.warm()
+    sw.start()
+    for i in 0 ..< reps: d.key(k, ms)
+    sw.stop()
+    reps)
+
+proc typing(name: string; d: ref EditingDocument; reps = 10): Scenario =
+  keys(name, d, "x", reps, setup = proc (d: ref EditingDocument) =
+    d.middle())
+
+proc undoBurst(name: string; d: ref EditingDocument; reps = 10): Scenario =
+  ## `reps` edits a second apart (each its own undo group), then `reps`
+  ## undos; only the undos are timed.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    d.middle()
+    d.warm()
+    for i in 0 ..< reps: d.key("x", 1_000)
+    sw.start()
+    for i in 0 ..< reps: d.key("Ctrl+z", 1_000)
+    sw.stop()
+    reps)
+
+proc paging(name: string; d: ref EditingDocument; k: string;
+            reps = 10): Scenario =
+  keys(name, d, k, reps, setup = proc (d: ref EditingDocument) =
+    d.key("Escape")
+    if "Down" in k: d[].moveCaretTo(d[].lineCount div 4, 2)
+    else: d[].moveCaretTo(3 * d[].lineCount div 4, 2))
+
+proc oneKey(name: string; d: ref EditingDocument; k: string;
+            setup: proc (d: ref EditingDocument)): Scenario =
+  ## One key, timed, after an untimed setup; Escape afterwards (untimed)
+  ## drops what it selected.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    setup(d)
+    d.warm()
+    sw.start()
+    d.key(k)
+    sw.stop()
+    d.key("Escape")
+    d.key("Escape")
+    1)
+
+proc manyCursors(name: string; d: ref EditingDocument; cursors: int;
+                 reps = 5): Scenario =
+  ## `cursors` carets, one per line (select the lines, then Shift+Alt+I),
+  ## and `reps` keys typed at all of them. Only the typing is timed; the
+  ## same number of Backspaces and an Escape restore the document.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    d.middle(0)
+    let first = d[].caretLine
+    d[].extendSelectionTo(first + cursors, 0)
+    d.key("Shift+Alt+i")
+    d.key("End")
+    doAssert d[].state.selection.rangeCount in cursors .. cursors + 1,
+      $d[].state.selection.rangeCount & " cursors, wanted " & $cursors
+    sw.start()
+    for i in 0 ..< reps: d.key("y")
+    sw.stop()
+    for i in 0 ..< reps: d.key("Backspace")
+    d.key("Escape")
+    reps)
+
+proc addCursorsPerLine(name: string; d: ref EditingDocument;
+                       cursors: int): Scenario =
+  oneKey(name, d, "Shift+Alt+i", proc (d: ref EditingDocument) =
+    d.middle(0)
+    let first = d[].caretLine
+    d[].extendSelectionTo(first + cursors, 0))
+
+proc open(name: string; lines: int): Scenario =
+  ## Opening a file: a new document, its first key applied, which derives
+  ## its line index and display metrics. Each sample opens a DIFFERENT
+  ## document (its lines shifted by the sample number), because the core
+  ## keeps the last document's derivation and an identical text would be
+  ## derived from it in a few milliseconds.
+  var sample = 0
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    inc sample
+    var t = newStringOfCap(lines * 44)
+    for i in 0 ..< lines:
+      t.add codeLine(i + 7 * sample)
+      t.add " #"
+      t.add $sample
+      t.add '\n'
+    sw.start()
+    let d = docOver(t)
+    sw.stop()
+    doAssert d[].lineCount > 0
+    1)
+
+proc reflow(name, text: string; width: int): Scenario =
+  ## The whole document's display rows at `width` (turning wrap on, or a
+  ## resize): the wrap cache the display motions read.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    sw.start()
+    let c = initWrapCache(text, wrapSettingsFor(width, DefaultColumnPolicy))
+    sw.stop()
+    doAssert c.rowCount >= c.lineCount
+    1)
+
+proc viewportWrap(name, text: string; width, rows: int): Scenario =
+  ## The rows a renderer draws for one screen of a wrapped view:
+  ## `wrapRowsOf` for each visible line, which the desktop, terminal and
+  ## window editors call per drawn line.
+  let ix = buildLineIndex(text, DocumentVersion(0))
+  let first = (ix.starts.len - rows) div 2
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    var n = 0
+    sw.start()
+    for l in first ..< first + rows:
+      n += wrapRowsOf(ix.lineText(text, l), width, DefaultColumnPolicy, l).len
+    sw.stop()
+    doAssert n >= rows
+    1)
+
+proc findAll(name: string; d: ref EditingDocument; pattern: string;
+             regex = false): Scenario =
+  ## Every match in the file (the find widget's highlights and count).
+  let opts = MatchOptions(caseSensitive: true, regex: regex)
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    sw.start()
+    let m = matchesOf(d[].state.doc, pattern, opts)
+    sw.stop()
+    doAssert m.len > 0
+    1)
+
+proc findNext(name: string; d: ref EditingDocument; pattern: string;
+              reps = 20): Scenario =
+  ## The next match from successive positions (F3 after a find).
+  let opts = MatchOptions(caseSensitive: true)
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    var at = d[].state.doc.len div 2
+    sw.start()
+    for i in 0 ..< reps:
+      let m = nextMatchOf(d[].state.doc, pattern, opts, at, forward = true)
+      doAssert m.found
+      at = m.span.b
+    sw.stop()
+    reps)
+
+proc findOpen(name: string; d: ref EditingDocument): Scenario =
+  ## Opening the find widget (`find_vm.openFind`, Ctrl+F) with the caret in
+  ## the middle of the file: the session's line index is built here, once
+  ## per document version.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    d.middle()
+    var f: FindVM
+    sw.start()
+    discard f.openFind(d[], bkCua, "bench", false, fsNone, 1, 0)
+    sw.stop()
+    discard f.cancel(d[])
+    1)
+
+proc findTyping(name: string; d: ref EditingDocument): Scenario =
+  ## A keystroke in the find field — a character typed, then deleted —
+  ## with the session open from the middle of the file: the bounded scan's
+  ## keystroke (the probe around the origin and the keystroke's share of
+  ## the scan), not the count, which `continueScan` finishes over frames.
+  var f: FindVM
+  var opened = false
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if not opened:
+      d.middle()
+      discard f.openFind(d[], bkCua, "bench", false, fsNone, 1, 0)
+      discard f.setQuery(d[], "needl")
+      opened = true
+    sw.start()
+    discard f.typeText(d[], "e")
+    discard f.deleteBackward(d[])
+    sw.stop()
+    2)
+
+proc findScanFrame(name: string; d: ref EditingDocument): Scenario =
+  ## One frame of the bounded scan (`continueScan` at its default budget)
+  ## after a query was typed.
+  var f: FindVM
+  var opened = false
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if not opened:
+      d.middle()
+      discard f.openFind(d[], bkCua, "bench", false, fsNone, 1, 0)
+      opened = true
+    discard f.setQuery(d[], "needle")
+    sw.start()
+    discard f.continueScan(d[])
+    sw.stop()
+    1)
+
+proc viewportAfterKey(name: string; d: ref EditingDocument;
+                      reps = 10): Scenario =
+  ## The desktop shared editor's per-keystroke viewport work, after the
+  ## key itself: move the line index through the key's change set and read
+  ## the visible lines. Only that work is timed.
+  var ix = buildLineIndex(d[].state.doc, d[].timeline.version)
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    d.middle()
+    for i in 0 ..< reps:
+      let before = d[].timeline.version
+      d.key("z")
+      sw.start()
+      let cs = d[].timeline.delta(before)
+      ix = updatedLineIndex(ix, cs, d[].state.doc, d[].timeline.version)
+      let top = max(0, d[].caretLine - 25)
+      var bytes = 0
+      for l in top ..< top + 50: bytes += ix.lineText(d[].state.doc, l).len
+      sw.stop()
+      doAssert bytes > 0
+    reps)
+
+proc splitLines(name: string; d: ref EditingDocument): Scenario =
+  ## `EditingDocument.lines`: the whole document split into lines.
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    sw.start()
+    let ls = d[].lines
+    sw.stop()
+    doAssert ls.len > 0
+    1)
+
+proc caretReads(name: string; d: ref EditingDocument; reps = 20;
+                line = -1; column = 4): Scenario =
+  ## What a front end reads after every key to place the caret and the
+  ## selection: its line, column, view column and the selection's cells.
+  ## The caret sits on `line` (the middle line when negative).
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if line < 0: d.middle(column) else: d[].moveCaretTo(line, column)
+    # The reads a front end makes after a KEYSTROKE: one untimed edit, so
+    # the reads meet the core in the state an edit leaves it in (its
+    # derivation is of the document the edit read), whichever scenario ran
+    # before this one.
+    d.key("z")
+    d.key("Backspace")
+    var acc = 0
+    sw.start()
+    for i in 0 ..< reps:
+      acc += d[].caretLine + d[].caretColumn + d[].caretViewColumn
+      acc += d[].selectionCells.len
+    sw.stop()
+    doAssert acc > 0
+    reps)
+
+proc documentGroup(size: string; text: proc (): string;
+                   full: bool): Group =
+  ## The scenarios of one plain code document. `full` adds the ones whose
+  ## figure does not change with the line count once 100,000 lines are
+  ## measured (reflow at three widths, regex find, open).
+  Group(name: size, build: proc (): seq[Scenario] =
+    let t = text()
+    let d = docOver(t)
+    result = @[
+      typing("type-char/" & size, d),
+      undoBurst("undo/" & size, d),
+      paging("page-down/" & size, d, "PageDown"),
+      paging("extend-page-down/" & size, d, "Shift+PageDown"),
+      paging("extend-page-up/" & size, d, "Shift+PageUp"),
+      paging("line-down/" & size, d, "Down", reps = 20),
+      paging("extend-doc-end/" & size, d, "Ctrl+Shift+End", reps = 1),
+      oneKey("select-all/" & size, d, "Ctrl+a",
+             proc (d: ref EditingDocument) = d.middle()),
+      oneKey("select-all-matches/" & size, d, "Ctrl+Shift+l",
+             proc (d: ref EditingDocument) =
+               d[].moveCaretTo(2, 50)   # inside "needle" on line 2
+               d.key("Ctrl+d")),
+      addCursorsPerLine("add-cursor-each-line-1k/" & size, d, 1_000),
+      manyCursors("type-char-1k-cursors/" & size, d, 1_000),
+      findAll("find-all/" & size, d, "needle"),
+      findNext("find-next/" & size, d, "needle"),
+      findOpen("find-open/" & size, d),
+      findTyping("find-type/" & size, d),
+      findScanFrame("find-scan-frame/" & size, d),
+      viewportAfterKey("viewport-after-key/" & size, d),
+      splitLines("split-lines/" & size, d),
+      caretReads("caret-reads/" & size, d),
+      viewportWrap("viewport-wrap-80/" & size, t, 80, 60),
+    ]
+    if full:
+      result.add findAll("find-all-regex/" & size, d, "total[0-9]+6 ",
+                         regex = true)
+      result.add reflow("reflow-40/" & size, t, 40)
+      result.add reflow("reflow-80/" & size, t, 80)
+      result.add reflow("reflow-120/" & size, t, 120)
+      result.add open("open/" & size, t.count('\n')))
+
+proc wrappedGroup(size: string; text: proc (): string): Group =
+  Group(name: size & "-wrap80", build: proc (): seq[Scenario] =
+    let d = docOver(text(), wrapColumn = 80)
+    @[typing("type-char-wrap80/" & size, d),
+      paging("page-down-wrap80/" & size, d, "PageDown"),
+      paging("line-down-wrap80/" & size, d, "Down", reps = 20)])
+
+proc longLineGroup(): Group =
+  Group(name: "long-lines", build: proc (): seq[Scenario] =
+    let t = longLines(200, 10_000)
+    let d = docOver(t)
+    @[typing("type-char/long-lines-10kB", d),
+      paging("word-right/long-lines-10kB", d, "Ctrl+Right", reps = 20),
+      paging("line-end/long-lines-10kB", d, "End", reps = 1),
+      caretReads("caret-reads/long-lines-10kB", d),
+      reflow("reflow-80/long-lines-10kB", t, 80),
+      viewportWrap("viewport-wrap-80/long-lines-10kB", t, 80, 60)])
+
+proc hugeLineGroup(): Group =
+  Group(name: "line-1MB", build: proc (): seq[Scenario] =
+    let d = docOver(longLines(1, 1_000_000))
+    @[keys("type-char/line-1MB", d, "x", 5,
+           setup = proc (d: ref EditingDocument) = d[].moveCaretTo(0, 500_000)),
+      keys("word-right/line-1MB", d, "Ctrl+Right", 20,
+           setup = proc (d: ref EditingDocument) = d[].moveCaretTo(0, 500_000)),
+      caretReads("caret-reads/line-1MB", d, line = 0, column = 500_000)])
+
+# ---------------------------------------------------------------------------
+# Budgets
+# ---------------------------------------------------------------------------
+#
+# A budget is a target an interactive editor has to meet, not a record of
+# what the core does today. The frame is 16.7 ms (60 Hz). A keystroke has
+# to leave most of it to the front end: the desktop shared editor's layout
+# and paint take 3-6 ms a frame, and the terminal's diff and write about as
+# much, so the core gets a quarter of the frame — 4 ms — on native, and the
+# same on the JavaScript build the desktop runs. A cursor or selection
+# motion gets the same 4 ms. An operation the user starts once and watches
+# (select all matches, add a cursor to every line, a find over the whole
+# file, turning wrap on) gets 100 ms, the threshold at which a response
+# stops feeling instant. Opening a file gets 1 s.
+#
+# `ceiling` is the regression gate. A scenario within its budget is gated at
+# twice the budget, which absorbs a loaded host; between the two the run
+# prints "over budget". A scenario that misses its budget because of a known
+# defect is gated at roughly twice what it costs today, so a change cannot
+# make it worse while the defect is open, and the defect is named in
+# `known`. When it is fixed the ceiling comes down.
+#
+# The figures in the comments were measured on 2026-12-01, natively, with 7
+# interleaved rounds on a shared host under load (1-minute load 110-170 on
+# 24 cores); the committed runs are in bench-results/editor-core/.
+
+type Budget = object
+  name: string
+  budget: float    ## microseconds per operation: the target
+  ceiling: float   ## microseconds per operation: what `--check` enforces
+  known: string    ## the open defect while `ceiling > 2 * budget`
+
+const
+  Frame = 16_700.0
+  Key = Frame / 4
+  Read = Key / 4
+  Instant = 100_000.0
+  Open = 1_000_000.0
+  Issues = "codetracer-pm issues/2026-12-01-"
+  KnownLinear = Issues & "editor-core-keystroke-cost-grows-with-the-document"
+  KnownLong = Issues &
+    "long-lines-make-word-motion-typing-and-the-wrapped-viewport-slow"
+
+func b(name: string; budget: float; ceiling = 0.0; known = ""): Budget =
+  Budget(name: name, budget: budget,
+         ceiling: if ceiling > 0: ceiling else: 2 * budget, known: known)
+
+const Budgets* = [
+  # Keystrokes and motions: a quarter of a frame.
+  b("type-char/100k", Key, 12_000, KnownLinear),           # 3.1-4.6 ms
+  b("undo/100k", Key, 12_000, KnownLinear),                # 4.8-5.3 ms
+  b("page-down/100k", Key),                                # 1.4 ms
+  b("extend-page-down/100k", Key),                         # 1.3 ms
+  b("extend-page-up/100k", Key),                           # 1.4 ms
+  b("line-down/100k", Key),                                # 1.6 ms
+  b("extend-doc-end/100k", Key),                           # 1.5 ms
+  b("select-all/100k", Key),                               # 1.7 ms
+  b("find-next/100k", Key),                                # 0.3 ms
+  # The incremental find's keystroke and one frame of its bounded scan
+  # (find_vm, Find-And-Incremental-Search.md §3.11): a keystroke's share
+  # at any document size, the 1,000,000-line document included.
+  b("find-type/100k", Key),                                # 1.9 ms
+  b("find-type/1M", Key),                                  # 1.7 ms
+  b("find-scan-frame/100k", Key),                          # 1.9 ms
+  b("find-scan-frame/1M", Key),                            # 1.7 ms
+  b("type-char-wrap80/100k", Key),                         # 3.6 ms
+  b("page-down-wrap80/100k", Key),                         # 3.2 ms
+  b("line-down-wrap80/100k", Key),                         # 1.5 ms
+  b("type-char/long-lines-10kB", Key),                     # 3.2 ms
+  b("word-right/long-lines-10kB", Key),                    # 3.0 ms
+  b("line-end/long-lines-10kB", Key),                      # 1.2 ms
+  b("type-char/line-1MB", Key, 330_000, KnownLong),        # 162 ms
+  b("word-right/line-1MB", Key, 400_000, KnownLong),       # 166 ms
+  # Typing at 1,000 cursors: a quarter of the "instant" threshold.
+  b("type-char-1k-cursors/100k", Instant / 4, 600_000, KnownLinear), # 258 ms
+  # What a front end reads every frame: a quarter of a key's share.
+  b("viewport-after-key/100k", Read, 5_000, KnownLinear),  # 2.2 ms
+  b("caret-reads/100k", Read),                             # 0.01 ms
+  b("caret-reads/long-lines-10kB", Read, 4_000, KnownLong), # 1.8 ms
+  b("caret-reads/line-1MB", Read, 600_000, KnownLong),     # 238 ms
+  b("viewport-wrap-80/100k", Read),                        # 0.3 ms
+  b("viewport-wrap-80/long-lines-10kB", Read, 220_000, KnownLong), # 95 ms
+  # Started once and watched: the "instant" threshold.
+  b("select-all-matches/100k", Instant),                   # 36 ms
+  b("add-cursor-each-line-1k/100k", Instant),              # 3.8 ms
+  b("find-all/100k", Instant),                             # 23 ms
+  b("find-all-regex/100k", Instant),                       # 66 ms
+  b("split-lines/100k", Instant),                          # 13 ms
+  b("find-open/100k", Instant),                            # 1.4 ms
+  b("find-open/1M", Instant),                              # 13 ms
+  b("reflow-40/100k", Instant, 2_000_000, KnownLinear),    # 0.70 s
+  b("reflow-80/100k", Instant, 2_000_000, KnownLinear),    # 0.68 s
+  b("reflow-120/100k", Instant, 2_000_000, KnownLinear),   # 0.70 s
+  b("reflow-80/long-lines-10kB", Instant, 1_000_000, KnownLinear), # 0.36 s
+  # Opening a file.
+  b("open/100k", Open),                                   # 0.82 s
+]
+
+func budgetOf(name: string): Option[Budget] =
+  for x in Budgets:
+    if x.name == name: return some(x)
+  none(Budget)
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+proc main() =
+  var rounds = 7
+  var jsonPath = ""
+  var check = false
+  var only = ""
+  var sizes = @["100k"]
+  for a in commandLineParams():
+    if a.startsWith("--rounds="): rounds = parseInt(a[9 .. ^1])
+    elif a.startsWith("--json="): jsonPath = a[7 .. ^1]
+    elif a == "--check": check = true
+    elif a.startsWith("--only="): only = a[7 .. ^1]
+    elif a.startsWith("--sizes="): sizes = a[8 .. ^1].split(',')
+    else: quit("unknown argument: " & a, 2)
+
+  var groups: seq[Group] = @[]
+  for s in sizes:
+    case s
+    of "100k":
+      groups.add documentGroup("100k", proc (): string = generated(100_000),
+                               full = true)
+      groups.add wrappedGroup("100k", proc (): string = generated(100_000))
+      groups.add longLineGroup()
+      groups.add hugeLineGroup()
+    of "1M":
+      groups.add documentGroup("1M", proc (): string = generated(1_000_000),
+                               full = false)
+    else: quit("unknown size: " & s & " (100k, 1M)", 2)
+
+  var failures: seq[string] = @[]
+  var report = newJArray()
+  echo "backend ", BackendName, ", ", rounds, " interleaved rounds, ",
+       "CPU microseconds per operation"
+  echo alignLeft("scenario", 36), align("median", 12), align("min", 12),
+       align("max", 12), align("budget", 12), align("ceiling", 12)
+  for g in groups:
+    var all = g.build()
+    if only.len > 0: all = all.filterIt(only in it.name)
+    for r in 0 ..< rounds:
+      for s in all.mitems:
+        var sw: Stopwatch
+        let n = s.run(sw)
+        s.samples.add sw.total / float(max(1, n))
+    for s in all:
+      let sorted = s.samples.sorted()
+      let med = sorted[sorted.len div 2]
+      let bud = budgetOf(s.name)
+      var note = ""
+      if bud.isSome:
+        if med > bud.get.ceiling:
+          note = "  OVER CEILING"
+          failures.add s.name & ": median " & formatFloat(med, ffDecimal, 1) &
+            " us > ceiling " & formatFloat(bud.get.ceiling, ffDecimal, 0) &
+            " us"
+        elif med > bud.get.budget:
+          note = "  over budget (known: " & bud.get.known & ")"
+      let fmt = proc (x: float): string = formatFloat(x, ffDecimal, 1)
+      echo alignLeft(s.name, 36), align(fmt(med), 12), align(fmt(sorted[0]), 12),
+           align(fmt(sorted[^1]), 12),
+           align(if bud.isSome: formatFloat(bud.get.budget, ffDecimal, 0)
+                 else: "-", 12),
+           align(if bud.isSome: formatFloat(bud.get.ceiling, ffDecimal, 0)
+                 else: "-", 12), note
+      report.add %*{"name": s.name, "group": g.name, "backend": BackendName,
+                    "median_us": med, "min_us": sorted[0],
+                    "max_us": sorted[^1], "samples_us": s.samples,
+                    "budget_us": (if bud.isSome: %bud.get.budget
+                                  else: newJNull()),
+                    "ceiling_us": (if bud.isSome: %bud.get.ceiling
+                                   else: newJNull())}
+  if jsonPath.len > 0:
+    let text = pretty(%*{"backend": BackendName, "rounds": rounds,
+                         "sizes": sizes, "results": report})
+    when defined(js): writeReport(jsonPath.cstring, text.cstring)
+    else: writeReport(jsonPath, text)
+  if check:
+    if failures.len > 0:
+      for f in failures: echo "OVER CEILING: ", f
+      quit(1)
+    echo "every gated scenario is within its ceiling"
+
+main()

@@ -1264,6 +1264,11 @@ test_lane_files() {
 		# Entry and history jump reach the active tab's views mediator, not
 		# the one that was active when the toolbar's routes were built.
 		echo src/frontend/tests/debug_toolbar_follows_active_tab_test.nim
+		# `launch_welcome_caption_model_test.nim` holds the welcome screen a
+		# launch opens on to a complete caption-bar model (issue #884): the
+		# menu component and the program menu, so the menu shell shows the
+		# navigation menu and, on Linux and Windows, the window buttons.
+		echo src/frontend/tests/launch_welcome_caption_model_test.nim
 		# `menu_chord_lookups_dom_test.nim` holds one menu build (every
 		# `data.redraw()` makes one) to asking the key router for each item's
 		# chord once, not once per item per sibling.
@@ -1313,6 +1318,15 @@ test_lane_files() {
 		# `shared_rows_keyboard_dom_test.nim`: Enter and Space on a shared
 		# view's `role="button"` row are its click, in a real DOM.
 		echo src/frontend/tests/shared_rows_keyboard_dom_test.nim
+		# `fdr1_core_ui_dom_test.nim`: JS-DOM regressions for FDR-1 shared
+		# core UI fixes (VARIABLES/FILES loading, origin badge tooltip,
+		# Low Level Code tooltips, Call Trace flex pixel overflow).
+		echo src/frontend/tests/fdr1_core_ui_dom_test.nim
+		# `flow_redraw_and_location_dom_test.nim`: JS-DOM regressions for
+		# FlowComponent.redrawFlow preserving liveness/flow, adoptWindows
+		# rejecting mismatched updateLocationName, disconnected trace viewZone
+		# refresh guard, and nil-safe hide/showDomElement.
+		echo src/frontend/tests/flow_redraw_and_location_dom_test.nim
 		# `row_links_dom_test.nim`: with a host's link builder (Shared-DOM-
 		# Front-Ends D10), a plain click on a shared row's link is the row's
 		# click and does not navigate; a modified click is the browser's.
@@ -1338,6 +1352,11 @@ test_lane_files() {
 		# `event_log_scroll_area_dom_test.nim`: the Event Log's scroll area is as
 		# tall as the whole log, in a real DOM, whatever the table's fit does.
 		echo src/frontend/tests/event_log_scroll_area_dom_test.nim
+		# `pane_view_model_survives_rerender_dom_test.nim`: a pane whose
+		# renderer created its tab's ViewModel keeps following that ViewModel
+		# after the panel host closes and mounts it again; the ViewModel is
+		# not disposed with the first pane's root.
+		echo src/frontend/tests/pane_view_model_survives_rerender_dom_test.nim
 		# `vscode_request_panel_role_dom_test.nim`: the Request Panel is a VS
 		# Code panel role (Shared-DOM-Front-Ends Q8): the webview entry mounts the
 		# shared view over a mirror, its rows are the window the host's primary
@@ -1583,6 +1602,7 @@ test_lane_files() {
 		# through the main process's handler (`index/word_wrap_state`) into
 		# a real state directory, and reads it back as the next start does.
 		echo src/frontend/tests/word_wrap_state_test.nim
+		echo src/frontend/tests/config_file_write_node_test.nim
 		#
 		# `index_serves_deployment_cache_classes_test.nim` asks the running
 		# server for two files and compares the `Cache-Control` it sends with

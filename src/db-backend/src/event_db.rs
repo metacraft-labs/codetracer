@@ -357,6 +357,7 @@ impl EventDb {
         //     }
         // }
         self.sort_global_table();
+        self.update_visible();
     }
 
     /// A tracepoint hit as an Event Log row. The row's content is TEXT: every
@@ -427,8 +428,6 @@ impl EventDb {
                 self.trace_list.push(table_id);
             }
             let event = self.convert_stop_to_program_event(result);
-            self.register_in_global_table(std::slice::from_ref(&event), table_id);
-            // sort global?
             // M25 §3.2.1.1 — record the firing in the source-location
             // index BEFORE pushing into `single_tables` so we can use
             // the post-push length as the firing's index.
@@ -471,6 +470,7 @@ impl EventDb {
                 };
                 if events.is_empty() {
                     self.update_single_table(kind, events, table_id);
+                    self.update_visible();
                     return;
                 } else {
                     self.register_in_global_table(events, SingleTableId(table_id));
@@ -481,6 +481,7 @@ impl EventDb {
             self.add_new_table(kind, events);
             self.register_in_global_table(events, SingleTableId(0));
         }
+        self.update_visible();
         // for event in events {
         //     info!("metadata {:?}", event.metadata);
         // }
@@ -555,29 +556,17 @@ impl EventDb {
                 }
                 event_count = matching.len();
             } else if args.table_args.search.value.is_empty() {
-                let mut start = args.table_args.start;
-                if !self.single_tables.is_empty()
-                    && self.single_tables[0].events.len() != self.global_table.len()
-                    && args.table_args.start != 0
+                for &global_idx in self
+                    .visible_rows
+                    .iter()
+                    .skip(args.table_args.start)
+                    .take(args.table_args.length)
                 {
-                    start = if self.visible_rows.len() >= args.table_args.start {
-                        self.visible_rows[args.table_args.start]
-                    } else {
-                        args.table_args.start
-                    };
+                    let (_, table_id, event_index) = &self.global_table[global_idx];
+                    let event = self.get_program_event(table_id, event_index);
+                    table_data.push(TableRow::new(event));
                 }
-                if start < self.global_table.len() {
-                    for (_, table_id, event_index) in self.global_table[start..].iter() {
-                        let event = self.get_program_event(table_id, event_index);
-                        if args.selected_kinds[event.kind as usize] {
-                            table_data.push(TableRow::new(event));
-                            if table_data.len() >= args.table_args.length {
-                                break;
-                            };
-                        }
-                    }
-                }
-                event_count = self.get_events_count();
+                event_count = self.visible_rows.len();
             } else {
                 let mut searched_table: Vec<TableRow> = vec![];
                 // Search through all values
@@ -956,5 +945,136 @@ mod event_order_tests {
             assert_eq!(EventOrderKey::from_column_name(name), Some(key), "{name}");
         }
         assert_eq!(EventOrderKey::from_column_name("nonsense"), None);
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn tracepoint_hits_appear_in_scrolled_event_log_with_formatted_fields() {
+        use crate::task::{SearchValue, StopType, TableArgs, UpdateTableArgs};
+        use crate::value::{Type, Value};
+
+        let mut db = EventDb::new();
+        let recorded = vec![
+            event(7, 0, "Positive Test Case", 11),
+            event(20, 1, "----- iteration 0 -----", 38),
+            event(84, 2, "Shield status 90% 9000", 50),
+            event(134, 3, "Shield status 80% 8000", 50),
+            event(200, 4, "Shield status 70% 7000", 50),
+        ];
+        db.replace_record_events(&recorded);
+
+        // Trigger update_table once before tracepoints with a kind filter change
+        // so `visible_rows` has a pre-tracepoint population (exact bug scenario).
+        let mut kinds = [true; EVENT_KINDS_COUNT];
+        kinds[EventLogKind::Socket as usize] = false;
+        let _ = db
+            .update_table(UpdateTableArgs {
+                table_args: TableArgs {
+                    draw: 1,
+                    start: 0,
+                    length: 10,
+                    search: SearchValue {
+                        value: String::new(),
+                        regex: false,
+                    },
+                    order: vec![],
+                    columns: vec![],
+                },
+                is_trace: false,
+                event_slot: 0,
+                selected_kinds: kinds,
+            })
+            .expect("pre-tracepoint update_table");
+
+        let field = |hex: &str| {
+            let mut v = Value::new(TypeKind::String, Type::new(TypeKind::String, "Field"));
+            v.text = hex.to_string();
+            v
+        };
+        let tp_stop = |ticks: usize, iter: usize, dmg: &str, rem: &str, reg: &str| {
+            Stop::new(
+                "src/shield.nr".to_string(),
+                10,
+                vec![
+                    crate::task::StringAndValueTuple {
+                        field0: "damage".to_string(),
+                        field1: field(dmg),
+                    },
+                    crate::task::StringAndValueTuple {
+                        field0: "remaining_shield".to_string(),
+                        field1: field(rem),
+                    },
+                    crate::task::StringAndValueTuple {
+                        field0: "regeneration".to_string(),
+                        field1: field(reg),
+                    },
+                ],
+                ticks,
+                1,
+                iter,
+                StopType::Trace,
+            )
+        };
+        let stops = vec![
+            tp_stop(
+                45,
+                0,
+                "0x0000000000000000000000000000000000000000000000000000000000000064",
+                "0x0000000000000000000000000000000000000000000000000000000000002710",
+                "0x0000000000000000000000000000000000000000000000000000000000000064",
+            ),
+            tp_stop(
+                110,
+                1,
+                "0x00000000000000000000000000000000000000000000000000000000000007d0",
+                "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffff07",
+                "0x00000000000000000000000000000000000000000000000000000000000003e8",
+            ),
+            tp_stop(
+                176,
+                2,
+                "0x00000000000000000000000000000000000000000000000000000000000007d0",
+                "0x0000000000000000000000000000000000000000000000000000000000001f40",
+                "0x00000000000000000000000000000000000000000000000000000000000003e8",
+            ),
+        ];
+        db.register_tracepoint_results(&stops);
+
+        // Request a scrolled page starting at index 2 (step 45 through step 200):
+        // EVERY tracepoint hit (45, 110, 176) must appear in sorted step order!
+        let (update, _) = db
+            .update_table(UpdateTableArgs {
+                table_args: TableArgs {
+                    draw: 2,
+                    start: 2,
+                    length: 6,
+                    search: SearchValue {
+                        value: String::new(),
+                        regex: false,
+                    },
+                    order: vec![],
+                    columns: vec![],
+                },
+                is_trace: false,
+                event_slot: 0,
+                selected_kinds: kinds,
+            })
+            .expect("post-tracepoint scrolled update_table");
+
+        assert_eq!(update.data.records_total, 8);
+        let ticks: Vec<i64> = update.data.data.iter().map(|r| r.direct_location_rr_ticks).collect();
+        assert_eq!(ticks, vec![45, 84, 110, 134, 176, 200]);
+
+        // Verify unquoted decimal & BN254 prime-proximity formatting on row 110
+        let row_110 = &update.data.data[2];
+        assert_eq!(row_110.kind, EventLogKind::TraceLogEvent);
+        assert!(!row_110.content.contains('"'));
+        assert!(
+            row_110
+                .content
+                .contains("damage=2000 remaining_shield=p - 250 (0x3064…ff07) regeneration=1000"),
+            "unexpected row_110 content: {}",
+            row_110.content
+        );
     }
 }

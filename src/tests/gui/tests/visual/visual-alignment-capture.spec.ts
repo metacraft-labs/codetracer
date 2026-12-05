@@ -496,6 +496,37 @@ async function waitForEditorFrameSettled(
   }
 }
 
+/**
+ * **THE FLOW OVERLAY IS PART OF THE FRAME, AND IT ARRIVES ON ITS OWN TIME.**
+ *
+ * The editor's flow (inline values, the loop's iteration control and its
+ * view zone) is computed by the engine after the move and drawn when it
+ * lands. `waitForEditorFrameSettled` stops at the first quiet 120 ms, which a
+ * slow flow outlasts: `continued-event-log` was captured with the flow drawn,
+ * half drawn or not drawn at all, and its tier-1 canary then saw the rest
+ * arrive (measured 2026-11-26 on both editors). So the capture waits until
+ * the session's stop loader holds THIS stop's flow window (issued for the
+ * stop and answered) before it settles. A missing hook fails by name rather
+ * than skipping the wait.
+ */
+async function waitForFlowFinished(
+  page: import("playwright").Page,
+): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          // The session's stop loader: this stop's flow window was issued and
+          // answered (`ui_js.ctFlowSettled`, `StopLoader.paneSettled`).
+          const settled = (globalThis as any).ctFlowSettled;
+          if (typeof settled !== "function") return "no-hook";
+          return settled() ? "settled" : "pending";
+        }),
+      { timeout: 60_000, message: "the stop's flow window never arrived" },
+    )
+    .toBe("settled");
+}
+
 async function drive(
   layout: LayoutPage,
   ops: ScenarioOp[],
@@ -958,6 +989,7 @@ for (const scenario of definition.scenarios) {
       expect(driven.moves).toBe(declared);
 
       await layout.waitForStateLoaded();
+      await waitForFlowFinished(ctPage);
       await waitForEditorFrameSettled(ctPage);
       await ctPage.waitForTimeout(1_500);
 
@@ -1007,6 +1039,36 @@ for (const scenario of definition.scenarios) {
       // reader's models against these. Beside the frame (gitignored), not in
       // `answers/`: it describes this run's frame and nothing else.
       const pageModel = await extractLayoutPageModel(new ModelLayoutPage(ctPage));
+      // THE STOP LINE IS ON SCREEN (`PLAT35-PD4`). The step's reveal used to be
+      // clamped against the content height the editor had at the step, and
+      // the content then grew (the scrollbar, the flow's view zones), so the
+      // stop line could rest under the editor's bottom edge:
+      // `breakpoint-editor` stopped at line 44 with lines 8-43 shown. The
+      // execution line's own decoration (`.on`, the class the DOM model reads
+      // its number from) must lie inside the editor's clipping box.
+      const stopLine = await ctPage.evaluate(() => {
+        const on = Array.from(document.querySelectorAll(".on"))
+          .find((e) => e.closest(".overflow-guard") !== null);
+        if (on === undefined) return null;
+        const m = String(on.getAttribute("class") || "").match(/on-(\d+)/);
+        const r = on.getBoundingClientRect();
+        const g = (on.closest(".overflow-guard") as Element).getBoundingClientRect();
+        return {
+          line: m ? parseInt(m[1], 10) : -1,
+          top: r.top, bottom: r.bottom, guardTop: g.top, guardBottom: g.bottom,
+        };
+      });
+      expect(stopLine, `scenario '${scenario.id}': no execution line in an editor`)
+        .not.toBeNull();
+      if (stopLine !== null) {
+        expect(
+          stopLine.top >= stopLine.guardTop - 0.5 &&
+            stopLine.bottom <= stopLine.guardBottom + 0.5,
+          `scenario '${scenario.id}': the stop line ${stopLine.line} ` +
+            `(${stopLine.top}..${stopLine.bottom}) is outside the editor ` +
+            `(${stopLine.guardTop}..${stopLine.guardBottom})`,
+        ).toBe(true);
+      }
       fs.writeFileSync(
         path.join(capturesDir, `${scenario.id}.layout-model.json`),
         `${JSON.stringify(pageModel, null, 2)}\n`,

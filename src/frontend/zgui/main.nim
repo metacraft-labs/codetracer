@@ -61,7 +61,8 @@ import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
 import ../../common/key_names
 import ../../common/value_presentation
 import ../../common/view_vocabulary
-import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions]
+import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions,
+             zgui_editor_keys]
 import viewmodels/[low_level_code_vm, generated_code_presenter]
 from viewmodels/nim_c_producer import NimCTargetId
 from viewmodels/source_vm import SourceLineRequest
@@ -889,16 +890,21 @@ proc onWindowKey(ev: ZguiEvent): uint32 =
   # The scope the keys are read in: the window, the pane with the keyboard,
   # and in the editor the editor itself, whose table holds the editor's
   # chords (`Ctrl+K T M`, …).
-  let path = if gFocusPane == $paneEditor:
+  var path = if gFocusPane == $paneEditor:
                @[element(ekWindow, "window"), pane($paneEditor),
                  element(ekEditor, "editor", $paneEditor)]
              else: @[element(ekWindow, "window"), pane(gFocusPane)]
-  let res = gRouter.route(windowFacts(), path, nmNormal, name,
-                          int64(epochTime() * 1000))
+  # A feature layered over the editor (the in-document find) adds its layer,
+  # its scope and its navigation mode here (`zgui_editor_keys`).
+  var navMode = nmNormal
+  hookBeforeRoute(gRouter, path, navMode)
+  let nowMs = int64(epochTime() * 1000)
+  let res = gRouter.route(windowFacts(), path, navMode, name, nowMs)
   if existsEnv("CODETRACER_ZGUI_TRACE_KEYS"):
     stderr.writeLine("codetracer-zgui:   -> " & $res.kind & " '" &
                      res.operation & "'")
   if res.kind == erPending: return 3
+  if hookResolved(res, nowMs): return 3
   if res.kind != erOperation: return 0
   runOperation(res.operation, res.argument)
   3
@@ -982,6 +988,14 @@ proc buildWindow(root: ZguiNode) =
     gLeaves.root.focus()
   r.setAttribute(gLeaves.root, "tabindex", "0")
   addListener(gLeaves.root, "keydown", onWindowKey)
+  # What the window lends the features layered over the editor. The editor's
+  # frame is nil until the editor draws through `zgui_editor_frame`.
+  gEditorHost = ZguiEditorHost(
+    frame: proc(): ZguiEditorFrame = nil,
+    hasFocus: proc(): bool = gFocusPane == $paneEditor,
+    redraw: proc() = gLeaves.updateEditor(currentSurface()),
+    tick: proc() =
+      discard setTimer(16, proc() = hookFrame(int64(epochTime() * 1000))))
   gStrip = renderSessionStrip(r, sessionTabs())
   gStrip.onSelect = proc(id: int) =
     for s in gSessions:

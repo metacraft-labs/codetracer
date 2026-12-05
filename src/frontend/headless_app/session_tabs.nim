@@ -41,6 +41,38 @@ type
     completed*, total*: int
       ## Milestones done, and in all (0 when the agent declared none).
 
+  SessionSubTabKind* = enum
+    sstkMain = "main"
+    sstkMacro = "macro"
+    sstkStaticBlock = "static-block"
+    sstkConstant = "constant"
+    sstkTest = "test"
+    sstkTrace = "trace"
+
+  SessionSubTabState* = enum
+    sstsReady = "ready"
+    sstsLoading = "loading"
+    sstsFailed = "failed"
+
+  SessionSubTabDisplayMode* = enum
+    ## Adaptive sub-tab display mode: descriptive labels when the strip has
+    ## horizontal room, compact 1-based numbers with tooltips when tight.
+    sstdmExpanded = "expanded"
+    sstdmCompact = "compact"
+
+  SessionSubTabView* = object
+    ## One numbered trace sub-tab inside a same-workspace session tab
+    ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and
+    ## calm in-place loading").
+    id*: string
+    number*: int
+    label*: string
+    tooltip*: string
+    kind*: SessionSubTabKind
+    state*: SessionSubTabState
+    sessionId*: HeadlessSessionId
+    active*: bool
+
   SessionTabView* = object
     id*: HeadlessSessionId
     title*: string
@@ -61,6 +93,9 @@ type
       ## CTF-M3: an opened Agent Harbor session's tab (`welcome_tabs`
       ## `wtkAgentSession`), not a replay. Always closable: closing it only
       ## sends the session back to the session list.
+    subTabs*: seq[SessionSubTabView]
+      ## Same-workspace trace sub-tabs (`1`, `2`, …) attached to this workspace
+      ## tab. Empty when the workspace has only a single trace.
 
 const
   SessionTabCloseGlyph* = "×"

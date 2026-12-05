@@ -134,10 +134,21 @@ suite "a drawn pie":
       check n.attr("pie-fraction") == "50%"
       check n.attr("pie-label") == "failed, 25 of 50 steps, 50%"
 
-  test "Light draws all five grounds, each its own band":
-    var c = newAhCanvas(45, 56, ahPalette(dmLight))
+  test "Light draws one band per distinct ground":
+    # Since 59049b9af (Light from Figma's Light mode) the menu is the
+    # window's colour and the selected row the active tab's, so Light has
+    # three distinct grounds where it had five; a band stands for every
+    # ground of its colour, as in Dark.
+    let p = ahPalette(dmLight)
+    var grounds: seq[string]
+    for g in PieGround:
+      if p.pieGroundColour(g) notin grounds: grounds.add p.pieGroundColour(g)
+    var c = newAhCanvas(45, 56, p)
     c.drawPieStory("every-state", 0, 0, 45, 56)
-    check c.root.all("pie-ground").filterIt(it.attr("pie").len == 0).len == 5
+    let bands = c.root.all("pie-ground").filterIt(it.attr("pie").len == 0)
+    check bands.len == grounds.len
+    check bands.mapIt(it.attr("pie-ground")) == @["window", "panel", "active-tab"]
+    check cellsText(c.grid, bands[0].row, 1, 13) == "Window / Menu"
     # The rows name D2's words, cut nowhere in 45 cells.
     let rows = c.root.all("pie-row")
     check cellsText(c.grid, rows[1].row, 1, 15) == "running/working"

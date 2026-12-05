@@ -183,6 +183,28 @@ func literalLengthAt(doc, pattern: string; options: MatchOptions;
 func isRuneStart(doc: string; i: int): bool {.inline.} =
   (ord(doc[i]) and 0xC0) != 0x80
 
+func nextCandidate(doc, pattern: string; options: MatchOptions;
+                   i: int): int =
+  ## The first offset at or after `i` whose byte can begin a match: the
+  ## pattern's first byte (either ASCII case of it when folding an ASCII
+  ## pattern), found with `memchr` or one compare a byte — so a literal
+  ## search costs about a byte compare per byte of the document instead of a
+  ## full match attempt at each. A non-ASCII pattern folded rune by rune has
+  ## no such filter: every rune start is a candidate.
+  let first = pattern[0]
+  if options.caseSensitive:
+    let j = doc.find(first, i)
+    return if j < 0: doc.len else: j
+  if ord(first) >= 128 or not isAsciiText(pattern): return i
+  let lo = lowerAscii(first)
+  let up = if lo in {'a' .. 'z'}: char(ord(lo) - 32) else: lo
+  if lo == up:
+    let j = doc.find(lo, i)
+    return if j < 0: doc.len else: j
+  var k = i
+  while k < doc.len and doc[k] != lo and doc[k] != up: inc k
+  k
+
 func literalMatchesOf(doc, pattern: string; options: MatchOptions;
                       limit: int): seq[MatchSpan] =
   ## Every non-overlapping match of `pattern` in `doc`, in document order,
@@ -191,6 +213,8 @@ func literalMatchesOf(doc, pattern: string; options: MatchOptions;
   if pattern.len == 0: return
   var i = 0
   while i < doc.len and result.len < limit:
+    i = nextCandidate(doc, pattern, options, i)
+    if i >= doc.len: break
     if isRuneStart(doc, i):
       let n = literalLengthAt(doc, pattern, options, i)
       if n > 0:
@@ -204,6 +228,8 @@ func literalFirstAtOrAfter(doc, pattern: string; options: MatchOptions;
   ## The first match beginning at or after `start`; `a = -1` when none.
   var i = max(0, start)
   while i < doc.len:
+    i = nextCandidate(doc, pattern, options, i)
+    if i >= doc.len: break
     if isRuneStart(doc, i):
       let n = literalLengthAt(doc, pattern, options, i)
       if n > 0: return MatchSpan(a: i, b: i + n)
@@ -593,6 +619,38 @@ func nextMatchOf*(doc, pattern: string; options: MatchOptions; start: int;
       let m = lastIn(doc, pattern, options, r, r.b + 1)
       if m.a >= 0: return MatchWalk(found: true, span: m, wrapped: true)
   MatchWalk()
+
+func groupsOf*(doc, pattern: string; options: MatchOptions;
+               spans: openArray[MatchSpan]): seq[seq[MatchSpan]] =
+  ## For each of `spans` — matches `matchesOf` found, in document order — the
+  ## spans of its capture groups: entry 0 the whole match, entry `i` the
+  ## `i`-th group (`a = -1` for a group that took no part). What a
+  ## replacement's `$1` reads (VS Code's `ReplacePattern`). A literal
+  ## pattern has no groups, so each entry is the match alone. The
+  ## expression is compiled once, and each piece (a line, or the whole text
+  ## for a multi-line expression) searched once however many spans it holds.
+  result = newSeq[seq[MatchSpan]](spans.len)
+  for i, s in spans: result[i] = @[s]
+  if not options.regex or pattern.len == 0 or spans.len == 0: return
+  let cp = compilePattern(doc, pattern, options)
+  if not cp.ok: return
+  var piece = MatchSpan(a: -1, b: -1)
+  var found: seq[RegexMatch2] = @[]
+  for i, s in spans:
+    if piece.a < 0 or s.a < piece.a or s.a > piece.b:
+      piece = pieceAt(doc, cp, s.a)
+      found = @[]
+      for m in findAll(doc[piece.a ..< piece.b], cp.rx):
+        found.add m
+    for m in found:
+      if piece.a + m.boundaries.a == s.a and
+          piece.a + m.boundaries.b + 1 == s.b:
+        for g in 0 ..< m.groupsCount:
+          let r = m.group(g)
+          result[i].add(if r.a < 0: MatchSpan(a: -1, b: -1)
+                        else: MatchSpan(a: piece.a + r.a,
+                                        b: piece.a + r.b + 1))
+        break
 
 func literalPattern*(text: string; options: MatchOptions): string =
   ## `text` as a pattern that finds it verbatim under `options`: escaped

@@ -185,46 +185,7 @@ impl DwarfIndex {
     /// `.debug_*` section just becomes empty and `resolve_pc` will
     /// return `None` for every PC.
     pub fn from_elf_bytes(bytes: &[u8]) -> Result<Self, DwarfError> {
-        // Phase 1: parse the ELF container. `object::File::parse`
-        // accepts a `&[u8]` and yields a borrowed view — we immediately
-        // extract owned byte ranges and drop the view so the resulting
-        // `DwarfIndex` has no lifetime parameter.
-        let object_file = object::File::parse(bytes).map_err(|e| DwarfError::Object(e.to_string()))?;
-
-        // Endianness comes from the ELF header, not from a compile-time
-        // const — we may eventually parse arm64-be or RISC-V cores.
-        let endian = if object_file.is_little_endian() {
-            RunTimeEndian::Little
-        } else {
-            RunTimeEndian::Big
-        };
-
-        // Phase 2: pull each .debug_* section into an Arc<[u8]>. The
-        // closure handed to `gimli::Dwarf::load` receives a SectionId
-        // and returns the section bytes (compressed sections would be
-        // decompressed by `section.uncompressed_data`, but we disabled
-        // compression to keep wasm size down — DWARF in the MCR
-        // recorder will be uncompressed).
-        let load_section = |id: gimli::SectionId| -> Result<Reader, gimli::Error> {
-            let name = id.name();
-            // `section_by_name` searches for both the regular form and
-            // the gnu-compressed `.zdebug_*` form. We do not handle
-            // SHF_COMPRESSED-style compression here since the `object`
-            // `compression` feature is off — sections that report
-            // themselves as compressed will surface as empty, which is
-            // the correct fallback for "I cannot read this".
-            let data: Cow<'_, [u8]> = match object_file.section_by_name(name) {
-                Some(section) => section.uncompressed_data().unwrap_or(Cow::Borrowed(&[])),
-                None => Cow::Borrowed(&[]),
-            };
-            // Convert &[u8] / Cow into an Arc<[u8]> — this is the
-            // single allocation per section that lets the resulting
-            // reader outlive `object_file`.
-            let arc: Arc<[u8]> = Arc::from(data.into_owned().into_boxed_slice());
-            Ok(EndianArcSlice::new(arc, endian))
-        };
-
-        let dwarf = gimli::Dwarf::load(load_section).map_err(|e| DwarfError::Dwarf(e.to_string()))?;
+        let dwarf = load_dwarf(bytes)?;
 
         // Phase 3: pre-walk every CU's line program to collect the set
         // of referenced source files. We do this *before* moving the
@@ -429,6 +390,157 @@ impl DwarfIndex {
     }
 }
 
+/// Parse an ELF binary's `.debug_*` sections into a [`gimli::Dwarf`] that
+/// owns its bytes (see [`DwarfIndex::from_elf_bytes`] for the phases).
+fn load_dwarf(bytes: &[u8]) -> Result<gimli::Dwarf<Reader>, DwarfError> {
+    // Phase 1: parse the ELF container. `object::File::parse`
+    // accepts a `&[u8]` and yields a borrowed view — we immediately
+    // extract owned byte ranges and drop the view so the resulting
+    // `DwarfIndex` has no lifetime parameter.
+    let object_file = object::File::parse(bytes).map_err(|e| DwarfError::Object(e.to_string()))?;
+
+    // Endianness comes from the ELF header, not from a compile-time
+    // const — we may eventually parse arm64-be or RISC-V cores.
+    let endian = if object_file.is_little_endian() {
+        RunTimeEndian::Little
+    } else {
+        RunTimeEndian::Big
+    };
+
+    // Phase 2: pull each .debug_* section into an Arc<[u8]>. The
+    // closure handed to `gimli::Dwarf::load` receives a SectionId
+    // and returns the section bytes (compressed sections would be
+    // decompressed by `section.uncompressed_data`, but we disabled
+    // compression to keep wasm size down — DWARF in the MCR
+    // recorder will be uncompressed).
+    let load_section = |id: gimli::SectionId| -> Result<Reader, gimli::Error> {
+        let name = id.name();
+        // `section_by_name` searches for both the regular form and
+        // the gnu-compressed `.zdebug_*` form. We do not handle
+        // SHF_COMPRESSED-style compression here since the `object`
+        // `compression` feature is off — sections that report
+        // themselves as compressed will surface as empty, which is
+        // the correct fallback for "I cannot read this".
+        let data: Cow<'_, [u8]> = match object_file.section_by_name(name) {
+            Some(section) => section.uncompressed_data().unwrap_or(Cow::Borrowed(&[])),
+            None => Cow::Borrowed(&[]),
+        };
+        // Convert &[u8] / Cow into an Arc<[u8]> — this is the
+        // single allocation per section that lets the resulting
+        // reader outlive `object_file`.
+        let arc: Arc<[u8]> = Arc::from(data.into_owned().into_boxed_slice());
+        Ok(EndianArcSlice::new(arc, endian))
+    };
+
+    gimli::Dwarf::load(load_section).map_err(|e| DwarfError::Dwarf(e.to_string()))
+}
+
+/// A function the binary has code for, as its debug info describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinedFunction {
+    /// The function's `DW_AT_name`: its unqualified name (`parse_row`
+    /// for Rust's `main::parse_row`, the C name for C and Nim).
+    pub name: String,
+    /// The compile unit that defines it: its `DW_AT_name` joined to its
+    /// `DW_AT_comp_dir` when relative.
+    pub unit: PathBuf,
+    /// The source file that declares it (`DW_AT_decl_file`), when the debug
+    /// info says. A compile unit can hold code declared elsewhere: a Rust
+    /// crate's unit holds the generic library functions it instantiates.
+    pub decl_file: Option<PathBuf>,
+}
+
+/// Every function with code in an ELF binary, from its DWARF: each
+/// `DW_TAG_subprogram` with a `DW_AT_low_pc` or `DW_AT_ranges`, named by its
+/// own `DW_AT_name` or, for an out-of-line definition, by the declaration
+/// its `DW_AT_specification` or `DW_AT_abstract_origin` names.
+pub fn defined_functions(bytes: &[u8]) -> Result<Vec<DefinedFunction>, DwarfError> {
+    let dwarf = load_dwarf(bytes)?;
+    let err = |what: &str, e: gimli::Error| DwarfError::Dwarf(format!("{what}: {e}"));
+    let mut out = Vec::new();
+    let mut units = dwarf.units();
+    while let Some(header) = units.next().map_err(|e| err("unit iter", e))? {
+        let unit = dwarf.unit(header).map_err(|e| err("unit parse", e))?;
+        let text = |value: Option<Reader>| -> String {
+            value
+                .and_then(|r| r.to_string_lossy().ok().map(|s| s.into_owned()))
+                .unwrap_or_default()
+        };
+        let unit_name = PathBuf::from(text(unit.name.clone()));
+        let unit_path = if unit_name.is_relative() {
+            PathBuf::from(text(unit.comp_dir.clone())).join(unit_name)
+        } else {
+            unit_name
+        };
+        let name_of = |entry: &gimli::DebuggingInformationEntry<Reader>| -> Option<String> {
+            let mut entry = entry.clone();
+            // An out-of-line definition names its declaration instead of
+            // itself; follow at most a couple of links.
+            for _ in 0..3 {
+                if let Some(attr) = entry.attr_value(gimli::DW_AT_name) {
+                    return dwarf
+                        .attr_string(&unit, attr)
+                        .ok()
+                        .and_then(|r| r.to_string_lossy().ok().map(|s| s.into_owned()));
+                }
+                let link = [gimli::DW_AT_specification, gimli::DW_AT_abstract_origin]
+                    .into_iter()
+                    .find_map(|at| match entry.attr_value(at) {
+                        Some(gimli::AttributeValue::UnitRef(offset)) => Some(offset),
+                        _ => None,
+                    })?;
+                entry = unit.entry(link).ok()?;
+            }
+            None
+        };
+        let comp_dir = PathBuf::from(text(unit.comp_dir.clone()));
+        // `DW_AT_decl_file`, following the same links as the name.
+        let decl_file_of = |entry: &gimli::DebuggingInformationEntry<Reader>| -> Option<PathBuf> {
+            let mut entry = entry.clone();
+            for _ in 0..3 {
+                if let Some(gimli::AttributeValue::FileIndex(index)) = entry.attr_value(gimli::DW_AT_decl_file) {
+                    let header = unit.line_program.as_ref()?.header();
+                    let file = header.file(index)?;
+                    let name = dwarf.attr_string(&unit, file.path_name()).ok()?;
+                    let mut path = PathBuf::new();
+                    if let Some(dir) = file.directory(header) {
+                        path.push(dwarf.attr_string(&unit, dir).ok()?.to_string_lossy().ok()?.as_ref());
+                    }
+                    path.push(name.to_string_lossy().ok()?.as_ref());
+                    return Some(if path.is_relative() { comp_dir.join(path) } else { path });
+                }
+                let link = [gimli::DW_AT_specification, gimli::DW_AT_abstract_origin]
+                    .into_iter()
+                    .find_map(|at| match entry.attr_value(at) {
+                        Some(gimli::AttributeValue::UnitRef(offset)) => Some(offset),
+                        _ => None,
+                    })?;
+                entry = unit.entry(link).ok()?;
+            }
+            None
+        };
+        let mut entries = unit.entries();
+        while let Some(entry) = entries.next_dfs().map_err(|e| err("entries", e))? {
+            if entry.tag() != gimli::DW_TAG_subprogram {
+                continue;
+            }
+            let has_code =
+                entry.attr_value(gimli::DW_AT_low_pc).is_some() || entry.attr_value(gimli::DW_AT_ranges).is_some();
+            if !has_code {
+                continue;
+            }
+            if let Some(name) = name_of(entry).filter(|n| !n.is_empty()) {
+                out.push(DefinedFunction {
+                    name,
+                    unit: unit_path.clone(),
+                    decl_file: decl_file_of(entry),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Walk every compilation unit's line program and collect the set of
 /// source file paths it references.
 ///
@@ -625,6 +737,37 @@ mod tests {
     /// PC well outside any code section — used to assert "no DWARF for
     /// this PC" returns `None` rather than crashing.
     const PC_NONSENSE: u64 = 0xdeadbeef_cafebabe;
+
+    /// The fixture defines `add`, `compute` and `main` in `hello.c`, and
+    /// `_start` in the assembly of `hello_start.S` (gcc -g gives it a
+    /// `DW_TAG_subprogram` of its own compile unit).
+    #[test]
+    fn defined_functions_lists_each_function_with_code_and_its_unit() {
+        let functions = defined_functions(FIXTURE_ELF).expect("hello.elf fixture must parse");
+        let mut found: Vec<(&str, String)> = functions
+            .iter()
+            .map(|f| {
+                let unit = f.unit.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                (f.name.as_str(), unit)
+            })
+            .collect();
+        found.sort_unstable();
+        let main = functions.iter().find(|f| f.name == "main").expect("main");
+        assert!(
+            main.decl_file.as_ref().is_some_and(|file| file.ends_with("hello.c")),
+            "main is declared in hello.c: {main:?}"
+        );
+        let unit = |name: &str| name.to_string();
+        assert_eq!(
+            found,
+            [
+                ("_start", unit("hello_start.S")),
+                ("add", unit("hello.c")),
+                ("compute", unit("hello.c")),
+                ("main", unit("hello.c")),
+            ]
+        );
+    }
 
     #[test]
     fn parses_valid_elf() {

@@ -194,6 +194,16 @@ with pkgs;
     which
     procps
 
+    # The shells `ct completion <shell>` writes scripts for, and
+    # bash-completion's loader: src/tests/cli/cs_m8d_ct_completion_test.nim
+    # (lane `cli-record`) completes `ct` in each of them on a
+    # pseudo-terminal, and fails when one is missing rather than skipping.
+    # The loader is found through XDG_DATA_DIRS, which this shell fills
+    # from its packages' `share/`.
+    zsh
+    fish
+    bash-completion
+
     # direnv is a hard build dependency, not a developer convenience:
     # src/db-backend/build.rs shells out to `direnv exec <recorder-root>
     # bash ct_emulator/build_native_api.sh` to materialise the generated
@@ -406,6 +416,7 @@ with pkgs;
     ourPkgs.cargo-stylus # M28 (Stylus three-way parity)
     ourPkgs.wazero # wasm + Stylus replay recorder (origin and flow tests)
     foundry # M28: cast / forge / anvil
+    solc # codetracer-evm-recorder compiles Solidity (the Solidity scenarios record with it)
 
     # Reprobuild MVP CLI — `just build-once`'s scripts/build-once.sh
     # invokes `repro` on Linux as a hard requirement. Sibling/public

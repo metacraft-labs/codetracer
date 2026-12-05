@@ -39,8 +39,8 @@ const
   TabTitlePx = BodyLargePx ## the strip's 1rem (`.session-tab`; the title inherits it)
   TabOriginPx = CaptionPx  ## `.ah-tab-origin`: the caption size (measured 12px)
   TabClosePx = 10
-  TabMaxPx = 192           ## 12rem
-  ActiveTabPx = TabMinWidthPx + ActiveTabExtraPx
+  TabMaxPx* = 192          ## 12rem
+  ActiveTabPx* = TabMinWidthPx + ActiveTabExtraPx
     ## 14rem: the session strip's active tab is exactly the width the
     ## viewmodel counts for it (`agent_harbor.styl`, `flex: 0 0 14rem`).
   WrapTabPx = 176          ## several lines: `flex: 0 1 11rem; max-width: 11rem`
@@ -84,73 +84,67 @@ proc tabWidth*(tab: SessionItem; closable: bool; wrapped = false): int =
   if wrapped: return WrapTabPx
   clamp(tabContentWidth(tab, closable), TabMinWidthPx, TabMaxPx)
 
-proc fitWidths*(widths: seq[int]; budget, minPx, gap: int;
-                fixed: seq[bool] = @[]; mins: seq[int] = @[];
-                maxes: seq[int] = @[]): seq[int] =
-  ## The widths a row of `flex: 0 1 auto` tabs takes in `budget` pixels, as
-  ## CSS Flexbox §9.7 resolves them ("Resolving Flexible Lengths",
+proc fitExactWidths*(bases, lo, hi: seq[float]; budget, gap: float;
+                     fixed: seq[bool] = @[]): seq[float] =
+  ## The widths, in fractions of a pixel as a browser keeps them, that a row
+  ## of `flex: 0 1 auto` items takes in `budget` pixels, as CSS Flexbox §9.7
+  ## resolves them ("Resolving Flexible Lengths",
   ## https://www.w3.org/TR/css-flexbox-1/#resolve-flexible-lengths).
-  ## `widths` are the FLEX BASE SIZES (each tab's content width, unclamped);
-  ## each tab is held between its minimum (`mins[i]` when given, its
-  ## min-content, never above its base; else `minPx`) and its maximum
-  ## (`maxes[i]`; none when not given). A `fixed` tab never flexes (the
-  ## session strip's active tab, `flex: 0 0 14rem`).
+  ## `bases` are the FLEX BASE SIZES (each item's content width, unclamped);
+  ## each item is held between `lo[i]` and `hi[i]` (`Inf`: no maximum). A
+  ## `fixed` item never flexes (the session strip's active tab, `flex: 0 0
+  ## 14rem`); it keeps its base.
   ##
-  ## 1. Each tab's hypothetical size is its base clamped to its min / max;
+  ## 1. Each item's hypothetical size is its base clamped to its min / max;
   ##    a row whose hypothetical sizes fit is laid out at them.
-  ## 2. Otherwise it shrinks. A fixed tab, and one whose base is below its
+  ## 2. Otherwise it shrinks. A fixed item, and one whose base is below its
   ##    hypothetical size (raised to its minimum), is frozen at its
   ##    hypothetical size. The rest share the deficit IN PROPORTION TO
   ##    THEIR BASE SIZES (the scaled flex shrink factor, shrink 1 × base),
   ##    measured from the bases, not from the clamped sizes: so a long
   ##    title (base above the maximum) still gives up the most.
-  ## 3. Each round, a tab whose share takes it past its minimum or maximum
-  ##    is clamped; when the clamps add up to a net growth the tabs clamped
+  ## 3. Each round, an item whose share takes it past its minimum or maximum
+  ##    is clamped; when the clamps add up to a net growth the items clamped
   ##    to their minimum are frozen, a net shrink freezes those clamped to
   ##    their maximum, none freezes all; the rest share what is left
   ##    again.
   ##
-  ## The widths are whole pixels and a browser's are not, so the result is
-  ## rounded so the row keeps the browser's total: each tab the floor of
-  ## its exact width, and the pixels that leaves go one each to the tabs
-  ## with the largest remainders (on a tie, the first), never past a tab's
-  ## maximum.
-  let n = widths.len
-  var lo, hi = newSeq[float](n)
+  ## Nothing is rounded here: a row placed from these widths is snapped to
+  ## whole pixels by its running total (`snapRow`), so its rounding does not
+  ## add up along the row.
+  let n = bases.len
   var hyp = newSeq[float](n)
   var frozen = newSeq[bool](n)
   for i in 0 ..< n:
-    lo[i] = float(if i < mins.len: min(mins[i], widths[i]) else: minPx)
-    hi[i] = if i < maxes.len: float(maxes[i]) else: Inf
-    hyp[i] = if i < fixed.len and fixed[i]: float(widths[i])
-             else: clamp(float(widths[i]), lo[i], max(lo[i], hi[i]))
-  let gaps = float(gap * max(0, n - 1))
+    hyp[i] = if i < fixed.len and fixed[i]: bases[i]
+             else: clamp(bases[i], lo[i], max(lo[i], hi[i]))
+  let gaps = gap * float(max(0, n - 1))
   var total = gaps
   for v in hyp: total += v
-  var target = hyp
-  if total > float(budget):
+  result = hyp
+  if total > budget:
     for i in 0 ..< n:
-      frozen[i] = (i < fixed.len and fixed[i]) or float(widths[i]) < hyp[i]
+      frozen[i] = (i < fixed.len and fixed[i]) or bases[i] < hyp[i]
     while true:
       var anyOpen = false
       var used = gaps
       var basis = 0.0
       for i in 0 ..< n:
-        if frozen[i]: used += target[i]
+        if frozen[i]: used += result[i]
         else:
           anyOpen = true
-          used += float(widths[i])
-          basis += float(widths[i])
+          used += bases[i]
+          basis += bases[i]
       if not anyOpen or basis <= 0: break
-      let free = float(budget) - used
+      let free = budget - used
       var violation = 0.0
       var clampedTo = newSeq[float](n)   # >0 grew to a min, <0 cut to a max
       for i in 0 ..< n:
         if frozen[i]: continue
-        let t = if free < 0: float(widths[i]) + free * float(widths[i]) / basis
-                else: float(widths[i])
+        let t = if free < 0: bases[i] + free * bases[i] / basis
+                else: bases[i]
         let c = clamp(t, lo[i], max(lo[i], hi[i]))
-        target[i] = c
+        result[i] = c
         clampedTo[i] = c - t
         violation += c - t
       for i in 0 ..< n:
@@ -160,6 +154,59 @@ proc fitWidths*(widths: seq[int]; budget, minPx, gap: int;
         elif violation < -1e-9:
           if clampedTo[i] < -1e-9: frozen[i] = true
         else: frozen[i] = true
+
+proc snapRow*(widths: openArray[float]; gap: int; start = 0): seq[tuple[x, w: int]] =
+  ## Where each item of a row laid out at fractional `widths`, `gap` whole
+  ## pixels apart from `start`, is drawn in whole pixels: both of its edges
+  ## rounded from the EXACT running total (`x0 = round(sum before)`, `x1 =
+  ## round(sum after)`), its width the difference.
+  ##
+  ## A browser lays a flex row out in fractions of a pixel (CSS Flexbox §9.7
+  ## resolves lengths as real numbers; Blink keeps them in 1/64 px
+  ## `LayoutUnit`s and snaps to whole pixels only when it paints,
+  ## https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/platform/geometry/layout_unit.h,
+  ## which is why the web layout record holds edges such as 957.421875).
+  ## GPUI cannot be given those fractions: gpui rounds every authored
+  ## length to a device pixel before its layout runs (`gpui-pre` 0.3.5
+  ## `src/taffy.rs`, "pre-layout metric snapping"), so a row of fractional
+  ## widths drawn as given loses up to a pixel per item, and the losses add
+  ## up along the row (the initiative bar's `+N` chip ended 2.4px left of
+  ## the web's after the bar's tabs). Snapping both edges
+  ## from the running total keeps every edge within half a pixel of the
+  ## browser's however many items precede it; the widths still sum to the
+  ## rounded total, so the row ends where the browser's does.
+  ##
+  ## `gap` is whole pixels, so an item's left edge is the one before's right
+  ## edge plus `gap` exactly: GPUI, placing the items from these widths and
+  ## that gap, puts each at `x`.
+  var edge = float(start)
+  for w in widths:
+    let x0 = int(round(edge))
+    let x1 = int(round(edge + w))
+    result.add (x: x0, w: x1 - x0)
+    edge += w + float(gap)
+
+proc fitWidths*(widths: seq[int]; budget, minPx, gap: int;
+                fixed: seq[bool] = @[]; mins: seq[int] = @[];
+                maxes: seq[int] = @[]): seq[int] =
+  ## The whole-pixel widths a row of `flex: 0 1 auto` tabs takes in `budget`
+  ## pixels: `fitExactWidths` over integer flex base sizes `widths`, each tab
+  ## held between its minimum (`mins[i]` when given, its min-content, never
+  ## above its base; else `minPx`) and its maximum (`maxes[i]`; none when not
+  ## given).
+  ##
+  ## The widths are whole pixels and a browser's are not, so the result is
+  ## rounded so the row keeps the browser's total: each tab the floor of
+  ## its exact width, and the pixels that leaves go one each to the tabs
+  ## with the largest remainders (on a tie, the first), never past a tab's
+  ## maximum.
+  let n = widths.len
+  var bases, lo, hi = newSeq[float](n)
+  for i in 0 ..< n:
+    bases[i] = float(widths[i])
+    lo[i] = float(if i < mins.len: min(mins[i], widths[i]) else: minPx)
+    hi[i] = if i < maxes.len: float(maxes[i]) else: Inf
+  let target = fitExactWidths(bases, lo, hi, float(budget), float(gap), fixed)
   # Whole pixels, keeping the exact total.
   result = newSeq[int](n)
   var exactSum = 0.0
@@ -182,10 +229,16 @@ proc fitWidths*(widths: seq[int]; budget, minPx, gap: int;
     inc result[best]
     dec left
 
-proc drawTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
-             tab: SessionItem; closable: bool; widthPx = -1): GpuiElement =
+proc drawTab*(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
+              tab: SessionItem; closable: bool; widthPx = -1;
+              opensMenu = false): GpuiElement =
+  ## One session tab, `widthPx` wide (its own width, `tabWidth`, when not
+  ## given; 0 is a width, the sessions bar's active tab on a line with no
+  ## room): the strip's, and the sessions bar's (`ah_sessions_bar_frame`).
+  ## `opensMenu`: a press opens and closes the `+N` menu instead (the
+  ## sessions bar's active tab when its chip gave way to it).
   let id = tab.id
-  let w = if widthPx > 0: widthPx else: tabWidth(tab, closable)
+  let w = if widthPx >= 0: widthPx else: tabWidth(tab, closable)
   result = r.box(pairs = [("width", $w & "px"), ("height", $StripTabPx & "px"),
                           ("items", "center"), ("gap", $TabInnerGapPx & "px"),
                           ("padding-left", $TabPadPx & "px"),
@@ -226,7 +279,9 @@ proc drawTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
     r.setStyle(result, "position", "relative")
     r.appendChild(result, r.underline(p.borderAction, 8, w))
     r.tag(result, "in-focus", "true")
-  r.addEventListener(result, "click", proc() = discard vm.activate(id))
+  r.addEventListener(result, "click", proc() =
+    if opensMenu: vm.toggleOverflow()
+    else: discard vm.activate(id))
 
 proc drawStatusTab(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                    message, kind: string; retry: bool; widthPx: int): GpuiElement =
@@ -249,13 +304,30 @@ proc drawAddButton(r: GpuiRenderer; p: AhPalette): GpuiElement =
   r.tag(result, "add", "+")
   r.appendChild(result, r.plusIcon(p))
 
+const
+  ChipChevronPx* = 18
+    ## The `+N` chip's chevron-down before its count when it hides nothing
+    ## that asks for the reader (`.session-tab-overflow::before`, 1.125rem,
+    ## at 0.7 of the chip's ink), with no gap to the count.
+  ChipChevronOpacity = 0.7
+
+proc overflowChipSpan(words: float; marked: bool): float =
+  ## The chip around `+N` words `words` wide: 8px in on either side, and
+  ## before the words the chip's `::before`: the 18px chevron, or, when what
+  ## it hides waits or failed, the status mark and its 4px; at least 28px.
+  max(28.0, 16.0 + words + (if marked: float(MarkPx + 4) else: float(ChipChevronPx)))
+
 proc overflowChipWidth*(hidden: int; marked: bool): int =
-  ## How wide `drawOverflowChip` draws: 8px in on either side, the mark and
-  ## its 4px when what it hides waits or failed, `+N`; at least 28px.
-  max(28, 16 + textPx("+" & $hidden, CaptionPx) + (if marked: MarkPx + 4 else: 0))
+  ## How wide `drawOverflowChip` draws, in whole pixels.
+  int(overflowChipSpan(float(textPx("+" & $hidden, CaptionPx)), marked))
 
 proc overflowChipWidth*(h: HiddenSummary): int =
   overflowChipWidth(h.hidden, h.severity != hsNone)
+
+proc overflowChipExactWidth*(h: HiddenSummary): float =
+  ## How wide the browser sizes the same chip: its `+N` at the words' exact,
+  ## kerned width (`textWidth`), unrounded (the web's 28.4375px for `+3`).
+  overflowChipSpan(textWidth("+" & $h.hidden, CaptionPx), h.severity != hsNone)
 
 proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
                        onClick: proc(); open = false): GpuiElement =
@@ -266,8 +338,10 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   let hidden = h.hidden
   # A chip the shape of "+" beside it (`.ah-tab-overflow-count`): 24px
   # high on the secondary-hover surface, 12px clear of "+".
+  let marked = h.severity != hsNone
   result = r.box(pairs = [("height", "24px"), ("min-width", "28px"),
-                          ("items", "center"), ("justify", "center"), ("gap", "4px"),
+                          ("items", "center"), ("justify", "center"),
+                          ("gap", (if marked: "4px" else: "0px")),
                           ("padding-left", "8px"), ("padding-right", "8px"),
                           ("rounded", $ControlRadiusPx & "px"), ("flex-shrink", "0"),
                           ("cursor", cursorOf(hkControl))])
@@ -282,12 +356,23 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   r.tag(result, "overflow-failed", $h.failed)
   r.tag(result, "overflow-severity", $h.severity)
   r.tag(result, "tooltip", chipTitle(h, "tab", "tabs"))
-  case h.severity
-  of hsFailed: r.appendChild(result, r.mark(p.markOf(saFailed)))
-  of hsNeedsInput: r.appendChild(result, r.mark(p.markOf(saNeedsInput)))
-  of hsNone: discard
   let ink = if h.severity == hsFailed: p.textError
             elif open: p.textBody else: p.textLabel
+  # Before the count, the chip's `::before` (`.session-tab-overflow`): the
+  # chevron-down in the chip's ink at 0.7; when what it hides waits or
+  # failed, the status mark (`AH_MARK`, its colour) in its place, which the
+  # web still paints through the chevron's mask, at the same 0.7.
+  let glyph =
+    case h.severity
+    of hsFailed: r.chevronIcon(p.markOf(saFailed).colour, float(MarkPx), ChipChevronOpacity)
+    of hsNeedsInput: r.chevronIcon(p.markOf(saNeedsInput).colour, float(MarkPx),
+                                   ChipChevronOpacity)
+    of hsNone: r.chevronIcon(ink, float(ChipChevronPx), ChipChevronOpacity)
+  r.tag(glyph, "chevron", if marked: "mark" else: "chevron")
+  if marked:
+    let m = p.markOf(if h.severity == hsFailed: saFailed else: saNeedsInput)
+    r.tag(glyph, "mark", m.colour)
+  r.appendChild(result, glyph)
   let words = r.text("+" & $hidden, CaptionPx, ink, shrink = false)
   r.tag(words, "ink", ink)
   r.appendChild(result, words)

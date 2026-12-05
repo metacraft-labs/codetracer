@@ -28,6 +28,7 @@ import isonim/viewmodel
 import ../backend/backend_service
 import ../viewmodels/action_sink   # `actionSink`: a mirror's breakpoint changes
 import types, request_tracker, degraded_state, stop_timeline
+import locals_answer   # the one `ct/load-locals` answer decoder
 import ../viewport   # the windowed panes' debounce timer
 # PLAT-49 part B: a call's arguments and return value, rendered by the one
 # presenter at the `calltrace-arg` budget — the desktop renders its chips with
@@ -1230,14 +1231,50 @@ proc localsLoadArgs*(store: ReplayDataStore; rrTicks: uint64;
     "lang": (if lang.len > 0: lang else: store.localsLanguage()),
   }
 
+type
+  LocalsVerdict* = enum
+    ## What `adoptLocalsAnswer` did with a decoded `ct/load-locals` answer.
+    lvRefused
+      ## The answer carried no locals list: the locals are marked failed
+      ## (`lsError`) and the rows are left as they were.
+    lvDropped
+      ## The answer is about a stop the debugger has since left: dropped and
+      ## counted in `stops.report`, the rows left as they were.
+    lvApplied
+      ## The answer's rows are now the store's locals and watches, and
+      ## `loadedForRRTicks` names the tick they were asked at.
+
+proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
+                        rrTicks: uint64): LocalsVerdict
+  ## Forward-declared: `requestLocals` adopts its own answer.
+
+proc stopStamp*(store: ReplayDataStore): StopStamp
+  ## Forward-declared: `requestLocals` stamps the stop it sends at.
+
 proc requestLocals*(store: ReplayDataStore; rrTicks: uint64;
                     countBudget: int = LocalsCountBudget;
                     minCountLimit: int = LocalsMinCountLimit;
                     depthLimit: int = LocalsDepthLimit;
                     watchExpressions: seq[string] = @[];
+                    onApplied: proc(answer: LocalsAnswer) = nil;
                     lang: string = "") =
   ## Request locals/globals from the backend for the given rrTicks.
   ## Skipped if an identical request is already in flight.
+  ##
+  ## THE ANSWER IS DECODED HERE, by the one decoder (`localsAnswerOf`), and
+  ## adopted by `adoptLocalsAnswer`, the same rule the stop loader applies:
+  ##
+  ##   * an answer carrying a `locals` list becomes the store's locals and
+  ##     watch rows, unless the debugger has left the stop the request was
+  ##     sent at (stamped with `stopStamp` immediately before the send), in
+  ##     which case it is dropped and counted; `onApplied` is then called
+  ##     with the applied answer (the StateVM reads its origin summaries);
+  ##   * a refused request (`responseSucceeded` false) or a failed future
+  ##     marks the locals failed and leaves the rows;
+  ##   * a successful answer with NO `locals` list leaves the rows as they
+  ##     are and marks the locals loaded at `rrTicks`. This is what the
+  ##     stand-in transport's empty auto-reply (`{}`) produces, and front-ends
+  ##     that fill the rows by other means rely on it.
   ##
   ## The backend expects the full ``CtLoadLocalsArguments`` set
   ## (rrTicks, countBudget, minCountLimit, depthLimit,
@@ -1289,21 +1326,30 @@ proc requestLocals*(store: ReplayDataStore; rrTicks: uint64;
 
   let args = store.localsLoadArgs(rrTicks, watchExpressions, countBudget,
                                   minCountLimit, depthLimit, lang)
+  # The stop this request is about: taken immediately before the send, so an
+  # answer that lands after a move is reconciled against it and dropped.
+  let requestedAt = store.stopStamp()
   let fut = store.backend.send("ct/load-locals", args)
 
-  # In the native (C) backend the future resolves synchronously in
-  # tests.  The actual JSON→Variable parsing will be added when the
-  # locals panel is converted; for now we just update loading state.
-  # The callback mutates reactive signals which are thread-local
-  # (not gcsafe), but we are single-threaded so the cast is safe.
   let s = store
   let ticks = rrTicks
-  fut.onComplete(
-    onSuccess = proc() =
+  async_compat.onComplete(fut,
+    onSuccess = proc(resp: JsonNode) =
       s.requestTracker.markComplete(key, argsStr)
-      s.locals.loadingState.val = lsIdle
-      s.locals.loadedForRRTicks.val = ticks,
-    onError = proc() =
+      if not responseSucceeded(resp):
+        s.locals.loadingState.val = lsError
+        return
+      var answer = localsAnswerOf(responseBody(resp))
+      if not answer.ok:
+        # No list to adopt: the rows stay; the request itself succeeded.
+        s.locals.loadingState.val = lsIdle
+        s.locals.loadedForRRTicks.val = ticks
+        return
+      answer.requestedAt = requestedAt
+      if s.adoptLocalsAnswer(answer, ticks) == lvApplied and
+          not onApplied.isNil:
+        onApplied(answer),
+    onError = proc(message: string) =
       s.requestTracker.markComplete(key, argsStr)
       s.locals.loadingState.val = lsError,
   )
@@ -1738,6 +1784,30 @@ proc applyLocalsResponse*(store: ReplayDataStore;
   store.hasLocalsStamp = true
   store.writeLocalsResponse(rows)
   true
+
+proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
+                        rrTicks: uint64): LocalsVerdict =
+  ## Adopt one decoded `ct/load-locals` answer (`localsAnswerOf`), asked at
+  ## `rrTicks` and stamped with the stop it was sent at
+  ## (`answer.requestedAt`, from `stopStamp`). The one rule for what an
+  ## answer does to the locals:
+  ##
+  ##   * no locals list: `lsError`, rows untouched (`lvRefused`);
+  ##   * otherwise `lsIdle`, then `applyLocalsResponse` reconciles it against
+  ##     the current stop: dropped and counted when the debugger has moved
+  ##     (`lvDropped`), or written, with `loadedForRRTicks = rrTicks`
+  ##     (`lvApplied`).
+  ##
+  ## Origin summaries are the caller's: they belong to the StateVM, which
+  ## the store does not know.
+  if not answer.ok:
+    store.locals.loadingState.val = lsError
+    return lvRefused
+  store.locals.loadingState.val = lsIdle
+  if not store.applyLocalsResponse(answer.rows, answer.requestedAt):
+    return lvDropped
+  store.locals.loadedForRRTicks.val = rrTicks
+  lvApplied
 
 const
   LocalsLedgerDepth* = StopTimelineDepth
@@ -2194,6 +2264,31 @@ proc applyEventLogRows*(store: ReplayDataStore;
   store.raiseEventLogExtent(rows)
   store.eventLog.loadingState.val = lsIdle
 
+func isDefaultHiddenBinarySyscallRow(r: EventLogRow): bool =
+  ## Raw non-stdout/stderr binary syscall payloads (`fstat` 144B, `ioctl` 36B,
+  ## loader ELF header reads `<832 bytes of binary data>`, etc.) and raw
+  ## startup `readlink("/proc/self/exe")` executable-path rows (`kindId == 5`,
+  ## `ReadOther`, bare absolute path with no source location) are hidden from
+  ## the default unfiltered Event Log view.
+  if r.kindId == 0 or r.kindId == 14 or r.kind == "stdout" or
+     r.kind == "stderr" or r.kind == "trace" or r.kind == "debugger-stop":
+    return false
+  let t = r.value.strip()
+  const Suffix = " bytes of binary data>"
+  if t.len > Suffix.len + 1 and t[0] == '<' and t.endsWith(Suffix):
+    var allDigits = true
+    for c in t[1 ..< t.len - Suffix.len]:
+      if c notin {'0'..'9'}:
+        allDigits = false
+        break
+    if allDigits:
+      return true
+  if r.kindId == 5 and t.len > 1 and t[0] == '/' and
+     r.file.len == 0 and r.line <= 0 and
+     '\n' notin t and '\r' notin t and ' ' notin t and '\t' notin t:
+    return true
+  false
+
 proc applyEventLogResponse*(store: ReplayDataStore;
                             payload: JsonNode;
                             start: int = 0;
@@ -2257,10 +2352,24 @@ proc applyEventLogResponse*(store: ReplayDataStore;
   # A SEARCHED (or kind-filtered) answer's `total` is the number of MATCHING
   # events — the filtered count; the log's size is its `unfilteredTotal` when
   # the engine says it, and otherwise stays what it was.
-  store.applyEventLogRows(eventLogRowsFromJson(payload, start), start,
-                          recordsTotal = (if unfilteredTotal >= 0: unfilteredTotal
+  var rows = eventLogRowsFromJson(payload, start)
+  var dropped = 0
+  if not searched:
+    var filtered: seq[EventLogRow] = @[]
+    for r in rows:
+      if isDefaultHiddenBinarySyscallRow(r):
+        inc dropped
+      else:
+        var kept = r
+        kept.eventIndex = start + filtered.len
+        filtered.add kept
+    rows = filtered
+  let adjTotal = if total >= 0: max(0, total - dropped) else: total
+  let adjUnfiltered = if unfilteredTotal >= 0: max(0, unfilteredTotal - dropped) else: unfilteredTotal
+  store.applyEventLogRows(rows, start,
+                          recordsTotal = (if adjUnfiltered >= 0: adjUnfiltered
                                           elif searched: -1
-                                          else: total),
+                                          else: adjTotal),
                           recordsFiltered = (if searched: total else: -1),
                           source = elwsEventLoad)
 
@@ -2943,6 +3052,13 @@ proc callArgTextOf*(arg: JsonNode): string =
   if v.isNil or v.kind != JObject: return ""
   present(toPValue(v), CalltraceArgBudget).root.text
 
+proc callArgTooltipOf*(arg: JsonNode): string =
+  ## Hover tooltip for a call argument (full 64-digit hex for Noir `Field`).
+  if arg.isNil or arg.kind != JObject: return ""
+  let v = arg.getOrDefault("value")
+  if v.isNil or v.kind != JObject: return ""
+  valueTooltip(toPValue(v))
+
 proc callReturnTextOf*(call: JsonNode): string =
   ## A call's return value as text, "" when it returned none — the rule both
   ## decoders apply (the desktop's in `ui/calltrace.syncCalltraceData`).
@@ -2952,6 +3068,13 @@ proc callReturnTextOf*(call: JsonNode): string =
   if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""
   present(toPValue(v), CalltraceArgBudget).root.text
 
+proc callReturnTooltipOf*(call: JsonNode): string =
+  if call.isNil or call.kind != JObject: return ""
+  let v = call.getOrDefault("returnValue")
+  if v.isNil or v.kind != JObject: return ""
+  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""
+  valueTooltip(toPValue(v))
+
 proc callArgsOf*(call: JsonNode): seq[CallArg] =
   ## A call's `CallArg`s — its arguments, then its return value as
   ## `__return` when it returned one (PLAT-49 part B).
@@ -2960,10 +3083,12 @@ proc callArgsOf*(call: JsonNode): seq[CallArg] =
   if not args.isNil and args.kind == JArray:
     for a in args:
       result.add CallArg(name: a.getOrDefault("name").getStr(""),
-                         text: callArgTextOf(a))
+                         text: callArgTextOf(a),
+                         tooltip: callArgTooltipOf(a))
   let r = callReturnTextOf(call)
   if r.len > 0:
-    result.add CallArg(name: "__return", text: r)
+    result.add CallArg(name: "__return", text: r,
+                       tooltip: callReturnTooltipOf(call))
 
 proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int =
   ## Decode a `ct/load-calltrace-section` response body into the store.
@@ -2987,7 +3112,8 @@ proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int =
       if list.kind == JArray:
         for a in list:
           converted.add CallArg(name: a.getOrDefault("name").getStr(""),
-                                text: callArgTextOf(a))
+                                text: callArgTextOf(a),
+                                tooltip: callArgTooltipOf(a))
       argsTable[key] = converted
   for i in 0 ..< entries.len:
     let w = callLineWireOf(entries[i])

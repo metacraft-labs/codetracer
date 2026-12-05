@@ -44,7 +44,7 @@ PART B (deliverables 8-11, and the future-output issue):
   | claim | arms |
   |---|---|
   | the drop zones are GoldenLayout's, ported | H1 (a surface tie goes to the later area), H2 / H6 (a tab's left half is its first third), H3 (the joining middle is half the body), H4 / H5 (the drag measures with the pane still in), B6 / B7 (1016 never adopted), B17 (a pixel decided half a cell off), B13 (pinned colour flags skip the pointer's questions), W3 (no placeholder in the window) |
-  | the focus highlight | B3 / B14 (no focused strip), B4 (the louder token), B5 (a bare flag taken), B16 (a remembered preference ignored), W1 (the window's focused strip on the unfocused ground), W2 (a press moves no focus), W6 (a press in the editor's text moves the keys but leaves the strip where it was) |
+  | the focus highlight | B3 / B14 (no focused strip), B18 (the focused active tab unmarked), B4 (the louder token), B5 (a bare flag taken), B16 (a remembered preference ignored), W1 (the window's focused strip on the unfocused ground), W2 (a press moves no focus), W6 (a press in the editor's text moves the keys but leaves the strip where it was) |
   | live reflow | B1 / B15 (nothing re-laid-out while held), B2 (every motion commits), W5 (the window draws the committed arrangement) |
   | the Welcome Screen on a new tab | B10 (the + opens the omnibar), B11 (Record new trace refused), B12 (a recording made outside the state root), W4 (the window's + opens nothing) |
   | the future keeps its colour, dimmed | B8 (future output at full strength), B9 (not the desktop's 0.5 composite) |
@@ -295,7 +295,9 @@ H_PROXY = "the drag proxy lifts the pane out before anything is measured"
 H_HEADER = "left of a tab's middle before it, right of it after it; past the last, the end"
 X_IDENTICAL = "GoldenLayout's algorithm (no centre): IDENTICAL at every sample"
 B_STRIP = "the focused pane's active tab takes the focus tint; F6 moves tab and ring"
-B_TOKEN = "the subtler token, its contrasts, and a strip told apart on every rung"
+# Renamed 2026-12-01 with the suite (2d29c2f8a: the focus is the active
+# tab's ground, measured against the ring token).
+B_TOKEN = "the subtler ring token, its contrasts, and a strip told apart on every rung"
 B_FLAGS = "the flags parse; a bare flag needs a value"
 B_PREF = "the preference is a file beside the remembered layout, and is read back"
 B_LIVE = "mid-drag every pane is drawn at its proposed size; one commit, one undo"
@@ -485,9 +487,11 @@ ARMS = [
     # alone when the router resolves it to nothing.
     # T15 RE-AIMED 2026-11-13: the bare key is now handed to
     # `handleTokenUnwatched` (the screen-reader mode's split); same defect.
+    # T15 RE-AIMED 2026-12-01: a plugin's Alt chord is now checked after
+    # the router's probe, so the probe is a line of its own.
     Arm("T15", RUNTIME,
-        "     rt.probeKey(rt.lastKey).kind == erNothing:\n    return rt.handleTokenUnwatched(token[1 .. 1], nowMs)\n",
-        "     false:\n    return rt.handleTokenUnwatched(token[1 .. 1], nowMs)\n",
+        "     rt.probeKey(rt.lastKey).kind == erNothing and\n",
+        "     false and\n",
         P_CARET, "an unbound Alt+<char> is swallowed instead of being the character"),
     Arm("T9", RUNTIME,
         "    if isMouse and event.shift:\n",
@@ -632,12 +636,14 @@ ARMS += [
         "  NativeCentreShare* = 1.0 / 3.0\n",
         "  NativeCentreShare* = 1.0 / 2.0\n",
         H_MIDDLE, "the joining middle is half the body, not the smaller third"),
+    # H4 and H5 RE-AIMED 2026-12-01: the drag removes a builtin or an
+    # extension's pane through one `cmd` (f594351d5).
     Arm("H4", LINTER,
-        "  let o = apply(layout, cmdRemovePane(source))\n  if o.kind == loApplied: o.layout else: layout\n",
+        "  let o = apply(layout, cmd)\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         H_PROXY, "the drag measures the arrangement with the dragged pane still in it"),
     Arm("H5", LINTER,
-        "  let o = apply(layout, cmdRemovePane(source))\n  if o.kind == loApplied: o.layout else: layout\n",
+        "  let o = apply(layout, cmd)\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         B_LIFT, "the terminal draws and hit-tests the drag with the pane still in place"),
     Arm("H6", GLHITS,
@@ -661,10 +667,12 @@ ARMS += [
         "          return b.previewDivider(geom, event.row, event.col)\n",
         "          return b.dropDivider(geom, event.row, event.col)\n",
         B_LIVE, "every motion of a held divider commits (one undo step per motion)"),
+    # B3 and B14 RE-AIMED 2026-12-01: the call now reads the editor's caret
+    # back and spans three lines (6492eb2cc).
     Arm("B3", TSHELL,
-        "              focusedStrip = highlight and region.pane == model.focused,\n",
-        "              focusedStrip = false,\n",
-        B_STRIP, "the focused pane's strip keeps the unfocused ground"),
+        "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
+        "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
+        B_STRIP, "the focused pane's active tab is painted as an unfocused one"),
     Arm("B4", TROLES,
         "    srBorderFocused: fgOnly(dgBorder, dtColorsUiBorderSecondary,\n",
         "    srBorderFocused: fgOnly(dgBorder, dtColorsUiBorderPrimary,\n",
@@ -711,15 +719,19 @@ ARMS += [
         "    not (flags.forceTrueColor and flags.themePinned)\n",
         B_PROBE, "colour flags that decide everything skip the start-up round"),
     Arm("B14", TSHELL,
-        "              focusedStrip = highlight and region.pane == model.focused,\n",
-        "              focusedStrip = false,\n",
-        Z_FOCUS, "the shipped binary paints no focused strip"),
-    # The user, 2026-10-09: the focused strip's ground leaked one cell into
-    # the next pane, and the divider line was drawn in its own ground.
+        "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
+        "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
+        Z_FOCUS, "the shipped binary marks no focused pane on its strips"),
+    # B18 RE-AIMED 2026-11-30: since the user's 2026-11-30 decision the
+    # strip has no focus ground, so the old arm (the focus ground leaking into
+    # the next pane's divider cell) painted the same cell either way — an
+    # equivalent mutant. The one focus marker left on a strip is the focused
+    # pane's active tab (`srTabActiveFocused`): the defect is that tab painted
+    # in the unfocused active tab's colours.
     Arm("B18", TSHELL,
-        "    if cell in ring and row == focused.row and col < focused.col:\n",
-        "    if cell in ring and row == focused.row:\n",
-        Z_EDGES, "the focused ground leaks into the next pane's divider cell"),
+        "  let activeRole = if focused: srTabActiveFocused else: srTabActive\n",
+        "  let activeRole = srTabActive\n",
+        Z_FOCUS, "the focused pane's active tab keeps the unfocused tab's colours"),
     Arm("B19", TSHELL,
         "    if cell in ring and row == focused.row and col < focused.col:\n"
         "      g.paint(row, col, g.glyphText(grDividerV),\n"
@@ -727,7 +739,7 @@ ARMS += [
         "    if cell in ring and row == focused.row and col < focused.col:\n"
         "      g.paint(row, col, g.glyphText(grDividerV),\n"
         "              CellStyle(role: srBorderFocused, surface: srTabBar))\n",
-        Z_EDGES, "the left edge's line is drawn in the focused ground (invisible)"),
+        Z_EDGES, "the left edge's line is drawn in the focus colour on the strip row"),
     Arm("B15", TBINDING,
         "    if b.liveResize and b.interaction.divider.isSome:\n",
         "    if false and b.interaction.divider.isSome:\n",

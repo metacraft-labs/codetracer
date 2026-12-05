@@ -17,7 +17,7 @@ steps:
   - wait: { until: replay-idle, timeout: 120s }
   - wait: { until: { at: event-log, total: 80 }, timeout: 120s }
   - click: 'pane-tab[label="EVENT LOG"]'
-  - expect: { at: event-log, columns: ["tick", "#", "", "output"] }
+  - expect: { at: event-log, columns: ["tick", "#", "kind", "output"] }
   - click: event-log/columns-button
   - wait: { until: { at: event-log/columns-menu, present: true }, timeout: 10s }
   - key: Down
@@ -27,4 +27,4 @@ steps:
   - key: Enter
   - wait: { until: { at: 'event-log/columns-menu/column-option[name="#"]', outline: handle }, timeout: 10s }
   - key: Enter
-  - wait: { until: { at: event-log, columns: ["tick", "", "#", "output"] }, timeout: 10s }
+  - wait: { until: { at: event-log, columns: ["tick", "kind", "#", "output"] }, timeout: 10s }

@@ -45,6 +45,11 @@ impl From<CtLoadLocalsArguments> for WireLoadLocalsArguments {
 #[serde(tag = "kind")]
 pub enum ReplayQuery {
     SupportsInstructionStepping,
+    /// Whether the worker interrupts a motion in flight when it receives
+    /// `SIGUSR1` (a DAP `pause`), answering the motion from where it got to.
+    /// Answered `true` by a worker that installs the handler; an older one
+    /// refuses the query, and is never signalled.
+    SupportsMotionInterrupt,
     RunToEntry,
     LoadLocation,
     /// Load the current location with Nim sourcemap translation applied.
@@ -53,6 +58,14 @@ pub enum ReplayQuery {
     /// fields set to the Nim source and `low_level_*` fields set to the
     /// generated C location, plus a separate `c_location` for the C-level view.
     LoadLocationWithSourcemap,
+    /// The source line a generated location (`path`, `line`) stands for:
+    /// a Nim program's generated C lifted through its `.c.map` sourcemaps,
+    /// as `LoadLocationWithSourcemap` lifts the current stop. Answers
+    /// `[path, line]`, or `null` for a location no sourcemap maps.
+    LiftLocation {
+        path: String,
+        line: i64,
+    },
     Step {
         action: Action,
         forward: bool,

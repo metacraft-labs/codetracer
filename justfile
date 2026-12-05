@@ -4,11 +4,16 @@
 # scripts/runquota-bridge.sh, which probes for RunQuota when it runs, so
 # loading this file costs nothing.
 #
-#   rq    `runquota run --`        tools that take a width flag
-#                                  (cargo nextest -j, playwright --workers)
-#   rq1   the same, at width 1     a command that is pinned to one worker
+#   rqt   two leases, for `cargo nextest run` and `cargo test`: the compile
+#         under `runquota jobserver` (cargo and rustc follow its tokens;
+#         nextest's own -j is only the number of tests at once), then the
+#         tests under a fixed-width `runquota run` that sets
+#         NEXTEST_TEST_THREADS / RUST_TEST_THREADS from the grant and caps an
+#         explicit -j
+#   rq1   `runquota run --width 1 --`  a command pinned to one worker
+#                                  (playwright --workers=1)
 #   rqj   `runquota jobserver --`  tools that follow a make jobserver
-#                                  (plain cargo test / cargo build)
+#                                  (cargo build)
 #
 # Where RunQuota is not installed (or lacks the verb), or no daemon answers,
 # the command runs exactly as it did without a prefix. The person running a
@@ -18,7 +23,7 @@
 # VAR=value words and in front of the program. Its exit status and standard
 # output are the command's own. `just test-runquota-bridge` checks that the
 # recipes below still carry it.
-rq := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" run --'
+rqt := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" test --'
 rq1 := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" run --width 1 --'
 rqj := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" jobserver --'
 
@@ -37,7 +42,9 @@ capture-dev-env output *nix_args:
 # `dev-tools-test-e2e` run under a RunQuota lease. Runs the real recipes with
 # stand-in cargo/npx tools against a private `runquotad` and checks the peak
 # concurrency stays within its budget; `--mutate` deletes the prefixes and
-# expects the check to fail. Needs `runquota` and `runquotad` on PATH.
+# `--mutate-plain-run` puts the test recipes back on one plain `runquota run`
+# lease, and each expects the check to fail. Needs `runquota` and `runquotad`
+# on PATH.
 [positional-arguments]
 test-runquota-bridge *args:
   bash ci/test/runquota-bridge-test.sh "$@"
@@ -1293,12 +1300,12 @@ test-rust:
   ct_export_scratch_codetracer_home rust-tests
   trap '_ct_rc=$?; report_skips; ct_remove_scratch_codetracer_home rust-tests; ct_user_state_guard_exit rust-tests "$_ct_rc"' EXIT
   # The resolver itself (both sides of the CODETRACER_HOME contract).
-  ( cd libs/ct-home && {{rqj}} cargo test )
+  ( cd libs/ct-home && {{rqt}} cargo test )
   # `libs/ct-dap-client` is a plain path dev-dependency of src/db-backend, so
   # db-backend's run never builds its test targets. Its own tests cover the
   # DAP runners' ct-native-replay finder, which must resolve the worker the
   # db-backend harness recorded with.
-  ( cd libs/ct-dap-client && {{rqj}} cargo test )
+  ( cd libs/ct-dap-client && {{rqt}} cargo test )
   # `libs/ct-data-breakpoints` holds the admission rules for DAP data
   # breakpoints (watchpoints) and is a plain path dependency of BOTH
   # src/db-backend and src/backend-manager -- neither of which builds a
@@ -1306,21 +1313,21 @@ test-rust:
   # its `conformance_cases()` table is exactly what the mock/real parity
   # tests in those two crates are anchored to. A dark anchor is not an
   # anchor. (ci/test/rust-test-crate-coverage.sh is the gate that says so.)
-  ( cd libs/ct-data-breakpoints && {{rq}} cargo nextest run --release )
+  ( cd libs/ct-data-breakpoints && {{rqt}} cargo nextest run --release )
   # `libs/ct-open-beneath` is the one rule both read sides (backend-manager's
   # MCP `read_source_file`, db-backend's reads of a recording's source copies)
   # open recorded paths through, without following a symlink below the base.
   # It is a path dependency of both, so for the reason above its tests --
   # the checks on that confinement -- run only here.
-  ( cd libs/ct-open-beneath && {{rqj}} cargo test )
+  ( cd libs/ct-open-beneath && {{rqt}} cargo test )
   # `libs/ct-flow-wire` elides and restores the default fields of a flow
   # update's step values (`valueEncoding: "elided-defaults-1"`), a path
   # dependency of src/db-backend, libs/ct-dap-client and
   # src/backend-manager; its round-trip tests run only here.
-  ( cd libs/ct-flow-wire && {{rqj}} cargo test )
+  ( cd libs/ct-flow-wire && {{rqt}} cargo test )
   pushd src/db-backend
   # Unit tests (inside the binary)
-  {{rq}} cargo nextest run --release --bin replay-server
+  {{rqt}} cargo nextest run --release --bin replay-server
   # Run ignored unit tests separately.  When the binary happens to
   # have no #[ignore]'d tests at all, nextest exits with code 4
   # ("no tests to run") which we don't want to surface as a failure
@@ -1331,7 +1338,7 @@ test-rust:
   # input nothing in the suite produces (e.g. `just test-valid-trace <dir>`);
   # they are ignored so they never count as passed, and fail if run without
   # their input, so they are left out of this sweep by name.
-  {{rq}} cargo nextest run --release --bin replay-server --run-ignored ignored-only -E 'not test(/::manual_/)' || \
+  {{rqt}} cargo nextest run --release --bin replay-server --run-ignored ignored-only -E 'not test(/::manual_/)' || \
     if [ "$?" = "4" ]; then \
       echo "  (no ignored tests in replay-server; treating as no-op)"; \
     else \
@@ -1381,7 +1388,7 @@ test-rust:
     not_provided="$(cd ../.. && realpath "$CODETRACER_TEST_LANE_NOT_PROVIDED")"
     filter="$filter and ($(bash ../../ci/lib/not-provided-filter.sh "$not_provided" "$PWD/tests"))"
   fi
-  {{rq}} cargo nextest run --release --test '*' -E "$filter"
+  {{rqt}} cargo nextest run --release --test '*' -E "$filter"
   # The replay-server path, reported by cargo for the same reason as the
   # session-manager's above: libs/jsbound's e2e test drives it.
   replay_server="$({{rqj}} cargo build --release --bin replay-server --message-format=json-render-diagnostics \
@@ -1397,7 +1404,7 @@ test-rust:
   # recording with `ct trace info`, i.e. the session-manager and
   # replay-server built above; it fails rather than skips without them.
   ( cd libs/jsbound && JSBOUND_E2E_SESSION_MANAGER="$session_manager" \
-      CODETRACER_REPLAY_SERVER_CMD="$replay_server" {{rq}} cargo nextest run --release )
+      CODETRACER_REPLAY_SERVER_CMD="$replay_server" {{rqt}} cargo nextest run --release )
   pushd src/backend-manager
   # The same list, for backend-manager's tests: real_recording_integration's
   # rr tests and the tests that record with ct-mcr fail without tools the
@@ -1410,7 +1417,7 @@ test-rust:
   if [ -n "$not_provided" ]; then
     bm_filter="$(bash ../../ci/lib/not-provided-filter.sh "$not_provided" "$PWD/tests")"
   fi
-  {{rq}} cargo nextest run --release -E "$bm_filter"
+  {{rqt}} cargo nextest run --release -E "$bm_filter"
   # mcp_dive_in_fetch_gateway_test needs a running codetracer-ci as its
   # gateway; it is excluded here, by name, and runs through
   # `just t_mcp_dive_in_fetch_sends_token_only_to_gateway` in the sibling
@@ -1431,7 +1438,7 @@ test-rust:
     echo "  t_mcp_daemon_answers_no_peer_of_another_user (needs \`sudo -n -u nobody\`; runs in"
     echo "  codetracer.yml test-non-gui, Linux leg, where ci/test/non-gui.sh declares it)"
   fi
-  {{rq}} cargo nextest run --release --run-ignored ignored-only -E "not binary(mcp_dive_in_fetch_gateway_test) and ($peer_filter) and ($bm_filter)" || \
+  {{rqt}} cargo nextest run --release --run-ignored ignored-only -E "not binary(mcp_dive_in_fetch_gateway_test) and ($peer_filter) and ($bm_filter)" || \
     if [ "$?" = "4" ]; then \
       echo "  (no ignored tests in backend-manager; treating as no-op)"; \
     else \
@@ -4562,6 +4569,31 @@ test-ct-test-certificates:
 test-nix-package-ct-test-run:
   bash ci/test/nix-package-ct-test-run.sh
 
+# Every release recipe that ships `ct-test` also ships the io-mon monitor it
+# captures its tests' reads with, where `ct-test` and io-mon look for it:
+# `bin/io-mon` and the shim in `lib/`. Reads the recipes and the two lookups'
+# source; needs python3 and the io-mon sibling (or IO_MON_REPO).
+test-release-recipes-ship-io-mon:
+  bash ci/test/release-recipes-ship-io-mon.sh
+
+# `ct test run` from an AppImage-shaped tree and from a build tree laid out by
+# scripts/build-io-mon.sh (the tree the macOS app and the Windows installer
+# copy) captures its tests' reads with the monitor that tree ships, and
+# withholds for an untracked file a test read. Linux; needs nix, nim, git,
+# python3, patchelf, lddtree and readelf, dub and ldc (from PATH or nixpkgs),
+# and the io-mon siblings.
+test-packaged-io-mon-capture:
+  bash ci/test/packaged-io-mon-capture.sh --all
+
+# `ct` installed through its Nix package into a scratch profile completes in a
+# fresh bash, zsh and fish: the package installs `ct completion <shell>`'s
+# scripts under its `share/`, and the shells find them through the profile
+# alone. Builds the same slice as above unless `CT_NIX_PACKAGE` names the
+# package to test (e.g. `.#codetracer`). Needs nix, nim, bash, zsh, fish and
+# bash-completion (the CI dev shell has them).
+test-nix-installed-ct-completes:
+  bash ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh
+
 # Nim tracing from a packaged CodeTracer: the Nix package's `ct` wrapper and the
 # AppImage's AppRun each name the trace-enabled nimsuggest and the Nim language
 # server they ship, and that server traces a static block with nothing else on
@@ -6117,6 +6149,14 @@ test-story-parity-report:
 test-story-parity-dom-determinism:
   bash ci/test/story-parity-dom-determinism-test.sh
 
+# When the DOM arm takes its capture (tools/story-parity/capture-dom.mjs),
+# shown working in a real Electron: a page whose `load` never fires is
+# captured, a story pending for a while is captured once it cleared, and one
+# that never clears fails within its deadline, naming what it waited for.
+# Needs the dev shell (node, Playwright, Electron, Xvfb).
+test-story-parity-capture:
+  bash ci/test/story-parity-capture-ready-test.sh
+
 # The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
 # concept of the debugger on zgui's retained document, through isonim-zgui.
 #
@@ -6589,9 +6629,7 @@ plat61-capture-electron *args:
 # written to `src/tests/visual/answers/plat50-desktop.electron.json`.
 [positional-arguments]
 plat50-capture-electron *args:
-  # Measured on Monaco: pinned to it until re-measured on the shared editor
-  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
-  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat50-capture-electron.sh "$@"
+  bash scripts/plat50-capture-electron.sh "$@"
 
 # The desktop's Terminal Output pane as the terminal's and GPUI's are measured
 # against it: its lines and their computed styles, a click on a fragment, its
@@ -7412,6 +7450,61 @@ bench-text-store *args:
     -o:build/bin/text-store-bench \
     src/frontend/viewmodel/benchmarks/text_store_bench.nim
   ./build/bin/text-store-bench {{args}} 2>&1 | tee test-logs/plat24/bench.log
+
+# The shared editing core's speed on the documents an editor has to stay
+# interactive on: 100,000 lines, 1,000,000 lines (`--sizes=100k,1M`, ~8 GB
+# of memory today), very long lines and 1,000 cursors. Per-operation CPU-time
+# medians over interleaved rounds; `--check` fails on any scenario over its
+# ceiling. The budgets, the ceilings and why each is what it is are in
+# `src/frontend/viewmodel/benchmarks/editor_core_bench.nim`; recorded runs are
+# in `bench-results/editor-core/`.
+#
+#   just bench-editor-core                          # native, 100k, 7 rounds
+#   just bench-editor-core --check --rounds=5       # what CI runs
+#   just bench-editor-core --sizes=100k,1M --rounds=3
+#   just bench-editor-core-js --rounds=3            # the desktop's build
+#   just bench-editor-core-wasm --rounds=3          # wasm32 under node
+bench-editor-core *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim c -d:release --hints:off --warnings:off \
+    --nimcache:build/nimcache/editor-core-bench \
+    -o:build/bin/editor-core-bench \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  ./build/bin/editor-core-bench {{args}} 2>&1 | tee test-logs/editor-core-bench/native.log
+
+# The same suite on the JavaScript backend, which is what the desktop's
+# shared editor runs, under node.
+bench-editor-core-js *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim js -d:nodejs -d:release --hints:off --warnings:off \
+    --nimcache:build/nimcache/editor-core-bench-js \
+    -o:build/bin/editor-core-bench.js \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  node --max-old-space-size=8192 build/bin/editor-core-bench.js {{args}} 2>&1 \
+    | tee test-logs/editor-core-bench/js.log
+
+# The same suite compiled to wasm32 with Emscripten (the flags the
+# `vm-unit-wasm` lane uses, optimised, with room for a 4 GB heap), under node.
+bench-editor-core-wasm *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim c -d:release --hints:off --warnings:off \
+    --cpu:wasm32 --os:linux -d:emscripten \
+    --cc:clang --clang.exe:emcc --clang.linkerexe:emcc \
+    --mm:orc --threads:off --passC:-O2 --passL:-O2 \
+    --passL:-sSTACK_SIZE=8388608 --passL:-sNODERAWFS=1 \
+    --passL:-sALLOW_MEMORY_GROWTH=1 --passL:-sMAXIMUM_MEMORY=4GB \
+    --passL:-sEXIT_RUNTIME=1 \
+    --nimcache:build/nimcache/editor-core-bench-wasm \
+    -o:build/bin/editor-core-bench-wasm.js \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  node build/bin/editor-core-bench-wasm.js {{args}} 2>&1 \
+    | tee test-logs/editor-core-bench/wasm.log
 
 # PLAT-24's COUNTED TARGET, gated.
 #

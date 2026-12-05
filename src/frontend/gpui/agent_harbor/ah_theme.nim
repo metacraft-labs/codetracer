@@ -24,6 +24,7 @@
 import ../../../common/pointer_shape
 import ../../../common/content_file_cache
 import std/[base64, strutils]
+from std/math import ceil
 
 import isonim_gpui/renderer
 import isonim/viewmodel
@@ -32,6 +33,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/[data_source, session_items]
 import ../../styles/generated/design_tokens
 import ../../viewmodel/views/agent_harbor_palette
 from ../../viewmodel/views/agent_harbor_words import CutSeparators, PathSeparator
+from ../../viewmodel/views/agent_harbor_control_center_words import breakableWords
 import ../chrome
 import ../design_font_metrics
 
@@ -78,9 +80,27 @@ proc styles*(r: GpuiRenderer; el: GpuiElement;
              pairs: openArray[(string, string)]) =
   for (k, v) in pairs: r.setStyle(el, k, v)
 
+const TooltipFact* = "tooltip"
+  ## The fact an element's tooltip is tagged under (`data-ah-tooltip`): the
+  ## words the web draws as its `title`, and GPUI's hover label shows
+  ## (`ah_hover_label`).
+
+var tooltipPointer*: proc(el: GpuiElement; ev: GpuiEvent)
+  ## Where a pointer move over an element with a tooltip goes: the window's
+  ## hover label (`ah_hover_label.wireAgentHarborHover` sets it; nil, as in a
+  ## view drawn with no window, ignores the move). A process hosts one story
+  ## window (`ah_story_window`, behind `gpui_launch`'s C callback), so one
+  ## hook is the window's; the views stay free of the label's state.
+
 proc tag*(r: GpuiRenderer; el: GpuiElement; name, value: string) =
-  ## A `data-ah-<name>` fact for the render plan's reader.
+  ## A `data-ah-<name>` fact for the render plan's reader. A tooltip also
+  ## listens for the pointer moving over its element: GPUI reports a move to
+  ## every element under the pointer, innermost first, and the hover label
+  ## shows the innermost tooltip (`tooltipPointer`).
   r.setAttribute(el, "data-ah-" & name, value)
+  if name == TooltipFact and value.len > 0:
+    r.addEventListener(el, "mousemove", proc(ev: GpuiEvent) =
+      if not tooltipPointer.isNil: tooltipPointer(el, ev))
 
 proc box*(r: GpuiRenderer; column = false;
           pairs: openArray[(string, string)] = []): GpuiElement =
@@ -129,6 +149,69 @@ proc pathText*(r: GpuiRenderer; path: string; sizePx: int; colour: string;
   r.setAttribute(result, EllipsisAtAttribute, "middle")
   r.setAttribute(result, EllipsisSegmentsAttribute, $PathSeparator)
 
+proc wrapWords(s: string; sizePx, availPx: int): seq[string] =
+  ## `s` broken into lines at `availPx`: word by word at the face's kerned
+  ## widths, each of its own lines apart, never after a lone separator
+  ## (`breakableWords`), the words of a line joined by one space.
+  for para in s.splitLines:
+    var line = ""
+    var used = 0.0
+    for word in breakableWords(para):
+      let w = textWidth(word, sizePx)
+      let space = if used > 0: textWidth(" ", sizePx) else: 0.0
+      if used > 0 and used + space + w > float(availPx):
+        result.add line
+        line = word
+        used = w
+      else:
+        line = if line.len > 0: line & " " & word else: word
+        used += space + w
+    result.add line
+  if result.len == 0: result.add ""
+
+proc clampedLines*(s: string; sizePx, availPx, maxLines: int): seq[string] =
+  ## The lines a box `availPx` wide that clamps its text to `maxLines` lines
+  ## draws `s` on (`-webkit-line-clamp: <maxLines>` with `display:
+  ## -webkit-box`; https://developer.mozilla.org/en-US/docs/Web/CSS/line-clamp,
+  ## https://www.w3.org/TR/css-overflow-4/#line-clamp): `s` wrapped by
+  ## `wrapWords`, at most `maxLines` of its lines. The words past the last
+  ## line ride on it, so the one-line text that draws it is cut with "…" at
+  ## the box's edge, where the browser puts the clamp's ellipsis, instead of
+  ## losing them silently. `maxLines <= 0` clamps nothing.
+  let lines = wrapWords(s, sizePx, availPx)
+  let shown = if maxLines > 0: max(1, min(lines.len, maxLines)) else: lines.len
+  for i in 0 ..< shown:
+    result.add(if i == shown - 1 and lines.len > shown: lines[i .. ^1].join(" ")
+               else: lines[i])
+
+proc clampedText*(r: GpuiRenderer; s: string; sizePx, linePx: int; ink: string;
+                  widthPx, maxLines: int): (GpuiElement, int) =
+  ## `s` at `sizePx` on `linePx` lines, wrapped at `widthPx` and clamped to
+  ## `maxLines` of them (`clampedLines`), and the height it takes. Each line
+  ## is a one-line text of its own: a text pre-wrapped by GPUI's text system
+  ## can break onto one more line than measured, and its last words then go
+  ## under the clip with no "…". The last line, carrying the words past it,
+  ## ends in "…" by the views' one cut rule (`text`'s elision); a line the
+  ## face sets a little wider than measured is elided the same way.
+  ##
+  ## Every line but the last keeps the space that follows it, so the texts
+  ## the box draws read back, joined, as `s` (a reader of the render plan
+  ## compares a tagged text with what is drawn under it). The line's box is
+  ## widened by that space, which draws nothing, so a line is cut exactly
+  ## where it would be without it; the clamp's own box clips the overhang.
+  let lines = clampedLines(s, sizePx, widthPx, maxLines)
+  let spacePx = int(ceil(textWidth(" ", sizePx)))
+  let el = r.box(column = true, pairs = [("width", $widthPx & "px"),
+                                         ("height", $(linePx * lines.len) & "px"),
+                                         ("overflow", "hidden"), ("flex-shrink", "0")])
+  for i, line in lines:
+    let last = i == lines.high
+    r.appendChild(el, r.text(if last: line else: line & " ", sizePx, ink,
+                             pairs = [("width", $(if last: widthPx else: widthPx + spacePx) & "px"),
+                                      ("height", $linePx & "px"),
+                                      ("line-height", $linePx & "px")]))
+  (el, linePx * lines.len)
+
 proc tracked*(r: GpuiRenderer; el: GpuiElement): GpuiElement =
   ## `el`, an uppercase label, spaced as the stylesheet spaces those
   ## (`LabelTracking`; isonim-gpui sets the glyphs itself). Returns `el`.
@@ -160,6 +243,9 @@ const
     ## `LAYOUT_TAB_CLOSE_ICON_PATH` in Dark (`#919191` filled).
   TabClosePng = staticRead("../../../public/third_party/golden-layout/dist/img/lm_close_black.png")
     ## `LAYOUT_TAB_CLOSE_ICON_PATH` in Light: golden-layout's 9×9 black X.
+  ChevronDownSvg = staticRead("../../../public/resources/shared/build_chevron_down.svg")
+    ## `.session-tab-overflow::before`'s mask: the design's chevron-down
+    ## (`icons-lg=chevron-down`, a 1px `#DDDDDD` stroke in 16×16).
 
 proc iconFile(name, content: string): string =
   ## An icon as a file, since GPUI's `img` loads a picture from a path: in
@@ -210,6 +296,14 @@ proc plusIcon*(r: GpuiRenderer; p: AhPalette): GpuiElement =
   ## "+" on its disc (`.session-tab-add::before`): the 12px plus mask in the
   ## control's colour (`by-mode(#b0b0b0, text-primary-label)`) at 0.7.
   r.maskIcon(iconFile("session-tab-add.svg", PlusSvg), p.addText, 12, 12, 0.7)
+
+proc chevronIcon*(r: GpuiRenderer; colour: string; sidePx: float;
+                  opacity = 1.0): GpuiElement =
+  ## The chevron-down mask in `colour`, `sidePx` square (`mask-size:
+  ## contain`): what the `+N` chip draws before its count
+  ## (`.session-tab-overflow::before`).
+  r.maskIcon(iconFile("build-chevron-down.svg", ChevronDownSvg), colour,
+             sidePx, sidePx, opacity)
 
 proc tabCloseIcon*(r: GpuiRenderer; p: AhPalette): GpuiElement =
   ## A session tab's close control (`.session-tab-close`): the layout's close

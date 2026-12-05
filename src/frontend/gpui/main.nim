@@ -157,6 +157,7 @@ import ./app/pane_names
 import ./app/edit_arm
 import ../view_vocabulary/pane_views   # `sourcePaneView`, for the redraw
 import ../viewmodel/host/keymap_preference
+import ../viewmodel/viewmodels/find_dispatch   # the in-document find's operations, shared with zgui
 import ../viewmodel/keymap/alt_tap
 import ../viewmodel/host/keybindings_file
 import ../viewmodel/host/layout_preferences
@@ -1716,6 +1717,11 @@ var
     ## A shell of its own because a pane is in one window of a set at most
     ## (`wpPaneInTwoWindows`), and the editor is in both arrangements.
 
+proc gEditorSettings(): EditorSettings =
+  ## The window's editor settings (`viewmodels/editor_settings`): the
+  ## defaults with the layout preferences' editor entries over them.
+  defaultEditorSettings().withLayoutSettings(gLayoutSettings)
+
 proc mainShell(): GpuiShell =
   if gMainShell.isNil: gShell else: gMainShell
 
@@ -3190,7 +3196,8 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
               else: surface.viewportTop
     result = editorSurfaceForDocument(
       d, GpuiMedium, mutableHere = true,
-      viewportTop = followedViewportTop(max(1, top), d.caretLine, rows),
+      viewportTop = followedViewportTop(max(1, top), d.caretLine, rows,
+                                        gEditorSettings().scrollMarginOf),
       viewportHeight = rows)
   else:
     result.caretLine = d.caretLine
@@ -6703,7 +6710,7 @@ proc stickyLinesOf(surface: EditorSurface):
   let file = gSourceService.fileLines[surface.path]
   let offset = editorTopInsetPx() - EditorPadTopPx
   for (line, top) in stickyScopeLines(file, surface.viewportTop, offset):
-    result.add (line, file[line - 1], top)
+    result.add (line, expandTabs(file[line - 1], ViewColumnPolicy), top)
 
 proc redrawReplayEditor(r: GpuiRenderer) =
   ## The replay editor drawn again from the source window as it now holds,
@@ -9966,7 +9973,8 @@ proc openProblemFile(r: GpuiRenderer; path: string; line, col: int): string =
     openArm.doc.moveCaretTo(max(1, line) - 1, max(1, col) - 1)
     openArm.viewportTop = followedViewportTop(openArm.viewportTop,
                                               caretLine(openArm.doc),
-                                              max(1, openArm.viewportRows))
+                                              max(1, openArm.viewportRows),
+                                              gEditorSettings().scrollMarginOf)
     redrawEditor()
     focusEditKeys()
     # `caretLine` is 1-based, `caretColumn` 0-based (`editing_core`).
@@ -10239,7 +10247,7 @@ proc lowLevelGoTo(r: GpuiRenderer; target: SourceLineRef) =
       return
     openArm.doc.moveCaretTo(target.line - 1, 0)
     openArm.viewportTop = followedViewportTop(openArm.viewportTop,
-      target.line, openArm.viewportRows)
+      target.line, openArm.viewportRows, gEditorSettings().scrollMarginOf)
     traceGesture("low-level: caret to " & $target.line)
     redrawEditor()
     drawLowLevelPane(r)
@@ -11637,8 +11645,11 @@ proc showViewedFile(r: GpuiRenderer; atLine = 1; topLine = 0) =
     for p in points:
       if p.path == gViewedFile and p.line == i + 1:
         mark = markFor(points, gViewedFile, i + 1)
-    surface.rows.add EditorRow(line: i + 1, text: lines[i], held: true,
-                               mark: mark)
+    # The line as drawn: tabs expanded to the editing core's tab stops, as
+    # every surface row is (`row_projection.RowProjection.policy`).
+    surface.rows.add EditorRow(line: i + 1,
+                               text: expandTabs(lines[i], ViewColumnPolicy),
+                               held: true, mark: mark)
   # PLAT-68: the surface the editor was drawn from is the one its caret,
   # selection and horizontal scroll are redrawn from.
   gEditorSurface = withDebugDocument(surface)
@@ -13066,7 +13077,7 @@ proc pressEditorAt(r: GpuiRenderer; c: GPaneClick; path: string;
   # A document opened before the window's base was known takes it now.
   if dp[].model != gRouter.base:
     dp[].switchModel(gRouter.base)
-  dp[].state.wordSeparators = gLayoutSettings.wordSeparators
+  gEditorSettings().applyTo(dp[].state)
   gEditorPointer.counter.intervalMs = gLayoutSettings.multiClickIntervalMs
   let button = case c.button
                of gbRight: pbRight
@@ -13262,15 +13273,7 @@ proc syncOverlayLayers() =
       discard gRouter.popLayer(gRouter.stack.layers[at].token)
   let palette = not gOmnibar.isNil and gOmnibar.isOpen
   # PLAT-70 Part C: the find widget's layer, owned by the editor it searches.
-  let findAt = block:
-    var at = -1
-    for i, l in gRouter.stack.layers:
-      if l.table == FindTable: at = i
-    at
-  if not gFind.open and findAt >= 0:
-    discard gRouter.popLayer(gRouter.stack.layers[findAt].token)
-  elif gFind.open and findAt < 0:
-    discard gRouter.pushLayer(FindTable, gFind.owner, "FIND")
+  discard gRouter.syncFindLayer(gFind)
   let menuOpen = not gMenu.isNil and gMenu.isOpen
   # A layout gesture in flight pushes its own layer (`Escape` ->
   # `layout.cancel-drag`), as the terminal's does.
@@ -13483,111 +13486,53 @@ proc findTyped(r: GpuiRenderer; text: string) =
   ## Characters typed into the widget's field (§3.3).
   let path = findDocPath()
   if not findDocReady(path): return
-  findRevealed(r, path, gFind.typeText(findDoc(path)[], text))
+  findRevealed(r, path, gFind.typeFind(findDoc(path)[], text).reveal)
 
 proc findFieldOperation(r: GpuiRenderer; operation: string) =
   ## The field's own editing operations (`input.*`), and its `Enter` /
-  ## `Escape` where a base resolves them as the field's.
+  ## `Escape` where a base resolves them as the field's — the shared
+  ## dispatch's (`find_dispatch.runFindField`).
   let path = findDocPath()
   if not findDocReady(path): return
-  template d: untyped = findDoc(path)[]
-  var reveal = FindReveal()
-  case operation
-  of "input.delete-backward": reveal = gFind.deleteBackward(d)
-  of "input.delete-forward": reveal = gFind.deleteForward(d)
-  of "input.move-left": gFind.moveFieldCursor(-1)
-  of "input.move-right": gFind.moveFieldCursor(1)
-  of "input.move-start": gFind.fieldHome()
-  of "input.move-end": gFind.fieldEnd()
-  of "input.paste":
-    let pasted = clipboardText().splitLines()
-    if pasted.len > 0 and pasted[0].len > 0:
-      reveal = gFind.typeText(d, pasted[0])
-  of "input.commit":
-    reveal = gFind.accept(d)
-    gFindBrowsing = isModal(gRouter.base)
-  of "input.cancel":
-    if gRouter.base == bkCua:
-      reveal = gFind.accept(d)
-    else:
-      discard gFind.cancel(d)
-      gFindBrowsing = false
-  else:
+  let o = gFind.runFindField(findDoc(path)[], operation, gRouter.base,
+                             (if operation == "input.paste": clipboardText()
+                              else: ""))
+  if not o.handled:
     traceGesture("`" & operation & "` is not available in the find field")
-  findRevealed(r, path, reveal)
+  applyBrowsing(gFindBrowsing, o.browsing)
+  findRevealed(r, path, o.reveal)
 
 proc runFindOperation(r: GpuiRenderer; operation: string; nowMs: int64) =
-  ## The find session's operations, onto the shared session — over the
-  ## replay editor's document, or the folder window's (OQ-F7).
+  ## The find session's operations, onto the shared session through the
+  ## shared dispatch (`find_dispatch.runFind`) — over the replay editor's
+  ## document, or the folder window's (OQ-F7). This window only scrolls,
+  ## focuses and draws what the outcome asks for.
   let path = findDocPath()
   if not findDocReady(path):
-    traceGesture("find: there is no document in the editor to search")
+    traceGesture("find: " & NoFindDocumentText)
     return
   template d: untyped = findDoc(path)[]
   let owner = if openArm.isNil: "editor:" & path else: "editor:" & openArm.path
   let top = if openArm.isNil: editorTopLine() else: openArm.viewportTop
-  var reveal = FindReveal()
-  case operation
-  of "find.open", "find.open-backward":
-    # §4.1: CUA seeds from the selection or the word at the caret; the
-    # other bases' prompts open empty.
-    gFindBrowsing = false
-    reveal = gFind.openFind(d, gRouter.base, owner,
-                            operation == "find.open-backward",
-                            (if gRouter.base == bkCua: fsSelectionOrWord
-                             else: fsNone),
-                            top, gEditorView.leftCol)
-  of "find.open-symbol-at-caret":
-    reveal = gFind.openSymbolAtCaret(d, gRouter.base, owner, top,
-                                     gEditorView.leftCol)
-  of "find.next", "find.previous":
-    if gFind.open:
-      reveal = gFind.step(d, operation == "find.next")
+  let o = gFind.runFind(d, operation,
+                        FindCall(base: gRouter.base, owner: owner, top: top,
+                                 leftCol: gEditorView.leftCol, nowMs: nowMs))
+  applyBrowsing(gFindBrowsing, o.browsing)
+  if o.message.len > 0: traceGesture("find: " & o.message)
+  if o.restoreOrigin:
+    if openArm.isNil:
+      scrollEditorTo(r, o.originTop)
+      followEditorView()
+      discard gEditorView.scrollBy(o.originLeft - gEditorView.leftCol)
+      gEditorFollow = d.caretFollowOf
     else:
-      let walked = walkClosed(d, gRouter.base, operation == "find.next")
-      reveal = walked.reveal
-      if walked.message.len > 0: traceGesture("find: " & walked.message)
-  of "find.close", "find.accept":
-    if gFind.open:
-      reveal = gFind.accept(d)
-      gFindBrowsing = isModal(gRouter.base)
-  of "find.cancel":
-    gFindBrowsing = false
-    if gFind.open:
-      let (originTop, originLeft) = gFind.cancel(d)
-      if openArm.isNil:
-        scrollEditorTo(r, originTop)
-        followEditorView()
-        discard gEditorView.scrollBy(originLeft - gEditorView.leftCol)
-        gEditorFollow = d.caretFollowOf
-      else:
-        openArm.viewportTop = originTop
-        discard gEditorView.scrollBy(originLeft - gEditorView.leftCol)
-  of "find.toggle-case":
-    if gFind.open: reveal = gFind.toggleCase(d)
-  of "find.toggle-whole-word":
-    if gFind.open: reveal = gFind.toggleWholeWord(d)
-  of "find.toggle-regex":
-    if gFind.open: reveal = gFind.toggleRegex(d)
-  of "find.toggle-in-selection":
-    if gFind.open:
-      let scopedBefore = gFind.hasScope
-      reveal = gFind.toggleInSelection(d)
-      if not scopedBefore and not gFind.hasScope:
-        traceGesture("find: " & NoSelectionScopeText)
-  of "find.yank-word":
-    if gFind.open: reveal = gFind.yankWord(d)
-  of "find.next-selection-match", "find.previous-selection-match":
-    let ran = nextSelectionMatch(d, operation == "find.previous-selection-match",
-                                 nowMs)
-    reveal = ran.reveal
-    if ran.message.len > 0: traceGesture("find: " & ran.message)
-  else: discard
+      openArm.viewportTop = o.originTop
+      discard gEditorView.scrollBy(o.originLeft - gEditorView.leftCol)
   # The editor holds the focus while the widget is open: its field is the
   # focused element's (the scope path's `find-query`).
-  if gFind.open and not editorFocused():
+  if o.open and not editorFocused():
     focusWindowPane(r, $paneEditor)
-  findRevealed(r, path, reveal)
+  findRevealed(r, path, o.reveal)
 
 proc calltraceKey(r: GpuiRenderer; operation: string): bool =
   ## The call trace's routed list operations, using the ViewModel's row
@@ -15660,7 +15605,7 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
           # HSF-E11: an Edit window's caret is its arm's.
           openArm.doc.moveCaretTo(at(2) - 1, 0)
           openArm.viewportTop = followedViewportTop(openArm.viewportTop,
-            at(2), openArm.viewportRows)
+            at(2), openArm.viewportRows, gEditorSettings().scrollMarginOf)
           redrawEditor()
           drawLowLevelPane(r)
           return ""

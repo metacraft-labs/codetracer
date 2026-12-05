@@ -78,3 +78,17 @@ suite "recordTestFailureSentence":
   test "a recorder that could not be started says so":
     check recordTestFailureSentence(-1, "", "", "", "spawn ct ENOENT") ==
       RecordTestErrorStem & "could not be started: spawn ct ENOENT"
+
+suite "Bug #1: non-zero MCR exit with valid trace.ct is preserved":
+  test "shouldPreserveNonZeroMcrTrace preserves non-empty trace.ct on failing test exit":
+    check shouldPreserveNonZeroMcrTrace(exitCode = 1, traceExists = true, traceSize = 4096)
+    check shouldPreserveNonZeroMcrTrace(exitCode = 134, traceExists = true, traceSize = 128)
+    check not shouldPreserveNonZeroMcrTrace(exitCode = 0, traceExists = true, traceSize = 4096)
+    check not shouldPreserveNonZeroMcrTrace(exitCode = 1, traceExists = false, traceSize = 0)
+    check not shouldPreserveNonZeroMcrTrace(exitCode = 1, traceExists = true, traceSize = 0)
+
+  test "shouldAcceptRecordedTrace accepts imported recordingId even when target exited non-zero":
+    check shouldAcceptRecordedTrace(0, "01a23e5b-0d31-7a9d-a598-148edb298c55")
+    check shouldAcceptRecordedTrace(1, "01a23e5b-0d31-7a9d-a598-148edb298c55")
+    check not shouldAcceptRecordedTrace(1, "")
+    check not shouldAcceptRecordedTrace(1, "   ")

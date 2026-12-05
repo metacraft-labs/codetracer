@@ -785,6 +785,9 @@ type
       ## PLAT-70 Part B: the HOST's write of a table's column widths
       ## (`host/table_column_widths`, the one document every front-end reads),
       ## "" on success. Nil in a host that keeps no state.
+    saveEventLogLayout*: proc(): string {.closure.}
+      ## Issue #854: the HOST's write of the event log column layout (order +
+      ## hidden), "" on success. Nil in a host that keeps no state.
     autoHide*: AutoHideHover
       ## PLAT-49 part B (finding 9): the pointer's timing over the auto-hide
       ## labels — the desktop's hover preview and leave dismissal
@@ -1581,6 +1584,8 @@ proc runColumnVerb*(rt: TuiRuntime; verb, arg: string): string =
        else: (if not c.isVisible(col): "hidden; show it first"
               else: "already at that end"))
   rt.app.eventLog.columns = c
+  if not rt.saveEventLogLayout.isNil:
+    discard rt.saveEventLogLayout()
   describeColumns(c)
 
 proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
@@ -1621,7 +1626,7 @@ proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
   of lsMultiClickInterval:
     rt.multiClickIntervalMs = parseInt(value)
   of lsWordSeparators:
-    rt.app.wordSeparators = value
+    rt.app.editorSettings.wordSeparators = value
   of lsModernUnicode, lsGlyphs, lsAmbiguousWidth, lsColors,
      lsTerminalProbe, lsReduceMotion, lsPointerShapes, lsScreenReader,
      lsTerminalHints:
@@ -3079,7 +3084,11 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
     # it already is; after that only a caret move does (§4.5).
     if buf.hview.viewportCols == 0 and cols > 0:
       buf.follow.armed = false
-    discard buf.doc.followView(buf.hview, buf.follow, cols)
+    # #879: for the source pane, extend the scroll range to cover inline
+    # annotations — they sit after the source text in content space and the
+    # bar must reach them.
+    let annotMinCols = if editShown: 0 else: model.source.maxAnnotationContentCols
+    discard buf.doc.followView(buf.hview, buf.follow, cols, annotMinCols)
   let markers = not rt.app.overflowMarkersOff
   # PLAT-70 Part C (Find-And-Incremental-Search.md §3.3 step 4): the find
   # session's highlights on the lines this frame draws, from the shared
@@ -4394,7 +4403,7 @@ proc openWorkingFileAt*(rt: TuiRuntime; path: string; line, col: int): string =
   let buf = rt.app.editSession.activeBuffer()
   if not buf.isNil:
     buf.moveCaretTo(max(1, line) - 1, max(1, col) - 1)
-    buf.followCaret(rows)
+    buf.followCaret(rows, rt.app.editorSettings.scrollMarginOf)
   rt.app.fileTree.openPath = rel
   discard rt.focus.focusPaneKind(paneEditor)
   ""
@@ -5670,7 +5679,7 @@ proc routeTextDrag(rt: TuiRuntime; event: MouseEvent;
     let col = clamp(event.col, area.col, area.col + area.width - 1)
     let at = rt.editorPressAt(area, row, col).press
     if at.line >= 1:
-      buf.doc.state.wordSeparators = rt.app.wordSeparators
+      rt.app.editorSettings.applyTo(buf.doc.state)
       let hit = at.pointerHitOf(buf, event)
       discard rt.app.editorPointer.dragEditor(buf.doc, hit, rt.pointerClockMs)
       rt.syncCaretFrom(buf)
@@ -5845,7 +5854,7 @@ proc routeEditorClick(rt: TuiRuntime; under: CellArea; event: MouseEvent;
       outcome.repaint = true
       return true
     return rt.runEditorEffect(action, press, target, event, outcome)
-  buf.doc.state.wordSeparators = rt.app.wordSeparators
+  rt.app.editorSettings.applyTo(buf.doc.state)
   rt.app.editorPointer.counter.intervalMs = rt.multiClickIntervalMs
   let action = rt.app.editorPointer.pressEditor(buf.doc, PointerPress(
     timeMs: rt.pointerClockMs, button: button,
@@ -9152,7 +9161,7 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     # off-screen.
     buf.viewportTop = pagedViewportTop(buf.viewportTop, caretBefore[0],
                                        buf.caretLine, paneRows, buf.lineCount)
-  buf.followCaret(paneRows)
+  buf.followCaret(paneRows, rt.app.editorSettings.scrollMarginOf)
   if rt.app.modes.product == pmDebug:
     rt.syncCaretFrom(buf)
     # M73 (#840): and the window the Debug pane DRAWS follows the caret too.

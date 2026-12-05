@@ -173,7 +173,7 @@ suite "the session (§3)":
     let kept = d.selected
     discard f.accept(d)
     ck not f.open
-    ck f == FindVM()
+    ck f.isClosedSession
     ck d.selected == kept
     ck d.state.search.pattern == "return"
     discard f.openFind(d, bkCua, "e", false, fsNone, 1, 0)

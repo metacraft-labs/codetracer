@@ -42,6 +42,7 @@ import
 # renderer (Shared-DOM-Front-Ends D7.4 (b)), rendered here under `WebRenderer`
 # and headlessly under `MockRenderer`. See isonim_flow_inline_view.nim.
 from isonim/web/web_renderer import WebRenderer
+from ../view_vocabulary/editor_replay_classes import flowInlineAnchorClass
 from ../viewmodel/views/isonim_flow_inline_view import
   FlowStyle, FlowInput, FlowValueSide, fvsBefore, fvsAfter,
   planFlowValueChip, FlowChipHandlers, renderFlowVariableChip,
@@ -57,6 +58,8 @@ from ../viewmodel/views/isonim_flow_inline_view import
   fvmaScratchpadAll, flowValueMenu
 
 from trace import getConfiguration
+from ../viewmodel/viewmodels/nim_display import
+  isGeneratedCPath, isNimCompilerTemp, demangleNimVarName, isNimVarDeclAt
 
 # ---------------------------------------------------------------------------
 # The session's `FlowVM` holds the flow window (`layoutWindows`), loaded per
@@ -74,6 +77,7 @@ import ./presented_value
 # left here is view-zone lifecycle, noUiSlider, Karax and Monaco decorations.
 # This file now CALLS that module rather than carrying a second copy, which is
 # what keeps the desktop and any other surface from drifting apart.
+from ../viewmodel/viewmodels/flow_vm import sanitizeInlineFlowText
 from ../viewmodel/viewmodels/flow_layout import
   FlowValueMode, fvmBefore, fvmAfter, fvmBeforeAndAfter, resolveFlowValueMode,
   FlowExpressionColumn, findExpressionColumn, fallbackExpressionColumn,
@@ -296,7 +300,29 @@ proc adjustEditorWidth*(self: EditorViewComponent) =
   options.scrollBeyondLastColumn = floor(scrollBeyondLastColumn.float / charWidth)
   self.monacoEditor.updateOptions(options)
 
-proc getFlowValueMode(self: FlowComponent, beforeValue, afterValue: FlowValueText): ValueMode =
+proc isNimFlow(self: FlowComponent): bool =
+  not self.isNil and not self.data.isNil and not self.data.trace.isNil and
+    self.data.trace.lang == LangNim and
+    (self.tab.isNil or not isGeneratedCPath($self.tab.path))
+
+proc flowSourceLinesForDeclCheck(self: FlowComponent; line1Based: int): seq[string] =
+  if not self.tab.isNil and self.tab.sourceLines.len >= line1Based:
+    result = newSeqOfCap[string](self.tab.sourceLines.len)
+    for l in self.tab.sourceLines:
+      result.add $l
+    return
+  try:
+    let model = self.editorUI.monacoEditor.getModel()
+    let lineCount = model.getLineCount()
+    if line1Based >= 1 and line1Based <= lineCount:
+      result = newSeqOfCap[string](line1Based)
+      for ln in 1 .. line1Based:
+        result.add $cast[cstring](model.getLineContent(ln))
+  except:
+    discard
+
+proc getFlowValueMode(self: FlowComponent, beforeValue, afterValue: FlowValueText,
+                      suppressBefore = false): ValueMode =
   ## Which of the step's two values this label shows.
   ##
   ## The decision itself lives in `viewmodel/viewmodels/flow_layout`; what
@@ -306,7 +332,8 @@ proc getFlowValueMode(self: FlowComponent, beforeValue, afterValue: FlowValueTex
   case resolveFlowValueMode(
       hasBefore = not beforeValue.isNil,
       hasAfter = not afterValue.isNil,
-      valuesEqual = beforeValue.value == afterValue.value)
+      valuesEqual = beforeValue.value == afterValue.value,
+      suppressBefore = suppressBefore)
   of fvmBefore: BeforeValueMode
   of fvmAfter: AfterValueMode
   of fvmBeforeAndAfter: BeforeAndAfterValueMode
@@ -1670,9 +1697,15 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
     else:
       ("", "", "")
 
+  let fullText = $event.text
+  let inlineText = sanitizeInlineFlowText(fullText)
+  if kind in {EventLogKind.Write, EventLogKind.WriteStderr} and
+      inlineText.strip().len == 0:
+    return nil
+
   let chip = FlowEventChip(
     name: name, nameClassSuffix: nameClassSuffix, valueClass: valueClass,
-    text: $event.text, truncated: event.text.len() > FLOW_VALUE_LIMIT)
+    text: inlineText, truncated: inlineText.len() > FLOW_VALUE_LIMIT)
 
   # An event chip carries recorded output, which is a string and has no type
   # to visualise — so "view more" opens the full text in a popup rather than
@@ -1680,7 +1713,6 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
   # (`max-width: none` let a long value draw over the source lines beneath
   # it); the chip is clipped unconditionally by `.flow-parallel-value-box`.
   let eventAnchorId = cstring(flowEventBoxId(flowMode, stepCount, i))
-  let fullText = $event.text
   proc jump(input: FlowInput) =
     self.jumpToLocalStep(stepCount)
   proc viewMore(input: FlowInput) =
@@ -1711,7 +1743,16 @@ proc flowSimpleValue*(
     ($self.data.config.flow.realFlowUI)
       .substr(4, ($self.data.config.flow.realFlowUI).len - 1)
       .toLowerAscii()
-  let flowValueMode = self.getFlowValueMode(beforeValue, afterValue)
+  let nimFlow = self.isNimFlow()
+  let displayName = if nimFlow: demangleNimVarName($name) else: $name
+  let suppressBefore =
+    if nimFlow and stepCount >= 0 and stepCount < self.flow.steps.len:
+      let stepLine = self.flow.steps[stepCount].line
+      let srcLines = self.flowSourceLinesForDeclCheck(stepLine)
+      isNimVarDeclAt(srcLines, stepLine, displayName)
+    else:
+      false
+  let flowValueMode = self.getFlowValueMode(beforeValue, afterValue, suppressBefore = suppressBefore)
 
   proc openTypedValuePopup(anchorId: cstring, value: FlowValueText, after = false) =
     ## Open the full value in a popup drawn by the TYPED value renderer
@@ -1777,9 +1818,10 @@ proc flowSimpleValue*(
   # The eye button's popup anchors on the box that shows `popupValue`
   # (`displayTooltip` looks it up by that one-token id): the chip's single box,
   # or a dual chip's "after" box.
-  let boxes = planFlowValueChip(flowMode, layoutMode, i, stepCount, $name,
+  let boxes = planFlowValueChip(flowMode, layoutMode, i, stepCount, displayName,
     beforeValue.text, afterValue.text,
-    capOf(beforeValue), capOf(afterValue))
+    capOf(beforeValue), capOf(afterValue),
+    beforeValue.tooltip, afterValue.tooltip)
   let popupAnchorId = cstring(boxes[^1].id)
 
   proc onViewMore(input: FlowInput) =
@@ -1802,7 +1844,7 @@ proc flowSimpleValue*(
     input.stop = true
     if input.button == 0:
       if input.ctrl:
-        self.api.openValueInScratchpad(ValueWithExpression(expression: name, value: typedValue(valueOf(side))))
+        self.api.openValueInScratchpad(ValueWithExpression(expression: cstring(displayName), value: typedValue(valueOf(side))))
         data.redraw()
       else:
         self.jumpToLocalStep(stepCount)
@@ -1815,12 +1857,12 @@ proc flowSimpleValue*(
     # DOM entrypoint (`renderModalValueDom`).
     let id = cstring(boxId)
     if not self.modalValueComponent.hasKey(id):
-      self.ensureValueComponent(id, name, valueOf(side))
+      self.ensureValueComponent(id, cstring(displayName), valueOf(side))
       self.openTooltip(id)
     else:
       self.displayTooltip(id, self.renderModalValueDom(id))
 
-  result = web(renderFlowVariableChip[WR, WE](flowRenderer, flowMode, $name,
+  result = web(renderFlowVariableChip[WR, WE](flowRenderer, flowMode, displayName,
     boxes, self.flow.steps[stepCount].iteration, showName, viewMore,
     flowStyleOf(style),
     FlowChipHandlers(
@@ -1847,23 +1889,20 @@ proc flowSimpleValue*(
       if key == nameKey:
         match = some(summary)
         break
-    if match.isSome:
+    if match.isSome and shouldRenderInlineFlowOriginBadge(match.get):
       let summary = match.get
       let originVM = originChainVM()
       let prefs =
         if originVM.isNil: defaultOriginPreferences()
         else: originVM.preferences.val
-      let badge = renderBadgeDom(
+      discard renderBadgeDom(
         parent = result,
         summary = summary,
         prefs = prefs,
         atSidePanel = false,
         iconOnly = true,
         onClick = proc(token: string) =
-          if summary.isPlaceholder and token.len > 0:
-            enqueueOriginPlaceholderToken(token)
-            flushPlaceholdersNow()
-          elif not originVM.isNil:
+          if not originVM.isNil:
             let chainValue =
               if afterValue.isNil: beforeValue else: afterValue
             self.api.emit(
@@ -1871,8 +1910,6 @@ proc flowSimpleValue*(
               ValueWithExpression(expression: name,
                                   value: typedValue(chainValue)))
       )
-      if summary.isPlaceholder:
-        observePlaceholderBadge(badge)
 
 proc clearInline(self: FlowComponent) =
   for _, line in self.flowLines:
@@ -1889,26 +1926,41 @@ proc clearInline(self: FlowComponent) =
       self.editorUI.monacoEditor.removeContentWidget(line.contentWidget.toJs)
       line.contentWidget = nil
 
-proc clearParallel(self: FlowComponent) =
-  var tab = self.data.services.editor.open[self.editorUI.path]
+proc flowMonacoEditor(self: FlowComponent): MonacoEditor =
+  ## Prefer the editor component's own Monaco/SharedEditor instance directly
+  ## instead of looking up `services.editor.open[path]`, which can be absent or
+  ## point at a replacement tab after a `Ctrl+R` re-record.
+  if not self.editorUI.isNil and not self.editorUI.monacoEditor.isNil:
+    return self.editorUI.monacoEditor
+  if not self.data.isNil and not self.data.services.isNil and
+      not self.data.services.editor.isNil and not self.editorUI.isNil and
+      self.data.services.editor.open.hasKey(self.editorUI.path):
+    let tab = self.data.services.editor.open[self.editorUI.path]
+    if not tab.isNil:
+      return tab.monacoEditor
+  nil
 
-  if not tab.monacoEditor.isNil:
+proc clearParallel(self: FlowComponent) =
+  let monaco = self.flowMonacoEditor()
+
+  if not monaco.isNil:
     for _, viewZone in self.loopViewZones:
-      removeMonacoViewZone(tab.monacoEditor, viewZone)
+      removeMonacoViewZone(monaco, viewZone)
     # clear flow line content widgets
     for _, flowLine in self.flowLines:
       if not flowLine.contentWidget.isNil:
-        tab.monacoEditor.removeContentWidget(flowLine.contentWidget.toJs)
+        monaco.removeContentWidget(flowLine.contentWidget.toJs)
         flowLine.contentWidget = nil
   self.flowDom = JsAssoc[int, Node]{}
   self.lineWidgets = JsAssoc[int, JsObject]{}
   self.flowLoops = JsAssoc[int, FlowLoop]{}
 
 proc clearWidgets(self: FlowComponent) =
-  var tab = self.data.services.editor.open[self.editorUI.path]
+  let monaco = self.flowMonacoEditor()
 
   if not self.statusWidget.isNil:
-    tab.monacoEditor.removeContentWidget(self.statusWidget)
+    if not monaco.isNil:
+      monaco.removeContentWidget(self.statusWidget)
     self.statusWidget = nil
 
 proc clearMultiline(self: FlowComponent) =
@@ -1975,11 +2027,27 @@ proc resetFlow*(self: FlowComponent) =
     cdebug "flow: OBSERVER STOPPED"
 
 method clear*(self: FlowComponent) =
+  ## Tear down this flow component completely, including any pending deferred
+  ## render timer and any older component chained on `handoffFlow`, so a
+  ## `Ctrl+R` re-record never leaves phantom content widgets or view zones
+  ## pinned in the editor.
+  self.superseded = true
+  if self.pendingRenderTimerId != -1:
+    windowClearTimeout(self.pendingRenderTimerId)
+    self.pendingRenderTimerId = -1
+  var prev = self.handoffFlow
+  self.handoffFlow = nil
+  while not prev.isNil:
+    let next = prev.handoffFlow
+    prev.handoffFlow = nil
+    prev.clear()
+    prev = next
   for tip in self.tippyElement:
     tip.destroy()
   self.tippyElement = nil
-  if not self.flow.isNil:
-    self.resetFlow()
+  self.resetFlow()
+  self.key = cstring""
+  self.flow = nil
 
 var lastFlowWidgetScope = 0
   ## The last `FlowComponent.widgetScope` handed out (`widgetIdScope`).
@@ -2037,8 +2105,12 @@ proc addContentWidget*(
   }
 
   if isStatusWidget:
+    if not self.statusWidget.isNil:
+      editor.removeContentWidget(self.statusWidget)
     self.statusWidget = widget
   else:
+    if self.flowLines.hasKey(line) and not self.flowLines[line].contentWidget.isNil:
+      editor.removeContentWidget(self.flowLines[line].contentWidget.toJs)
     self.flowLines[line].contentWidget = cast[Node](widget)
 
   editor.addContentWidget(widget)
@@ -2205,9 +2277,14 @@ proc flowComplexStep(self: FlowComponent, step: FlowLayoutStep): Node =
     (StyleAttr.backgroundSize, cstring($(self.fontSize + 2) & "px"))
   )
   for i, event in step.events:
-    result.appendChild(flowEventValue(self, event, step.stepCount, style, i))
+    let evNode = flowEventValue(self, event, step.stepCount, style, i)
+    if not evNode.isNil:
+      result.appendChild(evNode)
 
+  let nimFlow = self.isNimFlow()
   for i, expression in step.exprOrder:
+    if nimFlow and isNimCompilerTemp($expression):
+      continue
     let beforeValue = step.beforeOf(expression)
     let afterValue = step.afterOf(expression)
     if beforeValue.isNil and afterValue.isNil:
@@ -2275,7 +2352,8 @@ proc calculateVariablePosition(self: FlowComponent, position: int, expression: c
   ## `findExpressionColumn` (`flow_layout`) is the standalone-occurrence search
   ## that used to be `findFlowExpressionPosition` here.
   let text = self.flowLineSourceText(position)
-  var variablePosition = findExpressionColumn(text, $expression)
+  let lookupName = if self.isNimFlow(): demangleNimVarName($expression) else: $expression
+  var variablePosition = findExpressionColumn(text, lookupName)
 
   if variablePosition < 0:
     variablePosition = self.fallbackFlowExpressionPosition(position)
@@ -2403,7 +2481,7 @@ proc insertInlineDecorations(self: FlowComponent, step: FlowLayoutStep) =
           DeltaDecoration(
             `range`: decorationRange,
             options: js{
-              afterContentClassName: cstring(&"flow-inline-decoration {expression}")
+              afterContentClassName: cstring(flowInlineAnchorClass($expression))
             }
           )
         ]
@@ -3789,16 +3867,23 @@ proc prepareFlowLineVariables(self: FlowComponent, step: FlowLayoutStep) =
   if toSeq(flowLine.sortedVariables.keys()).len != 0:
     return
 
+  let nimFlow = self.isNimFlow()
   if toSeq(flowLine.variablesPositions.keys()).len == 0:
     for expression in step.exprOrder:
+      if nimFlow and isNimCompilerTemp($expression):
+        continue
       if step.hasBefore(expression) or step.hasAfter(expression):
         discard calculateVariablePosition(self, step.line, expression)
 
     for expression, value in step.befores:
+      if nimFlow and isNimCompilerTemp($expression):
+        continue
       if not flowLine.variablesPositions.hasKey(expression):
         discard calculateVariablePosition(self, step.line, expression)
 
     for expression, value in step.afters:
+      if nimFlow and isNimCompilerTemp($expression):
+        continue
       if not flowLine.variablesPositions.hasKey(expression):
         discard calculateVariablePosition(self, step.line, expression)
 
@@ -4013,6 +4098,8 @@ proc recalculateAndRedrawFlow*(self: FlowComponent) =
     return
   if not self.flow.isNil:
     self.reloadGate.reset()
+    self.recalculateMaxFlowLineWidth()
+    self.recalculateFlowViewWidth()
     self.createFlowLines()
     self.calculateLineHeight()
     self.renderFlowLines()
@@ -4049,27 +4136,10 @@ proc adoptWindows*(self: FlowComponent, windows: seq[FlowLayoutWindow]): bool =
         # should be always path:name
         cstring(source.highLevelPath & ":" & source.functionName)
 
-    # Accept the update if EITHER:
-    #
-    #   * the editor name matches the update's resolved location
-    #     (the historic equality check), OR
-    #   * the FlowComponent was created for a location whose
-    #     ``highLevelPath`` matches the editor name (i.e. this is the
-    #     response for a request the editor itself originated).
-    #
-    # The second branch is required for Noir traces (and any backend
-    # that rewrites ``location.high_level_path`` via
-    # ``find_function_location``) where a call into ``iterate_asteroids``
-    # in ``shield.nr`` is resolved by the backend to the enclosing
-    # function in ``main.nr``.  Without this relaxation the
-    # ``ct/updated-flow`` event for a shield.nr load is dropped here
-    # and ``.flow-multiline-value-container`` never renders.
-    # See /tmp/isonim-migration.txt §1.64 (noir-space-ship §5.8).
-    let locationMatchesRequest =
-      not self.location.toJs.isNil and
-      $self.location.highLevelPath == $self.editorUI.name
-    if self.editorUI.name != updateLocationName and
-        not locationMatchesRequest:
+    # Reject updates whose resolved location does not match this editor so a
+    # second open editor tab never adopts flow data belonging to another file
+    # and overlays foreign inline values across tabs.
+    if self.editorUI.name != updateLocationName:
       cdebug "flow: editor name not equal to update location name: stopping"
       return false
 
@@ -4078,6 +4148,10 @@ proc adoptWindows*(self: FlowComponent, windows: seq[FlowLayoutWindow]): bool =
       cerror "flow: editorView index out of bounds: " & $ord(editorView) & " views: " & $windows.len
       return false
 
+    # The window's state, kept on the component: `FlowFinished` once the
+    # engine finished computing the window it adopts.
+    self.status = FlowUpdateState(
+      kind: if source.finished: FlowFinished else: FlowLoading)
     if cstring(source.key) != self.key or self.flow.isNil:
       # Full rebuild required when:
       #   * the location key changed (different file/function/loop structure), OR
@@ -4592,7 +4666,11 @@ proc redrawFlow*(self: FlowComponent) =
   if not self.flowIsLive:
     return
 
-  self.clear()
+  for tip in self.tippyElement:
+    tip.destroy()
+  self.tippyElement = nil
+  if not self.flow.isNil:
+    self.resetFlow()
   self.recalculateAndRedrawFlow()
 
   for _, zone in self.flowLoops:

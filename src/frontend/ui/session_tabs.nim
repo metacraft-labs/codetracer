@@ -17,7 +17,11 @@ import
   std/strformat,
   session_switch,
   ../types,
+  ../event_helpers,
+  ../viewmodel/viewmodels/nim_tracing_vm,
   ../viewmodel/views/isonim_session_tabs_view
+
+export cleanPathBaseName
 
 when defined(js):
   import isonim/web/web_renderer
@@ -29,9 +33,10 @@ when defined(js):
   import kdom except Location
   import ../context_menu_item
   from ../viewmodel/views/context_menu_bridge import showContextMenu
+  from ../platform_host import ctPlatform, can, capMultiWindow
+  import ../viewmodel/input/dom_pointer
+  from ../viewmodel/keymap/scope_path import TopBarScope
   when not defined(ctWeb):
-    import ../viewmodel/input/dom_pointer
-    from ../viewmodel/keymap/scope_path import TopBarScope
     import ./agent_harbor_sessions
 
   proc requestSessionTabsRender*(data: Data)
@@ -42,6 +47,8 @@ when defined(js):
     importcpp: "#.classList.add(#)".}
   proc hasClass(el: isonim_dom.Element; className: cstring): bool {.
     importcpp: "#.classList.contains(#)".}
+  proc setClass(el: isonim_dom.Element; className: cstring; on: bool) {.
+    importcpp: "#.classList.toggle(#, #)".}
   proc clientWidth(el: isonim_dom.Element): int {.importcpp: "#.clientWidth".}
   type DomRect = object
     left, bottom: int
@@ -74,7 +81,7 @@ when defined(js):
 # ---------------------------------------------------------------------------
 
 proc sessionLabel(session: ReplaySession, index: int): cstring =
-  ## Derive a human-readable label for a session tab.
+  ## Derive a human-readable label for a session tab or primary recording.
   ## Edit sessions use the workspace directory; replay sessions use the trace
   ## program; blank welcome sessions fall back to a generic tab label.
   if session.startOptions.edit and session.startOptions.folder.len > 0:
@@ -83,14 +90,160 @@ proc sessionLabel(session: ReplaySession, index: int): cstring =
     return baseName(session.trace.program)
   cstring(fmt"Trace {index + 1}")
 
-proc sessionTabRecords(data: Data): seq[SessionTabRecord] =
-  for i in 0 ..< data.sessions.len:
-    result.add(SessionTabRecord(label: $sessionLabel(data.sessions[i], i)))
+proc primaryRecordingLabel(session: ReplaySession, index: int): string =
+  ## Label for sub-tab 1 (the workspace's primary trace/editor session):
+  ## uses the recorded program name when a trace is loaded, else "Editor" for
+  ## an edit-only workspace, else falls back to `sessionLabel`.
+  if not session.isNil and not session.subTabLabel.isNil and
+     session.subTabLabel.len > 0:
+    return $session.subTabLabel
+  if not session.isNil and not session.trace.isNil and
+     not session.trace.program.isNil and session.trace.program.len > 0:
+    return $baseName(session.trace.program)
+  if not session.isNil and session.startOptions.edit:
+    return "Editor"
+  $sessionLabel(session, index)
 
-proc sessionTabCallbacks(data: Data): SessionTabsCallbacks =
+proc workspaceFolderLabelOf(data: Data; session: ReplaySession;
+                            hasSubTabs: bool; index: int): string =
+  ## Workspace tab title: always prefers the workspace folder basename
+  ## (`failing-test`) when the session has a workspace folder or carries
+  ## same-workspace trace sub-tabs, rather than the first recording's name.
+  let startFolder =
+    if session.isNil or session.startOptions.folder.isNil: ""
+    else: $session.startOptions.folder
+  let wsFolder =
+    if data.isNil or data.workspaceFolder.isNil: ""
+    else: $data.workspaceFolder
+  let workdir =
+    if session.isNil or session.trace.isNil or session.trace.workdir.isNil: ""
+    else: $session.trace.workdir
+  let program =
+    if session.isNil or session.trace.isNil or session.trace.program.isNil: ""
+    else: $session.trace.program
+  workspaceTabTitle(startFolder, wsFolder, workdir, program, hasSubTabs, index)
+
+const CaptionBarNoTraceClass* = "menu-shell--no-trace"
+  ## On `#menu` while the active tab is an empty one (D-34): the debugger
+  ## controls have nothing to drive there, so the stylesheet hides them.
+
+proc activeSessionIsEmpty(data: Data): bool =
+  ## A blank welcome tab: no trace loaded, and not an edit workspace — that
+  ## one fills the same host with its own edit commands.
+  if data.activeSessionIndex < 0 or data.activeSessionIndex >= data.sessions.len:
+    return false
+  let session = data.sessions[data.activeSessionIndex]
+  session.trace.isNil and not session.startOptions.edit
+
+proc subTabStateOf(session: ReplaySession): SessionSubTabState =
+  if session.isNil:
+    return sstReady
+  case $session.subTabState
+  of "loading": sstLoading
+  of "failed": sstFailed
+  else: sstReady
+
+proc subTabLabelOf(session: ReplaySession; fallbackIndex: int): string =
+  if not session.isNil and not session.subTabLabel.isNil and
+     session.subTabLabel.len > 0:
+    return $session.subTabLabel
+  $sessionLabel(session, fallbackIndex)
+
+proc buildWorkspaceTabModel(data: Data):
+    tuple[records: seq[SessionTabRecord]; activeTabIndex: int] =
+  ## Group `data.sessions` by top-level workspace root (`parentSessionId < 0`).
+  ## Any child trace session (`parentSessionId == int(root.id)`) becomes a
+  ## numbered sub-tab (`2`, `3`, …) inside its workspace tab beside sub-tab `1`
+  ## (the workspace root itself).
+  result.records = @[]
+  result.activeTabIndex = 0
+  if data.isNil:
+    return
+
+  for i, session in data.sessions:
+    if session.isNil or session.parentSessionId >= 0:
+      continue
+    let tabIdx = result.records.len
+    var children: seq[int] = @[]
+    for j, cand in data.sessions:
+      if not cand.isNil and cand.parentSessionId == int(session.id):
+        children.add(j)
+
+    let hasChildren = children.len > 0
+    let workspaceLabel = workspaceFolderLabelOf(data, session, hasChildren, i)
+    let primaryLabel = primaryRecordingLabel(session, i)
+
+    var isTabActive = (i == data.activeSessionIndex)
+    var subTabs: seq[SessionSubTabRecord] = @[]
+    if hasChildren:
+      subTabs.add(SessionSubTabRecord(
+        id: $int(session.id),
+        sessionIndex: i,
+        number: 1,
+        label: primaryLabel,
+        tooltip: primaryLabel,
+        kind: "main",
+        state: sstReady,
+        active: i == data.activeSessionIndex))
+      for k, childIdx in children:
+        let child = data.sessions[childIdx]
+        let childActive = (childIdx == data.activeSessionIndex)
+        if childActive:
+          isTabActive = true
+        let childState = subTabStateOf(child)
+        let childLabel = subTabLabelOf(child, childIdx)
+        let childErr = if child.subTabError.isNil: "" else: $child.subTabError
+        let childKind =
+          if child.subTabKind.isNil or child.subTabKind.len == 0: "trace"
+          else: $child.subTabKind
+        subTabs.add(SessionSubTabRecord(
+          id: $int(child.id),
+          sessionIndex: childIdx,
+          number: k + 2,
+          label: childLabel,
+          tooltip: nimTraceSubTabTooltip(childLabel, $childState, childErr),
+          kind: childKind,
+          state: childState,
+          active: childActive))
+
+    if isTabActive:
+      result.activeTabIndex = tabIdx
+    result.records.add(SessionTabRecord(
+      label: workspaceLabel,
+      sessionIndex: i,
+      subTabs: subTabs))
+
+proc sessionTabRecords(data: Data): seq[SessionTabRecord] =
+  buildWorkspaceTabModel(data).records
+
+proc sessionIndexForTab(records: seq[SessionTabRecord]; tabIndex: int): int =
+  if tabIndex < 0 or tabIndex >= records.len:
+    return -1
+  let rec = records[tabIndex]
+  for sub in rec.subTabs:
+    if sub.active and sub.state == sstReady:
+      return sub.sessionIndex
+  if rec.sessionIndex >= 0:
+    return rec.sessionIndex
+  tabIndex
+
+proc sessionTabCallbacks(data: Data;
+                         records: seq[SessionTabRecord]): SessionTabsCallbacks =
   SessionTabsCallbacks(
-    onSelect: proc(index: int) = switchSession(data, index),
-    onClose: proc(index: int) = closeSession(data, index),
+    onSelect: proc(index: int) =
+      let sessionIdx = sessionIndexForTab(records, index)
+      if sessionIdx >= 0:
+        switchSession(data, sessionIdx),
+    onClose: proc(index: int) =
+      let sessionIdx = sessionIndexForTab(records, index)
+      if sessionIdx >= 0:
+        # Close the workspace root (which closes its child sub-tabs too).
+        let rootIdx =
+          if index >= 0 and index < records.len and records[index].sessionIndex >= 0:
+            records[index].sessionIndex
+          else:
+            sessionIdx
+        closeSession(data, rootIdx),
     onAdd: proc() = createNewSession(data),
     onToggleOverflow: proc() =
       when defined(js):
@@ -100,30 +253,52 @@ proc sessionTabCallbacks(data: Data): SessionTabsCallbacks =
         if not isonim_dom.isNodeNil(isonim_dom.Node(bar)):
           bar.toggleClass(cstring"overflow-open")
       else:
-        discard)
+        discard,
+    onSelectSubTab: proc(tabIndex: int; subTab: SessionSubTabRecord) =
+      if subTab.state == sstReady and subTab.sessionIndex >= 0 and
+         subTab.sessionIndex < data.sessions.len:
+        switchSession(data, subTab.sessionIndex)
+      elif subTab.state == sstLoading:
+        if not data.viewsApi.isNil:
+          data.viewsApi.infoMessage(cstring("Loading " & subTab.label & "\xE2\x80\xA6")),
+    onDismissSubTab: proc(tabIndex: int; subTab: SessionSubTabRecord) =
+      if subTab.sessionIndex >= 0 and subTab.sessionIndex < data.sessions.len:
+        closeSession(data, subTab.sessionIndex))
 
 # ---------------------------------------------------------------------------
 # IsoNim WebRenderer rendering
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  proc visibleTabCapacity(container: isonim_dom.Element; tabCount: int): int =
-    ## Fit visible tabs from real caption space. Extra sessions stay reachable
-    ## through the overflow menu instead of forcing tabs below their min width.
-    if tabCount <= 0:
-      return 0
+  proc scheduleResizeTabBarRender(data: Data) =
+    tabBarWidth.invalidate()
+    if resizeRenderPending:
+      return
+    resizeRenderPending = true
+    discard windowSetTimeout(proc() =
+      resizeRenderPending = false
+      requestSessionTabsRender(data),
+      50)
 
-    # Kept between renders: this runs on every redraw, and each read forces a
-    # layout (`ui/measured_width`). Without a ResizeObserver to say when the
-    # bar changed size, it is read every time, as before.
+  proc measuredTabBarWidth(container: isonim_dom.Element; data: Data): int =
+    ## Cached strip width kept between redraws and invalidated by
+    ## ResizeObserver (triggering a debounced redraw so adaptive sub-tab
+    ## labels collapse/expand automatically when the strip resizes).
     if not observingTabBar or observedTabBar != container:
       observedTabBar = container
       tabBarWidth.invalidate()
       observingTabBar =
-        observeResize(container, proc() = tabBarWidth.invalidate())
+        observeResize(container, proc() =
+          scheduleResizeTabBarRender(data))
     if not observingTabBar:
       tabBarWidth.invalidate()
-    let width = tabBarWidth.widthOf(proc(): int = container.clientWidth)
+    tabBarWidth.widthOf(proc(): int = container.clientWidth)
+
+  proc visibleTabCapacity(width: int; tabCount: int): int =
+    ## Fit visible tabs from real caption space. Extra sessions stay reachable
+    ## through the overflow menu instead of forcing tabs below their min width.
+    if tabCount <= 0:
+      return 0
     if width <= 0:
       return tabCount
 
@@ -177,54 +352,58 @@ when defined(js):
         requestSessionTabsRender(data),
         50))
 
-  when not defined(ctWeb):
-    proc sessionTabIndexOf(el: JsObject): int {.importjs:
-      "((e) => { const t = (e && e.closest) ? e.closest('.session-tab') : null; " &
-      "const m = (t && t.id) ? /^session-tab-(\\d+)$$/.exec(t.id) : null; " &
-      "return m ? parseInt(m[1], 10) : -1; })(#)".}
-    proc closestSessionTab(el: JsObject): JsObject {.importjs:
-      "((e) => (e && e.closest) ? e.closest('.session-tab') : null)(#)".}
+  proc sessionTabIndexOf(el: JsObject): int {.importjs:
+    "((e) => { const t = (e && e.closest) ? e.closest('.session-tab') : null; " &
+    "const m = (t && t.id) ? /^session-tab-(\\d+)$$/.exec(t.id) : null; " &
+    "return m ? parseInt(m[1], 10) : -1; })(#)".}
+  proc closestSessionTab(el: JsObject): JsObject {.importjs:
+    "((e) => (e && e.closest) ? e.closest('.session-tab') : null)(#)".}
 
-    var openInNewWindowInstalled = false
+  var openInNewWindowInstalled = false
 
-    proc installOpenInNewWindowMenu(data: Data) =
-      ## Multi-Window-Tab-Management.md §"Multi-Window Behavior" (3): a
-      ## right-click on a session tab offers "Open in New Window", which asks
-      ## the main process for a secondary window on that session
-      ## (`CODETRACER::open-new-window`, `index/window.onOpenNewWindow`).
-      ##
-      ## The press is the pointer keymap's (Input-Routing §5.1): the strip is
-      ## the `topBar` scope (`data-ct-pane`), a session tab its `tab` element
-      ## (this hit test), and a right click on it resolves to
-      ## `context-menu.open`, which the desktop's fallback hands to the menu
-      ## registered for the scope here. No listener on the tab itself.
-      ## Desktop only: the web build has no second window (`capMultiWindow`).
-      if openInNewWindowInstalled:
-        return
-      openInNewWindowInstalled = true
-      registerHitTest(TopBarScope, proc(target, event: JsObject): ElementHit =
-        let tab = closestSessionTab(target)
-        if tab.isNil or tab.isUndefined: ElementHit()
-        else: ElementHit(element: tab, kind: "tab"))
-      registerPaneMenu(TopBarScope, proc(press: ElementPress): bool =
-        let index = sessionTabIndexOf(press.element)
-        if index < 0:
-          return false
-        let x = press.event.clientX.to(int)
-        let y = press.event.clientY.to(int)
-        # The tab is named by its id, not its place in the strip: the main
-        # process knows a tab of this window by the id its messages carry.
-        let session = if index < data.sessions.len: data.sessions[index] else: nil
-        if session.isNil:
-          return false
-        let tabId = int(session.id)
-        showContextMenu(@[ContextMenuItem(
-          name: cstring"Open in New Window", hint: cstring"",
-          handler: proc(e: kdom.Event) =
-            console.log cstring"session_tabs: open tab in a new window: ", tabId
-            data.ipc.send(cstring"CODETRACER::open-new-window",
-                          js{sessionId: tabId}))], x, y)
-        true)
+  proc installOpenInNewWindowMenu(data: Data) =
+    ## Multi-Window-Tab-Management.md §"Multi-Window Behavior" (3): a
+    ## right-click on a session tab offers "Open in New Window", which asks
+    ## the main process for a secondary window on that session
+    ## (`CODETRACER::open-new-window`, `index/window.onOpenNewWindow`).
+    ##
+    ## The press is the pointer keymap's (Input-Routing §5.1): the strip is
+    ## the `topBar` scope (`data-ct-pane`), a session tab its `tab` element
+    ## (this hit test), and a right click on it resolves to
+    ## `context-menu.open`, which the desktop's fallback hands to the menu
+    ## registered for the scope here. No listener on the tab itself.
+    ## Desktop only: the web build has no second window (`capMultiWindow`).
+    if openInNewWindowInstalled:
+      return
+    openInNewWindowInstalled = true
+    registerHitTest(TopBarScope, proc(target, event: JsObject): ElementHit =
+      let tab = closestSessionTab(target)
+      if tab.isNil or tab.isUndefined: ElementHit()
+      else: ElementHit(element: tab, kind: "tab"))
+    registerPaneMenu(TopBarScope, proc(press: ElementPress): bool =
+      let tabIndex = sessionTabIndexOf(press.element)
+      if tabIndex < 0:
+        return false
+      let x = press.event.clientX.to(int)
+      let y = press.event.clientY.to(int)
+      # Resolve the visible top-level tab index to its underlying session.
+      let model = buildWorkspaceTabModel(data)
+      let sessionIdx = sessionIndexForTab(model.records, tabIndex)
+      let session =
+        if sessionIdx >= 0 and sessionIdx < data.sessions.len:
+          data.sessions[sessionIdx]
+        else:
+          nil
+      if session.isNil:
+        return false
+      let tabId = int(session.id)
+      showContextMenu(@[ContextMenuItem(
+        name: cstring"Open in New Window", hint: cstring"",
+        handler: proc(e: kdom.Event) =
+          console.log cstring"session_tabs: open tab in a new window: ", tabId
+          data.ipc.send(cstring"CODETRACER::open-new-window",
+                        js{sessionId: tabId}))], x, y)
+      true)
 
   var lastDrawnBar: isonim_dom.Element
   var lastDrawnSignature = ""
@@ -236,34 +415,41 @@ when defined(js):
     ## render directly into `#session-tab-bar`.
     ##
     ## Structure:
-    ##   div#session-tab-bar.session-tab-bar[.single-session]
-    ##     div.session-tab[.active]#session-tab-{i}
+    ##   div#session-tab-bar.session-tab-bar[.single-session|.has-subtabs]
+    ##     div.session-tab[.active][.has-subtabs]#session-tab-{i}
     ##       span.session-tab-label
+    ##       div.session-subtabs.ah-rec-switch (when >= 2 sub-tabs or loading)
+    ##         button.session-subtab.ah-rec-button[data-ct-subtab="1"] ...
     ##       span.session-tab-close            (only when multiple)
     ##     div.session-tab-add                 (the "+" button)
     let container = ensureSessionTabBarHost()
     if isonim_dom.isNodeNil(isonim_dom.Node(container)):
       return
 
-    # The strip's records: the recordings' tabs and, on the desktop, then
-    # the opened Agent Harbor sessions' (D88), whose feed the main process
-    # serves (D92, `ui/agent_harbor_sessions`).
+    # The strip's records: the recordings' workspace tabs (each with its
+    # trace sub-tabs) and, on the desktop, then the opened Agent Harbor
+    # sessions' (D88), whose feed the main process serves (D92,
+    # `ui/agent_harbor_sessions`).
+    let model = buildWorkspaceTabModel(data)
+    let stripWidth = measuredTabBarWidth(container, data)
     when defined(ctWeb):
-      let records = sessionTabRecords(data)
-      let active = data.activeSessionIndex
+      let records = model.records
+      let active = model.activeTabIndex
     else:
       startAgentHarborSessions(proc() = requestSessionTabsRender(data))
-      let replays = sessionTabRecords(data)
+      let replays = model.records
       let strip = agentHarborStrip()
       let records = stripRecords(replays, strip)
       let replayCount = replays.len
-      let active = activeStripIndex(data.activeSessionIndex, replayCount, strip,
+      let active = activeStripIndex(model.activeTabIndex, replayCount, strip,
                                     shownAgentSession())
-    let visibleCount = visibleTabCapacity(container, records.len)
+    let visibleCount = visibleTabCapacity(stripWidth, records.len)
+    let subTabMode = resolveSubTabDisplayMode(records, stripWidth)
     when not defined(ctWeb):
       let item = itemRecord(strip, roomy = visibleCount >= records.len)
       let group = inboxGroupRecord(agentHarborInbox())
-    # The strip as drawn: its tabs, the active one and how many fit.
+    # The strip as drawn: its tabs, sub-tabs, display mode, the active one
+    # and how many fit.
     #
     # Every redraw asks for the strip again (`ui/menu.nim`), and drawing it
     # replaces every node in it. A press on "+" or a tab whose release came
@@ -272,9 +458,16 @@ when defined(js):
     # first click on "+" often opened no tab. The strip is only drawn again
     # when what it shows has changed (on the desktop, the Agent Harbor item's
     # words, the inbox group's state and whether its popover is open, too).
-    var signature = $active & "/" & $visibleCount
+    var signature = $active & "/" & $visibleCount & "/" & $subTabMode
     for record in records:
       signature.add "/" & record.label
+      if record.subTabs.len > 0:
+        signature.add "["
+        for sub in record.subTabs:
+          signature.add sub.id & ":" & $sub.number & ":" & $sub.state & ":" &
+                        (if sub.active: "1" else: "0") & ":" & sub.label & ":" &
+                        sub.tooltip & ","
+        signature.add "]"
     when not defined(ctWeb):
       signature.add "/" & item.text & "/" & item.tooltip
       signature.add "/" & $group.shown & "/" & group.badge & "/" & group.badgeRole &
@@ -295,9 +488,13 @@ when defined(js):
         records,
         active,
         visibleCount,
-        sessionTabCallbacks(data))
+        sessionTabCallbacks(data, records),
+        subTabMode)
     else:
-      var callbacks = sessionTabCallbacks(data)
+      # The recordings' tabs keep their own handlers (a tab's index among
+      # `replays` is the one `sessionTabCallbacks` maps to its session);
+      # the Agent Harbor tabs after them get the session's.
+      var callbacks = sessionTabCallbacks(data, replays)
       let base = callbacks
       callbacks.onSelect = proc(index: int) =
         let target = targetOf(index, replayCount, agentHarborStrip())
@@ -313,6 +510,12 @@ when defined(js):
         of stReplay: base.onClose(target.replay)
         of stAgentSession: closeAgentSessionTab(target.sessionId)
         of stNone: discard
+      callbacks.onSelectSubTab = proc(tabIndex: int; subTab: SessionSubTabRecord) =
+        # A ready trace replaces the shown Agent Harbor session, as its
+        # tab's own press does; a loading one only says so.
+        if subTab.state == sstReady:
+          showRecordings()
+        base.onSelectSubTab(tabIndex, subTab)
       callbacks.onAgentHarbor = proc() =
         let rect = itemRect(cstring("." & SessionTabAgentHarborClass))
         openAgentHarborSessionList(rect.left, rect.bottom)
@@ -331,14 +534,22 @@ when defined(js):
         active,
         visibleCount,
         callbacks,
-        item,
-        group)
+        subTabMode,
+        agentHarbor = item,
+        inboxGroup = group)
     if overflowWasOpen:
       container.addClass(cstring"overflow-open")
-    when not defined(ctWeb):
-      # The strip is the `topBar` press scope (scope_path.TopBarScope).
+    if ctPlatform().can(capMultiWindow):
+      # The strip is the `topBar` press scope (scope_path.TopBarScope). A
+      # platform with no second window (the web) has nothing to offer here.
       isonim_dom.setAttribute(container, cstring"data-ct-pane", cstring TopBarScope)
       installOpenInNewWindowMenu(data)
+
+    # Every tab switch comes through here, so this is where `#menu` learns
+    # whether the active tab is empty.
+    let menu = isonim_dom.getElementById(isonim_dom.document, cstring"menu")
+    if not isonim_dom.isNodeNil(isonim_dom.Node(menu)):
+      menu.setClass(cstring CaptionBarNoTraceClass, activeSessionIsEmpty(data))
 
   proc renderIsoNimSessionTabs*(data: Data) =
     ## Draws the strip (`drawIsoNimSessionTabs`) with no reactive owner.

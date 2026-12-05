@@ -336,37 +336,52 @@ proc drawApproval(c: var AhCanvas; d: PageDraw; parent: AhNode; row: int; a: App
   let requestId = a.requestId
   let subject = approvalSubject(a)
   let purpose = approvalPurposeText(a)
+  # Decided only in Agent Harbor (`approvalHandoff`): its link, and `Open in
+  # Agent Harbor` when the host can open it, in place of the decisions.
+  let handoff = page.approvalHandoff(requestId)
+  let handoffLine = if handoff.len > 0: HandoffLinkPrefix & handoff else: ""
+  let sudo = a.scope == asSudo and handoff.len == 0
   var buttons: seq[AhButton]
-  for (label, primary, decision) in [(ApproveLabel, true, adApprove),
-                                     (ApproveForSessionLabel, false, adApproveForSession),
-                                     (DenyLabel, false, adDeny)]:
-    buttons.add AhButton(label: label, primary: primary,
-                         press: decisionPress(page, requestId, decision))
+  if handoff.len > 0:
+    if d.ctx.onOpenInAgentHarbor != nil:
+      let open = d.ctx.onOpenInAgentHarbor
+      let sessionId = page.sessionId
+      buttons.add AhButton(label: OpenInAgentHarborLabel, primary: true,
+                           press: proc() = open(sessionId))
+  else:
+    for (label, primary, decision) in [(ApproveLabel, true, adApprove),
+                                       (ApproveForSessionLabel, false, adApproveForSession),
+                                       (DenyLabel, false, adDeny)]:
+      buttons.add AhButton(label: label, primary: primary,
+                           press: decisionPress(page, requestId, decision))
   # The command (or the domain) on a line of its own in code style (bold, in
   # the information ink, as the panels draw a path or a hunk's head), why
   # the agent asks under it in prose.
   let subjectLines = wrapCells(subject, d.w)
   let purposeLines = if purpose.len > 0: wrapCells(purpose, d.w) else: @[]
-  let lines = subjectLines & purposeLines
+  let handoffLines = if handoffLine.len > 0: wrapCells(handoffLine, d.w) else: @[]
+  let lines = subjectLines & purposeLines & handoffLines
   # The rows first: the band is painted before what is drawn on it.
-  var actionRows = 1
-  var x = d.x + (if a.scope == asSudo: PasswordCells + 1 else: 0)
+  var actionRows = if buttons.len > 0 or sudo: 1 else: 0
+  var x = d.x + (if sudo: PasswordCells + 1 else: 0)
   for b in buttons:
     if x > d.x and x + buttonCells(b.label) > d.x + d.w:
       inc actionRows
       x = d.x
     x += buttonCells(b.label) + 1
-  let rows = 1 + lines.len + 1 + actionRows + 1
+  let rows = 1 + lines.len + (if actionRows > 0: 1 + actionRows else: 0) + 1
   c.fill(row, d.col, d.width, rows, ground)
   c.endArea("approval", row, d.col, d.width, rows, ground)
   let n = c.node(parent, row, d.col, d.width, rows, [("approval", $a.scope)])
   var r = row + 1
   r += c.prose(d, n, r, subject, "approval-subject", c.inks.textInfo, bold = true)
   if purpose.len > 0: r += c.prose(d, n, r, purpose, "approval-purpose")
+  if handoffLine.len > 0: r += c.prose(d, n, r, handoffLine, "approval-handoff")
+  if actionRows == 0: return rows
   inc r
   let actions = c.node(n, r, d.x, d.w, actionRows, [("actions", $buttons.len)])
   x = d.x
-  if a.scope == asSudo:
+  if sudo:
     let given = page.passwordSet.val
     discard c.put(r, x, " " & alignLeft(if given: PasswordGiven else: PasswordPlaceholder,
                                          PasswordCells - 2) & " ",
@@ -797,6 +812,7 @@ proc itemContextOf(vm: InboxVM; ctx: AgentHarborInboxContext;
   ## its typing told to the inbox (auto-switch holds still), its Continue
   ## the inbox's Next.
   result = AgentHarborInboxItemContext(nowMs: ctx.nowMs, onOpenSignIn: ctx.onOpenSignIn,
+    onOpenInAgentHarbor: ctx.onOpenInAgentHarbor,
     onTyping: proc(typing: bool) = vm.setTyping(typing),
     onContinue: proc() = discard vm.next(), sessionLabel: label)
 

@@ -135,58 +135,6 @@ proc displayFlexIf(cond: bool): string =
 # falling back to ``class="code-state-line no-code"`` and a blank span
 # when the source for the current file was not yet loaded.  Keeping the
 # `#code-state-line-{id}` element in the DOM regardless of source
-# availability is important because Playwright tests assert
-# ``locator('#code-state-line-0')`` exists before they read its text.
-# Only the *class* changes between the populated and fallback states,
-# matching the legacy behaviour.
-
-proc codeStateLineClass(vm: StateVM): string =
-  ## The class name only. Whether there *is* source for this position is
-  ## `StateVM.hasCodeState`, not a length test written here:
-  ## Page-Descriptions.md §14 requires every degraded state to be a value
-  ## on a ViewModel rather than a branch in a view, and this branch was
-  ## one of them.
-  if vm.hasCodeState.val: "code-state-line"
-  else: "code-state-line no-code"
-
-# The line is drawn the way the editor draws the line execution is stopped
-# on — the yellow arrow, the line number in the gutter's type, then the
-# code — so it reads as that same line rather than as a label.  That needs
-# the number and the code in elements of their own, so the formatted
-# "<line> | <source>" string is split back into three spans:
-#
-#   <span class="code-state-arrow"></span>        drawn by CSS, no text
-#   <span class="code-state-number">7</span>
-#   <span class="code-state-separator"> | </span> not shown (state.styl)
-#   <span class="code-state-source">let w = …</span>
-#
-# The separator stays in the DOM, so the element's text is still exactly
-# the store's string: the GUI tests assert `toContainText(" | ")` and the
-# headless tests compare `textContent` against "11 | let x = 3;".  All
-# three are empty when there is no source (the ``no-code`` state).
-
-proc codeStateLineParts(vm: StateVM): tuple[number, separator, source: string] =
-  ## ``vm.codeStateLine`` cut at its first ``CodeStateLineSeparator``.
-  ## The number comes first and never contains the separator, so the first
-  ## match is the join even when the source line itself contains " | ".
-  ## A string without one (not produced today) is shown whole, as source.
-  let formatted = vm.codeStateLine.val
-  let at = formatted.find(CodeStateLineSeparator)
-  if at < 0:
-    ("", "", formatted)
-  else:
-    (formatted[0 ..< at], CodeStateLineSeparator,
-     formatted[at + CodeStateLineSeparator.len .. ^1])
-
-proc codeStateLineNumber(vm: StateVM): string =
-  codeStateLineParts(vm).number
-
-proc codeStateLineSeparator(vm: StateVM): string =
-  codeStateLineParts(vm).separator
-
-proc codeStateLineSource(vm: StateVM): string =
-  codeStateLineParts(vm).source
-
 # ---------------------------------------------------------------------------
 # Reactive expressions (used inside DSL attributes)
 # ---------------------------------------------------------------------------
@@ -799,15 +747,20 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
             # for only when the pass finds it cut (`fullValueOf`, below), so a
             # row carries nothing more than its key.
             span(class = valueTextClass(vm, item),
-                 `data-ct-cell` = "variables|" & item().path & "|value"):
+                 title = item().tooltip,
+                 `data-ct-cell` = "variables|" & item().path & "|value",
+                 `data-ct-rich-tooltip` = (if item().hasRichTooltip: "1" else: "")):
               text item().value
             span(ref = valueTypeSlot, display = "contents"):
               discard
             button(class = "value-history-button ct-button-image-xs-secondary ct-ml-2",
                    id = "value-history",
+                   # The shared tooltip (D-31), not a `.custom-tooltip` child:
+                   # that one sat inside the panel, so the panel clipped it
+                   # and it covered the origin badge beside it.
+                   title = "Show or hide value history",
                    onclick = proc() = vm.toggleHistory(item().path)):
-              tdiv(class = "custom-tooltip"):
-                text "Toggle history value"
+              discard
             # A collection the locals budget cut short (HSF-V1): fetch the
             # next elements, appended as further child rows.
             button(class = "value-load-more ct-button-text-xs-tertiary ct-ml-2",
@@ -965,7 +918,6 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
   ##     div.variables-toolbar
   ##       button.hide-other-process-watches[.active]  (offered only when some
   ##                                                   watch came from another process)
-  ##     div#code-state-line-0.code-state-line[.no-code]
   ##     div#gdb-evaluate.watch-input-container
   ##       form > input#watch-0.watch-input
   ##     div.loading-indicator[display: block when isLoading]
@@ -982,21 +934,6 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
                display = (if hasOtherProcessWatches(vm): "inline-flex" else: "none"),
                onclick = onToggleHideOtherProcessWatches(vm)):
           text "Hide watches from other processes"
-      # Code-state-line: always present so `#code-state-line-0` is found
-      # whatever the trace kind, and before the watch input so the lookup
-      # finds the populated element ("<line> | <source>", the legacy
-      # `excerpt`). The outer class flips to `no-code` while there is no
-      # source; the spans are `vm.codeStateLine.val` split into arrow /
-      # number / separator / source (`codeStateLineParts`).
-      tdiv(id = "code-state-line-0",
-           class = codeStateLineClass(vm)):
-        span(class = "code-state-arrow")
-        span(class = "code-state-number"):
-          text codeStateLineNumber(vm)
-        span(class = "code-state-separator"):
-          text codeStateLineSeparator(vm)
-        span(class = "code-state-source"):
-          text codeStateLineSource(vm)
       tdiv(id = "gdb-evaluate", class = "watch-input-container"):
         form(ref = formEl):
           input(ref = inputEl,
@@ -1005,11 +942,13 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
                 id = "watch-0",
                 class = "ct-input-panel ct-fill-available watch-input")
       tdiv(class = "loading-indicator",
-           display = displayIf(vm.isLoading.val)):
+           display = displayIf(vm.isLoading.val and
+                               getStateViewState(vm).variables.len == 0)):
         text "Loading..."
       tdiv(ref = valuesContainer, class = "value-components-container"):
         tdiv(class = "empty-overlay",
-             display = displayFlexIf(getStateViewState(vm).variables.len == 0)):
+             display = displayFlexIf(not vm.isLoading.val and
+                                     getStateViewState(vm).variables.len == 0)):
           text emptyOverlayText()
         tdiv(ref = rowContainer):
           discard

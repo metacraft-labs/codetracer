@@ -69,6 +69,7 @@ from ../viewmodel/store/replay_data_store import ReplayDataStore
 from ../viewmodel/store/stop_timeline import stopIdentityOf
 from ../viewmodel/viewmodels/nim_c_producer import NimCTargetId
 import ../viewmodel/viewmodels/generated_code_presenter as presenter
+import ../viewmodel/page_lifetime
 from ../../common/trace_source_paths import selfContainedSourcePayloadCandidates
 
 from ../viewmodel/viewmodels/noir_anchor_producer import
@@ -80,9 +81,11 @@ from ../viewmodel/viewmodels/generated_code_vm import
   noteCursorMoved, noteActiveTabChanged, noteSourceEdited
 
 from ../viewmodel/viewmodels/low_level_code_vm import LowLevelCodeVM,
-  showGeneratedListing, clearInstructions, setActiveOffset
+  showGeneratedListing, clearInstructions, setActiveOffset, markStopCLine,
+  setDemangleNimIdentifiers, llkGeneratedC
 from ../viewmodel/store/types import StopLocation
 from ../viewmodel/viewmodels/nim_c_producer import isGeneratedNimC
+from ./editor_chrome import demangleNimIdentifiersOfConfig
 
 proc revealRowNow(): bool {.importjs: """
   (function() {
@@ -131,7 +134,8 @@ proc initGeneratedCodeVM*() =
   ## does not keep.
   if generatedCodeVMInstance != nil:
     return
-  generatedCodeVMInstance = createGeneratedCodeVM()
+  generatedCodeVMInstance = createPageLived(proc(): typeof(generatedCodeVMInstance) =
+    createGeneratedCodeVM())
   clog "GeneratedCodeVM: instance created"
 
 proc noteCompileArtefact*(listing: string; artefactJson: string;
@@ -320,16 +324,12 @@ proc followStopWithGeneratedC(data: Data; store: ReplayDataStore;
 
 proc markStopCRow(pane: LowLevelCodeVM; cLine: int) =
   ## A listing of the stop's own C file marks the stop's C line, which the
-  ## engine names (`StopLocation.cLine`; a C listing's rows are numbered by
-  ## their line). A Nim line maps to several C rows — a loop's header, its
-  ## body, a block opener the source map also gives the line — and the first
-  ## of them is often not where the program is stopped.
+  ## engine names (`StopLocation.cLine`), resolved through the C formatter's
+  ## row mapping (`markStopCLine`) so an auto-formatted listing highlights
+  ## the executable C statement rather than an unformatted line offset.
   if pane.isNil or cLine <= 0:
     return
-  for row in pane.instructions.val:
-    if row.offset == int64(cLine):
-      pane.setActiveOffset(int64(cLine))
-      return
+  discard pane.markStopCLine(cLine)
 
 proc showRecordedGeneratedC(data: Data; t: GeneratedCodeTarget; path: string;
                             line: int; stopCLine = 0) =
@@ -363,6 +363,9 @@ proc showRecordedGeneratedC(data: Data; t: GeneratedCodeTarget; path: string;
     if isGeneratedNimC(p) and p.extractFilename notin names:
       files.add p
   let trace = data.trace
+  if not session.lowLevelCodeVM.isNil:
+    session.lowLevelCodeVM.setDemangleNimIdentifiers(
+      demangleNimIdentifiersOfConfig(if data.isNil: nil else: data.config))
   followStopWithGeneratedC(data, session.store, session.lowLevelCodeVM)
   let refused = presenter.showGeneratedCode(generatedCodeVMInstance,
     session.lowLevelCodeVM, t.id, path, line, session.store.stop.val, files,
@@ -471,6 +474,9 @@ proc onNimCListingCompiled*(sender: js; response: JsObject) =
   var cFiles: seq[string] = @[]
   for f in response[cstring"cFiles"].to(seq[cstring]):
     cFiles.add $f
+  if not pane.isNil:
+    pane.setDemangleNimIdentifiers(
+      demangleNimIdentifiersOfConfig(if data.isNil: nil else: data.config))
   let refused = presenter.showGeneratedCode(generatedCodeVMInstance, pane,
     t.id, pending.path, pending.line, StopLocation(), cFiles,
     proc(p: string; done: proc(r: presenter.RecordedText)) =

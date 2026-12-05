@@ -474,11 +474,11 @@
     # at 0b2896a blocked every push. scripts/test-reprobuild-dependency-pins.sh
     # (`just test-reprobuild-dependency-pins`) enforces it.
     nim-shm-queue = {
-      url = "github:metacraft-labs/nim-shm-queue/0d6049997d77421b6e4748f819657cf6042e9508";
+      url = "github:metacraft-labs/nim-shm-queue/4ef19fef4ed433a1286b5b7f555dd70293d69191";
       flake = false;
     };
     nim-shm-gset = {
-      url = "github:metacraft-labs/nim-shm-gset/803a4faa23f985ad9697437603436f2f784072be";
+      url = "github:metacraft-labs/nim-shm-gset/fbb5cf93abbb4f51fc10d9f1d5f67fd3c02bddf7";
       flake = false;
     };
 
@@ -488,16 +488,18 @@
     # 8b8faa8; io-mon `config.nims` resolves the library through
     # `CLI_SPEC_SRC`), so `ct-io-mon` in nix/packages/default.nix hands this to
     # io-mon's build. `ct`'s own command line is built against the
-    # `libs/nim-cli-spec` submodule (config.nims), not this input. Pinned, like
-    # the two libraries above, at the revision repro.lock pins (the push gate
-    # requires the two locks to agree). It may not be behind the clispec the
+    # `libs/nim-cli-spec` submodule (config.nims), not this input; the two are
+    # kept at the same revision (4b25b3f, which `libs/nim-confutils` 7ac80e9
+    # requires), so io-mon and ct print help and errors with the same clispec.
+    # Pinned, like the two libraries above, at the revision repro.lock pins
+    # (the push gate requires the two locks to agree). It may not be behind the clispec the
     # locked `io-mon` builds against (its own flake.nix pins
     # `nim-cli-spec-src`: 5380e20c at io-mon 1c1aa678), nor behind the one
     # the pinned reprobuild locks (dc7c08aa at reprobuild 0dfd6a0f;
     # scripts/test-reprobuild-dependency-pins.sh checks that). Move it with
     # `repro lock update nim-cli-spec`, which moves this URL and both locks.
     nim-cli-spec = {
-      url = "github:metacraft-labs/nim-cli-spec/dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c";
+      url = "github:metacraft-labs/nim-cli-spec/4b25b3fda304a567be036dfadbe4ef42b0c93924";
       flake = false;
     };
 
@@ -575,7 +577,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/7559a1c9648c45117381d6ab38829dfa6177d701";
+      url = "github:metacraft-labs/reprobuild-packages/28243245d7c7cfe7f52d3bfc3d8e5a586f144b8e";
       flake = false;
     };
 

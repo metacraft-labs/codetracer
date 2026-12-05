@@ -845,10 +845,33 @@ proc ariaLabelForSummary*(summary: OriginSummary; prefs: OriginPreferences;
   ## self-contained (spec §13.0). Pure helper — kept here so the
   ## renderer-agnostic IsoNim views can call it without pulling
   ## ``ui/origin_badge`` (which imports ``std/dom`` on the JS target).
+  ##
+  ## It is also the badge's tooltip (D-31), which shows the full value: so
+  ## the expression is NOT abbreviated here, whatever
+  ## `originBadge.expressionStyle` the visible badge text uses, and the text
+  ## starts with what a click does (tooltip.md, "Writing the text").
   if summary.isPlaceholder:
-    return "Resolve origin summary"
-  let visible = badgeTextForSummary(summary, prefs, atSidePanel)
-  "Value origin: " & visible
+    return "Find where this value came from"
+  let expr = summary.terminatorExpr.strip()
+  if expr.len > 0:
+    result = "Show where this value came from: " & expr
+  else:
+    let kindDesc =
+      case summary.terminatorKind
+      of tkwComputational: "computation"
+      of tkwLiteral: "literal"
+      of tkwParameterAtRecordStart: "parameter at recording start"
+      of tkwReadFromExternal: "external input"
+      of tkwRecordingStart: "recording start"
+      of tkwUnknownSource, tkwUnknownVariable: "unknown source"
+      of tkwDepthLimit, tkwOutOfBudget: "trace depth limit"
+    result = "Show where this value came from (" & kindDesc & ")"
+  let wantFunction =
+    if atSidePanel: prefs.showContainingFunctionPanel
+    else: prefs.showContainingFunctionInline
+  if wantFunction and summary.terminatorFunction.isSome and
+     summary.terminatorFunction.get.len > 0:
+    result &= " @ " & summary.terminatorFunction.get
 
 proc badgeClassFor*(summary: OriginSummary;
                     iconOnly: bool = false): string =
@@ -865,6 +888,13 @@ proc badgeClassFor*(summary: OriginSummary;
     result &= BadgeIconOnlyClass
   result &= " "
   result &= iconClassForTerminator(summary.terminatorKind)
+
+proc shouldRenderInlineFlowOriginBadge*(summary: OriginSummary): bool =
+  ## Inline Omniscience-Flow variable chips (`.ct-omni-value`) only render an
+  ## icon-only origin badge once a concrete (non-placeholder) origin summary
+  ## is available. Rendering unresolved placeholder badges inside inline chips
+  ## draws empty dashed-border rectangles beside every inline value.
+  not summary.isPlaceholder
 
 proc tokenForSummary*(summary: OriginSummary): string =
   ## Return the placeholder token attached to a placeholder summary.

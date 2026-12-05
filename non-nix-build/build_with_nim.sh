@@ -91,6 +91,13 @@ install_name_tool \
 
 codesign -s - --force --deep "${DIST_DIR}/bin/ct-test"
 
+# The io-mon monitor `ct-test` captures its tests' reads with: `bin/io-mon`
+# beside it and the shim in `lib/` (`$DIST_DIR` is `Contents/MacOS`), built by
+# io-mon's own recipe from the io-mon sibling (scripts/build-io-mon.sh).
+bash "$GIT_ROOT/scripts/build-io-mon.sh" "$DIST_DIR"
+codesign -s - --force "${DIST_DIR}/bin/io-mon"
+codesign -s - --force "${DIST_DIR}/lib/librepro_monitor_shim.dylib"
+
 # this works    --passL:/nix/store/f6afb4jw9g5f94ixw0jn6cl0ah4liy35-sqlite-3.45.3/lib/libsqlite3.so.0 \
 
 # TODO conditional for nixos?--passL:$LIBSQLITE3_PATH
@@ -111,6 +118,8 @@ $NIM \
 	-d:ctmacos \
 	-d:nodejs --out:"$DIST_DIR/content_id_worker.js" js src/frontend/index/content_id_worker.nim
 cp "$DIST_DIR/content_id_worker.js" "$DIST_DIR/src/content_id_worker.js"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "$DIST_DIR/codetracer_ui_mcp_server.mjs"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "$DIST_DIR/src/codetracer_ui_mcp_server.mjs"
 
 # ui.js
 $NIM \

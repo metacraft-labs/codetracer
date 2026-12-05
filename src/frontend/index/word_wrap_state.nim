@@ -13,7 +13,8 @@
 ##     when its configuration says the toggle is persistent; the answer is
 ##     `CODETRACER::word-wrap` with the text (`path`, `text`);
 ##   * `CODETRACER::word-wrap-save`: the whole document after a toggle,
-##     written staged (a `.new` file renamed over the old one).
+##     written through `common/config_file_write` (in place, crash-safe,
+##     keeping a symlink or hardlink the user made).
 ##
 ## An ephemeral renderer sends neither, so nothing here runs for it.
 
@@ -22,14 +23,11 @@ import
   electron_vars,
   ../lib / [jslib, electron_lib],
   ../viewmodel/viewmodels/word_wrap_setting,
-  ../../common / [ct_home, ct_logging]
+  ../../common / [config_file_write, ct_home, ct_logging]
 
 const
   WordWrapMessage* = "CODETRACER::word-wrap"
   NativeStateDirEnvVar = "CODETRACER_TUI_LAYOUT_DIR"
-
-proc renameSyncJs(oldPath, newPath: cstring)
-  {.importjs: "require('fs').renameSync(#, #)".}
 
 proc wordWrapStatePath*(): string =
   let override = getEnv(NativeStateDirEnvVar)
@@ -59,9 +57,6 @@ proc onWordWrapSave*(sender: js, response: js) {.async.} =
     warnPrint "word wrap: refusing to remember an undecodable document"
     return
   let path = wordWrapStatePath()
-  try:
-    fs.mkdirSync(cstring(path.parentDir), js{recursive: true})
-    fs.writeFileSync(cstring(path & ".new"), cstring(text))
-    renameSyncJs(cstring(path & ".new"), cstring(path))
-  except CatchableError as e:
-    warnPrint "word wrap: cannot write ", path, ": ", e.msg
+  let written = writeConfigFile(path, text)
+  if not written.ok:
+    warnPrint "word wrap: cannot write ", path, ": ", written.message

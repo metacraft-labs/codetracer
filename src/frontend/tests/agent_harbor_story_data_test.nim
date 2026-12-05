@@ -25,6 +25,13 @@
 ## the initiative tab bar name no route: Agent Harbor's API has no
 ## initiatives list, so they say the server did not answer.
 ##
+## Each layout moment draws its sessions where the `sessionsBar:` setting
+## puts them (`layout_moments.layoutSessionsBarOf`): a pane for the three
+## moments whose sessions are one, which have no top-bar variant; otherwise
+## the status line, or the top bar in the moment's `+top` variant, with the
+## tabs that do not fit on rows, except for the moments whose session tabs
+## keep one line (behind `+N`).
+##
 ## A layout's editor replays a recording made before the clamp, so it shows
 ## `src/shield.nr` without it (`review_story_data.storyShieldSourceBefore`):
 ## the replay's stop line is the same statement, the clamp is missing, and the
@@ -139,6 +146,37 @@ suite "every session of a story says its own last thing":
   test "the fleet story whose filter leaves nothing":
     check lastLinesRepeated(sessionsOf(fleetStorySource("filtered-empty")),
                             1_762_300_000_000'i64).len == 0
+
+  test "each layout moment's sessions bar":
+    check LayoutPanelMoments.len == 3
+    var tops = 0
+    for moment in LayoutScenarios:
+      let bottom = layoutSessionsBarOf(layoutFixtureOf(moment, top = false))
+      check layoutMomentOf(moment) == (moment: moment, top: false)
+      if moment in LayoutPanelMoments:
+        check not layoutHasTopBar(moment)
+        check bottom == SessionsBarSetting(placement: sbpPanel, overflow: sboRows)
+        expect ValueError:
+          discard layoutMomentOf(moment & LayoutTopBarSuffix)
+      else:
+        check layoutHasTopBar(moment)
+        inc tops
+        let fixture = layoutFixtureOf(moment, top = true)
+        check fixture == moment & "+top"
+        check layoutMomentOf(fixture) == (moment: moment, top: true)
+        # The moments whose session tabs keep one line: L2, L8, L10, L12.
+        let overflow = if moment in ["review-agent-change", "agent-delivers-review",
+                                     "top-bar-one-row", "omnibox-routing"]: sboPopup
+                       else: sboRows
+        check bottom == SessionsBarSetting(placement: sbpBottom, overflow: overflow)
+        check layoutSessionsBarOf(fixture) ==
+          SessionsBarSetting(placement: sbpTop, overflow: overflow)
+    # Eleven moments have a top-bar variant: 25 layout stories in all.
+    check tops == 11
+    expect ValueError:
+      discard layoutMomentOf("no-such-moment")
+    expect ValueError:
+      discard layoutMomentOf("no-such-moment+top")
 
   test "every full-window layout's project":
     check LayoutScenarios.len == 14

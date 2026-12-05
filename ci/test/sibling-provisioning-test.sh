@@ -1027,6 +1027,15 @@ cat_rev_a=1111111111111111111111111111111111111111
 cat_rev_b=2222222222222222222222222222222222222222
 cat_entry() { printf '{ name = "reprobuild-packages", coord_kind = "vcs", url = "https://github.com/metacraft-labs/reprobuild-packages", revision = "%s", integrity = "git-sha1:%s", version = "", visibility = "public", participation = "", depends = "", tags = "" }' "$1" "$1"; }
 mkdir -p "$catalog_fixture/root" "$catalog_fixture/alpha" "$catalog_fixture/beta"
+# The pinned trees, named explicitly: a catalog defining a bundled name (`gcc`)
+# and a catalog-only one (`patchelf`), and the reprobuild source the bundled
+# list is read from.
+mkdir -p "$catalog_fixture/catalog/packages/interfaces/patchelf" "$catalog_fixture/catalog/packages/interfaces/gcc" \
+	"$catalog_fixture/rbsrc/libs/repro_project_dsl/src/repro_project_dsl" \
+	"$catalog_fixture/rbsrc/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/packages"
+printf 'const BundledStdlibSelectors* = [\n  "sh", "gcc",\n  "mkdir"]\n' >"$catalog_fixture/rbsrc/libs/repro_project_dsl/src/repro_project_dsl/macros_a.nim"
+export CT_CATALOG_AGREEMENT_CATALOG_ROOT="$catalog_fixture/catalog"
+export CT_CATALOG_AGREEMENT_REPROBUILD_SRC="$catalog_fixture/rbsrc"
 printf 'deps = [{ name = "root", self = "true", coord_kind = "vcs", url = "", revision = "", integrity = "", version = "", visibility = "public", participation = "", depends = "alpha,beta,reprobuild-packages", tags = "" }, %s]\n' "$(cat_entry $cat_rev_a)" >"$catalog_fixture/root/repro.lock"
 printf 'deps = [%s]\n' "$(cat_entry $cat_rev_a)" >"$catalog_fixture/alpha/repro.lock"
 printf 'deps = [%s]\n' "$(cat_entry $cat_rev_a)" >"$catalog_fixture/beta/repro.lock"
@@ -1038,16 +1047,42 @@ catalog_disagree_out="$(bash "$CATALOG_CHECK" "$catalog_fixture/root/repro.lock"
 # A sibling whose recipe uses a catalog package while its lock pins no catalog
 # resolves that package from an unpinned checkout: a second catalog too.
 printf 'deps = [%s]\n' "$(cat_entry $cat_rev_a)" >"$catalog_fixture/beta/repro.lock"
-mkdir -p "$catalog_fixture/reprobuild-packages/packages/interfaces/patchelf" "$catalog_fixture/gamma"
-printf 'package gamma:\n  uses:\n    "patchelf"\n' >"$catalog_fixture/gamma/repro.nim"
+mkdir -p "$catalog_fixture/gamma"
+printf 'package gamma:\n  uses:\n    "gcc"\n    "patchelf"\n' >"$catalog_fixture/gamma/repro.nim"
 printf 'deps = []\n' >"$catalog_fixture/gamma/repro.lock"
 sed -i 's/depends = "alpha,beta,reprobuild-packages"/depends = "alpha,beta,gamma,reprobuild-packages"/' "$catalog_fixture/root/repro.lock"
 catalog_unpinned_rc=0
 catalog_unpinned_out="$(bash "$CATALOG_CHECK" "$catalog_fixture/root/repro.lock" "$catalog_fixture" 2>&1)" || catalog_unpinned_rc=$?
+# A bundled selector the catalog also defines is resolved from the stdlib and
+# never from the catalog: `gcc` alone is no catalog use.
+printf 'package gamma:\n  uses:\n    "gcc"\n' >"$catalog_fixture/gamma/repro.nim"
+catalog_bundled_rc=0
+catalog_bundled_out="$(bash "$CATALOG_CHECK" "$catalog_fixture/root/repro.lock" "$catalog_fixture" 2>&1)" || catalog_bundled_rc=$?
+# A non-bundled name the pinned reprobuild stdlib also defines
+# (repro_dsl_stdlib/packages/<name>.nim) is not catalog-only: io-mon's
+# `patchelf`, registered through the bundled `readelf` module. Which source
+# wins for such a name is reprobuild-pm's open question (issue 2026-12-03 "a
+# name both the stdlib and the catalog define resolves from a different
+# source standalone and inside a solve with a catalog").
+mkdir -p "$catalog_fixture/catalog/packages/interfaces/stdtool"
+printf 'package stdtool:\n  discard\n' >"$catalog_fixture/rbsrc/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/packages/stdtool.nim"
+printf 'package gamma:\n  uses:\n    "stdtool"\n' >"$catalog_fixture/gamma/repro.nim"
+catalog_stdlib_rc=0
+catalog_stdlib_out="$(bash "$CATALOG_CHECK" "$catalog_fixture/root/repro.lock" "$catalog_fixture" 2>&1)" || catalog_stdlib_rc=$?
+# A catalog that cannot be read (no interfaces) fails loudly, never passes.
+rm -rf "$catalog_fixture/catalog/packages/interfaces"
+mkdir -p "$catalog_fixture/catalog/packages/interfaces"
+catalog_empty_rc=0
+catalog_empty_out="$(bash "$CATALOG_CHECK" "$catalog_fixture/root/repro.lock" "$catalog_fixture" 2>&1)" || catalog_empty_rc=$?
+unset CT_CATALOG_AGREEMENT_CATALOG_ROOT CT_CATALOG_AGREEMENT_REPROBUILD_SRC
 rm -rf "$catalog_fixture"
 catalog_defects=()
 [ "$catalog_unpinned_rc" -eq 1 ] || catalog_defects+=("it accepts a sibling that uses a catalog package with no catalog pin (rc $catalog_unpinned_rc)")
 grep -q "gamma uses the catalog package 'patchelf'" <<<"$catalog_unpinned_out" || catalog_defects+=("its refusal of an unpinned catalog user does not name it")
+[ "$catalog_bundled_rc" -eq 0 ] || catalog_defects+=("it counts the bundled selector 'gcc', which the catalog also defines, as catalog use (rc $catalog_bundled_rc: $catalog_bundled_out)")
+[ "$catalog_stdlib_rc" -eq 0 ] || catalog_defects+=("it counts 'stdtool', which the pinned stdlib defines, as catalog-only use (rc $catalog_stdlib_rc: $catalog_stdlib_out)")
+[ "$catalog_empty_rc" -eq 2 ] || catalog_defects+=("it does not fail loudly on a catalog with no interfaces (rc $catalog_empty_rc)")
+grep -q "failure to READ" <<<"$catalog_empty_out" || catalog_defects+=("its refusal of an unreadable catalog does not say so")
 [ "$catalog_agree_rc" -eq 0 ] || catalog_defects+=("it rejects siblings that pin the root's catalog (rc $catalog_agree_rc)")
 [ "$catalog_disagree_rc" -eq 1 ] || catalog_defects+=("it accepts a sibling that pins another catalog (rc $catalog_disagree_rc)")
 grep -q 'beta pins reprobuild-packages' <<<"$catalog_disagree_out" || catalog_defects+=("its refusal does not name the sibling")
@@ -1074,6 +1109,47 @@ if [ "${#upload_defects[@]}" -eq 0 ]; then
 	ok "upload-failed-runs is pinned to the DemoVideoScript revision the test lock pins"
 else
 	fail "upload-failed-runs is pinned to the DemoVideoScript revision the test lock pins" "${upload_defects[@]}"
+fi
+
+# A lane scenario that records a program from a sibling's own checkout
+# (`record-program` with `program: ../<sibling>/...`) finds it only if the lane
+# clones that sibling. scenario-lanes.yml's `test-siblings` once lacked
+# codetracer-circom-recorder, so languages/circom-recording-smoke failed in CI
+# with "Can't find .../codetracer-circom-recorder/test-programs/circom/
+# flow_test.circom" while the test lock pinned it (codetracer-pm
+# issues/2026-12-03-the-circom-recording-scenario-runs-without-the-circom-recorder-checkout.md).
+SCENARIO_DIR="${SCENARIO_DIR:-$REPO_ROOT/src/tests/scenarios}"
+lane_siblings="$(sed -n 's/^[ \t]*test-siblings:[ \t]*\([A-Za-z0-9_.,-]*\).*/\1/p' "$WORKFLOW_DIR/scenario-lanes.yml" 2>/dev/null | head -1)"
+# the lanes scenario-lanes.yml's matrix runs, and the scenarios each applies to
+lane_scenarios() {
+	local lane
+	while IFS= read -r lane; do
+		[ -n "$lane" ] || continue
+		awk '/^applicable:/ { on = 1; next } on && /^[^ \t#-]/ { on = 0 } on && /^[ \t]*- / { sub(/^[ \t]*- */, ""); sub(/[ \t]*#.*/, ""); print }' \
+			"$SCENARIO_DIR/lanes/$lane.lane.yaml" 2>/dev/null
+	done < <(sed -n 's/.*[{ ,]lane: *\([A-Za-z0-9_-]*\).*/\1/p' "$WORKFLOW_DIR/scenario-lanes.yml" 2>/dev/null | LC_ALL=C sort -u) |
+		LC_ALL=C sort -u
+}
+program_defects=()
+lane_count=0
+while IFS= read -r rel; do
+	[ -n "$rel" ] || continue
+	lane_count=$((lane_count + 1))
+	f="$SCENARIO_DIR/lanes/$rel"
+	[ -f "$f" ] || continue
+	while IFS= read -r sibling; do
+		[ -n "$sibling" ] || continue
+		case ",$lane_siblings," in
+		*",$sibling,"*) ;;
+		*) program_defects+=("${rel#../}: records from ../$sibling, which scenario-lanes.yml's test-siblings does not clone") ;;
+		esac
+	done < <(sed -n 's|.*program: *\.\./\([A-Za-z0-9_.-]*\)/.*|\1|p' "$f")
+done < <(lane_scenarios)
+if [ -n "$lane_siblings" ] && [ "$lane_count" -gt 0 ] && [ "${#program_defects[@]}" -eq 0 ]; then
+	ok "every sibling a scenario-lanes scenario records a program from is one the lanes clone ($lane_count scenarios)"
+else
+	fail "every sibling a scenario-lanes scenario records a program from is one the lanes clone ($lane_count scenarios)" \
+		"${program_defects[@]:-scenario-lanes.yml names no test-siblings, or its lanes apply to no scenario}"
 fi
 
 # The selector runs in a raw `shell: bash` step BEFORE the dev shell, and on
@@ -3580,7 +3656,9 @@ echo
 # codetracer's locks and private homes (1f).
 # 55 -> 56 (2026-11-29): flake.lock and repro.lock agree on every sibling both
 # pin (1d').
-readonly EXPECTED_ASSERTIONS=56
+# 56 -> 57 (2026-12-03): every sibling a scenario-lanes scenario records a
+# program from is one the lanes clone (circom-recording-smoke).
+readonly EXPECTED_ASSERTIONS=57
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

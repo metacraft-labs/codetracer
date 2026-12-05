@@ -21,6 +21,7 @@ import isonim/web/dom_api as isonim_dom
 import isonim/web/web_renderer
 
 import viewmodel/backend/mock_backend
+from view_vocabulary/editor_replay_classes import executionLineClass
 import viewmodel/backend/backend_service
 import viewmodel/store/[replay_data_store, types]
 import viewmodel/viewmodels/[
@@ -58,6 +59,7 @@ import viewmodel/viewmodels/[
   welcome_screen_vm,
 ]
 import viewmodel/views/[
+  debug_control_marks,
   isonim_agent_activity_view,
   isonim_agent_workspace_view,
   isonim_auto_hide_bottom_strip_view,
@@ -99,12 +101,15 @@ import viewmodel/views/[
 ]
 import viewmodel/app/isonim_app_shell
 import lib/monaco_appearance
+import ui/[shared_editor, shared_editor_facade]
+from view_vocabulary/editor_dom_frame import DecoRequest
 from ../common/types as ct import nil
 import ui/[review_diff_editor, review_flow_selection]
 import viewmodel/viewmodels/[diff_document, context_expansion, review_flow_overlay]
 import viewmodel/views/isonim_unified_diff_view
 import stories/review_story_data
 import stories/story_fixtures
+import stories/visual_replay_story_client
 from viewmodel/viewmodels/editor_gutter_lanes import lineDecorationsWidthPx
 # Agent Harbor front-end prototypes: the viewmodels and their fixture data
 # source come from nim-agents-isonim-viewmodels; only the views are here.
@@ -136,6 +141,8 @@ import viewmodel/views/isonim_agent_harbor_session_activity_view
 import viewmodel/agent_harbor_activity_cards
 import stories/dom_activity_presses
 import stories/agent_harbor_changes_inbox_stories
+import stories/agent_harbor_sessions_bar_stories
+import viewmodel/views/isonim_agent_harbor_sessions_bar_view
 import viewmodel/views/[isonim_agent_harbor_changes_view, isonim_agent_harbor_inbox_view]
 import ../ct_test/contracts as ct_test_contracts
 
@@ -226,6 +233,8 @@ proc mountEventLog(container: isonim_dom.Element; fixture: string): DisposeProc 
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEventLogVM(store)
     if fixture == "loading":
+      # Set directly: no event log request marks the log loading while it
+      # waits, so a request held unanswered would not show the mark.
       vm.loadingState.val = lsLoading
     else:
       vm.applyEventLog()
@@ -260,15 +269,16 @@ proc mountState(container: isonim_dom.Element; fixture: string): DisposeProc =
       store.applyEmptyState()
     else:
       vm.applyState()
-    store.locals.loadingState.val = lsIdle
     mountIsoNimStatePanel(container, vm)
-    store.locals.loadingState.val = lsIdle
     return proc() = vm.dispose())
 
-# The editor's body is Monaco, as in the app: the IsoNim view renders only the
-# container Monaco attaches to (`isonim_editor_view.nim`). The page loads the
-# vendored Monaco (`src/public/third_party/monaco-editor/min`, served at
-# `/public` by StoryBook and the IsoNim Editor instance alike) on first use.
+# The editor's body is the shared editor, as in the app (its default editor):
+# the IsoNim view renders only the container the editor attaches to
+# (`isonim_editor_view.nim`). The page loads the vendored Monaco
+# (`src/public/third_party/monaco-editor/min`, served at `/public` by
+# StoryBook and the IsoNim Editor instance alike) on first use, as the app
+# has it loaded: its stylesheet draws the gutter's codicons and its theme
+# service writes the editor colours the shared editor reads.
 proc whenStoryMonacoLoaded(onReady: proc()) {.importjs: """
   (function (onReady) {
     if (window.monaco && window.monaco.editor) { onReady(); return; }
@@ -305,23 +315,17 @@ proc storyAppTheme(): string =
   {.emit: "`key` = document.documentElement.dataset.codetracerTheme || 'dark';".}
   if key == cstring"light": "default_white" else: "default_dark"
 
-proc createStoryMonacoEditor(host: isonim_dom.Element; source, language,
-                             theme, fontFamily: cstring; fontSize,
-                             decorationsWidth, line, column: int;
-                             gutter: proc(line: int): cstring) {.importjs: """
-  (function (host, source, language, theme, fontFamily, fontSize, decorationsWidth, line, column, gutter) {
+proc storyEditorOptions(source, language, theme, fontFamily: cstring;
+                        fontSize, decorationsWidth: int;
+                        gutter: proc(line: int): cstring): JsObject {.importjs: """
+  (function (source, language, theme, fontFamily, fontSize, decorationsWidth, gutter) {
     // The options `ui/editor.nim` `initMonacoForEditor` gives a replay tab.
-    // The app builds them as a Nim object, whose unset fields reach Monaco
-    // as their zero values: `glyphMargin` and the scroll options are off
-    // there, so they are off here (Monaco's own default draws a glyph
-    // margin the app does not have). The line numbers are the app's custom
+    // The app builds them as a Nim object, whose unset fields reach the
+    // editor as their zero values: `glyphMargin` and the scroll options are
+    // off there, so they are off here. The line numbers are the app's custom
     // gutter (`gutter`), with the execution-pointer arrow on the stopped
     // line.
-    var overflow = document.createElement("div");
-    overflow.className = "monaco-editor";
-    document.body.appendChild(overflow);
-    host.__ctStoryMonacoOverflow = overflow;
-    var editor = monaco.editor.create(host, {
+    return {
       value: source, language: language, readOnly: true, theme: theme,
       automaticLayout: true, folding: true, fontSize: fontSize,
       fontFamily: fontFamily, fontLigatures: true, minimap: { enabled: false },
@@ -332,59 +336,93 @@ proc createStoryMonacoEditor(host: isonim_dom.Element; source, language,
       lineNumbers: gutter,
       lineNumbersMinChars: Math.max(4, String(source.split("\n").length).length + 2),
       lineDecorationsWidth: decorationsWidth, showFoldingControls: "always",
-      scrollBeyondLastColumn: 0, contextmenu: false,
-      overflowWidgetsDomNode: overflow, fixedOverflowWidgets: true
-    });
-    // The stopped line, decorated as the app does (`styleLines`: a whole-line
-    // `on on-<line>` decoration), with the cursor on it.
-    editor.createDecorationsCollection([{
-      range: new monaco.Range(line, 1, line, 1),
-      options: { isWholeLine: true, className: "on on-" + line }
-    }]);
-    editor.setPosition({ lineNumber: line, column: column });
-    editor.revealLineInCenter(line);
-    host.__ctStoryMonaco = editor;
-  })(#, #, #, #, #, #, #, #, #, #)
+      scrollBeyondLastColumn: 0, contextmenu: false
+    };
+  })(#, #, #, #, #, #, #)
 """.}
 
-proc disposeStoryMonacoEditor(host: isonim_dom.Element) {.importjs:
-  "(function (h) { if (h.__ctStoryMonaco) h.__ctStoryMonaco.dispose(); if (h.__ctStoryMonacoOverflow) h.__ctStoryMonacoOverflow.remove(); })(#)".}
+proc whenStoryEditorFontsLoaded(fontSize: int; family: cstring;
+                                onReady: proc()) {.importjs: """
+  (function (fontSize, family, onReady) {
+    // The shared editor measures its font's cell when it is made and asks
+    // once whether the codicon font draws the folding chevrons: both are
+    // read after the faces are in, or a capture depends on load timing.
+    var fonts = document.fonts;
+    if (!fonts || !fonts.load) { onReady(); return; }
+    var face = fontSize + "px ";
+    Promise.all([fonts.load(face + family), fonts.load(face + "codicon")])
+      .then(function () { return fonts.ready; })
+      .then(function () { onReady(); }, function () { onReady(); });
+  })(#, #, #)
+""".}
+
+proc afterNextFrame(f: proc()) {.importjs:
+  "requestAnimationFrame(() => requestAnimationFrame(#))".}
+
+proc setStoryMonacoTheme(name: cstring) {.importjs:
+  "(globalThis.monaco && globalThis.monaco.editor && globalThis.monaco.editor.setTheme && globalThis.monaco.editor.setTheme(#))".}
 
 proc mountEditor(container: isonim_dom.Element; fixture: string;
                  source = storyProgramSource(StoryStopPath)): DisposeProc =
   ## The editor tab of the file the replay is stopped in, at the stopped
-  ## line: the IsoNim container (`mountIsoNimEditor`) with Monaco in it over
-  ## the program's real source (`source`: the revision the replayed recording
-  ## was made of, the program's own by default).
+  ## line: the IsoNim container (`mountIsoNimEditor`) with the shared editor
+  ## in it over the program's real source (`source`: the revision the
+  ## replayed recording was made of, the program's own by default), made as
+  ## `ui/editor_surface.sharedSurfaceIn` makes the app's.
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEditorVM(store)
     vm.setCursor(StoryStopLine, 9)
     let host = mountIsoNimEditor(container, vm, 0, StoryStopPath, false, 0)
     var disposed = false
-    # Pending until Monaco is in: the render check waits for no
-    # `[data-story-pending]` before judging what a story shows.
+    var editor: SharedEditor = nil
+    # Pending until Monaco's page resources and the editor's fonts are in
+    # and its first frames are drawn: the render check and the story-parity
+    # capture wait for no `[data-story-pending]`.
     isonim_dom.setAttribute(host, cstring"data-story-pending", cstring"monaco")
-    whenStoryMonacoLoaded(proc() =
+    whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
+        DefaultEditorFontSize, cstring(CodeFontFamily), proc() =
       if disposed: return
       try:
         defineCodeTracerMonacoThemes()
       except:
         console.error(cstring("the editor story could not define CodeTracer's Monaco themes: " &
                               getCurrentExceptionMsg()))
-      createStoryMonacoEditor(host, cstring(source),
-        cstring(editorLanguageForPath(StoryStopPath, "rust")),
-        cstring(monacoThemeFor(storyAppTheme())), cstring(CodeFontFamily),
-        DefaultEditorFontSize, lineDecorationsWidthPx(DefaultEditorFontSize),
-        StoryStopLine, 9,
+      let theme = monacoThemeFor(storyAppTheme())
+      let language = editorLanguageForPath(StoryStopPath, "rust")
+      let options = storyEditorOptions(cstring(source), cstring(language),
+        cstring(theme), cstring(CodeFontFamily), DefaultEditorFontSize,
+        lineDecorationsWidthPx(DefaultEditorFontSize),
         proc(line: int): cstring =
           # The app's gutter for a replay tab (`editorLineNumber`): no
           # tracepoints or breakpoints in this story, the arrow on the
           # line the replay is stopped on.
           editorGutterLineHtml(cstring($line), executionLine = line == StoryStopLine))
-      isonim_dom.removeAttribute(host, cstring"data-story-pending"))
+      # What `monaco.editor.create(host, {theme})` does: the theme is the
+      # page's, and Monaco's colour variables follow it.
+      installMonacoGlobals()
+      setStoryMonacoTheme(cstring(theme))
+      editor = newSharedEditor(cast[JsObject](host), source, StoryStopPath,
+        language, true, DefaultEditorFontSize, CodeFontFamily,
+        theme != CodeTracerWhiteTheme, options)
+      editor.observeSize()
+      # The stopped line, decorated as the app does (`styleLines`: a
+      # whole-line `on on-<line>` decoration), with the cursor on it.
+      let lineStart = editor.lineStartOffset(StoryStopLine - 1)
+      discard editor.deltaDecorationOffsets(@[], @[DecoRequest(
+        fromOffset: lineStart, toOffset: lineStart,
+        options: DecoOptions(isWholeLine: true,
+                             className: executionLineClass(StoryStopLine)))])
+      let caret = editor.offsetAt(StoryStopLine, 9)
+      editor.setSelectionOffsets(caret, caret)
+      editor.revealLines(StoryStopLine, StoryStopLine, rkCenter)
+      editor.flushRender()
+      # Ready once the frames its size observer asks for are drawn.
+      afterNextFrame(proc() =
+        if not disposed:
+          isonim_dom.removeAttribute(host, cstring"data-story-pending"))))
     return proc() =
       disposed = true
-      disposeStoryMonacoEditor(host)
+      if not editor.isNil: editor.dispose()
       vm.dispose())
 
 proc mountFilesystem(container: isonim_dom.Element; fixture: string): DisposeProc =
@@ -434,141 +472,6 @@ proc mountFlow(container: isonim_dom.Element; fixture: string): DisposeProc =
     mountIsoNimFlow(container, vm)
     return proc() = vm.dispose())
 
-proc storyFrameSvg(frame: int): string =
-  let fill = if frame mod 2 == 0: "%232c7be5" else: "%23d9730d"
-  let accent = if frame mod 2 == 0: "%23f4d35e" else: "%234ade80"
-  "data:image/svg+xml;charset=utf-8," &
-    "<svg xmlns='http://www.w3.org/2000/svg' width='320' height='180' viewBox='0 0 320 180'>" &
-    "<rect width='320' height='180' fill='%230b1020'/>" &
-    "<rect x='24' y='22' width='272' height='136' fill='" & fill & "'/>" &
-    "<circle cx='" & $(92 + frame * 72) & "' cy='88' r='42' fill='" & accent & "'/>" &
-    "<rect x='44' y='132' width='" & $(96 + frame * 48) & "' height='10' fill='%23ffffff' opacity='0.85'/>" &
-    "</svg>"
-
-proc storyDrawCalls(): seq[VisualReplayDrawCall] =
-  @[
-    VisualReplayDrawCall(index: 0, geid: 120'u64,
-                         name: "glClear", pipeline: "Framebuffer clear"),
-    VisualReplayDrawCall(index: 1, geid: 180'u64,
-                         name: "glDrawElements", pipeline: "Mesh pass"),
-    VisualReplayDrawCall(index: 2, geid: 220'u64,
-                         name: "glDrawArrays", pipeline: "Overlay pass"),
-  ]
-
-proc storyFuture[T](value: T): VisualReplayFuture[T] =
-  when defined(js):
-    newPromise proc(resolve: proc(value: T)) =
-      resolve(value)
-  else:
-    newCompletedFuture(value)
-
-proc createStoryFrameViewerClient(): VisualReplayClient =
-  VisualReplayClient(
-    playerUrl: "http://127.0.0.1:56123",
-    getInfoProc: proc(): VisualReplayFuture[VisualReplayInfo] =
-      storyFuture(VisualReplayInfo(frameCount: 2, width: 320, height: 180)),
-    getFrameByGeidProc: proc(geid: uint64): VisualReplayFuture[VisualReplayFrame] =
-      let frame = if geid >= 200'u64: 1 else: 0
-      storyFuture(VisualReplayFrame(
-        imageSrc: storyFrameSvg(frame),
-        geid: some(geid),
-        frame: some(frame),
-        width: 320,
-        height: 180,
-      )),
-    getFrameByFrameProc: proc(frame: int): VisualReplayFuture[VisualReplayFrame] =
-      let normalizedFrame = max(0, min(frame, 1))
-      storyFuture(VisualReplayFrame(
-        imageSrc: storyFrameSvg(normalizedFrame),
-        geid: some(uint64(120 + normalizedFrame * 100)),
-        frame: some(normalizedFrame),
-        width: 320,
-        height: 180,
-      )),
-    getFrameByDrawProc: proc(draw: int): VisualReplayFuture[VisualReplayFrame] =
-      let normalizedDraw = max(0, min(draw, 2))
-      let geid = uint64(120 + normalizedDraw * 50)
-      storyFuture(VisualReplayFrame(
-        imageSrc: storyFrameSvg(normalizedDraw mod 2),
-        geid: some(geid),
-        frame: some(normalizedDraw mod 2),
-        width: 320,
-        height: 180,
-      )),
-    getDrawCallsProc: proc(frame: int): VisualReplayFuture[seq[VisualReplayDrawCall]] =
-      storyFuture(storyDrawCalls()),
-    getPixelHistoryProc: proc(x, y, frame: int):
-        VisualReplayFuture[seq[VisualReplayPixelHistoryEntry]] =
-      storyFuture(@[
-        VisualReplayPixelHistoryEntry(
-          geid: 210'u64,
-          drawCallIndex: 1,
-          fragmentIndex: 0,
-          primitiveId: 4,
-          preColor: VisualReplayPixelColor(r: 0.05, g: 0.07, b: 0.11, a: 1.0),
-          shaderOutput: VisualReplayPixelColor(r: 0.25, g: 0.48, b: 0.90, a: 1.0),
-          postColor: VisualReplayPixelColor(r: 0.25, g: 0.48, b: 0.90, a: 1.0),
-          passed: true,
-          testStatus: VisualReplayPixelTestStatus(
-            depth: "pass", stencil: "pass", blend: "applied", cull: "pass")),
-        VisualReplayPixelHistoryEntry(
-          geid: 220'u64,
-          drawCallIndex: 2,
-          fragmentIndex: 0,
-          primitiveId: 9,
-          preColor: VisualReplayPixelColor(r: 0.25, g: 0.48, b: 0.90, a: 1.0),
-          shaderOutput: VisualReplayPixelColor(r: 0.91, g: 0.45, b: 0.07, a: 1.0),
-          postColor: VisualReplayPixelColor(r: 0.25, g: 0.48, b: 0.90, a: 1.0),
-          passed: false,
-          failureReason: "depth_failed",
-          testStatus: VisualReplayPixelTestStatus(
-            depth: "failed", stencil: "pass", blend: "unchanged", cull: "pass")),
-      ]),
-    getShaderDebugProc: proc(request: VisualReplayShaderDebugRequest):
-        VisualReplayFuture[VisualReplayShaderDebugInfo] =
-      storyFuture(VisualReplayShaderDebugInfo(
-        shaderStage: "fragment",
-        entryPoint: "main",
-        source: "",
-        sourceLines: @[
-          "#version 450",
-          "layout(location = 0) in vec2 v_uv;",
-          "layout(location = 0) out vec4 out_color;",
-          "void main() {",
-          "  vec4 base = vec4(v_uv, 0.25, 1.0);",
-          "  out_color = base;",
-          "}",
-        ],
-        steps: @[
-          VisualReplayShaderStep(
-            stepIndex: 0,
-            instruction: "OpLoad %v_uv",
-            sourceLine: 2,
-            variables: @[
-              VisualReplayShaderValue(
-                name: "v_uv", valueType: "vec2", value: "[0.50, 0.50]"),
-            ],
-            registers: @[
-              VisualReplayShaderValue(
-                name: "%12", valueType: "ptr", value: "input.v_uv"),
-            ]),
-          VisualReplayShaderStep(
-            stepIndex: 1,
-            instruction: "OpStore %out_color",
-            sourceLine: 6,
-            variables: @[
-              VisualReplayShaderValue(
-                name: "base", valueType: "vec4", value: "[0.50, 0.50, 0.25, 1.00]"),
-              VisualReplayShaderValue(
-                name: "out_color", valueType: "vec4", value: "[0.50, 0.50, 0.25, 1.00]"),
-            ],
-            registers: @[
-              VisualReplayShaderValue(
-                name: "%out", valueType: "vec4", value: "story pixel"),
-            ]),
-        ])),
-  )
-
 proc mountFrameViewer(container: isonim_dom.Element; fixture: string): DisposeProc =
   let client = createStoryFrameViewerClient()
   var rootDisposer: proc()
@@ -577,13 +480,7 @@ proc mountFrameViewer(container: isonim_dom.Element; fixture: string): DisposePr
     rootDisposer = dispose
     vm = createFrameViewerVM(client)
     vm.setVisualReplayConnection(true, client.playerUrl)
-    vm.frameCount.val = 2
-    vm.frameWidth.val = 320
-    vm.frameHeight.val = 180
-    vm.currentGeid.val = some(120'u64)
-    vm.currentFrame.val = 0
-    vm.frameImageSrc.val = storyFrameSvg(0)
-    vm.drawCalls.val = storyDrawCalls()
+    vm.applyFrameViewer()
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
       renderFrameViewerPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
     if fixture == "geid":
@@ -996,6 +893,47 @@ proc mountDebugControls(container: isonim_dom.Element; fixture: string): Dispose
       if store != nil: store.dispose()
       if rootDisposer != nil: rootDisposer()
       container.innerHTML = ""
+
+  if fixture == "transport-comparison":
+    return mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+      let r = WebRenderer()
+      let group = r.createElement("div")
+      r.setAttribute(group, "data-ct-review-group", "debug-control-marks")
+      r.setAttribute(group, "style",
+        "display:flex;flex-direction:column;gap:0.875rem;padding:0.75rem;")
+      discard isonim_dom.appendChild(isonim_dom.Node(container),
+                                     isonim_dom.Node(group))
+
+      proc mountRow(label, variant: string;
+                    marks: openArray[ControlMark]): DebugControlsVM =
+        let row = r.createElement("div")
+        r.setAttribute(row, "data-ct-mark-variant", variant)
+        r.setAttribute(row, "style",
+          "display:flex;flex-direction:column;gap:0.375rem;")
+        let caption = r.createElement("div")
+        r.setAttribute(caption, "style",
+          "font-size:0.75rem;opacity:0.8;letter-spacing:0.02em;")
+        r.setTextContent(caption, label)
+        discard isonim_dom.appendChild(isonim_dom.Node(row),
+                                       isonim_dom.Node(caption))
+        let menuBar = createHost(row, "div", "menu")
+        r.setAttribute(menuBar, "style",
+          "position:relative;inset:auto;width:100%;")
+        let host = createHost(menuBar, "div", DebugControlsHostId)
+        discard isonim_dom.appendChild(isonim_dom.Node(group),
+                                       isonim_dom.Node(row))
+        result = createDebugControlsVM(store)
+        renderTopbar[WebRenderer, isonim_dom.Element](r, host, result)
+        discard attachControlMarks(host, marks)
+
+      let prodVm = mountRow("Production (noirstudio.dev / 1b898556)",
+                            "production", ProductionControlMarks)
+      let expVm = mountRow(
+        "Experimental Transport Marks (1.1px stroke — StoryBook & IsoNim Editor)",
+        "experimental", ExperimentalTransportControlMarks)
+      return proc() =
+        expVm.dispose()
+        prodVm.dispose())
 
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createDebugControlsVM(store)
@@ -1616,34 +1554,22 @@ proc mountAgentHarborProcessSwitcherStory(container: isonim_dom.Element;
     dispose()
     container.innerHTML = ""
 
-proc storyMenuShellModel(active: bool): MenuShellModel =
-  ## The caption bar's menu: "Open File" and a Debug menu, open (`active`)
-  ## or closed, with the window controls.
-  let fileNode = MenuNodeRecord(kind: MenuRecordElement, name: "Open File",
-                                shortcut: "Ctrl+P", enabled: true,
-                                nodeClass: "", path: @[0], nameWidth: 16)
-  let debugNode = MenuNodeRecord(kind: MenuRecordFolder, name: "Debug",
-                                 enabled: true, nodeClass: "", path: @[1],
-                                 nameWidth: 16, children: @[
-    MenuNodeRecord(kind: MenuRecordElement, name: "Start Debugging",
-                   shortcut: "F5", enabled: true, path: @[1, 0],
-                   nameWidth: 18),
-  ])
-  MenuShellModel(showNavigation: true, active: active, searchQuery: "",
-                 rootNodes: @[fileNode, debugNode], showWindowMenu: true)
-
 proc fillDebugCaptionBar(r: WebRenderer; menuHost: isonim_dom.Element;
-                         sessions: seq[SessionTabRecord]): DisposeProc =
+                         sessions: seq[SessionTabRecord];
+                         mountPalette: proc(host: isonim_dom.Element): DisposeProc = nil):
+                           DisposeProc =
   ## The debugger window's caption bar, `#menu`, filled as the app fills it
   ## (`index.html`, `ui/menu.nim`): the menu shell (`renderMenuShellInto`)
   ## with its children in the app's order -- the navigation menu, the debug
   ## toolbar's host, the debug shell `#debug` and the session tabs -- then
   ## the toolbar (`ui/debug_toolbar.ensureDebugToolbar` -> `renderTopbar`),
-  ## the debug shell's chrome and its command palette, closed: the omnibox
-  ## field (`requestDebugShellRender` -> `renderDebugChromeInto`, then the
-  ## palette mounted into the host it made), and the session tabs
-  ## (`renderSessionTabsInto`). The omnibox is centred because the toolbar
-  ## and the tabs share the bar's free space either side of it
+  ## the debug shell's chrome and, in the omnibox's host, the command
+  ## palette, closed (`requestDebugShellRender` -> `renderDebugChromeInto`,
+  ## then the palette mounted into the host it made), or what `mountPalette`
+  ## mounts there instead; and the session tabs (`renderSessionTabsInto`).
+  ## With no `sessions` the session tabs' bar is left empty, for a frame
+  ## that draws its sessions bar itself. The omnibox is centred because the
+  ## toolbar and the tabs share the bar's free space either side of it
   ## (`menu_bar.styl`), so all three have to be there.
   renderMenuShellInto[WebRenderer, isonim_dom.Element](r, menuHost,
     storyMenuShellModel(active = false))
@@ -1655,15 +1581,33 @@ proc fillDebugCaptionBar(r: WebRenderer; menuHost: isonim_dom.Element;
       toolbarVm)
     renderDebugChromeInto(r,
       isonim_dom.getElementById(isonim_dom.document, cstring(DebugShellId)), paletteId)
-    let paletteVm = createCommandPaletteVM(store)
-    mountIsoNimCommandPalettePanel(isonim_dom.getElementById(isonim_dom.document,
-      cstring(commandPaletteHostId(paletteId))), paletteVm)
+    let paletteHost = isonim_dom.getElementById(isonim_dom.document,
+      cstring(commandPaletteHostId(paletteId)))
+    var disposePalette: DisposeProc
+    if mountPalette != nil:
+      disposePalette = mountPalette(paletteHost)
+    else:
+      let paletteVm = createCommandPaletteVM(store)
+      mountIsoNimCommandPalettePanel(paletteHost, paletteVm)
+      disposePalette = proc() = paletteVm.dispose()
     return proc() =
-      paletteVm.dispose()
+      disposePalette()
       toolbarVm.dispose())
-  renderSessionTabsInto(r,
-    isonim_dom.getElementById(isonim_dom.document, cstring"session-tab-bar"),
-    sessions, 0)
+  if sessions.len > 0:
+    renderSessionTabsInto(r,
+      isonim_dom.getElementById(isonim_dom.document, cstring"session-tab-bar"),
+      sessions, 0)
+
+proc mountCaptionBar(container: isonim_dom.Element; disposers: var seq[DisposeProc];
+                     mountPalette: proc(host: isonim_dom.Element): DisposeProc = nil):
+                       isonim_dom.Element =
+  ## The caption bar `#menu` in `container`, filled by `fillDebugCaptionBar`
+  ## with the session tabs' bar left empty, for the story windows that draw
+  ## their sessions bar themselves (the layouts and the sessions bar
+  ## frames). Its disposal is added to `disposers`.
+  result = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(result, cstring"class", cstring"menu")
+  disposers.add fillDebugCaptionBar(WebRenderer(), result, @[], mountPalette)
 
 proc ctMountDebugCaptionBar*(menuHost: isonim_dom.Element): DisposeProc {.exportc.} =
   ## The debugger window's caption bar, drawn into `menuHost` (`#menu`) by
@@ -1841,20 +1785,34 @@ proc mountStructure(container: isonim_dom.Element; name, fixture: string): Dispo
 # project (`stories/layout_story_data.nim`, its fixture names the moment):
 # the window as the app composes it (`index.html`: the caption bar `#menu`,
 # `#root-container > #auto-hide-layout-row > #ROOT > #session-container-0`
-# with its empty `#main`, the status bar `footer > #status`), with the caption
-# bar's session tabs replaced by the Agent Harbor tab variant the story shows
-# and the panels of the moment in GoldenLayout stacks beside `#main`. Every
-# panel is a production IsoNim view over its viewmodel, fed by the moment's
-# data, so the panels of one window tell the same story.
+# with its empty `#main`, the status bar `footer > #status`), with the
+# moment's sessions where the story's `sessionsBar:` setting puts them
+# (`layout_moments.layoutSessionsBarOf`): the Agent Harbor sessions bar in
+# the status line or the top bar, or, for a moment whose sessions are a
+# pane, no tabs in either bar; and the panels of the moment in GoldenLayout
+# stacks beside `#main`. Every panel is a production IsoNim view over its
+# viewmodel, fed by the moment's data, so the panels of one window tell the
+# same story.
 
 type
-  CaptionTabs = enum
-    ## What the caption bar shows where the app has its session tabs.
-    ctNone           ## nothing (the tabs are elsewhere: a sidebar, a tree)
-    ctPlain          ## CodeTracer's own session tabs
-    ctInitiatives    ## the initiative tab bar
-    ctStripOneRow    ## the Agent Harbor session tabs on one row
-    ctStripRows      ## the same, wrapping onto several rows
+  LayoutBarKind = enum
+    ## What a layout window's bars show of its sessions.
+    lbNone = "none"
+      ## Nothing: the sessions are a pane of the window (the Initiatives
+      ## panel docked on the left, a sidebar list).
+    lbPlain = "plain"
+      ## CodeTracer's own session tabs, where the app has them in the caption
+      ## bar (the control center's window, a tab of its own).
+    lbInitiatives = "initiatives"
+      ## The initiative tab bar, as the sessions bar.
+    lbSessions = "sessions"
+      ## The Agent Harbor session tabs, as the sessions bar.
+
+  LayoutBar = object
+    ## A layout window's sessions: what its bars show, and the setting that
+    ## places the sessions bar (`layout_moments.layoutSessionsBarOf`).
+    kind: LayoutBarKind
+    setting: SessionsBarSetting
 
   StoryWindow = object
     session: isonim_dom.Element   ## `#session-container-0`, where panels go
@@ -1875,142 +1833,288 @@ proc setCssVariable(el: isonim_dom.Element; name, value: cstring) {.importjs: "#
 proc onWindowResize(cb: proc()) {.importjs: "window.addEventListener('resize', #)".}
 proc offWindowResize(cb: proc()) {.importjs: "window.removeEventListener('resize', #)".}
 
-proc placeTabBar(menu, host: isonim_dom.Element; ownLine: bool) =
-  ## Puts the Agent Harbor tab bar `host` renders (a `display: contents`
-  ## host around a `.session-tab-bar`) where the caption bar has its session
-  ## tabs, in the bar's one flow: the toolbar and the tabs share the free
-  ## space either side of the omnibox (`menu_bar.styl`). With `ownLine` the
-  ## bar takes a line of its own under the toolbar and the omnibox
-  ## (`#menu.ah-caption-tab-line`, `agent_harbor.styl`): the caption's own
-  ## empty tab bar stays on the first line, without its id, so the omnibox
-  ## stays centred.
-  let placeholder = isonim_dom.getElementById(isonim_dom.document,
-                                              cstring(MenuShellSessionTabBarId))
-  doAssert not isonim_dom.isNodeNil(isonim_dom.Node(placeholder)),
-    "the caption bar has no session tab bar"
-  if ownLine:
-    isonim_dom.removeAttribute(placeholder, cstring"id")
-    discard isonim_dom.appendChild(isonim_dom.Node(menu), isonim_dom.Node(host))
-    isonim_dom.setAttribute(menu, cstring"class", cstring"menu ah-caption-tab-line")
-  else:
-    discard isonim_dom.insertBefore(isonim_dom.Node(menu), isonim_dom.Node(host),
-                                    isonim_dom.Node(placeholder))
-    discard isonim_dom.removeChild(isonim_dom.Node(menu), isonim_dom.Node(placeholder))
-
 proc firstChildElement(el: isonim_dom.Element): isonim_dom.Element {.importjs: "#.firstElementChild".}
 
-proc followCaptionHeight(container, menu: isonim_dom.Element): DisposeProc =
-  ## A caption bar that grows (its tabs on a line of their own, or wrapping)
-  ## pushes the panels area down: `#root-container`'s `top` is
-  ## `--caption-bar-height` (`shared_widgets.styl`), set here on the story's
-  ## own container to the bar's measured height.
+proc parentElement(el: isonim_dom.Element): isonim_dom.Element {.importjs: "#.parentElement".}
+proc querySelectorIn(el: isonim_dom.Element; selector: cstring): isonim_dom.Element {.importjs: "#.querySelector(#)".}
+proc elementTop(el: isonim_dom.Element): int {.importjs: "(#.getBoundingClientRect().top | 0)".}
+proc elementBottom(el: isonim_dom.Element): int {.importjs: "(#.getBoundingClientRect().bottom | 0)".}
+proc windowInnerHeight(): int {.importjs: "(window.innerHeight | 0)".}
+proc observeResize(el: isonim_dom.Element; cb: proc()): JsObject {.importjs: """
+  (function (el, cb) { var o = new ResizeObserver(function () { cb(); }); o.observe(el); return o; })(#, #)""".}
+proc disconnectObserver(o: JsObject) {.importjs: "#.disconnect()".}
+
+type
+  SessionsBarHost = object
+    ## Where a window draws the Agent Harbor sessions bar.
+    extents: isonim_dom.Element
+      ## The element the bars' extents are set on, as the CSS variables its
+      ## stylesheet lays the window out from (`followSessionsBar`).
+    top: isonim_dom.Element
+      ## The caption bar's parent: the top rows band goes in it, before the
+      ## caption bar.
+    menu: isonim_dom.Element
+      ## The caption bar `#menu`.
+    status: isonim_dom.Element
+      ## The status bar `#status`: the bottom rows band goes after it.
+
+proc placeSessionsBar(host: SessionsBarHost; setting: SessionsBarSetting;
+                      line, rows: isonim_dom.Element) =
+  ## Puts the sessions bar's line and its rows band where `setting` says:
+  ##
+  ## - `top`: the line where the caption bar has its session tabs, sharing
+  ##   the bar's free space with the toolbar as they do, so the omnibox
+  ##   stays centred; the rows above the caption bar's controls;
+  ## - `bottom`: the line after the status line's own words, which keep
+  ##   their width (the line takes what they leave), before its right-hand
+  ##   zone; the rows below the status line.
+  if setting.placement == sbpTop:
+    let placeholder = isonim_dom.getElementById(isonim_dom.document,
+                                                cstring(MenuShellSessionTabBarId))
+    doAssert not isonim_dom.isNodeNil(isonim_dom.Node(placeholder)),
+      "the caption bar has no session tab bar"
+    discard isonim_dom.insertBefore(isonim_dom.Node(host.menu), isonim_dom.Node(line),
+                                    isonim_dom.Node(placeholder))
+    discard isonim_dom.removeChild(isonim_dom.Node(host.menu), isonim_dom.Node(placeholder))
+    discard isonim_dom.insertBefore(isonim_dom.Node(host.top), isonim_dom.Node(rows),
+                                    isonim_dom.Node(host.menu))
+  else:
+    let base = statusBarHost(host.status, StatusBaseId)
+    let right = querySelectorIn(base, cstring":scope > .status-right")
+    doAssert not isonim_dom.isNodeNil(isonim_dom.Node(right)),
+      "the status bar has no right-hand zone"
+    discard isonim_dom.insertBefore(isonim_dom.Node(base), isonim_dom.Node(line),
+                                    isonim_dom.Node(right))
+    discard isonim_dom.appendChild(isonim_dom.Node(parentElement(host.status)),
+                                   isonim_dom.Node(rows))
+
+proc measureSessionsBar(line, rows: isonim_dom.Element;
+                        area, rowWidth: Signal[int]): proc() =
+  ## Tells the bar the room it has where it was put: its line's width, and
+  ## an extra row's (the band's width less the row's inset at either end).
+  result = proc() =
+    let w = elementWidth(line)
+    if w != area.val: area.val = w
+    let rw = max(0, elementWidth(rows) - 2 * SessionsBarRowInsetPx)
+    if rw != rowWidth.val: rowWidth.val = rw
+
+proc followSessionsBar(host: SessionsBarHost; setting: SessionsBarSetting;
+                       rowsBand: isonim_dom.Element; measureBar: proc()): DisposeProc =
+  ## Keeps the bar laid out for its room (`measureBar`) and the window laid
+  ## out around the bars, once the bar is laid out and again when the
+  ## window's size or its fonts move it: the rows band's height moves the
+  ## caption bar down (`--ah-sb-top-rows`) or the status line up
+  ## (`--ah-sb-bottom-rows`), and what lies between the bars starts under
+  ## the caption bar's bottom (`--ah-sb-top-height`) and ends above the
+  ## status line's top (`--status-bar-height`), set on `host.extents`. The
+  ## rows change height when the fit moves a tab between them (a tab
+  ## activated, the window resized); the bars follow.
+  let base = statusBarHost(host.status, StatusBaseId)
+  let followBars = proc() =
+    let rowsHeight = if isonim_dom.isNodeNil(isonim_dom.Node(rowsBand)): 0
+                     else: elementHeight(rowsBand)
+    let topRows = if setting.placement == sbpTop: rowsHeight else: 0
+    let bottomRows = if setting.placement == sbpBottom: rowsHeight else: 0
+    setCssVariable(host.extents, cstring"--ah-sb-top-rows", cstring($topRows & "px"))
+    setCssVariable(host.extents, cstring"--ah-sb-bottom-rows", cstring($bottomRows & "px"))
+    setCssVariable(host.extents, cstring"--ah-sb-top-height",
+                   cstring($elementBottom(host.menu) & "px"))
+    setCssVariable(host.extents, cstring"--status-bar-height",
+                   cstring($(windowInnerHeight() - elementTop(base)) & "px"))
+  var live = true
   let measure = proc() =
-    let h = elementHeight(menu)
-    if h > 0:
-      setCssVariable(container, cstring"--caption-bar-height", cstring($h & "px"))
+    # A timer or a font arriving after the story was taken down measures
+    # nothing.
+    if not live: return
+    if measureBar != nil: measureBar()
+    followBars()
   measure()
   storySetTimeout(measure, 0)
   onWindowResize(measure)
-  return proc() = offWindowResize(measure)
+  onFontsLoaded(measure)
+  var observer: JsObject
+  if not isonim_dom.isNodeNil(isonim_dom.Node(rowsBand)):
+    observer = observeResize(rowsBand, followBars)
+  return proc() =
+    live = false
+    if not observer.isNil: disconnectObserver(observer)
+    offWindowResize(measure)
 
-proc mountCaptionTabs(window: StoryWindow; container: isonim_dom.Element;
-                      tabs: CaptionTabs; moment: string;
-                      prepare: proc(vm: InitiativeTabStripVM) = nil): DisposeProc =
-  ## The caption bar's tabs for `tabs`, over the moment's sessions. The
-  ## initiative tab bar and the wrapping session tabs need more room than
-  ## the caption bar leaves beside the toolbar and the omnibox at laptop
-  ## width (about 320px at 1440px), so they take a line of their own; the
-  ## one-row session tabs stay beside the omnibox, as CodeTracer's own do,
-  ## and overflow.
+proc mountAgentHarborSessionsBar(container: isonim_dom.Element;
+                                 fixture: string): DisposeProc =
+  ## A sessions bar frame story (`stories/agent_harbor_sessions_bar_stories`):
+  ## a whole window with an empty body -- the caption bar as the app has it
+  ## (`mountCaptionBar`) and the status line (`renderStoryStatusBar`) -- with
+  ## the Agent Harbor sessions bar where the story's setting puts it:
+  ##
+  ## - `top`: the bar's line in the caption bar where the app has its session
+  ##   tabs, between the omnibox and the window buttons, and its rows band
+  ##   above the caption bar's controls;
+  ## - `bottom`: the line in the status line after its own words (before its
+  ##   right-hand zone), and the rows band below the status line;
+  ## - `panel`: no tabs in either bar; the sessions are the docked list on
+  ##   the window's left.
+  ##
+  ## As in the app, the caption bar is fixed at the window's top and the
+  ## status line at its bottom; the rows band lies beyond each, so top rows
+  ## move the caption bar down and bottom rows move the status line up, and
+  ## the body keeps the room between the bars (`agent_harbor_sessions_bar.styl`,
+  ## from the extents measured here). The bar's line and rows are measured
+  ## where they are, and the view lays the tabs out for that room
+  ## (`renderAgentHarborSessionsBar`), again when the window's size or its
+  ## fonts move it. The frame carries the story's setting
+  ## (`data-ah-sb-placement`, `data-ah-sb-overflow`), which the story's play
+  ## check reads.
+  let story = sessionsBarStoryOf(fixture)
+  let setting = story.setting
   let r = WebRenderer()
+  var disposers: seq[DisposeProc] = @[]
+  let frame = createHost(container, "div", "ah-sb-frame")
+  isonim_dom.setAttribute(frame, cstring"class", cstring"ah-sb-frame")
+  for (k, v) in [("data-ah-sb-fixture", fixture),
+                 ("data-ah-sb-placement", $setting.placement),
+                 ("data-ah-sb-overflow", $setting.overflow)]:
+    isonim_dom.setAttribute(frame, cstring(k), cstring(v))
+  let top = createHost(frame, "div", "ah-sb-top")
+  isonim_dom.setAttribute(top, cstring"class", cstring"ah-sb-top")
+  let menu = mountCaptionBar(top, disposers)
+  let body = createHost(frame, "div", "ah-sb-body")
+  isonim_dom.setAttribute(body, cstring"class", cstring"ah-sb-body")
+  let status = renderStoryStatusBar(r, frame, false, replayReadyToast = false)
+  let host = SessionsBarHost(extents: frame, top: top, menu: menu, status: status)
   var rootDisposer: proc()
-  var measured: isonim_dom.Element
-  var setWidth: proc(w: int)
-  var disposeVm: proc()
-  case tabs
-  of ctNone:
+  var vms: SessionsBarStoryVMs
+  var measureBar: proc()
+  var rowsBand: isonim_dom.Element
+  createRoot proc(dispose: proc()) =
+    rootDisposer = dispose
+    vms = createSessionsBarStoryVMs(fixture)
+    if setting.placement == sbpPanel:
+      let dock = createHost(body, "div", "ah-sb-dock")
+      isonim_dom.setAttribute(dock, cstring"class", cstring"ah-sb-dock")
+      mountAgentHarborSessionList(dock, vms.sessions)
+      return
+    let area = createSignal(0)
+    let rowWidth = createSignal(0)
+    let nodes = renderAgentHarborSessionsBar[WebRenderer, isonim_dom.Element](
+      r, vms.sessions, setting, area, rowWidth)
+    placeSessionsBar(host, setting, nodes.line, nodes.rows)
+    rowsBand = nodes.rows
+    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth)
+  let follow = followSessionsBar(host, setting, rowsBand, measureBar)
+  return proc() =
+    follow()
+    if vms.sessions != nil: vms.sessions.dispose()
+    if rootDisposer != nil: rootDisposer()
+    for dispose in disposers: dispose()
+    container.innerHTML = ""
+
+proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
+                            status: isonim_dom.Element; moment: string;
+                            bar: LayoutBar;
+                            prepare: proc(vm: InitiativeTabStripVM) = nil): DisposeProc =
+  ## A layout window's sessions, as `bar` says: CodeTracer's own tabs in the
+  ## caption bar, nothing in either bar, or the Agent Harbor sessions bar --
+  ## the moment's session tabs (`renderAgentHarborSessionsBar`) or its
+  ## initiative tab bar (`renderAgentHarborInitiativeSessionsBar`) -- placed
+  ## as the frame stories place it (`placeSessionsBar`), over the moment's
+  ## sessions, the session in view active. The window carries what it shows
+  ## and its setting (`data-ah-sb-window`, `data-ah-sb-placement`,
+  ## `data-ah-sb-overflow`), which the layouts' play check reads, and the
+  ## bars' extents, which its stylesheet lays the window out from
+  ## (`agent_harbor_sessions_bar.styl`).
+  for (k, v) in [("data-ah-sb-window", $bar.kind),
+                 ("data-ah-sb-placement", $bar.setting.placement),
+                 ("data-ah-sb-overflow", $bar.setting.overflow)]:
+    isonim_dom.setAttribute(container, cstring(k), cstring(v))
+  let r = WebRenderer()
+  case bar.kind
+  of lbNone:
     return proc() = discard
-  of ctPlain:
+  of lbPlain:
     renderSessionTabsInto(r,
       isonim_dom.getElementById(isonim_dom.document, cstring(MenuShellSessionTabBarId)), @[
         SessionTabRecord(label: "Control Center"),
         SessionTabRecord(label: ProjectRepository),
       ], 0)
     return proc() = discard
-  of ctInitiatives:
-    var vm: InitiativeTabStripVM
-    createRoot proc(dispose: proc()) =
-      rootDisposer = dispose
-      vm = newInitiativeTabStripVM(layoutSource(moment))
+  of lbInitiatives, lbSessions:
+    discard
+  let setting = bar.setting
+  let host = SessionsBarHost(extents: container, top: container, menu: window.menu,
+                             status: status)
+  var rootDisposer: proc()
+  var disposeVm: proc()
+  var nodes: SessionsBarNodes[isonim_dom.Element]
+  var measureBar: proc()
+  var strip: isonim_dom.Element
+  var setStripWidth: proc(w: int)
+  createRoot proc(disposeRoot: proc()) =
+    rootDisposer = disposeRoot
+    let area = createSignal(0)
+    let rowWidth = createSignal(0)
+    if bar.kind == lbSessions:
+      let vm = newSessionTabStripVM(layoutSource(moment), tsmSingleLine,
+                                    tabStripSessionPolicy())
+      vm.load()
+      # The session in view is the moment's (the conversation it shows).
+      discard vm.activate(projectConversation(moment).sessionId)
+      if moment == "top-bar-one-row": vm.overflowOpen.val = true
+      nodes = renderAgentHarborSessionsBar[WebRenderer, isonim_dom.Element](
+        r, vm, setting, area, rowWidth)
+      disposeVm = proc() = vm.dispose()
+    else:
+      let vm = newInitiativeTabStripVM(layoutSource(moment))
       vm.load()
       for initiativeId in [ShieldInitiative, RunnersInitiative]:
         let recordings = projectRecordings(initiativeId, moment)
         vm.setRecordings(initiativeId, recordings, recordings[0].id)
       if prepare != nil: prepare(vm)
-      let host = renderAgentHarborInitiativeTabBar[WebRenderer, isonim_dom.Element](r, vm)
-      placeTabBar(window.menu, host, ownLine = true)
-      measured = firstChildElement(host)
-    setWidth = proc(w: int) =
-      if w != vm.stripWidth.val: vm.stripWidth.val = w
-    disposeVm = proc() = vm.dispose()
-  of ctStripOneRow, ctStripRows:
-    var vm: SessionTabStripVM
-    createRoot proc(dispose: proc()) =
-      rootDisposer = dispose
-      vm = newSessionTabStripVM(layoutSource(moment),
-                                if tabs == ctStripRows: tsmMultiLine else: tsmSingleLine,
-                                tabStripSessionPolicy())
-      vm.load()
-      # The session in view is the moment's (the conversation it shows).
-      discard vm.activate(projectConversation(moment).sessionId)
-      if moment == "top-bar-one-row": vm.overflowOpen.val = true
-      let host = renderAgentHarborTabStrip[WebRenderer, isonim_dom.Element](
-        r, vm, AgentHarborTabCallbacks())
-      placeTabBar(window.menu, host, ownLine = tabs == ctStripRows)
-      measured = firstChildElement(host)
-    setWidth = proc(w: int) =
-      if w != vm.stripWidthPx.val: vm.stripWidthPx.val = w
-    disposeVm = proc() = vm.dispose()
-  # The viewmodel decides what fits from the bar's own width.
-  let measure = proc() =
-    let w = elementWidth(measured)
-    if w > 0: setWidth(w)
-  measure()
-  onWindowResize(measure)
-  let followHeight = followCaptionHeight(container, window.menu)
+      let tabBar = renderAgentHarborInitiativeTabBar[WebRenderer, isonim_dom.Element](r, vm)
+      nodes = renderAgentHarborInitiativeSessionsBar[WebRenderer, isonim_dom.Element](
+        r, vm, setting, area, rowWidth, tabBar)
+      # The initiative bar has the caption's session tab bar's id; at the
+      # bottom the caption keeps its own empty bar (so the omnibox stays
+      # centred), without the id.
+      if setting.placement == sbpBottom:
+        isonim_dom.removeAttribute(isonim_dom.getElementById(isonim_dom.document,
+                                     cstring(MenuShellSessionTabBarId)), cstring"id")
+      strip = firstChildElement(tabBar)
+      setStripWidth = proc(w: int) =
+        if w != vm.stripWidth.val: vm.stripWidth.val = w
+      disposeVm = proc() = vm.dispose()
+    placeSessionsBar(host, setting, nodes.line, nodes.rows)
+    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth)
+  # The initiative bar decides which of its tabs fit from its own width,
+  # wherever the fit put it: told again whenever its box changes.
+  var stripObserver: JsObject
+  if not isonim_dom.isNodeNil(isonim_dom.Node(strip)):
+    let measureStrip = proc() =
+      let w = elementWidth(strip)
+      if w > 0: setStripWidth(w)
+    stripObserver = observeResize(strip, measureStrip)
+  let follow = followSessionsBar(host, setting, nodes.rows, measureBar)
   return proc() =
-    followHeight()
-    offWindowResize(measure)
+    follow()
+    if not stripObserver.isNil: disconnectObserver(stripObserver)
     if disposeVm != nil: disposeVm()
     if rootDisposer != nil: rootDisposer()
 
 proc mountStoryWindow(container: isonim_dom.Element; moment: string;
-                      tabs: CaptionTabs; disposers: var seq[DisposeProc];
+                      bar: LayoutBar; disposers: var seq[DisposeProc];
                       prepare: proc(vm: InitiativeTabStripVM) = nil): StoryWindow =
   ## The window around the moment's panels: the caption bar (navigation
-  ## menu, debug toolbar, omnibox, the tabs `tabs` names), the panels area
-  ## (answered: `#session-container-0`) and the status bar, stopped where
-  ## every story's replay is.
+  ## menu, debug toolbar, omnibox), the panels area (answered:
+  ## `#session-container-0`) and the status bar, stopped where every story's
+  ## replay is, with the moment's sessions where `bar` puts them
+  ## (`mountLayoutSessionsBar`).
   let r = WebRenderer()
-  result.menu = createHost(container, "div", "menu")
-  isonim_dom.setAttribute(result.menu, cstring"class", cstring"menu")
-  renderMenuShellInto[WebRenderer, isonim_dom.Element](r, result.menu,
-    storyMenuShellModel(active = false))
-  disposers.add mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
-    const paletteId = 3
-    let toolbarVm = createDebugControlsVM(store)
-    renderTopbar[WebRenderer, isonim_dom.Element](r,
-      isonim_dom.getElementById(isonim_dom.document, cstring(DebugControlsHostId)),
-      toolbarVm)
-    renderDebugChromeInto(r,
-      isonim_dom.getElementById(isonim_dom.document, cstring(DebugShellId)), paletteId)
-    let paletteHost = isonim_dom.getElementById(isonim_dom.document,
-      cstring(commandPaletteHostId(paletteId)))
-    if moment == "omnibox-routing":
-      # L12: the omnibox open as the composer (P2c study D50),
-      # the composer of `ComposerTyping`: the instruction routed to the
-      # session in view, citing the file and the replay position. It stood
-      # in for it with the palette's agent rows until the composer was built.
+  # L12: the omnibox open as the composer, the composer of
+  # `ComposerTyping`: the instruction routed to the session in view, citing
+  # the file and the replay position. Every other moment: the omnibox closed.
+  var composer: proc(paletteHost: isonim_dom.Element): DisposeProc = nil
+  if moment == "omnibox-routing":
+    composer = proc(paletteHost: isonim_dom.Element): DisposeProc =
       isonim_dom.setAttribute(paletteHost, cstring"class",
         cstring(DebugCommandPaletteHostClass & " ah-composer-container"))
       var composerRoot: proc()
@@ -2022,14 +2126,7 @@ proc mountStoryWindow(container: isonim_dom.Element; moment: string;
       return proc() =
         if composerVm != nil: composerVm.dispose()
         if composerRoot != nil: composerRoot()
-        toolbarVm.dispose()
-    # Every other moment: the omnibox closed.
-    let paletteVm = createCommandPaletteVM(store)
-    mountIsoNimCommandPalettePanel(paletteHost, paletteVm)
-    return proc() =
-      paletteVm.dispose()
-      toolbarVm.dispose())
-  disposers.add mountCaptionTabs(result, container, tabs, moment, prepare)
+  result.menu = mountCaptionBar(container, disposers, composer)
 
   let rootContainer = createHost(container, "div", "root-container")
   let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
@@ -2045,7 +2142,8 @@ proc mountStoryWindow(container: isonim_dom.Element; moment: string;
     "min-width: 0; min-height: 0"))
   isonim_dom.setAttribute(result.session, cstring"style", cstring(
     "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
-  discard renderStoryStatusBar(r, rootContainer, false, replayReadyToast = false)
+  let status = renderStoryStatusBar(r, rootContainer, false, replayReadyToast = false)
+  disposers.add mountLayoutSessionsBar(container, result, status, moment, bar, prepare)
 
 proc mountLayoutActivity(container: isonim_dom.Element; moment: string): DisposeProc =
   ## The Agent Activity pane on the session the moment has in view.
@@ -2175,18 +2273,24 @@ proc mountDebugPanels(row: isonim_dom.Element; disposers: var seq[DisposeProc];
   disposers.add mountState(stack(side, "VARIABLES", "1 1 0"), "populated")
   disposers.add mountCalltrace(stack(side, "CALLTRACE", "1 1 0"), "populated")
 
-proc mountAgenticWindow(container: isonim_dom.Element; moment: string): DisposeProc =
-  ## One moment of the project in a whole window; see the section comment.
-  if moment notin LayoutScenarios:
-    raise newException(ValueError, "no layout story moment named " & moment)
+proc mountAgenticWindow(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## One moment of the project in a whole window, its sessions bar at the
+  ## default placement or, for a top-bar variant (`<moment>+top`), in the
+  ## top bar; see the section comment.
+  let moment = layoutMomentOf(fixture).moment
   var disposers: seq[DisposeProc] = @[]
-  let tabs = case moment
+  # The moments that review or route one session's work show the sessions
+  # as tabs (L2, L8, L10 and L12 on one line with the rest behind `+N`,
+  # L10 with that menu open; L11 on rows); the
+  # control center's window has CodeTracer's own tabs; the Initiatives
+  # panel and the sidebar list are panes; the rest show their sessions by
+  # initiative.
+  let bar = LayoutBar(setting: layoutSessionsBarOf(fixture), kind: case moment
     of "review-agent-change", "agent-delivers-review", "top-bar-one-row",
-       "omnibox-routing": ctStripOneRow
-    of "top-bar-rows": ctStripRows
-    of "control-center": ctPlain
-    of "harbor-arrangement", "session-sidebar": ctNone
-    else: ctInitiatives
+       "top-bar-rows", "omnibox-routing": lbSessions
+    of "control-center": lbPlain
+    of "harbor-arrangement", "session-sidebar": lbNone
+    else: lbInitiatives)
   let prepare = proc(vm: InitiativeTabStripVM) =
     case moment
     of "initiatives-popup":
@@ -2205,7 +2309,7 @@ proc mountAgenticWindow(container: isonim_dom.Element; moment: string): DisposeP
         discard vm.selectRecording(RunnersInitiative, "rec-negative-macos")
     else:
       discard vm.showSession(ClampSession)
-  let window = mountStoryWindow(container, moment, tabs, disposers, prepare)
+  let window = mountStoryWindow(container, moment, bar, disposers, prepare)
   let row = storyStackRow(window.session)
   case moment
   of "debug-failing-test":
@@ -2296,8 +2400,6 @@ proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeP
       case section.panelId
       of "state":
         let vm = createStateVM(store); vm.applyState()
-        # Loaded, as in the State panel story: the store starts out loading.
-        store.locals.loadingState.val = lsIdle
         mountIsoNimStatePanel(section.content, vm)
         disposers.add(proc() = vm.dispose())
       of "calltrace":
@@ -2378,6 +2480,7 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "agent-harbor-status-gaze": mountAgentHarborStatusGaze(container, f)
     of "agent-harbor-process-switcher": mountAgentHarborProcessSwitcherStory(container, f)
     of "agent-harbor-pie": mountAgentHarborPie(container, f)
+    of SessionsBarSurface: mountAgentHarborSessionsBar(container, f)
     of "debug-shell": mountDebugShell(container, f)
     of "debug-controls": mountDebugControls(container, f)
     else: mountStructure(container, n, f)

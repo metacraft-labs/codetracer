@@ -730,10 +730,10 @@ proc pieInks*(p: AhPalette; role: PieRole; ground: PieGround): PieInks =
 #   (https://www.w3.org/TR/WCAG22/#contrast-minimum). It takes the role's
 #   text step where that holds, else its hover step (the 700 step), else
 #   that step taken `StatusInkStepPercent` at a time toward the body text
-#   (`statusTextInk`): only tokens, mixed in code, as `buttonStateInk` mixes
-#   orange/700 toward the body for orange/800. An Initiatives session's
+#   (`statusTextInk`): only tokens, mixed in code. An Initiatives session's
 #   status word has a rule of its own that starts at the 800 step
-#   (`initiativeSessionWordColour`);
+#   (`initiativeSessionWordColour`), and a missing recording's button
+#   draws the 800 step itself in Light (`recordingMissingInk`);
 # - a status MARK (the one-cell dot) is a graphical object: SC 1.4.11, 3:1
 #   (https://www.w3.org/TR/WCAG22/#non-text-contrast). It keeps the role's
 #   icon ink where that holds, else it takes the pie's ink for its role on
@@ -824,6 +824,26 @@ proc statusStep800*(p: AhPalette; role: PieRole): string =
   of prWarning: t(dpColorsAmber800)
   of prError: t(dpColorsError800)
   of prInfo, prIdle, prEnded: p.textLabel
+
+proc recordingMissingInk*(p: AhPalette): string =
+  ## A missing recording's ink (a recording that is no longer there:
+  ## deleted, expired) on the terminal's recording buttons, which draw on
+  ## the panel ground: its number and `?`, and the mark of a `+N` that
+  ## hides one. Light draws the design system's orange/800
+  ## (`colors-warning-800`, #9a3412), which the Nim table carries as
+  ## `DesignPrimitive`: on the panel (#e6e2db) it is 5.66:1, over WCAG 2.2
+  ## SC 1.4.3's 4.5:1 for text
+  ## (https://www.w3.org/TR/WCAG22/#contrast-minimum), where the warning
+  ## role itself is 2.76:1 and its 700 step 4.01:1. It is orange, not the
+  ## amber/800 of `needs input` (`statusStep800`): a missing recording is
+  ## not waiting for anyone. It is not held on any other ground: on the
+  ## card (#dbd6cc) it is 5.05:1, on `surface/primary/secondary-hover`
+  ## (#c8c2b5) 4.12:1 and on `surface/primary/tertiary` (#b5ae9f) 3.31:1,
+  ## under the text floor, so a view that draws it on another ground
+  ## resolves it there itself. Dark keeps the warning role's text step
+  ## (`statusTextInk` on the panel), 8.74:1 there.
+  if p.mode == dmDark: p.statusTextInk(prWarning, p.panel)
+  else: DesignPrimitiveHex[dpColorsWarning800][p.mode]
 
 proc initiativeSessionWordColour*(p: AhPalette; attention: SessionAttention;
                                   ground: string): string =

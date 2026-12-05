@@ -10,15 +10,17 @@
 ## Without `-d:nodejs` `std/unittest` cannot set the exit status, so this
 ## suite sets it.
 
-import std/[unittest, tables]
+import std/[unittest, tables, jsffi]
 
-import isonim/core/owner
+import isonim/core/[owner, signals]
 import isonim/web/[web_renderer, dom_api]
 
 import ../viewmodel/backend/mock_backend
 import ../viewmodel/store/[replay_data_store, types]
-import ../viewmodel/viewmodels/low_level_code_vm
+import ../viewmodel/session_vm
+import ../viewmodel/viewmodels/[low_level_code_vm, nim_c_producer]
 import ../viewmodel/views/isonim_low_level_code_view
+import ../ui/low_level_code_host
 
 const Markup = "<img src=x onerror=\"globalThis.ctLowLevelMarkupRan = true\">"
 
@@ -56,6 +58,85 @@ suite "the Low Level Code pane sets source lines as text":
         ck lines[0].childElementCount == 0
       ck panel.queryAll(cstring"img").len == 0
       ck not markupRan()
+      dispose()
+
+  test "Generated C mounts SharedEditor with .c tab title and tab-title Sync toggle, Disassembly shows module title and hex addresses":
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let store = createReplayDataStore(mock.toBackendService())
+      let vm = createLowLevelCodeVM(store)
+      let session = SessionViewModel(store: store, lowLevelCodeVM: vm)
+
+      # Synthetic GoldenLayout stack shell matching `ui/layout.nim` markup.
+      var stackJs, tabJs, hostJs: JsObject
+      {.emit: """
+        var stack = document.createElement('div');
+        stack.className = 'lm_stack';
+        stack.innerHTML =
+          '<div class="lm_header"><ul class="lm_tabs">' +
+          '<li class="lm_tab lm_active" data-ct-panel-content="LowLevelCode">' +
+          '<span class="lm_title">LOW LEVEL CODE</span>' +
+          '<div class="lm_pin_tab"></div><div class="lm_close_tab"></div>' +
+          '</li></ul></div>' +
+          '<div class="lm_items"><div class="lm_item_container">' +
+          '<div class="lm_content"><div class="pane-host"></div></div>' +
+          '</div></div>';
+        document.body.appendChild(stack);
+        `stackJs` = stack;
+        `tabJs` = stack.querySelector('.lm_tab');
+        `hostJs` = stack.querySelector('.pane-host');
+      """.}
+      let hostEl = cast[Element](hostJs)
+      let panel = renderLowLevelCodePanel[WebRenderer, Element](WebRenderer(), vm)
+      discard appendChild(Node(hostEl), Node(panel))
+      decorateLowLevelCode(hostEl, session)
+
+      # Load Generated C -> switches to SharedEditor, sets `.lm_title` to `.c` filename.
+      let cText = "#define FX_0 \"/proj/src/framecodec.nim\"\n#line 2 FX_0\nN_LIB_PRIVATE void run(NI n) {\n\tnimln_(2);NI x = 42;\n}\n"
+      let listing = nimCListing(cText, "/proj/src/framecodec.nim")
+      var cInsns: seq[LowLevelInstruction] = @[]
+      for r in listing.rows:
+        cInsns.add LowLevelInstruction(name: r.text, offset: r.index + 1)
+      discard vm.showGeneratedListing(cInsns, listing.anchors, listing.support,
+                                      "/proj/src/framecodec.nim", 2, "",
+                                      listingKind = llkGeneratedC)
+      vm.setGeneratedCMapping("/proj/nimcache/@mframecodec.nim.c",
+                              listing.rawLineByRow, listing.bookkeepingByRow)
+      vm.markStopCLine(4)
+
+      let stackEl = cast[Element](stackJs)
+      let tabEl = cast[Element](tabJs)
+      let titles = tabEl.queryAll(cstring".lm_title")
+      ck titles.len == 1 and $titles[0].textOf == "@mframecodec.nim.c"
+
+      # Tab-title Sync toggle sits inside `.lm_tab` and toggles `vm.syncSettings`.
+      let syncBtns = tabEl.queryAll(cstring".lm-tab-sync-toggle")
+      ck syncBtns.len == 1
+      ck $syncBtns[0].textOf == "sync on"
+      var btnJs = cast[JsObject](syncBtns[0])
+      {.emit: "`btnJs`.click();".}
+      ck not vm.syncSettings.val.enabled
+      ck $syncBtns[0].textOf == "sync off"
+      {.emit: "`btnJs`.click();".}
+      ck vm.syncSettings.val.enabled
+      ck $syncBtns[0].textOf == "sync on"
+
+      # SharedEditor is mounted and active for Generated C!
+      ck stackEl.queryAll(cstring".low-level-code.low-level-code--editor-active").len == 1
+      ck stackEl.queryAll(cstring".low-level-code-editor-host .ct-shared-editor").len == 1
+
+      # Switching to Disassembly updates `.lm_title` to module name + hex addresses.
+      vm.setInstructions(@[
+        LowLevelInstruction(name: "movq", args: "$0x3c, -0x100(%rbp)",
+                            offset: 0x5f6ca0cf3666'i64,
+                            highLevelPath: "/proj/nimcache/@mframecodec.nim.c",
+                            highLevelLine: 4)])
+      vm.address.val = 0x5f6ca0cf3660'i64
+      vm.setActiveLine("/proj/src/framecodec.nim", 2)
+      ck $titles[0].textOf == "framecodec (asm)"
+      ck stackEl.queryAll(cstring".low-level-code.low-level-code--editor-active").len == 0
+      let offsets = stackEl.queryAll(cstring".low-level-code-instruction-offset")
+      ck offsets.len == 1 and $offsets[0].textOf == "0x5f6ca0cf3666"
       dispose()
 
 if failed > 0:

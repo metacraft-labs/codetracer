@@ -149,6 +149,10 @@ type
     controlsEnabled*: seq[bool]
       ## Per `TransportControls`, from the ViewModel's `transportAvailable`.
       ## Empty means "no session": every control is drawn disabled.
+    hideControls*: bool
+      ## When true the transport controls and Stop are omitted from the layout
+      ## entirely — used while the Welcome screen is shown so the bar does not
+      ## carry controls that belong to a previously opened trace (issue #833).
     hoveredControl*: int
       ## The control under the pointer (or keyboard-focused), -1 for none.
     stopEnabled*: bool
@@ -526,7 +530,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     result.omnibarField = omniW > 0
   elif take(4):
     omniW = 3
-  # 2b. CTF-M7 4b: the inbox group, whole or not at all, before the controls
+  # 1b. CTF-M7 4b: the inbox group, whole or not at all, before the controls
   # and the tabs take the row (D32: the tabs give way first).
   let ig = m.inboxGroup
   var groupW = 0
@@ -534,7 +538,8 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     let want = inboxGroupCells(ig)
     if take(want + 1): groupW = want
   # 2. The controls — in Edit mode, its buttons instead, each whole or not
-  # at all, in order.
+  # at all, in order. Outside Edit mode, omitted while the Welcome screen
+  # is shown (issue #833).
   let controlBudget = avail - used - 1
   var editShown: seq[int] = @[]
   var editW = 0
@@ -548,7 +553,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       editShown.add i
     if editW > 0:
       discard take(editW + 1)
-  else:
+  elif not m.hideControls:
     result.shownControls = controlsSubset(result.effectiveIcons,
                                           max(0, controlBudget))
   let controlsW = controlsWidth(result.effectiveIcons, result.shownControls)
@@ -559,7 +564,8 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   # exactly what it was; on a row too narrow for it, Stop stays the menu's
   # and the chord's.
   var stopW = 0
-  if controlsW > 0 and take(stopCells(result.effectiveIcons) + 1):
+  if not m.hideControls and controlsW > 0 and
+     take(stopCells(result.effectiveIcons) + 1):
     stopW = stopCells(result.effectiveIcons)
   # 3. The omnibar field. CTF-M3: while an Agent Harbor session's tab is the
   # active one, the cut tab's room (`MinCutTabCells`) is kept from it, so the
@@ -631,7 +637,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   var addW = 0
   if m.canAddTab and take(NewSessionTabCells + 1):
     addW = NewSessionTabCells
-  # 6c. CTF-M3: the Agent Harbor item, after the "+", when there is room for
+  # 4c. CTF-M3: the Agent Harbor item, after the "+", when there is room for
   # all of it (a clipped count would misstate it).
   var ahW = 0
   var ahText = ""

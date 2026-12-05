@@ -97,15 +97,36 @@ suite "one decoded window":
     check s.text.len < 400
 
   test "the return value is beside the variables, not among them":
+    # A `TypeKind.None` (`kind == 30`) sentinel return on the fixture's entry
+    # step represents "no return value" and must not leak as `return nil`.
     let window = flowLayoutWindowOf(fixtureView())
-    let step = window.stepAt(0)
-    check "return" in step.exprOrder
-    check "return" notin step.beforeValues.names
-    check not step.beforeReturn.value.isNil
-    check step.beforeReturn.expression == "return"
-    check step.afterReturn.value.isNil
+    let entryStep = window.stepAt(0)
+    check "return" notin entryStep.exprOrder
+    check "return" notin entryStep.beforeValues.names
+    check entryStep.beforeReturn.value.isNil
+    check entryStep.afterReturn.value.isNil
     # A step that recorded no return value carries none.
     check window.stepAt(3).beforeReturn.value.isNil
+    # A real (non-None) return value lives beside the variables, not among them.
+    let retView = %*{
+      "steps": [{
+        "stepCount": 0, "position": 14, "loop": 0, "iteration": 0, "rrTicks": 9,
+        "exprOrder": ["result", "return"],
+        "beforeValues": {
+          "result": {"kind": 7, "i": "42", "typ": {"kind": 7, "langType": "Int"}},
+          "return": {"kind": 7, "i": "42", "typ": {"kind": 7, "langType": "Int"}}
+        },
+        "afterValues": {},
+        "events": []
+      }]
+    }
+    let retStep = flowLayoutWindowOf(retView).stepAt(0)
+    check "return" in retStep.exprOrder
+    check "return" notin retStep.beforeValues.names
+    check not retStep.beforeReturn.value.isNil
+    check retStep.beforeReturn.expression == "return"
+    check retStep.beforeReturn.text == "42"
+    check retStep.afterReturn.value.isNil
 
   test "the loops carry their pass counts, ticks and per-pass tables":
     let window = flowLayoutWindowOf(fixtureView())
@@ -197,4 +218,31 @@ suite "FlowVM adopts every view of a window":
       check windows[0].finished
       check vm.styledLines.val == flowLineFacts(fixtureView())
       check vm.loops.val.len == 2
+      dispose()
+
+suite "the engine's finished state reaches the window":
+  # db-backend's completed flow says `status.kind == FlowFinished` (3), and
+  # until it also set `finished` that was the only place it said so: no
+  # window ever reported itself finished, and the desktop capture's wait on
+  # it timed out on every run.
+
+  test "a status of FlowFinished is finished, even with finished false":
+    let window = flowLayoutWindowOf(fixtureView(),
+      %*{"finished": false, "status": {"kind": FlowFinishedKind, "steps": 0}})
+    check window.finished
+
+  test "a status still loading, with finished false, is not finished":
+    let window = flowLayoutWindowOf(fixtureView(),
+      %*{"finished": false, "status": {"kind": 2, "steps": 120}})
+    check not window.finished
+
+  test "the VM reports the adopted window finished":
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
+      vm.applyFlowUpdate(%*{"finished": false,
+        "status": {"kind": FlowFinishedKind, "steps": 0},
+        "location": fixtureView()["location"],
+        "viewUpdates": [fixtureView()]})
+      check vm.layoutWindow.val.finished
       dispose()

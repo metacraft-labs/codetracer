@@ -162,14 +162,17 @@ ARMS = [
              "        f.reset()\n        return (true, $Esc)")],
      [(ESC, None)],
      "`ESC ESC O P` loses F1's ESC: `O`, `P` are typed (the DIFF-12 flake)"),
-    ("F2", [(DRIVER, "    if not paired:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)\n  var wait = timeoutMs",
-             "    if true:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)\n  var wait = timeoutMs"),
-            (DRIVER, "      let paired = d.framer.paired\n      d.framer.reset()\n      if not paired:\n        return DriverEvent(kind: dekToken, token: $Esc)\n    return DriverEvent(kind: dekIdle)",
-             "      let paired = d.framer.paired\n      d.framer.reset()\n      return DriverEvent(kind: dekToken, token: $Esc)\n    return DriverEvent(kind: dekIdle)")],
+    # F2 and F3 RE-AIMED 2026-12-01: a pair's second ESC continued by
+    # nothing is now a dropped press (`dekEscapePress`, the recovery chord
+    # counts it), and the framer reads a control byte after the pair first.
+    ("F2", [(DRIVER, "    if not paired:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)",
+             "    if true:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)"),
+            (DRIVER, "      if not paired:\n        return DriverEvent(kind: dekToken, token: $Esc)\n      return DriverEvent(kind: dekEscapePress)",
+             "      return DriverEvent(kind: dekToken, token: $Esc)")],
      [(ESC, None)],
      "`ESC ESC` alone is two Escs"),
-    ("F3", [(DRIVER, "      if f.paired:\n        # The pair's second `ESC`, continued by no escape sequence: the byte",
-             "      if false:\n        # The pair's second `ESC`, continued by no escape sequence: the byte")],
+    ("F3", [(DRIVER, "      if f.paired:\n        if b < ' ' or b == '\\x7f':",
+             "      if false:\n        if b < ' ' or b == '\\x7f':")],
      [(ESC, None)],
      "`ESC ESC j` is Esc and Alt+j: the pair's second ESC made a modifier"),
     # ---- GPUI ------------------------------------------------------------------------

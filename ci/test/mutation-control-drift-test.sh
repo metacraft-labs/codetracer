@@ -312,6 +312,38 @@ expect_red "MOVED AGAIN: a ledgered subject is edited again" \
 	"MOVED AGAIN" "harness: ${H1}" "subject: src/a/subj1.nim" \
 	"${first}" "$(ledger_line "${A}" "${C1}" src/a/subj1.nim)"
 
+# --- NEEDLES: a stale control's arm that lost its needle ---------------------
+# Step 7 (ci/lib/needle_gate.py) runs the harness's `--needle-scan` for every
+# control with a stale subject. The synthetic harness says what a real one says
+# when the line its arm named is gone.
+NEEDLE_LEDGER_REL="ci/test/mutation-needle-drift.known-lost.txt"
+stage "${A}"
+cat >"${A}/${H1}" <<'PY'
+import sys
+# CONTROL_HASHES = HERE / "plat1-alpha-mutation-control.sha256"
+if "--needle-scan" in sys.argv:
+    print("  NEEDLE FAIL X1: 0 occurrence(s) in src/a/subj1.nim")
+    print("needle scan: 1 arm(s), FAILED")
+    sys.exit(1)
+PY
+git -C "${A}" add -A
+printf '# edited\n' >>"${A}/src/a/subj1.nim"
+printf '%s\n' "$(ledger_line "${A}" "${C1}" src/a/subj1.nim)" >>"${A}/${LEDGER_REL}"
+expect_red "NEEDLE LOST: a stale control's arm points at nothing and no line owns it" \
+	"$(run_guard "${A}")" \
+	"LOST NEEDLE  ${C1}  arm X1" "$(printf '%s\t%s' "${C1}" X1)"
+printf '%s\t%s\n' "${C1}" X1 >"${A}/${NEEDLE_LEDGER_REL}"
+expect_green "NEEDLE LEDGERED: the lost needle's re-aim is ledgered" \
+	"$(run_guard "${A}")" "1 lost needle(s), all ledgered"
+cat >"${A}/${H1}" <<'PY'
+import sys
+# CONTROL_HASHES = HERE / "plat1-alpha-mutation-control.sha256"
+if "--needle-scan" in sys.argv:
+    print("needle scan: 1 arm(s), every find occurs exactly once")
+PY
+expect_red "NEEDLE RE-AIMED: a ledgered arm finds its needle again and the line stays" \
+	"$(run_guard "${A}")" "RE-AIMED  ${C1}  arm X1"
+
 # --- PAID: restored ---------------------------------------------------------
 # The ledger line is from an edit that has since been reverted: the entry is
 # current again, and the line must go.

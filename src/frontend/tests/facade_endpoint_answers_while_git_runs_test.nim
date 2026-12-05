@@ -24,15 +24,21 @@
 ## connection to the same server, then sends `fs.readText`:
 ##
 ##   1. **B is answered while A's child is still running.** B's reply arrives
-##      before A's, and within `BSendDelayMs + PromptMs` of A's call — sooner
-##      than one slow git run. Against the synchronous dispatcher B's frame is
-##      not even read until A's verb has returned, so it arrives after A's
-##      reply, never before.
+##      before A's, and before A's last child ends: every child A's verb
+##      starts appends `end` to a marks file when it finishes, and fewer
+##      children have ended when B's reply arrives than when A's does.
+##      Against the synchronous dispatcher B's frame is not even read until
+##      A's verb has returned, so every child has ended by then and the two
+##      counts are equal. (Counting ends rather than asking "is one running
+##      now" keeps a recipe of several git runs honest: B may land in the gap
+##      between two of them and still be before the last.)
 ##
-##      The latency is measured from A's call, not from B's: the clients live
-##      in the server's own process, so the timer that sends B is held up by a
-##      blocked loop exactly as the server is, and a clock started when B was
-##      finally sent would excuse the very wait this suite exists to catch.
+##      AN ORDER, NOT A DURATION. This claim used to be "within
+##      `BSendDelayMs + PromptMs` of A's call", a wall-clock bound that a
+##      loaded host broke while B still came back long before A (577 ms for a
+##      file read at load ~100, and the bound was then widened once already).
+##      What the rule forbids is B waiting for A's child, and that is an
+##      ordering of two events the suite can observe directly, on any host.
 ##   2. **The server's event loop turns while A's call is outstanding.** An
 ##      interval timer in the server's own process (this one) ticks while the
 ##      call is pending. Against `spawnSync` it cannot tick at all.
@@ -48,9 +54,9 @@
 ## `git` itself, over a repository this suite creates.
 ##
 ## THE ONE STAND-IN is the `git` the SERVER finds on `PATH`: a `/bin/sh`
-## script that sleeps `SlowGitSeconds` and then `exec`s the real git with the
-## same arguments. That is the loaded host of the issue, made deterministic: a
-## git that answers in two milliseconds makes "B was answered while A's git
+## script that sleeps `SlowGitSeconds`, runs the real git with the same
+## arguments and appends `end` to the marks file. That is the loaded host of
+## the issue, made deterministic: a git that answers in two milliseconds makes "B was answered while A's git
 ## ran" a race between two sockets; one that takes most of a second per run
 ## makes it a certainty, and leaves git's answers unchanged. The suite's own
 ## setup calls the real git by its absolute path, so the delay is paid only
@@ -81,19 +87,13 @@ import ../viewmodel/platform/endpoint_codec
 
 const
   SlowGitSeconds = 2.0
-    ## How long every git run the SERVER makes takes, at least. Two seconds
-    ## rather than 0.8 (2026-11-25): at host load ~100 B's file read alone
-    ## took 577 ms, over the 500 ms half of a 0.8 s run, while B still came
-    ## back well before A. A longer slow run widens the margin the latency
-    ## claim needs without weakening it: B must still answer within half of
-    ## one slow git run.
+    ## How long every child A's verb starts takes, at least: the window in
+    ## which B's file read is served. Claim 1 no longer measures B against
+    ## it (claim 1 is an order); it only has to be long enough that B is
+    ## asked while A's first child runs.
   BSendDelayMs = 100
     ## How long after A's call B asks: a socket round trip later, so A's verb
     ## has certainly started, and well inside one slow git run.
-  PromptMs = 900
-    ## B must be answered within `BSendDelayMs + PromptMs` of A's call — half
-    ## of one slow git run.
-    ## B's own verb is a file read; the margin is for a loaded CI host.
 
 var checks = 0
 var failedChecks = 0
@@ -124,6 +124,9 @@ proc removeTree(path: cstring) {.importjs:
 proc writeFile(path, text: cstring) {.importjs: "require('fs').writeFileSync(#, #)".}
 proc writeExecutable(path, text: cstring) {.importjs:
   "require('fs').writeFileSync(#, #, { mode: 0o755 })".}
+proc readText(path: cstring): cstring {.importjs: """(function (p) {
+  try { return require('fs').readFileSync(p, 'utf8'); } catch (e) { return ''; }
+})(#)""".}
 proc makeDir(path: cstring) {.importjs:
   "require('fs').mkdirSync(#, { recursive: true })".}
 
@@ -179,6 +182,13 @@ const
 var scratch = ""
 var repository = ""
 var realGit = ""
+var marks = ""
+  ## The file every child A's verb starts appends `end` to when it finishes.
+
+proc childrenEnded(): int =
+  ## How many of A's children have finished, now.
+  for line in ($readText(marks.cstring)).splitLines():
+    if line == "end": inc result
 var expectedChecks = -1
 var nextId = 1
 var connected = 0
@@ -228,6 +238,7 @@ const ChecksPerRace = 5
 proc runRace(race: Race; next: proc()) =
   var aArrival, bArrival: Arrival
   var aDone, bDone = false
+  var bEnded = -1
   var ticks = 0
   var ticksWhilePending = -1
   let timer = setInterval(proc() = (inc ticks), 10)
@@ -248,15 +259,17 @@ proc runRace(race: Race; next: proc()) =
       race.label & ": B is answered BEFORE A's " & race.verb &
         " (B at +" & $int(bArrival.atMs - sentA) & " ms, A at +" &
         $int(aArrival.atMs - sentA) & " ms after A's call)"
-    ck bArrival.atMs - sentA < float(BSendDelayMs + PromptMs),
-      race.label & ": B is answered within " & $(BSendDelayMs + PromptMs) &
-        " ms of A's call, sooner than one slow git run (" &
-        $int(bArrival.atMs - sentA) & " ms)"
+    let aEnded = childrenEnded()
+    ck bEnded < aEnded,
+      race.label & ": B is answered before A's last child ends (" &
+        $bEnded & " of A's children had ended when B's reply arrived, " &
+        $aEnded & " when A's did)"
     ck ticksWhilePending >= 20,
       race.label & ": the server's event loop turned while A's call was " &
         "outstanding (" & $ticksWhilePending & " ticks of a 10 ms timer)"
     next()
 
+  writeFile(marks.cstring, cstring"")
   sentA = nowMs()
   call(ClientA, race.verb, race.args, proc(arrival: Arrival) =
     ticksWhilePending = ticks
@@ -266,6 +279,7 @@ proc runRace(race: Race; next: proc()) =
   laterCall(proc() =
     call(ClientB, "fs.readText", %*{"path": scratch & "/b.txt"},
       proc(arrival: Arrival) =
+        bEnded = childrenEnded()
         bArrival = arrival
         bDone = true
         settle()), BSendDelayMs)
@@ -288,7 +302,8 @@ proc races(): seq[Race] =
             $id.kind & " " & id.id & ", expected git-tree-sha1:" & tree)),
     Race(label: "process.run", verb: "process.run",
          args: %*{"spec": {"command": "sh",
-                           "args": ["-c", "sleep " & $SlowGitSeconds & "; printf ran"],
+                           "args": ["-c", "sleep " & $SlowGitSeconds &
+                                    "; printf ran; echo end >> '" & marks & "'"],
                            "workingDir": scratch, "clearEnv": false,
                            "stdinText": "", "timeoutMs": 0, "env": []}},
          check: proc(reply: ReplyFrame): (bool, string) =
@@ -350,8 +365,10 @@ if isMainThread():
 
   # The slow git, first on the PATH the server's children inherit.
   makeDir(cstring(scratch & "/slow-bin"))
+  marks = scratch & "/child-marks"
   writeExecutable(cstring(scratch & "/slow-bin/git"), cstring(
-    "#!/bin/sh\nsleep " & $SlowGitSeconds & "\nexec '" & realGit & "' \"$@\"\n"))
+    "#!/bin/sh\nsleep " & $SlowGitSeconds &
+    "\n'" & realGit & "' \"$@\"\nrc=$?\necho end >> '" & marks & "'\nexit $rc\n"))
   setEnv(cstring"PATH", cstring(scratch & "/slow-bin:" & $getEnv(cstring"PATH")))
 
   # The settings root and the session secret, as `facade_endpoint_over_socket_test`

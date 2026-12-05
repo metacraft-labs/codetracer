@@ -891,6 +891,16 @@ lint_step "Plugin reactive boundary: a plugin cannot reach a raw reactive primit
 lint_step "Editor import closure: no async, no I/O, no clock in the editor model" \
 	bash ci/test/editor-import-closure.sh
 
+# The front-end layering (codetracer-pm spec/Architecture/Front-End-Layering.md):
+# the editing and docking-layout cores import nothing of CodeTracer, ViewModels
+# import no view and no live service, and nothing below the views imports one.
+# The contract suite plants each kind of violation in a synthetic tree first, so
+# a gate that has stopped seeing violations goes red here before it goes quiet
+# on the real tree; the suite's last case is the real tree against the
+# baseline, so the gate itself does not run twice.
+lint_step "Front-end layering: the planted violations redden the gate, and the tree matches its baseline" \
+	bash ci/test/front-end-layering-test.sh
+
 # PLAT-68: the CUA base keymap is VS Code's. Every row CUA-Keymap.md cites
 # from VS Code re-extracts from VS Code 1.105.0 (monaco-editor 0.54.0's ESM and
 # the workbench sources at the same commit), and every default the extraction
@@ -931,6 +941,16 @@ lint_step "Value presentation boundary: contract suite" \
 
 lint_step "Value presentation boundary: one pipeline, pure, with no surface bypassing it" \
 	bash ci/test/value-presentation-boundary.sh
+
+# Configuration files are the user's to manage (a GNU Stow symlink into
+# dotfiles, a hardlink): every write of one goes through
+# `src/common/config_file_write.nim`, which writes in place through the link
+# chain. The contract suite runs first, so the guard is seen to fire.
+lint_step "Config write boundary: contract suite" \
+	bash ci/test/config-write-boundary-test.sh
+
+lint_step "Config write boundary: configuration files are written only by config_file_write" \
+	bash ci/test/config-write-boundary.sh
 
 # PLAT-6's residue: the TUI's decide/perform split was a FACT and not an
 # ENFORCED one. `app/layout/persistence.nim`'s header says it imports no

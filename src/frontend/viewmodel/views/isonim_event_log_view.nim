@@ -81,7 +81,10 @@ export signals, computation, components
 
 const
   EventLogColumnsButtonClass* = "eventLog-columns-button"
-  EventLogColumnsButtonText* = "Columns +"
+  EventLogColumnsButtonText* = "Columns"
+  ## The plus after the label is the icon collection's `icons-lg=plus-sm`,
+  ## painted by CSS (`.eventLog-columns-icon`); it was a typed "+".
+  EventLogColumnsIconClass* = "eventLog-columns-icon"
   EventLogColumnsMenuClass* = "eventLog-columns-menu"
   EventLogColumnOptionClass* = "eventLog-column-option"
   EventLogColumnCheckClass* = "eventLog-column-check"
@@ -169,10 +172,12 @@ proc desktopFit*(vm: EventLogVM): TableFit =
   let m = vm.tableMetrics.val
   let columns = vm.columns.val
   let rows = vm.eventRows.val
-  var key = $m.cells & "|" & $columns.visibleColumns & "|" & $rows.len
+  var key = $m.cells & "|" & $columns.visibleColumns & "|" & $rows.len & "|" &
+            $vm.reloadToken.val
   for col in EventLogColumn: key.add "," & $columns.widths[col]
   if rows.len > 0:
-    key.add "|" & $rows[0].eventId & "|" & $rows[^1].eventId
+    key.add "|" & $rows[0].eventId & "|" & $rows[rows.len div 2].eventId &
+            "|" & $rows[^1].eventId
   if fitCache.key == key:
     return fitCache.fit
   var widest: array[EventLogColumn, int]
@@ -232,7 +237,7 @@ proc columnHeaderText*(vm: EventLogVM; col: EventLogColumn): string =
   ## A header's label, with the order's arrow on the ordering column once the
   ## order is not the recorded one (tick, ascending).
   let order = vm.order()
-  let title = if col == elcKind: "" else: eventLogColumnTitle(col)
+  let title = eventLogColumnTitle(col)
   if order != RecordedEventOrder and order.column == col and title.len > 0:
     title & (if order.ascending: " ▲" else: " ▼")
   else:
@@ -575,6 +580,12 @@ when defined(js):
   proc isFocused(el: isonim_dom.Element): bool
     {.importjs: "(document.activeElement === #)".}
 
+  proc focusWithoutScroll(el: isonim_dom.Element)
+    {.importjs: "(function(e){ try { if (e && e.focus) e.focus({ preventScroll: true }); } catch(_) {} })(#)".}
+  proc rowIntersectsBody(row, body: isonim_dom.Element): bool
+    {.importjs: "(function(r,b){ if (!r || !b) return false; var rr = r.getBoundingClientRect(), br = b.getBoundingClientRect(); return rr.bottom > br.top && rr.top < br.bottom; })(#, #)".}
+  proc preventDefaultOf(ev: JsObject) {.importjs: "#.preventDefault()".}
+
   proc projectEventLogScrollExtent*(vm: EventLogVM;
                                     scrollBody: isonim_dom.Element) =
     ## The pane host calls this with its ordinary viewport measurement. Keep
@@ -617,6 +628,18 @@ when defined(js):
           scrollBody.setScrollTop(float(row - 1) * rowPx())
         except ValueError:
           discard, false)
+
+    # Clicking a row that is already visible in the viewport must NEVER scroll
+    # the Event Log (Chromium otherwise scrolls partially-clipped `tabindex=0`
+    # rows on mousedown focus). Prevent default focus-scroll and focus cleanly
+    # with `preventScroll: true`.
+    onDomEvent(scrollBody, cstring"mousedown", proc(ev: JsObject) =
+      if not isonim_dom.isNodeNil(isonim_dom.Node(closestOf(ev.targetOf, cstring".row-expander"))):
+        return
+      let row = closestOf(ev.targetOf, cstring"tr.eventLog-row")
+      if not isonim_dom.isNodeNil(isonim_dom.Node(row)) and rowIntersectsBody(row, scrollBody):
+        ev.preventDefaultOf()
+        row.focusWithoutScroll(), true)
 
     onDomEvent(scrollBody, cstring"click", proc(ev: JsObject) =
       let expander = closestOf(ev.targetOf, cstring".row-expander")
@@ -738,6 +761,7 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
                title = "Show, hide or move the event log's columns",
                onclick = proc() = vm.toggleColumnsMenu()):
           text EventLogColumnsButtonText
+          span(class = EventLogColumnsIconClass): discard
       tdiv(ref = columnsMenu, class = EventLogColumnsMenuClass,
            display = displayIf(vm.columnsMenuOpen.val)):
         discard
@@ -875,4 +899,17 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
         compiles(attachNativeTableOverflow(r, panel, EventLogTablePane)):
       discard attachNativeTableOverflow(r, panel, EventLogTablePane,
                                         tableRows = true)
+    # The footer's row field shows the first row on screen (`footerStart`),
+    # as the browser's effect writes it (`decorateEventLogPanel`): the view
+    # draws it with a fixed value. Not while the user is typing a row into
+    # it, where the host can say so (`fieldHasFocus`); elsewhere the effect
+    # runs only when the shown range moves.
+    mixin setFieldValue, fieldHasFocus
+    when compiles(setFieldValue(r, footerInput, "")):
+      let field = footerInput
+      createEffect proc() =
+        let shown = $vm.footerStart
+        when compiles(fieldHasFocus(r, field)):
+          if fieldHasFocus(r, field): return
+        setFieldValue(r, field, shown)
   panel

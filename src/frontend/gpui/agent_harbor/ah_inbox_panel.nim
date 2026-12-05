@@ -336,6 +336,17 @@ proc drawApproval(r: GpuiRenderer; c: PageCtx; a: ApprovalRequest): GpuiElement 
     r.appendChild(result, r.prose(c, purpose, fact = "approval-purpose"))
   let page = c.page
   let requestId = a.requestId
+  let handoff = page.approvalHandoff(requestId)
+  if handoff.len > 0:
+    # Decided only in Agent Harbor: its link and, when the host can open it,
+    # `Open in Agent Harbor`, in place of the decisions.
+    r.appendChild(result, r.prose(c, HandoffLinkPrefix & handoff, fact = "approval-handoff"))
+    if c.ctx.onOpenInAgentHarbor != nil:
+      let open = c.ctx.onOpenInAgentHarbor
+      let sessionId = page.sessionId
+      r.appendChild(result, r.actions(c, @[(OpenInAgentHarborLabel, true, false,
+                                            proc() = open(sessionId))]))
+    return
   var items: seq[FlowItem]
   if a.scope == asSudo:
     # The password field: what is typed is the viewmodel's to hold and is
@@ -562,7 +573,17 @@ proc bannerPx(c: PageCtx; text: string): int =
 
 proc approvalPx(c: PageCtx; a: ApprovalRequest): int =
   ## `drawApproval`: its hairline, 6px above and below, the code line (2px
-  ## above and below), the purpose and the decisions, 6px apart.
+  ## above and below), the purpose and the decisions, 6px apart; for one
+  ## decided in Agent Harbor, its link and `Open in Agent Harbor` in place
+  ## of the decisions.
+  let handoff = c.page.approvalHandoff(a.requestId)
+  if handoff.len > 0:
+    let open = if c.ctx.onOpenInAgentHarbor != nil:
+                 actionsPx(@[OpenInAgentHarborLabel], c.avail) else: 0
+    return 1 + 12 + gapped(@[4 + BodyLinePx * textRows(approvalSubject(a), BodyPx, c.avail - 12),
+                              BodyLinePx * textRows(approvalPurposeText(a), BodyPx, c.avail),
+                              BodyLinePx * textRows(HandoffLinkPrefix & handoff, BodyPx, c.avail),
+                              open], 6)
   let lead = if a.scope == asSudo: PasswordPx else: 0
   1 + 12 + gapped(@[4 + BodyLinePx * textRows(approvalSubject(a), BodyPx, c.avail - 12),
                      BodyLinePx * textRows(approvalPurposeText(a), BodyPx, c.avail),
@@ -1089,6 +1110,7 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
       let found = vm.currentItem
       if found.found: found.item.session.label else: ""
     var pageCtx = AgentHarborInboxItemContext(nowMs: ctx.nowMs, onOpenSignIn: ctx.onOpenSignIn,
+      onOpenInAgentHarbor: ctx.onOpenInAgentHarbor,
       onTyping: proc(typing: bool) = vm.setTyping(typing),
       onContinue: proc() = discard vm.next())
     pageCtx.sessionLabel = label

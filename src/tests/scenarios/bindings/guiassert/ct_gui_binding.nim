@@ -1896,8 +1896,19 @@ proc readFindField(ctx: GuiContext; f: Frame; left, top, right: int): Option[Sur
           return (joined[0 ..< i], joined[i + 2 .. ^1])
     var fallback = ""
     var startX = high(int)
+    # The counter ends just left of the `Aa` toggle. Read the run before the
+    # toggle, not a fixed span from the box's right edge: one that began at
+    # `right - 150` started inside the counter's first digit (the `3` of
+    # `3 of 12` at x 565, the span at 570), and every ink reading lost it.
+    var inkX = right - 150
+    var inkW = 140
+    for wd in ws:
+      if wd.text.startsWith("Aa"):
+        inkX = wd.x - 90
+        inkW = 90
+        break
     for level in [77, 100, 60]:
-      let part = ctx.wordsInk(f, right - 150, top + 2, 140, 30, level = level)
+      let part = ctx.wordsInk(f, inkX, top + 2, inkW, 30, level = level)
       var joined = ""
       var sx = high(int)
       for wd in part:

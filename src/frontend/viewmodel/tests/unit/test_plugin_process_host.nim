@@ -1485,15 +1485,44 @@ suite "the test-only thresholds (Extensibility-Model §11.7.7)":
       p.close()
       removeDir(dir)
 
+var FIONREADValue {.importc: "FIONREAD", header: "<sys/ioctl.h>".}: culong
+proc ioctlFionread(fd: cint; req: culong; n: ptr cint): cint {.
+  importc: "ioctl", header: "<sys/ioctl.h>", varargs.}
+
+proc unreadBytes(fd: cint): int =
+  ## What is waiting in FD that nobody has read yet.
+  var n: cint
+  if ioctlFionread(fd, FIONREADValue, addr n) == 0: int(n) else: 0
+
 suite "§11.4.2: the start deadline is judged by what was read":
 
   test "a host that is late to poll after starting a plugin does not fail its start":
-    # The front-end starts the plugin and then does not poll for twice the
-    # start deadline. The host's `hello` must leave when the process starts,
-    # and the process's answer, waiting unread, must count as in time.
+    # The front-end starts the plugin and then does not poll for at least
+    # twice the start deadline. The host's `hello` must leave when the
+    # process starts, and the process's answer, waiting unread, must count as
+    # in time.
+    #
+    # "WAITING UNREAD" IS ESTABLISHED, NOT ASSUMED. This case used to sleep
+    # 2 s and take for granted that the process had answered by then. On a
+    # loaded host it had not (a process start alone can take longer), the
+    # read at 2 s found nothing, and the start was struck — correctly, by
+    # the rule this suite holds the host to, which made the case a flake
+    # rather than a finding. So the case now waits, without polling, until
+    # the answer is in the process's output pipe (FIONREAD), and only then
+    # polls, at least twice the deadline after the start.
     var r = newRig(tune = proc(s: Supervisor) = s.helloDeadlineMs = 1_000)
+    let t0 = monotonicMs()
     r.sup.activate("acme-tools.metrics")
-    os.sleep(2_000)
+    let fds = r.sup.wakeFds()
+    check fds.len >= 1
+    if fds.len >= 1:
+      # `readFds`' first descriptor is the protocol output (process_link).
+      while unreadBytes(fds[0]) == 0 and monotonicMs() - t0 < 60_000:
+        os.sleep(20)
+      checkpoint "the answer was waiting after " & $(monotonicMs() - t0) & " ms"
+      check unreadBytes(fds[0]) > 0
+    let late = 2_000 - (monotonicMs() - t0)
+    if late > 0: os.sleep(int(late))
     check r.sup.waitUntil("running", proc(): bool = r.active("acme-tools.metrics"))
     check r.sup.slot("acme-tools.metrics").strikes.len == 0
     check not r.sup.events.anyIt("no hello within" in it)
@@ -1517,9 +1546,6 @@ suite "§11.4.2: the start deadline is judged by what was read":
     check r.sup.slot("acme-tools.metrics").strikes.len >= 1
     r.sup.shutdown()
 
-var FIONREADValue {.importc: "FIONREAD", header: "<sys/ioctl.h>".}: culong
-proc ioctlFionread(fd: cint; req: culong; n: ptr cint): cint {.
-  importc: "ioctl", header: "<sys/ioctl.h>", varargs.}
 
 proc readableEmpty(fd: cint): bool =
   ## Readable with nothing to read: at end-of-file. A loop waiting on such a

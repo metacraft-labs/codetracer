@@ -207,18 +207,20 @@ suite "CTF-P3: the comparison can fail (positive controls)":
     vm.dispose()
 
   test "an inbox step drawn in the wrong ink is reported":
-    # The empty inbox: both steps are disabled there (with items waiting,
-    # Previous is enabled too, since it wraps).
-    let (view, vm) = drawnInbox("empty", 752, dmLight)
-    ck inboxProblems(view, vm, "empty", 752, dmLight).len == 0
+    # The emptied inbox draws both steps disabled. (At the first item of a
+    # held inbox Previous is enabled: it wraps to the last item.)
+    let (view, vm) = drawnInbox("emptied", 752, dmLight)
+    ck inboxProblems(view, vm, "emptied", 752, dmLight).len == 0
     let p = ahPalette(dmLight)
-    var recoloured = 0
+    var repainted = 0
     for e in view.all("inbox-step"):
       if e.fact("enabled") == "false":
         r.setAttribute(e, "data-ah-ink", p.textBody)
-        inc recoloured
-    ck recoloured == 2
-    ck inboxProblems(view, vm, "empty", 752, dmLight).join("; ").contains(
+        inc repainted
+    # A control that repainted nothing would test nothing. (`check`, not
+    # `ck`: a guard on the control, not one of the counted comparisons.)
+    check repainted > 0
+    ck inboxProblems(view, vm, "emptied", 752, dmLight).join("; ").contains(
       "is drawn in " & p.textBody & ", not " & p.textDisabled)
     vm.dispose()
 
@@ -488,4 +490,4 @@ suite "CTF-P3: the presses (the panels' changes.* and inbox.* press operations) 
 
 suite "CTF-P3: assertion count":
   test "every assertion ran":
-    check countedAssertions == 40 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4
+    check countedAssertions == 39 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4

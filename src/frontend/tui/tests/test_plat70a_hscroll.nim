@@ -15,9 +15,10 @@
 ##   * the setting itself — `overflow-markers` parsed from `:set`, from
 ##     `--overflow-markers=`, remembered, defaulting ON in the terminal and OFF
 ##     in GPUI, and the palette's **View: Toggle Overflow Markers**;
-##   * §4.1 — the editor's view columns are the cells the grid draws: a tab
-##     is ONE (the model's tab stops would make a tabbed line's bar promise
-##     columns no row draws);
+##   * §4.1 — the editor's view columns are the cells the grid draws: the
+##     grid draws a tab to the next tab stop (`wrap.expandTabs` at the
+##     document's `viewPolicy`), so a tabbed line's bar promises exactly the
+##     columns its row draws;
 ##   * §4.7 — on the ASCII tier the bar is `#` on `-`, every thumb cell `#`
 ##     whatever eighth block drew it (`▏` alone degrades to a divider's `|`).
 ##
@@ -45,7 +46,7 @@ template ck(cond: untyped) =
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 66
+const ExpectedAssertions = 67
 
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 
@@ -203,16 +204,18 @@ suite "PLAT-70 Part A: the terminal's horizontal scroll, in process":
     let off1 = g2.rowText(1).runeSubStr(code, codeW)
     ck off1 == long.runeSubStr(5, codeW)
 
-  test "§4.1: the editor's columns are the cells the grid draws (a tab is one)":
+  test "§4.1: the editor's columns are the cells the grid draws (a tab to its stop)":
     for line in ["\tif x:\t# a tab", "ab\t世界\tz", "plain ascii", "\t\t\t",
                  "x" & repeat('\t', 40)]:
       checkpoint(line.escape)
       var d = initEditingDocument("t.py", line & "\na\n")
-      ck d.contentCols == cellWidthOf(line)
-    # The caret's view column too: after the line's three tabs, three cells.
+      ck d.contentCols == cellWidthOf(expandTabs(line, d.viewPolicy))
+    # Literally: three tabs are twelve cells at the default stops of four,
+    # and the caret after them is at cell twelve.
     var d = initEditingDocument("t.py", "\t\t\tx\n")
+    ck d.contentCols == 13
     d.moveCaretTo(0, 3)
-    ck d.caretViewColumn == cellWidthOf("\t\t\t")
+    ck d.caretViewColumn == 12
 
   test "§4.7: the ASCII bar is `#` on `-`, whatever eighths drew the thumb":
     let ascii = TerminalCapabilities(colors: cdMonochrome, borders: bmAscii,

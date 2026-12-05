@@ -203,6 +203,14 @@ type
     undone*: Branch
     prevTime*: int64
     prevUserEvent*: Option[UserEvent]
+    groupDelayMs*: int64
+      ## The grouping window: two groupable edits closer together than this
+      ## join one undo step. **A PARAMETER, NOT A SETTING** — no mainstream
+      ## editor exposes it, but a consumer must be able to state it, and a
+      ## test must be able to assert the boundary at a window it chose.
+      ## `0` (the zero value) means `NewGroupDelayMs`, so a history built
+      ## without `initHistory` groups as it always has. Use `groupDelayOf`
+      ## to read it.
 
   HistoryStepKind* = enum
     hskChange      ## the popped event moved the document
@@ -493,9 +501,14 @@ func popSelectionFrom(branch: Branch): Branch =
   if result[^1].kind == hekSelection and result[^1].selections.len == 0:
     result.setLen(result.len - 1)
 
-func initHistory*(): HistoryState =
+func initHistory*(groupDelayMs = NewGroupDelayMs): HistoryState =
   HistoryState(done: @[], undone: @[], prevTime: 0,
-               prevUserEvent: none(UserEvent))
+               prevUserEvent: none(UserEvent), groupDelayMs: groupDelayMs)
+
+func groupDelayOf*(h: HistoryState): int64 =
+  ## The grouping window this history uses (`groupDelayMs`, else the
+  ## default).
+  if h.groupDelayMs > 0: h.groupDelayMs else: NewGroupDelayMs
 
 func undoDepth*(h: HistoryState): int =
   ## `history.ts:143`: a leading selection-only event is not an undoable step.
@@ -509,7 +522,7 @@ func isolate*(h: HistoryState): HistoryState =
   ## Break the grouping window. The next transaction starts a new event
   ## whatever the clock says.
   HistoryState(done: h.done, undone: h.undone, prevTime: 0,
-               prevUserEvent: none(UserEvent))
+               prevUserEvent: none(UserEvent), groupDelayMs: h.groupDelayMs)
 
 func `==`*(a, b: HistEvent): bool =
   if a.kind != b.kind: return false
@@ -528,7 +541,8 @@ func `==`*(a, b: HistEvent): bool =
 
 func `==`*(a, b: HistoryState): bool =
   a.done == b.done and a.undone == b.undone and
-    a.prevTime == b.prevTime and a.prevUserEvent == b.prevUserEvent
+    a.prevTime == b.prevTime and a.prevUserEvent == b.prevUserEvent and
+    a.groupDelayOf == b.groupDelayOf
 
 # ===========================================================================
 # GROUPING — §13.1, two-sided
@@ -562,7 +576,7 @@ proc mayGroup*(h: HistoryState; top: HistEvent; ev: HistEvent;
   if top.selectionsAfter.len > 0: return false
   if ev.userEvent notin GroupableEvents: return false
   if h.prevUserEvent.isNone or h.prevUserEvent.get != ev.userEvent: return false
-  if nowMs - h.prevTime >= NewGroupDelayMs: return false
+  if nowMs - h.prevTime >= h.groupDelayOf: return false
   isAdjacent(top.changes, ev.changes)
 
 proc addChanges(h: HistoryState; ev: HistEvent; nowMs: int64): HistoryState =
@@ -586,7 +600,7 @@ proc addChanges(h: HistoryState; ev: HistEvent; nowMs: int64): HistoryState =
   else:
     done = pushEvent(done, ev)
   HistoryState(done: done, undone: @[], prevTime: nowMs,
-               prevUserEvent: some(ev.userEvent))
+               prevUserEvent: some(ev.userEvent), groupDelayMs: h.groupDelayMs)
 
 func eqSelectionShape*(a, b: EditorSelection): bool =
   ## `history.ts:240`. Same number of ranges, and each pair agrees about being
@@ -603,13 +617,14 @@ proc recordSelectionChange*(h: HistoryState; sel: EditorSelection;
                             userEvent = ueSelect): HistoryState =
   let last = if h.done.len > 0: selectionsAfterOf(h.done[^1])
              else: newSeq[EditorSelection]()
-  if last.len > 0 and nowMs - h.prevTime < NewGroupDelayMs and
+  if last.len > 0 and nowMs - h.prevTime < h.groupDelayOf and
      h.prevUserEvent.isSome and h.prevUserEvent.get == userEvent and
      userEvent == ueSelect and
      eqSelectionShape(last[^1], sel):
     return h
   HistoryState(done: addSelectionToBranch(h.done, sel), undone: h.undone,
-               prevTime: nowMs, prevUserEvent: some(userEvent))
+               prevTime: nowMs, prevUserEvent: some(userEvent),
+               groupDelayMs: h.groupDelayMs)
 
 # ===========================================================================
 # RECORDING
@@ -642,7 +657,8 @@ proc record*(h: HistoryState; t: Transaction; docBefore: string;
     return HistoryState(done: addMappingToBranch(h.done, t.changes),
                         undone: addMappingToBranch(h.undone, t.changes),
                         prevTime: h.prevTime,
-                        prevUserEvent: h.prevUserEvent)
+                        prevUserEvent: h.prevUserEvent,
+                        groupDelayMs: h.groupDelayMs)
 
   var st = h
   if isolatedOf(t): st = st.isolate()
@@ -784,8 +800,10 @@ type
       ## oracle, and is the law that makes the whole stack checkable.
 
 proc initSession*(doc: string;
-                  selection = caretSelection(0)): HistorySession =
-  HistorySession(doc: doc, selection: selection, history: initHistory(),
+                  selection = caretSelection(0);
+                  groupDelayMs = NewGroupDelayMs): HistorySession =
+  HistorySession(doc: doc, selection: selection,
+                 history: initHistory(groupDelayMs),
                  visited: @[doc])
 
 proc applyTransaction*(s: var HistorySession; t: Transaction) =

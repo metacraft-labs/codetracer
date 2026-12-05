@@ -18,6 +18,7 @@ from ./editor_points import gutterMarkFor, breakpointsInFile, EditorMark, emNone
 import ./presented_value
 from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
 import ./editor_surface
+import ../view_vocabulary/editor_replay_classes
 import ../viewmodel/input/element_operations
 from ../lib/monaco_appearance import editorGutterLineHtml
 import ../viewmodel/store/replay_data_store
@@ -26,6 +27,7 @@ from ../viewmodel/store/types as store_types import TracepointSweepSpec,
 import ../viewmodel/sdk/tracepoints
 from ../viewmodel/viewmodels/timeline_vm import
   TimelineVM, createTimelineVM
+from ./mode_layouts import isEditingMode
 from isonim/web/dom_api import nil
 
 # Module-level TimelineVM instance. Created once and fed data whenever
@@ -214,13 +216,20 @@ let
   NO_RESULTS_MESSAGE: cstring = "No results. Line was not reached (or errors while evaluating logs)."
 
 const
-  TRACE_EDITOR_EXTRA_HEIGHT_PX = 20
-  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 16
+  TRACE_EDITOR_EXTRA_HEIGHT_PX = 6
+  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 8
   TRACE_COLLAPSED_RESULTS_EXTRA_PX = 15
   TRACE_MIN_RESULTS_HEIGHT_PX = 36
   TRACE_MENU_MIN_HEIGHT_PX = 36
-  TRACE_FOOTER_MIN_HEIGHT_PX = 18
+  TRACE_FOOTER_MIN_HEIGHT_PX = 32
   TRACE_RESULTS_VISIBLE_ROWS = 10
+
+proc traceInEditState(editorUI: EditorViewComponent): bool =
+  not editorUI.isNil and not editorUI.data.isNil and not editorUI.data.ui.isNil and
+    (isEditingMode(editorUI.data.ui.mode) or not editorUI.data.ui.readOnly)
+
+proc hideTraceViewZoneForEditMode*(self: TraceComponent)
+proc restoreTraceViewZoneAfterEditMode*(self: TraceComponent)
 
 proc getCurrentMonacoTheme(editor: MonacoEditor): cstring {.importjs:
   "((e) => (e && e._themeService && e._themeService._theme && e._themeService._theme.themeName) || '')(#)".}
@@ -305,14 +314,35 @@ proc layoutMonacoViewZone(editor: MonacoEditor, zoneId: int) {.importjs: """
 
 
 
+proc usesExpandedTraceResults(self: TraceComponent): bool
+
 proc calcTraceWidth(self: TraceComponent) =
   let editor = self.editorUI.monacoEditor
   let editorLayout = editor.config.layoutInfo
   let editorWidth = editorLayout.width
-  let contentLeft = editorLayout.contentLeft
   let minimapWidth = editorLayout.minimapWidth
+  # Always span the full editor width (x=0 to right edge before scrollbar) in
+  # both pre-run and post-run states so pressing Ctrl+Enter never jumps the
+  # tracepoint editor horizontally and the tracepoint gutter stays pixel-aligned
+  # with the main editor gutter.
+  self.traceWidth = max(200, editorWidth - minimapWidth - 10)
 
-  self.traceWidth = editorWidth - minimapWidth - contentLeft - 8
+proc syncTraceFullWidthAttr(self: TraceComponent): bool {.discardable.} =
+  ## Keep `data-ct-full-width="1"` on the tracepoint view zone and
+  ## `.trace-full-width` on `.trace-main` in both pre-run and post-run states.
+  result = false
+  if not self.viewZone.isNil and not self.viewZone.domNode.isNil:
+    let zoneNode = cast[Element](self.viewZone.domNode)
+    let curAttr = zoneNode.getAttribute(cstring"data-ct-full-width")
+    let isFull = not curAttr.isNil and curAttr == cstring"1"
+    if not isFull:
+      zoneNode.setAttribute(cstring"data-ct-full-width", cstring"1")
+      result = true
+  let traceRoot = document.getElementById(cstring(fmt"trace-{self.id}"))
+  if not traceRoot.isNil:
+    let mainEl = cast[Element](traceRoot.findNodeInElement(cstring".trace-main"))
+    if not mainEl.isNil:
+      mainEl.classList.add(cstring"trace-full-width")
 
 proc traceMeasuredNodeHeight(node: Node): int =
   if node.isNil:
@@ -340,7 +370,8 @@ proc collapsedTraceResultsHeight(self: TraceComponent): int =
   max(self.traceEditorLineHeight() + TRACE_COLLAPSED_RESULTS_EXTRA_PX, TRACE_MIN_RESULTS_HEIGHT_PX)
 
 proc expandedTraceResultsHeight(self: TraceComponent): int =
-  max(self.traceEditorLineHeight() * TRACE_RESULTS_VISIBLE_ROWS, self.collapsedTraceResultsHeight())
+  let rowH = max(self.traceEditorLineHeight(), 24)
+  max(rowH * TRACE_RESULTS_VISIBLE_ROWS, self.collapsedTraceResultsHeight())
 
 proc traceMenuHeight(self: TraceComponent): int =
   let traceMain = document.getElementById(cstring(fmt"trace-{self.id}"))
@@ -407,10 +438,13 @@ proc applyTraceDomLayout(self: TraceComponent) =
   if traceMain.isNil:
     return
 
+  let fullChanged = self.syncTraceFullWidthAttr()
   if not self.editorUI.isNil and not self.editorUI.monacoEditor.isNil:
     self.editorUI.monacoEditor.config = getConfiguration(self.editorUI.monacoEditor)
     self.calcTraceWidth()
     traceMain.style.width = cstring(fmt"{self.traceWidth}px")
+    if fullChanged and not self.viewZone.isNil and self.zoneId != 0:
+      layoutMonacoViewZone(self.editorUI.monacoEditor, self.zoneId)
 
   let editorTextarea = jq(cstring(fmt"#trace-{self.id} .editor-textarea"))
   if not editorTextarea.isNil:
@@ -473,6 +507,33 @@ proc doRefreshTraceTableLayout(data: TraceLayoutData) {.cdecl.} =
   if not data.self.isNil:
     data.self.refreshTraceTableLayout()
 
+proc applyTraceRowTooltips(self: TraceComponent) =
+  ## Stamp full hover tooltips (including 64-digit BN254 hex for Noir `Field`
+  ## witnesses) onto rendered `.trace-values` cells in the inline table.
+  let rows = document.querySelectorAll(cstring(fmt"#trace-table-{self.id} tbody tr"))
+  if rows.len == 0:
+    return
+  for idx in 0 ..< rows.len:
+    let tr = rows[idx]
+    let cells = tr.querySelectorAll(cstring".trace-values")
+    if cells.len == 0:
+      continue
+    let cell = cells[0]
+    var parts: seq[string] = @[]
+    if idx < self.locals.len:
+      for (name, val) in self.locals[idx]:
+        let tip = valueHoverTooltip(val)
+        if tip.len > 0:
+          parts.add($name & "=" & tip)
+        else:
+          parts.add($name & "=" & tracepointValue(val).root.text)
+    if parts.len > 0:
+      cell.setAttribute(cstring"title", cstring(parts.join("  ")))
+    else:
+      let text = cell.textContent
+      if not text.isNil and text.len > 0:
+        cell.setAttribute(cstring"title", text)
+
 method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBody) {.async.} =
   # The DataTable that issued this request may have been torn down while the
   # response was in flight (`releaseDataTable` nils the callback, #566).
@@ -488,6 +549,7 @@ method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBod
     self.dataTable.rowsCount = response.tableUpdate.data.recordsTotal
     self.dataTable.updateTableRows()
     self.dataTable.updateTableFooter()
+    self.applyTraceRowTooltips()
     self.redraw()
 
 proc findTracepoint(self: TraceComponent, session: TraceSession, id: int): Tracepoint =
@@ -660,7 +722,8 @@ proc runTracepoints*(data: Data) {.exportc.} =
     id: data.services.trace.traceSessions.len))
   data.pointList.lastTracepoint = 0
   data.pointList.redrawTracepoints = true
-  traceResultsChanged()
+  # Wait for the backend sweep (`onUpdatedTrace` / `onTracepointResultsAggregate`)
+  # before reloading the Event Log so we never race ahead of tracepoint registration.
   data.dapApi.sendCtRequest(
     CtRunTracepoints,
     RunTracepointsArg(
@@ -699,6 +762,10 @@ method onUpdatedTrace*(traceComponent: TraceComponent, response: TraceUpdate) {.
         if cast[int](traceComponent.dataTable.context.scroller.page()["end"]) == traceComponent.dataTable.endRow - 1 and
             traceComponent.dataTable.endRow != traceComponent.dataTable.rowsCount:
           traceComponent.dataTable.context.ajax.reload(nil, false)
+
+    if response.firstUpdate:
+      # Sweep results are registered in the backend EventDb; refresh Event Log.
+      traceResultsChanged()
 
     # let duration = timeInMs - tracepointStart
 
@@ -861,9 +928,10 @@ proc renderTableResults(
           serverSide: true,
           deferRender: true,
           scrollY: 150,
+          scrollX: true,
+          autoWidth: false,
           scrollCollapse: true,
           processing: true,
-          fixedColumns: true,
           info: false,
           lengthChange: false,
           search: false,
@@ -974,6 +1042,7 @@ proc showErrorMessage(self: TraceComponent, tracepointError: cstring) =
 method onTracepointLocals*(self: TraceComponent, response: TraceValues) {.async.} =
   if self.tracepoint.tracepointId == response.id:
     self.locals = response.locals
+    self.applyTraceRowTooltips()
 
 method refreshTrace*(self: TraceComponent) =
   if self.isDisabled:
@@ -1208,16 +1277,7 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
     seen.add realLine
     let line = realLine - firstLine + 1
     let traced = self.traces.hasKey(realLine)
-    let class: cstring =
-      case gutterMarkFor($self.path, realLine)
-      of emBreakpoint:
-        if traced: cstring"gutter-glyph-breakpoint-tracepoint"
-        else: cstring"gutter-glyph-breakpoint"
-      of emBreakpointTracepoint: cstring"gutter-glyph-breakpoint-tracepoint"
-      of emBreakpointDisabled: cstring"gutter-glyph-breakpoint-disabled"
-      of emTracepoint: cstring"gutter-glyph-tracepoint"
-      of emNone:
-        if traced: cstring"gutter-glyph-tracepoint" else: cstring""
+    let class = glyphMarginClassOf(gutterMarkFor($self.path, realLine), traced)
     if class.len > 0:
       # A breakpoint with a condition says so, in the mark and on hover
       # (Breakpoints-And-Tracepoints.md § Conditional breakpoints).
@@ -1225,17 +1285,18 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
       for sp in held:
         if sp.line == realLine and sp.condition.len > 0:
           condition = sp.condition
-      if condition.len > 0 and class != cstring"gutter-glyph-tracepoint":
+      let glyph = conditionalGlyphClass(class, condition)
+      if glyph != class:
         decorations.add(DeltaDecoration(
           `range`: newMonacoRange(line, 1, line, 1),
           options: js{
-            glyphMarginClassName: class & cstring" gutter-glyph-conditional",
-            glyphMarginHoverMessage: js{value: cstring("Breakpoint condition: " & condition)},
+            glyphMarginClassName: cstring(glyph),
+            glyphMarginHoverMessage: js{value: cstring(conditionHover(condition))},
             stickiness: 1}))
       else:
         decorations.add(DeltaDecoration(
           `range`: newMonacoRange(line, 1, line, 1),
-          options: js{glyphMarginClassName: class, stickiness: 1}))
+          options: js{glyphMarginClassName: cstring(class), stickiness: 1}))
   for sp in held:
     mark(sp.line)
   # A `JsAssoc[int, _]`'s keys come back as JavaScript strings.
@@ -1316,7 +1377,9 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
   # The slots' markup is `lib/monaco_appearance.editorGutterLineHtml`'s,
   # which the StoryBook editor builds its gutter with too. The marks are the
   # glyph margin's (`updateGlyphMarks`).
-  let executionLine = line == self.location.line and
+  let executionLine =
+    not traceInEditState(self) and
+    line == self.location.line and
     path == self.location.path and
     not isDeleteChunk
 
@@ -1748,7 +1811,116 @@ proc traceEditorHost(self: TraceComponent): Element =
 proc hostHasMonacoDom(host: Element): bool =
   not host.isNil and not cast[Node](host).findNodeInElement(cstring".monaco-editor").isNil
 
+proc traceEditorVirtualPath(self: TraceComponent): string =
+  ## Derive a virtual file path carrying the host file's language extension so
+  ## `SharedEditor` runs the real Monarch/lexical tokenizer and applies regular
+  ## syntax highlighting inside the inline tracepoint editor.
+  if not self.editorUI.isNil and not self.editorUI.name.isNil:
+    let name = $self.editorUI.name
+    let dot = name.rfind('.')
+    let slash = max(name.rfind('/'), name.rfind('\\'))
+    if dot > slash and dot < name.len - 1:
+      return "tracepoint" & name[dot .. ^1].toLowerAscii()
+  if not self.editorUI.isNil:
+    let extName = $getExtension(self.editorUI.lang)
+    if extName.len > 0:
+      return "tracepoint." & extName.toLowerAscii()
+    let cLang = toCLang(self.editorUI.lang)
+    let ext = case cLang
+      of "noir": ".nr"
+      of "rust": ".rs"
+      of "nim": ".nim"
+      of "python": ".py"
+      of "javascript": ".js"
+      of "typescript": ".ts"
+      of "ruby": ".rb"
+      of "cpp": ".cpp"
+      of "c": ".c"
+      of "go": ".go"
+      of "java": ".java"
+      of "solidity": ".sol"
+      else: ""
+    if ext.len > 0:
+      return "tracepoint" & ext
+  ""
+
+proc hostEditorLineText(editor: MonacoEditor; line1: int): string =
+  var res: cstring = cstring""
+  {.emit: """
+  try {
+    const m = `editor` && typeof `editor`.getModel === 'function' ? `editor`.getModel() : null;
+    if (m && typeof m.getLineCount === 'function' && `line1` >= 1 && `line1` <= m.getLineCount()) {
+      `res` = m.getLineContent(`line1`) || '';
+    }
+  } catch (_) {}
+  """.}
+  $res
+
+proc leadingIndentCols(lineText: string): int =
+  for ch in lineText:
+    if ch == ' ':
+      inc result
+    elif ch == '\t':
+      result += 4
+    else:
+      break
+
+proc traceTargetIndentCols(self: TraceComponent): int =
+  if self.editorUI.isNil or self.editorUI.monacoEditor.isNil:
+    return 0
+  let ed = self.editorUI.monacoEditor
+  let curLine = hostEditorLineText(ed, self.line)
+  let trimmed = curLine.strip()
+  if trimmed.len > 0:
+    result = leadingIndentCols(curLine)
+    if trimmed.endsWith("{") or trimmed.endsWith(":"):
+      let nextLine = hostEditorLineText(ed, self.line + 1)
+      if nextLine.strip().len > 0:
+        result = max(result, leadingIndentCols(nextLine))
+      else:
+        result += 4
+  else:
+    let nextLine = hostEditorLineText(ed, self.line + 1)
+    if nextLine.strip().len > 0:
+      result = leadingIndentCols(nextLine)
+    elif self.line > 1:
+      result = leadingIndentCols(hostEditorLineText(ed, self.line - 1))
+
+proc traceHostGutterMetrics(self: TraceComponent): tuple[gutterPx, sepLeftPx, contentLeftPx: int] =
+  result = (0, 0, 0)
+  if self.editorUI.isNil or self.editorUI.monacoEditor.isNil:
+    return
+  let ed = self.editorUI.monacoEditor
+  var gutterPx = 0
+  var sepLeftPx = 0
+  var baseContentLeft = 0
+  var charW = 0.0
+  {.emit: """
+  try {
+    const li = (typeof `ed`.getLayoutInfo === 'function')
+      ? `ed`.getLayoutInfo()
+      : (`ed`.config && `ed`.config.layoutInfo ? `ed`.config.layoutInfo : null);
+    if (li) {
+      `baseContentLeft` = Math.round(Number(li.contentLeft) || 0);
+      `gutterPx` = Math.round(Number(li.gutterPx) || Math.max(0, `baseContentLeft` - 10));
+      `sepLeftPx` = Math.round(Number(li.separatorLeftPx) || Math.max(0, `gutterPx` - 16));
+      `charW` = Number(li.charWidth) || 0;
+    }
+  } catch (_) {}
+  """.}
+  if charW <= 0.0:
+    charW = float(self.data.ui.fontSize) * 0.6
+  let indentCols = self.traceTargetIndentCols()
+  let indentPx = int(float(indentCols) * charW + 0.5)
+  result = (
+    gutterPx: gutterPx,
+    sepLeftPx: sepLeftPx,
+    contentLeftPx: (if baseContentLeft > 0: baseContentLeft + indentPx else: 0)
+  )
+
 proc mountMonacoEditor(self: TraceComponent): bool =
+  if traceInEditState(self.editorUI):
+    return false
   let editorHost = self.traceEditorHost()
   if editorHost.isNil:
     return false
@@ -1777,33 +1949,38 @@ proc mountMonacoEditor(self: TraceComponent): bool =
     documentTmp.body.appendChild(overflowHost)
 
     editorHost.innerHTML = cstring""
+    let traceLang =
+      if not self.editorUI.isNil: cstring(toCLang(self.editorUI.lang))
+      else: cstring""
+    let tracePath = self.traceEditorVirtualPath()
+    let hostMetrics = self.traceHostGutterMetrics()
+    let traceOpts = cast[JsObject](MonacoEditorOptions(
+      value: self.traceSourceValue(),
+      language: traceLang,
+      theme: theme,
+      readOnly: false,
+      automaticLayout: true,
+      lineNumbers: traceLine,
+      folding: false,
+      glyphMargin: false,
+      fontSize: data.ui.fontSize,
+      fontFamily: codeFontFamily(data.ui),
+      minimap: js{ enabled: false },
+      overflowWidgetsDomNode: overflowHost,
+      fixedOverflowWidgets: true
+    ))
+    if hostMetrics.gutterPx > 0:
+      traceOpts["ctFixedGutterPx"] = hostMetrics.gutterPx
+    if hostMetrics.sepLeftPx > 0:
+      traceOpts["ctFixedSeparatorLeftPx"] = hostMetrics.sepLeftPx
+    if hostMetrics.contentLeftPx > 0:
+      traceOpts["ctFixedContentLeftPx"] = hostMetrics.contentLeftPx
     # Monaco, or the shared editor under the developer setting
     # `sharedEditor` (`editor_surface`).
     let editor = cast[MonacoEditor](createEditorSurface(
       cast[JsObject](editorHost),
-      cast[JsObject](MonacoEditorOptions(
-        value: self.traceSourceValue(),
-        # language: toJsLang(self.editorUI.lang),
-        theme: theme,
-        readOnly: false,
-        automaticLayout: true,
-        lineNumbers: traceLine,
-        folding: false,
-        glyphMargin: false,
-        fontSize: data.ui.fontSize,
-        fontFamily: codeFontFamily(data.ui),
-        minimap: js{ enabled: false },
-        # scrollbar: js{
-        #   vertical: "visible",
-        #   horizontalScrollbarSize: 4,
-        #   horizontalSliderSize: 4,
-        #   verticalScrollbarSize: 4,
-        #   verticalSliderSize: 4
-        # },
-        overflowWidgetsDomNode: overflowHost,
-        fixedOverflowWidgets: true
-      )),
-      data.config, "", data.ui.fontSize, $codeFontFamily(data.ui),
+      traceOpts,
+      data.config, tracePath, data.ui.fontSize, $codeFontFamily(data.ui),
       darkTheme = $theme != "codetracerWhite", embeddedField = true))
     self.monacoEditor = editor
   except:
@@ -1904,6 +2081,7 @@ proc traceViewZoneBaseDom(self: TraceComponent): Node =
   result = document.createElement(cstring"div")
   result.setAttribute(cstring"id", cstring(fmt"trace-{self.id}"))
   result.setAttribute(cstring"class", cstring"trace")
+  result.setAttribute(cstring"data-ct-full-width", cstring"1")
 
   let editorHost = document.createElement(cstring"div")
   editorHost.setAttribute(cstring"id", cstring(fmt"trace-editor-{self.id}"))
@@ -1997,7 +2175,8 @@ proc refreshTraceViewZoneDom*(self: TraceComponent) =
   ## Destructive by design — only call it when there is nothing live to
   ## preserve (`traceResultsDomMounted() == false`); `editorAfterRedraw`
   ## dispatches on `traceRedrawAction` to make that choice (#566).
-  if self.viewZone.isNil:
+  if self.viewZone.isNil or self.viewZone.domNode.isNil or
+      not self.viewZone.domNode.isConnected.to(bool):
     return
   # The old DataTables instance is about to lose its table element; tear it
   # down first so `renderTableResults` will build a new one afterwards.
@@ -2137,7 +2316,61 @@ proc togglePoint*(trace: TraceComponent) =
 
     trace.finishTraceDomMount()
 
+proc hideTraceViewZoneForEditMode*(self: TraceComponent) =
+  ## Temporarily unmount the tracepoint's editor + results view zone while the
+  ## user is in Edit mode, preserving `self.expanded`, `self.source`, and
+  ## tracepoint metadata so returning to Debug mode restores it cleanly.
+  if self.isNil or self.viewZone.isNil:
+    return
+  if not self.monacoEditor.isNil:
+    let currentValue = self.monacoEditor.getValue()
+    if not currentValue.isNil:
+      self.source = currentValue
+    try:
+      self.monacoEditor.dispose()
+    except:
+      discard
+    for i, me in self.data.ui.traceMonacoEditors:
+      if me == self.monacoEditor:
+        delete(self.data.ui.traceMonacoEditors, i..i)
+        break
+    self.monacoEditor = nil
+  self.releaseDataTable()
+  if not self.editorUI.isNil and not self.editorUI.tabInfo.isNil and
+     not self.editorUI.tabInfo.monacoEditor.isNil and self.zoneId != 0:
+    try:
+      removeMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.zoneId)
+    except:
+      discard
+  self.viewZone = nil
+  self.zoneId = 0
+
+proc restoreTraceViewZoneAfterEditMode*(self: TraceComponent) =
+  ## Remount an expanded tracepoint's view zone after leaving Edit mode.
+  if self.isNil or not self.expanded or not self.viewZone.isNil:
+    return
+  if self.editorUI.isNil or traceInEditState(self.editorUI):
+    return
+  if self.editorUI.tabInfo.isNil or self.editorUI.tabInfo.monacoEditor.isNil:
+    return
+  self.syncTraceResultsHeight()
+  let traceNode = self.traceViewZoneBaseDom()
+  if self.usesExpandedTraceResults():
+    cast[Element](traceNode).setAttribute(cstring"data-ct-full-width", cstring"1")
+  self.viewZone = js{
+    afterLineNumber: self.line,
+    heightInPx: self.traceViewZoneHeight(),
+    domNode: traceNode
+  }
+  self.zoneId = addMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.viewZone)
+  self.appendTraceViewZoneDomContent()
+  self.finishTraceDomMount()
+  self.refreshTrace()
+  self.refreshTraceComponentLayout()
+
 proc toggleTrace*(editorUI: EditorViewComponent, name: cstring, line: int) =
+  if traceInEditState(editorUI):
+    return
   let newTime = now()
 
   if editorUI.lastTraceToggleTime > 0 and
@@ -2248,7 +2481,8 @@ method onError*(self: TraceComponent, error: DebuggerError) {.async.} =
 method register*(self: TraceComponent, api: MediatorWithSubscribers) =
   self.api = api
   api.subscribe(CtCompleteMove, proc(kind: CtEventKind, response: MoveState, sub: Subscriber) =
-    self.ensureMonacoEditor()
+    if not traceInEditState(self.editorUI):
+      self.ensureMonacoEditor()
     discard self.onCompleteMove(response)
   )
   api.subscribe(CtUpdatedTable, proc(kind: CtEventKind, response: CtUpdatedTableResponseBody, sub: Subscriber) =
@@ -2275,11 +2509,14 @@ proc closeTrace*(self: TraceComponent) =
   # remove editor view zone
   removeMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.zoneId)
 
-  # remove its row from the point list, wherever its last run located it
-  let store = self.ownPaneStore()
-  if not store.isNil:
-    discard store.removeDeclaredTracepoint($self.name, self.line,
-                                           sweptHits(self.tracepoint.results))
+  # remove its row from the point list only when it was never run (issue #886):
+  # a tracepoint that produced results stays in the Point List after the editor
+  # closes, so the user can see what it found.
+  if not self.isRan:
+    let store = self.ownPaneStore()
+    if not store.isNil:
+      discard store.removeDeclaredTracepoint($self.name, self.line,
+                                             sweptHits(self.tracepoint.results))
 
   # remove trace component from the editor register
   discard jsDelete(self.editorUI.traces[self.line])
