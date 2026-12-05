@@ -21,7 +21,8 @@ import ../app/edit_arm   # `GpuiDelivery`
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 98
+const ExpectedAssertions = 99
+# 98 -> 99: the popover walk checks that it reached Theme before entering it.
 # 96 -> 98 (CTF-M3): the omnibox and the session line at 1440 px, where the
 # controls are wider than the omnibox's share.
 # 77 -> 96 (the Electron-parity caption bar): the bar's five tool buttons are
@@ -149,8 +150,18 @@ suite "PLAT-48 GPUI: the menu's popovers":
     ck pops[0].rect.x == lay.segOf(gtMenuButton).rect.x
     ck pops[0].rect.y == lay.band.y + lay.band.h
     ck pops[1].rect.x == pops[0].rect.x + pops[0].rect.w
-    # Walk to the Theme folder and enter it.
+    # Walk to the Theme folder and enter it. Find it by its label: Theme is
+    # no longer View's last item (badc0e929 regrouped View, so Shell, Word
+    # Wrap and Start Agent Worktree Session follow it), and the popover
+    # geometry does not depend on where in View it sits. Upward from the
+    # wrap to the last item, bounded by the folder's length so a highlight
+    # that never reaches Theme fails here rather than looping.
+    let visible = vm.root.children[3].visibleChildren()
     vm.moveHighlight(-1)
+    for _ in 0 ..< visible.len:
+      if vm.highlightedItem().label == "Theme": break
+      vm.moveHighlight(-1)
+    ck vm.highlightedItem().label == "Theme"
     ck vm.enterFolder()
     pops = gpuiMenuPopovers(vm, lay, 1920, 1080)
     ck pops.len == 3
