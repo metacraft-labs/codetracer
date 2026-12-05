@@ -73,8 +73,9 @@ SOURCE_PANE = "src/frontend/tui/app/views/source_pane.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 GPUI_MAIN = "src/frontend/gpui/main.nim"
 GPUI_LEAVES = "src/frontend/gpui/app/leaves.nim"
-DESKTOP_EDITOR = "src/frontend/ui/editor.nim"
 SHARED_EDITOR = "src/frontend/ui/shared_editor.nim"
+  # The desktop draws the shared editor by default; its find (D1) is here,
+  # not in src/frontend/ui/editor.nim's Monaco branch (re-aimed 2026-12-05).
 
 # Suites.
 VMU = "src/frontend/viewmodel/tests/unit/test_plat70c_find_vm.nim"
@@ -84,7 +85,7 @@ PLAN = "src/frontend/gpui/tests/test_plat70c_gpui_plan.nim"
 SPEC = "src/tests/gui/tests/editor/plat70c-incremental-find.spec.ts"
 
 SUBJECTS = [MATCH, OPS, FINDVM, VIM, KAK, CUA, EMACS, SEARCH, SOURCE_PANE,
-            RUNTIME, GPUI_MAIN, GPUI_LEAVES, DESKTOP_EDITOR]
+            RUNTIME, GPUI_MAIN, GPUI_LEAVES, SHARED_EDITOR]
 SUITES = [VMU, TBL, PTY, PLAN, SPEC]
 
 PTY_CUA = "*::Ctrl+F seeds; typing highlights matchesOf's spans after every key (FS-3)"
@@ -228,7 +229,7 @@ IN_BINARY = {MATCH, OPS, FINDVM, VIM, KAK, CUA, EMACS, SEARCH, SOURCE_PANE,
   # Subjects compiled into `codetracer-tui`.
 IN_GPUI = {MATCH, OPS, FINDVM, VIM, KAK, CUA, EMACS, GPUI_MAIN, GPUI_LEAVES}
   # Subjects compiled into `codetracer-gpui`.
-IN_DESKTOP = {DESKTOP_EDITOR, CUA}
+IN_DESKTOP = {SHARED_EDITOR, CUA}
   # Subjects compiled into the desktop's bundle.
 PTY_SUITES = {PTY}
 GPUI_SUITES = {PLAN}
