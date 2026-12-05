@@ -862,6 +862,12 @@ lint_step "contract suite: recorder probes track the built artefact" \
 lint_step "contract suite: the rr provisioning writes only tool directories to PATH" \
 	bash ci/test/scenario-lane-provision-rr-test.sh
 
+# The check that a Windows portable recording's START boundary is accepted by
+# the ct-mcr this commit builds, held to its verdicts with a stand-in ct-mcr
+# (ci/test/portable-start-boundary-check.sh). No recorder, no recording.
+lint_step "contract suite: a refused portable START boundary fails by name" \
+	bash ci/test/portable-start-boundary-check-test.sh
+
 # The same detector decides which `nargo` the dev shell runs. A noir sibling's
 # build, from whatever that checkout was on when last built, must not shadow
 # the flake's pinned nargo unless asked for by name: when it did, one machine's

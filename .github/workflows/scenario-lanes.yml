@@ -161,7 +161,7 @@ jobs:
             # that clone does not smudge; sibling-provisioning-test.sh holds this
             # revision to the test lock's pin.
             codetracer-beam-recorder
-            codetracer-example-recordings=b87d40d6b7b0a4d2e4d8306b16a8f9f778838013
+            codetracer-example-recordings=c6d317d291ec1cdb34e814f2ef3539c4fd76a943
             # The Windows portable recording's system files (its CAS remote):
             # ci/toolchain.pin's PRIVATE_SIBLING_CODETRACER_PRIVATE_RECORDINGS.
             codetracer-private-recordings=c20937d81529a2d079676aa6755deb972bdacb64
@@ -313,6 +313,17 @@ jobs:
           nix develop .#devShells.x86_64-linux.default --command bash ci/test/visual-replay-tools.sh "$RUNNER_TEMP/visual-replay.env"
           # shellcheck disable=SC1091
           ( . "$RUNNER_TEMP/visual-replay.env"; env | grep -E '^(CODETRACER_|CT_)' ) >> "$GITHUB_ENV"
+
+      - name: The portable recordings start from their START boundary
+        # A committed Windows portable recording whose boundary this ct-mcr
+        # refuses still replays, 8 to 9 minutes slower to `main`, and
+        # replay/portable-windows-recording-replays then times out reading
+        # as load. This names the drift instead: the fix is to regenerate the
+        # recordings with the pinned recorder. One leg is enough.
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && matrix.leg == 'electron-1-of-7' }}
+        env:
+          CODETRACER_PRIVATE_RECORDINGS: ${{ github.workspace }}/../codetracer-private-recordings
+        run: bash ci/test/portable-start-boundary-check.sh "$CODETRACER_CT_MCR_CMD" "${{ github.workspace }}/../codetracer-example-recordings"
 
       - name: Mint a token for the clone below
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
