@@ -63,6 +63,8 @@ import ../../common/value_presentation
 import ../../common/view_vocabulary
 import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions,
              zgui_editor_keys]
+from ../viewmodel/editing_core import applyResolved, caretLine, caretColumn
+from ../view_vocabulary/editor_frame_view import editorFrameStylesheet
 import viewmodels/[low_level_code_vm, generated_code_presenter]
 from viewmodels/nim_c_producer import NimCTargetId
 from viewmodels/source_vm import SourceLineRequest
@@ -108,6 +110,9 @@ Usage: codetracer-zgui [options] <recording-folder>
   --keymap=<base>      cua (the default), emacs, vim or kakoune, for this
                        session; otherwise the remembered preference
   --quit-after-ms=<ms> window: close after this long
+  --build-root=<dir>   the built tree whose editor stylesheets the editor
+                       pane loads (default: $CODETRACER_BUILD_ROOT, else
+                       src/build-debug-repro beside this binary's build/bin)
   --version            print the version
   --help               this text
 """
@@ -126,6 +131,7 @@ type
     factsOut: string
     quitAfterMs: int
     keymap: string
+    buildRoot: string
 
   Operation = object
     ## One thing the window did, for the frame report.
@@ -229,6 +235,7 @@ proc parseCommand(args: seq[string]): Command =
     elif a.startsWith("--frame-report="): result.frameReport = a.split('=', 1)[1]
     elif a.startsWith("--facts-out="): result.factsOut = a.split('=', 1)[1]
     elif a.startsWith("--keymap="): result.keymap = a.split('=', 1)[1]
+    elif a.startsWith("--build-root="): result.buildRoot = a.split('=', 1)[1]
     elif a.startsWith("--quit-after-ms="):
       result.quitAfterMs = parseInt(a.split('=', 1)[1])
     elif a.startsWith("-"): usage("unknown option '" & a & "'")
@@ -897,14 +904,30 @@ proc onWindowKey(ev: ZguiEvent): uint32 =
   # A feature layered over the editor (the in-document find) adds its layer,
   # its scope and its navigation mode here (`zgui_editor_keys`).
   var navMode = nmNormal
-  hookBeforeRoute(gRouter, path, navMode)
+  var facts = windowFacts()
+  let frame = editorFrame()
+  if not frame.isNil and gFocusPane == $paneEditor:
+    # The editor's own facts, from its document (`editorFactsOf`), as the
+    # desktop's and GPUI's editors give the router theirs.
+    facts.editor = editorFactsOf(frame.model.doc.state, false)
+  hookBeforeRoute(gRouter, path, navMode, facts)
   let nowMs = int64(epochTime() * 1000)
-  let res = gRouter.route(windowFacts(), path, navMode, name, nowMs)
+  let res = gRouter.route(facts, path, navMode, name, nowMs)
   if existsEnv("CODETRACER_ZGUI_TRACE_KEYS"):
     stderr.writeLine("codetracer-zgui:   -> " & $res.kind & " '" &
                      res.operation & "'")
   if res.kind == erPending: return 3
   if hookResolved(res, nowMs): return 3
+  if not frame.isNil and gFocusPane == $paneEditor and
+     (res.kind == erCharacter or (res.kind == erOperation and '.' notin res.operation)):
+    # The editing vocabulary (a name with no product namespace) and typed
+    # characters go to the editor's document, as on the desktop and in GPUI;
+    # the replay's document is read-only, so an edit is refused there.
+    discard frame.model.doc.applyResolved(res, nowMs)
+    gLeaves.caret = zgui_leaves.EditorCaret(line: frame.model.doc.caretLine(),
+                                column: frame.model.doc.caretColumn() + 1)
+    gLeaves.updateEditor(currentSurface())
+    return 3
   if res.kind != erOperation: return 0
   runOperation(res.operation, res.argument)
   3
@@ -939,6 +962,12 @@ proc windowTitle(): string =
 
 proc writeFacts(path: string)
   ## What the window shows, read back out of zgui's document; below.
+
+proc buildRootOf(cmd: Command): string
+  ## The built tree the editor pane's sheets come from; below.
+
+proc installEditorSheets(buildRoot: string)
+  ## The editor pane's sheets; below.
 
 proc titleNudge(moved: bool): proc() =
   ## A frame asked for by the title's ink (`buildWindow` says why); made
@@ -986,12 +1015,22 @@ proc buildWindow(root: ZguiNode) =
                        framesBefore: int(zg_frame_count()))
     setFocusPane($paneLowLevelCode)
     gLeaves.root.focus()
+  # The whole text of the shown file, as the source service fetched it: the
+  # editor shows the whole document, as the desktop's editor does
+  # (Viewport-Driven-Loading VDL-AREQ2); the other panes keep their windows.
+  gLeaves.fileText = proc(path: string): tuple[ok: bool; text: string] =
+    if gSource.isNil or not gSource.fileLines.hasKey(path): return (false, "")
+    var text = gSource.fileLines[path].join("\n")
+    if gSource.trailingNewline.getOrDefault(path, true): text.add "\n"
+    (true, text)
   r.setAttribute(gLeaves.root, "tabindex", "0")
   addListener(gLeaves.root, "keydown", onWindowKey)
   # What the window lends the features layered over the editor. The editor's
   # frame is nil until the editor draws through `zgui_editor_frame`.
   gEditorHost = ZguiEditorHost(
-    frame: proc(): ZguiEditorFrame = nil,
+    frame: proc(): ZguiEditorFrame =
+      if gLeaves.editor.isNil or not gLeaves.editor.frameActive: nil
+      else: gLeaves.editor.frame,
     hasFocus: proc(): bool = gFocusPane == $paneEditor,
     redraw: proc() = gLeaves.updateEditor(currentSurface()),
     tick: proc() =
@@ -1003,6 +1042,7 @@ proc buildWindow(root: ZguiNode) =
   if not gLeaves.body.isNil:
     r.insertBefore(gLeaves.root, gStrip.el, gLeaves.body)
   r.appendChild(root, gLeaves.root)
+  installEditorSheets(buildRootOf(gCmd))
   gLeaves.updateEditor(currentSurface())
   gLeaves.root.focus()
   if not gCmd.headless:
@@ -1027,6 +1067,72 @@ proc buildWindow(root: ZguiNode) =
 proc stylesheet(): string =
   ZguiVocabularyCss & ZguiLeavesCss & ZguiTopBarCss & ZguiLowLevelCss &
     ZguiSessionsCss
+
+const
+  MonacoSheet = "public/third_party/monaco-editor/min/vs/editor/editor.main.css"
+    ## Monaco's sheet, which the desktop's page loads before its editor.
+  EditorPaneSheet = "frontend/styles/editor_pane_dark_theme.css"
+    ## The desktop's editor-pane rules alone (`editor_pane.styl`), built by
+    ## the same styles pipeline as `codetracer.styl`'s, from the same sources.
+
+proc buildRootOf(cmd: Command): string =
+  if cmd.buildRoot.len > 0: cmd.buildRoot
+  elif existsEnv("CODETRACER_BUILD_ROOT"): getEnv("CODETRACER_BUILD_ROOT")
+  else: getAppDir() / ".." / ".." / "src" / "build-debug-repro"
+
+const
+  SheetReport* = "codetracer-zgui: the editor's stylesheet "
+    ## The start of every report about the editor's sheets: one missing, or
+    ## one naming an unresolved style variable. `test_zgui_real_recording`
+    ## fails on it.
+  StyleVariablePrefixes = ["editor-theme-", "colors-"]
+    ## The design system's variables (`styles/generated`): a compiled sheet
+    ## that names one by name was compiled without it in scope.
+
+proc unresolvedStyleVariable(css: string): string =
+  ## The first design-system variable a compiled sheet names in a value, or "".
+  for line in css.splitLines:
+    let colon = line.find(':')
+    if colon < 0 or not line.strip.endsWith(";"): continue
+    let value = line[colon + 1 .. ^1]
+    for prefix in StyleVariablePrefixes:
+      var at = value.find(prefix)
+      while at >= 0:
+        if at == 0 or value[at - 1] notin {'a'..'z', 'A'..'Z', '0'..'9', '-', '_', '#', '.'}:
+          var e = at
+          while e < value.len and value[e] in {'a'..'z', '0'..'9', '-'}: inc e
+          return value[at ..< e]
+        at = value.find(prefix, at + 1)
+  ""
+
+proc installEditorSheets(buildRoot: string) =
+  ## The editor pane's sheets, in the order the desktop's page has them:
+  ## Monaco's, the editor pane's component rules, then the shared editor's
+  ## own (`ui/shared_editor` installs it when the editor is first made). A
+  ## sheet's `url()`s resolve from where its tree really is, as the story
+  ## host reads them, so the design system's fonts load.
+  var readRoot = ""
+  if dirExists(buildRoot / "frontend"):
+    readRoot = expandFilename(buildRoot / "frontend").parentDir.parentDir.parentDir
+  for (name, rel) in [("monaco", MonacoSheet), ("editor-pane", EditorPaneSheet)]:
+    let path = buildRoot / rel
+    if not fileExists(path):
+      stderr.writeLine(SheetReport & rel & " is not in " & buildRoot &
+                       " (build it with `just zgui-sheets`)")
+      continue
+    let css = readFile(path)
+    let unresolved = unresolvedStyleVariable(css)
+    if unresolved.len > 0:
+      # Compiled from a source that did not resolve it (a build root older
+      # than the source's fix): the declaration is dropped, as a browser drops
+      # it, and what it draws is missing.
+      stderr.writeLine(SheetReport & rel & " in " & buildRoot &
+                       " names the unresolved style variable `" & unresolved &
+                       "` (rebuild it with `just zgui-sheets`)")
+    let dir = expandFilename(path).parentDir
+    installStylesheet(name, css, dir = dir,
+                      root = if readRoot.len > 0 and dir.startsWith(readRoot): readRoot else: "")
+  installStylesheet("shared-editor", editorFrameStylesheet())
 
 proc settleLayout() =
   ## Headless: let zgui lay the window out, then ask for the rows the panes
@@ -1073,7 +1179,19 @@ proc writeFacts(path: string) =
     panes[id] = %*{"state": getAttribute(host.el, StateAttribute),
                    "text": textContent(host.body), "facts": facts}
   var rows = newJArray()
-  if not gLeaves.editor.isNil:
+  let fr = editorFrame()
+  if not fr.isNil:
+    # The editor drawn through the shared frame: each drawn line's facts,
+    # from the surface's row for that line, and the text the frame drew.
+    for line1 in fr.drawnLines:
+      var row = EditorRow(line: line1)
+      for r0 in gLeaves.editor.rows:
+        if r0.line == line1: row = r0
+      var text = ""
+      for el in fr.lineElementsOf(line1): text.add textContent(el)
+      rows.add %*{"line": $line1, "pointer": $row.pointer, "flow": $row.flow,
+                  "values": structuredValues(row.values), "text": text}
+  elif not gLeaves.editor.isNil:
     for el in gLeaves.editor.rowEls:
       rows.add %*{"line": getAttribute(el, EditorRowAttribute),
                   "pointer": getAttribute(el, EditorPointerAttribute),
@@ -1098,7 +1216,11 @@ proc writeFacts(path: string) =
   doc["focusMarkedTabs"] = marked
   doc["caret"] = %*{"line": gLeaves.caret.line, "column": gLeaves.caret.column}
   var caretRows = newJArray()
-  if not gLeaves.editor.isNil:
+  if not fr.isNil:
+    # The frame draws one caret, at the document's caret.
+    if gLeaves.caret.line > 0 and gLeaves.caret.line in fr.drawnLines:
+      caretRows.add %*{"line": $gLeaves.caret.line, "column": $gLeaves.caret.column}
+  elif not gLeaves.editor.isNil:
     for el in gLeaves.editor.rowEls:
       var c = gRenderer.firstChild(el)
       while not c.isNil:
@@ -1146,7 +1268,17 @@ proc writeFacts(path: string) =
       layer == overlayRoot(gTopBar.el, olPopover))
   # With a capture, the pixel 3px into the execution row's code column, read
   # off the frame the real renderer drew: the band a reader sees.
-  if gCmd.captureDir.len > 0 and not gLeaves.editor.isNil:
+  if gCmd.captureDir.len > 0 and not fr.isNil and fr.executionLine > 0:
+    let c = testing.capture()
+    let els = fr.lineElementsOf(fr.executionLine)
+    if els.len > 0 and c.width > 0:
+      let box = els[0].borderBox()
+      if box.ok:
+        let p = c.pixel(int(box.x) + 3, int(box.y + box.h / 2))
+        doc["executionRowPixel"] = %("#" & toHex(p.r, 2) & toHex(p.g, 2) &
+                                      toHex(p.b, 2)).toLowerAscii
+        doc["executionRowLine"] = %($fr.executionLine)
+  elif gCmd.captureDir.len > 0 and not gLeaves.editor.isNil:
     let c = testing.capture()
     for el in gLeaves.editor.rowEls:
       if getAttribute(el, EditorPointerAttribute) == "eptExecution" and c.width > 0:
@@ -1228,7 +1360,18 @@ proc clickOn(spec: string) =
   var at = (x: -1.0'f32, y: -1.0'f32)
   if spec.startsWith("line:"):
     # The line's code, at its first character.
-    if not gLeaves.editor.isNil:
+    let fr = editorFrame()
+    var line1 = 0
+    try: line1 = parseInt(spec[5 .. ^1])
+    except ValueError: discard
+    if not fr.isNil:
+      let els = fr.lineElementsOf(line1)
+      if els.len > 0:
+        let box = els[0].borderBox()
+        if box.ok:
+          at = (x: box.x + 2, y: box.y + box.h / 2)
+          target = els[0]
+    elif not gLeaves.editor.isNil:
       for el in gLeaves.editor.rowEls:
         if getAttribute(el, EditorRowAttribute) == spec[5 .. ^1]:
           var c = gRenderer.firstChild(el)

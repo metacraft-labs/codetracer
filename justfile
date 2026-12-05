@@ -6207,11 +6207,20 @@ build-zgui:
     src/frontend/zgui/main.nim
   echo "built build/bin/codetracer-zgui ($(wc -c <build/bin/codetracer-zgui) bytes) against ${shim}"
 
+# The sheets the zgui window installs from the build root (`--build-root`,
+# `installEditorSheets`): the editor pane's (`frontend-styles`) and Monaco's
+# (`frontend-public-resources`). Built by repro.nim's targets, as StoryBook's
+# are (scripts/build-storybook-recipe-outputs.sh): a build root that is missing
+# them, or holds a sheet compiled before its source was fixed, draws the
+# editor without its decorations.
+zgui-sheets:
+  bash scripts/build-storybook-recipe-outputs.sh styles public
+
 # The zgui front-end's suites (the `zgui` lane), headless on zgui's own
 # platform: the binding against the web binding with no recording, and the
 # built `codetracer-zgui` on the `calc` recording. On Linux zgui draws with
 # Mesa's software Vulkan driver, taken from the shell's GPUI runtime set.
-test-zgui: build-zgui
+test-zgui: build-zgui zgui-sheets
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs

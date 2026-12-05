@@ -9,12 +9,14 @@
 ##   * `beforeRoute`: before each key is routed, the feature may push or pop
 ##     its layer on the router, append its scope elements to the path (the
 ##     path ends in the `ekEditor` element when the editor holds the keyboard;
-##     `editorHasFocus` says the same) and choose the navigation mode;
+##     `editorHasFocus` says the same), choose the navigation mode and amend
+##     the facts the router's when-clauses read (the window has built them);
 ##   * `onResolved`: after the router answered and before the window
 ##     dispatches the answer; `true` consumes the key. A pending chord never
 ##     reaches it;
 ##   * `onFrame`: after `requestEditorTick`, on the window's next tick; a
-##     feature that still has work asks again.
+##     feature that still has work asks again;
+##   * `beforeDraw`: just before every draw of the editor's frame.
 ##
 ## What the host lends a feature: the editor's frame (`editorFrame`, nil while
 ## the window has none: its `model.doc` is the editor's document,
@@ -24,18 +26,19 @@
 ##
 ## Unset hooks change nothing: the window behaves as it did without them.
 
-import ../../viewmodel/keymap/[keymap_router, editing_keymap, scope_path]
+import ../../viewmodel/keymap/[keymap_router, editing_keymap, scope_path, context_keys]
 import ./zgui_editor_frame
 
-export keymap_router, editing_keymap, scope_path,
+export keymap_router, editing_keymap, scope_path, context_keys,
   zgui_editor_frame
 
 type
   ZguiEditorKeyHooks* = object
     beforeRoute*: proc(router: var KeymapRouter; path: var ScopePath;
-                       navMode: var NavigationMode)
+                       navMode: var NavigationMode; facts: var SessionFacts)
     onResolved*: proc(res: EditingResolution; nowMs: int64): bool
     onFrame*: proc(nowMs: int64)
+    beforeDraw*: proc(f: ZguiEditorFrame)
 
   ZguiEditorHost* = object
     ## What the window provides; set by the window when it is built.
@@ -66,9 +69,9 @@ proc requestEditorTick*() =
   if not gEditorHost.tick.isNil: gEditorHost.tick()
 
 proc hookBeforeRoute*(router: var KeymapRouter; path: var ScopePath;
-                      navMode: var NavigationMode) =
+                      navMode: var NavigationMode; facts: var SessionFacts) =
   if not gEditorKeyHooks.beforeRoute.isNil:
-    gEditorKeyHooks.beforeRoute(router, path, navMode)
+    gEditorKeyHooks.beforeRoute(router, path, navMode, facts)
 
 proc hookResolved*(res: EditingResolution; nowMs: int64): bool =
   ## Whether a feature consumed the resolved key.
@@ -76,3 +79,9 @@ proc hookResolved*(res: EditingResolution; nowMs: int64): bool =
 
 proc hookFrame*(nowMs: int64) =
   if not gEditorKeyHooks.onFrame.isNil: gEditorKeyHooks.onFrame(nowMs)
+
+proc hookBeforeDraw*(f: ZguiEditorFrame) =
+  ## Just before the window draws the editor's frame, with its scroll and
+  ## size for that draw already set (a feature sets its decorations for the
+  ## lines about to be drawn).
+  if not gEditorKeyHooks.beforeDraw.isNil: gEditorKeyHooks.beforeDraw(f)

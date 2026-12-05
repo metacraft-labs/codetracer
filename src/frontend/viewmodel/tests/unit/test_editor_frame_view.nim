@@ -39,7 +39,7 @@ import ../../../view_vocabulary/editor_frame_model
 import ../../../lib/monaco_appearance
 
 var countedAssertions = 0
-const ExpectedAssertions = 88
+const ExpectedAssertions = 94
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -312,6 +312,36 @@ suite "a frame's first write":
     discard renderEditorFrame[MockRenderer, MockNode](r, layers, hiddenFrame)
     ck layers.scrollable.styles["width"] == $(800 - hiddenFrame.geometry.contentLeftPx) & "px"
     ck byClass(layers.overviewRuler, "ct-overview-tick").len == 0
+
+  test "a later frame rewrites only the lines that changed":
+    # The zgui window draws each step's frame over the last (`updateEditorFrame`):
+    # a line drawn the same way keeps its elements; the execution line moving
+    # from line 2 to line 3 rewrites those two lines and no other.
+    let r = MockRenderer()
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      languageId: "rust", path: "src/main.rs", darkTheme: true, fontSize: 14,
+      lineHeight: 20))
+    let line2 = Source.find("    let")
+    let line3 = Source.find("    if")
+    var decosA = initDecorationTable(DocumentVersion(0))
+    discard decosA.deltaDecorations([], [DecoRequest(fromOffset: line2, toOffset: line2,
+      options: DecoOptions(isWholeLine: true, className: "on on-2"))])
+    var decosB = initDecorationTable(DocumentVersion(0))
+    discard decosB.deltaDecorations([], [DecoRequest(fromOffset: line3, toOffset: line3,
+      options: DecoOptions(isWholeLine: true, className: "on on-3"))])
+    let a = frameOf(Source, decosA, 0)
+    let b = frameOf(Source, decosB, 0)
+    let first = renderEditorFrame[MockRenderer, MockNode](r, layers, a)
+    let linesBefore = layers.linesLayer.children.len
+    let u = updateEditorFrame[MockRenderer, MockNode](r, layers, a, first, b)
+    ck u.written == 2
+    ck layers.linesLayer.children.len == linesBefore
+    ck u.nodes.lineElements[0][0] == first.lineElements[0][0]   # line 1 kept
+    ck u.nodes.lineElements[1][0] != first.lineElements[1][0]   # line 2 rewritten
+    ck u.nodes.lineElements[3][0] == first.lineElements[3][0]   # line 4 kept
+    # The same frame again writes nothing.
+    let again = updateEditorFrame[MockRenderer, MockNode](r, layers, b, u.nodes, b)
+    ck again.written == 0
 
   test "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

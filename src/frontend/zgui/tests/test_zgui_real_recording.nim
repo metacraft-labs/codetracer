@@ -45,7 +45,7 @@ import ../app/zgui_leaves
 import headless_app/layout_model
 
 var countedAssertions = 0
-const ExpectedAssertions = 63
+const ExpectedAssertions = 64
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -183,6 +183,12 @@ suite "codetracer-zgui opens a real recording and steps through it":
     checkpoint("rows that differ: " & $differ)
     ck differ.len == 0
     ck annotated >= 3
+
+  test "the window drew with the editor's stylesheets, compiled":
+    # The band below is the editor-pane sheet's `.on` rule. A build root
+    # without that sheet, or with one compiled before its variables were in
+    # scope, draws no band, and the app says which (`installEditorSheets`).
+    ck "codetracer-zgui: the editor's stylesheet" notin run.output
 
   test "the drawn frame carries the execution band on that row":
     let doc = parseFile(facts)

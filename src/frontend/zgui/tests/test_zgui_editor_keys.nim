@@ -41,10 +41,11 @@ suite "the zgui window's editor key hooks":
     var router = initKeymapRouter(bkCua, Delivery)
     var path = editorPath()
     var mode = nmNormal
-    hookBeforeRoute(router, path, mode)
+    var facts = SessionFacts()
+    hookBeforeRoute(router, path, mode, facts)
     ck path.len == 3
-    ck mode == nmNormal
-    let res = router.route(SessionFacts(), path, mode, "Right", 0)
+    ck mode == nmNormal and not facts.findWidgetVisible
+    let res = router.route(facts, path, mode, "Right", 0)
     ck not hookResolved(res, 0)
 
   test "a feature's layer, scope and mode reach the router; its answer can be consumed":
@@ -52,23 +53,25 @@ suite "the zgui window's editor key hooks":
     var seen: EditingResolution
     gEditorKeyHooks = ZguiEditorKeyHooks(
       beforeRoute: proc(router: var KeymapRouter; path: var ScopePath;
-                        navMode: var NavigationMode) =
+                        navMode: var NavigationMode; facts: var SessionFacts) =
         if not pushed:
           discard router.pushLayer(FindTable, "find", "FIND")
           pushed = true
         path.add element(ekOverlay, "find")
-        navMode = nmSearch,
+        navMode = nmSearch
+        facts.findWidgetVisible = true,
       onResolved: proc(res: EditingResolution; nowMs: int64): bool =
         seen = res
         res.kind == erOperation and res.operation.len > 0 and nowMs == 7)
     var router = initKeymapRouter(bkCua, Delivery)
     var path = editorPath()
     var mode = nmNormal
-    hookBeforeRoute(router, path, mode)
+    var facts = SessionFacts()
+    hookBeforeRoute(router, path, mode, facts)
     ck pushed
     ck path.len == 4 and path[^1].kind == ekOverlay
-    ck mode == nmSearch
-    let res = router.route(SessionFacts(), path, mode, "Escape", 7)
+    ck mode == nmSearch and facts.findWidgetVisible
+    let res = router.route(facts, path, mode, "Escape", 7)
     ck hookResolved(res, 7) == (res.kind == erOperation and res.operation.len > 0)
     ck seen.kind == res.kind and seen.operation == res.operation
 

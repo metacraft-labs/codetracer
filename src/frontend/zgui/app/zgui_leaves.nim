@@ -40,6 +40,9 @@ import ../../../common/view_vocabulary
 import ../../../common/value_presentation
 import ../../viewmodel/viewmodels/low_level_code_vm
 import ./zgui_low_level
+from ./zgui_editor_frame import ZguiEditorFrame, newZguiEditorFrame, showFile,
+  showFacts, revealLine, draw, positionAt, setCaret
+from ./zgui_editor_keys import hookBeforeDraw
 import ../../tui/app/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
@@ -144,6 +147,14 @@ type
     path*: string
     surface*: EditorSurface
       ## The surface last shown, so a caret move redraws from it.
+    frame*: ZguiEditorFrame
+      ## The shared editor's frame (`zgui_editor_frame`): the whole file the
+      ## source service holds, drawn as the desktop's editor draws it. The
+      ## rows above stay for a file whose text has not arrived.
+    frameActive*: bool
+      ## The frame shows the current file (false: the rows do).
+    revealedExec: int
+      ## The execution line last revealed in the centre.
 
   EditorCaret* = object
     ## Where the editor's caret is: a 1-based line and column of the file it
@@ -198,6 +209,10 @@ type
     lowLevelVM*: LowLevelCodeVM
     onLowLevelPress*: proc() {.closure.}
       ## A press in the Low Level Code pane: the host gives it the keyboard.
+    fileText*: proc(path: string): tuple[ok: bool; text: string] {.closure.}
+      ## The whole text of a file the source service holds; `ok` false while
+      ## it has not arrived. The editor shows the whole document, as the
+      ## desktop's does (Viewport-Driven-Loading VDL-AREQ2).
 
   RowPressKind* = enum
     rpOption  ## a list's option, by its `data-option-id`
@@ -362,6 +377,50 @@ proc wrappedSurface*(surface: EditorSurface; cols: int):
       for _ in row.text[0 ..< p.startByte].runes: inc startCol
       result.parts.add (k, pieces.len, startCol)
 
+proc drawFrame(z: ZguiLeaves; surface: EditorSurface): bool =
+  ## The editor drawn through the shared editor's frame, when the source
+  ## service holds the file's whole text; false (nothing drawn) otherwise.
+  let e = z.editor
+  if e.frame.isNil or z.fileText.isNil or surface.path.len == 0: return false
+  let ft = z.fileText(surface.path)
+  if not ft.ok: return false
+  let r = z.renderer
+  if not e.frameActive:
+    # The rows' elements give way to the frame's.
+    for el in e.rowEls: el.release()
+    e.rowEls = @[]
+    e.rows = @[]
+    e.carets = @[]
+    e.parts = @[]
+    e.frameActive = true
+    r.setStyle(e.frame.layers.root, "display", "block")
+  if surface.path != e.path:
+    e.path = surface.path
+    e.revealedExec = 0
+    let file = surface.path.rsplit({'/', '\\'}, maxsplit = 1)[^1]
+    if file.len > 0 and file != z.editorFile:
+      z.editorFile = file
+      if not z.editorTab.isNil: r.setTextContent(z.editorTab, file)
+  let f = e.frame
+  f.showFile(surface.path, ft.text)
+  f.model.wrapCols = z.wrapColumns
+  e.rows = surface.rows
+  f.showFacts(surface.rows)
+  if z.caret.line > 0: zgui_editor_frame.setCaret(f, z.caret.line, z.caret.column)
+  let box = e.rowsEl.borderBox()
+  let w = if box.ok and box.w > 0: int(box.w) else: 800
+  let h = if box.ok and box.h > 0: int(box.h) else: 600
+  if f.executionLine > 0 and f.executionLine != e.revealedExec:
+    # The stopped line, revealed in the centre, as the desktop reveals it.
+    f.revealLine(f.executionLine, h)
+    e.revealedExec = f.executionLine
+  hookBeforeDraw(f)
+  f.draw(w, h)
+  # Only the lines the draw rewrote (the frame keeps the others' elements).
+  z.rowsWritten += f.written
+  r.setAttribute(e.el, StateAttribute, "live")
+  true
+
 proc updateEditor*(z: ZguiLeaves; surface: EditorSurface) =
   ## Show `surface`'s rows, creating only the rows that differ from what is
   ## drawn.
@@ -369,6 +428,12 @@ proc updateEditor*(z: ZguiLeaves; surface: EditorSurface) =
   if e.isNil: return
   let r = z.renderer
   e.surface = surface
+  if z.drawFrame(surface): return
+  if e.frameActive:
+    # No whole text for this file (yet): the rows draw it, the frame hides.
+    e.frameActive = false
+    e.path = ""
+    if not e.frame.isNil: r.setStyle(e.frame.layers.root, "display", "none")
   let wrapped = wrappedSurface(surface, z.wrapColumns)
   let runs = wrapped.runs
   if surface.path != e.path:
@@ -461,6 +526,11 @@ proc editorPressAt*(z: ZguiLeaves; ev: ZguiEvent): bool =
   ## A press on an editor row: the caret goes to the line and column under
   ## the pointer (the gutter's press puts it at the line's start).
   let r = z.renderer
+  if not z.editor.isNil and z.editor.frameActive:
+    let at = z.editor.frame.positionAt(ev.x, ev.y)
+    if at.line <= 0: return false
+    if not z.onEditorPress.isNil: z.onEditorPress(at.line, at.column)
+    return true
   var n = ev.target
   var guard = 0
   while not n.isNil and guard < 16:
@@ -572,7 +642,12 @@ proc renderPane(z: ZguiLeaves; leaf: GpuiLeaf): PaneHost =
       "ct-editor-rows" else: "ct-pane-body")
   r.appendChild(result.el, result.body)
   if leaf.kind == glkBuiltin and leaf.builtin == paneEditor:
-    z.editor = EditorHost(el: result.el, rowsEl: result.body)
+    z.editor = EditorHost(el: result.el, rowsEl: result.body,
+                          frame: newZguiEditorFrame(r, result.body, dark = true))
+    # The frame's layers are placed absolutely in the body, as the shared
+    # editor's are in its host; hidden until it shows a file.
+    r.setStyle(result.body, "position", "relative")
+    r.setStyle(z.editor.frame.layers.root, "display", "none")
     r.setAttribute(result.el, StateAttribute, "live")
     addListener(result.body, "click", z.editorPress())
     return
