@@ -366,7 +366,9 @@ suite "PLAT-49 part B: the GPUI window's event log columns":
         for th in t{"children"}[0]{"children"}.getElems:
           headers.add th.textOf
     checkpoint("headers " & $headers)
-    ck headers == @["tick", "#", "location", "", "output"]
+    # The kind column's header reads "kind" here too (`leaves.renderEventLog`,
+    # issue #885).
+    ck headers == @["tick", "#", "location", "kind", "output"]
     var rowTexts = ""
     for t in plan.nodesWith("data-view-kind"):
       if t.attr("data-view-id") == "eventLog":

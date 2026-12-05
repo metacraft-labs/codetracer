@@ -20,11 +20,12 @@ import std/[os, strutils, unittest]
 import isonim_zgui/[bindings, renderer, testing]
 
 import ../app/zgui_editor_frame
+from ../../viewmodel/editing_core import caretLine, caretColumn
 import ../../view_vocabulary/editor_frame_view
 import ../../../common/view_vocabulary/editor_rows
 
 var countedAssertions = 0
-const ExpectedAssertions = 15
+const ExpectedAssertions = 17
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -71,6 +72,9 @@ suite "the zgui app's editor, drawn as the shared editor":
         EditorRow(line: 38, held: true, mark: emBreakpoint),
         EditorRow(line: 41, held: true, flow: efsNotTaken)])
       f.setCaret(40, 1)
+      # 1-based in: the caret is on line 40 (1-based) at its first column.
+      ck f.model.doc.caretLine() == 40
+      ck f.model.doc.caretColumn() == 0   # 0-based cluster column
       f.revealLine(40, H)
       f.draw(W, H)
       discard settle()

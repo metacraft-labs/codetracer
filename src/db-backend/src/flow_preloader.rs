@@ -1034,7 +1034,90 @@ impl<'a> CallFlowPreloader<'a> {
         Ok(CallKey(location.key.parse::<i64>()?)) // for now still assume it's an integer
     }
 
+    fn reset_per_call_state(&mut self) {
+        self.active_loops.clear();
+        self.last_step_id = StepId(-1);
+        self.last_expr_order.clear();
+        self.next_step_location = None;
+        self.stop_position = None;
+        self.pending_branches.clear();
+    }
+
     fn load_view_update(&mut self, replay: &mut dyn ReplaySession) -> Result<FlowViewUpdate, Box<dyn Error>> {
+        let target_ticks = self.location.rr_ticks.0;
+        let (mut best_update, mut max_seen_ticks, entry_path, entry_line) = self.walk_single_call(replay, false)?;
+
+        // Forward-only native replay workers (MCR) position a fresh flow worker
+        // by replaying from the start to a source breakpoint, which lands on the
+        // FIRST call to the function rather than the call active at `target_ticks`
+        // (e.g. a helper called in an earlier test with different arguments).
+        // When a walked call completely finishes before `target_ticks`, advance
+        // to subsequent entries of that function until the walked call reaches
+        // `target_ticks` so inline Flow values match `VARIABLES` at the stop.
+        const MAX_EARLIER_CALL_SKIPS: usize = 256;
+        if self.trace_kind != TraceKind::Materialized
+            && self.mode == FlowMode::Call
+            && target_ticks > 0
+            && max_seen_ticks > 0
+            && max_seen_ticks < target_ticks
+            && !entry_path.is_empty()
+            && entry_line > 0
+        {
+            for skipped in 0..MAX_EARLIER_CALL_SKIPS {
+                if self
+                    .flow_preloader
+                    .cancel
+                    .as_ref()
+                    .and_then(|c| c.superseded_by())
+                    .is_some()
+                {
+                    break;
+                }
+                let Ok(bp) = replay.add_breakpoint(&entry_path, entry_line, None, None) else {
+                    break;
+                };
+                replay.set_waits_on_busy_motions(true);
+                let hit = replay.step(Action::Continue, true);
+                replay.set_waits_on_busy_motions(false);
+                let _ = replay.delete_breakpoint(&bp);
+                if !matches!(hit, Ok(true)) {
+                    break;
+                }
+                self.reset_per_call_state();
+                match self.walk_single_call(replay, true) {
+                    Ok((next_update, next_max_ticks, _, _)) => {
+                        if next_update.steps.is_empty() {
+                            break;
+                        }
+                        info!(
+                            "  flow: advanced past earlier call #{} (max_ticks={} < target={}) -> next call max_ticks={}",
+                            skipped + 1,
+                            max_seen_ticks,
+                            target_ticks,
+                            next_max_ticks
+                        );
+                        best_update = next_update;
+                        max_seen_ticks = next_max_ticks;
+                        if max_seen_ticks >= target_ticks {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        warn!("  flow: advance to later call failed ({e:?}); keeping last completed call");
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok(best_update)
+    }
+
+    fn walk_single_call(
+        &mut self,
+        replay: &mut dyn ReplaySession,
+        already_at_entry: bool,
+    ) -> Result<(FlowViewUpdate, i64, String, i64), Box<dyn Error>> {
         // let start_step_id = StepId(self.location.rr_ticks.0);
         // db.calls[call_key].step_id;
         // let mut path_buf = &PathBuf::from(&self.location.path);
@@ -1047,6 +1130,9 @@ impl<'a> CallFlowPreloader<'a> {
         let mut before_first_move = true;
         // let tracked_call_key_result = self.call_key_from(&self.location);
         let mut tracked_call_key = NO_KEY;
+        let mut max_seen_ticks: i64 = 0;
+        let mut call_entry_path = String::new();
+        let mut call_entry_line: i64 = 0;
 
         // Stall detection for forward-only (non-materialized / MCR streaming)
         // replay. Materialized traces delimit the active call via `call_key`
@@ -1099,7 +1185,11 @@ impl<'a> CallFlowPreloader<'a> {
             // };
             let (step_id, progressing, move_error) = if before_first_move {
                 before_first_move = false;
-                self.move_to_first_step(iter_step_id, replay)?
+                if already_at_entry {
+                    (replay.current_step_id(), true, false)
+                } else {
+                    self.move_to_first_step(iter_step_id, replay)?
+                }
             } else {
                 self.move_to_next_step(iter_step_id, replay)
             };
@@ -1215,6 +1305,8 @@ impl<'a> CallFlowPreloader<'a> {
                 }
 
                 tracked_call_key = self.call_key_from(&new_location)?;
+                call_entry_path = new_location.path.clone();
+                call_entry_line = new_location.line;
                 flow_view_update.location = self.location.clone();
             }
 
@@ -1285,6 +1377,8 @@ impl<'a> CallFlowPreloader<'a> {
                 info!("  break flow!");
                 break;
             }
+
+            max_seen_ticks = max_seen_ticks.max(new_location.rr_ticks.0).max(step_id.0);
 
             if step_count >= STEP_COUNT_LIMIT as i64 {
                 info!("  break flow because of step count limit");
@@ -1414,7 +1508,7 @@ impl<'a> CallFlowPreloader<'a> {
         // to one. Independent of them in fact — an arm occupies the same lines
         // whatever ran — so the order is for the reader, not for correctness.
         flow_view_update.add_branch_extents(self.flow_preloader.expr_loader.branch_extents(path_buf));
-        Ok(flow_view_update)
+        Ok((flow_view_update, max_seen_ticks, call_entry_path, call_entry_line))
     }
 
     #[allow(clippy::unwrap_used)]
@@ -1670,6 +1764,15 @@ impl<'a> CallFlowPreloader<'a> {
         replay: &mut dyn ReplaySession,
         name: &str,
     ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+        if self
+            .flow_preloader
+            .cancel
+            .as_ref()
+            .and_then(|c| c.superseded_by())
+            .is_some()
+        {
+            return Err("superseded".into());
+        }
         if self.cut_at_the_source {
             replay.load_value_limited(
                 name,
@@ -1734,8 +1837,27 @@ impl<'a> CallFlowPreloader<'a> {
         value_name: &str,
         location: &Location,
     ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+        if self
+            .flow_preloader
+            .cancel
+            .as_ref()
+            .and_then(|c| c.superseded_by())
+            .is_some()
+        {
+            return Err("superseded".into());
+        }
         // Try loading the value with the original name first
         let value_result = self.load_one_flow_value(replay, value_name);
+
+        if self
+            .flow_preloader
+            .cancel
+            .as_ref()
+            .and_then(|c| c.superseded_by())
+            .is_some()
+        {
+            return Err("superseded".into());
+        }
 
         // Check if we need to try alternate names (either error or "not found" value)
         let needs_alternate_names = self.lang == Lang::Nim
@@ -2108,6 +2230,8 @@ mod tests {
         /// A `next` slower than the read timeout: it fails as a timed-out
         /// query does, unless the session waits on a busy worker.
         slow_steps: bool,
+        /// Optional temporary breakpoint for `Action::Continue` in scripted tests.
+        active_bp: Option<(String, i64)>,
     }
 
     impl MockReplay {
@@ -2126,6 +2250,7 @@ mod tests {
                 waits_on_busy: false,
                 waited_seeks: vec![],
                 slow_steps: false,
+                active_bp: None,
             }
         }
 
@@ -2173,9 +2298,22 @@ mod tests {
 
         fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>> {
             assert!(
-                !self.script.is_empty() && action == Action::Next && forward,
-                "only a scripted double walks, and only forward with `next`: {action:?} forward={forward}"
+                !self.script.is_empty() && forward && matches!(action, Action::Next | Action::Continue),
+                "only a scripted double walks, and only forward with `next`/`continue`: {action:?} forward={forward}"
             );
+            if action == Action::Continue {
+                self.calls.push("continue".to_string());
+                if let Some((ref bp_path, bp_line)) = self.active_bp {
+                    for idx in (self.script_index + 1)..self.script.len() {
+                        if self.script[idx].path == *bp_path && self.script[idx].line == bp_line {
+                            self.script_index = idx;
+                            self.current_step_id = StepId(self.script[idx].rr_ticks.0);
+                            return Ok(true);
+                        }
+                    }
+                }
+                return Ok(false);
+            }
             self.calls.push("next".to_string());
             if self.slow_steps && !self.waits_on_busy {
                 return Err(
@@ -2188,6 +2326,7 @@ mod tests {
                 return Err("the scripted walk has no further position".into());
             }
             self.script_index += 1;
+            self.current_step_id = StepId(self.script[self.script_index].rr_ticks.0);
             Ok(true)
         }
 
@@ -2233,16 +2372,23 @@ mod tests {
 
         fn add_breakpoint(
             &mut self,
-            _path: &str,
-            _line: i64,
+            path: &str,
+            line: i64,
             _column: Option<i64>,
             _condition: Option<String>,
         ) -> Result<Breakpoint, Box<dyn Error>> {
-            unimplemented!()
+            self.active_bp = Some((path.to_string(), line));
+            Ok(Breakpoint {
+                id: 1,
+                enabled: true,
+                column: None,
+                condition: None,
+            })
         }
 
         fn delete_breakpoint(&mut self, _breakpoint: &Breakpoint) -> Result<bool, Box<dyn Error>> {
-            unimplemented!()
+            self.active_bp = None;
+            Ok(true)
         }
 
         fn delete_breakpoints(&mut self) -> Result<bool, Box<dyn Error>> {
@@ -2816,6 +2962,63 @@ mod tests {
             steps.iter().map(|step| step.rr_ticks.0).collect::<Vec<_>>(),
             vec![10, 11, 12, 13],
             "each step's id is its own position's rr ticks"
+        );
+    }
+
+    /// Bug #6: Forward-only MCR flow workers start at the FIRST call to a
+    /// function (`zigzagDecode` at tick 5554 in test 1) even when the debugger
+    /// is stopped inside a LATER call (tick 5570 in test 2). The preloader
+    /// must advance past calls whose max observed tick stays below the target
+    /// stop's tick so inline Flow matches `VARIABLES` at the stop.
+    #[test]
+    fn forward_only_native_flow_advances_past_earlier_calls_to_target_ticks() {
+        let at = |line: i64, ticks: i64, key: &str| Location {
+            path: "/proj/src/codec_runtime.nim".to_string(),
+            line,
+            rr_ticks: RRTicks(ticks),
+            key: key.to_string(),
+            ..Location::default()
+        };
+        // Call #1 (tick 5554), return to caller, Call #2 (tick 5554), return to caller,
+        // Call #3 (tick 5570 — the active stop!), return to caller.
+        let script = vec![
+            at(27, 5554, "6"),
+            at(34, 5554, "6"),
+            at(85, 5554, "5"), // caller between Call #1 and Call #2
+            at(27, 5554, "6"),
+            at(34, 5554, "6"),
+            at(86, 5561, "5"), // caller between Call #2 and Call #3
+            at(27, 5570, "6"),
+            at(28, 5570, "6"),
+            at(34, 5570, "6"),
+            at(85, 5570, "5"), // caller after Call #3
+        ];
+        let request = at(34, 5570, "6");
+        let flow_preloader = FlowPreloader::new();
+        let mut replay = MockReplay::scripted(script);
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+
+        let update = preloader.load_flow(request, &mut replay);
+
+        assert!(!update.error, "the walk must succeed: {}", update.error_message);
+        let steps = &update.view_updates[0].steps;
+        assert_eq!(
+            steps.iter().map(|step| step.position.0).collect::<Vec<_>>(),
+            vec![27, 28, 34],
+            "walked Call #3 (not Call #1 or #2): {:?}",
+            replay.calls
+        );
+        assert_eq!(
+            steps.iter().map(|step| step.rr_ticks.0).collect::<Vec<_>>(),
+            vec![5570, 5570, 5570],
+            "all rendered steps belong to the call at target tick 5570"
         );
     }
 }

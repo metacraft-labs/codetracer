@@ -1282,7 +1282,7 @@ The two callers are deliberate and asymmetric:
 * `src/ct/codetracer.nim` intercepts `ct review collect|inspect` **before**
   confutils parses argv, because those verbs carry flags that are not ct's
   (`--repo`, `--diff-file`, `--preset`) and confutils rejects any unknown
-  dash-prefixed token. Same technique as `ct-complete` and `ct record --`.
+  dash-prefixed token. Same technique as `ct shell-session` and `ct record --`.
 * `src/ct/launch/launch.nim` handles `ct review <PATH>` as an ordinary
   `StartupCommand.review`, so it keeps ct's global options (`--inspect`,
   `--remote-debugging-port`) that Playwright injects.
@@ -8937,3 +8937,4 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   `tomlLineTokens` (a native tokenizer; Monaco has none);
   `test_toml_line_tokenizer.nim` holds it to the tree-sitter walk's class on
   every character.
+- In-document find (2026-12-03): the native front ends run `find.*` and the find field's `input.*` through `viewmodel/viewmodels/find_dispatch.nim` (`runFind`, `runFindField`, `typeFind`, `syncFindLayer`), which answers a `FindOutcome` (reveal line, origin to restore, find-layer push/pop, browsing start/end, message); GPUI only scrolls, focuses and draws it. Under Vim, the browsing `n` after a committed search resolves to the editor's `move-search-next`, not `find.next`. No front end calls `FindVM.continueScan` per frame yet (GPUI and the TUI rely on the keystroke's own scan budget); `findScanFrame` is that per-frame call.

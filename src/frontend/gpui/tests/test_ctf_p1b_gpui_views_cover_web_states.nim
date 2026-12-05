@@ -12,7 +12,8 @@
 ##
 ## For every story of the `CodeTracer/Agent Harbor` section, at each of the
 ## design brief's named sizes (laptop 1440×900, panel 760×640, sidebar
-## 360×900) and in both colour modes:
+## 360×900; a story that draws a whole window, the sessions bar's frames, at
+## a laptop's and a wide window's, 1920×1080) and in both colour modes:
 ##
 ##   * `mountAgentHarborStoryGpui` mounts it in a real isonim-gpui shadow
 ##     tree (the shim loaded in process; no window). It builds the viewmodel
@@ -42,7 +43,7 @@
 ## Trap 13 / §29 (`Verification-Harness-Traps.md`): every helper that calls
 ## `check` is a template; the procs return the mismatches they found.
 
-import std/[math, options, os, sequtils, sets, strutils, unittest]
+import std/[json, math, options, os, sequtils, sets, strutils, tables, unittest]
 
 import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
@@ -67,15 +68,19 @@ from ../../viewmodel/views/agent_harbor_palette import timelineInk
 import ../../viewmodel/agent_harbor_activity_cards
 import ../../viewmodel/viewmodels/agent_activity_feed
 import nim_agents/agent_harbor/fleet_records
+from nim_agents_isonim_viewmodels/agent_harbor/tab_layout import nil
 import nim_agents_isonim_viewmodels/agent_harbor/[fleet_vm, session_tabs_vm,
   initiative_tabs_vm, initiatives_vm, initiative_progress_vm, data_source, fixture_source]
 from ../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
-  activityLineIsError, countsFloor, HiddenSummary, HiddenSeverity, hiddenSessions,
-  hiddenBarTabs, chipTitle, chipPie, groupTooltip, initiativeTooltip
+  activityLineIsError, countsFloor, HiddenSummary, HiddenSeverity, hsNone,
+  hiddenSessions, hiddenBarTabs, chipTitle, chipPie, groupTooltip, initiativeTooltip
 
 const
   AgentHarborSectionTitle = "CodeTracer/Agent Harbor"
   Sizes = [("laptop", 1440, 900), ("panel", 760, 640), ("sidebar", 360, 900)]
+  FrameSizes = [("laptop", 1440, 900), ("wide", 1920, 1080)]
+    ## A whole window's sizes, for the stories that draw one (the sessions
+    ## bar's frames): a window is not drawn at a panel's or a sidebar's size.
   Modes = [dmDark, dmLight]
   MinimumStories = 59 + 21
     ## The section's stories at CTF-P2a's landing (9 fleet, 11 session tabs,
@@ -1268,6 +1273,168 @@ proc checkProcessSwitcher(view: GpuiElement; vm: ProcessSwitcherVM): seq[string]
                 t.all("recordings-hidden").mapIt(it.attr("recordings-hidden-ringed") == "true"),
                 (if b.hidden > 0: @[b.hiddenRinged] else: newSeq[bool]()))
 
+type PlanBox = object
+  ## One element of a render plan: where it is in the view (an absolutely
+  ## placed element is its parent's position plus its own offset), its size,
+  ## its parent's index (-1 for the root) and its `data-ah-*` facts.
+  x, y, w, h, parent: int
+  facts: JsonNode
+
+proc planPx(n: JsonNode): int =
+  ## "160px" -> 160; anything else (absent, a percentage) -> 0.
+  let s = n.getStr
+  if s.endsWith("px"): int(parseFloat(s[0 ..< ^2]) + 0.5) else: 0
+
+proc planBoxes(n: JsonNode; ox, oy, parent: int; into: var seq[PlanBox]) =
+  let st = n{"styles"}
+  var (x, y) = (ox, oy)
+  if st{"position"}.getStr == "absolute":
+    x += planPx(st{"left"})
+    y += planPx(st{"top"})
+  let me = into.len
+  into.add PlanBox(x: x, y: y, w: planPx(st{"w"}), h: planPx(st{"h"}), parent: parent,
+                   facts: n{"attributes"})
+  for c in n{"children"}.getElems: planBoxes(c, x, y, me, into)
+
+proc fact(b: PlanBox; name: string): string =
+  if b.facts.kind != JObject: "" else: b.facts{"data-ah-" & name}.getStr
+
+proc checkSessionsBar(view: GpuiElement; frame: SessionsBarFrame;
+                      mode = dmDark): seq[string] =
+  ## A sessions bar frame against its story and viewmodel, read off the
+  ## render plan: the setting and the shared fit (`frameFitOf`, for the room
+  ## the frame gives its line and a row) on the root; the bands in their
+  ## order and where they are, each extra row beyond its bar; the tabs the
+  ## line and each row draw, in order, with their labels, attention and the
+  ## active one, exactly the fit's; the `+N` chip where the fit puts it,
+  ## after the tabs and inside its strip, holding the rest; and under
+  ## `panel`, no tab in either bar and the docked list against the same
+  ## viewmodel.
+  let story = frame.story
+  let setting = story.setting
+  let vm = frame.sessions
+  result.expect("fixture", view.attr("sb-fixture"), story.fixture)
+  result.expect("placement", view.attr("sb-placement"), $setting.placement)
+  result.expect("overflow", view.attr("sb-overflow"), $setting.overflow)
+  var boxes: seq[PlanBox]
+  planBoxes(parseJson(GpuiRenderer().renderPlanJson(view)), 0, 0, -1, boxes)
+  let (w, h) = (boxes[0].w, boxes[0].h)
+  var bands: seq[string]
+  var bandAt: Table[string, int]
+  for i, b in boxes:
+    let name = b.fact("sb-band")
+    if name.len > 0:
+      bands.add name
+      bandAt[name] = i
+  if setting.placement == sbpPanel:
+    result.expect("bands", bands, @["body", "top-bar", "status-line"])
+    result.expect("bar lines", view.all("sb-line").len, 0)
+    result.expect("tabs", view.all("tab").len, 0)
+    result.expect("docked lists", view.all("sb-dock").len, 1)
+    let lists = view.all("surface").filterIt(it.attr("surface") == "agent-harbor-session-list")
+    if lists.len != 1: result.add "the docked list is drawn " & $lists.len & " times"
+    else: result.add checkSessionList(lists[0], vm, mode)
+    return
+  if vm.state.val != asReady:
+    result.expect("mode", view.attr("sb-mode"), "none")
+    return
+  # The line's room does not depend on the rows; the bands do.
+  let line0 = sessionsBarFrameGeometry(setting, 0, w, h)
+  let fit = frameFitOf(vm, setting.overflow, line0.line.w, line0.rowWidth)
+  let g = sessionsBarFrameGeometry(setting, fit.rows.len, w, h)
+  result.expect("mode", view.attr("sb-mode"), $fit.mode)
+  result.expect("rows", view.attr("sb-rows"), $fit.rows.len)
+  result.expect("hidden", view.attr("sb-popup"), $fit.popup.len)
+  result.expect("tab count", view.attr("sb-tabs"), $vm.tabs.len)
+  if fit.rows.len > SessionsBarRowCap:
+    result.add "the bar takes " & $fit.rows.len & " rows, over the window's " &
+               $SessionsBarRowCap
+  var wantedBands = @["body", "top-bar", "status-line"]
+  let rowsName = if setting.placement == sbpTop: "top-rows" else: "bottom-rows"
+  if fit.rows.len > 0: wantedBands.add rowsName
+  result.expect("bands", bands, wantedBands)
+  if bands != wantedBands: return
+  let top = boxes[bandAt["top-bar"]]
+  let status = boxes[bandAt["status-line"]]
+  result.expect("top bar", (top.y, top.h), (g.topBar.y, g.topBar.h))
+  result.expect("status line", (status.y, status.h), (g.statusLine.y, g.statusLine.h))
+  var rowStrips: seq[int]
+  if fit.rows.len > 0:
+    let band = boxes[bandAt[rowsName]]
+    if setting.placement == sbpTop:
+      result.expect("top rows' start", band.y, 0)
+      result.expect("top rows' end", band.y + band.h, top.y)
+    else:
+      result.expect("bottom rows' start", band.y, status.y + status.h)
+      result.expect("bottom rows' end", band.y + band.h, h)
+    for i, b in boxes:
+      if b.fact("sb-row").len > 0: rowStrips.add i
+  var lines: seq[int]
+  for i, b in boxes:
+    if b.fact("sb-line").len > 0: lines.add i
+  if lines.len != 1:
+    result.add "the bar's line is drawn " & $lines.len & " times"
+    return
+  let line = boxes[lines[0]]
+  result.expect("line", (line.x, line.y, line.w), (g.line.x, g.line.y, g.line.w))
+  # What each strip draws: its tabs, in order, with their words.
+  let tabs = vm.tabs
+  proc stripProblems(strip: int; wanted: seq[int]; at: string): seq[string] =
+    var indexes, attention, wantedAttention: seq[string]
+    var prevEnd = boxes[strip].x
+    for b in boxes:
+      if b.parent != strip or b.fact("sb-index").len == 0: continue
+      indexes.add b.fact("sb-index")
+      attention.add b.fact("attention")
+      if b.x < prevEnd:
+        result.add "tab " & b.fact("sb-index") & " " & at & " starts inside the one before it"
+      prevEnd = b.x + b.w
+    for i in wanted:
+      wantedAttention.add $tabs[i].attention
+    result.expect("tabs " & at, indexes, wanted.mapIt($it))
+    result.expect("tab attention " & at, attention, wantedAttention)
+    if prevEnd > boxes[strip].x + boxes[strip].w:
+      result.add "the tabs " & at & " end at " & $prevEnd & ", past their strip"
+  result.add stripProblems(lines[0], fit.inline, "on the line")
+  result.expect("row count", rowStrips.len, fit.rows.len)
+  for k, i in rowStrips:
+    if k < fit.rows.len: result.add stripProblems(i, fit.rows[k], "on row " & $k)
+  # The words and the active tab, off the elements.
+  var labels, wantedLabels: seq[string]
+  var active = ""
+  for e in view.all("tab"):
+    labels.add e.first("label").attr("label")
+    if e.attr("active") == "true": active = e.attr("tab")
+  for i in fit.inline: wantedLabels.add tabLabelOf(tabs[i])
+  for r in fit.rows:
+    for i in r: wantedLabels.add tabLabelOf(tabs[i])
+  result.expect("tab labels", labels, wantedLabels)
+  result.expect("active tab", active, vm.activeId.val)
+  # The chip: on the line or the last row, after its tabs, holding the rest.
+  var chips: seq[int]
+  for i, b in boxes:
+    if b.fact("sb-chip").len > 0: chips.add i
+  result.expect("+N chip", chips.mapIt(boxes[it].fact("sb-chip")),
+                if fit.chip: @[$fit.popup.len] else: @[])
+  if fit.chip and chips.len == 1:
+    let c = boxes[chips[0]]
+    let strip = if fit.chipRow < 0: lines[0]
+                elif fit.chipRow < rowStrips.len: rowStrips[fit.chipRow]
+                else: -1
+    if c.parent != strip:
+      result.add "the +N chip is not on " &
+                 (if fit.chipRow < 0: "the line" else: "row " & $fit.chipRow)
+    else:
+      var tabsEnd = boxes[strip].x
+      for b in boxes:
+        if b.parent == strip and b.fact("sb-index").len > 0: tabsEnd = max(tabsEnd, b.x + b.w)
+      if c.x < tabsEnd:
+        result.add "the +N chip starts at " & $c.x & ", inside the tabs ending at " & $tabsEnd
+      let stripEnd = if fit.chipRow < 0: line.x + line.w else: w - SessionsBarRowInsetPx
+      if c.x + c.w > stripEnd:
+        result.add "the +N chip ends at " & $(c.x + c.w) & ", past its strip's end " &
+                   $stripEnd
+
 proc checkStory(m: AhStoryMount; mode = dmDark): seq[string] =
   ## The drawn tree against the viewmodel the story built; empty when they
   ## agree.
@@ -1291,6 +1458,7 @@ proc checkStory(m: AhStoryMount; mode = dmDark): seq[string] =
   of "agent-harbor-status-gaze": checkGazeMark(view, m.gaze)
   of ProcessSwitcherSurface: checkProcessSwitcher(view, m.processes)
   of PieStorySurface: checkPieStory(view, m.fixture, mode)
+  of SessionsBarFrameSurface: checkSessionsBar(view, m.sessionsBar, mode)
   of "agent-harbor-session-activity":
     if m.cardsFeed.isNil: checkTimeline(view, m.timeline)
     else:
@@ -1324,6 +1492,10 @@ proc agentHarborSection(): CodeTracerStorySection =
 
 let section = agentHarborSection()
 let r = GpuiRenderer()
+
+proc sizesOf(surface: string): seq[(string, int, int)] =
+  ## The sizes a story of `surface` is rendered at.
+  if surface == SessionsBarFrameSurface: @FrameSizes else: @Sizes
 
 proc renderStory(story: CodeTracerStory; w, h: int; mode: DesignMode;
                  frame = true): tuple[problems: seq[string], mount: AhStoryMount] =
@@ -1374,7 +1546,7 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
     var rendered = 0
     for story in section.stories:
       let id = storybookId(section, story)
-      for (sizeName, w, h) in Sizes:
+      for (sizeName, w, h) in sizesOf(story.surface):
         for mode in Modes:
           let (problems, _) = renderStory(story, w, h, mode)
           if problems.len == 0: inc rendered
@@ -1384,7 +1556,9 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
       echo "GPUI renderings that differ from the viewmodel (" & $failures.len & "):\n  " &
         failures.join("\n  ")
     ck failures.len == 0
-    ck rendered == section.stories.len * Sizes.len * Modes.len
+    var wanted = 0
+    for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
+    ck rendered == wanted
     # `+N` chips were compared with a pie and without one.
     echo "  +N chips compared: ", chipPies, " with a pie, ", chipsBare, " without"
     ck chipPies > 0 and chipsBare > 0
@@ -1415,7 +1589,7 @@ suite "CTF-P1b: every Agent Harbor story has a GPUI rendering":
     ck listPies.rowPanel > 0 and listPies.rowSelected > 0 and listPies.railPanel > 0 and
        listPies.railSelected > 0 and listPies.nodes > 0
     echo "  rendered ", rendered, " story renderings (", section.stories.len,
-      " stories × ", Sizes.len, " sizes × ", Modes.len, " modes)"
+      " stories at their sizes × ", Modes.len, " modes)"
 
 suite "CTF-P1b: the comparison can fail":
   # Positive controls: a drawn tree that disagrees with its viewmodel must be
@@ -1602,6 +1776,31 @@ suite "CTF-P1b: the comparison can fail":
     ck problems.join(" ").contains("draws 'not the viewmodel's title'")
     m.dispose()
 
+  test "a sessions bar frame that is not the fit's is reported":
+    # The frame draws itself again when its sessions move, so a tab
+    # activated agrees at once; facts planted on the drawn tree -- a tab
+    # that is not the fit's on the line, a row count the fit does not make,
+    # a chip that holds another count -- are each reported.
+    var story: CodeTracerStory
+    for s in section.stories:
+      if s.surface == SessionsBarFrameSurface and s.fixture == "bottom-popup": story = s
+    ck story.surface.len > 0
+    gpui_reset_tree()
+    let m = r.mountAgentHarborStoryGpui(story.surface, story.fixture, 1440, 900)
+    ck checkStory(m).len == 0
+    let vm = m.sessionsBar.sessions
+    ck vm.activate(vm.tabs[0].id)
+    ck checkStory(m).len == 0
+    let tab = m.view.first("sb-index")
+    r.setAttribute(tab, "data-ah-sb-index", "39")
+    ck checkStory(m).join(" ").contains("tabs on the line")
+    r.setAttribute(m.view, "data-ah-sb-rows", "2")
+    ck checkStory(m).join(" ").contains("rows: drawn 2")
+    let chip = m.view.first("sb-chip")
+    r.setAttribute(chip, "data-ah-sb-chip", "1")
+    ck checkStory(m).join(" ").contains("+N chip")
+    m.dispose()
+
   test "the two colour modes draw the design system's two palettes":
     var story: CodeTracerStory
     for s in section.stories:
@@ -1771,6 +1970,82 @@ suite "CTF-P1b: the GPUI views share the viewmodels, not the web views":
     if offenders.len > 0: echo "  web imports:\n    " & offenders.join("\n    ")
     ck offenders.len == 0
 
+suite "CTF-P1b: the initiative bar's tabs are the shared tab gap apart":
+  # The web's initiative tabs are session tabs (`.session-tab`), so they sit
+  # the tab's own margin apart (`CONTROL_GAP`, 6px), the gap the shared
+  # tab fit counts (`tab_layout.TabGapPx`). GPUI's bar lays its tabs out in
+  # a flex line whose `gap` is that space; a gap of its own would place
+  # every tab after the first off the web's.
+  test "the GPUI bar's line spaces its tabs by the shared tab_layout.TabGapPx":
+    for fixture in ["overflow-40", "next"]:
+      gpui_reset_tree()
+      let m = r.mountAgentHarborStoryGpui("agent-harbor-initiative-tabs", fixture,
+                                          1440, 900, dmDark)
+      let tabs = m.view.all("bar-tab")
+      ck tabs.len >= 2
+      let line = parseJson(r.renderPlanJson(r.parentNode(tabs[0])))
+      let gap = line{"styles"}{"gap"}.getStr
+      if gap != $tab_layout.TabGapPx & "px":
+        echo "  the initiative bar's tabs (", fixture, ") are ", gap,
+             " apart; the shared tab gap is ", tab_layout.TabGapPx, "px"
+      ck gap == $tab_layout.TabGapPx & "px"
+      m.dispose()
+
+suite "CTF-P1b: the +N chip is the web's":
+  # The web's `+N` chip (`.session-tab-overflow.ah-tab-overflow-count`)
+  # draws its `::before` before the count, the design's 18px chevron-down
+  # (`build_chevron_down.svg`, 1.125rem), when what it hides asks nothing of
+  # the reader; when it hides a waiting or a failed tab, the most severe
+  # one's pie in the chevron's place (`.ah-chip-pie`), 0.25rem from the
+  # count. The chip's width is its padding, that glyph and its words.
+  # Each session strip and initiative bar story at the laptop size is held
+  # to the committed web record's chip (`strip-overflow`, `bar-overflow`).
+  test "each strip's +N chip draws the web's glyph at the web's width":
+    const repoDir = currentSourcePath().parentDir.parentDir.parentDir.parentDir.parentDir
+    let record = parseJson(readFile(repoDir / "src" / "tests" / "visual" /
+                                    "agent-harbor-web-regions.json"))["captures"]
+    var problems: seq[string]
+    var compared = 0
+    for story in section.stories:
+      if story.surface notin ["agent-harbor-initiative-tabs", "agent-harbor-session-tabs"]:
+        continue
+      let sid = storybookId(section, story)
+      let id = "agent-harbor-" & sid["codetracer-agent-harbor--".len .. ^1] & "-laptop-dark"
+      let region = if story.surface == "agent-harbor-initiative-tabs": "bar-overflow"
+                   else: "strip-overflow"
+      let web = record{id}{"regions"}{region}
+      if web.isNil: continue
+      gpui_reset_tree()
+      let m = r.mountAgentHarborStoryGpui(story.surface, story.fixture, 1440, 900, dmDark)
+      let chip = m.view.first("overflow")
+      if chip.isNil:
+        problems.add id & ": GPUI draws no +N chip; the web's is " & $web["w"].getFloat & "px"
+        m.dispose()
+        continue
+      inc compared
+      let severity = parseEnum[HiddenSeverity](chip.attr("overflow-severity"))
+      let h = HiddenSummary(hidden: parseInt(chip.attr("overflow")), severity: severity)
+      let w = overflowChipExactWidth(h)
+      if abs(w - web["w"].getFloat) > 2.0:
+        problems.add id & ": the +N chip is " & formatFloat(w, ffDecimal, 1) &
+                     "px wide in GPUI, " & formatFloat(web["w"].getFloat, ffDecimal, 1) &
+                     "px on the web"
+      let glyph = chip.first("chevron")
+      let pies = chip.all("pie").len
+      if severity == hsNone:
+        if glyph.isNil or glyph.attr("chevron") != "chevron" or pies > 0:
+          problems.add id & ": the +N chip draws " &
+                       (if glyph.isNil: "no chevron" else: "a " & glyph.attr("chevron") & " chevron") &
+                       " and " & $pies & " pies, the web's the chevron alone"
+      elif not glyph.isNil or pies != 1:
+        problems.add id & ": the +N chip draws " &
+                     (if glyph.isNil: "no chevron" else: "a " & glyph.attr("chevron") & " chevron") &
+                     " and " & $pies & " pies, the web's one pie in the chevron's place"
+      m.dispose()
+    for p in problems: echo "  CHIP ", p
+    ck compared >= 4
+    ck problems.len == 0
+
 suite "CTF-P1b: assertion count":
   test "every assertion ran":
-    check countedAssertions == 101
+    check countedAssertions == 114

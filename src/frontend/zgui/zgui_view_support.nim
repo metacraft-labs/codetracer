@@ -136,9 +136,12 @@ const
     ## What the browser measures (`table_overflow_dom.jsCharPx`).
   CharProbeReset = "display: inline-block; white-space: nowrap; " &
     "width: auto; min-width: 0; max-width: none; height: auto; " &
-    "padding: 0; margin: 0; border: 0; flex: none"
+    "padding: 0; margin: 0; border: 0; flex: none; text-align: left"
     ## The probe keeps its classes' font and drops their box: its width is
-    ## the run's.
+    ## the run's. Not their alignment either: zgui lays a centred
+    ## shrink-to-fit box out as wide as its centring offset and its text
+    ## together, and the Event Log centres its `#` cells, so their probe read
+    ## 844 px for ten `0`s.
   CharProbeStyle = "position: absolute; left: 0; top: 0; " &
     "visibility: hidden; pointer-events: none; " & CharProbeReset
     ## Out of the flow, undrawn and never hit.

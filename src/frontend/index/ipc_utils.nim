@@ -12,7 +12,7 @@ import
   tab_answers,
   window_routing,
   plugin_sessions,
-  ipc_subsystems/[ dap, socket, acp_ipc ],
+  ipc_subsystems/[ dap, socket, acp_ipc, ui_mcp_bridge ],
   results,
   ../lib/[ jslib, misc_lib, electron_lib ],
   ../[ types, config, trace_metadata ],
@@ -464,6 +464,7 @@ proc configureIpcMain* =
     "acp-stop"
     "acp-cancel-prompt"
     "acp-pick-files"
+    "ui-mcp-response"
 
     "save-config"
     # PLAT-68: the renderer's stepping preset (`localStorage`), merged once

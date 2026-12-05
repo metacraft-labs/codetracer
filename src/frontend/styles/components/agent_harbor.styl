@@ -1741,10 +1741,15 @@ AH_MARK = 0.5rem
 
 // A tab strip's +N chip shows, with its pie (`.ah-chip-pie`, the role of
 // the most severe tab it hides), that a hidden tab needs input or failed;
-// a failure also gives its count the error colour (below).
+// a failure also gives its count the error colour (below). The pie stands
+// in the place of the chip's chevron (`.session-tab-overflow::before`), as
+// the status mark did before it: a chip draws one glyph before its count.
 .ah-tab-strip .ah-tab-overflow-count.ah-att-needs-input,
 .ah-tab-strip .ah-tab-overflow-count.ah-att-failed
   gap: 0.25rem
+
+  &::before
+    display: none
 
 // The recording switcher's `+N` takes the most severe status of what it
 // hides: a failure gives it the error colour and a failure mark.

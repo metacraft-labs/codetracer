@@ -180,6 +180,16 @@ that carries a traceback, panic or assertion, or, where a recorder keeps
 neither, from an exception's message unwinding through the calls' return
 values; the failure section then shows the line that raised it.
 
+A native (rr) recording keeps no calls. Its call tree comes from a call
+search: a replay that stops where each function of the program starts. Only
+functions declared in the program's own sources count, so a library's or
+the language runtime's do not; nor do Rust closures, a Nim program's
+runtime helpers or its compiler-generated lifetime hooks. Each call nests
+under the call of the program's own that was open when it was made. A Nim
+program's frames, failure and Failure Path hops are shown at its `.nim`
+lines, not at the generated C, and the recording lists its `.nim` sources
+first. Writes to file descriptor 2 count as stderr.
+
 ```
 # Recording digest — budget 400 tokens, used 353
 overview: python · 1 source file · 14 calls · 113 events · failed

@@ -43,7 +43,8 @@
 when defined(js):
   {.error: "src/frontend/tui/host is native-only: it spawns replay-server.".}
 
-import std/[algorithm, json, os, osproc, posix, sets, streams, strutils]
+import std/[algorithm, json, monotimes, os, osproc, posix, sets, streams,
+            strutils, times]
 
 import isonim/core/signals   # `Signal.val`, for `PaneLoad`'s reads of the store
 import isonim/core/async_compat   # `drainPlatformCallbacks`: applies the answers
@@ -57,6 +58,8 @@ from viewmodels/calltrace_vm import selectEntry, currentCallInSectionOf   # PLAT
 from viewmodels/debug_controls_vm import invokeToolbarAction   # M76: the native Stop
 from viewmodels/omnibar_vm import OmnibarEntry, OmnibarMode   # `recordingsBeside`
 import ../../common/trace_source_paths   # the shared source-folder rule
+import ./project_listing   # #892: the live-disk walk, Edit mode's own
+from ../../ct/trace/trace_folder_meta import CtfsMetaDat, readTraceFolderMeta  # #892
 import ../../common/replay_server_path   # the one replay-server search order
 import ../viewmodel/host/find_in_files   # PLAT-57: the one search runner
 from ../viewmodel/host/native_visual_replay_host import recordingHasGraphics
@@ -685,54 +688,144 @@ type
     files*: bool
       ## PLAT-41: the replay file tree holds the recording's source folders.
 
-proc listedEntry(dir, relative: string): FilesystemEntryNode =
+const
+  MaxPayloadListingEntries* = 200_000
+    ## The most entries (files and folders) the payload phase reads, over
+    ## the whole `files/` store: the scan that finds its files when there is
+    ## no `paths.json`, the check that it holds any, and every root's walk
+    ## count against it together. Ten times the live walk's
+    ## `MaxLiveListingEntries`, so far above a real payload; it is there so a
+    ## store that is not what a recorder writes (an imported or shared trace
+    ## folder) cannot keep the open busy without end.
+  PayloadListingBudget* = initDuration(seconds = 5)
+    ## The payload phase's time budget, one for all of the above. The phase
+    ## runs while the recording opens, on the front-end's main thread.
+  PayloadDeadlineEvery = 256
+    ## Inside one folder the deadline is read every this many entries, not
+    ## only when the folder is entered: one folder can hold a million
+    ## entries, and each symlinked one costs `walkDir` a `stat`.
+
+var payloadClock*: proc(): MonoTime {.nimcall, gcsafe.} = nil
+  ## TEST SEAM, nil in the product: the clock the payload phase reads
+  ## (`getMonoTime` when nil). It lets `test_recording_file_tree_live` make
+  ## the deadline pass at a chosen read, so a check INSIDE one folder's loop
+  ## is seen apart from the check made when the folder is entered.
+
+proc payloadNow(): MonoTime =
+  if payloadClock.isNil: getMonoTime() else: payloadClock()
+
+type
+  PayloadWalk = object
+    ## The bounds the payload phase shares across its scans and roots, and
+    ## whether it stopped at one of them. Once stopped it stays stopped.
+    deadline: MonoTime
+    maxEntries: int
+    entries: int
+    stopped: bool
+
+proc payloadWalk(budget = PayloadListingBudget;
+                 maxEntries = MaxPayloadListingEntries): PayloadWalk =
+  PayloadWalk(deadline: payloadNow() + budget, maxEntries: maxEntries)
+
+proc entering(walk: var PayloadWalk): bool =
+  ## Whether a folder may be read: false (and the walk stopped) once it has
+  ## stopped or its deadline has passed.
+  if not walk.stopped and payloadNow() > walk.deadline:
+    walk.stopped = true
+  not walk.stopped
+
+proc counted(walk: var PayloadWalk): bool =
+  ## Counts one entry read; false (and the walk stopped) when it is past the
+  ## cap, or, every `PayloadDeadlineEvery` entries, past the deadline.
+  inc walk.entries
+  if walk.entries > walk.maxEntries or
+      (walk.entries mod PayloadDeadlineEvery == 0 and
+       payloadNow() > walk.deadline):
+    walk.stopped = true
+  not walk.stopped
+
+proc listedEntry(dir, relative: string; walk: var PayloadWalk): FilesystemEntryNode =
   ## One folder of the trace's `files/` store, recursively: folders first,
   ## then files, each group sorted — a stable order a reader can scan.
+  ##
+  ## BOUNDED (codetracer-pm issue 2026-12-02): the store is data the
+  ## recording brought with it, not trusted to be loop-free. A SYMLINKED
+  ## folder is not entered and not listed — a recorder copies files into the
+  ## store, so a link there can only lead back into the store (a loop: every
+  ## extra link multiplied the folders walked, and the open did not return)
+  ## or out of it. A symlinked FILE is one row, as before: it cannot loop.
+  ## The walk stops at `walk`'s cap or deadline (`entering`, `counted`) and
+  ## sets `walk.stopped`; the caller says so on the root's row.
   let name = relative[relative.rfind('/') + 1 .. ^1]
   result = FilesystemEntryNode(text: name, path: "/" & relative,
                                isFolder: true, isExpanded: true)
+  if not walk.entering():
+    return
   var folders, files: seq[string] = @[]
   for kind, path in walkDir(dir):
+    if not walk.counted():
+      break
     let leaf = path.extractFilename
     case kind
-    of pcDir, pcLinkToDir: folders.add leaf
+    of pcDir: folders.add leaf
+    of pcLinkToDir: discard   # never entered: see above
     of pcFile, pcLinkToFile: files.add leaf
   folders.sort()
   files.sort()
   for f in folders:
-    result.children.add listedEntry(dir / f, relative & "/" & f)
+    if walk.stopped:
+      break
+    result.children.add listedEntry(dir / f, relative & "/" & f, walk)
   for f in files:
     result.children.add FilesystemEntryNode(text: f,
                                             path: "/" & relative & "/" & f)
 
-proc storedSourcePaths(store: string): seq[string] =
+proc payloadStoreReadable(store: string): bool =
+  ## Whether `<trace>/files` is a folder the payload phase may read: a real
+  ## folder, not a symlink. `dirExists` follows a link, and a store that is
+  ## one (an imported or shared trace folder's `files` -> elsewhere) would
+  ## list whatever it points at; it is treated as no store at all.
+  not symlinkExists(store) and dirExists(store)
+
+proc storedSourcePaths(store: string; walk: var PayloadWalk;
+                       firstOnly = false): seq[string] =
   ## Every file of the trace's `files/` store, as a path relative to it, in a
   ## stable order — the desktop's own fallback when a trace folder carries no
   ## `paths.json` (`index/files.loadFilenames`: the `files/` payload, read
-  ## relative to its root).
-  if not dirExists(store):
+  ## relative to its root). `firstOnly`: stop at the first file found.
+  ##
+  ## What `walkDirRec`'s defaults read — regular files, no symlinked folder
+  ## entered — within `walk`'s cap and deadline; a stop sets `walk.stopped`
+  ## and returns what was found so far. A symlinked store is not read
+  ## (`payloadStoreReadable`).
+  if not payloadStoreReadable(store):
     return
-  for path in walkDirRec(store, relative = true):
-    result.add path.replace('\\', '/')
+  var pending = @[""]
+  while pending.len > 0:
+    let rel = pending.pop()
+    if not walk.entering():
+      break
+    for kind, leaf in walkDir(if rel.len == 0: store else: store / rel,
+                              relative = true):
+      if not walk.counted():
+        break
+      let path = if rel.len == 0: leaf else: rel & "/" & leaf
+      case kind
+      of pcDir: pending.add path
+      of pcFile:
+        result.add path.replace('\\', '/')
+        if firstOnly:
+          return
+      else: discard
+    if walk.stopped:
+      break
   result.sort()
 
-proc outermostRoots(roots: seq[string]): seq[string] =
-  ## The roots no OTHER root contains. `listedEntry` lists a folder
-  ## recursively, so a root inside another one (a package's `pkg/` beside
-  ## its parent's modules) would be drawn twice — once as its own root and
-  ## once inside its parent's. Order kept.
-  for r in roots:
-    var inside = false
-    for o in roots:
-      if o != r and r.startsWith(o & "/"):
-        inside = true
-        break
-    if not inside and r notin result:
-      result.add r
-
-proc recordedSourcePaths(traceFolder: string): seq[string] =
+proc recordedSourcePaths(traceFolder: string;
+                         walk: var PayloadWalk): seq[string] =
   ## The recording's source paths: its `paths.json`, else its `files/`
-  ## store's own listing (the desktop's `loadFilenames` fallback).
+  ## store's own listing (the desktop's `loadFilenames` fallback), read
+  ## within `walk`'s bounds.
   let pathsFile = traceFolder / "paths.json"
   if fileExists(pathsFile):
     try:
@@ -740,14 +833,286 @@ proc recordedSourcePaths(traceFolder: string): seq[string] =
     except CatchableError:
       result = @[]
   if result.len == 0:
-    result = storedSourcePaths(traceFolder / "files")
+    result = storedSourcePaths(traceFolder / "files", walk)
 
-proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
+proc payloadHoldsAnything(store: string; walk: var PayloadWalk): bool =
+  ## Whether the trace's `files/` store holds at least one file, within
+  ## `walk`'s bounds: false when it stopped first (`walk.stopped` says so).
+  storedSourcePaths(store, walk, firstOnly = true).len > 0
+
+proc payloadRootInStore(store, root: string): bool =
+  ## Whether the store root `root` (relative, from `paths.json`) is a path
+  ## INSIDE the store: no empty, `.` or `..` component (`../x` would name
+  ## the trace folder's own `x`), and no symlinked folder on the way to it.
+  ## The root's own last component is checked by the caller: a symlinked
+  ## folder there is skipped, a symlinked file is one row.
+  let parts = root.split('/')
+  var at = store
+  for i, part in parts:
+    if part.len == 0 or part == "." or part == "..":
+      return false
+    at = at / part
+    if i < parts.high and symlinkExists(at):
+      return false
+  true
+
+const
+  MinLiveRootDepth* = 2
+    ## The fewest path components a live root may have (`/usr` has one,
+    ## `/opt/project` two): a recording that names a folder right below the
+    ## disk's root names a system folder, not its sources. Counted on the
+    ## path `liveComparablePath` gives, so macOS's `/private/tmp` counts as
+    ## the `/tmp` it is.
+  MaxLiveRoots* = 16
+    ## The most live roots one recording is listed from. Rule 5's roots are
+    ## a program's source folders, a handful; the metadata naming them is
+    ## untrusted, and every root costs a `realpath`, a `stat` and a walk
+    ## while the recording opens. The roots past it are not listed, and the
+    ## last listed row says so (`LiveListingLimitNote`).
+  MaxLiveRootCandidates* = 512
+    ## The most distinct recorded FOLDERS the roots are derived from. The
+    ## recorded paths are reduced to one path per folder first (a set, linear
+    ## in the paths), and the derivation (`importedTraceTreeRoots`) sees at
+    ## most this many: its own steps are not all linear, and a recording can
+    ## name 100,000 folders. The folders past it are dropped, in recording
+    ## order, and the cut is reported like `MaxLiveRoots`'.
+  LiveListingLimitNote* = " (listing stopped at the limit)"
+    ## Appended to a live root's row when its walk stopped at the file cap
+    ## or a budget, or to the last root's row when roots were cut: the cap
+    ## is REPORTED, not silent (`edit_host`'s header), because a tree missing
+    ## files without saying so is a tree a user will conclude does not
+    ## contain them. The terminal and GPUI both draw a row's `text`, so both
+    ## say it.
+
+var liveWalkProbe*: proc(root: string; bounds: ListingBounds) {.nimcall, gcsafe.} = nil
+  ## TEST SEAM, nil in the product: called with each live walk's root and
+  ## the bounds it is handed, right before `listProjectFiles` runs. It lets
+  ## `test_recording_file_tree_live` see that the walk gets the production
+  ## budgets (`liveListingBounds`: a zeroed `MaxLiveListingEntries` or a
+  ## `default(MonoTime)` deadline means "no bound", which no listing result
+  ## shows) and that every root shares one deadline.
+
+proc realPathOf(path: string): string =
+  ## `path` with every symlink resolved, without a trailing separator; ""
+  ## when it does not exist.
+  try:
+    result = expandFilename(path)
+  except OSError:
+    return ""
+  while result.len > 1 and result[^1] in {'/', '\\'}:
+    result.setLen(result.len - 1)
+
+proc liveComparablePath*(path: string; darwin = defined(macosx)): string =
+  ## `path` (absolute, symlinks already resolved) spelled the way the
+  ## refusals compare it. On macOS one folder has two spellings that
+  ## resolving symlinks does not unify:
+  ##
+  ## - the Data volume is FIRMLINKED at `/System/Volumes/Data`, so
+  ##   `/System/Volumes/Data/Users/me` is `/Users/me` (a firmlink is not a
+  ##   symlink: `realpath` keeps either spelling);
+  ## - `/etc`, `/tmp` and `/var` are symlinks to `/private/etc`,
+  ##   `/private/tmp` and `/private/var`, so after `realpath` the system's
+  ##   `/tmp` is two levels deep and would pass `MinLiveRootDepth`.
+  ##
+  ## So on macOS a leading `/System/Volumes/Data` is dropped, and then a
+  ## leading `/private` before `etc`, `tmp` or `var`. Elsewhere the path is
+  ## returned as it is. A pure function (`darwin` is a parameter) so both
+  ## forms are tested on every platform.
+  result = path
+  if not darwin:
+    return
+  const data = "/System/Volumes/Data"
+  if result == data:
+    return "/"
+  if result.startsWith(data & "/"):
+    result = result[data.len .. ^1]
+  for system in ["etc", "tmp", "var"]:
+    let aliased = "/private/" & system
+    if result == aliased or result.startsWith(aliased & "/"):
+      return result["/private".len .. ^1]
+
+proc liveHomeFolder(): string =
+  ## The user's home folder, resolved and spelled as `liveRootRefusal`
+  ## compares roots; "" when it cannot be resolved.
+  let home = realPathOf(getHomeDir())
+  if home.len > 0: liveComparablePath(home) else: ""
+
+proc liveRootCheck(root, home: string): tuple[refusal, real: string] =
+  ## `liveRootRefusal`, with the resolved folder it accepted: the walk runs
+  ## THERE (`liveEntry`), not at `root`, which can be a symlink re-pointed
+  ## between this check and the walk. `home` is `liveHomeFolder()`, resolved
+  ## once per tree.
+  # POSIX only: a root must start at "/". `C:/x` is "absolute" to
+  # `isAbsoluteTraceSourcePath` (a Windows recording's path), and here it
+  # would resolve against the current folder, as `../x` would.
+  if root.len == 0 or root[0] != '/':
+    return ("not an absolute path on this system", "")
+  let real = realPathOf(root)
+  if real.len == 0 or not (dirExists(real) or fileExists(real)):
+    return ("not an existing folder or file here", "")
+  if fileExists(real):
+    return ("", real)
+  let compared = liveComparablePath(real)
+  if compared == "/":
+    return ("the disk's root", "")
+  if home.len > 0 and (compared == home or home.startsWith(compared & "/")):
+    return ("the home folder or a folder above it", "")
+  var depth = 0
+  for part in compared.split('/'):
+    if part.len > 0: inc depth
+  if depth < MinLiveRootDepth:
+    return ("fewer than " & $MinLiveRootDepth & " levels below the disk's root", "")
+  ("", real)
+
+proc liveRootRefusal*(root: string): string =
+  ## Why `root`, a folder the RECORDING's metadata names, is not walked;
+  ## "" when it may be. The metadata is untrusted input, and the walk runs
+  ## synchronously while the recording opens, so a root is refused when it
+  ## is:
+  ##
+  ## - not absolute on this POSIX system (`../../..` or `C:/x` would
+  ##   resolve against whatever folder the front-end was started in);
+  ## - not an existing folder or file here (a `stat`: nothing checks that
+  ##   it is on the same disk or a local one);
+  ## - the disk's root, the user's home folder or a folder above it, or a
+  ##   folder fewer than `MinLiveRootDepth` levels deep — after symlinks
+  ##   are resolved (a link to `/` is `/`) and macOS's second spellings are
+  ##   unified (`liveComparablePath`: `/private/tmp` is `/tmp`,
+  ##   `/System/Volumes/Data/Users/me` is `/Users/me`).
+  ##
+  ## A lone existing FILE (rule 5's "program") is one row and is not walked.
+  liveRootCheck(root, liveHomeFolder()).refusal
+
+type
+  LiveRoot = object
+    root: string   ## the recording's spelling: the rows' paths
+    real: string   ## the resolved folder or file that was checked: walked
+
+proc reducedTracePaths(paths: seq[string]; deadline: MonoTime;
+                       cut: var bool): seq[string] =
+  ## `paths` reduced to the first path of each distinct folder, at most
+  ## `MaxLiveRootCandidates` folders, in recording order. Every step of the
+  ## root derivation reads a path only for its folder (and whether that
+  ## folder lies in the working directory), so the roots it derives are the
+  ## same — but the untrusted list it is handed is bounded. Linear in
+  ## `paths`; stops at `deadline` too. Sets `cut` when it dropped a folder.
+  var folders = initHashSet[string]()
+  for i, path in paths:
+    if (i and 4095) == 4095 and getMonoTime() > deadline:
+      cut = true
+      return
+    let resolved = resolveDotSegments(path)
+    let slash = resolved.rfind('/')
+    let folder = if slash < 0: "" else: resolved[0 ..< slash]
+    if folders.containsOrIncl(folder):
+      continue
+    if folders.len > MaxLiveRootCandidates:
+      cut = true
+      return
+    result.add path
+
+proc liveSourceRoots(traceFolder: string; recorded: seq[string];
+                     deadline: MonoTime; cut: var bool): seq[LiveRoot] =
+  ## **Filesystem-Pane.md §Roots, rule 5**: the folders on THIS disk a
+  ## recording whose payload holds nothing at all is listed from —
+  ## `trace_source_paths.importedTraceTreeRoots`, the desktop's rule, fed
+  ## from the recording's own metadata (`readTraceFolderMeta`: a container's
+  ## `meta.dat` and path table, or a materialized recording's sidecars):
+  ##
+  ## - the recorded paths' folders resolved against the working directory;
+  ## - else the recorded source folders: the outermost folders of the
+  ##   ABSOLUTE recorded paths (the folder set `ct` imports a recording's
+  ##   `source_folders` from, without its git-root widening, which would
+  ##   list a whole checkout — the GitHub #785 shape);
+  ## - else the program, or the working directory (the desktop's
+  ##   `fallbackLiveSourceFolders`).
+  ##
+  ## Only roots that exist here are kept: a recording made on another machine
+  ## still gets an empty tree, and the pane says so instead of guessing. And
+  ## only roots `liveRootRefusal` accepts: the metadata is untrusted, and a
+  ## root at `/`, at the home folder or relative to the current folder is
+  ## not walked.
+  ##
+  ## BOUNDED: the paths are reduced first (`reducedTracePaths`), at most
+  ## `MaxLiveRoots` roots are kept, and the per-root `realpath` and `stat`
+  ## stop at `deadline`, the one the walks share. Any of those cuts sets
+  ## `cut`. NOT bounded, and said here rather than implied: reading and
+  ## parsing the metadata (linear in its size), and one blocking `stat` or
+  ## `realpath` — a root on a hung network or FUSE mount blocks in the
+  ## kernel, and the deadline is checked between calls, not during one.
+  var meta: CtfsMetaDat
+  try:
+    meta = readTraceFolderMeta(traceFolder)
+  except CatchableError:
+    return
+  let tracePaths = reducedTracePaths(
+    if recorded.len > 0: recorded else: meta.paths, deadline, cut)
+  var input = ImportedTraceTreeInputs(workdir: meta.workdir,
+                                      tracePathsRead: tracePaths.len > 0,
+                                      tracePaths: tracePaths)
+  var absoluteFolders: seq[string] = @[]
+  for path in tracePaths:
+    if isAbsoluteTraceSourcePath(path):
+      absoluteFolders.add resolveDotSegments(path).parentDir
+  input.recordedSourceFolders = outermostSourceRoots(absoluteFolders)
+  let program =
+    if meta.program.len == 0 or isAbsoluteTraceSourcePath(meta.program):
+      meta.program
+    elif meta.workdir.len > 0: meta.workdir / meta.program
+    else: ""
+  if program.len > 0 and fileExists(program):
+    input.liveFallback.add program
+  elif meta.workdir.len > 0 and dirExists(meta.workdir):
+    input.liveFallback.add meta.workdir
+  let roots = importedTraceTreeRoots(input, proc(root: string): bool = false)
+  var resolved: seq[string] = @[]
+  for root in roots:
+    resolved.add resolveDotSegments(root)
+  let home = liveHomeFolder()
+  for root in outermostSourceRoots(resolved):
+    if result.len >= MaxLiveRoots or getMonoTime() > deadline:
+      cut = true
+      break
+    let checked = liveRootCheck(root, home)
+    if checked.refusal.len == 0:
+      result.add LiveRoot(root: root, real: checked.real)
+
+proc liveEntry(live: LiveRoot; deadline: MonoTime): FilesystemEntryNode =
+  ## One live root: a folder walked with the live limits
+  ## (`project_listing.liveListingBounds`: the skipped directories, the file
+  ## cap, no symlinked folder entered, the entry and time budgets); or a lone
+  ## file. A walk that stopped at a limit says so on the root's own row
+  ## (`LiveListingLimitNote`).
+  ##
+  ## The walk starts at `live.real`, the folder `liveRootCheck` accepted:
+  ## walking `live.root` would resolve its symlinks a second time, and a
+  ## link re-pointed after the check (at `/`, at the home folder) would be
+  ## walked. The rows keep the recording's spelling (`live.root`), the paths
+  ## the recording and its debugger name the files by. What this does NOT
+  ## close: a folder ON the resolved path swapped for a symlink after the
+  ## check is still followed when the walk opens it (that needs an
+  ## `openat(O_NOFOLLOW)` per component, which `listProjectFiles` does not
+  ## do); the walk inside it still enters no symlinked folder and stops at
+  ## the shared deadline.
+  if fileExists(live.real):
+    return FilesystemEntryNode(text: live.root.extractFilename, path: live.root)
+  let bounds = liveListingBounds(deadline)
+  if not liveWalkProbe.isNil:
+    liveWalkProbe(live.real, bounds)
+  let listing = listProjectFiles(live.real, bounds)
+  result = projectTreeOf(live.root, listing.files)
+  result.isExpanded = true
+  if listing.truncated:
+    result.text.add LiveListingLimitNote
+
+proc recordingFileTree*(traceFolder: string;
+                        liveBudget = LiveListingBudget;
+                        payloadBudget = PayloadListingBudget;
+                        payloadMaxEntries = MaxPayloadListingEntries): FilesystemEntryNode =
   ## **The replay session's file tree**: the recording's own source folders,
   ## derived from its `paths.json` by the rule the desktop's Files pane uses
   ## (`trace_source_paths.sourceFolderRootsOf`), each listed from the trace's
-  ## `files/` store. An empty tree when the recording lists no sources or
-  ## carries no store — the pane then reports rather than guessing at a disk.
+  ## `files/` store.
   ##
   ## A trace folder need not HAVE a `paths.json`: that sidecar is written
   ## when a container is materialised or imported, and a folder straight out
@@ -756,17 +1121,84 @@ proc recordingFileTree*(traceFolder: string): FilesystemEntryNode =
   ## `loadFilenames` fallback — so a recording whose sources span several
   ## folders (a runner in one place, the package it imports in another)
   ## lists every one of them instead of an empty tree.
+  ##
+  ## A recording whose store holds NOTHING (GitHub #892: GPUI said "no source
+  ## files have been loaded for this recording") is listed from the live
+  ## disk, by Filesystem-Pane.md §Roots rule 5 (`liveSourceRoots`). The tree
+  ## stays empty only when none of those folders exists here — the pane then
+  ## reports rather than guessing at a disk.
+  ##
+  ## `liveBudget` is the live phase's time budget; the product never passes
+  ## it (`LiveListingBudget`). A test passes a spent one to see that the
+  ## roots' own checks stop at the deadline, not only the walks.
+  ##
+  ## The payload phase is bounded too (codetracer-pm issue 2026-12-02): no
+  ## symlinked folder is entered — inside the store, nor on the way to a
+  ## root, and a root that climbs out with `..` is not listed
+  ## (`payloadRootInStore`) — and one time budget (`payloadBudget`) and one
+  ## entry cap (`payloadMaxEntries`) cover the whole phase: the scan of the
+  ## store when there is no `paths.json`, every root's walk, and the check
+  ## that the store holds anything. Where it stopped, the tree says so: on
+  ## the row of the root being walked (the roots after it are not walked),
+  ## or on the tree itself when it stopped before any row. The product never
+  ## passes either; a test passes a spent budget or a small cap.
   result = FilesystemEntryNode(text: "source folders", isFolder: true,
                                isExpanded: true)
   let store = traceFolder / "files"
-  let recorded = recordedSourcePaths(traceFolder)
-  for root in outermostRoots(sourceFolderRootsOf(recorded)):
-    let dir = store / root
-    if dirExists(dir):
-      result.children.add listedEntry(dir, root)
-    elif fileExists(dir):
-      result.children.add FilesystemEntryNode(text: root.extractFilename,
-                                              path: "/" & root)
+  var walk = payloadWalk(payloadBudget, payloadMaxEntries)
+  let recorded = recordedSourcePaths(traceFolder, walk)
+  # Without a store there is nothing to look up: a `paths.json` of 100,000
+  # folders would otherwise cost 100,000 `stat`s of a folder that is not
+  # there before the live phase and its budget begin. A store that is a
+  # symlink is not one (`payloadStoreReadable`).
+  if payloadStoreReadable(store):
+    for root in outermostSourceRoots(sourceFolderRootsOf(recorded)):
+      if not payloadRootInStore(store, root):
+        continue
+      let dir = store / root
+      if symlinkExists(dir):
+        # Checked before `dirExists`, which follows the link: a symlinked
+        # folder is neither entered nor listed; a symlinked file is one row,
+        # as it is inside a folder.
+        if fileExists(dir):
+          result.children.add FilesystemEntryNode(text: root.extractFilename,
+                                                  path: "/" & root)
+      elif dirExists(dir):
+        var entry = listedEntry(dir, root, walk)
+        if walk.stopped:
+          # The walk stopped here, or before (the store's own scan): this
+          # row says the tree is partial, and no later root is walked.
+          entry.text.add LiveListingLimitNote
+          result.children.add entry
+          break
+        result.children.add entry
+      elif fileExists(dir):
+        result.children.add FilesystemEntryNode(text: root.extractFilename,
+                                                path: "/" & root)
+  if result.children.len == 0 and walk.stopped:
+    # Stopped before any row: whether the payload holds anything is not
+    # known, so the live phase does not run in its place.
+    result.text.add LiveListingLimitNote
+    return
+  if result.children.len == 0 and not payloadHoldsAnything(store, walk):
+    if walk.stopped:
+      result.text.add LiveListingLimitNote
+      return
+    # ONE time budget for the whole live phase — the roots' `realpath`s and
+    # `stat`s and every root's walk together: it bounds the open, which runs
+    # on the front-end's main thread (after the terminal's first frame).
+    let deadline = getMonoTime() + liveBudget
+    var cut = false
+    for live in liveSourceRoots(traceFolder, recorded, deadline, cut):
+      result.children.add liveEntry(live, deadline)
+    if cut:
+      # Roots were dropped: the last row says the list is partial, or, with
+      # no row at all, the container does.
+      if result.children.len > 0:
+        if not result.children[^1].text.endsWith(LiveListingLimitNote):
+          result.children[^1].text.add LiveListingLimitNote
+      else:
+        result.text.add LiveListingLimitNote
 
 
 # ---------------------------------------------------------------------------
@@ -777,9 +1209,16 @@ proc recordingSearchScope*(traceFolder: string): FindInFilesScope =
   ## What Find in Files reads for this recording — the runner's
   ## `findInFilesScope`, the desktop's rule: the recording's `files/` store
   ## (every recording the native front-ends open is read from it), else its
-  ## source folders.
-  findInFilesScope(traceFolder / "files", preferStore = true,
-                   sourceFolderRootsOf(recordedSourcePaths(traceFolder)))
+  ## source folders. The store's own scan (no `paths.json`) is bounded as
+  ## the file tree's is (`payloadWalk`).
+  ## A store that is a symlink is not searched, nor anything named from it:
+  ## the scope is empty and says why.
+  let store = traceFolder / "files"
+  if symlinkExists(store):
+    return findInFilesScope("", preferStore = false, [])
+  var walk = payloadWalk()
+  findInFilesScope(store, preferStore = true,
+                   sourceFolderRootsOf(recordedSourcePaths(traceFolder, walk)))
 
 var nativeFindInFiles* = newFindInFilesService()
   ## The process's one runner service: a front-end runs one search at a

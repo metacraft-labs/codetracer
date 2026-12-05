@@ -501,8 +501,11 @@ when defined(js):
 
   proc buildMenuShellModelOnce(self: MenuComponent): MenuShellModel
 
-  proc buildMenuShellModel(self: MenuComponent): MenuShellModel =
+  proc buildMenuShellModel*(self: MenuComponent): MenuShellModel =
     ## Every chord the model shows is looked up once (`holdingChords`).
+    ##
+    ## Exported for `tests/launch_welcome_caption_model_test.nim`, which reads
+    ## the model the launch welcome screen's menu shell is drawn from.
     holdingChords:
       result = self.buildMenuShellModelOnce()
 

@@ -498,44 +498,21 @@ button
   // The same × as the strip tabs and the tab list (D-01).
   button-icon(ICON_CLOSE_SM)
 
-.flow-loop-button,
-#backward-loop,
-#forward-loop
+#backward-loop
+  button-icon(ICON_CHEVRON_LEFT)
   z-index: 10
-  display: inline-flex !important
-  align-items: center
-  justify-content: center
-  padding: 0 !important
-  flex: 0 0 auto !important
-  height: 1.35em !important
-  width: 1.35em !important
-  min-width: 1.35em !important
-  max-width: 1.35em !important
-  max-height: 1.35em !important
-  border: 0.0625rem solid colors-ui-border-secondary !important
-  border-radius: 0.25rem !important
-  background-color: colors-ui-surface-primary-default
-  color: colors-ui-text-primary-body
-  cursor: pointer
+  height: 1.3em !important
+  width: 1.3em !important
+  max-width: 1.3em !important
+  max-height: 1.3em !important
 
-  &:hover:not(:disabled)
-    background-color: colors-ui-surface-primary-secondary-hover
-    border-color: colors-ui-border-primary-hover !important
-    color: colors-ui-text-primary-body
-
-  &:disabled
-    color: colors-ui-text-primary-disabled !important
-    border-color: colors-ui-border-disabled !important
-    opacity: 0.45
-    cursor: default
-
-#backward-loop,
-.flow-loop-button.backward
-  button-icon(ICON_CHEVRON_LEFT, 0.9em)
-
-#forward-loop,
-.flow-loop-button.forward
-  button-icon(ICON_CHEVRON_RIGHT, 0.9em)
+#forward-loop
+  button-icon(ICON_CHEVRON_RIGHT)
+  z-index: 10
+  height: 1.3em !important
+  width: 1.3em !important
+  max-width: 1.3em !important
+  max-height: 1.3em !important
 
 // The counterexample's loop iteration arrows: "‹ ›" typed as text in an
 // unstyled button until D-41.
@@ -794,19 +771,19 @@ tooltip-look()
 
 // Icon masks mapping to terminator types (painted by `.ct-origin-badge-icon`)
 .ct-origin-icon-sigma .ct-origin-badge-icon
-  mask-image: url("../../../public/resources/origin-icons/sigma.svg")
+  mask-image: url("../../public/resources/origin-icons/sigma.svg")
 .ct-origin-icon-quotation .ct-origin-badge-icon
-  mask-image: url("../../../public/resources/origin-icons/quotation.svg")
+  mask-image: url("../../public/resources/origin-icons/quotation.svg")
 .ct-origin-icon-door .ct-origin-badge-icon
-  mask-image: url("../../../public/resources/origin-icons/door.svg")
+  mask-image: url("../../public/resources/origin-icons/door.svg")
 .ct-origin-icon-globe .ct-origin-badge-icon
-  mask-image: url("../../../public/resources/origin-icons/globe.svg")
+  mask-image: url("../../public/resources/origin-icons/globe.svg")
 .ct-origin-icon-clock-rewind .ct-origin-badge-icon
-  mask-image: url("../../../public/resources/origin-icons/clock-rewind.svg")
+  mask-image: url("../../public/resources/origin-icons/clock-rewind.svg")
 .ct-origin-icon-question .ct-origin-badge-icon
-  mask-image: url("../../../public/resources/origin-icons/question.svg")
+  mask-image: url("../../public/resources/origin-icons/question.svg")
 .ct-origin-icon-hourglass .ct-origin-badge-icon
-  mask-image: url("../../../public/resources/origin-icons/hourglass.svg")
+  mask-image: url("../../public/resources/origin-icons/hourglass.svg")
 
 // Every icon button carries the button look's border (BUTTON_BORDER_*, top of
 // this file) and 6px corners, and answers hover and active as every other

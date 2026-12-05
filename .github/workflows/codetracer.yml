@@ -1507,15 +1507,18 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
       - name: "Upload public key"
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
@@ -1835,15 +1838,18 @@ jobs:
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
 
       # ``CT_EMULATOR_EXTRA_NIM_PATHS`` injects codetracer's pinned nim-stew /
       # nim-result submodules so build_native_api.sh's ``--path:`` flags resolve
@@ -1922,15 +1928,18 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
 
       - name: Build CodeTracer.app via reprobuild
         # Toolchain-free reprobuild macOS build of the *app bundle*: starts
@@ -2146,6 +2155,10 @@ jobs:
             test-certificates-tools
             nim-shm-queue
             nim-shm-gset
+            # The `io-mon` CLI's command-line library, at the revision repro.lock
+            # pins: repro.nim's `ct-io-mon` builds io-mon into the installer
+            # from these siblings, and reads nim-cli-spec from here when present.
+            nim-cli-spec
             # `ct shell-session` imports nim_pty (src/common/shell_session.nim).
             nim-pty
 
@@ -2236,15 +2249,18 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: "Import GPG key for signing"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
 
       - name: Download installer artifact
         uses: actions/download-artifact@v4
@@ -3425,7 +3441,7 @@ jobs:
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
-            codetracer-native-backend=f77457eb1817368829f8750dd46500dadfda5ad2
+            codetracer-native-backend=51387678cfdb28dda236fbb1b941c2b088cc73f8
             codetracer-native-recorder=d53a6c7c0e3b9fc8d9c3dde73738b6c6fec1eedd
             codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
             runquota=b07b355d4fee99a2cf260fb98da94f88e124c06d
@@ -3781,7 +3797,7 @@ jobs:
             # `/agents` inputs in flake.nix (7ab073a22), so `=dev` cloned a different tree than the
             # Nix lane builds. These are the revs flake.lock and repro.lock lock; refresh them with
             # the lock, as for the trace-format pair above.
-            codetracer-native-backend=f77457eb1817368829f8750dd46500dadfda5ad2
+            codetracer-native-backend=51387678cfdb28dda236fbb1b941c2b088cc73f8
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
             # nim-entrypoints and reprobuild BY COMMIT, for
             # src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim: its
@@ -3963,6 +3979,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-nix-package-ct-test-run
 
+      - name: "`ct` from the Nix package completes in fresh shells"
+        # The package installs `ct completion <shell>`'s scripts under its
+        # `share/`. `ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh`
+        # installs the same `bin/` slice as the step above (already built, so
+        # this costs no second build) into a scratch profile and requires
+        # `ct rec<Tab>` to complete in bash, zsh and fish that find the
+        # scripts only through that profile. The default dev shell has the
+        # three shells and bash-completion.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-nix-installed-ct-completes
+
       - name: Nim tracing from the Nix package and the AppImage layout
         # The desktop's Nim tracing needs a Nim language server and a
         # trace-enabled nimsuggest; the dev shell supplies both, an install
@@ -3972,6 +3999,27 @@ jobs:
         # server they name, with no Nim tool on PATH.
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-packaged-nim-tracing
+
+      - name: Every release recipe ships io-mon where ct test run looks
+        # The AppImage, the macOS app, the Windows installer and the Homebrew
+        # macOS build each put the io-mon CLI beside `ct-test` and its shim in
+        # `lib/`, the two places `ct-test` and io-mon's own discovery look
+        # (read from their source, and from the io-mon sibling provisioned
+        # above). A recipe that drops either still builds and still issues
+        # certificates, with `read_set = not-captured`.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-release-recipes-ship-io-mon
+
+      - name: "`ct test run` captures reads from the AppImage and build-tree layouts"
+        # `ci/test/packaged-io-mon-capture.sh --all`: a real ORC `ct-test` in an
+        # AppDir staged by the AppImage recipe's own io-mon stager and loader
+        # wrapper, and in a build tree laid out by scripts/build-io-mon.sh (the
+        # tree the macOS app and the Windows installer copy). In each, with
+        # no other io-mon reachable, a test that read an untracked file
+        # withholds the certificate and one that did not issues it. The macOS
+        # and Windows bundles themselves are checked only by their builds.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-packaged-io-mon-capture
 
       - name: Show the pinned conformance walk
         # The lane prints one headline per suite; this re-runs the walker the
@@ -4416,15 +4464,18 @@ jobs:
           attic-token: ${{ secrets.ATTIC_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
 
-      - name: "Import GPG key for signing commits"
+      # The key signs release files (`gpg --detach-sign`) and nothing else, so
+      # nothing is written to git's configuration. With git_config_global the
+      # action wrote user.signingkey and commit.gpgsign into the runner
+      # account's global git config; a persistent self-hosted runner kept
+      # them after the job, and later jobs' commits then failed to sign
+      # ("gpg: signing failed: No secret key").
+      - name: "Import the release signing key"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-          git_config_global: true
-          git_user_signingkey: true
-          git_commit_gpgsign: true
       - name: Create resource tarball
         run: |
           nix develop .#devShells.x86_64-linux.default --command bash -c "tar cfJ resources.tar.xz resources/"

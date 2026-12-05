@@ -65,9 +65,24 @@ proc variableFromPValue*(name: string; pv: PValue): Variable =
   ## at `tui-value`.
   result = Variable(name: name,
                     value: present(pv, tuiValueBudget()).root.text,
+                    tooltip: valueTooltip(pv),
                     typeName: (if pv.isNil: "" else: pv.typeName),
                     presented: pv)
   if pv.isNil:
+    return
+  if isNimAstNode(pv):
+    if not isNimAstBranch(pv):
+      return
+    let payload = nimAstPayload(pv)
+    let kids = payload.members
+    result.moreElements = payload.elementsTotal > kids.len
+    result.elementsTotal = (if result.moreElements: payload.elementsTotal else: 0)
+    if kids.len == 0:
+      return
+    result.hasChildren = true
+    for idx, m in kids:
+      let childName = if m.label.len > 0: m.label else: "[" & $idx & "]"
+      result.children.add variableFromPValue(childName, m.value)
     return
   # A BUDGET CUT, not `pv.partial` (which says the RECORDING is short): the
   # engine held back elements past `elementsTotal`'s first ones.

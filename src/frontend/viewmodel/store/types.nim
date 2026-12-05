@@ -271,6 +271,7 @@ type
     ## Karax calltrace argument renderer used.
     name*: string
     text*: string
+    tooltip*: string
 
   Variable* = object
     ## A local / global variable entry (recursive for compound types).
@@ -281,6 +282,9 @@ type
       ## string because a great deal of this layer compares rows by their
       ## rendering — diff highlighting, inline annotations — and because a row
       ## that has been paged out of the store still has to say what it said.
+    tooltip*: string
+      ## Optional hover tooltip text (e.g. full 64-digit BN254 hex for Noir
+      ## `Field` witnesses). Empty when no companion tooltip applies.
     presented*: PValue
       ## PLAT-2: THE VALUE ITSELF, normalised.
       ##

@@ -89,15 +89,18 @@ when defined(js):
   proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
 
 proc renderTab[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallbacks;
-                  tab: SessionItem; closable: bool): auto =
+                  tab: SessionItem; closable: bool; opensMenu = false): auto =
   ## One tab: mark, title, origin, close. A proc of its own so each closure
-  ## owns its session id.
+  ## owns its session id. `opensMenu`: a press opens and closes the `+N`
+  ## menu instead (the active tab of a bar whose chip gave way to it).
   let id = tab.id
   var close, pieHost: typeof(r.createElement("span"))
   let node = ui(r):
     tdiv(class = vm.tabClassOf(tab), id = "ah-tab-" & tab.shortId,
          title = tab.tooltip, role = "button", tabindex = "0",
-         onclick = proc() = vm.invokeActivate(cb, id)):
+         onclick = proc() =
+           if opensMenu: vm.toggleOverflow()
+           else: vm.invokeActivate(cb, id)):
       span(ref = pieHost, class = "ah-tab-pie"):
         discard
       span(`data-ah-cut` = "line", class = SessionTabLabelClass):
@@ -138,6 +141,54 @@ proc renderOverflowItem[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallba
   r.appendRendered(pieHost, menuPie(r, tab.pie, tab.active))
   node
 
+proc renderAgentHarborTab*[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallbacks;
+                              tab: SessionItem; closable: bool; opensMenu = false): auto =
+  ## One tab as the strip draws it, for a host that places the tabs itself
+  ## (the sessions bar, `isonim_agent_harbor_sessions_bar_view`), so every
+  ## bar draws the same tab. `opensMenu`: its press opens the `+N` menu (the
+  ## sessions bar's active tab when the chip gave way to it).
+  renderTab(r, vm, cb, tab, closable, opensMenu)
+
+proc renderAgentHarborOverflowItem*[R](r: R; vm: SessionTabStripVM;
+                                       cb: AgentHarborTabCallbacks;
+                                       tab: SessionItem): auto =
+  ## One row of a `+N` menu as the strip draws it, for the same hosts.
+  renderOverflowItem(r, vm, cb, tab)
+
+proc renderAgentHarborOverflowChip*[R](r: R; vm: SessionTabStripVM;
+                                       tabs: seq[SessionItem]; hidden: seq[int];
+                                       extraClass = ""): auto =
+  ## The `+N` chip: how many tabs (`hidden`, indexes into `tabs`) are behind
+  ## it, in the most severe status among them, said in its accessible name
+  ## too. A press toggles the `+N` menu. The caption strip and the sessions
+  ## bar (`isonim_agent_harbor_sessions_bar_view`) both draw this one chip,
+  ## so the press is handled in one place; `extraClass` is the host's own
+  ## class for it.
+  ##
+  ## When a hidden tab waits or failed the chip leads with a pie, the most
+  ## severe one's role with no wedge (the chip has no progress; `chipPie`),
+  ## inked for the chip's ground open or closed (`chipPieIndicator`), in the
+  ## place of the chevron the chip draws otherwise (`agent_harbor.styl`);
+  ## none when nothing hidden waits or failed.
+  var attentions: seq[SessionAttention]
+  for i in hidden: attentions.add tabs[i].attention
+  let severity = hiddenSessions(attentions)
+  let pie = chipPie(severity, "tab", "tabs")
+  var pieHost: typeof(r.createElement("span"))
+  let target = vm
+  let node = ui(r):
+    tdiv(class = SessionTabOverflowClass & " ah-tab-overflow-count" & extraClass &
+                 (if severity.severity != hsNone: " ah-att-" & $severity.severity else: ""),
+         title = chipTitle(severity, "tab", "tabs"),
+         onclick = proc() = target.toggleOverflow()):
+      if pie.isSome:
+        span(ref = pieHost, class = "ah-chip-pie"):
+          discard
+      text "+" & $hidden.len
+  if pie.isSome:
+    r.appendRendered(pieHost, chipPieIndicator(r, pie.get, vm.overflowOpen.val))
+  node
+
 proc stripClass(vm: SessionTabStripVM; overflow: bool): string =
   result = AgentHarborTabStripClass
   if vm.mode.val == tsmMultiLine: result.add " ah-tab-strip-wrap"
@@ -164,7 +215,8 @@ when defined(js):
       for (var i = 0; i < bars.length; i++) {
         var bar = bars[i];
         if (!bar.isConnected) continue;
-        var chip = bar.querySelector(':scope > .ah-tab-overflow-count');
+        var chip = bar.querySelector(':scope > .ah-tab-overflow-count') ||
+                   bar.querySelector(':scope > .ah-tab[data-ah-sb-opens-menu]');
         var menu = bar.querySelector(':scope > .session-tab-overflow-menu');
         if (!chip || !menu) continue;
         menu.style.left = menu.style.right = menu.style.width = '';
@@ -179,7 +231,8 @@ when defined(js):
       }
     })(#)""".}
     ## A strip's `+N` menu -- this strip's, and the initiative bar's -- hangs
-    ## from its chip: its right edge on the chip's right edge, shifted only
+    ## from its chip (or, in the sessions bar whose chip gave way to its
+    ## active tab, from that tab, `data-ah-sb-opens-menu`): its right edge on the chip's right edge, shifted only
     ## as far as it must be to stay inside the window on either side. The
     ## menu is `session-tab-overflow-menu`, placed in its bar (its containing
     ## block, so its height under the caption bar is the strip's), whose
@@ -236,29 +289,11 @@ proc renderAgentHarborTabStrip*[R, N](r: R; vm: SessionTabStripVM;
             r.appendRendered(bar, renderTab(r, vm, cb, tabs[i], closable))
     r.setAttribute(bar, "class", vm.stripClass(overflowIndexes.len > 0))
     if overflowIndexes.len > 0:
-      let target = vm
       # The chip takes the most severe status of the tabs it hides (a
       # failure over a wait), so "what needs me" is seen without opening
       # the menu, and its accessible name says it.
-      var attentions: seq[SessionAttention]
-      for i in overflowIndexes: attentions.add tabs[i].attention
-      let hidden = hiddenSessions(attentions)
-      # Its pie is the most severe hidden tab's role with no wedge (the
-      # chip has no progress); none when nothing hidden waits or failed.
-      let pie = chipPie(hidden, "tab", "tabs")
-      var pieHost: N
-      let chevron = ui(r):
-        tdiv(class = SessionTabOverflowClass & " ah-tab-overflow-count" &
-                     (if hidden.severity != hsNone: " ah-att-" & $hidden.severity else: ""),
-             title = chipTitle(hidden, "tab", "tabs"),
-             onclick = proc() = target.toggleOverflow()):
-          if pie.isSome:
-            span(ref = pieHost, class = "ah-chip-pie"):
-              discard
-          text "+" & $overflowIndexes.len
-      if pie.isSome:
-        r.appendRendered(pieHost, chipPieIndicator(r, pie.get, vm.overflowOpen.val))
-      r.appendRendered(bar, chevron)
+      r.appendRendered(bar, renderAgentHarborOverflowChip(r, vm, tabs,
+                                                          overflowIndexes))
     let add = ui(r):
       button(class = "ct-button-image-sm-secondary ct-button-no-border session-tab-add",
              title = SessionTabAddTitle,

@@ -97,15 +97,36 @@ suite "one decoded window":
     check s.text.len < 400
 
   test "the return value is beside the variables, not among them":
+    # A `TypeKind.None` (`kind == 30`) sentinel return on the fixture's entry
+    # step represents "no return value" and must not leak as `return nil`.
     let window = flowLayoutWindowOf(fixtureView())
-    let step = window.stepAt(0)
-    check "return" in step.exprOrder
-    check "return" notin step.beforeValues.names
-    check not step.beforeReturn.value.isNil
-    check step.beforeReturn.expression == "return"
-    check step.afterReturn.value.isNil
+    let entryStep = window.stepAt(0)
+    check "return" notin entryStep.exprOrder
+    check "return" notin entryStep.beforeValues.names
+    check entryStep.beforeReturn.value.isNil
+    check entryStep.afterReturn.value.isNil
     # A step that recorded no return value carries none.
     check window.stepAt(3).beforeReturn.value.isNil
+    # A real (non-None) return value lives beside the variables, not among them.
+    let retView = %*{
+      "steps": [{
+        "stepCount": 0, "position": 14, "loop": 0, "iteration": 0, "rrTicks": 9,
+        "exprOrder": ["result", "return"],
+        "beforeValues": {
+          "result": {"kind": 7, "i": "42", "typ": {"kind": 7, "langType": "Int"}},
+          "return": {"kind": 7, "i": "42", "typ": {"kind": 7, "langType": "Int"}}
+        },
+        "afterValues": {},
+        "events": []
+      }]
+    }
+    let retStep = flowLayoutWindowOf(retView).stepAt(0)
+    check "return" in retStep.exprOrder
+    check "return" notin retStep.beforeValues.names
+    check not retStep.beforeReturn.value.isNil
+    check retStep.beforeReturn.expression == "return"
+    check retStep.beforeReturn.text == "42"
+    check retStep.afterReturn.value.isNil
 
   test "the loops carry their pass counts, ticks and per-pass tables":
     let window = flowLayoutWindowOf(fixtureView())

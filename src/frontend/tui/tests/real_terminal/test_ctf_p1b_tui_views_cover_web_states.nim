@@ -118,7 +118,7 @@ from ../../../viewmodel/views/agent_harbor_words import tabLabelOf, filterCount,
   HiddenSeverity, hiddenSessions, hiddenBarTabs, chipTitle, chipPie, groupTooltip, initiativeTooltip
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling.
-const ExpectedAssertions = 188
+const ExpectedAssertions = 194
 
 const CountsLeast = 8
   ## The least room a tree node's counts give up to before its title is
@@ -1514,6 +1514,128 @@ proc checkProcessSwitcher(view: AhNode; vm: ProcessSwitcherVM): seq[string] =
   result.expect("hint", view.all("hint").mapIt(it.attr("hint")),
                 (if vm.focusHint.len > 0: @[vm.focusHint] else: newSeq[string]()))
 
+proc checkSessionsBar(m: AhTuiMount): seq[string] =
+  ## A sessions bar frame against its story and viewmodel: the setting and
+  ## the shared fit (`frameFitOf`, for the room the frame gives its line and
+  ## a row) on the root; the bands in their order, each extra row beyond its
+  ## bar; the tabs the line and each row draw, in order, with their labels,
+  ## attention and the active one, exactly the fit's; the `+N` chip where
+  ## the fit puts it, after the tabs, holding the rest; and under `panel`,
+  ## no tab in either bar and the docked list against the same viewmodel.
+  let view = m.view
+  let story = m.sessionsBar
+  let setting = story.setting
+  let vm = m.sessions
+  result.expect("fixture", view.attr("sb-fixture"), story.fixture)
+  result.expect("placement", view.attr("sb-placement"), $setting.placement)
+  result.expect("overflow", view.attr("sb-overflow"), $setting.overflow)
+  var bands: seq[string]
+  for b in view.all("sb-band"): bands.add b.attr("sb-band")
+  if setting.placement == sbpPanel:
+    result.expect("bands", bands, @["body", "top-bar", "status-line"])
+    result.expect("bar lines", view.all("sb-line").len, 0)
+    result.expect("tabs", m.canvas.root.all("tab").len, 0)
+    result.expect("docked lists", view.all("sb-dock").len, 1)
+    let lists = m.canvas.root.all("surface").filterIt(
+      it.attr("surface") == "agent-harbor-session-list")
+    if lists.len != 1:
+      result.add "the docked list is drawn " & $lists.len & " times"
+    else:
+      result.add checkSessionList(lists[0], vm, m)
+    return
+  if vm.state.val != asReady:
+    result.expect("mode", view.attr("sb-mode"), "none")
+    return
+  let span = lineSpan(setting, m.cols)
+  let fit = frameFitOf(vm, setting.overflow, span.width,
+                       m.cols - 2 * SessionsBarRowInsetCells, m.rows)
+  let g = sessionsBarFrameGeometry(setting, fit.rows.len, m.cols, m.rows)
+  result.expect("mode", view.attr("sb-mode"), $fit.mode)
+  result.expect("rows", view.attr("sb-rows"), $fit.rows.len)
+  result.expect("hidden", view.attr("sb-popup"), $fit.popup.len)
+  result.expect("tab count", view.attr("sb-tabs"), $vm.tabs.len)
+  if fit.rows.len > SessionsBarRowCapTerminal:
+    result.add "the bar takes " & $fit.rows.len & " rows, over the terminal's " &
+               $SessionsBarRowCapTerminal
+  # The bands, in the order they are drawn, and the rows beyond their bar.
+  var wantedBands = @["body", "top-bar", "status-line"]
+  let rowsName = if setting.placement == sbpTop: "top-rows" else: "bottom-rows"
+  if fit.rows.len > 0: wantedBands.add rowsName
+  result.expect("bands", bands, wantedBands)
+  var top, status, rowsBand: AhNode
+  for b in view.all("sb-band"):
+    case b.attr("sb-band")
+    of "top-bar": top = b
+    of "status-line": status = b
+    of "top-rows", "bottom-rows": rowsBand = b
+    else: discard
+  if top.isNil or status.isNil: return
+  result.expect("top bar row", top.row, g.topBar.row)
+  result.expect("status line row", status.row, g.statusLine.row)
+  if not rowsBand.isNil:
+    if setting.placement == sbpTop:
+      result.expect("top rows' start", rowsBand.row, 0)
+      result.expect("top rows' end", rowsBand.row + rowsBand.height, top.row)
+    else:
+      result.expect("bottom rows' start", rowsBand.row, status.row + 1)
+      result.expect("bottom rows' end", rowsBand.row + rowsBand.height, m.rows)
+  # The line, in its bar.
+  let lines = view.all("sb-line")
+  if lines.len != 1:
+    result.add "the bar's line is drawn " & $lines.len & " times"
+    return
+  let line = lines[0]
+  result.expect("line row", line.row,
+                if setting.placement == sbpTop: top.row else: status.row)
+  result.expect("line start", line.col, g.line.col)
+  # What each strip draws: its tabs, in order, with their words.
+  let tabs = vm.tabs
+  proc stripProblems(strip: AhNode; wanted: seq[int]; at: string): seq[string] =
+    var indexes, labels, attention, wantedLabels, wantedAttention: seq[string]
+    for e in strip.all("tab"):
+      indexes.add e.attr("sb-index")
+      labels.add e.first("label").attr("label")
+      attention.add e.attr("attention")
+    for i in wanted:
+      wantedLabels.add tabLabelOf(tabs[i])
+      wantedAttention.add $tabs[i].attention
+    result.expect("tabs " & at, indexes, wanted.mapIt($it))
+    result.expect("tab labels " & at, labels, wantedLabels)
+    result.expect("tab attention " & at, attention, wantedAttention)
+  result.add stripProblems(line, fit.inline, "on the line")
+  var rowNodes: seq[AhNode]
+  if not rowsBand.isNil: rowNodes = rowsBand.all("sb-row")
+  result.expect("row count", rowNodes.len, fit.rows.len)
+  for k, r in rowNodes:
+    if k < fit.rows.len: result.add stripProblems(r, fit.rows[k], "on row " & $k)
+  var active = ""
+  for e in view.all("tab"):
+    if e.attr("active") == "true": active = e.attr("tab")
+  result.expect("active tab", active, vm.activeId.val)
+  # The chip: on the line or the last row, after its tabs, holding the rest.
+  var wantedChip: seq[string]
+  if fit.chip: wantedChip.add $fit.popup.len
+  result.expect("+N chip", view.values("overflow"), wantedChip)
+  if fit.chip:
+    let strip = if fit.chipRow < 0: line
+                elif fit.chipRow < rowNodes.len: rowNodes[fit.chipRow]
+                else: nil
+    let chip = if strip.isNil: nil else: strip.first("overflow")
+    if chip.isNil:
+      result.add "the +N chip is not on " &
+                 (if fit.chipRow < 0: "the line" else: "row " & $fit.chipRow)
+    else:
+      var tabsEnd = 0
+      for t in strip.all("tab"): tabsEnd = max(tabsEnd, t.col + t.width)
+      if chip.col < tabsEnd:
+        result.add "the +N chip starts at " & $chip.col & ", inside the tabs ending at " &
+                   $tabsEnd
+      let stripEnd = if fit.chipRow < 0: line.col + line.width
+                     else: m.cols - SessionsBarRowInsetCells
+      if chip.col + chip.width > stripEnd:
+        result.add "the +N chip ends at " & $(chip.col + chip.width) &
+                   ", past its strip's end " & $stripEnd
+
 proc checkStory(m: AhTuiMount): seq[string] =
   let view = m.view
   if view.isNil: return @["no node says which surface was drawn"]
@@ -1538,6 +1660,7 @@ proc checkStory(m: AhTuiMount): seq[string] =
   of "agent-harbor-status-gaze": checkGazeMark(view, m.gaze)
   of ProcessSwitcherSurface: checkProcessSwitcher(view, m.processes)
   of PieStorySurface: checkPieStory(m)
+  of SessionsBarFrameSurface: checkSessionsBar(m)
   of "agent-harbor-session-activity":
     var problems = checkTimeline(view, m.timeline)
     if not m.cards.cards.isNil:
@@ -2159,6 +2282,25 @@ suite "CTF-P1b: the comparisons can fail":
     for e in m.view.all("line"):
       if e.attr("line") == group: e.tag("count", "99")
     ck checkStory(m).join(" ").contains(group & "'s count")
+    m.dispose()
+
+  test "a sessions bar frame that is not the fit's is reported":
+    # Another tab activated with no redraw: the fit now keeps that tab, so
+    # the line drawn holds other tabs than the fit's and another active one.
+    # A line drawn a cell off its start, and a band out of its order, are
+    # reported too.
+    let m = mountStory(storyOf(SessionsBarFrameSurface, "bottom-popup"), 180, 56, dmDark)
+    ck checkStory(m).len == 0
+    ck m.sessions.activate(m.sessions.tabs[0].id)
+    let stale = checkStory(m).join(" ")
+    ck stale.contains("active tab") and stale.contains("tabs on the line")
+    m.draw()
+    ck checkStory(m).len == 0
+    m.view.first("sb-line").col += 1
+    ck checkStory(m).join(" ").contains("line start")
+    m.draw()
+    m.view.first("sb-band").tag("sb-band", "status-line")
+    ck checkStory(m).join(" ").contains("bands")
     m.dispose()
 
   test "a click on a fold redraws the tree from the viewmodel":

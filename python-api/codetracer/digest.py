@@ -162,12 +162,17 @@ class Facts:
 
 
 _RUST_HASH = re.compile(r"::h[0-9a-f]{16}$")
+#: How LLDB names a Nim proc: its module, its name, its parameter types.
+_NIM_PROC = re.compile(r"^(?:\w+::)+(\w+)\(.*\)$")
 
 
 def display_name(function: str) -> str:
     """A function name as a reader writes it: Rust symbols lose their
-    ``::h<hash>`` disambiguator."""
-    return _RUST_HASH.sub("", function or "")
+    ``::h<hash>`` disambiguator, and a Nim proc its module and parameter
+    types (``main::summarize(seq[string])`` is ``summarize``)."""
+    name = _RUST_HASH.sub("", function or "")
+    m = _NIM_PROC.match(name)
+    return m.group(1) if m else name
 
 
 def anchor(path: str = "", line: int = 0, ticks: Optional[int] = None,
@@ -851,6 +856,17 @@ def _failure_from_raise(trace, facts: Facts) -> Optional[FailureFact]:
     return fl
 
 
+def _frame_index(frames, path: str, line: int) -> Optional[int]:
+    """The index (innermost first) of the frame standing at ``path:line``."""
+    from codetracer.failure_path import match_source
+
+    for i, fr in enumerate(frames):
+        loc = fr.location
+        if loc.line == line and match_source(path, [loc.path]):
+            return i
+    return None
+
+
 def _collect_failure(trace, facts: Facts) -> Optional[FailureFact]:
     from codetracer.exceptions import TraceError
 
@@ -865,7 +881,7 @@ def _collect_failure(trace, facts: Facts) -> Optional[FailureFact]:
             except TraceError:
                 pass
         return fl
-    from codetracer.failure_path import _goto_line_before, failure_locations, match_source
+    from codetracer.failure_path import _goto_line_before, program_failure_location
 
     fl = FailureFact(message=_failure_message(facts, ev), path=ev.path, line=ev.line,
                      ticks=ev.ticks)
@@ -873,17 +889,25 @@ def _collect_failure(trace, facts: Facts) -> Optional[FailureFact]:
     # often happens later (a Python traceback is printed at exit, after the
     # failing frame is gone).  Run back from the write to that line's last
     # execution, so the stack and locals are the failing frame's.
-    named = next(((m, ln, fn) for p, ln, fn in failure_locations(ev.text)
-                  if (m := match_source(p, facts.source_files))), None)
+    named = program_failure_location(ev.text, facts.source_files)
     try:
         moved = False
         if named:
             moved = _goto_line_before(trace, named[0], named[1], ev.ticks or None)
         if not moved and ev.ticks:
             trace.goto_ticks(ev.ticks)
+        frames = trace.stack_trace()
+        if moved and named:
+            # A breakpoint on the named line can stop inside a call that line
+            # makes (a Nim assertion stops in the runtime that raises it):
+            # step back out to the named line's own frame.
+            outer = _frame_index(frames, named[0], named[1])
+            for _ in range(outer or 0):
+                trace.reverse_step_out()
+            if outer:
+                frames = trace.stack_trace()
         if moved:
             fl.ticks = trace.ticks
-        frames = trace.stack_trace()
         fl.stack = [(display_name(fr.function_name), fr.location.path, fr.location.line) for fr in frames]
         # The deepest frame that has source is where the failure is reported.
         for fn, p, ln in fl.stack:

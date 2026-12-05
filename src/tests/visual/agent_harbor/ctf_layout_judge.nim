@@ -82,6 +82,13 @@ const
   PanelSize* = ("panel", 760, 640)
     ## The brief's `panel` size, at which the session activity timeline's
     ## stories are also captured (the timeline is a panel; `sizesOf`).
+  WideSize* = ("wide", 1920, 1080)
+    ## A wide window (`capture-storybook.mjs`'s `wide`), at which the
+    ## stories that draw a whole window are captured with the laptop's.
+  WindowSurfaces* = ["agent-harbor-sessions-bar"]
+    ## The surfaces whose stories draw a whole window (the sessions bar's
+    ## frames): captured at the laptop's and the wide window's sizes only,
+    ## as a window is not drawn at a panel's or a sidebar's.
   Themes* = ["dark", "light"]
   FillTolerance* = 1
     ## Per channel, between the GPUI frame's pixel and the colour the browser
@@ -1776,7 +1783,9 @@ proc sizesOf*(story: CodeTracerStory): seq[(string, int, int)] =
   ## The sizes a story is captured at: laptop and sidebar, and panel for the
   ## session activity timeline and the suggested UI actions (the P2c study's
   ## captures list them at `panel`; `ci/test/ctf_p1b_gpui_story_capture.nim`'s
-  ## `PanelFamilies` takes the same).
+  ## `PanelFamilies` takes the same); a story that draws a whole window
+  ## (`WindowSurfaces`) at laptop and wide (that file's `WindowFamilies`).
+  if story.surface in WindowSurfaces: return @[Sizes[0], WideSize]
   result = @Sizes
   if story.surface in ["agent-harbor-session-activity", "agent-harbor-suggested-actions"]:
     result.add PanelSize

@@ -44,6 +44,7 @@ import ../../viewmodel/agent_harbor_activity_cards
 import ../../viewmodel/store/replay_data_store
 import ../../viewmodel/backend/[mock_backend, backend_service]
 import ./ah_changes_inbox_stories
+import ./ah_sessions_bar_frame
 import ../../viewmodel/input/element_press
 import ../../viewmodel/keymap/[base_keymaps, context_keys, editing_keymap,
                                keymap_router,
@@ -54,7 +55,7 @@ from ../chrome import WindowFontFamily
 
 export agent_harbor_stories, ah_theme, ah_hover_label, ah_playback_bar, user_keymap, ah_composer,
   ah_control_center, ah_gaze_mark, ah_process_switcher,
-  ah_results, ah_changes_inbox_stories, ah_pie
+  ah_results, ah_changes_inbox_stories, ah_pie, ah_sessions_bar_frame
 
 const
   GpuiAgentHarborSurfaces* = [
@@ -75,10 +76,12 @@ const
     "agent-harbor-inbox-item",
     "agent-harbor-pie",
     "agent-harbor-process-switcher",
+    "agent-harbor-sessions-bar",
   ]
     ## Every surface of the Agent Harbor section this module draws (the
     ## Changes panel's and the Inbox's through `ah_changes_inbox_stories`,
-    ## the progress pie's through `ah_pie`).
+    ## the progress pie's through `ah_pie`, the sessions bar's frames through
+    ## `ah_sessions_bar_frame`).
   FrameTitlePx = 32          ## `.lm_header`
   FrameInsetPx = 4           ## the golden-layout root's side inset
 
@@ -115,6 +118,9 @@ type
       ## The comparison story's cards half (nil for any other story).
     changesInbox*: ChangesInboxMount
       ## A Changes or Inbox story's viewmodel (`ah_changes_inbox_stories`).
+    sessionsBar*: SessionsBarFrame
+      ## A sessions bar frame story's frame and its viewmodel
+      ## (`ah_sessions_bar_frame`).
     playback*: AhPlayback
       ## A playback story's playback (nil for any other story): its source
       ## feeds the viewmodel, and the bar under the story controls it.
@@ -623,6 +629,10 @@ proc mountAgentHarborStoryGpui*(r: GpuiRenderer; surface, fixture: string;
     of PieStorySurface:
       # Static data, no viewmodel (`agent_harbor_pie_stories`).
       r.drawPieStory(host, fixture, p, bodyW, heightPx)
+    of SessionsBarFrameSurface:
+      # A whole window: the top bar, an empty body and the status line,
+      # with the sessions bar where the story's setting puts it.
+      m.sessionsBar = r.mountSessionsBarFrame(host, fixture, p, bodyW, heightPx)
     else:
       raise newException(ValueError, "no GPUI rendering for the Agent Harbor surface " &
                          surface)
@@ -648,6 +658,7 @@ proc mountAgentHarborStoryGpui*(r: GpuiRenderer; surface, fixture: string;
   let processes = m.processes
   let cards = m.cards
   let changesInbox = m.changesInbox
+  let sessionsBar = m.sessionsBar
   let playback = m.playback
   m.dispose = proc() =
     if playback != nil: playback.dispose()
@@ -667,6 +678,7 @@ proc mountAgentHarborStoryGpui*(r: GpuiRenderer; surface, fixture: string;
       cards.cards.dispose()
       cards.store.dispose()
     changesInbox.dispose()
+    if sessionsBar.dispose != nil: sessionsBar.dispose()
     if rootDisposer != nil: rootDisposer()
   m
 

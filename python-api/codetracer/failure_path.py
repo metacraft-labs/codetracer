@@ -62,6 +62,7 @@ TRACE_PATTERNS: list[tuple[re.Pattern, bool]] = [
     (re.compile(r"([^\s:'\"`]+\.rb):(\d+):in [`'](?:[^'`]*[#.])?([^'`]+)'"), False),  # Ruby
     (re.compile(r"panicked at ([^\s:]+):(\d+):\d+()"), False),             # Rust
     (re.compile(r"([^\s()]+\.nim)\((\d+)\)\s+(\S+)"), True),                # Nim
+    (re.compile(r"([^\s()]+\.nim)\((\d+), \d+\)()"), False),           # Nim error line alone
     (re.compile(r"([^\s:]+\.(?:c|cc|cpp|cxx|h|hpp)):(\d+):\s*([^:\s]+):\s*Assertion"), False),  # C assert
 ]
 GENERIC_LOCATION = re.compile(r"([\w./\\-]+\.[A-Za-z]{1,4}):(\d+)")
@@ -114,13 +115,38 @@ class FailurePath:
 # ---------------------------------------------------------------------------
 
 
+def native_text(text: str) -> str:
+    """A write's text with its newlines: a native (rr) recording can carry
+    them as the two characters ``\\n``."""
+    return text.replace("\\n", "\n")
+
+
+def symptom_description(text: str, kind: str) -> str:
+    """How a symptom quotes the write that signalled it: its last line (a
+    traceback's last line names the error), or the event's kind."""
+    lines = [ln.strip() for ln in native_text(text).splitlines() if ln.strip()]
+    return lines[-1] if lines else kind
+
+
 def failure_locations(message: str) -> list[tuple[str, int, str]]:
     """Locations a failure message names, innermost first."""
+    message = native_text(message)
     for pattern, innermost_last in TRACE_PATTERNS:
         found = [(m.group(1), int(m.group(2)), m.group(3) or "") for m in pattern.finditer(message)]
         if found:
             return list(reversed(found)) if innermost_last else found
     return [(m.group(1), int(m.group(2)), "") for m in GENERIC_LOCATION.finditer(message)]
+
+
+def program_failure_location(message: str, source_files: list[str]) -> Optional[tuple[str, int, str]]:
+    """The failing location a failure message names: of its recorded
+    locations, the one in the earliest-listed source, innermost first within
+    it. A native recording lists the program's sources before the runtime's,
+    and a traceback ends in the runtime frames that raised what the
+    program's line caused."""
+    recorded = [(m, ln, fn) for p, ln, fn in failure_locations(message)
+                if (m := match_source(p, source_files))]
+    return min(recorded, key=lambda loc: source_files.index(loc[0])) if recorded else None
 
 
 def match_source(path: str, source_files: list[str]) -> Optional[str]:
@@ -423,11 +449,9 @@ def resolve_symptom(trace, symptom: dict, notes: list[str]) -> dict:
     # The failing location: the innermost recorded-source frame the message
     # names, reached by running back from the write to its last execution.
     path, line, function = ev.path, ev.line, ""
-    for p, ln, fn in failure_locations(ev.text):
-        m = match_source(p, sources)
-        if m:
-            path, line, function = m, ln, fn
-            break
+    named = program_failure_location(ev.text, sources)
+    if named:
+        path, line, function = named
     moved = False
     if ev.ticks and ev.path and (path, line) == (ev.path, ev.line):
         # The write's own line: its moment is the symptom's.
@@ -449,8 +473,7 @@ def resolve_symptom(trace, symptom: dict, notes: list[str]) -> dict:
             notes.append("could not run back to the failing line; the symptom is the write's own moment")
         except (TraceError, StopIteration):
             pass
-    message_lines = [ln.strip() for ln in ev.text.splitlines() if ln.strip()]
-    desc = message_lines[-1] if message_lines else ev.kind
+    desc = symptom_description(ev.text, ev.kind)
     if kind == "output":
         desc = f"output {elide(symptom['text'], 60)!r}"
     stack = _stack(trace)

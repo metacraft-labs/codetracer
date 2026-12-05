@@ -137,7 +137,6 @@
   font-weight 600
   line-height 1
   font-variant-numeric tabular-nums
-  cursor pointer
   box-sizing border-box
   transition background-color 150ms ease, border-color 150ms ease, color 150ms ease
 
@@ -156,7 +155,6 @@
     border-color by-mode(colors-brand-400, colors-brand-600)
     background-color by-mode(rgba(99, 102, 241, 0.14), rgba(79, 70, 229, 0.10))
     color by-mode(#e5e7eb, colors-ui-text-primary-body)
-    cursor progress
 
   &.is-failed
     padding 0 0.3125rem
@@ -194,6 +192,38 @@
     transform rotate(0deg)
   to
     transform rotate(360deg)
+
+// Adaptive sub-tab labels (Multi-Window-Tab-Management.md §"Same-workspace
+// trace sub-tabs"): expanded pills show descriptive trace/test/macro names
+// truncated cleanly with ellipsis; compact mode collapses pills to numeric
+// ordinals (`1`, `2`, `3`, ...) while preserving full tooltips.
+.session-tab-bar[data-subtab-mode="expanded"]
+  .session-tab.has-subtabs
+    max-width calc(100% - 2.5rem)
+
+.session-tab-bar[data-subtab-mode="compact"]
+  .session-tab.has-subtabs
+    max-width 22em
+
+.session-subtab.is-expanded
+  max-width 9.5rem
+  padding 0 0.4375rem
+  justify-content flex-start
+  font-weight 500
+  font-variant-numeric normal
+
+.session-subtab-label
+  display inline-block
+  overflow hidden
+  text-overflow ellipsis
+  white-space nowrap
+  max-width 100%
+  line-height 1.15
+
+.session-subtab.is-compact
+  min-width 1.25rem
+  padding 0 0.25rem
+  justify-content center
 
 .session-tab-close
   width 0.6em

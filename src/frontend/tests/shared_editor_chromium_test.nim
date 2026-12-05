@@ -1778,17 +1778,17 @@ proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
     "discreet scrollbar track is transparent (" & $styleOf(vbar, "background-color") & ")"
   ck abs(num(rectOf(vslider).width) - 4.0) < 0.5,
     "resting pill slider is 4px wide (" & $num(rectOf(vslider).width) & ")"
-  ck abs(parseFloat($styleOf(vslider, "opacity")) - 0.20) < 0.05,
-    "resting pill slider opacity is ~0.20 (" & $styleOf(vslider, "opacity") & ")"
+  ck abs(parseFloat($styleOf(vslider, "opacity")) - 0.10) < 0.05,
+    "resting pill slider opacity is ~0.10 (" & $styleOf(vslider, "opacity") & ")"
   ck $styleOf(vslider, "border-radius") == "999px", "pill border-radius"
-  # Hovering the editor widens the discreet thumb to 6px at ~0.48 opacity.
+  # Hovering the editor widens the discreet thumb to 6px at ~0.22 opacity.
   let scRect = rectOf(scrollable)
   await ctMouse("move", num(scRect.left) + 60.0, num(scRect.top) + 60.0, "left", 1)
   await settle()
   ck abs(num(rectOf(vslider).width) - 6.0) < 0.5,
     "hover widens pill slider to 6px (" & $num(rectOf(vslider).width) & ")"
-  ck abs(parseFloat($styleOf(vslider, "opacity")) - 0.48) < 0.05,
-    "hover raises pill slider opacity to ~0.48 (" & $styleOf(vslider, "opacity") & ")"
+  ck abs(parseFloat($styleOf(vslider, "opacity")) - 0.22) < 0.05,
+    "hover raises pill slider opacity to ~0.22 (" & $styleOf(vslider, "opacity") & ")"
   # Dragging the vertical scrollbar thumb scrolls the document smoothly.
   let slRect = rectOf(vslider)
   let dragX = num(slRect.left) + num(slRect.width) / 2.0

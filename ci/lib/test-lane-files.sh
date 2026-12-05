@@ -1264,6 +1264,11 @@ test_lane_files() {
 		# Entry and history jump reach the active tab's views mediator, not
 		# the one that was active when the toolbar's routes were built.
 		echo src/frontend/tests/debug_toolbar_follows_active_tab_test.nim
+		# `launch_welcome_caption_model_test.nim` holds the welcome screen a
+		# launch opens on to a complete caption-bar model (issue #884): the
+		# menu component and the program menu, so the menu shell shows the
+		# navigation menu and, on Linux and Windows, the window buttons.
+		echo src/frontend/tests/launch_welcome_caption_model_test.nim
 		# `menu_chord_lookups_dom_test.nim` holds one menu build (every
 		# `data.redraw()` makes one) to asking the key router for each item's
 		# chord once, not once per item per sibling.
@@ -1313,6 +1318,15 @@ test_lane_files() {
 		# `shared_rows_keyboard_dom_test.nim`: Enter and Space on a shared
 		# view's `role="button"` row are its click, in a real DOM.
 		echo src/frontend/tests/shared_rows_keyboard_dom_test.nim
+		# `fdr1_core_ui_dom_test.nim`: JS-DOM regressions for FDR-1 shared
+		# core UI fixes (VARIABLES/FILES loading, origin badge tooltip,
+		# Low Level Code tooltips, Call Trace flex pixel overflow).
+		echo src/frontend/tests/fdr1_core_ui_dom_test.nim
+		# `flow_redraw_and_location_dom_test.nim`: JS-DOM regressions for
+		# FlowComponent.redrawFlow preserving liveness/flow, adoptWindows
+		# rejecting mismatched updateLocationName, disconnected trace viewZone
+		# refresh guard, and nil-safe hide/showDomElement.
+		echo src/frontend/tests/flow_redraw_and_location_dom_test.nim
 		# `row_links_dom_test.nim`: with a host's link builder (Shared-DOM-
 		# Front-Ends D10), a plain click on a shared row's link is the row's
 		# click and does not navigate; a modified click is the browser's.

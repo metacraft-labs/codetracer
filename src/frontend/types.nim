@@ -2081,7 +2081,8 @@ type
   RestartKind* = enum
     NoRestart,
     RestartNewTrace,
-    RestartSubsystem
+    RestartSubsystem,
+    RestartRerecord
 
   # Multi-replay-window architecture (M0): a distinct integer identifying a
   # replay session so that callers cannot accidentally mix up plain ints with

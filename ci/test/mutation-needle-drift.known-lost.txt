@@ -16,3 +16,6 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X1
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X2
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X5
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT14
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT4
+src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	F1

@@ -49,6 +49,7 @@ import ../../stories/agent_harbor_changes_inbox_stories
 import isonim/core/owner
 import ./ah_tui_process_switcher
 import ../../stories/agent_harbor_process_switcher_stories
+import ./ah_tui_sessions_bar_frame
 import ../app/views/agent_activity_pane
 import ../app/layout/cells
 import ../../viewmodel/agent_harbor_activity_cards
@@ -65,7 +66,7 @@ import ../../../common/key_names
 export agent_harbor_stories, codetracer_stories, emit_storybook_stories, ah_tui_canvas,
   ah_tui_composer, ah_tui_results, ah_tui_control_center, ah_tui_gaze_mark,
   ah_tui_changes_panel, ah_tui_inbox_panel, agent_harbor_changes_inbox_stories,
-  ah_tui_process_switcher
+  ah_tui_process_switcher, ah_tui_sessions_bar_frame
 
 const
   TuiAgentHarborSurfaces* = [
@@ -86,8 +87,10 @@ const
     "agent-harbor-inbox",
     "agent-harbor-inbox-item",
     "agent-harbor-process-switcher",
+    "agent-harbor-sessions-bar",
   ]
-    ## Every surface of the Agent Harbor section this module draws.
+    ## Every surface of the Agent Harbor section this module draws (the
+    ## sessions bar's frames through `ah_tui_sessions_bar_frame`).
   TuiChangesInboxSurfaces* = ["agent-harbor-changes", "agent-harbor-inbox",
                               "agent-harbor-inbox-item"]
     ## CTF-P3's surfaces (`ah_tui_changes_panel`, `ah_tui_inbox_panel`): the
@@ -110,7 +113,9 @@ proc sizesOf*(surface: string): seq[(string, int, int)] =
   ## The named sizes a story of `surface` is captured at: laptop and sidebar,
   ## panel for the session activity timeline and CTF-P3's surfaces, and
   ## panel and wide for the control center, which fills whatever window
-  ## holds it.
+  ## holds it. A sessions bar frame is a whole window, so laptop and wide:
+  ## a sidebar is no window to frame.
+  if surface == SessionsBarFrameSurface: return @[TuiSizes[0], TuiWideSize]
   result = @TuiSizes
   if surface in ["agent-harbor-session-activity", "agent-harbor-suggested-actions"] or
      surface in TuiChangesInboxSurfaces:
@@ -163,6 +168,9 @@ type
     lastSpin: float
     processes*: ProcessSwitcherVM
       ## A multi-process recording's process switcher (its stories only).
+    sessionsBar*: SessionsBarStory
+      ## A sessions bar frame story's setting and inbox state (its stories
+      ## only); its tabs are `sessions`.
     cards*: ActivityAgainstCards
       ## The comparison story's cards (`agent_harbor_activity_cards`); unset
       ## for any other story.
@@ -506,6 +514,10 @@ proc draw*(m: AhTuiMount) =
                                RecordingSwitcherSlot, proc(operation, target: string) =
       discard mount.pressProcessSwitcher(operation, target))
   of PieStorySurface: c.drawPieStory(m.fixture, top, 0, m.cols, h)
+  of SessionsBarFrameSurface:
+    # A whole window: the top bar, an empty body and the status line, with
+    # the sessions bar where the story's setting puts it.
+    c.drawSessionsBarFrame(m.sessionsBar, m.sessions, top, 0, m.cols, h)
   of "agent-harbor-session-activity":
     let mount = m
     let press: ActivityPress = proc(operation, target: string) =
@@ -640,6 +652,10 @@ proc mountAgentHarborStoryTui*(surface, fixture: string; cols, rows: int;
         m.inboxItem = createInboxItemStoryVM(fixture)
         m.inboxItem.setVisible(true)
   of ProcessSwitcherSurface: result.processes = createProcessSwitcherStoryVM(fixture)
+  of SessionsBarFrameSurface:
+    let frame = createSessionsBarFrame(fixture)
+    result.sessionsBar = frame.story
+    result.sessions = frame.sessions
   else: discard
   if not pb.isNil: pb.openAtMoment(moment)
   result.draw()

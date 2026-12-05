@@ -12,6 +12,10 @@
 ## from (`<app path>_<NAME>`; the prefix is added by `ctEnvSources`).
 ## `noCommand` is the `call:` and also a hidden subcommand, so the word keeps
 ## working; the `help` subcommand is `shadowedByWord`.
+## `complete =` names the completer clispec's engine offers a path
+## parameter's values with (`cli/ct_completion.nim`); `ct completion <shell>`
+## and its `__complete` entry are the only parts with no confutils field
+## behind them.
 ##
 ## The header keeps the parsing of nim-confutils' `codetracer` branch
 ## (172981d), which ct keeps (CS-M10's decision of 2026-11-16, option (a)):
@@ -45,14 +49,14 @@ cliConfiguration(CtCli, "ct", exported = true):
     discard
   subcmd "replay":
     flag replayRecordingId is Option[string], perSource = [cli = "id"], help = "a recording id (UUIDv7) — accepts 8+ char short prefix", env = ["ID"]
-    flag replayTraceFolder is Option[string], perSource = [cli = "trace-folder"], short = 't', alias = "--t", help = "the trace output folder " & "or a multitrace archive", env = ["TRACE_FOLDER"]
+    flag replayTraceFolder is Option[string], complete = cliCompleteFiles, perSource = [cli = "trace-folder"], short = 't', alias = "--t", help = "the trace output folder " & "or a multitrace archive", env = ["TRACE_FOLDER"]
     pos lastTraceMatchingPattern is Option[string], required = false, help = "a string matching the " & "name of the traced program", env = ["LASTTRACEMATCHINGPATTERN"]
     flag replayInteractive is Option[bool], optionalValue = some(true), perSource = [cli = "interactive"], short = 'i', alias = "--i", help = "explicit flag for " & "interactively choosing " & "a trace", env = ["INTERACTIVE"]
     flag replayThreadSyncOrder is Option[string], perSource = [cli = "thread-sync-order"], help = "Thread synchronization order the replay enforces on a " & "Windows native recording: 'total' or 'per-object' " & "(env CT_THREAD_SYNC_ORDER; the flag wins). " & "Unset: the replay backend's default", env = ["THREAD_SYNC_ORDER"]
     flag replayOsSimulation is Option[string], perSource = [cli = "os-simulation"], help = "Replay mode for a native recording: 'weak-userspace', " & "'strong-userspace' or 'strong-kernel' " & "(env CT_OS_SIMULATION; the flag wins). " & "Unset: the replay backend's default", env = ["OS_SIMULATION"]
     flag replayFollowRequestSpans is Option[string], perSource = [cli = "follow-request-spans"], help = "Follow requests in a growing container: '1' or '0' " & "(env CT_FOLLOW_REQUEST_SPANS; the flag wins). Default off", env = ["FOLLOW_REQUEST_SPANS"]
   subcmd "run":
-    pos runTracePathOrId is string, help = "If not a valid trace ID, " & "interpreted as a path to a " & "trace, if not a valid path, " & "interpreted as a program " & "to run", env = ["RUNTRACEPATHORID"]
+    pos runTracePathOrId is string, complete = ctCompleteRecordable, help = "If not a valid trace ID, " & "interpreted as a path to a " & "trace, if not a valid path, " & "interpreted as a program " & "to run", env = ["RUNTRACEPATHORID"]
     pos runArgs is seq[string], rest = true, required = false, help = "Arguments to forward " & "to trace run command", env = ["RUNARGS"]
   subcmd "remote":
     pos remoteArgs is seq[string], rest = true, required = false, help = "Trace sharing utilities", env = ["REMOTEARGS"]
@@ -99,11 +103,11 @@ cliConfiguration(CtCli, "ct", exported = true):
     flag checkLicenseToken is Option[string], perSource = [cli = "token"], help = "bearer token " & "(uses stored token if omitted)", env = ["TOKEN"]
     flag checkLicenseBaseUrl is Option[string], perSource = [cli = "base-url"], help = "override the " & "remote server URL", env = ["BASE_URL"]
   subcmd "build":
-    pos buildProgramPath is string, help = "path to program source code", env = ["BUILDPROGRAMPATH"]
+    pos buildProgramPath is string, complete = cliCompleteFiles, help = "path to program source code", env = ["BUILDPROGRAMPATH"]
     pos buildOutputPath is string, required = false, help = "Output path", env = ["BUILDOUTPUTPATH"]
   subcmd "record":
     flag recordLang is string, perSource = [cli = "lang"], help = "Language of the recording " & "(auto-detected from the " & "program path).", longHelp = "Leave blank to auto-detect. " & "Python scripts use the db " & "backend and run with the same " & "interpreter you would get " & "from `python`, honoring " & "CODETRACER_PYTHON_INTERPRETER" & ", PYTHON_EXECUTABLE, " & "PYTHONEXECUTABLE, PYTHON, " & "or PATH. Ensure that " & "interpreter has the " & "codetracer_python_recorder " & "package installed.", env = ["LANG"]
-    flag recordOutputFolder is string, perSource = [cli = "output-folder"], short = 'o', alias = "--o", default = ".", help = "Output folder for " & "the recording", env = ["OUTPUT_FOLDER"]
+    flag recordOutputFolder is string, complete = cliCompleteDirectories, perSource = [cli = "output-folder"], short = 'o', alias = "--o", default = ".", help = "Output folder for " & "the recording", env = ["OUTPUT_FOLDER"]
     flag recordBackend is string, perSource = [cli = "backend"], help = "Native recording backend. " & "MCR is the default on every " & "host, and `mcr` also pins it. " & "Linux additionally accepts " & "`rr`; Windows accepts `ttd`. " & "A value this host cannot " & "honour is refused, never " & "silently downgraded. Not a " & "language selector: see --lang.", env = ["BACKEND"]
     flag recordExportFile is string, perSource = [cli = "export"], short = 'e', alias = "--e", help = "Export zip file for " & "the recording", env = ["EXPORT"]
     flag recordStylusTrace is string, perSource = [cli = "stylus-trace"], short = 't', alias = "--t", help = "Path to a stylus emv " & "trace json file", env = ["STYLUS_TRACE"]
@@ -115,11 +119,11 @@ cliConfiguration(CtCli, "ct", exported = true):
     boolFlag recordUseInterpose is bool, perSource = [cli = "use-interpose"], default = false, help = "Record graphics API calls for " & "visual replay (MCR backend only).", env = ["USE_INTERPOSE"]
     boolFlag recordServer is bool, perSource = [cli = "server"], default = false, help = "Record a long-lived server. The recording stays readable " & "while it runs, so `ct replay -t <folder>` in another terminal " & "shows requests arriving live; stop it with Ctrl-C.", env = ["SERVER"]
     boolFlag recordPortable is bool, perSource = [cli = "portable"], default = false, help = "Make the trace replayable on another machine, or later " & "after its files change: the MCR backend bundles every file " & "the program mapped, their debug symbols and the platform " & "description into the trace, and the rr backend packs the " & "files the trace mapped into it. A backend that cannot do this " & "yet refuses the flag. Also honors CODETRACER_PORTABLE=on|off; " & "--upload implies it, and warns where it is not implemented.", env = ["PORTABLE"]
-    pos recordProgram is string, help = "Program to record", env = ["RECORDPROGRAM"]
+    pos recordProgram is string, complete = ctCompleteRecordable, help = "Program to record", env = ["RECORDPROGRAM"]
     pos recordArgs is seq[string], repeated = true, required = false, help = "Arguments for the recorded program", longHelp = "Everything after `--` is passed to the recorded " & "program unchanged, including flags.", env = ["RECORDARGS"]
   subcmd "record-test":
     pos recordTestTestName is string, help = "Test name", env = ["RECORDTESTTESTNAME"]
-    pos recordTestPath is string, help = "path to the test section", env = ["RECORDTESTPATH"]
+    pos recordTestPath is string, complete = ctCompleteTestSources, help = "path to the test section", env = ["RECORDTESTPATH"]
     pos recordTestLine is int, help = "line number for " & "the test section", env = ["RECORDTESTLINE"]
     pos recordTestColumn is int, help = "column number " & "(can be 1 if nothing " & "applicable) for test section", env = ["RECORDTESTCOLUMN"]
     flag recordTestWithDiff is string, perSource = [cli = "with-diff"], help = "Record a diff related to " & "this trace and produce a " & "multitrace. Arg can be " & "`last-commit`, path to a " & "diff file (must be from the " & "current repo!) or a valid " & "`git diff <arg>` arg", env = ["WITH_DIFF"]
@@ -144,7 +148,7 @@ cliConfiguration(CtCli, "ct", exported = true):
     flag hostStorageProtocol is string, perSource = [cli = "storage-protocol"], help = "Storage protocol selector " & "(default local-storage). Also " & "honors CODETRACER_STORAGE_PROTOCOL.", env = ["STORAGE_PROTOCOL"]
     pos hostTraceArg is string, required = false, help = "Trace id to run. If not a " & "valid trace id, treats it " & "as a trace folder", env = ["HOSTTRACEARG"]
   subcmd "import":
-    pos importTraceZipPath is string, help = "Trace zip file to import", env = ["IMPORTTRACEZIPPATH"]
+    pos importTraceZipPath is string, complete = cliCompleteFiles, help = "Trace zip file to import", env = ["IMPORTTRACEZIPPATH"]
     pos importOutputPath is string, required = false, help = "Output folder for " & "the import command", env = ["IMPORTOUTPUTPATH"]
   subcmd "arb":
     flag arbitrumRpcUrl is string, perSource = [cli = "arbitrum-rpc-url"], default = "localhost", help = "Arbitrum Node JSON-RPC URL", env = ["ARBITRUM_RPC_URL"]
@@ -202,16 +206,16 @@ cliConfiguration(CtCli, "ct", exported = true):
     subcmd "cancel":
       discard
   subcmd "index-diff":
-    pos indexDiffTracePath is string, help = "Path to a trace with " & "diffs: for now indexing " & "only a single trace", env = ["INDEXDIFFTRACEPATH"]
+    pos indexDiffTracePath is string, complete = cliCompleteFiles, help = "Path to a trace with " & "diffs: for now indexing " & "only a single trace", env = ["INDEXDIFFTRACEPATH"]
   subcmd "edit":
-    pos editPath is string, help = "Path to a directory or " & "file to open for editing", env = ["EDITPATH"]
+    pos editPath is string, complete = cliCompleteFiles, help = "Path to a directory or " & "file to open for editing", env = ["EDITPATH"]
   subcmd "review":
-    pos reviewPath is string, required = false, help = "Path to a review dataset: " & "a review.json file, or a " & "directory produced by " & "`ct review collect`", env = ["REVIEWPATH"]
+    pos reviewPath is string, complete = ctCompleteReviewDatasets, required = false, help = "Path to a review dataset: " & "a review.json file, or a " & "directory produced by " & "`ct review collect`", env = ["REVIEWPATH"]
   subcmd "list":
     flag listFormat is string, perSource = [cli = "format"], default = "text", help = "text or json", env = ["FORMAT"]
     pos target is string, default = "local", help = "target for list: local or remote", env = ["TARGET"]
   subcmd "print":
-    pos printPath is string, help = "Path to trace directory, " & ".ct file, or JSONL manifest", env = ["PRINTPATH"]
+    pos printPath is string, complete = cliCompleteFiles, help = "Path to trace directory, " & ".ct file, or JSONL manifest", env = ["PRINTPATH"]
     flag printFilter is Option[string], perSource = [cli = "filter"], short = 'f', alias = "--f", help = "Filter events " & "(e.g. 'calls', 'steps', " & "'http', 'errors')", env = ["FILTER"]
     flag printFunction is Option[string], perSource = [cli = "function"], help = "Show only events for " & "this function name", env = ["FUNCTION"]
     flag printLimit is Option[int], perSource = [cli = "limit"], short = 'n', alias = "--n", help = "Maximum number of events " & "to print", env = ["LIMIT"]
@@ -245,14 +249,14 @@ cliConfiguration(CtCli, "ct", exported = true):
       discard
     subcmd "extract-gfx":
       flag traceExtractGfxOutputDir is string, perSource = [cli = "output-dir"], short = 'o', alias = "--o", required = true, help = "Directory to extract the " & "graphics stream into. Required.", env = ["OUTPUT_DIR"]
-      pos traceExtractGfxPath is string, help = "Path to the .ct trace " & "container to extract.", env = ["TRACEEXTRACTGFXPATH"]
+      pos traceExtractGfxPath is string, complete = cliCompleteFiles, help = "Path to the .ct trace " & "container to extract.", env = ["TRACEEXTRACTGFXPATH"]
     subcmd "export":
       boolFlag traceExportPortable is bool, perSource = [cli = "portable"], default = false, help = "Produce a portable export " & "with embedded binaries and " & "debug symbols.", env = ["PORTABLE"]
       flag traceExportOutput is string, perSource = [cli = "output"], short = 'o', alias = "--o", required = true, help = "Output path for the exported " & "trace (required).", env = ["OUTPUT"]
-      pos traceExportPath is string, help = "Path to the source trace to " & "export.", env = ["TRACEEXPORTPATH"]
+      pos traceExportPath is string, complete = cliCompleteFiles, help = "Path to the source trace to " & "export.", env = ["TRACEEXPORTPATH"]
     subcmd "omniscient-prep":
       flag traceOmniscientPrepMode is string, perSource = [cli = "mode"], default = "on", help = "OmniscientDB preparation mode.", env = ["MODE"]
-      pos traceOmniscientPrepPath is string, help = "Path to the trace or trace folder.", env = ["TRACEOMNISCIENTPREPPATH"]
+      pos traceOmniscientPrepPath is string, complete = cliCompleteFiles, help = "Path to the trace or trace folder.", env = ["TRACEOMNISCIENTPREPPATH"]
   subcmd "gfx-replay":
     flag gfxReplayGfxStream is string, perSource = [cli = "gfx-stream"], required = true, help = "Path to the extracted " & "graphics-stream directory " & "(required).", env = ["GFX_STREAM"]
     boolFlag gfxReplayHttp is bool, perSource = [cli = "http"], default = false, help = "Start the player as an HTTP " & "server (used by the GUI).", env = ["HTTP"]
@@ -266,7 +270,10 @@ cliConfiguration(CtCli, "ct", exported = true):
     discard
   subcmd "ct-help":
     discard
-  subcmd "ct-complete":
-    pos ctCompleteArgs is seq[string], repeated = true, required = false, help = "Partial command line to complete", env = ["CTCOMPLETEARGS"]
-  subcmd "ct-completions":
-    pos ctCompletionsShell is string, required = false, help = "Target shell (bash, zsh, fish)", env = ["CTCOMPLETIONSSHELL"]
+  # Not a confutils field: added with clispec's completion (`ct completion
+  # <shell>` prints the thin script that calls back into `ct __complete`), so
+  # it has no `env` twin; confutils never read one.  The shells are
+  # `CtCompletionShells` (cli/ct_completion.nim), `pwsh` a synonym of
+  # `powershell`, as `repro completion` accepts them.
+  subcmd "completion", help = "Print a shell's completion script":
+    pos completionShell is string, values = ["bash", "zsh", "fish", "powershell", "pwsh"], help = "The shell whose completion script to print (`pwsh` is `powershell`)"

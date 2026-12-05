@@ -36,6 +36,7 @@ import kdom except Location
 # The panel host (Shared-DOM-Front-Ends D4): the factory below mounts the
 # converted panes into the container it creates, and disposes them with it.
 import ./panel_host
+import ./low_level_code_host
 import ../viewmodel/input/dom_pointer
 from ./session_viewmodels import tabScopedKey
 from ./pane_host_lookup import findPaneHost
@@ -2436,6 +2437,10 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       markPanelTab(tab.element, state.content)
       injectPinButton(tab.element, proc() =
         pinPanel(cast[GoldenLayout](layout), genericContentItem, AutoHideEdge.Left))
+      if state.content == Content.LowLevelCode:
+        let curSession = panelSession()
+        if not curSession.isNil and not curSession.lowLevelCodeVM.isNil:
+          syncLowLevelTabChrome(tab.element, curSession.lowLevelCodeVM)
 
       let tabEl = cast[Element](tab.element)
       if not tabEl.isNil:

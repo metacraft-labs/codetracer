@@ -141,9 +141,10 @@ suite "a watch typed into the Variables pane is one row, readable by its name":
         let valueCell = firstWithClass(row, "value-expanded-text")
         check not valueCell.isNil
         if not valueCell.isNil:
-          # The presenter's rendering of a `Field` (PLAT-2): leading zeros
-          # stripped, so 10000 reads `0x2710`.
-          check valueCell.textContent == "0x2710"
+          # The presenter's rendering of a Noir `Field`: decimal by default,
+          # with hex in hover tooltip, so 0x2710 reads `10000`.
+          check valueCell.textContent == "10000"
+          check valueCell.attributes.getOrDefault("title", "") == "10000 (0x2710)"
         # The origin badge is still the row's, found inside it.
         check not firstWithClass(row, "ct-origin-badge").isNil
 

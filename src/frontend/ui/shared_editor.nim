@@ -614,11 +614,33 @@ proc topForByteCol*(ed: SharedEditor; line1, byteCol: int): int =
   ## top unwrapped.
   ed.topForLine(line1) + ed.rowOfByteCol(line1, byteCol) * ed.lineHeight
 
+proc optInt(ed: SharedEditor; name: string; dflt: int): int
+proc glyphPx(ed: SharedEditor): int
+proc decoPx(ed: SharedEditor): int
+proc foldPx(ed: SharedEditor): int
+
+proc fixedGutterPx(ed: SharedEditor): int =
+  ed.optInt("ctFixedGutterPx", 0)
+
+proc fixedSeparatorLeftPx(ed: SharedEditor): int =
+  ed.optInt("ctFixedSeparatorLeftPx", 0)
+
+proc fixedContentLeftPx(ed: SharedEditor): int =
+  ed.optInt("ctFixedContentLeftPx", 0)
+
+proc gutterSeparatorLeftPx*(ed: SharedEditor): int =
+  let fixed = ed.fixedSeparatorLeftPx
+  if fixed > 0: return fixed
+  if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+  else: max(0, ed.gutterPx - 1)
+
 proc gutterGapPx*(ed: SharedEditor): int =
   if ed.monacoGutter: 0 else: GutterTextGapPx
 
 proc contentLeftPx*(ed: SharedEditor): int =
-  ed.gutterPx + ed.gutterGapPx
+  let fixed = ed.fixedContentLeftPx
+  if fixed > 0: fixed
+  else: ed.gutterPx + ed.gutterGapPx
 
 proc textViewportHeight(ed: SharedEditor): int = max(0, ed.height)
 proc textViewportWidth(ed: SharedEditor): int =
@@ -917,14 +939,17 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   # an element only where there is something to draw, in this order, since
   # the page paints every `div` of the margin's rows with the gutter's
   # ground (`text_editor.styl`) and an empty cell would cover the number.
+  let sepW =
+    if ed.fixedSeparatorLeftPx > 0: ed.fixedSeparatorLeftPx
+    elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+    else: ed.gutterPx
   if active or highlighted:
     let hl = createEl("div")
     hl.setClass("current-line current-line-margin-both")
     hl.setStyle("position", "absolute")
     hl.setStyle("top", "0px")
     hl.setStyle("left", "0px")
-    let hlW = if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx) else: ed.gutterPx
-    hl.setStyle("width", cstring($hlW & "px"))
+    hl.setStyle("width", cstring($sepW & "px"))
     hl.setStyle("height", "100%")
     hl.setStyle("pointer-events", "none")
     row.appendChild(hl)
@@ -950,7 +975,10 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   num.setClass(cstring(if active: "line-numbers active-line-number" else: "line-numbers"))
   num.setStyle("position", "absolute")
   num.setStyle("left", cstring($ed.glyphPx & "px"))
-  num.setStyle("width", cstring($(ed.gutterPx - ed.glyphPx - ed.decoPx - ed.foldPx) & "px"))
+  let numW =
+    if ed.fixedSeparatorLeftPx > 0: max(0, sepW - ed.glyphPx - LineDecorationsPx)
+    else: max(0, ed.gutterPx - ed.glyphPx - ed.decoPx - ed.foldPx)
+  num.setStyle("width", cstring($numW & "px"))
   num.setStyle("height", cstring($ed.lineHeight & "px"))
   num.setStyle("line-height", cstring($ed.lineHeight & "px"))
   num.setAttr("data-ct-target", "number")
@@ -1154,7 +1182,10 @@ proc render*(ed: SharedEditor) =
   let chars = max(2, len($ed.index.lineCount))
   ed.numberChars = chars
   let lanes = ed.glyphPx + ed.decoPx + ed.foldPx
-  if ed.monacoGutter:
+  let fixedG = ed.fixedGutterPx
+  if fixedG > 0:
+    ed.gutterPx = fixedG
+  elif ed.monacoGutter:
     var digits = chars
     if not ed.options.isNil and not isNilOrUndef(ed.options["lineNumbersMinChars"]):
       digits = max(int(jsNum(ed.options["lineNumbersMinChars"])), len($ed.index.lineCount))
@@ -1170,9 +1201,11 @@ proc render*(ed: SharedEditor) =
   ed.margin.setClass(cstring(if ed.scrollLeft > 0: "margin margin-scrolled" else: "margin"))
   if not ed.gutterSeparator.isNil:
     if ed.gutterPx > 0:
-      let sepLeft = if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
-                    else: max(0, ed.gutterPx - 1)
-      let hlWidth = if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx) else: ed.gutterPx
+      let sepLeft = ed.gutterSeparatorLeftPx
+      let hlWidth =
+        if ed.fixedSeparatorLeftPx > 0: sepLeft
+        elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+        else: ed.gutterPx
       {.emit: [ed.margin, ".style.setProperty('--ct-gutter-sep-left', ", cstring($hlWidth & "px"), ");"].}
       ed.gutterSeparator.setStyle("display", "block")
       ed.gutterSeparator.setStyle("left", cstring($sepLeft & "px"))
@@ -2758,16 +2791,16 @@ proc installSharedEditorStyles() =
 .ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
 .ct-shared-editor .scrollbar.vertical .slider {
   position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
-  opacity: 0.20;
+  opacity: 0.10;
   transition: width 140ms ease, right 140ms ease, opacity 140ms ease; }
 .ct-shared-editor[data-ct-scrollbar-visibility="hover"] .scrollbar.vertical .slider {
   opacity: 0; }
 .ct-shared-editor:hover .scrollbar.vertical .slider,
 .ct-shared-editor .scrollbar.vertical:hover .slider {
-  right: 2px; width: 6px; opacity: 0.48; }
+  right: 2px; width: 6px; opacity: 0.22; }
 .ct-shared-editor .scrollbar.vertical.dragging .slider,
 .ct-shared-editor .scrollbar.vertical .slider:active {
-  right: 2px; width: 6px; opacity: 0.68; }
+  right: 2px; width: 6px; opacity: 0.38; }
 .ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.vertical { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
@@ -3244,9 +3277,44 @@ proc layoutZone*(ed: SharedEditor; id: int) =
 
 proc zoneCount*(ed: SharedEditor): int = ed.zones.len
 
+proc removeWidget*(ed: SharedEditor; widget: JsObject) =
+  var kept: seq[WidgetRec] = @[]
+  for w in ed.widgets:
+    var same = false
+    let ww = w.widget
+    {.emit: [same, " = (", ww, " === ", widget, ") || (!!", ww, ".getId && !!", widget, ".getId && ", ww, ".getId() === ", widget, ".getId());"].}
+    if same:
+      w.node.removeEl()
+    else: kept.add w
+  ed.widgets = kept
+
+proc clearWidgetsByPrefix*(ed: SharedEditor; prefix: string) =
+  ## Remove every mounted widget whose `getId()` begins with `prefix` (e.g.
+  ## `"ct-flow-"` or `"flow-status-widget-"` on `Ctrl+R` re-record teardown).
+  if prefix.len == 0: return
+  var kept: seq[WidgetRec] = @[]
+  var removed = false
+  for w in ed.widgets:
+    var wid = ""
+    if not isNilOrUndef(w.widget["getId"]):
+      let idObj = callMethod0(w.widget, "getId")
+      if not isNilOrUndef(idObj):
+        wid = $jsStr(idObj)
+    if wid.startsWith(prefix):
+      w.node.removeEl()
+      removed = true
+    else:
+      kept.add w
+  ed.widgets = kept
+  if removed:
+    ed.requestRender()
+
 proc addWidget*(ed: SharedEditor; widget: JsObject; overlay: bool) =
   let node = callMethod0(widget, "getDomNode")
   if isNilOrUndef(node): return
+  # Replace any existing widget carrying the same id so repeated renders or
+  # re-record handoffs never stack duplicate DOM nodes in `widgetsLayer`.
+  ed.removeWidget(widget)
   node.setAttr("data-ct-target", cstring(if overlay: "overlay-widget" else: "widget"))
   # Monaco names each widget's node by the widget's id (`widgetid`, from
   # `getId()`), and what finds a widget in the page reads it there: the
@@ -3258,17 +3326,6 @@ proc addWidget*(ed: SharedEditor; widget: JsObject; overlay: bool) =
   if overlay: ed.overlayWidgetsLayer.appendChild(node)
   else: ed.widgetsLayer.appendChild(node)
   ed.widgets.add WidgetRec(widget: widget, node: node, overlay: overlay)
-
-proc removeWidget*(ed: SharedEditor; widget: JsObject) =
-  var kept: seq[WidgetRec] = @[]
-  for w in ed.widgets:
-    var same = false
-    let ww = w.widget
-    {.emit: [same, " = (", ww, " === ", widget, ") || (!!", ww, ".getId && !!", widget, ".getId && ", ww, ".getId() === ", widget, ".getId());"].}
-    if same:
-      w.node.removeEl()
-    else: kept.add w
-  ed.widgets = kept
 
 # ---------------------------------------------------------------------------
 # Decorations from the desktop

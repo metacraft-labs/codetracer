@@ -7,7 +7,7 @@
 # ctf-p1b-web-capture.sh [--no-build] [--moments] — CTF-P1b's WEB arm of the GPUI/web
 # layout comparison: every Agent Harbor story in StoryBook, both themes, at
 # the laptop and sidebar sizes (and the session activity timeline's at the
-# panel size too), shot by `tools/visual-review/capture-storybook.mjs
+# panel size too; the sessions bar's frames at the laptop and wide sizes), shot by `tools/visual-review/capture-storybook.mjs
 # --regions` into `build/ctf-p1b/web/` (`CTF_P1B_WEB_OUT` overrides), and the
 # regions the browser laid out merged into the COMMITTED record
 # `src/tests/visual/agent-harbor-web-regions.json`.
@@ -102,6 +102,14 @@ for size in laptop sidebar; do
 		--size "${size}" --theme dark --theme light \
 		--out "${OUT}" --regions "${DECL}"
 done
+# The sessions bar's frames draw a whole window, so they are taken at a
+# laptop's and a wide window's size (the family's own sizes in
+# `capture-storybook.mjs`), not at the panel's or the sidebar's.
+if [ "${moments}" = 0 ]; then
+	node tools/visual-review/capture-storybook.mjs --no-build --font-render-hinting none \
+		--view agent-harbor-sessions-bar --theme dark --theme light \
+		--out "${OUT}" --regions "${DECL}"
+fi
 # The session activity timeline is a panel, so its stories are also taken
 # at the brief's `panel` size (760x640), which the other families are not;
 # so are the control center's, which fills whatever window holds it, and the
