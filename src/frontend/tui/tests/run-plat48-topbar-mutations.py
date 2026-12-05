@@ -130,6 +130,10 @@ ROUTE = "src/frontend/tui/app/tests/test_layout_command_routing.nim"
 ESCD = "src/frontend/tui/tests/test_esc_delay.nim"
 GPLAN = "src/frontend/gpui/tests/test_plat48_gpui_plan.nim"
 DESKTOP_GATE = "scripts/plat48-capture-electron.sh"
+GATE_WRITES = {DESKTOP_GATE: ["src/tests/visual/answers/plat48-menu.electron.json"]}
+  # The committed files a gate's capture rewrites. `run_gate` puts them back
+  # after every run: a grade compares, it never re-takes an answer (a grade
+  # left stepOver.before changed in the tree, 2026-12-05).
 
 SUBJECTS = [MENUVM, PRODMENU, OMNIVM, OMNISRC, ICONS, RASTER, LAYOUTMODEL,
             TABS, TOPBAR, SHELL, BINDING, PROFILE, RUNTIME, CTLICONS, TUIMAIN,
@@ -724,6 +728,8 @@ def artefacts_for(path: str) -> tuple:
 
 
 def run_gate(path: str, marker: str) -> RunResult:
+    kept = {rel: (ROOT / rel).read_bytes() for rel in GATE_WRITES.get(path, [])
+            if (ROOT / rel).exists()}
     try:
         proc = subprocess.run(["bash", path], cwd=ROOT, capture_output=True,
                               text=True, timeout=SUITE_TIMEOUT,
@@ -731,6 +737,9 @@ def run_gate(path: str, marker: str) -> RunResult:
                               env=suite_env())
     except subprocess.TimeoutExpired:
         return RunResult(rc=1, ran=False, hung=True)
+    finally:
+        for rel, data in kept.items():
+            (ROOT / rel).write_bytes(data)
     out = proc.stdout + proc.stderr
     res = RunResult(rc=proc.returncode, output=out)
     name = "gate:" + path
