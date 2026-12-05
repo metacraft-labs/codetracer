@@ -15,12 +15,16 @@
 ##     tracked like any other — and its outcome comes back as a DAP response
 ##     carrying the core's own `seq`: the body on success, `success: false`
 ##     and a message on a refusal or a timeout;
-##   * every event kind the store subscribes to (`EVENT_KIND_TO_DAP_MAPPING`)
-##     is forwarded as a DAP event under its DAP name, exactly what the
-##     engine sent.
+##   * an event is forwarded as a DAP event under its DAP name, exactly
+##     what the engine sent, if the core has declared that name
+##     (`subscribe`, Uniform-WASM-Core.md §11). Every event kind with a DAP
+##     name (`EVENT_KIND_TO_DAP_MAPPING`) used to be: the 9 MB flow window
+##     of the Pascal sudoku solver's `main` was stringified and copied into
+##     a core that draws no flow. An undeclared event is dropped before its
+##     text is built, and nothing is forwarded before the first declaration.
 ##
-## `newWasmPaneTransport(dap)` returns `{send(text), onMessage(cb)}`, the
-## shape `web_core_host.js`'s `startWebCore` takes.
+## `newWasmPaneTransport(dap)` returns `{send(text), onMessage(cb),
+## subscribe(names)}`, the shape `web_core_host.js`'s `startWebCore` takes.
 
 import std/[asyncjs, jsffi]
 
@@ -32,11 +36,21 @@ proc jsonParse(s: cstring): JsObject {.importjs: "JSON.parse(#)".}
 proc jsonStringify(o: JsObject): cstring {.importjs: "JSON.stringify(#)".}
 proc isUndef(o: JsObject): bool {.importjs: "(# == null)".}
 
+type DeclaredNames = ref object
+  ## The event names the core last declared, shared by every kind's handler.
+  names: JsObject
+
+proc newNameSet(): JsObject {.importjs: "new Set()".}
+proc nameSetOf(names: JsObject): JsObject {.importjs: "((n) => new Set(Array.isArray(n) ? n : []))(#)".}
+proc has(s: JsObject; name: cstring): bool {.importjs: "#.has(#)".}
+
 proc forwardKind(dap: DapApi; k: CtEventKind; eventName: cstring;
-                 deliver: proc(text: cstring)) =
+                 declared: DeclaredNames; deliver: proc(text: cstring)) =
   ## A proc per kind, so each handler closes over its own name: a closure
   ## made in a loop body shares that body's variables in Nim.
   dap.handlers[k].add(proc(kind: CtEventKind; raw: JsObject) =
+    if not declared.names.has(eventName):
+      return
     let ev = JsObject{}
     ev["type"] = cstring"event"
     ev["event"] = eventName
@@ -47,12 +61,14 @@ proc newWasmPaneTransport*(dap: DapApi): JsObject =
   var listeners: seq[proc(text: cstring)] = @[]
   let deliver = proc(text: cstring) =
     for l in listeners: l(text)
+  # The event names the core reads, as it last declared them; none before.
+  let declared = DeclaredNames(names: newNameSet())
 
   # The same subscription `dap_backend.newDapBackendService` makes for the
   # renderer's own store: every kind with a DAP name.
   for k in CtEventKind:
     if EVENT_KIND_TO_DAP_MAPPING[k].len > 0:
-      forwardKind(dap, k, EVENT_KIND_TO_DAP_MAPPING[k], deliver)
+      forwardKind(dap, k, EVENT_KIND_TO_DAP_MAPPING[k], declared, deliver)
 
   let transport = JsObject{}
   transport["send"] = proc(text: cstring) =
@@ -81,6 +97,8 @@ proc newWasmPaneTransport*(dap: DapApi): JsObject =
       deliver(jsonStringify(resp)), private = true)
   transport["onMessage"] = proc(cb: proc(text: cstring)) =
     listeners.add cb
+  transport["subscribe"] = proc(names: JsObject) =
+    declared.names = nameSetOf(names)
   transport
 
 proc installWasmPaneTransport*(dap: DapApi; session: JsObject) =

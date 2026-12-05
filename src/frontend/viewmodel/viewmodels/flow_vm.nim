@@ -230,6 +230,8 @@ type
       ## oldest one.
     awaitingDiff: seq[proc(applied: bool) {.closure.}]
       ## The same, for the `diff` query.
+    repliesOwed: int
+      ## Flow requests (call and diff) whose reply has not arrived.
     sentCallFlows: int
       ## How many call-flow requests `requestWindow` has sent. A request
       ## compares it with its own number when it is refused: one that a newer
@@ -1034,6 +1036,7 @@ proc requestWindow*(vm: FlowVM;
   }
   vm.loadingState.val = lsLoading
   inc vm.sentCallFlows
+  inc vm.repliesOwed
   let sentAs = vm.sentCallFlows
   # Consume the answer. Firing the request and dropping it is what made every
   # loop-iteration assertion at this layer vacuous; see the module header.
@@ -1044,6 +1047,7 @@ proc requestWindow*(vm: FlowVM;
     if not onDone.isNil: onDone(applied)
   onComplete(store.backend.send("ct/load-flow", args),
     proc(response: JsonNode) =
+      dec vmRef.repliesOwed
       # The window arrives on the queued `ct/updated-flow` event, and the reply
       # after it is an acknowledgement. On a synchronous transport the
       # event has already been applied here; a reply adopted on top of it
@@ -1087,6 +1091,7 @@ proc requestWindow*(vm: FlowVM;
       vmRef.loadingState.val = lsError
       done(false),
     proc(message: string) =
+      dec vmRef.repliesOwed
       if vmRef.sentCallFlows != sentAs:
         # As above: a newer request owns the panel.
         done(false)
@@ -1116,11 +1121,13 @@ proc requestDiffFlow*(vm: FlowVM;
   let settled = proc() = done(vmRef.diffLoadingState.val == lsIdle)
   vm.diffLoadingState.val = lsLoading
   inc vm.sentDiffFlows
+  inc vm.repliesOwed
   let sentAs = vm.sentDiffFlows
   onComplete(vm.store.backend.send("ct/load-flow", %*{
       "flowMode": FlowModeWireDiff,
       "location": {"path": "", "line": 0, "rrTicks": 0, "callstackDepth": 0}}),
     proc(response: JsonNode) =
+      dec vmRef.repliesOwed
       if vmRef.answeredDiffFlows != answeredBefore:
         settled()
         return
@@ -1139,9 +1146,21 @@ proc requestDiffFlow*(vm: FlowVM;
         vmRef.diffLoadingState.val = lsError
       done(false),
     proc(message: string) =
+      dec vmRef.repliesOwed
       if vmRef.sentDiffFlows == sentAs:
         vmRef.diffLoadingState.val = lsError
       done(false))
+
+proc flowEventsOwed*(vm: FlowVM): bool =
+  ## Whether a flow request this ViewModel sent may still be answered on a
+  ## `ct/updated-flow` event: its reply has not arrived, or the reply was the
+  ## acknowledgement and the event has not. A host that filters the events
+  ## it delivers keeps `ct/updated-flow` while this holds
+  ## (Uniform-WASM-Core.md §11.4): the event settles the oldest owed
+  ## request, so one dropped would settle the next window against the wrong
+  ## request.
+  not vm.isNil and
+    (vm.repliesOwed > 0 or vm.awaitingWindow.len > 0 or vm.awaitingDiff.len > 0)
 
 proc createFlowVM*(store: ReplayDataStore): FlowVM =
   ## Create a FlowVM inside a reactive root owned by `withViewModel`.
