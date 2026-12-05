@@ -1538,6 +1538,27 @@ test_lane_files() {
 		# the events. Needs `git` on PATH; writes only under one `mkdtemp`
 		# directory, which it removes.
 		echo src/frontend/tests/renderer_fs_watch_test.nim
+		# `agent_harbor_follower_test.nim` drives the main process's Agent
+		# Harbor follower (`index/agent_harbor_follower.nim`, manager decision
+		# D92) with two registered windows against a private, real `ah
+		# server` started from node (nim-agent-harbor's
+		# `testing/real_server_node`): the server it chooses, one connection
+		# for every window, each window's listing answered to it alone, a
+		# closed window dropped and the follower stopped with the last one, a
+		# refused key reported as the listing's error. Needs `ah` (or
+		# `AH_SERVER_BIN`) and `git` on PATH, and fails without a server
+		# binary; writes only under one `mkdtemp` directory and the server's
+		# own `/tmp/ahk*` directory, both removed.
+		echo src/frontend/tests/agent_harbor_follower_test.nim
+		# `agent_harbor_window_feed_test.nim` joins a window's feed
+		# (`viewmodel/host/agent_harbor_window_feed.nim`) to the main
+		# process's follower through a loopback in place of Electron's IPC,
+		# against a private, real `ah server`, with the session strip over
+		# the feed's source: the strip lists the server's sessions and a new
+		# one from its frame, a refused key is the strip's error with the
+		# words "Agent Harbor must be configured for this client", and with
+		# no server the feed says why. Needs what the suite above needs.
+		echo src/frontend/tests/agent_harbor_window_feed_test.nim
 		# `electron_vcs_refresh_async_test.nim` drives the same facade's
 		# `status` and `log` — the two reads the VCS pane's auto-refresh makes
 		# every 5 s and on focus — over real repositories (clean, modified,

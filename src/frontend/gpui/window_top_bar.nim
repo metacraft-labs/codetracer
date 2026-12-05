@@ -84,8 +84,13 @@ const
     ## Its middle term: 24% of the window (`24vw`).
   OmnibarFieldInsetPx* = 4
     ## The omnibox's input row inside its slot (`#debug` → `.command-input-row`).
-  OmnibarTabGapPx* = 3
-    ## Between the omnibox's slot and the session tabs.
+  OmnibarTabGapPx* = 4
+    ## Between the omnibox's slot and the session tabs (the desktop's 4 px,
+    ## measured at 1440 px on 2026-11-29).
+  ControlRowTrailPx* = 8
+    ## After the control row's last button (Stop): the desktop's
+    ## `margin-right: 0.5em` at its 16 px em. The omnibox follows it when the
+    ## controls are wider than its share (1440 px, measured 2026-11-29).
   MenuItemPx* = 26
     ## One menu or omnibar row.
   MenuPopoverMinPx* = 240
@@ -115,6 +120,9 @@ type
       ## PLAT-49 part B: a session tab's close control (several sessions).
     gtTabAdd = "tab-add"
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
+    gtAgentHarbor = "agent-harbor"
+      ## CTF-M3: the Agent Harbor item (`GAgentHarborItem`), after the strip's
+      ## "+": how many sessions are listed; a press opens the session list.
     gtWindowButton = "window-button"
       ## PLAT-69: a window button — minimize, maximize / restore, close —
       ## in a window whose title bar the application draws. `index` is the
@@ -140,6 +148,13 @@ type
     ## Which buttons a bar draws on each side, in order, left to right. Empty
     ## on both sides where the platform draws the window's frame.
 
+  GAgentHarborItem* = object
+    ## CTF-M3: the top bar's Agent Harbor item, as the host words it. Empty
+    ## `full` draws nothing (no server). `short` is drawn when `full` has no
+    ## room: the item is the way to the session list, so it gives up words
+    ## before it gives up its place.
+    full*, short*: string
+
   GTopSeg* = object
     part*: GTopPart
     rect*: PxRect
@@ -152,6 +167,9 @@ type
     separators*: seq[PxRect]
       ## The `.separate-bar` before each group of buttons: drawn, never hit.
     omnibarField*: bool
+    agentHarborText*: string
+      ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
+      ## short form), "" when it draws none.
 
   GPopover* = object
     ## One open menu level (or the omnibar's results), in window pixels.
@@ -177,6 +195,11 @@ const
   SessionTabAddPx* = 26
     ## The strip's "+", after its tabs (`.session-tab-add`, a small image
     ## button).
+  AgentHarborTabMaxPx* = 256
+    ## CTF-M3: the widest an Agent Harbor session's tab is drawn (16rem, the
+    ## bound CTF-P1b gave the initiative tabs), its title elided. Its title
+    ## is the session's prompt, and a tab as wide as a prompt left no room
+    ## for the Agent Harbor item, the way to the sessions still waiting.
 
   SessionTabPieGapPx* = 5
     ## The room between a session tab's progress pie and its label.
@@ -252,17 +275,20 @@ func barGroups(): seq[seq[BarItem]] =
   result.add @[(true, ord(gtbStop))]
 
 func groupsWidthPx(groups: seq[seq[BarItem]]): int =
+  ## The control row's width: its groups, each after a separator, and the
+  ## desktop's trailing gap after the last button (`ControlRowTrailPx`).
   for g in groups:
     if g.len > 0:
       result += SeparatorLeadPx + g.len * ControlPx +
                 (g.len - 1) * ControlGapPx + ControlGapPx
   if result > 0:
-    result -= ControlGapPx
+    result += ControlRowTrailPx - ControlGapPx
 
 proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                        tabs: seq[SessionTabView]; width: int;
                        canAddTab = false;
-                       windowButtons: GWindowButtons = (@[], @[])): GTopLayout =
+                       windowButtons: GWindowButtons = (@[], @[]);
+                       agentHarbor = GAgentHarborItem()): GTopLayout =
   ## Where each part goes in a `width`-pixel window — THE DESKTOP'S CAPTION
   ## BAR, measured on the Electron front-end (2026-10-17): the menu button,
   ## the button groups each after a separator, the omnibox centred between
@@ -294,10 +320,16 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
   let rowY = band.y + BarContentTopPx
   let omnibarOpen = not omnibar.isNil and omnibar.isOpen
   var tabW: seq[int] = @[]
-  if tabs.len >= 2:
+  var holdsAgentTab = false
+  for t in tabs:
+    if t.agentSession: holdsAgentTab = true
+  # CTF-M3: an opened Agent Harbor session's tab is drawn even alone, so its
+  # title and its close control are on screen (as in the terminal).
+  if tabs.len >= 2 or holdsAgentTab:
     for t in tabs:
-      tabW.add titlePx(sessionTabText(t)) + sessionTabPiePx(t) +
-               (if t.closable: SessionTabClosePx else: 0)
+      let w = titlePx(sessionTabText(t)) + sessionTabPiePx(t) +
+              (if t.closable: SessionTabClosePx else: 0)
+      tabW.add(if t.agentSession: min(w, AgentHarborTabMaxPx) else: w)
   var after = OmnibarTabGapPx
   for w in tabW: after += w + SessionTabGapPx
   if canAddTab: after += SessionTabAddPx
@@ -338,6 +370,18 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                                            h: ControlPx))
       x += ControlPx + ControlGapPx
   let controlsW = groupsWidthPx(kept)
+  # CTF-M3: the Agent Harbor item, after the controls kept their places and
+  # before the omnibox's field: its full text, else its short one, else none.
+  var itemW = 0
+  for text in [agentHarbor.full, agentHarbor.short]:
+    if text.len == 0: continue
+    let w = titlePx(text)
+    if controlsStart + controlsW + MenuPartGapPx + OmnibarIconPx + after +
+        SessionTabGapPx + w <= x1:
+      itemW = w
+      result.agentHarborText = text
+      break
+  if itemW > 0: after += SessionTabGapPx + itemW
   # The omnibox: its slot centred between two equal-share neighbours, never
   # over the controls, shrunk (to its icon at last) to leave the tabs room.
   let want = omnibarDesktopPx(width)
@@ -374,6 +418,14 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
     result.segs.add GTopSeg(part: gtTabAdd,
                             rect: PxRect(x: x, y: rowY,
                                          w: SessionTabAddPx, h: BarContentPx))
+    x += SessionTabAddPx + SessionTabGapPx
+  if itemW > 0:
+    if x + itemW <= x1:
+      result.segs.add GTopSeg(part: gtAgentHarbor,
+                              rect: PxRect(x: x, y: rowY, w: itemW,
+                                           h: BarContentPx))
+    else:
+      result.agentHarborText = ""
   result.segs.add rightSegs
 
 proc segOf*(lay: GTopLayout; part: GTopPart; index = 0): GTopSeg =
@@ -383,6 +435,12 @@ proc segOf*(lay: GTopLayout; part: GTopPart; index = 0): GTopSeg =
                            s.index == index):
       return s
   GTopSeg(part: part, rect: PxRect(), index: -1)
+
+proc agentHarborMenuAnchor*(lay: GTopLayout): tuple[x, y: int] =
+  ## CTF-M3: where the session list opens, its top-left corner under the
+  ## item's left edge (the program menu's popovers drop the same way).
+  let s = lay.segOf(gtAgentHarbor)
+  (s.rect.x, s.rect.y + s.rect.h)
 
 proc topBarHitAt*(lay: GTopLayout; x, y: int): GTopSeg =
   ## The part under a pixel; `index = -1` and an empty rect for none.

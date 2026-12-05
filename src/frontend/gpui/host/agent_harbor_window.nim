@@ -1,0 +1,161 @@
+## gpui/host/agent_harbor_window.nim -- the GPUI window's Agent Harbor
+## sessions (CTF-M3; manager decisions D88, one strip, and D91, the editor's
+## tab while Agent Harbor tabs are open; operator decision 2026-11-26, only
+## sessions the operator opens get a tab).
+##
+## What the window asks of CodeTracer's Agent Harbor host
+## (`headless_app/agent_harbor_host`), kept apart from the window's renderer
+## so it can be driven without one: what the caption bar's item says
+## (`topBarItem`), the session list the item opens (`sessionsMenu`), what
+## choosing a session does (`openSession`: its tab is added to the welcome
+## tabs and shown), what pressing a strip tab does (`activateStripTab`: the
+## editor's tab shows the editor again and keeps the session tabs), what
+## closing a session's tab does (`closeSessionTab`: the session goes back to
+## the list; nothing is stopped), what the shown tab draws (`shownView`), and
+## the turn of the window's loop (`tick`). The window (`main.nim`) draws what
+## these answer and routes its presses to them.
+##
+## The shown session's activity takes the keys and the wheel by the
+## terminal's rule (`headless_app/agent_harbor_activity_input`): while its
+## tab is shown, a key resolves in the `sessionActivity` scope
+## (`activityScopePath`), the activity's own table first and the window's
+## after it, and an operation of the timeline runs on it (`runActivityKey`);
+## the wheel over the tab scrolls it (`wheelActivity`); a press on one of
+## its elements is resolved in the same scope, a user's row first, and runs
+## on the element's target (`pressActivity`).
+##
+## The item is worded for a window: `2 Agent Harbor sessions`, short
+## `2 AH`; `Agent Harbor unavailable`, short `AH off`, when the server
+## refused or could not be read; nothing while no session waits in the list.
+
+import ../../headless_app/[agent_harbor_activity_input, agent_harbor_host,
+                           pane_clicks, welcome_tabs]
+import ../../viewmodel/keymap/editing_keymap
+import ../../viewmodel/input/element_press
+import ../agent_harbor/[ah_agent_session_tab, ah_session_activity]
+import ../window_top_bar
+import nim_agents_isonim_viewmodels
+
+export agent_harbor_host
+
+type
+  AgentHarborWindow* = ref object
+    source*: AgentHarborSource
+      ## Nil when CodeTracer found no Agent Harbor server.
+
+proc newAgentHarborWindow*(source: AgentHarborSource): AgentHarborWindow =
+  AgentHarborWindow(source: source)
+
+proc topBarItem*(w: AgentHarborWindow): GAgentHarborItem =
+  ## The caption bar's item: empty (nothing drawn) with no server and while
+  ## no listed session waits without a tab. The words are every
+  ## front-end's (`headless_app/agent_harbor_words`).
+  if w.isNil or w.source.isNil or w.source.isClosed: return
+  let words = agentHarborItemWords(w.source.listedCount, w.source.unavailable)
+  GAgentHarborItem(full: words.full, short: words.short)
+
+proc sessionsMenu*(w: AgentHarborWindow): ContextMenuModel =
+  ## The session list the item opens (empty with no server).
+  if w.isNil or w.source.isNil:
+    return ContextMenuModel(kind: cmkAgentHarborSessions)
+  w.source.sessionsMenu()
+
+proc openSession*(w: AgentHarborWindow; tabs: var WelcomeTabs;
+                  id: string): string =
+  ## Opens listed session `id` as a tab and shows it; "" when it did, else
+  ## why not.
+  if w.isNil or w.source.isNil: return "no Agent Harbor server"
+  discard w.source.strip.openSession(id)
+  for tab in w.source.strip.tabs:
+    if tab.id == id:
+      discard tabs.openAgentSessionTab(id, tab.title, tab.tooltip)
+      return ""
+  "the Agent Harbor session " & id & " is not listed"
+
+proc closeSessionTab*(w: AgentHarborWindow; tabs: var WelcomeTabs;
+                      index: int): bool =
+  ## Closes the Agent Harbor tab at welcome-tab `index`; its session goes
+  ## back to the list and keeps running. False when that is not one.
+  if index < 0 or index >= tabs.tabs.len or
+      tabs.tabs[index].kind != wtkAgentSession:
+    return false
+  let id = tabs.tabs[index].agentSessionId
+  if not w.isNil and not w.source.isNil:
+    discard w.source.strip.close(id)
+  tabs.closeWelcomeTab(index)
+  true
+
+proc activateStripTab*(w: AgentHarborWindow; tabs: var WelcomeTabs;
+                       at: StripTabRef) =
+  ## A press on a strip tab that is the editor's own tab (D91: shows the
+  ## editor and keeps the session tabs) or a welcome-kind tab (shows it).
+  ## A replay slot's tab is the window's own business.
+  if at.isEditor:
+    tabs.active = -1
+  elif at.isWelcome and at.welcomeIndex >= 0 and
+      at.welcomeIndex < tabs.tabs.len:
+    tabs.active = at.welcomeIndex
+
+proc shownView*(w: AgentHarborWindow; tabs: WelcomeTabs): AgentSessionView =
+  ## What the window's body shows for the shown tab: the Agent Harbor
+  ## session's view while one is shown, else nothing (`shown` false).
+  if w.isNil or w.source.isNil or not tabs.welcomeShown or
+      tabs.shownTab.kind != wtkAgentSession:
+    return
+  w.source.viewOf(tabs.shownTab.agentSessionId)
+
+proc shownTimeline*(w: AgentHarborWindow; tabs: WelcomeTabs): SessionTimelineVM =
+  ## The shown Agent Harbor session's activity (its timeline), nil while no
+  ## session's tab is shown or before its first tick.
+  if w.isNil or w.source.isNil or not tabs.welcomeShown or
+      tabs.shownTab.kind != wtkAgentSession:
+    return nil
+  w.source.timelineOf(tabs.shownTab.agentSessionId)
+
+proc activityScopePath*(w: AgentHarborWindow; tabs: WelcomeTabs): ScopePath =
+  ## Where the window's keys resolve while an Agent Harbor session's tab is
+  ## shown (its activity's scope); empty while none is.
+  if w.shownView(tabs).shown: activityScopePath() else: @[]
+
+proc runActivityKey*(w: AgentHarborWindow; tabs: WelcomeTabs;
+                     res: EditingResolution): bool =
+  ## Runs a key's resolution on the shown session's activity when it is one
+  ## of the timeline's operations; false otherwise, and the window runs it.
+  w.shownTimeline(tabs).runActivityKey(res)
+
+proc wheelActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
+                    bodyWidthPx, bodyHeightPx, lines: int): bool =
+  ## The wheel over the shown session's tab, `bodyWidthPx` x `bodyHeightPx`
+  ## (the window's body, as the tab is drawn in it), `lines` lines (negative:
+  ## up): the activity scrolls. False while no session's activity is shown.
+  let timeline = w.shownTimeline(tabs)
+  if timeline.isNil or lines == 0: return false
+  let size = w.shownView(tabs).activitySizeOf(bodyWidthPx, bodyHeightPx)
+  if size.widthPx <= 0: return false
+  timeline.scrollSessionActivity(size.widthPx, size.heightPx, lines)
+  true
+
+proc pressActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
+                    resolve: PressResolver; operation, target: string;
+                    copy: proc(text: string) = nil): string =
+  ## A press on an element of the shown session's activity that carries
+  ## `operation` on `target`: resolved in the activity's scope through
+  ## `resolve` (the window's pointer rows: a user's row first, else the
+  ## operation the element carries) and run on the timeline; a Copy goes to
+  ## `copy`. The operation run, "" when none was.
+  w.shownTimeline(tabs).pressActivityElement(resolve, operation, target, copy)
+
+proc tick*(w: AgentHarborWindow; tabs: var WelcomeTabs): bool =
+  ## One turn of the window's loop: delivers what the live source read and
+  ## keeps the Agent Harbor tabs in step with the strip (a session removed
+  ## on the server, or retitled). True when the window must redraw.
+  if w.isNil or w.source.isNil: return false
+  result = w.source.tick()
+  let before = tabs
+  tabs.syncAgentSessionTabs(w.source.tabInfos)
+  if tabs != before: result = true
+
+proc close*(w: AgentHarborWindow) =
+  ## Stops the live source.
+  if not w.isNil and not w.source.isNil:
+    w.source.close()

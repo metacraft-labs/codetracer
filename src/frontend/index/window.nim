@@ -1,7 +1,7 @@
 import
   std / [ async, jsffi, json, strutils, strformat, os, tables ],
   electron_vars, server_config, base_handlers, config, lsp_bridge,
-  visual_replay_player, window_routing,
+  visual_replay_player, window_routing, agent_harbor_follower,
   ../lib/[ jslib, electron_lib ],
   ../[ types, config as frontend_config ],
   ../../common/[ paths, ct_logging, window_policy, config_file_write ]
@@ -436,6 +436,9 @@ proc registerDesktopWindow*(win: JsObject): AppWindow =
     let w = registerAppWindow(win.id.to(int), contents.id.to(int), win, send)
     win.on(cstring"closed", proc() =
       infoPrint "index: window ", $w.id, " closed"
+      # The window no longer follows Agent Harbor; the app's follower stops
+      # with the last one (D92, `index/agent_harbor_follower`).
+      agentHarborWindowClosed(w.id)
       for replay in closeAppWindow(w):
         infoPrint "index: no window shows replay ", $replay, " any more: stopping it"
         if not replayOrphaned.isNil:

@@ -21,7 +21,10 @@ import ../app/edit_arm   # `GpuiDelivery`
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 96
+const ExpectedAssertions = 99
+# 98 -> 99: the popover walk checks that it reached Theme before entering it.
+# 96 -> 98 (CTF-M3): the omnibox and the session line at 1440 px, where the
+# controls are wider than the omnibox's share.
 # 77 -> 96 (the Electron-parity caption bar): the bar's five tool buttons are
 # segments too, so the three per-segment loops run 15 more times; +2 for the
 # tool and separator counts, +1 for the area's top, +1 for the header join.
@@ -114,6 +117,26 @@ suite "PLAT-48 GPUI: the top bar's geometry":
     for s in one.segs:
       ck s.part != gtTab
 
+  test "at 1440 px the omnibox and the session line sit where the desktop puts them":
+    # Measured on the desktop and in the window (2026-11-29, bare-002): at
+    # 1440 px the controls are wider than the omnibox's equal share, so the
+    # omnibox follows them. The desktop keeps a 0.5em (8 px) gap after the
+    # last control (Stop), then the bar's 8 px gap, and 4 px between the
+    # omnibox's slot and the first session tab; the window ended the
+    # control row at Stop's edge and left 3 px, 8-9 px left of the desktop.
+    let two = @[SessionTabView(title: "alpha", active: true, closable: true),
+                SessionTabView(title: "beta", closable: true)]
+    let lay = gpuiTopBarLayout(menu(), newOmnibarVM(), two, 1440)
+    var lastControlEnd = 0
+    for s in lay.segs:
+      if s.part in {gtControl, gtTool}:
+        lastControlEnd = max(lastControlEnd, s.rect.x + s.rect.w)
+    let omni = lay.segOf(gtOmnibar).rect
+    let slotX = omni.x - (if lay.omnibarField: OmnibarFieldInsetPx else: 0)
+    let slotEnd = omni.x + omni.w
+    ck slotX == lastControlEnd + 8 + 8
+    ck lay.segOf(gtTab, 0).rect.x == slotEnd + 4
+
 suite "PLAT-48 GPUI: the menu's popovers":
 
   test "the first level drops below the button; a folder opens to its right":
@@ -127,8 +150,18 @@ suite "PLAT-48 GPUI: the menu's popovers":
     ck pops[0].rect.x == lay.segOf(gtMenuButton).rect.x
     ck pops[0].rect.y == lay.band.y + lay.band.h
     ck pops[1].rect.x == pops[0].rect.x + pops[0].rect.w
-    # Walk to the Theme folder and enter it.
+    # Walk to the Theme folder and enter it. Find it by its label: Theme is
+    # no longer View's last item (badc0e929 regrouped View, so Shell, Word
+    # Wrap and Start Agent Worktree Session follow it), and the popover
+    # geometry does not depend on where in View it sits. Upward from the
+    # wrap to the last item, bounded by the folder's length so a highlight
+    # that never reaches Theme fails here rather than looping.
+    let visible = vm.root.children[3].visibleChildren()
     vm.moveHighlight(-1)
+    for _ in 0 ..< visible.len:
+      if vm.highlightedItem().label == "Theme": break
+      vm.moveHighlight(-1)
+    ck vm.highlightedItem().label == "Theme"
     ck vm.enterFolder()
     pops = gpuiMenuPopovers(vm, lay, 1920, 1080)
     ck pops.len == 3

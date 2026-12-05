@@ -114,7 +114,12 @@ import ../replay_ops
 # source files`) for CTF-P1d step 8's sessions bar frame
 # (`agent_harbor/ah_sessions_bar_frame.nim`), 1 x 9 assertions in the
 # registry scan.
-const ExpectedAssertions = 1074
+# RE-COUNTED 2026-12-01: 1056 → 1074, by the same route -- CTF-M3 slice 3b's
+# GPUI window added two non-test files (`agent_harbor/ah_agent_session_tab.nim`,
+# `host/agent_harbor_window.nim`), 2 x 9 assertions in the registry scan.
+# RE-COUNTED 2026-12-04, at the merge of agents ef03225213: 1074 (agents,
+# above and below) + 18 (CTF-M3 slice 3b's two files) = 1092.
+const ExpectedAssertions = 1092
   ## 2026-12-03 (the merge of the sessions bar frame and the Agent Harbor
   ## views' tooltips): 1065 -> 1074. Each side added one scanned source file
   ## (`agent_harbor/ah_sessions_bar_frame.nim`, `agent_harbor/ah_hover_label.nim`);

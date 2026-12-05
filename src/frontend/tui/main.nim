@@ -110,6 +110,7 @@ import ./host/build_output_source   # PLAT-56
 import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
 import ./host/plugin_service
+import ./host/agent_harbor_source   # CTF-M3: the Agent Harbor fleet
 import ../viewmodel/plugin_host/supervisor as plugin_supervisor
 import ../../common/value_presentation/presenter as value_presenter
 from ../viewmodel/host/native_requests_host import wireRequests   # PLAT-58
@@ -862,6 +863,11 @@ proc interactive(command: TuiCommand): int =
     let listing = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: listing.files, truncated: listing.truncated))
   wireTopBar(rt)
+  # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
+  # when a server is found (nothing of it is drawn otherwise).
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+  defer: agentHarbor.close()
+  rt.wireAgentHarbor(agentHarbor)
   let keybindings = wireKeybindings(rt)
   # PLAT-29: the Edit pane's parse runs on this worker, never on the render
   # path; stopped when the loop that owns it returns.
@@ -1865,6 +1871,8 @@ proc interactive(command: TuiCommand): int =
       # Extensibility-Model.md §11: the plugin processes — what they pushed,
       # their liveness, their deadlines and breakers. Never blocks.
       var pluginsChanged = plugins.pump()
+      # CTF-M3: what the Agent Harbor source read, the item, the tabs.
+      let harborChanged = rt.tickAgentHarbor(agentHarbor)
       # EVERY ACTION A PLUGIN RELAYED, run on the terminal's own route
       # (`plugin_service.pluginMoveOf`): a step as its command line, a jump
       # as the pane's own jump, a watch as `:watch` — so the loop pumps a move
@@ -1909,7 +1917,7 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged:
+         definitionsChanged or pluginsChanged or harborChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -2275,6 +2283,11 @@ proc editInteractive(command: TuiCommand): int =
     let fresh = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: fresh.files, truncated: fresh.truncated))
   wireTopBar(rt)
+  # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
+  # when a server is found (nothing of it is drawn otherwise).
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+  defer: agentHarbor.close()
+  rt.wireAgentHarbor(agentHarbor)
   let keybindings = wireKeybindings(rt)
   # THE LAYOUT IS THE USER'S IN EDIT MODE TOO — AND IT IS NOT REMEMBERED.
   #
@@ -2425,9 +2438,12 @@ proc editInteractive(command: TuiCommand): int =
                          rt.tickPendingPrefix(nowMs())
       let barsChanged = rt.tickScrollbars(nowMs()).repaint
       let keysChanged = rt.pollKeybindings(keybindings)
+      # CTF-M3: what the Agent Harbor source read, the item, the tabs.
+      let harborChanged = rt.tickAgentHarbor(agentHarbor)
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or keysChanged or barsChanged or testsChanged or
-         problemsChanged or searched or verified or constraintsChanged:
+         problemsChanged or searched or verified or constraintsChanged or
+         harborChanged:
         paint(driver, rt)
     of dekResize:
       size = ev.size

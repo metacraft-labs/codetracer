@@ -19,3 +19,4 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X5
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT14
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT4
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	F1
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	M2

@@ -89,6 +89,10 @@ type
       ## Draw a close control: the desktop's `.session-tab-close`, present
       ## only while there are several tabs (`multiSession`).
     agent*: SessionTabAgent
+    agentSession*: bool
+      ## CTF-M3: an opened Agent Harbor session's tab (`welcome_tabs`
+      ## `wtkAgentSession`), not a replay. Always closable: closing it only
+      ## sends the session back to the session list.
     subTabs*: seq[SessionSubTabView]
       ## Same-workspace trace sub-tabs (`1`, `2`, …) attached to this workspace
       ## tab. Empty when the workspace has only a single trace.

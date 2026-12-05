@@ -236,7 +236,9 @@ suite "PLAT-69: the top bar's layout with window buttons":
     ck o.x != right.segOf(gtOmnibar).rect.x
     ck o.x != left.segOf(gtOmnibar).rect.x
     ck left.segOf(gtOmnibar).rect.x != both.segOf(gtOmnibar).rect.x
-    # At 1440 the controls would overlap a centred slot: it clears them.
+    # At 1440 the controls would overlap a centred slot: it clears them, past
+    # the control row's trailing gap (the desktop's 0.5em after Stop,
+    # `ControlRowTrailPx`; measured 2026-11-29).
     for lay in [gpuiTopBarLayout(nil, nil, tabs, W),
                 gpuiTopBarLayout(nil, nil, tabs, W,
                                  windowButtons = (@[gwbClose], @[gwbMinimize]))]:
@@ -246,7 +248,7 @@ suite "PLAT-69: the top bar's layout with window buttons":
           controlsEnd = max(controlsEnd, s.rect.x + s.rect.w)
       ck controlsEnd > 0
       ck lay.segOf(gtOmnibar).rect.x - OmnibarFieldInsetPx ==
-         controlsEnd + MenuPartGapPx
+         controlsEnd + ControlRowTrailPx + MenuPartGapPx
 
   test "a narrow window keeps its window buttons":
     let lay = gpuiTopBarLayout(nil, nil, tabs, 360, canAddTab = true,

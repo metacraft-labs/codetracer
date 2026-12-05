@@ -82,6 +82,7 @@ import ./context_menu
 import ./scratchpad_pane
 import ./terminal_output_pane
 import ./welcome_view
+import ./agent_session_view
 import ./tooltip   # PLAT-70 Part B: a truncated cell's tooltip
 
 export header, status_bar, profile, project, source_pane, styled_row
@@ -339,6 +340,12 @@ type
     welcome*: WelcomeView
       ## PLAT-51 deliverable 8: a new tab's Welcome Screen, painted over the
       ## whole body in place of the panes when `shown`.
+    agentSession*: AgentSessionView
+      ## CTF-M3: an Agent Harbor session's tab, painted over the whole body
+      ## in place of the panes when `shown`, as a Welcome Screen is.
+    agentActivity*: proc(width, height: int): StyledGrid {.closure.}
+      ## CTF-M3: the shown session's activity, drawn below its facts (nil:
+      ## none).
     tabPlaceholder*: tuple[found: bool; stackPath: string; index: int;
                            cells: int]
       ## PLAT-51: during a drag, GoldenLayout's tab-drop placeholder
@@ -462,6 +469,11 @@ const
     ## half of itself. 72x18 is 72 columns of picture over 36 source-pixel rows
     ## at tier 1, which is enough for a magnifier at two cells per pixel to show
     ## a 36x16-pixel neighbourhood.
+
+func bodyTaken*(model: ShellModel): bool =
+  ## The whole body is a tab's own screen, not the panes: a new tab's
+  ## Welcome Screen, or an Agent Harbor session's tab (CTF-M3).
+  model.welcome.shown or model.agentSession.shown
 
 proc paneTitle*(kind: PaneKind; fallback: string): string =
   ## What a pane calls itself. The `LayoutNode`'s own title wins — it is what a
@@ -1455,6 +1467,8 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # the panes belong to a session, and this tab has none yet.
   if model.welcome.shown:
     result.welcomeLayout = paintWelcome(g, model.welcome, body)
+  elif model.agentSession.shown:
+    paintAgentSessionView(g, model.agentSession, body, model.agentActivity)
 
   # THE TRACEPOINT DIALOG IS AN OVERLAY, painted AFTER every pane and over
   # whichever ones it covers. It is deliberately not one of `projectLayout`'s
@@ -1483,12 +1497,12 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # than a share of it. `decorations` is empty when nothing is docked and no
   # gesture is in flight, so this call paints nothing on a screen CTUI-3 would
   # have painted and the goldens do not move.
-  if not model.welcome.shown:
+  if not model.bodyTaken:
     paintDecorations(g, decorations)
   # PLAT-49 part B: A DOCKED PANE SHOWN OPEN, in the band the tree gave up
   # (`geometry.openDock`) — a pane of the tiled screen, painted as a placed
   # pane is, with its one-tab strip.
-  if not geometry.openDock.isEmptyArea and not model.welcome.shown:
+  if not geometry.openDock.isEmptyArea and not model.bodyTaken:
     if geometry.openDockContributed.len > 0:
       # An extension's docked pane shown open, from its plugin's pushed tree.
       paintContributedPane(g, ContributedRegion(
@@ -1504,10 +1518,10 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # revealed dock as the docked pane itself, over the body. (The bottom
   # strip is on the status row since PLAT-49 part B and is painted with it,
   # below.)
-  if not model.welcome.shown:
+  if not model.bodyTaken:
     paintDockStrips(g, geometry)
   if geometry.revealing and not geometry.reveal.isEmptyArea and
-     not model.welcome.shown:
+     not model.bodyTaken:
     paintRevealedPane(g, geometry, model)
 
   # PLAT-48: the menu's dropdowns and the omnibar's results are over

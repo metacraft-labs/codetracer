@@ -35,6 +35,8 @@ when defined(js):
   from ../platform_host import ctPlatform, can, capMultiWindow
   import ../viewmodel/input/dom_pointer
   from ../viewmodel/keymap/scope_path import TopBarScope
+  when not defined(ctWeb):
+    import ./agent_harbor_sessions
 
   proc requestSessionTabsRender*(data: Data)
 
@@ -47,6 +49,12 @@ when defined(js):
   proc setClass(el: isonim_dom.Element; className: cstring; on: bool) {.
     importcpp: "#.classList.toggle(#, #)".}
   proc clientWidth(el: isonim_dom.Element): int {.importcpp: "#.clientWidth".}
+  type DomRect = object
+    left, bottom: int
+  proc itemRect(selector: cstring): DomRect {.importjs:
+    "((s) => { const e = document.querySelector(s); if (!e) return {left: 0, bottom: 0}; " &
+    "const r = e.getBoundingClientRect(); return {left: Math.round(r.left), bottom: Math.round(r.bottom)}; })(#)".}
+    ## Where the menu the Agent Harbor item opens goes: under the item.
   proc appendToDocumentBody(node: isonim_dom.Element) {.importjs: "document.body.appendChild(#)".}
   proc insertBeforeNode(parent, node, reference: isonim_dom.Element) {.importjs: "#.insertBefore(#, #)".}
   proc parentElement(node: isonim_dom.Element): isonim_dom.Element {.importjs: "#.parentNode".}
@@ -413,12 +421,27 @@ when defined(js):
     if isonim_dom.isNodeNil(isonim_dom.Node(container)):
       return
 
+    # The strip's records: the recordings' workspace tabs (each with its
+    # trace sub-tabs) and, on the desktop, then the opened Agent Harbor
+    # sessions' (D88), whose feed the main process serves (D92,
+    # `ui/agent_harbor_sessions`).
     let model = buildWorkspaceTabModel(data)
-    let records = model.records
-    let activeTabIndex = model.activeTabIndex
     let stripWidth = measuredTabBarWidth(container, data)
+    when defined(ctWeb):
+      let records = model.records
+      let active = model.activeTabIndex
+    else:
+      startAgentHarborSessions(proc() = requestSessionTabsRender(data))
+      let replays = model.records
+      let strip = agentHarborStrip()
+      let records = stripRecords(replays, strip)
+      let replayCount = replays.len
+      let active = activeStripIndex(model.activeTabIndex, replayCount, strip,
+                                    shownAgentSession())
     let visibleCount = visibleTabCapacity(stripWidth, records.len)
     let subTabMode = resolveSubTabDisplayMode(records, stripWidth)
+    when not defined(ctWeb):
+      let item = itemRecord(strip, roomy = visibleCount >= records.len)
     # The strip as drawn: its tabs, sub-tabs, display mode, the active one
     # and how many fit.
     #
@@ -427,8 +450,9 @@ when defined(js):
     # after such a redraw went down on one node and up on another, so the
     # browser sent no click and the press did nothing: on a busy window the
     # first click on "+" often opened no tab. The strip is only drawn again
-    # when what it shows has changed.
-    var signature = $activeTabIndex & "/" & $visibleCount & "/" & $subTabMode
+    # when what it shows has changed (on the desktop, the Agent Harbor item's
+    # words too).
+    var signature = $active & "/" & $visibleCount & "/" & $subTabMode
     for record in records:
       signature.add "/" & record.label
       if record.subTabs.len > 0:
@@ -438,6 +462,8 @@ when defined(js):
                         (if sub.active: "1" else: "0") & ":" & sub.label & ":" &
                         sub.tooltip & ","
         signature.add "]"
+    when not defined(ctWeb):
+      signature.add "/" & item.text & "/" & item.tooltip
     if container == lastDrawnBar and signature == lastDrawnSignature and
         not isonim_dom.isNodeNil(isonim_dom.Node(container).firstChild):
       return
@@ -446,14 +472,53 @@ when defined(js):
 
     let r = WebRenderer()
     let overflowWasOpen = container.hasClass(cstring"overflow-open")
-    renderSessionTabsInto(
-      r,
-      container,
-      records,
-      activeTabIndex,
-      visibleCount,
-      sessionTabCallbacks(data, records),
-      subTabMode)
+    when defined(ctWeb):
+      renderSessionTabsInto(
+        r,
+        container,
+        records,
+        active,
+        visibleCount,
+        sessionTabCallbacks(data, records),
+        subTabMode)
+    else:
+      # The recordings' tabs keep their own handlers (a tab's index among
+      # `replays` is the one `sessionTabCallbacks` maps to its session);
+      # the Agent Harbor tabs after them get the session's.
+      var callbacks = sessionTabCallbacks(data, replays)
+      let base = callbacks
+      callbacks.onSelect = proc(index: int) =
+        let target = targetOf(index, replayCount, agentHarborStrip())
+        case target.kind
+        of stReplay:
+          showRecordings()
+          base.onSelect(target.replay)
+        of stAgentSession: showAgentSession(target.sessionId)
+        of stNone: discard
+      callbacks.onClose = proc(index: int) =
+        let target = targetOf(index, replayCount, agentHarborStrip())
+        case target.kind
+        of stReplay: base.onClose(target.replay)
+        of stAgentSession: closeAgentSessionTab(target.sessionId)
+        of stNone: discard
+      callbacks.onSelectSubTab = proc(tabIndex: int; subTab: SessionSubTabRecord) =
+        # A ready trace replaces the shown Agent Harbor session, as its
+        # tab's own press does; a loading one only says so.
+        if subTab.state == sstReady:
+          showRecordings()
+        base.onSelectSubTab(tabIndex, subTab)
+      callbacks.onAgentHarbor = proc() =
+        let rect = itemRect(cstring("." & SessionTabAgentHarborClass))
+        openAgentHarborSessionList(rect.left, rect.bottom)
+      renderSessionTabsInto(
+        r,
+        container,
+        records,
+        active,
+        visibleCount,
+        callbacks,
+        subTabMode,
+        agentHarbor = item)
     if overflowWasOpen:
       container.addClass(cstring"overflow-open")
     if ctPlatform().can(capMultiWindow):

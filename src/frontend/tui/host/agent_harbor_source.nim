@@ -1,0 +1,96 @@
+## tui/host/agent_harbor_source.nim -- the terminal's Agent Harbor fleet.
+##
+## The host half shared by every native front-end is
+## `headless_app/agent_harbor_host` (the server, its live source, the session
+## strip, the session list, what a session's tab shows). This module is the
+## terminal's: how its top bar's item is worded (`itemLabel`,
+## `itemShortLabel`), the hooks it installs on the app (`wireAgentHarbor`),
+## among them how an opened session's activity is drawn (the session's
+## timeline, `timelineOf`, through the terminal's activity renderer
+## `ah_tui_session_activity`), and the turn of its loop (`tickAgentHarbor`).
+
+import std/tables
+
+import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
+import ../app/[agent_harbor_hooks, runtime, tui_app]
+import ../app/views/[agent_session_view, styled_row]
+import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity]
+import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette]
+import isonim/core/signals
+import nim_agents_isonim_viewmodels
+
+export agent_harbor_host
+
+proc itemWords(source: AgentHarborSource): tuple[full, short: string] =
+  if source.isClosed: return ("", "")
+  terminalItemWords(source.listedCount, source.unavailable)
+
+proc itemLabel*(source: AgentHarborSource): string =
+  ## What the top bar's Agent Harbor item says: `[N Agent Harbor sessions]`
+  ## while sessions wait in the list, `[Agent Harbor unavailable]` when the
+  ## server refused or could not be read, "" otherwise (nothing is drawn).
+  ## The words are every front-end's (`headless_app/agent_harbor_words`).
+  source.itemWords.full
+
+proc itemShortLabel*(source: AgentHarborSource): string =
+  ## The item's short form, for a top bar with no room for `itemLabel`:
+  ## `[N AH]`, `[AH off]` when the server refused, "" otherwise.
+  source.itemWords.short
+
+proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
+  ## Installs the source's hooks on the app (the session list menu, opening
+  ## and closing a session's tab, what a tab shows). With no source the
+  ## hooks stay nil and the terminal draws nothing of Agent Harbor.
+  if source.isNil: return
+  let rtRef = rt
+  var drawnSizes = newTable[string, tuple[width, height: int]]()
+    ## The size each session's activity was last drawn at, for the wheel.
+  rt.app.agentHarbor = AgentHarborHooks(
+    menu: proc(): ContextMenuModel = source.sessionsMenu(),
+    open: proc(id: string): string =
+      if source.isClosed: return "the Agent Harbor source is closed"
+      discard source.strip.openSession(id)
+      for tab in source.strip.tabs:
+        if tab.id == id:
+          var outcome = RuntimeOutcome()
+          rtRef.openAgentSessionTab(id, tab.title, tab.tooltip, outcome)
+          return ""
+      "the Agent Harbor session " & id & " is not listed",
+    close: proc(id: string): bool =
+      not source.isClosed and source.strip.close(id),
+    view: proc(id: string): AgentSessionView = source.viewOf(id),
+    activity: proc(id: string; width, height: int): StyledGrid =
+      # The session's timeline, drawn by the terminal's activity renderer in
+      # the app's colour mode; an empty grid until its first tick made it.
+      let timeline = source.timelineOf(id)
+      if timeline.isNil or width <= 0 or height <= 0:
+        return newStyledGrid(0, 0)
+      drawnSizes[id] = (width, height)
+      var canvas = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
+      canvas.drawSessionActivity(timeline, 0, 0, width, height)
+      canvas.grid,
+    activityOperation: proc(id, operation: string): bool =
+      let timeline = source.timelineOf(id)
+      not timeline.isNil and timeline.runActivityOperation(operation),
+    activityScroll: proc(id: string; delta: int) =
+      # At the size the activity was last drawn, as the reader sees it.
+      let timeline = source.timelineOf(id)
+      let size = drawnSizes.getOrDefault(id)
+      if timeline.isNil or size.width <= 0 or size.height <= 0: return
+      timeline.scrollActivity(size.width, size.height, delta))
+
+proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
+  ## One turn of the terminal's loop: delivers what the live source read,
+  ## publishes the top bar's item, and keeps the Agent Harbor tabs in step
+  ## with the strip. True when the screen changed.
+  if source.isNil: return false
+  result = source.tick()
+  let item = source.itemLabel
+  let short = source.itemShortLabel
+  if item != rt.app.agentHarborItem or short != rt.app.agentHarborItemShort:
+    rt.app.agentHarborItem = item
+    rt.app.agentHarborItemShort = short
+    result = true
+  var outcome = RuntimeOutcome()
+  rt.syncAgentSessionTabs(source.tabInfos, outcome)
+  if outcome.repaint: result = true

@@ -156,7 +156,9 @@ proc electronIpcSend(channel: cstring; payload: JsObject)
 proc electronIpcListen(channel: cstring; handler: proc(payload: JsObject))
   {.importjs: "require('electron').ipcRenderer.on(#, function (event, payload) { (#)(payload); })".}
 
-proc mainProcessIpc(): RendererIpc =
+proc mainProcessIpc*(): RendererIpc =
+  ## The IPC to the main process: `rendererIpc`, Electron's `ipcRenderer`
+  ## unless a suite installed its own.
   if rendererIpc.isNil:
     rendererIpc = RendererIpc(
       send: proc(channel: cstring; payload: JsObject) =
