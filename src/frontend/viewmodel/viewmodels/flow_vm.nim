@@ -660,18 +660,16 @@ proc flowLayoutLoopOf(node, passes: JsonNode): FlowLayoutLoop =
     result.iterationSteps.add entries
 
 proc flowEventsOf(node: JsonNode): seq[FlowLayoutEvent] =
+  ## A step's events as the engine recorded them: the text is the program's
+  ## own output, line breaks and all, and a blank write is kept. A chip that
+  ## draws an event on one line presents it there (`sanitizeInlineFlowText`,
+  ## and no chip for a blank write): `flowStepEventsOf` for the terminal and
+  ## GPUI, `ui/flow.flowEventValue` for the desktop.
   if node.isNil or node.kind != JArray: return
   for ev in node:
     if ev.kind != JObject: continue
-    let kind = jsonInt(ev{"kind"}, -1)
-    let rawText = ev{"text"}.getStr("")
-    let cleaned = sanitizeInlineFlowText(rawText)
-    # Never emit an empty `"" <stdout>` / `"" <stderr>` inline chip for
-    # blank or newline-only write records.
-    if kind in FlowWriteEventKinds and cleaned.strip().len == 0:
-      continue
-    result.add FlowLayoutEvent(kind: kind,
-                               text: cleaned,
+    result.add FlowLayoutEvent(kind: jsonInt(ev{"kind"}, -1),
+                               text: ev{"text"}.getStr(""),
                                metadata: ev{"metadata"}.getStr(""))
 
 proc flowBranchTableOf(node: JsonNode): FlowBranchTable =
@@ -858,7 +856,9 @@ proc flowWindowReturnsOf*(view: JsonNode): seq[FlowWindowReturn] =
 
 proc flowStepEventsOf*(view: JsonNode): seq[FlowStepEvent] =
   ## The window's steps' events, named as `ui/flow.nim`'s `flowEventValue`
-  ## names them; a kind it draws no chip for is left out.
+  ## names them; a kind it draws no chip for is left out. Each is a chip's
+  ## text, as `flowEventValue` presents it: on one line
+  ## (`sanitizeInlineFlowText`), and no chip for a blank write.
   if view.isNil or view.kind != JObject: return
   let steps = view{"steps"}
   if steps.isNil or steps.kind != JArray: return
@@ -875,7 +875,8 @@ proc flowStepEventsOf*(view: JsonNode): seq[FlowStepEvent] =
     for ev in events:
       if ev.kind != JObject: continue
       # `EventLogKind`'s ordinals (`common_types/codetracer_features/events`).
-      let name = case jsonInt(ev{"kind"}, -1)
+      let kind = jsonInt(ev{"kind"}, -1)
+      let name = case kind
                  of 0, 1: "stdout"
                  of 3, 4: "stdin"
                  of 11: "error"
@@ -883,11 +884,13 @@ proc flowStepEventsOf*(view: JsonNode): seq[FlowStepEvent] =
                  of 14: "stderr"
                  else: ""
       if name.len == 0: continue
+      let text = sanitizeInlineFlowText(ev{"text"}.getStr(""))
+      if kind in FlowWriteEventKinds and text.strip().len == 0: continue
       result.add FlowStepEvent(
         step: jsonInt(st{"stepCount"}, 0),
         location: base & ":" & $jsonInt(st{"position"}, 0),
         name: name,
-        text: ev{"text"}.getStr(""),
+        text: text,
         loop: jsonInt(st{"loop"}, 0),
         iteration: jsonInt(st{"iteration"}, 0))
 

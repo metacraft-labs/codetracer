@@ -1280,6 +1280,13 @@ test_lane_files() {
 		# DapApi: a core request reaches the wire, its answer reaches that
 		# request, and a move event moves a session attached over it.
 		echo src/frontend/tests/wasm_pane_transport_test.nim
+		# `noir_m2_dom_test.nim` holds the Noir M2 fixes to the DOM they draw
+		# (Field formatting and its hex `title`, the event log's trace rows,
+		# the flow's chips). It is `nim js -d:ctRenderer` under jsdom; laned
+		# in `frontend-native-units` by the directory's default, it failed to
+		# compile there (jsffi on the C backend) and so ran nowhere
+		# (codetracer-pm issues/2026-12-05-noir-m2-dom-test-is-in-a-c-lane-and-never-runs.md).
+		echo src/frontend/tests/noir_m2_dom_test.nim
 		# `value_provenance_dom_test.nim` holds the desktop to READING a
 		# checkout's `.codetracer/visualisers.toml` when a trace opens and to
 		# naming the visualiser that drew a value in the value span's `title`

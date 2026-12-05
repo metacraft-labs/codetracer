@@ -146,7 +146,7 @@ suite "M2 JS-DOM verification":
       appendEl(qs(cstring"#call-host"),
         renderCalltracePanel[WebRenderer, dom_api.Element](r, callVM))
 
-      let win = flowLayoutWindowOf(%*{
+      let flowView = %*{
         "location": {"key": "f0", "path": "src/shield.nr", "functionName": "iterate_asteroids"},
         "steps": [
           {
@@ -164,7 +164,8 @@ suite "M2 JS-DOM verification":
             ]
           }
         ]
-      })
+      }
+      let win = flowLayoutWindowOf(flowView)
       let before = win.steps[0].beforeValues[0]
       let after = win.steps[0].afterValues[0]
       let boxes = planFlowValueChip("parallel", fvmBeforeAndAfter, 0, 0,
@@ -197,8 +198,12 @@ suite "M2 JS-DOM verification":
       ck textOf(qsaAt(cstring"#flow-host .flow-parallel-value-box", 1)) == "p - 250 (0x3064…ff07)"
       ck attrOf(qsaAt(cstring"#flow-host .flow-parallel-value-box", 1), cstring"title") ==
         "p - 250 (" & HexPMinus250 & ")"
-      ck win.steps[0].events.len == 1
-      ck win.steps[0].events[0].text == "Negative Test Case"
+      # The window keeps what the program wrote; the chip presents it on one
+      # line, and draws none for the blank write (`flowStepEventsOf`).
+      ck win.steps[0].events.len == 2
+      ck win.steps[0].events[1].text == "\nNegative Test Case\n"
+      let chips = flowStepEventsOf(flowView)
+      ck chips.len == 1 and chips[0].text == "Negative Test Case"
 
       stateVM.dispose()
       callVM.dispose()

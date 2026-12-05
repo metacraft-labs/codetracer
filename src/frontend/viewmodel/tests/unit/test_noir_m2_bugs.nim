@@ -273,10 +273,16 @@ suite "M2.4: Inline println & FmtStr cleanup":
         }
       ]
     }
+    # The chips drop the blank writes and draw the text on one line
+    # (`flowStepEventsOf`, as the desktop's `flowEventValue`); the window
+    # keeps the program's output as it was written.
+    let chips = flowStepEventsOf(view)
+    check chips.len == 1
+    check chips.len == 1 and chips[0].text == "Negative Test Case"
     let win = flowLayoutWindowOf(view)
     check win.steps.len == 1
-    check win.steps[0].events.len == 1
-    check win.steps[0].events[0].text == "Negative Test Case"
+    check win.steps[0].events.len == 3
+    check win.steps[0].events[2].text == "\nNegative Test Case\n"
 
   test "compiler-desugared FmtStr and quoted literal fragments are filtered from Flow values":
     let view = %*{

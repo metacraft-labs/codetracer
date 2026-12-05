@@ -171,6 +171,27 @@ suite "one decoded window":
     check events[0].text == "hello\n"
     check events[1].kind == 11
 
+  test "a step's event chips are presented on one line, and a blank write draws none":
+    # The window keeps the program's output as written (the case above); the
+    # chip the terminal and GPUI draw presents it as the desktop's
+    # `flowEventValue` does (b39e640be moved that presentation into the
+    # decode, which changed the window's text).
+    let view = %*{"location": {"path": "src/main.nr"}, "steps": [
+      {"stepCount": 4, "position": 2, "loop": 0, "iteration": 0, "events": [
+        {"kind": 1, "text": "", "metadata": ""},
+        {"kind": 1, "text": "\nNegative Test Case\n", "metadata": ""},
+        {"kind": 14, "text": "err\r\nline\n", "metadata": ""},
+        {"kind": 11, "text": "boom", "metadata": ""}]}]}
+    let chips = flowStepEventsOf(view)
+    check chips.len == 3
+    if chips.len == 3:
+      check chips[0].name == "stdout" and chips[0].text == "Negative Test Case"
+      check chips[1].name == "stderr" and chips[1].text == "err line"
+      check chips[2].name == "error" and chips[2].text == "boom"
+    let window = flowLayoutWindowOf(view)
+    check window.steps[0].events.len == 4
+    check window.steps[0].events[1].text == "\nNegative Test Case\n"
+
 suite "the inline values the terminal and GPUI draw":
 
   test "no inline value is the return pseudo-expression":
