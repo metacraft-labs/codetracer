@@ -74,6 +74,7 @@ RUNTIME = "src/frontend/tui/app/runtime.nim"
 GPUI_MAIN = "src/frontend/gpui/main.nim"
 GPUI_LEAVES = "src/frontend/gpui/app/leaves.nim"
 DESKTOP_EDITOR = "src/frontend/ui/editor.nim"
+SHARED_EDITOR = "src/frontend/ui/shared_editor.nim"
 
 # Suites.
 VMU = "src/frontend/viewmodel/tests/unit/test_plat70c_find_vm.nim"
@@ -202,8 +203,13 @@ ARMS = [
      [(PLAN, None)],
      "GPUI draws no find highlights"),
     # ---- the desktop ----------------------------------------------------------------
-    ("D1", [(DESKTOP_EDITOR, "  discard ed.setSelections(o.selections)",
-             "  discard o.selections")],
+    # Re-aimed 2026-12-05: the desktop draws the shared editor by default
+    # (acbebc7's default flip), so `cancelEditorFind` returns through
+    # `SharedEditor.closeFindWidget(restore = true)` and the Monaco branch
+    # that held this needle no longer runs under the spec (D1 survived on
+    # dead code). Cancel now accepts instead: the match stays selected.
+    ("D1", [(SHARED_EDITOR, "    if restore: back = ed.find.cancel(d)",
+             "    if restore: discard ed.find.accept(d)")],
      [(SPEC, None)],
      "FS-4 on the desktop: Find: Cancel and Return leaves the match selected"),
     # ---- the declared survivor ---------------------------------------------------------
