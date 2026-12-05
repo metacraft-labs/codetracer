@@ -81,10 +81,10 @@ suite "one decoded window":
     let i = step.beforeValues.valueOf("i")
     check not i.value.isNil
     check i.value{"kind"}.getInt == 7
-    check i.text.len > 0
+    check textOf(i).len > 0
     let masses = step.beforeValues.valueOf("masses")
     check masses.value{"kind"}.getInt == 0
-    check masses.text.len > 0
+    check textOf(masses).len > 0
 
   test "a value cut to the flow budget says so":
     let long = %*{"kind": 9, "text": "x".repeat(400), "typ": {"kind": 9,
@@ -93,8 +93,8 @@ suite "one decoded window":
       "iteration": 0, "rrTicks": 1, "exprOrder": ["s"],
       "beforeValues": {"s": long}, "afterValues": {}, "events": []}]}
     let s = flowLayoutWindowOf(view).steps[0].beforeValues.valueOf("s")
-    check s.truncated
-    check s.text.len < 400
+    check truncatedOf(s)
+    check textOf(s).len < 400
 
   test "the return value is beside the variables, not among them":
     # A `TypeKind.None` (`kind == 30`) sentinel return on the fixture's entry
@@ -125,7 +125,7 @@ suite "one decoded window":
     check "return" notin retStep.beforeValues.names
     check not retStep.beforeReturn.value.isNil
     check retStep.beforeReturn.expression == "return"
-    check retStep.beforeReturn.text == "42"
+    check textOf(retStep.beforeReturn) == "42"
     check retStep.afterReturn.value.isNil
 
   test "the loops carry their pass counts, ticks and per-pass tables":

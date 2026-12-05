@@ -601,7 +601,7 @@ suite "a primary and its mirror":
       let windows = mirror.session.flowVM.layoutWindows.val
       ck windows.len == 1
       if windows.len == 1:
-        ck windows[0].steps[0].beforeValues[0].text == "1"
+        ck textOf(windows[0].steps[0].beforeValues[0]) == "1"
         let v = windows[0].steps[0].beforeValues[0].value
         ck v.isNil or v.kind == JNull
       # A batch carrying the nil, and a move after it: the session keeps
@@ -611,7 +611,7 @@ suite "a primary and its mirror":
       link.settle()
       ck mirror.session.flowVM.layoutWindows.val.len == 1
       if mirror.session.flowVM.layoutWindows.val.len == 1:
-        ck mirror.session.flowVM.layoutWindows.val[0].steps[0].beforeValues[0].text == "2"
+        ck textOf(mirror.session.flowVM.layoutWindows.val[0].steps[0].beforeValues[0]) == "2"
       ck mirror.session.store.debugger.val.location.line == 12
       # Encoding did not write `null` into the primary's own value.
       ck primary.flowVM.layoutWindows.val[0].steps[0].beforeValues[0].value.isNil

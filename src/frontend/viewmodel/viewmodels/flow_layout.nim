@@ -81,6 +81,7 @@ import std/[algorithm, json, strutils, tables]
 
 import ../../ui/flow_loop_math
 import ../json_ints
+import ./flow_value_text
 export flow_loop_math
 
 # ---------------------------------------------------------------------------
@@ -668,6 +669,59 @@ func lineText*(window: FlowLayoutWindow; line: int): string =
     window.sourceLines[line - 1]
 
 # ---------------------------------------------------------------------------
+# A value's text, presented when it is first read
+#   (Omniscience-Flow.md "A flow value is presented when its line can be seen")
+# ---------------------------------------------------------------------------
+
+func deferred(v: FlowValueText): bool =
+  ## Decoded but not presented yet: it has a tree and no text. A value built
+  ## with its text (a test, a review overlay) is never presented again.
+  v.text.len == 0 and not v.value.isNil and v.value.kind != JNull
+
+proc present*(v: var FlowValueText) =
+  ## Present `v` in place if it is not yet: its text, whether it was cut, and
+  ## its tooltip, cached on it.
+  if v.deferred:
+    (v.text, v.truncated, v.tooltip) = presentFlowValue(v.value)
+
+func presentedNow(v: FlowValueText): tuple[text: string; truncated: bool; tooltip: string] =
+  ## Present `v` without caching. Its one side effect is the work counter
+  ## (`flowValuePresentations`), which the layout's pure functions may bump.
+  {.cast(noSideEffect).}:
+    result = presentFlowValue(v.value)
+
+func textOf*(v: FlowValueText): string =
+  ## `v`'s text at the flow budget: the cached one, or presented now (and not
+  ## cached: `v` is a copy here). A reader that draws a band of lines calls
+  ## `presentLines` first, so this presents nothing on its way.
+  if v.deferred: presentedNow(v).text else: v.text
+
+func truncatedOf*(v: FlowValueText): bool =
+  if v.deferred: presentedNow(v).truncated else: v.truncated
+
+func tooltipOf*(v: FlowValueText): string =
+  if v.deferred: presentedNow(v).tooltip else: v.tooltip
+
+proc presentLines*(window: var FlowLayoutWindow; first, last: int): int =
+  ## Present, in place, every value of the steps on source lines
+  ## `first .. last`: the band a front-end is about to draw. Answers how many
+  ## values were presented (0 when the band was presented before).
+  for i in 0 ..< window.steps.len:
+    let line = window.steps[i].line
+    if line < first or line > last:
+      continue
+    for j in 0 ..< window.steps[i].beforeValues.len:
+      if window.steps[i].beforeValues[j].deferred:
+        present(window.steps[i].beforeValues[j]); inc result
+    for j in 0 ..< window.steps[i].afterValues.len:
+      if window.steps[i].afterValues[j].deferred:
+        present(window.steps[i].afterValues[j]); inc result
+    if window.steps[i].beforeReturn.deferred:
+      present(window.steps[i].beforeReturn); inc result
+    if window.steps[i].afterReturn.deferred:
+      present(window.steps[i].afterReturn); inc result
+
+# ---------------------------------------------------------------------------
 # 5. Per-line grouping
 #    (from `ui/flow.nim:createFlowLines` / `makeFlowLine` /
 #     `sortedFlowLinePositions`, and the backend's `positionStepCounts`)
@@ -1100,7 +1154,7 @@ func computeLoopColumnPlan*(window: FlowLayoutWindow; loopIndex: int):
       var stepExpressionChars = 0
       for value in step.beforeValues:
         let expressionChars = expressionBudgetChars(value.expression)
-        let valueChars = valueBudgetChars(value.text)
+        let valueChars = valueBudgetChars(textOf(value))
         var known = false
         for column in position.iterations[iterIndex].columns:
           if column.expression == value.expression:
@@ -1242,14 +1296,14 @@ func labelsForStep*(window: FlowLayoutWindow; stepIndex: int): seq[FlowLabel] =
     var hasBefore = false
     for value in step.beforeValues:
       if value.expression == entry.expression:
-        beforeText = value.text
+        beforeText = textOf(value)
         hasBefore = true
         break
     var afterText = ""
     var hasAfter = false
     for value in step.afterValues:
       if value.expression == entry.expression:
-        afterText = value.text
+        afterText = textOf(value)
         hasAfter = true
         break
 

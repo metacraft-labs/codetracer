@@ -169,8 +169,8 @@ suite "M2 JS-DOM verification":
       let before = win.steps[0].beforeValues[0]
       let after = win.steps[0].afterValues[0]
       let boxes = planFlowValueChip("parallel", fvmBeforeAndAfter, 0, 0,
-        "remaining_shield", before.text, after.text, "", "",
-        before.tooltip, after.tooltip)
+        "remaining_shield", textOf(before), textOf(after), "", "",
+        tooltipOf(before), tooltipOf(after))
       appendEl(qs(cstring"#flow-host"),
         renderFlowVariableChip[WebRenderer, dom_api.Element](
           r, "parallel", "remaining_shield", boxes, 0, true, false, @[],

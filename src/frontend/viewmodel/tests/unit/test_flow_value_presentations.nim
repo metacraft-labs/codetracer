@@ -22,7 +22,7 @@
 ## backend is a `MockBackendService` only so a `FlowVM` can be built; the
 ## window is applied directly, as the `ct/updated-flow` handler applies it.
 
-import std/[json, monotimes, os, strutils, unittest]
+import std/[json, monotimes, os, strutils, tables, unittest]
 from std/times import inNanoseconds
 
 import ../../../../common/value_presentation/[presenter, value_model]
@@ -32,6 +32,7 @@ import isonim/core/[signals, owner]
 import backend/[backend_service, mock_backend]
 import store/replay_data_store
 import viewmodels/[flow_vm, flow_layout]
+import ../../../view_vocabulary/editor_surface
 
 const fixturePath = currentSourcePath().parentDir / ".." / "fixtures" /
   "flow" / "zk_shields_flow_window.json"
@@ -59,21 +60,44 @@ proc recordedValues(view: JsonNode): int =
 
 suite "flow value presentations":
 
-  test "adopting a window presents each recorded value once":
+  test "adopting a window presents no value; a band presents its own, once":
+    # Omniscience-Flow.md "A flow value is presented when its line can be
+    # seen": decoding presented every value of every step (3.2 s of the
+    # Pascal sudoku flow load's 13.3 s main-thread task). Now nothing is
+    # presented until a front-end asks for the band it draws
+    # (`FlowVM.presentBand`, which `editor_surface.flowValuesByLine` calls
+    # for the terminal and GPUI).
     createRoot proc(dispose: proc()) =
       let mock = newMockBackendService(autoRespond = true)
       let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
       let view = fixtureView()
-      let expected = recordedValues(view)
-      check expected > 0
+      check recordedValues(view) > 0
       flowValuePresentations = 0
       vm.applyFlowUpdate(%*{"finished": true, "location": view["location"],
                             "viewUpdates": [view]})
       check vm.steps.val.len > 0
-      check flowValuePresentations == expected
+      check flowValuePresentations == 0
+      # A band of three lines: exactly the values its rows carry.
+      var lines: seq[int]
+      for row in vm.steps.val:
+        if row.line > 0 and row.line notin lines: lines.add row.line
+      check lines.len >= 2
+      let first = min(lines)
+      let last = first + 2
+      var inBand = 0
+      for row in vm.steps.val:
+        if row.line >= first and row.line <= last:
+          if row.hasBefore: inc inBand
+          if row.hasAfter: inc inBand
+      check inBand > 0
+      check vm.presentBand(first, last) == inBand
+      check flowValuePresentations == inBand
+      # Once: the band's texts are cached on the rows.
+      check vm.presentBand(first, last) == 0
+      check flowValuePresentations == inBand
       dispose()
 
-  test "the pane's rows carry the window's own texts":
+  test "the pane's rows read the window's own texts":
     createRoot proc(dispose: proc()) =
       let mock = newMockBackendService(autoRespond = true)
       let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
@@ -87,11 +111,42 @@ suite "flow value presentations":
           if st.stepCount != row.step: continue
           for v in st.afterValues:
             if v.expression == row.expression:
-              check row.afterValue == v.text
+              check row.afterText == textOf(v)
               inc checked
       check checked > 0
       dispose()
 
+  test "the terminal's and GPUI's inline values present only their band":
+    # `editor_surface.flowValuesByLine` is what both front-ends draw an
+    # editor's inline flow values from; given the band they draw, it presents
+    # that band's values and nothing else.
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
+      let view = fixtureView()
+      vm.applyFlowUpdate(%*{"finished": true, "location": view["location"],
+                            "viewUpdates": [view]})
+      let location = vm.steps.val[0].location
+      let path = "/src/" & location[0 ..< location.rfind(':')]
+      var lines: seq[int]
+      for row in vm.steps.val:
+        if row.line > 0 and row.line notin lines: lines.add row.line
+      let first = min(lines)
+      let last = first + 2
+      var inBand = 0
+      for row in vm.steps.val:
+        if row.line >= first and row.line <= last:
+          if row.hasBefore: inc inBand
+          if row.hasAfter: inc inBand
+      flowValuePresentations = 0
+      let byLine = flowValuesByLine(vm, path, 0, true, firstLine = first,
+                                    lastLine = last)
+      check byLine.len > 0
+      for line in byLine.keys:
+        check line >= first and line <= last
+      check flowValuePresentations == inBand
+      check flowValuePresentations < recordedValues(view)
+      dispose()
 
 suite "the cost of choosing a value's presenter":
   # `resolveBuiltin` read the precedence table with `for i, rule in

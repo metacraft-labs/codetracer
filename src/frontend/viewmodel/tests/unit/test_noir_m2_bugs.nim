@@ -166,15 +166,15 @@ suite "M2.1: Noir Field decimal + BN254 prime-proximity + tooltips across panes"
     check win.steps.len == 1
     let before = win.steps[0].beforeValues[0]
     let after = win.steps[0].afterValues[0]
-    check before.text == "10000"
-    check before.tooltip == "10000 (0x2710)"
-    check after.text == "p - 250 (0x3064…ff07)"
-    check after.tooltip == "p - 250 (" & HexPMinus250 & ")"
+    check textOf(before) == "10000"
+    check tooltipOf(before) == "10000 (0x2710)"
+    check textOf(after) == "p - 250 (0x3064…ff07)"
+    check tooltipOf(after) == "p - 250 (" & HexPMinus250 & ")"
 
     let r = MockRenderer()
     let boxes = planFlowValueChip("parallel", fvmBeforeAndAfter, 0, 0,
-      "remaining_shield", before.text, after.text, "", "",
-      before.tooltip, after.tooltip)
+      "remaining_shield", textOf(before), textOf(after), "", "",
+      tooltipOf(before), tooltipOf(after))
     let chip = renderFlowVariableChip[MockRenderer, MockNode](
       r, "parallel", "remaining_shield", boxes, 0, true, false, @[],
       FlowChipHandlers())
@@ -309,7 +309,7 @@ suite "M2.4: Inline println & FmtStr cleanup":
     check win.steps.len == 1
     check win.steps[0].beforeValues.len == 1
     check win.steps[0].beforeValues[0].expression == "iteration"
-    check win.steps[0].beforeValues[0].text == "0"
+    check textOf(win.steps[0].beforeValues[0]) == "0"
 
 suite "M2.5: FlowVM.clearFlowWindow purges stale array state across Ctrl+R":
 
@@ -358,7 +358,7 @@ suite "M2.5: FlowVM.clearFlowWindow purges stale array state across Ctrl+R":
       check vm.layoutWindows.val.len == 1
       check vm.layoutWindow.val.steps.len == 1
       # Decimal formatting also applies inside Noir Field arrays!
-      check vm.layoutWindow.val.steps[0].beforeValues[0].text == "[450, 10000]"
+      check textOf(vm.layoutWindow.val.steps[0].beforeValues[0]) == "[450, 10000]"
 
       # Simulate Ctrl+R re-record teardown
       vm.clearFlowWindow()
