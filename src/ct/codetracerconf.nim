@@ -1341,8 +1341,8 @@ func withOtherCommands(g: CliGrammar;
                        others: openArray[CtOtherCommand]): CliGrammar =
   ## `g` with each of `others` added as a subcommand of the root that has
   ## nothing under it.  An installed component's command wins a clash of
-  ## names (operator's decision of 2026-12-05 on A27, which until then had
-  ## ct's own win): a root subcommand of ct's with that name is taken out of
+  ## names (until 2026-12-05 ct's own won; the launcher sends such a line
+  ## to the component, so the component's command is the one offered): a root subcommand of ct's with that name is taken out of
   ## the root's list, and an alias of that spelling is dropped from ct's
   ## command, so the first word offers the component's command, with its
   ## component's description.  Among the components, the first one listed

@@ -33,12 +33,19 @@ when defined(linux):
 func manualCompletionHint(shell: CliShell): string =
   ## How a user loads ct's completion for `shell` by hand, in the forms
   ## nim-cli-spec documents for each shell (`clispec/completion_scripts`,
-  ## "How each script is installed by hand").
+  ## "How each script is installed by hand"), each one from the shell's
+  ## start-up file.  Never by writing the script to the file `ct install`
+  ## writes: the most common refusal is another program's file at that very
+  ## path, which `ct install` keeps, and the hint must not overwrite it.  So
+  ## fish's is `| source` in `config.fish` (fish's documented way to load a
+  ## generated completion,
+  ## https://fishshell.com/docs/current/completions.html), rather than the
+  ## script saved under `completions/`.
   case shell
   of cshBash: "add `source <(ct completion bash)` to ~/.bashrc"
   of cshZsh: "add `source <(ct completion zsh)` to ~/.zshrc, after compinit"
   of cshFish:
-    "run `ct completion fish > ~/.config/fish/completions/ct.fish`"
+    "add `ct completion fish | source` to ~/.config/fish/config.fish"
   of cshPowerShell:
     "add `ct completion powershell | Out-String | Invoke-Expression` to $PROFILE"
 
@@ -46,8 +53,8 @@ proc completionWarning*(e: CliRegisterEntry; system: bool): string =
   ## The warning `ct install` prints on stderr for a target it could not
   ## register: what was refused and why (the path and the writer's reason),
   ## and how to fix it: load the script by hand, or remove the cause and
-  ## run `ct install` again.  Registration stays non-fatal (A36, as the
-  ## operator revised it on 2026-12-05: exit 0, with a visible warning).
+  ## run `ct install` again.  Registration stays non-fatal (A36): exit 0,
+  ## with a visible warning.
   let command = "ct install" & (if system: " --system" else: "")
   "warning: " & cliRegisterReportLine(e, "ct install").text & "\n" &
     "  " & $e.shell & " will not complete ct until it is loaded. To load " &

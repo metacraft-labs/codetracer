@@ -288,8 +288,10 @@ suite "test_cs_m8d_ct_install_registers_completion":
         checkpoint errors
         check warning.len > 0
         check foreign in warning
-        check "ct completion fish > ~/.config/fish/completions/ct.fish" in
-          errors
+        check "add `ct completion fish | source` to " &
+          "~/.config/fish/config.fish" in errors
+        # Never the script written to the file ct install keeps.
+        check "> ~/.config/fish/completions/ct.fish" notin errors
         check "run `ct install` again" in errors
       checkWarning(r.errors)
       # The same in text mode, where it replaces the plain refusal line.

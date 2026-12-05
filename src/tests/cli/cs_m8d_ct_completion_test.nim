@@ -62,8 +62,11 @@
 ##     shell's argument form and in real bash, zsh and fish; the recorder gets
 ##     the request unchanged with `CODETRACER_COMPLETION_DELEGATED=1`; nothing
 ##     is handed on with no program yet, after `--`, for the value of one of
-##     `record`'s flags, for an unknown extension, a `.py` program or
-##     `--backend rr`; and a missing recorder, one that fails as `ct-mcr`
+##     `record`'s flags (in the next word or the same one), for an unknown
+##     extension, a `.py` program or `--backend rr`; a quoted program, one
+##     under `~` and a project directory are found; a `ct-mcr` reachable
+##     only through a relative `PATH` entry is never run; and a missing
+##     recorder, one that fails as `ct-mcr`
 ##     does today, one that hangs (killed, the answer back within the
 ##     second) and one that writes more than 1 MiB all leave ct's own answer,
 ##     exit 0.
@@ -490,10 +493,9 @@ suite "the first word offers the commands of other installed components":
                   extraEnv = env)
     check values(p.output) == @["shell"]
     # A command ct has itself is offered as the component's, with the
-    # component's description (the operator's decision of 2026-12-05 on
-    # A27); one the help delegate's capabilities name but its description
-    # lacks is not offered (the delegate is the running binary, whose
-    # description is the truth).
+    # component's description (A27, changed on 2026-12-05); one the help
+    # delegate's capabilities name but its description lacks is not offered
+    # (the delegate is the running binary, whose description is the truth).
     let rec = runCt(s, ["__complete", "zsh", "rec"], extraEnv = env)
     checkpoint rec.output
     check values(rec.output).sorted == @["record", "record-test"]
@@ -861,6 +863,72 @@ suite "a record line past its program is handed to the recorder":
     # without handing it on again, so the answer is ct's own.
     check runCt(s, words, extraEnv = @[("CODETRACER_CT_MCR_CMD",
       ctBinary())]).output == own.output
+
+  test "a quoted, a ~ and a directory program are found as ct record finds them":
+    let s = nativeScratch("forms")
+    let env = recorderEnv(s, "answer")
+    writeFile(s / "work" / "my prog.c", "")
+    # Quoted, or with an escaped space, the program is one word.
+    for line in ["ct record 'my prog.c' --spl", "ct record \"my prog.c\" --spl",
+                 "ct record my\\ prog.c --spl"]:
+      check runCt(s, ["__complete", "bash", BashWordBreaks, line],
+                  extraEnv = env).output == "--split\n"
+    check values(runCt(s, ["__complete", "zsh", "record", "my prog.c",
+        "--spl"], extraEnv = env).output) == @["--split"]
+    # A leading `~` (as bash and zsh carry it) is the home the shell expands
+    # it to before `ct record` runs: an executable there is found.
+    let exe = s / "home" / "a.out"
+    writeFile(exe, "")
+    setFilePermissions(exe, {fpUserRead, fpUserWrite, fpUserExec})
+    check values(runCt(s, ["__complete", "zsh", "record", "~/a.out",
+        "--spl"], extraEnv = env).output) == @["--split"]
+    check runCt(s, ["__complete", "bash", BashWordBreaks,
+      "ct record ~/a.out --spl"], extraEnv = env).output == "--split\n"
+    # A directory whose manifest names a native language.
+    createDir(s / "work" / "crate" / "src")
+    writeFile(s / "work" / "crate" / "Cargo.toml",
+      "[package]\nname = \"c\"\nversion = \"0.1.0\"\n")
+    writeFile(s / "work" / "crate" / "src" / "main.rs", "")
+    check values(runCt(s, ["__complete", "zsh", "record", "crate",
+        "--spl"], extraEnv = env).output) == @["--split"]
+
+  test "a value of record's own flag written in the same word is not handed on":
+    let s = nativeScratch("attached")
+    let env = recorderEnv(s, "answer")
+    for words in [@["record", "prog.c", "--lang="],
+                  @["record", "prog.c", "--lang=c"],
+                  @["record", "prog.c", "-osu"]]:
+      dropLog(s)
+      let own = runCt(s, @["__complete", "zsh"] & words,
+                      extraEnv = noRecorderEnv(s))
+      let r = runCt(s, @["__complete", "zsh"] & words, extraEnv = env)
+      checkpoint $words & ": " & r.output
+      check r.output == own.output
+      check recorderLog(s).len == 0
+    # Control: the flag's name alone is still handed on.
+    dropLog(s)
+    discard runCt(s, ["__complete", "zsh", "record", "prog.c", "-o"],
+                  extraEnv = env)
+    check recorderLog(s).len > 0
+
+  test "a recorder found through a relative PATH entry is not run":
+    let s = nativeScratch("relpath")
+    # A `ct-mcr` in the working directory, reachable only through `.` on
+    # PATH; neither recorder variable is set.
+    let planted = s / "work" / "ct-mcr"
+    writeFile(planted, "#!/bin/sh\ntouch \"$PWD/planted-ran\"\n" &
+      "printf -- '--planted\\n'\n")
+    setFilePermissions(planted, {fpUserRead, fpUserWrite, fpUserExec})
+    let r = runCt(s, ["__complete", "zsh", "record", "prog.c", "--"],
+                  extraEnv = @[("PATH", ".:" & getEnv("PATH"))])
+    check r.code == 0
+    check "--planted" notin values(r.output)
+    check not fileExists(s / "work" / "planted-ran")
+    # Control: the same file named by its absolute path is run.
+    let named = runCt(s, ["__complete", "zsh", "record", "prog.c", "--"],
+                      extraEnv = @[("CODETRACER_CT_MCR_CMD", planted)])
+    check "--planted" in values(named.output)
+    check fileExists(s / "work" / "planted-ran")
 
   test "control: without the recorder the same line offers ct's flags only":
     let s = nativeScratch("control")

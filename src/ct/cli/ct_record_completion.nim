@@ -116,7 +116,8 @@ proc recordTargetBeforeCursor*(words: openArray[string]): RecordTarget
   ## first word is `record` (the command word as the launcher reads it), a
   ## program comes before the word under the cursor, no `--` does (the words
   ## after it are the program's own arguments) and the word under the cursor
-  ## is not the value of one of `record`'s flags.
+  ## is not the value of one of `record`'s flags, in the next word or in the
+  ## same one (`--lang=<partial>`, `-o<partial>`).
   ##
   ## The words before the cursor are read with `record`'s parameters in ct's
   ## description, as its parser would place them: a flag's value is passed
@@ -172,6 +173,20 @@ proc recordTargetBeforeCursor*(words: openArray[string]): RecordTarget
   if pending >= 0 and not (pendingIfNotFlag and words[^1].startsWith("-")):
     # The word under the cursor is the value of one of `record`'s flags.
     return
+  let last = words[^1]
+  if last.startsWith("-"):
+    # The word under the cursor is one of `record`'s flags with its value
+    # written in the same word (`--lang=<partial>`, or `-o<partial>`, read as
+    # a short flag followed by its value): that value is ct's, and a
+    # recorder flag of the same spelling (`ct-mcr` has a `-o` of its own)
+    # means something else.
+    let m = cliMatchFlagWord(g, scope, last)
+    if m.found and not m.negated and m.attached.isSome:
+      return
+    if not last.startsWith("--") and last.len > 2:
+      let id = cliFindShort(g, scope, last[1])
+      if id >= 0 and takesNextWord(g.params[id]):
+        return
   if target.program.len == 0:
     return
   target.found = true
@@ -202,7 +217,11 @@ proc delegatedCompletionRecorder*(target: RecordTarget): string
   ## directory's manifests, else the extension, else an existing executable
   ## file (which `ct record` would hand to the native recognizer, and which
   ## takes the native path as an unrecognised target does).  A target none
-  ## of these identifies hands nothing on.
+  ## of these identifies hands nothing on.  The one known divergence from
+  ## `ct record`: an extension-less executable that the recognizer would name
+  ## as a language whose native default is not MCR (`McrUnsuitableLangs`, a
+  ## compiled Lean program, which takes rr where the host has it) is still
+  ## handed to `ct-mcr` here, unless `--backend` or `--lang` says otherwise.
   ##
   ## Only the MCR routes delegate (`ct-mcr`, for a native program recorded
   ## with MCR and for a compiled `.nim`).  Every other recorder is added
@@ -210,7 +229,10 @@ proc delegatedCompletionRecorder*(target: RecordTarget): string
   if not target.found:
     return ""
   try:
-    let program = target.program
+    # The shell expands a leading `~` before `ct record` runs, but a
+    # completion request carries the word as typed (bash's line and zsh's
+    # words keep it; fish's are expanded already).
+    let program = expandTilde(target.program)
     let explicit = target.lang.len > 0
     var lang = LangUnknown
     if explicit:
@@ -251,7 +273,11 @@ proc delegatedCompletionRecorder*(target: RecordTarget): string
     if not viaMcr:
       return ""
     let exe = mcrRecorderExe()
-    if exe.len == 0 or not isExecutableFile(exe):
+    # Only an absolute path is run.  `findExe` returns a relative one for a
+    # relative `PATH` entry (`.`) and, on Windows, for a `ct-mcr.exe` in the
+    # working directory, which it searches before `PATH`: a Tab must not run
+    # a program that the directory the user stands in happens to hold.
+    if exe.len == 0 or not exe.isAbsolute or not isExecutableFile(exe):
       return ""
     exe
   except CatchableError:
