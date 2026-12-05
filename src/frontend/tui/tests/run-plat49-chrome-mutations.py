@@ -1185,8 +1185,10 @@ ARMS = [
         "GPUI's tab click switches the strip, not the window"),
     # NT8 RE-AIMED 2026-10-17: the caption bar's row ends at `x1` (the
     # measured desktop bar); the "+" is laid out against it.
+    # RE-AIMED again 2026-12-05: the tabs' room now ends at `stripEnd`, before
+    # the inbox group the bar keeps at its end; the defect is unchanged.
     Arm("NT8", WINTOP,
-        "  if canAddTab and x + SessionTabAddPx <= x1:\n",
+        "  if canAddTab and x + SessionTabAddPx <= stripEnd:\n",
         "  if false:\n",
         G3_ADD,
         "GPUI's band has no \"+\""),
