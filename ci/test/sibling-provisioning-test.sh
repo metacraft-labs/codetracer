@@ -1919,7 +1919,7 @@ fi
 # SHA copy of one can no longer exist to drift. deploy-web-codetracer.yml's
 # isonim family is generated from flake.lock at run time, not copied.
 # ---------------------------------------------------------------------------
-readonly FLAKE_PINNED_SIBLINGS='codetracer-native-recorder codetracer-native-backend codetracer-visual-replay'
+readonly FLAKE_PINNED_SIBLINGS='codetracer-native-recorder codetracer-native-backend codetracer-visual-replay codetracer-js-recorder'
 
 # jq, not python3: jq is on every runner this suite is meant to run on -- the
 # stock ubuntu-latest of `ci-contract-suites` and the self-hosted NixOS and
@@ -1946,6 +1946,91 @@ flake_rev() { # $1 = root input name -> its locked.rev, or '' when absent
 		| $lock.nodes[node_of($ref)].locked.rev // empty
 	' "$REPO_ROOT/flake.lock" 2>/dev/null
 }
+
+# A `clone-repo` step is a copy of the pin too. scenario-lanes.yml clones
+# codetracer-js-recorder with its own `clone-repo` step rather than a
+# `siblings:` entry, and it named `ref: dev` while flake.lock and repro.lock
+# locked an `/agents` commit, so the lane recorded with a recorder the lock
+# never named. Every `clone-repo` of a `metacraft-labs/<repo>` that is a
+# flake-pinned sibling is therefore read as well.
+clone_repo_refs() { # $@ = files -> `<file>:<line>:<repo>=<ref>` per clone-repo step
+	local f label
+	for f in "$@"; do
+		[ -f "$f" ] || continue
+		case "$f" in
+		"$ACTIONS_DIR"/*) label="${f#"$ACTIONS_DIR"/}" ;;
+		*) label="${f##*/}" ;;
+		esac
+		awk -v F="$label" '
+			function flush() {
+				if (inclone && repo != "") print F ":" at ":" repo "=" (ref == "" ? "<none>" : ref)
+				inclone = 0; repo = ""; ref = ""
+			}
+			/^[ \t]*- / { flush() }
+			/uses:[ \t]*[^ \t]*\/clone-repo@/ { inclone = 1; at = NR }
+			inclone && /^[ \t]+repo:[ \t]*metacraft-labs\// {
+				repo = $2; sub(/^metacraft-labs\//, "", repo); gsub(/["\047]/, "", repo)
+			}
+			inclone && /^[ \t]+ref:[ \t]*/ { ref = $2; gsub(/["\047]/, "", ref) }
+			END { flush() }
+		' "$f"
+	done
+}
+
+# A commit ref joins the SHA entries, so the flake.lock agreement below
+# covers it. A literal branch ref is counted against a ceiling that only goes
+# down, the way the `siblings:` branch-tip entries are (1c): the
+# scenario-lanes clone was converted when its recorder pin moved, and the
+# codetracer.yml clones still name `dev`. An expression ref (`${{ ... }}`) is
+# the caller's input and is out of scope here.
+# Last lowered 2026-12-05 (to 6): scenario-lanes.yml's codetracer-js-recorder
+# clone names the commit flake.lock locks, and the flake-pinned set is the
+# private siblings plus codetracer-js-recorder.
+readonly CLONE_REPO_BRANCH_CEILING=6
+clone_repo_branch_refs=()
+clone_repo_flake_checked=0
+while IFS= read -r rec; do
+	[ -n "$rec" ] || continue
+	entry="${rec#*:*:}"
+	name="${entry%%=*}"
+	ref="${entry#*=}"
+	case " $FLAKE_PINNED_SIBLINGS " in *" $name "*) ;; *) continue ;; esac
+	clone_repo_flake_checked=$((clone_repo_flake_checked + 1))
+	if [ "${#ref}" -eq 40 ] && [ -z "${ref//[0-9a-f]/}" ]; then
+		sha_entries+=("$rec")
+	elif [ "${ref#\$\{\{}" = "$ref" ]; then
+		clone_repo_branch_refs+=("$rec")
+	fi
+done < <(clone_repo_refs "${SIBLING_SOURCE_FILES[@]}")
+
+# The parser's own control: a planted step must come back as exactly one
+# record with its repo and ref, or the loop above quantifies over nothing.
+clone_ctl="$(mktemp)"
+cat >"$clone_ctl" <<'YAML'
+      - name: Clone a sibling
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-js-recorder
+          ref: dev
+          path: ../codetracer-js-recorder
+      - name: Next step
+        run: true
+YAML
+clone_ctl_out="$(clone_repo_refs "$clone_ctl")"
+rm -f "$clone_ctl"
+if [ "$clone_ctl_out" != "${clone_ctl##*/}:2:codetracer-js-recorder=dev" ]; then
+	fail "clone-repo steps are parsed into <repo>=<ref> records" \
+		"a planted clone-repo step parsed as '${clone_ctl_out:-<nothing>}'"
+elif [ "$clone_repo_flake_checked" -eq 0 ]; then
+	fail "the flake-pinned siblings cloned by clone-repo are found" \
+		"found 0 clone-repo steps of a flake-pinned sibling; scenario-lanes.yml clones" \
+		"codetracer-js-recorder that way, so the scan matched nothing it should have"
+elif [ "${#clone_repo_branch_refs[@]}" -le "$CLONE_REPO_BRANCH_CEILING" ]; then
+	ok "clone-repo steps of a flake-pinned sibling: ${#clone_repo_branch_refs[@]} name a branch (ceiling $CLONE_REPO_BRANCH_CEILING); the commit refs join the flake.lock check (planted step parsed)"
+else
+	fail "clone-repo steps of a flake-pinned sibling name a branch at most $CLONE_REPO_BRANCH_CEILING times" \
+		"name the commit flake.lock locks instead of a branch:" "${clone_repo_branch_refs[@]}"
+fi
 
 flake_pin_mismatches=()
 flake_pin_checked=0
@@ -3952,7 +4037,10 @@ echo
 # repro.lock pins (1c').
 # 58 -> 59 (2026-12-04): no workflow names a sibling only the test lock pins at
 # a revision of its own.
-readonly EXPECTED_ASSERTIONS=59
+# 59 -> 60 (2026-12-05): clone-repo steps of a flake-pinned sibling are read too;
+# a commit ref joins the flake.lock check and branch refs stay under a ceiling
+# that only goes down (1d).
+readonly EXPECTED_ASSERTIONS=60
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

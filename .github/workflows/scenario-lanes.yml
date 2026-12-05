@@ -322,11 +322,14 @@ jobs:
       - name: Clone codetracer-js-recorder sibling
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
         # The recorder the lane's JavaScript recordings are made with
-        # (scripts/materialize-recording.sh), at `dev`, its default branch.
+        # (scripts/materialize-recording.sh), BY COMMIT: the revision flake.lock
+        # and repro.lock lock (it is an `/agents` input in flake.nix), so the lane
+        # records with the recorder the lock names. Refresh it with the lock;
+        # ci/test/sibling-provisioning-test.sh (1d) holds it to flake.lock.
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-js-recorder
-          ref: dev
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
           path: ${{ github.workspace }}/../codetracer-js-recorder
           gh-token: ${{ steps.clone_token.outputs.token }}
           submodules: 'false'
@@ -350,15 +353,10 @@ jobs:
           fi
           echo "js recorder CLI: $(pwd)/packages/cli/dist/index.js"
           # `ct record` finds the recorder on PATH only (src/common/paths.nim,
-          # jsRecorderExe), and the build makes no node_modules/.bin entry for
-          # it, so scripts/detect-siblings.sh puts none on PATH ("the
-          # JavaScript recorder `codetracer-js-recorder` was not found", run
-          # 45822112077). A launcher for the built CLI, on the job's PATH:
-          bin="${RUNNER_TEMP}/js-recorder-bin"
-          mkdir -p "$bin"
-          printf '#!/usr/bin/env bash\nexec node %q "$@"\n' "$(pwd)/packages/cli/dist/index.js" >"$bin/codetracer-js-recorder"
-          chmod +x "$bin/codetracer-js-recorder"
-          echo "$bin" >>"$GITHUB_PATH"
+          # jsRecorderExe). `just build` links node_modules/.bin/codetracer-js-recorder
+          # to the built CLI (codetracer-js-recorder 4f7c1d0), and
+          # scripts/detect-siblings.sh puts that directory on PATH in the dev
+          # shell the scenarios run in.
 
       - name: What this shard records with
         # The HCR flame demo and the blockchain recorders are built only on the

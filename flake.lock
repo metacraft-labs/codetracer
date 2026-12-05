@@ -1284,11 +1284,11 @@
         "pre-commit-hooks": "pre-commit-hooks"
       },
       "locked": {
-        "lastModified": 1796033254,
-        "narHash": "sha256-7zTkhw+fBTP53m9jaj9p3Pl91KZZrMDxlparTJTRd50=",
+        "lastModified": 1796436730,
+        "narHash": "sha256-aFYvmX5V2P9fP6fTtAFnst+6ZgGs5DRrYf4H7A77bYg=",
         "owner": "metacraft-labs",
         "repo": "codetracer-js-recorder",
-        "rev": "66bfad33a22145791ae72eba79ccd97c2f0f23ab",
+        "rev": "4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836",
         "type": "github"
       },
       "original": {
@@ -8153,11 +8153,11 @@
     "nim-results": {
       "flake": false,
       "locked": {
-        "lastModified": 1779884938,
-        "narHash": "sha256-ikh1hDGRYayp5NPf6+eIb+g8YOO5YE/d7/Ro8PvVI1g=",
+        "lastModified": 1792307661,
+        "narHash": "sha256-gD+5DVe1C6L0gc1geVbXZKeI/Zo4HlwFO/l1DUY31OA=",
         "owner": "arnetheduck",
         "repo": "nim-results",
-        "rev": "06deae1c81fd27b6c94bbc7cd0e619b6905d49da",
+        "rev": "6f4e4b08901645f41eae7730b29b8c1137365eb0",
         "type": "github"
       },
       "original": {
