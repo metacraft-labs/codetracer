@@ -406,7 +406,11 @@ func resolveBuiltin*(v: PValue;
   let kind = if v.isNil: pvkNil else: v.kind
   var winner = -1
   var candidates: seq[string] = @[]
-  for i, rule in presenters.rules:
+  # BY INDEX: `for i, rule in presenters.rules` copied every rule object for
+  # every value presented on the JS backend (`nimCopy`): 1.3 s of a flow
+  # load's 13.3 s main-thread task in the Pascal sudoku scenario.
+  for i in 0 ..< presenters.rules.len:
+    template rule: untyped = presenters.rules[i]
     if kind notin rule.kinds:
       continue
     # A byte buffer is the one built-in whose claim depends on the value's
@@ -423,7 +427,7 @@ func resolveBuiltin*(v: PValue;
     if winner < 0:
       winner = i
     else:
-      let w = presenters.rules[winner]
+      template w: untyped = presenters.rules[winner]
       if rule.tier < w.tier or (rule.tier == w.tier and rule.rank > w.rank):
         # Move the new winner to the front so `candidates[0]` is always the
         # winner and `candidates[1..]` is what it beat — the invariant

@@ -22,7 +22,10 @@
 ## backend is a `MockBackendService` only so a `FlowVM` can be built; the
 ## window is applied directly, as the `ct/updated-flow` handler applies it.
 
-import std/[json, os, unittest]
+import std/[json, monotimes, os, strutils, unittest]
+from std/times import inNanoseconds
+
+import ../../../../common/value_presentation/[presenter, value_model]
 
 import isonim/core/[signals, owner]
 
@@ -88,3 +91,38 @@ suite "flow value presentations":
               inc checked
       check checked > 0
       dispose()
+
+
+suite "the cost of choosing a value's presenter":
+  # `resolveBuiltin` read the precedence table with `for i, rule in
+  # presenters.rules`, which on the JS backend copied every rule for every
+  # value presented: 1.3 s of a flow load's 13.3 s main-thread task in the
+  # Pascal sudoku scenario. It now reads the rules in place, so its cost does
+  # not grow with what a rule holds.
+
+  proc setWithIds(idLen: int): PresenterSet =
+    ## The built-in rules, behind 60 rules that claim no kind a value has,
+    ## each named by an `idLen`-byte id.
+    result = BuiltinPresenters
+    var extra: seq[PresenterRule]
+    for i in 0 ..< 60:
+      extra.add PresenterRule(id: "x" & $i & repeat('k', idLen), kinds: {})
+    result.rules = extra & result.rules
+
+  proc resolveNanos(set: PresenterSet; v: PValue): int64 =
+    result = int64.high
+    for _ in 0 ..< 5:
+      let start = getMonoTime()
+      for _ in 0 ..< 2000:
+        discard resolveBuiltin(v, set)
+      result = min(result, (getMonoTime() - start).inNanoseconds)
+
+  test "choosing a presenter does not copy the rules":
+    let v = PValue(kind: pvkInt, text: "7")
+    let shortIds = setWithIds(1)
+    let longIds = setWithIds(4000)
+    check resolveBuiltin(v, longIds).presenter == resolveBuiltin(v, BuiltinPresenters).presenter
+    let shortNs = resolveNanos(shortIds, v)
+    let longNs = resolveNanos(longIds, v)
+    checkpoint "short ids: " & $shortNs & " ns, long ids: " & $longNs & " ns"
+    check longNs <= 3 * shortNs + 2_000_000
