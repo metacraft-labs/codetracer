@@ -17,7 +17,8 @@ REQUIRED_BUILD_SIBLING_FILES=(
 	"codetracer-trace-format/codetracer_ctfs/Cargo.toml"
 	"codetracer-trace-format-nim/src/codetracer_trace_writer/new_trace_reader.nim"
 	"io-mon/src/io_mon.nim"
-	"nim-shm-queue/src/shm_queue/ring.nim"
+	# No nim-shm-queue: io-mon no longer uses it (io-mon 34306f1), and nothing
+	# here imports `shm_queue`.
 	# io-mon and nim-shm-gset are a MATCHED PAIR, for the same reason
 	# codetracer-trace-format and codetracer-trace-format-nim are. `io_mon.nim`
 	# imports `io_mon/writer` and `io_mon/fs_snoop`, both of which import
@@ -36,10 +37,10 @@ REQUIRED_BUILD_SIBLING_FILES=(
 	# out of whichever compile in this lane imports io-mon's capture half (the
 	# `io_mon` umbrella, `io_mon/writer`, `io_mon/fs_snoop` -- e.g. the `io-mon`
 	# CLI, cmd/io_mon_snoop.nim, which a test lane builds from this checkout).
-	# `ct` itself imports only `io_mon/depfile`, whose closure reaches neither
-	# shm library; that is why scripts/require-siblings.sh
-	# requires io-mon and nim-stackable-hooks for every build but leaves the
-	# two shm libraries advisory. Checking it here names the real cause instead.
+	# `ct` itself imports only `io_mon/depfile`, whose closure does not reach
+	# nim-shm-gset; that is why scripts/require-siblings.sh requires io-mon and
+	# nim-stackable-hooks for every build but leaves nim-shm-gset advisory.
+	# Checking it here names the real cause instead.
 	"nim-shm-gset/src/shm_gset/transport.nim"
 	"nim-stackable-hooks/src/stackable_hooks/propagation.nim"
 )

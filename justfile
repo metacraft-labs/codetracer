@@ -4572,7 +4572,16 @@ test-ct-test-certificates:
   # the io-mon this lane builds its monitor from reads. Here because this lane
   # already requires the io-mon sibling (certificate_untracked_reads_test.nim).
   bash ci/test/ct-io-mon-source-inputs.sh
+  # Nothing ct or the io-mon monitor build compiles reaches nim-shm-queue.
+  # Here for the same reason: this lane already has the io-mon siblings.
+  bash ci/test/no-nim-shm-queue-test.sh
   bash ci/lib/run-nim-test-lane.sh ct-test-certificates
+
+# Nothing `ct`, `ct-test` or the io-mon monitor build compiles reaches
+# nim-shm-queue: no Nim search path names it, and scripts/build-io-mon.sh builds
+# io-mon without it. Needs nim, a C compiler and the io-mon siblings.
+test-no-nim-shm-queue:
+  bash ci/test/no-nim-shm-queue-test.sh
 
 # CTC-3i: `ct test run` from the Nix package's own `bin/` — the package's
 # buildPhase compiles `ct` (refc) and `ct-test` (ORC) side by side, and the

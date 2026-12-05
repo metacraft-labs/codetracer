@@ -314,6 +314,10 @@
   `addPathIfDir(workspaceRoot / "nim-shm-gset" / "src")` the whole `ct` build
   dies with `cannot open file: shm_gset/transport`, which reads like a
   codetracer bug but is sibling-dependency drift.
+  UPDATE 2026-12-05: io-mon dropped nim-shm-queue (io-mon 34306f1), and
+  nothing here imports `shm_queue`, so `config.nims` now adds only
+  nim-shm-gset; nim-shm-queue is on no compile path
+  (ci/test/no-nim-shm-queue-test.sh).
 - 2026-07-30 (superseded 2026-08-01 for the GUI claim — `launchMode:
   "trace-folder"` on the recording directory now works, see M41; the
   `session.toml`/`findCtFileInFolder` notes below still hold for `ct`
@@ -3337,8 +3341,9 @@ commands.
     UPDATE 2026-10-31: io-mon and nim-stackable-hooks are now REQUIRED
     siblings (probing `io_mon/depfile.nim` / `stackable_hooks/propagation.nim`,
     no env override, because a build's environment may not carry IO_MON_SRC / NIM_STACKABLE_HOOKS_SRC),
-    so the preflight refuses such a tree by name. nim-shm-queue / nim-shm-gset
-    stay optional: `ct`'s `io_mon/depfile` closure does not import them.
+    so the preflight refuses such a tree by name. nim-shm-gset stays
+    optional: `ct`'s `io_mon/depfile` closure does not import it.
+    nim-shm-queue is no longer listed at all (2026-12-05): io-mon dropped it.
 - 2026-09-05: **a `HeadlessDebugSession` that steps in a loop and never calls
   `drainEvents()` grows without bound.** Every `continue`/step makes
   replay-server push events the session buffers until somebody asks for them,

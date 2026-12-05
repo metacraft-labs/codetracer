@@ -252,16 +252,17 @@ sibling_remote_org="${CODETRACER_SIBLING_REMOTE_ORG:-https://github.com/metacraf
 # only `isonim_tui/text/width`, which does not. `just test`'s plat37 shim gate
 # (`ci/test/plat37-shim-gate-test.sh`) reads `${ISONIM_GPUI:-../isonim-gpui}/tools`
 # and refuses by name on its own when that is absent, so it needs no tier here.
-# `nim-shm-queue` / `nim-shm-gset` are on `config.nims`'s search path for
-# io-mon's CAPTURE half (`io_mon/writer`, `io_mon/fs_snoop`, and so the
-# `io_mon` umbrella), which nothing in this repo imports: the closure of
-# `io_mon/depfile` (types, capabilities, codec, encode, reader, render,
-# shim_discovery, paths) reaches neither library. Measured 2026-10-31: `nim
-# check` of io_mon_capture.nim with --skipParentCfg and ONLY io-mon (6fccd929)
-# and nim-stackable-hooks (059c549) on the path exits 0; drop either one and it
-# fails on that repo's module. They stay advisory so a workspace that carries
-# them keeps its `--path`, and so a future import of the umbrella is warned
-# about by name.
+# `nim-shm-gset` is on `config.nims`'s search path for io-mon's CAPTURE half
+# (`io_mon/writer`, `io_mon/fs_snoop`, and so the `io_mon` umbrella), which
+# nothing in this repo imports: the closure of `io_mon/depfile` (types,
+# capabilities, codec, encode, reader, render, shim_discovery, paths) does not
+# reach it. Measured 2026-10-31: `nim check` of io_mon_capture.nim with
+# --skipParentCfg and ONLY io-mon (6fccd929) and nim-stackable-hooks (059c549)
+# on the path exits 0; drop either one and it fails on that repo's module. It
+# stays advisory so a workspace that carries it keeps its `--path`, and so a
+# future import of the umbrella is warned about by name. nim-shm-queue is in
+# neither tier: io-mon no longer uses it (io-mon 34306f1) and nothing here
+# imports `shm_queue` (ci/test/no-nim-shm-queue-test.sh).
 #
 # CODETRACER_STRICT_SIBLING_CHECK=1 promotes the advisory tier to required,
 # for a lane that means to assert a complete workspace.
@@ -314,8 +315,7 @@ required_siblings=(
 advisory_siblings=(
 	# Not in `ct`'s import closure (see the tier notes above): only io-mon's
 	# capture half -- `io_mon/writer`, `io_mon/fs_snoop`, the `io_mon` umbrella
-	# -- imports them, and nothing in this repo imports that half.
-	"nim-shm-queue|src/shm_queue.nim|SHM_QUEUE_SRC|io-mon's capture half (\`io_mon/writer\`, the \`io_mon\` umbrella) imports \`shm_queue\`; \`ct\`'s \`io_mon/depfile\` closure does not, so this matters only to code that imports that half"
+	# -- imports it, and nothing in this repo imports that half.
 	"nim-shm-gset|src/shm_gset.nim|SHM_GSET_SRC|io-mon's capture half (\`io_mon/writer\`, \`io_mon/fs_snoop\`) imports \`shm_gset/transport\` (the symptom config.nims documents); \`ct\`'s \`io_mon/depfile\` closure does not"
 	# Not in `build-once`'s import closure either: only the GPUI/TUI frontends
 	# and their tests import these (see the tier notes above). Probe a module

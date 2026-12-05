@@ -82,16 +82,16 @@ addPathIfDir(workspaceRoot / "codetracer-trace-format-nim" / "src")
 addPathIfDir(getEnv("CODETRACER_TRACE_FORMAT_NIM_SRC"))
 addPathIfDir(workspaceRoot / "io-mon" / "src")
 addPathIfDir(getEnv("IO_MON_SRC"))
-addPathIfDir(workspaceRoot / "nim-shm-queue" / "src")
-addPathIfDir(getEnv("SHM_QUEUE_SRC"))
 # io-mon's writer imports `shm_gset/transport` (the grow-only shared-memory
-# set that backs io-mon's Linux dependency-capture channel), in addition to
-# `shm_queue`. Thread nim-shm-gset onto the path the same way, or any module
-# that imports io-mon's capture half (`io_mon/writer`, `io_mon/fs_snoop`, the
-# `io_mon` umbrella) fails with `cannot open file: shm_gset/transport`. `ct`
-# itself imports only `io_mon/depfile`, whose closure reaches neither shm
-# library, which is why scripts/require-siblings.sh requires io-mon and
-# nim-stackable-hooks but leaves these two advisory.
+# set that backs io-mon's Linux dependency-capture channel). Thread
+# nim-shm-gset onto the path the same way, or any module that imports io-mon's
+# capture half (`io_mon/writer`, `io_mon/fs_snoop`, the `io_mon` umbrella)
+# fails with `cannot open file: shm_gset/transport`. `ct` itself imports only
+# `io_mon/depfile`, whose closure does not reach it, which is why
+# scripts/require-siblings.sh requires io-mon and nim-stackable-hooks but
+# leaves nim-shm-gset advisory. io-mon no longer uses nim-shm-queue (io-mon
+# 34306f1), and nothing here imports `shm_queue`, so it is not on the path
+# (ci/test/no-nim-shm-queue-test.sh).
 addPathIfDir(workspaceRoot / "nim-shm-gset" / "src")
 addPathIfDir(getEnv("SHM_GSET_SRC"))
 addPathIfDir(workspaceRoot / "nim-stackable-hooks" / "src")

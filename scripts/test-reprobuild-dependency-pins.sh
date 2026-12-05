@@ -292,7 +292,7 @@ for dep in deps:
 
 echo "reprobuild pinned here: ${REPROBUILD_REV}"
 echo "workspace root: ${WORKSPACE_ROOT}"
-[ -n "$PAIRS" ] || fail "no sibling in repro.lock names a repository that reprobuild@${REPROBUILD_REV}'s flake.lock also pins. reprobuild has always shared some (io-mon, nim-shm-queue, …), so the lock layout this check reads has probably changed; re-examine scripts/test-reprobuild-dependency-pins.sh."
+[ -n "$PAIRS" ] || fail "no sibling in repro.lock names a repository that reprobuild@${REPROBUILD_REV}'s flake.lock also pins. reprobuild has always shared some (io-mon, nim-shm-gset, …), so the lock layout this check reads has probably changed; re-examine scripts/test-reprobuild-dependency-pins.sh."
 
 failures=()
 skips=()

@@ -1406,3 +1406,6 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat68_menu_accelerators.nim	74944921b266a862f0fefa96b81b53ce9b41151978801578bf9a452fda7a9ca9	0221ac96b4e91cf40b38a3d23580a8e0c3d8c8044ff9acb6c140d72e4f229aef
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tests/shortcut_dialog_test.nim	d69efd78a78dfca32f345453b4ec985f1ff000aeb631193231b0989361b8aacf	8fdf84a8a72263c8a109b8914877a25c749a7766dc606061d4b704ce69221a64
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/tests/test_plat68c_gpui_plan.nim	8bdc9c19bd3c0acd394eb9d7a740746958ed6ce8b45fe994b810bbbd375dbd72	5affcea0f68f747af7a85d88c2c2b51e34b3a86cb231cd10f5eb2f1046f0b3fa
+# 2026-12-09, the justfile gained the test-no-nim-shm-queue recipe and runs it in
+# test-ct-test-certificates: plat17-wasm's justfile digest owes a re-grade for those bytes.
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	f2d4826e1c6ac0c15dbf3506fdf1255a33dc6a61ae7df5ec3f340f6b2a18aa41	6699b89774dc0c18671e92aa627faeb385ad5291940c340e126a7b713517ce3b

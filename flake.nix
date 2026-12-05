@@ -460,26 +460,23 @@
       flake = false;
     };
 
-    # Non-flake inputs: the two shared-memory libraries io-mon's interpose shim
-    # and CLI are built on (io-mon `config.nims`, `scripts/build_shim.sh`).
-    # Pinned at the revisions repro.lock pins (the push gate requires the two
-    # locks to agree), which are what this project's siblings build against,
-    # for the monitor the Nix package ships (`ct-io-mon` in
-    # nix/packages/default.nix: `ct test run`'s read-set capture). Move them
+    # Non-flake input: the shared-memory set io-mon's interpose shim and CLI
+    # are built on (io-mon `config.nims`, `scripts/build_shim.sh`). io-mon no
+    # longer uses nim-shm-queue (io-mon 34306f1), so that library is not an
+    # input. Pinned at the revision repro.lock pins (the push gate requires
+    # the two locks to agree), which is what this project's siblings build
+    # against, for the monitor the Nix package ships (`ct-io-mon` in
+    # nix/packages/default.nix: `ct test run`'s read-set capture). Move it
     # with `repro lock update`.
     #
-    # Both are ALSO reprobuild dependencies, and the push gate compiles the
-    # pinned reprobuild against THESE pins in develop mode, so neither may be
+    # It is ALSO a reprobuild dependency, and the push gate compiles the
+    # pinned reprobuild against THIS pin in develop mode, so it may not be
     # behind the revision the pinned reprobuild's own flake.lock locks
-    # (`nim-shm-queue-src` / `nim-shm-gset-src`). Moving reprobuild means
-    # checking them too: reprobuild 2f7cb5db52 calls `insertShardIndex`, which
-    # nim-shm-gset first has at fc0c74478d, and the bump that left this input
-    # at 0b2896a blocked every push. scripts/test-reprobuild-dependency-pins.sh
+    # (`nim-shm-gset-src`). Moving reprobuild means checking it too:
+    # reprobuild 2f7cb5db52 calls `insertShardIndex`, which nim-shm-gset first
+    # has at fc0c74478d, and the bump that left this input at 0b2896a blocked
+    # every push. scripts/test-reprobuild-dependency-pins.sh
     # (`just test-reprobuild-dependency-pins`) enforces it.
-    nim-shm-queue = {
-      url = "github:metacraft-labs/nim-shm-queue/4ef19fef4ed433a1286b5b7f555dd70293d69191";
-      flake = false;
-    };
     nim-shm-gset = {
       url = "github:metacraft-labs/nim-shm-gset/fbb5cf93abbb4f51fc10d9f1d5f67fd3c02bddf7";
       flake = false;

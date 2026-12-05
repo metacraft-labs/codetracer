@@ -32,10 +32,10 @@
 #
 # Both run from the io-mon checkout, so io-mon's `config.nims` finds the
 # libraries it builds on as its own siblings (`../nim-stackable-hooks`,
-# `../nim-shm-queue`, `../nim-shm-gset`). `nim-cli-spec` (the CLI's
-# command-line library) is `CLI_SPEC_SRC` when set, else the `nim-cli-spec`
-# sibling, else this repository's `libs/nim-cli-spec`, the revision io-mon's own
-# flake.lock builds against.
+# `../nim-shm-gset`; io-mon no longer uses nim-shm-queue, from io-mon 34306f1
+# on). `nim-cli-spec` (the CLI's command-line library) is `CLI_SPEC_SRC` when
+# set, else the `nim-cli-spec` sibling, else this repository's
+# `libs/nim-cli-spec`, the revision io-mon's own flake.lock builds against.
 #
 # Extra arguments for the shim's compile (`--cc:gcc --gcc.exe:gcc ...`, as
 # io-mon's repro.nim binds the C backend to its declared tool) go in
@@ -75,7 +75,7 @@ NIMCACHE_ROOT="$(native_dir "${2:-${REPO_ROOT}/build/io-mon-nimcache}")"
 IO_MON_REPO="${IO_MON_REPO:-${REPO_ROOT}/../io-mon}"
 missing=()
 [ -f "${IO_MON_REPO}/scripts/build_shim.sh" ] || missing+=("io-mon (${IO_MON_REPO})")
-for lib in nim-stackable-hooks nim-shm-queue nim-shm-gset; do
+for lib in nim-stackable-hooks nim-shm-gset; do
 	[ -d "${IO_MON_REPO}/../${lib}/src" ] || missing+=("${lib} (${IO_MON_REPO}/../${lib})")
 done
 if [ ${#missing[@]} -gt 0 ]; then

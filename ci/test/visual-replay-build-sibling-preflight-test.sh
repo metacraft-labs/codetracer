@@ -3,7 +3,8 @@
 # visual-replay-build-sibling-preflight-test.sh — the build-sibling preflight
 # refuses, BY NAME, a workspace whose io-mon declares its command line with
 # clispec and that carries no nim-cli-spec, or one older than that io-mon
-# imports from, and accepts one whose io-mon does not need it.
+# imports from, and accepts one whose io-mon does not need it. It also accepts
+# a workspace without nim-shm-queue, which nothing the lane builds imports.
 #
 # From io-mon efe6dc5 on, cmd/io_mon_snoop.nim imports `io_mon/cli`, which
 # imports nim-cli-spec's `clispec` (and, from 8b8faa8, `io_mon/cli_description`,
@@ -221,6 +222,19 @@ if [[ $RC -eq 1 && $OUT == *"../nim-shm-gset/src/shm_gset/transport.nim"* ]]; th
 	ok "a listed sibling source that is absent is still refused by name"
 else
 	fail "a listed sibling source that is absent is still refused by name" "exit $RC: $OUT"
+fi
+
+# No build this lane runs compiles nim-shm-queue: io-mon dropped it (io-mon
+# 34306f1, carried by the io-mon revision repro.lock pins), and nothing in this
+# repository imports `shm_queue`. A workspace without any nim-shm-queue
+# checkout is complete.
+make_workspace "$TEST_ROOT/no-shm-queue" before
+rm -rf "$TEST_ROOT/no-shm-queue/nim-shm-queue"
+run_preflight "$TEST_ROOT/no-shm-queue"
+if [[ $RC -eq 0 ]]; then
+	ok "a workspace without nim-shm-queue is accepted"
+else
+	fail "a workspace without nim-shm-queue is accepted" "exit $RC: $OUT"
 fi
 
 if [[ $failures -ne 0 ]]; then

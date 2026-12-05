@@ -640,8 +640,8 @@ package codeTracer:
     # sibling" steps in codetracer.yml).
     "runquota >=0"
     # io-mon's capture half, put on the Nim path by config.nims and cloned by
-    # the codetracer.yml jobs that compile it.
-    "nim-shm-queue >=0"
+    # the codetracer.yml jobs that compile it. io-mon no longer uses
+    # nim-shm-queue (io-mon 34306f1), so nothing here declares it.
     "nim-shm-gset >=0"
     # The db-backend and backend-manager Cargo path dependencies
     # (src/db-backend/Cargo.toml, src/backend-manager/Cargo.toml,
@@ -1918,8 +1918,7 @@ package codeTracer:
     # monitor, naming what is missing, rather than ship one whose
     # `ct test run` silently captures nothing.
     var ioMonMissingSiblings: seq[string]
-    for sibling in ["io-mon", "nim-stackable-hooks", "nim-shm-queue",
-                    "nim-shm-gset"]:
+    for sibling in ["io-mon", "nim-stackable-hooks", "nim-shm-gset"]:
       if siblingPath(workspaceRootPath, sibling).len == 0:
         ioMonMissingSiblings.add(sibling)
     # What `macos-app` and `windows-app` say when the tree has no monitor:

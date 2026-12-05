@@ -6813,23 +6813,6 @@
         "type": "github"
       }
     },
-    "nim-shm-queue": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1795874999,
-        "narHash": "sha256-rOeIpG5GTnHuh7T3jfMHuJS45i4VIaDnAOym6FSU1FQ=",
-        "owner": "metacraft-labs",
-        "repo": "nim-shm-queue",
-        "rev": "4ef19fef4ed433a1286b5b7f555dd70293d69191",
-        "type": "github"
-      },
-      "original": {
-        "owner": "metacraft-labs",
-        "repo": "nim-shm-queue",
-        "rev": "4ef19fef4ed433a1286b5b7f555dd70293d69191",
-        "type": "github"
-      }
-    },
     "nim-stackable-hooks": {
       "flake": false,
       "locked": {
@@ -11116,7 +11099,6 @@
         "nim-pty": "nim-pty",
         "nim-results": "nim-results_5",
         "nim-shm-gset": "nim-shm-gset",
-        "nim-shm-queue": "nim-shm-queue",
         "nim-stackable-hooks": "nim-stackable-hooks",
         "nim-stew": "nim-stew_5",
         "nim-termctl": "nim-termctl",

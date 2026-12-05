@@ -145,7 +145,7 @@ if [ -n "${CODETRACER_OFF_LOCK_SIBLING:-}" ] || [ "${CODETRACER_REQUIRE_LOCKED_S
 	"${BASH:-bash}" "$CT_ROOT/ci/sibling-lock-agreement.sh" "$CT_ROOT"
 fi
 
-# THE SIBLING, NOT REPRO'S OWN COPY. `config.nims` reads these five variables
+# THE SIBLING, NOT REPRO'S OWN COPY. `config.nims` reads four of these variables
 # AFTER the matching workspace sibling, so a set variable overrides the sibling.
 # The dev shell's hook sets them (to the flake inputs). A shell that never ran
 # that hook leaves them unset: `nix print-dev-env` output sourced into a
@@ -188,7 +188,6 @@ for _ct_pair in \
 	CODETRACER_TRACE_FORMAT_NIM_SRC:codetracer-trace-format-nim \
 	IO_MON_SRC:io-mon \
 	SHM_GSET_SRC:nim-shm-gset \
-	SHM_QUEUE_SRC:nim-shm-queue \
 	TEST_CERTIFICATES_TOOLS_SRC:test-certificates-tools; do
 	_ct_var="${_ct_pair%%:*}"
 	_ct_dir="$_ct_workspace_root/${_ct_pair#*:}/src"

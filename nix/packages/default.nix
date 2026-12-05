@@ -2202,7 +2202,6 @@
           ];
 
           STACKABLE_HOOKS_SRC = "${inputs.nim-stackable-hooks}/src";
-          SHM_QUEUE_SRC = "${inputs.nim-shm-queue}/src";
           SHM_GSET_SRC = "${inputs.nim-shm-gset}/src";
           # From io-mon efe6dc5 on, the `io-mon` binary's command line is a
           # clispec description (`src/io_mon/cli.nim`); io-mon's `config.nims`

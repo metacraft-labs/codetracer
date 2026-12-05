@@ -29,8 +29,8 @@
 ## They are taken from ``$IO_MON`` / ``PATH`` and ``$REPRO_MONITOR_SHIM_LIB``
 ## when set; otherwise this suite builds both from the workspace's ``io-mon``
 ## sibling (and the siblings its build names: nim-stackable-hooks,
-## nim-shm-queue, nim-shm-gset and, from io-mon efe6dc5 on, nim-cli-spec for
-## the CLI) into a scratch directory. When
+## nim-shm-gset and, from io-mon efe6dc5 on, nim-cli-spec for the CLI) into a
+## scratch directory. When
 ## neither works the suite FAILS, naming what is missing: a skipped case here
 ## would be a read-set check nobody ran.
 
