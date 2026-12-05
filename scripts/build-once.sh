@@ -160,29 +160,45 @@ fi
 # unset variable is pinned here to the sibling, and a value the caller set is
 # left alone.
 #
-# CLI_SPEC_SRC is not read by config.nims (which hard-codes libs/nim-cli-spec/src
-# directly), but it IS read by reprobuild's bootstrapSiblingPackagePathFlags
-# during interface extraction. Without the override here, reprobuild falls back
-# to its baked-in nix store clispec, which predates config_check.nim; that path
-# then gets reasserted to the front of the Nim search path by
-# protectSdkCompilePaths, while the checkout clispec stays behind it. The result
-# is two distinct clispec/model compilation units → CliModel type mismatch at
-# cli_extension.nim:639. nim-cli-spec is a library inside this repo (libs/), not
-# a direct workspace sibling, so the path uses codetracer/libs/nim-cli-spec.
+# CLI_SPEC_SRC is not read by this repository's config.nims (which hard-codes
+# libs/nim-cli-spec/src directly), but it IS read by reprobuild's
+# bootstrapSiblingPackagePathFlags during interface extraction. Without the
+# override here, reprobuild falls back to its baked-in nix store clispec, which
+# predates config_check.nim; that path then gets reasserted to the front of the
+# Nim search path by protectSdkCompilePaths, while the checkout clispec stays
+# behind it. The result is two distinct clispec/model compilation units →
+# CliModel type mismatch at cli_extension.nim:639.
+#
+# It is also read by io-mon's config.nims and by scripts/build-io-mon.sh, which
+# keep a value the caller set, so it decides which clispec io-mon's CLI is
+# compiled against inside the `ct-io-mon` action.
+#
+# nim-cli-spec is a submodule of THIS checkout (libs/), not a workspace
+# sibling, so it is taken from $CT_ROOT, the checkout being built. It used to
+# be `<workspace>/codetracer/libs/nim-cli-spec`, a directory NAME: a build in
+# a worktree (or any checkout not called `codetracer`) then compiled io-mon's
+# CLI against another checkout's submodule, of whatever age that checkout had.
+# Measured 2026-12-05: from a worktree whose own submodule held the pinned
+# clispec, the workspace's `codetracer` checkout held an older one without the
+# generated `printHelp`, and `ct-io-mon` failed with "attempting to call
+# undeclared routine: 'printHelp'" at io_mon/cli.nim(125, 21).
+# ci/test/build-once-cli-spec-src-test.sh holds this.
 _ct_workspace_root="$(cd "$CT_ROOT/.." && pwd)"
 for _ct_pair in \
 	CODETRACER_TRACE_FORMAT_NIM_SRC:codetracer-trace-format-nim \
 	IO_MON_SRC:io-mon \
 	SHM_GSET_SRC:nim-shm-gset \
 	SHM_QUEUE_SRC:nim-shm-queue \
-	TEST_CERTIFICATES_TOOLS_SRC:test-certificates-tools \
-	CLI_SPEC_SRC:codetracer/libs/nim-cli-spec; do
+	TEST_CERTIFICATES_TOOLS_SRC:test-certificates-tools; do
 	_ct_var="${_ct_pair%%:*}"
 	_ct_dir="$_ct_workspace_root/${_ct_pair#*:}/src"
 	if [ -z "${!_ct_var:-}" ] && [ -d "$_ct_dir" ]; then
 		export "$_ct_var=$_ct_dir"
 	fi
 done
+if [ -z "${CLI_SPEC_SRC:-}" ] && [ -d "$CT_ROOT/libs/nim-cli-spec/src" ]; then
+	export CLI_SPEC_SRC="$CT_ROOT/libs/nim-cli-spec/src"
+fi
 
 # CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS is set by the nix dev shell
 # (ci-base.nix exports it from inputs'.codetracer-trace-format-nim.packages.repro-tool-paths).

@@ -37,7 +37,8 @@ import ../backend/backend_service
 import ../collab/[reducer, runtime_role, session_core, types]
 import ../store/[replay_data_store, types as store_types]
 from ../store/stop_timeline import stopIdentityOf
-from ../store/locals_answer import variableFromValue, presentedValueText
+from ../store/locals_answer import variableFromValue, presentedValueText,
+  LocalsAnswer
 import ../viewport
 export viewport
 import origin_chain_types
@@ -1153,9 +1154,13 @@ proc createStateVM*(store: ReplayDataStore;
       # Untracked: the request reads the position (its tick, its file's
       # language, the stop it is sent at), and those reads must not subscribe
       # this effect to the whole `DebuggerState` again.
+      # The store decodes and applies the answer; the rows' origin summaries
+      # (the origin badges) are this ViewModel's, so they are taken here.
       untrack(proc() =
         store.requestLocals(store.debugger.val.rrTicks,
-                            watchExpressions = watches))
+                            watchExpressions = watches,
+                            onApplied = proc(answer: LocalsAnswer) =
+                              vm.updateOriginSummaries(answer.origins)))
 
     # A VALUE HISTORY IS ABOUT THE STOP IT WAS ASKED AT: the engine answers
     # with the history of the variable in the CALL the debugger is in. A

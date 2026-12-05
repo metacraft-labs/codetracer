@@ -452,6 +452,11 @@ lint_step "trace-format-nim builds see nim-results, not stew's legacy results" \
 lint_step "a stalled build-once is bounded, dumped and retried without the daemon" \
 	bash ci/test/bounded-build-once-test.sh
 
+# build-once takes CLI_SPEC_SRC from the checkout it builds, so a worktree
+# never compiles io-mon's CLI against another checkout's clispec.
+lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
+	bash ci/test/build-once-cli-spec-src-test.sh
+
 # The jobs' background helpers (memory sampler, token refresher) end with the
 # job that started them, on a persistent runner too.
 lint_step "the CI's background helpers end with their job" \

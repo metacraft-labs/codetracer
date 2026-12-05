@@ -336,7 +336,7 @@ src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/
 # memory manager: ci/lib/run-nim-test-lane.sh's native arm and the parity gate's
 # native build pass --mm:orc, and vm-unit-wasm-lane-test.sh asserts both. Every
 # harness that digests those bytes owes a re-grade.
-src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d13be1dd89481b28b8f77215445c36d1d26c3095a7783a06622fd9b41ee779eb	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
+src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d13be1dd89481b28b8f77215445c36d1d26c3095a7783a06622fd9b41ee779eb	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
 # The pointer suite waits for the state it reads (`test(tui,gpui): the pointer suite and the plat47
 # capture wait for the state they read`); the Agent Harbor worktree session fix (a7cf578ecb6), the
 # flow walk's worker report (382a437dfb0) and the scenario lanes' stage limit (66ba50a203e) moved
@@ -600,14 +600,14 @@ src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/view
 # clock now ends on the sweep's results event or the engine's answer (tui_session,
 # headless_session, replay_data_store, stdio_backend, session_driver, gpui/main).
 # Every harness digesting those subjects owes a re-grade of the arms that sit in them.
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	dd907fd2e95bc33cc1266ead0c38e5821b93d5184950f3563825a7a472c93e39	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	dd907fd2e95bc33cc1266ead0c38e5821b93d5184950f3563825a7a472c93e39	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmodel/headless_session.nim	2d07cc4c1938a04a1d0f643dc42c6ae85b34d8f9dbd3ecabfaf0cc545e2dec05	50cbd359a8a91ae7a2b878d4abfed0ae54c86d6676b8ab6061c1e01c65dc8c7c
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	47927cc31560ae8b18b51f86c3e8e25a126a1bfab7c2da237f055dbeebf9646e	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
-src/frontend/tui/tests/plat40-producer-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
-src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
-src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	66760652a915748fbf271957ee9bb3b4638e7bf5c4c903a0d7af329d78414cb6
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	47927cc31560ae8b18b51f86c3e8e25a126a1bfab7c2da237f055dbeebf9646e	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
+src/frontend/tui/tests/plat40-producer-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
+src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
+src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
+src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c	acd2f186fd0a7f64183a36a178f8b405657d7f6ee901d1d591412a8a07dadd0e
 
 # 2026-11-24, the native host modules both front-ends share moved from src/frontend/tui/host/
 # to src/frontend/host/ (build_session to src/frontend/headless_app/); only import paths and
@@ -1148,9 +1148,9 @@ src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8	4f741d61930d13acad7a3c8ae405ea6d3c794715deb72208b53184417c684bfd
 
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/views/table_fit_dom.nim	deb78b18254dac38dbe2fbddc642d5782ef8ff3a423655b232739b583a5e3e0f	7f99df210747ac955b8b617db12025ac5f94409e61758c9a015c2522d6999e46
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	8cfdc2eeae61844ad88d385c515bbaa5a1774418fc28b6ea1f24345afa4063f4
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	8cfdc2eeae61844ad88d385c515bbaa5a1774418fc28b6ea1f24345afa4063f4
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	8cfdc2eeae61844ad88d385c515bbaa5a1774418fc28b6ea1f24345afa4063f4
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	135aff67c259f0fd032b718ae545663e40434115fa52ceaed5ea1827f28d0fdc
+src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	135aff67c259f0fd032b718ae545663e40434115fa52ceaed5ea1827f28d0fdc
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/viewmodels/state_vm.nim	93e71cf306ed044285f82ff34813da37691b380cfa236de7d7407b686dd795c0	135aff67c259f0fd032b718ae545663e40434115fa52ceaed5ea1827f28d0fdc
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/db-backend/src/event_db.rs	1d013442d3b43b941b20a90976b589ddc49f6fd44b6047725d21eb261d166a8f	f0a7c8ad3ab46aabb7fa2160cd049c7854aaa3dcf806b056e4e77844b3802c66
 src/frontend/tui/tests/plat50-stop-path-mutation-control.sha256	src/db-backend/src/expr_loader.rs	c10017caf68e99a97d4a650f13dc1b3ccf9b374f6941ca0c4750458b3cba7237	ca82d72da019440493d3e6372eb75c621b3ce3656248113e602d6f7879c28a81
 src/frontend/tui/tests/plat70b-table-mutation-control.sha256	src/frontend/viewmodel/viewmodels/table_overflow.nim	2a798fae1408b2147eea9779d4726bd3dbbf8c778c41ecf3caaff20e8c858d40	eb00da4ad80745c67e34315cbf83ab2426c1b89797ce7afc374d888d6e20e0ba
