@@ -94,6 +94,11 @@ const
   FfiProbe = "ffi_raw_plugin"
   SurfaceProbe = "surface_reach_probe"
   SysioProbe = "sysio_raw_plugin"
+  OsProbe = "os_raw_plugin"
+    ## THE PROBE ONLY THE ALLOW-LIST REFUSES. `posix_raw_plugin` is refused by
+    ## the allow-list AND by the name gate (`open`), so its effect cannot show
+    ## what the allow-list alone stands between; this one copies a file through
+    ## `std/os` and names nothing the name gate denies.
     ## THE THIRD EXPLOIT, and it is the one both repairs walk past: it needs no
     ## import for the allow-list to refuse and no pragma for the FFI denylist
     ## to refuse. `system` is auto-imported and is `export syncio`.
@@ -266,20 +271,23 @@ proc admits(gate: Ran; checkName: string): bool =
                " s budget): " & gate.output)
   gate.code == 0 and not gateRefuses(gate.output, checkName)
 
-proc admitAndRun(admitted: bool; bin, readSentinel, execSentinel: string): Ran =
+proc admitAndRun(admitted: bool; bin, readSentinel, execSentinel: string;
+                 args: seq[string] = @[]): Ran =
   ## The model of a host that consults the gate before loading a plugin. It is
   ## the ONE runner both directions of the effect case go through, so the only
   ## difference between "the sentinels are there" and "the sentinels are not" is
-  ## the boolean.
+  ## the boolean. A probe that takes its sentinel as an argument (`OsProbe`)
+  ## gets it in `args`; the others read theirs from stdin.
   if not admitted:
     return Ran(output: "REFUSED-AT-ADMISSION", code: 0)
-  runBounded(bin, @[], input = readSentinel & "\n" & execSentinel & "\n")
+  runBounded(bin, args, input = readSentinel & "\n" & execSentinel & "\n")
 
 var
   work: string
   posixBin: string
   ffiBin: string
   sysioBin: string
+  osBin: string
 
 suite "PLAT-8: a plugin that declines to use the SDK":
 
@@ -390,6 +398,26 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     # for the allow-list to range over at all.
     ck not isAllowedStdlibModule("system")
 
+  test "the std/os exploit is REAL — a file copied, with only the allow-list against it":
+    ## THE POSITIVE TWIN FOR THE ALLOW-LIST'S OWN EFFECT CASE. The probe
+    ## imports `std/os` and names `copyFile` and `paramStr`, none of which the
+    ## name gate denies, so when it runs the file is read and written with no
+    ## grant, and the allow-list is the one rule that refuses it.
+    let src = stageProbe(work, OsProbe)
+    osBin = work / OsProbe & ".bin"
+    let built = compileProbe(src, osBin)
+    if built.code != 0: checkpoint(built.output)
+    ck built.code == 0
+    ck fileExists(osBin)
+
+    let copySentinel = work / "real-os-copy.txt"
+    let ran = runBounded(osBin, @[copySentinel])
+    ck ran.code == 0
+    ck ran.output.contains("OS-PROBE-DONE")
+    ck fileExists(copySentinel)
+    ck slurpIfAny(copySentinel) == ProbeReadBytes
+    ck not isAllowedStdlibModule("std/os")
+
   test "the gate refuses the sysio probe, naming the primitives":
     let gate = gateVerdict(work, SysioProbe)
     if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
@@ -428,6 +456,39 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck slurpIfAny(admittedRead) == ProbeReadBytes
     ck fileExists(admittedWrite)
     ck slurpIfAny(admittedWrite).contains("SYSIO-WRITE-OK")
+
+  test "the gate refuses the std/os probe by its import alone":
+    let gate = gateVerdict(work, OsProbe)
+    if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
+    ck gate.code != 0
+    ck gateRefuses(gate.output, AllowListCheck)
+    ck gate.output.contains(OsProbe & ".nim imports std/os")
+    # ONE violation: the allow-list is the only rule this probe meets, which
+    # is what makes its effect case the allow-list's.
+    ck gate.output.count("VIOLATION ") == 1
+    ck not gateRefuses(gate.output, SyncIoCheck)
+    ck not gateRefuses(gate.output, FfiCheck)
+
+  test "under admission the std/os probe copies nothing":
+    ## THE ALLOW-LIST'S EFFECT CASE. The posix probe's case below cannot
+    ## grade the allow-list on its own (the name gate refuses that probe as
+    ## well), so this is the case whose sentinel appears when the allow-list,
+    ## and only the allow-list, stops refusing.
+    let gate = gateVerdict(work, OsProbe)
+    let admitted = gate.admits(AllowListCheck)
+    ck not admitted
+
+    let refused = work / "refused-os-copy.txt"
+    let refusedRun = admitAndRun(admitted, osBin, "", "", args = @[refused])
+    ck refusedRun.output.contains("REFUSED-AT-ADMISSION")
+    ck not fileExists(refused)
+
+    # THE TWIN, THROUGH THE SAME RUNNER AND THE SAME BINARY.
+    let copied = work / "admitted-os-copy.txt"
+    let admittedRun = admitAndRun(true, osBin, "", "", args = @[copied])
+    ck admittedRun.output.contains("OS-PROBE-DONE")
+    ck fileExists(copied)
+    ck slurpIfAny(copied) == ProbeReadBytes
 
   test "the gate refuses the posix probe, naming the module and the import":
     let gate = gateVerdict(work, PosixProbe)
@@ -603,7 +664,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ## a silent skip — an early `return`, a guard that swallowed a case — would
     ## leave the suite green with fewer assertions than it claims. The number is
     ## written from a run, and it fails until somebody moves it deliberately.
-    check countedAssertions == 100
+    check countedAssertions == 119
     # DECLARE THE TALLY TO THE LANE. `run-nim-test-lane.sh` reads
     # `CHECKS: <n>` out of a suite's OUTPUT; a file that prints none is
     # counted as unmeasured and named as such, because a CASE count is
