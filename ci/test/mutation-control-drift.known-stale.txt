@@ -235,8 +235,6 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/headle
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/view_vocabulary/pane_views.nim	81eff64b1711b9a013b85a03cd3c7014747b8d9014fd3ddc3084ba7383350bea	d5aadb84905a995e22a2ed8a8448dbde104f263d3509b02ed3f60ed76647a5ea
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/layout/cells.nim	7d090f33b6da7e7c5271a0249556571e5ea501aabf9946d8a3b2a8475b5143d4	88fca5934526cdd202bdd4758d5a867bb00b8f1b45fa46f4ac3f7e5a4a86975a
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_shared_default_layout.nim	307c192a98db070de84285b81522847cda23a67a0122c467ae32fa6fd7aefa1b	39a0bbacb1b321fa2f927c3ba939c90d489b532f663993f3441136e36af53b32
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/headless_app/layout_model.nim	fd45e337f8b5507051da0584a1f774975362ee016c4d4e71490239beafd6943d	f31a4300672ca40e00b5ddd1d07b4d534185d1a829c28385e7f0e319cf6ce5cf
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/layout/profile.nim	960d848298d44d3da77422a1a3690a0c4478d38639c8989a287fe9d91d4b2841	b55df548d58fe1ec320046870e7c4046e8b416f1a3e577c359d8363814b6c056
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/tui/app/layout/profile.nim	df84adcbb724ab27d00043cf195ee0bb59b856bf61d57b6f1c3ecfeda0eebca3	b55df548d58fe1ec320046870e7c4046e8b416f1a3e577c359d8363814b6c056
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/view_vocabulary/pane_views.nim	81eff64b1711b9a013b85a03cd3c7014747b8d9014fd3ddc3084ba7383350bea	d5aadb84905a995e22a2ed8a8448dbde104f263d3509b02ed3f60ed76647a5ea
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/tui/app/layout/profile.nim	df84adcbb724ab27d00043cf195ee0bb59b856bf61d57b6f1c3ecfeda0eebca3	b55df548d58fe1ec320046870e7c4046e8b416f1a3e577c359d8363814b6c056
@@ -286,7 +284,6 @@ src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/fronten
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/gpui/tests/test_plat70c_gpui_plan.nim	f515428c73dfef1c26b6a13cdbf981173574ed2443d97f1af2f8bfc3ff08df46	439e490ce6982ba70abafbf6234d187d3a7256681f195f84a0c4dc27bbc00160
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/gpui/window_geometry.nim	1bb7ab477d73f464741feb6e52406b5849226f27dc727383e2263f99c41551f7	fade42f842eab416a16e489917dd21c36d0577f86ed04910d418f212d1b9f4c2
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/gpui/tests/test_plat47_gpui_parity.nim	9741609ad88a4b373e1727212e6708b3bedea00814789b7b190e0055ee701f86	7e9b173c50a665d5e4ff3fcaa6f2fca65d8eaddb53f6c6260625bd57f1562e03
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/gpui/window_geometry.nim	143cd5f4b4c0f74409ae4ff7e5dbf9bd77921b675804eaeb0ddfee03a9721764	fade42f842eab416a16e489917dd21c36d0577f86ed04910d418f212d1b9f4c2
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/gpui/window_geometry.nim	8595f1669201ae3addab9f7134adf5c0ce306855acc4726ccfe1d41fb0e79ed7	fade42f842eab416a16e489917dd21c36d0577f86ed04910d418f212d1b9f4c2
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/gpui/tests/test_plat52_gpui_plan.nim	494e6200aebc2550f9d07cdc398cbf832b80d1cf6be4a10134216132af5fa8b5	ee7acd4ca68aea315736c2e2c127b489eda8a285a505ba53c783e1d6555fd6e8
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/gpui/tests/test_plat54_gpui_agent_activity.nim	a1173ab3cd103ae0a7e3e69e609cb8849942db8d18d4ea75de68a9e991c83bc4	cd938a3ad4e0aa264a30e4892fef1605fa24fceec655f4c9ed66c6b774e84f52
@@ -407,11 +404,8 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/ap
 # 2026-11-21: the layout algebra names contributed panes in every command (docked contributed panes, schema v11); these harnesses digest the layout model, interaction module and their suites and owe a re-grade.
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/headless_app/layout_interaction.nim	457818f1b9f7c579c90ea2044fdeb4f3884dcd6da63202a098c72a88cbe03a3b	895162855b3fdb5a311777d54909a38eb1949fb4ad88833802187478ccf3fa94
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_layout_interaction.nim	fd5aa3fa32a5d406a2f56f0148d08b6842b3fad92d5c3741fa6a8b3473f202eb	f85106d769c5c68aac5ef5c4146c2b9b3ec0466b1df12d566a2f721cf46566ac
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/tests/test_layout_binding.nim	32b4089683907a587a597287b14a84afa888c3335bd033a462f387450a783288	0ebc80beb688ffbc8df3cbfdcfcb16408d6a5d0e0140426dfea7e1308f60d03d
 # 2026-11-21: the terminal docks extension panes (projection, binding, motions, profile, shell, runtime); these harnesses digest those subjects and owe a re-grade.
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/layout/binding.nim	888258b08925921faf187bd8e0114b2770355693ae7908fbf1d28c72951c41e0	fac0190aca626b0ad8fdfe62cf8ba469f704e5a1c08f7a04c9345156e9aec3ee
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/layout/binding.nim	888258b08925921faf187bd8e0114b2770355693ae7908fbf1d28c72951c41e0	fac0190aca626b0ad8fdfe62cf8ba469f704e5a1c08f7a04c9345156e9aec3ee
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/tests/test_layout_command_routing.nim	d563761ffda70315a405e963a12847b285d4d96dc2ee0e82bef551c1c9970b8f	ed32f629f8b40720f7b4af00fbb092c0a09d097453fff6bf2ba5336bc324e03a
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/tui/app/layout/binding.nim	888258b08925921faf187bd8e0114b2770355693ae7908fbf1d28c72951c41e0	fac0190aca626b0ad8fdfe62cf8ba469f704e5a1c08f7a04c9345156e9aec3ee
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/tui/app/layout/profile.nim	960d848298d44d3da77422a1a3690a0c4478d38639c8989a287fe9d91d4b2841	b55df548d58fe1ec320046870e7c4046e8b416f1a3e577c359d8363814b6c056
 src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/tui/app/layout/profile.nim	960d848298d44d3da77422a1a3690a0c4478d38639c8989a287fe9d91d4b2841	b55df548d58fe1ec320046870e7c4046e8b416f1a3e577c359d8363814b6c056
@@ -441,7 +435,6 @@ src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/t
 # the palette entries moved into the shared plugin host module (plugin_service). The
 # lines above for gpui/main.nim carry its new digest.
 
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/gpui/app/dock_projection.nim	27c38086df7cebe1d7bc4df208fa4540c40f407d6820740857a9ba7bf97d6016	79fdf29c9ddd22c900c3555e221652dd3dbcbadca9e6cac66a0442faf567729c
 
 # 2026-11-21, a healthy plugin gets its bindings back after the recovery chord
 # (codetracer-pm issue 2026-11-21-after-the-recovery-chord-a-healthy-plugin-stays-
@@ -583,7 +576,6 @@ src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/
 # the package loader, the protocol and the supervisor; the terminal's runtime keeps an
 # Alt chord a plugin binds whole (claimsKey) and routes the canonical name. plat81 is
 # re-graded over the final bytes of this series; the other harnesses named here are not.
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/common/key_names.nim	1acf4821d23f7cf4529431a99b64ccde8d30f63f9df9547869f22af730c837c9	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/common/key_names.nim	1acf4821d23f7cf4529431a99b64ccde8d30f63f9df9547869f22af730c837c9	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741
 
 # 2026-11-21, computed plugin visualisers: the supervisor asks a plugin's computed rows
@@ -649,8 +641,6 @@ src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/t
 # dock projection changed, so every harness that digests them owes a re-grade (plat20 was
 # re-graded in the same change: 21 of 21 killed).
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/gpui/tests/test_plat47_window_gestures.nim	e351046ca1cb978668478e51bbbd9a31ec50c1b3c509affb1698382d9016f794	20ef2f891eaf2918b6dd327506a457464c67bb7d133d9643018cf7137daeeeda
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/gpui/tests/test_plat48_gpui_top_bar.nim	010d4d0a5d537c17e560ab6ca958237dd5962e4c9d95e04bd3cf31d299aa2997	2a457c3b50e7f486bfb723609c32eef65ac4a72789f00d9098a084936626f845
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/gpui/tests/test_plat48_gpui_plan.nim	088decf5ed147fff810d83f24468b044fa0fee5f78b4cce44ccf560352336dcf	7ee1f213270bf50b46992bbb4d87ef18e17994e0ea73fe11354dcdff7ee621fa
 
 # 2026-11-24, the terminal's plugin source marker that names no glyph is drawn from the
 # glyph table's new grPluginMarker role instead of a literal in views/shell.nim, and the
@@ -726,7 +716,6 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/ap
 # src/frontend/tui/host/terminal_driver.nim, src/frontend/tui/main.nim,
 # src/frontend/tui/app/runtime.nim and test_esc_delay.nim; the ct-lens
 # suite's chord and drawn-at-once cases moved its PTY suite.
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/tests/test_esc_delay.nim	2b4be4d5aa02197793bff1ae5691984a923e598d7ef3032d1ad18c6ee29891b2	3fa5bda445fc5c0fb3ebddc52194e2e84e7612a96b5e3ccdec03320ad630fe5d
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/views/isonim_command_palette_view.nim	d55fd76b5df23d97f7deb116f6cf0397ca580a3eb2f38f8ae4ad97557464256d	5610969c878d7989f33affdf7a82240293af2393009226e0f0784e4e3083baa4
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/views/isonim_search_results_view.nim	f46ce588770cdc9b283d2d8cd33333962f15391bc9343b3207b3f55f243c531d	f4a1895deb9ba53fb412013c335fd2559e2239a5e56f7a6c34728c5ff41bd6a1
 src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/views/isonim_low_level_code_view.nim	efdc4537b69d3f243da39f93f2ac218aab72ec4af8e61bd94990fad61fe178b2	b774beef9376c4fbe4d35d99a6bd9ff68c84d127125b80faf8812941c5852b4d
@@ -802,9 +791,6 @@ src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend
 # f8e4e7d830a adds the path-based find-owner case C9 needed (its single-arm check killed C9 with a green baseline); plat68 owes a re-grade.
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat68c_pty.nim	82b320c14bc9b60163dc9f96c12778f3b3835179d5e9105e5dd7d5bf8562effc	cacc7b5e540c1385883cb827cb8ff9c482b813a00e9e66a32e9c6553b8979896
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/views/shell.nim	2ffb13fa4541be85cde288716f6194d877ab06069ee57f2b4386f3edc9e7afae	f2fc36fd07c55da559a1eca5eaa2d7fea4aac17938602041157ec06db64fda1a
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/views/shell.nim	31e3641a8736627d58edf1a36f0deb30fa58ac0ab6df58eac746ceffc37ba886	f2fc36fd07c55da559a1eca5eaa2d7fea4aac17938602041157ec06db64fda1a
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/host/terminal_driver.nim	f53f2ef2d01ee89e78f90c5c6324f753a5519704c2bf69abfc10c508600de980	a4acfbaa711b3e4b8a0ededca82a5cd2ee562dd8450dacee87b5d1560b63f804
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/tests/test_plat48_top_bar.nim	8d176a5a5beafc3d74e57322412d846de668e9f33c223435d7f230a0e41c6aa6	8776973a1f183acc9618b25e38a6b5c1011b34d14b4f2ddeccb8e9beb0514afb
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/app/views/shell.nim	6a21298445ac4d112fa8dc906f943865ec39d4b42040fbfaf6d1b147778f2d8a	f2fc36fd07c55da559a1eca5eaa2d7fea4aac17938602041157ec06db64fda1a
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/tui/app/views/shell.nim	31e3641a8736627d58edf1a36f0deb30fa58ac0ab6df58eac746ceffc37ba886	f2fc36fd07c55da559a1eca5eaa2d7fea4aac17938602041157ec06db64fda1a
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/tui/app/views/shell.nim	2ffb13fa4541be85cde288716f6194d877ab06069ee57f2b4386f3edc9e7afae	f2fc36fd07c55da559a1eca5eaa2d7fea4aac17938602041157ec06db64fda1a
@@ -829,7 +815,6 @@ src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/db-backend/sr
 # header strip, the status line gained the desktop busy state and location,
 # and every pty suite reads the tick from the location. Re-grades owed.
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat70c_find_pty.nim	f1c336108c3ae4c2e092bd02f9c953b9ed55afd1fd7311601495619e85952561	2f3232adc5cf90c54997906e2de06165863831c8480938c840555a2b2f1e1665
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat48_top_bar.nim	1148b90efa6d7e6b05a7e51ae040e659c4807c41485c9d3c20043b51c030aeac	ce36e67fc49dbc87d1e5ea9b20b5058aca0ba0f4638496f32e3aab32b608f28a
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/app/views/status_bar.nim	6f0750d2f163cf72925ef78d3fc4306e0a3dd0a7a448dc47b4efc61f713c5d8c	b940e4ef3eaf7a4f0f6e9b879cbc2e63aec38b3ad580afaeeedef20fe51a9e77
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/app/tests/test_layout_profiles.nim	87cd7c83f4f35e101caec1dd3793bb49999358df8f450662b43c2a86511fad33	433ab094714a34888df6380a0a2c716f3c2617ecd1a647283c5da9d9d2e80535
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat49_panes.nim	88514d4f9a0965980abf4a3d58af03ade995284b70fa81e418d952004bca13bd	665496b83d1c65dbdbbc7377409989c218be4bcc08d1a47837b01dc0e720be69
@@ -846,7 +831,6 @@ src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/fronten
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	81f5945815c45a6d7c910335f266d9e526efc488962f3fcd11927de2b1e35719	f4d943533397912ab7bda15ea247d311730d14056aecbf32da5f8f4e4a7bbcaf
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/theme/roles.nim	44373bc763be9d896445891509ac39004d39d783c098a269874e096b730198db	222fe0b9a4facaccacc3855cb63cb4c696a47b3ad3c13a87387afaef537e9b3e
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/tui/app/theme/roles.nim	44373bc763be9d896445891509ac39004d39d783c098a269874e096b730198db	222fe0b9a4facaccacc3855cb63cb4c696a47b3ad3c13a87387afaef537e9b3e
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450
 src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450
@@ -877,8 +861,6 @@ src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor_lsp.nim	42fdcea920679bcb78076cd4fa50dbc91ea927ae8ccc69801a7f0b8113fa2af2	745ae79b70579df7c530efe68014c13d9bf1457694942b5be2f2739a3efbdfba
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/view_vocabulary/editor_dom_frame.nim	3a8151c87be3919b1ef76d861eb50bf3693b6a0a468bc551e9d0d8748394833b	3216f2eb95e45d614b62a306875cdf54d4bf4e9eb419a102ede7a01aae905efc
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_dom_frame.nim	dcb2e557a94cc06b3ec70e67911ddb5ba28c510584d54ef5e34e4d436ccdbdac	0ecb053cfeb89d84983eb40ca1703be2cdf8004cf8594500cbd393f95c43b9ef
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/menu_vm.nim	0a3fa1554e391ca5290a1c8da3feae5b5f38d4de294d8f7ff4ae4f08d0ea1831	db88cc478ccb81bdf22618096c06b6ca7a13202ee0b38f322119100aaaf9a269
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/omnibar_sources.nim	6459644f00fe59f0d69f5c8c58216a226dcbbd7a9af4133e0bd0e2d123c793d9	42ed16a9785b6c62a77fab4e6d68547b2fbe23459d85e6f8c0f9a2f6c1bb71ba
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmodel/viewmodels/omnibar_sources.nim	6459644f00fe59f0d69f5c8c58216a226dcbbd7a9af4133e0bd0e2d123c793d9	42ed16a9785b6c62a77fab4e6d68547b2fbe23459d85e6f8c0f9a2f6c1bb71ba
 src/frontend/tui/tests/plat65-nim-tracing-mutation-control.sha256	src/frontend/viewmodel/viewmodels/omnibar_sources.nim	6459644f00fe59f0d69f5c8c58216a226dcbbd7a9af4133e0bd0e2d123c793d9	42ed16a9785b6c62a77fab4e6d68547b2fbe23459d85e6f8c0f9a2f6c1bb71ba
 src/frontend/tui/tests/plat70a-hscroll-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	844dafbafe09386ac63cb3a6ef834f4f1b8fb3d5347e5d7e73a13a659deb800a
@@ -911,12 +893,8 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/ho
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/views/source_pane.nim	b44a594fb002463a4b616bde99f8a4791de4ca5a36b18e487755473df8d4ae11	a7404ef62e1fe5c95081795a52bcca4f0ac511c6bed9bf3c2d6fcb343f191378
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/runtime.nim	a7a3bb422082c3ce0dbfd6321695a4a8876ce902281ec4c17f02c3bc4e1bbeb8	62abff35d796033a0e2724ed57560eab331a27403bc2f7a8ea157165d4b48c7a
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/public/third_party/monaco-themes/themes/customThemes/json/codetracerWhite.json	491a702aeb293fb4f9f473d2ab598f9ce5083ef234c731a4ea5917295b1117d5	8b433fb8f423cf0525b2d09ee8c6c770d9ba65ddfc2101c7f5b6dc08a0bfa0ec
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/product_menu.nim	80b7456daabf3ee7d80e308e770597809646dffbee47e7254e1333efe15c9325	5bfb187fc6d1db63d29768896369347096d00d6e4da02387320c2aaa77975965
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/views/top_bar.nim	52edab8c1f994db57a0a4a49f070d3601beb860a69e730542d592ef25fd63341	f8bb98b5c975489612e48b6f6aa32862e03b9f94aa965b1a3766faffa6d274af
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/app/runtime.nim	53320025781afb2fe860cce22059b942cbec3679f513c1b66a06f6ac1fc61570	62abff35d796033a0e2724ed57560eab331a27403bc2f7a8ea157165d4b48c7a
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/main.nim	634de7f0b7b8a822b4bc8b07b3c1106143ffeedf6dde1f2d77e2e24d7607d507	8a8df12a25737d0a286b9087ca78477b7aaae549463047b3a0309092f89b3ea4
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/ui/menu.nim	a21de826c432989a02a66677c4652ab2e46b9691b8c91426e6fd266ac68fda6a	d59409d694246a873ace51793bc145f53d926ff984ff6dccfd6d88d184ee9bce
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/keymap/client_actions.nim	c31e4bd6e2d149ec2875193e7ba1f75d1a5421ecaa4e77d52d79664e506f0d9d	131eeafdc86294c33872f340a65b12d415bb5ffc40a7a2a532b145b0949df4b1
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/app/views/top_bar.nim	52edab8c1f994db57a0a4a49f070d3601beb860a69e730542d592ef25fd63341	f8bb98b5c975489612e48b6f6aa32862e03b9f94aa965b1a3766faffa6d274af
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/app/runtime.nim	a8f6c18817375c1435f4e1aabef5026a12730813e635a3ee159f497cd5a30c5d	62abff35d796033a0e2724ed57560eab331a27403bc2f7a8ea157165d4b48c7a
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/main.nim	dc07c46cddae122d6e2d4b327728d4b45b11219fb59c29d77caf904f45e6168e	8a8df12a25737d0a286b9087ca78477b7aaae549463047b3a0309092f89b3ea4
@@ -1114,7 +1092,6 @@ src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/
 # 2026-12-02, test_plat48_topbar_models follows badc0e929's regrouped View menu
 # (Theme found by label, the new type-to-select order). plat48-topbar owes a
 # re-grade for the suite's bytes.
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat48_topbar_models.nim	1f7eb952f21bfc1c9d96ef56a599b80ed694fead641f5e9808b6a2d95e138deb	9643e7702eb1dd3fa8d6c416bc3254df36853ddece073e5fb1dadc779ccdc07f
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/editor_surface.nim	49d8734495bba6e1d4465600907af8f4812308103e4dcf64823151d66d77510f	09da633179d40dcfa75300316cf835993bc7dd8ab150842321a387031ff31362
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/traces.nim	6f9ce5f953d4fc4d9de79d679a901cbbcb30a3319623f14d38e219f70deb3663	0edbc074907e16de563028961bc116c9a1718f4ac9480d1ded33ca94ad8adb20
 src/frontend/tui/tests/plat65-nim-tracing-mutation-control.sha256	src/frontend/viewmodel/viewmodels/nim_tracing_vm.nim	22a797571a1b43a6b1786d977391abde738216a1e73018e499685805cec72ac6	fe98c22adbee410b90170d51ee97d6c5092e10ce97e0b2b3b626ce5e9cee688c
