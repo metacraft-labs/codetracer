@@ -793,15 +793,14 @@ suite "CTF-P2c: the GPUI gaze mark has the web's size":
     check problems.len == 0
 
 const
-  WebStatusRightInsetPx = 8
+  WebStatusRightInsetPx = 18
     ## The web's mark is the first item of the status bar's right-hand zone
-    ## (`.status-right`, which the story prepends it to), and nothing follows
-    ## it there in the story: so it ends at that zone's `padding-right:
-    ## 0.5rem` (`#status #status-base .status-right`,
-    ## src/frontend/styles/components/status_bar.styl). That rule spells the
-    ## 0.5rem itself; it is the same 8px as `PANEL_INSET`
-    ## (src/frontend/styles/components/button.styl), which GPUI's `EdgePx`
-    ## takes.
+    ## (`.status-right`, which the story prepends it to). The zone's location
+    ## readout (`#location-status`) follows it, empty in the story but drawn,
+    ## so the mark ends at the zone's `gap: 0.5rem` plus its `padding-right:
+    ## 0.625rem` (`#status #status-base .status-right`,
+    ## src/frontend/styles/components/status_bar.styl): 8 + 10. GPUI's
+    ## `EdgePx` takes the same two.
   EdgeTolerancePx = 1.0
     ## Whole pixels: the layout judge's 2% of the window lets a 4px move
     ## through, and this does not.
@@ -811,9 +810,9 @@ proc side(n: JsonNode; style: string): float =
   if n{"styles"}{style}.isNil: 0.0 else: pxOf(n{"styles"}{style}.getStr)
 
 suite "CTF-P2c: the GPUI gaze mark ends where the web's does":
-  test "its right edge is 8px from the window's, at the sidebar and the laptop":
+  test "its right edge is 18px from the window's, at the sidebar and the laptop":
     # The web's number is also the committed capture's: the `gaze-mark`
-    # region ends at 352 of 360 and 1432 of 1440.
+    # region ends at 342 of 360 and 1422 of 1440.
     let record = loadWebRecord(repoRoot / "src" / "tests" / "visual" /
                                "agent-harbor-web-regions.json")
     var compared = 0
