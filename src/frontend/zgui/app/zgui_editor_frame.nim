@@ -28,7 +28,7 @@ import std/[strutils, tables]
 import isonim_zgui/[bindings, renderer]
 
 import ../../lib/monaco_appearance
-import ../../view_vocabulary/[editor_frame_model, editor_replay_classes]
+import ../../view_vocabulary/[editor_dom_frame, editor_frame_model, editor_replay_classes]
 import ../../viewmodel/editing_core
 import ../../viewmodel/editor/[document_version, selection]
 from ../../viewmodel/viewmodels/diff_document import editorLanguageForPath
@@ -46,6 +46,8 @@ type
     executionLine*: int
       ## The line the surface's rows put the execution pointer on (0: none).
     factIds: seq[string]
+    layerIds: Table[string, seq[string]]
+      ## The ids of each decoration layer's decorations (`setDecorationLayer`).
     dark: bool
     charWidth*: float
       ## The code font's cell, measured; 0 until measured.
@@ -96,6 +98,7 @@ proc showFile*(f: ZguiEditorFrame; path, text: string) =
     if f.charWidth > 0: f.charWidth else: FallbackCellEm * float(DefaultEditorFontSize))
   f.factIds = @[]
   f.drawn = false
+  f.layerIds = initTable[string, seq[string]]()
 
 proc showFacts*(f: ZguiEditorFrame; rows: openArray[EditorRow]) =
   ## The replay's facts the surface's rows carry, as the desktop's decorations,
@@ -107,6 +110,15 @@ proc showFacts*(f: ZguiEditorFrame; rows: openArray[EditorRow]) =
   f.model.ensureIndex()
   let reqs = replayRowRequests(rows, f.model.index, f.model.doc.state.doc)
   f.factIds = f.model.decos.deltaDecorations(f.factIds, reqs)
+
+proc setDecorationLayer*(f: ZguiEditorFrame; name: string;
+                         reqs: openArray[DecoRequest]) =
+  ## The decorations of the layer `name` (the find session's matches, say),
+  ## replacing the ones that layer showed before; the other layers and the
+  ## replay's facts stay.
+  if f.model.isNil: return
+  f.layerIds[name] = f.model.decos.deltaDecorations(
+    f.layerIds.getOrDefault(name), reqs)
 
 proc setCaret*(f: ZguiEditorFrame; line, column: int) =
   ## The caret at `line`:`column` (1-based; line 0 leaves it where it is).

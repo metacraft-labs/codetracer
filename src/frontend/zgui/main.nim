@@ -62,7 +62,7 @@ import ../../common/key_names
 import ../../common/value_presentation
 import ../../common/view_vocabulary
 import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions,
-             zgui_editor_keys]
+             zgui_editor_keys, zgui_find]
 from ../viewmodel/editing_core import applyResolved, caretLine, caretColumn
 from ../view_vocabulary/editor_frame_view import editorFrameStylesheet
 import viewmodels/[low_level_code_vm, generated_code_presenter]
@@ -1035,6 +1035,8 @@ proc buildWindow(root: ZguiNode) =
     redraw: proc() = gLeaves.updateEditor(currentSurface()),
     tick: proc() =
       discard setTimer(16, proc() = hookFrame(int64(epochTime() * 1000))))
+  # The in-document find, on the editor's key hooks (`zgui_find`).
+  installZguiFind()
   gStrip = renderSessionStrip(r, sessionTabs())
   gStrip.onSelect = proc(id: int) =
     for s in gSessions:
@@ -1210,6 +1212,7 @@ proc writeFacts(path: string) =
                    "active": getAttribute(el, "data-ct-active")}
     doc["sessionTabsDrawn"] = drawn
   doc["focusPane"] = %gFocusPane
+  doc["find"] = findFacts()
   var marked = newJArray()
   for id, tab in gLeaves.frontTabs:
     if "ct-tab-focused" in getAttribute(tab, "class"): marked.add %id
