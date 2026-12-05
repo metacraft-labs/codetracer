@@ -30,6 +30,30 @@ import
 when defined(linux):
   import ../../common/bpf_install
 
+func manualCompletionHint(shell: CliShell): string =
+  ## How a user loads ct's completion for `shell` by hand, in the forms
+  ## nim-cli-spec documents for each shell (`clispec/completion_scripts`,
+  ## "How each script is installed by hand").
+  case shell
+  of cshBash: "add `source <(ct completion bash)` to ~/.bashrc"
+  of cshZsh: "add `source <(ct completion zsh)` to ~/.zshrc, after compinit"
+  of cshFish:
+    "run `ct completion fish > ~/.config/fish/completions/ct.fish`"
+  of cshPowerShell:
+    "add `ct completion powershell | Out-String | Invoke-Expression` to $PROFILE"
+
+proc completionWarning*(e: CliRegisterEntry; system: bool): string =
+  ## The warning `ct install` prints on stderr for a target it could not
+  ## register: what was refused and why (the path and the writer's reason),
+  ## and how to fix it: load the script by hand, or remove the cause and
+  ## run `ct install` again.  Registration stays non-fatal (A36, as the
+  ## operator revised it on 2026-12-05: exit 0, with a visible warning).
+  let command = "ct install" & (if system: " --system" else: "")
+  "warning: " & cliRegisterReportLine(e, "ct install").text & "\n" &
+    "  " & $e.shell & " will not complete ct until it is loaded. To load " &
+    "it yourself, " & manualCompletionHint(e.shell) & ";\n" &
+    "  or fix the cause above and run `" & command & "` again."
+
 proc runCompletionStep(reporter: InstallReporter;
                        system, remove: bool): bool =
   ## The `completion` step of `ct install`, and all of `ct uninstall`:
@@ -38,7 +62,9 @@ proc runCompletionStep(reporter: InstallReporter;
   ## nim-cli-spec's shared writer (`ct_completion.ctCompletionRegistration`).
   ## Every target is reported (one line each in text mode). A refused or
   ## failed target makes the step `failed`, never fatal: ct works without
-  ## completion. Returns whether nothing was refused or failed.
+  ## completion; for `ct install` it is also a warning on stderr, in text
+  ## and `--json` mode alike, naming the reason and the fix
+  ## (`completionWarning`). Returns whether nothing was refused or failed.
   let command = if remove: "ct uninstall" else: "ct install"
   let scope = if system: "for every user" else: "for this user"
   reporter.report(stepCompletion, statusStarted,
@@ -55,7 +81,14 @@ proc runCompletionStep(reporter: InstallReporter;
   var failures: seq[string] = @[]
   for e in entries:
     let (line, toStderr) = cliRegisterReportLine(e, command)
-    if not reporter.jsonMode:
+    if not remove and e.outcome.cliRegisterFailed:
+      # Visible in every mode, `--json` included (whose events are on
+      # stdout): the reason, and the way to load completion by hand.
+      try:
+        stderr.writeLine(completionWarning(e, system))
+      except IOError:
+        discard
+    elif not reporter.jsonMode:
       if toStderr: stderr.writeLine(line) else: echo line
     if e.outcome.cliRegisterFailed:
       failures.add(line)

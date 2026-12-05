@@ -23,8 +23,9 @@
 ##   `ct install` registered);
 ## * `--no-completion` writes nothing and reports the step skipped;
 ## * a file at a script path that is not ct's script is left as it is,
-##   reported as a non-fatal `failed` event, and `ct install` still exits 0;
-##   `ct uninstall` keeps it.
+##   reported as a non-fatal `failed` event, and `ct install` still exits 0,
+##   printing a warning on stderr (with `--json` too) that names the file, the
+##   reason and how to load completion by hand; `ct uninstall` keeps it.
 ##
 ## The user's `~/.bashrc` sources bash-completion's loader when the machine
 ## has one, as a Debian user's does: where it is installed `ct install`
@@ -189,6 +190,8 @@ suite "test_cs_m8d_ct_install_registers_completion":
     let first = w.runCt(@["install"] & @SkipOtherSteps)
     checkpoint "ct install:\n" & first.output & first.errors
     check first.code == 0
+    # Nothing refused, so no warning (the control for the refusal case).
+    check "warning:" notin first.errors
     for shell in w.shells:
       checkpoint shell
       check readFile(w.scriptPath(shell)) == w.script(shell)
@@ -275,6 +278,25 @@ suite "test_cs_m8d_ct_install_registers_completion":
         check events[1]["status"].getStr == "failed"
         check events[1]["fatal"].getBool == false
         check foreign in events[1]["message"].getStr
+      # The warning: on stderr with `--json` too, naming the file and the
+      # reason, and saying how to load fish's completion by hand.
+      proc checkWarning(errors: string) =
+        var warning = ""
+        for line in errors.splitLines:
+          if line.startsWith("warning: ct install: REFUSED fish completion"):
+            warning = line
+        checkpoint errors
+        check warning.len > 0
+        check foreign in warning
+        check "ct completion fish > ~/.config/fish/completions/ct.fish" in
+          errors
+        check "run `ct install` again" in errors
+      checkWarning(r.errors)
+      # The same in text mode, where it replaces the plain refusal line.
+      let text = w.runCt(@["install"] & @SkipOtherSteps)
+      check text.code == 0
+      checkWarning(text.errors)
+      check readFile(foreign) == "complete -c ct -a mine\n"
       let removed = w.runCt(["uninstall"])
       check removed.code == 0
       check readFile(foreign) == "complete -c ct -a mine\n"

@@ -8,6 +8,7 @@ import
   ../ct_test/ct_test,
   ../ct_test/ct_test_delegate,
   codetracerconf, confutils/defs,
+  cli/ct_record_completion,
   review_cli,
   trace/[record_child_argv, replay_backend_env],
   version
@@ -99,8 +100,12 @@ try:
     # first word is completed, the commands other installed components run
     # are offered too: the launcher sends a line whose command word is one of
     # them to that component, and every other line here.  They are read from
-    # the components' capabilities files; nothing is run.
-    if ctAnswerCompletionRequest(args,
+    # the components' capabilities files; nothing is run.  A `record` line
+    # past its program is also handed to the recorder `ct record` would run
+    # for that program, when it answers the same protocol, and its
+    # candidates are added (`cli/ct_record_completion.nim`); that recorder
+    # is the only process a completion request may start.
+    if ctAnswerCompletion(args,
         if ctCompletesFirstWord(args): otherComponentCommands() else: @[]):
       quit(QuitSuccess)
 

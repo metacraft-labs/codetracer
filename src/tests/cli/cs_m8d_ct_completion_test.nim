@@ -33,8 +33,9 @@
 ##   * While the first word is completed, the commands other installed
 ##     components run are offered too, read from their capabilities files
 ##     under `CODETRACER_COMPONENTS_ROOT` (the launcher sends a line whose
-##     command word is one of them to that component); ct's own commands
-##     keep their descriptions, and nothing is added past the first word.
+##     command word is one of them to that component); a component's
+##     command wins a clash with one of ct's own (offered once, with the
+##     component's description), and nothing is added past the first word.
 ##   * The completion `ct` had before clispec's is gone: `ct-complete` and
 ##     `ct-completions` are not commands (a usage error, nothing on stdout),
 ##     and `COMP_LINE` / `COMP_POINT` (confutils' `complete -C` protocol) are
@@ -54,6 +55,33 @@
 ##     description's completer filters out is not completed, because none of
 ##     these shells falls back to file completion when the program offers
 ##     nothing.  A control shell with nothing installed does not complete.
+##   * A `record` line past its program is handed to the recorder `ct record`
+##     would run for it, and its candidates are added to ct's own (the ct CLI
+##     spec, "`record` hands the rest of its line to the recorder"):
+##     `ct record prog.c --<Tab>` offers the native recorder's flags, in every
+##     shell's argument form and in real bash, zsh and fish; the recorder gets
+##     the request unchanged with `CODETRACER_COMPLETION_DELEGATED=1`; nothing
+##     is handed on with no program yet, after `--`, for the value of one of
+##     `record`'s flags, for an unknown extension, a `.py` program or
+##     `--backend rr`; and a missing recorder, one that fails as `ct-mcr`
+##     does today, one that hangs (killed, the answer back within the
+##     second) and one that writes more than 1 MiB all leave ct's own answer,
+##     exit 0.
+##
+## THE STAND-IN RECORDER, AND WHY IT IS ONE.  The native recorder, `ct-mcr`
+## (codetracer-native-recorder), does not answer `__complete` yet: its command
+## dispatch is hand-written and turns clispec's completion entry off, and it
+## moves onto clispec as a whole in a later milestone.  So the recorder ct
+## hands the request to is this test binary itself, started again with
+## `CTM8D_STANDIN_RECORDER` set: a real clispec program
+## (`CsM8dStandinRecorder`, below, a few of `ct-mcr record`'s options) whose
+## generated `load` answers the request, found the way `ct record` finds
+## `ct-mcr` (`CODETRACER_CT_MCR_CMD`).  It stands in for the recorder only;
+## `ct` is the built binary, unchanged, and every process is real.  Its other
+## modes reproduce what a recorder can do wrong: `fail` answers as `ct-mcr`
+## does today (`unknown command: __complete` on stdout, exit 1,
+## `codetracer-native-recorder/ct_cli/src/ct_cli.nim`'s `main`), `hang`
+## sleeps for 30 seconds and `flood` writes 2 MiB.
 ##
 ## A missing shell (zsh, fish, or a bash with programmable completion) or a
 ## missing bash-completion loader FAILS its case: a case that did not run is
@@ -74,13 +102,65 @@
 when not (defined(linux) or defined(macosx)):
   {.error: "cs_m8d_ct_completion_test: needs POSIX shells and a pseudo-terminal".}
 
-import std/[base64, os, osproc, posix, sequtils, streams, strtabs, strutils,
-            tempfiles,
+import std/[algorithm, base64, options, os, osproc, posix, sequtils, streams,
+            strtabs, strutils, tempfiles,
             times, unittest]
 import confutils/clispec_config
 import ../../ct/cli/ct_completion
 import ../../ct/ui_selection
 import ./shell_pty
+
+# ---------------------------------------------------------------------------
+# The stand-in recorder (see the header): this binary, run again with
+# `CTM8D_STANDIN_RECORDER` set, before any suite.
+# ---------------------------------------------------------------------------
+
+cliProgram(CsM8dStandinRecorder, "ct-mcr"):
+  flagMatching ignoreStyle
+  subcmd "record":
+    flag standinOutput is Option[string], perSource = [cli = "output"],
+      short = 'o', help = "Output trace file"
+    flag standinAttach is Option[string], perSource = [cli = "attach"],
+      values = ["instruction0", "premain", "cooperative", "late"],
+      help = "Attach mode"
+    flag standinCheckpointInterval is Option[string],
+      perSource = [cli = "checkpoint-interval"],
+      help = "Checkpoint interval in milliseconds"
+    boolFlag standinSplit is bool, perSource = [cli = "split"],
+      help = "Slice the trace as it is recorded"
+    pos standinProgram is seq[string], required = false,
+      help = "Program to record"
+
+if existsEnv("CTM8D_STANDIN_RECORDER"):
+  let argv = commandLineParams()
+  let log = getEnv("CTM8D_STANDIN_LOG")
+  if log.len > 0:
+    # What the recorder was given: its pid, the delegation marker, its words.
+    writeFile(log, $getCurrentProcessId() & "\n" &
+      getEnv("CODETRACER_COMPLETION_DELEGATED", "<unset>") & "\n" &
+      argv.join("\n"))
+  case getEnv("CTM8D_STANDIN_RECORDER")
+  of "fail":
+    echo "unknown command: " & (if argv.len > 0: argv[0] else: "")
+    echo "Run 'ct-mcr --help' for usage."
+    quit(1)
+  of "hang":
+    sleep(30_000)
+  of "flood":
+    let line = repeat('x', 1023) & "\n"
+    for i in 0 ..< 2048:
+      stdout.write line
+    quit(0)
+  else:
+    discard
+  try:
+    discard CsM8dStandinRecorder.load(argv)
+  except CliCompletionRequest as e:
+    stdout.write e.text
+    quit(0)
+  except CatchableError:
+    quit(1)
+  quit(2)
 
 const
   ThisDir = currentSourcePath.parentDir
@@ -409,12 +489,20 @@ suite "the first word offers the commands of other installed components":
     let p = runCt(s, ["__complete", "powershell", ":" & encode("sh")],
                   extraEnv = env)
     check values(p.output) == @["shell"]
-    # A command ct has itself keeps ct's own description; one the help
-    # delegate's capabilities name but its description lacks is not
-    # offered (the delegate is the running binary, whose description is
-    # the truth).
+    # A command ct has itself is offered as the component's, with the
+    # component's description (the operator's decision of 2026-12-05 on
+    # A27); one the help delegate's capabilities name but its description
+    # lacks is not offered (the delegate is the running binary, whose
+    # description is the truth).
     let rec = runCt(s, ["__complete", "zsh", "rec"], extraEnv = env)
-    check values(rec.output) == @["record", "record-test"]
+    checkpoint rec.output
+    check values(rec.output).sorted == @["record", "record-test"]
+    check "record\tA backend with a shell" in rec.output.splitLines
+    check values(rec.output).count("record") == 1
+    # Without the component, `record` keeps ct's own description (control).
+    let own = runCt(s, ["__complete", "zsh", "rec"])
+    check "record\tA backend with a shell" notin own.output.splitLines
+    check values(own.output) == @["record", "record-test"]
     check "frobnicate-desktop" notin
       values(runCt(s, ["__complete", "zsh", "fr"], extraEnv = env).output)
     # Past the first word nothing is added: the launcher sends a line whose
@@ -431,6 +519,8 @@ suite "the first word offers the commands of other installed components":
 
 type World = object
   dir, home, bin, path: string
+  extra: seq[(string, string)]
+    ## More environment for the shells (and so for the `ct` they run).
 
 proc newWorld(name: string): World =
   ## A scratch HOME (with the XDG directories under it), a `bin` holding a
@@ -463,6 +553,7 @@ proc shellEnv(w: World): seq[(string, string)] =
     ("LANG", getEnv("LANG", "C.UTF-8"))]
   for v in ["CODETRACER_LD_LIBRARY_PATH", "LD_LIBRARY_PATH", "LOCALE_ARCHIVE"]:
     if existsEnv(v): result.add (v, getEnv(v))
+  result.add w.extra
 
 proc startShell(w: World; shell: string): ShellSession =
   let args =
@@ -589,3 +680,247 @@ suite "real shells complete ct from the script ct completion prints":
       check s.ready(resetPath("fish") & "; set -g fish_complete_path " &
         "$XDG_CONFIG_HOME/fish/completions $__fish_data_dir/completions")
       check s.completedLine("ct compl") == "ct compl"
+
+# ---------------------------------------------------------------------------
+# A `record` line past its program is handed to the recorder.
+# ---------------------------------------------------------------------------
+
+const RecorderFlags = ["--output", "--attach", "--checkpoint-interval",
+                       "--split"]
+  ## The stand-in recorder's long flags (`CsM8dStandinRecorder`); none of
+  ## them is a flag of ct's `record`.
+
+proc recorderEnv(s, mode: string): seq[(string, string)] =
+  ## The stand-in recorder in `mode`, found as `ct record` finds `ct-mcr`,
+  ## logging what it was given to `<scratch>/tmp/recorder.log`.
+  @[("CODETRACER_CT_MCR_CMD", getAppFilename()),
+    ("CTM8D_STANDIN_RECORDER", mode),
+    ("CTM8D_STANDIN_LOG", s / "tmp" / "recorder.log")]
+
+proc noRecorderEnv(s: string): seq[(string, string)] =
+  ## No recorder at all: the variable names a path with nothing there, and
+  ## PATH holds no `ct-mcr` or `ct_cli` (it is searched only when neither
+  ## variable is set).
+  @[("CODETRACER_CT_MCR_CMD", s / "no-such-ct-mcr")]
+
+proc recorderLog(s: string): seq[string] =
+  ## What the stand-in recorder logged (pid, delegation marker, words), or
+  ## nothing when it did not run.
+  let log = s / "tmp" / "recorder.log"
+  if fileExists(log): readFile(log).splitLines else: @[]
+
+proc dropLog(s: string) =
+  removeFile(s / "tmp" / "recorder.log")
+
+proc nativeScratch(name: string): string =
+  ## A scratch with `prog.c`, `notes.xyz`, `prog.py`, an extension-less
+  ## `prog` and a `sub/` directory in `work`.
+  result = newScratch(name)
+  for f in ["prog.c", "notes.xyz", "prog.py", "prog"]:
+    writeFile(result / "work" / f, "")
+  createDir(result / "work" / "sub")
+
+suite "a record line past its program is handed to the recorder":
+  test "ct record prog.c --<Tab> offers the recorder's flags, in each shell's form":
+    let s = nativeScratch("delegate")
+    let env = recorderEnv(s, "answer")
+    # zsh and fish: ct's own flags, then the recorder's it lacks.
+    for shell in ["zsh", "fish"]:
+      dropLog(s)
+      let own = runCt(s, ["__complete", shell, "record", "prog.c", "--"],
+                      extraEnv = noRecorderEnv(s))
+      let r = runCt(s, ["__complete", shell, "record", "prog.c", "--"],
+                    extraEnv = env)
+      checkpoint shell & ": exit " & $r.code & ", stderr: " & r.errors &
+        "\n" & r.output
+      check r.code == 0
+      check r.errors == ""
+      for flag in RecorderFlags:
+        check flag in values(r.output)
+        check flag notin values(own.output)
+      # ct's own answer comes first and whole; `--help`, which both offer,
+      # is listed once.
+      check r.output.startsWith(own.output)
+      check values(r.output).count("--help") == 1
+      check "--output-folder" in values(r.output)
+      # The recorder got the request unchanged, marked as delegated.
+      let log = recorderLog(s)
+      check log.len == 7
+      if log.len == 7:
+        check log[1 .. ^1] ==
+          @["1", "__complete", shell, "record", "prog.c", "--"]
+    # A prefix only the recorder's flag has.
+    check values(runCt(s, ["__complete", "zsh", "record", "prog.c", "--spl"],
+                       extraEnv = env).output) == @["--split"]
+    # The recorder's values for its own flag.
+    check values(runCt(s, ["__complete", "zsh", "record", "prog.c",
+        "--attach="], extraEnv = env).output) ==
+      @["--attach=instruction0", "--attach=premain", "--attach=cooperative",
+        "--attach=late"]
+    # bash: the line, broken at bash's word breaks by both programs alike.
+    let b = runCt(s, ["__complete", "bash", BashWordBreaks,
+                      "ct record prog.c --spl"], extraEnv = env)
+    check b.output == "--split\n"
+    # PowerShell: `:` and base64 words, three-field lines.
+    let p = runCt(s, @["__complete", "powershell"] &
+      @["record", "prog.c", "--spl"].mapIt(":" & encode(it)), extraEnv = env)
+    checkpoint p.output
+    check values(p.output) == @["--split"]
+    # ct's own flags before the program, and the program found past them.
+    check values(runCt(s, ["__complete", "zsh", "record", "--lang", "c",
+        "-o", "sub", "prog", "--spl"], extraEnv = env).output) == @["--split"]
+    check values(runCt(s, ["__complete", "zsh", "record", "--lang=c", "prog",
+        "--spl"], extraEnv = env).output) == @["--split"]
+
+  test "a compiled .nim and an executable are handed to the same recorder":
+    let s = nativeScratch("nimexe")
+    let env = recorderEnv(s, "answer")
+    writeFile(s / "work" / "prog.nim", "")
+    check values(runCt(s, ["__complete", "zsh", "record", "prog.nim",
+        "--spl"], extraEnv = env).output) == @["--split"]
+    let exe = s / "work" / "a.out"
+    writeFile(exe, "")
+    setFilePermissions(exe, {fpUserRead, fpUserWrite, fpUserExec})
+    check values(runCt(s, ["__complete", "zsh", "record", "a.out", "--spl"],
+                       extraEnv = env).output) == @["--split"]
+
+  test "nothing is handed on where no recorder applies":
+    let s = nativeScratch("nodelegate")
+    let env = recorderEnv(s, "answer")
+    for words in [
+        # No program yet: the program itself, or a flag before it.
+        @["record", ""], @["record", "--"], @["record", "--lang", "c", "--"],
+        # The value of one of `record`'s own flags.
+        @["record", "prog.c", "--output-folder", ""],
+        # After `--`, the words are the program's.
+        @["record", "prog.c", "--", "--"], @["record", "--", "prog.c", "--"],
+        # A target identified only by running the recognizer.
+        @["record", "notes.xyz", "--"], @["record", "prog", "--"],
+        # A program with a recorder that is not a program of its own.
+        @["record", "prog.py", "--"],
+        # A `.nims` script, recorded by the compiler's VM.
+        @["record", "prog.nims", "--"],
+        # Another command that takes a program.
+        @["run", "prog.c", "--"]]:
+      dropLog(s)
+      let own = runCt(s, @["__complete", "zsh"] & words,
+                      extraEnv = noRecorderEnv(s))
+      let r = runCt(s, @["__complete", "zsh"] & words, extraEnv = env)
+      checkpoint $words & ": " & r.output
+      check r.code == 0
+      check r.errors == ""
+      check r.output == own.output
+      check recorderLog(s).len == 0
+    when defined(linux):
+      # rr records it on Linux, and rr is not a clispec program.
+      dropLog(s)
+      check "--split" notin values(runCt(s, ["__complete", "zsh", "record",
+        "--backend", "rr", "prog.c", "--"], extraEnv = env).output)
+      check recorderLog(s).len == 0
+    # A request that is itself delegated hands nothing on.
+    dropLog(s)
+    check "--split" notin values(runCt(s, ["__complete", "zsh", "record",
+      "prog.c", "--"], extraEnv = env &
+        @[("CODETRACER_COMPLETION_DELEGATED", "1")]).output)
+    check recorderLog(s).len == 0
+
+  test "a missing, failing, hanging or flooding recorder leaves ct's own answer":
+    let s = nativeScratch("fallback")
+    let words = @["__complete", "zsh", "record", "prog.c", "--"]
+    let own = runCt(s, words, extraEnv = noRecorderEnv(s))
+    check own.code == 0
+    check "--output-folder" in values(own.output)
+    # Missing: no file at the path, or one that is not executable.
+    check runCt(s, words, extraEnv = noRecorderEnv(s)).output == own.output
+    writeFile(s / "work" / "not-exec", "")
+    check runCt(s, words, extraEnv = @[("CODETRACER_CT_MCR_CMD",
+      s / "work" / "not-exec")]).output == own.output
+    for mode in ["fail", "flood"]:
+      dropLog(s)
+      let r = runCt(s, words, extraEnv = recorderEnv(s, mode))
+      checkpoint mode & ": exit " & $r.code & ", stderr: " & r.errors
+      check r.code == 0
+      check r.errors == ""
+      check r.output == own.output
+      check recorderLog(s).len > 0   # it did run
+    # Hanging: killed, and the answer is back within the second.
+    dropLog(s)
+    let started = epochTime()
+    let h = runCt(s, words, extraEnv = recorderEnv(s, "hang"))
+    let took = epochTime() - started
+    checkpoint "hang: " & $took & " s"
+    check h.code == 0
+    check h.output == own.output
+    check took < 5.0
+    let log = recorderLog(s)
+    check log.len > 0
+    if log.len > 0:
+      # The process ct started is gone (killed, and reaped by ct).
+      check posix.kill(Pid(parseInt(log[0])), 0) != 0
+    # A recorder variable that names ct itself: ct answers that request
+    # without handing it on again, so the answer is ct's own.
+    check runCt(s, words, extraEnv = @[("CODETRACER_CT_MCR_CMD",
+      ctBinary())]).output == own.output
+
+  test "control: without the recorder the same line offers ct's flags only":
+    let s = nativeScratch("control")
+    let r = runCt(s, ["__complete", "zsh", "record", "prog.c", "--"],
+                  extraEnv = noRecorderEnv(s))
+    check r.code == 0
+    check "--output-folder" in values(r.output)
+    for flag in RecorderFlags:
+      check flag notin values(r.output)
+    check values(runCt(s, ["__complete", "zsh", "record", "prog.c", "--spl"],
+                       extraEnv = noRecorderEnv(s)).output).len == 0
+
+suite "real shells complete a recorder's flags after the program":
+  proc recorderWorld(name: string; withRecorder: bool): World =
+    result = newWorld(name)
+    writeFile(result.dir / "work" / "prog.c", "")
+    result.extra =
+      if withRecorder:
+        @[("CODETRACER_CT_MCR_CMD", getAppFilename()),
+          ("CTM8D_STANDIN_RECORDER", "answer")]
+      else:
+        @[("CODETRACER_CT_MCR_CMD", result.dir / "no-such-ct-mcr")]
+
+  const RecorderCases = [
+    ("ct record prog.c --spl", "ct record prog.c --split"),
+    ("ct record prog.c --checkp", "ct record prog.c --checkpoint-interval"),
+    # ct's own flags are still completed after the program.
+    ("ct record prog.c --output-f", "ct record prog.c --output-folder")]
+
+  template recorderCases(s: var ShellSession; shell: string;
+                         withRecorder: bool) =
+    for (typed, expected) in RecorderCases:
+      let got = s.completedLine(typed)
+      checkpoint shell & ": " & typed & "<Tab> -> " & got
+      if withRecorder or "--output-f" in typed:
+        check got == expected
+      else:
+        check got == typed
+
+  for withRecorder in [true, false]:
+    let label = if withRecorder: "" else: " (control: no recorder)"
+    test "bash, the script sourced" & label:
+      let w = recorderWorld("rec_bash", withRecorder)
+      withShell(w, "bash"):
+        check s.ready(resetPath("bash") & "; source <(ct completion bash)")
+        recorderCases(s, "bash", withRecorder)
+
+    test "zsh, _ct on fpath before compinit" & label:
+      let w = recorderWorld("rec_zsh", withRecorder)
+      w.installScript("zsh", w.home / ".zfunc" / "_ct")
+      withShell(w, "zsh"):
+        check s.ready(resetPath("zsh") & "; fpath=(" &
+          quoteShell(w.home / ".zfunc") & " $fpath); autoload -U compinit && " &
+          "compinit -u -D")
+        recorderCases(s, "zsh", withRecorder)
+
+    test "fish, ct.fish in the user's completions directory" & label:
+      let w = recorderWorld("rec_fish", withRecorder)
+      w.installScript("fish", w.home / ".config/fish/completions/ct.fish")
+      withShell(w, "fish"):
+        check s.ready(resetPath("fish") & "; set -g fish_complete_path " &
+          "$XDG_CONFIG_HOME/fish/completions $__fish_data_dir/completions")
+        recorderCases(s, "fish", withRecorder)

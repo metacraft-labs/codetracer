@@ -1340,65 +1340,90 @@ proc ctCompletesFirstWord*(argv: openArray[string]): bool {.raises: [].} =
 func withOtherCommands(g: CliGrammar;
                        others: openArray[CtOtherCommand]): CliGrammar =
   ## `g` with each of `others` added as a subcommand of the root that has
-  ## nothing under it, unless the root already has a subcommand (or alias)
-  ## of that name.  Enough for clispec's engine to offer it, with its help,
-  ## as a candidate for the first word; nothing past that word is answered
-  ## from it (the launcher sends a line with that command word to the
-  ## component that runs it).
+  ## nothing under it.  An installed component's command wins a clash of
+  ## names (operator's decision of 2026-12-05 on A27, which until then had
+  ## ct's own win): a root subcommand of ct's with that name is taken out of
+  ## the root's list, and an alias of that spelling is dropped from ct's
+  ## command, so the first word offers the component's command, with its
+  ## component's description.  Among the components, the first one listed
+  ## keeps the name.  Enough for clispec's engine to offer each, with its
+  ## help, as a candidate for the first word; nothing past that word is
+  ## answered from it (the launcher sends a line with that command word to
+  ## the component that runs it).
   result = g
+  var added: seq[string] = @[]
   for (name, help) in others:
-    if name.len == 0: continue
-    var taken = false
+    if name.len == 0 or name in added: continue
+    var kept: seq[int] = @[]
     for k in result.commands[0].children:
-      if result.commands[k].name == name or name in result.commands[k].aliases:
-        taken = true
-        break
-    if taken: continue
+      if result.commands[k].name == name:
+        continue
+      let a = result.commands[k].aliases.find(name)
+      if a >= 0:
+        result.commands[k].aliases.delete(a)
+      kept.add k
+    result.commands[0].children = kept
     result.commands.add CliGrammarCommand(name: name, path: @[name],
                                           help: help, parent: 0,
                                           callChild: -1)
     result.commands[0].children.add result.commands.high
+    added.add name
+
+proc ctCompletionAnswer*(argv: openArray[string];
+                         otherCommands: openArray[CtOtherCommand] = []):
+    string {.raises: [].} =
+  ## The answer to a shell completion script's request, `ct __complete
+  ## <shell> <words...>` (`argv` without the program name; clispec's
+  ## protocol, see its `clispec/completion` module), from ct's description
+  ## alone: what `ctAnswerCompletionRequest` writes.  Empty when `argv` is
+  ## not such a request, for an unknown shell and for a malformed request,
+  ## as clispec's engine answers them.
+  ##
+  ## `otherCommands` are the commands other installed components run; the
+  ## caller passes them for a request for the first word
+  ## (`ctCompletesFirstWord`), and they are offered beside ct's own, and
+  ## instead of a command of ct's with the same name.  Otherwise the answer
+  ## is the one `CtCli.load`
+  ## gives through `CliCompletionRequest` before it reads anything else, so
+  ## computing it reads no environment variable, no configuration and no
+  ## other word of the line.
+  let options = ctCliOptions("")
+  if not cliIsCompletionRequest(argv, options):
+    return ""
+  if otherCommands.len > 0:
+    try:
+      result = cliCompletionReply(
+        withOtherCommands(CtCli.cliGrammar, otherCommands),
+        cliCompletersOfCtCli(), argv[1 .. ^1],
+        cliWithValueCheck(options, cliValueCheckOfCtCli))
+    except CatchableError:
+      result = ""
+  else:
+    try:
+      discard CtCli.load(argv, CliSources(), options)
+    except CliCompletionRequest as e:
+      result = e.text
+    except CatchableError:
+      # `load` answers a completion request before anything else and raises
+      # nothing but the request then; anything else is still no command run.
+      discard
 
 proc ctAnswerCompletionRequest*(argv: openArray[string];
                                 otherCommands: openArray[CtOtherCommand] = []):
     bool {.raises: [].} =
   ## Answers a shell completion script's request, `ct __complete <shell>
-  ## <words...>` (`argv` without the program name; clispec's protocol, see
-  ## its `clispec/completion` module): writes clispec's answer for ct's
-  ## description to stdout and returns true.  False, with nothing written,
-  ## when `argv` is not such a request.
+  ## <words...>`: writes `ctCompletionAnswer(argv, otherCommands)` to stdout
+  ## and returns true.  False, with nothing written, when `argv` is not such
+  ## a request.  The caller exits 0 after a true return and must run nothing
+  ## else: the request asks only what could come next, never for a command
+  ## to run.
   ##
-  ## `otherCommands` are the commands other installed components run; the
-  ## caller passes them for a request for the first word
-  ## (`ctCompletesFirstWord`), and they are offered beside ct's own, which
-  ## win a clash of names.  Otherwise the answer is the one `CtCli.load`
-  ## gives through `CliCompletionRequest` before it reads anything else, so
-  ## the request reads no environment variable, no configuration and no
-  ## other word of the line.  The caller exits 0 after a true return and
-  ## must run nothing else: the request asks only what could come next,
-  ## never for a command to run.  An unknown shell or a malformed request
-  ## gets an empty answer, as clispec's engine gives it.
-  let options = ctCliOptions("")
-  if not cliIsCompletionRequest(argv, options):
+  ## This is ct's own answer.  `codetracer.nim` answers through
+  ## `cli/ct_record_completion.ctAnswerCompletion`, which also hands a
+  ## `record` line to the recorder its program would be recorded with.
+  if not cliIsCompletionRequest(argv, ctCliOptions("")):
     return false
-  var text = ""
-  if otherCommands.len > 0:
-    try:
-      text = cliCompletionReply(
-        withOtherCommands(CtCli.cliGrammar, otherCommands),
-        cliCompletersOfCtCli(), argv[1 .. ^1],
-        cliWithValueCheck(options, cliValueCheckOfCtCli))
-    except CatchableError:
-      text = ""
-  else:
-    try:
-      discard CtCli.load(argv, CliSources(), options)
-    except CliCompletionRequest as e:
-      text = e.text
-    except CatchableError:
-      # `load` answers a completion request before anything else and raises
-      # nothing but the request then; anything else is still no command run.
-      discard
+  let text = ctCompletionAnswer(argv, otherCommands)
   try:
     stdout.write text
     stdout.flushFile()
