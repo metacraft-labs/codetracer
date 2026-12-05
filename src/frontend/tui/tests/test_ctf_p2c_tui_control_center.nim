@@ -851,9 +851,8 @@ suite "CTF-P2c: the terminal control center":
           pending.add l.strip.strip(leading = false, chars = {','})
         inc i
     proc wantedOf(p: AhPalette; selector: string): MarkStyle =
-      ## The mark a plain-row selector draws, by the class it names.
-      for att in SessionAttention:
-        if selector == ".ah-att-" & $att & " .ah-tab-mark": return p.markOf(att)
+      ## The mark a plain-row selector draws, by the class it names: a
+      ## milestone's (the legend's mark or the bar's segment).
       for ms in MilestoneStatusClass:
         let cls = case ms
                   of mscInProgress: "in-progress"

@@ -313,10 +313,7 @@ UNRENDERED = {
 #     line or a dot (the progress pie's idle wedge, per ground: its inks are
 #     generated per ground by `viewmodel/views/agent_harbor_palette.nim`);
 #   * an inverse-video block cursor, whose ground IS the text colour of the
-#     shell it sits in;
-#   * a status dot whose size is set by its base rule (`.ah-tab-mark`,
-#     `AH_MARK` = 0.5rem) while a state rule sets only its colour, so the
-#     state rule has no side of its own for ``ink_shaped`` to measure.
+#     shell it sits in.
 # Matched EXACTLY against one selector of the rule, and exempt from check 4
 # (a dark ground) and check 5 (a pale foreground) only.  Self-checking like
 # MODE_INDEPENDENT and UNRENDERED: an entry whose selector no longer appears
@@ -336,12 +333,6 @@ INK_BY_ROLE = {
         "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
     ".shell-component .shell-cursor":
         "the shell's inverse-video block cursor, painted in its text colour (components/shell.styl)",
-    ".ah-ist-ended > .ah-tab-mark":
-        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
-    ".ah-ist-ended > .ah-popup-head > .ah-tab-mark":
-        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
-    ".ah-ist-ended > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark":
-        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
 }
 INK_BY_ROLE_HITS = set()
 

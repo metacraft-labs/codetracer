@@ -71,9 +71,10 @@ type
       ## ground (`linkInk` resolves it per ground).
     iconSubtle*: string      ## icon/primary/subtle
     endedMark*: string
-      ## An ended session's, initiative's or fleet row's grey mark:
+      ## The ended role's grey (`roleInk(prEnded)`: an ended progress pie's,
+      ## and an ended mark's where one is still drawn):
       ## `by-mode(colors-ui-icon-primary-subtle,
-      ## colors-ui-icon-primary-default-hover)` (`agent_harbor.styl`). Light's
+      ## colors-ui-icon-primary-default-hover)`. Light's
       ## icon-subtle (#999180) fell to 1.42:1 on the active tab (#b5ae9f) and
       ## 2.42:1 on the panel; #4e4b45 keeps 3:1 (WCAG 1.4.11, a graphical
       ## object) on every Light surface a mark sits on. Dark keeps its role.
@@ -225,7 +226,7 @@ proc inboxStepInk*(p: AhPalette; disabled: bool): string =
   if disabled: p.textDisabled else: p.textLabel
 
 # ---------------------------------------------------------------------------
-# Status colours: `agent_harbor.styl`'s `.ah-att-*`, `.ah-ist-*`, `.ah-ms-*`
+# Status colours: `agent_harbor.styl`'s `.ah-att-*` and `.ah-ms-*`
 # ---------------------------------------------------------------------------
 
 proc markOf*(p: AhPalette; attention: SessionAttention): MarkStyle =
@@ -236,14 +237,6 @@ proc markOf*(p: AhPalette; attention: SessionAttention): MarkStyle =
   of saFailed: MarkStyle(colour: p.iconError, role: prError, roled: true)
   of saIdle: MarkStyle(colour: p.iconDefault, ring: true, role: prIdle, roled: true)
   of saEnded: MarkStyle(colour: p.endedMark, role: prEnded, roled: true)
-
-proc markOf*(p: AhPalette; state: InitiativeState): MarkStyle =
-  case state
-  of isNeedsInput: MarkStyle(colour: p.iconWarning, role: prWarning, roled: true)
-  of isWorking: MarkStyle(colour: p.iconSuccess, role: prSuccess, roled: true)
-  of isBlocked: MarkStyle(colour: p.iconError, role: prError, roled: true)
-  of isIdle: MarkStyle(colour: p.iconDefault, ring: true, role: prIdle, roled: true)
-  of isEnded: MarkStyle(colour: p.endedMark, role: prEnded, roled: true)
 
 proc markOf*(p: AhPalette; status: MilestoneStatusClass): MarkStyle =
   case status
@@ -1086,8 +1079,8 @@ proc markOn*(p: AhPalette; m: MarkStyle; ground: string): MarkStyle =
     result.colour = p.roleInks(ground)[m.role]
 
 proc markOnPanel*(p: AhPalette; m: MarkStyle; ground: string): MarkStyle =
-  ## A status mark of the Initiatives panel (its initiatives' and sessions'
-  ## dots, its milestone legend and bar), in every host: `markOn` where the
+  ## A status mark of the Initiatives panel (its milestone legend and bar;
+  ## its initiatives and sessions draw pies), in every host: `markOn` where the
   ## mark sits on the plain panel ground (`panel`), `m` as it is on any other
   ## ground. On Light's panel the success and warning icon inks are 2.55 and
   ## 2.76:1 and a milestone's other mark 2.42:1, under WCAG 2.2 SC 1.4.11's

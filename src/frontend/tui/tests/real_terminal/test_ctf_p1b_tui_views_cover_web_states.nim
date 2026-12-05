@@ -1942,10 +1942,9 @@ proc styleProblems(m: AhTuiMount; look: LookOf): seq[string] =
       let active = e.attr("row") == vm.activeId.val
       result.expectGround(look, e, rows, "row " & e.attr("row"),
                           if active: p.activeRow else: t.body)
-      for tab in vm.tabs:
-        if tab.id == e.attr("row"):
-          result.expectInk(look, e.first("mark"), rows, "the mark of " & tab.id,
-                           markInk(p.markOf(tab.attention)))
+      # A row draws no status mark: its progress pie stands in its place,
+      # and `checkSessionList` holds that pie to the ink of the cell under
+      # it (`cellPieProblems`) and refuses a mark on the row.
   of "agent-harbor-initiative-tabs":
     let vm = m.initiativeTabs
     for e in view.all("tab"):

@@ -386,12 +386,12 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   r.appendChild(result, words)
   if onClick != nil: r.addEventListener(result, "click", onClick)
 
-proc menuItemWidth*(title: string; trailing: seq[string]; tabular = false): int =
+proc menuItemWidth*(title: string; trailing: seq[string]): int =
   ## The width a dropdown takes for one item set on one line: the menu's own
   ## padding and border, the item's padding, its pie, title and quieter
-  ## words, 8px apart (`tabular`: the words in tabular figures).
+  ## words, 8px apart.
   result = 2 * 4 + 2 + 2 * MenuItemPadPx + PieTabPx + 8 + textPx(title, MenuItemTextPx)
-  for word in trailing: result += 8 + textPx(word, CaptionPx, tabular)
+  for word in trailing: result += 8 + textPx(word, CaptionPx)
 
 func hangMenuLeft*(chipRight, menuW, widthPx: int): int =
   ## Where a `+N` menu `menuW` wide starts when it hangs from the chip
@@ -415,13 +415,12 @@ proc drawMenu*(r: GpuiRenderer; p: AhPalette; top, left, width: int;
 proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; pie: ProgressPie;
                    title, key: string; active: bool;
                    trailing: openArray[(string, string)] = [];
-                   onClick: proc() = nil; twoLines = false;
-                   tabular = false): GpuiElement =
+                   onClick: proc() = nil; twoLines = false): GpuiElement =
   ## One item of a dropdown: its progress pie (the tab size, in the inks of
   ## the fill under the item, `menuItemPieGround`: the menu's, the window's
   ## surface, or the active item's), a title, then quieter facts -- on the
   ## title's line, or `twoLines`, under it (a stacked bar's full-width
-  ## menu, 4px by 10px in). `tabular`: the facts in tabular figures.
+  ## menu, 4px by 10px in).
   result = r.box(pairs = [("height", (if twoLines: "49" else: $MenuItemPx) & "px"),
                           ("items", "center"),
                           ("gap", "8px"), ("padding-left", $MenuItemPadPx & "px"),
@@ -440,15 +439,13 @@ proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; pie: ProgressPie;
     r.appendChild(column, titleEl)
     let facts = r.box(pairs = [("gap", "8px"), ("items", "center")])
     for (word, colour) in trailing:
-      r.appendChild(facts, r.text(word, CaptionPx, colour, shrink = false,
-                                  tabular = tabular))
+      r.appendChild(facts, r.text(word, CaptionPx, colour, shrink = false))
     r.appendChild(column, facts)
     r.appendChild(result, column)
   else:
     r.appendChild(result, titleEl)
     for (word, colour) in trailing:
-      r.appendChild(result, r.text(word, CaptionPx, colour, shrink = false,
-                                   tabular = tabular))
+      r.appendChild(result, r.text(word, CaptionPx, colour, shrink = false))
   if onClick != nil: r.addEventListener(result, "click", onClick)
 
 proc drawSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;

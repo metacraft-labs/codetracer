@@ -649,7 +649,7 @@ src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/gpui/t
 # glyph table's new grPluginMarker role instead of a literal in views/shell.nim, and the
 # terminal-profile and screen-reader suites count the new role; every harness that digests
 # those files owes a re-grade.
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/tui/app/views/glyph_table.nim	55bf6277bdf57ce65709fbfc0f0b19cf5f5f4810fbdf25323268b24a4de27a51	d3e128f8bb192ddfeb59825c747e8821d82798b1265f2fcf9042f3fb95437264
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/tui/app/views/glyph_table.nim	55bf6277bdf57ce65709fbfc0f0b19cf5f5f4810fbdf25323268b24a4de27a51	81052b81fcb6885647aa3475a9be49591e077fb286a9cca2e44507e4231fe29e
 # Reading keymap rows in place (`perf(keymap): read a keymap's rows in place ...`) moved these subjects; re-grade the arms whose needles sit in them.
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/keymap/keymap_router.nim	35992a226bb769b76dd6d3725f4af231cf54e97ee3c76be7b493c95c11858ae2	5aa56d7fc405efc67a11f057aa79cfdbfb817022055c34f6f5712254138ff772
 
@@ -1183,3 +1183,11 @@ src/frontend/tui/tests/plat62-constraints-mutation-control.sha256	src/frontend/i
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat53_test_results.nim	17f8ddeeb1010368540c22b94fb5c2c74ff1e34d0455c8a234be8ebdc34d4973	5f4a9c1a1e98db78f392b3c2aafd5b3c2281e18e3d9f1b2ce1833c50e4dc8c71
 
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/frontend/viewmodel/host/native_agent_host.nim	a5c593fde01cb3812008cbdaa03f4ccec1c2f3e55e392317ee0d572281309a75	221ba04a650289fffc2dbd740e0b1c2ded9a762ee70061a26a6aacb5b0d0c735
+
+# 2026-12-04, the terminal's session tab draws the agent's progress pie, so the glyph
+# table's status running / error / stopped roles (the tab's old agent indicator) are
+# removed; every harness that digests the table owes a re-grade.
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/app/views/glyph_table.nim	d3e128f8bb192ddfeb59825c747e8821d82798b1265f2fcf9042f3fb95437264	81052b81fcb6885647aa3475a9be49591e077fb286a9cca2e44507e4231fe29e
+src/frontend/tui/tests/plat70b-table-mutation-control.sha256	src/frontend/tui/app/views/glyph_table.nim	d3e128f8bb192ddfeb59825c747e8821d82798b1265f2fcf9042f3fb95437264	81052b81fcb6885647aa3475a9be49591e077fb286a9cca2e44507e4231fe29e
+src/frontend/tui/tests/plat71a-glyphs-mutation-control.sha256	src/frontend/tui/app/views/glyph_table.nim	d3e128f8bb192ddfeb59825c747e8821d82798b1265f2fcf9042f3fb95437264	81052b81fcb6885647aa3475a9be49591e077fb286a9cca2e44507e4231fe29e
+src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/app/views/glyph_table.nim	d3e128f8bb192ddfeb59825c747e8821d82798b1265f2fcf9042f3fb95437264	81052b81fcb6885647aa3475a9be49591e077fb286a9cca2e44507e4231fe29e
