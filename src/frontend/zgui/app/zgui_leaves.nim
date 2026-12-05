@@ -527,6 +527,39 @@ proc rowPressAt*(r: ZguiRenderer; target, stop: ZguiNode): Option[RowPress] =
     inc guard
   none(RowPress)
 
+# The closures a pane installs are made by these procs rather than inline in
+# `renderPane`. Inline, Nim 2.2.4 (ORC) moved `renderPane`'s shared closure
+# environment into the binding's `onKeyHandled` -- its early-`return` branches
+# make closures too -- and the next statement read through a nil environment:
+# the window died building its first pane (codetracer-pm
+# issues/2026-12-05-zgui-front-end-segfaults-building-the-file-tree-pane-on-agents.md).
+# Each of these owns its own environment, so `renderPane` captures nothing.
+
+proc editorPress(z: ZguiLeaves): ZguiHandler =
+  result = proc(ev: ZguiEvent): uint32 =
+    if z.editorPressAt(ev): 1'u32 else: 0'u32
+
+proc lowLevelPress(z: ZguiLeaves): proc() =
+  result = proc() =
+    if not z.onLowLevelPress.isNil: z.onLowLevelPress()
+
+proc keyHandled(z: ZguiLeaves; paneId: string;
+                binding: ZguiBinding): proc(id: string) =
+  result = proc(id: string) =
+    if not z.onViewKey.isNil: z.onViewKey(paneId, binding)
+
+proc rowPress(z: ZguiLeaves; paneId: string; body: ZguiNode): ZguiHandler =
+  ## A press on a row: the body's listener, since the binding rewrites the
+  ## rows inside it in place. The row is the nearest element above the
+  ## pressed one that names an option or a table row.
+  let r = z.renderer
+  result = proc(ev: ZguiEvent): uint32 =
+    if z.onRowPress.isNil: return 0
+    let press = rowPressAt(r, ev.target, body)
+    if press.isNone: return 0
+    z.onRowPress(paneId, press.get)
+    3
+
 proc renderPane(z: ZguiLeaves; leaf: GpuiLeaf): PaneHost =
   let r = z.renderer
   result = PaneHost(leaf: leaf)
@@ -541,8 +574,7 @@ proc renderPane(z: ZguiLeaves; leaf: GpuiLeaf): PaneHost =
   if leaf.kind == glkBuiltin and leaf.builtin == paneEditor:
     z.editor = EditorHost(el: result.el, rowsEl: result.body)
     r.setAttribute(result.el, StateAttribute, "live")
-    addListener(result.body, "click", proc(ev: ZguiEvent): uint32 =
-      if z.editorPressAt(ev): 1'u32 else: 0'u32)
+    addListener(result.body, "click", z.editorPress())
     return
   if leaf.kind == glkBuiltin and leaf.builtin == paneLowLevelCode and leaf.live:
     # The listing is this front-end's own drawing of the shared ViewModel
@@ -550,8 +582,7 @@ proc renderPane(z: ZguiLeaves; leaf: GpuiLeaf): PaneHost =
     let vm = LowLevelCodeVM(leaf.vm)
     z.lowLevelVM = vm
     z.lowLevel = renderLowLevel(r, vm)
-    z.lowLevel.onPress = proc() =
-      if not z.onLowLevelPress.isNil: z.onLowLevelPress()
+    z.lowLevel.onPress = z.lowLevelPress()
     r.setAttribute(result.body, "class", "ct-pane-body ct-ll-body")
     r.appendChild(result.body, z.lowLevel.el)
     r.setAttribute(result.el, StateAttribute, "live")
@@ -564,21 +595,9 @@ proc renderPane(z: ZguiLeaves; leaf: GpuiLeaf): PaneHost =
   r.setAttribute(result.el, StateAttribute,
                  if report.len > 0: "pane-report" else: "live")
   result.binding = renderZgui(r, model)
-  let binding = result.binding
-  let paneId = leaf.paneId
-  binding.onKeyHandled = proc(id: string) =
-    if not z.onViewKey.isNil: z.onViewKey(paneId, binding)
+  result.binding.onKeyHandled = z.keyHandled(leaf.paneId, result.binding)
   r.appendChild(result.body, result.binding.root)
-  # A press on a row: the body's listener, since the binding rewrites the
-  # rows inside it in place. The row is the nearest element above the
-  # pressed one that names an option or a table row.
-  let body = result.body
-  addListener(body, "click", proc(ev: ZguiEvent): uint32 =
-    if z.onRowPress.isNil: return 0
-    let press = rowPressAt(r, ev.target, body)
-    if press.isNone: return 0
-    z.onRowPress(paneId, press.get)
-    3)
+  addListener(result.body, "click", z.rowPress(leaf.paneId, result.body))
 
 proc refreshPane*(z: ZguiLeaves; paneId: string) =
   ## Bring one pane up to date with its ViewModel, in place.
