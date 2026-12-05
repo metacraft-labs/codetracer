@@ -694,26 +694,26 @@ func groupStepsByLine*(window: FlowLayoutWindow): seq[FlowLineSteps] =
   ## Every step is grouped, including steps of lines the consumer will not draw.
   ## Filtering to a viewport is the renderer's decision and depends on how much
   ## of the file it shows — a static page shows all of it.
+  ##
+  ## ONE PASS, BY INDEX, READING ONLY `line`. The walk was `for step in
+  ## window.steps` once per line and `for index, step in` again: on the JS
+  ## backend each pass copies every step, values and all (`nimCopy`), so a
+  ## window was copied lines × steps times — 1.9 s of a flow load's 13.3 s
+  ## main-thread task in the Pascal sudoku scenario (Chrome trace).
   result = @[]
+  var byLine = initTable[int, seq[int]]()
   var lines: seq[int] = @[]
-  for step in window.steps:
-    if step.line <= 0:
+  for index in 0 ..< window.steps.len:
+    let line = window.steps[index].line
+    if line <= 0:
       continue
-    var seen = false
-    for line in lines:
-      if line == step.line:
-        seen = true
-        break
-    if not seen:
-      lines.add(step.line)
+    if not byLine.hasKey(line):
+      lines.add(line)
+      byLine[line] = @[]
+    byLine[line].add(index)
   lines.sort(system.cmp[int])
-
   for line in lines:
-    var entry = FlowLineSteps(line: line, stepCounts: @[])
-    for index, step in window.steps:
-      if step.line == line:
-        entry.stepCounts.add(index)
-    result.add(entry)
+    result.add(FlowLineSteps(line: line, stepCounts: byLine[line]))
 
 # ---------------------------------------------------------------------------
 # 6. Loop iteration windowing

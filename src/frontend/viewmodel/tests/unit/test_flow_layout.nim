@@ -53,7 +53,8 @@
 ##   nim js -d:nodejs -r --path:src/frontend/viewmodel \
 ##     src/frontend/viewmodel/tests/unit/test_flow_layout.nim
 
-import std/[json, strutils, unittest]
+import std/[json, monotimes, strutils, unittest]
+from std/times import inNanoseconds
 
 # Through the facade, not `viewmodels/flow_layout` directly. That is the point
 # of the `SDK-CONSUMER` marker above and of `ci/test/sdk-facade-boundary.sh`:
@@ -843,3 +844,44 @@ suite "Omniscience — characterisation over the zk_shields recording":
         activeIterationForTicks(loop.rrTicksForIterations, loaded.ticks)
       check entry.iteration >= 0
       check entry.iteration <= maxIterationIndex(loop)
+
+
+# ---------------------------------------------------------------------------
+# The cost of grouping steps by line
+# ---------------------------------------------------------------------------
+
+suite "the cost of grouping a window's steps by line":
+  # `groupStepsByLine` walked the steps once per line, and on the JS backend
+  # each walk copied every step, values and all: 1.9 s of a flow load's
+  # 13.3 s main-thread task in the Pascal sudoku scenario. It now reads each
+  # step's line once, by index, so its cost does not grow with what a step
+  # carries.
+
+  proc windowOf(valuesPerStep, textLen: int): FlowLayoutWindow =
+    ## 400 steps over 100 lines, each step carrying `valuesPerStep` values of
+    ## `textLen`-byte text.
+    var values: seq[FlowValueText]
+    for v in 0 ..< valuesPerStep:
+      values.add FlowValueText(expression: "v" & $v, text: repeat('x', textLen))
+    for i in 0 ..< 400:
+      result.steps.add FlowLayoutStep(stepCount: i, line: 1 + i mod 100,
+                                      beforeValues: values)
+
+  proc groupingNanos(window: FlowLayoutWindow): int64 =
+    ## The least time, over five rounds, to group the window 10 times.
+    result = int64.high
+    for _ in 0 ..< 5:
+      let start = getMonoTime()
+      for _ in 0 ..< 10:
+        discard groupStepsByLine(window)
+      result = min(result, (getMonoTime() - start).inNanoseconds)
+
+  test "grouping does not copy what the steps carry":
+    let light = groupStepsByLine(windowOf(0, 0))
+    let heavyWindow = windowOf(40, 500)
+    check groupStepsByLine(heavyWindow) == light
+    check light.len == 100 and light[0].stepCounts == @[0, 100, 200, 300]
+    let lightNs = groupingNanos(windowOf(0, 0))
+    let heavyNs = groupingNanos(heavyWindow)
+    checkpoint "light steps: " & $lightNs & " ns, heavy steps: " & $heavyNs & " ns"
+    check heavyNs <= 3 * lightNs + 2_000_000
