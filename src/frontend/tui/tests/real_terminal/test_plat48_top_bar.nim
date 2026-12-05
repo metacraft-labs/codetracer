@@ -45,7 +45,8 @@ import ./screen_tick
 # case checks every row the docked-open pane changed, and a docked band is
 # taller than the overlay the click used to open. PLAT-50: -1 — with no
 # divider row between stacked panes the docked band changes one row fewer.)
-const ExpectedAssertions = 88
+const ExpectedAssertions = 90
+  ## 2026-12-05: 88 -> 90, the held-frame case (two assertions).
   ## 2026-10-27: 117 -> 87, measured. The footer case checks the docked band
   ## for fill glyphs in ONE assertion now, so the count no longer moves with
   ## the band's height (it had moved with it four times, below), and it
@@ -545,6 +546,34 @@ suite "PLAT-48 on a real terminal: auto-hide panels":
     third.quit()
 
 suite "PLAT-48 pty: assertion count":
+  test "a press whose release draws nothing is drawn: its held frame is owed":
+    ## PLAT-48: A HELD FRAME IS OWED, NOT DROPPED (`main.nim`'s frame loop).
+    ## The press of `≡` opens the menu; its release, read in the SAME burst,
+    ## is the bar's own (`topBarPressConsumed`) and asks for no frame. The
+    ## press's frame was held because the release was already waiting
+    ## (`holdFrame`), so the menu is drawn only because that frame is owed.
+    ##
+    ## The click case above no longer reaches this path: a debugger control
+    ## starts a move, and the stop is drawn when the move lands
+    ## (`landIfDone`), not by the press's frame (codetracer-pm issue
+    ## 2026-12-02-plat48-tf1-survives-a-held-hover-frame-is-no-longer-noticed).
+    ## Both halves go in ONE write here, so the release is pending when the
+    ## press is handled, which a click sent as two writes leaves to timing.
+    const Cols = 200
+    const Rows = 50
+    var sess = open(Cols, Rows, stateDir("held"))
+    discard sess.settled(Cols, Rows)
+    ck not sess.rowOf(Cols, 3).contains(" Edit ")
+    sess.send("\x1b[<0;2;1M\x1b[<0;2;1m")
+    let deadline = getMonoTime() + initDuration(milliseconds = 10000)
+    var opened = false
+    while getMonoTime() < deadline and not opened:
+      opened = sess.rowOf(Cols, 3).contains(" Edit ")
+      if not opened: sleep(50)
+    checkpoint("row 3: " & sess.rowOf(Cols, 3))
+    ck opened
+    sess.quit()
+
   test "every assertion ran":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

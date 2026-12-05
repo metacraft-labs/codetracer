@@ -198,6 +198,7 @@ T_MARKS = ("each control is the desktop's mark, transmitted once and placed "
 P_TICK = ("Ctrl+p, a tick, Enter: the debugger is there; a :sym query lists "
           "functions")
 P_CLICK = "a click on each control performs it on the recording"
+P_HELD = "a press whose release draws nothing is drawn: its held frame is owed"
 G_TOP = ("a top-docked layout projects, lays out a top strip, and the top "
          "margin docks")
 G_POPOVER = "the first level drops below the button; a folder opens to its right"
@@ -228,7 +229,7 @@ CASE_SUITE = {
     C_PRIORITY: VMU, C_FOOTER: VMU, C_TABS: VMU, C_SQUARE: VMU,
     T_NARROW: T1, T_GLYPHS: T1, T_F12: T1, T_REBIND: T1, T_COMMAND: T1,
     T_STRIP: T1, T_LEFT: T1, T_REVEAL: T1, T_MARKS: T1, T_PIN: T1,
-    P_TICK: PTY, P_CLICK: PTY,
+    P_TICK: PTY, P_CLICK: PTY, P_HELD: PTY,
     G_TOP: GTB, G_POPOVER: GTB, G_BINDINGS: GTB, G_TABKEYS: GTB,
     G_PINSHOWN: GTB, T_TABKEYS: T1,
     W_BAND: GPLAN, W_POPOVER: GPLAN, W_HOVER: GPLAN, W_REVEAL: GPLAN,
@@ -463,15 +464,21 @@ ARMS = [
         "  of thEditCommand:",
         P_CLICK,
         "a click on an enabled control does nothing"),
-    # TF1 RE-AIMED 2026-10-27: PLAT-71 (`4ea31ecc4`) also holds a hover-only
-    # frame on a slow link, so the condition is two lines; the defect is
-    # unchanged — a held frame is never marked owed, so it is never drawn.
+    # TF1 RE-AIMED 2026-12-05: its click case no longer reaches the held
+    # frame. A debugger control starts a move, and the stop is drawn when the
+    # move lands (`landIfDone`), so TF1 SURVIVED at `22e8d5d0b` (codetracer-pm
+    # issue 2026-12-02). It is graded on a press whose release, in the same
+    # write, draws nothing: the menu `≡` opens is drawn only because the held
+    # frame is owed. RE-AIMED 2026-10-27: PLAT-71 (`4ea31ecc4`) also holds a
+    # hover-only frame on a slow link, so the condition is two lines; the
+    # defect is unchanged — a held frame is never marked owed, so it is never
+    # drawn.
     Arm("TF1", TUIMAIN,
         "             (hoverOnly and nowMs() - lastPaintMs < HoverCoalesceMs):\n"
         "            frameOwed = true\n",
         "             (hoverOnly and nowMs() - lastPaintMs < HoverCoalesceMs):\n"
         "            discard\n",
-        P_CLICK,
+        P_HELD,
         "the frame held for a click's release half is never drawn: the step "
         "happened and the screen keeps the old tick"),
     # The later ESC-continuation path can rescue the bytes on another call.
