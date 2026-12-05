@@ -542,10 +542,23 @@ proc typeToSelect*(vm: MenuVM; ch: string; nowMs: int64 = 0) =
 # Pointer
 # ---------------------------------------------------------------------------
 
-proc hoverPath*(vm: MenuVM; path: seq[int]) =
+proc hoverPath*(vm: MenuVM; path: seq[int]; moved = true) =
   ## The pointer is over the item at `path`: a folder opens (its first item
   ## highlighted), an item is highlighted. Not a keyboard highlight.
+  ##
+  ## `moved`: whether the pointer moved to get there. A front end that can
+  ## report "over" without any motion passes `false` for that case: the
+  ## desktop's `mouseover` also fires when the menu is redrawn under a
+  ## pointer that stays still. Such a hover does not undo what the keyboard
+  ## just did. If it did, `Esc` would leave the folder under the pointer,
+  ## the redraw would put the pointer "over" that folder's title again, and
+  ## the hover would re-enter the folder. `Esc` could then never close the
+  ## menu (word-wrap-toggles-for-the-session: the menu stayed open, so the
+  ## next press anywhere closed it and rebuilt the caption bar under that
+  ## press).
   if not vm.isOpen or path.len == 0:
+    return
+  if not moved and vm.keyNavigation:
     return
   let it = vm.itemAt(path)
   if it.hidden:

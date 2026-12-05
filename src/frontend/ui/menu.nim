@@ -116,6 +116,18 @@ when defined(js):
     ## the top row visibly jumped on every Edit/Debug switch.
 
   var documentMenuDismissWired = false
+  var pointerOverMoved = true
+    ## Whether the latest `mouseover` came at a different point from the last
+    ## one the pointer was seen at (by a `mousemove` or a `mouseover`).
+  proc trackPointerOver(moved: proc(changed: bool) {.closure.})
+    {.importjs: """((moved) => {
+      let x = NaN, y = NaN;
+      window.addEventListener('mousemove', (ev) => { x = ev.clientX; y = ev.clientY; }, true);
+      window.addEventListener('mouseover', (ev) => {
+        moved(ev.clientX !== x || ev.clientY !== y);
+        x = ev.clientX; y = ev.clientY;
+      }, true);
+    })(#)""".}
   var activeMenuComponentForDismiss: MenuComponent
 
   proc eventTargetInsideMenu(ev: dom_api.Event): bool =
@@ -590,8 +602,13 @@ when defined(js):
     ## The pointer is over an item: the ViewModel's `hoverPath` (a folder
     ## opens, an item is highlighted, not a keyboard highlight). Rendered
     ## only when that changed something.
+    ##
+    ## A `mouseover` is not always motion: the browser also fires one when
+    ## the shell is rebuilt under a pointer that stays still. The window's
+    ## listener (`ensureMenuDismissWiring`) has already compared this one's
+    ## point with the last one the pointer was seen at: `hoverPath`'s `moved`.
     let before = self.vm.revision
-    self.vm.hoverPath(path)
+    self.vm.hoverPath(path, moved = pointerOverMoved)
     if self.vm.revision != before:
       self.requestMenuRender()
 
@@ -627,6 +644,9 @@ when defined(js):
       documentMenuDismissWired = true
       addDocumentMouseDownListener(proc(ev: dom_api.Event) =
         handleDocumentMenuMouseDown(ev))
+      # In the capture phase, so it has run before the item's own handler
+      # reads the answer.
+      trackPointerOver(proc(changed: bool) = pointerOverMoved = changed)
 
   proc wireMenuKeyboard(container: dom_api.Element; self: MenuComponent) =
     ensureMenuDismissWiring(self)

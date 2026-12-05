@@ -23,8 +23,9 @@ import ../../../../common/terminal_graphics/[raster, path_raster]
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count. +2 on 2026-12-02: the keyboard walk
 # asserts Theme was found in View and where the wrap lands, now that Theme is
-# not View's last item (badc0e929).
-const ExpectedAssertions = 149
+# not View's last item (badc0e929). +8 on 2026-12-05: a hover without motion
+# after Esc, and its arm (the stale menu of word-wrap-toggles-for-the-session).
+const ExpectedAssertions = 157
 
 var countedAssertions = 0
 
@@ -177,6 +178,40 @@ suite "the Menu ViewModel":
     ck vm.isOnPath(@[6]) and vm.isOnPath(@[6, 2]) and not vm.isOnPath(@[6, 3])
     let a = vm.clickPath(@[6, 2])
     ck a.ran and a.action == "forwardStep" and not vm.isOpen
+
+  test "a hover without motion does not undo the keyboard; Esc twice closes":
+    # The desktop redraws the menu under a still pointer after `Esc` and the
+    # browser reports the pointer "over" the folder title it is resting on.
+    # As a hover, that re-entered the folder each time and `Esc` never closed
+    # the menu (word-wrap-toggles-for-the-session).
+    let vm = menuWith()
+    vm.open(keyboard = false)
+    vm.hoverPath(@[6])                  # the pointer opened View
+    ck vm.path == @[6]
+    vm.escape()                         # Esc: back to the top level
+    ck vm.isOpen and vm.path.len == 0 and vm.highlight == 6
+    vm.hoverPath(@[6], moved = false)   # the redraw's "over", no motion
+    ck vm.path.len == 0 and vm.keyNavigation
+    vm.escape()                         # Esc: closed
+    ck not vm.isOpen
+    # A real move still opens a folder after keyboard use.
+    vm.open(keyboard = true)
+    vm.hoverPath(@[6], moved = false)
+    ck vm.path.len == 0
+    vm.hoverPath(@[6])
+    ck vm.path == @[6] and not vm.keyNavigation
+
+  test "the arm: the same gestures, every hover taken as a move":
+    let vm = menuWith()
+    vm.open(keyboard = false)
+    vm.hoverPath(@[6])
+    vm.escape()
+    vm.hoverPath(@[6])                  # what the desktop did before
+    ck vm.path == @[6]
+    vm.escape()
+    vm.hoverPath(@[6])
+    vm.escape()
+    ck vm.isOpen                        # Esc never closes: the defect
 
   test "the shortcut shown is the active keymap's, and switching changes it":
     let vm = menuWith()

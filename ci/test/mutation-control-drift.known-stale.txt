@@ -869,7 +869,7 @@ src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/tui/te
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/keymap/client_actions.nim	131eeafdc86294c33872f340a65b12d415bb5ffc40a7a2a532b145b0949df4b1	d7955afc7b628ac3a2ebd7afc3c15d1c688b8ce8d6edf3134f4aa828012b8f44
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450	373d7d60382e79fc5da0733b3c16e72b90866c76fb5a06bf9c0178139da7122a
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/keymap/navigation_keymap.nim	20281d66e938a138e217e18859045b835b049cea3dc2743b10b1dc0a72c2e4ae	9797e1c62cdcdaf25922d94d65b17a372cd4f5c372ceaf05ee1d5a8fc1595c5f
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat48_topbar_models.nim	9643e7702eb1dd3fa8d6c416bc3254df36853ddece073e5fb1dadc779ccdc07f	244390de0240d0d9f86d452de20e7db39d78ef3f1a16536cd5d3af0552acdb21
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat48_topbar_models.nim	9643e7702eb1dd3fa8d6c416bc3254df36853ddece073e5fb1dadc779ccdc07f	b1f301dea16192f47df4f602abead8052ed5776729a50080ccdff070cf71adfa
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/product_menu.nim	5bfb187fc6d1db63d29768896369347096d00d6e4da02387320c2aaa77975965	5e28ca2ba041431db6c27e1ee33195a358efa23663c6b8d686989216550a1401
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	0f037c56269e3ad51c084fc0e545fcd851102cfa91ce32ed2507b9995f372f42	12f735cdddf9ba481f617fb1dae6b402ed865453c8260d498b836b8815b5b4de
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/gpui/app/shell.nim	f6f2612139b329e72b9c0152731dd63bc9843c6a6f952fdcbd7419d605f865c3	7b317d0d2842ff468f84baee0edfd790364c0030826f435f8edf625ccf38ed55
@@ -1404,7 +1404,7 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_async_laws.nim	e1997f1637ec54f615456571903246d1f0d82e1b853d1768265c4affe11b1f1e	37888a55ecde67b18c4ef8aaac3cfc60f1cf6541c7b22271cd0fa3850c84f479
 src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	94e871e13a14307d035081138229dadec230ace359a368692bf251a8e0c28343
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	94e871e13a14307d035081138229dadec230ace359a368692bf251a8e0c28343
-src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/ui/menu.nim	d59409d694246a873ace51793bc145f53d926ff984ff6dccfd6d88d184ee9bce	8878222a760bd963b5a63165cb48927a092992fb6dd69416bf1ff3f1d2d20364
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/ui/menu.nim	d59409d694246a873ace51793bc145f53d926ff984ff6dccfd6d88d184ee9bce	5185518eb988e45d902e343a981c1a80b9b14ef2c37d08a4e88e60b05fb083ce
 # 2026-12-17, D-79 (a program's terminal colours read on the light theme): each
 # coloured run also carries its ansi-fg-N / ansi-bg-N class (terminal_output_model
 # .ansiClassOf), drawn by the Terminal Output, Shell and BUILD views. plat52, plat56
@@ -1479,3 +1479,4 @@ src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/window_
 # The plugin process counts are read from /proc, by program (running_pids.nim); the
 # re-grade of the plat81 control is owed.
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat81_plugin_processes_pty.nim	9c92c525f723ff9a72a66377111f71cd74dedc5ec095144d834e7ed130de535a	1915c26a9c86959af89c53555cdfe3e646f7349bc191851ad40eea6d5637fb16
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/menu_vm.nim	db88cc478ccb81bdf22618096c06b6ca7a13202ee0b38f322119100aaaf9a269	e5ed716d6fa5d010d1f8d18b1b0fb32b7d1334723323e15d0868fce09815dbc9
