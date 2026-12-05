@@ -297,7 +297,6 @@ src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bind
 src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/gpui/tests/test_plat70g_gpui_plan.nim	b834be1646bacbe9e4475695c28bf236a804e9f85561b40a6b48ef04b5b68404	d81699256c7a81be61f7a4247a72dfe1c8a77d0855f59c0ae593ff57a05f9c25
 # The spec-checkout fixture carries ci/lib/mutation_views.py (3c1b1a5558d, after the collaboration
 # harness began importing it) moved ci/test/spec-checkout-paths-test.py. Re-grade the arms whose needles sit in it.
-ci/test/plat70c-find-mutation-control.sha256	src/frontend/ui/editor.nim	58e7279dd66adf426e4fdb32b5836fd8ad049a427f9f45e86a1084735cfc2405	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
 src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/ui/editor.nim	05d376a3eb9d710f5a693ff6bc0348d22472592fa6528e028fb95df4075688f9	4db1de28bba9015582160aaa1ef4cfaa4ff9cb43df6b26331c998762200764ea
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	scripts/plat61-capture-electron.sh	ddf8eb29ee05d8338a6ae75d6b760fd8e97e93b9d305e91b23edec85ebc78f31	29ffb9b9c2b989f03e4c56fdcc77ede40448ee3c85ed688dcab66897d59a93c6
 src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/playwright/codetracer-binding.ts	dac9e35953b0d93636c2284d9c9a858c2bba982b92e9311b0f41fb666e6879c0	e889423198a5f10e6bb946ddcf3d4018703eb3da1df46603b2e3265d3c2cc02b
