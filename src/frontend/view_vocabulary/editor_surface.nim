@@ -400,7 +400,7 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
   ## Only lines `firstLine .. lastLine` are answered: the band the front-end
   ## draws. Their values are presented in place first (`FlowVM.presentBand`),
   ## and nothing outside the band is presented (Omniscience-Flow.md "A flow
-  ## value is presented when its line can be seen").
+  ## value is presented when it is drawn").
   result = initTable[int, seq[EditorValue]]()
   if flow.isNil or not visible:
     return

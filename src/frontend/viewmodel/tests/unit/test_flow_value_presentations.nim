@@ -32,7 +32,7 @@ import isonim/core/[signals, owner]
 import backend/[backend_service, mock_backend]
 import store/replay_data_store
 import viewmodels/[flow_vm, flow_layout]
-import ../../../view_vocabulary/editor_surface
+import ../../../view_vocabulary/[editor_surface, pane_views]
 
 const fixturePath = currentSourcePath().parentDir / ".." / "fixtures" /
   "flow" / "zk_shields_flow_window.json"
@@ -114,6 +114,36 @@ suite "flow value presentations":
               check row.afterText == textOf(v)
               inc checked
       check checked > 0
+      dispose()
+
+  test "a value is presented once, whichever copy of it is drawn first":
+    # The session's window, the desktop editor's own copy of it and the flow
+    # pane's rows each hold a copy of every value. The presentation is shared
+    # by the copies (`FlowValueText.presented`): the pane drawing its rows
+    # after the editor drew the window presents nothing again, and neither
+    # does the pane drawing them a second time.
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
+      let view = fixtureView()
+      vm.applyFlowUpdate(%*{"finished": true, "location": view["location"],
+                            "viewUpdates": [view]})
+      flowValuePresentations = 0
+      let window = vm.layoutWindow.val
+      var read = 0
+      for i in 0 ..< window.steps.len:
+        for v in window.steps[i].beforeValues & window.steps[i].afterValues &
+                 @[window.steps[i].beforeReturn, window.steps[i].afterReturn]:
+          if not v.value.isNil:
+            discard textOf(v); inc read
+      check read > 0
+      check flowValuePresentations == read
+      discard flowPaneView(vm)
+      discard flowPaneView(vm)
+      for row in vm.steps.val:
+        discard row.beforeText
+        discard row.afterText
+      check flowValuePresentations == read
       dispose()
 
   test "the terminal's and GPUI's inline values present only their band":

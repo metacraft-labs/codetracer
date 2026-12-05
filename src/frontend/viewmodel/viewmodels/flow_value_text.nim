@@ -4,7 +4,7 @@
 ## Kept apart from `flow_vm` so that `flow_layout`, which `flow_vm` imports,
 ## can present a value when a reader first asks for its text
 ## (`flow_layout.textOf`; Omniscience-Flow.md "A flow value is presented
-## when its line can be seen").
+## when it is drawn").
 ##
 ## Works on both the C and JS backends.
 

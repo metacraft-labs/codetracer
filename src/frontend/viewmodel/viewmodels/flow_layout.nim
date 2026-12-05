@@ -548,6 +548,19 @@ type
     truncated*: bool
       ## `text` was cut to fit the flow budget (`Presentation.truncated`), so
       ## a surface offers the whole value some other way.
+    presented*: FlowPresented
+      ## The value's presentation, made on first read and shared by every
+      ## copy of the value (`textOf`). Nil for a value built with its text.
+
+  FlowPresented* = ref object
+    ## One recorded value's presentation at the flow budget, shared by the
+    ## copies a front-end takes of it: the session's window, the desktop
+    ## editor's own copy, the flow pane's rows. Whichever reads first
+    ## presents it, and the rest read the cache (Omniscience-Flow.md "A flow
+    ## value is presented when it is drawn").
+    done: bool
+    text, tooltip: string
+    truncated: bool
 
   FlowLayoutEvent* = object
     ## An event a step recorded (`FlowEvent`): output the program wrote, an
@@ -670,30 +683,48 @@ func lineText*(window: FlowLayoutWindow; line: int): string =
 
 # ---------------------------------------------------------------------------
 # A value's text, presented when it is first read
-#   (Omniscience-Flow.md "A flow value is presented when its line can be seen")
+#   (Omniscience-Flow.md "A flow value is presented when it is drawn")
 # ---------------------------------------------------------------------------
 
 func deferred(v: FlowValueText): bool =
-  ## Decoded but not presented yet: it has a tree and no text. A value built
-  ## with its text (a test, a review overlay) is never presented again.
+  ## Decoded but not presented in place yet: it has a tree and no text. A
+  ## value built with its text (a test, a review overlay) is never presented.
   v.text.len == 0 and not v.value.isNil and v.value.kind != JNull
+
+proc `==`*(a, b: FlowPresented): bool =
+  ## A presentation is a cache of the value beside it, not part of it: two
+  ## values are equal when their texts and trees are.
+  true
+
+func presentedNow(v: FlowValueText): tuple[text: string; truncated: bool; tooltip: string] =
+  ## `v`'s presentation: the shared one, made now if no copy made it before.
+  ## Its side effects are that cache and the work counter
+  ## (`flowValuePresentations`), which the layout's pure functions may bump.
+  {.cast(noSideEffect).}:
+    let cell = v.presented
+    if cell.isNil:
+      result = presentFlowValue(v.value)
+    else:
+      if not cell.done:
+        (cell.text, cell.truncated, cell.tooltip) = presentFlowValue(v.value)
+        cell.done = true
+      result = (cell.text, cell.truncated, cell.tooltip)
 
 proc present*(v: var FlowValueText) =
   ## Present `v` in place if it is not yet: its text, whether it was cut, and
-  ## its tooltip, cached on it.
+  ## its tooltip, cached on it (and shared with its copies).
   if v.deferred:
-    (v.text, v.truncated, v.tooltip) = presentFlowValue(v.value)
+    (v.text, v.truncated, v.tooltip) = presentedNow(v)
 
-func presentedNow(v: FlowValueText): tuple[text: string; truncated: bool; tooltip: string] =
-  ## Present `v` without caching. Its one side effect is the work counter
-  ## (`flowValuePresentations`), which the layout's pure functions may bump.
-  {.cast(noSideEffect).}:
-    result = presentFlowValue(v.value)
+func isPresented*(v: FlowValueText): bool =
+  ## Whether `v`'s text exists yet, on it or on a copy: false until some
+  ## reader draws a copy of it. A value with nothing recorded has nothing to
+  ## present, and counts as presented.
+  not v.deferred or (not v.presented.isNil and v.presented.done)
 
 func textOf*(v: FlowValueText): string =
-  ## `v`'s text at the flow budget: the cached one, or presented now (and not
-  ## cached: `v` is a copy here). A reader that draws a band of lines calls
-  ## `presentLines` first, so this presents nothing on its way.
+  ## `v`'s text at the flow budget. A value is presented once, by the first
+  ## reader of any copy of it; every later read is the cache.
   if v.deferred: presentedNow(v).text else: v.text
 
 func truncatedOf*(v: FlowValueText): bool =
@@ -705,7 +736,8 @@ func tooltipOf*(v: FlowValueText): string =
 proc presentLines*(window: var FlowLayoutWindow; first, last: int): int =
   ## Present, in place, every value of the steps on source lines
   ## `first .. last`: the band a front-end is about to draw. Answers how many
-  ## values were presented (0 when the band was presented before).
+  ## values it placed (0 when the band was placed before); a value a copy
+  ## already presented is placed from the shared cache, not presented again.
   for i in 0 ..< window.steps.len:
     let line = window.steps[i].line
     if line < first or line > last:

@@ -1975,7 +1975,7 @@ proc buildSourceModel(s: TuiSession; rt: TuiRuntime; tick: uint64) =
   # THE FLOW'S VALUES ON EVERY LINE IT REACHED — the one rule GPUI's editor
   # draws too (`editor_surface.flowValuesByLine`), with the overlay.
   # Only the band the pane draws, and one screen either side, is presented
-  # (Omniscience-Flow.md "A flow value is presented when its line can be seen").
+  # (Omniscience-Flow.md "A flow value is presented when it is drawn").
   let screen = max(1, s.source.viewportHeight.val)
   let top = max(1, s.source.viewportTop.val)
   let flowValues = flowValuesByLine(

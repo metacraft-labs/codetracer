@@ -1334,6 +1334,9 @@ test_lane_files() {
 		# rejecting mismatched updateLocationName, disconnected trace viewZone
 		# refresh guard, and nil-safe hide/showDomElement.
 		echo src/frontend/tests/flow_redraw_and_location_dom_test.nim
+		# `flow_present_on_draw_dom_test.nim`: the desktop editor presents a flow
+		# value when it draws it (a line's step, a loop's pass), once, and no other.
+		echo src/frontend/tests/flow_present_on_draw_dom_test.nim
 		# `row_links_dom_test.nim`: with a host's link builder (Shared-DOM-
 		# Front-Ends D10), a plain click on a shared row's link is the row's
 		# click and does not navigate; a modified click is the browser's.

@@ -104,7 +104,7 @@ type
       ## the window's values in `before` / `after` instead, presented when
       ## first read (`beforeText`, `afterText`) or with their band
       ## (`FlowVM.presentBand`; Omniscience-Flow.md "A flow value is
-      ## presented when its line can be seen").
+      ## presented when it is drawn").
     before*: FlowValueText
     after*: FlowValueText
     beforeRecorded*: PValue
@@ -419,7 +419,8 @@ func hasTree(v: FlowValueText): bool =
 proc presentBand*(vm: FlowVM; first, last: int): int =
   ## Present, in place, the values of the flow's rows on source lines
   ## `first .. last`: the band a front-end is about to draw. Answers how many
-  ## were presented (0 when the band was presented before). The rows'
+  ## it placed (0 when the band was placed before); a value the window or
+  ## another reader already presented is placed from the shared cache. The rows'
   ## storage is written without a notification: presenting caches a text,
   ## it does not change what the row says.
   if vm.isNil: return
@@ -620,11 +621,12 @@ proc flowValueOf(name: string; value: JsonNode): FlowValueText =
   ## of lines it is on (`presentLines`): decoding a window presented every
   ## value of every step, 3.2 s of the Pascal sudoku flow load's 13.3 s
   ## main-thread task (Omniscience-Flow.md "A flow value is presented when
-  ## its line can be seen").
+  ## it is drawn").
   result = FlowValueText(expression: name)
   if value.isNil or value.kind == JNull:
     return
   result.value = value
+  result.presented = FlowPresented()
 
 proc flowReturnValueOf(value: JsonNode): FlowValueText =
   ## A step's recorded return value. A `TypeKind.None` (`kind == 30`) sentinel
@@ -1012,15 +1014,6 @@ proc applyFlowUpdate*(vm: FlowVM; response: JsonNode) =
   var windows: seq[FlowLayoutWindow] = @[]
   for viewNode in viewUpdates:
     windows.add flowLayoutWindowOf(viewNode, response)
-  when defined(ctRenderer):
-    # THE DESKTOP STILL DRAWS EVERY LINE of the window (`ui/flow.nim`
-    # `createFlowLines`), so it presents the whole window here, once, before
-    # the rows and its own copy are taken from it: the work the decode used
-    # to do. Drawing only the visible band is the next step, and this goes
-    # with it (Omniscience-Flow.md "A flow value is presented when its line
-    # can be seen").
-    for w in 0 ..< windows.len:
-      discard presentLines(windows[w], 1, high(int))
   vm.styledLines.val = flowLineFactsOf(windows[0])
   # PLAT-41: THE STEPS ARE KEPT. The flow pane's rows are the window's own
   # steps, and until 2026-09-23 this function adopted the loops and the line
