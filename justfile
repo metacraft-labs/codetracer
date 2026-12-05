@@ -4603,6 +4603,14 @@ test-packaged-io-mon-capture:
 test-nix-installed-ct-completes:
   bash ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh
 
+# Each CodeTracer package carries ct's shell completion where the platform's
+# shells look, and `ct` from the .deb and .rpm completes in fresh bash, zsh and
+# fish that read only the package's directories. Without arguments the script
+# builds a stand-in AppImage around CT_BIN (or the Nix package's ct) and the
+# .deb and .rpm from it; the release workflow passes the packages it built.
+test-packages-carry-completion-files *args:
+  bash ci/test/cs-m8d-packages-carry-completion-files.sh {{args}}
+
 # Nim tracing from a packaged CodeTracer: the Nix package's `ct` wrapper and the
 # AppImage's AppRun each name the trace-enabled nimsuggest and the Nim language
 # server they ship, and that server traces a static block with nothing else on

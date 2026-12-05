@@ -354,6 +354,8 @@ ct-test-incremental-e2e
 ct-test-certificates
 vm-recorder-gated
 m16-release-gate
+cs-m8d-nix-completion
+cs-m8d-package-completion
 ct-providers
 visual-replay-gate
 agentic-headless
@@ -412,6 +414,8 @@ test_lane_description() {
 	ct-test-certificates) echo "ct-test test-certificate issuance, verification and conformance vectors" ;;
 	vm-recorder-gated) echo "recorder-gated column/formatted-view/statement-step suites" ;;
 	m16-release-gate) echo "M16 ct-test release gate" ;;
+	cs-m8d-nix-completion) echo "ct from its Nix package, installed into a scratch profile, completes in fresh bash, zsh and fish" ;;
+	cs-m8d-package-completion) echo "ct from its .deb and .rpm, unpacked into a scratch root, completes in fresh bash, zsh and fish" ;;
 	ct-providers) echo "cross-language ct-test provider suites" ;;
 	visual-replay-gate) echo "visual-replay regression gate (codetracer-side files)" ;;
 	agentic-headless) echo "agentic CodeTracer headless matrix" ;;
@@ -493,6 +497,19 @@ test_lane_recipe() {
 		# COMPILES `ct_test.nim` — it is the `ct-test` CLI later suites use,
 		# not a suite. The runner executes it and scores its usage text.
 		echo "test-m16-release-gate"
+		;;
+	cs-m8d-nix-completion)
+		# ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh installs ct's Nix
+		# package into a scratch profile and runs the suite against it
+		# (CT_NIX_PROFILE). Without the profile there is nothing to complete.
+		echo "test-nix-installed-ct-completes"
+		;;
+	cs-m8d-package-completion)
+		# ci/test/cs-m8d-packages-carry-completion-files.sh builds (or is
+		# given) the AppImage, .deb and .rpm, unpacks each into a scratch root
+		# and runs the suite once per package (CT_PACKAGE_ROOT,
+		# CT_PACKAGE_ZSH_DIR, CT_PACKAGE_BIN).
+		echo "test-packages-carry-completion-files"
 		;;
 	ct-providers)
 		# `ci/test/ct-providers.sh` builds the native/js/ruby recorder siblings
@@ -2549,6 +2566,16 @@ test_lane_files() {
 		# no recorder still lands in the only lane whose recipe builds one.
 		_tlf_find src/frontend/viewmodel/tests/unit 'test_*.nim' |
 			_tlf_keep_matching_file '^[[:space:]]*import[[:space:]]+((\.\./)*recorder_gate|(\.\./)*headless_session)([[:space:],]|$)'
+		;;
+
+	cs-m8d-nix-completion)
+		# One suite, run by its script against a profile it makes first.
+		echo src/tests/cli/e2e_cs_m8d_nix_installed_tool_completes.nim
+		;;
+
+	cs-m8d-package-completion)
+		# One suite, run by its script once per package root it unpacks.
+		echo src/tests/cli/e2e_cs_m8d_package_root_completes.nim
 		;;
 
 	m16-release-gate)
