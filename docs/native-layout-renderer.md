@@ -14,7 +14,7 @@ native renderer has matched it in look, behaviour and speed.
   configuration (`~/.config/codetracer/.config.yaml`); a configuration
   without the entry, or with any other value, draws GoldenLayout;
 - `CODETRACER_LAYOUT_RENDERER=native` (or `=goldenlayout`) for one launch, on
-  the desktop and for a browser served by `ct host` / `ct serve` alike (the
+  the desktop and for a browser served by `ct host` alike (the
   process that loads the configuration applies it).
 
 The renderer is chosen once per window, when its layout is set up. If the
@@ -47,3 +47,27 @@ zoom and the layout gestures, saving the arrangement.
 | The DOM writer and the pane placement | `src/frontend/ui/native_dock.nim`; the one fork is in `ui/layout.initLayout`, the placement of panes opened later in `utils.openLayoutTab` |
 | Headless tests (C and JS) | `src/frontend/viewmodel/tests/unit/test_dock_dom_frame.nim`, `test_layout_renderer_flag.nim` (JS) |
 | The two renderers side by side, in Electron and in Chromium through `ct host` | `src/tests/gui/tests/layout/native-renderer-skeleton.spec.ts` |
+
+## Performance
+
+The native renderer must not be slower than GoldenLayout. The comparison runs
+the same scripted scenarios on both renderers in interleaved pairs on one
+machine and judges paired ratios, not absolute times:
+
+| Piece | Where |
+|---|---|
+| One sample (one renderer, one fresh Electron) | `src/tests/gui/tests/benchmarks/layout-renderer/layout-renderer-perf.spec.ts` |
+| The pairs (A B, B A, …) and the comparison | `ci/perf/layout-renderer-pairs.sh` |
+| Ratios, bootstrap intervals, verdicts, JSON and HTML | `ci/perf/layout-renderer-compare.py`, checked by `ci/perf/layout-renderer-compare-test.sh` |
+| The bench panes of the stress layout | `src/frontend/ui/layout_bench_pane.nim` |
+| The core's own cost, without a renderer | `src/frontend/viewmodel/bench/layout_core_bench.nim` |
+
+Two layouts are measured, each into its own directory: `default`, the shared
+default with its real panes, and `stress`, 60 fixed-content bench panes in
+nested stacks, planted as the saved layout both renderers load. A scenario a
+renderer cannot perform yet is reported as baseline only, never left out.
+
+`ci/perf/layout-renderer-pairs.sh <dir> 15 goldenlayout goldenlayout <layout>`
+is the A/A calibration: it measures how much two runs of the same renderer
+differ on this machine, which is the noise any tolerance has to sit above, and
+it is GoldenLayout's baseline.

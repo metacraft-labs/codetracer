@@ -5,7 +5,7 @@
 ## renderer (`ui/native_dock`). `CODETRACER_LAYOUT_RENDERER=native` /
 ## `=goldenlayout` overrides it for one launch; `index/config.loadConfig`
 ## applies it, beside `CODETRACER_SHARED_EDITOR`, so the override reaches the
-## desktop and a browser served by `ct host` / `ct serve` alike.
+## desktop and a browser served by `ct host` alike.
 ##
 ## It is read once per window, by `layout.initLayout`: the layout owns every
 ## pane's host element, so a running window does not switch. Nothing else

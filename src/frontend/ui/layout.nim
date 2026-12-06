@@ -47,6 +47,7 @@ from ../headless_app/desktop_panes import PaneContent, paneOfContent
 # Extensibility-Model.md §6.1, §11: an installed plugin's contributed pane.
 from ./plugin_panes import mountPluginPane
 from ./layout_renderer_flag import layoutRendererNative
+from ./layout_bench_pane import isLayoutBenchPane, mountLayoutBenchPane
 import ./native_dock
 from dom import Element, getAttribute, Node, preventDefault, document,
                 getElementById, querySelectorAll, querySelector
@@ -2010,6 +2011,11 @@ proc mountGenericPaneInto(element: Element; state: GoldenItemState) =
   ## renderer (`ui/native_dock`) for each pane it places.
   let editorLabel = state.label
   element.mountComponentContainer(editorLabel)
+  # The layout-renderer performance harness's fixed-content pane
+  # (`ui/layout_bench_pane`), only when the harness asked for it.
+  if isLayoutBenchPane(state):
+    mountLayoutBenchPane(cast[kdom.Element](element.firstChild), state)
+    return
   # THE PANEL HOST (Shared-DOM-Front-Ends D4): the container exists now,
   # because it was just built, so the pane is mounted into it now.
   if state.content in PanelHostKinds:
