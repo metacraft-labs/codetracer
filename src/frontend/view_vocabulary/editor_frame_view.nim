@@ -263,14 +263,15 @@ var desktopLanguagesAdded = false
 
 proc editorLexerFor*(path, language: string): LexerId =
   ## The tokenizer the shared editor colours `path` with: the extension's,
-  ## else Monaco's language id's. Nim, which the terminal colours with its
-  ## grammar, is coloured with the desktop's own Monarch definition
-  ## (`languages/nimLanguage.js`), as Monaco colours it.
-  if language == "nim" or lowerExtension(path) in [".nim", ".nims", ".nimble"]:
+  ## else Monaco's language id's. Nim and Web3/ZK languages (`.sol`, `.cairo`,
+  ## `.move`, `.circom`, `.leo`, `.masm`, `.sw`, `.ak`, `.cdc`, `.tolk`) use
+  ## CodeTracer's own desktop Monarch definitions (`monarch_desktop_languages.json`).
+  let desktop = desktopLexerForLanguage(path, language)
+  if desktop != lxNone:
     if not desktopLanguagesAdded:
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
-    return lxNim
+    return desktop
   if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
     return lxAsm
   result = lexerForPath(path)

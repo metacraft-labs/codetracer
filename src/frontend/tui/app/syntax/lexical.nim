@@ -78,6 +78,16 @@ type
                    ## `.asm` / `.s` files in the shared editor)
     lxCss          ## CSS / SCSS / Less stylesheets and UI compositing rules
     lxShader       ## GLSL / WGSL / HLSL GPU shaders (and Shader Debug)
+    lxSolidity     ## Desktop SharedEditor Monarch definitions (`web3Languages.js`):
+    lxCairo        ## not in `LexerExtensions` so the terminal keeps its vendored
+    lxMove         ## tree-sitter grammars while the desktop SharedEditor colours
+    lxCircom       ## `.sol`, `.cairo`, `.move`, `.circom`, `.leo`, `.masm`,
+    lxLeo          ## `.sw`, `.ak`, `.cdc`, and `.tolk` natively.
+    lxMasm
+    lxSway
+    lxAiken
+    lxCadence
+    lxTolk
 
 const GrammarExtensions*: seq[(string, GrammarId)] = @[
   (".nim", giNim), (".nims", giNim), (".nimble", giNim),
@@ -253,6 +263,46 @@ func monacoLanguageOf*(lexer: LexerId): string =
   of lxAsm: "assembly"
   of lxCss: "css"
   of lxShader: "glsl"
+  of lxSolidity: "solidity"
+  of lxCairo: "cairo"
+  of lxMove: "move"
+  of lxCircom: "circom"
+  of lxLeo: "leo"
+  of lxMasm: "masm"
+  of lxSway: "sway"
+  of lxAiken: "aiken"
+  of lxCadence: "cadence"
+  of lxTolk: "tolk"
+
+proc desktopLexerForLanguage*(path, language: string): LexerId =
+  ## CodeTracer's own desktop Monarch tokenizers (`monarch_desktop_languages.json`)
+  ## selected by path extension or language id, or `lxNone` when the file uses
+  ## Monaco's built-in definitions (`lexerForPath`).
+  let ext = lowerExtension(path)
+  let lang = language.toLowerAscii()
+  if lang == "nim" or ext in [".nim", ".nims", ".nimble"]:
+    return lxNim
+  if lang in ["solidity", "sol"] or ext == ".sol":
+    return lxSolidity
+  if lang == "cairo" or ext == ".cairo":
+    return lxCairo
+  if lang == "move" or ext == ".move":
+    return lxMove
+  if lang == "circom" or ext == ".circom":
+    return lxCircom
+  if lang == "leo" or ext == ".leo":
+    return lxLeo
+  if lang in ["masm", "miden"] or ext == ".masm":
+    return lxMasm
+  if lang == "sway" or ext == ".sw":
+    return lxSway
+  if lang == "aiken" or ext == ".ak":
+    return lxAiken
+  if lang == "cadence" or ext == ".cdc":
+    return lxCadence
+  if lang == "tolk" or ext == ".tolk":
+    return lxTolk
+  lxNone
 
 # ---------------------------------------------------------------------------
 # TOML, for a medium that links no tree-sitter

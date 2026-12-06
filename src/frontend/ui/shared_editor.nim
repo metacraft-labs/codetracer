@@ -3189,14 +3189,15 @@ const DesktopMonarchDefinitions =
 var desktopLanguagesAdded = false
 
 proc lexerForLanguage*(path, language: string): LexerId =
-  # Nim, which the terminal colours with its grammar, is coloured here with
-  # the desktop's own Monarch definition (`languages/nimLanguage.js`), as
-  # Monaco colours it.
-  if language == "nim" or lowerExtension(path) in [".nim", ".nims", ".nimble"]:
+  # Nim and Web3/ZK languages (`.sol`, `.cairo`, `.move`, `.circom`, `.leo`,
+  # `.masm`, `.sw`, `.ak`, `.cdc`, `.tolk`) are coloured here with the
+  # desktop's own Monarch definitions (`monarch_desktop_languages.json`).
+  let desktop = desktopLexerForLanguage(path, language)
+  if desktop != lxNone:
     if not desktopLanguagesAdded:
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
-    return lxNim
+    return desktop
   if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
     return lxAsm
   result = lexerForPath(path)
