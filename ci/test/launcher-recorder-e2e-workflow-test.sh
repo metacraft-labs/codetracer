@@ -1642,6 +1642,7 @@ wf_text="$(strip_cr "$REUSABLE")"
 core_bad=()
 grep -q 'uses: ./.lrc-actions/provision-repro-lock-siblings' <<<"$wf_text" ||
 	core_bad+=("no step uses the staged ./.lrc-actions/provision-repro-lock-siblings")
+# shellcheck disable=SC2016 # literal workflow text
 grep -q 'cp "${src}" "${GITHUB_WORKSPACE}/.lrc-actions/provision-repro-lock-siblings/action.yml"' <<<"$wf_text" ||
 	core_bad+=("the provisioning action is not staged from the codetracer checkout")
 # shellcheck disable=SC2016 # literal workflow expressions

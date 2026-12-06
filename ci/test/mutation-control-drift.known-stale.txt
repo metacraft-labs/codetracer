@@ -1210,3 +1210,17 @@ src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/ui/p
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/app/views/shell.nim	9aab9b2e06b9812d6571f025b63ce1ad67cbaf6200cba83dd8935900894e80ac	f2fc36fd07c55da559a1eca5eaa2d7fea4aac17938602041157ec06db64fda1a
 src/frontend/tui/tests/plat81-plugin-panes-mutation-control.sha256	src/frontend/tui/app/views/shell.nim	9aab9b2e06b9812d6571f025b63ce1ad67cbaf6200cba83dd8935900894e80ac	f2fc36fd07c55da559a1eca5eaa2d7fea4aac17938602041157ec06db64fda1a
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/main.nim	89efdea164a470cbe3d116eebe294684bd0fb2638f882868f2432a5dc42c8747	8a8df12a25737d0a286b9087ca78477b7aaae549463047b3a0309092f89b3ea4
+
+# 2026-12-06, agents-to-dev-2026-12-05 stabilisation: the repository's pre-commit
+# fixers (end-of-file-fixer on plat38-keystrokes.json, shfmt on
+# frame-renderer-suite.sh) and the vm-unit lane's fix for its bare `wait`, which
+# also waited for the user-state sandbox's RunQuota relay and hung the lane
+# (run-nim-test-lane.sh), leave plat38, plat18, plat17 and plat70e owing a
+# re-grade for those bytes only. plat33 owes one for test_editor_collab_examples.nim,
+# whose compile-time workflow reader now binds the staticRead result to a `let`
+# (the JS-lane const-iteration gate).
+src/frontend/gpui/tests/plat38-input-mutation-control.sha256	src/tests/visual/plat38-keystrokes.json	cc4fe56ac37d481b7c4995a4495bad5741341473994a7e0b46d02b8a8206d615	a29eeb982e3dd8528928d22116dab369c6994db7da84df15a30119ee43ed1f2f
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	56cdbd4c9464bfaca1ae50c4d121048090e46d9579bb8f87e5827c9aa234bd30	345e4698fd1002c7597bfc02ec35aa2ddaac20a051f2160d1b2b37553f86ee8a
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	56cdbd4c9464bfaca1ae50c4d121048090e46d9579bb8f87e5827c9aa234bd30	345e4698fd1002c7597bfc02ec35aa2ddaac20a051f2160d1b2b37553f86ee8a
+src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	ci/test/frame-renderer-suite.sh	cab52ac3e3b08841dd1d8ba25c33c084944309a352b030bdc939d053a8983ed5	aceba44378fe925ead30ef314cb4d730ca093581ed09c9877374bd10fb68cd6e
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_collab_examples.nim	5ed19dba8795a97e566e7aeb6ac94d3d237a6d2f2eb22709eb852e8bcf2912b5	6ad29490b41f7cf68952fccf219c4e86cebf51faa805d038fa4e03f1c6dbdf14

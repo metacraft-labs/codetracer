@@ -635,7 +635,8 @@ jobs:
       # browser: the WebAssembly panes are the web front-end's too, and this
       # is the one check that the pane host draws them there.
       - name: The WebAssembly panes draw in the web build, in a browser
-        if: ${{ !cancelled() && matrix.platform == 'nixos' }}
+        # Only with a ct, or an earlier failure resurfaces as `ct ENOENT`.
+        if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.outcome == 'success' }}
         run: ./ci/test/ui-tests-db.sh tests/wasm-panes/wasm_panes_draw_the_panes.spec.ts -g "draw Call Trace"
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}

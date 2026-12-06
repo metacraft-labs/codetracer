@@ -229,13 +229,14 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
     "reaching the JSON-decode line must surface `balance` in the State Pane",
   ).toBe(true);
 
-  // ---- 5. Right-click → "Show value origin" -------------------------------
-  await origin.rightClickRow("balance");
-  await origin.clickShowValueOriginMenuItem();
-  await expect(
-    origin.sidePanel(),
-    "Origin Chain side panel must open after Show value origin",
-  ).toBeVisible({ timeout: 15_000 });
+  // ---- 5. Right-click → "Show value origin", then "Show in side panel" ----
+  // The row menu expands the chain in place under the row and leaves the
+  // side panel shut; the chain's own "Show in side
+  // panel" opens the dedicated panel the breadcrumb checks below read. This
+  // is the flow every other value-origin spec moved to with the in-place
+  // expansion.
+  await origin.showValueOriginInPlace("balance");
+  await origin.openInSidePanel("balance");
 
   // ---- 6. One breadcrumb chip per recording the chain visits --------------
   //

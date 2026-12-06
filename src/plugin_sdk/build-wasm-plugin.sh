@@ -12,8 +12,13 @@
 # which `codetracer_plugin_sdk` defines on wasm32. Needs emcc (the codetracer
 # dev shell).
 set -euo pipefail
-[ $# -ge 2 ] || { echo "usage: build-wasm-plugin.sh <plugin.nim> <out.wasm> [nim flags...]" >&2; exit 2; }
-src="$1"; out="$2"; shift 2
+[ $# -ge 2 ] || {
+	echo "usage: build-wasm-plugin.sh <plugin.nim> <out.wasm> [nim flags...]" >&2
+	exit 2
+}
+src="$1"
+out="$2"
+shift 2
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "${here}/../.." && pwd)"
 cache="${CT_WASM_PLUGIN_NIMCACHE:-$(dirname "${out}")/nimcache-$(basename "${out}" .wasm)}"

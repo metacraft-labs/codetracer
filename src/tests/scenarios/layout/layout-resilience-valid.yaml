@@ -14,4 +14,3 @@ steps:
   - wait: { until: settled, timeout: 60s }
   - expect: { at: layout, stacks: { gt: 0 } }
   - expect: { at: 'pane-tab[label="FILES"]', present: true }
-

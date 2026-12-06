@@ -29,15 +29,36 @@ set -euo pipefail
 ct_dir="" self="" planned="" out=""
 while [ "$#" -gt 0 ]; do
 	case "$1" in
-	--ct-dir) ct_dir="$2"; shift 2 ;;
-	--self) self="$2"; shift 2 ;;
-	--planned) planned="$2"; shift 2 ;;
-	--out) out="$2"; shift 2 ;;
-	*) echo "launcher-recorder-e2e-resolve-siblings: unknown argument '$1'" >&2; exit 2 ;;
+	--ct-dir)
+		ct_dir="$2"
+		shift 2
+		;;
+	--self)
+		self="$2"
+		shift 2
+		;;
+	--planned)
+		planned="$2"
+		shift 2
+		;;
+	--out)
+		out="$2"
+		shift 2
+		;;
+	*)
+		echo "launcher-recorder-e2e-resolve-siblings: unknown argument '$1'" >&2
+		exit 2
+		;;
 	esac
 done
-[ -d "$ct_dir" ] || { echo "launcher-recorder-e2e-resolve-siblings: --ct-dir '$ct_dir' is not a directory" >&2; exit 2; }
-[ -n "$self" ] || { echo "launcher-recorder-e2e-resolve-siblings: --self is required" >&2; exit 2; }
+[ -d "$ct_dir" ] || {
+	echo "launcher-recorder-e2e-resolve-siblings: --ct-dir '$ct_dir' is not a directory" >&2
+	exit 2
+}
+[ -n "$self" ] || {
+	echo "launcher-recorder-e2e-resolve-siblings: --self is required" >&2
+	exit 2
+}
 
 flake_rev() { # $1 = root input name -> locked.rev, or '' when not a root input
 	local lock="$ct_dir/flake.lock"
@@ -76,7 +97,7 @@ pin_rev() { # $1 = name -> ci/toolchain.pin PRIVATE_SIBLING_<NAME>, or ''
 	key="PRIVATE_SIBLING_${key^^}"
 	[ -f "$ct_dir/ci/toolchain.pin" ] || return 0
 	while IFS= read -r line; do
-		if [[ "$line" =~ ^${key}=([0-9a-f]{40})$ ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; fi
+		if [[ $line =~ ^${key}=([0-9a-f]{40})$ ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; fi
 	done <"$ct_dir/ci/toolchain.pin"
 	return 0
 }
@@ -112,11 +133,11 @@ while IFS= read -r name; do
 	# when it is ALSO a flake input (codetracer-trace-format-nim, the public
 	# recorders); the one-home rule is for the repositories the public locks
 	# cannot name.
-	if [[ "$build_inputs" == *",$name,"* ]]; then
+	if [[ $build_inputs == *",$name,"* ]]; then
 		echo "  build    $name (repro.lock)" >&2
 		continue
 	fi
-	if [[ "$test_lock" == *",$name,"* ]]; then
+	if [[ $test_lock == *",$name,"* ]]; then
 		tests+=("$name")
 		echo "  test     $name (ci/test/siblings/repro.lock)" >&2
 		continue
@@ -125,7 +146,7 @@ while IFS= read -r name; do
 	[ -n "$rev" ] || rev="$(pin_rev "$name")"
 	if [ -z "$rev" ]; then
 		errors+=("$name: no lock and no home pins it (not a repro.lock build input, not in ci/test/siblings/repro.lock, no flake.lock root input, no ci/toolchain.pin PRIVATE_SIBLING_*)")
-	elif ! [[ "$rev" =~ ^[0-9a-f]{40}$ ]]; then
+	elif ! [[ $rev =~ ^[0-9a-f]{40}$ ]]; then
 		errors+=("$name: its home records '$rev', not a 40-hex revision")
 	else
 		private+=("$name=$rev")
@@ -142,7 +163,7 @@ fi
 # revision codetracer's lock pins for it. When it is one of codetracer's build
 # inputs, build-once must be told that this one sibling is off-lock on purpose.
 off_lock=""
-if [[ "$build_inputs" == *",$self,"* ]]; then
+if [[ $build_inputs == *",$self,"* ]]; then
 	off_lock="$self"
 fi
 
@@ -151,6 +172,9 @@ emit() {
 	printf 'private<<LRC_PRIVATE_EOF\n'
 	[ "${#private[@]}" -eq 0 ] || printf '%s\n' "${private[@]}"
 	printf 'LRC_PRIVATE_EOF\n'
-	(IFS=','; printf 'test-siblings=%s\n' "${tests[*]}")
+	(
+		IFS=','
+		printf 'test-siblings=%s\n' "${tests[*]}"
+	)
 }
 if [ -n "$out" ]; then emit >>"$out"; else emit; fi

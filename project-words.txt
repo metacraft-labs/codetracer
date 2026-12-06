@@ -397,3 +397,9 @@ codetracerconf
 LLDB
 agentic
 omnibox
+guiassert
+keymap
+styl
+termassert
+treeview
+zgui

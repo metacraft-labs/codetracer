@@ -49,7 +49,7 @@ const ExpectedAssertions = 138
 
 proc withCalledWorkflows(dir, name: static string): string {.compileTime.} =
   ## `dir & name` followed by each `./.github/workflows/<file>` it calls.
-  const caller = staticRead(dir & name)
+  let caller = staticRead(dir & name)
   result = caller
   for line in caller.splitLines:
     let t = line.strip

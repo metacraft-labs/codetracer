@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# NOT-A-CI-GATE: a developer entry point, a one-part wrapper of
+# build-storybook-recipe-outputs.sh; it checks nothing of its own.
 # build-storybook-public.sh -- build the public resources StoryBook serves
 # (`just storybook-public`): the `frontend-public-resources` target, which
 # `storybook/.storybook/main.ts` mounts as `/public`.

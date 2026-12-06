@@ -56,8 +56,15 @@ chmod +x "$work/stub-bin/repro"
 make_checkout() {
 	local root="$1"
 	mkdir -p "$root/scripts" "$root/src/config" "$root/src/frontend" \
-		"$root/libs/nim-chronicles"
+		"$root/libs/nim-chronicles" "$root/ci/lib"
 	cp "$script" "$root/scripts/plat45-desktop-prefix.sh"
+	# The script builds the WebAssembly panes with ci/lib/web-core-build.sh
+	# into the directory it names; like the stub `repro`, this stand-in only
+	# produces that output, so what is under test stays where ct comes from.
+	cat >"$root/ci/lib/web-core-build.sh" <<'SH'
+#!/usr/bin/env bash
+mkdir -p "$1" && echo "// stub wasm panes" >"$1/stub.js"
+SH
 	: >"$root/libs/nim-chronicles/chronicles.nim"
 	echo "theme: default_dark" >"$root/src/config/default_config.yaml"
 	echo '{}' >"$root/src/config/default_layout.json"

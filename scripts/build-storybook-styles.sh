@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# NOT-A-CI-GATE: a developer entry point, a one-part wrapper of
+# build-storybook-recipe-outputs.sh; it checks nothing of its own.
 # build-storybook-styles.sh -- compile the stylesheets StoryBook serves
 # (`just storybook-styles`): the `frontend-styles` target, and the
 # `frontend-styles.compiled` stamp the freshness check reads.

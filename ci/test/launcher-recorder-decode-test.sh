@@ -208,12 +208,12 @@ fi
 # with the remedy in its message.  Each case runs in a subshell, because the
 # loader's failure path is `die`, which exits.
 load_refuses() { # <hex> <out> -> 0 when the loader exits non-zero
-	( load_v4_golden "$1" "$2" ) >/dev/null 2>&1 && return 1
+	(load_v4_golden "$1" "$2") >/dev/null 2>&1 && return 1
 	return 0
 }
 names_remedy() { # <hex> <out> -> 0 when the loader's failure message names the golden
 	local err
-	err="$( (load_v4_golden "$1" "$2") 2>&1 )"
+	err="$( (load_v4_golden "$1" "$2") 2>&1)"
 	[[ $err == *"could not decode $1"* ]]
 }
 printf 'ABC\n' >"$TMP/m0-odd.hex"

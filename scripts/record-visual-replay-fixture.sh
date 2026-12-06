@@ -48,7 +48,8 @@ source_file="$programs/gl/gl_scene.c"
 mcr="${CODETRACER_CT_MCR_CMD:-$workspace/codetracer-native-recorder/ct_cli/ct_cli}"
 if [ ! -x "$mcr" ]; then
 	echo "record-visual-replay-fixture: ct-mcr not found at $mcr" >&2
-	echo "  build it with \`just ensure-ct-mcr\`, or set CODETRACER_CT_MCR_CMD" >&2
+	# shellcheck disable=SC2016 # literal backquotes around a command to type
+	echo '  build it with `just ensure-ct-mcr`, or set CODETRACER_CT_MCR_CMD' >&2
 	exit 1
 fi
 if [ ! -f "$source_file" ]; then
@@ -71,7 +72,8 @@ mkdir -p "$CODETRACER_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" \
 	"$XDG_DATA_HOME" "$XDG_STATE_HOME"
 if ! cc -O1 -o "$work/gl_scene" "$source_file" -lEGL -lGLESv2 -lm; then
 	echo "record-visual-replay-fixture: gl_scene did not build: a C compiler" >&2
-	echo "  with EGL and GLES2 is needed (\`nix develop ../codetracer-visual-replay\`)" >&2
+	# shellcheck disable=SC2016 # literal backquotes around a command to type
+	echo '  with EGL and GLES2 is needed (`nix develop ../codetracer-visual-replay`)' >&2
 	exit 1
 fi
 

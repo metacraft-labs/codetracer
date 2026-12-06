@@ -46,7 +46,10 @@ CALLER="${PHP_RECORDER_DOWNSTREAM_CALLER:-$REPO_ROOT/../codetracer-php-recorder/
 SHA=0123456789abcdef0123456789abcdef01234567
 
 pass=0 failn=0
-ok() { pass=$((pass + 1)); echo "  ok   $1"; }
+ok() {
+	pass=$((pass + 1))
+	echo "  ok   $1"
+}
 fail() {
 	failn=$((failn + 1))
 	echo "  FAIL $1"
@@ -124,13 +127,17 @@ run_plan() {
 # plan_violations FILE -> one line per broken plan-step property; empty = good.
 plan_violations() {
 	local f="$1" r
-	[ -n "$(step_script "Plan the workspace layout" "$f")" ] || { echo "no 'Plan the workspace layout' run: block"; return; }
+	[ -n "$(step_script "Plan the workspace layout" "$f")" ] || {
+		echo "no 'Plan the workspace layout' run: block"
+		return
+	}
 	if grep -q '\${{' <<<"$(step_script "Plan the workspace layout" "$f")"; then
 		echo "the plan step's script interpolates \${{ }} (inputs must come through env:)"
 	fi
 	r="$(run_plan "$f" codetracer-php-recorder "$SHA")"
 	case "$r" in
-	"0|"*) grep -qx "ct-rev=$SHA" <<<"$r" || echo "accepted a 40-hex revision but emitted no ct-rev=$SHA"
+	"0|"*)
+		grep -qx "ct-rev=$SHA" <<<"$r" || echo "accepted a 40-hex revision but emitted no ct-rev=$SHA"
 		grep -qE '^ct-dir=.*/codetracer$' <<<"$r" || echo "ct-dir is not the codetracer sibling"
 		for s in codetracer-trace-format codetracer-trace-format-nim codetracer-native-recorder; do
 			grep -qx "$s" <<<"$r" || echo "planned siblings lack $s"
@@ -140,7 +147,8 @@ plan_violations() {
 		fi
 		if grep -qx 'codetracer-php-recorder' <<<"$(sed -n '/^siblings<</,/_EOF$/p' <<<"$r")"; then
 			echo "the calling repo is planned as its own sibling"
-		fi ;;
+		fi
+		;;
 	*) echo "refused codetracer-php-recorder with a 40-hex revision: $(head -3 <<<"$r" | tr '\n' ' ')" ;;
 	esac
 	for bad in dev agents "${SHA:0:12}" "${SHA^^}" "" "refs/heads/dev"; do
@@ -182,7 +190,10 @@ run_refusal() {
 	mkdir -p "$ct/.github/actions/provision-repro-lock-siblings"
 	git init -q "$ct"
 	git -C "$ct" -c user.email=t@t -c user.name=t commit -q --allow-empty -m fixture
-	for s in $(refusal_list "$1"); do mkdir -p "$ct/$(dirname "$s")"; : >"$ct/$s"; done
+	for s in $(refusal_list "$1"); do
+		mkdir -p "$ct/$(dirname "$s")"
+		: >"$ct/$s"
+	done
 	printf 'test-php-recorder-consumers:\n  bash ci/test/php-recorder-consumers.sh\n' >"$ct/justfile"
 	printf 'inputs:\n  codetracer-dir:\n' >"$ct/.github/actions/provision-repro-lock-siblings/action.yml"
 	case "$2" in
@@ -224,7 +235,10 @@ all_violations() {
 }
 
 echo "== the reusable workflow"
-[ -f "$REUSABLE" ] || { fail "$REUSABLE exists"; exit 1; }
+[ -f "$REUSABLE" ] || {
+	fail "$REUSABLE exists"
+	exit 1
+}
 v="$(all_violations "$REUSABLE")"
 if [ -z "$v" ]; then ok "plan, checkout pin, inputs, refusal coverage and provisioning hold"; else fail "the reusable workflow" "${v//$'\n'/$'\n'       }"; fi
 if [ "$(run_scripts "$REUSABLE" | sort -u | grep -c .)" -ge 5 ]; then
@@ -342,7 +356,10 @@ echo "== mutations (each must be rejected)"
 mutate() { # NAME SED-EXPR
 	local m="$TMP/mut.yml"
 	sed -E "$2" "$REUSABLE" >"$m"
-	if cmp -s "$m" "$REUSABLE"; then fail "mutation '$1' changed nothing (the mutation is stale)"; return; fi
+	if cmp -s "$m" "$REUSABLE"; then
+		fail "mutation '$1' changed nothing (the mutation is stale)"
+		return
+	fi
 	if [ -n "$(all_violations "$m")" ]; then ok "rejected: $1"; else fail "NOT rejected: $1"; fi
 }
 mutate "the revision check accepts a branch" 's/if ! \[\[ "\$\{CT_REV\}" =~ \^\[0-9a-f\]\{40\}\$ \]\]; then/if false; then/'

@@ -43,7 +43,10 @@ chmod +x "$work/bin/"*
 run_driver() {
 	local os="$1" arch="$2" command="${3:-build}" cwd="${4:-$work}" status=0
 	rm -f "$work/args"
-	(cd "$cwd" && env PATH="$work/bin:$PATH" TEST_OS="$os" TEST_ARCH="$arch" \
+	# `CI` changes the Linux default target (build-once.sh builds `codetracer`
+	# on a developer machine and `.` under CI), so the driver never inherits
+	# it from the caller: TEST_CI states it per run.
+	(cd "$cwd" && env -u CI ${TEST_CI:+CI="$TEST_CI"} PATH="$work/bin:$PATH" TEST_OS="$os" TEST_ARCH="$arch" \
 		TEST_ARGS="$work/args" REPROBUILD_BIN="$work/bin/repro" \
 		CODETRACER_REPROBUILD_COMMAND="$command" \
 		RUNQUOTA_SOCKET="$work/unused.sock" CODETRACER_REPROBUILD_LINUX=1 \
@@ -74,6 +77,9 @@ for platform in 'Darwin arm64' 'Darwin x86_64' 'Linux x86_64' 'MINGW64_NT x86_64
 	fi
 	case "$os" in
 	Darwin) want_target='.#macos-app' ;;
+	# Outside CI a Linux build names the `codetracer` aggregate, which leaves
+	# out docs-book-assets (it needs a display); see build-once.sh.
+	Linux) want_target='codetracer' ;;
 	*) want_target='.' ;;
 	esac
 	[ "$(sed -n 2p "$work/args")" = "$want_target" ] || {
@@ -88,6 +94,15 @@ for platform in 'Darwin arm64' 'Darwin x86_64' 'Linux x86_64' 'MINGW64_NT x86_64
 	}
 	echo "PASS: $platform lock binding and target"
 done
+# Under CI the Linux build schedules every declared target (`.`), the one
+# CI's own build-once jobs build.
+TEST_CI=1 run_driver Linux x86_64
+[ "$(sed -n 2p "$work/args")" = '.' ] || {
+	cat "$work/args" >&2
+	echo "FAIL: Linux x86_64 under CI did not build ." >&2
+	exit 1
+}
+echo "PASS: Linux x86_64 under CI builds every declared target"
 
 # The tool-path manifest codetracer-trace-format-nim's recipe requires. Without
 # it the recipe's provider does not start, and repro reports that as a provider

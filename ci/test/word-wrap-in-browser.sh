@@ -350,7 +350,7 @@ else
 	ck fail "[reload] the toggle survived a reload in an ephemeral session: $(q 'g("afterReload")')"
 fi
 if holds 'g("beforeReload","storage") is None and g("afterReload","storage") is None'; then
-	ck ok "[reload] nothing written to localStorage[\"ct-word-wrap\"]"
+	ck ok '[reload] nothing written to localStorage["ct-word-wrap"]'
 else
 	ck fail "[reload] an ephemeral session wrote its toggles: $(q 'g("beforeReload","storage")')"
 fi

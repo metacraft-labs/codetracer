@@ -18,13 +18,29 @@ out="${repo}/build/bin"
 profile="release"
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--engine) engine="$2"; shift 2 ;;
-	--out) out="$2"; shift 2 ;;
-	--debug) profile="debug"; shift ;;
-	*) echo "build.sh: unknown argument: $1" >&2; exit 2 ;;
+	--engine)
+		engine="$2"
+		shift 2
+		;;
+	--out)
+		out="$2"
+		shift 2
+		;;
+	--debug)
+		profile="debug"
+		shift
+		;;
+	*)
+		echo "build.sh: unknown argument: $1" >&2
+		exit 2
+		;;
 	esac
 done
-case "${engine}" in wasmtime | wasmi) ;; *) echo "build.sh: --engine is wasmtime or wasmi" >&2; exit 2 ;; esac
+case "${engine}" in wasmtime | wasmi) ;; *)
+	echo "build.sh: --engine is wasmtime or wasmi" >&2
+	exit 2
+	;;
+esac
 target="${CT_ENGINE_TARGET:-${here}/engine/target}/host-${engine}"
 cargo_profile=()
 [ "${profile}" = "release" ] && cargo_profile=(--release)
@@ -32,7 +48,10 @@ cargo build --locked "${cargo_profile[@]}" ${CARGO_BUILD_JOBS:+-j "${CARGO_BUILD
 	--manifest-path "${here}/engine/Cargo.toml" --target-dir "${target}" \
 	--lib --no-default-features --features "${engine}"
 lib="${target}/${profile}/libct_plugin_engine.a"
-[ -f "${lib}" ] || { echo "build.sh: cargo produced no ${lib}" >&2; exit 1; }
+[ -f "${lib}" ] || {
+	echo "build.sh: cargo produced no ${lib}" >&2
+	exit 1
+}
 mkdir -p "${out}"
 defines=()
 [ "${engine}" = "wasmtime" ] && defines+=(-d:ctPluginHostWasmtime)

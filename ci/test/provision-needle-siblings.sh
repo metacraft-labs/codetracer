@@ -30,23 +30,32 @@ declare -A alias=([specs]=codetracer-pm)
 
 repos="$(git ls-files '*-mutation-control.sha256' | xargs grep -hvE '^#|^[[:space:]]*$' |
 	awk '{print $2}' | sed 's|#.*||' | while IFS= read -r p; do
-		first="${p%%/*}"
-		[ "$first" = ".." ] && { rest="${p#../}"; first="${rest%%/*}"; }
-		case "$first" in *:*) first="${first%%:*}" ;; esac
-		[ -n "${alias[$first]:-}" ] && first="${alias[$first]}"
-		# Tracked here: not a sibling.
-		git ls-files --error-unmatch -- "${p%%#*}" >/dev/null 2>&1 && continue
-		[ -e "$first" ] && continue
-		printf '%s\n' "$first"
-	done | sort -u)"
-[ -n "$repos" ] || { echo "provision-needle-siblings: no sibling-hosted control entries found" >&2; exit 1; }
+	first="${p%%/*}"
+	[ "$first" = ".." ] && {
+		rest="${p#../}"
+		first="${rest%%/*}"
+	}
+	case "$first" in *:*) first="${first%%:*}" ;; esac
+	[ -n "${alias[$first]:-}" ] && first="${alias[$first]}"
+	# Tracked here: not a sibling.
+	git ls-files --error-unmatch -- "${p%%#*}" >/dev/null 2>&1 && continue
+	[ -e "$first" ] && continue
+	printf '%s\n' "$first"
+done | sort -u)"
+[ -n "$repos" ] || {
+	echo "provision-needle-siblings: no sibling-hosted control entries found" >&2
+	exit 1
+}
 
 pin_of() { # <repo>: its revision in the test lock, else repro.lock
 	local r="$1" lock rev
 	for lock in ci/test/siblings/repro.lock repro.lock; do
 		rev="$(grep -oE "name = \"$r\"[^}]*revision = \"[0-9a-f]{40}\"" "$lock" 2>/dev/null |
 			grep -oE '[0-9a-f]{40}' | head -1 || true)"
-		[ -n "$rev" ] && { printf '%s' "$rev"; return 0; }
+		[ -n "$rev" ] && {
+			printf '%s' "$rev"
+			return 0
+		}
 	done
 	return 1
 }

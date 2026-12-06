@@ -1,7 +1,7 @@
 # Desktop stylesheets: what is live
 
-Status: Current · Last checked 2026-11-19 against `src/frontend/styles/Tupfile`
-and `loadTheme` in `src/frontend/renderer.nim`.
+Status: Current · Last checked 2026-11-19 against `StylusCssEntryPoints` in
+`repro.nim` and `loadTheme` in `src/frontend/renderer.nim`.
 
 Before styling anything, read the root `AGENTS.md` section "Styling with the
 design system" and `docs/UI-Design-Decisions.md`.
@@ -9,7 +9,7 @@ design system" and `docs/UI-Design-Decisions.md`.
 ## Themes
 
 `loadTheme` loads `frontend/styles/{name}_theme_electron.css`. Only themes that
-the `Tupfile` builds can load.
+`StylusCssEntryPoints` in `repro.nim` builds can load.
 
 | File | State | Notes |
 |---|---|---|

@@ -6,10 +6,10 @@ ARIA Authoring Practices Guide repository. They are a test oracle: the
 runs them in headless Chromium beside CodeTracer's own web binding and asks
 them what each key should do. They are not shipped in any product build.
 
-- Repository: https://github.com/w3c/aria-practices
+- Repository: <https://github.com/w3c/aria-practices>
 - Commit: `f14b2490a6728cda85fd7feafbd148b3c3eaf038` (`main`, fetched 2026-11-21)
 - Licence: W3C Software and Document License,
-  https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document
+  <https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document>
   (see `LICENSE.md` beside this file and each script's own header)
 
 | File here | Path in the repository |

@@ -226,6 +226,10 @@
         "^0\\d{3}-.*\\.md$" # RFC-style docs (e.g. 0007-ct-host-...)
         "-implementation-plan\\.md$" # Implementation plan docs
         "-status\\.md$" # Status docs
+        # Third-party licence text, kept verbatim: the W3C Software and
+        # Document License opens with a paragraph, not a heading (MD041), and
+        # `--fix` must never rewrite a licence it reproduces.
+        "^src/frontend/tests/vendor/aria-practices/LICENSE\\.md$"
       ];
       extraPackages = [ pkgs.markdownlint-cli2 ];
     };

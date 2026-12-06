@@ -63,7 +63,15 @@ for cite in "${cites[@]}"; do
 import sys, difflib
 page, cite, capfile, check = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 text = open(page).read()
-cap = open(capfile).read().rstrip("\n")
+# A terminal capture pads every row to the screen width with blanks. The page
+# carries each row without them: the repository's trim-trailing-whitespace
+# hook (nix/pre-commit.nix) strips them from every Markdown file, so a page
+# written with them fails the hook, and a page the hook has cleaned would then
+# differ from the capture here byte for byte. Trailing blanks draw nothing in
+# a rendered code block. The set of characters is the hook's (ASCII
+# whitespace), so the page this writes is the page the hook leaves alone.
+cap = "\n".join(line.rstrip(" \t\r\v\f")
+                for line in open(capfile).read().rstrip("\n").split("\n"))
 start = text.index(cite) + len(cite)
 end = text.index("<!-- /capture -->", start)
 block = "\n```text\n" + cap + "\n```\n"

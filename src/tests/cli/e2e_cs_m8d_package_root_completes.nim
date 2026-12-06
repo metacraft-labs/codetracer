@@ -1,3 +1,7 @@
+## NOT-A-TEST-LANE-FILE: a driver, not a lane suite. `ci/test/cs-m8d-packages-carry-completion-files.sh`
+## compiles and runs it against the package root it has just built;
+## alone, with no such root, it has nothing to test.
+##
 ## `ct`, installed from its `.deb` or `.rpm` into a scratch root, completes
 ## in a fresh Bash, Zsh and Fish that read only the directories the
 ## distribution's shells read by default.

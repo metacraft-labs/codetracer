@@ -157,7 +157,7 @@ cargo_rc="${PIPESTATUS[0]}"
 # `test result: ok. 1 passed; 0 failed; 0 ignored; ...` once per test binary.
 c_pass=0 c_fail=0 c_ign=0 c_results=0
 while IFS= read -r line; do
-	if [[ "$line" =~ ([0-9]+)\ passed\;\ ([0-9]+)\ failed\;\ ([0-9]+)\ ignored ]]; then
+	if [[ $line =~ ([0-9]+)\ passed\;\ ([0-9]+)\ failed\;\ ([0-9]+)\ ignored ]]; then
 		c_pass=$((c_pass + BASH_REMATCH[1]))
 		c_fail=$((c_fail + BASH_REMATCH[2]))
 		c_ign=$((c_ign + BASH_REMATCH[3]))

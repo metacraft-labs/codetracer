@@ -242,18 +242,20 @@ cross_process_three_trace_dap_test:--list)
 	cat <<'LIST'
 a_marker_lookup_resolves_a_counterpart_in_a_sibling_recording: test
 a_session_folder_launches_as_the_whole_session: test
+a_stop_in_a_sibling_recording_names_that_recordings_thread: test
 origin_of_the_server_balance_reaches_the_browser_recordings: test
+requests_routed_to_a_switched_recording_are_answered_about_it: test
 the_chain_terminates_in_the_wasm_recording_rather_than_on_a_name_no_marker_used: test
 three_recordings_load_as_one_session_with_canonical_roles: test
 
-5 tests, 0 benchmarks
+7 tests, 0 benchmarks
 LIST
 	;;
 cross_process_three_trace_dap_test:--nocapture)
 	if [ "${FAKE_THREE_TRACE_SKIP:-0}" = "1" ]; then
 		echo "SKIPPED: required three-recording fixture"
 	fi
-	count="${FAKE_THREE_TRACE_COUNT:-5}"
+	count="${FAKE_THREE_TRACE_COUNT:-7}"
 	echo "test result: ok. $count passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
 	;;
 dap_server_list_processes_event_test:--list)
@@ -472,12 +474,12 @@ grep -Fq 'emitted a skip sentinel' <<<"$three_trace_skip_output" ||
 	fail "three-recording skip sentinel reported the wrong failure"
 
 set +e
-three_trace_count_output="$(FAKE_THREE_TRACE_COUNT=4 run_gate 2>&1)"
+three_trace_count_output="$(FAKE_THREE_TRACE_COUNT=6 run_gate 2>&1)"
 three_trace_count_status=$?
 set -e
 [ "$three_trace_count_status" -ne 0 ] ||
 	fail "wrong three-recording execution count unexpectedly succeeded"
-grep -Fq 'did not report exactly 5 executed' <<<"$three_trace_count_output" ||
+grep -Fq 'did not report exactly 7 executed' <<<"$three_trace_count_output" ||
 	fail "wrong three-recording execution count reported the wrong failure"
 
 set +e

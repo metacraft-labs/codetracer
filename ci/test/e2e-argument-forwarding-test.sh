@@ -14,13 +14,18 @@ trap 'rm -rf "$work"' EXIT
 real_just="$(command -v just)"
 real_bash="$(command -v bash)"
 export real_bash
-mkdir -p "$work/bin" "$work/tree/src/tests/gui" "$work/tree/ci/lib"
+mkdir -p "$work/bin" "$work/tree/src/tests/gui" "$work/tree/ci/lib" "$work/tree/scripts"
 # A `calc` recording, so plat35-capture-electron forwards its arguments
 # instead of first recording the fixture with the terminal lanes' provider
 # (fa64b72e146), whose sources this scratch tree does not carry.
 mkdir -p "$work/tree/test-logs/tui-fixtures/calc-argument-test"
 cp "$repo/justfile" "$work/tree/justfile"
 cp "$repo/ci/lib/npm-install.sh" "$work/tree/ci/lib/"
+# The Playwright recipes run their command through the RunQuota bridge
+# (`{{rq1}}`). The real bridge is copied so the arguments cross it as they do in
+# use, and `RQ=` (below) turns its lease off: it then execs the command as given,
+# so what the npx double records is what the recipe passed, with no daemon.
+cp "$repo/scripts/runquota-bridge.sh" "$work/tree/scripts/"
 cat >"$work/bin/npm" <<'EOF'
 #!/usr/bin/env bash
 exit 0
@@ -41,7 +46,7 @@ esac
 EOF
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH" DISPLAY=:argument-test
-export CODETRACER_REPO_ROOT_PATH="$work/tree" ARGV_LOG="$work/actual"
+export CODETRACER_REPO_ROOT_PATH="$work/tree" ARGV_LOG="$work/actual" RQ=
 # Nested `just` calls use the real executable and the copied, unmodified recipe
 # file. Work in a scratch tree so npm's lock handling cannot touch this checkout.
 ln -s "$real_just" "$work/bin/just"

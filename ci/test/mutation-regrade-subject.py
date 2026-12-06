@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""mutation-regrade-subject.py — pay ONE ledger line: re-grade the arms a
+"""NOT-A-CI-GATE: a mutation-grading instrument its owner runs to pay a ledger
+line; it edits control files and runs a harness that edits product sources, so
+no lane may run it as a check.
+
+mutation-regrade-subject.py — pay ONE ledger line: re-grade the arms a
 subject owes, and record that subject's digest alone.
 
     python3 ci/test/mutation-regrade-subject.py <run-...-mutations.py> \

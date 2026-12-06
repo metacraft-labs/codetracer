@@ -40,15 +40,27 @@ targets=()
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--ct-dir)
-		[ "$#" -ge 2 ] || { echo "prefetch-ci-flake-inputs: --ct-dir needs a directory" >&2; exit 2; }
+		[ "$#" -ge 2 ] || {
+			echo "prefetch-ci-flake-inputs: --ct-dir needs a directory" >&2
+			exit 2
+		}
 		ct_dir="$2"
 		shift 2
 		;;
-	*:*) targets+=("$1"); shift ;;
-	*) echo "prefetch-ci-flake-inputs: unknown argument '$1' (want --ct-dir DIR and DIR:SHELL pairs)" >&2; exit 2 ;;
+	*:*)
+		targets+=("$1")
+		shift
+		;;
+	*)
+		echo "prefetch-ci-flake-inputs: unknown argument '$1' (want --ct-dir DIR and DIR:SHELL pairs)" >&2
+		exit 2
+		;;
 	esac
 done
-[ -d "$ct_dir" ] || { echo "prefetch-ci-flake-inputs: --ct-dir '$ct_dir' is not a directory" >&2; exit 2; }
+[ -d "$ct_dir" ] || {
+	echo "prefetch-ci-flake-inputs: --ct-dir '$ct_dir' is not a directory" >&2
+	exit 2
+}
 
 PIN_FILE="libs/repro_dsl_stdlib/src/repro_dsl_stdlib/nixpkgs_pin.nim"
 rb_node=""

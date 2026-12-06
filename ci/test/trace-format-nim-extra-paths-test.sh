@@ -16,7 +16,7 @@ failures=0
 checked=0
 while IFS= read -r hit; do
 	checked=$((checked + 1))
-	if [[ "$hit" == *'/libs/nim-result' ]]; then
+	if [[ $hit == *'/libs/nim-result' ]]; then
 		echo "  ok   ${hit%%:*}:$(cut -d: -f2 <<<"$hit") ends with libs/nim-result"
 	else
 		echo "  FAIL ${hit%%:*}:$(cut -d: -f2 <<<"$hit") does not end with libs/nim-result"

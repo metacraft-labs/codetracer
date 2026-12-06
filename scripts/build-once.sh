@@ -535,8 +535,14 @@ PY
 	# load libclingo.so and produce no output.
 	if [ -z "${REPROBUILD_BIN:-}" ] && [ -n "$repro_bin" ] &&
 		[ "$ct_reprobuild_host" != "windows" ]; then
-		_ct_repro_minor="$("$repro_bin" --version 2>/dev/null | awk '{split($2, v, "."); print v[3]+0}')"
-		if [ "${_ct_repro_minor:-0}" -lt 30 ] 2>/dev/null; then
+		# Only a version that was actually READ can be too old. A binary
+		# whose `--version` prints nothing or no `0.2.<n>` (a test harness's
+		# recording stub, a sibling build that prints its revision) used to
+		# read as 0.2.0 here and be silently replaced by whatever reprobuild
+		# the store held, even when it was the repro deliberately selected
+		# above; that ran a real build under a harness's stubs.
+		_ct_repro_minor="$("$repro_bin" --version 2>/dev/null | awk 'NR == 1 && $2 ~ /^0\.2\.[0-9]+/ {split($2, v, "."); print v[3] + 0}')"
+		if [ -n "$_ct_repro_minor" ] && [ "$_ct_repro_minor" -lt 30 ] 2>/dev/null; then
 			_ct_newest_rb="" _ct_newest_minor=-1
 			for _ct_rb_dir in /nix/store/*-reprobuild-0.2.*/bin; do
 				[ -d "$_ct_rb_dir" ] || continue
@@ -551,7 +557,7 @@ PY
 				fi
 			done
 			if [ -n "$_ct_newest_rb" ] && [ "$_ct_newest_minor" -ge 30 ] 2>/dev/null; then
-				echo "build-once: repro on PATH is 0.2.${_ct_repro_minor:-?}, too old for envelope v35 (need >=0.2.30); using nix store $_ct_newest_rb" >&2
+				echo "build-once: repro on PATH is 0.2.${_ct_repro_minor}, too old for envelope v35 (need >=0.2.30); using nix store $_ct_newest_rb" >&2
 				repro_bin="$_ct_newest_rb"
 				ct_repro_origin="nix store reprobuild (PATH version too old for interface envelope v35)"
 			fi

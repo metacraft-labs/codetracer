@@ -28,7 +28,7 @@ readonly CROSS_PROCESS_TARGET="cross_process_origin_test"
 readonly THREE_TRACE_TARGET="cross_process_three_trace_dap_test"
 readonly LIST_PROCESSES_TARGET="dap_server_list_processes_event_test"
 readonly CROSS_PROCESS_EXPECTED_COUNT=10
-readonly THREE_TRACE_EXPECTED_COUNT=5
+readonly THREE_TRACE_EXPECTED_COUNT=7
 readonly LIST_PROCESSES_EXPECTED_COUNT=5
 readonly RUST_EXPECTED_COUNT=20
 readonly PLAYWRIGHT_EXPECTED_COUNT=2
@@ -57,7 +57,9 @@ readonly -a CROSS_PROCESS_EXPECTED_TESTS=(
 readonly -a THREE_TRACE_EXPECTED_TESTS=(
 	a_marker_lookup_resolves_a_counterpart_in_a_sibling_recording
 	a_session_folder_launches_as_the_whole_session
+	a_stop_in_a_sibling_recording_names_that_recordings_thread
 	origin_of_the_server_balance_reaches_the_browser_recordings
+	requests_routed_to_a_switched_recording_are_answered_about_it
 	the_chain_terminates_in_the_wasm_recording_rather_than_on_a_name_no_marker_used
 	three_recordings_load_as_one_session_with_canonical_roles
 )

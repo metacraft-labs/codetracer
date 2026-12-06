@@ -1,3 +1,7 @@
+## NOT-A-TEST-LANE-FILE: a driver, not a lane suite. `ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh`
+## compiles and runs it against the package root it has just built;
+## alone, with no such root, it has nothing to test.
+##
 ## `ct` installed through its Nix package into a scratch profile completes
 ## in a fresh Bash, Zsh and Fish with no setup of its own.
 ##

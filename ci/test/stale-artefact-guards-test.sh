@@ -1236,8 +1236,14 @@ bo_expect ".#frontend-styles .#frontend-public-resources" ".#frontend-styles .#f
 	"build-once.sh passes both space-separated selectors to repro build, in order"
 bo_expect $'.#frontend-styles\n.#frontend-public-resources\n' ".#frontend-styles .#frontend-public-resources" \
 	"...and newline-separated ones, not only the first line"
+# The default target build-once.sh picks: the Mac app on Darwin; on Linux the
+# `codetracer` aggregate on a developer machine and every declared target (`.`)
+# under CI, where `$CI` is set; `.` elsewhere.
 bo_default="."
-[[ "$(uname -s)" != Darwin ]] || bo_default=".#macos-app"
+case "$(uname -s)" in
+Darwin) bo_default=".#macos-app" ;;
+Linux) [[ -n ${CI:-} ]] || bo_default="codetracer" ;;
+esac
 bo_expect $' \n\t ' "${bo_default}" \
 	"...and a value of only whitespace builds the default target, as an unset one does"
 

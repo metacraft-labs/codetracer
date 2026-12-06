@@ -1052,7 +1052,14 @@ while [ "${_ct_i}" -lt "${_ct_count}" ]; do
 	lane_flush
 	_ct_i=$((_ct_i + 1))
 done
-wait
+# Wait for the pool's files only, never with a bare `wait`: this shell has one
+# more background job, the user-state sandbox's RunQuota relay
+# (ci/lib/codetracer-home.sh), which runs until this shell exits. A bare `wait`
+# waits for it too, so on a host whose RunQuota endpoint the relay forwards the
+# lane hung after its last file, forever.
+for _ct_pid in ${_ct_pids}; do
+	wait "${_ct_pid}" || :
+done
 lane_flush
 # A file whose subshell died before it could write its report (killed from
 # outside) has no verdict; that is a failure of the lane, never a gap in it.

@@ -41,7 +41,8 @@ if [ -n "${MCL_JOB_CREDENTIALS_DIR:-}" ] && [ -r "${MCL_JOB_CREDENTIALS_DIR}/net
 		echo "dropped the checkout's persisted github.com extraheader: the helper answers instead"
 	fi
 else
-	echo "no job netrc (\$MCL_JOB_CREDENTIALS_DIR/netrc): keeping the extraHeader entries"
+	# shellcheck disable=SC2016 # names the variable, not its value
+	echo 'no job netrc ($MCL_JOB_CREDENTIALS_DIR/netrc): keeping the extraHeader entries'
 fi
 
 for ((i = 0; i < count; i++)); do

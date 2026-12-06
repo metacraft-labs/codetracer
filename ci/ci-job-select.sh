@@ -47,10 +47,22 @@ for tok in ${sel//,/ }; do
 	fi
 	if [[ -n $leg ]]; then
 		case "$job" in
-		scenario-lanes) [[ $leg =~ ^[a-z]+(-[a-z]+)*(-[0-9]+-of-[0-9]+)?$ ]] || { bad+=("$tok (not a run or leg name)"); continue; } ;;
-		tui-tests) [[ $leg =~ ^[1-8]$ ]] || { bad+=("$tok (TUI shards are 1..8)"); continue; } ;;
-		gpui-window-captures) [[ $leg =~ ^([1-9]|1[0-9]|20)$ ]] || { bad+=("$tok (GPUI shards are 1..20)"); continue; } ;;
-		*) bad+=("$tok ($job has no legs to select)"); continue ;;
+		scenario-lanes) [[ $leg =~ ^[a-z]+(-[a-z]+)*(-[0-9]+-of-[0-9]+)?$ ]] || {
+			bad+=("$tok (not a run or leg name)")
+			continue
+		} ;;
+		tui-tests) [[ $leg =~ ^[1-8]$ ]] || {
+			bad+=("$tok (TUI shards are 1..8)")
+			continue
+		} ;;
+		gpui-window-captures) [[ $leg =~ ^([1-9]|1[0-9]|20)$ ]] || {
+			bad+=("$tok (GPUI shards are 1..20)")
+			continue
+		} ;;
+		*)
+			bad+=("$tok ($job has no legs to select)")
+			continue
+			;;
 		esac
 		# A bare name already selected the whole job; it wins over a leg.
 		[[ ${legs[$job]:-} == ALL ]] || legs[$job]+="${legs[$job]:+,}$leg"
@@ -64,7 +76,7 @@ done
 # visual-replay-tools artifact (ci/wait-for-run-artifact.sh), and would wait
 # out their bound without it.
 for j in scenario-lanes tui-tests gpui-window-captures; do
-	[[ -n ${want[$j]:-} ]] && want[visual-replay-tools]=1
+	[[ -n ${want[$j]:-} ]] && want["visual-replay-tools"]=1
 done
 if [[ ${#bad[@]} -gt 0 ]]; then
 	printf 'ci-job-select: refused: %s\n' "${bad[@]}" >&2
@@ -103,7 +115,7 @@ exclude_of() { # <job> <count>: the shards NOT selected, as matrix excludes
 		| [range(1; $n + 1) | select(. as $s | $k | index($s) | not) | {shard: .}]'
 }
 
-scen="${legs[scenario-lanes]:-ALL}"
+scen="${legs["scenario-lanes"]:-ALL}"
 [[ $scen == ALL || -z $sel ]] && scen=""
 
 echo "run=$run"
