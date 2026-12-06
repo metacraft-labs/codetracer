@@ -88,6 +88,8 @@ type
     lxAiken
     lxCadence
     lxTolk
+    lxPhp          ## Desktop SharedEditor Monarch definitions (`webLanguages.js`):
+    lxElixir       ## `.php` / `.phtml` and `.ex` / `.exs` / `.heex`.
 
 const GrammarExtensions*: seq[(string, GrammarId)] = @[
   (".nim", giNim), (".nims", giNim), (".nimble", giNim),
@@ -273,6 +275,8 @@ func monacoLanguageOf*(lexer: LexerId): string =
   of lxAiken: "aiken"
   of lxCadence: "cadence"
   of lxTolk: "tolk"
+  of lxPhp: "php"
+  of lxElixir: "elixir"
 
 proc desktopLexerForLanguage*(path, language: string): LexerId =
   ## CodeTracer's own desktop Monarch tokenizers (`monarch_desktop_languages.json`)
@@ -302,6 +306,10 @@ proc desktopLexerForLanguage*(path, language: string): LexerId =
     return lxCadence
   if lang == "tolk" or ext == ".tolk":
     return lxTolk
+  if lang == "php" or ext in [".php", ".phtml"]:
+    return lxPhp
+  if lang in ["elixir", "ex", "exs"] or ext in [".ex", ".exs", ".heex"]:
+    return lxElixir
   lxNone
 
 # ---------------------------------------------------------------------------

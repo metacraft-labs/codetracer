@@ -489,8 +489,8 @@ type
     ## `std/strutils` and `std/unicode`, and `lang.nim` is a large module on the
     ## far side of `common_types`. The bridge maps one onto the other.
     plUnknown
-    plRust    ## `vec![…]`, `Type { field: … }` — the one language whose
-              ## rendering genuinely differs today
+    plRust    ## `vec![…]`, `Type { field: … }`
+    plPython  ## `[…]`, `{"k": v}`, `None`
     plOther
 
   PresentationNode* = ref object

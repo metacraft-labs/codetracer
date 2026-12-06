@@ -155,6 +155,8 @@ const OWN = {
   aiken: ["src/frontend/languages/web3Languages.js", "aikenLanguage"],
   cadence: ["src/frontend/languages/web3Languages.js", "cadenceLanguage"],
   tolk: ["src/frontend/languages/web3Languages.js", "tolkLanguage"],
+  php: ["src/frontend/languages/webLanguages.js", "phpLanguage"],
+  elixir: ["src/frontend/languages/webLanguages.js", "elixirLanguage"],
 };
 const ownOut = process.argv[3];
 

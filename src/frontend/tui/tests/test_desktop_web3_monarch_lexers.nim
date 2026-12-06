@@ -35,6 +35,9 @@ suite "desktop SharedEditor Monarch lexers for Web3/ZK languages":
       ("escrow.ak", "aiken", lxAiken, "aiken"),
       ("token.cdc", "cadence", lxCadence, "cadence"),
       ("wallet.tolk", "tolk", lxTolk, "tolk"),
+      ("index.php", "php", lxPhp, "php"),
+      ("order.ex", "elixir", lxElixir, "elixir"),
+      ("mix.exs", "exs", lxElixir, "elixir"),
     ]
     for (fileName, langId, expectedLexer, expectedMonarch) in Cases:
       check desktopLexerForLanguage("/src/" & fileName, "") == expectedLexer
@@ -55,6 +58,8 @@ suite "desktop SharedEditor Monarch lexers for Web3/ZK languages":
       (lxAiken, "pub fn validate(datum: Int) -> Bool { datum == 42 } // ok"),
       (lxCadence, "access(all) fun balance(): UFix64 { return 10.0 } // ok"),
       (lxTolk, "fun onInternalMessage(msgValue: coins) { val x = 0x10; return; } // ok"),
+      (lxPhp, "<?php function total(int $n): int { return $n + 42; } // ok"),
+      (lxElixir, "defmodule App do def calc(x), do: x + 42 end # ok"),
     ]
     for (lexer, line) in Samples:
       var ctx = initialContext(lexer)
@@ -69,4 +74,6 @@ suite "desktop SharedEditor Monarch lexers for Web3/ZK languages":
     for ext in [".ak", ".cairo", ".cdc", ".circom", ".leo", ".masm", ".move", ".sw", ".tolk"]:
       check lexerForPath("sample" & ext) == lxNone
       check grammarForPath("sample" & ext) != giNone
-    check parseJson(DesktopMonarchJson)["languages"].len == 11
+    for ext in [".php", ".ex", ".exs"]:
+      check lexerForPath("sample" & ext) == lxNone
+    check parseJson(DesktopMonarchJson)["languages"].len == 13
