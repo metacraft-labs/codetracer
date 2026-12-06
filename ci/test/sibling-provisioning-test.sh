@@ -1408,6 +1408,16 @@ fi
 # issues/2026-12-03-the-circom-recording-scenario-runs-without-the-circom-recorder-checkout.md).
 SCENARIO_DIR="${SCENARIO_DIR:-$REPO_ROOT/src/tests/scenarios}"
 lane_siblings="$(sed -n 's/^[ \t]*test-siblings:[ \t]*\([A-Za-z0-9_.,-]*\).*/\1/p' "$WORKFLOW_DIR/scenario-lanes.yml" 2>/dev/null | head -1)"
+# A private sibling is not in the test lock, so the lanes clone it from the
+# job's `siblings:` block at its home's revision (`<name>=<sha>`; 1e holds the
+# sha to that home). Those count as cloned too.
+lane_private_siblings="$(awk '/^[ \t]*siblings: *[|]/ { on = 1; ind = -1; next }
+	on { if ($0 ~ /^[ \t]*$/) next
+	     match($0, /^[ \t]*/); if (ind < 0) ind = RLENGTH; if (RLENGTH < ind) { on = 0; next }
+	     line = $0; sub(/^[ \t]*/, "", line); if (line ~ /^#/) next
+	     sub(/[ \t]*#.*/, "", line); sub(/=.*/, "", line); if (line != "") print line }' \
+	"$WORKFLOW_DIR/scenario-lanes.yml" 2>/dev/null | tr '\n' ',')"
+lane_siblings="${lane_siblings},${lane_private_siblings%,}"
 # the lanes scenario-lanes.yml's matrix runs, and the scenarios each applies to
 lane_scenarios() {
 	local lane
@@ -1429,7 +1439,7 @@ while IFS= read -r rel; do
 		[ -n "$sibling" ] || continue
 		case ",$lane_siblings," in
 		*",$sibling,"*) ;;
-		*) program_defects+=("${rel#../}: records from ../$sibling, which scenario-lanes.yml's test-siblings does not clone") ;;
+		*) program_defects+=("${rel#../}: records from ../$sibling, which scenario-lanes.yml clones neither in test-siblings nor in its siblings: block") ;;
 		esac
 	done < <(sed -n 's|.*program: *\.\./\([A-Za-z0-9_.-]*\)/.*|\1|p' "$f")
 done < <(lane_scenarios)
