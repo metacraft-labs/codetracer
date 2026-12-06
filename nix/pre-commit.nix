@@ -339,5 +339,24 @@
       files = "^\\.gitmodules$";
       pass_filenames = false;
     };
+
+    # Reprobuild is the organisation's pin: flake.lock's `reprobuild` node at
+    # the rev and narHash of `pins/reprobuild.json` (metacraft-github-actions,
+    # at the revision flake.lock records), and repro.lock / locks/*.lock at the
+    # same rev. On pre-push too, so a drifted lock cannot land even when the
+    # commit that drifted it skipped the pre-commit stage. Only these files
+    # can make it drift, so it runs when a commit or push touches one.
+    reprobuild-org-pin = {
+      enable = true;
+      name = "reprobuild is the organisation's pin";
+      entry = "bash scripts/check-reprobuild-matches-org-pin.sh";
+      language = "system";
+      files = "^(flake\\.lock|repro\\.lock|locks/[^/]+\\.lock|scripts/check-reprobuild-matches-org-pin\\.sh)$";
+      pass_filenames = false;
+      stages = [
+        "pre-commit"
+        "pre-push"
+      ];
+    };
   };
 }

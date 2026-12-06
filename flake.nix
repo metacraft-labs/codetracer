@@ -245,13 +245,16 @@
       # `pins/reprobuild.json` in the `metacraft-github-actions` revision
       # flake.lock records (the input below): the Reprobuild that CI's
       # setup-reprobuild installs and the rest of the organisation runs.
-      # repro.lock and locks/*.lock name the same reprobuild revision.
+      # `scripts/check-reprobuild-matches-org-pin.sh` fails when they differ,
+      # or when repro.lock / locks/*.lock name another reprobuild revision.
+      # It runs in ci/lint/bash.sh and in the pre-commit and pre-push hooks.
       # Moving the pin:
       #
       #   nix flake update metacraft-github-actions
-      #   rev=<`rev` of pins/reprobuild.json at the revision just locked>
+      #   rev=$(bash scripts/check-reprobuild-matches-org-pin.sh --print-rev)
       #   nix flake lock --override-input reprobuild "github:metacraft-labs/reprobuild/$rev"
       #   repro lock update reprobuild --to "$rev"
+      #   bash scripts/check-reprobuild-matches-org-pin.sh
       #   just test-reprobuild-dependency-pins
       #
       # When the last step reports `runquota` BEHIND, move the `runquota`
@@ -261,8 +264,8 @@
       #
       # (`--override-input` records the revision in `locked` and leaves
       # `original` at `agents`, so the URL below need not change. A plain
-      # `nix flake update` moves this input to the `agents` tip instead, off
-      # the pin, until the steps above are repeated.)
+      # `nix flake update` moves this input to the `agents` tip instead, and
+      # the check then fails until the steps above are repeated.)
       #
       # It is still an input of this flake, not `builtins.getFlake` of the
       # pin, so that develop mode's `../reprobuild` sibling override (`.envrc`,

@@ -108,7 +108,8 @@ jobs:
           # metacraft-github-actions `dev`) from that pin's `pin-<rev>`
           # prerelease. flake.lock, repro.lock and locks/*.lock hold reprobuild
           # at the pin of the metacraft-github-actions revision flake.lock
-          # records, so the two agree whenever that revision carries dev's pin.
+          # records (scripts/check-reprobuild-matches-org-pin.sh), so the two
+          # agree whenever that revision carries dev's pin.
           gh-token: ${{ steps.ci_token.outputs.token }}
           # THIS LIST HOLDS ONLY WHAT THE LOCK PATH WILL NOT CLONE. `repro develop
           # --all` materialises what repro.lock pins, but it skips a row a recipe

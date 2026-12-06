@@ -303,6 +303,20 @@ lint_step "shellcheck: flake pin alignment guard" \
 lint_step "shellcheck: reprobuild dependency pins guard" \
 	shellcheck scripts/test-reprobuild-dependency-pins.sh
 
+# scripts/check-reprobuild-matches-org-pin.sh holds flake.lock's `reprobuild`
+# node, repro.lock and locks/*.lock at the organisation's pin
+# (`pins/reprobuild.json` of metacraft-github-actions, at the revision
+# flake.lock records). Its contract suite is bash, git and python3 over a
+# local fixture repository, under a few seconds. The real-tree run reads the
+# pin from the Nix store when the input is already there (nix is on PATH in
+# this stage), and otherwise fetches that one revision with git.
+lint_step "shellcheck: reprobuild org pin check" \
+	shellcheck scripts/check-reprobuild-matches-org-pin.sh
+lint_step "contract suite: reprobuild org pin check" \
+	bash ci/test/reprobuild-org-pin-test.sh
+lint_step "reprobuild is the organisation's pin (flake.lock, repro.lock, locks/*.lock)" \
+	bash scripts/check-reprobuild-matches-org-pin.sh
+
 # scripts/test-pinned-repro-sibling-recipes.sh runs the pinned reprobuild's
 # `repro` over the sibling recipes codetracer's build enters with `repro exec`.
 # Same reason: under scripts/, out of the glob's reach.
