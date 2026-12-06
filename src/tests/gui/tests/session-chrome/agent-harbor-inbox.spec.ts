@@ -16,7 +16,11 @@
  *   - the bell opens the popover: a header with where the reader is and the
  *     auto-switch toggle, then the Inbox panel with no Previous / Next group
  *     of its own; a row opens its session's tab and closes the popover;
- *     Escape closes it.
+ *     Escape closes it;
+ *   - the strip is right-aligned (ACI-AREQ10): the tabs, the "+", the Agent
+ *     Harbor item and the group end at the bar's right edge, by the window
+ *     buttons, each docked to the next, and the free room is left of them,
+ *     with at least the caption bar's gap kept clear after the omnibox.
  *
  * The server is a fake: no Agent Harbor build serves the inbox stream or
  * the cursor routes yet (`ah` 0.6.17 answers both 404), so nothing real can
@@ -135,5 +139,38 @@ test.describe("CTF-M7: the inbox group in the desktop caption bar", () => {
     await expect(ctPage.locator(popover)).toHaveCount(0);
     await expect(ctPage.locator(shownTitle)).toContainText("item-c");
     await ctPage.screenshot({ path: testInfo.outputPath("5-row-opened.png") });
+  });
+
+  test("the strip is right-aligned, docked to the window buttons, clear of the omnibox", async ({ ctPage }, testInfo) => {
+    await expect(ctPage.locator(group)).toBeVisible({ timeout: 60_000 });
+    // A session's tab, so the strip draws its tabs (a lone recording's tab
+    // is hidden).
+    await ctPage.locator(next).click();
+    await expect(ctPage.locator(sessionTab)).toHaveCount(1);
+    const box = async (selector: string) => {
+      const b = await ctPage.locator(selector).first().boundingBox();
+      expect(b, selector).not.toBeNull();
+      return b!;
+    };
+    const bar = await box("#session-tab-bar");
+    const omnibox = await box("#debug");
+    const firstTab = await box("#session-tab-bar .session-tab:visible");
+    const add = await box("#session-tab-bar .session-tab-add");
+    const item = await box("#session-tab-bar .session-tab-agent-harbor");
+    const grp = await box(group);
+    const right = (b: { x: number; width: number }) => b.x + b.width;
+    const em = 16;
+    // The group ends at the bar's right edge, less its own 0.25em padding.
+    expect(right(bar) - right(grp)).toBeLessThanOrEqual(0.25 * em + 1);
+    // Docked: the "+", the item and the group follow each other with no
+    // more than their own spacing between them.
+    expect(item.x - right(add)).toBeLessThanOrEqual(0.5 * em);
+    expect(grp.x - right(item)).toBeLessThanOrEqual(0.5 * em);
+    expect(add.x).toBeGreaterThan(right(firstTab));
+    // The free room is on the left: the strip starts well after the
+    // omnibox, never closer than the caption bar's 0.5em gap.
+    expect(bar.x - right(omnibox)).toBeGreaterThanOrEqual(0.5 * em - 1);
+    expect(firstTab.x - right(omnibox)).toBeGreaterThan(right(bar) - right(grp));
+    await ctPage.screenshot({ path: testInfo.outputPath("6-right-aligned.png") });
   });
 });
