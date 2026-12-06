@@ -1214,3 +1214,8 @@ src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/fronten
 # at a styled_row.nim without this branch's `blit` (the inbox popover), so its
 # glyph arms owe a re-grade for those bytes.
 src/frontend/tui/tests/plat71a-glyphs-mutation-control.sha256	src/frontend/tui/app/views/styled_row.nim	7139873731627681ca18ae41de91e1e209026b61e07e5bac8d17c23f4b68b512	bdf75e6001691d4c1a1eaa9ee7397f42de22e68a71dca1ec667df7058e1a3546
+# A test lane ends while its shell keeps the RunQuota relay (`fix(ci): a test lane ends while its
+# shell keeps the RunQuota relay`): run-nim-test-lane.sh waits only for the pool's own files.
+# plat70e and plat17 digest it and owe a re-grade.
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	56cdbd4c9464bfaca1ae50c4d121048090e46d9579bb8f87e5827c9aa234bd30	d87d4a68d08b63585007ac347c15bdcf49fbd60b0d2c8e04ad44fdedb901745d
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	56cdbd4c9464bfaca1ae50c4d121048090e46d9579bb8f87e5827c9aa234bd30	d87d4a68d08b63585007ac347c15bdcf49fbd60b0d2c8e04ad44fdedb901745d
