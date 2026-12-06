@@ -19,7 +19,7 @@
 # `ci/test/test-lane-coverage.sh` now counts these ten files as covered BY that
 # recipe, so deleting the caller makes the guard go red instead of making the
 # suites silently disappear again.
-test: build
+test: build check-ssr
     nim c -r tests/test_no_legacy_apis.nim
     nim c -r tests/test_nav_order_matches_summary.nim
     nim c -r tests/test_nightly_channel.nim
@@ -53,7 +53,13 @@ open-docs port='8000':
 
 # One-shot SSR docs preview (no live reload).
 serve-docs:
-    nim c -r --hints:off src/ssr.nim
+    nim c -r --hints:off -o:build/book_ssr src/book_ssr.nim
+
+# Compiles the server-side render entry without running it. Four suites import
+# it, but this names it directly, so the entry stays compiled against the
+# framework checkouts in nim.cfg even if those suites stop importing it.
+check-ssr:
+    nim check --hints:off src/book_ssr.nim
 
 # Launch the shared theme editor (isonim-docs/site) that themes this book -- Save persists a token; run `just dev-docs` in another shell to see it hot-reload.
 design port='8080' host='127.0.0.1':
