@@ -5,12 +5,12 @@
   No initiative   Route cache on the new storage layer
                                                                                   INITIATIVES  playback: sessions from several front-ends, and their initiative's milestones
  Instruction                                                                                                                         1 initiative · 2 sessions · 2 in no initiative
-  What the task should do                                                         ▾ ● Route cache on the new storage layer                                                1/4 · 25%
+  What the task should do                                                         ▾ ◔ Route cache on the new storage layer
                                                                                       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 1  ● 1  ● 2
  Repository                              Branch                                       CURRENT RC-M1: Data model
   noir-space-ship                         default branch                              orbit-labs/route-cache
-                                                                                       ● Migrate cached routes without a cold start                                         running
- Agents                                                                                ● Port the route cache to the new storage layer                                      running
+                                                                                       ◌ Migrate cached routes without a cold start                                         running
+ Agents                                                                                ◌ Port the route cache to the new storage layer                                      running
   ✓ Claude   Codex   Grok   Opencode   Antigravity
                                                                                                                                                                                     
  Runs on

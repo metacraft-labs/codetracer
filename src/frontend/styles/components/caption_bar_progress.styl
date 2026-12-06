@@ -1,7 +1,9 @@
 // Caption bar progress indicator styles (M9).
 //
 // The progress indicator sits in the caption/title bar area and shows
-// agent milestone progress with an animated fill bar. It expands on
+// the agent's state and milestone progress as a progress pie
+// (agent_harbor_pie.styl; its inks per ground in the generated
+// agent_harbor_pie_inks.styl, the hovered row's among them). It expands on
 // hover to display the full milestone checklist.
 
 .caption-progress-container
@@ -50,60 +52,35 @@
   .caption-progress-state
     color by-mode(#A5F3FC, colors-ui-text-information-primary)
 
-  .caption-progress-bar-fill
-    animation caption-progress-pulse 1.5s ease-in-out infinite
-
 .caption-progress-working
   .caption-progress-state
     color by-mode(#A5F3FC, colors-ui-text-information-primary)
-
-  .caption-progress-bar-fill
-    background-color #0E7490
 
 .caption-progress-waiting
   .caption-progress-state
     color by-mode(#e09f3e, colors-ui-text-warning-primary)
 
-  .caption-progress-bar-fill
-    background-color #e09f3e
-    animation caption-progress-pulse 2s ease-in-out infinite
-
 .caption-progress-paused
   .caption-progress-state
     color by-mode(#8e8f92, colors-ui-text-primary-caption)
-
-  .caption-progress-bar-fill
-    background-color #6e6e6e
 
 .caption-progress-completed
   .caption-progress-state
     color by-mode(rgba(0, 200, 0, 0.8), colors-ui-text-success-primary)
 
-  .caption-progress-bar-fill
-    background-color rgba(0, 200, 0, 0.6)
-
 .caption-progress-failed
   .caption-progress-state
     color rgba(220, 0, 0, 0.8)
 
-  .caption-progress-bar-fill
-    background-color rgba(220, 0, 0, 0.6)
+// --- Progress pie ---
+//
+// The pie's box: the pie itself (`.ah-pie`, 16px, `PieCaptionPx`) sets its
+// size; this keeps it from shrinking and centres it on the row.
 
-// --- Progress bar ---
-
-.caption-progress-bar
-  flex 1
-  height 0.25rem
-  background-color colors-ui-surface-primary-tertiary
-  border-radius 0
-  overflow hidden
-  min-width 3.75rem
-
-.caption-progress-bar-fill
-  height 100%
-  background-color #0E7490
-  border-radius 0
-  transition width 0.3s ease
+.caption-progress-pie
+  display flex
+  align-items center
+  flex-shrink 0
 
 // --- Labels ---
 
@@ -118,12 +95,6 @@
   overflow hidden
   text-overflow ellipsis
   max-width 12.5rem
-
-.caption-progress-count
-  color colors-ui-text-primary-label-subtle
-  white-space nowrap
-  min-width 1.875rem
-  text-align right
 
 .caption-progress-current
   color colors-ui-text-primary-label-subtle
@@ -213,13 +184,3 @@
   .caption-progress-milestone-content
     text-decoration line-through
     opacity 0.6
-
-// --- Animation ---
-
-@keyframes caption-progress-pulse
-  0%
-    opacity 1.0
-  50%
-    opacity 0.5
-  100%
-    opacity 1.0

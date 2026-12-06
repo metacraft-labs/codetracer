@@ -5267,6 +5267,7 @@ proc barScreen(rt: TuiRuntime): ShellScreen =
   model.glyphs = glyphProfileOf(rt.caps)
   model.ambiguous = ambiguousPolicyOf(rt.caps)
   model.topBar.glyphs = model.glyphs
+  model.topBar.mode = rt.caps.mode
   shellScreen(model, rt.width, rt.height)
 
 proc applyBarTop(rt: TuiRuntime; bar: BarSpot; top: int;
@@ -11342,6 +11343,7 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   model.glyphs = glyphProfileOf(rt.caps)
   model.ambiguous = ambiguousPolicyOf(rt.caps)
   model.topBar.glyphs = model.glyphs
+  model.topBar.mode = rt.caps.mode
   result = shellScreen(model, rt.width, rt.height)
   rt.noteBarsPainted(result.bars)
   if rt.terminalInfo.open and result.styledRows.len == rt.height:

@@ -77,6 +77,17 @@
     "`bar-active-tab-pie` is the active tab's progress pie, which takes the place",
     "its `n/m` had: a box of whole pixels in both hosts, so it is compared in",
     "pixels (`px`): a pie a pixel off, or the wrong size, moves the title after it.",
+    "`popup-pie` is the initiative popup's header pie, which takes the place of",
+    "its state mark: compared in pixels too, and read off the GPUI frame for its",
+    "inks against the popup's fill (the layout check's `ink` verdict), as the",
+    "session lines' pies are in `session-line-first` and `session-line-last`.",
+    "`list-node-pie` is the session list's first initiative node's pie, which takes",
+    "the place of its state mark and its `n/m`: compared in pixels and read off the",
+    "GPUI frame for its inks against the node's fill, as the list rows' pies are in",
+    "`session-row-first`, `session-row-last` and `active-row`.",
+    "`initiative-pie` is the Initiatives panel's first initiative's own pie, which",
+    "takes the place of its state mark and its `n/m \u00b7 p%`: compared in pixels",
+    "and read off the GPUI frame for its inks against its row's fill.",
     "",
     "A region with `elision` is a line of text, and each side also reports whether",
     "it is cut (`cut`: its words wider than its box; the browser measures them",
@@ -149,8 +160,11 @@
     "",
     "The progress pie's story (`Pie Indicator: Every State`): its `surface`",
     "is the story's whole window (`.ah-pie-story`); `pie-first` is the first pie",
-    "drawn (the window band's needs-input row at 0 %) and `pie-band-menu` the last",
-    "band, each compared in pixels too (`px`): a pie a pixel larger, or a row a",
+    "drawn (the window band's needs-input row at 0 %), `pie-band-menu` the menu's",
+    "band, `pie-band-band` the band ground's (Dark's banded rows; in Light the",
+    "menu's band stands for it, so neither side draws it) and `pie-band-strip` the",
+    "tab strip's (Light only; in Dark the window's band stands for it), each compared in pixels",
+    "too (`px`): a pie a pixel larger, or a row a",
     "pixel taller, moves every pie below it. `pie-first` is taken only `within`",
     "the story's window, so the pies the other stories draw at their tabs, lines",
     "and rows are not compared in pixels by it: each of those is held by its own",
@@ -595,6 +609,47 @@
       "gpui": {
         "data-ah-bar-tab-pie": "true"
       },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "popup-pie",
+      "web": ".ah-initiative-popup > .ah-popup-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-popup-pie": "true"
+      },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "list-node-pie",
+      "web": ".ah-session-group-header > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-group-pie": "true"
+      },
+      "pick": "first",
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "initiative-pie",
+      "web": ".ah-initiative-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-initiative-pie": "true"
+      },
+      "pick": "first",
       "px": [
         "x",
         "y",
@@ -1134,6 +1189,28 @@
       "web": ".ah-pie-band-menu",
       "gpui": {
         "data-ah-pie-ground": "menu"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "pie-band-band",
+      "web": ".ah-pie-band-band",
+      "gpui": {
+        "data-ah-pie-ground": "band"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "pie-band-strip",
+      "web": ".ah-pie-band-strip",
+      "gpui": {
+        "data-ah-pie-ground": "strip"
       },
       "px": [
         "y",

@@ -1,4 +1,4 @@
- ≡  ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮   ⌕ Navigate to file or run a :command        ◑ Tag the 3.0…  CT    ◌ Retire the o…  Web   ◑ Reset a sett…  CLI   ○ Port the route c…  CLI ✕   ● +36
+ ≡  ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮   ⌕ Navigate to file or run a :command        ◑ Tag the 3.0…  CT    ◌ Retire the o…  Web   ◑ Reset a sett…  CLI   ○ Port the route c…  CLI ✕   ◌ +36
                                                                                                                                                                                     
                                                                                                                                                                                     
                                                                                                                                                                                     

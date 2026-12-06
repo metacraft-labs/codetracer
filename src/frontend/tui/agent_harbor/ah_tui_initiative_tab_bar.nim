@@ -14,11 +14,11 @@
 ## the menus on a click; nothing is boxed: a dropdown is set off by
 ## its own ground.
 
-import std/strutils
+import std/[options, strutils]
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/initiative_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import stateSuffix, HiddenSeverity,
-  hiddenRecordings, hiddenBarTabs, chipTitle
+  hiddenRecordings, hiddenBarTabs, chipTitle, popupPie
 
 import ./ah_tui_canvas
 import ./ah_tui_session_views
@@ -234,10 +234,11 @@ proc drawBarTab(c: var AhCanvas; parent: AhNode; vm: InitiativeTabStripVM;
                  before = nextAt)
 
 proc drawPopup(c: var AhCanvas; parent: AhNode; popup: InitiativePopup;
-               row, col, width: int) =
-  ## The hovered initiative's progress: mark, title and state word; the
-  ## headline; the milestone bar and its legend; the current milestone; the
-  ## executive summary; then its sessions.
+               pie: Option[ProgressPie]; row, col, width: int) =
+  ## The hovered initiative's progress: its pie (`pie`, its tab's:
+  ## `popupPie`), title and state word; the headline; the milestone bar and
+  ## its legend; the current milestone; the executive summary; then its
+  ## sessions, each with its pie.
   let inner = width - 2
   let summary = wrapCells(popup.executiveSummary, inner)
   let legendRows = 3   # an upper bound for the labelled legend, trimmed below
@@ -255,11 +256,13 @@ proc drawPopup(c: var AhCanvas; parent: AhNode; popup: InitiativePopup;
   let n = c.node(parent, row, col, width, height, [("popup", popup.id)])
   var r = row + 1
   # Every status ink in the popup is resolved for its dropped ground
-  # (`markOn`, `statusTextInk`): in Light the roles fall to 2.0-2.5:1 on the
-  # card and on #c8c2b5 (terminal review of the initiative tab bar,
-  # 2026-11-26).
+  # (`pieInks`, `markOn`, `statusTextInk`): in Light the roles fall to
+  # 2.0-2.5:1 on the card and on #c8c2b5 (terminal review of the initiative
+  # tab bar, 2026-11-26).
   let ground = c.bgAt(r, col + 1)
-  discard c.mark(n, r, col + 1, c.p.markOn(c.p.markOf(popup.state), ground))
+  if pie.isSome:
+    let headPie = c.pie(n, r, col + 1, pie.get, ground)
+    headPie.tag("popup-pie", "true")
   # The header's state word by the popup's one rule in every host
   # (`popupStateWordColour`): `needs input` takes the session lines' rule,
   # so the word has one ink on one ground, the header's and the line's below
@@ -289,7 +292,7 @@ proc drawPopup(c: var AhCanvas; parent: AhNode; popup: InitiativePopup;
       inc r
   inc r   # a blank line before the sessions (the web's rule above them)
   for item in popup.sessions:
-    c.drawSessionLine(n, item, r, col + 1, inner, onGround = true)
+    c.drawSessionLine(n, item, r, col + 1, inner)
     inc r
   let bound = height
   height = r - row + 1
@@ -396,7 +399,7 @@ proc drawElsewhere(c: var AhCanvas; parent: AhNode; vm: InitiativeTabStripVM;
 proc drawElsewhereItem(c: var AhCanvas; menu: AhNode; entry: ElsewhereSession;
                        stacked: bool; third: int; row, col, width: int;
                        onClick: proc()): int =
-  ## A session started elsewhere: mark, title, its initiative, state and
+  ## A session started elsewhere: its pie, title, its initiative, state and
   ## origin — in columns, or on two lines in a stacked bar's menu, where the
   ## origin and state share one right-hand column `third` cells wide. The
   ## caller keeps a blank line of the menu's ground between two stacked
@@ -407,8 +410,7 @@ proc drawElsewhereItem(c: var AhCanvas; menu: AhNode; entry: ElsewhereSession;
   let height = if stacked: 2 else: 1
   let n = c.node(menu, row, col, width, height, [("menu-item", entry.item.id)])
   c.target(row, col, width, height, onClick)
-  discard c.mark(n, row, col + 1, c.p.markOn(c.p.markOf(entry.item.attention),
-                                             c.bgAt(row, col + 1)))
+  discard c.pie(n, row, col + 1, entry.item.pie, c.bgAt(row, col + 1))
   let ow = ElsewhereOriginCells
   if not stacked:
     # Each column cut before the next keeps `StatusWordGap` cells before it
@@ -507,15 +509,16 @@ proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, 
   if ready and popupCol >= 0:
     let popupW = popupCells(vm.popupOf(vm.popupId.val), width)
     let left = min(popupCol, max(col, col + width - popupW))
-    c.drawPopup(host, vm.popupOf(vm.popupId.val), barBelow, left, popupW)
+    c.drawPopup(host, vm.popupOf(vm.popupId.val), popupPie(tabs, vm.popupId.val),
+                barBelow, left, popupW)
     let target = vm
     c.leave.add proc() = target.popupId.val = ""
   if ready and overflow.len > 0 and vm.overflowOpen.val:
-    var column = 0
-    for i in overflow: column = max(column, widthOf(tabs[i].progressText))
+    # No column after the titles: an initiative's `n/m` is in the item's
+    # tooltip, as on the bar's tabs.
     var widest = MenuMinCells
     for i in overflow:
-      widest = max(widest, 3 + widthOf(tabs[i].title) + MenuOriginGap + column + MenuInset)
+      widest = max(widest, 3 + widthOf(tabs[i].title) + MenuOriginGap + MenuInset)
     let menuW = min(widest, width - 1)
     # Hung from the `+N` chip, as the session strip's.
     let menuCol = hangMenuCol(chipEnd, menuW, c.cols)
@@ -525,12 +528,10 @@ proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, 
     for k, i in overflow:
       let tab = tabs[i]
       let key = keyOf(tab)
-      let m = if tab.kind == stkInitiative: c.p.markOf(tab.state)
-              else: c.p.markOf(tab.session.attention)
       let target = vm
-      discard c.drawMenuItem(menu, barBelow + 1 + k, menuCol, menuW, m, tab.title, key, tab.active,
-        (if tab.progressText.len > 0: @[(tab.progressText, c.p.textCaption)] else: @[]),
-        proc() = discard target.activate(key), trailColumn = column)
+      let item = c.drawMenuItem(menu, barBelow + 1 + k, menuCol, menuW, tab.pie, tab.title,
+                                key, tab.active, onClick = proc() = discard target.activate(key))
+      item.tag("tooltip", tab.tooltip)
   if ready and vm.elsewhereCount > 0 and vm.elsewhereOpen.val:
     let entries = vm.elsewhere
     let menuW = if vm.stacked: width - 2 else: min(ElsewhereMenuCells, width - 2)

@@ -78,7 +78,11 @@ light sheet is now read whole:
      A colour that is dark or pale by ROLE (an icon's fill, an inverse-video
      cursor, a disabled control's text) is exempt from this check and from
      check 5 when its selector is in ``INK_BY_ROLE``, which self-checks the
-     same way.
+     same way.  The progress pie's idle wedge is recognised by its structure
+     instead (``load_pie_idle_wedges``): the ``--ah-pie-wedge`` of an
+     ``.ah-pie-on-<ground>.ah-pie-idle`` rule in the generated pie-ink sheet,
+     at the Light value that sheet gives it, so a new ground or hover state
+     the generator adds needs no entry here.
 
 Then EVERY foreground (added for the light theme's pale text and white
 checkbox outlines, codetracer-pm issue 2026-10-21).  Making every ground
@@ -309,14 +313,11 @@ UNRENDERED = {
 
 # Rules whose dark or pale colour in the light sheet is right BY ROLE, which
 # neither the ink shape (``ink_shaped``) nor a token's Light value can show:
-#   * an icon's fill drawn as a background on an element of icon size, not a
-#     line or a dot (the progress pie's idle wedge, per ground: its inks are
-#     generated per ground by `viewmodel/views/agent_harbor_palette.nim`);
 #   * an inverse-video block cursor, whose ground IS the text colour of the
-#     shell it sits in;
-#   * a status dot whose size is set by its base rule (`.ah-tab-mark`,
-#     `AH_MARK` = 0.5rem) while a state rule sets only its colour, so the
-#     state rule has no side of its own for ``ink_shaped`` to measure.
+#     shell it sits in.
+# (The progress pie's idle wedge, an icon's fill drawn as a background on an
+# element of icon size, is the same kind of rule, but it is recognised by its
+# structure, not listed here: see PIE_INKS_SHEET.)
 # Matched EXACTLY against one selector of the rule, and exempt from check 4
 # (a dark ground) and check 5 (a pale foreground) only.  Self-checking like
 # MODE_INDEPENDENT and UNRENDERED: an entry whose selector no longer appears
@@ -324,26 +325,40 @@ UNRENDERED = {
 # cannot outlive its rule.  Add an entry only with the role it plays; a colour
 # that is merely wrong for the light ground gets the token of its role.
 INK_BY_ROLE = {
-    ".ah-pie-on-window.ah-pie-idle":
-        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
-    ".ah-pie-on-panel.ah-pie-idle":
-        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
-    ".ah-pie-on-active-tab.ah-pie-idle":
-        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
-    ".ah-pie-on-selected-row.ah-pie-idle":
-        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
-    ".ah-pie-on-menu.ah-pie-idle":
-        "the idle progress pie's wedge, an icon fill (components/agent_harbor_pie_inks.styl)",
     ".shell-component .shell-cursor":
         "the shell's inverse-video block cursor, painted in its text colour (components/shell.styl)",
-    ".ah-ist-ended > .ah-tab-mark":
-        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
-    ".ah-ist-ended > .ah-popup-head > .ah-tab-mark":
-        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
-    ".ah-ist-ended > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark":
-        "an ended item's status dot, 0.5rem square through .ah-tab-mark (components/agent_harbor.styl)",
 }
 INK_BY_ROLE_HITS = set()
+
+# The progress pie's idle wedge: an icon's fill (the idle role's ink is the
+# icon token `colors-ui-icon-primary-default`, dark in Light), drawn as a
+# conic-gradient background on an element of icon size, so ``ink_shaped``
+# cannot see it as ink.  Its inks are not this check's to grade: they are
+# generated per ground and per role by `pieStylesheet` in
+# `viewmodel/views/agent_harbor_palette.nim` into PIE_INKS_SHEET, and the
+# viewmodel unit test `test_agent_harbor_pie.nim` holds the committed sheet
+# equal to the generator's output and every role's ink at 3.3:1 or more
+# against every ground the generator knows, in both modes.  So the role is
+# recognised by the sheet's STRUCTURE, not a list of selectors: every rule of
+# that sheet whose last compound selector is `.ah-pie-on-<ground>.ah-pie-idle`
+# (the grounds and the hovered fills over them alike) and that sets
+# PIE_WEDGE_PROP, at the Light value the sheet gives it (`by-mode(<Dark>,
+# <Light>)`).  Only that property, at that colour, on that selector is
+# exempt, from check 4 only.  Self-checking: the sheet must still be the
+# generated one and hold at least one such rule, every one of them must
+# appear in the light sheet (or this parser has drifted from Stylus's
+# output), and at least one must still paint dark there.
+PIE_INKS_SHEET = "src/frontend/styles/components/agent_harbor_pie_inks.styl"
+PIE_INKS_GENERATED = ("// GENERATED from `viewmodel/views/agent_harbor_palette.nim` "
+                      "`pieStylesheet`")
+PIE_WEDGE_PROP = "--ah-pie-wedge"
+PIE_IDLE_CLASS = ".ah-pie-idle"
+PIE_GROUND_CLASS_RE = re.compile(r"\.ah-pie-on-[-a-z0-9]+")
+PIE_IDLE_WEDGE_ROLE = ("the idle progress pie's wedge, an icon fill "
+                       "(components/agent_harbor_pie_inks.styl)")
+PIE_IDLE_WEDGE_HITS = set()
+BY_MODE_RE = re.compile(r"by-mode\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)")
+CLASS_RE = re.compile(r"\.[-a-zA-Z0-9_]+")
 
 # `background-image` too: a gradient written there paints exactly as one in
 # the shorthand does (the welcome screen's upload ring was one).
@@ -653,8 +668,57 @@ def read_as_ink(prop, decls):
     return bool(readers) and all(ink_shaped(s, decls) for s in readers)
 
 
-def check_every_ground(light_decls, dark_decls, tokens, failures):
-    """Checks 3 and 4 of the header over the LIGHT sheet's declarations."""
+def load_pie_idle_wedges(repo_root, failures):
+    """The idle progress pie's wedge rules of PIE_INKS_SHEET, as
+    {selector: Light #rrggbb}: each rule whose last compound selector carries
+    a `.ah-pie-on-<ground>` class and PIE_IDLE_CLASS and that sets
+    PIE_WEDGE_PROP to `by-mode(<Dark>, <Light>)`.  The sheet is Stylus's
+    indented syntax as `pieStylesheet` writes it: a selector at column 0, its
+    declarations indented under it.  Selectors are whitespace-normalised as
+    ``parse_css`` normalises the compiled ones, so the two compare exactly."""
+    path = repo_root / PIE_INKS_SHEET
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        failures.append(f"cannot read the pie-ink sheet {PIE_INKS_SHEET}: {e}")
+        return {}
+    if not text.startswith(PIE_INKS_GENERATED):
+        failures.append(f"{PIE_INKS_SHEET} no longer starts with `{PIE_INKS_GENERATED}`: "
+                        f"the idle pie wedge's role is recognised only in the generated sheet")
+        return {}
+    wedges = {}
+    selectors = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("//"):
+            continue
+        if not line[0].isspace():
+            selectors = [re.sub(r"\s+", " ", s).strip() for s in line.split(",") if s.strip()]
+            continue
+        prop, _, value = line.strip().partition(":")
+        if prop.strip() != PIE_WEDGE_PROP:
+            continue
+        for selector in selectors:
+            classes = CLASS_RE.findall(selector.split(" ")[-1])
+            if PIE_IDLE_CLASS not in classes or \
+                    not any(PIE_GROUND_CLASS_RE.fullmatch(c) for c in classes):
+                continue
+            m = BY_MODE_RE.fullmatch(value.strip())
+            light = norm_hex(m.group(2)) if m else None
+            if not light:
+                failures.append(f"{PIE_INKS_SHEET}: `{selector} {{ {PIE_WEDGE_PROP}: "
+                                f"{value.strip()} }}` is not `by-mode(<Dark>, <Light hex>)`")
+                continue
+            wedges[selector] = light
+    if not wedges:
+        failures.append(f"{PIE_INKS_SHEET} sets {PIE_WEDGE_PROP} on no "
+                        f"`.ah-pie-on-<ground>{PIE_IDLE_CLASS}` rule: the idle wedge this "
+                        f"check recognises there is gone, so drop its recognition")
+    return wedges
+
+
+def check_every_ground(light_decls, dark_decls, tokens, failures, pie_idle_wedges):
+    """Checks 3 and 4 of the header over the LIGHT sheet's declarations.
+    `pie_idle_wedges` is ``load_pie_idle_wedges``'s map."""
     page_ground = norm_hex(winning(light_decls, "body", "background-color"))
     if not page_ground:
         failures.append("light `body` has no opaque hex background-color to composite "
@@ -670,6 +734,12 @@ def check_every_ground(light_decls, dark_decls, tokens, failures):
             INK_BY_ROLE_HITS.add(d["selector"])
             print(f"  ok   light {d['selector']} {{ {d['prop']}: {d['spelling']} }} dark by role "
                   f"({INK_BY_ROLE[d['selector']]})")
+            continue
+        if d["prop"] == PIE_WEDGE_PROP and \
+                pie_idle_wedges.get(d["selector"]) == d["painted"]:
+            PIE_IDLE_WEDGE_HITS.add(d["selector"])
+            print(f"  ok   light {d['selector']} {{ {d['prop']}: {d['spelling']} }} dark by role "
+                  f"({PIE_IDLE_WEDGE_ROLE})")
             continue
         candidates = follows_mode(d, dark_decls, tokens)
         if candidates and (ink_shaped(d["selector"], light_decls) or
@@ -1172,8 +1242,18 @@ def main():
                 f"the light editor's default text {text_hex} on its ground {ground} is "
                 f"{ratio:.2f}:1, below {MIN_TEXT_CONTRAST}:1")
 
-    check_every_ground(sheets["light"], sheets["dark"], tokens, failures)
+    pie_idle_wedges = load_pie_idle_wedges(args.repo_root, failures)
+    check_every_ground(sheets["light"], sheets["dark"], tokens, failures, pie_idle_wedges)
     check_every_foreground(sheets["light"], sheets["dark"], tokens, failures, args.repo_root)
+    light_selectors = {s for s, _, _, _ in sheets["light"]}
+    for selector in sorted(pie_idle_wedges):
+        if selector not in light_selectors:
+            failures.append(f"{PIE_INKS_SHEET} has the idle pie wedge rule `{selector}`, which "
+                            f"the light stylesheet does not: this check's reading of the "
+                            f"sheet no longer matches what Stylus compiles")
+    if pie_idle_wedges and not PIE_IDLE_WEDGE_HITS:
+        failures.append(f"no idle pie wedge of {PIE_INKS_SHEET} paints dark in the light "
+                        f"stylesheet any more: drop its recognition ({PIE_IDLE_WEDGE_ROLE})")
     for selector, reason in INK_BY_ROLE.items():
         if not any(s == selector for s, _, _, _ in sheets["light"]):
             failures.append(f"INK_BY_ROLE lists `{selector}` ({reason}), which no longer "

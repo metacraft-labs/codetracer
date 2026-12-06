@@ -107,6 +107,8 @@ proc groundWord*(ground: PieGround): string =
   of pgActiveTab: "Active tab"
   of pgSelectedRow: "Selected row"
   of pgMenu: "Menu"
+  of pgBand: "Band"
+  of pgStrip: "Strip"
 
 proc bandTitle*(band: PieStoryBand): string =
   ## A band's title: every ground it stands for (`Active tab / Selected row`).

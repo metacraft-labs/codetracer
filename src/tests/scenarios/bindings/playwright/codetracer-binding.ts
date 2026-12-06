@@ -159,7 +159,7 @@ const ROLES: Record<string, { affordances: string[]; properties: string[] }> = {
   "settings-option": { affordances: ["click"], properties: ["label", "active"] },
   "settings-section": { affordances: ["click"], properties: ["title"] },
   "agent-workspace": { affordances: [], properties: ["label", "path", "files"] },
-  "caption-progress": { affordances: ["click"], properties: ["text"] },
+  "caption-progress": { affordances: ["click"], properties: ["text", "pie"] },
   "edit-toolbar": { affordances: [], properties: [] },
   "editor-hover": { affordances: [], properties: ["text"] },
   welcome: { affordances: [], properties: ["heading", "sections", "text"] },
@@ -1229,7 +1229,14 @@ function readSurfacePw1(root: any): void {
   }
   const cp = document.querySelector(".caption-progress-container") as HTMLElement | null;
   if (cp && vis(cp)) {
-    root.children.push(node("caption-progress", cp, { text: text(cp) }));
+    // `pie`: the progress pie's accessible name, which carries the
+    // milestones (`working, 3 of 7 milestones, 42%`); "" while the agent is
+    // idle and draws none.
+    const pie = cp.querySelector(".caption-progress-pie .ah-pie") as HTMLElement | null;
+    root.children.push(node("caption-progress", cp, {
+      text: text(cp),
+      pie: pie?.getAttribute("aria-label") ?? "",
+    }));
   }
 
   // every GoldenLayout tab, shown or not, and the ones in front of their stack

@@ -2,7 +2,7 @@
 ## Agent Harbor sessions as CodeTracer's session tabs, over
 ## `SessionTabStripVM` (nim-agents-isonim-viewmodels): the strip in the
 ## caption bar, on one line or several, and the same tabs as a list, in the
-## sidebar (collapsible to a rail of marks) or docked as a panel.
+## sidebar (collapsible to a rail of progress pies) or docked as a panel.
 ##
 ## The web prototype is `viewmodel/views/isonim_agent_harbor_session_tabs_view.nim`
 ## (styled by `agent_harbor.styl` and `session_tabs.styl`); this module draws
@@ -18,15 +18,15 @@
 ## measured widths.
 
 
-import std/math
+import std/[math, options]
 
 import ../../../common/pointer_shape
 import isonim/core/[signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/session_tabs_vm
 from ../../viewmodel/views/agent_harbor_words import
-  tabLabelOf, countsText, metaOf, AgentHarborTabsLoadingText,
+  tabLabelOf, countsText, metaOf, groupTooltip, AgentHarborTabsLoadingText,
   AgentHarborTabsErrorText, AgentHarborTabsEmptyText, HiddenSummary, HiddenSeverity,
-  hiddenSessions, chipTitle, countsFloor
+  hiddenSessions, chipTitle, chipPie, countsFloor
 
 import ./ah_theme
 import ./ah_pie
@@ -60,6 +60,13 @@ const
   RailPx* = 40             ## collapsed: 2.5rem
   DockedColumnsFromPx = 768  ## `@container ah-session-list (min-width: 48rem)`
   DockedAgePx = 64           ## the docked grid's age column: 4rem
+  GpuiStripPieGround* = pgWindow
+    ## The ground GPUI draws its tab strips on (the session strip's and the
+    ## initiative bar's host, `drawSessionTabStrip`, `drawInitiativeTabBar`):
+    ## the window's surface. A `+N` chip at rest draws no fill over it, so
+    ## its pie takes this ground's inks (`chipPieGround`). The web's caption
+    ## bar is the canvas in Light (`pgStrip`, #e4e2df), not this surface
+    ## (#f7f6f4); in Dark the two are one colour.
 
 # ---------------------------------------------------------------------------
 # The strip
@@ -313,9 +320,10 @@ const
 
 proc overflowChipSpan(words: float; marked: bool): float =
   ## The chip around `+N` words `words` wide: 8px in on either side, and
-  ## before the words the chip's `::before`: the 18px chevron, or, when what
-  ## it hides waits or failed, the status mark and its 4px; at least 28px.
-  max(28.0, 16.0 + words + (if marked: float(MarkPx + 4) else: float(ChipChevronPx)))
+  ## before the words the chip's `::before`, the 18px chevron, when nothing
+  ## it hides waits or failed; when something does, the pie in its place and
+  ## its 4px; at least 28px.
+  max(28.0, 16.0 + words + (if marked: float(PieTabPx + 4) else: float(ChipChevronPx)))
 
 proc overflowChipWidth*(hidden: int; marked: bool): int =
   ## How wide `drawOverflowChip` draws, in whole pixels.
@@ -332,9 +340,11 @@ proc overflowChipExactWidth*(h: HiddenSummary): float =
 proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
                        onClick: proc(); open = false): GpuiElement =
   ## `+N`: the tabs one line has no room for. It takes the most severe
-  ## status of what it hides: a failed tab gives it the failure mark and its
-  ## words the error colour, a waiting one the warning mark; its tooltip
-  ## (`chipTitle`) says so in words.
+  ## status of what it hides: a failed tab gives it the error role's pie and
+  ## its words the error colour, a waiting one the warning role's pie
+  ## (`chipPie`: the unknown shape, since a chip has no progress; none when
+  ## nothing hidden waits or failed); its tooltip (`chipTitle`) and the
+  ## pie's accessible name say so in words.
   let hidden = h.hidden
   # A chip the shape of "+" beside it (`.ah-tab-overflow-count`): 24px
   # high on the secondary-hover surface, 12px clear of "+".
@@ -346,8 +356,8 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
                           ("rounded", $ControlRadiusPx & "px"), ("flex-shrink", "0"),
                           ("cursor", cursorOf(hkControl))])
   # At rest no fill and no outline, its words in the label role -- a hidden
-  # tab that waits is told by the warning mark, one that failed by the
-  # failure mark and the error colour; while its menu is open the tertiary
+  # tab that waits is told by the warning pie, one that failed by the
+  # error pie and the error colour; while its menu is open the tertiary
   # surface and the body colour (`.ah-tab-strip .ah-tab-overflow-count`,
   # `.overflow-open`, `.ah-att-failed`).
   if open: r.setStyle(result, "background", p.tertiary)
@@ -358,32 +368,30 @@ proc drawOverflowChip*(r: GpuiRenderer; p: AhPalette; h: HiddenSummary;
   r.tag(result, "tooltip", chipTitle(h, "tab", "tabs"))
   let ink = if h.severity == hsFailed: p.textError
             elif open: p.textBody else: p.textLabel
-  # Before the count, the chip's `::before` (`.session-tab-overflow`): the
-  # chevron-down in the chip's ink at 0.7; when what it hides waits or
-  # failed, the status mark (`AH_MARK`, its colour) in its place, which the
-  # web still paints through the chevron's mask, at the same 0.7.
-  let glyph =
-    case h.severity
-    of hsFailed: r.chevronIcon(p.markOf(saFailed).colour, float(MarkPx), ChipChevronOpacity)
-    of hsNeedsInput: r.chevronIcon(p.markOf(saNeedsInput).colour, float(MarkPx),
-                                   ChipChevronOpacity)
-    of hsNone: r.chevronIcon(ink, float(ChipChevronPx), ChipChevronOpacity)
-  r.tag(glyph, "chevron", if marked: "mark" else: "chevron")
-  if marked:
-    let m = p.markOf(if h.severity == hsFailed: saFailed else: saNeedsInput)
-    r.tag(glyph, "mark", m.colour)
-  r.appendChild(result, glyph)
+  # Before the count: when nothing it hides waits or failed, the chip's
+  # `::before` (`.session-tab-overflow`), the chevron-down in the chip's ink
+  # at 0.7; when something does, the most severe one's pie in its place
+  # (`chipPie`, on the fill drawn under the chip, `chipPieGround`).
+  let pie = chipPie(h, "tab", "tabs")
+  if pie.isSome:
+    r.appendChild(result, r.drawPie(p, pie.get,
+                                    p.pieGroundColour(p.chipPieGround(open, GpuiStripPieGround)),
+                                    PieTabPx))
+  else:
+    let glyph = r.chevronIcon(ink, float(ChipChevronPx), ChipChevronOpacity)
+    r.tag(glyph, "chevron", "chevron")
+    r.appendChild(result, glyph)
   let words = r.text("+" & $hidden, CaptionPx, ink, shrink = false)
   r.tag(words, "ink", ink)
   r.appendChild(result, words)
   if onClick != nil: r.addEventListener(result, "click", onClick)
 
-proc menuItemWidth*(title: string; trailing: seq[string]; tabular = false): int =
+proc menuItemWidth*(title: string; trailing: seq[string]): int =
   ## The width a dropdown takes for one item set on one line: the menu's own
-  ## padding and border, the item's padding, its mark, title and quieter
-  ## words, 8px apart (`tabular`: the words in tabular figures).
-  result = 2 * 4 + 2 + 2 * MenuItemPadPx + MarkPx + 8 + textPx(title, MenuItemTextPx)
-  for word in trailing: result += 8 + textPx(word, CaptionPx, tabular)
+  ## padding and border, the item's padding, its pie, title and quieter
+  ## words, 8px apart.
+  result = 2 * 4 + 2 + 2 * MenuItemPadPx + PieTabPx + 8 + textPx(title, MenuItemTextPx)
+  for word in trailing: result += 8 + textPx(word, CaptionPx)
 
 func hangMenuLeft*(chipRight, menuW, widthPx: int): int =
   ## Where a `+N` menu `menuW` wide starts when it hangs from the chip
@@ -404,15 +412,15 @@ proc drawMenu*(r: GpuiRenderer; p: AhPalette; top, left, width: int;
     ("rounded", $ControlRadiusPx & "px")])
   r.tag(result, "menu", kind)
 
-proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; markStyle: MarkStyle;
+proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; pie: ProgressPie;
                    title, key: string; active: bool;
                    trailing: openArray[(string, string)] = [];
-                   onClick: proc() = nil; twoLines = false;
-                   tabular = false): GpuiElement =
-  ## One item of a dropdown: a mark, a title, then quieter facts -- on the
+                   onClick: proc() = nil; twoLines = false): GpuiElement =
+  ## One item of a dropdown: its progress pie (the tab size, in the inks of
+  ## the fill under the item, `menuItemPieGround`: the menu's, the window's
+  ## surface, or the active item's), a title, then quieter facts -- on the
   ## title's line, or `twoLines`, under it (a stacked bar's full-width
-  ## menu, 4px by 10px in). `tabular`: the facts in tabular figures (an
-  ## initiative's `n/m`, `.ah-tab-progress`).
+  ## menu, 4px by 10px in).
   result = r.box(pairs = [("height", (if twoLines: "49" else: $MenuItemPx) & "px"),
                           ("items", "center"),
                           ("gap", "8px"), ("padding-left", $MenuItemPadPx & "px"),
@@ -420,7 +428,8 @@ proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; markStyle: MarkStyle;
                           ("flex-shrink", "0"), ("cursor", cursorOf(hkControl))])
   if active: r.setStyle(result, "background", p.activeTab)
   r.tag(result, "menu-item", key)
-  r.appendChild(result, r.mark(markStyle))
+  r.appendChild(result, r.drawPie(p, pie, p.pieGroundColour(menuItemPieGround(active)),
+                                  PieTabPx))
   let titleEl = r.text(title, MenuItemTextPx,
                        if active: p.activeTabText else: p.textBody,
                        pairs = [("flex-grow", "1")])
@@ -430,15 +439,13 @@ proc drawMenuItem*(r: GpuiRenderer; p: AhPalette; markStyle: MarkStyle;
     r.appendChild(column, titleEl)
     let facts = r.box(pairs = [("gap", "8px"), ("items", "center")])
     for (word, colour) in trailing:
-      r.appendChild(facts, r.text(word, CaptionPx, colour, shrink = false,
-                                  tabular = tabular))
+      r.appendChild(facts, r.text(word, CaptionPx, colour, shrink = false))
     r.appendChild(column, facts)
     r.appendChild(result, column)
   else:
     r.appendChild(result, titleEl)
     for (word, colour) in trailing:
-      r.appendChild(result, r.text(word, CaptionPx, colour, shrink = false,
-                                   tabular = tabular))
+      r.appendChild(result, r.text(word, CaptionPx, colour, shrink = false))
   if onClick != nil: r.addEventListener(result, "click", onClick)
 
 proc drawSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;
@@ -446,7 +453,8 @@ proc drawSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;
   ## The strip into `host` (its children replaced), `widthPx` wide: one line
   ## or several by `vm.mode`.
   r.clearChildren(host)
-  r.styles(host, [("position", "relative"), ("background", p.ground),
+  r.styles(host, [("position", "relative"),
+                  ("background", p.pieGroundColour(GpuiStripPieGround)),
                   ("width", $widthPx & "px"), ("display", "flex"),
                   ("flex-direction", "column"), ("padding-top", $StripTopPx & "px")])
   r.tag(host, "surface", "agent-harbor-session-tabs")
@@ -551,7 +559,7 @@ proc drawSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;
       var trailing: seq[(string, string)]
       if tabs[i].originShort.len > 0: trailing.add (tabs[i].originShort, p.textCaption)
       let target = vm
-      r.appendChild(menu, r.drawMenuItem(p, p.markOf(tabs[i].attention), tabs[i].title,
+      r.appendChild(menu, r.drawMenuItem(p, tabs[i].pie, tabs[i].title,
                                          id, tabs[i].active, trailing,
                                          proc() = discard target.activate(id)))
     r.appendChild(host, menu)
@@ -570,7 +578,12 @@ proc mountSessionTabStrip*(r: GpuiRenderer; host: GpuiElement;
 
 proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                  tab: SessionItem; collapsed, columns: bool; widthPx = 0): GpuiElement =
+  ## One session of the list: its progress pie (`SessionItem.pie`,
+  ## `PieLinePx` across, in the inks of the fill drawn under the row:
+  ## `sessionRowPieGround`), then its title, status word, meta, detail and
+  ## age; on the collapsed rail, the pie alone.
   let id = tab.id
+  let ground = p.pieGroundColour(sessionRowPieGround(tab.active))
   result = r.box(pairs = [("gap", "8px"), ("padding-top", "5px"),
                           ("padding-bottom", "5px"), ("padding-left", $InsetPx & "px"),
                           ("padding-right", $InsetPx & "px"), ("items", "start"),
@@ -579,7 +592,7 @@ proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   # (`.ah-session-row-active`). The focused initiative's rows: a 2px bar in
   # the action role down the left edge (`.ah-session-row.ah-tab-in-focus`),
   # never a fill.
-  if tab.active: r.setStyle(result, "background", p.activeRow)
+  if tab.active: r.setStyle(result, "background", ground)
   r.setStyle(result, "position", "relative")
   if vm.isInFocus(tab) and not collapsed:
     r.appendChild(result, r.insetBar(p.borderAction, 2))
@@ -590,15 +603,17 @@ proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   r.tag(result, "tooltip", tab.tooltip)
   r.addEventListener(result, "click", proc() = discard vm.activate(id))
   if collapsed:
-    # A rail row (`.ah-session-row-rail`): the mark alone, 8px above and
-    # below it -- 24px.
+    # A rail row (`.ah-session-row-rail`): the pie alone, 8px above and
+    # below it -- 28px.
     r.styles(result, [("justify", "center"), ("padding-top", "8px"),
                       ("padding-bottom", "8px")])
-    r.appendChild(result, r.mark(p.markOf(tab.attention)))
+    r.appendChild(result, r.drawPie(p, tab.pie, ground, PieLinePx))
     return
-  let markHolder = r.box(pairs = [("height", "20px"), ("items", "center")])
-  r.appendChild(markHolder, r.mark(p.markOf(tab.attention)))
-  r.appendChild(result, markHolder)
+  # The pie centred on the title's first line (20px), as the web's
+  # `margin-top: 0.25rem`.
+  let pieHolder = r.box(pairs = [("height", "20px"), ("items", "center")])
+  r.appendChild(pieHolder, r.drawPie(p, tab.pie, ground, PieLinePx))
+  r.appendChild(result, pieHolder)
   let detail = if tab.failureText.len > 0: tab.failureText
                elif tab.activity.len > 0: tab.activity[0].lineText
                else: ""
@@ -636,11 +651,11 @@ proc drawListRow(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   r.tag(age, "age", tab.ageLabel)
   if columns:
     # Docked along the bottom of a wide window, a grid (`.ah-session-list-
-    # docked .ah-session-row`): the mark, the title, the status and its meta,
+    # docked .ah-session-row`): the pie, the title, the status and its meta,
     # then the age at the end of a 4rem column, 8px apart -- title and meta
     # columns sharing what is left equally -- and the activity under the
     # title, with no gap: 5px, two 16px lines, 5px.
-    let column = max(0, (widthPx - 2 * InsetPx - MarkPx - DockedAgePx - 3 * 8) div 2)
+    let column = max(0, (widthPx - 2 * InsetPx - PieLinePx - DockedAgePx - 3 * 8) div 2)
     let main = r.box(column = true, pairs = [("width", $column & "px"),
                                              ("flex-shrink", "0"), ("min-width", "0px")])
     r.appendChild(main, title)
@@ -668,15 +683,15 @@ type
     ## counts' least and most.
     titleMin*, countsMin*, countsMax*: int
 
-proc groupHeaderWidths*(widthPx: int; counts, progress: string;
-                        marked: bool): GroupHeaderWidths =
+proc groupHeaderWidths*(widthPx: int; counts: string;
+                        pied: bool): GroupHeaderWidths =
   ## The limits `drawGroupHeader` gives a node `widthPx` wide. The counts
   ## take at most half the line. Their least is their floor (CTF-P1c D7):
   ## the first count's number and its "…" (`countsFloor`, `1…`), its box a
   ## pixel wider than its words, since GPUI keeps a glyph only while the
   ## glyphs and the "…" sum to less than the box
   ## (`LineWrapper::should_truncate_line`). The title's least is half the
-  ## line or what the line leaves it beside the fold, the mark, `n/m`, the
+  ## line or what the line leaves it beside the fold, the pie (`pied`), the
   ## counts' floor and the 8px gaps, whichever is less: the title gives way
   ## before the counts go below their floor.
   let lineW = widthPx - 2 * InsetPx
@@ -684,11 +699,8 @@ proc groupHeaderWidths*(widthPx: int; counts, progress: string;
                     textPx(counts, CaptionPx)) + 1
   var others = 12 + floorPx       # the fold's 12px and the counts' floor
   var parts = 3                   # fold, title, counts
-  if marked:
-    others += MarkPx
-    inc parts
-  if progress.len > 0:
-    others += textPx(progress, CaptionPx, tabular = true)
+  if pied:
+    others += PieLinePx
     inc parts
   others += 8 * (parts - 1)
   GroupHeaderWidths(titleMin: max(0, min(lineW div 2, lineW - others)),
@@ -696,9 +708,15 @@ proc groupHeaderWidths*(widthPx: int; counts, progress: string;
 
 proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                      group: SessionTabGroup; widthPx: int): GpuiElement =
-  ## An initiative's node of the tree: fold control, state mark, name,
-  ## `n/m` milestones and its sessions' counts.
+  ## An initiative's node of the tree: fold control, the initiative's
+  ## progress pie (`SessionTabGroup.pie`, in the inks of the fill drawn
+  ## under the node: `sessionGroupPieGround`), name and its sessions'
+  ## counts. Its milestones are the pie's words, in its accessible name and
+  ## the node's tooltip (`groupTooltip`), not on the line. The node of the
+  ## sessions launched for no initiative has no pie.
   let planId = group.planId
+  let focused = planId.len > 0 and planId == vm.focusedPlan.val
+  let ground = p.pieGroundColour(p.sessionGroupPieGround(focused))
   # `.ah-session-group-header`: 6px above, 4px below a 24px line, over a
   # hairline.
   result = r.box(pairs = [("gap", "8px"), ("items", "center"), ("height", "35px"),
@@ -707,9 +725,11 @@ proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
                           ("padding-right", $InsetPx & "px"),
                           ("cursor", cursorOf(hkControl)), ("flex-shrink", "0")])
   r.rule(result, p.borderSecondary)
-  if planId.len > 0 and planId == vm.focusedPlan.val:
-    r.setStyle(result, "background", p.tertiary)
+  # The focused initiative's node on the tertiary surface; its pie takes
+  # that fill's inks.
+  if focused: r.setStyle(result, "background", ground)
   r.tag(result, "group", planId)
+  r.tag(result, "tooltip", groupTooltip(group))
   r.tag(result, "folded", $group.collapsed)
   r.tag(result, "state", $group.state)
   # `.ah-session-group-fold` (12px) and `.ah-session-group-title` in the
@@ -717,7 +737,10 @@ proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   r.appendChild(result, r.text(if group.collapsed: "\xE2\x96\xB8" else: "\xE2\x96\xBE",
                                CaptionPx, p.textLabel, shrink = false,
                                pairs = [("width", "12px")]))
-  if planId.len > 0: r.appendChild(result, r.mark(p.markOf(group.state)))
+  if planId.len > 0:
+    let pie = r.drawPie(p, group.pie, ground, PieLinePx)
+    r.tag(pie, "group-pie", "true")
+    r.appendChild(result, pie)
   let countWords = countsText(group.counts)
   # The title and the counts share the line as the stylesheet has them
   # share it, and GPUI's flex layout (Taffy, CSS Flexbox §9.7,
@@ -727,19 +750,12 @@ proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   # An overfull line shrinks each in proportion to factor times content, so
   # the counts give way a hundred times faster, down to their floor; the
   # title gives way after them (`groupHeaderWidths` has the limits).
-  let widths = groupHeaderWidths(widthPx, countWords, group.progressText,
-                                 marked = planId.len > 0)
+  let widths = groupHeaderWidths(widthPx, countWords, pied = planId.len > 0)
   let title = r.text(group.title, CaptionPx, p.textLabel, bold = true,
                      pairs = [("flex-grow", "1"), ("flex-shrink", "1"),
                               ("min-width", $widths.titleMin & "px")])
   r.tag(title, "title", group.title)
   r.appendChild(result, title)
-  if group.progressText.len > 0:
-    # `n/m` (`.ah-tab-progress`): tabular figures.
-    let progress = r.text(group.progressText, CaptionPx, p.textCaption,
-                          shrink = false, tabular = true)
-    r.tag(progress, "progress", group.progressText)
-    r.appendChild(result, progress)
   let counts = r.text(countWords, CaptionPx, p.textCaption,
                       pairs = [("flex-shrink", "100"),
                                ("min-width", $widths.countsMin & "px"),

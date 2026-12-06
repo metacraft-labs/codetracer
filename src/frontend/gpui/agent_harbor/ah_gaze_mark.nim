@@ -32,10 +32,18 @@ const
     ## status_bar.styl), measured 32px in the web captures. (It was drawn at
     ## the mark's 24px; GPUI review of 2026-11-24.)
   MarkGapPx* = 4         ## between the eye and the words (0.25rem)
-  EdgePx* = InsetPx
-    ## The mark's margin from the right-hand zone's end: the web status
-    ## bar's right padding (`PANEL_INSET`, 0.5rem; its mark ends 8px from the
-    ## window's edge). It was 12px, 4px further in than the web's.
+  StatusRightPadPx = 10
+    ## The web status line's right-hand zone's own right padding
+    ## (`.status-right`'s `padding-right: 0.625rem`, status_bar.styl).
+  StatusRightGapPx = InsetPx
+    ## The gap between the zone's items (`.status-right`'s `gap: 0.5rem`,
+    ## the same 8px as `PANEL_INSET`). The mark is the zone's first item and
+    ## the location readout (`#location-status`) always follows it, drawn
+    ## even when it holds nothing, so the gap stands after the mark too.
+  EdgePx* = StatusRightPadPx + StatusRightGapPx
+    ## The mark's margin from the window's edge: that gap and that padding,
+    ## so the mark ends 18px from the edge, as the web's does. (It was 8px,
+    ## the zone's padding before the zone took its gap and its 0.625rem.)
   EyePx* = 12            ## the eye's box: `.ah-gaze-glyph`'s 0.75rem
   StatusTextPx* = BodyPx
     ## The status bar's text: `STATUS_BAR_TEXT_SIZE` (0.875rem, 14px) in

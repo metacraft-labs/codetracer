@@ -48,6 +48,7 @@ import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ../../tui/tests/fixtures/fixture_provider
 import ./gpui_child_env
 import ../../../ct/review_session
+from gpui/window_top_bar import sessionTabGround
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -55,7 +56,7 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 47
+  ExpectedAssertions = 49
   StateDirEnvVar = "CODETRACER_TUI_LAYOUT_DIR"
   W = 1600
   H = 1000
@@ -293,6 +294,15 @@ suite "PLAT-54: Agent Activity in the GPUI window":
     let tabs = plan.nodesWith("data-ct-tab-agent")
     ck tabs.len == 1
     ck tabs[0].attr("data-ct-tab-agent") == "aslCompleted"
+    # Its indicator is the progress pie: one, in the ended role, on the
+    # tab's own fill, its words the state and the milestones; the tab's
+    # words carry no `n/m`.
+    let pies = tabs[0].nodesWith("data-ah-pie")
+    ck pies.len == 1 and pies[0].attr("data-ah-pie") == "ended" and
+       pies[0].attr("data-ah-pie-ground") ==
+         sessionTabGround(tabs[0].attr("data-ct-tab-active") == "true") and
+       pies[0].attr("aria-label").startsWith("completed, ")
+    ck not tabs[0].attr("data-ct-tab-label").contains("/")
     let control = plan.nodesWith("data-ct-agent-control")
     ck control.len == 1 and control[0].attr("data-ct-agent-control") == "Send"
     let pane = plan.nodesWith("data-ct-agent")

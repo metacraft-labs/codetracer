@@ -490,7 +490,7 @@ proc drawMenuFor(r: GpuiRenderer; frame: GpuiElement; p: AhPalette;
     var trailing: seq[(string, string)]
     if tabs[i].originShort.len > 0: trailing.add (tabs[i].originShort, p.textCaption)
     let target = vm
-    r.appendChild(menu, r.drawMenuItem(p, p.markOf(tabs[i].attention), tabs[i].title,
+    r.appendChild(menu, r.drawMenuItem(p, tabs[i].pie, tabs[i].title,
                                        id, tabs[i].active, trailing,
                                        proc() = discard target.activate(id)))
   r.appendChild(frame, menu)

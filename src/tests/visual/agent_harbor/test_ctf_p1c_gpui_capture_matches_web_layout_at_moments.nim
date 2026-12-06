@@ -163,6 +163,30 @@ suite "CTF-P1c: at each named moment the GPUI captures lay the stories out as th
     check judgements.len == momentCaptureCount(section)
     check failing.len == 0
     check stale.len == 0
+    # The pies read off the frames (CTF-P1d): the session strip's playback
+    # hides a failed tab behind its `+N` chip, so a run that measured no chip
+    # pie lost it. Its moments open no dropdown, so the item pies read are
+    # reported only.
+    # The Initiatives panel's playback (and the control center's) draws its
+    # session lines at every moment, so a run that measured none lost them;
+    # so does the session list's playback its rows and initiative nodes, and
+    # the Initiatives panel's its initiatives' own pies.
+    var chips, items, lines, listRows, listNodes, own = 0
+    for j in judgements:
+      chips += j.chipPies
+      items += j.menuPies
+      lines += j.linePies
+      listRows += j.listRowPies
+      listNodes += j.listNodePies
+      own += j.initiativePies
+    echo "  ", chips, " +N chip pies, ", items, " dropdown item pies, ", lines,
+         " session line pies, ", listRows, " session list row pies and ", listNodes,
+         " session list node pies and ", own, " initiative pies read off the frames"
+    check chips > 0
+    check lines > 0
+    check listRows > 0
+    check listNodes > 0
+    check own > 0
 
 suite "CTF-P1c: the layout check tells the moments apart (negative control)":
   test "a GPUI capture one moment later than the web's fails on a region":

@@ -30,6 +30,11 @@ type
     mode*: DesignMode
     ground*: string          ## surface/primary/default: the caption bar, the window
     panel*: string           ## surface/base/panel
+    canvas*: string
+      ## surface/base/canvas: the frame, which the web's caption bar
+      ## (`#menu`, `menu_bar.styl`) and so its tab strips are drawn on in
+      ## Light (#e4e2df); in Dark the bar is the window's surface, the same
+      ## #1b1b1b as the canvas.
     hover*: string           ## surface/primary/secondary-hover: active tab, selected row
     tertiary*: string        ## surface/primary/tertiary
     secondary*: string       ## surface/primary/secondary: a Retry button
@@ -66,9 +71,10 @@ type
       ## ground (`linkInk` resolves it per ground).
     iconSubtle*: string      ## icon/primary/subtle
     endedMark*: string
-      ## An ended session's, initiative's or fleet row's grey mark:
+      ## The ended role's grey (`roleInk(prEnded)`: an ended progress pie's,
+      ## and an ended mark's where one is still drawn):
       ## `by-mode(colors-ui-icon-primary-subtle,
-      ## colors-ui-icon-primary-default-hover)` (`agent_harbor.styl`). Light's
+      ## colors-ui-icon-primary-default-hover)`. Light's
       ## icon-subtle (#999180) fell to 1.42:1 on the active tab (#b5ae9f) and
       ## 2.42:1 on the panel; #4e4b45 keeps 3:1 (WCAG 1.4.11, a graphical
       ## object) on every Light surface a mark sits on. Dark keeps its role.
@@ -116,7 +122,7 @@ type
       ## (`session_tabs.styl`, `agent_harbor.styl`).
     activeRow*: string
       ## The active session row: `#3c3c3c` in Dark as the tab; in Light the
-      ## secondary-hover surface the browser draws it on (measured: #c8c2b5).
+      ## secondary-hover surface the browser draws it on (#d9d6d1).
     activeTabText*: string   ## its title: `by-mode(#ffffff, text-primary-body)`
     activeTabOrigin*: string ## its origin: `by-mode(#b0b0b0, text-primary-caption)`
     activeRowQuiet*: string
@@ -152,6 +158,7 @@ proc ahPalette*(mode: DesignMode): AhPalette =
     mode: mode,
     ground: t(dtColorsUiSurfacePrimaryDefault),
     panel: t(dtColorsUiSurfaceBasePanel),
+    canvas: t(dtColorsUiSurfaceBaseCanvas),
     hover: t(dtColorsUiSurfacePrimarySecondaryHover),
     tertiary: t(dtColorsUiSurfacePrimaryTertiary),
     secondary: t(dtColorsUiSurfacePrimarySecondary),
@@ -219,7 +226,7 @@ proc inboxStepInk*(p: AhPalette; disabled: bool): string =
   if disabled: p.textDisabled else: p.textLabel
 
 # ---------------------------------------------------------------------------
-# Status colours: `agent_harbor.styl`'s `.ah-att-*`, `.ah-ist-*`, `.ah-ms-*`
+# Status colours: `agent_harbor.styl`'s `.ah-att-*` and `.ah-ms-*`
 # ---------------------------------------------------------------------------
 
 proc markOf*(p: AhPalette; attention: SessionAttention): MarkStyle =
@@ -230,14 +237,6 @@ proc markOf*(p: AhPalette; attention: SessionAttention): MarkStyle =
   of saFailed: MarkStyle(colour: p.iconError, role: prError, roled: true)
   of saIdle: MarkStyle(colour: p.iconDefault, ring: true, role: prIdle, roled: true)
   of saEnded: MarkStyle(colour: p.endedMark, role: prEnded, roled: true)
-
-proc markOf*(p: AhPalette; state: InitiativeState): MarkStyle =
-  case state
-  of isNeedsInput: MarkStyle(colour: p.iconWarning, role: prWarning, roled: true)
-  of isWorking: MarkStyle(colour: p.iconSuccess, role: prSuccess, roled: true)
-  of isBlocked: MarkStyle(colour: p.iconError, role: prError, roled: true)
-  of isIdle: MarkStyle(colour: p.iconDefault, ring: true, role: prIdle, roled: true)
-  of isEnded: MarkStyle(colour: p.endedMark, role: prEnded, roled: true)
 
 proc markOf*(p: AhPalette; status: MilestoneStatusClass): MarkStyle =
   case status
@@ -351,6 +350,12 @@ proc timelineInk*(p: AhPalette; role: string): string =
 const
   PieInkFloor* = 3.3
     ## The least contrast of a pie's ink (its wedge and edge) on its ground.
+  PieRingFloor* = 3.0
+    ## The least contrast a pie's drawn 1px ring holds against the fill a
+    ## frame shows under it: WCAG 2.2 SC 1.4.11's 3:1 for a graphical object
+    ## (https://www.w3.org/TR/WCAG22/#non-text-contrast). The ring's ink holds
+    ## `PieInkFloor`; the rasteriser blends the ring's pixels toward the fill,
+    ## so a pie that draws only its ring (0 %) is held to this in a capture.
   PieStepPercent* = 5
     ## The step a role's ink is moved toward black or white by.
   PieRoleDeltaE* = 20.0
@@ -368,13 +373,30 @@ const
 
 type
   PieGround* = enum
-    ## The grounds a pie sits on: the window (the caption bar, a tab
-    ## strip), a panel, the active tab, a selected row, and a menu.
+    ## The grounds a pie sits on: the window, a panel, the active tab, a
+    ## selected row, a menu, a band, and the tab strip.
     pgWindow = "window"
     pgPanel = "panel"
     pgActiveTab = "active-tab"
     pgSelectedRow = "selected-row"
     pgMenu = "menu"
+    pgBand = "band"
+      ## The Initiatives panel's banded rows (`.ah-initiative-row` on an
+      ## even row, `agent_harbor.styl`): `by-mode(surface/primary/
+      ## secondary-hover, surface/base/card)`. In Dark that is the hover
+      ## surface, a band lighter than the panel (the card is darker and
+      ## reads as a hole); in Light the band is the card, the menu's ground,
+      ## so the pie story's menu band stands for it there (`Menu / Band`).
+    pgStrip = "strip"
+      ## The surface the web's tab strips are drawn on: the caption bar
+      ## (`#menu`: `by-mode(colors-ui-surface-primary-default,
+      ## colors-ui-surface-base-canvas)`, `menu_bar.styl`). Its colour is the
+      ## canvas token's (`colors-ui-surface-base-canvas`) in both modes:
+      ## #e4e2df in Light, and #1b1b1b in Dark, where the window's surface
+      ## is the same colour. So the pie story's window band stands for it in
+      ## Dark (`Window / Strip`); in Light it is a ground of its own, and a
+      ## pie drawn on it (the `+N` chip's at rest, `chipPieGround`) takes its
+      ## own inks rather than the window's (#f7f6f4).
 
   PieInks* = object
     ## The inks of one pie on one ground, as `#rrggbb`: the wedge and the
@@ -391,12 +413,277 @@ proc pieGroundColour*(p: AhPalette; ground: PieGround): string =
   of pgActiveTab: p.activeTab
   of pgSelectedRow: p.activeRow
   of pgMenu: p.menu
+  of pgBand: (if p.mode == dmDark: p.hover else: p.menu)
+  of pgStrip: p.canvas
 
 proc tabPieGround*(active: bool): PieGround =
   ## The ground a tab's pie sits on in every host: the active tab's fill,
-  ## or the window (the caption bar the strips sit in) under an inactive
-  ## tab.
+  ## or the window under an inactive tab.
+  ##
+  ## On the web an inactive tab is not drawn on the window itself: it is
+  ## filled with the tertiary-hover surface at 0.357 alpha (`.session-tab`,
+  ## `session_tabs.styl`: `rgba(colors-ui-surface-primary-tertiary-hover,
+  ## 0.25 / 0.7)`, which Stylus writes with three decimals) over the caption
+  ## bar (`pgStrip`), and its opacity is 1 (`.session-tab.ah-tab:not(.active)`,
+  ## `agent_harbor.styl`). That composites to #dddad6 in Light and #292929
+  ## in Dark (`inactiveTabFill`), a colour no pie ground has. The window's
+  ## inks hold both floors there, the thinnest margin being Light's error
+  ## ink, 3.34:1 against the 3.3:1 ink floor (`PieInkFloor`), so the tab
+  ## keeps the window's inks; the unit test holds that, and moves the tab to
+  ## a ground of its own the day a fill or an ink change breaks it. Under the
+  ## pointer the tab is opaque, and takes that fill's inks
+  ## (`hoveredTabPieGround`).
   if active: pgActiveTab else: pgWindow
+
+const InactiveTabFillAlpha* = 0.357
+  ## The alpha of an inactive tab's fill on the web, as the compiled sheet
+  ## states it (`rgba(..., 0.357)`, from `0.25 / 0.7`).
+
+proc inactiveTabFill*(p: AhPalette): string =
+  ## The colour the browser composites under an inactive tab's pie on the
+  ## web (`tabPieGround`): the tertiary-hover surface at
+  ## `InactiveTabFillAlpha` over the strip's surface (`pgStrip`), source-over
+  ## per sRGB channel (https://www.w3.org/TR/compositing-1/#simplealphacompositing),
+  ## rounded to whole channels. Measured in Chromium off the session-tabs
+  ## stories: #dddad6 in Light, #292929 in Dark.
+  let fill = DesignTokenHex[dtColorsUiSurfacePrimaryTertiaryHover][p.mode]
+  let under = p.canvas
+  result = "#"
+  for i in 0 .. 2:
+    let f = parseHexInt(fill[1 + 2 * i .. 2 + 2 * i]).float
+    let u = parseHexInt(under[1 + 2 * i .. 2 + 2 * i]).float
+    let v = InactiveTabFillAlpha * f + (1.0 - InactiveTabFillAlpha) * u
+    result.add toHex(int(round(v)), 2).toLowerAscii
+
+proc tertiaryPieGround*(p: AhPalette): PieGround =
+  ## The ground a pie drawn on the tertiary surface
+  ## (`colors-ui-surface-primary-tertiary`) takes its inks for: that surface
+  ## is the active tab's colour in Light and the band's (the secondary-hover
+  ## surface) in Dark. The open `+N` chip is drawn on it (`chipPieGround`),
+  ## and so is GPUI's focused initiative node of the session list
+  ## (`sessionGroupPieGround`).
+  if p.mode == dmDark: pgBand else: pgActiveTab
+
+proc chipPieGround*(p: AhPalette; open: bool; strip = pgStrip): PieGround =
+  ## The ground a `+N` chip's pie (`agent_harbor_words.chipPie`) takes its
+  ## inks for on the web and in GPUI: the fill drawn under it. At rest the
+  ## chip has no fill, so the pie sits on the surface its strip is drawn on,
+  ## `strip`: on the web the caption bar (`pgStrip`, the canvas in Light,
+  ## #e4e2df), which GPUI, drawing its strips on the window's surface,
+  ## passes as `pgWindow` (`GpuiStripPieGround`). While its menu is open the
+  ## chip takes the tertiary surface (`colors-ui-surface-primary-tertiary`),
+  ## which is the active tab's colour in Light and the band's (the
+  ## secondary-hover surface) in Dark, so the pie takes that ground's inks.
+  ## The web resolves it per theme through the generated class
+  ## `ah-pie-on-open-chip` (`OpenChipPieGround`, `pieStylesheet`). The
+  ## terminal resolves the inks for the cell the chip is drawn on.
+  if not open: strip
+  else: p.tertiaryPieGround
+
+proc menuItemPieGround*(active: bool): PieGround =
+  ## The ground a dropdown item's pie (the strips' `+N` menus, the
+  ## sessions-elsewhere menu) takes its inks for on the web and in GPUI: the
+  ## fill drawn under it. A dropdown is the window's own surface
+  ## (`dropdown-surface-chrome()`, `colors-ui-surface-primary-default`; GPUI's
+  ## `drawMenu`), not the card, so an item's pie sits on the window; the
+  ## active item is drawn in its tab's colours (`.session-tab-overflow-item
+  ## .active`: `by-mode(#3c3c3c, colors-ui-surface-primary-tertiary)`), the
+  ## active tab's ground. A hovered item keeps its resting ground's inks. The
+  ## terminal resolves the inks for the cell the item is drawn on.
+  if active: pgActiveTab else: pgWindow
+
+proc initiativeLinePieGround*(selected: bool; index: int): PieGround =
+  ## The ground the pies of an initiative's row of the Initiatives panel
+  ## (row `index`, from 0) take their inks for: the initiative's own pie on
+  ## its line, and the pies of the session lines under it. It is the fill
+  ## drawn under the row. The selected initiative is on the selected-row
+  ## ground every list shares (`.ah-initiative-row-selected`); every other
+  ## row (`.ah-initiative-row:nth-child(even)`, an odd `index`) on the band;
+  ## the rest on the panel. Under the pointer the web fills a row that is
+  ## not selected with the hover surface, and the generated sheet gives its
+  ## pies that fill's inks (`hoveredInitiativeRowPieGround`). The terminal
+  ## resolves the inks for the cell the pie is drawn on.
+  if selected: pgSelectedRow
+  elif index mod 2 == 1: pgBand
+  else: pgPanel
+
+const PopupPieGround* = pgWindow
+  ## The ground of the pies in an initiative's progress popup (its header,
+  ## its session lines): the popup is the window's own surface
+  ## (`.ah-initiative-popup`, `dropdown-surface()`: surface-primary-default;
+  ## GPUI's `drawPopup`). The terminal resolves the inks for the cell the
+  ## pie is drawn on, which the popup's dropped ground decides.
+
+proc sessionRowPieGround*(active: bool): PieGround =
+  ## The ground a session list row's pie (the sidebar's, the docked panel's
+  ## and the collapsed rail's) takes its inks for: the fill drawn under the
+  ## row. The list is the panel (`.ah-session-list`:
+  ## `colors-ui-surface-base-panel`) and a row draws no fill of its own; the
+  ## active session's row is on the selected-row ground every list shares
+  ## (`.ah-session-row-active`: `by-mode(#3c3c3c,
+  ## colors-ui-surface-primary-secondary-hover)`). A hovered row is on
+  ## another fill, and its pie takes that fill's inks on the web
+  ## (`hoveredSessionRowPieGround`). The terminal resolves the inks for the
+  ## cell the row is drawn on.
+  if active: pgSelectedRow else: pgPanel
+
+proc hoveredSessionRowPieGround*(p: AhPalette): PieGround =
+  ## The ground a session list row's pie takes its inks for while the
+  ## pointer is over the row on the web: the row is filled with the
+  ## secondary-hover surface (`.ah-session-row:hover`:
+  ## `colors-ui-surface-primary-secondary-hover`; the active row keeps its
+  ## own fill). That surface is the selected-row ground's colour in Light
+  ## (#d9d6d1) and the band's in Dark (#333333), so the pie takes that
+  ## ground's inks. Of the panel's inks the row rests in, the error ink
+  ## measures 3.21:1 on Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`;
+  ## a ring-only pie's 3:1 is WCAG 2.2 SC 1.4.11,
+  ## https://www.w3.org/TR/WCAG22/#non-text-contrast). In Dark the band's
+  ## inks are the panel's, so a hovered row's pie looks as it did. The web
+  ## applies it through the generated sheet
+  ## (`HoveredSessionRowPieSelector`, `pieStylesheet`); GPUI and the
+  ## terminal draw no hover fill under a row, so their rows keep
+  ## `sessionRowPieGround`.
+  if p.mode == dmDark: pgBand else: pgSelectedRow
+
+const SessionGroupPieGround* = pgPanel
+  ## The ground an initiative's node of the session list takes its pie's
+  ## inks for: the panel (`.ah-session-group-header`:
+  ## `colors-ui-surface-base-panel`). The web draws every node on it, the
+  ## focused one too (its title's ink marks it).
+
+proc sessionGroupPieGround*(p: AhPalette; filled: bool): PieGround =
+  ## The ground of a session list node's pie in GPUI: the panel
+  ## (`SessionGroupPieGround`), or, for the focused initiative's node, which
+  ## GPUI fills with the tertiary surface (`filled`), that surface's
+  ## (`tertiaryPieGround`). The terminal resolves the inks for the cell the
+  ## node is drawn on, which its group band decides.
+  if filled: p.tertiaryPieGround else: SessionGroupPieGround
+
+const HoveredSessionRowPieSelector* =
+  ".ah-session-row:not(.ah-session-row-active):hover .ah-pie-on-" & $pgPanel
+  ## The web's selector for the pie of a hovered session list row: a row at
+  ## rest draws its pie on the panel (`sessionRowPieGround(false)`,
+  ## `ah-pie-on-panel`); under the pointer the row takes the secondary-hover
+  ## fill (`agent_harbor.styl`, `.ah-session-row` `&:hover`), and the
+  ## generated sheet gives the pie that fill's inks
+  ## (`hoveredSessionRowPieGround`). The active row keeps its fill when
+  ## hovered, and so its inks.
+
+proc hoveredInitiativeRowPieGround*(p: AhPalette): PieGround =
+  ## The ground the pies of an initiative's row of the Initiatives panel
+  ## take their inks for while the pointer is over the row on the web: a row
+  ## that is not selected is filled with the secondary-hover surface
+  ## (`.ah-initiative-row:hover`: `colors-ui-surface-primary-secondary-hover`;
+  ## the selected row keeps its own fill), the fill a hovered session list
+  ## row takes, so the pies take the same ground's inks
+  ## (`hoveredSessionRowPieGround`: the selected-row ground's in Light, the
+  ## band's in Dark). The inks a row's pies rest in (the panel's, or Light's
+  ## band, the card's) fall under the 3.3:1 ink floor (`PieInkFloor`) on
+  ## Light's hover fill; in Dark the hover fill is the band itself. The web
+  ## applies it through the generated sheet
+  ## (`HoveredInitiativeRowPieSelectors`, `pieStylesheet`); GPUI and the
+  ## terminal draw no hover fill under a row, so their rows keep
+  ## `initiativeLinePieGround`.
+  p.hoveredSessionRowPieGround
+
+const HoveredInitiativeRowPieSelectors* = [
+  ".ah-initiative-row:not(.ah-initiative-row-selected):hover .ah-pie-on-" & $pgPanel,
+  ".ah-initiative-row:not(.ah-initiative-row-selected):hover .ah-pie-on-" & $pgBand]
+  ## The web's selectors for the pies of a hovered initiative row: a row at
+  ## rest draws its pies on the panel or, banded, on the band
+  ## (`initiativeLinePieGround`, `ah-pie-on-panel` / `ah-pie-on-band`);
+  ## under the pointer the row takes the secondary-hover fill
+  ## (`agent_harbor.styl`, `.ah-initiative-row` `&:hover`), and the
+  ## generated sheet gives its pies that fill's inks
+  ## (`hoveredInitiativeRowPieGround`). The selected row keeps its fill when
+  ## hovered, and so its inks.
+
+const CaptionPieGround* = pgPanel
+  ## The ground CodeTracer's own agent indicator on the web (the caption's
+  ## `.caption-progress-container`, `ui/caption_bar_progress.nim`) takes its
+  ## pie's inks for: the indicator is a pane of the window's layout, and a
+  ## pane's content is drawn on the panel (`.lm_content`:
+  ## `colors-ui-surface-base-panel`); the indicator draws no fill of its own
+  ## at rest. Under the pointer its row takes another fill
+  ## (`hoveredCaptionPieGround`).
+
+proc hoveredCaptionPieGround*(p: AhPalette): PieGround =
+  ## The ground the caption indicator's pie takes its inks for while the
+  ## pointer is over the indicator: its row (`.caption-progress-compact`)
+  ## is filled with the list hover surface (`LIST_HOVER_BG`:
+  ## `colors-ui-surface-primary-secondary-hover`), the fill a hovered
+  ## session list row takes (`hoveredSessionRowPieGround`: the selected-row
+  ## ground's colour in Light, the band's in Dark). A pie's inks follow the
+  ## fill drawn under it, the hover fill too. The web applies it through the
+  ## generated sheet (`HoveredCaptionPieSelector`, `pieStylesheet`).
+  p.hoveredSessionRowPieGround
+
+const HoveredCaptionPieSelector* =
+  ".caption-progress-compact:hover .ah-pie-on-" & $CaptionPieGround
+  ## The web's selector for the caption indicator's pie while its row is
+  ## hovered: at rest it is drawn on the panel (`CaptionPieGround`,
+  ## `ah-pie-on-panel`); under the pointer the row takes the list hover
+  ## fill (`caption_bar_progress.styl`), and the generated sheet gives the
+  ## pie that fill's inks (`hoveredCaptionPieGround`).
+
+proc hoveredTabPieGround*(p: AhPalette): PieGround =
+  ## The ground an inactive tab's pie takes its inks for while the pointer is
+  ## over the tab on the web: the session strip fills it with the
+  ## secondary-hover surface (`.session-tab:hover`, `session_tabs.styl`:
+  ## `colors-ui-surface-primary-secondary-hover`, opaque), the fill a
+  ## hovered session list row takes (`hoveredSessionRowPieGround`: the
+  ## selected-row ground's colour in Light, #d9d6d1, the band's in Dark). Of
+  ## the window's inks the tab rests in, the error ink measures 3.21:1 on
+  ## Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`). The
+  ## active tab keeps its own fill. An initiative tab takes the same hover
+  ## fill, and so its own pie takes the same inks; its progress popup, which
+  ## the pointer opens inside it, is drawn on the window's surface with pies
+  ## on that ground (`PopupPieGround`), and they keep its inks. The web
+  ## applies it through the generated sheet (`HoveredTabPieSelector`,
+  ## `pieStylesheet`); GPUI and the terminal draw no hover fill under a tab.
+  p.hoveredSessionRowPieGround
+
+const HoveredTabPieSelector* =
+  ".ah-tab-strip .session-tab.ah-tab:not(.active):hover > .ah-tab-pie > " &
+  ".ah-pie-on-" & $tabPieGround(false)
+  ## The web's selector for the pie of a hovered inactive tab, which takes
+  ## the hover fill (`hoveredTabPieGround`): a session tab, in the session
+  ## strip or in the initiative bar, or an initiative tab; not the active
+  ## tab, which keeps its own fill. It names the tab's own pie only, the
+  ## child of the tab's pie holder (`.ah-tab-pie`): an initiative tab's
+  ## popup is drawn inside the tab, on the window's surface, and its pies
+  ## carry the same ground class (`PopupPieGround`), so a descendant
+  ## selector would give them the hover fill's inks too.
+
+const OpenChipPieGround* = "open-chip"
+  ## The web's ground class for the open `+N` chip's pie
+  ## (`ah-pie-on-open-chip`): a ground that is another `PieGround` in each
+  ## theme (`chipPieGround`), so its rules carry each theme's own inks.
+
+proc hoveredChipPieGround*(p: AhPalette): PieGround =
+  ## The ground a `+N` chip's pie takes its inks for while the pointer is
+  ## over the chip on the web: a chip whose menu is closed rests on its
+  ## strip (`chipPieGround`, `pgStrip`) and under the pointer is filled
+  ## with the secondary-hover surface (`.ah-tab-strip .ah-tab-overflow-count`
+  ## `:hover`: `colors-ui-surface-primary-secondary-hover`), the fill a
+  ## hovered session list row takes (`hoveredSessionRowPieGround`: the
+  ## selected-row ground's colour in Light, #d9d6d1, the band's in Dark).
+  ## Of the strip's inks the chip rests in, the error ink measures 3.21:1 on
+  ## Light's hover fill, under the 3.3:1 ink floor (`PieInkFloor`). The open
+  ## chip keeps its own fill when hovered, and so its inks. The web applies
+  ## it through the generated sheet (`HoveredChipPieSelector`,
+  ## `pieStylesheet`); GPUI and the terminal draw no hover fill under the
+  ## chip.
+  p.hoveredSessionRowPieGround
+
+const HoveredChipPieSelector* =
+  ".ah-tab-strip .ah-tab-overflow-count:hover .ah-pie-on-" & $pgStrip
+  ## The web's selector for the pie of a hovered `+N` chip whose menu is
+  ## closed: at rest it is drawn on its strip (`ah-pie-on-strip`); under the
+  ## pointer the chip takes the secondary-hover fill (`agent_harbor.styl`),
+  ## and the generated sheet gives the pie that fill's inks
+  ## (`hoveredChipPieGround`). The open chip's pie is `ah-pie-on-open-chip`,
+  ## which this does not select.
 
 proc pieGroundShown*(p: AhPalette; ground: PieGround): bool =
   ## Whether `ground` has a colour no earlier ground (in `PieGround`'s
@@ -792,15 +1079,15 @@ proc markOn*(p: AhPalette; m: MarkStyle; ground: string): MarkStyle =
     result.colour = p.roleInks(ground)[m.role]
 
 proc markOnPanel*(p: AhPalette; m: MarkStyle; ground: string): MarkStyle =
-  ## A status mark of the Initiatives panel (its initiatives' and sessions'
-  ## dots, its milestone legend and bar), in every host: `markOn` where the
+  ## A status mark of the Initiatives panel (its milestone legend and bar;
+  ## its initiatives and sessions draw pies), in every host: `markOn` where the
   ## mark sits on the plain panel ground (`panel`), `m` as it is on any other
   ## ground. On Light's panel the success and warning icon inks are 2.55 and
   ## 2.76:1 and a milestone's other mark 2.42:1, under WCAG 2.2 SC 1.4.11's
   ## 3:1, so they take the pie's ink for their role there. The panel's other
   ## grounds are not resolved here: the card band keeps the roles, and so
-  ## does the selected or hovered row (#c8c2b5), where Light's roles fall
-  ## to 1.9-2.9:1, a known gap tracked on its own.
+  ## does the selected or hovered row (`surface/primary/secondary-hover`,
+  ## #d9d6d1 in Light).
   if ground == p.panel: p.markOn(m, ground) else: m
 
 proc segmentOnPanel*(p: AhPalette; status: MilestoneStatusClass; ground: string): string =
@@ -864,17 +1151,18 @@ proc initiativeSessionWordColour*(p: AhPalette; attention: SessionAttention;
   ## that holds. On the panel (#e6e2db) the three are 5.49, 5.52 and
   ## 6.44:1, on the card (#dbd6cc) 4.90, 4.92 and 5.74:1, on the default
   ## surface (#f8f6f2) 6.57, 6.61 and 7.70:1. On
-  ## `surface/primary/secondary-hover` (#c8c2b5: a selected or hovered row,
-  ## and the popup where it drops over a panel) amber and green/800 fall to
-  ## 4.00 and 4.02:1, so `needs input` is amber/900 there (5.11:1) and
-  ## `running` is taken a quarter toward the body, #1a5530 (4.96:1); red/800
-  ## holds (4.69:1); on the canvas (#d2ccc1) amber/800 is 4.44:1 and
+  ## `surface/primary/secondary-hover` (a selected or hovered row, and the
+  ## popup where it drops over a panel) amber and green/800 fell to 4.00
+  ## and 4.02:1 when that surface was #c8c2b5, which made `needs input`
+  ## amber/900 there and took `running` a quarter toward the body,
+  ## #1a5530; on today's #d9d6d1 they measure 4.89 and 4.92:1 and hold,
+  ## as red/800 does (5.73:1); on the canvas (#d2ccc1) amber/800 is 4.44:1 and
   ## amber/900 5.68:1. The web names the same primitives
   ## (`colors-amber-800`, `colors-amber-900`, `colors-success-800`, ...) and
   ## mixes the same way (`mix-ink` in `defaults.styl`) where this mixes.
   ##
   ## An unknown ground ("": a cell nothing was drawn under) is taken as
-  ## #c8c2b5, the darkest of them, so the ink holds on any of them.
+  ## the hover surface (`p.hover`, #d9d6d1 in Light).
   ##
   ## Dark keeps each role's text step on every ground. Every other state is
   ## in the label role. The dot beside the word is a graphical object held
@@ -1010,6 +1298,57 @@ proc pieStylesheet*(): string =
       result.add "\n.ah-pie-on-" & $ground & ".ah-pie-" & $role & "\n"
       result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
       result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # The open `+N` chip's pie: its fill is another ground in each mode
+  # (`chipPieGround`), so each mode takes its own ground's inks.
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.chipPieGround(true))
+    let l = light.pieInks(role, light.chipPieGround(true))
+    result.add "\n.ah-pie-on-" & OpenChipPieGround & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # A hovered inactive tab's pie: the tab's hover fill is another ground
+  # than the window it rests on (`hoveredTabPieGround`).
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredTabPieGround)
+    let l = light.pieInks(role, light.hoveredTabPieGround)
+    result.add "\n" & HoveredTabPieSelector & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # A hovered `+N` chip's pie: the chip's hover fill is another ground than
+  # the strip it rests on (`hoveredChipPieGround`).
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredChipPieGround)
+    let l = light.pieInks(role, light.hoveredChipPieGround)
+    result.add "\n" & HoveredChipPieSelector & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # A hovered session list row's pie: the row's fill is another ground in
+  # each mode (`hoveredSessionRowPieGround`), so each mode takes its own
+  # ground's inks over those of the panel the row rests on.
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredSessionRowPieGround)
+    let l = light.pieInks(role, light.hoveredSessionRowPieGround)
+    result.add "\n" & HoveredSessionRowPieSelector & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # A hovered initiative row's pies (its own and its session lines'): the
+  # row's fill is the same hover surface (`hoveredInitiativeRowPieGround`),
+  # over a row that rests on the panel or on the band.
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredInitiativeRowPieGround)
+    let l = light.pieInks(role, light.hoveredInitiativeRowPieGround)
+    for selector in HoveredInitiativeRowPieSelectors:
+      result.add "\n" & selector & ".ah-pie-" & $role & "\n"
+      result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+      result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
+  # CodeTracer's own agent indicator on the web while its row is hovered:
+  # the row's fill is the list hover surface (`hoveredCaptionPieGround`).
+  for role in PieRole:
+    let d = dark.pieInks(role, dark.hoveredCaptionPieGround)
+    let l = light.pieInks(role, light.hoveredCaptionPieGround)
+    result.add "\n" & HoveredCaptionPieSelector & ".ah-pie-" & $role & "\n"
+    result.add "  --ah-pie-wedge: by-mode(" & d.wedge & ", " & l.wedge & ")\n"
+    result.add "  --ah-pie-edge: by-mode(" & d.edge & ", " & l.edge & ")\n"
   # The Initiatives panel's status marks on the plain panel ground
   # (`markOnPanel`): one custom property per status role, from the role's
   # icon ink, and one for a milestone's other mark (icon-subtle, resolved as

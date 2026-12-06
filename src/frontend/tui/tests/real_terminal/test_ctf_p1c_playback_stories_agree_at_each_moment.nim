@@ -45,10 +45,14 @@
 ## (the GPUI `data-ah-*` attributes, the terminal's `AhNode` facts, the web
 ## views' classes and text): which tabs a strip draws, their labels,
 ## attention and the active one, `+N`; the list's tree nodes with their
-## counts and its rows with their states; the initiative bar's tabs with
+## counts and its rows with their states (each node and row with its pie's
+## role and share, CTF-P1d); the initiative bar's tabs with
 ## their `n/m` and state, its recording buttons and their states, the
-## sessions started elsewhere and the inbox; the Initiatives panel's rows,
-## current milestones and session lines; the progress panel's headline,
+## sessions started elsewhere and the inbox; the Initiatives panel's rows
+## with their current milestones and their own pie's role and share (their
+## milestones are its words, not on the line), and their session lines
+## (each with its pie's role and share, CTF-P1d); the progress panel's
+## headline,
 ## status groups and milestones with their deliverable and test counts; the
 ## fleet's filter counts and rows with a failed row's reason and the
 ## activity lines each row shows; and each bar's readout (the moment and the
@@ -193,6 +197,33 @@ proc drawnPieFacts[N](n: N): string =
   for d in n.all("pie"):
     result.add " | pie " & d.attr("pie") & " " & d.attr("pie-fraction")
 
+proc drawnChipPies[N](c: N): string =
+  ## A `+N` chip's pies in a GPUI or terminal drawing, for the chip suite:
+  ## ` | pie <role> <share>`, and ` (named)` when the pie's words are the
+  ## chip's own (`chipTitle`, its tooltip).
+  mixin all, attr
+  for d in c.all("pie"):
+    result.add " | pie " & d.attr("pie") & " " & d.attr("pie-fraction") &
+               (if d.attr("pie-label") == c.attr("tooltip"): " (named)" else: "")
+
+proc markFacts(marks: seq[string]; p: AhPalette): string =
+  ## A chip's status marks for the chip suite: ` | mark <colours>`, and
+  ## ` (failed)` in the failure mark's colour; "" for none.
+  if marks.len == 0: return ""
+  " | mark " & marks.join(",") &
+    (if marks[0] == p.markOf(saFailed).colour: " (failed)" else: "")
+
+proc drawnMenuFacts[N](view: N; kinds: openArray[string]): seq[string] =
+  ## The items of each open dropdown of `kinds` in a GPUI or terminal
+  ## drawing, menu by menu: `menu <kind> |` then the item's pie (CTF-P1d:
+  ## its role and share, in place of the old status mark).
+  mixin all, attr
+  for kind in kinds:
+    for m in view.all("menu"):
+      if m.attr("menu") != kind: continue
+      for item in m.all("menu-item"):
+        result.add "menu " & kind & item.drawnPieFacts
+
 proc activeMark(active: string): string = (if active == "true": " active" else: "")
 
 proc stateMark(label: string): string =
@@ -220,16 +251,22 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
   of "agent-harbor-session-tabs":
     for t in view.all("tab"):
       result.add "tab " & t.fact("label") & t.drawnPieFacts & activeMark(t.attr("active"))
+    # The chip's pie (`chipPie`: the most severe hidden tab's role, the
+    # unknown share), none when nothing hidden waits or failed.
     for o in view.all("overflow"):
-      result.add "+N " & o.attr("overflow") & " [" & o.attr("overflow-severity") & "]"
+      result.add "+N " & o.attr("overflow") & o.drawnPieFacts
+    result.add drawnMenuFacts(view, ["overflow"])
   of "agent-harbor-session-list":
     result.add "summary " & view.fact("summary")
+    # CTF-P1d: a node's and a row's pie, by its role and share; a node's
+    # milestones are its pie's words, not on its line.
     for g in view.all("folded"):
-      result.add "group " & g.fact("title") & " | " & g.fact("progress") & " | " &
-                 g.fact("counts") & (if g.attr("folded") == "true": " folded" else: "")
+      result.add "group " & g.fact("title") & " | " & g.fact("counts") &
+                 (if g.attr("folded") == "true": " folded" else: "") & g.drawnPieFacts
     for row in view.all("row"):
       result.add "row " & row.fact("title") & " | " & row.fact("status") & " [" &
-                 row.attr("attention") & "]" & activeMark(row.attr("active"))
+                 row.attr("attention") & "]" & activeMark(row.attr("active")) &
+                 row.drawnPieFacts
   of "agent-harbor-initiative-tabs":
     for t in view.all("tab"):
       # A tab's pie, by its role and share; an initiative's `n/m` is in its
@@ -242,14 +279,21 @@ proc drawnFacts[N](view: N; surface: string): seq[string] =
       result.add "recordings +" & m.attr("recordings-hidden") & " [" &
                  m.attr("recordings-hidden-severity") & "]"
     for e in view.all("elsewhere"): result.add "elsewhere " & e.attr("elsewhere")
+    result.add drawnMenuFacts(view, ["overflow", "elsewhere"])
     for i in view.all("inbox"): result.add "inbox " & i.attr("inbox")
   of "agent-harbor-initiatives":
     result.add "summary " & view.fact("summary")
     for row in view.all("initiative"):
-      result.add "initiative " & row.fact("title") & " | " & row.fact("progress") &
-                 " | current " & row.fact("current") & " [" & row.attr("state") & "]"
+      # CTF-P1d: the initiative's own pie, by its role and share; its
+      # milestones are the pie's words, not on its line.
+      var own = ""
+      for d in row.all("initiative-pie"): own.add d.drawnPieFacts
+      result.add "initiative " & row.fact("title") & " | current " & row.fact("current") &
+                 " [" & row.attr("state") & "]" & own
+      # CTF-P1d: a session line's pie, by its role and share, beside its
+      # status word (which the line keeps until its layout changes).
       for s in row.all("session"):
-        result.add "session " & s.fact("title") & " | " & s.fact("status")
+        result.add "session " & s.fact("title") & " | " & s.fact("status") & s.drawnPieFacts
   of "agent-harbor-initiative-progress":
     result.add "headline " & view.fact("summary")
     for g in view.all("group"): result.add "group " & g.attr("group")
@@ -353,19 +397,22 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
       result.add "tab " & t.textOf(SessionTabLabelClass) & t.tabPieFacts &
                  (if t.hasClass("active"): " active" else: "")
     for o in view.byClass("ah-tab-overflow-count"):
-      let severity = o.tokenAfter("ah-att-")
-      result.add "+N " & o.textContent.strip(chars = {'+'}) & " [" &
-                 (if severity.len > 0: severity else: "none") & "]"
+      result.add "+N " & o.textContent.strip(chars = {'+'}) & o.pieFacts
+    # The strip builds its menu closed too; it is drawn on `overflow-open`.
+    for strip in view.byClass("overflow-open"):
+      for m in strip.byClass("session-tab-overflow-menu"):
+        for item in m.byClass("ah-tab-overflow-item"): result.add "menu overflow" & item.pieFacts
   of "agent-harbor-session-list":
     result.add "summary " & view.textOf("ah-session-list-summary")
     for g in view.byClass("ah-session-group-header"):
       result.add "group " & g.textOf("ah-session-group-title") & " | " &
-                 g.textOf("ah-tab-progress") & " | " & g.textOf("ah-session-group-counts") &
-                 (if g.textOf("ah-session-group-fold") == "\xE2\x96\xB8": " folded" else: "")
+                 g.textOf("ah-session-group-counts") &
+                 (if g.textOf("ah-session-group-fold") == "\xE2\x96\xB8": " folded" else: "") &
+                 g.pieFacts
     for row in view.byClass("ah-session-row"):
       result.add "row " & row.textOf("ah-session-row-title") & " | " &
                  row.textOf("ah-session-row-status") & " [" & row.tokenAfter("ah-att-") & "]" &
-                 (if row.hasClass("ah-session-row-active"): " active" else: "")
+                 (if row.hasClass("ah-session-row-active"): " active" else: "") & row.pieFacts
   of "agent-harbor-initiative-tabs":
     for t in view.byClass("ah-tab"):
       if t.hasClass("ah-tab-notice"): continue
@@ -386,16 +433,23 @@ proc webFacts(view: MockNode; surface: string): seq[string] =
       result.add "recordings " & m.textContent & " [" &
                  (if severity.len > 0: severity else: "none") & "]"
     for e in view.byClass("ah-elsewhere-count"): result.add "elsewhere " & e.textContent
+    for kind in ["overflow", "elsewhere"]:
+      for m in view.byClass("ah-" & kind & "-menu"):
+        for item in m.byClass("ah-tab-overflow-item"): result.add "menu " & kind & item.pieFacts
     for i in view.byClass("ah-inbox-position"): result.add "inbox " & i.textContent
   of "agent-harbor-initiatives":
     result.add "summary " & view.textOf("ah-fleet-summary")
     for row in view.byClass("ah-initiative-row"):
-      result.add "initiative " & row.textOf("ah-initiative-title") & " | " &
-                 row.textOf("ah-initiative-progress-text") & " | current " &
-                 row.textOf("ah-initiative-current-text") & " [" & row.tokenAfter("ah-ist-") & "]"
+      # The initiative's own pie is the one on its line (`.ah-initiative-head`),
+      # not its session lines'.
+      var own = ""
+      for head in row.byClass("ah-initiative-head"): own.add head.pieFacts
+      result.add "initiative " & row.textOf("ah-initiative-title") & " | current " &
+                 row.textOf("ah-initiative-current-text") & " [" & row.tokenAfter("ah-ist-") & "]" &
+                 own
       for s in row.byClass("ah-initiative-session"):
         result.add "session " & s.textOf("ah-initiative-session-title") & " | " &
-                   s.textOf("ah-initiative-session-status")
+                   s.textOf("ah-initiative-session-status") & s.pieFacts
   of "agent-harbor-initiative-progress":
     result.add "headline " & view.textOf("ah-fleet-summary")
     for g in view.byClass("ah-progress-group-name"): result.add "group " & g.textContent
@@ -667,13 +721,14 @@ let SpotChecks: seq[SpotCheck] = @[
   ("agent-harbor-session-tabs", "migration-fails", @[
     "tab " & Migration & " | pie error unknown", "tab " & Port & " | pie success unknown"]),
   # The tree: the route cache's node and the node of no initiative, their
-  # counts following the sessions; a row's status follows its session.
+  # counts following the sessions; a row's status and its pie (its role;
+  # its share unknown, as the fleet's below) follow its session.
   ("agent-harbor-session-list", "port-asks", @[
     "summary 5 sessions" & Dot & "2 need input" & Dot & "3 running",
-    "row " & Port & " | needs input [needs-input]"]),
+    "row " & Port & " | needs input [needs-input] | pie warning unknown"]),
   ("agent-harbor-session-list", "config-answered", @[
     "summary 5 sessions" & Dot & "4 running" & Dot & "1 failed",
-    "row " & Migration & " | failed [failed]"]),
+    "row " & Migration & " | failed [failed] | pie error unknown"]),
   ("agent-harbor-session-list", "importer-removed", @[
     "summary 4 sessions" & Dot & "1 running" & Dot & "1 failed" & Dot & "2 ended"]),
   # The initiative bar over initiative-run: its pie (its milestones' share)
@@ -693,14 +748,14 @@ let SpotChecks: seq[SpotCheck] = @[
   # The plan done and the session ended: the initiative's tab ends.
   ("agent-harbor-initiative-tabs", "session-ends", @[
     "tab Telemetry upload retries | pie ended 100% active"]),
-  # The Initiatives panel over front-ends: the route cache's progress and
-  # current milestone move at +210 s.
+  # The Initiatives panel over front-ends: the route cache's progress (its
+  # pie's share) and current milestone move at +210 s.
   ("agent-harbor-initiatives", "", @[
-    "initiative Route cache on the new storage layer | 1/4" & Dot &
-      "25% | current RC-M1: Data model [working]"]),
+    "initiative Route cache on the new storage layer | current RC-M1: Data model " &
+      "[working] | pie success 25%"]),
   ("agent-harbor-initiatives", "milestone-done", @[
-    "initiative Route cache on the new storage layer | 2/4" & Dot &
-      "50% | current RC-M2: Core change [working]"]),
+    "initiative Route cache on the new storage layer | current RC-M2: Core change " &
+      "[working] | pie success 50%"]),
   # The progress panel over initiative-run: each milestone's deliverables
   # and tests move with its status (one of two deliverables done and the
   # test pending while in progress, failing while blocked, both done and
@@ -1628,23 +1683,33 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
   # its `+N` at migration-fails, and the initiative bar hides the failed
   # agent session recording behind the recordings' `+N` at recording-fails
   # (hand-written from the scenarios). In every host the chip must say
-  # failed: its status, its failure mark, its words in the error colour and
-  # its accessible name; the moment before, it says nothing of the sort.
+  # failed: its status, its failure sign (the session strip's chip: the
+  # error role's pie, with no wedge; the recordings' `+N`: the failure
+  # mark), its words in the error colour and its accessible name; the
+  # moment before, it says nothing of the sort.
   proc storyOf(surface: string): CodeTracerStory =
     for story in playbackStories():
       if story.surface == surface: return story
     doAssert false, "no playback story over " & surface
 
   proc chipsAt(story: CodeTracerStory; moment: string): seq[string] =
-    ## Each host's chip as `<host> <status> | <accessible name>`, and in
-    ## the terminal and GPUI its mark's colour and its words' colour.
+    ## Each host's chip as `<host> <status> | <accessible name>`, then its
+    ## pie (` | pie <role> <share>`, named by the chip's words) where it
+    ## draws one, and in the terminal and GPUI its mark's colour where it
+    ## draws one and its words' colour.
     let web = mountWeb(story, newTestClock(), moment, widthPx = 360)
     let chipClass = if story.surface == "agent-harbor-session-tabs": "ah-tab-overflow-count"
                     else: "ah-rec-more"
     for c in web.view.byClass(chipClass):
       let status = c.tokenAfter("ah-att-")
+      var pies = ""
+      for d in c.byClass("ah-pie"):
+        pies.add " | pie " & d.attributes["data-ah-pie-role"] &
+                 (if d.hasClass("ah-pie-unknown"): " unknown" else: " known") &
+                 (if d.attributes.getOrDefault("aria-label") == c.attributes.getOrDefault("title"):
+                    " (named)" else: "")
       result.add "web " & (if status.len > 0: status else: "none") & " | " &
-                 c.attributes.getOrDefault("title")
+                 c.attributes.getOrDefault("title") & pies
     web.dispose()
     let (count, severity) = if story.surface == "agent-harbor-session-tabs":
                               ("overflow", "overflow-severity")
@@ -1658,8 +1723,7 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
       for m in c.all("mark"): marks.add m.attr("mark")
       let ink = c.first("ink")
       result.add "GPUI " & c.attr(severity) & " | " & c.attr("tooltip") &
-                 " | mark " & marks.join(",") &
-                 (if marks.len > 0 and marks[0] == p.markOf(saFailed).colour: " (failed)" else: "") &
+                 c.drawnChipPies & markFacts(marks, p) &
                  (if not ink.isNil and ink.attr("ink") == p.textError:
                     " | words in the error colour" else: "")
     g.dispose()
@@ -1669,20 +1733,22 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
       for m in c.all("mark"): marks.add m.attr("mark")
       let ink = t.canvas.grid.styleAt(c.row, c.col + c.width - 2).fg
       result.add "terminal " & c.attr(severity) & " | " & c.attr("tooltip") &
-                 " | mark " & marks.join(",") &
-                 (if marks.len > 0 and marks[0] == p.markOf(saFailed).colour: " (failed)" else: "") &
+                 c.drawnChipPies & markFacts(marks, p) &
                  (if ink == p.textError: " | words in the error colour" else: "")
     t.dispose()
 
   test "a failed hidden tab or recording marks the chip failed, in every host":
     let p = ahPalette(dmDark)
-    let failedMark = " | mark " & p.markOf(saFailed).colour & " (failed)" &
-                     " | words in the error colour"
-    for (surface, before, at, title) in [
+    let words = " | words in the error colour"
+    # The session strip's chip draws the error role's pie with no wedge
+    # (`chipPie`), and no mark; the recordings' `+N` keeps its mark.
+    let failedMark = " | mark " & p.markOf(saFailed).colour & " (failed)" & words
+    let failedPie = " | pie error unknown (named)" & words
+    for (surface, before, at, title, sign, webSign) in [
         ("agent-harbor-session-tabs", "port-answered", "migration-fails",
-         "more tabs, 1 failed"),
+         "more tabs, 1 failed", failedPie, " | pie error unknown (named)"),
         ("agent-harbor-initiative-tabs", "trace-ready", "recording-fails",
-         "1 more recording, 1 failed to load")]:
+         "1 more recording, 1 failed to load", failedMark, "")]:
       let story = storyOf(surface)
       let then = chipsAt(story, before)
       let now = chipsAt(story, at)
@@ -1690,11 +1756,12 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
       checkpoint surface & " at " & at & ": " & now.join("; ")
       ck now.len == 3
       for line in then: ck "failed" notin line.split(" | ")[0]
-      ck now.len == 3 and now[0].startsWith("web failed | ") and title in now[0]
+      ck now.len == 3 and now[0].startsWith("web failed | ") and title in now[0] and
+        now[0].endsWith(webSign) and (webSign.len > 0 or " | pie " notin now[0])
       ck now.len == 3 and now[1].startsWith("GPUI failed | ") and title in now[1] and
-        now[1].endsWith(failedMark)
+        now[1].endsWith(sign) and now[1].count(" | pie ") + now[1].count(" | mark ") == 1
       ck now.len == 3 and now[2].startsWith("terminal failed | ") and title in now[2] and
-        now[2].endsWith(failedMark)
+        now[2].endsWith(sign) and now[2].count(" | pie ") + now[2].count(" | mark ") == 1
 
 suite "CTF-P1c: assertion count":
   test "every assertion ran":

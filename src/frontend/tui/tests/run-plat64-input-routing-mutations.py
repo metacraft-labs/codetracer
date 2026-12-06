@@ -61,6 +61,8 @@ POINTER = "src/frontend/viewmodel/keymap/pointer_rows.nim"
 OVERLAY = "src/frontend/viewmodel/keymap/overlay_rows.nim"
 CLIENT = "src/frontend/viewmodel/keymap/client_actions.nim"
 CLICKS = "src/frontend/headless_app/pane_clicks.nim"
+CMENU = "src/frontend/headless_app/context_menu_model.nim"
+  # The ContextAction -> operation table moved here from CLICKS.
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 MOUSE = "src/frontend/tui/app/input/mouse.nim"
 GMAIN = "src/frontend/gpui/main.nim"
@@ -92,9 +94,9 @@ GATERUN = "ci/test/input-routing-gate.sh"
   # The gate run on the tree itself (a suite as well as a subject): an arm
   # that puts a handler back in a view is graded by the gate's own count.
 
-SUBJECTS = [TABLE, ROUTER, KEYNAMES, POINTER, OVERLAY, CLIENT, CLICKS, RUNTIME,
-            MOUSE, GMAIN, GKEYS, FIELD, KEYROUTER, DESKHIT, DESKOPS, DESKMENUS,
-            EVVIEW,
+SUBJECTS = [TABLE, ROUTER, KEYNAMES, POINTER, OVERLAY, CLIENT, CLICKS, CMENU,
+            RUNTIME, MOUSE, GMAIN, GKEYS, FIELD, KEYROUTER, DESKHIT, DESKOPS,
+            DESKMENUS, EVVIEW,
             GATE]
 SUITES = [MAP, TABLES, CENSUS, UNIT, LAYERS, PTY, PLAN, SPEC, GATETEST, TOPBAR,
           VPSPEC, DESKSPEC, PRESSES, MONACOSPEC]
@@ -126,7 +128,7 @@ ARMS = [
     ("M1", [(CLIENT, '    ("video-player.cancel-picker", "videoPlayerCancelPicker"),', "")],
      [(MAP, None)],
      "§3.2: a ClientAction is mapped to nothing"),
-    ("M2", [(CLICKS, '    caConstraintCopyName: "constraints.copy-name",',
+    ("M2", [(CMENU, '    caConstraintCopyName: "constraints.copy-name",',
              '    caConstraintCopyName: "constraints.go-to-source",')],
      [(MAP, None)],
      "§3.2: two ContextActions run one operation"),
@@ -314,9 +316,11 @@ ARMS = [
 
 DECLARED_SURVIVORS = set()
 
-IN_BINARY = {TABLE, ROUTER, KEYNAMES, POINTER, OVERLAY, CLIENT, CLICKS, RUNTIME, MOUSE}
+IN_BINARY = {TABLE, ROUTER, KEYNAMES, POINTER, OVERLAY, CLIENT, CLICKS, CMENU,
+             RUNTIME, MOUSE}
   # Subjects compiled into `codetracer-tui`.
-IN_GPUI = {TABLE, ROUTER, KEYNAMES, POINTER, OVERLAY, CLIENT, CLICKS, GMAIN, GKEYS}
+IN_GPUI = {TABLE, ROUTER, KEYNAMES, POINTER, OVERLAY, CLIENT, CLICKS, CMENU,
+           GMAIN, GKEYS}
   # Subjects compiled into `codetracer-gpui`.
 IN_DESKTOP = {ROUTER, KEYNAMES, POINTER, OVERLAY, CLIENT, FIELD, KEYROUTER,
               DESKHIT, DESKOPS, DESKMENUS, EVVIEW}

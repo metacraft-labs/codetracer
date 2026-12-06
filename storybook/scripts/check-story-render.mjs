@@ -48,7 +48,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { probeCutTexts, renderAndJudge } from "./story-render-judge.mjs";
+import { probeCutTexts, probeHoveredPies, renderAndJudge } from "./story-render-judge.mjs";
 
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -472,10 +472,14 @@ async function renderStory(browser, baseUrl, story, theme, plant) {
         await route.fulfill({ response, body });
       }) : undefined,
       // The screenshot first: the cut-text probe narrows the page's tree
-      // nodes (`probeCutTexts`; its findings join the `cut-edge` verdict).
+      // nodes (`probeCutTexts`; its findings join the `cut-edge` verdict),
+      // and the hovered-pie probe moves the pointer over the session list's
+      // rows and the Initiatives panel's initiative rows (`probeHoveredPies`,
+      // the `pie-ink` verdict).
       afterInspect: async (p, observed) => {
         if (shotsDir) await p.screenshot({ path: join(shotsDir, `${story.id}-${theme}.png`) });
         if (observed.page) observed.page.cutTexts = [...(observed.page.cutTexts ?? []), ...await probeCutTexts(p)];
+        if (observed.page) observed.page.hoveredPies = await probeHoveredPies(p);
       },
     });
     return failures;

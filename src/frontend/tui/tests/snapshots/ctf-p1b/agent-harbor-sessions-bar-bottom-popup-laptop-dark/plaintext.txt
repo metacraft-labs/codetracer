@@ -53,4 +53,4 @@
                                                                                                                                                                                     
                                                                                                                                                                                     
                                                                                                                                                                                     
- Noir  UTF-8   ◑ Tag the 3.0…  CT   ◌ Retire the…  Web   ◑ Reset a se…  CLI   ○ Fix the rout…  CT   ◌ Document the…  Tg   ● Add a dark…  TUI    ○ Port the route c…  CLI ✕   ● +33
+ Noir  UTF-8   ◑ Tag the 3.0…  CT   ◌ Retire the…  Web   ◑ Reset a se…  CLI   ○ Fix the rout…  CT   ◌ Document the…  Tg   ● Add a dark…  TUI    ○ Port the route c…  CLI ✕   ◌ +33

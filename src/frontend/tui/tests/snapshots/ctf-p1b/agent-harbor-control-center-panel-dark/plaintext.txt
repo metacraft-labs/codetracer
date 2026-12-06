@@ -17,24 +17,24 @@
  Plan started on hub-a                      INITIATIVES  invented project noir-space-ship
  milestones/seeded-fields.milestones.org                           4 initiatives · 11 sessions
                                                              2 need input · 1 in no initiative
- RECENT LAUNCHES                            ▾ ● Shield model hardening               2/5 · 40%
+ RECENT LAUNCHES                            ▾ ◑ Shield model hardening
  Asteroid fields generated from seeds, e…       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 2  ● 1
  Agent Harbor · Plan started on hub-a…          CURRENT SH-M1: Clamp at zero
  Make the regeneration cap configurable…        noir-space-ship · manager sh-manager
- Manager of Shield model hardening · Sta…        ● Make calculate_damage safe fo…  needs input
-                                                 ● Cap shield regeneration at the in…  running
-                                                 ● Clamp the shield at zero after…   completed
-                                                 ● Add a test for an asteroid fiel…  completed
+ Manager of Shield model hardening · Sta…        ◌ Make calculate_damage safe fo…  needs input
+                                                 ◌ Cap shield regeneration at the in…  running
+                                                 ◌ Clamp the shield at zero after…   completed
+                                                 ◌ Add a test for an asteroid fiel…  completed
                                                   +1 more
-                                            ▾ ● Tests on the arm64 and macOS runne…  1/4 · 25%
+                                            ▾ ◔ Tests on the arm64 and macOS runners
                                                 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ● 1  ● 1  ● 1  ● 1
                                                 CURRENT RR-M1: Remote test runs
                                                 noir-space-ship · manager rr-manager
-                                                 ● Fix the negative-field test t…  needs input
-                                                 ● Run nargo test on the arm64 and m…  running
-                                                 ● Upload the test recordings from th…  failed
-                                            ▾ ● Asteroid fields as fixtures          2/4 · 50%
+                                                 ◌ Fix the negative-field test t…  needs input
+                                                 ◌ Run nargo test on the arm64 and m…  running
+                                                 ◌ Upload the test recordings from th…  failed
+                                            ▾ ◑ Asteroid fields as fixtures
                                                 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 1  ● 1
                                                 CURRENT AF-M2: Fixture loader
                                                 noir-space-ship
-                                                 ● Load the asteroid fields from fix…  running
+                                                 ◌ Load the asteroid fields from fix…  running

@@ -182,6 +182,14 @@ if shots.len == 0:
 createDir(outDir)
 let t = newSwayTarget(2560, 1440, floatingAppIds = @[AppId])
 t.start()
+# The pointer rests in the output's far corner, outside every window this
+# takes: a window opens centred on the output and is then moved to 0,0, and
+# none is larger than 1440x900, so the pointer is never over a story. A
+# window under the pointer would show the hover label of the element there
+# (`ah_hover_label`: a tooltip, 500 ms after the pointer rests) over the
+# story, which the web capture, taken with no pointer on the page, never
+# draws.
+t.pointerMove(t.width - 1, t.height - 1)
 var failed: seq[string]
 var captured = 0
 var dealt = 0

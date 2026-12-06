@@ -17,6 +17,14 @@
 ## and the stated thresholds, not the palette's constants, so a wrong formula
 ## or a moved constant in the palette cannot pass its own check.
 ##
+## The production shells' own grounds join them: the fills the GPUI window
+## and the terminal draw their session tabs on (the tab of CodeTracer's own
+## agent among them), read from the shells' own declarations (GPUI's
+## `chrome.WindowChrome`, the terminal's `roles.RoleSpecs`), and the panel
+## and hover fill the web's caption indicator sits on. The shells' grounds
+## are checked on the C lane only: GPUI and the terminal are native front
+## ends, and their declarations are not compiled for JavaScript.
+##
 ## No mocks: the palette, the stylesheet and the story data are the
 ## production ones; nothing is drawn (the wedge's pixels are counted from the
 ## pie's own geometry, `pieWedgeInsetPx`, by supersampling).
@@ -26,10 +34,17 @@ import isonim/testing/mock_dom
 import ../../views/agent_harbor_palette
 import ../../views/isonim_agent_harbor_pie_view
 from ../../views/agent_harbor_words import HiddenSummary, HiddenSeverity,
-  hiddenSummary, hiddenSessions, chipTitle, chipPie
+  hiddenSummary, hiddenSessions, chipTitle, chipPie, initiativeTooltip
+from nim_agents_isonim_viewmodels/agent_harbor/initiatives_vm import InitiativeRow
+from nim_agents_isonim_viewmodels/agent_harbor/progress_pie import progressPie,
+  ProgressUnit, ProgressUnknownWords
 from ../../store/types import AgentServiceLifecycle
 from headless_app/session_tabs import SessionTabAgent, agentStateText,
-  pieRoleOf, pieOf
+  pieRoleOf, pieOf, tabLabelOf, agentTooltipText
+
+when not defined(js):
+  from ../../../gpui/chrome import nil
+  from ../../../tui/app/theme/roles import nil
 
 const PieInksSheet = staticRead("../../../styles/components/agent_harbor_pie_inks.styl")
 const PieSheet = staticRead("../../../styles/components/agent_harbor_pie.styl")
@@ -102,6 +117,15 @@ suite "the pie's inks hold the floors":
     check p.pieInks(prError, pgPanel).wedge != p.iconError
     check ratio(p.pieInks(prError, pgPanel).wedge, p.iconWarning) >= 1.3
 
+  test "Light's warning keeps its own ink on the active tab, where it holds 3.3:1":
+    # Light's warning icon (orange/800) holds 3.3:1 on the active tab's
+    # tertiary surface (#d9d6d1), so no ground darkens it.
+    let p = ahPalette(dmLight)
+    check ratio(p.iconWarning, p.activeTab) >= 3.3
+    let inks = p.pieInks(prWarning, pgActiveTab)
+    check inks.wedge == p.iconWarning
+    check ratio(inks.wedge, p.activeTab) >= 3.3
+
   test "a warning under 3.3:1 on its ground is darkened to hold it":
     # Which grounds need it is the tokens' business: Light's active tab did
     # until 59049b9af lightened it (#c8c2b5 -> #d9d6d1) and
@@ -122,11 +146,136 @@ suite "the pie's inks hold the floors":
     check inks.wedge != p.iconWarning
     check ratio(inks.wedge, MidGrey) >= 3.3
 
+  test "the band ground: Dark's hover surface, Light's card":
+    # The Initiatives panel's banded rows (`agent_harbor.styl`,
+    # `.ah-initiative-row:nth-child(even)`): `by-mode(surface/primary/
+    # secondary-hover, surface/base/card)`, from the design tokens.
+    let d = ahPalette(dmDark)
+    let l = ahPalette(dmLight)
+    check d.pieGroundColour(pgBand) ==
+      DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][dmDark]
+    check d.pieGroundColour(pgBand) == "#333333"
+    check d.pieGroundColour(pgBand) == d.hover
+    check l.pieGroundColour(pgBand) ==
+      DesignTokenHex[dtColorsUiSurfaceBaseCard][dmLight]
+    check l.pieGroundColour(pgBand) == l.pieGroundColour(pgMenu)
+    # In Dark it is a ground no other has; in Light it is the menu's, so it
+    # takes the menu's inks.
+    for other in PieGround:
+      if other != pgBand:
+        check d.pieGroundColour(other) != d.pieGroundColour(pgBand)
+    for role in PieRole:
+      check l.pieInks(role, pgBand).wedge == l.pieInks(role, pgMenu).wedge
+    # The inks on it, both modes (the every-ground tests hold them to the
+    # floors; these lines say what they are).
+    for p in [d, l]:
+      let g = p.pieGroundColour(pgBand)
+      var line = ""
+      for role in PieRole:
+        let ink = p.pieInks(role, pgBand).wedge
+        line.add " " & $role & " " & ink & " " & formatFloat(ratio(ink, g), ffDecimal, 2) & ":1"
+      echo "    ", p.mode, " band ", g, ":", line
+    # The story shows it: a band of its own in Dark; in Light the card is
+    # the window's colour (#f7f6f4), so the band is the window's band, titled
+    # with every ground of that colour.
+    check bandShown(pgBand, dmDark)
+    check not bandShown(pgBand, dmLight)
+    check l.pieGroundColour(pgBand) == l.pieGroundColour(pgWindow)
+    check bandOf(pgBand, dmDark).grounds == @[pgBand]
+    check bandOf(pgBand, dmLight).grounds == @[pgWindow, pgMenu, pgBand]
+    check bandOf(pgBand, dmLight).bandTitle == "Window / Menu / Band"
+
   test "a mix is per sRGB channel, rounded":
     check mixInk("#000000", "#ffffff", 50) == "#808080"
     check mixInk("#102030", "#102030", 55) == "#102030"
     check mixInk("#ff0000", "#0000ff", 0) == "#ff0000"
     check mixInk("#ff0000", "#0000ff", 100) == "#0000ff"
+
+proc holdsTheFloors(p: AhPalette; ground, at: string): int =
+  ## Every contrast rule for the role inks on one ground (`#rrggbb`), measured
+  ## here: each ink 3.3:1 on it; any two inks CIEDE2000 20 apart; warning
+  ## and error 1.3:1 apart; ended a grey (chroma 12 or less) apart from idle
+  ## by lightness. Returns the number of inks checked.
+  let report = p.roleInkReport(ground)
+  checkpoint at & " " & ground & ": " & $report.inks
+  check report.shortOf.len == 0
+  check report.unmet.len == 0
+  for a in PieRole:
+    let ink = p.pieInks(a, ground)
+    check ink.ground == ground and ink.edge == ink.wedge
+    check ratio(ink.wedge, ground) >= 3.3
+    inc result
+    for b in PieRole:
+      if ord(b) > ord(a):
+        check deltaE2000(ink.wedge, p.pieInks(b, ground).wedge) >= 20.0
+  check ratio(report.inks[prWarning], report.inks[prError]) >= 1.3
+  check inkChroma(report.inks[prEnded]) <= 12.0
+  check abs(inkLab(report.inks[prIdle])[0] - inkLab(report.inks[prEnded])[0]) >
+    max(inkChroma(report.inks[prIdle]), inkChroma(report.inks[prEnded]))
+
+suite "the production shells' tab grounds hold the floors":
+  test "the web's caption indicator: the panel, and the hover fill":
+    var checked = 0
+    for mode in [dmDark, dmLight]:
+      let p = ahPalette(mode)
+      check CaptionPieGround == pgPanel
+      # The hover fill is the list hover surface (`LIST_HOVER_BG`).
+      check p.pieGroundColour(p.hoveredCaptionPieGround) ==
+        DesignTokenHex[dtColorsUiSurfacePrimarySecondaryHover][mode]
+      for ground in [CaptionPieGround, p.hoveredCaptionPieGround]:
+        checked += p.holdsTheFloors(p.pieGroundColour(ground), $mode & " caption " & $ground)
+        var line = ""
+        let g = p.pieGroundColour(ground)
+        for role in PieRole:
+          let ink = p.pieInks(role, ground).wedge
+          line.add " " & $role & " " & formatFloat(ratio(ink, g), ffDecimal, 2)
+        echo "    ", mode, " caption on ", g, ":", line
+    check checked == 2 * 2 * (ord(high(PieRole)) + 1)
+
+  test "the sheet gives a hovered caption's pie the hover fill's inks":
+    let d = ahPalette(dmDark)
+    let l = ahPalette(dmLight)
+    for role in PieRole:
+      let rule = "\n" & HoveredCaptionPieSelector & ".ah-pie-" & $role & "\n" &
+        "  --ah-pie-wedge: by-mode(" & d.pieInks(role, d.hoveredCaptionPieGround).wedge &
+        ", " & l.pieInks(role, l.hoveredCaptionPieGround).wedge & ")\n"
+      check rule in PieInksSheet
+    # On Light's hover fill the panel's resting inks fall under the floor
+    # for some role, so the hovered rule is needed, not decoration.
+    var under = 0
+    let hover = l.pieGroundColour(l.hoveredCaptionPieGround)
+    for role in PieRole:
+      if ratio(l.pieInks(role, CaptionPieGround).wedge, hover) < 3.3: inc under
+    echo "    Light: ", under, " resting panel inks under 3.3:1 on the hover fill ", hover
+
+  when not defined(js):
+    test "GPUI's session tabs: the strip's ground and the active tab's":
+      # The window's chrome is the Dark theme's (`WindowChrome`).
+      let p = ahPalette(dmDark)
+      let grounds = [chrome.chromeOf(chrome.crTabStripBackground),
+                     chrome.chromeOf(chrome.crTabActiveBackground)]
+      check grounds[0] != grounds[1]
+      var checked = 0
+      for g in grounds:
+        checked += p.holdsTheFloors(g, "GPUI tab")
+        var line = ""
+        for role in PieRole:
+          line.add " " & $role & " " & formatFloat(ratio(p.pieInks(role, g).wedge, g), ffDecimal, 2)
+        echo "    GPUI tab on ", g, ":", line
+      check checked == 2 * (ord(high(PieRole)) + 1)
+
+    test "the terminal's session tabs, in both modes":
+      var checked = 0
+      for mode in [dmDark, dmLight]:
+        let p = ahPalette(mode)
+        for role in [roles.srTabActive, roles.srSessionTab]:
+          let g = roles.tokenHex(roles.spec(role).bg, mode)
+          checked += p.holdsTheFloors(g, $mode & " terminal " & $role)
+          var line = ""
+          for r in PieRole:
+            line.add " " & $r & " " & formatFloat(ratio(p.pieInks(r, g).wedge, g), ffDecimal, 2)
+          echo "    ", mode, " terminal ", role, " on ", g, ":", line
+      check checked == 2 * 2 * (ord(high(PieRole)) + 1)
 
 suite "two roles are told apart on every ground":
   test "the CIEDE2000 formula reproduces Sharma's published test pairs":
@@ -180,12 +329,12 @@ suite "two roles are told apart on every ground":
         check abs(inkLab(inks[prIdle])[0] - inkLab(inks[prEnded])[0]) >
           max(inkChroma(inks[prIdle]), inkChroma(inks[prEnded]))
 
-  test "Light's idle and ended: idle gives way to ended where 3.3:1 leaves them no room":
+  test "Light's idle and ended: idle keeps its ink and ended moves, on every ground":
+    # Light's darkest ground is the tertiary surface (#d9d6d1): a grey that
+    # holds 3.3:1 there still stands 20 from idle, so no ground makes idle
+    # give way; ended moves to the lighter grey everywhere.
     let p = ahPalette(dmLight)
     check deltaE2000(p.iconDefault, p.endedMark) < 20.0
-    # On the design system's own grounds there is room for both since
-    # 59049b9af lightened Light's active tab and selected row
-    # (#c8c2b5 -> #d9d6d1): idle keeps its ink and ended moves.
     for ground in PieGround:
       let g = p.pieGroundColour(ground)
       let inks = p.roleInks(g)
@@ -193,6 +342,7 @@ suite "two roles are told apart on every ground":
       check p.roleInkReport(g).gaveWay.len == 0
       check inks[prIdle] == p.iconDefault
       check inks[prEnded] != p.endedMark
+      check inkLab(inks[prEnded])[0] > inkLab(inks[prIdle])[0]
     # The give-way branch, on the ground that needed it before: there idle
     # cannot keep its ink and stand 20 from ended, so idle gives way, and
     # the two that result are apart and both hold 3.3:1. (Which of the two
@@ -288,7 +438,22 @@ suite "the pie's shapes":
         if "ah-pie-title-dark" in cls: dark = c.children[0].text
         if "ah-pie-title-light" in cls: light = c.children[0].text
       titles.add (band.attributes["data-ah-pie-ground"], dark, light)
-    check titles.len == 5
+    check titles.len == 7
+    check ("active-tab", "Active tab / Selected row", "Active tab / Selected row") in titles
+    check ("selected-row", "Active tab / Selected row", "Active tab / Selected row") in titles
+    check ("window", "Window / Strip", "Window / Menu / Band") in titles
+    check ("menu", "Menu", "Window / Menu / Band") in titles
+    check ("band", "Band", "Window / Menu / Band") in titles
+    check ("strip", "Window / Strip", "Strip") in titles
+    # The selected row has the active tab's colour in both modes (#3c3c3c,
+    # #d9d6d1), so its band is never shown; Light's menu and band are the
+    # window's colour, so theirs is shown in Dark only.
+    check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n" in PieInksSheet
+    check ".ah-pie-band-selected-row\n  background: by-mode(#3c3c3c, #d9d6d1)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(none, none)\n" in PieInksSheet
+    check ".ah-pie-band-band\n  background: by-mode(#333333, #f7f6f4)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(block, none)\n" in PieInksSheet
+    # The strip is the window's colour in Dark and the canvas (#e4e2df) in
+    # Light, so its band is shown in Light only.
+    check ".ah-pie-band-strip\n  background: by-mode(#1b1b1b, #e4e2df)\n  color: by-mode(#b4b4b4, #5b5955)\n  display: by-mode(none, block)\n" in PieInksSheet
     # A mode's title for a ground names every ground that has the SAME
     # colour in that mode, in order: one band stands for all of them. Which
     # grounds coincide is the design system's to decide (in Dark the active
@@ -297,7 +462,7 @@ suite "the pie's shapes":
     # derived from the palette here rather than written down, and the
     # wording from the band names the story shows.
     const Word: array[PieGround, string] =
-      ["Window", "Panel", "Active tab", "Selected row", "Menu"]
+      ["Window", "Panel", "Active tab", "Selected row", "Menu", "Band", "Strip"]
     proc expectedTitle(mode: DesignMode; ground: PieGround): string =
       let p = ahPalette(mode)
       for g in PieGround:
@@ -409,18 +574,27 @@ suite "the wedge's spelling":
 suite "the story's data":
   test "each distinct ground once per theme, named by every ground it is":
     let dark = pieStoryBands("every-state", dmDark)
-    check dark.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgMenu]
+    check dark.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgMenu, pgBand]
+    # The strip is the window's colour in Dark (#1b1b1b), so the window's
+    # band stands for it.
+    check dark[0].grounds == @[pgWindow, pgStrip]
+    check dark[0].bandTitle == "Window / Strip"
     check dark[2].grounds == @[pgActiveTab, pgSelectedRow]
     check dark[2].bandTitle == "Active tab / Selected row"
+    check dark[4].bandTitle == "Band"
     # Light's grounds are the design system's to group: since 59049b9af
-    # the menu is the window's colour and the selected row the
-    # active tab's, so Light has three bands. The rule, in both modes: every
-    # ground is in exactly one band, a band's grounds share one colour, no
-    # two bands share a colour, and a ground's band is shown only under its
-    # first ground.
+    # the menu (and with it the band ground, the card) is the window's
+    # colour and the selected row the active tab's, so Light has three
+    # bands, and a fourth for the strip (the canvas the web's caption bar
+    # is, #e4e2df). The rule, in both modes: every ground is in exactly one
+    # band, a band's grounds share one colour, no two bands share a colour,
+    # and a ground's band is shown only under its first ground.
     let light = pieStoryBands("every-state", dmLight)
-    check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab]
-    check light[0].bandTitle == "Window / Menu"
+    check light.mapIt(it.ground) == @[pgWindow, pgPanel, pgActiveTab, pgStrip]
+    check light[3].bandTitle == "Strip"
+    check light[0].grounds == @[pgWindow, pgMenu, pgBand]
+    check light[0].bandTitle == "Window / Menu / Band"
+    check light[2].grounds == @[pgActiveTab, pgSelectedRow]
     check light[2].bandTitle == "Active tab / Selected row"
     for mode in [dmDark, dmLight]:
       let p = ahPalette(mode)
@@ -435,28 +609,37 @@ suite "the story's data":
           covered.add g
       check colours.deduplicate.len == colours.len
       check covered.sorted == toSeq(PieGround)
+    check not bandShown(pgSelectedRow, dmDark)
+    check not bandShown(pgSelectedRow, dmLight)
 
   test "the rows name the operator's words for each role":
     check pieStoryRows().mapIt(it.word) == @["needs input", "running/working", "queued",
                                             "failed/blocked", "idle", "ended/done"]
 
   test "every role at each share and unknown, on every ground":
-    # Every band of both modes; together they stand for every ground (the
-    # case above holds the grouping).
-    for band in pieStoryBands("every-state", dmDark) &
-                pieStoryBands("every-state", dmLight):
-      var roles: seq[PieRole]
-      for row in band.rows:
-        roles.add row.role
-        check row.pies.len == PieStoryColumns.len
-        for k, share in [0, 16, 50, 84, 100]:
-          check row.pies[k].known
-          check row.pies[k].percent == share
-          check row.pies[k].role == row.role
-        check not row.pies[^1].known
-        check row.pies[^1].label ==
-          attentionWord(PieStoryStates[roles.len - 1]) & ", progress unknown"
-      for role in PieRole: check role in roles
+    # Every ground is in a band in both modes: its own, or the band of an
+    # earlier ground of its colour (the selected row in both modes, Light's
+    # menu and band). The bands come in story order, not the grounds' own.
+    for mode in [dmDark, dmLight]:
+      let bands = pieStoryBands("every-state", mode)
+      var covered: seq[PieGround]
+      for band in bands: covered.add band.grounds
+      var every: seq[PieGround]
+      for ground in PieGround: every.add ground
+      check covered.sorted == every
+      for band in bands:
+        var roles: seq[PieRole]
+        for row in band.rows:
+          roles.add row.role
+          check row.pies.len == PieStoryColumns.len
+          for k, share in [0, 16, 50, 84, 100]:
+            check row.pies[k].known
+            check row.pies[k].percent == share
+            check row.pies[k].role == row.role
+          check not row.pies[^1].known
+          check row.pies[^1].label ==
+            attentionWord(PieStoryStates[roles.len - 1]) & ", progress unknown"
+        for role in PieRole: check role in roles
 
   test "the web's grid is the one GPUI and the terminal draw":
     # The stylesheet states the story's columns in rem (px / 16); a width
@@ -591,6 +774,15 @@ suite "the pie of CodeTracer's own agent tab":
     check pieOf(SessionTabAgent(present: true, lifecycle: aslRunning, completed: 5,
                                 total: 0)).get.label == "working, progress unknown"
 
+  test "the tab's words are its title; its milestones are the pie's and the tooltip's":
+    let a = SessionTabAgent(present: true, running: true, lifecycle: aslRunning,
+                            task: "Port the parser", completed: 13, total: 24)
+    check tabLabelOf("calc") == "calc"
+    check "13/24" notin tabLabelOf("calc")
+    check "%" notin tabLabelOf("calc")
+    check pieOf(a).get.label == "working, 13 of 24 milestones, 54%"
+    check agentTooltipText("calc", a).contains("13/24 milestones (54%)")
+
   test "counts out of range are kept inside the plan":
     let over = pieOf(SessionTabAgent(present: true, lifecycle: aslRunning,
                                      completed: 30, total: 24)).get
@@ -598,3 +790,23 @@ suite "the pie of CodeTracer's own agent tab":
     let under = pieOf(SessionTabAgent(present: true, lifecycle: aslRunning,
                                       completed: -2, total: 24)).get
     check under.done == 0 and under.fraction == 0.0 and under.known
+
+suite "the tooltip of an initiative's line":
+  # The line draws its pie and no `n/m · p%`, so its tooltip tells the
+  # milestones: in the source's own words (`progressLong`) where the source
+  # gave them, else in the pie's (`pie.label`). Every host reads it from
+  # `initiativeTooltip`, so this is the one place both cases are held.
+  let pie = progressPie(prSuccess, "working", 3, 19, puMilestones)
+
+  test "the source's words, when it gave them":
+    let row = InitiativeRow(title: "Release 3", pie: pie,
+                            progressLong: "3 of 19 milestones \xC2\xB7 16%")
+    check initiativeTooltip(row) == "Release 3 \xC2\xB7 3 of 19 milestones \xC2\xB7 16%"
+
+  test "the pie's words, when the source gave none":
+    let row = InitiativeRow(title: "Release 3", pie: pie, progressLong: "")
+    check pie.label == "working, 3 of 19 milestones, 16%"
+    check initiativeTooltip(row) == "Release 3 \xC2\xB7 working, 3 of 19 milestones, 16%"
+    let unknown = progressPie(prSuccess, "working", 0, 0, puMilestones)
+    check initiativeTooltip(InitiativeRow(title: "Release 3", pie: unknown)) ==
+      "Release 3 \xC2\xB7 working, " & ProgressUnknownWords

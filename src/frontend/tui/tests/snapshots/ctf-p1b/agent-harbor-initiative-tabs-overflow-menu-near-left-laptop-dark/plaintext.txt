@@ -1,8 +1,8 @@
  ◔ Telemetry upload retries   ◔ Route cache on the new stor…   ◑ Settings redesign   ◑ Release 3.0    +3   +        26  Agent Harbor sessions   ← 14 waiting  →   Auto-switch: off
                                                                                                                                                                                     
-                                                       ● CI runner migration                        4/10
-                                                       ● Audit the session token lifetimes
-                                                       ● Profile the importer on the large fixture
+                                                           ◑ CI runner migration
+                                                           ◑ Audit the session token lifetimes
+                                                           ◌ Profile the importer on the large fixture
                                                                                                                                                                                     
                                                                                                                                                                                     
                                                                                                                                                                                     

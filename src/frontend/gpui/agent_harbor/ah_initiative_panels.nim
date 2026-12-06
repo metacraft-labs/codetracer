@@ -5,10 +5,11 @@
 ##
 ## The web prototype is `viewmodel/views/isonim_agent_harbor_initiatives_view.nim`:
 ## a section header (`INITIATIVES`, the source, the summary), then one node
-## per initiative -- fold control, state mark, title, `n/m · p%`, the thin
-## milestone bar with its counts, the current milestone, repository and
-## manager, and its sessions (the first four, `+N more`) -- in alternating
-## bands, the selected one on the action surface. The progress panel: the
+## per initiative -- fold control, its progress pie (its milestones in the
+## pie's words and the row's tooltip), title, the thin milestone bar with its
+## counts, the current milestone, repository and manager, and its sessions
+## (the first four, `+N more`) -- in alternating bands, the selected one on
+## the selected-row ground. The progress panel: the
 ## headline, the labelled bar, the executive summary and the current
 ## milestone, then the milestones grouped by status. The words and their
 ## order are the viewmodels'; the few view texts are the ones the web view
@@ -21,10 +22,11 @@ import std/strutils
 import isonim/core/[signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/[initiatives_vm, initiative_progress_vm]
 from ../../viewmodel/views/agent_harbor_words import
-  statusCountsText, milestoneMetaParts, InitiativeSessionLinesShown,
+  statusCountsText, milestoneMetaParts, initiativeTooltip, InitiativeSessionLinesShown,
   InitiativesLoadingText, InitiativesEmptyText, ProgressEmptyText
 
 import ./ah_theme
+import ./ah_pie
 
 export initiatives_vm, initiative_progress_vm, ah_theme
 
@@ -229,17 +231,19 @@ proc drawCurrent*(r: GpuiRenderer; p: AhPalette; text: string; colour = ""): Gpu
 proc drawSessionLine*(r: GpuiRenderer; p: AhPalette; item: SessionItem;
                       ground: string; onAction = false): GpuiElement =
   ## A session under an initiative (the Initiatives panel and the hover
-  ## popup alike): mark, title, its status at the right. The title at the
-  ## session list's row-title size (`.ah-initiative-session`: 14px on a 16px
-  ## line, 1px above and below). `ground`: what the line is drawn on, which
-  ## its status word's ink is chosen for (`initiativeSessionWordColour`).
+  ## popup alike): its progress pie (`SessionItem.pie`, `PieLinePx` across),
+  ## title, its status at the right. The title at the session list's
+  ## row-title size (`.ah-initiative-session`: 14px on a 16px line, 1px above
+  ## and below). `ground`: the fill the line is drawn on, which the pie takes
+  ## its inks for and its status word's ink is chosen for
+  ## (`initiativeSessionWordColour`): the row's (`initiativeLinePieGround`)
+  ## or the popup's (`PopupPieGround`).
   result = r.box(pairs = [("gap", "8px"), ("items", "center"),
                           ("height", $SessionLinePx & "px"), ("flex-shrink", "0")])
   r.tag(result, "session", item.id)
   r.tag(result, "attention", $item.attention)
   r.tag(result, "tooltip", item.tooltip)
-  # The dot readable on the plain panel (`markOnPanel`).
-  r.appendChild(result, r.mark(p.markOnPanel(p.markOf(item.attention), ground)))
+  r.appendChild(result, r.drawPie(p, item.pie, ground, PieLinePx))
   let title = r.text(item.title, BodyPx, if onAction: p.onAction else: p.textBody,
                      pairs = [("flex-grow", "1"), ("line-height", $LinePx & "px")])
   r.tag(title, "title", item.title)
@@ -257,8 +261,14 @@ proc drawSessionLine*(r: GpuiRenderer; p: AhPalette; item: SessionItem;
 proc drawInitiativeRow(r: GpuiRenderer; p: AhPalette; vm: InitiativesVM;
                        row: InitiativeRow; index: int; widthPx: int;
                        headLinePx = HeadLinePx): GpuiElement =
-  ## One initiative. `headLinePx`: the line its head and its "no session"
-  ## tail inherit (the panel's 24px; 21px inside the control center).
+  ## One initiative: its line (fold control, progress pie, title), the
+  ## milestone bar, current milestone and meta, then its sessions.
+  ## `headLinePx`: the line its head and its "no session" tail inherit (the
+  ## panel's 24px; 21px inside the control center). The initiative's pie
+  ## (`InitiativeRow.pie`, `PieLinePx` across) and its session lines' take
+  ## the inks of the row's ground (`initiativeLinePieGround`); its
+  ## milestones are the pie's words and the row's tooltip
+  ## (`initiativeTooltip`), not on its line.
   let id = row.id
   let selected = row.selected
   # The selected initiative is drawn on the selected-row ground every list
@@ -276,9 +286,7 @@ proc drawInitiativeRow(r: GpuiRenderer; p: AhPalette; vm: InitiativesVM;
                                          ("cursor", cursorOf(hkControl)), ("flex-shrink", "0")])
   # The row's own ground, tagged for a reader of the tree: the selection's,
   # the band's on every other row, else the panel's.
-  let ground = if selected: p.activeRow
-               elif index mod 2 == 1: p.bandOf
-               else: p.panel
+  let ground = p.pieGroundColour(initiativeLinePieGround(selected, index))
   if selected:
     r.styles(result, [("background", ground), ("position", "relative")])
     r.appendChild(result, r.insetBar(p.actionRingInk, 3))
@@ -288,9 +296,10 @@ proc drawInitiativeRow(r: GpuiRenderer; p: AhPalette; vm: InitiativesVM;
   r.tag(result, "state", $row.state)
   r.tag(result, "selected", $selected)
   r.tag(result, "folded", $row.folded)
+  r.tag(result, "tooltip", initiativeTooltip(row))
   r.addEventListener(result, "click", proc() = vm.select(id))
-  # `.ah-initiative-head`: a 24px line -- the fold control (12px wide) and
-  # the counts in the label role, the title semibold on a 16px line.
+  # `.ah-initiative-head`: a 24px line -- the fold control (12px wide) in
+  # the label role, the pie, the title semibold on a 16px line.
   let head = r.box(pairs = [("gap", "8px"), ("items", "center"),
                             ("height", $headLinePx & "px")])
   let fold = r.text(if row.folded: "\xE2\x96\xB8" else: "\xE2\x96\xBE", CaptionPx, p.textLabel,
@@ -298,16 +307,13 @@ proc drawInitiativeRow(r: GpuiRenderer; p: AhPalette; vm: InitiativesVM;
   r.tag(fold, "fold", id)
   r.addEventListener(fold, "click", proc() = vm.toggleFolded(id))
   r.appendChild(head, fold)
-  r.appendChild(head, r.mark(p.markOnPanel(p.markOf(row.state), ground)))
+  let pie = r.drawPie(p, row.pie, ground, PieLinePx)
+  r.tag(pie, "initiative-pie", "true")
+  r.appendChild(head, pie)
   let title = r.text(row.title, BodyPx, fg, bold = true,
                      pairs = [("flex-grow", "1"), ("line-height", $LinePx & "px")])
   r.tag(title, "title", row.title)
   r.appendChild(head, title)
-  # `.ah-initiative-progress-text`: tabular figures.
-  let progress = r.text(row.progressText, CaptionPx, p.textLabel, shrink = false,
-                        tabular = true)
-  r.tag(progress, "progress", row.progressText)
-  r.appendChild(head, progress)
   # A wide panel (`@container ah-initiatives (min-width: 60rem)`): each
   # initiative one row across the width -- what it is and how far it got in
   # a column on the left (at most 36rem), its sessions on the right, 2rem

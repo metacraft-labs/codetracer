@@ -420,19 +420,13 @@ jobs:
             # isonim-gpui drifted twice on 2026-11-21 (sibling-provisioning-test
             # named it in runs 44864106832 and 44900586259).
             ${{ steps.isonim_pins.outputs.isonim_family }}
-            # THE REPROBUILD-PACKAGES CATALOG, pinned to the revision the
-            # locked reprobuild (flake.lock root input `reprobuild`,
-            # 37a109c4e1) is tested against: its own `repro.lock` pins
-            # `reprobuild-packages` at 7559a1c9, which is also this repo's
-            # flake input and repro.lock entry. `repro.nim`'s `uses:` names
-            # `shellcheck`, which reprobuild no longer bundles; the catalog
-            # defines it from eed38ec on. The bundle build points
-            # REPROBUILD_PACKAGES_ROOT here. TO REFRESH: when flake.lock moves
-            # `reprobuild`, copy the `reprobuild-packages` revision from that
-            # reprobuild revision's `repro.lock` (its `.github/sibling-repos`
-            # no longer names a revision), and keep this repo's flake input
-            # and repro.lock at the same catalog commit.
-            reprobuild-packages=7559a1c9648c45117381d6ab38829dfa6177d701
+            # THE REPROBUILD-PACKAGES CATALOG, at the revision this commit's
+            # repro.lock pins. `repro.nim`'s `uses:` names `shellcheck`, which
+            # reprobuild no longer bundles; the catalog defines it from eed38ec
+            # on. The bundle build points REPROBUILD_PACKAGES_ROOT here. That
+            # lock must pin the catalog the locked reprobuild's own repro.lock
+            # pins; ci/repro-lock-catalog-agreement.sh checks it.
+            reprobuild-packages
 
       - name: Remove sibling checkouts this job did not clone
         # Persistent runners keep earlier jobs' sibling clones beside the

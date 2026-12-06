@@ -1,7 +1,7 @@
- ◔ Telemetry upload…   1   ● +3    ● +4   +
+ ◔ Telemetry upload…   1   ● +3    ◌ +4   +
  9    ←  →   Auto: off
                                              
- ● Telemetry upload retries  needs input
+ ◔ Telemetry upload retries  needs input
  1 of 4 milestones · 25%
  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
  ● 1 completed  ● 1 in progress
@@ -16,10 +16,10 @@
  being written, and the retry budget
  waits on it.
                                              
- ● Cap the telemetry retry bud…  running
- ● Add jitter to the telemet…  completed
+ ○ Cap the telemetry retry bud…  running
+ ◌ Add jitter to the telemet…  completed
  ● Persist the telemetry queue…  running
- ● Retry telemetry uploads…  needs input
+ ◔ Retry telemetry uploads…  needs input
                                              
                                              
                                              

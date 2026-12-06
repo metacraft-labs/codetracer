@@ -539,44 +539,21 @@ AH_PIE_TAB = 0.625rem
 //
 // The strip IS CodeTracer's session tab strip (session_tabs.styl): the same
 // `.session-tab`, `.session-tab-close`, `.session-tab-overflow`, menu and
-// "+", which this file only extends -- a status mark before the title, the
+// "+", which this file only extends -- a progress pie before the title, the
 // front-end of origin after it, a highlight for the focused initiative's
 // tabs, and a layout that wraps onto several lines.
 
+// The size of the status dots that remain: a milestone's mark and its
+// legend's, the recording switcher's `+N` mark and the inbox's auto-switch
+// dot. A session's and an initiative's state are their progress pies.
 AH_MARK = 0.5rem
 
-// The status mark every sessions view shares: a small dot in the status
-// roles, the fleet panel's dot. Idle (a turn ended, nothing blocked) is a
-// hollow ring, so it reads apart from a session that has ended.
-.ah-tab-mark
-  display: inline-block
-  flex-shrink: 0
-  width: AH_MARK
-  height: AH_MARK
-  border-radius: 50%
-  // An ended session's mark (no other rule applies to it): grey, in Light
-  // a grey that keeps 3:1 on the active tab (#b5ae9f) and every panel.
-  background: by-mode(colors-ui-icon-primary-subtle, colors-ui-icon-primary-default-hover)
-
-.ah-att-needs-input .ah-tab-mark
-  background: colors-ui-icon-warning-primary
-
-.ah-att-running .ah-tab-mark
-  background: colors-ui-icon-success-primary
-
-.ah-att-queued .ah-tab-mark
-  background: colors-ui-icon-information-primary
-
-.ah-att-failed .ah-tab-mark
-  background: colors-ui-icon-error-primary
-
-.ah-att-idle .ah-tab-mark
-  background: transparent
-  box-shadow: inset 0 0 0 0.09375rem colors-ui-icon-primary-default
-
 // A tab's progress pie (the palette's `PieTabPx`): its state and share; an
-// initiative's `n/m` is in the tab's tooltip.
-.ah-tab-pie
+// initiative's `n/m` is in the tab's tooltip. A `+N` chip's pie and a
+// dropdown item's (`.ah-menu-pie`) have the same size.
+.ah-tab-pie,
+.ah-chip-pie,
+.ah-menu-pie
   display: flex
   flex-shrink: 0
   width: AH_PIE_TAB
@@ -609,7 +586,7 @@ AH_MARK = 0.5rem
     gap: 0.375rem
 
   // An inactive tab is quieted by its text colour, not by opacity: the
-  // plain strip's 0.7 opacity would also dim the status mark, and the mark
+  // plain strip's 0.7 opacity would also dim the progress pie, and the pie
   // must keep its status colour (what needs the reader).
   .session-tab.ah-tab:not(.active)
     opacity: 1
@@ -869,17 +846,19 @@ AH_MARK = 0.5rem
 .ah-session-group-focus .ah-session-group-title
   color: colors-ui-text-primary-body
 
-// A session row: the fleet row's shape, smaller.
+// A session row: the fleet row's shape, smaller. Its first column is the
+// session's progress pie (`.ah-line-pie`), centred on the title's first
+// line (a 20px line), as the fleet row's.
 .ah-session-row
   display: grid
-  grid-template-columns: AH_MARK minmax(0, 1fr) auto
+  grid-template-columns: AH_PIE_LINE minmax(0, 1fr) auto
   column-gap: 0.5rem
   align-items: start
   padding: 0.3125rem PANEL_INSET
   user-select: none
 
-  .ah-tab-mark
-    margin-top: 0.375rem
+  .ah-line-pie
+    margin-top: 0.25rem
 
   &:hover
     background: colors-ui-surface-primary-secondary-hover
@@ -979,7 +958,7 @@ AH_MARK = 0.5rem
 .ah-session-list-overlay
   flex: 1 1 auto
 
-// Collapsed: a rail of marks, as wide as a control.
+// Collapsed: a rail of progress pies, as wide as a control.
 .ah-session-list-collapsed
   width: 2.5rem
   border-right: 0.0625rem solid colors-ui-border-secondary
@@ -996,7 +975,7 @@ AH_MARK = 0.5rem
   justify-content: center
   padding: 0.5rem 0
 
-  .ah-tab-mark
+  .ah-line-pie
     margin-top: 0
 
 // Docked: when the panel is wide (docked along the bottom of a laptop
@@ -1009,7 +988,7 @@ AH_MARK = 0.5rem
 // row's meta and the eye lost the row.
 @container ah-session-list (min-width: 48rem)
   .ah-session-list-docked .ah-session-row
-    grid-template-columns: AH_MARK minmax(0, 32rem) minmax(0, 1fr) 4rem
+    grid-template-columns: AH_PIE_LINE minmax(0, 32rem) minmax(0, 1fr) 4rem
     grid-template-areas: "mark title meta age" ". detail . ."
     max-width: 64rem
 
@@ -1027,7 +1006,7 @@ AH_MARK = 0.5rem
     order: 1
     margin-left: 0.5rem
 
-  .ah-session-list-docked .ah-session-row > .ah-tab-mark
+  .ah-session-list-docked .ah-session-row > .ah-line-pie
     grid-area: mark
 
   .ah-session-list-docked .ah-session-row-main
@@ -1073,6 +1052,8 @@ AH_MARK = 0.5rem
   &:nth-child(even)
     background: by-mode(colors-ui-surface-primary-secondary-hover, colors-ui-surface-base-card)
 
+  // Its pies take this fill's inks under the pointer (the generated pie
+  // inks sheet, `HoveredInitiativeRowPieSelectors`).
   &:hover
     background: colors-ui-surface-primary-secondary-hover
 
@@ -1080,6 +1061,8 @@ AH_MARK = 0.5rem
     outline: 0.0625rem solid colors-ui-border-focus
     outline-offset: -0.0625rem
 
+// An initiative's line: its fold control, its progress pie (`.ah-line-pie`)
+// and its title; its milestones are the pie's words and the row's tooltip.
 .ah-initiative-head
   display: flex
   align-items: center
@@ -1095,13 +1078,6 @@ AH_MARK = 0.5rem
   color: colors-ui-text-primary-body
   white-space: nowrap
   overflow: hidden
-
-.ah-initiative-progress-text
-  flex-shrink: 0
-  font-size: ah-rem(type-ui-size-caption-md)
-  font-variant-numeric: tabular-nums
-  color: colors-ui-text-primary-label
-  white-space: nowrap
 
 // A thin progress bar: the share of milestones completed.
 .ah-initiative-bar
@@ -1164,15 +1140,25 @@ AH_MARK = 0.5rem
   gap: 0.0625rem
   margin-top: 0.125rem
 
-// A session line reads at the row-title size of the session list.
+// A session line reads at the row-title size of the session list. Its first
+// column is the session's progress pie (`.ah-line-pie`).
 .ah-initiative-session
   display: grid
-  grid-template-columns: AH_MARK minmax(0, 1fr) auto
+  grid-template-columns: AH_PIE_LINE minmax(0, 1fr) auto
   column-gap: 0.5rem
   align-items: center
   padding: 0.0625rem 0
   font-size: ah-rem(type-ui-size-body-md)
   line-height: ah-rem(type-ui-lineheight-body-sm)
+
+// A line's progress pie (the palette's `PieLinePx`): a session line's, under
+// an initiative or in its popup, and the popup header's; a session list
+// row's (the collapsed rail's too) and an initiative node's of that list.
+.ah-line-pie
+  display: flex
+  flex-shrink: 0
+  width: AH_PIE_LINE
+  height: AH_PIE_LINE
 
 .ah-initiative-session-title
   min-width: 0
@@ -1205,10 +1191,11 @@ AH_MARK = 0.5rem
 .ah-cc-waiting-state.ah-att-failed
   color: by-mode(colors-ui-text-error-primary, colors-error-800)
 
-// On `surface/primary/secondary-hover` (#c8c2b5: a hovered or selected
-// initiative, a hovered waiting row) amber and green/800 fall under 4.5:1:
-// `needs input` takes amber/900 there and `running` is taken a quarter
-// toward the body text, as the palette takes them; red/800 holds, so
+// On `surface/primary/secondary-hover` (a hovered or selected initiative,
+// a hovered waiting row) `needs input` takes amber/900 and `running` is
+// taken a quarter toward the body text, as the palette took them when that
+// surface was #c8c2b5, where amber and green/800 fell under 4.5:1; on
+// today's #d9d6d1 they hold (4.89 and 4.92:1). red/800 holds on both, so
 // `failed` keeps the rule above.
 .ah-initiative-row:hover .ah-att-needs-input .ah-initiative-session-status,
 .ah-initiative-row-selected .ah-att-needs-input .ah-initiative-session-status,
@@ -1393,44 +1380,8 @@ AH_MARK = 0.5rem
 // Initiatives as tabs (isonim_agent_harbor_initiative_tabs_view.nim)
 // ===========================================================================
 
-// An initiative's state mark, in the status roles: warning when a session
-// of it needs input, green while it works, red when a milestone is blocked
-// and nothing works, a hollow ring when its sessions are idle, grey ended.
-.ah-ist-needs-input > .ah-tab-mark,
-.ah-ist-needs-input > .ah-popup-head > .ah-tab-mark,
-.ah-ist-needs-input > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
-  background: colors-ui-icon-warning-primary
-
-.ah-ist-working > .ah-tab-mark,
-.ah-ist-working > .ah-popup-head > .ah-tab-mark,
-.ah-ist-working > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
-  background: colors-ui-icon-success-primary
-
-.ah-ist-blocked > .ah-tab-mark,
-.ah-ist-blocked > .ah-popup-head > .ah-tab-mark,
-.ah-ist-blocked > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
-  background: colors-ui-icon-error-primary
-
-.ah-ist-idle > .ah-tab-mark,
-.ah-ist-idle > .ah-popup-head > .ah-tab-mark,
-.ah-ist-idle > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
-  background: transparent
-  box-shadow: inset 0 0 0 0.09375rem colors-ui-icon-primary-default
-
-.ah-ist-ended > .ah-tab-mark,
-.ah-ist-ended > .ah-popup-head > .ah-tab-mark,
-.ah-ist-ended > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark
-  background: by-mode(colors-ui-icon-primary-subtle, colors-ui-icon-primary-default-hover)
-
-// `n/m` milestones: tabular figures, quieter than the name.
-.ah-tab-progress
-  flex-shrink: 0
-  font-size: ah-rem(type-ui-size-caption-md)
-  font-variant-numeric: tabular-nums
-  color: colors-ui-text-primary-caption
-
-// Sized to their content (no gap between a short name and its n/m), up
-// to 15rem; the active one also holds its recording buttons.
+// Sized to their content, up to 15rem; the active one also holds its
+// recording buttons.
 .ah-initiative-tab-bar
   .session-tab.ah-initiative-tab
     position: relative
@@ -1626,10 +1577,6 @@ AH_MARK = 0.5rem
 .ah-initiative-tab-bar.ah-elsewhere-open-bar
   overflow: visible
 
-// The active tab's figures, readable on Light's raised fill.
-.session-tab.active .ah-tab-progress
-  color: by-mode(colors-ui-text-primary-caption, colors-ui-text-primary-label)
-
 // The progress popup under an initiative's tab: the dropdown surface.
 .ah-initiative-popup
   position: absolute
@@ -1686,10 +1633,11 @@ AH_MARK = 0.5rem
   padding-top: 0.375rem
   border-top: 0.0625rem solid colors-ui-border-secondary
 
-// The initiatives tree in the session list: a fold control per node.
+// The initiatives tree in the session list: a fold control per node, and
+// the initiative's progress pie beside it.
 .ah-session-group-header
 
-  .ah-tab-mark
+  .ah-line-pie
     align-self: center
 
 .ah-session-group-fold
@@ -1735,21 +1683,20 @@ AH_MARK = 0.5rem
   font-weight: 400
   color: colors-ui-text-primary-caption
 
-// The +N chip shows, with a warning mark, that a hidden tab needs input.
-.ah-tab-strip .ah-tab-overflow-count.ah-att-needs-input
+// A tab strip's +N chip shows, with its pie (`.ah-chip-pie`, the role of
+// the most severe tab it hides), that a hidden tab needs input or failed;
+// a failure also gives its count the error colour (below). The pie stands
+// in the place of the chip's chevron (`.session-tab-overflow::before`), as
+// the status mark did before it: a chip draws one glyph before its count.
+.ah-tab-strip .ah-tab-overflow-count.ah-att-needs-input,
+.ah-tab-strip .ah-tab-overflow-count.ah-att-failed
   gap: 0.25rem
 
   &::before
-    content: ""
-    width: AH_MARK
-    height: AH_MARK
-    border-radius: 50%
-    background: colors-ui-icon-warning-primary
+    display: none
 
-// A `+N` chip takes the most severe status of what it hides: a failure
-// gives it the error colour and a failure mark (the session strip's, the
-// initiative bar's and the recording switcher's chips alike).
-.ah-tab-strip .ah-tab-overflow-count.ah-att-failed,
+// The recording switcher's `+N` takes the most severe status of what it
+// hides: a failure gives it the error colour and a failure mark.
 .ah-rec-more.ah-att-failed,
 .ah-rec-more.ah-att-needs-input
   gap: 0.25rem
@@ -2127,8 +2074,8 @@ AH_MARK = 0.5rem
   line-height: 1
   align-self: center
 
-// On a compact bar the active tab holds its mark,
-// a short name, `n/m`, the active recording and `+N` within its width; the
+// On a compact bar the active tab holds its pie,
+// a short name, the active recording and `+N` within its width; the
 // recording chips take the bar's control height.
 .ah-initiative-tab-bar.ah-bar-compact
   .session-tab.ah-initiative-tab .session-tab-label
@@ -2180,7 +2127,6 @@ AH_MARK = 0.5rem
   .ah-initiative-session-title
     color: colors-ui-text-primary-body
 
-  .ah-initiative-progress-text,
   .ah-initiative-label,
   .ah-initiative-current-text,
   .ah-initiative-meta-text,
@@ -2325,7 +2271,7 @@ AH_MARK = 0.5rem
 .ah-initiative-tab-bar .session-tab.ah-initiative-tab:not(.active)
   max-width: 16rem
 
-// Initiative tabs are as wide as their name and `n/m` (up to 16rem), so a
+// Initiative tabs are as wide as their pie and name (up to 16rem), so a
 // short name leaves no dead space while a long one is cut; when the bar is
 // full the inactive tabs give way first (to 8rem), then the active one.
 .ah-initiative-tab-bar .session-tab.ah-initiative-tab:not(.active)
@@ -2504,10 +2450,11 @@ AH_MARK = 0.5rem
 
 // The menu's rows are a table: the title, then the initiative, the state
 // and the front-end of origin in columns of their own, so every row's
-// initiative and state start at one x.
+// initiative and state start at one x. The first column is the session's
+// pie (`.ah-menu-pie`).
 .ah-initiative-tab-bar .ah-elsewhere-menu .ah-tab-overflow-item
   display: grid
-  grid-template-columns: AH_MARK minmax(0, 1fr) minmax(0, 9rem) 5.5rem 1.75rem
+  grid-template-columns: AH_PIE_TAB minmax(0, 1fr) minmax(0, 9rem) 5.5rem 1.75rem
   column-gap: 0.625rem
   align-items: center
 
@@ -2520,14 +2467,14 @@ AH_MARK = 0.5rem
 // On a stacked (narrow) bar each row takes two lines: the title and its
 // origin, then the initiative and the state under the title.
 .ah-initiative-tab-bar.ah-bar-stacked .ah-elsewhere-menu .ah-tab-overflow-item
-  grid-template-columns: AH_MARK minmax(0, 1fr) auto
+  grid-template-columns: AH_PIE_TAB minmax(0, 1fr) auto
   row-gap: 0.125rem
   height: auto
   min-height: 2.75rem
   padding-top: 0.25rem
   padding-bottom: 0.25rem
 
-  .ah-tab-mark
+  .ah-menu-pie
     grid-row: 1
     grid-column: 1
 
@@ -2586,7 +2533,7 @@ AH_MARK = 0.5rem
 // header and node headers ending there with the rows.
 @container ah-session-list (min-width: 48rem)
   .ah-session-list-docked .ah-session-row
-    grid-template-columns: AH_MARK minmax(16rem, 1fr) minmax(0, 1fr) 4rem
+    grid-template-columns: AH_PIE_LINE minmax(16rem, 1fr) minmax(0, 1fr) 4rem
     max-width: none
 
   .ah-session-list-docked .ah-session-group-header,
@@ -2681,8 +2628,9 @@ AH_MARK = 0.5rem
     display: inline
 
 // The Initiatives panel's status marks on the plain panel ground -- an odd
-// row that is neither selected nor hovered: its state dot, its sessions'
-// dots, its milestone legend's marks and its bar's segments. Each takes the
+// row that is neither selected nor hovered: its milestone legend's marks
+// and its bar's segments (the initiative and its sessions' lines draw their
+// pies, in the inks of the row's ground). Each takes the
 // palette's `markOnPanel` for its role (`--ah-mark-panel-*`, written into
 // agent_harbor_pie_inks.styl from the palette), as GPUI and the terminal
 // draw them: in Light the success and warning icon inks (2.55 and 2.76:1 on
@@ -2692,25 +2640,18 @@ AH_MARK = 0.5rem
 // selected or hovered row keep the rules above. Planned is not a role: its
 // rule above holds on every ground.
 .agent-harbor-initiatives .ah-initiative-row:nth-child(odd):not(.ah-initiative-row-selected):not(:hover)
-  &.ah-ist-needs-input > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
-  .ah-att-needs-input .ah-tab-mark,
   .ah-ms-partial .ah-ms-mark,
   .ah-ms-seg.ah-ms-partial
     background: var(--ah-mark-panel-warning)
 
-  &.ah-ist-working > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
-  .ah-att-running .ah-tab-mark,
   .ah-ms-completed .ah-ms-mark,
   .ah-ms-seg.ah-ms-completed
     background: var(--ah-mark-panel-success)
 
-  .ah-att-queued .ah-tab-mark,
   .ah-ms-in-progress .ah-ms-mark,
   .ah-ms-seg.ah-ms-in-progress
     background: var(--ah-mark-panel-info)
 
-  &.ah-ist-blocked > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark,
-  .ah-att-failed .ah-tab-mark,
   .ah-ms-blocked .ah-ms-mark,
   .ah-ms-seg.ah-ms-blocked
     background: var(--ah-mark-panel-error)

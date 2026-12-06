@@ -1,6 +1,6 @@
  ◔ Telemetry upl…   1   2…   3✕   4?    ◔ Route cache on the ne…   ◑ Settings rede…   ◑ CI runner migra…   +1   +     9  Agent Harbor sessions   ← 4 waiting  →   Auto-switch: off
                                                                                                                                                                                     
- ● Telemetry upload retries         needs input
+ ◔ Telemetry upload retries         needs input
  1 of 4 milestones · 25%
  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
  ● 1 completed  ● 1 in progress  ● 2 planned
@@ -13,10 +13,10 @@
  data model is being written, and the retry
  budget waits on it.
                                                                                                                                                                                     
- ● Cap the telemetry retry budget per…  running
- ● Add jitter to the telemetry retr…  completed
+ ○ Cap the telemetry retry budget per…  running
+ ◌ Add jitter to the telemetry retr…  completed
  ● Persist the telemetry queue across…  running
- ● Retry telemetry uploads with e…  needs input
+ ◔ Retry telemetry uploads with e…  needs input
                                                                                                                                                                                     
                                                                                                                                                                                     
                                                                                                                                                                                     

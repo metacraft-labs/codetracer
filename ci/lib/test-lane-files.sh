@@ -1794,6 +1794,9 @@ test_lane_files() {
 		# clients to one ACP session each (`index/served_client` contexts).
 		# `acp_git_visible_changes_test.nim` holds the same module's git change
 		# detection to the files whose content changed, with no index write.
+		# `caption_pie_test.nim` holds the web caption indicator's progress pie
+		# (`ui/caption_bar_progress.captionPieOf`) to its role and words for
+		# every agent state; JS-only because the caption is a web-only module.
 		# `component_ids_across_sessions_test.nim` (#835) imports `utils.nim`,
 		# whose `generateId` reads every tab's `componentMapping` through the same
 		# JS-only `Data`; it holds editor and diff ids unique across the window.
@@ -1801,6 +1804,7 @@ test_lane_files() {
 			src/frontend/tests/acp_git_visible_changes_test.nim \
 			src/frontend/tests/acp_notification_test.nim \
 			src/frontend/tests/acp_sessions_per_client_test.nim \
+			src/frontend/tests/caption_pie_test.nim \
 			src/frontend/tests/component_ids_across_sessions_test.nim \
 			src/frontend/tests/component_registry_binding_test.nim \
 			src/frontend/tests/dap_refusal_surfaces_test.nim \

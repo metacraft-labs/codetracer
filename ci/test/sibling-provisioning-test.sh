@@ -286,7 +286,11 @@ echo "siblings: entries pin a reproducible revision"
 # `codetracer-native-test-programs=dev` names ci/toolchain.pin's
 # PRIVATE_SIBLING_CODETRACER_NATIVE_TEST_PROGRAMS instead (1e: a private
 # sibling with a home is not cloned at a branch).
-readonly BRANCH_TIP_CEILING=9
+#
+# 9 -> 0 (2026-12-04): the last two, `nim-everywhere=dev` and
+# `codetracer-ruby-recorder=dev`, are bare. Both are repro.lock members, and
+# 1c' now refuses any explicit ref for one. Nothing outstanding remains.
+readonly BRANCH_TIP_CEILING=0
 
 # Classify one sibling entry's ref text. Factored out of the scanner so it can
 # be exercised directly by the self-test below: a detector that silently stops
@@ -672,8 +676,8 @@ else
 		"every \`deps\` entry must be reached from the root's \`depends\`, and every" \
 		"name an edge reaches must have its own entry; anything else is a lock" \
 		"'repro lock refresh' did not write" \
-		"reached but no entry:   $(comm -23 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
-		"entry but not reached:  $(comm -13 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
+		"reached but no entry:   $(LC_ALL=C comm -23 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
+		"entry but not reached:  $(LC_ALL=C comm -13 <(sorted_dep_set "$closure") <(sorted_dep_set "$lock_develop_set") | paste -sd, -)" \
 		"root depends: ${lock_root_depends:-<none>}"
 fi
 
@@ -783,6 +787,99 @@ else
 		"not in repro.lock: ${unlocked_bare[*]-}"
 fi
 
+# 1c'. A sibling repro.lock pins is named BARE: the lock is its only revision.
+#
+# `clone-siblings` resolves a bare entry (or `name=`) from the triggering
+# commit's own committed repro.lock. An explicit `name=<ref>` for a sibling
+# that lock pins is a second copy of the pin, kept by hand, and every such copy
+# has drifted: on 2026-12-04 the jobs that build ct-io-mon cloned io-mon at
+# 764dfafa and nim-shm-gset at 803a4faa while repro.lock pinned 3171885a and
+# fbb5cf93, and the trace-format pair, runquota, reprobuild and seven others
+# trailed the lock the same way. So for a lock member the only accepted
+# spellings are the bare name, `name=`, and a dispatch knob whose fallback is
+# empty (`name=${{ inputs.x || '' }}`), which is the lock on every push. A
+# literal SHA, a branch, or a non-empty expression fallback is a failure.
+#
+# Both `siblings:` and `extra-siblings:` blocks are read (the latter feeds the
+# same input of setup-db-backend-siblings). A planted override in a fixture
+# must be reported and a planted lock-taking entry must not, so a scanner that
+# stops matching reddens instead of passing over nothing.
+lock_member_overrides() { # $1 = comma-separated lock members, $2... = files -> `file:line: entry`
+	local members="$1"
+	shift
+	awk -v members=",$members," '
+		FNR == 1 { inb = 0; label = FILENAME; sub(/^.*\/\.github\//, "", label) }
+		/^[[:space:]]*(siblings|extra-siblings):[[:space:]]*\|/ {
+			match($0, /^[[:space:]]*/); key = RLENGTH; inb = 1; next
+		}
+		inb {
+			if ($0 ~ /^[[:space:]]*$/) { inb = 0; next }
+			match($0, /^[[:space:]]*/); if (RLENGTH <= key) { inb = 0; next }
+			line = $0; sub(/^[[:space:]]+/, "", line)
+			if (line ~ /^#/) next
+			# Strip a trailing comment the way clone-siblings does; an
+			# expression keeps its `}}` because `#` never appears inside one.
+			sub(/[[:space:]]+#.*$/, "", line); sub(/[[:space:]]+$/, "", line)
+			eq = index(line, "="); if (eq == 0) next
+			name = substr(line, 1, eq - 1); ref = substr(line, eq + 1)
+			sub(/^.*\//, "", name); sub(/!$/, "", name)
+			if (index(members, "," name ",") == 0) next
+			if (ref == "") next
+			if (index(ref, "${{") > 0) {
+				# Only an empty quoted fallback takes the lock on a push.
+				if (ref ~ /\|\|[[:space:]]*'"''"'[[:space:]]*\}\}[[:space:]]*$/) next
+			}
+			print label ":" FNR ": " line
+		}' "$@"
+}
+
+lock_override_fixture="$(mktemp -d)"
+cat >"$lock_override_fixture/planted.yml" <<'FIXTURE'
+jobs:
+  j:
+    steps:
+      - uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          siblings: |
+            # a comment naming io-mon=0000000000000000000000000000000000000000
+            io-mon=0123456789abcdef0123456789abcdef01234567
+            nim-shm-gset=dev
+            runquota=${{ inputs.runquota_ref || 'dev' }}
+            nim-shm-queue
+            reprobuild=
+            nim-stackable-hooks=${{ inputs.hooks_ref || '' }}
+            codetracer-native-recorder=0123456789abcdef0123456789abcdef01234567
+          extra-siblings: |
+            codetracer-trace-format=0123456789abcdef0123456789abcdef01234567
+FIXTURE
+lock_override_ctl="$(lock_member_overrides "io-mon,nim-shm-gset,runquota,nim-shm-queue,reprobuild,nim-stackable-hooks,codetracer-trace-format" \
+	"$lock_override_fixture/planted.yml" | sed 's/^[^:]*:\([0-9]*\): \([^=]*\)=.*/\1 \2/' | paste -sd' ' -)"
+rm -rf "$lock_override_fixture"
+readonly LOCK_OVERRIDE_EXPECTED='8 io-mon 9 nim-shm-gset 10 runquota 16 codetracer-trace-format'
+
+lock_overrides=()
+while IFS= read -r hit; do
+	[ -n "$hit" ] && lock_overrides+=("$hit")
+done < <(lock_member_overrides "$lock_develop_set" "${SIBLING_SOURCE_FILES[@]}")
+if [ "$lock_override_ctl" != "$LOCK_OVERRIDE_EXPECTED" ]; then
+	fail "no workflow names an explicit revision for a sibling repro.lock pins" \
+		"the scanner is broken: on a fixture it must report exactly" \
+		"  $LOCK_OVERRIDE_EXPECTED" \
+		"(line, name) and it reported" \
+		"  ${lock_override_ctl:-<nothing>}"
+elif [ -z "$lock_develop_set" ]; then
+	fail "no workflow names an explicit revision for a sibling repro.lock pins" \
+		"repro.lock's develop set is empty, so this would check nothing"
+elif [ "${#lock_overrides[@]}" -eq 0 ]; then
+	ok "no workflow names an explicit revision for a sibling repro.lock pins (planted overrides caught)"
+else
+	fail "no workflow names an explicit revision for a sibling repro.lock pins" \
+		"clone-siblings takes the revision from this commit's repro.lock for a bare" \
+		"name; an explicit one is a hand-kept copy that drifts. Drop the '=<ref>'" \
+		"(a dispatch knob may keep the form \${{ inputs.x || '' }}):" \
+		"${lock_overrides[@]}"
+fi
+
 # 2. ... and provision-repro-lock-siblings clones all of it: every member that
 # is a solved package, computed here without the selector.
 expected_build_inputs=()
@@ -866,8 +963,8 @@ else
 	fail "the test lock declares the test siblings" \
 		"ci/test/siblings/repro.lock is what provision-repro-lock-siblings clones" \
 		"every test-siblings name from" \
-		"missing from the test lock: $(comm -23 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)" \
-		"not declared here:          $(comm -13 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)"
+		"missing from the test lock: $(LC_ALL=C comm -23 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)" \
+		"not declared here:          $(LC_ALL=C comm -13 <(sorted_dep_set "$TEST_LOCK_DECLARED_DEPS") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)"
 fi
 
 test_lock_defects=()
@@ -928,6 +1025,197 @@ if [ "${#test_sibling_defects[@]}" -eq 0 ]; then
 	ok "every test-siblings name is one the test lock pins"
 else
 	fail "every test-siblings name is one the test lock pins" "${test_sibling_defects[@]}"
+fi
+
+# A sibling ONLY THE TEST LOCK pins is named bare where it can be, and at the
+# test lock's pin where it cannot.
+#
+# The explicit-revision check above (1c') quantifies over repro.lock's members,
+# so a sibling only the test lock pins (codetracer-flame-demo, the scenario
+# runner and its backends, the blockchain recorders) could carry a hand-kept
+# revision in a `siblings:` block and nothing noticed when it drifted from the
+# test lock. Two places differ in what a bare name means:
+#
+#   * `test-siblings:` of provision-repro-lock-siblings: the action runs
+#     `repro develop --only=<names>` in ci/test/siblings, so a bare name takes
+#     the test lock's pin, and that input carries names only. A job that runs
+#     the action therefore names a test-lock-only sibling there, not as
+#     `name=<rev>` in a `siblings:` block. That is the same clone placement
+#     (both put it at ../<name>, beside the codetracer checkout) with no copy of
+#     the pin to keep.
+#   * `siblings:` / `extra-siblings:` (clone-siblings): a bare name resolves
+#     against repro.lock only, which does not pin these, so the entry has to
+#     carry `=<rev>` (a bare one is refused further down). In a job without the
+#     action that is the only spelling, and the revision must then be exactly
+#     the test lock's 40-hex pin: a branch, an expression or a different commit
+#     is a second answer to "which revision?".
+#
+# TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT lists the siblings a job that runs the
+# action still clones through `siblings:`, each with the reason `test-siblings`
+# cannot provision it identically. They are held to the pin all the same. An
+# entry that no such job names any more is itself a failure, so the list
+# cannot go stale.
+declare -A TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT=(
+	# Its recordings' rr traces are Git LFS objects. provision-repro-lock-siblings
+	# clones through git-auth's private GIT_CONFIG_GLOBAL with
+	# GIT_CONFIG_NOSYSTEM=1, which carries no `filter.lfs` configuration, so
+	# `repro develop` would leave LFS pointer files where clone-siblings'
+	# clone (under the runner's own git configuration) checks out the content.
+	["codetracer-example-recordings"]="its rr traces are Git LFS objects, which test-siblings' clone does not smudge"
+)
+
+# test_lock_only_overrides <comma-separated names> <files...>
+#   -> `label<TAB>line<TAB>name<TAB>ref<TAB>provisioned` for every `name=<ref>`
+#      entry of a `siblings:` / `extra-siblings:` block whose name is one of
+#      <names>. `provisioned` is 1 when the entry's job (the whole file, for a
+#      composite action) runs provision-repro-lock-siblings, from this repo's
+#      .github/actions or from a copy a reusable workflow stages at another
+#      local path (launcher-recorder-e2e.yml, php-recorder-downstream.yml use
+#      the codetracer revision's own copy). A trailing `=` is
+#      skipped: clone-siblings resolves it like a bare name, which the
+#      bare-entry check below reports.
+test_lock_only_overrides() {
+	local members="$1"
+	shift
+	local f
+	for f in "$@"; do
+		awk -v members=",$members," '
+			function jobkey() { return injobs ? job : "" }
+			FNR == 1 {
+				pass++; inb = 0; injobs = 0; job = ""
+				label = FILENAME; sub(/^.*\/\.github\//, "", label)
+			}
+			/^jobs:[[:space:]]*$/ { injobs = 1; job = ""; next }
+			injobs && /^[^[:space:]#]/ { injobs = 0; job = "" }
+			injobs && /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ {
+				job = $0; sub(/^  /, "", job); sub(/:.*/, "", job); inb = 0; next
+			}
+			pass == 1 {
+				if ($0 ~ /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*\.\/([^[:space:]]*\/)?provision-repro-lock-siblings[[:space:]]*$/)
+					provisioned[jobkey()] = 1
+				next
+			}
+			/^[[:space:]]*(siblings|extra-siblings):[[:space:]]*\|/ {
+				match($0, /^[[:space:]]*/); key = RLENGTH; inb = 1; next
+			}
+			inb {
+				if ($0 ~ /^[[:space:]]*$/) { inb = 0; next }
+				match($0, /^[[:space:]]*/); if (RLENGTH <= key) { inb = 0; next }
+				line = $0; sub(/^[[:space:]]+/, "", line)
+				if (line ~ /^#/) next
+				sub(/[[:space:]]+#.*$/, "", line); sub(/[[:space:]]+$/, "", line)
+				eq = index(line, "="); if (eq == 0) next
+				name = substr(line, 1, eq - 1); ref = substr(line, eq + 1)
+				sub(/^.*\//, "", name); sub(/!$/, "", name)
+				if (index(members, "," name ",") == 0 || ref == "") next
+				printf "%s\t%d\t%s\t%s\t%d\n", label, FNR, name, ref, (jobkey() in provisioned) ? 1 : 0
+			}' "$f" "$f"
+	done
+}
+
+# test_lock_only_override_defects <test lock> <names> <exceptions> <files...>
+#   -> one line per defect. <exceptions> is the comma-separated
+#      TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT key set.
+test_lock_only_override_defects() {
+	local lock="$1" members="$2" exceptions="$3"
+	shift 3
+	local label line name ref provisioned pin used=","
+	while IFS=$'\t' read -r label line name ref provisioned; do
+		[ -n "$name" ] || continue
+		pin="$(lock_rev "$lock" "$name")"
+		if [ "$provisioned" = 1 ]; then
+			if [[ ",$exceptions," == *",$name,"* ]]; then
+				used="$used$name,"
+			else
+				printf '%s:%s: %s=%s: this job runs provision-repro-lock-siblings; name it in its test-siblings, which take the test lock'"'"'s pin\n' "$label" "$line" "$name" "$ref"
+				continue
+			fi
+		fi
+		if ! [[ $ref =~ ^[0-9a-f]{40}$ ]] || [ "$ref" != "$pin" ]; then
+			printf '%s:%s: %s=%s is not the test lock'"'"'s pin %s\n' "$label" "$line" "$name" "$ref" "${pin:-<none>}"
+		fi
+	done < <(test_lock_only_overrides "$members" "$@")
+	local -a _exc
+	IFS=',' read -r -a _exc <<<"$exceptions"
+	for name in "${_exc[@]}"; do
+		[ -n "$name" ] || continue
+		[[ $used == *",$name,"* ]] ||
+			printf "'%s' is in TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT but no job that runs provision-repro-lock-siblings clones it by commit; remove it\n" "$name"
+	done
+}
+
+# Negative control: a fixture lock and workflow, one job that runs the action
+# and one that does not. Every planted defect must be reported, and the
+# accepted spellings must not be.
+tlo_fixture="$(mktemp -d)"
+cat >"$tlo_fixture/repro.lock" <<'FIXTURE'
+  { name = "flame", coord_kind = "vcs", url = "https://github.com/x/flame", revision = "1111111111111111111111111111111111111111", integrity = "" },
+  { name = "recs", coord_kind = "vcs", url = "https://github.com/x/recs", revision = "2222222222222222222222222222222222222222", integrity = "" },
+  { name = "runner", coord_kind = "vcs", url = "https://github.com/x/runner", revision = "3333333333333333333333333333333333333333", integrity = "" },
+FIXTURE
+cat >"$tlo_fixture/planted.yml" <<'FIXTURE'
+jobs:
+  lane:
+    steps:
+      - uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          siblings: |
+            # flame=1111111111111111111111111111111111111111 in a comment
+            flame=1111111111111111111111111111111111111111
+            recs=2222222222222222222222222222222222222222
+            io-mon=0123456789abcdef0123456789abcdef01234567
+      - uses: ./.github/actions/provision-repro-lock-siblings
+        with:
+          test-siblings: runner
+  other:
+    steps:
+      - uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          siblings: |
+            flame=1111111111111111111111111111111111111111
+            recs=dev
+            runner=${{ inputs.runner_ref || '' }}
+            runner=
+          extra-siblings: |
+            runner=4444444444444444444444444444444444444444
+  staged:
+    steps:
+      - uses: ./.staged-actions/provision-repro-lock-siblings
+      - uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          siblings: |
+            flame=1111111111111111111111111111111111111111
+FIXTURE
+tlo_ctl="$(test_lock_only_override_defects "$tlo_fixture/repro.lock" "flame,recs,runner" "recs,gone" \
+	"$tlo_fixture/planted.yml" | sed -n 's/^[^:]*:\([0-9]*\): \([^=]*\)=.*/\1 \2/p; s/^'"'"'\([^'"'"']*\)'"'"' is in .*/stale \1/p' | paste -sd' ' -)"
+rm -rf "$tlo_fixture"
+readonly TLO_EXPECTED='8 flame 20 recs 21 runner 24 runner 31 flame stale gone'
+
+test_only_set="$(LC_ALL=C comm -13 <(sorted_dep_set "$lock_develop_set") <(sorted_dep_set "$test_lock_deps") | paste -sd, -)"
+tlo_exceptions="$(
+	IFS=','
+	echo "${!TEST_LOCK_SIBLINGS_CLONED_BY_COMMIT[*]}"
+)"
+tlo_defects=()
+while IFS= read -r hit; do
+	[ -n "$hit" ] && tlo_defects+=("$hit")
+done < <(test_lock_only_override_defects "$TEST_LOCK" "$test_only_set" "$tlo_exceptions" "${SIBLING_SOURCE_FILES[@]}")
+if [ "$tlo_ctl" != "$TLO_EXPECTED" ]; then
+	fail "no workflow names a sibling only the test lock pins at a revision of its own" \
+		"the scanner is broken: on a fixture it must report exactly" \
+		"  $TLO_EXPECTED" \
+		"(line, name) and it reported" \
+		"  ${tlo_ctl:-<nothing>}"
+elif [ -z "$test_only_set" ]; then
+	fail "no workflow names a sibling only the test lock pins at a revision of its own" \
+		"no sibling is pinned by the test lock alone, so this would check nothing"
+elif [ "${#tlo_defects[@]}" -eq 0 ]; then
+	ok "no workflow names a sibling only the test lock pins at a revision of its own (planted overrides caught)"
+else
+	fail "no workflow names a sibling only the test lock pins at a revision of its own" \
+		"a job that runs provision-repro-lock-siblings names these in its test-siblings;" \
+		"elsewhere the '=<rev>' must be ci/test/siblings/repro.lock's 40-hex pin:" \
+		"${tlo_defects[@]}"
 fi
 
 # EVERY REPO A WORKFLOW CLONES IS DECLARED BY A LOCK. A sibling that no lock
@@ -1624,12 +1912,14 @@ fi
 # dev 05f2247b46 stopped at "renderer: did not build" (`firstElementChild`
 # missing from isonim 45673bba), and three days later four of the nine had
 # moved again with nothing here noticing.
-# `reprobuild-packages` stays out: deploy-web-codetracer.yml pins a catalog
-# revision its flake input does not track yet, deliberately and documented.
-# nim-stackable-hooks stays out until its two flake.lock nodes agree (see the
-# ceiling note above); its entries are `=dev` anyway.
+#
+# Since 2026-12-04 the set is only the PRIVATE flake inputs. Every other one is
+# a repro.lock member, so 1c' requires its entries to be bare (clone-siblings
+# then takes the lock's revision, which 1d' holds equal to flake.lock's), and a
+# SHA copy of one can no longer exist to drift. deploy-web-codetracer.yml's
+# isonim family is generated from flake.lock at run time, not copied.
 # ---------------------------------------------------------------------------
-readonly FLAKE_PINNED_SIBLINGS='codetracer-trace-format codetracer-trace-format-nim codetracer-native-recorder codetracer-native-backend codetracer-visual-replay io-mon isonim isonim-tui isonim-gpui nim-everywhere nim-termctl nim-pty nim-acp nim-agent-harbor nim-agents reprobuild'
+readonly FLAKE_PINNED_SIBLINGS='codetracer-native-recorder codetracer-native-backend codetracer-visual-replay codetracer-js-recorder'
 
 # jq, not python3: jq is on every runner this suite is meant to run on -- the
 # stock ubuntu-latest of `ci-contract-suites` and the self-hosted NixOS and
@@ -1656,6 +1946,91 @@ flake_rev() { # $1 = root input name -> its locked.rev, or '' when absent
 		| $lock.nodes[node_of($ref)].locked.rev // empty
 	' "$REPO_ROOT/flake.lock" 2>/dev/null
 }
+
+# A `clone-repo` step is a copy of the pin too. scenario-lanes.yml clones
+# codetracer-js-recorder with its own `clone-repo` step rather than a
+# `siblings:` entry, and it named `ref: dev` while flake.lock and repro.lock
+# locked an `/agents` commit, so the lane recorded with a recorder the lock
+# never named. Every `clone-repo` of a `metacraft-labs/<repo>` that is a
+# flake-pinned sibling is therefore read as well.
+clone_repo_refs() { # $@ = files -> `<file>:<line>:<repo>=<ref>` per clone-repo step
+	local f label
+	for f in "$@"; do
+		[ -f "$f" ] || continue
+		case "$f" in
+		"$ACTIONS_DIR"/*) label="${f#"$ACTIONS_DIR"/}" ;;
+		*) label="${f##*/}" ;;
+		esac
+		awk -v F="$label" '
+			function flush() {
+				if (inclone && repo != "") print F ":" at ":" repo "=" (ref == "" ? "<none>" : ref)
+				inclone = 0; repo = ""; ref = ""
+			}
+			/^[ \t]*- / { flush() }
+			/uses:[ \t]*[^ \t]*\/clone-repo@/ { inclone = 1; at = NR }
+			inclone && /^[ \t]+repo:[ \t]*metacraft-labs\// {
+				repo = $2; sub(/^metacraft-labs\//, "", repo); gsub(/["\047]/, "", repo)
+			}
+			inclone && /^[ \t]+ref:[ \t]*/ { ref = $2; gsub(/["\047]/, "", ref) }
+			END { flush() }
+		' "$f"
+	done
+}
+
+# A commit ref joins the SHA entries, so the flake.lock agreement below
+# covers it. A literal branch ref is counted against a ceiling that only goes
+# down, the way the `siblings:` branch-tip entries are (1c): the
+# scenario-lanes clone was converted when its recorder pin moved, and the
+# codetracer.yml clones still name `dev`. An expression ref (`${{ ... }}`) is
+# the caller's input and is out of scope here.
+# Last lowered 2026-12-05 (to 6): scenario-lanes.yml's codetracer-js-recorder
+# clone names the commit flake.lock locks, and the flake-pinned set is the
+# private siblings plus codetracer-js-recorder.
+readonly CLONE_REPO_BRANCH_CEILING=6
+clone_repo_branch_refs=()
+clone_repo_flake_checked=0
+while IFS= read -r rec; do
+	[ -n "$rec" ] || continue
+	entry="${rec#*:*:}"
+	name="${entry%%=*}"
+	ref="${entry#*=}"
+	case " $FLAKE_PINNED_SIBLINGS " in *" $name "*) ;; *) continue ;; esac
+	clone_repo_flake_checked=$((clone_repo_flake_checked + 1))
+	if [ "${#ref}" -eq 40 ] && [ -z "${ref//[0-9a-f]/}" ]; then
+		sha_entries+=("$rec")
+	elif [ "${ref#\$\{\{}" = "$ref" ]; then
+		clone_repo_branch_refs+=("$rec")
+	fi
+done < <(clone_repo_refs "${SIBLING_SOURCE_FILES[@]}")
+
+# The parser's own control: a planted step must come back as exactly one
+# record with its repo and ref, or the loop above quantifies over nothing.
+clone_ctl="$(mktemp)"
+cat >"$clone_ctl" <<'YAML'
+      - name: Clone a sibling
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-js-recorder
+          ref: dev
+          path: ../codetracer-js-recorder
+      - name: Next step
+        run: true
+YAML
+clone_ctl_out="$(clone_repo_refs "$clone_ctl")"
+rm -f "$clone_ctl"
+if [ "$clone_ctl_out" != "${clone_ctl##*/}:2:codetracer-js-recorder=dev" ]; then
+	fail "clone-repo steps are parsed into <repo>=<ref> records" \
+		"a planted clone-repo step parsed as '${clone_ctl_out:-<nothing>}'"
+elif [ "$clone_repo_flake_checked" -eq 0 ]; then
+	fail "the flake-pinned siblings cloned by clone-repo are found" \
+		"found 0 clone-repo steps of a flake-pinned sibling; scenario-lanes.yml clones" \
+		"codetracer-js-recorder that way, so the scan matched nothing it should have"
+elif [ "${#clone_repo_branch_refs[@]}" -le "$CLONE_REPO_BRANCH_CEILING" ]; then
+	ok "clone-repo steps of a flake-pinned sibling: ${#clone_repo_branch_refs[@]} name a branch (ceiling $CLONE_REPO_BRANCH_CEILING); the commit refs join the flake.lock check (planted step parsed)"
+else
+	fail "clone-repo steps of a flake-pinned sibling name a branch at most $CLONE_REPO_BRANCH_CEILING times" \
+		"name the commit flake.lock locks instead of a branch:" "${clone_repo_branch_refs[@]}"
+fi
 
 flake_pin_mismatches=()
 flake_pin_checked=0
@@ -3658,7 +4033,14 @@ echo
 # pin (1d').
 # 56 -> 57 (2026-12-03): every sibling a scenario-lanes scenario records a
 # program from is one the lanes clone (circom-recording-smoke).
-readonly EXPECTED_ASSERTIONS=57
+# 57 -> 58 (2026-12-04): no workflow names an explicit revision for a sibling
+# repro.lock pins (1c').
+# 58 -> 59 (2026-12-04): no workflow names a sibling only the test lock pins at
+# a revision of its own.
+# 59 -> 60 (2026-12-05): clone-repo steps of a flake-pinned sibling are read too;
+# a commit ref joins the flake.lock check and branch refs stay under a ceiling
+# that only goes down (1d).
+readonly EXPECTED_ASSERTIONS=60
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

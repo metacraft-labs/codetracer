@@ -81,10 +81,291 @@ const initiativesCheck = (assert) => hostCheck(".agent-harbor-initiatives", asse
 const progressCheck = (assert) => hostCheck(".agent-harbor-progress", assert);
 const initiativeTabsCheck = (assert) => hostCheck(".ah-initiative-tab-bar", assert);
 
+// What a strip's `+N` chip draws: its count, and, when a tab it hides failed
+// or waits, one pie of that tab's role with no wedge (the unknown shape: a
+// chip has no progress), named by the chip's own words; no pie when nothing
+// hidden waits or failed; and never the old status mark (a `::before` dot;
+// the chip's `::before` is the overflow control's chevron).
+const CHIP_ROLES = { "ah-att-failed": "error", "ah-att-needs-input": "warning" };
+// The pie's grounds (the palette's `PieGround`), each probed for its colour
+// through the generated sheet's band rule (`.ah-pie-band-<ground>`), and the
+// 3.3:1 ink floor (the palette's `PieInkFloor`).
+const PIE_GROUNDS = ["window", "panel", "active-tab", "selected-row", "menu", "band", "strip"];
+const PIE_INK_FLOOR = 3.3;
+const pieRgb = (css) => (css.match(/[\d.]+/g) ?? []).map(Number);
+const pieOpaque = (css) => { const c = pieRgb(css); return c.length >= 3 && (c.length < 4 || c[3] > 0); };
+// `#rrggbb` of a computed colour: `rgb()`/`rgba()`, or a custom property's
+// `#rgb`/`#rrggbb` as the sheet wrote it.
+const pieHex = (css) => css.startsWith("#")
+  ? (css.length === 4 ? "#" + [...css.slice(1)].map((d) => d + d).join("") : css).toLowerCase()
+  : "#" + pieRgb(css).slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+function pieLuminance(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+// WCAG 2.2 contrast ratio (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio).
+function pieContrast(a, b) {
+  const [x, y] = [pieLuminance(a), pieLuminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+const pieApart = (a, b) => Math.max(...[1, 3, 5].map((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16))));
+// The opaque fill the browser paints under `el`: its own background, else
+// the nearest ancestor's, each read settled (its transition held off, as
+// `settledColor` does), so a theme switch's fade is not read as a fill.
+function pieFillUnder(el) {
+  for (let n = el; n; n = n.parentElement) {
+    const before = n.style.transition;
+    n.style.transition = "none";
+    try {
+      const c = getComputedStyle(n).backgroundColor;
+      if (pieOpaque(c)) return pieHex(c);
+    } finally {
+      n.style.transition = before;
+    }
+  }
+  return pieHex(getComputedStyle(document.body).backgroundColor);
+}
+// A probe element's computed value, under `document.body`, removed after.
+function pieProbe(className, read) {
+  const p = document.createElement("span");
+  p.className = className;
+  document.body.appendChild(p);
+  try { return read(getComputedStyle(p)); } finally { p.remove(); }
+}
+// The ink the browser paints a pie in: its unknown shape's dot, else its
+// ring (the inset box-shadow, whose computed value starts with the colour).
+function pieInkOf(pie) {
+  const dot = pie.querySelector(".ah-pie-dot");
+  if (dot) return getComputedStyle(dot).backgroundColor;
+  return (getComputedStyle(pie).boxShadow.match(/rgba?\([^)]*\)/) ?? [""])[0];
+}
+// A pie against the fill actually painted under `site` (a chip, a menu
+// item): that fill is one of the pie's grounds, the pie's full ink is that
+// ground's ink for the role (`pieInks`, as the generated sheet states it),
+// and it holds the 3.3:1 ink floor against the fill. Each failure says the
+// measured ratio.
+async function pieInkOnFill(site, pie, role, what) {
+  // Read once the theme's sheet has applied: the ink is a custom property
+  // of that sheet, and transparent until it has loaded.
+  await waitUntil(() => pieOpaque(pieInkOf(pie)), `${what}'s ink`);
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const fill = pieFillUnder(site);
+  const ink = pieHex(pieInkOf(pie));
+  const ratio = pieContrast(ink, fill);
+  const said = `${what}'s ${role} pie ${ink} on its fill ${fill}: ${ratio.toFixed(2)}:1`;
+  if (ratio < PIE_INK_FLOOR) throw new Error(`${said}, under the ${PIE_INK_FLOOR}:1 floor`);
+  const grounds = PIE_GROUNDS.filter((g) => {
+    const c = pieProbe(`ah-pie-band ah-pie-band-${g}`, (st) => st.backgroundColor);
+    return pieOpaque(c) && pieApart(pieHex(c), fill) <= 1;
+  });
+  if (grounds.length === 0) throw new Error(`${said}; ${fill} is none of the pie's grounds`);
+  const inks = grounds.map((g) =>
+    pieHex(pieProbe(`ah-pie ah-pie-on-${g} ah-pie-${role}`, (st) => st.getPropertyValue("--ah-pie-wedge").trim())));
+  if (!inks.some((i) => pieApart(i, ink) <= 1)) {
+    throw new Error(`${said}; not the ${role} ink of ${grounds.join("/")} (${inks.join(", ")})`);
+  }
+}
+// Every `+N` chip under `el`: its count, one pie of the most severe hidden
+// tab's role where it hides one that failed or waits, none otherwise, and
+// no `::before` mark. `least` is the story's floor: the chips it must draw,
+// and how many of them carry a pie, so a story whose chip or pie went away
+// does not pass by checking nothing.
+async function chipsDrawn(el, least = { chips: 0, pies: 0 }) {
+  let chips = 0;
+  let pied = 0;
+  for (const chip of el.querySelectorAll(".ah-tab-overflow-count")) {
+    chips += 1;
+    expect(chip.textContent).toMatch(/^\+\d+$/);
+    // The chip is CodeTracer's own overflow control (`.session-tab-overflow`,
+    // session_tabs.styl), whose `::before` is its chevron, painted in the
+    // chip's own colour. The old status mark was a round `::before` dot in a
+    // status ink. So a `::before` the chip draws is that chevron, never a dot.
+    const mark = getComputedStyle(chip, "::before");
+    if (mark.content !== "none") {
+      expect(mark.maskImage).toContain("build_chevron_down");
+      expect(mark.borderRadius).not.toBe("50%");
+      expect(mark.backgroundColor).toBe(getComputedStyle(chip).color);
+    }
+    const role = Object.entries(CHIP_ROLES).find(([c]) => chip.classList.contains(c))?.[1];
+    const pies = chip.querySelectorAll(":scope > .ah-chip-pie > .ah-pie");
+    if (!role) {
+      expect(chip.querySelectorAll(".ah-pie").length).toBe(0);
+      continue;
+    }
+    expect(pies.length).toBe(1);
+    pied += 1;
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].classList.contains("ah-pie-unknown")).toBe(true);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toBe(chip.getAttribute("title"));
+    await pieInkOnFill(chip, pies[0], role, "the +N chip");
+  }
+  expect(chips).toBeGreaterThanOrEqual(least.chips);
+  expect(pied).toBeGreaterThanOrEqual(least.pies);
+}
+
+// A dropdown item's state, by its class: a session's attention
+// (`ah-att-*`) or an initiative's state (`ah-ist-*`), and the pie role each
+// takes (the palette's `PieRole`).
+const ITEM_ROLES = {
+  "ah-att-needs-input": "warning", "ah-att-running": "success", "ah-att-queued": "info",
+  "ah-att-failed": "error", "ah-att-idle": "idle", "ah-att-ended": "ended",
+  "ah-ist-needs-input": "warning", "ah-ist-working": "success", "ah-ist-blocked": "error",
+  "ah-ist-idle": "idle", "ah-ist-ended": "ended",
+};
+// Every item of the open dropdown `menu` (a selector under `el`): one pie in
+// its pie holder, of its state's role, named by its words; no old mark
+// (`.ah-tab-mark`, `.ah-tab-progress`); no `n/m` or `%` among its words; and
+// its ink that of the fill painted under the item (the menu's, or the
+// active item's). `least` is the items the story's menu must draw.
+async function menuPiesDrawn(el, menu, least = 1) {
+  const items = el.querySelectorAll(`${menu} .ah-tab-overflow-item`);
+  expect(items.length).toBeGreaterThanOrEqual(least);
+  for (const item of items) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => item.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(item.querySelector(".ah-tab-mark, .ah-tab-progress")).toBeNull();
+    expect(item.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = item.querySelectorAll(":scope > .ah-menu-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(item.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(item, pies[0], role, "a menu item");
+  }
+}
+
+// Every session line under `el` (`.ah-initiative-session`: under an
+// initiative of the Initiatives panel, or in an initiative's popup): one pie
+// in its pie holder, of its session's role, named by its words; its status
+// word still drawn; no old mark; and its ink that of the fill painted under
+// the line (its row's: the panel, the band of every other row or the
+// selected row; or the popup's). `least` is the lines the story must draw.
+async function linePiesDrawn(el, least = 1) {
+  const lines = el.querySelectorAll(".ah-initiative-session");
+  expect(lines.length).toBeGreaterThanOrEqual(least);
+  for (const line of lines) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => line.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(line.querySelector(".ah-tab-mark")).toBeNull();
+    expect(line.querySelector(".ah-initiative-session-status")?.textContent).toMatch(/\S/);
+    const pies = line.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(line.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(line, pies[0], role, "a session line");
+  }
+}
+
+// Every initiative of the Initiatives panel under `el`: its line
+// (`.ah-initiative-head`) draws one pie in its pie holder after its fold
+// control, of its state's role, named by its words (its milestones); no old
+// mark and no `n/m · p%` on the line; the row's tooltip its name, then its
+// milestones (the source's own words for them, `3 of 19 milestones · 16%`,
+// where it gave them, else the pie's words: `initiativeTooltip`); and its
+// ink that of the fill painted under the row (the panel, the band of every
+// other row, or the selected row). `least` is the rows the story must draw;
+// `el` may be one row.
+async function initiativeLinePiesDrawn(el, least = 1) {
+  const rows = el.matches(".ah-initiative-row") ? [el] : [...el.querySelectorAll(".ah-initiative-row")];
+  expect(rows.length).toBeGreaterThanOrEqual(least);
+  for (const row of rows) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => row.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    const head = row.querySelector(".ah-initiative-head");
+    expect(head.querySelector(".ah-tab-mark, .ah-initiative-progress-text")).toBeNull();
+    expect(head.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = head.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(head.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(head.children[0].classList.contains("ah-initiative-fold")).toBe(true);
+    expect(head.children[1].classList.contains("ah-line-pie")).toBe(true);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    const label = pies[0].getAttribute("aria-label");
+    expect(label).toMatch(/milestone|unknown/);
+    const title = row.getAttribute("title");
+    const name = head.querySelector(".ah-initiative-title").textContent;
+    expect(title.startsWith(`${name} \u00b7 `)).toBe(true);
+    const counted = label.match(/\d+ of \d+ milestones?/);
+    expect(counted ? title.includes(counted[0]) : title.endsWith(` \u00b7 ${label}`)).toBe(true);
+    await pieInkOnFill(head, pies[0], role, "an initiative's line");
+  }
+}
+
+// The session list under `el` (`.ah-session-list`): every row (the
+// collapsed rail's too) draws one pie in its pie holder, of its session's
+// role, named by its words, no old mark, in the ink of the fill painted
+// under the row (the panel, or the selected-row ground of the active row);
+// every initiative node draws one pie of its state's role, in the panel's
+// ink, no old mark and no `n/m` or `%` on its line, its tooltip ending in
+// the pie's words (its milestones); the node of no initiative draws none.
+// `least` is what the story must draw: rows, and nodes with a pie.
+async function listPiesDrawn(el, least = { rows: 1, nodes: 0 }) {
+  const rows = el.querySelectorAll(".ah-session-row");
+  expect(rows.length).toBeGreaterThanOrEqual(least.rows);
+  for (const row of rows) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => row.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(row.querySelector(".ah-tab-mark")).toBeNull();
+    const pies = row.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(row.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(row, pies[0], role, "a session list row");
+  }
+  let pied = 0;
+  for (const node of el.querySelectorAll(".ah-session-group-header")) {
+    expect(node.querySelector(".ah-tab-mark, .ah-tab-progress")).toBeNull();
+    expect(node.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = node.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(node.querySelectorAll(".ah-pie").length).toBe(pies.length);
+    if (pies.length === 0) {
+      expect(node.getAttribute("title")).not.toContain(" \u00b7 ");
+      continue;
+    }
+    expect(pies.length).toBe(1);
+    pied += 1;
+    const role = Object.entries(ITEM_ROLES).find(([c]) => node.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    const label = pies[0].getAttribute("aria-label");
+    expect(label).toMatch(/milestone|unknown/);
+    expect(node.getAttribute("title").endsWith(` \u00b7 ${label}`)).toBe(true);
+    await pieInkOnFill(node, pies[0], role, "a session list node");
+  }
+  expect(pied).toBeGreaterThanOrEqual(least.nodes);
+}
+
+// The initiative popup's header: one pie, the pie of the tab the popup
+// hangs from (its role, share and words), no old mark, in the ink of the
+// popup's fill; then its session lines (`linePiesDrawn`).
+async function popupPiesDrawn(el) {
+  const popup = await waitFor(el, ".ah-initiative-popup");
+  expect(popup.querySelector(".ah-tab-mark")).toBeNull();
+  const head = popup.querySelector(":scope > .ah-popup-head");
+  const pies = head.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+  expect(pies.length).toBe(1);
+  expect(head.querySelectorAll(".ah-pie").length).toBe(1);
+  const tabPie = popup.closest(".ah-initiative-tab").querySelector(":scope > .ah-tab-pie > .ah-pie");
+  for (const a of ["data-ah-pie-role", "data-ah-pie-p", "aria-label"]) {
+    expect(pies[0].getAttribute(a)).toBe(tabPie.getAttribute(a));
+  }
+  expect(pies[0].classList.contains("ah-pie-unknown")).toBe(tabPie.classList.contains("ah-pie-unknown"));
+  await pieInkOnFill(head, pies[0], pies[0].getAttribute("data-ah-pie-role"), "the popup's header");
+  await linePiesDrawn(popup);
+}
+
 // What every story of the initiative bar with tabs must draw: the tabs, each
 // with its progress pie (one, named by its words) and its state class, its
 // `n/m` in its tooltip rather than on the tab, and exactly one active.
-async function initiativeTabsDrawn(el) {
+async function initiativeTabsDrawn(el, chips = { chips: 0, pies: 0 }) {
   await waitFor(el, ".ah-initiative-tab");
   expect(el.querySelectorAll(".ah-initiative-tab").length).toBeGreaterThan(0);
   for (const tab of el.querySelectorAll(".ah-initiative-tab")) {
@@ -97,6 +378,7 @@ async function initiativeTabsDrawn(el) {
     expect([...tab.classList].some((c) => c.startsWith("ah-ist-"))).toBe(true);
   }
   expect(el.querySelectorAll(".ah-initiative-tab.active").length).toBe(1);
+  await chipsDrawn(el, chips);
 }
 
 // A strip's +N menu hangs from its chip: its right edge on the chip's right
@@ -1390,6 +1672,8 @@ const centerChecks = {
     const panel = center.querySelector(".ah-cc-initiatives .agent-harbor-initiatives");
     expect(panel).toBeTruthy();
     expect(panel.querySelectorAll(".ah-initiative-row").length).toBe(4);
+    await initiativeLinePiesDrawn(panel, 4);
+    await linePiesDrawn(panel);
     // In inbox order: the two questions, the longest waiting first, then the
     // ended turn.
     expect(waitingTitles(center)).toEqual([
@@ -2385,6 +2669,7 @@ export const plays = {
     expect(el.querySelectorAll(".ah-tab-strip .session-tab.active").length).toBe(1);
     for (const tab of tabsOf(el)) expect(attentionOf(tab)).toBeTruthy();
     expect(el.querySelector(".ah-tab-strip .session-tab-add")).toBeTruthy();
+    await chipsDrawn(el);
   }),
   "agent-harbor-session-tabs-active": tabsCheck(async (el) => {
     await waitFor(el, ".session-tab-overflow-item");
@@ -2393,6 +2678,8 @@ export const plays = {
     expect(active).toBeTruthy();
     expect(el.querySelector(".ah-tab-strip.overflow-open")).toBeTruthy();
     expect(el.querySelectorAll(".session-tab-overflow-item.active").length).toBe(0);
+    await chipsDrawn(el, { chips: 1, pies: 1 });
+    await menuPiesDrawn(el, ".ah-tab-strip:not(.ah-initiative-tab-bar) > .session-tab-overflow-menu");
     await overflowMenuHangs(el, ".ah-tab-strip:not(.ah-initiative-tab-bar)");
   }),
   "agent-harbor-session-tabs-multi": tabsCheck(async (el) => {
@@ -2408,6 +2695,7 @@ export const plays = {
     const menu = el.querySelectorAll(".session-tab-overflow-item").length;
     expect(shown + menu).toBe(40);
     expect(menu).toBeGreaterThan(0);
+    await chipsDrawn(el, { chips: 1, pies: 1 });
   }),
   "agent-harbor-session-tabs-multi-overflow": tabsCheck(async (el) => {
     await waitFor(el, ".ah-tab");
@@ -2433,6 +2721,7 @@ export const plays = {
   "agent-harbor-initiative-tabs-popup": initiativeTabsCheck(async (el) => {
     await waitFor(el, ".ah-initiative-popup");
     expect(el.querySelector(".ah-initiative-popup .ah-popup-headline")?.textContent).toMatch(/milestone/);
+    await popupPiesDrawn(el);
   }),
   "agent-harbor-initiative-tabs-elsewhere": initiativeTabsCheck(async (el) => {
     await waitFor(el, ".ah-elsewhere-menu");
@@ -2453,12 +2742,14 @@ export const plays = {
     // menu is open.
     const menu = el.querySelector(".ah-elsewhere-menu");
     expect(menu.getBoundingClientRect().height).toBeGreaterThan(0);
+    await menuPiesDrawn(el, ".ah-elsewhere-menu");
     expect(getComputedStyle(el.querySelector(".ah-initiative-tab-bar")).overflow).toBe("visible");
   }),
   // The +N menu hangs from its chip, as the session strip's does.
   "agent-harbor-initiative-tabs-overflow-menu": initiativeTabsCheck(async (el) => {
     // The bar's own checks first: this play replaces the bar's for its stories.
-    await initiativeTabsDrawn(el);
+    await initiativeTabsDrawn(el, { chips: 1, pies: 0 });
+    await menuPiesDrawn(el, ".ah-initiative-tab-bar > .ah-overflow-menu");
     await overflowMenuHangs(el, ".ah-initiative-tab-bar");
     // The menu placed is the +N menu, not the sessions-elsewhere one.
     expect(el.querySelector(".ah-initiative-tab-bar > .ah-overflow-menu")).toBeTruthy();
@@ -2515,16 +2806,22 @@ export const plays = {
     // Folded nodes keep their header and drop their rows.
     const groups = [...el.querySelectorAll(".ah-session-group")];
     expect(groups.filter((g) => !g.querySelector(".ah-session-group-rows")).length).toBe(2);
+    await listPiesDrawn(el, { rows: 1, nodes: 2 });
   }),
   "agent-harbor-session-list": listCheck(async (el) => {
     await waitFor(el, ".ah-session-row");
     expect(el.querySelectorAll(".ah-session-row-active").length).toBe(1);
     for (const row of el.querySelectorAll(".ah-session-row")) expect(attentionOf(row)).toBeTruthy();
+    // A grouped list draws its initiative nodes' pies; an ungrouped one none.
+    const grouped = el.querySelector(".ah-session-group-header") !== null;
+    await listPiesDrawn(el, { rows: 2, nodes: grouped ? 1 : 0 });
   }),
   "agent-harbor-session-list-collapsed": listCheck(async (el) => {
     await waitFor(el, ".ah-session-row-rail");
     expect(el.querySelector(".ah-session-list-collapsed")).toBeTruthy();
     expect(el.querySelectorAll(".ah-session-row-title").length).toBe(0);
+    // The rail's rows: the pie alone, the active one's on the selected row.
+    await listPiesDrawn(el, { rows: 2, nodes: 0 });
   }),
   "agent-harbor-session-list-empty": listCheck(async (el) => {
     expect(el.querySelector(".ah-session-list-overlay")?.textContent).toContain("No sessions");
@@ -2539,9 +2836,10 @@ export const plays = {
   "agent-harbor-initiatives": initiativesCheck(async (el) => {
     await waitFor(el, ".ah-initiative-row");
     expect(el.querySelectorAll(".ah-initiative-row").length).toBeGreaterThan(1);
-    for (const row of el.querySelectorAll(".ah-initiative-row")) {
-      expect(row.querySelector(".ah-initiative-progress-text")?.textContent).toMatch(/^\d+\/\d+ · \d+%$/);
-    }
+    // Each initiative's line draws its pie; its milestones are the pie's
+    // words and the row's tooltip, not on the line.
+    await initiativeLinePiesDrawn(el, 2);
+    await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-selected": initiativesCheck(async (el) => {
     await waitFor(el, ".ah-initiative-row-selected");
@@ -2559,6 +2857,12 @@ export const plays = {
     } finally {
       ground.remove();
     }
+    // Its own pie and its session lines' on that ground, as every other
+    // row's on its own.
+    await initiativeLinePiesDrawn(sel);
+    await linePiesDrawn(sel);
+    await initiativeLinePiesDrawn(el);
+    await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-empty": initiativesCheck(async (el) => {
     expect(el.querySelector(".ah-fleet-overlay")?.textContent).toContain("No initiative");
@@ -2915,7 +3219,7 @@ export const plays = {
     await plays["agent-harbor-playback"](context);
     await activityChecks(context.canvasElement);
   },
-  "agent-harbor-playback": async () => {
+  "agent-harbor-playback": async (context) => {
     const bar = await waitFor(document, ".ah-playback");
     // Each button's accessible name is its word, whichever of its word and
     // its glyph the bar's width shows (`.ah-playback-glyph` under 720px).
@@ -2948,6 +3252,10 @@ export const plays = {
     expect(moment()).not.toBe("between moments");
     document.querySelector(back).click();
     await waitUntil(() => moment() === before, "the seek back to " + before);
+    // The session list's playback: its rows' and initiative nodes' pies at
+    // the moment it was left on.
+    const list = context?.canvasElement?.querySelector(".ah-session-list");
+    if (list) await listPiesDrawn(list, { rows: 1, nodes: 1 });
   },
 
   "terminal-output-populated": terminalCheck((el) => {

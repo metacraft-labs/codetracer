@@ -72,7 +72,6 @@ const
     ## A full-ink pixel of the dot: a 3 px round dot's edge pixels on its
     ## centre row are 97 % covered.
   ClearCoverage = 0.1
-  RingFloor = 3.0
   GroundChannels = 2
     ## A rest pixel is the ground: no channel further from it than this.
   WedgePixels = 6
@@ -197,7 +196,7 @@ proc ringProblems(f: Frame; pie: StoryPie): seq[string] =
     samples.add (pie.x + s - 1, pie.y + m)  # right
   for (x, y) in samples:
     let c = ratio(f.hexOf(x, y), ground)
-    if c < RingFloor:
+    if c < PieRingFloor:
       result.add pie.at & ": ring pixel (" & $x & ", " & $y & ") " & f.hexOf(x, y) &
         " is " & formatFloat(c, ffDecimal, 2) & ":1 on " & ground
 
@@ -278,7 +277,7 @@ suite "CTF-P1d: the GPUI window draws an unknown pie's ring and dot whole":
     for p in rings: echo "  RING ", p
     for p in dots: echo "  DOT ", p
     echo "  unknown pies measured: ", measured
-    ck measured == 2 * (6 * 4 + 6 * 5)
+    ck measured == 2 * (6 * 5 + 6 * 5)
     ck rings.len == 0
     ck dots.len == 0
 
@@ -292,7 +291,7 @@ suite "CTF-P1d: the GPUI window draws every pie as a ring with its wedge inside"
       if not (fileExists(ppm) and fileExists(regions)): continue
       readPpm(ppm).measureShapes(id, regions, mode, m)
     report("GPUI", m)
-    ck m.zeroPies == 2 * (6 * 4 + 6 * 5)
+    ck m.zeroPies == 2 * (6 * 5 + 6 * 5)
     ck m.sixteenPies == m.zeroPies
     ck m.rests.len == 0
     ck m.wedges.len == 0
@@ -312,7 +311,7 @@ suite "CTF-P1d: the browser draws every pie as GPUI does (when the web captures 
       for (id, mode) in captures():
         readPngFrame(webDir / id & ".png").measureShapes(id, webDir / id & ".regions.json", mode, m)
       report("web", m)
-      check m.zeroPies == 2 * (6 * 4 + 6 * 5)
+      check m.zeroPies == 2 * (6 * 5 + 6 * 5)
       check m.sixteenPies == m.zeroPies
       check m.rests.len == 0
       check m.wedges.len == 0

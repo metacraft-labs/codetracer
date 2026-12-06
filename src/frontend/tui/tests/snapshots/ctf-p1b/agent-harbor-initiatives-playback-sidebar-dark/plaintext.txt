@@ -4,12 +4,12 @@
  and their initiative's milestones
                    1 initiative · 2 sessions
                           2 in no initiative
- ▾ ● Route cache on the new stor…  1/4 · 25%
+ ▾ ◔ Route cache on the new storage layer
      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 1  ● 1  ● 2
      CURRENT RC-M1: Data model
      orbit-labs/route-cache
-      ● Migrate cached routes with…  running
-      ● Port the route cache to th…  running
+      ◌ Migrate cached routes with…  running
+      ◌ Port the route cache to th…  running
                                              
                                              
                                              

@@ -26,11 +26,15 @@
 ##
 ## Pure: integers and the models' values, no renderer.
 
-import std/[strutils, tables]
+import std/[options, strutils, tables]
 
 import codetracer_embed
 import headless_app/session_tabs
 import ./window_geometry
+from ../styles/generated/design_tokens import DesignMode
+from ./chrome import chromeOf, crTabActiveBackground, crTabStripBackground
+from ../viewmodel/views/agent_harbor_palette import AhPalette, ahPalette,
+  PieInks, pieInks, PieTabPx
 
 export session_tabs, tables
 
@@ -217,19 +221,44 @@ const
     ## is the session's prompt, and a tab as wide as a prompt left no room
     ## for the Agent Harbor item, the way to the sessions still waiting.
 
+  SessionTabPieGapPx* = 5
+    ## The room between a session tab's progress pie and its label.
+  SessionTabPieMode* = dmDark
+    ## The design-system mode a session tab's pie resolves its inks in: the
+    ## window's chrome (`chrome.WindowChrome`, the tabs' grounds among it) is
+    ## the Dark theme's, so the inks are resolved in the same theme as the
+    ## ground drawn under them.
+
 func sessionTabText*(t: SessionTabView): string =
-  ## What a session tab says: the agent's indicator (working ⟳, completed ✓,
-  ## failed ✗, stopped ■) and the label — the title with the agent's
-  ## `completed/total` while it works (`SessionTabView.label`).
-  let glyph =
-    if not t.agent.present: ""
-    else:
-      case t.agent.lifecycle
-      of aslConnecting, aslRunning: "⟳ "
-      of aslCompleted: "✓ "
-      of aslError: "✗ "
-      of aslCancelled, aslDisconnected: "■ "
-  glyph & (if t.label.len > 0: t.label else: t.title)
+  ## What a session tab says: its label, the title (`SessionTabView.label`).
+  ## The agent working in the session is the tab's progress pie
+  ## (`session_tabs.pieOf`), drawn before the words, and its
+  ## `completed/total` is in the tooltip.
+  if t.label.len > 0: t.label else: t.title
+
+func sessionTabGround*(active: bool): string =
+  ## The fill a session tab is drawn on (`#rrggbb`): the active tab its own
+  ## (`crTabActiveBackground`, the tertiary surface), every other tab the
+  ## strip's (`crTabStripBackground`, the window's ground). The tab's pie
+  ## takes its inks for this fill.
+  chromeOf(if active: crTabActiveBackground else: crTabStripBackground)
+
+proc sessionTabPieInks*(t: SessionTabView): Option[PieInks] =
+  ## The inks of a session tab's progress pie: its role's ink for the fill
+  ## drawn under the tab (`sessionTabGround`), in the window's theme
+  ## (`SessionTabPieMode`), the inks the Agent Harbor pies take on any
+  ## ground (`agent_harbor_palette.pieInks`: 3.3:1 on it, and the roles 20
+  ## CIEDE2000 apart). `none` for a tab with no agent, which draws no pie.
+  let pie = pieOf(t.agent)
+  if pie.isNone:
+    return none(PieInks)
+  some(ahPalette(SessionTabPieMode).pieInks(pie.get.role,
+                                            sessionTabGround(t.active)))
+
+func sessionTabPiePx*(t: SessionTabView): int =
+  ## The width a session tab's pie takes before its label, the gap after it
+  ## included: none for a tab with no agent.
+  if pieOf(t.agent).isSome: PieTabPx + SessionTabPieGapPx else: 0
 
 func omnibarDesktopPx*(width: int): int =
   ## PLAT-50: the omnibox's width in a `width`-pixel window — the desktop's
@@ -346,7 +375,7 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
   # title and its close control are on screen (as in the terminal).
   if tabs.len >= 2 or holdsAgentTab:
     for t in tabs:
-      let w = titlePx(sessionTabText(t)) +
+      let w = titlePx(sessionTabText(t)) + sessionTabPiePx(t) +
               (if t.closable: SessionTabClosePx else: 0)
       tabW.add(if t.agentSession: min(w, AgentHarborTabMaxPx) else: w)
   var after = OmnibarTabGapPx

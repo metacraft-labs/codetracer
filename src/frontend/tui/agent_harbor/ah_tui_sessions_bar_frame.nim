@@ -326,7 +326,7 @@ proc drawMenuFor(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
     var trailing: seq[(string, string)]
     if tabs[i].originShort.len > 0: trailing.add (tabs[i].originShort, c.p.textCaption)
     discard c.drawMenuItem(menu, top + 1 + k, menuCol, menuW,
-                           c.p.markOf(tabs[i].attention), tabs[i].title, id,
+                           tabs[i].pie, tabs[i].title, id,
                            tabs[i].active, trailing, proc() = discard target.activate(id),
                            trailColumn = column)
 
