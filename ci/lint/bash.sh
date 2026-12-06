@@ -857,6 +857,11 @@ lint_step "contract suite: macOS reprobuild drivers stop the repro daemon" \
 lint_step "contract suite: recorder probes track the built artefact" \
 	bash ci/test/detect-siblings-recorder-artifacts-test.sh
 
+# `scenario-lane-provision.sh rr` appends only tool directories to
+# $GITHUB_PATH, not the backend dev shell's hook output (a stand-in `nix`).
+lint_step "contract suite: the rr provisioning writes only tool directories to PATH" \
+	bash ci/test/scenario-lane-provision-rr-test.sh
+
 # The same detector decides which `nargo` the dev shell runs. A noir sibling's
 # build, from whatever that checkout was on when last built, must not shadow
 # the flake's pinned nargo unless asked for by name: when it did, one machine's
