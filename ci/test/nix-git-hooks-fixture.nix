@@ -51,7 +51,7 @@ pkgs.writeShellScript "codetracer-git-hooks-fixture" ''
   ROOT_PATH=$(git rev-parse --show-toplevel)
   ${import ../../nix/git-hooks.nix {
     inherit preCommit repro;
-    inherit (pkgs) lib writeShellScript;
+    inherit (pkgs) lib writeShellScript flock;
   }}
   if [ "''${1:-}" = --audit-config ]; then
     git config --get ct.test

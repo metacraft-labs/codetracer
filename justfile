@@ -53,6 +53,10 @@ test-runquota-bridge *args:
 test-nix-git-hooks:
   bash ci/test/nix-git-hooks-test.sh
 
+# Real Nix installer: concurrent shell entries into one repository all succeed.
+test-nix-git-hooks-concurrent:
+  bash ci/test/nix-git-hooks-concurrent-entry-test.sh
+
 # Host integration: real Nix capture, clean Bash/zsh consumers, atomic failure.
 [positional-arguments]
 test-captured-dev-env *args:
