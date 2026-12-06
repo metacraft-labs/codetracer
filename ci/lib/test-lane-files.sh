@@ -2002,6 +2002,7 @@ test_lane_files() {
 				'/test_view_census\.nim$' \
 				'/test_vcs_working_tree\.nim$' \
 				'/test_vcs_content_id\.nim$' \
+				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_native_file_tree_operations\.nim$' \
 				'/test_agent_harbor_task_link_native\.nim$' |
 			_tlf_reject "${_TLF_VM_UNIT_JS_NOT_SHIPPED[@]}"
@@ -2284,9 +2285,15 @@ test_lane_files() {
 				'/test_platform_desktop_native\.nim$' \
 				'/test_project_action_runner\.nim$' \
 				'/test_native_file_tree_operations\.nim$' \
+				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_plugin_process_host\.nim$' \
 				'/test_ct_lens_plugins\.nim$' \
 				'/test_agent_harbor_task_link_native\.nim$'
+		# FOURTEEN entries since the native host's UI-control MCP descriptor:
+		# `test_agent_ui_mcp_config_native` drives `host/native_agent_host`, whose
+		# live worker runs on a `Thread`, which this lane's `--threads:off` build
+		# has not got ("undeclared identifier: 'Thread'", CI job 146147931322).
+		# The portable cases stay in `test_agent_ui_mcp_config`, which runs here.
 		# THIRTEEN entries since the Agent Harbor task link: its native
 		# desktop case drives `host/desktop_native`, whose content-id host
 		# spawns processes through `runquota_process`. Under Emscripten that

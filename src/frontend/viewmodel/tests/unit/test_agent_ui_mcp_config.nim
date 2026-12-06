@@ -1,5 +1,8 @@
 ## Unit tests for `viewmodel/agent_ui_mcp_config.nim` and MCP/ACP deduplication
-## in `ui/agent_trace_sync.nim` (runs on both C and JS backends).
+## in `ui/agent_trace_sync.nim`. They are portable and run on all three backends.
+## The native host's case is `test_agent_ui_mcp_config_native.nim`: it needs
+## `host/native_agent_host`, whose live worker runs on a `Thread`, which a
+## wasm32 build (`--threads:off`) does not have.
 
 import std/[json, unittest]
 
@@ -9,11 +12,6 @@ when defined(js):
 import ../../agent_ui_mcp_config
 import ../../../ui/agent_trace_sync
 
-when not defined(js):
-  import isonim/core/owner
-  import ../../backend/mock_backend
-  import ../../store/replay_data_store
-  import ../../host/native_agent_host
 
 suite "FDR-4.5: shared ACP stdio mcpServers descriptor and deduplication":
   test "buildUiMcpServerEntry emits official ACP stdio shape":
@@ -183,31 +181,3 @@ suite "FDR-4.5: shared ACP stdio mcpServers descriptor and deduplication":
       check stopLocTicks(mkNullLocStop()) == 0
       check stopLocTicks(mkExplicitNullLocStop()) == 0
       check stopLocTicks(mkValidLocStop()) == 99
-
-  when not defined(js):
-    test "NativeAgentHost builds identical ACP stdio mcpServers descriptor when configured":
-      createRoot proc(dispose: proc()) =
-        defer: dispose()
-        let mockBackend = newMockBackendService(autoRespond = true)
-        let store = createReplayDataStore(mockBackend.toBackendService())
-        let host = newNativeAgentHost(store)
-        defer: host.close()
-
-        # Unconfigured by default -> zero breaking changes to existing native hosts.
-        check host.uiMcpServersJson() == newJArray()
-
-        host.configureUiMcp(
-          bridgeUrl = "http://127.0.0.1:45678",
-          authToken = "secret-token-xyz",
-          scriptPath = "/opt/codetracer/codetracer_ui_mcp_server.mjs",
-          nodeCommand = "/usr/bin/node",
-          sessionId = "native-tab-1")
-        let expected = buildUiMcpServersArray(UiMcpServerConfig(
-          serverName: CodetracerUiMcpServerName,
-          nodeCommand: "/usr/bin/node",
-          scriptPath: "/opt/codetracer/codetracer_ui_mcp_server.mjs",
-          bridgeUrl: "http://127.0.0.1:45678",
-          authToken: "secret-token-xyz",
-          sessionId: "native-tab-1",
-        ))
-        check host.uiMcpServersJson() == expected
