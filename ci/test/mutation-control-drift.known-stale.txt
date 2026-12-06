@@ -987,8 +987,8 @@ src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/view
 # (ci/lib/test-lane-files.sh) moved; lines for already-stale entries above were
 # updated in place. These re-grades are owed.
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/layout_memory.nim	05c496653e1d4d88e2fceae9378ced06983d6989cf3a0851cb37c3c9eccb1d78	e55808c686ddebc7e5a316a38597452d8b19d8df27f1fdcfc07fbe216f0ac4ee
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	ac27b9e7967be2d3f60dd79137bd0ab6ad4c4a89e60f383c83caefeb5b090c2e
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	ac27b9e7967be2d3f60dd79137bd0ab6ad4c4a89e60f383c83caefeb5b090c2e
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	55da3ba892dfd799160d4b9f9aad136d8df574fbd79a9a3c8c7d796e36a8fd12	1a26f30de14d2d0f60db06b956d8685947f048a912e4f5fd446355ddcf074366
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	1a26f30de14d2d0f60db06b956d8685947f048a912e4f5fd446355ddcf074366
 
 # 2026-12-01, find and replace in the shared find session: FindVM's replace,
 # history, defaults and bounded scan (find_vm.nim, find_match.nim) and the
@@ -1037,7 +1037,7 @@ src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/f
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	62abff35d796033a0e2724ed57560eab331a27403bc2f7a8ea157165d4b48c7a
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	62abff35d796033a0e2724ed57560eab331a27403bc2f7a8ea157165d4b48c7a
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	5f2ba6976d3a263e94c58e98092e4ff9289f91f0c0b0e6027511e6caa2326fdd	bde12dc2974690bff4f4371b4541d0e203cf62451fd6626a9f69c49efdb93020
-src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8	ac27b9e7967be2d3f60dd79137bd0ab6ad4c4a89e60f383c83caefeb5b090c2e
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8	1a26f30de14d2d0f60db06b956d8685947f048a912e4f5fd446355ddcf074366
 # The status line's location gives way to a long note since 71d2d2a0a, and only the focused pane's active tab
 # marks the focus since 2d29c2f8a: these real-terminal suites read the tick through screen_tick.statusTick
 # (location, else the note's `tick <n>`) and assert the focused-tab rule. Their tests moved; the product did not.
@@ -1154,7 +1154,6 @@ src/frontend/tui/tests/plat70b-table-mutation-control.sha256	src/frontend/viewmo
 src/frontend/tui/tests/plat70b-table-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat70b_table_overflow.nim	d8df26f455c88d12ac5645586500b58c9cc517a9ca1ba9e1f299cd363a74da2d	20a989b538a23f0a60e51adca0ff58f9cd13e4646f6c80dcf9cc25ef1cf046a5
 src/frontend/tui/tests/plat71a-glyphs-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat70b_table_overflow.nim	d8df26f455c88d12ac5645586500b58c9cc517a9ca1ba9e1f299cd363a74da2d	20a989b538a23f0a60e51adca0ff58f9cd13e4646f6c80dcf9cc25ef1cf046a5
 src/frontend/viewmodel/tests/unit/plat12-visualiser-mutation-control.sha256	src/common/value_presentation/presenter.nim	d7b203006b0639db094b99c8ae6f7d07dd05bc8b1be0f7f00cca8f2d5e456990	745dc7a5faa621ffcaf03869511f81b45474c96b1b7e52f5110fc378f67c6f16
-src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	203de47856b01f95c3302a8fc3f645cf9bd57d7b44dade274c67a7b4e495e959	1f8b6e6e211ace2d3fff2a4ef7089d7b79c546ed2610f6e40097c85eff1779a2
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/ui/state.nim	12a6af08ebfa0247ea5ace4813b0d771297eaba419a1f2627439909a90bc48e7	56d62479ed9b61dabc376698c333007d14bc0c3adad13fe9db4b2c4705c151cd
 
 
