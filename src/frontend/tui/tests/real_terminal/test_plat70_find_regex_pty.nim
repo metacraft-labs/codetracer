@@ -211,8 +211,13 @@ suite "OQ-F5 on a real terminal: Alt+R":
     ck on.painted.current == 2                 # `a1`, the first match
     ck want[2] == @[2, 3, 9, 10, 11]           # `a1` and `a12` on line 3
     sess.send(AltR)
-    let off = sess.waitUntil("literal again", proc(s: Snapshot): bool =
-      not s.status.contains("[.*]") and s.status.contains(NoMatchesText))
+    # Literally the query matches nothing, so no mark is drawn. The wait
+    # includes the marks: the status line can be repainted a frame before the
+    # editor's rows.
+    let off = sess.waitUntil("literal again, its marks gone",
+      proc(s: Snapshot): bool =
+        not s.status.contains("[.*]") and s.status.contains(NoMatchesText) and
+          s.painted.current == 0)
     ck off.painted.current == 0
     sess.send(AltR)
     discard sess.waitUntil("regex again", proc(s: Snapshot): bool =

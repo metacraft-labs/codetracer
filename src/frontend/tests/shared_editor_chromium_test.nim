@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 285
+  ExpectedChecks = 292
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -614,6 +614,46 @@ proc caseFindWidgetButtons() {.async.} =
   ck ed.find.focus == ffFind, "the find field has the keyboard"
   ed.closeFindWidget(restore = false)
   endCase("each find widget button runs its own operation")
+
+proc caseFindFollowsVsCode() {.async.} =
+  ## CUA's find as VS Code's (OQ-F8, read off microsoft/vscode 856141378e):
+  ## a query with no match leaves the selection on the last match
+  ## (`_moveToNextMatch` moves nothing), and `Escape` only closes the widget
+  ## (`closeFindWidget`), on an empty field too.
+  beginCase()
+  let ed = fresh()
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 5})
+  discard ed.findCommand("find.open")
+  await settle()
+  await ctPress("", "Control+a")
+  for ch in "return": await ctPress("", cstring($ch))
+  await settle()
+  ck ed.selectedText == "return", "the match is selected: `" & ed.selectedText & "`"
+  for ch in "zz": await ctPress("", cstring($ch))
+  await settle()
+  ck $textOf(ed.root.querySelector(cstring".ct-find-count")) == "no matches"
+  ck ed.selectedText == "return", "no match keeps the last one: `" & ed.selectedText & "`"
+  await ctPress("", "Backspace")
+  await ctPress("", "Backspace")
+  await ctPress("", "Escape")
+  await settle()
+  ck str(ed.root.getAttribute(cstring"data-ct-find")) == "closed"
+  ck ed.selectedText == "return"
+  # Reopened and emptied, Escape only closes: `return` stays selected (the
+  # last pattern is not walked to).
+  let line = ed.doc.caretLine
+  discard ed.findCommand("find.open")
+  await settle()
+  await ctPress("", "Control+a")
+  await ctPress("", "Backspace")
+  await ctPress("", "Escape")
+  await settle()
+  ck str(ed.root.getAttribute(cstring"data-ct-find")) == "closed"
+  ck ed.selectedText == "return" and ed.doc.caretLine == line,
+    "Escape on an empty field moved to line " & $ed.doc.caretLine
+  ed.closeFindWidget(restore = false)
+  endCase("CUA's find follows VS Code")
 
 proc caseFindSessionOperations() {.async.} =
   ## The widget's operations all run the shared `FindVM`: backward open,
@@ -2071,6 +2111,7 @@ proc main() {.async.} =
   await guarded(caseFindAndReplace, "caseFindAndReplace")
   await guarded(caseFindSessionOperations, "caseFindSessionOperations")
   await guarded(caseFindWidgetButtons, "caseFindWidgetButtons")
+  await guarded(caseFindFollowsVsCode, "caseFindFollowsVsCode")
   await guarded(caseUnifiedDiff, "caseUnifiedDiff")
   await guarded(caseUnifiedDiffRegions, "caseUnifiedDiffRegions")
   await guarded(caseUnifiedDiffBandPresses, "caseUnifiedDiffBandPresses")

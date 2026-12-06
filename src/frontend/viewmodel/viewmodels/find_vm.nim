@@ -179,6 +179,15 @@ type
     keystrokeScanUnits*: int
       ## How much a keystroke searches before it returns
       ## (`FindKeystrokeScanUnits`); the rest is `continueScan`'s.
+    noMatchRestoresOrigin*: bool
+      ## A query with no match puts the origin's selection back (Vim's
+      ## `incsearch`). Off under CUA: VS Code leaves the selection where the
+      ## last match put it (`FindModelBoundToEditorModel._moveToNextMatch`
+      ## does nothing when there is no match, OQ-F8).
+    emptyAcceptReusesPattern*: bool
+      ## Accepting an empty field walks to the last pattern (Vim's `/<CR>`,
+      ## Emacs's `C-s RET`). Off under CUA, whose accept is `Escape`: VS
+      ## Code's `closeFindWidget` only hides the widget (OQ-F8).
 
   FindHistory* = object
     ## The remembered queries, oldest first, without duplicates (VS Code's
@@ -275,7 +284,9 @@ func findDefaultsFor*(model: BaseKeymap): FindDefaults =
   FindDefaults(caseRule: caseRuleFor(model), wrap: true, regex: false,
                wholeWord: false, inSelection: false,
                matchesLimit: MatchesLimit, historyCap: DefaultFindHistoryCap,
-               keystrokeScanUnits: FindKeystrokeScanUnits)
+               keystrokeScanUnits: FindKeystrokeScanUnits,
+               noMatchRestoresOrigin: model != bkCua,
+               emptyAcceptReusesPattern: model != bkCua)
 
 func keystrokeUnits(f: FindVM): int =
   if f.defaults.keystrokeScanUnits > 0: f.defaults.keystrokeScanUnits
@@ -571,7 +582,8 @@ proc research(f: var FindVM; d: var EditingDocument;
   if f.hasCurrent:
     if select: f.showCurrent(d)
     return f.revealOf(d, f.current)
-  if select: d.state.selection = f.origin.selection
+  if select and f.defaults.noMatchRestoresOrigin:
+    d.state.selection = f.origin.selection
   result = FindReveal()
 
 proc pickFromOrigin(f: var FindVM; d: var EditingDocument): FindReveal =
@@ -1077,10 +1089,12 @@ proc accept*(f: var FindVM; d: var EditingDocument): FindReveal =
   ## `find.accept` (and CUA's `find.close`): close and KEEP the current match
   ## selected. The pattern stays the editor's. An empty field reuses the last
   ## pattern and walks to it (Vim's `/<CR>`, Emacs's `C-s RET` on an empty
-  ## query).
+  ## query) where the base's defaults say so (`emptyAcceptReusesPattern`;
+  ## not CUA's `Escape`, which only closes, as VS Code's does).
   result = FindReveal()
   f.remember(f.field)
-  if f.field.len == 0 and f.previousPattern.len > 0:
+  if f.field.len == 0 and f.previousPattern.len > 0 and
+     f.defaults.emptyAcceptReusesPattern:
     d.state.search.pattern = f.previousPattern
     d.state.search.options = f.previousOptions
     let w = nextMatchOf(d.state.doc, f.previousPattern, f.previousOptions,

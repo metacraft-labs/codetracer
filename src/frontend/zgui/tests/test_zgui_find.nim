@@ -40,7 +40,7 @@ const Delivery = KeyDelivery(frontEnd: feGpui, platform: hostPlatform(),
                              keyProtocol: kpNative)
 
 var countedAssertions = 0
-const ExpectedAssertions = 38
+const ExpectedAssertions = 47
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -211,6 +211,35 @@ suite "the in-document find on the zgui app's editor":
       ck win.frame.model.doc.state.doc[m.a ..< m.a + 4] == "f40("
       key("j")                                       # not the search's own key
       ck not gZguiFind.browsing
+    finally:
+      closeHeadless()
+
+  test "CUA follows VS Code: no match keeps the last match; Escape on an empty field closes":
+    openWindow(bkCua, program(200))
+    try:
+      win.frame.model.doc.moveCaretTo(4, 0)          # line 5
+      let origin = selected()
+      key("Ctrl+f")
+      key("Backspace")
+      typeKeys("f17")
+      let onMatch = selected()
+      ck onMatch != origin
+      typeKeys("zz")                                 # no match now
+      ck gZguiFind.vm.countText(win.frame.model.doc) == NoMatchesText
+      ck selected() == onMatch
+      key("Backspace")
+      key("Backspace")                               # `f17` again
+      ck selected() == onMatch
+      key("Esc")
+      ck not gZguiFind.vm.open
+      ck selected() == onMatch
+      # Reopened and emptied (the last pattern `f17` matches further on), Escape only closes: the selection stays.
+      key("Ctrl+f")
+      key("Backspace")
+      ck gZguiFind.vm.field == ""
+      key("Esc")
+      ck not gZguiFind.vm.open
+      ck selected() == onMatch
     finally:
       closeHeadless()
 

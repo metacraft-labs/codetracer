@@ -42,7 +42,7 @@ import ../../keymap/operation_catalogue
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 118
+const ExpectedAssertions = 133
 
 var countedAssertions = 0
 
@@ -314,6 +314,78 @@ suite "leaving":
     ck not h.browsing
     ck h.last.layer == flcPop
     ck h.findLayers == 0
+
+suite "CUA follows VS Code (OQ-F8)":
+  # VS Code at microsoft/vscode 856141378e: `Escape` is
+  # `closeFindWidget` (findController.ts:246, bound at :1071), which hides
+  # the widget and leaves the selection where it is; `Enter` in the field is
+  # `NextMatchFindAction` (:777); a query with no match moves nothing
+  # (findModel.ts `_moveToNextMatch`, :384, returns on no match).
+
+  test "Escape keeps the current match, and Enter walks on first":
+    var h = hostOf(bkCua)
+    h.d.moveCaretTo(0, 0)
+    h.key("Ctrl+f")
+    h.key("Backspace")
+    h.typeKeys("foo")
+    let first = h.d.selected
+    h.key("Enter")
+    let second = h.d.selected
+    ck second.a > first.a
+    ck h.f.open                                     # Enter walks, stays open
+    h.key("Esc")
+    ck not h.f.open
+    ck h.d.selected == second
+
+  test "a query with no match leaves the selection on the last match":
+    var h = hostOf(bkCua)
+    h.d.moveCaretTo(0, 0)
+    h.key("Ctrl+f")
+    h.key("Backspace")
+    h.typeKeys("foo")
+    let onMatch = h.d.selected
+    ck onMatch.b > onMatch.a
+    h.typeKeys("zz")
+    ck h.f.countText(h.d) == NoMatchesText
+    ck h.d.selected == onMatch
+    h.key("Esc")
+    ck h.d.selected == onMatch
+    # Vim's incsearch puts the origin back instead.
+    var v = hostOf(bkVim)
+    v.d.moveCaretTo(0, 0)
+    let origin = v.d.state.selection
+    v.key("/")
+    v.typeKeys("foo")
+    ck v.d.state.selection != origin
+    v.typeKeys("zz")
+    ck v.d.state.selection == origin
+
+  test "Escape on an empty field only closes; Vim's empty Enter reuses the pattern":
+    var h = hostOf(bkCua)
+    h.d.moveCaretTo(0, 0)
+    h.key("Ctrl+f")
+    h.key("Backspace")
+    h.typeKeys("return")
+    h.key("Esc")
+    let kept = h.d.selected
+    h.d.moveCaretTo(0, 0)
+    let at = h.d.selected
+    h.key("Ctrl+f")
+    h.key("Backspace")
+    ck h.f.field == ""
+    h.key("Esc")
+    ck not h.f.open
+    ck h.d.selected == at                           # not walked to `return`
+    ck kept != at
+    var v = hostOf(bkVim)
+    v.d.moveCaretTo(0, 0)
+    v.key("/")
+    v.typeKeys("return")
+    v.key("Enter")
+    v.d.moveCaretTo(0, 0)
+    v.key("/")
+    v.key("Enter")                                  # `/<CR>`: the last pattern
+    ck v.d.state.selection.mainRange.head == Source.find("return")
 
 suite "the closed walk and the launchers":
   test "Vim's closed `n` with no pattern says E35":
