@@ -13,8 +13,19 @@
 # imports, dies late on `cannot open file: clispec` (reprobuild-pm issue
 # 2026-11-19-codetracer-io-mon-builds-need-nim-cli-spec-from-io-mon-efe6dc5).
 #
-# Runs the real preflight against scratch workspaces holding empty files at the
-# paths it lists. bash and coreutils only; well under a second.
+# codetracer carries nim-cli-spec as its own submodule (libs/nim-cli-spec), and
+# scripts/build-once.sh compiles io-mon's CLI against THAT copy when
+# CLI_SPEC_SRC is unset. So the preflight looks where the build looks: a set
+# non-empty CLI_SPEC_SRC, else this checkout's libs/nim-cli-spec/src when
+# present, else a set but empty CLI_SPEC_SRC, else the sibling. Before it did, `visual-replay-regression-gate` -- which clones
+# no nim-cli-spec sibling and builds against the submodule -- was refused with
+# "../nim-cli-spec/src/clispec.nim" although its build would have succeeded.
+#
+# Runs a copy of the real preflight placed at ci/test/ inside a scratch
+# `codetracer/` checkout of each scratch workspace, so "this checkout" is the
+# scratch one: whether the real submodule is initialised cannot change the
+# result. The workspaces hold empty files at the paths it lists. bash and
+# coreutils only; well under a second.
 #
 # Run: bash ci/test/visual-replay-build-sibling-preflight-test.sh
 
@@ -77,7 +88,9 @@ make_cli_spec() {
 
 run_preflight() {
 	local rc=0
-	OUT="$(bash "$PREFLIGHT" "$1" 2>&1)" || rc=$?
+	mkdir -p "$1/codetracer/ci/test"
+	cp "$PREFLIGHT" "$1/codetracer/ci/test/"
+	OUT="$(bash "$1/codetracer/ci/test/$(basename "$PREFLIGHT")" "$1" 2>&1)" || rc=$?
 	RC=$rc
 }
 
@@ -154,6 +167,49 @@ if [[ $RC -eq 1 && $OUT == *"CLI_SPEC_SRC"*"/clispec.nim"* ]]; then
 	ok "an empty CLI_SPEC_SRC is refused even beside a good sibling"
 else
 	fail "an empty CLI_SPEC_SRC is refused even beside a good sibling" "exit $RC: $OUT"
+fi
+unset CLI_SPEC_SRC
+
+# codetracer's own submodule is the copy build-once compiles io-mon's CLI
+# against, so it satisfies the preflight with no sibling at all: the
+# `visual-replay-regression-gate` shape, which clones none.
+make_workspace "$TEST_ROOT/submodule" clispec
+make_cli_spec "$TEST_ROOT/submodule/codetracer/libs/nim-cli-spec/src"
+run_preflight "$TEST_ROOT/submodule"
+if [[ $RC -eq 0 ]]; then
+	ok "this checkout's libs/nim-cli-spec submodule satisfies it without a sibling"
+else
+	fail "this checkout's libs/nim-cli-spec submodule satisfies it without a sibling" "exit $RC: $OUT"
+fi
+
+# And when the submodule is present it is the ONLY copy the build reads, so a
+# good sibling beside it does not excuse a submodule that lacks a module.
+make_workspace "$TEST_ROOT/stale-submodule" clispec
+make_cli_spec "$TEST_ROOT/stale-submodule/codetracer/libs/nim-cli-spec/src" old
+make_cli_spec "$TEST_ROOT/stale-submodule/nim-cli-spec/src"
+run_preflight "$TEST_ROOT/stale-submodule"
+if [[ $RC -eq 1 && $OUT == *"libs/nim-cli-spec/src/clispec/splice.nim"* ]]; then
+	ok "a submodule without a module io-mon imports is refused even beside a good sibling"
+else
+	fail "a submodule without a module io-mon imports is refused even beside a good sibling" "exit $RC: $OUT"
+fi
+
+# A set CLI_SPEC_SRC still outranks the submodule, as it does in build-once.
+export CLI_SPEC_SRC="$TEST_ROOT/no-such-dir"
+run_preflight "$TEST_ROOT/submodule"
+if [[ $RC -eq 1 && $OUT == *"$TEST_ROOT/no-such-dir"*"/clispec.nim"* ]]; then
+	ok "CLI_SPEC_SRC naming nothing is refused even beside a good submodule"
+else
+	fail "CLI_SPEC_SRC naming nothing is refused even beside a good submodule" "exit $RC: $OUT"
+fi
+# build-once replaces an EMPTY CLI_SPEC_SRC with the submodule (`:-`), so an
+# empty value beside a good submodule is not the empty search path above.
+export CLI_SPEC_SRC=""
+run_preflight "$TEST_ROOT/submodule"
+if [[ $RC -eq 0 ]]; then
+	ok "an empty CLI_SPEC_SRC beside a good submodule resolves to the submodule"
+else
+	fail "an empty CLI_SPEC_SRC beside a good submodule resolves to the submodule" "exit $RC: $OUT"
 fi
 unset CLI_SPEC_SRC
 
