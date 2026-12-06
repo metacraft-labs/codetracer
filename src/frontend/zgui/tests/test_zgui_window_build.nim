@@ -21,7 +21,7 @@
 ## ViewModel over the stories' store, and zgui's own headless document and
 ## pointer dispatch.
 
-import std/[json, tables, unittest]
+import std/[json, strutils, tables, unittest]
 import ../../../common/assertion_tally
 
 import isonim_zgui/[renderer, testing]
@@ -33,10 +33,10 @@ import ../../gpui/app/dock_projection
 import ../../view_vocabulary/[editor_surface, zgui_binding]
 import ../../stories/story_fixtures
 import ../../viewmodel/viewmodels/filesystem_vm
-import ../app/zgui_leaves
+import ../app/[zgui_editor_frame, zgui_leaves]
 
 var countedAssertions = 0
-const ExpectedAssertions = 10
+const ExpectedAssertions = 15
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -101,11 +101,30 @@ suite "the editor pane":
       ck getAttribute(z.panes[$paneEditor].el, StateAttribute) == "live"
       var pressed = false
       z.onEditorPress = proc(line, column: int) = pressed = true
-      z.updateEditor(editorSurfaceForProject("main.py", "x = 1\n", ZguiMedium,
-                                             false, viewportTop = 1,
-                                             viewportHeight = 10))
+      let surface = editorSurfaceForProject("main.py", "x = 1\n", ZguiMedium,
+                                            false, viewportTop = 1,
+                                            viewportHeight = 10)
+      # Before the source service holds the file's text the editor's body is
+      # empty, as the desktop's editor host is until its source arrives: no
+      # other drawing of the file stands in, and a press reaches no line.
+      var held = false
+      z.fileText = proc(path: string): tuple[ok: bool; text: string] =
+        (held, if held: "x = 1\n" else: "")
+      z.updateEditor(surface)
       discard settle()
-      z.editor.rowEls[0].fireEvent("click")
+      ck not z.editor.frameActive
+      ck textContent(z.editor.rowsEl).strip.len == 0
+      z.editor.rowsEl.fireEvent("click")
+      ck not pressed
+      # The text arrives: the frame draws the file, and a press on its line
+      # reaches the editor.
+      held = true
+      z.updateEditor(surface)
+      discard settle()
+      ck z.editor.frameActive
+      let line = z.editor.frame.lineElementsOf(1)
+      ck line.len == 1
+      if line.len == 1: line[0].fireEvent("click")
       ck pressed
     finally:
       closeHeadless()

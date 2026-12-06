@@ -6,8 +6,9 @@
 ## aarch64-darwin on Metal): every vocabulary entry rendered by both bindings,
 ## the state each one shows read back and compared; keys delivered through
 ## zgui's own dispatch and through the web binding's handler, compared after
-## every key; the in-place update checked against a fresh render; and the
-## editor rows drawn by the real wgpu renderer and read back as pixels.
+## every key; and the in-place update checked against a fresh render. (The
+## editor is drawn through the shared editor's frame, not the vocabulary:
+## `test_zgui_editor_frame` and `test_zgui_real_recording` hold its pixels.)
 ##
 ## ## WHAT IS COMPARED WITH WHAT
 ##
@@ -34,10 +35,9 @@ import ../../view_vocabulary/web_binding as wbind
 import ../../view_vocabulary/zgui_binding as zbind
 import ../../view_vocabulary/fact_reader
 import ../app/zgui_leaves
-import ../../styles/generated/design_tokens
 
 var countedAssertions = 0
-const ExpectedAssertions = 53
+const ExpectedAssertions = 44
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -242,60 +242,6 @@ suite "an update writes into the document zgui holds":
       discard settle()
       ck not textContent(z.root).contains("b")
       ck textContent(z.root).contains("a")
-    finally:
-      closeHeadless()
-
-suite "the editor's rows, drawn by the real renderer":
-
-  test "each row publishes its model, and the execution row has its band":
-    openWindow(zrOffscreen)
-    try:
-      let r = ZguiRenderer()
-      let rowsEl = r.createElement("div")
-      r.setAttribute(rowsEl, "class", "ct-editor-rows")
-      r.setStyle(rowsEl, "width", "800px")
-      r.setStyle(rowsEl, "height", "600px")
-      r.setStyle(rowsEl, "background-color",
-                 DesignTokenHex[dtEditorThemeGround][dmDark])
-      let rows = @[
-        EditorRow(line: 1, text: "def add(a, b):", held: true),
-        EditorRow(line: 2, text: "    return a + b", held: true,
-                  pointer: eptExecution,
-                  values: @[EditorValue(name: "a", value: "1"),
-                            EditorValue(name: "b", value: "2")],
-                  flow: efsTaken),
-        EditorRow(line: 3, text: "else:", held: true, flow: efsNotTaken,
-                  mark: emBreakpoint)]
-      var els: seq[ZguiNode]
-      for row in rows:
-        let el = renderEditorRow(r, row, @[])
-        r.appendChild(rowsEl, el)
-        els.add el
-      root.mount(rowsEl)
-      discard settle()
-      ck getAttribute(els[1], EditorPointerAttribute) == $eptExecution
-      ck getAttribute(els[1], EditorValuesAttribute) == "a=1|b=2"
-      ck getAttribute(els[2], EditorFlowAttribute) == $efsNotTaken
-      ck getAttribute(els[2], EditorMarkAttribute) == $emBreakpoint
-      ck textContent(els[1]).contains("return a + b")
-      ck textContent(els[1]).contains("a1")
-      let c = capture()
-      ck c.width > 0
-      # The pixel 3px into the code column of each row: the execution row
-      # carries the design system's execution-line band, the others the
-      # editor's ground.
-      proc codeLeft(el: ZguiNode): tuple[r, g, b, a: int] =
-        let row = el.borderBox()
-        c.pixel(int(row.x) + 64 + 3, int(row.y + row.h / 2))
-      proc hexOf(p: tuple[r, g, b, a: int]): string =
-        "#" & toHex(p.r, 2).toLowerAscii & toHex(p.g, 2).toLowerAscii &
-          toHex(p.b, 2).toLowerAscii
-      let band = DesignTokenHex[dtEditorThemeExecutionLine][dmDark]
-      let ground = DesignTokenHex[dtEditorThemeGround][dmDark]
-      checkpoint("exec " & hexOf(codeLeft(els[1])) & " other " &
-                 hexOf(codeLeft(els[0])))
-      ck hexOf(codeLeft(els[1])) == band
-      ck hexOf(codeLeft(els[0])) == ground
     finally:
       closeHeadless()
 

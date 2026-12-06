@@ -32,6 +32,8 @@ import ../../view_vocabulary/[editor_dom_frame, editor_frame_model, editor_repla
 import ../../viewmodel/editing_core
 import ../../viewmodel/editor/[document_version, selection]
 from ../../viewmodel/viewmodels/diff_document import editorLanguageForPath
+from ../../viewmodel/viewmodels/word_wrap_setting import rowOfByte
+from ../../viewmodel/editor/selection import columnAt
 import ../../../common/view_vocabulary/editor_rows
 
 type
@@ -156,10 +158,20 @@ proc draw*(f: ZguiEditorFrame; width, height: int) =
     f.drawn = true
   f.last = next
   let g = f.last.frame.geometry
-  let line1 = f.model.doc.caretLine()
-  let col = f.model.doc.caretViewColumn()   # 0-based
-  renderEditorCarets[ZguiRenderer, ZguiNode](r, f.layers, [EditorCaret(line1: line1,
-    x: float(col) * f.model.charWidth, top: f.model.layout.topOfLine(line1),
+  # The caret on the display row that draws its column, at its column within
+  # that row, as the desktop's shared editor places it (`rowOfByte`).
+  let doc = f.model.doc
+  let head = clamp(doc.state.primaryHead, 0, doc.state.doc.len)
+  let line0 = f.model.index.lineOfOffset(head)
+  let byteCol = head - f.model.index.lineStart(line0)
+  let rows = f.model.lineRows(line0)
+  let row = rowOfByte(rows, byteCol)
+  let lineText = f.model.index.lineText(doc.state.doc, line0)
+  let col = columnAt(lineText, byteCol, doc.viewPolicy) -
+            columnAt(lineText, rows[row].startByte, doc.viewPolicy)
+  renderEditorCarets[ZguiRenderer, ZguiNode](r, f.layers, [EditorCaret(line1: line0 + 1,
+    x: float(col) * f.model.charWidth,
+    top: f.model.layout.topOfLine(line0 + 1) + row * g.lineHeight,
     primary: true)], g.lineHeight)
   renderEditorScroll[ZguiRenderer, ZguiNode](r, f.layers, g.contentHeight, height, g.scrollTop)
 
@@ -175,16 +187,21 @@ proc lineElementsOf*(f: ZguiEditorFrame; line1: int): seq[ZguiNode] =
 
 proc positionAt*(f: ZguiEditorFrame; x, y: float): tuple[line, column: int] =
   ## The line and column under a point, read off the spans the frame drew:
-  ## the line whose row box holds `y`, the column from the span under `x`
-  ## (its first column plus the cells into it). Line 0: no line there.
+  ## the display row whose box holds `y`, the column from that row's span
+  ## under `x` (its first column plus the cells into it). Line 0: no line
+  ## there. Under soft wrap only the row's own spans are read: every row of a
+  ## wrapped line starts at the same x.
   for i, l in f.last.frame.lines:
     if i >= f.nodes.lineElements.len: break
-    for row in f.nodes.lineElements[i]:
+    for r, row in f.nodes.lineElements[i]:
       let b = borderBox(row)
       if not b.ok or y < float(b.y) or y >= float(b.y + b.h): continue
-      var column = 1
+      let first = if r < l.rowStarts.len: l.rowStarts[r] else: 0
+      let next = if r + 1 < l.rowStarts.len: l.rowStarts[r + 1] else: high(int)
+      var column = first + 1
       for k, sp in l.spans:
         if sp.kind != skText or k >= f.nodes.spanElements[i].len: continue
+        if sp.fromCol < first or sp.fromCol >= next: continue
         let sb = borderBox(f.nodes.spanElements[i][k])
         if not sb.ok: continue
         if x >= float(sb.x) and x < float(sb.x + sb.w) and sp.text.len > 0:

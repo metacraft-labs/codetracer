@@ -254,6 +254,8 @@ proc parseCommand(args: seq[string]): Command =
 # ---------------------------------------------------------------------------
 
 const ZguiGutterCols = 8
+const SourceWindowRowPx = 20
+  ## The row height the editor's source window is sized by (`reportViewports`).
   ## The gutter's width in code columns (pointer, mark, number, padding).
 
 proc paneWidth(paneId: string): int
@@ -324,7 +326,9 @@ proc reportViewports() =
   discard gSession.pageEventLog(
     gSession.session.store.eventLog.loadedStart.val,
     bodyRows($paneEventLog, 18, 30) - 1)
-  let rows = bodyRows($paneEditor, EditorLinePx, 40)
+  # The source window carries the replay facts the editor's frame draws over
+  # the whole file; it is sized as before, at 20 px a row.
+  let rows = bodyRows($paneEditor, SourceWindowRowPx, 40)
   if rows != gSource.visibleRows:
     gSource.visibleRows = rows
     gSource.vm.setViewport(gSource.vm.viewport.withRows(rows))
@@ -1284,13 +1288,6 @@ proc writeFacts(path: string) =
       for el in fr.lineElementsOf(line1): text.add textContent(el)
       rows.add %*{"line": $line1, "pointer": $row.pointer, "flow": $row.flow,
                   "values": structuredValues(row.values), "text": text}
-  elif not gLeaves.editor.isNil:
-    for el in gLeaves.editor.rowEls:
-      rows.add %*{"line": getAttribute(el, EditorRowAttribute),
-                  "pointer": getAttribute(el, EditorPointerAttribute),
-                  "flow": getAttribute(el, EditorFlowAttribute),
-                  "values": getAttribute(el, EditorValuesAttribute),
-                  "text": textContent(el)}
   var doc = %*{"panes": panes, "editorRows": rows}
   var sessions = newJArray()
   for t in sessionTabs():
@@ -1314,18 +1311,6 @@ proc writeFacts(path: string) =
     # The frame draws one caret, at the document's caret.
     if gLeaves.caret.line > 0 and gLeaves.caret.line in fr.drawnLines:
       caretRows.add %*{"line": $gLeaves.caret.line, "column": $gLeaves.caret.column}
-  elif not gLeaves.editor.isNil:
-    for el in gLeaves.editor.rowEls:
-      var c = gRenderer.firstChild(el)
-      while not c.isNil:
-        if getAttribute(c, "class") == "ct-code":
-          var k = gRenderer.firstChild(c)
-          while not k.isNil:
-            if getAttribute(k, "class") == "ct-caret":
-              caretRows.add %*{"line": getAttribute(el, EditorRowAttribute),
-                               "column": getAttribute(k, "data-ct-caret")}
-            k = gRenderer.nextSibling(k)
-        c = gRenderer.nextSibling(c)
   doc["caretsDrawn"] = caretRows
   if not gLeaves.lowLevel.isNil:
     let ll = gLeaves.lowLevel
@@ -1372,16 +1357,6 @@ proc writeFacts(path: string) =
         doc["executionRowPixel"] = %("#" & toHex(p.r, 2) & toHex(p.g, 2) &
                                       toHex(p.b, 2)).toLowerAscii
         doc["executionRowLine"] = %($fr.executionLine)
-  elif gCmd.captureDir.len > 0 and not gLeaves.editor.isNil:
-    let c = testing.capture()
-    for el in gLeaves.editor.rowEls:
-      if getAttribute(el, EditorPointerAttribute) == "eptExecution" and c.width > 0:
-        let box = el.borderBox()
-        if box.ok:
-          let p = c.pixel(int(box.x) + 64 + 3, int(box.y + box.h / 2))
-          doc["executionRowPixel"] = %("#" & toHex(p.r, 2) & toHex(p.g, 2) &
-                                        toHex(p.b, 2)).toLowerAscii
-          doc["executionRowLine"] = %getAttribute(el, EditorRowAttribute)
   writeFile(path, pretty(doc) & "\n")
 
 proc pressKey(key: string) =
@@ -1465,17 +1440,6 @@ proc clickOn(spec: string) =
         if box.ok:
           at = (x: box.x + 2, y: box.y + box.h / 2)
           target = els[0]
-    elif not gLeaves.editor.isNil:
-      for el in gLeaves.editor.rowEls:
-        if getAttribute(el, EditorRowAttribute) == spec[5 .. ^1]:
-          var c = gRenderer.firstChild(el)
-          while not c.isNil and getAttribute(c, "class") != "ct-code":
-            c = gRenderer.nextSibling(c)
-          if not c.isNil:
-            let box = c.borderBox()
-            if box.ok:
-              at = (x: box.x + 2, y: box.y + box.h / 2)
-              target = c
   elif spec == "lowlevel:header":
     if not gLeaves.lowLevel.isNil: target = gLeaves.lowLevel.header
   elif spec.startsWith("session:"):

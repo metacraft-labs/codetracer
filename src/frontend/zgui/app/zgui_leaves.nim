@@ -1,6 +1,7 @@
-## zgui/app/zgui_leaves.nim — the leaves of the zgui front-end: the editor's
-## rows, the debugger panes through the vocabulary binding, and the dock
-## projection drawn as flex containers.
+## zgui/app/zgui_leaves.nim — the leaves of the zgui front-end: the editor
+## pane (drawn through the shared editor's frame, `zgui_editor_frame`), the
+## debugger panes through the vocabulary binding, and the dock projection
+## drawn as flex containers.
 ##
 ## ## WHAT IS SHARED WITH THE GPUI FRONT-END, AND WHAT IS NOT
 ##
@@ -10,8 +11,8 @@
 ##   * the dock projection (`gpui/app/dock_projection.projectDock`): the
 ##     arrangement as a document of stack and tab panels;
 ##   * the pane views (`view_vocabulary/pane_views.paneView`) and the editor's
-##     row model (`view_vocabulary/editor_surface`), with its per-line flow
-##     state and inline values.
+##     surface (`view_vocabulary/editor_surface`), whose rows carry the replay
+##     facts the editor's frame draws as the desktop's decorations.
 ##
 ## This module's own: turning each of those into zgui elements. Where GPUI
 ## spells a layout as a style per element, this module writes classes and
@@ -19,14 +20,14 @@
 ##
 ## ## ONLY WHAT CHANGED IS WRITTEN
 ##
-## A pane is drawn once and then updated in place (`zgui_binding.update`); an
-## editor row is replaced only when the row model says something different
-## about it. So a step writes the rows whose pointer, values or flow moved and
-## the cells of the panes that changed. The counters (`ZguiLeaves.rowsWritten`,
-## the bindings' `replaced` / `written`) let a test hold that to account.
+## A pane is drawn once and then updated in place (`zgui_binding.update`); the
+## editor's frame rewrites only the lines that changed
+## (`editor_frame_view.updateEditorFrame`). So a step writes the editor lines
+## whose decorations moved and the cells of the panes that changed. The
+## counters (`ZguiLeaves.rowsWritten`, the bindings' `replaced` / `written`)
+## let a test hold that to account.
 
-import std/[json, math, options, strutils, tables]
-from std/unicode import runes
+import std/[json, options, strutils, tables]
 
 import isonim_zgui/renderer
 
@@ -43,13 +44,9 @@ import ./zgui_low_level
 from ./zgui_editor_frame import ZguiEditorFrame, newZguiEditorFrame, showFile,
   showFacts, revealLine, draw, positionAt, setCaret
 from ./zgui_editor_keys import hookBeforeDraw
-import ../../tui/app/syntax/lexical
-import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
 import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
-from codetracer_embed import wrapRowsOf, ColumnPolicy, ViewColumnPolicy
-from isonim_tui/text/width import awNarrow
 
 const
   ZguiMedium* = "zgui"
@@ -57,17 +54,10 @@ const
 
   PaneRoleAttribute* = "data-ct-pane"
   StateAttribute* = "data-ct-state"
-  EditorRowAttribute* = "data-ct-row"
-  EditorPointerAttribute* = "data-ct-pointer"
-  EditorMarkAttribute* = "data-ct-mark"
-  EditorFlowAttribute* = "data-ct-flow"
-  EditorHeldAttribute* = "data-ct-held"
-  EditorValuesAttribute* = "data-ct-values"
-  InlineValuesAttribute* = "data-ct-inline-values"
-    ## The attribute names the GPUI leaves write, spelled the same, so a reader
-    ## of either front-end's tree asks the same question.
 
-  EditorLinePx* = 20
+  DefaultCharPx* = 8.4
+    ## The code font's cell before the editor's frame has measured it: the
+    ## shared editor's 0.6 em at its 14 px.
 
 proc hex(t: DesignToken): string = DesignTokenHex[t][dmDark]
 
@@ -96,28 +86,6 @@ let ZguiLeavesCss* = """
 .ct-dock-strip-bottom { flex-direction: row; }
 .ct-editor-rows { display: flex; flex-direction: column; flex: 1 1 0;
   min-height: 0; overflow: hidden; font-family: monospace; font-size: 13px; }
-.ct-row { display: flex; flex-direction: row; flex-shrink: 0; height: """ &
-  $EditorLinePx & """px; line-height: """ & $EditorLinePx & """px;
-  white-space: nowrap; overflow: hidden; }
-.ct-gutter { display: flex; flex-direction: row; flex-shrink: 0; width: 64px;
-  color: """ & hex(dtEditorThemeLineNumber) & """; }
-.ct-ptr { width: 14px; flex-shrink: 0; color: #ffcc00; }
-.ct-mark { width: 14px; flex-shrink: 0; color: #e51400; }
-.ct-num { flex: 1 1 0; text-align: right; padding-right: 8px; }
-.ct-code { display: block; position: relative; flex: 1 1 0; min-width: 0;
-  white-space: pre; overflow: hidden; }
-.ct-caret { position: absolute; top: 1px; width: 2px; height: 18px;
-  background-color: #aeafad; }
-.ct-row-exec .ct-code { background-color: """ & hex(dtEditorThemeExecutionLine) & """; }
-.ct-row-exec .ct-num { color: """ & hex(dtEditorThemeActiveLineNumber) & """; }
-.ct-row-skip .ct-code { opacity: 0.5; }
-.ct-flow { display: inline-block; padding-left: 18px; font-family: sans-serif;
-  font-size: 12px; }
-.ct-chip { display: inline-block; margin-right: 7px; padding: 0 7px; height: 18px;
-  line-height: 18px; margin-top: 1px; border-radius: 4px;
-  background-color: #3a3d41; white-space: nowrap; }
-.ct-chip-name { color: #9d9d9d; padding-right: 7px; }
-.ct-chip-value { color: #e8e8e8; font-weight: bold; }
 .ct-report { color: #9d9d9d; padding: 6px; }
 """
   ## The leaves' layout and look. The colours are the design system's dark
@@ -136,24 +104,18 @@ type
   EditorHost* = ref object
     el*: ZguiNode
     rowsEl*: ZguiNode
+      ## The editor's body: the frame's host.
     rows*: seq[EditorRow]
-    rowEls*: seq[ZguiNode]
-    carets*: seq[int]
-      ## The caret's column drawn in each row, 0 for none.
-    parts*: seq[tuple[part, parts, startCol: int]]
-      ## Soft wrap: which display row of its line each drawn row is (0 of 1
-      ## for a line that does not wrap) and the line's column it starts at.
-    wrapColumns*: int
-      ## The columns the rows were wrapped at (0: no wrap).
+      ## The surface's rows last shown: the replay facts the frame draws.
     path*: string
     surface*: EditorSurface
       ## The surface last shown, so a caret move redraws from it.
     frame*: ZguiEditorFrame
       ## The shared editor's frame (`zgui_editor_frame`): the whole file the
-      ## source service holds, drawn as the desktop's editor draws it. The
-      ## rows above stay for a file whose text has not arrived.
+      ## source service holds, drawn as the desktop's editor draws it.
     frameActive*: bool
-      ## The frame shows the current file (false: the rows do).
+      ## The frame shows the current file (false while its text has not
+      ## arrived, when the editor's body is empty).
     revealedExec: int
       ## The execution line last revealed in the centre.
 
@@ -196,7 +158,8 @@ type
       ## columns a display row holds while the shown file wraps, 0 when it
       ## does not — set by the host from its `WordWrapState`.
     charPx*: float
-      ## The code font's advance, measured off a drawn row (0 before one).
+      ## The code font's cell, as the editor's frame measured it (0 before
+      ## its first draw).
     onEditorPress*: proc(line, column: int) {.closure.}
       ## A press on the editor's code: the line and 1-based column under the
       ## pointer, for the host to put the caret there.
@@ -227,156 +190,27 @@ type
 # The editor
 # ---------------------------------------------------------------------------
 
-func markGlyph(m: EditorMark): string =
-  case m
-  of emNone: ""
-  of emBreakpoint: "●"
-  of emTracepoint: "◆"
-  else: "○"
-
 func structuredValues*(values: openArray[EditorValue]): string =
   ## `name=value|name=value`, in draw order — the GPUI leaves' spelling.
   var parts: seq[string] = @[]
   for v in values: parts.add v.name & "=" & v.value
   parts.join("|")
 
-func inlineValueText*(values: openArray[EditorValue]): string =
-  ## `/* x: 42, str: "ready" */`, or "" for no values.
-  if values.len == 0: return ""
-  var parts: seq[string] = @[]
-  for v in values: parts.add v.name & ": " & v.value
-  "/* " & parts.join(", ") & " */"
-
-func sameRow(a, b: EditorRow): bool =
-  a.line == b.line and a.text == b.text and a.held == b.held and
-    a.pointer == b.pointer and a.mark == b.mark and a.flow == b.flow and
-    a.values == b.values
-
 proc span(r: ZguiRenderer; cls, text: string): ZguiNode =
   result = r.createElement("span")
   if cls.len > 0: r.setAttribute(result, "class", cls)
   r.appendChild(result, r.createTextNode(text))
 
-const DefaultCharPx* = 7.8
-  ## The code font's advance before a row has been measured.
-
-proc renderEditorRow*(r: ZguiRenderer; row: EditorRow;
-                      runs: seq[TokenRun]; caretColumn = 0;
-                      charPx = DefaultCharPx;
-                      part = 0; parts = 1; startCol = 0): ZguiNode =
-  ## One row of the source editor. Every attribute is the row model's own
-  ## field stringified; the look is the stylesheet's, chosen by class.
-  result = r.createElement("div")
-  var cls = "ct-row"
-  if row.pointer == eptExecution: cls.add " ct-row-exec"
-  if row.flow == efsNotTaken: cls.add " ct-row-skip"
-  r.setAttribute(result, "class", cls)
-  r.setAttribute(result, EditorRowAttribute, $row.line)
-  r.setAttribute(result, EditorPointerAttribute, $row.pointer)
-  r.setAttribute(result, EditorMarkAttribute, $row.mark)
-  r.setAttribute(result, EditorFlowAttribute, $row.flow)
-  r.setAttribute(result, EditorHeldAttribute, $row.held)
-  r.setAttribute(result, EditorValuesAttribute, structuredValues(row.values))
-  if parts > 1:
-    # A display row of a wrapped line: `<row>/<rows>`, and the line's column
-    # its text starts at (the press reads it back).
-    r.setAttribute(result, "data-ct-wrap-row", $part & "/" & $parts)
-    r.setAttribute(result, "data-ct-wrap-start", $startCol)
-    if part < parts - 1:
-      # A continued row's last column: a press past its text lands before
-      # its last character's end, not on the next row's first.
-      var cols = 0
-      for _ in row.text.runes: inc cols
-      r.setAttribute(result, "data-ct-wrap-end", $(startCol + cols))
-
-  let gutter = r.createElement("div")
-  r.setAttribute(gutter, "class", "ct-gutter")
-  # The pointer, the mark and the number are the line's FIRST row's; a
-  # continuation row's gutter is blank, its cells kept so the code lines up.
-  let first = part == 0
-  r.appendChild(gutter, span(r, "ct-ptr",
-    if first and row.pointer == eptExecution: "▶" else: " "))
-  r.appendChild(gutter, span(r, "ct-mark",
-                             if first: markGlyph(row.mark) else: ""))
-  r.appendChild(gutter, span(r, "ct-num", if first: $row.line else: ""))
-  r.appendChild(result, gutter)
-
-  let code = r.createElement("div")
-  r.setAttribute(code, "class", "ct-code")
-  if not row.held:
-    r.appendChild(code, span(r, "", "…"))
-  elif runs.len == 0:
-    r.appendChild(code, span(r, "", row.text))
-  else:
-    for run in runs:
-      let s = span(r, "", run.text)
-      r.setStyle(s, "color", DesignTokenHex[tokenClassToken(run.class)][dmDark])
-      r.appendChild(code, s)
-
-  # The flow's inline values, as the desktop draws them: one chip per value
-  # after the code, the name subdued and the value bold.
-  if row.values.len > 0:
-    let flow = r.createElement("div")
-    r.setAttribute(flow, "class", "ct-flow")
-    r.setAttribute(flow, InlineValuesAttribute, inlineValueText(row.values))
-    for v in row.values:
-      let chip = r.createElement("div")
-      r.setAttribute(chip, "class", "ct-chip")
-      r.appendChild(chip, span(r, "ct-chip-name", v.name))
-      r.appendChild(chip, span(r, "ct-chip-value", v.value))
-      r.appendChild(flow, chip)
-    r.appendChild(code, flow)
-  if caretColumn > 0:
-    let caret = r.createElement("div")
-    r.setAttribute(caret, "class", "ct-caret")
-    r.setAttribute(caret, "data-ct-caret", $caretColumn)
-    r.setStyle(caret, "left", $int(float(caretColumn - 1) * charPx) & "px")
-    r.appendChild(code, caret)
-  r.appendChild(result, code)
-
-proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
-  ## Every row's text classified as the terminal and GPUI classify it.
-  let lexer = lineLexerForPath(surface.path)
-  var context = if surface.entryContext.len > 0: surface.entryContext
-                else: initialContext(lexer)
-  for row in surface.rows:
-    if lexer == lxNone or not row.held: result.add @[]
-    else: result.add tokenRuns(lexer, row.text, context)
-
-const ZguiWrapPolicy = ViewColumnPolicy
-
-func slicedRuns(runs: seq[TokenRun]; a, b: int): seq[TokenRun] =
-  ## The runs of a line cut to its bytes `[a, b)`.
-  var at = 0
-  for run in runs:
-    let s = max(a, at)
-    let t = min(b, at + run.text.len)
-    if t > s: result.add TokenRun(text: run.text[s - at ..< t - at], class: run.class)
-    at += run.text.len
-
-proc wrappedSurface*(surface: EditorSurface; cols: int):
-    tuple[rows: seq[EditorRow]; runs: seq[seq[TokenRun]];
-          parts: seq[tuple[part, parts, startCol: int]]] =
-  ## The rows the editor draws: each surface row whole when nothing wraps,
-  ## else one per display row (`word_wrap_setting.wrapRowsOf`), its text the
-  ## piece's bytes and the inline values on the line's last row.
-  let runs = editorRunsOf(surface)
-  for i, row in surface.rows:
-    if cols <= 0 or not row.held:
-      result.rows.add row
-      result.runs.add runs[i]
-      result.parts.add (0, 1, 0)
-      continue
-    let pieces = wrapRowsOf(row.text, cols, ZguiWrapPolicy, row.line - 1)
-    for k, p in pieces:
-      var piece = row
-      piece.text = row.text[p.startByte ..< p.endByte]
-      if k < pieces.len - 1: piece.values = @[]
-      result.rows.add piece
-      result.runs.add slicedRuns(runs[i], p.startByte, p.endByte)
-      var startCol = 0
-      for _ in row.text[0 ..< p.startByte].runes: inc startCol
-      result.parts.add (k, pieces.len, startCol)
+proc showPath(z: ZguiLeaves; path: string) =
+  ## The editor names `path`: its tab, and the stopped line to reveal anew.
+  let e = z.editor
+  if path == e.path: return
+  e.path = path
+  e.revealedExec = 0
+  let file = path.rsplit({'/', '\\'}, maxsplit = 1)[^1]
+  if file.len > 0 and file != z.editorFile:
+    z.editorFile = file
+    if not z.editorTab.isNil: z.renderer.setTextContent(z.editorTab, file)
 
 proc drawFrame(z: ZguiLeaves; surface: EditorSurface): bool =
   ## The editor drawn through the shared editor's frame, when the source
@@ -387,25 +221,12 @@ proc drawFrame(z: ZguiLeaves; surface: EditorSurface): bool =
   if not ft.ok: return false
   let r = z.renderer
   if not e.frameActive:
-    # The rows' elements give way to the frame's.
-    for el in e.rowEls: el.release()
-    e.rowEls = @[]
-    e.rows = @[]
-    e.carets = @[]
-    e.parts = @[]
     e.frameActive = true
     r.setStyle(e.frame.layers.root, "display", "block")
-  if surface.path != e.path:
-    e.path = surface.path
-    e.revealedExec = 0
-    let file = surface.path.rsplit({'/', '\\'}, maxsplit = 1)[^1]
-    if file.len > 0 and file != z.editorFile:
-      z.editorFile = file
-      if not z.editorTab.isNil: r.setTextContent(z.editorTab, file)
+  z.showPath(surface.path)
   let f = e.frame
   f.showFile(surface.path, ft.text)
   f.model.wrapCols = z.wrapColumns
-  e.rows = surface.rows
   f.showFacts(surface.rows)
   if z.caret.line > 0: zgui_editor_frame.setCaret(f, z.caret.line, z.caret.column)
   let box = e.rowsEl.borderBox()
@@ -417,78 +238,29 @@ proc drawFrame(z: ZguiLeaves; surface: EditorSurface): bool =
     e.revealedExec = f.executionLine
   hookBeforeDraw(f)
   f.draw(w, h)
+  if f.charWidth > 0: z.charPx = f.charWidth
   # Only the lines the draw rewrote (the frame keeps the others' elements).
   z.rowsWritten += f.written
   r.setAttribute(e.el, StateAttribute, "live")
   true
 
 proc updateEditor*(z: ZguiLeaves; surface: EditorSurface) =
-  ## Show `surface`'s rows, creating only the rows that differ from what is
-  ## drawn.
+  ## Show `surface`'s file through the shared editor's frame, with the
+  ## replay facts its rows carry. Until the source service holds the file's
+  ## whole text the editor's body stays empty, as the desktop's editor host
+  ## does until its source is installed (`ui/editor.pendingEditorHosts`).
   let e = z.editor
   if e.isNil: return
-  let r = z.renderer
   e.surface = surface
+  e.rows = surface.rows
   if z.drawFrame(surface): return
   if e.frameActive:
-    # No whole text for this file (yet): the rows draw it, the frame hides.
+    # No whole text for this file (yet): the frame hides.
     e.frameActive = false
-    e.path = ""
-    if not e.frame.isNil: r.setStyle(e.frame.layers.root, "display", "none")
-  let wrapped = wrappedSurface(surface, z.wrapColumns)
-  let runs = wrapped.runs
-  if surface.path != e.path:
-    # Another file: no row of the old one says anything about the new one.
-    for el in e.rowEls: el.release()
-    e.rowEls = @[]
-    e.rows = @[]
-    e.carets = @[]
-    e.parts = @[]
-    e.path = surface.path
-    let file = surface.path.rsplit({'/', '\\'}, maxsplit = 1)[^1]
-    if file.len > 0 and file != z.editorFile:
-      z.editorFile = file
-      if not z.editorTab.isNil: r.setTextContent(z.editorTab, file)
-  for i, row in wrapped.rows:
-    let part = wrapped.parts[i]
-    let last = part.part == part.parts - 1
-    # The caret is on the display row holding its column, at the column
-    # within that row.
-    let within = max(1, z.caret.column) - part.startCol
-    let caret = if z.caret.line > 0 and row.line == z.caret.line and
-                   within >= 1 and (last or within <= row.text.len):
-                  within else: 0
-    if i < e.rows.len and sameRow(e.rows[i], row) and e.carets[i] == caret and
-       e.parts[i] == part:
-      continue
-    let fresh = renderEditorRow(r, row, runs[i], caret,
-                                if z.charPx > 0: z.charPx else: DefaultCharPx,
-                                part.part, part.parts, part.startCol)
-    inc z.rowsWritten
-    if i < e.rowEls.len:
-      r.insertBefore(e.rowsEl, fresh, e.rowEls[i])
-      e.rowEls[i].release()
-      e.rowEls[i] = fresh
-      e.rows[i] = row
-      e.carets[i] = caret
-      e.parts[i] = part
-    else:
-      r.appendChild(e.rowsEl, fresh)
-      e.rowEls.add fresh
-      e.rows.add row
-      e.carets.add caret
-      e.parts.add part
-  while e.rowEls.len > wrapped.rows.len:
-    e.rowEls[^1].release()
-    e.rowEls.setLen(e.rowEls.len - 1)
-    e.rows.setLen(e.rows.len - 1)
-    e.carets.setLen(e.carets.len - 1)
-    e.parts.setLen(e.parts.len - 1)
-  e.wrapColumns = z.wrapColumns
-  if surface.rows.len == 0 and surface.report.len > 0:
-    r.setAttribute(e.el, StateAttribute, "editor-report")
-  else:
-    r.setAttribute(e.el, StateAttribute, "live")
+    if not e.frame.isNil: z.renderer.setStyle(e.frame.layers.root, "display", "none")
+  z.showPath(surface.path)
+  z.renderer.setAttribute(e.el, StateAttribute,
+    if surface.rows.len == 0 and surface.report.len > 0: "editor-report" else: "live")
 
 proc setCaret*(z: ZguiLeaves; line, column: int) =
   ## Put the editor's caret at `line`:`column` (line 0: no caret) and redraw
@@ -497,74 +269,14 @@ proc setCaret*(z: ZguiLeaves; line, column: int) =
   if line <= 0: z.caret = EditorCaret()
   if not z.editor.isNil: z.updateEditor(z.editor.surface)
 
-proc measureCharPx(z: ZguiLeaves; row: ZguiNode): float =
-  ## The code font's advance, off a drawn row's code text: its box's width
-  ## over its characters.
-  let r = z.renderer
-  var code = r.firstChild(row)
-  while not code.isNil and getAttribute(code, "class") != "ct-code":
-    code = r.nextSibling(code)
-  if code.isNil: return z.charPx
-  let span = r.firstChild(code)
-  if span.isNil: return z.charPx
-  let text = textContent(span)
-  let box = span.borderBox()
-  if not box.ok or box.w <= 0 or text.len == 0: return z.charPx
-  var chars = 0
-  for _ in text.runes: inc chars
-  if chars == 0: z.charPx else: float(box.w) / float(chars)
-
-proc codeLeftOf(z: ZguiLeaves; row: ZguiNode): float =
-  let r = z.renderer
-  var code = r.firstChild(row)
-  while not code.isNil and getAttribute(code, "class") != "ct-code":
-    code = r.nextSibling(code)
-  if code.isNil: return -1.0
-  let box = code.borderBox()
-  if box.ok: float(box.x) else: -1.0
-
 proc editorPressAt*(z: ZguiLeaves; ev: ZguiEvent): bool =
-  ## A press on an editor row: the caret goes to the line and column under
-  ## the pointer (the gutter's press puts it at the line's start).
-  let r = z.renderer
-  if not z.editor.isNil and z.editor.frameActive:
-    let at = z.editor.frame.positionAt(ev.x, ev.y)
-    if at.line <= 0: return false
-    if not z.onEditorPress.isNil: z.onEditorPress(at.line, at.column)
-    return true
-  var n = ev.target
-  var guard = 0
-  while not n.isNil and guard < 16:
-    let line = getAttribute(n, EditorRowAttribute)
-    if line.len > 0:
-      var number = 0
-      try: number = parseInt(line)
-      except ValueError: return false
-      let measured = z.measureCharPx(n)
-      if measured > 0: z.charPx = measured
-      let px = if z.charPx > 0: z.charPx else: DefaultCharPx
-      let left = z.codeLeftOf(n)
-      var column = if left < 0 or ev.x <= left: 1
-                   else: int(round((ev.x - left) / px)) + 1
-      # A display row of a wrapped line: its columns start where its piece
-      # does, so a press on a continuation row lands in that row's text.
-      let start = getAttribute(n, "data-ct-wrap-start")
-      if start.len > 0:
-        try: column += parseInt(start)
-        except ValueError: discard
-      let stop = getAttribute(n, "data-ct-wrap-end")
-      if stop.len > 0:
-        try: column = min(column, parseInt(stop))
-        except ValueError: discard
-      if not z.onEditorPress.isNil: z.onEditorPress(number, column)
-      return true
-    n = r.parentNode(n)
-    inc guard
-  false
-
-# ---------------------------------------------------------------------------
-# Panes
-# ---------------------------------------------------------------------------
+  ## A press on the editor's text: the caret goes to the line and column
+  ## under the pointer, read off the frame's spans (`positionAt`).
+  if z.editor.isNil or not z.editor.frameActive: return false
+  let at = z.editor.frame.positionAt(ev.x, ev.y)
+  if at.line <= 0: return false
+  if not z.onEditorPress.isNil: z.onEditorPress(at.line, at.column)
+  true
 
 proc titleOf(leaf: GpuiLeaf): string =
   if leaf.title.len > 0: leaf.title
