@@ -72,6 +72,20 @@ const
     ## probe). Every field is optional and an absent field leaves its
     ## signal alone, so a host that only ever learns about capability can
     ## send `{"capability": "..."}` and nothing else.
+  RecordingHeadEventKind* = "CtMcrGetRecordingHead"
+    ## The live recording head (MCR).
+  StoreEventKindOfDapName* = {
+    "ct/mcr-get-recording-head": RecordingHeadEventKind,
+    "ct/updated-http-requests": UpdatedHttpRequestsEventKind,
+    "ct/load-request-spans-since": LoadRequestSpansSinceEventKind,
+  }
+    ## The DAP event name each store branch also answers to. The desktop's
+    ## transport stamps the ``CtEventKind`` spelling into ``kind``. The core's
+    ## (``WorkerBackend``, and every DAP-speaking transport) stamps the DAP
+    ## event name, so without this table those branches never ran on the
+    ## WebAssembly core: the recording head, the Request panel's live tail and
+    ## its poll response were dropped there without a word. Replay status has no
+    ## DAP spelling yet; it is a ``CtEventKind`` alone.
 
 # ---------------------------------------------------------------------------
 # Store identity tracking — unique ID per store instance for diagnostics
@@ -1012,6 +1026,13 @@ proc requestRequestSpansSince*(store: ReplayDataStore) =
       s.requestSpans.loadingState.val = lsError,
   )
 
+proc storeEventKind*(kind: string): string =
+  ## The store's spelling of an event ``kind``: a DAP event name becomes the
+  ## ``CtEventKind`` the branches below match, and anything else is itself.
+  for (dap, ct) in StoreEventKindOfDapName:
+    if kind == dap: return ct
+  kind
+
 proc installBackendEventHandlers(store: ReplayDataStore) =
   ## Consume backend responses/events that are not mirrored through the
   ## legacy component bridge. Most panel data still arrives through the
@@ -1021,14 +1042,14 @@ proc installBackendEventHandlers(store: ReplayDataStore) =
   store.backend.onEvent proc(event: JsonNode) =
     if event.kind != JObject or not event.hasKey("kind"):
       return
-    let kind = event["kind"].getStr
+    let kind = storeEventKind(event["kind"].getStr)
     case kind
     of "capabilities", "DapCapabilities":
       # The engine becomes known only after launch. Stdio and worker
       # transports use the wire name; the desktop uses CtEventKind names.
       let payload = if event.hasKey("data"): event["data"] else: event
       s.applyDapCapabilities(payload{"capabilities"}, partial = true)
-    of "CtMcrGetRecordingHead":
+    of RecordingHeadEventKind:
       let payload =
         if event.hasKey("data"): event["data"]
         else: event

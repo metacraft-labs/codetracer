@@ -164,7 +164,6 @@ jobs:
             codetracer-trace-format-nim
             # Private, so the public repro.lock cannot pin it: flake.lock's revision.
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
-
       - name: Run MCR DAP flow tests
         # The single canonical target. scripts/detect-siblings.sh (sourced
         # by the dev shell) exports CT_CODETRACER_NATIVE_RECORDER_SIBLING /

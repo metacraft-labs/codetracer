@@ -28,7 +28,7 @@ import std/[strutils, tables]
 import isonim_zgui/[bindings, renderer]
 
 import ../../lib/monaco_appearance
-import ../../view_vocabulary/[editor_frame_model, editor_replay_classes]
+import ../../view_vocabulary/[editor_dom_frame, editor_frame_model, editor_replay_classes]
 import ../../viewmodel/editing_core
 import ../../viewmodel/editor/[document_version, selection]
 from ../../viewmodel/viewmodels/diff_document import editorLanguageForPath
@@ -46,9 +46,15 @@ type
     executionLine*: int
       ## The line the surface's rows put the execution pointer on (0: none).
     factIds: seq[string]
+    layerIds: Table[string, seq[string]]
+      ## The ids of each decoration layer's decorations (`setDecorationLayer`).
     dark: bool
     charWidth*: float
       ## The code font's cell, measured; 0 until measured.
+    drawn: bool
+      ## A frame has been written into the layers (a later one updates it).
+    written*: int
+      ## The lines the last draw wrote (the rest kept their elements).
 
 const FallbackCellEm = 0.6
   ## The shared editor's cell width, in ems, until it has measured its font.
@@ -91,6 +97,8 @@ proc showFile*(f: ZguiEditorFrame; path, text: string) =
       highlightCurrentLine: true, darkTheme: f.dark, numberLabel: exec),
     if f.charWidth > 0: f.charWidth else: FallbackCellEm * float(DefaultEditorFontSize))
   f.factIds = @[]
+  f.drawn = false
+  f.layerIds = initTable[string, seq[string]]()
 
 proc showFacts*(f: ZguiEditorFrame; rows: openArray[EditorRow]) =
   ## The replay's facts the surface's rows carry, as the desktop's decorations,
@@ -102,6 +110,15 @@ proc showFacts*(f: ZguiEditorFrame; rows: openArray[EditorRow]) =
   f.model.ensureIndex()
   let reqs = replayRowRequests(rows, f.model.index, f.model.doc.state.doc)
   f.factIds = f.model.decos.deltaDecorations(f.factIds, reqs)
+
+proc setDecorationLayer*(f: ZguiEditorFrame; name: string;
+                         reqs: openArray[DecoRequest]) =
+  ## The decorations of the layer `name` (the find session's matches, say),
+  ## replacing the ones that layer showed before; the other layers and the
+  ## replay's facts stay.
+  if f.model.isNil: return
+  f.layerIds[name] = f.model.decos.deltaDecorations(
+    f.layerIds.getOrDefault(name), reqs)
 
 proc setCaret*(f: ZguiEditorFrame; line, column: int) =
   ## The caret at `line`:`column` (1-based; line 0 leaves it where it is).
@@ -126,8 +143,18 @@ proc draw*(f: ZguiEditorFrame; width, height: int) =
   f.model.charWidth = f.measureCell()
   f.model.width = width
   f.model.height = height
-  f.last = frameOf(f.model)
-  f.nodes = renderEditorFrame[ZguiRenderer, ZguiNode](r, f.layers, f.last.frame)
+  let next = frameOf(f.model)
+  if f.drawn:
+    # The editor's next frame: only the lines that changed are written.
+    let u = updateEditorFrame[ZguiRenderer, ZguiNode](r, f.layers, f.last.frame,
+                                                      f.nodes, next.frame)
+    f.nodes = u.nodes
+    f.written = u.written
+  else:
+    f.nodes = renderEditorFrame[ZguiRenderer, ZguiNode](r, f.layers, next.frame)
+    f.written = next.frame.lines.len
+    f.drawn = true
+  f.last = next
   let g = f.last.frame.geometry
   let line1 = f.model.doc.caretLine()
   let col = f.model.doc.caretViewColumn()   # 0-based

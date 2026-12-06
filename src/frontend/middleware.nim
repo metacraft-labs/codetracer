@@ -349,13 +349,24 @@ proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.e
   dapApi.on(CtUpdateExpansionResponse, proc(kind: CtEventKind, value: Location) =
     viewsApi.emit(CtUpdateExpansionResponse, value)
     when not defined(ctInExtension):
-      # The editor service opens the expansion (S6). It was subscribed on
-      # `data.dapApi` alone (`types.nim`), and a session's answers arrive on
-      # its own `DapApi`, so Toggle Macro Expansion got its expansion back
-      # and nothing opened it.
-      if not data.services.isNil and not data.services.editor.isNil and
-         not data.services.editor.onExpansionResponse.isNil:
-        discard data.services.editor.onExpansionResponse(data.services.editor, value))
+      # The editor service opens the expansion (S6). Route through the owning
+      # session's editor service (falling back to the active session), and
+      # ensure module-level callbacks from `sessions[0]` are inherited so
+      # workspace sub-tabs never drop `CtUpdateExpansionResponse`.
+      let owner = data.sessionOwning(dapApi)
+      if not owner.isNil and data.sessions.len > 0 and
+         not data.sessions[0].isNil and data.sessions[0] != owner:
+        inheritSessionServiceCallbacks(owner.services, data.sessions[0].services)
+      let editor =
+        if not owner.isNil and not owner.services.isNil and
+           not owner.services.editor.isNil:
+          owner.services.editor
+        elif not data.services.isNil:
+          data.services.editor
+        else:
+          nil
+      if not editor.isNil and not editor.onExpansionResponse.isNil:
+        discard editor.onExpansionResponse(editor, value))
 
     #when defined(ctInExtension):
     # TODO: For now not using in the extension

@@ -103,7 +103,7 @@ ARMS = [
      [("terminal", IDLE), ("terminal", EXAMPLE)],
      "the terminal's replay-idle fires before the window shows the stop"),
     ("P1", [(PW_BIND,
-             "        const current = highlightTops.some((t) => Math.abs(t - r.g.getBoundingClientRect().top) < 3);",
+             "        const current = highlightTops.some((t) => Math.abs(t - measure(r.g).top) < 3);",
              "        const current = false;")],
      [("electron", EXAMPLE)],
      "the desktop binding never reads the line the replay is stopped on"),

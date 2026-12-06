@@ -28,7 +28,14 @@ jobs:
     # (run 45292632494: setup 37 minutes, the gate 84 minutes and still short
     # of its last suites at the 120-minute cancel), so nothing after it, the
     # browser steps included, ever ran.
-    timeout-minutes: 120
+    # 150 since 2026-12-03: run 47040486993 (job 144073951894) hit 120 minutes
+    # in the StoryBook step, three minutes after the browser step finished.
+    # Its long steps: "Build ct" 42 min (07:36-08:18), the recorder-gated
+    # suites 25 min, the ct record CLI dispatch tests 10 min. The cost is
+    # this job building ct itself: consuming ct-build's artifact instead
+    # would bring it back under two hours (codetracer-pm
+    # issues/2026-12-02-ct-build-runs-past-its-limits-on-the-shared-pool.md).
+    timeout-minutes: 150
     name: ViewModel headless tests (WASM, slice, browser)
     steps:
       - name: Generate CI token
@@ -122,7 +129,7 @@ jobs:
           # behind when this was corrected), so the recorder-gated ViewModel
           # suites and the `ct record` dispatch tests below were exercising a
           # stale recorder while reporting green.
-          ref: dev
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
           path: ${{ github.workspace }}/../codetracer-js-recorder
           gh-token: ${{ steps.ci_token.outputs.token }}
           submodules: 'false'

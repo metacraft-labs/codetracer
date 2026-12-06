@@ -69,13 +69,20 @@ beam() {
 }
 
 provide_rr() {
-	local dirs
+	local dirs dirs_file
+	# The directories go through a file, not stdout: the backend's shellHook
+	# prints its own lines there ("sibling: ... detected", "Welcome to
+	# CodeTracer RR Support"), and read from stdout they were appended to
+	# $GITHUB_PATH as if they were directories.
+	dirs_file="$(mktemp)"
 	# shellcheck disable=SC2016 # expanded by the inner bash, in the backend's shell
-	dirs="$(nix develop "$ws/codetracer-native-backend" --no-write-lock-file --command bash -c '
+	nix develop "$ws/codetracer-native-backend" --no-write-lock-file --command bash -c '
 		for tool in rr gdb dlv; do
 			p="$(command -v "$tool" || true)"
 			[ -z "$p" ] || dirname "$p"
-		done' | sort -u)"
+		done >"$1"' dirs "$dirs_file"
+	dirs="$(sort -u "$dirs_file")"
+	rm -f "$dirs_file"
 	[ -n "$dirs" ] || {
 		echo "scenario-lane-provision: codetracer-native-backend's dev shell has no rr" >&2
 		exit 1

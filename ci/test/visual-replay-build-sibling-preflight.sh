@@ -73,12 +73,42 @@ done
 # provision is the one io-mon pins.
 # ci/test/visual-replay-build-sibling-preflight-test.sh covers both sides.
 #
-# A set `CLI_SPEC_SRC` is the only place io-mon's build looks, even when it is
-# empty, so `-` and not `:-`.
-cli_spec_src="${CLI_SPEC_SRC-$WORKSPACE_ROOT/nim-cli-spec/src}"
-cli_spec_shown="../nim-cli-spec/src"
-if [[ -n ${CLI_SPEC_SRC+set} ]]; then
+# The source checked is the one the build compiles against, resolved the way
+# scripts/build-once.sh resolves it:
+#
+#   1. a non-empty `CLI_SPEC_SRC`, which build-once leaves alone;
+#   2. else this checkout's own submodule, `libs/nim-cli-spec/src`, when it is
+#      there: build-once exports it as CLI_SPEC_SRC, replacing an unset or
+#      empty one, before the `ct-io-mon` action compiles io-mon's CLI, so a
+#      sibling beside it is never read;
+#   3. else a set but empty `CLI_SPEC_SRC`: io-mon's `config.nims` reads a set
+#      variable even when it is empty, and looks nowhere else;
+#   4. else io-mon's `config.nims` default, the `../nim-cli-spec` sibling.
+#
+# Checking only (3) refused `visual-replay-regression-gate`, which clones no
+# nim-cli-spec sibling and builds against the submodule, with
+# "../nim-cli-spec/src/clispec.nim" although its build would have succeeded
+# (reprobuild-pm issue
+# 2026-11-19-codetracer-io-mon-builds-need-nim-cli-spec-from-io-mon-efe6dc5).
+# "This checkout" is the one holding this script, as $CT_ROOT is build-once's.
+checkout_root="$(cd "$(dirname "$0")/../.." && pwd)"
+cli_spec_remedy="clone nim-cli-spec at the revision io-mon pins (nim-cli-spec in io-mon's .github/sibling-repos)"
+cli_spec_env_remedy="point CLI_SPEC_SRC at a nim-cli-spec src directory at the revision io-mon pins, or unset it"
+if [[ -n ${CLI_SPEC_SRC:-} ]]; then
+	cli_spec_src="$CLI_SPEC_SRC"
 	cli_spec_shown="\$CLI_SPEC_SRC ('$CLI_SPEC_SRC')"
+	cli_spec_remedy="$cli_spec_env_remedy"
+elif [[ -d $checkout_root/libs/nim-cli-spec/src ]]; then
+	cli_spec_src="$checkout_root/libs/nim-cli-spec/src"
+	cli_spec_shown="$checkout_root/libs/nim-cli-spec/src"
+	cli_spec_remedy="run 'git submodule update --init libs/nim-cli-spec'; if the committed submodule revision lacks it, move the submodule to the revision io-mon pins"
+elif [[ -n ${CLI_SPEC_SRC+set} ]]; then
+	cli_spec_src=""
+	cli_spec_shown="\$CLI_SPEC_SRC ('')"
+	cli_spec_remedy="$cli_spec_env_remedy"
+else
+	cli_spec_src="$WORKSPACE_ROOT/nim-cli-spec/src"
+	cli_spec_shown="../nim-cli-spec/src"
 fi
 io_mon_modules=()
 for io_mon_module in "$WORKSPACE_ROOT"/io-mon/src/io_mon/*.nim; do
@@ -99,7 +129,7 @@ for module in ${io_mon_clispec_imports[@]+"${io_mon_clispec_imports[@]}"}; do
 	if [[ ! -f $cli_spec_src/$module.nim ]]; then
 		echo "Missing required visual replay build sibling source: $cli_spec_shown/$module.nim" >&2
 		echo "  the io-mon checked out here imports $module for its command line (io-mon config.nims: CLI_SPEC_SRC);" >&2
-		echo "  clone nim-cli-spec at the revision io-mon pins (nim-cli-spec in io-mon's .github/sibling-repos)" >&2
+		echo "  $cli_spec_remedy" >&2
 		exit 1
 	fi
 done

@@ -598,7 +598,7 @@ proc flowPaneView*(vm: FlowVM): PaneView =
     return
   var cells: seq[seq[string]] = @[]
   for s in steps:
-    cells.add @[$s.step, s.location, s.expression, s.beforeValue, s.afterValue]
+    cells.add @[$s.step, s.location, s.expression, s.beforeText, s.afterText]
   let table = viewTable("flow",
     @["step", "location", "expression", "before", "after"], cells)
   let hovered = vm.hoveredStep.val

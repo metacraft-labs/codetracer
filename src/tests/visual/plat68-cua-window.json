@@ -1,9 +1,9 @@
 {
- "takenAt": "2026-10-11T05:53:53.723821+00:00",
+ "takenAt": "2026-12-04T05:10:18.199907+00:00",
  "host": "gpu-server-001",
  "binary": "codetracer-gpui-window",
  "rc": 0,
- "elapsedMs": 23716,
+ "elapsedMs": 24591,
  "endedOnDeadline": false,
  "original": "alpha\n    beta\ngamma\n",
  "onDisk": "xyalphaalp\ngamma\n",
@@ -77,7 +77,7 @@
   {
    "gpui": "f12",
    "name": "F12",
-   "outcome": "ignored"
+   "outcome": "inert"
   }
  ]
 }

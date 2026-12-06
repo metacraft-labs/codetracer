@@ -962,14 +962,9 @@ proc renderOverviewRuler*[R, N](r: R; layers: EditorLayers[N];
     r.setStyle(el, "width", $t.widthPx & "px")
     r.appendChild(layers.overviewRuler, el)
 
-proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
-                              frame: EditorFrame): EditorFrameNodes[N] =
-  ## The frame's first write: the layers' geometry, then every line's text,
-  ## gutter row, glyph cell and overlay row, each layer cleared and rebuilt.
-  ## What is measured next, and the measured rectangles, carets, widgets and
-  ## zones, are the caller's (see the module's header).
-  mixin createElement, createTextNode, setAttribute, setStyle, appendChild,
-    clearChildren
+proc writeFrameGeometry[R, N](r: R; layers: EditorLayers[N]; frame: EditorFrame) =
+  ## The layers' geometry and the chrome's attributes for `frame`.
+  mixin setAttribute, setStyle
   let g = frame.geometry
   let chrome = effectiveChrome(g.chrome)
   r.setAttribute(layers.root, "data-ct-scrollbar-visibility", $chrome.scrollbar.visibility)
@@ -1008,7 +1003,73 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   r.setStyle(layers.linesContent, "left", $(-g.scrollLeft) & "px")
   r.setStyle(layers.marginOverlays, "top", $(-g.scrollTop) & "px")
   r.setStyle(layers.glyphLayer, "top", $(-g.scrollTop) & "px")
-  r.clearChildren(layers.linesLayer)
+
+proc writeFrameLine[R, N](r: R; layers: EditorLayers[N]; g: EditorFrameGeometry;
+                          tokenColours: array[TokenClass, string];
+                          l: EditorFrameLine):
+    tuple[rows, spans, ovs: seq[N]; gutter, glyph: N] =
+  ## One line's text rows, gutter row, glyph cell and overlay rows, appended
+  ## to their layers.
+  mixin createElement, createTextNode, setAttribute, setStyle, appendChild
+  # Soft wrap: one `.view-line` per display row (Monaco's structure), each
+  # holding the spans that start in its row.
+  let rowCount = max(1, l.rowStarts.len)
+  var spans = newSeqOfCap[N](l.spans.len)
+  var rowEls = newSeqOfCap[N](rowCount)
+  var nextSpan = 0
+  for k in 0 ..< rowCount:
+    let vl = r.createElement("div")
+    r.setAttribute(vl, "class", "view-line")
+    r.setAttribute(vl, "data-line", $l.line1)
+    r.setAttribute(vl, "data-row", $k)
+    r.setStyle(vl, "top", $(l.top + k * g.lineHeight) & "px")
+    r.setStyle(vl, "height", $g.lineHeight & "px")
+    r.setStyle(vl, "line-height", $g.lineHeight & "px")
+    let outer = r.createElement("span")
+    let last = k == rowCount - 1
+    while nextSpan < l.spans.len and
+          (last or l.spans[nextSpan].fromCol < l.rowStarts[k + 1]):
+      let el = spanElement[R, N](r, l.spans[nextSpan], tokenColours)
+      spans.add el
+      r.appendChild(outer, el)
+      inc nextSpan
+    if last and l.folded and l.foldable:
+      let ell = r.createElement("span")
+      r.setAttribute(ell, "class", "inline-folded")
+      r.appendChild(ell, r.createTextNode(FoldedEllipsis))
+      r.appendChild(outer, ell)
+    r.appendChild(vl, outer)
+    r.appendChild(layers.linesLayer, vl)
+    rowEls.add vl
+  let row = gutterRow[R, N](r, g, l)
+  r.appendChild(layers.marginOverlays, row)
+  let cell = glyphCell[R, N](r, g, l)
+  r.appendChild(layers.glyphLayer, cell)
+  var ovs = newSeqOfCap[N](rowCount)
+  for k in 0 ..< rowCount:
+    let ov = r.createElement("div")
+    r.setStyle(ov, "position", "absolute")
+    r.setStyle(ov, "top", $(l.top + k * g.lineHeight) & "px")
+    r.setStyle(ov, "width", "100%")
+    r.setStyle(ov, "height", $g.lineHeight & "px")
+    r.setAttribute(ov, "data-line", $l.line1)
+    r.setAttribute(ov, "data-row", $k)
+    for c in l.deco.lineClasses:
+      let cd = r.createElement("div")
+      r.setAttribute(cd, "class", "cdr " & c)
+      fillBox[R, N](r, cd)
+      r.appendChild(ov, cd)
+    if l.currentLine:
+      let cl = r.createElement("div")
+      r.setAttribute(cl, "class", "current-line")
+      fillBox[R, N](r, cl)
+      r.appendChild(ov, cl)
+    r.appendChild(layers.overlays, ov)
+    ovs.add ov
+  result = (rows: rowEls, spans: spans, ovs: ovs, gutter: row, glyph: cell)
+
+proc writeLayerSizes[R, N](r: R; layers: EditorLayers[N]; g: EditorFrameGeometry) =
+  mixin setStyle
   let layerH = $g.layerHeightPx & "px"
   let layerW = $g.layerWidthPx & "px"
   for layer in [layers.linesLayer, layers.overlays]:
@@ -1018,6 +1079,28 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   # `max(scrollWidth, contentWidth)`), so a zone's `width: 100%` content (a
   # tracepoint editor, its results table) fits the view, not the 1e6 px box.
   r.setStyle(layers.zonesLayer, "width", layerW)
+
+proc writeOverviewRuler[R, N](r: R; layers: EditorLayers[N]; frame: EditorFrame) =
+  let g = frame.geometry
+  let chrome = effectiveChrome(g.chrome)
+  let rulerVh = if g.viewportHeight > 0: g.viewportHeight else: g.contentHeight
+  let rulerLines = if g.lineCount > 0: g.lineCount else: max(1, frame.lines.len)
+  renderOverviewRuler[R, N](r, layers, frame.overviewMarkers, rulerLines,
+                            rulerVh, chrome.scrollbar.overviewRuler)
+
+proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
+                              frame: EditorFrame): EditorFrameNodes[N] =
+  ## The frame's first write: the layers' geometry, then every line's text,
+  ## gutter row, glyph cell and overlay row, each layer cleared and rebuilt.
+  ## What is measured next, and the measured rectangles, carets, widgets and
+  ## zones, are the caller's (see the module's header). A later frame of the
+  ## same editor is written by `updateEditorFrame`, which rewrites only the
+  ## lines that changed.
+  mixin clearChildren
+  let g = frame.geometry
+  writeFrameGeometry[R, N](r, layers, frame)
+  r.clearChildren(layers.linesLayer)
+  writeLayerSizes[R, N](r, layers, g)
   r.clearChildren(layers.marginOverlays)
   r.clearChildren(layers.glyphLayer)
   r.clearChildren(layers.overlays)
@@ -1025,70 +1108,69 @@ proc renderEditorFrame*[R, N](r: R; layers: EditorLayers[N];
   result.spanElements = newSeqOfCap[seq[N]](frame.lines.len)
   result.overlayRows = newSeqOfCap[seq[N]](frame.lines.len)
   for l in frame.lines:
-    # Soft wrap: one `.view-line` per display row (Monaco's structure), each
-    # holding the spans that start in its row.
-    let rowCount = max(1, l.rowStarts.len)
-    var spans = newSeqOfCap[N](l.spans.len)
-    var rowEls = newSeqOfCap[N](rowCount)
-    var nextSpan = 0
-    for k in 0 ..< rowCount:
-      let vl = r.createElement("div")
-      r.setAttribute(vl, "class", "view-line")
-      r.setAttribute(vl, "data-line", $l.line1)
-      r.setAttribute(vl, "data-row", $k)
-      r.setStyle(vl, "top", $(l.top + k * g.lineHeight) & "px")
-      r.setStyle(vl, "height", $g.lineHeight & "px")
-      r.setStyle(vl, "line-height", $g.lineHeight & "px")
-      let outer = r.createElement("span")
-      let last = k == rowCount - 1
-      while nextSpan < l.spans.len and
-            (last or l.spans[nextSpan].fromCol < l.rowStarts[k + 1]):
-        let el = spanElement[R, N](r, l.spans[nextSpan], frame.tokenColours)
-        spans.add el
-        r.appendChild(outer, el)
-        inc nextSpan
-      if last and l.folded and l.foldable:
-        let ell = r.createElement("span")
-        r.setAttribute(ell, "class", "inline-folded")
-        r.appendChild(ell, r.createTextNode(FoldedEllipsis))
-        r.appendChild(outer, ell)
-      r.appendChild(vl, outer)
-      r.appendChild(layers.linesLayer, vl)
-      rowEls.add vl
-    let row = gutterRow[R, N](r, g, l)
-    r.appendChild(layers.marginOverlays, row)
-    let cell = glyphCell[R, N](r, g, l)
-    r.appendChild(layers.glyphLayer, cell)
-    var ovs = newSeqOfCap[N](rowCount)
-    for k in 0 ..< rowCount:
-      let ov = r.createElement("div")
-      r.setStyle(ov, "position", "absolute")
-      r.setStyle(ov, "top", $(l.top + k * g.lineHeight) & "px")
-      r.setStyle(ov, "width", "100%")
-      r.setStyle(ov, "height", $g.lineHeight & "px")
-      r.setAttribute(ov, "data-line", $l.line1)
-      r.setAttribute(ov, "data-row", $k)
-      for c in l.deco.lineClasses:
-        let cd = r.createElement("div")
-        r.setAttribute(cd, "class", "cdr " & c)
-        fillBox[R, N](r, cd)
-        r.appendChild(ov, cd)
-      if l.currentLine:
-        let cl = r.createElement("div")
-        r.setAttribute(cl, "class", "current-line")
-        fillBox[R, N](r, cl)
-        r.appendChild(ov, cl)
-      r.appendChild(layers.overlays, ov)
-      ovs.add ov
-    result.lineElements.add rowEls
-    result.spanElements.add spans
-    result.overlayRows.add ovs
-    result.gutterRows.add row
-    result.glyphCells.add cell
-  let rulerVh = if g.viewportHeight > 0: g.viewportHeight else: g.contentHeight
-  let rulerLines = if g.lineCount > 0: g.lineCount else: max(1, frame.lines.len)
-  renderOverviewRuler[R, N](r, layers, frame.overviewMarkers, rulerLines,
-                            rulerVh, chrome.scrollbar.overviewRuler)
+    let w = writeFrameLine[R, N](r, layers, g, frame.tokenColours, l)
+    result.lineElements.add w.rows
+    result.spanElements.add w.spans
+    result.overlayRows.add w.ovs
+    result.gutterRows.add w.gutter
+    result.glyphCells.add w.glyph
+  writeOverviewRuler[R, N](r, layers, frame)
+
+func linesDrawnAlike(a, b: EditorFrameGeometry): bool =
+  ## Whether a line drawn under `a` is drawn the same under `b`: what a line's
+  ## own elements carry (its height, the gutter's columns), not the scroll.
+  a.lineHeight == b.lineHeight and a.gutterPx == b.gutterPx and
+    a.glyphPx == b.glyphPx and a.decoPx == b.decoPx and a.foldPx == b.foldPx and
+    a.gutterGapPx == b.gutterGapPx and a.foldGlyphText == b.foldGlyphText and
+    a.chrome == b.chrome
+
+proc updateEditorFrame*[R, N](r: R; layers: EditorLayers[N];
+                              prev: EditorFrame; prevNodes: EditorFrameNodes[N];
+                              frame: EditorFrame):
+    tuple[nodes: EditorFrameNodes[N]; written: int] =
+  ## A later frame of the editor `prev` was drawn into, keyed by line: a line
+  ## drawn the same way keeps its elements, a changed or new line is written,
+  ## a line no longer drawn is removed (the desktop's keyed renderer, which
+  ## writes only what changed). `written` counts the lines written; a frame
+  ## whose lines are drawn differently throughout (another line height,
+  ## another gutter) is written whole.
+  mixin removeChild
+  if not linesDrawnAlike(prev.geometry, frame.geometry) or
+     prev.tokenColours != frame.tokenColours or
+     prevNodes.lineElements.len != prev.lines.len:
+    result.nodes = renderEditorFrame[R, N](r, layers, frame)
+    result.written = frame.lines.len
+    return
+  let g = frame.geometry
+  writeFrameGeometry[R, N](r, layers, frame)
+  writeLayerSizes[R, N](r, layers, g)
+  var byLine = initTable[int, int]()
+  for i, l in prev.lines: byLine[l.line1] = i
+  var kept = newSeq[bool](prev.lines.len)
+  for l in frame.lines:
+    let i = byLine.getOrDefault(l.line1, -1)
+    if i >= 0 and prev.lines[i] == l:
+      kept[i] = true
+      result.nodes.lineElements.add prevNodes.lineElements[i]
+      result.nodes.spanElements.add prevNodes.spanElements[i]
+      result.nodes.overlayRows.add prevNodes.overlayRows[i]
+      result.nodes.gutterRows.add prevNodes.gutterRows[i]
+      result.nodes.glyphCells.add prevNodes.glyphCells[i]
+    else:
+      let w = writeFrameLine[R, N](r, layers, g, frame.tokenColours, l)
+      inc result.written
+      result.nodes.lineElements.add w.rows
+      result.nodes.spanElements.add w.spans
+      result.nodes.overlayRows.add w.ovs
+      result.nodes.gutterRows.add w.gutter
+      result.nodes.glyphCells.add w.glyph
+  for i in 0 ..< prev.lines.len:
+    if kept[i]: continue
+    for el in prevNodes.lineElements[i]: r.removeChild(layers.linesLayer, el)
+    for el in prevNodes.overlayRows[i]: r.removeChild(layers.overlays, el)
+    r.removeChild(layers.marginOverlays, prevNodes.gutterRows[i])
+    r.removeChild(layers.glyphLayer, prevNodes.glyphCells[i])
+  writeOverviewRuler[R, N](r, layers, frame)
 
 # ---------------------------------------------------------------------------
 # The second write's pieces: what is placed from measurements

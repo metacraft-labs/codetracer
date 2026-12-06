@@ -68,10 +68,10 @@ suite "FDR-1.1: sentinel None return values never leak into inline flow":
     let first = window.steps[0]
     let last = window.steps[^1]
     check first.beforeReturn.value.isNil
-    check first.beforeReturn.text == ""
+    check textOf(first.beforeReturn) == ""
     check "return" notin first.exprOrder
     check last.beforeReturn.value.isNil
-    check last.beforeReturn.text == ""
+    check textOf(last.beforeReturn) == ""
     check "return" notin last.exprOrder
     # Flow pane rows must not contain a bogus `return` / `nil` entry either.
     for row in flowStepEntriesOf(window, "shield.nr"):
@@ -100,9 +100,9 @@ suite "FDR-1.1: sentinel None return values never leak into inline flow":
     let step = window.steps[0]
     check step.beforeValues.len == 1
     check step.beforeValues[0].expression == "wireVersion"
-    check step.beforeValues[0].text == "1"
+    check textOf(step.beforeValues[0]) == "1"
     check step.beforeReturn.value.isNil
-    check step.beforeReturn.text == ""
+    check textOf(step.beforeReturn) == ""
     check step.exprOrder == @["wireVersion"]
 
   test "real non-None return value is still preserved in beforeReturn and exprOrder":
@@ -127,7 +127,7 @@ suite "FDR-1.1: sentinel None return values never leak into inline flow":
     let step = window.steps[0]
     check not step.beforeReturn.value.isNil
     check step.beforeReturn.expression == "return"
-    check step.beforeReturn.text == "true"
+    check textOf(step.beforeReturn) == "true"
     check "return" in step.exprOrder
 
 # ===========================================================================
@@ -329,3 +329,11 @@ suite "FDR-1.5: Event Log header sizing and Low Level Code / Call Trace tooltips
       check args.len == 1
       check args[0].attributes.getOrDefault("title", "") == "0x5959541c5481"
       dispose()
+
+  test "inline macro expansion container uses height: 100% instead of fixed 12.5em":
+    let styl = readFile(RepoRoot / "src/frontend/styles/components/text_editor.styl")
+    let startIdx = styl.find(".expansion\n")
+    check startIdx >= 0
+    let blockSlice = styl[startIdx ..< min(styl.len, startIdx + 200)]
+    check "height: 100%" in blockSlice
+    check "height: 12.5em" notin blockSlice

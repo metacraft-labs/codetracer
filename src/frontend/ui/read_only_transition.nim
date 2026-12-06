@@ -85,18 +85,16 @@ func panelAction*(flagChanged: bool; readOnly: bool;
                   rearrangePanels: bool; modeIsEdit: bool): AuxiliaryPanelAction =
   ## What the transition does to the debugger's auxiliary panels.
   ##
-  ## Toggling readOnly off while still in Debug mode (`not modeIsEdit`, e.g.
-  ## `Ctrl+E` to edit a fix while referencing live variables) leaves the
-  ## debugger's auxiliary panels (`VARIABLES`, `CALLTRACE`, `EVENT LOG`) in
-  ## place rather than hiding them and expanding `AGENT ACTIVITY`.
+  ## Toggling readOnly off (`Ctrl+E`) switches cleanly to the Editor layout by
+  ## closing the debugger's auxiliary panels (`VARIABLES`, `CALLTRACE`,
+  ## `EVENT LOG`, `WATCH`, etc. via `apaCloseDebugPanels`); toggling readOnly
+  ## back on (or re-recording via `Ctrl+R`) reopens them
+  ## (`apaReopenDebugPanels`).
   if not rearrangePanels:
-    # The caller has already installed the entering mode's whole layout, or
-    # explicitly requested a read-only toggle without touching workspace panes.
+    # The caller has already installed the entering mode's whole layout.
     apaLeaveAlone
   elif flagChanged:
-    if readOnly: apaReopenDebugPanels
-    elif modeIsEdit: apaCloseDebugPanels
-    else: apaLeaveAlone
+    if readOnly: apaReopenDebugPanels else: apaCloseDebugPanels
   else:
     # The no-change arm `setEditorsReadOnlyState` has always had: entering Edit
     # mode still closes the debugger's auxiliary panels even when the flag was
@@ -115,9 +113,11 @@ func planReadOnlyTransition*(flagChanged: bool; readOnly: bool;
 func planToggleReadOnly*(flagChanged: bool;
                          readOnly: bool): ReadOnlyTransitionPlan =
   ## Decision for manual `Ctrl+E` (`aToggleReadOnly`): toggle editor
-  ## editability and shortcut context keys without rearranging workspace panes.
+  ## editability and shortcut context keys, and switch workspace panels between
+  ## Editor layout (`apaCloseDebugPanels` when leaving read-only) and Debug
+  ## layout (`apaReopenDebugPanels` when returning to read-only).
   planReadOnlyTransition(
     flagChanged = flagChanged,
     readOnly = readOnly,
-    rearrangePanels = false,
+    rearrangePanels = true,
     modeIsEdit = false)

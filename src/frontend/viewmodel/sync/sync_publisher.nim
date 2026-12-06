@@ -27,7 +27,7 @@
 ##
 ## Works on both the C and JS backends.
 
-import std/[json, tables]
+import std/[json, options, sets, tables]
 
 import isonim/core/[computation, owner]
 
@@ -62,8 +62,14 @@ type
     revision*: int
       ## The revision of the last batch published (0: none yet).
     publishProc: proc(msg: JsonNode)
+    hasReceivers: proc(): bool
+      ## Whether a batch cut now would reach anyone. nil: always.
     schedule: Scheduler
-    pending: OrderedTable[string, JsonNode]
+    pending: OrderedSet[string]
+      ## The keys of the signals that changed since the last batch, in the
+      ## order they first changed. ENCODED AT THE FLUSH, not when written:
+      ## a signal written several times in one turn is encoded once, and one
+      ## written while nobody receives batches is not encoded at all.
     scheduled: bool
     disposeRoot: proc()
     disposed: bool
@@ -83,12 +89,23 @@ proc defaultScheduler*(): Scheduler =
 proc flush*(pub: SyncPublisher) =
   ## Publish what changed since the last batch, as one batch. Nothing is sent
   ## when nothing changed.
+  ##
+  ## WITH NO RECEIVER, NOTHING IS ENCODED OR SENT, and what changed is
+  ## dropped: the revision does not move, because no mirror saw a batch, and
+  ## a mirror that attaches later is brought up to date by `snapshot`, which
+  ## carries every signal as it is then.
   pub.scheduled = false
   if pub.disposed or (pub.pending.len == 0 and not pub.collabPending):
     return
+  if not pub.hasReceivers.isNil and not pub.hasReceivers():
+    pub.pending.clear()
+    pub.collabPending = false
+    return
   var batch = newJArray()
-  for key, value in pub.pending:
-    batch.add %*{"key": key, "value": value}
+  for key in pub.pending:
+    let signal = pub.registry.find(key)
+    if signal.isSome:
+      batch.add %*{"key": key, "value": signal.get.read()}
   pub.pending.clear()
   inc pub.revision
   var msg = %*{"type": "signal-batch", "session": pub.sessionId,
@@ -103,6 +120,9 @@ proc snapshot*(pub: SyncPublisher): JsonNode =
   ## published first, so the snapshot's revision is the last batch's and the
   ## next batch follows it.
   pub.flush()
+  # Whatever `flush` left (nothing, normally) is in the snapshot: it reads
+  # every signal as it is now.
+  pub.pending.clear()
   result = %*{"type": "signal-snapshot", "session": pub.sessionId,
               "revision": pub.revision, "batch": pub.registry.snapshot()}
   if not pub.collabCore.isNil:
@@ -119,13 +139,14 @@ proc observe(pub: SyncPublisher; signal: SyncedSignal) =
   ## caller's loop: Nim closures created in a loop share the loop's
   ## variables, and every effect would observe the last signal.
   createEffect proc() =
-    let value = signal.read()
-    pub.pending[signal.key] = value
+    signal.track()
+    pub.pending.incl signal.key
     pub.scheduleFlush()
 
 proc createSyncPublisher*(session: SessionViewModel; sessionId: string;
                           publish: proc(msg: JsonNode);
-                          schedule: Scheduler = nil): SyncPublisher =
+                          schedule: Scheduler = nil;
+                          hasReceivers: proc(): bool = nil): SyncPublisher =
   ## Observe `session`'s mirrored signals and send each batch to `publish`.
   ## `schedule` decides when a batch is cut (`defaultScheduler` when nil).
   ##
@@ -136,8 +157,9 @@ proc createSyncPublisher*(session: SessionViewModel; sessionId: string;
     registry: syncedSignalsOf(session),
     collabCore: session.collabCore,
     publishProc: publish,
+    hasReceivers: hasReceivers,
     schedule: (if schedule.isNil: defaultScheduler() else: schedule),
-    pending: initOrderedTable[string, JsonNode](),
+    pending: initOrderedSet[string](),
     # Held while the effects take their first reading, so construction
     # schedules no batch.
     scheduled: true)

@@ -2509,14 +2509,16 @@ proc closeTrace*(self: TraceComponent) =
   # remove editor view zone
   removeMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.zoneId)
 
-  # remove its row from the point list only when it was never run (issue #886):
-  # a tracepoint that produced results stays in the Point List after the editor
-  # closes, so the user can see what it found.
-  if not self.isRan:
-    let store = self.ownPaneStore()
-    if not store.isNil:
-      discard store.removeDeclaredTracepoint($self.name, self.line,
-                                             sweptHits(self.tracepoint.results))
+  # Every caller of `closeTrace` deletes the tracepoint (the line's "Delete
+  # tracepoint", the editor's own "Delete", `editor.delete-tracepoint`, a
+  # re-record's clean-up), so its row and its hits go, run or not
+  # (codetracer#886; point-list/tracepoint-rows-beside-breakpoints). Dismissing
+  # the editor without deleting is "Hide" (`toggleTrace`), which keeps the row
+  # and what a run found.
+  let store = self.ownPaneStore()
+  if not store.isNil:
+    discard store.deleteDeclaredTracepoint($self.name, self.line,
+                                           sweptHits(self.tracepoint.results))
 
   # remove trace component from the editor register
   discard jsDelete(self.editorUI.traces[self.line])

@@ -638,6 +638,17 @@ proc sendPing(inst: Instance; t: int64) =
   inst.bytesAtPing = inst.link.bytesRead
   inst.sendTo(%*{"type": "ping", "seq": inst.pingSeq})
 
+proc broadcastReaches(sup: Supervisor): bool =
+  ## Whether `broadcastState` would send to anyone: a running instance with
+  ## an active or activating plugin. With none, the publisher encodes no
+  ## batch (`SyncPublisher.flush`).
+  for pkg in sup.packages.values:
+    for inst in pkg.instances:
+      if inst.state == isRunning:
+        for s in inst.slotsOf(sup):
+          if s.active or s.activating: return true
+  false
+
 proc broadcastState(sup: Supervisor; msg: JsonNode) =
   ## A batch goes to every plugin that has had its snapshot: an ACTIVATING
   ## plugin as well as an active one. `sendActivate` sends the snapshot with
@@ -676,7 +687,8 @@ proc attachSession*(sup: Supervisor; session: SessionViewModel;
   let s = sup
   sup.publisher = createSyncPublisher(session, sessionId,
     proc(msg: JsonNode) = s.broadcastState(msg),
-    proc(cb: proc()) = s.deferred.add cb)
+    proc(cb: proc()) = (s.deferred.add cb),
+    hasReceivers = proc(): bool = s.broadcastReaches())
   if not session.store.isNil:
     createRoot proc(dispose: proc()) =
       s.disposeRoot = dispose

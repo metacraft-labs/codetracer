@@ -86,7 +86,8 @@ from ../viewmodel/viewmodels/flow_layout import
   FlowSourceToken, tokenizeSourceExpressions,
   stepIndexForTicks, orderIterationSteps, firstBodyStepIn,
   closestIterationStepCount, FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
-  FlowLayoutEvent, FlowValueText, groupStepsByLine
+  FlowLayoutEvent, FlowValueText, groupStepsByLine,
+  textOf, truncatedOf, tooltipOf
 from isonim/web/dom_api import nil
 
 type
@@ -456,9 +457,9 @@ proc flowValueWidth*(value: FlowValueText): int =
   ##
   ## PLAT-2: measured on the presenter's answer at the `flow` budget, which is
   ## already bounded at `FLOW_VALUE_LIMIT` cells — the text the flow model
-  ## holds (`FlowValueText.text`). Every call site below used to render the
-  ## value and take `.len` of an UNBOUNDED string.
-  value.text.len
+  ## holds (`textOf`, presented when first drawn). Every call site below used
+  ## to render the value and take `.len` of an UNBOUNDED string.
+  textOf(value).len
 
 proc getStepMaxValueWidth(self: FlowComponent, step: FlowLayoutStep): int =
   var maxValueWidth = 0
@@ -1533,12 +1534,17 @@ proc jumpToFlowStep(self: FlowComponent, targetStep: FlowLayoutStep) =
     targetStep.rrTicks,
     reverse)
 
-proc selectLoopIteration(
+proc showLoopIteration*(
   self: FlowComponent,
   loopIndex: int,
   iteration: int,
   registeredLine: int
-) =
+): FlowLayoutStep =
+  ## Draw pass `iteration` of the loop registered at `registeredLine`, as the
+  ## slider, the arrows and the counter do, and answer the pass's header step
+  ## (`stepCount == NO_STEP_COUNT` when the window has no such pass). Its
+  ## values are presented as they are drawn. Moving the debugger there is the
+  ## caller's (`selectLoopIteration`).
   # Take ownership of the active iteration immediately.
   #
   # `loopStates[..].activeIteration` is the single source of truth the loop
@@ -1551,15 +1557,23 @@ proc selectLoopIteration(
   if self.loopStates.hasKey(loopIndex):
     self.loopStates[loopIndex].activeIteration = iteration
 
-  let loopStep = self.loopIterationStepAt(loopIndex, iteration, registeredLine)
-  if loopStep.stepCount != NO_STEP_COUNT:
+  result = self.loopIterationStepAt(loopIndex, iteration, registeredLine)
+  if result.stepCount != NO_STEP_COUNT:
     if self.flowLoops.hasKey(registeredLine):
-      self.flowLoops[registeredLine].loopStep = loopStep
-    self.activeStep = loopStep
+      self.flowLoops[registeredLine].loopStep = result
+    self.activeStep = result
     self.renderActiveLoopIterationValues()
     # Do not call scheduleActiveLoopIterationValueRender here: the slider's
     # onUpdate handler already calls it after this returns, and a second
     # schedule would queue redundant timers on every slider tick.
+
+proc selectLoopIteration(
+  self: FlowComponent,
+  loopIndex: int,
+  iteration: int,
+  registeredLine: int
+) =
+  let loopStep = self.showLoopIteration(loopIndex, iteration, registeredLine)
 
   # Jump to the FIRST STATEMENT of the selected iteration, not to the `for` /
   # `while` header line.
@@ -1793,9 +1807,10 @@ proc flowSimpleValue*(
     if side == fvsBefore: beforeValue else: afterValue
 
   # PLAT-2: ONE presentation per value, at the `flow` budget — the flow
-  # model's (`FlowValueText.text` / `.truncated`, the presenter's own answer).
+  # model's (`textOf` / `truncatedOf`, the presenter's own answer, made the
+  # first time any copy of the value is drawn).
   proc capOf(value: FlowValueText): string =
-    if value.truncated: $FLOW_VALUE_MAX_WIDTH else: ""
+    if truncatedOf(value): $FLOW_VALUE_MAX_WIDTH else: ""
 
   let layoutMode =
     case flowValueMode
@@ -1808,20 +1823,20 @@ proc flowSimpleValue*(
   let (viewMore, popupValue) =
     case flowValueMode
     of BeforeValueMode:
-      (beforeValue.truncated, beforeValue)
+      (truncatedOf(beforeValue), beforeValue)
     of AfterValueMode:
-      (afterValue.truncated, afterValue)
+      (truncatedOf(afterValue), afterValue)
     of BeforeAndAfterValueMode:
-      (beforeValue.truncated or afterValue.truncated or
+      (truncatedOf(beforeValue) or truncatedOf(afterValue) or
          flowValueWidth(beforeValue) + flowValueWidth(afterValue) > FLOW_VALUE_LIMIT,
        afterValue)
   # The eye button's popup anchors on the box that shows `popupValue`
   # (`displayTooltip` looks it up by that one-token id): the chip's single box,
   # or a dual chip's "after" box.
   let boxes = planFlowValueChip(flowMode, layoutMode, i, stepCount, displayName,
-    beforeValue.text, afterValue.text,
+    textOf(beforeValue), textOf(afterValue),
     capOf(beforeValue), capOf(afterValue),
-    beforeValue.tooltip, afterValue.tooltip)
+    tooltipOf(beforeValue), tooltipOf(afterValue))
   let popupAnchorId = cstring(boxes[^1].id)
 
   proc onViewMore(input: FlowInput) =

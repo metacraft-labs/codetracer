@@ -25,7 +25,9 @@
 ##
 ## Runs on the C and JS backends (`vm-unit`, `vm-unit-js`).
 
-import std/[json, jsonutils, options, sequtils, sets, tables, unittest]
+import std/[json, jsonutils, monotimes, options, sequtils, sets, strutils,
+            tables, unittest]
+from std/times import inNanoseconds
 
 import isonim/core/[async_compat, computation, owner, signals]
 
@@ -34,8 +36,8 @@ import ../../sdk/[breakpoints, debugger_session, trace_source]
 import ../../session_vm
 import ../../store/replay_data_store
 import ../../store/types
-import ../../sync/[action_relay, mirror_session, sync_host, sync_publisher,
-                   sync_subscriber, synced_signals, transport]
+import ../../sync/[action_relay, mirror_session, plugin_follow, sync_host,
+                   sync_publisher, sync_subscriber, synced_signals, transport]
 import ../../viewmodels/[calltrace_vm, debug_controls_vm, event_log_vm,
                          flow_layout, flow_vm,
                          filesystem_vm, pixel_history_vm, request_panel_vm,
@@ -599,7 +601,7 @@ suite "a primary and its mirror":
       let windows = mirror.session.flowVM.layoutWindows.val
       ck windows.len == 1
       if windows.len == 1:
-        ck windows[0].steps[0].beforeValues[0].text == "1"
+        ck textOf(windows[0].steps[0].beforeValues[0]) == "1"
         let v = windows[0].steps[0].beforeValues[0].value
         ck v.isNil or v.kind == JNull
       # A batch carrying the nil, and a move after it: the session keeps
@@ -609,7 +611,7 @@ suite "a primary and its mirror":
       link.settle()
       ck mirror.session.flowVM.layoutWindows.val.len == 1
       if mirror.session.flowVM.layoutWindows.val.len == 1:
-        ck mirror.session.flowVM.layoutWindows.val[0].steps[0].beforeValues[0].text == "2"
+        ck textOf(mirror.session.flowVM.layoutWindows.val[0].steps[0].beforeValues[0]) == "2"
       ck mirror.session.store.debugger.val.location.line == 12
       # Encoding did not write `null` into the primary's own value.
       ck primary.flowVM.layoutWindows.val[0].steps[0].beforeValues[0].value.isNil
@@ -1629,6 +1631,395 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       webview.dispose()
       mirror.dispose()
       host.dispose()
+      done()
+
+suite "the publisher encodes only what a receiver will get":
+  # A signal's value is encoded whole, and main's flow window in the Pascal
+  # sudoku solver is about 9 MB: encoded on every write it held the
+  # renderer's main thread for tens of seconds while nobody was listening
+  # (codetracer-pm issue 2026-11-26-pascal-sudoku-flow-of-main-makes-the-
+  # renderer-unresponsive). The publisher tracks a write and encodes at the
+  # flush, once per changed signal, and not at all without a receiver.
+
+  proc countingRead(counts: ref Table[string, int]; key: string;
+                    inner: proc(): JsonNode): proc(): JsonNode =
+    ## A proc of its own, not a closure built in a loop: Nim closures made
+    ## in a loop share its variables, and every wrapper would count (and
+    ## read) the last signal.
+    result = proc(): JsonNode =
+      counts[key] = counts.getOrDefault(key) + 1
+      inner()
+
+  proc countReads(pub: SyncPublisher): ref Table[string, int] =
+    ## Wrap every registered signal's `read` (the encoder) to count it.
+    let counts = new Table[string, int]
+    for i in 0 ..< pub.registry.signals.len:
+      pub.registry.signals[i].read = countingRead(counts,
+        pub.registry.signals[i].key, pub.registry.signals[i].read)
+    counts
+
+  proc total(counts: ref Table[string, int]): int =
+    for _, n in counts: result += n
+
+  test "with no receiver, a write encodes nothing and sends nothing":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = false)
+      let counts = pub.countReads()
+      session.moveTo(10, "main.nim", 3)
+      session.stateVM.selectPath("g")
+      for callback in queued: callback()
+      queued = @[]
+      ck counts.total == 0
+      ck sent.len == 0
+      ck pub.revision == 0
+      pub.dispose()
+      done()
+
+  test "with a receiver, a signal written three times is encoded once":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = true)
+      let counts = pub.countReads()
+      session.moveTo(10, "main.nim", 3)
+      session.moveTo(20, "main.nim", 4)
+      session.moveTo(30, "main.nim", 5)
+      ck counts.total == 0              # nothing is encoded when written
+      for callback in queued: callback()
+      queued = @[]
+      ck sent.len == 1
+      ck counts.getOrDefault("store.debugger") == 1
+      var line = -1
+      for e in sent[0]["batch"]:
+        if e["key"].getStr == "store.debugger":
+          line = e["value"]{"location"}{"line"}.getInt(-1)
+      ck line == 5                      # the last write is the one sent
+      pub.dispose()
+      done()
+
+  test "a mirror attaching after unsent changes gets them in its snapshot":
+    # Changes made while nobody follows the session are dropped, not held:
+    # the snapshot the mirror attaches with reads every signal as it is.
+    createRoot proc(done: proc()) =
+      let (primary, _) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("s1", primary)
+      primary.moveTo(10, "/src/main.nr", 3)
+      primary.stateVM.selectPath("x")
+      for callback in queued: callback()
+      queued = @[]
+      let link = newInMemoryLink()
+      host.attach(link.a)
+      let mirror = createMirrorSession(link.b)
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck mirror.session.store.debugger.val.location.line == 3
+      ck mirror.session.stateVM.selectedPath.val == "x"
+      # And the batches after the snapshot follow from it.
+      primary.moveTo(20, "/src/main.nr", 5)
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck mirror.session.store.debugger.val.location.line == 5
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a snapshot clears what was pending":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      var listening = false
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = listening)
+      session.moveTo(10, "main.nim", 3)
+      let snap = pub.snapshot()           # nobody was listening: no batch
+      ck sent.len == 0
+      ck snap["revision"].getInt == 0
+      listening = true
+      queued = @[]
+      pub.flush()                         # the change is in the snapshot
+      ck sent.len == 0
+      pub.dispose()
+      done()
+
+suite "the encoding of a recorded value that is nil":
+
+  const FlowGolden =
+    # What the copying encoder wrote for `windowWithValues()`, taken from a
+    # run of this window against it at codetracer bb796d0094 (the base this
+    # change was made on), on both the C and JS backends: the wire format is
+    # unchanged byte for byte.
+    """[{"steps":[{"stepCount":0,"line":3,"loopIndex":0,"iteration":0,"rrTicks":0,"exprOrder":[],"beforeValues":[{"expression":"x","text":"1","tooltip":"","value":null,"truncated":false},{"expression":"y","text":"2","tooltip":"","value":{"a":1},"truncated":false}],"afterValues":[],"beforeReturn":{"expression":"","text":"","tooltip":"","value":null,"truncated":false},"afterReturn":{"expression":"","text":"","tooltip":"","value":null,"truncated":false},"events":[],"originSummaries":null}],"loops":[],"sourceLines":[],"tabSize":4,"key":"","path":"","highLevelPath":"","functionName":"","rrTicks":0,"location":{"functionFirst":0,"functionLast":0},"branchesTaken":[],"commentLines":[],"relevantStepCount":[],"positionStepCounts":{"data":[],"counter":0},"finished":false}]"""
+
+  proc windowWithValues(): FlowLayoutWindow =
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: 0, line: 3,
+      beforeValues: @[
+        FlowValueText(expression: "x", text: "1"),
+        FlowValueText(expression: "y", text: "2", value: %*{"a": 1})])])
+
+  test "a nil value is written as null without copying the rest of the value":
+    # The nil used to make `encode` deep-copy the whole encoded tree to
+    # replace it. The tree's other JSON nodes are now the value's own.
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithValues()]
+      let reg = syncedSignalsOf(session)
+      let s = reg.find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let enc = s.get.read()
+        let values = enc[0]["steps"][0]["beforeValues"]
+        ck values[0]["value"].kind == JNull
+        ck values[1]["value"] == %*{"a": 1}
+        # The same node, not a copy of it: `system.==` on two refs is
+        # identity on both backends (`json.==` would compare contents).
+        let encodedNode = values[1]["value"]
+        let ownNode = session.flowVM.layoutWindows.val[0].steps[0].beforeValues[1].value
+        ck system.`==`(encodedNode, ownNode)
+      done()
+
+  test "the bytes are those the copying encoder wrote (golden)":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithValues()]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let bytes = $s.get.read()
+        checkpoint "encoded: " & bytes
+        ck bytes == FlowGolden
+      done()
+
+suite "the cost of looking for a nil in an encoded value":
+  # `encode` walks the encoded tree for a nil node. The walk read an
+  # object's children through `json.pairs`, which takes the table by value:
+  # the WHOLE table, every key included, was copied for each object visited
+  # (a `nimCopy` on the JS backend; `tables.values` does the same). For
+  # main's flow window that was every recorded value's keys on every encode.
+  # The walk now reads the children in place (`mvalues`), so its cost does
+  # not grow with the length of the keys. Decisive on the JS backend (the
+  # renderer's); on C the copy is cheaper and the margin smaller.
+
+  proc windowWithKeys(keyLen: int): FlowLayoutWindow =
+    ## A window whose one value is an object of 1000 members, each named by
+    ## a key `keyLen` bytes long.
+    let obj = newJObject()
+    for i in 0 ..< 1000:
+      obj[$i & repeat('k', keyLen)] = newJInt(i)
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: 0, line: 3, beforeValues: @[
+        FlowValueText(expression: "x", text: "{...}", value: obj)])])
+
+  proc encodeNanos(keyLen: int): int64 =
+    ## The least time, over five rounds, to encode the window 20 times.
+    var best = int64.high
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithKeys(keyLen)]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows").get
+      for _ in 0 ..< 5:
+        let start = getMonoTime()
+        for _ in 0 ..< 20:
+          discard s.read()
+        best = min(best, (getMonoTime() - start).inNanoseconds)
+      done()
+    best
+
+  test "the walk does not copy the keys of the objects it visits":
+    # 4000-byte keys against 1-byte ones: a walk that copies the keys moves
+    # 4 MB per encode for the long ones and takes many times longer; one
+    # that reads them in place takes about as long for both.
+    let short = encodeNanos(1)
+    let long = encodeNanos(4000)
+    checkpoint "short keys: " & $short & " ns, long keys: " & $long & " ns"
+    ck long <= 4 * short + 2_000_000
+
+suite "a value whose type carries no JsonNode is not walked":
+  # Only a `JsonNode` a value carries can put a nil inside its encoded tree,
+  # so `encode` walks for one only when the value's type can carry a
+  # `JsonNode`, decided at compile time (`carriesJsonNode`).
+
+  type
+    SelfHolding = object
+      ## A type that holds itself: the descent ends at the repeat.
+      name: string
+      children: seq[SelfHolding]
+    WithValue = object
+      label: string
+      value: Option[JsonNode]
+    Variant = object
+      case isText: bool
+      of true: text: string
+      of false: number: int
+
+  test "the types are told apart when the program is compiled":
+    static:
+      doAssert not carriesJsonNode(seq[CallLine])
+      doAssert not carriesJsonNode(SelfHolding)
+      doAssert not carriesJsonNode(Table[string, seq[int]])
+      doAssert carriesJsonNode(seq[FlowLayoutWindow])
+      doAssert carriesJsonNode(WithValue)
+      doAssert carriesJsonNode(Table[string, WithValue])
+      # A case object is walked: `fields` cannot read its branches.
+      doAssert carriesJsonNode(Variant)
+    ck true
+
+  test "the calltrace is encoded without a walk, the flow window with one":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var lines: seq[CallLine]
+      for i in 0 ..< 1000:
+        lines.add callLine(i, "f" & $i)
+      session.store.calltrace.lines.val = lines
+      session.flowVM.layoutWindows.val = @[FlowLayoutWindow(tabSize: 4)]
+      let reg = syncedSignalsOf(session)
+      let before = encodesWalkedForNil
+      discard reg.find("store.calltrace.lines").get.read()
+      ck encodesWalkedForNil == before
+      discard reg.find("flow.layoutWindows").get.read()
+      ck encodesWalkedForNil == before + 1
+      done()
+
+suite "a desktop tab's session is served to its plugins only while one can run":
+  # The desktop serves each tab to its plugins' process (`plugin_panes`). It
+  # followed that channel from the tab's opening, so every write was encoded
+  # for a process with no plugin to read it: 11.9 s of one flow load's
+  # 21.6 s main-thread task in the Pascal sudoku scenario. The channel is now
+  # followed only while the tab's plugins state names a plugin that runs or
+  # may still run (`plugin_follow`); the mirror is brought up to date by the
+  # attachment's snapshot when one can run again.
+
+  proc stateWith(states: seq[string]; extensions = true): JsonNode =
+    result = %*{"extensionsEnabled": extensions, "plugins": []}
+    for i, st in states:
+      result["plugins"].add %*{"id": "acme.p" & $i, "state": st}
+
+  proc countingFlowRead(counter: ref int; inner: proc(): JsonNode): proc(): JsonNode =
+    result = proc(): JsonNode =
+      inc counter[]
+      inner()
+
+  proc countEncodes(pub: SyncPublisher): ref int =
+    ## Every signal's encoder, counted.
+    let n = new int
+    for i in 0 ..< pub.registry.signals.len:
+      pub.registry.signals[i].read = countingFlowRead(n, pub.registry.signals[i].read)
+    n
+
+  proc flowWindow(line: int): FlowLayoutWindow =
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: line, line: line,
+      beforeValues: @[FlowValueText(expression: "x", text: $line,
+                                    value: %*{"v": line})])])
+
+  type Desk = object
+    primary: SessionViewModel
+    host: SyncHost
+    link: InMemoryLink
+    mirror: MirrorSession
+    follow: PluginFollow
+    encodes: ref int
+
+  proc newDesk(): Desk =
+    let (primary, _) = newPrimary()
+    let host = newSyncHost(manual)
+    host.addPrimary("desktop-1", primary)
+    let link = newInMemoryLink()
+    let mirror = createMirrorSession(link.b)
+    let follow = newPluginFollow(
+      proc() = host.attach(link.a, follow = "desktop-1"),
+      proc() = host.detach(link.a))
+    Desk(primary: primary, host: host, link: link, mirror: mirror,
+         follow: follow, encodes: countEncodes(host.publisher("desktop-1")))
+
+  test "which plugin states want the session":
+    ck pluginsWantSession(stateWith(@["running"]))
+    ck pluginsWantSession(stateWith(@["running (on probation)"]))
+    ck pluginsWantSession(stateWith(@["starting"]))
+    # Waiting for its activation event, which comes from this session.
+    ck pluginsWantSession(stateWith(@["not started"]))
+    ck pluginsWantSession(stateWith(@["stopped (restarts in 3 s)"]))
+    ck pluginsWantSession(stateWith(@["disabled", "not responding"]))
+    ck not pluginsWantSession(nil)
+    ck not pluginsWantSession(newJObject())
+    ck not pluginsWantSession(stateWith(@[]))
+    ck not pluginsWantSession(stateWith(@["disabled", "disabled for this session",
+                                          "failed to load", "stopped until re-enabled"]))
+    ck not pluginsWantSession(stateWith(@["running"], extensions = false))
+
+  test "with no plugin that can run, a flow write encodes nothing":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      d.link.settle()
+      ck not d.follow.following
+      for i in 1 .. 5:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        d.link.settle()
+      ck d.encodes[] == 0
+      done()
+
+  test "a plugin that can run later gets the whole session":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      d.primary.moveTo(100, "src/main.nim", 12)
+      d.primary.flowVM.layoutWindows.val = @[flowWindow(12)]
+      d.link.settle()
+      ck d.encodes[] == 0
+      d.follow.update(stateWith(@["not started"]))
+      d.link.settle()
+      ck d.follow.following
+      ck d.mirror.subscriber.inStep
+      let differing = agree(d.primary, d.mirror.session)
+      checkpoint $differing
+      ck differing.len == 0
+      ck d.mirror.session.flowVM.layoutWindows.val.len == 1
+      done()
+
+  test "a plugin starting during a burst of flow writes ends in step with the primary":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      for i in 1 .. 30:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        if i == 11:
+          # The plugins' state arrives between two writes of the same turn.
+          d.follow.update(stateWith(@["starting"]))
+        if i mod 4 == 0:
+          d.link.settle()
+      d.link.settle()
+      ck d.mirror.subscriber.inStep
+      let differing = agree(d.primary, d.mirror.session)
+      checkpoint $differing
+      ck differing.len == 0
+      ck d.mirror.session.flowVM.layoutWindows.val[0].steps[0].line == 30
+      done()
+
+  test "stopping the last plugin stops the encodes":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@["running"]))
+      d.link.settle()
+      d.primary.flowVM.layoutWindows.val = @[flowWindow(1)]
+      d.link.settle()
+      ck d.encodes[] > 0
+      d.follow.update(stateWith(@["stopped until re-enabled"]))
+      d.link.settle()
+      ck not d.follow.following
+      let before = d.encodes[]
+      for i in 2 .. 6:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        d.link.settle()
+      ck d.encodes[] == before
       done()
 
 echo "CHECKS: ", checks

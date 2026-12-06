@@ -1,3 +1,5 @@
+@import "../generated/index"
+@import "widget_constants"
 // File containing style for widgets that are shared across all other widgets
 
 // The app-wide scrollbar — every panel that scrolls.  8px at the 16px root, and
@@ -79,8 +81,6 @@ if IS_EXTENSION
 // painted in the typed-text colour (#C8C8C8 on #C8C8C8 text).  The one
 // placeholder rule is in input.styl (D-39).
 
-TRACE_LOG_EDITOR_Z_INDEX = 50
-
 // Icons inside a tab — the close and pin affordances on GoldenLayout tabs, and
 // any icon added to a tab later.  One rule so they cannot drift apart: close had
 // no hover at all, while pin dimmed itself to 0.7 and brightened on hover, so
@@ -127,15 +127,6 @@ DROPDOWN_TRIGGER_GAP = 0.375rem
 // The same gap expressed as an offset from the bottom of a relatively
 // positioned trigger, for the menus that hang off their own control.
 DROPDOWN_TRIGGER_OFFSET = "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
-
-// Corner radius of a menu.
-//
-// One constant for every dropdown in the app, container and end rows alike:
-// the rounding of a menu is a property of "menu", not of the panel it happens
-// to open from.  rem for the same reason as the gap — these menus sit in
-// containers from 12px to 16px, and an em radius drew a different curve in
-// each.
-DROPDOWN_RADIUS = 0.25rem
 
 // Scrollbars inside a menu.
 //

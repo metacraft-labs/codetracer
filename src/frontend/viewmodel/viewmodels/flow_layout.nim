@@ -81,6 +81,7 @@ import std/[algorithm, json, strutils, tables]
 
 import ../../ui/flow_loop_math
 import ../json_ints
+import ./flow_value_text
 export flow_loop_math
 
 # ---------------------------------------------------------------------------
@@ -547,6 +548,19 @@ type
     truncated*: bool
       ## `text` was cut to fit the flow budget (`Presentation.truncated`), so
       ## a surface offers the whole value some other way.
+    presented*: FlowPresented
+      ## The value's presentation, made on first read and shared by every
+      ## copy of the value (`textOf`). Nil for a value built with its text.
+
+  FlowPresented* = ref object
+    ## One recorded value's presentation at the flow budget, shared by the
+    ## copies a front-end takes of it: the session's window, the desktop
+    ## editor's own copy, the flow pane's rows. Whichever reads first
+    ## presents it, and the rest read the cache (Omniscience-Flow.md "A flow
+    ## value is presented when it is drawn").
+    done: bool
+    text, tooltip: string
+    truncated: bool
 
   FlowLayoutEvent* = object
     ## An event a step recorded (`FlowEvent`): output the program wrote, an
@@ -668,6 +682,78 @@ func lineText*(window: FlowLayoutWindow; line: int): string =
     window.sourceLines[line - 1]
 
 # ---------------------------------------------------------------------------
+# A value's text, presented when it is first read
+#   (Omniscience-Flow.md "A flow value is presented when it is drawn")
+# ---------------------------------------------------------------------------
+
+func deferred(v: FlowValueText): bool =
+  ## Decoded but not presented in place yet: it has a tree and no text. A
+  ## value built with its text (a test, a review overlay) is never presented.
+  v.text.len == 0 and not v.value.isNil and v.value.kind != JNull
+
+proc `==`*(a, b: FlowPresented): bool =
+  ## A presentation is a cache of the value beside it, not part of it: two
+  ## values are equal when their texts and trees are.
+  true
+
+func presentedNow(v: FlowValueText): tuple[text: string; truncated: bool; tooltip: string] =
+  ## `v`'s presentation: the shared one, made now if no copy made it before.
+  ## Its side effects are that cache and the work counter
+  ## (`flowValuePresentations`), which the layout's pure functions may bump.
+  {.cast(noSideEffect).}:
+    let cell = v.presented
+    if cell.isNil:
+      result = presentFlowValue(v.value)
+    else:
+      if not cell.done:
+        (cell.text, cell.truncated, cell.tooltip) = presentFlowValue(v.value)
+        cell.done = true
+      result = (cell.text, cell.truncated, cell.tooltip)
+
+proc present*(v: var FlowValueText) =
+  ## Present `v` in place if it is not yet: its text, whether it was cut, and
+  ## its tooltip, cached on it (and shared with its copies).
+  if v.deferred:
+    (v.text, v.truncated, v.tooltip) = presentedNow(v)
+
+func isPresented*(v: FlowValueText): bool =
+  ## Whether `v`'s text exists yet, on it or on a copy: false until some
+  ## reader draws a copy of it. A value with nothing recorded has nothing to
+  ## present, and counts as presented.
+  not v.deferred or (not v.presented.isNil and v.presented.done)
+
+func textOf*(v: FlowValueText): string =
+  ## `v`'s text at the flow budget. A value is presented once, by the first
+  ## reader of any copy of it; every later read is the cache.
+  if v.deferred: presentedNow(v).text else: v.text
+
+func truncatedOf*(v: FlowValueText): bool =
+  if v.deferred: presentedNow(v).truncated else: v.truncated
+
+func tooltipOf*(v: FlowValueText): string =
+  if v.deferred: presentedNow(v).tooltip else: v.tooltip
+
+proc presentLines*(window: var FlowLayoutWindow; first, last: int): int =
+  ## Present, in place, every value of the steps on source lines
+  ## `first .. last`: the band a front-end is about to draw. Answers how many
+  ## values it placed (0 when the band was placed before); a value a copy
+  ## already presented is placed from the shared cache, not presented again.
+  for i in 0 ..< window.steps.len:
+    let line = window.steps[i].line
+    if line < first or line > last:
+      continue
+    for j in 0 ..< window.steps[i].beforeValues.len:
+      if window.steps[i].beforeValues[j].deferred:
+        present(window.steps[i].beforeValues[j]); inc result
+    for j in 0 ..< window.steps[i].afterValues.len:
+      if window.steps[i].afterValues[j].deferred:
+        present(window.steps[i].afterValues[j]); inc result
+    if window.steps[i].beforeReturn.deferred:
+      present(window.steps[i].beforeReturn); inc result
+    if window.steps[i].afterReturn.deferred:
+      present(window.steps[i].afterReturn); inc result
+
+# ---------------------------------------------------------------------------
 # 5. Per-line grouping
 #    (from `ui/flow.nim:createFlowLines` / `makeFlowLine` /
 #     `sortedFlowLinePositions`, and the backend's `positionStepCounts`)
@@ -694,26 +780,26 @@ func groupStepsByLine*(window: FlowLayoutWindow): seq[FlowLineSteps] =
   ## Every step is grouped, including steps of lines the consumer will not draw.
   ## Filtering to a viewport is the renderer's decision and depends on how much
   ## of the file it shows — a static page shows all of it.
+  ##
+  ## ONE PASS, BY INDEX, READING ONLY `line`. The walk was `for step in
+  ## window.steps` once per line and `for index, step in` again: on the JS
+  ## backend each pass copies every step, values and all (`nimCopy`), so a
+  ## window was copied lines × steps times — 1.9 s of a flow load's 13.3 s
+  ## main-thread task in the Pascal sudoku scenario (Chrome trace).
   result = @[]
+  var byLine = initTable[int, seq[int]]()
   var lines: seq[int] = @[]
-  for step in window.steps:
-    if step.line <= 0:
+  for index in 0 ..< window.steps.len:
+    let line = window.steps[index].line
+    if line <= 0:
       continue
-    var seen = false
-    for line in lines:
-      if line == step.line:
-        seen = true
-        break
-    if not seen:
-      lines.add(step.line)
+    if not byLine.hasKey(line):
+      lines.add(line)
+      byLine[line] = @[]
+    byLine[line].add(index)
   lines.sort(system.cmp[int])
-
   for line in lines:
-    var entry = FlowLineSteps(line: line, stepCounts: @[])
-    for index, step in window.steps:
-      if step.line == line:
-        entry.stepCounts.add(index)
-    result.add(entry)
+    result.add(FlowLineSteps(line: line, stepCounts: byLine[line]))
 
 # ---------------------------------------------------------------------------
 # 6. Loop iteration windowing
@@ -1100,7 +1186,7 @@ func computeLoopColumnPlan*(window: FlowLayoutWindow; loopIndex: int):
       var stepExpressionChars = 0
       for value in step.beforeValues:
         let expressionChars = expressionBudgetChars(value.expression)
-        let valueChars = valueBudgetChars(value.text)
+        let valueChars = valueBudgetChars(textOf(value))
         var known = false
         for column in position.iterations[iterIndex].columns:
           if column.expression == value.expression:
@@ -1242,14 +1328,14 @@ func labelsForStep*(window: FlowLayoutWindow; stepIndex: int): seq[FlowLabel] =
     var hasBefore = false
     for value in step.beforeValues:
       if value.expression == entry.expression:
-        beforeText = value.text
+        beforeText = textOf(value)
         hasBefore = true
         break
     var afterText = ""
     var hasAfter = false
     for value in step.afterValues:
       if value.expression == entry.expression:
-        afterText = value.text
+        afterText = textOf(value)
         hasAfter = true
         break
 

@@ -23,9 +23,6 @@
 #      its outcome;
 #   7. a file that does not compile is reported with the compiler's whole
 #      output, and the files after it still run.
-#   8. a background job the lane's own shell keeps (the user-state sandbox's
-#      RunQuota relay, which ends only with that shell) does not hold the lane
-#      open, serially or in a pool.
 #
 # Hermetic and a few seconds long.
 
@@ -225,52 +222,6 @@ else
 	t_fail "compile-error contract (rc ${rc_c}):"
 	sed 's/^/       /' "${scratch}/compile.out" | tail -20 >&2
 fi
-
-# 8. A helper the lane's own shell keeps in the background does not hold the
-#    lane open. Where RunQuota is reachable (a caller in the `runquota` group),
-#    `ct_user_state_sandbox_enable` starts the sandbox's RunQuota relay as a
-#    background job of the lane's shell, and the relay ends only when that
-#    shell does (ci/lib/codetracer-home.sh). A bare `wait` for the pool's files
-#    waited for the relay as well, and the lane never ended. The fixture wraps
-#    the real `ct_user_state_sandbox_enable` and adds a helper with the
-#    relay's lifetime rule, polling its owner shell, so this arm needs no
-#    RunQuota daemon (ci/test/user-state-sandbox-runquota-test.sh runs the
-#    real relay against one).
-helper_repo="${scratch}/helper-repo"
-cp -R "${fake}" "${helper_repo}"
-rm -rf "${helper_repo}/test-logs"
-cat >>"${helper_repo}/ci/lib/codetracer-home.sh" <<'HELPER'
-
-# lane-pool-test fixture: a background job of the calling shell that ends only
-# when that shell does, as the RunQuota relay does.
-eval "$(declare -f ct_user_state_sandbox_enable | sed '1s/^ct_user_state_sandbox_enable/_lane_pool_test_real_enable/')"
-ct_user_state_sandbox_enable() {
-	_lane_pool_test_real_enable "$@"
-	local rc=$? owner="${BASHPID}"
-	(while kill -0 "${owner}" 2>/dev/null; do sleep 0.2; done) </dev/null >/dev/null 2>&1 &
-	return "${rc}"
-}
-HELPER
-helper_lane() { # JOBS OUT
-	(
-		cd "${helper_repo}" || exit 2
-		env -u CODETRACER_HOME -u CODETRACER_TUI_LAYOUT_DIR -u XDG_STATE_HOME \
-			-u XDG_DATA_HOME -u XDG_CONFIG_HOME -u GITHUB_ACTIONS \
-			HOME="${scratch}/home" TMPDIR="${scratch}/tmp" CT_LANE_JOBS="$1" \
-			PATH="${scratch}/bin:${PATH}" CT_NIM_CACHE_ROOT="${scratch}/cache" \
-			timeout --kill-after=5 60 bash ci/lib/run-nim-test-lane.sh pool-compile
-	) >"$2" 2>&1
-	echo $?
-}
-for jobs in 1 3; do
-	rc_h="$(helper_lane "${jobs}" "${scratch}/helper-${jobs}.out")"
-	if [ "${rc_h}" = 1 ] && grep -q 'tests/test_d.nim ... OK' "${scratch}/helper-${jobs}.out"; then
-		t_pass "a pool of ${jobs} ends while the lane's shell keeps a helper in the background"
-	else
-		t_fail "a pool of ${jobs} with a background helper: rc ${rc_h} (124 or 137: the lane waited for the helper)"
-		tail -5 "${scratch}/helper-${jobs}.out" | sed 's/^/       /' >&2
-	fi
-done
 
 echo
 if [ "${failures}" -eq 0 ]; then

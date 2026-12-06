@@ -20,8 +20,11 @@
 ## * a status mark and a milestone bar's status segment (graphical objects)
 ##   hold 3:1 (SC 1.4.11) on the cell's own ground; a neutral mark (idle,
 ##   ended, planned, other) has no status role and is not held here;
-## * a failed `+N` draws its mark and count in one ink, the recordings'
-##   `+N` failure ink, so one bar draws one red;
+## * a failed `+N`'s count is the recordings' `+N` failure ink at rest, so
+##   the bar's failure words are one red; its progress pie (the mark's
+##   place since the CTF-P1d `+N` chips took the pie) is a graphical object
+##   in the pie's own error ink for the ground under it (`pieInks`), so the
+##   count and the pie may be different reds;
 ## * the palette's rule itself: Dark keeps the roles, Light takes the
 ##   readable steps pinned below, and the roles they replace are under the
 ##   floors (the controls: each check here fails on the old inks);
@@ -57,11 +60,15 @@ proc neutral(p: AhPalette; ink: string): bool =
   ## planned or other.
   ink in [p.iconDefault, p.endedMark, p.trackPlanned, p.plannedMark, p.iconSubtle]
 
-proc inkProblems(m: AhTuiMount; n: AhNode; floor: float; what: string): seq[string] =
-  ## Every drawn cell of `n` whose ink is under `floor` on its own ground.
+proc inkProblems(m: AhTuiMount; n: AhNode; floor: float; what: string;
+                 skip: AhNode = nil): seq[string] =
+  ## Every drawn cell of `n` whose ink is under `floor` on its own ground,
+  ## leaving out the cells of `skip` (a child held to another floor).
   if n.isNil: return
   for r in n.row ..< min(n.row + max(1, n.height), m.rows):
     for col in n.col ..< min(n.col + max(1, n.width), m.cols):
+      if not skip.isNil and r >= skip.row and r < skip.row + max(1, skip.height) and
+          col >= skip.col and col < skip.col + max(1, skip.width): continue
       if m.canvas.grid.runeAt(r, col).strip.len == 0: continue
       let st = m.canvas.grid.styleAt(r, col)
       let ratio = contrastOf(st.fg, st.bg)
@@ -195,7 +202,7 @@ suite "CTF-P2c: the tab bars' status inks on their grounds":
     if problems.len > 0: echo problems.join("\n")
     check problems.len == 0
 
-  test "the +N chip: its mark at rest and open, its failure count in the bar's one red":
+  test "the +N chip: its mark or pie at rest and open, its failure count in the bar's one red":
     var problems: seq[string]
     var chips, failed, atRest = 0
     for (surface, fixture) in [("agent-harbor-initiative-tabs", "overflow-menu-over-panel"),
@@ -213,22 +220,38 @@ suite "CTF-P2c: the tab bars' status inks on their grounds":
             problems.add m.markProblems(chip, where & "+N")
             if chip.attr("overflow-severity") == "failed":
               inc failed
-              problems.add m.inkProblems(chip, TextFloor, where & "failed +N")
-              # One ink for the mark and the count: at rest, on the bar,
-              # the recordings' `+N` failure ink, so one bar draws one red;
-              # open, on the chip's own ground, the same rule's step there.
+              # The count is text, held to 4.5:1; the pie a graphical
+              # object, held to 3:1 (WCAG 2.2 SC 1.4.11), as the marks.
+              let pie = chip.first("pie")
+              problems.add m.inkProblems(chip, TextFloor, where & "failed +N", skip = pie)
+              problems.add m.inkProblems(pie, MarkFloor, where & "failed +N pie")
+              # The count: at rest, on the bar, the recordings' `+N` failure
+              # ink, so the bar's failure words are one red; open, on the
+              # chip's own ground, the same rule's step there. The pie's
+              # cell is not the count's: it is held below to the pie's ink.
+              let ground = m.canvas.bgAt(chip.row, chip.col)
+              if pie.isNil:
+                problems.add where & "failed +N on " & ground & " draws no pie"
+              else:
+                let pieInk = m.canvas.p.pieInks(prError, ground).wedge
+                if pie.attr("pie") != $prError or pie.attr("pie-ink") != pieInk or
+                    m.canvas.grid.styleAt(pie.row, pie.col).fg != pieInk:
+                  problems.add where & "failed +N on " & ground & ": its pie is " &
+                               pie.attr("pie") & " in " &
+                               m.canvas.grid.styleAt(pie.row, pie.col).fg &
+                               ", not " & $prError & " in " & pieInk
               var inks: seq[string]
               for col in chip.col ..< chip.col + chip.width:
+                if not pie.isNil and col >= pie.col and col < pie.col + pie.width: continue
                 if m.canvas.grid.runeAt(chip.row, col).strip.len == 0: continue
                 let fg = m.canvas.grid.styleAt(chip.row, col).fg
                 if fg notin inks: inks.add fg
-              let ground = m.canvas.bgAt(chip.row, chip.col)
               let wanted = if ground == m.canvas.tone.frame: buttonStateInk(m.canvas.p, rsFailed)
                            else: m.canvas.p.statusTextInk(prError, ground)
               if ground == m.canvas.tone.frame: inc atRest
               if inks != @[wanted]:
-                problems.add where & "failed +N on " & ground & " draws " & inks.join(", ") &
-                             ", not " & wanted
+                problems.add where & "failed +N's count on " & ground & " draws " &
+                             inks.join(", ") & ", not " & wanted
           m.dispose()
     check chips >= 16
     check failed >= 2

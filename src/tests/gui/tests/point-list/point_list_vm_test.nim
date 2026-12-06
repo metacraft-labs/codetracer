@@ -326,6 +326,32 @@ suite "PointListVM lists tracepoints beside breakpoints (codetracer#886)":
       check not store.removeDeclaredTracepoint(mainRb, tracepointLine, hits)
       dispose()
 
+  test "deleting a tracepoint that was run removes its row and its results (codetracer#886)":
+    # Delete always removes: a run tracepoint's row and the hits its sweep
+    # left go with it, and the breakpoint beside it stays. (Hiding the
+    # tracepoint's editor is what keeps its results; that touches no store.)
+    createRoot proc(dispose: proc()) =
+      let (store, mock) = makeStoreWithMock()
+      let vm = createPointListVM(store)
+      store.applyVerifiedBreakpoints(mainRb, [breakpointLine])
+      store.declareTracepoint(mainRb, tracepointLine, "log(s1)")
+      let spec = TracepointSweepSpec(tracepointId: 5, path: mainRb,
+                                     line: tracepointLine,
+                                     expression: "log(s1)")
+      let hits = sweepOf(5, tracepointLine, 3)
+      store.applyTracepointResults(@[spec], hits)
+      check store.tracepointRowAt(mainRb, tracepointLine).get.resolution == "swept"
+      check store.pointList.tracepointHits.val.len == 3
+
+      check store.deleteDeclaredTracepoint(mainRb, tracepointLine, hits)
+      check vm.points.val.len == 1
+      check vm.kindsAt(breakpointLine) == @[PointKindBreakpoint]
+      check vm.countKind(PointKindTracepoint) == 0
+      check store.pointList.tracepointHits.val.len == 0
+      check not store.deleteDeclaredTracepoint(mainRb, tracepointLine, hits)
+      check mock.receivedCommands.len == 0
+      dispose()
+
   test "a row a sweep moved is still found, re-declared at its line without a duplicate, and closed":
     # `applyTracepointResults` re-locates a row to where the engine reported
     # its first hit. The editor still knows the tracepoint by its own line.

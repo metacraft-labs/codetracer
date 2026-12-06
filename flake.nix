@@ -83,6 +83,9 @@
     nix-blockchain-development = {
       url = "github:metacraft-labs/nix-blockchain-development";
       inputs.nixpkgs.follows = "nixpkgs";
+      # Its nixos-modules carries a reprobuild input of its own; follow the
+      # root `reprobuild` so this lock holds one reprobuild node.
+      inputs.nixos-modules.inputs.reprobuild.follows = "reprobuild";
       flake = true;
     };
 

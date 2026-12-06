@@ -365,7 +365,8 @@ func notTakenLinesOf*(facts: openArray[FlowStyledLine]): seq[int] =
       result.add f.position
 
 proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
-                       visible: bool; visualisers: seq[Visualiser] = @[]):
+                       visible: bool; visualisers: seq[Visualiser] = @[];
+                       firstLine = 1; lastLine = high(int)):
                        Table[int, seq[EditorValue]] =
   ## **THE DESKTOP'S INLINE VALUES ARE THE FLOW'S** (`ui/flow.nim`'s parallel
   ## values), per line of `path`: every line of the current function the run
@@ -395,9 +396,15 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
   ## surface's per-type tier, as `inlineValuesOf` takes it) a step's RECORDED
   ## value is rendered again through them, at the same flow budget, so a
   ## call's `return` beside its line reads as the Variables pane reads it.
+  ##
+  ## Only lines `firstLine .. lastLine` are answered: the band the front-end
+  ## draws. Their values are presented in place first (`FlowVM.presentBand`),
+  ## and nothing outside the band is presented (Omniscience-Flow.md "A flow
+  ## value is presented when it is drawn").
   result = initTable[int, seq[EditorValue]]()
   if flow.isNil or not visible:
     return
+  discard flow.presentBand(firstLine, lastLine)
   let base = path.extractFilename
   let loops = flow.loops.val
   var iterationOf = initTable[int, int]()
@@ -428,7 +435,7 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
     if not shown(st.loop, st.iteration):
       continue
     let line = lineOf(st.location)
-    if line <= 0:
+    if line <= 0 or line < firstLine or line > lastLine:
       continue
     # A loop's header carries its control, not values (measured: nothing
     # on `for expression in EXPRESSIONS:` at the loop's last iteration).
@@ -440,12 +447,12 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
     else:
       for e in eventsOf.getOrDefault(st.step):
         result.mgetOrPut(line, @[]).add e
-    var value = if st.beforeValue.len > 0: st.beforeValue else: st.afterValue
+    var value = if st.hasBefore: st.beforeText else: st.afterText
     if value.len == 0:
       continue
     if visualisers.len > 0:
-      let recorded = if st.beforeValue.len > 0: st.beforeRecorded
-                     else: st.afterRecorded
+      let recorded = if st.hasBefore: st.beforeRecordedOf
+                     else: st.afterRecordedOf
       if not recorded.isNil:
         value = present(recorded, FlowBudget,
                         presenters = withVisualisers(visualisers)).root.text
@@ -654,7 +661,9 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
   # because a flow name is an arbitrary EXPRESSION, and `inlineTextOf` refuses
   # a name containing its separator.
   let flowValues = flowValuesByLine(flow, path, currentTickOf(flow),
-                                    flowVisible)
+                                    flowVisible,
+                                    firstLine = reads[0].line - windowLines.len,
+                                    lastLine = reads[0].line + 2 * windowLines.len)
   if flowValues.len > 0:
     for row in result.rows.mitems:
       if row.held and flowValues.hasKey(row.line):
@@ -724,8 +733,12 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
                   values, flowVisible, flowFacts))
+  # The band: the window's lines, and one window either side.
+  let bandSize = lastLine - firstLine + 1
   let flowValues = flowValuesByLine(flow, path, currentTickOf(flow),
-                                    flowVisible)
+                                    flowVisible,
+                                    firstLine = firstLine - bandSize,
+                                    lastLine = lastLine + bandSize)
   if flowValues.len > 0:
     for row in result.rows.mitems:
       if row.held and flowValues.hasKey(row.line):

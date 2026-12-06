@@ -57,6 +57,8 @@ import ../store/[replay_data_store, types]
 # compiles on both backends; see its header.
 import ../../ui/flow_loop_math
 import ./flow_layout
+import ./flow_value_text
+export flow_value_text
 # PLAT-42 — the per-line flow decision. `flowStyledLines` is the body of the
 # desktop editor's `flowStyleLines`; calling it here rather than re-deriving
 # "which lines ran" is what keeps every medium on ONE rule
@@ -92,16 +94,27 @@ type
   FlowStepEntry* = object
     step*: int
     location*: string
+    line*: int
+      ## The source line of `location` (0 when unknown).
     expression*: string
     beforeValue*: string
     afterValue*: string
+      ## The texts, when the row was built with them (a host's own rows, a
+      ## test). A row decoded from a window leaves them empty and carries
+      ## the window's values in `before` / `after` instead, presented when
+      ## first read (`beforeText`, `afterText`) or with their band
+      ## (`FlowVM.presentBand`; Omniscience-Flow.md "A flow value is
+      ## presented when it is drawn").
+    before*: FlowValueText
+    after*: FlowValueText
     beforeRecorded*: PValue
     afterRecorded*: PValue
       ## The recorded values behind `beforeValue` / `afterValue` (nil when
-      ## none was recorded): what a surface renders again through a
-      ## presenter set of its own — the editor's inline values through the
-      ## running plugins' visualisers — and what it asks a computed
-      ## visualiser about.
+      ## none was recorded, or when the row carries `before` / `after`:
+      ## `beforeRecordedOf` builds it from them on demand): what a surface
+      ## renders again through a presenter set of its own — the editor's
+      ## inline values through the running plugins' visualisers — and what it
+      ## asks a computed visualiser about.
     loop*: int
       ## The loop the step ran in (the backend's `FlowStep.loop`; 0: none).
     iteration*: int
@@ -230,6 +243,8 @@ type
       ## oldest one.
     awaitingDiff: seq[proc(applied: bool) {.closure.}]
       ## The same, for the `diff` query.
+    repliesOwed: int
+      ## Flow requests (call and diff) whose reply has not arrived.
     sentCallFlows: int
       ## How many call-flow requests `requestWindow` has sent. A request
       ## compares it with its own number when it is refused: one that a newer
@@ -397,6 +412,29 @@ proc toggleRawValues*(vm: FlowVM) =
     return
   vm.showRawValues.val = not vm.showRawValues.val
 
+func hasTree(v: FlowValueText): bool =
+  ## Whether `v` carries a recorded value (a tree), presented or not.
+  not v.value.isNil and v.value.kind != JNull
+
+proc presentBand*(vm: FlowVM; first, last: int): int =
+  ## Present, in place, the values of the flow's rows on source lines
+  ## `first .. last`: the band a front-end is about to draw. Answers how many
+  ## it placed (0 when the band was placed before); a value the window or
+  ## another reader already presented is placed from the shared cache. The rows'
+  ## storage is written without a notification: presenting caches a text,
+  ## it does not change what the row says.
+  if vm.isNil: return
+  for i in 0 ..< vm.steps.value.len:
+    let line = vm.steps.value[i].line
+    if line < first or line > last:
+      continue
+    if vm.steps.value[i].beforeValue.len == 0 and vm.steps.value[i].before.hasTree and
+       vm.steps.value[i].before.text.len == 0:
+      present(vm.steps.value[i].before); inc result
+    if vm.steps.value[i].afterValue.len == 0 and vm.steps.value[i].after.hasTree and
+       vm.steps.value[i].after.text.len == 0:
+      present(vm.steps.value[i].after); inc result
+
 proc setSteps*(vm: FlowVM; steps: openArray[FlowStepEntry]) =
   vm.steps.val = @steps
 
@@ -548,25 +586,10 @@ proc flowLineFacts*(view: JsonNode): seq[FlowStyledLine] =
     return @[]
   flowLineFactsOf(flowLayoutWindowOf(view))
 
-var flowValuePresentations*: int
-  ## How many recorded values this module has rendered to text: a work
-  ## counter, read by `test_flow_value_presentations.nim`. A window's values
-  ## are presented once, when it is decoded (`flowLayoutWindowOf`); the flow
-  ## pane's rows reuse those texts. They were presented a second time for the
-  ## rows, which put two passes of PLAT-2's presenter over every value of the
-  ## window on the renderer's thread before the editor could mount (560 ms of
-  ## the second pass alone on a loaded host, for a Noir loop's window).
-
 const
   FlowWriteEventKinds = {1, 14}
     ## `EventLogKind.Write` (1) and `EventLogKind.WriteStderr` (14): output
     ## events that should never render as empty `"" <stdout>` inline chips.
-
-func sanitizeInlineFlowText*(s: string): string =
-  ## Collapse embedded newlines for single-line inline Flow chips while
-  ## trimming surrounding line breaks.
-  result = s.strip(chars = {'\r', '\n'})
-  result = result.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
 
 func isSyntheticFlowExpression*(name: string; value: JsonNode): bool =
   ## Filter out Noir compiler-desugared `FmtStr` fragments and raw string
@@ -585,15 +608,6 @@ func isSyntheticFlowExpression*(name: string; value: JsonNode): bool =
         return true
   false
 
-proc presentFlowValue(value: JsonNode):
-    tuple[text: string; truncated: bool; tooltip: string] =
-  ## One recorded value at the flow surface's budget: PLAT-2's pipeline, so it
-  ## reads as every other surface reads it.
-  inc flowValuePresentations
-  let pv = json_adapter.toPValue(value)
-  let presented = present(pv, FlowBudget)
-  (sanitizeInlineFlowText(presented.root.text), presented.truncated, valueTooltip(pv))
-
 const
   FlowReturnExpression = "return"
     ## The pseudo-expression a step records its return value under.
@@ -602,13 +616,17 @@ const
     ## the flow preloader on boundary steps (`flow_preloader.rs::add_return_value`).
 
 proc flowValueOf(name: string; value: JsonNode): FlowValueText =
-  ## One recorded value: PLAT-2's text at the flow budget, whether it was cut,
-  ## and the tree itself.
+  ## One recorded value: its tree, NOT YET PRESENTED. Its text is presented
+  ## when a reader first asks for it (`flow_layout.textOf`), or with the band
+  ## of lines it is on (`presentLines`): decoding a window presented every
+  ## value of every step, 3.2 s of the Pascal sudoku flow load's 13.3 s
+  ## main-thread task (Omniscience-Flow.md "A flow value is presented when
+  ## it is drawn").
   result = FlowValueText(expression: name)
   if value.isNil or value.kind == JNull:
     return
-  (result.text, result.truncated, result.tooltip) = presentFlowValue(value)
   result.value = value
+  result.presented = FlowPresented()
 
 proc flowReturnValueOf(value: JsonNode): FlowValueText =
   ## A step's recorded return value. A `TypeKind.None` (`kind == 30`) sentinel
@@ -621,7 +639,10 @@ proc flowReturnValueOf(value: JsonNode): FlowValueText =
 
 proc flowValueList(node: JsonNode): seq[FlowValueText] =
   if node.isNil or node.kind != JObject: return
-  for name, value in node:
+  # `mpairs`, not `pairs`: `pairs` takes the table by value, and copied it
+  # whole for every step decoded (codetracer-pm issue
+  # 2026-12-04-std-json-object-iterators-copy-the-whole-table-on-every-object-visited).
+  for name, value in node.fields.mpairs:
     if name == FlowReturnExpression: continue
     if isSyntheticFlowExpression(name, value): continue
     result.add flowValueOf(name, value)
@@ -658,18 +679,16 @@ proc flowLayoutLoopOf(node, passes: JsonNode): FlowLayoutLoop =
     result.iterationSteps.add entries
 
 proc flowEventsOf(node: JsonNode): seq[FlowLayoutEvent] =
+  ## A step's events as the engine recorded them: the text is the program's
+  ## own output, line breaks and all, and a blank write is kept. A chip that
+  ## draws an event on one line presents it there (`sanitizeInlineFlowText`,
+  ## and no chip for a blank write): `flowStepEventsOf` for the terminal and
+  ## GPUI, `ui/flow.flowEventValue` for the desktop.
   if node.isNil or node.kind != JArray: return
   for ev in node:
     if ev.kind != JObject: continue
-    let kind = jsonInt(ev{"kind"}, -1)
-    let rawText = ev{"text"}.getStr("")
-    let cleaned = sanitizeInlineFlowText(rawText)
-    # Never emit an empty `"" <stdout>` / `"" <stderr>` inline chip for
-    # blank or newline-only write records.
-    if kind in FlowWriteEventKinds and cleaned.strip().len == 0:
-      continue
-    result.add FlowLayoutEvent(kind: kind,
-                               text: cleaned,
+    result.add FlowLayoutEvent(kind: jsonInt(ev{"kind"}, -1),
+                               text: ev{"text"}.getStr(""),
                                metadata: ev{"metadata"}.getStr(""))
 
 proc flowBranchTableOf(node: JsonNode): FlowBranchTable =
@@ -791,20 +810,48 @@ proc flowStepFileOf(view: JsonNode): string =
     if file.len == 0: file = loc{"path"}.getStr("")
   file[file.rfind('/') + 1 .. ^1]
 
+proc beforeText*(s: FlowStepEntry): string =
+  ## The row's text before the step: its own, or its value's, presented now
+  ## if no band presented it.
+  if s.beforeValue.len > 0: s.beforeValue else: textOf(s.before)
+
+proc afterText*(s: FlowStepEntry): string =
+  if s.afterValue.len > 0: s.afterValue else: textOf(s.after)
+
+func hasBefore*(s: FlowStepEntry): bool =
+  ## Whether the row has a value before the step, without presenting it.
+  s.beforeValue.len > 0 or s.before.hasTree
+
+func hasAfter*(s: FlowStepEntry): bool =
+  s.afterValue.len > 0 or s.after.hasTree
+
+proc beforeRecordedOf*(s: FlowStepEntry): PValue =
+  if not s.beforeRecorded.isNil: s.beforeRecorded
+  elif s.before.hasTree: json_adapter.toPValue(s.before.value)
+  else: nil
+
+proc afterRecordedOf*(s: FlowStepEntry): PValue =
+  if not s.afterRecorded.isNil: s.afterRecorded
+  elif s.after.hasTree: json_adapter.toPValue(s.after.value)
+  else: nil
+
 proc flowStepEntriesOf*(window: FlowLayoutWindow; file: string):
     seq[FlowStepEntry] =
   ## The window's steps as the flow pane's rows: one row per step and
   ## expression, in the order the engine evaluated them (`exprOrder`), with the
-  ## value before and after the step. The texts are the ones the window's
-  ## decoding already presented: a row costs no presenter pass of its own.
+  ## value before and after the step. Nothing is presented here: a row
+  ## carries the window's values, presented when read or with their band.
+  # By index, as every walk over a window's steps must be: on the JS backend
+  # `for st in window.steps` copies each step, values and all.
   proc find(values: seq[FlowValueText]; ret: FlowValueText;
             expr: string): FlowValueText =
     if expr == FlowReturnExpression:
       return ret
-    for v in values:
-      if v.expression == expr:
-        return v
-  for st in window.steps:
+    for i in 0 ..< values.len:
+      if values[i].expression == expr:
+        return values[i]
+  for si in 0 ..< window.steps.len:
+    template st: untyped = window.steps[si]
     var order = st.exprOrder
     if order.len == 0:
       for v in st.afterValues: order.add v.expression
@@ -817,13 +864,10 @@ proc flowStepEntriesOf*(window: FlowLayoutWindow; file: string):
       result.add FlowStepEntry(
         step: st.stepCount,
         location: file & ":" & $st.line,
+        line: st.line,
         expression: expr,
-        beforeValue: b.text,
-        afterValue: a.text,
-        beforeRecorded: (if b.value.isNil or b.value.kind == JNull: nil
-                         else: json_adapter.toPValue(b.value)),
-        afterRecorded: (if a.value.isNil or a.value.kind == JNull: nil
-                        else: json_adapter.toPValue(a.value)),
+        before: b,
+        after: a,
         loop: st.loopIndex,
         iteration: st.iteration)
 
@@ -856,7 +900,9 @@ proc flowWindowReturnsOf*(view: JsonNode): seq[FlowWindowReturn] =
 
 proc flowStepEventsOf*(view: JsonNode): seq[FlowStepEvent] =
   ## The window's steps' events, named as `ui/flow.nim`'s `flowEventValue`
-  ## names them; a kind it draws no chip for is left out.
+  ## names them; a kind it draws no chip for is left out. Each is a chip's
+  ## text, as `flowEventValue` presents it: on one line
+  ## (`sanitizeInlineFlowText`), and no chip for a blank write.
   if view.isNil or view.kind != JObject: return
   let steps = view{"steps"}
   if steps.isNil or steps.kind != JArray: return
@@ -873,7 +919,8 @@ proc flowStepEventsOf*(view: JsonNode): seq[FlowStepEvent] =
     for ev in events:
       if ev.kind != JObject: continue
       # `EventLogKind`'s ordinals (`common_types/codetracer_features/events`).
-      let name = case jsonInt(ev{"kind"}, -1)
+      let kind = jsonInt(ev{"kind"}, -1)
+      let name = case kind
                  of 0, 1: "stdout"
                  of 3, 4: "stdin"
                  of 11: "error"
@@ -881,11 +928,13 @@ proc flowStepEventsOf*(view: JsonNode): seq[FlowStepEvent] =
                  of 14: "stderr"
                  else: ""
       if name.len == 0: continue
+      let text = sanitizeInlineFlowText(ev{"text"}.getStr(""))
+      if kind in FlowWriteEventKinds and text.strip().len == 0: continue
       result.add FlowStepEvent(
         step: jsonInt(st{"stepCount"}, 0),
         location: base & ":" & $jsonInt(st{"position"}, 0),
         name: name,
-        text: ev{"text"}.getStr(""),
+        text: text,
         loop: jsonInt(st{"loop"}, 0),
         iteration: jsonInt(st{"iteration"}, 0))
 
@@ -1034,6 +1083,7 @@ proc requestWindow*(vm: FlowVM;
   }
   vm.loadingState.val = lsLoading
   inc vm.sentCallFlows
+  inc vm.repliesOwed
   let sentAs = vm.sentCallFlows
   # Consume the answer. Firing the request and dropping it is what made every
   # loop-iteration assertion at this layer vacuous; see the module header.
@@ -1044,6 +1094,7 @@ proc requestWindow*(vm: FlowVM;
     if not onDone.isNil: onDone(applied)
   onComplete(store.backend.send("ct/load-flow", args),
     proc(response: JsonNode) =
+      dec vmRef.repliesOwed
       # The window arrives on the queued `ct/updated-flow` event, and the reply
       # after it is an acknowledgement. On a synchronous transport the
       # event has already been applied here; a reply adopted on top of it
@@ -1087,6 +1138,7 @@ proc requestWindow*(vm: FlowVM;
       vmRef.loadingState.val = lsError
       done(false),
     proc(message: string) =
+      dec vmRef.repliesOwed
       if vmRef.sentCallFlows != sentAs:
         # As above: a newer request owns the panel.
         done(false)
@@ -1116,11 +1168,13 @@ proc requestDiffFlow*(vm: FlowVM;
   let settled = proc() = done(vmRef.diffLoadingState.val == lsIdle)
   vm.diffLoadingState.val = lsLoading
   inc vm.sentDiffFlows
+  inc vm.repliesOwed
   let sentAs = vm.sentDiffFlows
   onComplete(vm.store.backend.send("ct/load-flow", %*{
       "flowMode": FlowModeWireDiff,
       "location": {"path": "", "line": 0, "rrTicks": 0, "callstackDepth": 0}}),
     proc(response: JsonNode) =
+      dec vmRef.repliesOwed
       if vmRef.answeredDiffFlows != answeredBefore:
         settled()
         return
@@ -1139,9 +1193,21 @@ proc requestDiffFlow*(vm: FlowVM;
         vmRef.diffLoadingState.val = lsError
       done(false),
     proc(message: string) =
+      dec vmRef.repliesOwed
       if vmRef.sentDiffFlows == sentAs:
         vmRef.diffLoadingState.val = lsError
       done(false))
+
+proc flowEventsOwed*(vm: FlowVM): bool =
+  ## Whether a flow request this ViewModel sent may still be answered on a
+  ## `ct/updated-flow` event: its reply has not arrived, or the reply was the
+  ## acknowledgement and the event has not. A host that filters the events
+  ## it delivers keeps `ct/updated-flow` while this holds
+  ## (Uniform-WASM-Core.md §11.4): the event settles the oldest owed
+  ## request, so one dropped would settle the next window against the wrong
+  ## request.
+  not vm.isNil and
+    (vm.repliesOwed > 0 or vm.awaitingWindow.len > 0 or vm.awaitingDiff.len > 0)
 
 proc createFlowVM*(store: ReplayDataStore): FlowVM =
   ## Create a FlowVM inside a reactive root owned by `withViewModel`.

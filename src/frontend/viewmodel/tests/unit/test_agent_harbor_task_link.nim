@@ -18,12 +18,15 @@
 ## `test_container_boot.nim` uses. Its subject is that the tab's shell never
 ## hands this verb to the tab's opener at all; a real browser tab cannot be
 ## driven from a unit test.
+##
+## Every case here is portable and runs on all three backends. The native
+## desktop's case is `test_agent_harbor_task_link_native.nim`: it needs
+## `desktop_native`, a C-backend host that spawns processes.
 
 import std/[strutils, unittest]
 
 import ../../platform/platform
 import ../../platform/browser_facades
-import ../../host/desktop_native
 
 proc awaitOutcome[T](future: PlatformFuture[PlatformOutcome[T]]
                     ): PlatformOutcome[T] =
@@ -98,13 +101,6 @@ suite "agent-harbor task link":
       let outcome = awaitOutcome(shell.openAgentHarborTask(id))
       check not outcome.ok
       check outcome.error.kind == pkNotSupported
-
-  test "the native desktop lacks it and says what happens instead":
-    let native = newDesktopNativePlatform()
-    check not native.can(capOpenAgentHarborTask)
-    check undeclaredDegradations(native.profile).len == 0
-    let outcome = awaitOutcome(native.shell.openAgentHarborTask("abcdef"))
-    check outcome.error.kind == pkNotSupported
 
   test "a browser tab's shell never hands it to the tab's opener":
     var opened: seq[string]

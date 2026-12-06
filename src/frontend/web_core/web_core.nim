@@ -46,6 +46,7 @@ import isonim/core/[signals, owner, computation, async_compat]
 import isonim/web/frame_renderer
 
 import ../viewmodel/codetracer_embed
+import ./core_subscriptions
 import ../viewmodel/backend/worker_backend
 import ../viewmodel/sdk/stop_loader
 import ../viewmodel/viewport
@@ -67,11 +68,13 @@ when defined(emscripten):
   proc hostPostRaw(json: cstring) {.importc: "ctwHostPost".}
     ## Provided by the host through `--js-library web_core_library.js`.
   proc hostActionRaw(json: cstring) {.importc: "ctwHostAction".}
+  proc hostSubscribeRaw(json: cstring) {.importc: "ctwHostSubscribe".}
   proc emscriptenExitWithLiveRuntime()
       {.importc: "emscripten_exit_with_live_runtime", header: "<emscripten.h>".}
 elif defined(js):
   proc hostPostRaw(json: cstring) {.importjs: "globalThis.ctwHostPost(#)".}
   proc hostActionRaw(json: cstring) {.importjs: "(globalThis.ctwHostAction && globalThis.ctwHostAction(#))".}
+  proc hostSubscribeRaw(json: cstring) {.importjs: "(globalThis.ctwHostSubscribe && globalThis.ctwHostSubscribe(#))".}
 else:
   {.error: "web_core.nim is the browser front-end's core: build it for wasm32 or nim js".}
 
@@ -79,6 +82,10 @@ let r = FrameRenderer()
 var
   worker: WorkerBackend
   session: DebuggerSession
+  declarer: SubscriptionDeclarer
+    ## The event kinds this core reads, declared to the host
+    ## (Uniform-WASM-Core.md §11): ahead of any request after a change, and
+    ## after every delivered message.
   panes: array[3, FrameNode]
   mounted = false
 
@@ -94,10 +101,16 @@ proc ctwBoot() {.exportc.} =
   ## Build the session over the host's transport. Sends nothing.
   resetFrameRenderer()
   resetFrameHandlers()
-  worker = newWorkerBackend(proc(messageJson: string) =
-    hostPostRaw(cstring(messageJson)))
+  declarer = newSubscriptionDeclarer(
+    proc(): seq[string] = coreSubscriptions(session),
+    proc(names: string) = hostSubscribeRaw(cstring(names)))
+  worker = newWorkerBackend(declarer.declaringFirst(proc(messageJson: string) =
+    hostPostRaw(cstring(messageJson))))
   session = newDebuggerSession(worker.toBackendService())
   mounted = false
+  # Before anything is sent or delivered: an `attach` sends nothing, and
+  # the host delivers no event until the core has declared it.
+  declarer.declare()
 
 var lastMeasured = initTable[string, string]()
   ## The last measurement `ctwMeasured` applied to each pane.
@@ -269,6 +282,11 @@ proc ctwPump() {.exportc.} =
   mountPanes()
   mountWanted()
   drainPlatformCallbacks()
+  # What ran may have changed the set: mounting closes the flow panes, and
+  # the event that answers the last owed flow request lets `ct/updated-flow`
+  # go. After every delivered message, since `ctwDeliver` pumps.
+  if not declarer.isNil:
+    declarer.declare()
 
 proc ctwDeliver(json: cstring) {.exportc.} =
   ## One message from the engine.

@@ -81,10 +81,10 @@ suite "one decoded window":
     let i = step.beforeValues.valueOf("i")
     check not i.value.isNil
     check i.value{"kind"}.getInt == 7
-    check i.text.len > 0
+    check textOf(i).len > 0
     let masses = step.beforeValues.valueOf("masses")
     check masses.value{"kind"}.getInt == 0
-    check masses.text.len > 0
+    check textOf(masses).len > 0
 
   test "a value cut to the flow budget says so":
     let long = %*{"kind": 9, "text": "x".repeat(400), "typ": {"kind": 9,
@@ -93,8 +93,8 @@ suite "one decoded window":
       "iteration": 0, "rrTicks": 1, "exprOrder": ["s"],
       "beforeValues": {"s": long}, "afterValues": {}, "events": []}]}
     let s = flowLayoutWindowOf(view).steps[0].beforeValues.valueOf("s")
-    check s.truncated
-    check s.text.len < 400
+    check truncatedOf(s)
+    check textOf(s).len < 400
 
   test "the return value is beside the variables, not among them":
     # A `TypeKind.None` (`kind == 30`) sentinel return on the fixture's entry
@@ -125,7 +125,7 @@ suite "one decoded window":
     check "return" notin retStep.beforeValues.names
     check not retStep.beforeReturn.value.isNil
     check retStep.beforeReturn.expression == "return"
-    check retStep.beforeReturn.text == "42"
+    check textOf(retStep.beforeReturn) == "42"
     check retStep.afterReturn.value.isNil
 
   test "the loops carry their pass counts, ticks and per-pass tables":
@@ -170,6 +170,27 @@ suite "one decoded window":
     check events[0].kind == 0
     check events[0].text == "hello\n"
     check events[1].kind == 11
+
+  test "a step's event chips are presented on one line, and a blank write draws none":
+    # The window keeps the program's output as written (the case above); the
+    # chip the terminal and GPUI draw presents it as the desktop's
+    # `flowEventValue` does (b39e640be moved that presentation into the
+    # decode, which changed the window's text).
+    let view = %*{"location": {"path": "src/main.nr"}, "steps": [
+      {"stepCount": 4, "position": 2, "loop": 0, "iteration": 0, "events": [
+        {"kind": 1, "text": "", "metadata": ""},
+        {"kind": 1, "text": "\nNegative Test Case\n", "metadata": ""},
+        {"kind": 14, "text": "err\r\nline\n", "metadata": ""},
+        {"kind": 11, "text": "boom", "metadata": ""}]}]}
+    let chips = flowStepEventsOf(view)
+    check chips.len == 3
+    if chips.len == 3:
+      check chips[0].name == "stdout" and chips[0].text == "Negative Test Case"
+      check chips[1].name == "stderr" and chips[1].text == "err line"
+      check chips[2].name == "error" and chips[2].text == "boom"
+    let window = flowLayoutWindowOf(view)
+    check window.steps[0].events.len == 4
+    check window.steps[0].events[1].text == "\nNegative Test Case\n"
 
 suite "the inline values the terminal and GPUI draw":
 

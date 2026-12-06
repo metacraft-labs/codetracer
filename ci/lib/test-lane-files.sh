@@ -354,6 +354,8 @@ ct-test-incremental-e2e
 ct-test-certificates
 vm-recorder-gated
 m16-release-gate
+cs-m8d-nix-completion
+cs-m8d-package-completion
 ct-providers
 visual-replay-gate
 agentic-headless
@@ -412,6 +414,8 @@ test_lane_description() {
 	ct-test-certificates) echo "ct-test test-certificate issuance, verification and conformance vectors" ;;
 	vm-recorder-gated) echo "recorder-gated column/formatted-view/statement-step suites" ;;
 	m16-release-gate) echo "M16 ct-test release gate" ;;
+	cs-m8d-nix-completion) echo "ct from its Nix package, installed into a scratch profile, completes in fresh bash, zsh and fish" ;;
+	cs-m8d-package-completion) echo "ct from its .deb and .rpm, unpacked into a scratch root, completes in fresh bash, zsh and fish" ;;
 	ct-providers) echo "cross-language ct-test provider suites" ;;
 	visual-replay-gate) echo "visual-replay regression gate (codetracer-side files)" ;;
 	agentic-headless) echo "agentic CodeTracer headless matrix" ;;
@@ -493,6 +497,19 @@ test_lane_recipe() {
 		# COMPILES `ct_test.nim` — it is the `ct-test` CLI later suites use,
 		# not a suite. The runner executes it and scores its usage text.
 		echo "test-m16-release-gate"
+		;;
+	cs-m8d-nix-completion)
+		# ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh installs ct's Nix
+		# package into a scratch profile and runs the suite against it
+		# (CT_NIX_PROFILE). Without the profile there is nothing to complete.
+		echo "test-nix-installed-ct-completes"
+		;;
+	cs-m8d-package-completion)
+		# ci/test/cs-m8d-packages-carry-completion-files.sh builds (or is
+		# given) the AppImage, .deb and .rpm, unpacks each into a scratch root
+		# and runs the suite once per package (CT_PACKAGE_ROOT,
+		# CT_PACKAGE_ZSH_DIR, CT_PACKAGE_BIN).
+		echo "test-packages-carry-completion-files"
 		;;
 	ct-providers)
 		# `ci/test/ct-providers.sh` builds the native/js/ruby recorder siblings
@@ -1280,6 +1297,13 @@ test_lane_files() {
 		# DapApi: a core request reaches the wire, its answer reaches that
 		# request, and a move event moves a session attached over it.
 		echo src/frontend/tests/wasm_pane_transport_test.nim
+		# `noir_m2_dom_test.nim` holds the Noir M2 fixes to the DOM they draw
+		# (Field formatting and its hex `title`, the event log's trace rows,
+		# the flow's chips). It is `nim js -d:ctRenderer` under jsdom; laned
+		# in `frontend-native-units` by the directory's default, it failed to
+		# compile there (jsffi on the C backend) and so ran nowhere
+		# (codetracer-pm issues/2026-12-05-noir-m2-dom-test-is-in-a-c-lane-and-never-runs.md).
+		echo src/frontend/tests/noir_m2_dom_test.nim
 		# `value_provenance_dom_test.nim` holds the desktop to READING a
 		# checkout's `.codetracer/visualisers.toml` when a trace opens and to
 		# naming the visualiser that drew a value in the value span's `title`
@@ -1327,6 +1351,9 @@ test_lane_files() {
 		# rejecting mismatched updateLocationName, disconnected trace viewZone
 		# refresh guard, and nil-safe hide/showDomElement.
 		echo src/frontend/tests/flow_redraw_and_location_dom_test.nim
+		# `flow_present_on_draw_dom_test.nim`: the desktop editor presents a flow
+		# value when it draws it (a line's step, a loop's pass), once, and no other.
+		echo src/frontend/tests/flow_present_on_draw_dom_test.nim
 		# `row_links_dom_test.nim`: with a host's link builder (Shared-DOM-
 		# Front-Ends D10), a plain click on a shared row's link is the row's
 		# click and does not navigate; a modified click is the browser's.
@@ -1960,7 +1987,8 @@ test_lane_files() {
 				'/test_view_census\.nim$' \
 				'/test_vcs_working_tree\.nim$' \
 				'/test_vcs_content_id\.nim$' \
-				'/test_native_file_tree_operations\.nim$' |
+				'/test_native_file_tree_operations\.nim$' \
+				'/test_agent_harbor_task_link_native\.nim$' |
 			_tlf_reject "${_TLF_VM_UNIT_JS_NOT_SHIPPED[@]}"
 		# The second rejection is a different kind of reason from the first:
 		# those suites compile here, but their subject ships in no `nim js`
@@ -2242,7 +2270,14 @@ test_lane_files() {
 				'/test_project_action_runner\.nim$' \
 				'/test_native_file_tree_operations\.nim$' \
 				'/test_plugin_process_host\.nim$' \
-				'/test_ct_lens_plugins\.nim$'
+				'/test_ct_lens_plugins\.nim$' \
+				'/test_agent_harbor_task_link_native\.nim$'
+		# THIRTEEN entries since the Agent Harbor task link: its native
+		# desktop case drives `host/desktop_native`, whose content-id host
+		# spawns processes through `runquota_process`. Under Emscripten that
+		# module's `pidfd_open` is `syscall(434, …)` with no declaration, so the
+		# suite did not compile (CI job 144073951894). The portable cases stay in
+		# `test_agent_harbor_task_link`, which runs here.
 		# TWELVE entries since the `ct-lens` plugin package: its suite, like
 		# the supervisor's, forks and execs real plugin processes.
 		# ELEVEN entries since Extensibility-Model.md §11: the plugin
@@ -2543,6 +2578,16 @@ test_lane_files() {
 		# no recorder still lands in the only lane whose recipe builds one.
 		_tlf_find src/frontend/viewmodel/tests/unit 'test_*.nim' |
 			_tlf_keep_matching_file '^[[:space:]]*import[[:space:]]+((\.\./)*recorder_gate|(\.\./)*headless_session)([[:space:],]|$)'
+		;;
+
+	cs-m8d-nix-completion)
+		# One suite, run by its script against a profile it makes first.
+		echo src/tests/cli/e2e_cs_m8d_nix_installed_tool_completes.nim
+		;;
+
+	cs-m8d-package-completion)
+		# One suite, run by its script once per package root it unpacks.
+		echo src/tests/cli/e2e_cs_m8d_package_root_completes.nim
 		;;
 
 	m16-release-gate)

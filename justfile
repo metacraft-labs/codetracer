@@ -4603,6 +4603,14 @@ test-packaged-io-mon-capture:
 test-nix-installed-ct-completes:
   bash ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh
 
+# Each CodeTracer package carries ct's shell completion where the platform's
+# shells look, and `ct` from the .deb and .rpm completes in fresh bash, zsh and
+# fish that read only the package's directories. Without arguments the script
+# builds a stand-in AppImage around CT_BIN (or the Nix package's ct) and the
+# .deb and .rpm from it; the release workflow passes the packages it built.
+test-packages-carry-completion-files *args:
+  bash ci/test/cs-m8d-packages-carry-completion-files.sh {{args}}
+
 # Nim tracing from a packaged CodeTracer: the Nix package's `ct` wrapper and the
 # AppImage's AppRun each name the trace-enabled nimsuggest and the Nim language
 # server they ship, and that server traces a static block with nothing else on
@@ -6199,11 +6207,20 @@ build-zgui:
     src/frontend/zgui/main.nim
   echo "built build/bin/codetracer-zgui ($(wc -c <build/bin/codetracer-zgui) bytes) against ${shim}"
 
+# The sheets the zgui window installs from the build root (`--build-root`,
+# `installEditorSheets`): the editor pane's (`frontend-styles`) and Monaco's
+# (`frontend-public-resources`). Built by repro.nim's targets, as StoryBook's
+# are (scripts/build-storybook-recipe-outputs.sh): a build root that is missing
+# them, or holds a sheet compiled before its source was fixed, draws the
+# editor without its decorations.
+zgui-sheets:
+  bash scripts/build-storybook-recipe-outputs.sh styles public
+
 # The zgui front-end's suites (the `zgui` lane), headless on zgui's own
 # platform: the binding against the web binding with no recording, and the
 # built `codetracer-zgui` on the `calc` recording. On Linux zgui draws with
 # Mesa's software Vulkan driver, taken from the shell's GPUI runtime set.
-test-zgui: build-zgui
+test-zgui: build-zgui zgui-sheets
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs

@@ -626,7 +626,6 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
             codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
-
       # MEASURE THE FETCH ENVIRONMENT BEFORE NIX TOUCHES THE NETWORK, and
       # before the FIRST `nix develop` in this job rather than before the
       # lint one -- a job whose earlier `nix develop` dies never reaches a
@@ -1096,7 +1095,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-js-recorder
-          ref: dev
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
           path: ${{ github.workspace }}/../codetracer-js-recorder
           submodules: "false"
           gh-token: ${{ steps.late_token.outputs.token }}
@@ -3005,7 +3004,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-js-recorder
-          ref: dev
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
           path: ${{ github.workspace }}/../codetracer-js-recorder
           submodules: "false"
           gh-token: ${{ steps.late_token_2.outputs.token }}
@@ -3785,7 +3784,6 @@ jobs:
             codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
             codetracer-native-backend=51387678cfdb28dda236fbb1b941c2b088cc73f8
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
-
       - name: Allow direnv in the cloned recorder siblings
         # scripts/build-siblings.sh runs every sibling build as
         # `direnv exec <repo> …` so the repo's own flake pins its toolchain. A
