@@ -2679,9 +2679,16 @@ while True:
             .args(["-c", "sleep 30 & wait"])
             .spawn()
             .expect("sh");
+        // Wait for both processes to be asleep, not merely present: right after
+        // the fork and exec they are still Running (`R`) on a loaded host, and
+        // the asserts below are about the sleeping states.
+        let asleep = |described: &str| {
+            described.starts_with(&format!("{} sh S ", parent.id()))
+                && described.split(", ").any(|process| process.contains(" sleep S "))
+        };
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut described = describe_worker_tree(parent.id());
-        while !described.contains(" sleep ") && std::time::Instant::now() < deadline {
+        while !asleep(&described) && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
             described = describe_worker_tree(parent.id());
         }
