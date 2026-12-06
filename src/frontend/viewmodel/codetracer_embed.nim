@@ -344,6 +344,11 @@ export counterexample_session_vm
 # already) and `std/*`.
 import viewmodels/find_vm
 export find_vm
+# Its operations as the native front-ends run them (`runFind`, the field's
+# keys, the per-frame bounded scan `findScanFrame`), shared by GPUI, zgui and
+# the terminal. Imports `find_vm` and the keymap router's types (here already).
+import viewmodels/find_dispatch
+export find_dispatch
 
 # ---------------------------------------------------------------------------
 # Visual replay (PLAT-15)

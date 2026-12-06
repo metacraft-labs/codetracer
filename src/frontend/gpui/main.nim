@@ -8952,6 +8952,15 @@ var gArmedTick = (due: -2'i64, vcs: false)
   ## its wait on every arming, so it is re-armed only when this changes —
   ## a pointer moving over the window must not keep postponing either.
 
+proc findScanTick() {.cdecl.}
+  ## Defined with the in-document find, below.
+
+proc findScanning(): bool
+  ## Defined with the in-document find, below.
+
+const FindScanTickMs = 16
+  ## A frame at 60 Hz: the pace of the in-document find's bounded scan.
+
 proc armHoverTick() =
   ## Wake the loop when the hover machine has something due (a preview, a
   ## dismissal) — the shim's one tick, shared with the VCS refresh.
@@ -8990,6 +8999,14 @@ proc armHoverTick() =
     if gArmedTick != want:
       gArmedTick = want
       gpui_set_tick(uint32(PluginBusyPollMs), pluginTick)
+    return
+  # The in-document find's bounded scan of a large document, a frame at a
+  # time (Find-And-Incremental-Search.md §3.11).
+  if due < 0 and findScanning():
+    let want = (due: -15'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(FindScanTickMs), findScanTick)
     return
   if due < 0 and nativeFindInFiles.running:
     let want = (due: -4'i64, vcs: false)
@@ -13573,6 +13590,29 @@ proc findRevealed(r: GpuiRenderer; path: string; reveal: FindReveal) =
   drawDebugDocument(r)
   findTrace(gDebugDocs[path])
 
+proc findScanning(): bool =
+  ## The open session's bounded scan has more of the document to read.
+  gFind.open and gFind.scanning
+
+proc stepFindScan(r: GpuiRenderer): bool =
+  ## One frame of the session's bounded scan (`find_dispatch.findScanFrame`):
+  ## the count and the highlights follow it, and a current match it decides
+  ## is revealed as a typed character's is. Answers whether there is more.
+  let path = findDocPath()
+  if not findScanning() or not findDocReady(path): return false
+  let step = gFind.findScanFrame(findDoc(path)[])
+  if step.changed: findRevealed(r, path, step.reveal)
+  step.more
+
+proc findScanTick() {.cdecl.} =
+  ## The window's tick while the scan runs; re-armed until it is done.
+  var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  gArmedTick = (due: -2'i64, vcs: false)
+  discard stepFindScan(r)
+  armHoverTick()
+
 proc findTyped(r: GpuiRenderer; text: string) =
   ## Characters typed into the widget's field (§3.3).
   let path = findDocPath()
@@ -16893,6 +16933,13 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
           discard h.poll()
         drawAgentPane(r)
         drawTopBar(r)
+      # Find-And-Incremental-Search §3.11: and the in-document find's
+      # bounded scan, a frame at a time as the window's tick runs it, for up
+      # to `ms`.
+      if findScanning():
+        let deadline = epochTime() + float(at(1)) / 1000.0
+        while epochTime() < deadline and stepFindScan(r):
+          sleep(FindScanTickMs)
       # PLAT-57: and a Find in Files search streaming — REALLY waited for,
       # up to `ms`, pumped as the window's tick pumps it.
       if nativeFindInFiles.running:

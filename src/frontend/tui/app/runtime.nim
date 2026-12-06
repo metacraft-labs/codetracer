@@ -9885,6 +9885,25 @@ proc changeFind(rt: TuiRuntime; op: string; outcome: var RuntimeOutcome) =
      not rt.app.find.hasScope and rt.findPromptOpen:
     rt.prompt.message = NoSelectionScopeText
 
+proc tickFind*(rt: TuiRuntime): bool =
+  ## One frame of the find session's bounded scan of a large document
+  ## (`find_dispatch.findScanFrame`, Find-And-Incremental-Search §3.11): the
+  ## count and the highlights follow it, and a current match it decides is
+  ## revealed as a typed character's is. True when the screen changed.
+  let buf = rt.editorBuffer()
+  if buf.isNil or not rt.app.find.open or not rt.app.find.scanning:
+    return false
+  let step = rt.app.find.findScanFrame(buf.doc)
+  if step.changed:
+    var outcome: RuntimeOutcome
+    rt.revealFind(buf, step.reveal, outcome)
+    rt.showFindStatus(buf)
+  step.changed
+
+proc findScanning*(rt: TuiRuntime): bool =
+  ## The open find session's bounded scan has more of the document to read.
+  rt.app.find.open and rt.app.find.scanning
+
 proc findFieldEdited(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   ## The field's text changed (typed, deleted, pasted): §3.3 — the store
   ## written, the matches recomputed, the first at or after the origin

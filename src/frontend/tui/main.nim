@@ -162,6 +162,9 @@ const
 const SearchPollMs = 10
   ## PLAT-57: how long the loop may block while a Find in Files search
   ## streams, so its batches reach the pane as they arrive.
+const FindScanFrameMs = 16
+  ## A frame at 60 Hz: the in-document find's bounded scan carries on at this
+  ## pace while it runs (`runtime.tickFind`).
 
 proc idleWaitMs(rt: TuiRuntime): int =
   ## How long the loop may block: `IdlePollMs`, or less when the auto-hide
@@ -179,6 +182,10 @@ proc idleWaitMs(rt: TuiRuntime): int =
   # frame on its way).
   if rt.visualBusy:
     return VisualTickMs
+  # The in-document find's bounded scan of a large document, a frame at a
+  # time (Find-And-Incremental-Search §3.11).
+  if rt.findScanning:
+    return FindScanFrameMs
   # PLAT-70 Part B: a truncated cell's tooltip is due too (500 ms of rest).
   var due = rt.autoHideDueMs()
   let hover = rt.cellHoverDueMs()
@@ -1864,7 +1871,8 @@ proc interactive(command: TuiCommand): int =
       # the pointer rested on a label, a dismissal due after it left.
       let hoverChanged = rt.tickAutoHide(nowMs()) or
                          rt.tickCellHover(nowMs()) or
-                         rt.tickPendingPrefix(nowMs())
+                         rt.tickPendingPrefix(nowMs()) or
+                         rt.tickFind()
       # PLAT-70 Part H: the scrollbars' fades and a held paging press (a
       # page of the editor is a source scroll the session makes).
       let bars = rt.tickScrollbars(nowMs())
@@ -2452,7 +2460,8 @@ proc editInteractive(command: TuiCommand): int =
       let constraintsChanged = constraints.tick(rt)
       let hoverChanged = rt.tickAutoHide(nowMs()) or
                          rt.tickCellHover(nowMs()) or
-                         rt.tickPendingPrefix(nowMs())
+                         rt.tickPendingPrefix(nowMs()) or
+                         rt.tickFind()
       let barsChanged = rt.tickScrollbars(nowMs()).repaint
       let keysChanged = rt.pollKeybindings(keybindings)
       # CTF-M3: what the Agent Harbor source read, the item, the tabs.
