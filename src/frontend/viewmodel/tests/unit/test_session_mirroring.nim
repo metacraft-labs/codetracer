@@ -1798,6 +1798,40 @@ suite "the encoding of a recorded value that is nil":
         ck bytes == FlowGolden
       done()
 
+  test "a value's presentation is not on the wire, and a mirror presents its own":
+    # `FlowValueText.presented` is the cache a value's text is presented into
+    # when it is drawn, shared by the copies of the value in one process. It
+    # is not a fact about the value: drawing a value must not change what is
+    # encoded, and a mirror's decoded value presents for itself.
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var w = windowWithValues()
+      # A decoded, not yet presented value (as `FlowVM` decodes it): a tree,
+      # no text, and an empty cache.
+      w.steps[0].afterValues = @[FlowValueText(expression: "z",
+        value: %*{"kind": 9, "text": "7", "typ": {"kind": 9}},
+        presented: FlowPresented())]
+      session.flowVM.layoutWindows.val = @[w]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let before = $s.get.read()
+        ck not before.contains("presented")
+        # Drawn: the shared cache now holds its text.
+        let drawn = session.flowVM.layoutWindows.val[0].steps[0].afterValues[0]
+        discard textOf(drawn)
+        ck isPresented(drawn)
+        ck $s.get.read() == before
+        # Decoded on a mirror: the recorded fields, and a cache of its own,
+        # empty until the mirror draws it.
+        var decoded: FlowValueText
+        fromJson(decoded, s.get.read()[0]["steps"][0]["afterValues"][0])
+        ck decoded.expression == "z"
+        ck not decoded.presented.isNil
+        ck not isPresented(decoded)
+        ck textOf(decoded) == textOf(drawn)
+      done()
+
 suite "the cost of looking for a nil in an encoded value":
   # `encode` walks the encoded tree for a nil node. The walk read an
   # object's children through `json.pairs`, which takes the table by value:

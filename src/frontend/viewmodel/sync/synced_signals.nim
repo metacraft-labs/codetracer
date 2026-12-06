@@ -33,6 +33,7 @@ import isonim/core/[graph, signals]
 
 import ../session_vm
 import ../store/replay_data_store
+import ../viewmodels/flow_layout
 
 type
   SyncedSignal* = object
@@ -182,6 +183,33 @@ proc toJsonHook*(node: JsonNode; opt: ToJsonOptions): JsonNode =
   ## no tree is copied, and the bytes are the same: the copy wrote the same
   ## `null` at the same place.
   if node.isNil: newJNull() else: node
+
+# A flow value, by its recorded fields: not its presentation.
+# `FlowValueText.presented` is the cache its text is presented into when it is
+# first drawn (Omniscience-Flow.md "A flow value is presented when it is
+# drawn"), shared by the copies of the value in one process. It is not a fact
+# about the value. Written out, it put `"presented":null` into every encoded
+# value (and, once a value was drawn, the presenter's output), so the wire
+# changed under every mirror; the golden "the bytes are those the copying
+# encoder wrote" in test_session_mirroring went red on agents `be80f5893`. A
+# mirror presents its own copy when it draws it, so the decoder gives a value
+# that recorded a tree a fresh, empty cache.
+proc toJsonHook*(v: FlowValueText; opt: ToJsonOptions): JsonNode =
+  result = newJObject()
+  for name, field in v.fieldPairs:
+    when name != "presented":
+      result[name] = toJson(field, opt)
+
+proc fromJsonHook*(v: var FlowValueText; jsonNode: JsonNode; opt = Joptions()) =
+  v = FlowValueText()
+  if jsonNode.isNil or jsonNode.kind != JObject:
+    raise newException(ValueError, "a flow value is a JSON object")
+  for name, field in v.fieldPairs:
+    when name != "presented":
+      if jsonNode.hasKey(name):
+        fromJson(field, jsonNode[name], opt)
+  if v.text.len == 0 and not v.value.isNil and v.value.kind != JNull:
+    v.presented = FlowPresented()
 
 proc copyNilAsNull(node: JsonNode): JsonNode =
   ## A copy of `node` in which every nil node is a JSON `null`.
