@@ -20,14 +20,18 @@
 ##      in proportion to their sizes; a row or column left with one child is
 ##      replaced by it, which takes the container's size; the root folds the
 ##      same way, and the last pane leaves an empty tree.
-##   4. The frame draws GoldenLayout's focus: `lm_focused` on the focused
+##   4. A dropped tab lands where GoldenLayout's `onDrop` puts it: on a
+##      header at the index (and active), beside a stack in its row or column
+##      sharing its size, in a new row or column with it at 50% each, or on a
+##      side of the whole layout (`Stack.onDrop`, `GroundItem.onDrop`).
+##   5. The frame draws GoldenLayout's focus: `lm_focused` on the focused
 ##      pane's tab, its title and its stack's header, and nowhere else.
 ##
 ## No mocks: every case is a pure function of values.
 
 import std/unittest
 
-import ct_docking_layout/layout_model
+import ct_docking_layout/[layout_model, golden_layout_hit]
 import ../../../headless_app/codetracer_panes
 import ../../../view_vocabulary/[dock_dom_frame, dock_tree_ops]
 
@@ -137,5 +141,80 @@ suite "dock_tree_ops":
     walk(dockFrame(t, 1000, 600), proc (e: DockElem) =
       if "lm_focused" in e.classes: inc unfocused)
     ck unfocused == 0
+
+suite "dock_tree_ops: drops":
+  test "a header drop inserts at the index and makes the tab active":
+    let a = pane(paneState)
+    let b = pane(paneEventLog)
+    let s = stack([a, b], activeIndex = 0)
+    var root = row([s, pane(paneCalltrace)])
+    let moved = pane(paneScratchpad)
+    dropOnHeader(root, s, moved, 1)
+    ck s.children == @[a, moved, b]
+    ck s.activeIndex == 1
+
+  test "reordering within a strip is a take-out then a header drop":
+    let a = pane(paneState)
+    let b = pane(paneEventLog)
+    let c = pane(paneScratchpad)
+    let s = stack([a, b, c], activeIndex = 0)
+    var root = row([s, pane(paneCalltrace)])
+    ck closeLeaf(root, a)
+    dropOnHeader(root, s, a, 2)
+    ck s.children == @[b, c, a]
+    ck s.activeIndex == 2
+
+  test "a header drop on a bare pane makes it a stack, keeping its size":
+    let lone = pane(paneState, weight = 30.0)
+    var root = row([lone, pane(paneEventLog, weight = 70.0)])
+    let moved = pane(paneScratchpad)
+    dropOnHeader(root, lone, moved, 1)
+    ck root.children[0].kind == lnStack
+    ck root.children[0].children == @[lone, moved]
+    ck abs(root.children[0].weight - 30.0) < 1e-9
+
+  test "a side drop beside a stack in a matching row shares the stack's size":
+    let a = stack([pane(paneState)], weight = 40.0)
+    let b = stack([pane(paneEventLog)], weight = 60.0)
+    var root = row([a, b])
+    let moved = pane(paneScratchpad)
+    dropOnSegment(root, b, moved, segLeft)
+    ck root.children.len == 3
+    ck root.children[1].kind == lnStack and root.children[1].children == @[moved]
+    ck abs(a.weight - 40.0) < 1e-9
+    ck abs(root.children[1].weight - 30.0) < 1e-9
+    ck abs(b.weight - 30.0) < 1e-9
+
+  test "a top drop on a stack in a row makes a column of the two at 50% each":
+    let a = stack([pane(paneState)], weight = 40.0)
+    let b = stack([pane(paneEventLog)], weight = 60.0)
+    var root = row([a, b])
+    let moved = pane(paneScratchpad)
+    dropOnSegment(root, b, moved, segTop)
+    let col = root.children[1]
+    ck col.kind == lnColumn
+    ck abs(col.weight - 60.0) < 1e-9
+    ck col.children[0].children == @[moved]
+    ck col.children[1] == b
+    ck abs(col.children[0].weight - 50.0) < 1e-9 and abs(b.weight - 50.0) < 1e-9
+
+  test "a layout-side drop on a matching top halves the neighbour":
+    let a = stack([pane(paneState)], weight = 40.0)
+    let b = stack([pane(paneEventLog)], weight = 60.0)
+    var root = row([a, b])
+    dropOnSide(root, pane(paneScratchpad), gsRight)
+    ck root.children.len == 3
+    ck abs(b.weight - 30.0) < 1e-9
+    ck abs(root.children[2].weight - 30.0) < 1e-9
+
+  test "a layout-side drop across the top's axis wraps the top at 50%":
+    let a = stack([pane(paneState)], weight = 40.0)
+    let b = stack([pane(paneEventLog)], weight = 60.0)
+    var root = row([a, b])
+    let oldRoot = root
+    dropOnSide(root, pane(paneScratchpad), gsBottom)
+    ck root.kind == lnColumn
+    ck root.children[0] == oldRoot
+    ck abs(oldRoot.weight - 50.0) < 1e-9
 
 echo "CHECKS: ", CHECKS

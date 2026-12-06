@@ -47,6 +47,7 @@ import ct_docking_layout/layout_model
 import ../headless_app/codetracer_panes
 from ../headless_app/desktop_panes import PaneContent, goldenConfigToLayoutNode,
   DesktopEditorIndex
+import ct_docking_layout/golden_layout_hit
 import ../view_vocabulary/[dock_dom_frame, dock_tree_ops]
 import ../viewmodel/input/element_operations
 
@@ -77,6 +78,16 @@ type
       ## Its `lm_tab` on screen.
     item: JsObject
       ## Its GoldenLayout-shaped item, made once (`itemOf`).
+    componentTitle*: cstring
+      ## GoldenLayout's component item title: the config's `title`, else its
+      ## component type.
+    component: kdom.Element
+      ## Its component item's element (the `lm_content`'s parent) on screen.
+    attachSeq: int
+      ## When it was last put into its stack. GoldenLayout appends a
+      ## component's element to the END of its stack's items whatever its
+      ## tab index (`Stack.addChild`), so the items are in this order, not the
+      ## tabs' order, once a tab has been dropped.
 
   NativeDock* = ref object of RootObj
     root*: kdom.Element
@@ -87,6 +98,15 @@ type
     dims*: DockDimensions
     tabOverlapAllowance: float
       ## `settings.tabOverlapAllowance` (GoldenLayout's default 0).
+    constrainDrag: bool
+      ## `settings.constrainDragToContainer`.
+    proxyWidth, proxyHeight: int
+      ## `dimensions.dragProxyWidth` / `dragProxyHeight`.
+    indicator: kdom.Element
+      ## GoldenLayout's `DropTargetIndicator` (`div.lm_dropTargetIndicator`),
+      ## made with the layout and shown while a tab is dragged.
+    placeholder: kdom.Element
+      ## GoldenLayout's tab-drop placeholder (`div.lm_drop_tab_placeholder`).
     panes*: seq[DockPane]
     editorStack*: LayoutNode
       ## The stack the editor's files open in, once the first one has.
@@ -109,6 +129,8 @@ type
     leafPanes: seq[DockPane]
       ## `lastFrame`'s leaf ordinals to panes.
     lastWidth, lastHeight: int
+    nextSeq: int
+      ## The next `attachSeq`.
 
 proc jsStringify(value: JsObject): cstring {.importjs: "JSON.stringify(#)".}
 proc setStyle(e: kdom.Element; prop, value: cstring) {.importjs: "#.style[#] = #".}
@@ -139,15 +161,20 @@ proc leavesOf(n: LayoutNode; into: var seq[LayoutNode]) =
     for c in n.children: leavesOf(c, into)
 
 proc collectStates(item: JsonNode; byContent: var seq[(int, JsonNode)]) =
-  ## Every generic component's `componentState` in the config, in order.
+  ## Every generic component in the config, in order, by its state's content.
   if item.isNil or item.kind != JObject: return
   if item{"type"}.getStr == "component" and
      item{"componentType"}.getStr == "genericUiComponent":
     let st = item{"componentState"}
     if not st.isNil and st.kind == JObject and st.hasKey("content"):
-      byContent.add (st["content"].getInt, st)
+      byContent.add (st["content"].getInt, item)
   for c in item{"content"}.getElems:
     collectStates(c, byContent)
+
+proc componentTitleOf(item: JsonNode): cstring =
+  let t = item{"title"}
+  if not t.isNil and t.kind == JString and t.getStr.len > 0: cstring(t.getStr)
+  else: cstring(item{"componentType"}.getStr)
 
 proc toItemState(st: JsonNode): GoldenItemState =
   GoldenItemState(id: st{"id"}.getInt, label: cstring(st{"label"}.getStr),
@@ -211,6 +238,24 @@ proc newNativeDock*(root: kdom.Element; config: JsObject;
   let allowance = parsed{"settings", "tabOverlapAllowance"}
   if not allowance.isNil and allowance.kind in {JInt, JFloat}:
     result.tabOverlapAllowance = allowance.getFloat
+  let constrain = parsed{"settings", "constrainDragToContainer"}
+  result.constrainDrag = constrain.isNil or constrain.kind != JBool or
+    constrain.getBool
+  result.proxyWidth = 300
+  result.proxyHeight = 200
+  let d = parsed{"dimensions"}
+  if not d.isNil and d.kind == JObject:
+    if d.hasKey("dragProxyWidth"): result.proxyWidth = d["dragProxyWidth"].getInt
+    if d.hasKey("dragProxyHeight"): result.proxyHeight = d["dragProxyHeight"].getInt
+  # `LayoutManager.init` makes the indicator once, in the page's body, hidden.
+  result.indicator = kdom.document.createElement(cstring"div")
+  result.indicator.setAttribute(cstring"class", cstring"lm_dropTargetIndicator")
+  let inner = kdom.document.createElement(cstring"div")
+  inner.setAttribute(cstring"class", cstring"lm_inner")
+  result.indicator.appendChild(inner)
+  kdom.document.body.appendChild(result.indicator)
+  result.placeholder = kdom.document.createElement(cstring"div")
+  result.placeholder.setAttribute(cstring"class", cstring"lm_drop_tab_placeholder")
   var leaves: seq[LayoutNode] = @[]
   leavesOf(tree, leaves)
   for leaf in leaves:
@@ -224,7 +269,12 @@ proc newNativeDock*(root: kdom.Element; config: JsObject;
         found = i
         break
     if found < 0: return nil
-    result.panes.add DockPane(node: leaf, state: toItemState(states[found][1]))
+    let item = states[found][1]
+    result.panes.add DockPane(node: leaf,
+                              state: toItemState(item["componentState"]),
+                              componentTitle: componentTitleOf(item),
+                              attachSeq: result.nextSeq)
+    inc result.nextSeq
     states.delete(found)
 
 proc paneOf(dock: NativeDock; node: LayoutNode): DockPane =
@@ -272,6 +322,7 @@ proc writeAttributes(dock: NativeDock; el: kdom.Element; e, was: DockElem) =
 
 proc focusPane*(dock: NativeDock; pane: DockPane)
 proc closePane*(dock: NativeDock; pane: DockPane)
+proc startDrag(dock: NativeDock; pane: DockPane; x, y: float)
 proc itemOf*(dock: NativeDock; pane: DockPane): JsObject
 
 proc setTabTitle(tab: kdom.Element; title: cstring) =
@@ -299,6 +350,38 @@ proc wireTab(dock: NativeDock; tab: kdom.Element; pane: DockPane) =
   if not close.isNil:
     bindElementOperation(close.toJs, "layout.close-pane", proc (press: PressInfo) =
       d.closePane(p))
+  # `DragListener` on the tab and its title (`Tab.enableReorder`): a press
+  # becomes a drag once the pointer moves more than 10 px either way, or
+  # after 1800 ms held.
+  let onStart = proc (x, y: float) = d.startDrag(p, x, y)
+  {.emit: ["""
+  (function (tab, start) {
+    var title = tab.querySelector('.lm_title');
+    tab.addEventListener('pointerdown', function (ev) {  // ir1-gate: gesture (a tab drag: `startDrag`'s machine owns the rest)
+      if (!ev.isPrimary || (ev.target !== tab && ev.target !== title)) return;
+      var ox = ev.pageX, oy = ev.pageY, started = false;
+      function begin() {
+        if (started) return;
+        started = true;
+        clearTimeout(timer);
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        start(ox, oy);
+      }
+      function move(e) {
+        e.preventDefault();
+        if (Math.abs(e.pageX - ox) > 10 || Math.abs(e.pageY - oy) > 10) begin();
+      }
+      function up() {
+        clearTimeout(timer);
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+      }
+      var timer = setTimeout(begin, 1800);
+      document.addEventListener('pointermove', move);
+      document.addEventListener('pointerup', up, { passive: true });
+    }, { passive: true });
+  })(""", tab, ", ", onStart, ");"].}
 
 proc build(dock: NativeDock; e: DockElem; fresh: var seq[DockPane]): kdom.Element =
   let pane =
@@ -315,6 +398,8 @@ proc build(dock: NativeDock; e: DockElem; fresh: var seq[DockPane]): kdom.Elemen
   if e.kind == deContent and not pane.isNil:
     pane.host = result
     fresh.add pane
+  if e.kind == deComponent and not pane.isNil:
+    pane.component = result
   for c in e.children:
     result.appendChild(dock.build(c, fresh))
   if e.kind == deTab and not pane.isNil:
@@ -415,6 +500,38 @@ proc applyTabOverflow(dock: NativeDock) =
     else:
       inc i
 
+proc orderItems(dock: NativeDock) =
+  ## Each stack's component elements in the order GoldenLayout appended them
+  ## (`attachSeq`), not the tabs' order.
+  var stacks: seq[LayoutNode] = @[]
+  proc collect(n: LayoutNode) =
+    if n.isNil: return
+    if n.kind == lnStack: stacks.add n
+    elif n.kind in {lnRow, lnColumn}:
+      for c in n.children: collect(c)
+  collect(dock.tree)
+  for s in stacks:
+    var ps: seq[DockPane] = @[]
+    for c in s.children:
+      let p = dock.paneOf(c)
+      if not p.isNil and not p.component.isNil: ps.add p
+    if ps.len < 2: continue
+    var sorted = ps
+    for i in 1 ..< sorted.len:
+      var j = i
+      while j > 0 and sorted[j - 1].attachSeq > sorted[j].attachSeq:
+        swap(sorted[j - 1], sorted[j])
+        dec j
+    let items = ps[0].component.parentNode
+    if items.isNil: continue
+    var inOrder = true
+    var k = 0
+    for child in items.children:
+      if k < sorted.len and child != sorted[k].component: inOrder = false
+      inc k
+    if not inOrder:
+      for p in sorted: items.appendChild(p.component)
+
 proc focusedLeaf(dock: NativeDock): int =
   if dock.focused.isNil: return -1
   var leaves: seq[LayoutNode] = @[]
@@ -442,6 +559,7 @@ proc render*(dock: NativeDock) =
       let el = dock.elements[i]
       if not el.isNil: dock.writeAttributes(el, now[i], was[i])
     dock.lastFrame = frame
+    dock.orderItems()
     dock.applyTabOverflow()
     return
   dock.leafPanes = leafPanes
@@ -452,6 +570,7 @@ proc render*(dock: NativeDock) =
   else: dock.root.replaceChild(drawn, dock.drawn)
   dock.drawn = drawn
   dock.lastFrame = frame
+  dock.orderItems()
   dock.applyTabOverflow()
   for p in fresh:
     if not p.mounted and not dock.mount.isNil:
@@ -663,6 +782,254 @@ proc applyRegionPercent(dock: NativeDock; node: LayoutNode; wanted: float) =
   for c in dock.tree.children:
     c.weight = if c == node: wanted else: c.weight * scale
 
+# ---------------------------------------------------------------------------
+# Dragging a tab (GoldenLayout's `DragProxy`), with the drop decided by the
+# core's port of GoldenLayout's hit-testing (`ct_docking_layout/golden_layout_hit`,
+# with GoldenLayout's own zones: no centre box) and applied by GoldenLayout's
+# `onDrop` rules (`dock_tree_ops`).
+# ---------------------------------------------------------------------------
+
+proc stackNodes(n: LayoutNode; into: var seq[LayoutNode]) =
+  ## The tree's stacks in the order the frame draws them (a bare pane is a
+  ## stack of one), which is the page's order of `.lm_stack` elements.
+  if n.isNil: return
+  case n.kind
+  of lnPane, lnStack: into.add n
+  of lnRow, lnColumn:
+    for c in n.children: stackNodes(c, into)
+
+proc rectOf(el: JsObject): GlRect =
+  var x1, y1, x2, y2: float
+  {.emit: ["""
+  var r = """, el, """.getBoundingClientRect();
+  """, x1, """ = r.left + document.body.scrollLeft;
+  """, y1, """ = r.top + document.body.scrollTop;
+  """, x2, " = ", x1, """ + r.width;
+  """, y2, " = ", y1, """ + r.height;"""].}
+  GlRect(x1: x1, y1: y1, x2: x2, y2: y2)
+
+proc measureGeometry(dock: NativeDock): GlGeometry =
+  ## GoldenLayout's `calculateItemAreas` input, read off the page as it is
+  ## drawn now (the dragged tab already taken out): the layout's box, every
+  ## stack's box, header, content and tabs, and the tabs as the strip lays
+  ## them out with the placeholder before each of them in turn.
+  result.ground = rectOf(dock.drawn.toJs)
+  result.rootIsStack = not dock.tree.isNil and dock.tree.kind in {lnPane, lnStack}
+  result.placeholderPx = GlPlaceholderPx
+  let stacks = dock.drawn.toJs.querySelectorAll(cstring".lm_stack")
+  let n = stacks.length.to(int)
+  for i in 0 ..< n:
+    let el = stacks[i]
+    let header = el.querySelector(cstring":scope > .lm_header")
+    let items = el.querySelector(cstring":scope > .lm_items")
+    let strip = header.querySelector(cstring":scope > .lm_tabs")
+    var s = GlStack(element: rectOf(el), header: rectOf(header),
+                    content: rectOf(items))
+    var tabs: seq[JsObject] = @[]
+    let kids = strip.children
+    for k in 0 ..< kids.length.to(int):
+      tabs.add kids[k]
+    for t in tabs: s.tabs.add rectOf(t)
+    for at in 0 .. tabs.len:
+      if at < tabs.len:
+        discard strip.insertBefore(dock.placeholder.toJs, tabs[at])
+      else:
+        discard strip.appendChild(dock.placeholder.toJs)
+      var row: seq[GlRect] = @[]
+      for t in tabs: row.add rectOf(t)
+      s.tabsAt.add row
+      dock.placeholder.toJs.remove()
+    s.empty = tabs.len == 0
+    result.stacks.add s
+
+type
+  DragSession = ref object
+    pane: DockPane
+    origin: LayoutNode
+      ## The stack the tab was taken from.
+    wasFocused: bool
+    proxy: kdom.Element
+    geometry: GlGeometry
+    areas: seq[GlArea]
+    state: GlDragState
+    nodes: seq[LayoutNode]
+      ## The stacks, in the geometry's order.
+    decision: GlDecision
+
+proc showIndicator(dock: NativeDock; r: GlRect; margin: float) =
+  ## `DropTargetIndicator.highlightArea`.
+  let el = dock.indicator
+  el.setStyle(cstring"left", cstring($(r.x1 + margin) & "px"))
+  el.setStyle(cstring"top", cstring($(r.y1 + margin) & "px"))
+  el.setStyle(cstring"width", cstring($(r.x2 - r.x1 - margin) & "px"))
+  el.setStyle(cstring"height", cstring($(r.y2 - r.y1 - margin) & "px"))
+  el.setStyle(cstring"display", cstring"block")
+
+proc setDropPosition(dock: NativeDock; d: DragSession; px, py: float) =
+  ## `DragProxy.setDropPosition`: the proxy follows the pointer (kept inside
+  ## the layout), and the drop target under it is highlighted.
+  var x = px
+  var y = py
+  if dock.constrainDrag:
+    (x, y) = glClamp(d.geometry, x, y)
+  d.proxy.setStyle(cstring"left", cstring($x & "px"))
+  d.proxy.setStyle(cstring"top", cstring($y & "px"))
+  let at = glAreaAt(d.areas, x, y)
+  d.decision = glPointerStep(d.geometry, d.areas, d.state, x, y)
+  if at < 0: return
+  let a = d.areas[at]
+  case a.kind
+  of gakSide:
+    dock.placeholder.toJs.remove()
+    dock.showIndicator(a.rect, 1.0)
+  of gakStack, gakHeader:
+    let s = d.geometry.stacks[a.stack]
+    let seg = d.state.stacks[a.stack].segment
+    if seg == segHeader:
+      if d.state.placeholderStack == a.stack:
+        # The placeholder goes where the index says; the indicator covers it.
+        let stackEl = dock.drawn.toJs.querySelectorAll(cstring".lm_stack")[a.stack]
+        let strip = stackEl.querySelector(cstring":scope > .lm_header > .lm_tabs")
+        let kids = strip.children
+        var tabs: seq[JsObject] = @[]
+        for k in 0 ..< kids.length.to(int):
+          if kids[k] != dock.placeholder.toJs: tabs.add kids[k]
+        let idx = d.state.placeholderIndex
+        if idx < tabs.len:
+          discard strip.insertBefore(dock.placeholder.toJs, tabs[idx])
+        else:
+          discard strip.appendChild(dock.placeholder.toJs)
+        let ph = rectOf(dock.placeholder.toJs)
+        let tab = if tabs.len > 0: tabs[min(idx, tabs.high)] else: nil
+        let h = if tab.isNil: 20.0 else: tab.clientHeight.to(float)
+        let top = if tab.isNil: ph.y1 else: rectOf(tab).y1
+        dock.showIndicator(GlRect(x1: ph.x1, y1: top, x2: ph.x2, y2: top + h), 0.0)
+      elif s.tabs.len == 0:
+        let hd = s.header
+        dock.showIndicator(GlRect(x1: hd.x1, x2: hd.x1 + 100.0,
+                                  y1: hd.y2 - 20.0, y2: hd.y2), 0.0)
+    elif seg != segNone:
+      dock.placeholder.toJs.remove()
+      for sa in glStackAreas(s):
+        if sa.segment == seg:
+          dock.showIndicator(sa.highlight, 1.0)
+
+proc proxyFor(dock: NativeDock; pane: DockPane; x, y: float): kdom.Element =
+  ## `DragProxy.createDragProxyElements` + `setDimensions`: a header with the
+  ## tab's title, and the pane itself, at GoldenLayout's proxy size.
+  # The component item's title, which GoldenLayout writes on the proxy: the
+  # desktop sets only its tabs' titles, so this is the config's `title`, or
+  # the component type when the config has none.
+  let title = pane.componentTitle
+  let titleText = title
+  result = kdom.document.createElement(cstring"div")
+  result.setAttribute(cstring"class", cstring"lm_dragProxy lm_top")
+  let header = kdom.document.createElement(cstring"div")
+  header.setAttribute(cstring"class", cstring"lm_header")
+  let tabs = kdom.document.createElement(cstring"div")
+  tabs.setAttribute(cstring"class", cstring"lm_tabs")
+  let tab = kdom.document.createElement(cstring"div")
+  tab.setAttribute(cstring"class", cstring"lm_tab")
+  tab.setAttribute(cstring"title", title)
+  let span = kdom.document.createElement(cstring"span")
+  span.setAttribute(cstring"class", cstring"lm_title")
+  span.textContent = titleText
+  tab.appendChild(span)
+  tabs.appendChild(tab)
+  header.appendChild(tabs)
+  let container = kdom.document.createElement(cstring"div")
+  container.setAttribute(cstring"class", cstring"lm_content")
+  result.appendChild(header)
+  result.appendChild(container)
+  result.setStyle(cstring"left", cstring($x & "px"))
+  result.setStyle(cstring"top", cstring($y & "px"))
+  let w = dock.proxyWidth
+  let h = dock.proxyHeight - dock.dims.headerHeight
+  result.setStyle(cstring"width", px(dock.proxyWidth))
+  result.setStyle(cstring"height", px(dock.proxyHeight))
+  container.setStyle(cstring"width", px(w))
+  container.setStyle(cstring"height", px(h))
+  # The component's element, at the proxy's size (`enterDragMode`), with the
+  # pane's own host in it.
+  let component = kdom.document.createElement(cstring"div")
+  component.setStyle(cstring"width", px(w))
+  component.setStyle(cstring"height", px(h))
+  if not pane.host.isNil:
+    pane.host.setStyle(cstring"width", px(w))
+    pane.host.setStyle(cstring"height", px(h))
+    pane.host.setStyle(cstring"display", cstring"")
+    component.appendChild(pane.host)
+  container.appendChild(component)
+
+proc drop(dock: NativeDock; d: DragSession) =
+  ## `DragProxy.onDrop`: the drop target's `onDrop`, or, when there never
+  ## was one, back into the stack the tab came from.
+  dock.indicator.setStyle(cstring"display", cstring"none")
+  dock.placeholder.toJs.remove()
+  let leaf = d.pane.node
+  if d.decision.found:
+    let a = d.decision.area
+    case a.kind
+    of gakSide:
+      dropOnSide(dock.tree, leaf, a.side)
+    of gakStack, gakHeader:
+      let target = d.nodes[a.stack]
+      if d.decision.segment == segHeader:
+        dropOnHeader(dock.tree, target, leaf, max(0, d.decision.headerIndex))
+      else:
+        dropOnSegment(dock.tree, target, leaf, d.decision.segment)
+  elif not d.origin.isNil and dock.tree.contains(d.origin):
+    dropOnHeader(dock.tree, d.origin, leaf, d.origin.children.len)
+  else:
+    dropOnSide(dock.tree, leaf, gsRight)
+  d.pane.attachSeq = dock.nextSeq
+  inc dock.nextSeq
+  d.proxy.toJs.remove()
+  kdom.document.body.classList.remove(cstring"lm_dragging")
+  dock.lastFrame = nil
+  dock.render()
+  let s = dock.stackOf(leaf)
+  if not s.isNil: dock.activeChanged(s)
+  if d.wasFocused: dock.focusPane(d.pane)
+
+proc startDrag(dock: NativeDock; pane: DockPane; x, y: float) =
+  ## `DragListener` → `Stack` → `LayoutManager.startComponentDrag`: the tab
+  ## is taken out of the layout (which reflows), its pane follows the
+  ## pointer in a proxy, and a release drops it.
+  if not dock.tree.contains(pane.node): return
+  let d = DragSession(pane: pane, wasFocused: dock.focused == pane)
+  d.origin = dock.stackOf(pane.node)
+  if d.origin.isNil: d.origin = pane.node
+  kdom.document.body.classList.add(cstring"lm_dragging")
+  if not pane.tab.isNil: pane.tab.classList.add(cstring"lm_dragging")
+  if d.wasFocused: dock.focused = nil
+  d.proxy = dock.proxyFor(pane, x, y)
+  discard closeLeaf(dock.tree, pane.node)
+  if not dock.editorStack.isNil and not dock.tree.contains(dock.editorStack):
+    dock.editorStack = nil
+  kdom.document.body.appendChild(d.proxy)
+  dock.render()
+  if not d.origin.isNil and not dock.tree.contains(d.origin): d.origin = nil
+  d.geometry = dock.measureGeometry()
+  stackNodes(dock.tree, d.nodes)
+  d.areas = glItemAreas(d.geometry)
+  d.state = glDragState(d.geometry)
+  dock.setDropPosition(d, x, y)
+  let session = d
+  let onMove = proc (mx, my: float) = dock.setDropPosition(session, mx, my)
+  let onUp = proc () = dock.drop(session)
+  {.emit: ["""
+  (function (move, up) {
+    function m(e) { e.preventDefault(); move(e.pageX, e.pageY); }
+    function u() {
+      document.removeEventListener('pointermove', m);
+      document.removeEventListener('pointerup', u);
+      up();
+    }
+    document.addEventListener('pointermove', m);
+    document.addEventListener('pointerup', u, { passive: true });
+  })(""", onMove, ", ", onUp, ");"].}
+
 proc openPane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
                inEditorArea: bool; editorAreaPercent: float): DockPane =
   ## Place a pane opened at run time where GoldenLayout's API puts it
@@ -685,7 +1052,12 @@ proc openPane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
     if inEditorArea:
       dock.editorStack = s
       dock.applyRegionPercent(s, editorAreaPercent)
-  result = DockPane(node: leaf, state: state)
+  result = DockPane(node: leaf, state: state,
+    componentTitle:
+      if state.isEditor and state.content == Content.EditorView: cstring"editorComponent"
+      else: cstring"genericUiComponent",
+    attachSeq: dock.nextSeq)
+  inc dock.nextSeq
   dock.panes.add result
   dock.render()
   dock.activeChanged(dock.stackOf(leaf))

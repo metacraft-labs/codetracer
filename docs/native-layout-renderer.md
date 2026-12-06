@@ -45,9 +45,19 @@ that they come later. Code that calls GoldenLayout's API on a pane (its parent
 stack, `setActiveContentItem`, `remove`, `setTitle`) gets a GoldenLayout-shaped
 item from the native renderer.
 
-Not yet, and each comes measured against GoldenLayout: dragging tabs (and with
-it reordering a strip), dragging splitters, pinning and the auto-hide docks,
-popouts, zoom and the layout gestures, saving the arrangement.
+A tab can be dragged as on GoldenLayout: after the pointer moves 10 px (or
+after 1800 ms held), the tab leaves the layout, which reflows, and its pane
+follows the pointer in GoldenLayout's drag proxy; the drop indicator and the
+tab-drop placeholder show where it would land, decided by the core's port of
+GoldenLayout's hit-testing with GoldenLayout's own zones; and the release puts
+it there by GoldenLayout's rules — into a strip at an index (which reorders a
+strip too), beside a stack, into a new row or column, or on a side of the
+whole layout.
+
+Not yet, and each comes measured against GoldenLayout: dragging splitters,
+pinning and the auto-hide docks (including a tab dragged to the window's edge,
+which GoldenLayout's path pins), popouts, zoom and the layout gestures, saving
+the arrangement.
 
 ## How it is built
 

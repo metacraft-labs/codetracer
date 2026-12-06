@@ -59,7 +59,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { expect, type CDPSession, type Page } from "@playwright/test";
+import { expect, type CDPSession, type ElectronApplication, type Page } from "@playwright/test";
 import { test, codetracerInstallDir } from "../../../lib/fixtures";
 import { ctUserConfigDir } from "../../../lib/ct-home";
 import { LayoutPage } from "../../../page-objects/layout-page";
@@ -208,6 +208,23 @@ async function measure(page: Page, cdp: CDPSession, body: () => Promise<void>): 
     styleMs: work.style,
     paintMs: work.paint,
   };
+}
+
+/**
+ * Resize the app's first window. Electron's main-process context is now and
+ * then replaced while a window resizes ("Execution context was destroyed"),
+ * which lost about one sample in six; the call is retried once on that.
+ */
+async function setWindowSize(app: ElectronApplication, w: number, h: number): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await app.evaluate(({ BrowserWindow }, [ww, hh]) =>
+        BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+      return;
+    } catch (e) {
+      if (attempt > 0 || !/Execution context was destroyed/.test(String(e))) throw e;
+    }
+  }
 }
 
 async function box(page: Page, selector: string) {
@@ -360,9 +377,7 @@ test.describe("layout renderer performance", () => {
 
     // D1: a tab dragged over 300 points across the layout and dropped back
     // on its own strip, so the arrangement is the same afterwards.
-    if (renderer === "native") {
-      scenarios.D1 = { skipped: "the native renderer's tabs do not drag yet" };
-    } else {
+    {
       const root = await box(page, ".lm_goldenlayout");
       const tab = await box(page, ".lm_goldenlayout .lm_stack > .lm_header > .lm_tabs > .lm_tab");
       const hx = tab.x + tab.width / 2; const hy = tab.y + tab.height / 2;
@@ -390,11 +405,11 @@ test.describe("layout renderer performance", () => {
       const original = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
       scenarios.W1 = await measure(page, cdp, async () => {
         for (const [w, h] of sizes) {
-          await electronApp.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+          await setWindowSize(electronApp, w, h);
           await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         }
       });
-      await electronApp.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), original as [number, number]);
+      await setWindowSize(electronApp, ...(original as [number, number]));
     }
 
     // A1: a bottom-strip pane docked open and closed, five times.

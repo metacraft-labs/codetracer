@@ -19,9 +19,24 @@
 ##   (`RowOrColumn.removeChild` → `replaceChild`). The root is a container like
 ##   any other (the ground item replaces it).
 ##
+## * **Dropping** a dragged tab (the tab was taken out first, as a close takes
+##   it, without disposing of its pane: `DragProxy` removes it with
+##   `keepChild`) does what the drop target's `onDrop` does:
+##   - on a stack's header, at an index: the tab joins the stack there and
+##     becomes its active tab (`Stack.onDrop` → `addChild`);
+##   - on a stack's left, top, right or bottom: when the stack's parent is a
+##     row (left, right) or a column (top, bottom), a new stack holding the
+##     tab goes beside it and the two share the stack's size equally; else
+##     the stack is replaced by a new row or column holding the two at 50%
+##     each, which takes the stack's size (`Stack.onDrop`);
+##   - on a side of the whole layout (`GroundItem.onDrop`): when the layout's
+##     top is a row (left, right) or a column (top, bottom), a new stack goes
+##     first or last and takes half of the neighbour's size; else the top is
+##     put into a new row or column beside the new stack, 50% each.
+##
 ## Pure functions of the tree, so the C and JS backends test them headless.
 
-import ct_docking_layout/layout_model
+import ct_docking_layout/[layout_model, golden_layout_hit]
 import ./dock_dom_frame
 
 proc parentPath(root, target: LayoutNode; path: var seq[LayoutNode]): bool =
@@ -54,7 +69,7 @@ proc activateLeaf*(root, leaf: LayoutNode): bool =
   s.activeIndex = i
   true
 
-proc resolvePercents(container: LayoutNode) =
+proc resolvePercents*(container: LayoutNode) =
   ## The children's weights as GoldenLayout holds them once a layout is
   ## loaded: percentages (`calculateRelativeSizes`).
   var weights: seq[float] = @[]
@@ -109,3 +124,83 @@ proc closeLeaf*(root: var LayoutNode; leaf: LayoutNode): bool =
   if not parentPath(root, leaf, path): return false
   removeChild(root, path, path.high, leaf)
   true
+
+proc replaceNode(root: var LayoutNode; old, by: LayoutNode) =
+  ## `replaceChild`: `by` takes `old`'s place and its size.
+  by.weight = old.weight
+  if root == old:
+    root = by
+    return
+  var path: seq[LayoutNode] = @[]
+  if not parentPath(root, old, path): return
+  let parent = path[^1]
+  parent.children[parent.children.find(old)] = by
+
+proc parentOf(root, node: LayoutNode): LayoutNode =
+  var path: seq[LayoutNode] = @[]
+  if parentPath(root, node, path): path[^1] else: nil
+
+proc dropOnHeader*(root: var LayoutNode; target, leaf: LayoutNode;
+                   index: int) =
+  ## `Stack.onDrop` on the header at `index`: `leaf` joins `target`'s tabs
+  ## there and becomes active. `target` is a stack, or a bare pane (a stack
+  ## of one), which becomes a stack.
+  var s = target
+  if target.kind == lnPane:
+    s = stack([])
+    replaceNode(root, target, s)
+    target.weight = 0.0
+    s.children = @[target]
+  let at = max(0, min(index, s.children.len))
+  s.children.insert(leaf, at)
+  s.activeIndex = at
+
+proc dropOnSegment*(root: var LayoutNode; target, leaf: LayoutNode;
+                    segment: GlSegment) =
+  ## `Stack.onDrop` on `target`'s left, top, right or bottom (a body drop, on
+  ## an empty stack, is a header drop at 0).
+  if segment in {segHeader, segBody, segCentre, segNone}:
+    dropOnHeader(root, target, leaf, (if segment == segBody: 0 else: target.children.len))
+    return
+  let vertical = segment in {segTop, segBottom}
+  let before = segment in {segTop, segLeft}
+  let added = stack([leaf])
+  let parent = parentOf(root, target)
+  if not parent.isNil and ((vertical and parent.kind == lnColumn) or
+                           (not vertical and parent.kind == lnRow)):
+    resolvePercents(parent)
+    let at = parent.children.find(target)
+    parent.children.insert(added, if before: at else: at + 1)
+    target.weight = target.weight * 0.5
+    added.weight = target.weight
+    resolvePercents(parent)
+  else:
+    let rc = if vertical: column([]) else: row([])
+    replaceNode(root, target, rc)
+    target.weight = 50.0
+    added.weight = 50.0
+    rc.children = if before: @[added, target] else: @[target, added]
+
+proc dropOnSide*(root: var LayoutNode; leaf: LayoutNode; side: GlSide) =
+  ## `GroundItem.onDrop` on a side of the whole layout.
+  let added = stack([leaf])
+  if root.isNil:
+    root = added
+    return
+  let rowKind = side in {gsLeft, gsRight}
+  let before = side in {gsLeft, gsTop}
+  let kind = if rowKind: lnRow else: lnColumn
+  if root.kind != kind:
+    let rc = if rowKind: row([]) else: column([])
+    let top = root
+    root = rc
+    top.weight = 50.0
+    added.weight = 50.0
+    rc.children = if before: @[added, top] else: @[top, added]
+  else:
+    resolvePercents(root)
+    let sibling = root.children[if before: 0 else: root.children.high]
+    root.children.insert(added, if before: 0 else: root.children.len)
+    sibling.weight = sibling.weight * 0.5
+    added.weight = sibling.weight
+    resolvePercents(root)
