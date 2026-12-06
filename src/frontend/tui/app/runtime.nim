@@ -40,8 +40,6 @@ import std/[math, monotimes, options, os, strutils, tables]
 
 import codetracer_embed   # PLAT-43: `BaseKeymap`, `selectKeymap`
 from ../../viewmodel/keymap/scope_path import SessionActivityScope  # CTF-M3
-from ../../viewmodel/keymap/scope_path import SessionComposerScope, InboxPanelScope  # CTF-M13
-from ../../viewmodel/views/agent_harbor_session_composer_words import InboxAnswerFieldInput
 import headless_app/auto_hide_hover
 import headless_app/file_tree_menu   # K19: the Files pane's menu
 
@@ -8933,12 +8931,18 @@ proc shownAgentSession(rt: TuiRuntime): string =
     w.shownTab.agentSessionId
   else: ""
 
-proc agentFieldInput(rt: TuiRuntime): string =
-  ## CTF-M13: the input name of the shown Agent Harbor session's focused
-  ## field (its composer's, or its held card's answer field), "" for none.
+proc agentFieldPath(rt: TuiRuntime): tuple[scope, input: string] =
+  ## CTF-M13: the shown Agent Harbor session's focused field (its
+  ## composer's, or its held card's answer field) as the focus path names
+  ## it: its pane scope and its input; ("", "") for none.
   let session = rt.shownAgentSession
-  if session.len == 0 or rt.app.agentHarbor.fieldInput.isNil: ""
-  else: rt.app.agentHarbor.fieldInput(session)
+  if session.len == 0 or rt.app.agentHarbor.fieldPath.isNil: ("", "")
+  else: rt.app.agentHarbor.fieldPath(session)
+
+proc agentFieldInput(rt: TuiRuntime): string =
+  ## CTF-M13: the input name of the shown session's focused field, "" for
+  ## none.
+  rt.agentFieldPath.input
 
 proc scopePath*(rt: TuiRuntime): ScopePath =
   ## **THE TERMINAL'S SCOPE PATH**: window, session tab and focused pane
@@ -8963,11 +8967,10 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
     # CTF-M13: while one of the tab's fields has the focus, it is an input on
     # the path (the composer's, or the held card's answer field on the
     # inbox page's scope), as the command line's field is.
-    let input = rt.agentFieldInput()
-    if input.len > 0:
-      let scope = if input == InboxAnswerFieldInput: InboxPanelScope
-                  else: SessionComposerScope
-      return rt.focus.scopePathOf([element(ekPane, scope), element(ekInput, input)],
+    let field = rt.agentFieldPath()
+    if field.input.len > 0:
+      return rt.focus.scopePathOf([element(ekPane, field.scope),
+                                   element(ekInput, field.input)],
                                   atWindow = true)
     return rt.focus.scopePathOf([element(ekPane, SessionActivityScope)],
                                 atWindow = true)

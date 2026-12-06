@@ -54,7 +54,8 @@ proc install(rt: TuiRuntime; composers: TuiSessionComposers) =
     menu: proc(): ContextMenuModel = ContextMenuModel(kind: cmkAgentHarborSessions),
     view: proc(id: string): AgentSessionView =
       AgentSessionView(shown: true, title: "a session"),
-    fieldInput: proc(id: string): string = composers.focusedInput(id),
+    fieldPath: proc(id: string): tuple[scope, input: string] =
+      composers.focusedPath(id),
     fieldText: proc(id, text: string): bool = composers.typeInto(id, text),
     fieldOperation: proc(id, operation: string): bool =
       composers.runFieldOperation(id, operation))

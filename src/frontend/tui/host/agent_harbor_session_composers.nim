@@ -23,6 +23,7 @@ import std/tables
 import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 import ../../viewmodel/input/text_entry
+from ../../viewmodel/keymap/scope_path import SessionComposerScope, InboxPanelScope
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity, ah_tui_session_composer]
 
 export text_entry
@@ -107,6 +108,16 @@ proc focusedInput*(s: TuiSessionComposers; sessionId: string): string =
   of ffNone: ""
   of ffComposer: SessionComposerFieldInput
   of ffAnswer: InboxAnswerFieldInput
+
+proc focusedPath*(s: TuiSessionComposers; sessionId: string
+                 ): tuple[scope, input: string] =
+  ## The focused field's place on the focus path: the composer's input on
+  ## the `sessionComposer` scope, the held card's answer field on the inbox
+  ## page's scope; ("", "") for none.
+  case s.focusOf(sessionId)
+  of ffNone: ("", "")
+  of ffComposer: (SessionComposerScope, SessionComposerFieldInput)
+  of ffAnswer: (InboxPanelScope, InboxAnswerFieldInput)
 
 proc composerEntry(s: TuiSessionComposers; sessionId: string): TextEntry =
   ## The composer field's text and caret, following its viewmodel.

@@ -47,10 +47,12 @@ type
       ## bar's group is the only one), as the host draws it.
     inboxPress*: proc(row, col: int): InboxPress {.closure.}
       ## A press at (`row`, `col`) of the last drawing.
-    fieldInput*: proc(id: string): string {.closure.}
-      ## CTF-M13: the input name of session `id`'s field that has the focus
-      ## (its composer's, or its held card's answer field), "" when its
-      ## activity has it.
+    fieldPath*: proc(id: string): tuple[scope, input: string] {.closure.}
+      ## CTF-M13: where session `id`'s focused field sits on the focus path:
+      ## the pane scope that holds it and its input name (the composer's,
+      ## or its held card's answer field on the inbox page's scope). Both
+      ## are "" when its activity has the focus. The host names them, so
+      ## this layer reaches no viewmodel internal past the facade.
     fieldText*: proc(id, text: string): bool {.closure.}
       ## Types `text` (a character, or a paste's first line) into session
       ## `id`'s focused field; false when none has the focus.
