@@ -52,7 +52,13 @@ zoom and the layout gestures, saving the arrangement.
 
 The native renderer must not be slower than GoldenLayout. The comparison runs
 the same scripted scenarios on both renderers in interleaved pairs on one
-machine and judges paired ratios, not absolute times:
+machine and judges paired ratios. What it judges is the work done, not the
+time it took on the clock: the main thread's CPU time in script, layout,
+style and paint (the trace's thread clock), how many layouts, style
+recalculations and paints ran, the long-task count, the heap and the DOM size.
+Wall-clock times, event latencies and frame times are reported beside them but
+not judged: on a busy machine two runs of the same renderer differ by 15-50%
+in wall time.
 
 | Piece | Where |
 |---|---|

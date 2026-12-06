@@ -42,10 +42,15 @@
  *   M2  restore: View > Reset Layout restores the shared default in place
  *   C1  100 layout commands applied and undone
  *
- * Metrics per scenario: event-timing durations (p50/p95/max), frame times from
- * requestAnimationFrame (p50/p95/max, dropped frames > 1.5x the median
- * interval), long tasks (count, total ms), script/layout/style/paint ms from a
- * CDP trace, wall ms; per run: JS heap after GC and DOM node count.
+ * Metrics per scenario. Gated (the user's N-D2 decision: measures a loaded
+ * host disturbs little): the main thread's CPU time in script, layout, style
+ * and paint from a CDP trace's thread clock (`tdur`); how many layouts and
+ * style recalculations Blink ran (`Performance.getMetrics` LayoutCount,
+ * RecalcStyleCount) and how many paints the trace saw; the long-task count.
+ * Reported only: wall ms, event-timing durations (p50/p95/max), frame times
+ * from requestAnimationFrame (p50/p95/max, dropped frames), long-task ms, and
+ * the wall time of script, layout, style and paint. Per run: JS heap after GC
+ * and DOM node count (gated).
  *
  * No mocks: the real `ct`, the real Electron renderer, a real recording. The
  * bench panes are the one stand-in, and they are not a mock: they replace no
@@ -124,7 +129,9 @@ async function stopProbe(page: Page) {
 }
 
 /** Sum of trace event durations by category of work, in ms. */
-async function traced<T>(cdp: CDPSession, body: () => Promise<T>): Promise<{ value: T; work: Record<string, number> }> {
+async function traced<T>(cdp: CDPSession, body: () => Promise<T>): Promise<{
+  value: T; work: Record<string, number>; cpu: Record<string, number>; count: Record<string, number>;
+}> {
   const chunks: any[] = [];
   const onData = (e: any) => chunks.push(...e.value);
   cdp.on("Tracing.dataCollected", onData);
@@ -137,35 +144,64 @@ async function traced<T>(cdp: CDPSession, body: () => Promise<T>): Promise<{ val
   await cdp.send("Tracing.end");
   await done;
   cdp.off("Tracing.dataCollected", onData);
+  // Wall time of each kind of work (`dur`), and its CPU time on its thread
+  // (`tdur`, the thread clock, which another process taking the core does
+  // not advance), and how many times each ran.
   const work = { script: 0, layout: 0, style: 0, paint: 0 };
+  const cpu = { script: 0, layout: 0, style: 0, paint: 0 };
+  const count = { layout: 0, style: 0, paint: 0 };
   for (const ev of chunks) {
     if (ev.ph !== "X" || typeof ev.dur !== "number") continue;
     const ms = ev.dur / 1000;
+    const cpuMs = typeof ev.tdur === "number" ? ev.tdur / 1000 : 0;
     switch (ev.name) {
       case "FunctionCall": case "EvaluateScript": case "TimerFire": case "EventDispatch":
-      case "FireAnimationFrame": case "v8.compile": work.script += ms; break;
-      case "Layout": work.layout += ms; break;
-      case "UpdateLayoutTree": case "RecalculateStyles": work.style += ms; break;
-      case "Paint": case "PaintImage": case "RasterTask": case "CompositeLayers": work.paint += ms; break;
+      case "FireAnimationFrame": case "v8.compile":
+        work.script += ms; cpu.script += cpuMs; break;
+      case "Layout": work.layout += ms; cpu.layout += cpuMs; count.layout++; break;
+      case "UpdateLayoutTree": case "RecalculateStyles":
+        work.style += ms; cpu.style += cpuMs; count.style++; break;
+      case "Paint": count.paint++; work.paint += ms; cpu.paint += cpuMs; break;
+      case "PaintImage": case "RasterTask": case "CompositeLayers":
+        work.paint += ms; cpu.paint += cpuMs; break;
     }
   }
-  return { value, work };
+  return { value, work, cpu, count };
+}
+
+/** Blink's own counters (`Performance.getMetrics`), by name. */
+async function counters(cdp: CDPSession): Promise<Record<string, number>> {
+  const m = await cdp.send("Performance.getMetrics");
+  return Object.fromEntries(m.metrics.map((x) => [x.name, x.value]));
 }
 
 async function measure(page: Page, cdp: CDPSession, body: () => Promise<void>): Promise<ScenarioResult> {
   await startProbe(page);
+  const before = await counters(cdp);
   const t0 = Date.now();
-  const { work } = await traced(cdp, body);
+  const { work, cpu, count } = await traced(cdp, body);
   const wall = Date.now() - t0;
+  const after = await counters(cdp);
   const p = await stopProbe(page);
   const frames = stats(p.frames);
   const dropped = p.frames.filter((f) => f > 1.5 * (frames.p50 || 16.7)).length;
+  const delta = (k: string) => (after[k] ?? 0) - (before[k] ?? 0);
   return {
+    // The gated measures (codetracer-pm PLAT-104 N-D2 (b)): CPU time and
+    // counts, which a loaded host disturbs far less than wall time.
+    scriptCpuMs: cpu.script,
+    layoutCpuMs: cpu.layout,
+    styleCpuMs: cpu.style,
+    paintCpuMs: cpu.paint,
+    layoutCount: delta("LayoutCount"),
+    styleCount: delta("RecalcStyleCount"),
+    paintCount: count.paint,
+    longTaskCount: p.longTasks.length,
+    // Reported only: wall-clock measures, which the host's load moves.
     wallMs: wall,
     interaction: stats(p.events),
     frame: frames,
     droppedFrames: dropped,
-    longTaskCount: p.longTasks.length,
     longTaskMs: p.longTasks.reduce((a, b) => a + b, 0),
     scriptMs: work.script,
     layoutMs: work.layout,
@@ -274,7 +310,13 @@ test.describe("layout renderer performance", () => {
       }
       return { ms: -1, panes: last };
     });
-    scenarios.M1 = { wallMs: mount.ms, panes: mount.panes };
+    // Gated for M1: Blink's layout and style counts from the page's start to
+    // the mount (CPU-side counters, as the user's N-D2 decision asks).
+    const atMount = await counters(cdp);
+    scenarios.M1 = {
+      wallMs: mount.ms, panes: mount.panes,
+      layoutCount: atMount.LayoutCount ?? 0, styleCount: atMount.RecalcStyleCount ?? 0,
+    };
 
     await installProbes(page);
 

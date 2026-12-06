@@ -32,13 +32,20 @@ import statistics
 import sys
 from pathlib import Path
 
-# The metrics the gate holds; the others are reported only.
+# The metrics the gate holds; the others are reported only. CPU time on the
+# main thread and counts of work (the user's N-D2 decision, codetracer-pm
+# PLAT-104): wall-clock times on a loaded host vary by 15-50% between two runs
+# of the same renderer, these far less.
 GATED = {
-    "wallMs", "interaction.p50", "interaction.p95", "frame.p50", "frame.p95",
-    "longTaskMs", "scriptMs", "layoutMs", "styleMs", "paintMs",
+    "scriptCpuMs", "layoutCpuMs", "styleCpuMs", "paintCpuMs",
+    "layoutCount", "styleCount", "paintCount", "longTaskCount",
     "run.heapUsedBytes", "run.domNodes",
 }
-REPORTED = GATED | {"interaction.max", "frame.max", "droppedFrames", "longTaskCount"}
+REPORTED = GATED | {
+    "wallMs", "interaction.p50", "interaction.p95", "interaction.max",
+    "frame.p50", "frame.p95", "frame.max", "droppedFrames", "longTaskMs",
+    "scriptMs", "layoutMs", "styleMs", "paintMs",
+}
 RESAMPLES = 10_000
 SEED = 20261202
 
