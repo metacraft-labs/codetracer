@@ -35,6 +35,19 @@
 ##    itself (`popupFromActive`). So no tab and no chip ever ends past its
 ##    line. The width the active tab is drawn at is the fit's answer
 ##    (`activeWidth`), so every front-end draws it at the same width.
+## 7. **The omnibox keeps the line at the narrowest widths** (ACI-AREQ9).
+##    Where the line's room is below the narrowest a cut tab may be drawn
+##    (`activeFloor`), no tab is drawn on it: the tabs go to extra rows, under `rows` as rule 4 says and
+##    otherwise onto one row, ending in the chip, even where rows are not
+##    otherwise allowed. A session's tab is never left undrawn.
+## 8. **Right-aligned, docked to the window buttons** (ACI-AREQ10). The
+##    line is the room from the omnibox's end to the window buttons. Its slots end at the line's right edge and grow
+##    leftwards, never into the reserved `margin` at its start, before the
+##    omnibox; the `+` (`addWidth`) and the group are taken before any tab,
+##    like the group in rule 2, so neither moves when a tab comes or goes.
+##    Each slot's place is the fit's answer (`inlineX`, `inlineW`, and
+##    `rowStarts` for the rows, right-aligned the same way), so every
+##    front-end draws the strip at the same place.
 ##
 ## Pure and signal-free, like `tab_layout`; widths are in the caller's unit
 ## (pixels on the web and in GPUI, cells in a terminal).
@@ -77,6 +90,8 @@ type
   SessionsBarSlotKind* = enum
     sskTab = "tab"
     sskChip = "chip"
+    sskAdd = "add"
+      ## The strip's `+` (a new tab).
     sskGroup = "group"
 
   SessionsBarSlot* = object
@@ -112,7 +127,13 @@ type
     activeFloor*: int
       ## The narrowest the active tab may be cut to while the chip stays
       ## beside it (rule 6); 0 for the narrowest of the other tabs' line
-      ## widths, the minimum every other tab is cut to.
+      ## widths, the minimum every other tab is cut to. Below it the line
+      ## draws no tab at all (rule 7).
+    addWidth*: int
+      ## The `+`'s width on the line; 0 when the strip has none.
+    margin*: int
+      ## The room kept free at the line's start, before the omnibox
+      ## (rule 8); 0 where nothing precedes the line.
 
   SessionsBarFit* = object
     mode*: SessionsBarFitMode
@@ -131,7 +152,22 @@ type
       ## The inbox group is on the bar's line (always, when there is one).
     inlineOrder*: seq[SessionsBarSlot]
       ## What the bar's line holds, in drawing order: tabs, then the chip,
-      ## then the group.
+      ## then the `+`, then the group.
+    inlineX*: seq[int]
+      ## Where each slot of `inlineOrder` starts on the line (rule 8): the
+      ## last ends at the line's right edge, each one `gap` after the one
+      ## before. Negative only where the `+` and the group alone are wider
+      ## than the line.
+    inlineW*: seq[int]
+      ## Each slot's width, as `inlineX` counted it (the active tab at
+      ## `activeWidth`).
+    lineStart*: int
+      ## Where the line's first slot starts; the line's width when it holds
+      ## nothing.
+    rowStarts*: seq[int]
+      ## Where each extra row's first tab starts on its row: each row is
+      ## right-aligned, its tabs (and, on the chip's row, the chip) ending
+      ## at the row's right edge.
     activeWidth*: int
       ## The width the active tab is drawn at: its own (`tabMins` on the
       ## line, `tabWraps` on a row), or less where it gives way to its line
@@ -139,6 +175,8 @@ type
     activeRegime*: SessionsBarActiveRegime
     popupFromActive*: bool
       ## The chip gave way: the tabs in `popup` open from the active tab.
+    addInline*: bool
+      ## The `+` is on the bar's line (always, when the strip has one).
 
 proc rowCapOf*(terminal: bool): int =
   ## The most extra rows the bar wraps onto in a window or a terminal.
@@ -209,17 +247,19 @@ proc slotsOf(fit: SessionsBarFit): seq[SessionsBarSlot] =
     result.add SessionsBarSlot(kind: sskTab, index: i)
   if fit.chip and fit.chipRow < 0:
     result.add SessionsBarSlot(kind: sskChip, index: -1)
+  if fit.addInline:
+    result.add SessionsBarSlot(kind: sskAdd, index: -1)
   if fit.groupInline:
     result.add SessionsBarSlot(kind: sskGroup, index: -1)
 
-proc fitRows(input: SessionsBarFitInput; n, active: int;
+proc fitRows(input: SessionsBarFitInput; n, active, rowCap: int;
              fit: var SessionsBarFit) =
   ## Rule 4: every tab on extra rows, at most `rowCap` of them, the last
   ## ending in the chip when the rest go behind it.
   var wraps = newSeq[int](n)
   for i in 0 ..< n: wraps[i] = widthAt(input.tabWraps, i)
   let packed = packTabRows(wraps, input.rowWidth, input.gap)
-  let cap = max(1, input.rowCap)
+  let cap = max(1, rowCap)
   fit.mode = sfRows
   if packed.len <= cap:
     fit.rows = packed
@@ -297,15 +337,63 @@ proc fitPopup(input: SessionsBarFitInput; n, active, room: int;
   if input.activeIndex == active and visible == @[active]:
     giveWay(input, n, active, room, mins[active], fit)
 
+proc slotWidth(input: SessionsBarFitInput; active: int; fit: SessionsBarFit;
+               slot: SessionsBarSlot; onRow: bool): int =
+  ## The width a slot is drawn at: a tab at its line (or row) width, the
+  ## active one at `activeWidth`; the chip, the `+` and the group at theirs.
+  case slot.kind
+  of sskTab:
+    if slot.index == active: fit.activeWidth
+    elif onRow: widthAt(input.tabWraps, slot.index)
+    else: widthAt(input.tabMins, slot.index)
+  of sskChip: max(0, input.chipWidth)
+  of sskAdd: max(0, input.addWidth)
+  of sskGroup: max(0, input.groupWidth)
+
+proc placeLine(input: SessionsBarFitInput; active: int;
+               fit: var SessionsBarFit) =
+  ## Rule 8 on the line: its slots right-aligned, the last ending at the
+  ## line's right edge, `gap` apart.
+  var widths: seq[int]
+  var total = 0
+  for k, slot in fit.inlineOrder:
+    let w = slotWidth(input, active, fit, slot, onRow = false)
+    widths.add w
+    total += w + (if k > 0: input.gap else: 0)
+  var x = input.area - total
+  fit.lineStart = if widths.len > 0: x else: input.area
+  for k, w in widths:
+    if k > 0: x += input.gap
+    fit.inlineX.add x
+    fit.inlineW.add w
+    x += w
+
+proc placeRows(input: SessionsBarFitInput; active: int;
+               fit: var SessionsBarFit) =
+  ## Rule 8 on the rows: each row right-aligned, its tabs (and on the
+  ## chip's row the chip after them) ending at the row's right edge.
+  for r, row in fit.rows:
+    var used = 0
+    for k, i in row:
+      if k > 0: used += input.gap
+      used += slotWidth(input, active, fit,
+                        SessionsBarSlot(kind: sskTab, index: i), onRow = true)
+    if fit.chip and fit.chipRow == r:
+      used += input.gap + max(0, input.chipWidth)
+    fit.rowStarts.add input.rowWidth - used
+
 proc fitSessionsBar*(input: SessionsBarFitInput): SessionsBarFit =
-  ## Where each tab is drawn (the module's rules 2 to 5; rule 1 is the
+  ## Where each tab is drawn (the module's rules 2 to 8; rule 1 is the
   ## caller's `area`, from `statusBarBarArea` at the bottom).
   let n = max(input.tabMins.len, input.tabWraps.len)
   let active = if input.activeIndex in 0 ..< n: input.activeIndex else: -1
   result.chipRow = -1
   result.groupInline = input.groupWidth > 0
-  let room = input.area -
-             (if input.groupWidth > 0: input.groupWidth + input.gap else: 0)
+  result.addInline = input.addWidth > 0
+  # Rules 2 and 8: the group, the `+` and the margin are taken first.
+  let room = input.area - max(0, input.margin) -
+             (if input.groupWidth > 0: input.groupWidth + input.gap else: 0) -
+             (if input.addWidth > 0: input.addWidth + input.gap else: 0)
   var all: seq[int]
   for i in 0 ..< n: all.add i
   var mins = newSeq[int](n)
@@ -314,7 +402,10 @@ proc fitSessionsBar*(input: SessionsBarFitInput): SessionsBarFit =
     result.mode = sfInline
     result.inline = all
   elif input.overflow == sboRows and input.rowsAllowed:
-    fitRows(input, n, active, result)
+    fitRows(input, n, active, input.rowCap, result)
+  elif room < activeFloorOf(input, n, max(0, active)):
+    # Rule 7: no room on the line even for a cut tab; one row holds them.
+    fitRows(input, n, active, 1, result)
   else:
     fitPopup(input, n, max(0, active), room, result)
   # The active tab's width: its own on the line or a row, unless rule 6
@@ -323,3 +414,5 @@ proc fitSessionsBar*(input: SessionsBarFitInput): SessionsBarFit =
     result.activeWidth = if result.mode == sfRows: widthAt(input.tabWraps, active)
                          else: widthAt(input.tabMins, active)
   result.inlineOrder = slotsOf(result)
+  placeLine(input, active, result)
+  placeRows(input, active, result)

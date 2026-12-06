@@ -304,7 +304,9 @@ suite "the active tab gives way to its line":
     check fit.fitsItsLine(204)
 
   test "below the floor the chip gives way: the active tab alone, cut to the room":
-    for area in [203, 120, 56]:
+    # Down to the floor itself (160): below it the line has no room even for
+    # a cut tab, and the tabs go to a row (ACI-AREQ9, the next case).
+    for area in [203, 180, 160]:
       let fit = fitSessionsBar(activeInput(area))
       checkpoint $area
       check fit.inline == @[38]
@@ -324,11 +326,20 @@ suite "the active tab gives way to its line":
     check fitSessionsBar(activeInput(55, floor = 12)).activeRegime == sarAlone
     check fitSessionsBar(activeInput(55, floor = 12)).activeWidth == 55
 
-  test "no room at all: the active tab is cut to nothing, never past the line":
-    let fit = fitSessionsBar(activeInput(0))
-    check fit.activeRegime == sarAlone
-    check fit.activeWidth == 0
-    check not fit.chip
+  test "below the floor the tabs go to a row, the active tab on it (ACI-AREQ9)":
+    # The omnibox keeps the line; a session's tab is never left undrawn. One
+    # row, even under popup, ending in the chip for the tabs it cannot hold.
+    for area in [159, 56, 0]:
+      let fit = fitSessionsBar(activeInput(area))
+      checkpoint $area
+      check fit.mode == sfRows
+      check fit.rows.len == 1
+      check 38 in fit.rows[0]
+      check fit.inline.len == 0
+      check fit.chip and fit.chipRow == 0
+      check fit.activeRegime == sarDrawn
+      check fit.activeWidth == Active
+      check fit.everyTab == toSeq(0 ..< 40)
 
   test "on rows, the last row gives way the same way":
     # A row 120 wide holds no 200 tab: the packing puts one tab a row, so
@@ -355,3 +366,118 @@ suite "the active tab gives way to its line":
     let rows = fitSessionsBar(windowInput(40, 1000, active = 3))
     check rows.mode == sfRows
     check rows.activeRegime == sarDrawn and rows.activeWidth == TabWrap
+
+suite "the strip is right-aligned and keeps its margin before the omnibox":
+  # The fit's rules 7 and 8 (ACI-AREQ9 and ACI-AREQ10). The bar's line is
+  # the room from the omnibox's end to the window buttons; the strip ends at the window buttons and grows
+  # leftwards, never into the reserved margin before the omnibox. The `+`
+  # (24) stays on the line like the group, after the tabs and the chip; the
+  # margin is 16. So the line keeps 120 + 4 for the group, 24 + 4 for the
+  # `+` and 16 for the margin, 168 in all, before any tab is fitted.
+  const
+    Add = 24
+    Margin = 16
+  const AddSlot = SessionsBarSlot(kind: sskAdd, index: -1)
+
+  proc placedInput(tabs, area: int; overflow = sboRows;
+                   active = 0): SessionsBarFitInput =
+    result = windowInput(tabs, area, overflow, active)
+    result.addWidth = Add
+    result.margin = Margin
+
+  proc ends(fit: SessionsBarFit; k: int): int =
+    ## Where the `k`th slot on the line ends.
+    fit.inlineX[k] + fit.inlineW[k]
+
+  test "right-aligned with room: the strip ends at the window buttons":
+    # 4 tabs take 652 of 832. From the right: the group 880..1000, the `+`
+    # 852..876, then the tabs 160 apart by 4: 688, 524, 360, 196.
+    let fit = fitSessionsBar(placedInput(4, 1000))
+    check fit.mode == sfInline
+    check fit.inlineOrder == @[tabSlot(0), tabSlot(1), tabSlot(2), tabSlot(3),
+                               AddSlot, GroupSlot]
+    check fit.inlineX == @[196, 360, 524, 688, 852, 880]
+    check fit.inlineW == @[160, 160, 160, 160, 24, 120]
+    check fit.ends(fit.inlineOrder.len - 1) == 1000
+    check fit.lineStart == 196
+    check fit.lineStart > Margin
+    for k in 1 ..< fit.inlineOrder.len:
+      check fit.inlineX[k] == fit.ends(k - 1) + Gap
+
+  test "grown to the margin: the strip reaches it and goes no further":
+    # 5 tabs take 816: they fit 984 (816 + 168) exactly, starting at the
+    # margin; one pixel less and they leave the line.
+    let edge = fitSessionsBar(placedInput(5, 984))
+    check edge.mode == sfInline
+    check edge.inline == @[0, 1, 2, 3, 4]
+    check edge.lineStart == Margin
+    let over = fitSessionsBar(placedInput(5, 983))
+    check over.mode == sfRows
+    check over.inlineOrder == @[AddSlot, GroupSlot]
+    # The `+` and the group stay docked at the right: 983 - 120 = 863 and
+    # 863 - 4 - 24 = 835.
+    check over.inlineX == @[835, 863]
+    check over.lineStart == 835
+
+  test "spilled onto a row: the row is right-aligned too":
+    # The 5 tabs at 200 take 1016 of the 1440 row, so it starts at 424.
+    let fit = fitSessionsBar(placedInput(5, 983))
+    check fit.rows == @[@[0, 1, 2, 3, 4]]
+    check fit.rowStarts == @[424]
+    # Past the cap the last row ends in the chip: 40 tabs, rows of 7, 7 and
+    # 6 with the chip (1220 + 44 = 1264), so 176.
+    let capped = fitSessionsBar(placedInput(40, 1000))
+    check capped.rows.len == 3
+    check capped.rowStarts == @[1440 - 1424, 1440 - 1424, 1440 - 1264]
+
+  test "popup: the chip and the `+` before the group, all right-aligned":
+    # 832 for tabs less the chip's 44 leaves 788: 4 tabs (652). From the
+    # right: group 880, `+` 852, chip 808, tabs 644, 480, 316, 152.
+    let fit = fitSessionsBar(placedInput(10, 1000, overflow = sboPopup))
+    check fit.inline == @[0, 1, 2, 3]
+    check fit.inlineOrder == @[tabSlot(0), tabSlot(1), tabSlot(2), tabSlot(3),
+                               ChipSlot, AddSlot, GroupSlot]
+    check fit.inlineX == @[152, 316, 480, 644, 808, 852, 880]
+    check fit.lineStart >= Margin
+
+  test "the omnibox keeps the line at the narrowest width; the tabs go to a row":
+    # At 327 the tabs have 159, one less than the narrowest a cut tab is
+    # drawn (160): under popup the tabs go to one extra row (ACI-AREQ9)
+    # instead of a tab cut to nothing on the line. At 328 the active tab
+    # is still drawn on the line, alone.
+    let line = fitSessionsBar(placedInput(4, 328, overflow = sboPopup))
+    check line.mode == sfInline
+    check line.inline == @[0]
+    check line.activeWidth == TabMin
+    let spilled = fitSessionsBar(placedInput(4, 327, overflow = sboPopup))
+    check spilled.mode == sfRows
+    check spilled.rows == @[@[0, 1, 2, 3]]
+    check spilled.inline.len == 0
+    check spilled.inlineOrder == @[AddSlot, GroupSlot]
+    check not spilled.chip
+    check spilled.everyTab == toSeq(0 ..< 4)
+    # Under rows, the tabs were on rows already.
+    check fitSessionsBar(placedInput(4, 327)).rows == @[@[0, 1, 2, 3]]
+
+  test "a short terminal at the narrowest width: one row, the active tab on it":
+    # A 20-line terminal allows no rows, but a line with no room for a cut
+    # tab still spills to one row (ACI-AREQ9: the session's tab is always
+    # drawn somewhere). The row of 180 cells less the chip (175) holds 8
+    # tabs of 20; the active tab (30) takes the last place and 7 gives way.
+    var input = terminalInput(40, 30, screenRows = 20, overflow = sboPopup,
+                              active = 30)
+    input.addWidth = 3
+    input.margin = 1
+    let fit = fitSessionsBar(input)
+    check fit.mode == sfRows
+    check fit.rows.len == 1
+    check fit.rows[0] == @[0, 1, 2, 3, 4, 5, 6, 30]
+    check fit.chip and fit.chipRow == 0
+    check 30 notin fit.popup
+    check fit.everyTab == toSeq(0 ..< 40)
+
+  test "no margin, no `+`: the line is laid out as before, only right-aligned":
+    let fit = fitSessionsBar(windowInput(4, 1000))
+    check fit.inlineOrder == @[tabSlot(0), tabSlot(1), tabSlot(2), tabSlot(3), GroupSlot]
+    check fit.inlineX[^1] == 880
+    check fit.lineStart == 1000 - 652 - 124
