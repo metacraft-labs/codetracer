@@ -281,6 +281,14 @@ type
     ## parity table is docs/shared-editor-parity.md).
     sharedEditor* {.defaultVal: true.}:                   bool
 
+    ## What the desktop draws its docking layout with: `goldenlayout` (the
+    ## default) or `native`, the shared docking core's own DOM renderer
+    ## (`ui/native_dock`). Read once per window, when its layout is set up
+    ## (`ui/layout_renderer_flag`); `CODETRACER_LAYOUT_RENDERER=goldenlayout` /
+    ## `=native` overrides it for one launch. Any other value is GoldenLayout.
+    ## Not `layout.renderer`: `layout` is already the layout's name, a string.
+    layoutRenderer* {.defaultVal: "goldenlayout".}:      string
+
     ## The Agent Harbor server worktree agent sessions start on
     ## (Agentic-Coding-Integration.md §6.8).
     agentHarbor* {.defaultVal: AgentHarborConfigObj().}:  AgentHarborConfigObj

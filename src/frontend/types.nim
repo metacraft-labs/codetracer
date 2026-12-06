@@ -2036,6 +2036,10 @@ type
       ## why it is named for it.
     editModeLayout*: GoldenLayoutResolvedConfig         # NEW - persistent edit layout
     layout*:         GoldenLayout
+    nativeDock*:     RootRef
+      ## The native layout renderer's state (`ui/native_dock.NativeDock`)
+      ## when `layoutRenderer: native` drew this window's layout; nil under
+      ## GoldenLayout. A `RootRef` because `native_dock` imports this module.
     mode*:           LayoutMode
     readOnly*:       bool
     # not the same: we might want DebugMode layout with readonly off soon
@@ -2377,6 +2381,10 @@ type
       ## The `vcs:` entry, or nil in a config file written before it existed.
       ## Read through `vcsFileClickOpensFullFile`.
     sharedEditor*:            bool
+    layoutRenderer*:          cstring
+      ## `layoutRenderer:` (see `common/config.nim`), read only through
+      ## `ui/layout_renderer_flag`; undefined in a config written before it
+      ## existed, which reads as GoldenLayout.
     agentHarbor*:             AgentHarborConfig
       ## `agentHarbor:` (Agentic-Coding-Integration.md §6.8); nil when the
       ## file has none. `index/config` applies `CODETRACER_AGENT_HARBOR_URL`
