@@ -1986,7 +1986,11 @@ clone_repo_refs() { # $@ = files -> `<file>:<line>:<repo>=<ref>` per clone-repo 
 # Last lowered 2026-12-05 (to 6): scenario-lanes.yml's codetracer-js-recorder
 # clone names the commit flake.lock locks, and the flake-pinned set is the
 # private siblings plus codetracer-js-recorder.
-readonly CLONE_REPO_BRANCH_CEILING=6
+# Lowered 2026-12-06 to 0: the last six (codetracer.yml twice,
+# request-panel-sidecar-retirement.yml twice, test-ui-tests.yml and
+# viewmodel-tests-wasm.yml) name the commit flake.lock locks. A clone-repo step
+# of a flake-pinned sibling may no longer name a branch.
+readonly CLONE_REPO_BRANCH_CEILING=0
 clone_repo_branch_refs=()
 clone_repo_flake_checked=0
 while IFS= read -r rec; do

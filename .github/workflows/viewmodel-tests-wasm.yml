@@ -129,7 +129,7 @@ jobs:
           # behind when this was corrected), so the recorder-gated ViewModel
           # suites and the `ct record` dispatch tests below were exercising a
           # stale recorder while reporting green.
-          ref: dev
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
           path: ${{ github.workspace }}/../codetracer-js-recorder
           gh-token: ${{ steps.ci_token.outputs.token }}
           submodules: 'false'

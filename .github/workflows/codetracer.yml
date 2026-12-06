@@ -1095,7 +1095,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-js-recorder
-          ref: dev
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
           path: ${{ github.workspace }}/../codetracer-js-recorder
           submodules: "false"
           gh-token: ${{ steps.late_token.outputs.token }}
@@ -3004,7 +3004,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-js-recorder
-          ref: dev
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
           path: ${{ github.workspace }}/../codetracer-js-recorder
           submodules: "false"
           gh-token: ${{ steps.late_token_2.outputs.token }}
