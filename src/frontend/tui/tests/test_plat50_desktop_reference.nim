@@ -28,6 +28,7 @@
 ## Reads files and pure values; no session. No mocks.
 
 import std/[json, os, sequtils, strutils, unittest]
+import ../../../common/assertion_tally
 
 import headless_app/layout_model
 import headless_app/pane_clicks
@@ -189,7 +190,6 @@ suite "PLAT-50: the clicks did on the desktop what the terminal does":
     # The status bar's copy control: the location, path and line.
     ck k["statusLocationCopied"].getStr.contains("main.py")
 
-suite "PLAT-50 desktop reference: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

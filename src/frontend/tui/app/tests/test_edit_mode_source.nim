@@ -52,6 +52,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 # `product_mode` — `ProductMode`, `sourceOriginFor`, the stale-trace verdict
 # and `slugOfPreservedRow` — comes from the CORE through the sanctioned facade,
@@ -630,7 +631,7 @@ suite "PLAT-16 §6: the toggle out of a REPLAY session reaches something to edit
     # The TREE is still filled: the walk succeeded and only the read did not.
     ck rt.app.fileTree.files == @[FileA]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -37,9 +37,10 @@
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 ##
 ## Every assertion goes through `ck`/`ckEq`, which are TEMPLATES and not procs
-## (§13). The last case asserts the tally against a number written from a run.
+## (§13). A whole-run check after the last test asserts the tally against a number written from a run.
 
 import std/[math, strutils, unicode, unittest]
+import ../assertion_tally
 
 import ../terminal_graphics
 
@@ -54,7 +55,7 @@ template ckEq(a, b: untyped) =
   check a == b
 
 const ExpectedAssertions = 1106
-  ## Written from a run. See the final case.
+  ## Written from a run. See the whole-run check at the end of the file.
 
 # ---------------------------------------------------------------------------
 # Rasters, built the way a framebuffer arrives
@@ -639,11 +640,9 @@ suite "§2: dithering diffuses the quantisation error":
       ckEq dithered.candidatesEvaluated,
            fit.cols * fit.rows * candidatesPerCell(tier)
 
-suite "PLAT-14: the tally":
-
-  test "every assertion in this file ran":
-    # Verification-Harness-Traps §4c. A branch that returned early, a loop that
-    # skipped a member or a `continue` that dropped a case cannot reach this
-    # line with the right count.
-    echo "CHECKS: " & $countedAssertions
-    ckEq countedAssertions, ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  # Verification-Harness-Traps §4c. A branch that returned early, a loop that
+  # skipped a member or a `continue` that dropped a case cannot reach this
+  # line with the right count.
+  echo "CHECKS: " & $countedAssertions
+  ckEq countedAssertions, ExpectedAssertions

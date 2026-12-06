@@ -20,12 +20,13 @@
 ##
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 ##
-## Every assertion goes through `ck`, and the last case asserts the tally
+## Every assertion goes through `ck`, and a whole-run check after the last test asserts the tally
 ## against a number written from a run. A branch that returned early, a loop
 ## that skipped a member, or a `continue` that dropped a case cannot reach the
 ## end of this file with the right count.
 
 import std/[strutils, unittest]
+import assertion_tally
 
 import value_presentation
 import value_presentation/json_adapter
@@ -38,7 +39,7 @@ template ck(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 333
-  ## Written from a run. See the final case.
+  ## Written from a run. See the whole-run check at the end of the file.
   ##
   ## Was 179 before 2026-09-07. PLAT-3 extended `PresentationKind` from five
   ## entries to sixteen (+11, from the loop in the first case) and added the
@@ -698,9 +699,7 @@ suite "Nim AST (NimNode) presentation":
     ck capped.contains("... (+71 more nodes)")
     ck capped.splitLines().len == 11
 
-suite "PLAT-2: the suite measured itself":
-
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

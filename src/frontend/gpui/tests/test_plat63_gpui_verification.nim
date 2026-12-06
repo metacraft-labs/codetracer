@@ -32,6 +32,7 @@
 ## host, the runner, the classifier and decoder are the product's.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../../tui/tests/fixtures/plat63_verno_projects
 import ./gpui_child_env
@@ -230,6 +231,6 @@ suite "PLAT-63: the Verification pane in the GPUI window":
     let plan = windowPlan(run, "key:p:control,type::verification,key:enter", tr)
     ck plan.nodesWith("data-ct-verification-control").len == 1
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

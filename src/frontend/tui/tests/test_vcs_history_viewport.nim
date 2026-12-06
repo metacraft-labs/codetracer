@@ -33,6 +33,7 @@
 ## VCS pane needs none), as `test_plat50_shell.nim` drives them.
 
 import std/[os, osproc, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../app/runtime
 import ../app/tui_app
@@ -258,7 +259,6 @@ suite "the terminal's VCS history reads what its list shows":
     ck not vcs.followViewport(rt)
     ck rt.app.vcs.commits.len == 5
 
-suite "VCS history viewport: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

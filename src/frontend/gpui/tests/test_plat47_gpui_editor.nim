@@ -22,6 +22,7 @@
 ## No mocks: the real surface, leaves, tokenizer and shim plan.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 import isonim_gpui/bindings
@@ -151,6 +152,6 @@ suite "PLAT-47 B1: GPUI's editor rows, classified and painted":
             inc nonString
     ck nonString > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", CHECKS
     check CHECKS == ExpectedAssertions

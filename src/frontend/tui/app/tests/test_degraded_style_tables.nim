@@ -55,6 +55,7 @@
 ## `programResult` goes to 1.
 
 import std/[strutils, tables, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import ../theme/colour_math
 import ../theme/degradation
@@ -801,7 +802,7 @@ suite "CTUI-11 Tier 1: degraded style tables":
     for i in 0 ..< rows.len:
       ck rowText(truecolor[i]) == rowText(rows[i])
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

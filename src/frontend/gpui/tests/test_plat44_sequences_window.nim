@@ -26,6 +26,7 @@
 ## No mocks: the record is a measurement of the shipped binary in a window.
 
 import std/[json, os, sets, unittest]
+import ../../../common/assertion_tally
 
 import ./plat44_translation
 
@@ -85,7 +86,6 @@ suite "PLAT-44: the thirty, typed into a window":
     ck t["rc"].getInt == 0
     ck not reachedExactly(t)
 
-suite "PLAT-44 sequences window — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

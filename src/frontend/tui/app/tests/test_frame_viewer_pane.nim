@@ -54,6 +54,7 @@
 ## which are templates.
 
 import std/[base64, options, strutils, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, runeAtPos, toUTF8
 
 import isonim/core/async_compat
@@ -873,9 +874,7 @@ suite "PLAT-51: the pane's OWN scrubber (CodeTracer-TUI-Graphics.md §4)":
     ckEq alone.scrubberRow, -1
     ckEq frameViewerScreen(rt.app.frameViewer, 60, 20).scrubberRow, 19
 
-suite "PLAT-15: the tally":
-
-  test "every assertion in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    ckEq countedAssertions, ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  ckEq countedAssertions, ExpectedAssertions

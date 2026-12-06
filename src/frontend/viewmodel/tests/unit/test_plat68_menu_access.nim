@@ -24,6 +24,7 @@
 ## No mocks: the shipped bases, the shipped router, the shared menu tree.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../keymap/keymap_router
@@ -227,7 +228,6 @@ suite "PLAT-68 menu access: Alt pressed and released alone":
     t.reset()                               # the window lost the focus
     ck not t.modifiersChanged({})
 
-suite "PLAT-68 menu access: assertion count":
-  test "the declared count was reached":
-    checkpoint("counted: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  checkpoint("counted: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

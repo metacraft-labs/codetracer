@@ -39,6 +39,7 @@
 ## cannot see `testStatusIMPL`. Helpers here return values.
 
 import std/[json, os, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_app/layout_model
@@ -134,6 +135,27 @@ suite "Mode-Transitions §4b: the terminal's store is keyed by the mode":
   let editPath = root / "tui-layout-edit.json"
   var editArrangement: JsonNode = nil
   var debugText = ""
+  # The cases below are one session sequence, each starting from the
+  # documents the case before it left. `ct test` runs each case alone, in its
+  # own process, so a case that did not run right after its predecessor
+  # rebuilds that starting point itself (`seedDocuments`). Nothing there is
+  # counted: in a run of every case it never runs.
+  var lastCase = 0
+
+  proc seedDocuments() =
+    ## The documents the first case leaves: a Debug document written by a
+    ## Debug gesture, an Edit document written by an Edit gesture, both
+    ## saved by the exit.
+    removeFile(debugPath)
+    removeFile(editPath)
+    let rt = replayRuntime()
+    discard restoreLayoutForSession(rt)
+    discard rt.clickTab("Terminal Output")
+    rt.toggle()
+    discard rt.clickTab("VCS")
+    editArrangement = rt.arrangement()
+    discard persistLayoutForSession(rt)
+    debugText = readFile(debugPath)
 
   test "a replay's Edit arrangement goes to the Edit document and comes back next session":
     ck layoutDocumentPath(pmDebug) == debugPath
@@ -178,8 +200,11 @@ suite "Mode-Transitions §4b: the terminal's store is keyed by the mode":
     # …and back: the Debug arrangement the session started with.
     next.toggle()
     ck next.arrangement() == debugArrangement
+    lastCase = 1
 
   test "ct edit restores the Edit document, writes only it, and a reset removes only it":
+    if lastCase != 1:
+      seedDocuments()
     let rt = editRuntime()
     let restored = restoreLayoutForSession(rt)
     ck restored.status == lrsRestored
@@ -200,8 +225,12 @@ suite "Mode-Transitions §4b: the terminal's store is keyed by the mode":
     ck persistLayoutForSession(rt).outcome == lpoRemoved
     ck not fileExists(editPath)
     ck readFile(debugPath) == debugText
+    lastCase = 2
 
   test "ct edit with only a Debug document opens Edit's default and never touches it":
+    if lastCase != 2:
+      seedDocuments()
+      removeFile(editPath)
     ck not fileExists(editPath)
     ck fileExists(debugPath)
     let rt = editRuntime()
@@ -211,8 +240,11 @@ suite "Mode-Transitions §4b: the terminal's store is keyed by the mode":
     ck persistLayoutForSession(rt).outcome == lpoRemoved
     ck readFile(debugPath) == debugText
     ck not fileExists(editPath)
+    lastCase = 3
 
   test "an unreadable Edit document is announced, Edit's default entered, the file left alone":
+    if lastCase != 3:
+      seedDocuments()
     let garbage = "{ not json"
     writeFile(editPath, garbage)
     let rt = replayRuntime()
@@ -230,10 +262,11 @@ suite "Mode-Transitions §4b: the terminal's store is keyed by the mode":
     discard persistLayoutForSession(rt)
     ck readFile(editPath) == garbage
     ck readFile(debugPath) == debugText
+    lastCase = 4
 
   delEnv(LayoutDirEnvVar)
   removeDir(root)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

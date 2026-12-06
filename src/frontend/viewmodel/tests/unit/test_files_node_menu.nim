@@ -39,6 +39,7 @@
 ## both backends (vm-unit and vm-unit-js).
 
 import std/unittest
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation, owner]
 import headless_app/file_tree_menu
@@ -301,7 +302,6 @@ suite "Files node menu: the click inventory":
     ck b.terminal == nsDone and b.gpui == nsDone
     ck cgRightClick in b.gestures
 
-suite "Files node menu: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

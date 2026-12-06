@@ -31,6 +31,7 @@
 ## backends.
 
 import std/[random, strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/table_overflow
 import ../../../../common/value_presentation/value_model
@@ -442,6 +443,6 @@ suite "PLAT-70 Part B: the detail's rows, per base (§5.3)":
     ck tip.lines[2] == "    Ident \"opReset\""
     ck not tip.capped
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

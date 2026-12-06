@@ -18,6 +18,7 @@
 ## document.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_zgui/[bindings, renderer, testing]
 
@@ -171,6 +172,6 @@ suite "the find session's matches on the zgui app's editor":
     finally:
       closeHeadless()
 
-  test "the suite ran every assertion":
+  whenEveryTestRan "the suite ran every assertion":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

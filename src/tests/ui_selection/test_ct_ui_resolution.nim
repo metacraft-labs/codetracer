@@ -48,6 +48,7 @@
 
 import std/[algorithm, os, osproc, sequtils, streams, strtabs, strutils,
             unittest]
+import ../../common/assertion_tally
 
 import ../../frontend/tui/tests/fixtures/fixture_provider
 
@@ -246,6 +247,34 @@ template ckUsageError(res: Run; mustContain: openArray[string]) =
   ck compared == mustContain.len
   ckNoFrame(res)
 
+proc prepareArtefacts() =
+  ## What the two cases of "the artefacts this suite composes" make and
+  ## check -- the scratch tree, its empty config homes, the recorded trace and
+  ## the two component bundles -- made here when those cases did not run in
+  ## this process. `ct test` runs each case alone, in its own process, so a
+  ## later case must not find `scratch` empty and write its configuration
+  ## files into the working directory, or name an empty trace. Asserts
+  ## nothing: those two cases do. In a run of every case it does nothing.
+  if scratch.len == 0:
+    scratch = getTempDir() / ("plat1-ui-resolution-" & $getCurrentProcessId())
+    removeDir(scratch)
+    createDir(scratch)
+    emptyConfigHome = scratch / "xdg"
+    createDir(emptyConfigHome)
+    putEnv("CODETRACER_HOME", scratch / "ct-home")
+  if tracePath.len == 0:
+    let resolved = resolveFixture(FixtureName)
+    if resolved.outcome == foRecorded:
+      tracePath = absolutePath(resolved.tracePath)
+  if componentsRoot.len == 0:
+    componentsRoot = scratch / "components"
+    discard runScript(root / "scripts" / "build-desktop-component.sh",
+                      ["--out-root", componentsRoot, "--core-bin", ctBinary,
+                       "--link"])
+    discard runScript(root / "scripts" / "build-tui-component.sh",
+                      ["--out-root", componentsRoot, "--tui-bin", tuiBinary,
+                       "--link"])
+
 suite "PLAT-1 §2: the launcher is unchanged, and knows nothing about `--ui`":
 
   test "the codetracer-launcher checkout is clean and matches its HEAD":
@@ -374,6 +403,10 @@ suite "PLAT-1: the artefacts this suite composes":
 
 suite "PLAT-1 §3: `ct replay --ui=tui <trace>` reaches the terminal front-end":
 
+  setup:
+    # Stands alone under `ct test`; see `prepareArtefacts`.
+    prepareArtefacts()
+
   test "through the REAL LAUNCHER and an unmodified router, a real frame":
     # THE MILESTONE'S FIRST INTEGRATION TEST, end to end: the launcher routes
     # `replay` to codetracer-desktop by its capability file, execs the real
@@ -471,6 +504,10 @@ suite "PLAT-1 §3: `ct replay --ui=tui <trace>` reaches the terminal front-end":
 
 suite "PLAT-1 §4.2: an unrecognised value is refused, naming the accepted set":
 
+  setup:
+    # Stands alone under `ct test`; see `prepareArtefacts`.
+    prepareArtefacts()
+
   test "`--ui=gpui` is ACCEPTED by the shipped binary — PLAT-20":
     # §4.1: `gpui` is added to the accepted set by the milestone that makes it
     # work, and by no earlier one. PLAT-20 is that milestone (cbb953f75), so
@@ -540,6 +577,10 @@ suite "PLAT-1 §4.2: an unrecognised value is refused, naming the accepted set":
     ck compared == 5
 
 suite "PLAT-1 §5: the resolution order, through the shipped binary":
+
+  setup:
+    # Stands alone under `ct test`; see `prepareArtefacts`.
+    prepareArtefacts()
 
   test "the CONFIGURATION layer selects the front-end, and a frame proves it":
     let dir = scratch / "config-tui"
@@ -611,6 +652,10 @@ suite "PLAT-1 §5: the resolution order, through the shipped binary":
 
 suite "PLAT-1 §8: `--headless` belongs to `--ui=tui` and to nothing else":
 
+  setup:
+    # Stands alone under `ct test`; see `prepareArtefacts`.
+    prepareArtefacts()
+
   test "every non-tui value refuses it, naming both sides":
     var compared = 0
     for value in ["electron", "gui", "webui"]:
@@ -626,6 +671,10 @@ suite "PLAT-1 §8: `--headless` belongs to `--ui=tui` and to nothing else":
     ck compared == 3
 
 suite "PLAT-1 §7.1: `ct tui` is a deprecated alias, and says so ONCE":
+
+  setup:
+    # Stands alone under `ct test`; see `prepareArtefacts`.
+    prepareArtefacts()
 
   test "it still works, and emits exactly one line on stderr":
     let res = runProcessCapturing(launcherBin,
@@ -677,10 +726,17 @@ suite "PLAT-1 §7.1: `ct tui` is a deprecated alias, and says so ONCE":
 suite "cleanup and count":
 
   test "the scratch tree is removed":
+    # Run alone this case finds no tree, and makes and removes one.
+    prepareArtefacts()
     removeDir(scratch)
     ck not dirExists(scratch)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions
+
+# A run of one case (`ct test`) leaves the tree the cleanup case removes;
+# this removes it, and is a no-op after that case.
+if scratch.len > 0:
+  removeDir(scratch)

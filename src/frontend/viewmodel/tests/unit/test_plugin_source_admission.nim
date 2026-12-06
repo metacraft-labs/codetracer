@@ -72,6 +72,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_plugin_source_admission.nim
 
 import std/[os, osproc, streams, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/plugin_model/source_admission
 
@@ -289,6 +290,19 @@ var
   sysioBin: string
   osBin: string
 
+proc probeBinary(probe: string; bin: var string) =
+  ## The probe's binary, built here when the case that builds it (and asserts
+  ## that it builds) did not run in this process. `ct test` runs each case
+  ## alone, so an "under admission" case must not rely on an earlier case
+  ## having left the binary behind. Nothing is counted: in a run of every case
+  ## the binary already exists and this does nothing.
+  if bin.len == 0 or not fileExists(bin):
+    let src = stageProbe(work, probe)
+    bin = work / probe & ".bin"
+    let built = compileProbe(src, bin)
+    doAssert built.code == 0 and fileExists(bin),
+      "building the " & probe & " probe failed:\n" & built.output
+
 suite "PLAT-8: a plugin that declines to use the SDK":
 
   setup:
@@ -435,6 +449,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck not gateRefuses(gate.output, FfiCheck)
 
   test "under admission the file is neither read nor written":
+    probeBinary(SysioProbe, sysioBin)
     ## THE ACCEPTANCE CASE FOR THE THIRD EXPLOIT, asserting the EFFECT in both
     ## directions through one runner and one binary.
     let gate = gateVerdict(work, SysioProbe)
@@ -470,6 +485,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck not gateRefuses(gate.output, FfiCheck)
 
   test "under admission the std/os probe copies nothing":
+    probeBinary(OsProbe, osBin)
     ## THE ALLOW-LIST'S EFFECT CASE. The posix probe's case below cannot
     ## grade the allow-list on its own (the name gate refuses that probe as
     ## well), so this is the case whose sentinel appears when the allow-list,
@@ -528,6 +544,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck not gateRefuses(gate.output, AllowListCheck)
 
   test "under admission the file is not read and the shell is not reached":
+    probeBinary(PosixProbe, posixBin)
     ## THE ACCEPTANCE CASE, and it asserts the EFFECT.
     let gate = gateVerdict(work, PosixProbe)
     let admitted = gate.admits(AllowListCheck)
@@ -554,6 +571,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck slurpIfAny(admittedExec).contains("SHELL-REACHED")
 
   test "under admission the FFI probe does not reach system(3) either":
+    probeBinary(FfiProbe, ffiBin)
     let gate = gateVerdict(work, FfiProbe)
     let admitted = gate.admits(FfiCheck)
     ck not admitted
@@ -659,7 +677,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck gate.code == 0
     ck gate.output.contains("26 check(s), 0 failing")
 
-  test "the assertion count is what this file says it is":
+  whenEveryTestRan "the assertion count is what this file says it is":
     ## Verification-Harness-Traps §4c. `unittest` ships no assertion counter, so
     ## a silent skip — an early `return`, a guard that swallowed a case — would
     ## leave the suite green with fewer assertions than it claims. The number is
@@ -670,4 +688,5 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     # counted as unmeasured and named as such, because a CASE count is
     # not an assertion count (Verification-Harness-Traps 7).
     echo "CHECKS: " & $countedAssertions
+  if work.len > 0:
     removeDir(work)

@@ -84,6 +84,7 @@
 ## registers below and call `check` nowhere.
 
 import std/[options, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -301,6 +302,36 @@ template ckBothSaw(sess: var TuiTestSession; model: TuiRuntime;
     # a fact the `waitForCursorAt` above has already established on the child.
     ck outcome.repaint
 
+proc gestureForProbesOnly() =
+  ## The gesture the first case below makes, WITHOUT its comparisons: the same
+  ## press, motion and release, sent to the child and to its in-process twin
+  ## behind the same barriers, with the terminal probed into the registers above
+  ## while dragging and after the drop. It runs only when that case did not
+  ## run in this process (`ct test` runs each case alone), so the probe case
+  ## can give its verdict by itself. It asserts nothing; in a run of every case
+  ## it never runs.
+  var sess = spawnChild()
+  try:
+    waitForCursorAt(sess, 0, mouseApp.cursorParkColumn(0, Cols),
+                    FrameTimeoutMs)
+    let model = gestureApp.newBoundRuntime(Cols, Rows)
+    let source = model.layoutGeometry().regionOfPane(DraggedPane)
+    template both(token: string; step: int) =
+      sess.send(token)
+      waitForCursorAt(sess, 0, mouseApp.cursorParkColumn(step, Cols),
+                      FrameTimeoutMs)
+      discard model.handleToken(token, 0'i64)
+    both(sgrReport(0, source.row, source.col, true), 1)
+    both(sgrReport(32, source.row + 3, source.col + 3, true), 2)
+    probeDecorationsOnTheTerminal(sess, model, "while dragging")
+    both(sgrReport(0, DropRow, DropCol, false), 3)
+    probeDecorationsOnTheTerminal(sess, model, "after the drop")
+    sess.send($TestAppQuitByte)
+    discard sess.waitExit(initDuration(seconds = 10))
+  finally:
+    sess.terminate()
+    sess.close()
+
 # ---------------------------------------------------------------------------
 
 suite "PLAT-6 Tier 2: a mouse gesture through a real pty":
@@ -397,6 +428,12 @@ suite "PLAT-6 Tier 2: a mouse gesture through a real pty":
     # there. A `paintDecorations` that used one glyph for every kind reddens
     # here and leaves the case above green, which is what `run-plat6-mutations
     # .py`'s M35 demonstrates.
+    #
+    # RUN ALONE (`ct test` runs each case in its own process) the registers are
+    # empty, so this case makes the same gesture itself, without the
+    # comparisons.
+    if framesProbed == 0:
+      gestureForProbesOnly()
     for note in probeNotes:
       checkpoint(note)
     if probeMismatches.len > 0:
@@ -543,7 +580,7 @@ suite "PLAT-6 Tier 2: a mouse gesture through a real pty":
       sess.terminate()
       sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

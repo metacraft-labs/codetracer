@@ -35,6 +35,7 @@
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 
 import std/[strutils, tables, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer as gpui_renderer
 import isonim_gpui/bindings as gpui_bindings
@@ -182,7 +183,6 @@ suite "one set of points, one mark per line, on both front-ends":
 # spelling as a RUNTIME assertion count.
 const ExpectedAssertions = 37
 
-suite "the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

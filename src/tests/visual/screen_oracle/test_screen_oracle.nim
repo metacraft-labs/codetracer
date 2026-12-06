@@ -18,6 +18,7 @@
 ## than against another pixel reading.
 
 import std/[json, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 import gui_assert/image_math
 import gui_assert/ocr
 import ./screen_reading
@@ -852,7 +853,6 @@ suite "PLAT-39 DIFF-8 — the same scenario, two renderers, one reader":
     ck editDistance("gtate", "state") <= TitleMatchTolerance
     ck editDistance("ctate", "state") <= TitleMatchTolerance
 
-suite "PLAT-39 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

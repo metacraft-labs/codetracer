@@ -25,6 +25,7 @@
 ## a window of rows, and records nothing).
 
 import std/[random, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -276,6 +277,6 @@ suite "PLAT-70 Part B: the terminal's table panes, in process":
     ck foot.row == 19
     ck cellTooltipArea(CellTooltip(), 80, 24).width == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

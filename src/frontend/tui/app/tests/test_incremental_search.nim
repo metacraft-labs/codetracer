@@ -39,6 +39,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[algorithm, os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../views/search
 
@@ -384,7 +385,7 @@ suite "CTUI-10: incremental search counts live and cycles both ways":
     discard back.updateQuery(lines, Query)
     ck searchStatusText(back, 40).startsWith("?" & Query)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

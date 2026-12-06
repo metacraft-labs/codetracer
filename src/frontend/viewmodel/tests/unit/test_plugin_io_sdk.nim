@@ -76,6 +76,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_plugin_io_sdk.nim
 
 import std/[asyncdispatch, os, osproc, posix, strutils, tempfiles, times, unittest]
+import ../../../../common/assertion_tally
 
 import codetracer_embed
 import plugin_host/host
@@ -1710,12 +1711,10 @@ suite "PLAT-8: what a user is shown before granting":
     ck "may spawn: cat" in text
     ck "socket:local" in text
 
-suite "PLAT-8: the counted-assertion tally":
-
-  test "the tally":
-    # Verification-Harness-Traps §4c. Written from a run.
-    # 241 before the 2026-09-09 verification repairs; 377 with the F1-F6 arms
-    # and their controls.
-    check countedAssertions == 537
-    if workDir.len > 0:
-      removeDir(workDir)
+whenEveryTestRan "the tally":
+  # Verification-Harness-Traps §4c. Written from a run.
+  # 241 before the 2026-09-09 verification repairs; 377 with the F1-F6 arms
+  # and their controls.
+  check countedAssertions == 537
+if workDir.len > 0:
+  removeDir(workDir)

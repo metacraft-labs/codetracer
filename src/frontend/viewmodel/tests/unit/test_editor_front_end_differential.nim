@@ -78,6 +78,7 @@
 ## nothing and returns a value the case asserts on.
 
 import std/[os, sets, strutils, tables]
+import ../../../../common/assertion_tally
 import unittest
 
 import ../../editing_core
@@ -99,7 +100,7 @@ const ExpectedAssertions = 458
   ## two assertions each.)
   ## (+9 on 2026-10-11, PLAT-68: four more keymap modules scanned, and the
   ## scope rule's `context` and base-dependent text entry asserted.)
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run. §10.1's *"a static one cannot see a case that returned early"* is why
   ## `CHECKS:` is printed as well.
 
@@ -799,7 +800,7 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
         else:
           counted concern in reportedConcerns(s)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

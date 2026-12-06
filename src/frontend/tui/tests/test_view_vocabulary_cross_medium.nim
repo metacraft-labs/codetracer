@@ -85,6 +85,7 @@
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 
 import std/[algorithm, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/testing/mock_dom
 import isonim_tui/testing/harness
@@ -103,7 +104,7 @@ template ck(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 815
-  ## Written from a run. See the final case. (353 until 2026-09-26, before
+  ## Written from a run. See the whole-run check at the end of the file. (353 until 2026-09-26, before
   ## the shared-script, Markdown-outline and Menu-Enter cases existed; eight
   ## more assertions cover a nonzero initial List highlight.)
 
@@ -600,10 +601,8 @@ suite "PLAT-3: the terminal binding is a real terminal binding":
       ck tag.len > 0
       ck webMapping(k).target.contains("<" & tag)
 
-suite "PLAT-3: assertion tally":
-
-  test "every assertion above ran":
-    if countedAssertions != ExpectedAssertions:
-      checkpoint "assertion count is " & $countedAssertions &
-        ", expected " & $ExpectedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion above ran":
+  if countedAssertions != ExpectedAssertions:
+    checkpoint "assertion count is " & $countedAssertions &
+      ", expected " & $ExpectedAssertions
+  check countedAssertions == ExpectedAssertions

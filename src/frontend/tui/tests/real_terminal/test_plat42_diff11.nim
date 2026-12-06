@@ -38,6 +38,7 @@
 ## window frames; nothing constructed by this file is compared with anything.
 
 import std/[algorithm, json, monotimes, os, sets, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -497,6 +498,6 @@ suite "PLAT-42 DIFF-11: the four surfaces on both native media, as painted":
       ck gpui.len > 0
       ck changed == gpui
 
-  test "CHECKS":
+  whenEveryTestRan "CHECKS":
     echo "CHECKS: ", CHECKS
     check CHECKS > 0

@@ -2,6 +2,7 @@
 ## this test executable's probe modes. This keeps the subprocess boundary real
 ## and portable; a mandatory built-engine positive control prevents self-pass.
 import std/[os, osproc, streams, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 when not defined(windows):
   import std/posix
 import ../../../common/replay_server_path
@@ -151,8 +152,7 @@ when defined(linux):
       ck code == 0
       ck resolved.parentDir == real.expandFilename.parentDir
 
-suite "assertion tally":
-  test "every assertion ran":
-    check checks == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check checks == ExpectedAssertions
 
 echo "CHECKS: ", checks

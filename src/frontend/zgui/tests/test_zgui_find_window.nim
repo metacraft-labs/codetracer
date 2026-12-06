@@ -28,6 +28,7 @@
 ## real runtime and its real key delivery.
 
 import std/[json, os, osproc, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../../tui/tests/fixtures/fixture_provider
 
@@ -133,6 +134,6 @@ suite "the in-document find in the real zgui window":
       if k2 >= 1 and k2 <= lines.len:
         ck after["find"].currentLine == lines[k2 - 1]
 
-  test "the suite ran every assertion":
+  whenEveryTestRan "the suite ran every assertion":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

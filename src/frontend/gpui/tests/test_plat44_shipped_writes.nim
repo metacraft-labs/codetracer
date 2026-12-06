@@ -31,6 +31,7 @@
 ## No mocks: the shipped binary, the real shim, a real directory.
 
 import std/[os, osproc, streams, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../../view_vocabulary/editor_surface
@@ -223,7 +224,6 @@ suite "PLAT-44: the shipped binary, headless, through the shim's own dispatch":
     finally:
       removeDir(dir)
 
-suite "PLAT-44 shipped writes — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

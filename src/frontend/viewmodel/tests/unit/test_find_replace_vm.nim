@@ -30,6 +30,7 @@
 ## documents written as data. Nothing is stood in for.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../viewmodels/find_vm
@@ -422,7 +423,6 @@ suite "the replace rows, through the shipped router":
     ck f.focusedInputId == "replace-query"
     discard f.cancel(d)
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

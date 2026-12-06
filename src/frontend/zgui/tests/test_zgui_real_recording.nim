@@ -26,6 +26,7 @@
 ## is the web binding's non-JS backend (see `test_zgui_vocabulary_binding`).
 
 import std/[json, os, osproc, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/testing/mock_dom
@@ -320,7 +321,6 @@ suite "cleanup":
     removeDir(work)
     ck not dirExists(work)
 
-suite "assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

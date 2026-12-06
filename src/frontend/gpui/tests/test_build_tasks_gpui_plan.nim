@@ -29,6 +29,7 @@
 ## No mocks: the real binary, the real `gcc` on a real project.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../../viewmodel/tests/unit/build_fixtures/plat56_c_build
 import ../../viewmodel/tests/unit/build_fixtures/plat56_gcc_quotes
@@ -260,5 +261,5 @@ suite "build tasks in the GPUI window":
     ck plan.paneOf().attr("data-ct-build") == "build succeeded"
     removeDir(folder)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

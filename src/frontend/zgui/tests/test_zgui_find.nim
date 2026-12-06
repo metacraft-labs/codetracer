@@ -23,6 +23,7 @@
 ## `main.buildWindow` does with its timer. The clock is a counter.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_zgui/[bindings, renderer, testing]
 
@@ -236,6 +237,6 @@ suite "the in-document find on the zgui app's editor":
     finally:
       closeHeadless()
 
-  test "the suite ran every assertion":
+  whenEveryTestRan "the suite ran every assertion":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

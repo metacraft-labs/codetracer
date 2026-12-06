@@ -40,6 +40,7 @@
 ## key decoder the binary links. Nothing is substituted.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -441,7 +442,7 @@ suite "Ctrl+Left and Ctrl+Right move by words, as the desktop editor does":
     rt.press("Ctrl+Right")
     ck rt.caret == (2, "line".len)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

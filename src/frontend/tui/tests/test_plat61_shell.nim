@@ -45,6 +45,7 @@
 ## the shipped binary.
 
 import std/[base64, json, os, osproc, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import isonim/testing/mock_dom
 import codetracer_embed
@@ -440,6 +441,6 @@ suite "PLAT-61 the Shell pane on the terminal":
                 "stty size after the resize")
     ck s.shows($rows & " " & $cols)
 
-  test "every assertion ran":
-    s.close()
+  s.close()
+  whenEveryTestRan "every assertion ran":
     check countedAssertions == ExpectedAssertions

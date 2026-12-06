@@ -31,6 +31,7 @@
 ## are widened.
 
 import std/[json, options, os, posix, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[owner]
 import isonim_gpui/renderer
@@ -244,6 +245,6 @@ suite "GPUI: the ct-lens package behind the window's plugins":
     ck "ct-lens.jump" in r.p.control(@["recovery-dialog"]).body
     r.p.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck CHECKS == 40
     echo "CHECKS: ", CHECKS

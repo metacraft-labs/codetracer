@@ -36,6 +36,7 @@
 ## record`, a real pty.
 
 import std/[monotimes, os, sets, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -717,7 +718,6 @@ suite "M74 (#841) on a real terminal: the File menu reaches the welcome flow":
     ck sess.snap().findRow("Welcome to CodeTracer")[0] < 0
     sess.quit()
 
-suite "PLAT-51 part B real terminal: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

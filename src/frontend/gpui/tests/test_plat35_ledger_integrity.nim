@@ -53,6 +53,7 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import std/[json, os, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 const
   LedgerRel = "src/tests/visual/tier4-gpui-readings.json"
@@ -287,7 +288,7 @@ suite "PLAT-35 tier 3 — the tier-4 ledger's own integrity":
     echo "  readings: ", total, " = ", expected, " x ", iterations.len
     ck total == expected * iterations.len
 
-  test "every case ran":
+  whenEveryTestRan "every case ran":
     # **AN EXACT EQUALITY AGAINST A FORMULA, NOT AGAINST A CONSTANT.**
     # `test_gpui_window_frame.nim` carries an `ExpectedAssertions` literal and
     # pays for it: every file added under `src/frontend/gpui/` moves the

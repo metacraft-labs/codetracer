@@ -44,6 +44,7 @@
 ## `check` is a template; the procs return the mismatches they found.
 
 import std/[json, math, options, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
@@ -2046,6 +2047,5 @@ suite "CTF-P1b: the +N chip is the web's":
     ck compared >= 4
     ck problems.len == 0
 
-suite "CTF-P1b: assertion count":
-  test "every assertion ran":
-    check countedAssertions == 114
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == 114

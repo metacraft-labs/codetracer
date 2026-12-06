@@ -31,6 +31,7 @@
 ## real ones. Prerequisites missing → `MISSING-PREREQ SKIP:` naming them.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../../tui/tests/fixtures/plat65_nim_project
 import ./gpui_child_env
@@ -169,11 +170,15 @@ proc ensureProject() =
 
 suite "PLAT-65: Nim's compile-time tracing in the GPUI window":
 
+  # DECIDED HERE, before any case, so that every case skips for the same
+  # missing prerequisite whether it runs after the first case or alone
+  # (`ct test` runs each case in its own process).
+  let missingAtStart = missingPrereq()
+  skipped = missingAtStart.len > 0
+
   test "eval: Ctrl+K T E in build.nims opens a new session tab in the script":
-    let missing = missingPrereq()
-    if missing.len > 0:
-      echo "  MISSING-PREREQ SKIP: ", missing
-      skipped = true
+    if skipped:
+      echo "  MISSING-PREREQ SKIP: ", missingAtStart
       skip()
     else:
       ensureProject()
@@ -267,10 +272,7 @@ suite "PLAT-65 GPUI suite cleanup":
     if project.root.len > 0:
       project.removeProject()
 
-suite "PLAT-65 GPUI suite self-check":
-  test "the assertion count is the one declared":
-    if skipped:
-      skip()
-    else:
-      checkpoint("assertions: " & $countedAssertions)
-      check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the assertion count is the one declared":
+  if not skipped:
+    checkpoint("assertions: " & $countedAssertions)
+    check countedAssertions == ExpectedAssertions

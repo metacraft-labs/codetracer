@@ -31,6 +31,7 @@
 ## clipboard is a string the test passes, as a front-end passes its own.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../viewmodels/find_dispatch
@@ -428,7 +429,6 @@ suite "the bounded scan":
     ck frames > 0
     ck h.f.matches.len == 200
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

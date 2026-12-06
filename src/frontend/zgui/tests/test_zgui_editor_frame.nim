@@ -16,6 +16,7 @@
 ## Everything is the shipped module over zgui's real renderer, headless.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_zgui/[bindings, renderer, testing]
 
@@ -123,5 +124,5 @@ suite "the zgui app's editor, drawn as the shared editor":
     finally:
       closeHeadless()
 
-  test "the suite ran every assertion":
+  whenEveryTestRan "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

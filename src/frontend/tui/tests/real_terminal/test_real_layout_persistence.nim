@@ -84,6 +84,7 @@
 ## nowhere.
 
 import std/[algorithm, json, os, strutils, tempfiles, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -481,7 +482,7 @@ suite "PLAT-6 Tier 2: an arrangement survives a restart, on a real terminal":
     finally:
       rec.dispose()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -23,6 +23,7 @@
 ## and vm-unit-js). No mocks.
 
 import std/[json, options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/calltrace_vm
 import ../../viewmodels/event_log_vm
@@ -480,7 +481,6 @@ suite "PLAT-49 part B review: the status bar's file info":
     ck footerFileInfoText("") == ""
     ck footerFileInfoParts("noext") == @["unknown", "UTF-8"]
 
-suite "assertion count":
-  test "assertion count":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

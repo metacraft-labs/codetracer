@@ -49,6 +49,7 @@
 ##     (`just plat62-capture-electron`).
 
 import std/[base64, json, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation]
 import isonim/testing/mock_dom
@@ -467,5 +468,5 @@ suite "PLAT-62: the Constraints pane's shared model":
       ck asked.len == 1 and vm.selected.val == 2
       dispose()
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check asserted == ExpectedAssertions

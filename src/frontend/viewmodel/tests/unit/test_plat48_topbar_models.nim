@@ -11,6 +11,7 @@
 ## and the slots are real.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import codetracer_embed
 import headless_app/headless_app
@@ -372,7 +373,6 @@ suite "the desktop's marks, rasterised":
       discard parsePath("M0 0 L")
     ck parseHexRgb("#5a9dd4") == rgb(0x5a, 0x9d, 0xd4)
 
-suite "PLAT-48 shared models: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

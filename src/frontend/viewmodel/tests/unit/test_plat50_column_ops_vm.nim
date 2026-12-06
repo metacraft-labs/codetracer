@@ -21,6 +21,7 @@
 ## `test_column_breakpoint_vm.nim` is.
 
 import std/[options, os, osproc, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../headless_session
 import ../../../../common/replay_server_path   # the one search order
@@ -205,7 +206,6 @@ suite "PLAT-50: a column breakpoint, the shared operation":
       ck session.getCurrentLine() == fixture.legacyLine
       session.close()
 
-suite "PLAT-50 column ops: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

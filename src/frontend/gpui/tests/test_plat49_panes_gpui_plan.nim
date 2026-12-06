@@ -26,6 +26,7 @@
 ## tabs' layout is the pure `gpuiTopBarLayout` over `SessionTabView` values.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, options, os, osproc, sets, streams, strtabs, strutils,
             tables, tempfiles, unittest]
@@ -688,7 +689,6 @@ suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
     ck refused.nodesWith("data-ct-welcome").len == 1
     ck refused.nodesWith("data-ct-welcome-message").len == 1
 
-suite "PLAT-49 part B GPUI: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

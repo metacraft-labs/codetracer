@@ -30,6 +30,7 @@
 ## empty, stops being a silent pass.
 
 import std/[json, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation, async_compat]
 
@@ -45,7 +46,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 130
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -401,6 +402,6 @@ suite "build error navigation":
     counted vm.gotoNextError() == enoMoved
     counted vm.selectedIndex.val == 0
 
-  test "build_error_navigation_assertion_count_is_measured":
+  whenEveryTestRan "build_error_navigation_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

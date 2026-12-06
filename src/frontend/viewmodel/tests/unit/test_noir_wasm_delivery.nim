@@ -23,6 +23,7 @@
 ## confident answers that are wrong in one direction each.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/noir_wasm_modules
 import ../../platform/outcome
@@ -41,7 +42,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 114
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -379,7 +380,7 @@ suite "the Noir wasm registry follows the delivery (NS3)":
     counted transpilerAlone.resolve(noirToolchainCommand, @["compile"]).kind ==
       wrNoModuleForCommand
 
-  test "noir_wasm_delivery_assertion_count_is_measured":
+  whenEveryTestRan "noir_wasm_delivery_assertion_count_is_measured":
     # The count is asserted so that deleting or short-circuiting a check above
     # cannot pass silently: it has to move this number in the same commit.
     checkpoint("counted assertions: " & $countedAssertions)

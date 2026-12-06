@@ -43,6 +43,7 @@
 ## binaries; the capture records are measurements of the shipped front-ends.
 
 import std/[json, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_session
@@ -353,7 +354,6 @@ suite "PLAT-41 5 — the reader's constants are the product's own":
     for (id, label) in TransportActions:
       ck ("[\"" & id & "\", \"" & label & "\"]") in spec
 
-suite "PLAT-41 parity — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

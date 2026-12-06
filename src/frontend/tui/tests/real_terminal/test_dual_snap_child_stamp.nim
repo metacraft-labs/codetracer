@@ -66,6 +66,7 @@
 ## injects into its own scope; inside a `proc` that symbol is invisible.
 
 import std/[os, osproc, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import ../../testing/dual_snap
 
@@ -129,6 +130,30 @@ template rebuildsAfterTouching(path: string) =
 let copyRoot = getTempDir() / ("ct-dual-snap-stamp-" & $getCurrentProcessId())
 let copyTui = copyRoot / "src"
 
+# THE CASES BELOW ARE ONE SEQUENCE: each starts from the copy, the child and
+# the stamp the case before it left. `ct test` runs each case alone, in its
+# own process, so a case that did not run right after its predecessor first
+# rebuilds that starting point (`arrangeCopy`, `arrangeEditedChild`). Nothing
+# there is counted: in a run of every case it never runs.
+var lastCase = 0
+
+proc arrangeCopy() =
+  ## What the first case leaves: no child, and `ISONIM_TUI_SRC` naming a fresh
+  ## copy of the workspace's isonim-tui.
+  removeFile(appBinaryPath(Stem))
+  removeFile(appBinaryPath(Stem) & ".stamp")
+  removeDir(copyRoot)
+  copyDir(workspaceTui, copyTui)
+  putEnv("ISONIM_TUI_SRC", copyTui)
+
+proc arrangeEditedChild() =
+  ## What the second case leaves: the copy's encoder edited, and the child
+  ## built from it.
+  arrangeCopy()
+  let module = copyTui / EncoderModule
+  writeFile(module, readFile(module).replace(OriginalLine, EditedLine))
+  compileChildApp(Stem)
+
 suite "dual-snap child stamp covers the isonim-tui checkout":
   test "the suite's preconditions hold":
     # A stale probe from an earlier run would let case 1 pass on a binary this
@@ -155,8 +180,11 @@ suite "dual-snap child stamp covers the isonim-tui checkout":
     removeDir(copyRoot)
     copyDir(workspaceTui, copyTui)
     putEnv("ISONIM_TUI_SRC", copyTui)
+    lastCase = 1
 
   test "an isonim-tui edit rebuilds the child, which runs the edited renderer":
+    if lastCase != 1:
+      arrangeCopy()
     compileChildApp(Stem)
     ck runProbe() == OriginalOutput
     let before = binTime()
@@ -167,14 +195,20 @@ suite "dual-snap child stamp covers the isonim-tui checkout":
     checkpoint("binary " & $before & " -> " & $binTime())
     ck binTime() != before
     ck runProbe() == EditedOutput
+    lastCase = 2
 
   test "an unchanged tree reuses the child instead of relinking it":
+    if lastCase != 2:
+      arrangeEditedChild()
     let before = binTime()
     compileChildApp(Stem)
     ck binTime() == before
     ck runProbe() == EditedOutput
+    lastCase = 3
 
   test "touching a module no hand-written list named rebuilds the child":
+    if lastCase != 3:
+      arrangeEditedChild()
     rebuildsAfterTouching(keyNames)
     rebuildsAfterTouching(nimEverywhere)
     rebuildsAfterTouching(eventsSource)
@@ -183,26 +217,33 @@ suite "dual-snap child stamp covers the isonim-tui checkout":
     let before = binTime()
     compileChildApp(Stem)
     ck binTime() == before
+    lastCase = 4
 
   test "a stamp marked volatile is never trusted":
+    if lastCase != 4:
+      arrangeEditedChild()
     let stamp = appBinaryPath(Stem) & ".stamp"
     writeFile(stamp, readFile(stamp) & "volatile " & keyNames & "\n")
     let before = binTime()
     compileChildApp(Stem)
     ck binTime() != before
     ck "volatile " notin readFile(stamp)
+    lastCase = 5
 
   test "pointing back at the workspace's isonim-tui rebuilds the child":
+    if lastCase != 5:
+      arrangeEditedChild()
     let before = binTime()
     delEnv("ISONIM_TUI_SRC")
     compileChildApp(Stem)
     ck binTime() != before
     ck runProbe() == OriginalOutput
+    lastCase = 6
 
-  test "every assertion in this file ran":
-    # The copy is removed here rather than at the end of the case that last
-    # uses it, so a failing case does not leave it in the temp directory.
-    removeDir(copyRoot)
+  # The copy is removed here rather than at the end of the case that last
+  # uses it, so a failing case does not leave it in the temp directory.
+  removeDir(copyRoot)
+  whenEveryTestRan "every assertion in this file ran":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

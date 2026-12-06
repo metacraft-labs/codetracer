@@ -32,6 +32,7 @@
 ## table.
 
 import std/[unittest, options]
+import ../../common/assertion_tally
 
 import ../types
 import ../ui/shortcut_labels
@@ -143,6 +144,6 @@ suite "debug toolbar tooltips":
     counted toolbarChord(chordOf, "not-a-toolbar-control") == ""
     counted toolbarClientAction("not-a-toolbar-control").isNone
 
-  test "debug_toolbar_tooltips_assertion_count_is_measured":
+  whenEveryTestRan "debug_toolbar_tooltips_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

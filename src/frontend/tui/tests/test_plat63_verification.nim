@@ -42,6 +42,7 @@
 ## the shipped `edit_host.readProjectFile`).
 
 import std/[os, options, strutils, monotimes, tables, times, unittest]
+import ../../../common/assertion_tally
 
 import isonim/testing/mock_dom
 import codetracer_embed
@@ -421,7 +422,6 @@ suite "PLAT-63: the terminal's Verification pane over a real run":
     ck s.rt.app.notification.contains("no Verno action")
     s.src.close()
 
-suite "PLAT-63 terminal verification: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

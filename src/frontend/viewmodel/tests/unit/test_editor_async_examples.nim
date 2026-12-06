@@ -57,6 +57,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_editor_async_examples.nim
 
 import std/[strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/document_version
@@ -70,7 +71,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 163
-  ## Asserted by the last case against the runtime tally.
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`).
 
 const Seed = 0x29e0a11e'u32
 
@@ -421,8 +422,8 @@ suite "PLAT-29 — edit latency under a mid-flight producer":
         counted elapsed >= 0.0
 
 # ===========================================================================
-suite "PLAT-29 — the tally":
+# PLAT-29 — the tally: whole-run checks, after every test
 # ===========================================================================
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

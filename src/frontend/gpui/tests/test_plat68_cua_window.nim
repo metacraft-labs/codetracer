@@ -30,6 +30,7 @@
 ##     the sentinel fell through.
 
 import std/[json, os, sequtils, unittest]
+import ../../../common/assertion_tally
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -82,7 +83,6 @@ suite "PLAT-68: the CUA sequence in a real GPUI window":
     for i in [7, 8, 9, 11]:
       ck keys[i]["outcome"].getStr == "changed"
 
-suite "PLAT-68 window — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

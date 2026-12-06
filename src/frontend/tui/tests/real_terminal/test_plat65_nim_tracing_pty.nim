@@ -32,6 +32,7 @@
 ## `MISSING-PREREQ SKIP:` naming them.
 
 import std/[monotimes, options, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, Rune, `$`
 
 import term_assert
@@ -202,11 +203,15 @@ proc openInEdit(sess: var TuiTestSession; file: string) =
 
 suite "PLAT-65: Nim's compile-time tracing on a real terminal":
 
+  # DECIDED HERE, before any case, so that every case skips for the same
+  # missing prerequisite whether it runs after the first case or alone
+  # (`ct test` runs each case in its own process).
+  let missingAtStart = missingPrereq()
+  skipped = missingAtStart.len > 0
+
   test "eval, static block, constant and macro — each a new session tab":
-    let missing = missingPrereq()
-    if missing.len > 0:
-      echo "  MISSING-PREREQ SKIP: ", missing
-      skipped = true
+    if skipped:
+      echo "  MISSING-PREREQ SKIP: ", missingAtStart
       skip()
     else:
       let p = writeNimProject("pty")
@@ -309,10 +314,7 @@ suite "PLAT-65: Nim's compile-time tracing on a real terminal":
       ck sess.statusLine().contains("CODETRACER_NIMSUGGEST")
       sess.finish()
 
-suite "PLAT-65 pty suite self-check":
-  test "the assertion count is the one declared":
-    if skipped:
-      skip()
-    else:
-      checkpoint("assertions: " & $countedAssertions)
-      check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the assertion count is the one declared":
+  if not skipped:
+    checkpoint("assertions: " & $countedAssertions)
+    check countedAssertions == ExpectedAssertions

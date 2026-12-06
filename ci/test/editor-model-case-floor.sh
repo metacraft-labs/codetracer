@@ -34,8 +34,9 @@
 #
 #   * the exact ASSERTION count lives in the suite as `const ExpectedAssertions`
 #     and is asserted by the suite against its own runtime tally. Every suite
-#     named below declares it, prints `CHECKS:` and has a case comparing the
-#     two.
+#     named below declares it, and after its last test prints `CHECKS:` and
+#     compares the two in a whole-run check (`whenEveryTestRan`), which is not
+#     a case and prints no `[OK]`.
 #   * the CASE FLOOR lives in the milestone, on a line reading `FLOOR: <n>
 #     cases`, and is asserted against the `[OK]` count of the milestone's
 #     suites. That half is what this script is.

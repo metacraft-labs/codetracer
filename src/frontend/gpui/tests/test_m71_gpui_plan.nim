@@ -30,6 +30,7 @@
 ## engine, the recordings and git are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -322,8 +323,7 @@ suite "M71 GPUI: the State pane's bar takes the §3 press and drag":
     ck dragged.rc == 0
     ck dragged.plan.stateTop == bottom
 
-suite "M71 GPUI plan: assertion count":
-  test "every assertion ran":
-    for d in scratchDirs: removeDir(d)
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+for d in scratchDirs: removeDir(d)
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

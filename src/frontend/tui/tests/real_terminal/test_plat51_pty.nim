@@ -25,6 +25,7 @@
 ## scratch directory.
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -480,7 +481,6 @@ suite "M71 (#838) on a real terminal: the State pane's scrollbar":
     checkpoint("thumb after the wheel " & $moved)
     ck moved.len > 0 and moved[0] > thumb[0]
 
-suite "PLAT-51 PTY: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

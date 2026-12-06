@@ -37,6 +37,7 @@
 ## translated on the way.
 
 import std/[monotimes, os, posix, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import nim_pty
 
@@ -215,7 +216,6 @@ suite "focus reports: the request":
     ck leave >= 0
     ck off < leave
 
-suite "focus reporting — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == 42
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == 42

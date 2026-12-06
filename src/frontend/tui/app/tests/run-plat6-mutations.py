@@ -101,7 +101,7 @@ which is trap §4a exactly. M58 and M59 are the two `except` arms of
 `persistLayoutForSession`, previously declared unreachable in three headers and
 reached here on an ordinary `createTempDir()`.
 
-`test_layout_binding.nim`'s last case asserts a RUNTIME ASSERTION COUNT, so an
+`test_layout_binding.nim`'s whole-run check asserts a RUNTIME ASSERTION COUNT, so an
 arm that changes how many `ck`s run reddens that case as well as its own. That
 is expected and is reported as `(+N more)`; what is not tolerated is an arm
 whose named case stays green.
@@ -1598,6 +1598,10 @@ DECLARED_SURVIVORS = [
 
 RESULT_LINE = re.compile(r"^\s*\[(OK|FAILED)\]\s+(.*?)\s*$")
 
+# The named checks that are whole-run tallies rather than cases: they run after
+# every case, only in a run of the whole suite, and report only a failure.
+WHOLE_RUN_CHECKS = {C_COUNT, X_CELLS}
+
 
 @dataclass
 class RunResult:
@@ -1711,7 +1715,13 @@ def main() -> int:
                   f"failed={control.failed}")
             return 1
         named = SUITE_CASES[suite]
-        missing = [c for c in named if c not in control.passed]
+        # A WHOLE-RUN CHECK IS NOT A CASE. The tallies (`C_COUNT`, `X_CELLS`)
+        # are `whenEveryTestRan` checks (src/common/assertion_tally.nim): they
+        # print `[FAILED] <name>` and exit 1 when they fail and print no result
+        # line when they pass, so a control that exited 0 with no `[FAILED]`
+        # line for one is that check passing.
+        missing = [c for c in named if c not in control.passed and
+                   not (c in WHOLE_RUN_CHECKS and control.rc == 0)]
         if missing:
             print(f"CONTROL DID NOT RUN {len(missing)} NAMED CASES in "
                   f"{suite}: {missing}")

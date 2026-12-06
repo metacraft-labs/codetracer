@@ -40,6 +40,7 @@
 ## together, which is why that pin exists.
 
 import std/[strutils, unittest, options, sets, jsffi]
+import ../../common/assertion_tally
 
 import ../config
 import ../types
@@ -414,6 +415,6 @@ suite "shortcut presets":
                        0).kind == erNothing
     counted bindingSetIndex("stepping:vscode") >= 0
 
-  test "shortcut_presets_assertion_count_is_measured":
+  whenEveryTestRan "shortcut_presets_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

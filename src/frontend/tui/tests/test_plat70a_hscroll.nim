@@ -25,6 +25,7 @@
 ## No mocks: the shipped decoder, painters, model and source tree.
 
 import std/[os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -268,6 +269,6 @@ suite "PLAT-70 Part A: the terminal's horizontal scroll, in process":
         ck parseSettingToggleTarget(e.target) == (true, lsOverflowMarkers)
     ck toggle == 1
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

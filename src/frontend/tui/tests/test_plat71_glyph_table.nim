@@ -28,6 +28,7 @@
 ## Templates, not procs, for anything that calls `check`.
 
 import std/[os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 import codetracer_embed
@@ -360,7 +361,7 @@ suite "PLAT-71 Tier 1: the glyph table, drawn":
       checkpoint("osc52: " & osc)
       ck osc.startsWith("copied ") and not osc.contains("inside CodeTracer")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

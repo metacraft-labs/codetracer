@@ -57,6 +57,7 @@
 ## not pretend.
 
 import std/[json, os, osproc, strutils, monotimes, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -578,7 +579,7 @@ suite "PLAT-54: the terminal's Agent Activity pane":
       if r.kind == frContextPath: inc chips
     ck chips == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

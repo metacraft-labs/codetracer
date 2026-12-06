@@ -11,6 +11,7 @@
 ## `replay-server`.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, sets, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -186,6 +187,5 @@ suite "a click on a hop row in the GPUI window":
         onHop = true
     ck onHop
 
-suite "the count":
-  test "assertion count":
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  check CHECKS == ExpectedAssertions

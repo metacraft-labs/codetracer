@@ -55,6 +55,7 @@
 ##      what makes the SCOPE of the gap exact instead of a surprise.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 
@@ -204,6 +205,6 @@ suite "PLAT-35 tier 3 — the declared text face is the face that is drawn":
     ck metricsIn(pane) == 0
     ck applyTextFaces(r, pane) == 0
 
-  test "the case count":
+  whenEveryTestRan "the case count":
     echo "PLAT-35 text-face checks: ", CHECKS
     ck CHECKS > 0

@@ -72,6 +72,7 @@
 ## `programResult` goes to 1.
 
 import std/[monotimes, options, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -335,7 +336,7 @@ suite "CTUI-14 Tier 2: the pty lifecycle, and the wedge that used to end it":
     ck screen.replace("\n", "").contains("not a CodeTracer recording")
     sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

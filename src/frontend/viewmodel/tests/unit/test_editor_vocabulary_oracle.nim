@@ -67,6 +67,7 @@
 ## Two files: the published specification and the implementation's table.
 
 import std/[algorithm, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/operations
 import ../generators/vocabulary_generator
@@ -517,7 +518,7 @@ suite "PLAT-30: three vocabularies, and the resolution order between them":
     ck wrongShape.len == 0
     ck implNamesAll.len == ExpectedOperations
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

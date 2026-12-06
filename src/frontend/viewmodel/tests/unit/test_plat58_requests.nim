@@ -43,6 +43,7 @@
 ## on a real growing container.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, async_compat]
 
@@ -394,5 +395,5 @@ suite "PLAT-58: the tail and the reveal":
       ck not vm.takeReveal()
       dispose()
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check asserted == ExpectedAssertions

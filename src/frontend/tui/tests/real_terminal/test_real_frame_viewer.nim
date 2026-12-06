@@ -52,6 +52,7 @@
 ## `programResult` goes to 1.
 
 import std/[math, options, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -373,9 +374,7 @@ suite "PLAT-15 Tier 2: a degraded pane, on a real terminal":
       inc modes
     ckEq modes, 3
 
-suite "PLAT-15 Tier 2: the tally":
-
-  test "every assertion in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    ckEq countedAssertions, ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  ckEq countedAssertions, ExpectedAssertions

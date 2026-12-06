@@ -28,6 +28,7 @@
 ## stories use. The mock renderer is the one both `vm-unit` lanes drive.
 
 import std/[unittest, tables, strutils]
+import ../../../../common/assertion_tally
 
 import isonim/core/owner
 import isonim/testing/mock_dom
@@ -146,5 +147,5 @@ suite "the session list's head follows vm.mode while collapsed":
     ck panel.countClass(TitleClass) == 0
     ck panel.countClass(CollapseClass) == 1
 
-  test "the file's assertions all ran":
+  whenEveryTestRan "the file's assertions all ran":
     ck countedAssertions == ExpectedAssertions

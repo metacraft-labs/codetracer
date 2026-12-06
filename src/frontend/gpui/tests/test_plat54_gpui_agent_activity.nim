@@ -43,6 +43,7 @@
 ## code.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 
 import ../../tui/tests/fixtures/fixture_provider
@@ -362,7 +363,7 @@ suite "PLAT-54: Agent Activity in the GPUI window":
        received.endsWith("\n- " & evidenceDir & "\n\nsummarize the change")
     ck sent.attachments.len == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions
 

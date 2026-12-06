@@ -36,6 +36,7 @@
 ## file read by the shipped `edit_host.readProjectFile`.
 
 import std/[json, os, strutils, monotimes, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -413,5 +414,5 @@ suite "PLAT-55: the terminal's Problems pane over a real build":
     s.src.close()
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

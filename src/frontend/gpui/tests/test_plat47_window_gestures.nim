@@ -27,6 +27,7 @@
 ## No mocks: the real layout model, projection, geometry and gesture code.
 
 import std/[json, options, strutils, unittest]
+import ../../../common/assertion_tally
 
 import gpui/window_geometry
 import gpui/window_gestures
@@ -467,7 +468,6 @@ suite "a docked pane stays on screen: its strip, its reveal, its way back":
     ck gb.strips.len == 0 and gb.inner == gb.area
     ck gb.tabsNodeOfPane("state") >= 0
 
-suite "assertion tally":
-  test "count":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "count":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

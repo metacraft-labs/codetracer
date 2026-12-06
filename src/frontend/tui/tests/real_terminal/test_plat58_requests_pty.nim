@@ -22,6 +22,7 @@
 ## real pty (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import results
 import term_assert
@@ -213,5 +214,5 @@ suite "PLAT-58 on a real terminal: the Requests pane":
     removeDir(folder)
     removeDir(state)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

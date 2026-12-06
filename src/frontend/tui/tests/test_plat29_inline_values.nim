@@ -47,6 +47,7 @@
 ## them; nothing about the answer or the move is simulated.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/runtime
@@ -356,7 +357,6 @@ suite "PLAT-29: one ct/load-locals per native stop, in the file's language":
         removeFile(tapped)
         removeFile(log)
 
-suite "PLAT-29 inline values — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

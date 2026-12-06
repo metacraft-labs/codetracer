@@ -24,6 +24,7 @@
 ## No mocks: the real binary, real recordings, a real engine, a real shell.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 import ../../tui/tests/fixtures/fixture_provider
@@ -204,6 +205,6 @@ suite "PLAT-61 the Shell pane in the GPUI window":
     ck trace.contains("session shown 1 " & project / "rec-build")
     discard plan
 
-  test "every assertion ran":
-    removeDir(project)
+  removeDir(project)
+  whenEveryTestRan "every assertion ran":
     check CHECKS == ExpectedAssertions

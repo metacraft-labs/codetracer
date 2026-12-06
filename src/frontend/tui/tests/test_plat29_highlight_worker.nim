@@ -35,6 +35,7 @@
 ## NO MOCKS: the shipped worker, the shipped parse, real files, a real thread.
 
 import std/[algorithm, monotimes, os, posix, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_binding
@@ -303,7 +304,6 @@ suite "PLAT-29 Tier 2: the highlighter off the render path, on a real thread":
       if shown[i] == fresh.highlight.spansForLine(i + 1): inc agree
     ck agree == EditRegionLines
 
-suite "PLAT-29 highlight worker — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

@@ -30,6 +30,7 @@
 ## host and runtime.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import backend/stdio_backend   # `DapReadBound`, the product's read clock
@@ -171,7 +172,6 @@ suite "PLAT-42: per-line status on the shipped terminal":
     ck changesSessionState(kaToggleBreakpoint)
     ck movesTheDebugger(kaContinue)
 
-suite "PLAT-42 line status — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

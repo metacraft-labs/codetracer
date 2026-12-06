@@ -29,6 +29,7 @@
 
 import std/[json, os, osproc, sequtils, streams, strtabs, strutils,
             tempfiles, unittest]
+import ../../../common/assertion_tally
 import ./gpui_child_env
 
 import codetracer_embed
@@ -256,6 +257,6 @@ suite "PLAT-70 Part I in the GPUI window: fit or scroll":
     let bar = run.bars($paneEventLog)
     ck bar.len == 1 and bar[0].leftOf > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

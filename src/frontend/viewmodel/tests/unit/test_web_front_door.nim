@@ -44,6 +44,7 @@
 ## Runs in `vm-unit` (C) and `vm-unit-js` (node).
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/web_deployment
 import ../../platform/web_entry
@@ -211,7 +212,6 @@ suite "two origins: the API origin and the session platform":
     # The fork condition is unchanged: dynamic prefixes, or `/` with a cookie.
     ck rendered.contains("if (isSessionPath(url.pathname) || (url.pathname === \"/\" && session)) {")
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

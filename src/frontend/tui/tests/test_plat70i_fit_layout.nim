@@ -24,6 +24,7 @@
 ## a window of rows, and records nothing).
 
 import std/[strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -229,6 +230,6 @@ suite "PLAT-70 Part I: the Variables pane fits or scrolls (§5.5.3)":
     ck wide.valueColumn == valueFieldColumn(90, 0)
     ck wide.nameCells == fieldWidths(90).name
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

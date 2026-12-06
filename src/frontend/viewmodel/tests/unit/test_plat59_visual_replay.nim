@@ -41,6 +41,7 @@
 ## `test_plat59_*` suites.
 
 import std/[json, options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation, async_compat]
 
@@ -458,9 +459,8 @@ suite "the panes joined":
     ck frameByFrameDrawUrl("http://player/", 3, 2) ==
       "http://player/frame?frame=3&draw=2"
 
-suite "the count":
-  test "every assertion ran":
-    when not defined(js):
-      check asserted == ExpectedAssertions
-    else:
-      check asserted > 0
+whenEveryTestRan "every assertion ran":
+  when not defined(js):
+    check asserted == ExpectedAssertions
+  else:
+    check asserted > 0

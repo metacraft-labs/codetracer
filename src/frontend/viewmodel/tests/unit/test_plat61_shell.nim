@@ -35,6 +35,7 @@
 ## stand-in for anything.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals]
 
@@ -379,5 +380,5 @@ suite "PLAT-61 the session":
       ck wire.note.val == "could not start the shell: x"
       dispose()
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     check asserted >= 100

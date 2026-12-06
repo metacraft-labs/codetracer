@@ -27,6 +27,7 @@
 ## Electron app's answers.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../../viewmodel/tests/unit/build_fixtures/plat56_c_build
 import ../../viewmodel/tests/unit/build_fixtures/plat56_gcc_quotes
@@ -225,5 +226,5 @@ suite "PLAT-56: the Build Output pane in the GPUI window":
     ck rtr.contains("build pane revealed")
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

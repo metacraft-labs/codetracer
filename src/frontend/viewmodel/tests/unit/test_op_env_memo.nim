@@ -31,6 +31,7 @@
 ## No mocks: the real operation environment and the real derivations.
 
 import std/[random, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/operations
 import ../../editor/selection_ops
@@ -150,7 +151,6 @@ suite "the memo changes how long an answer takes, never what it was":
     ck wrapped.agreesWithFull(d, wrapSettings(8))
     ck wrapped.display.cache.rowCount > toTextStore(d).lineCount
 
-suite "op-env memo — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

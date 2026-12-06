@@ -51,6 +51,7 @@
 ## one (`CODETRACER_TUI_LAYOUT_DIR`), the engine and the recording are real.
 
 import std/[os, osproc, strutils, tables, tempfiles, unicode, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
 import viewmodels/scrollbar_scrubber
@@ -705,7 +706,6 @@ suite "M71 (#838): the wheel and the track move the State, Files and VCS panes":
                         proc(): int = rt.app.vcs.scrollTop)
     ck s.session.getCurrentRRTicks() == tick
 
-suite "PLAT-51 / M71 scrubbers: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

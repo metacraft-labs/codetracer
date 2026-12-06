@@ -24,7 +24,7 @@
 ##
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 ##
-## Every assertion goes through `ck`, and the last case asserts the tally
+## Every assertion goes through `ck`, and a whole-run check after the last test asserts the tally
 ## against a number written from a run. A branch that returned early, a loop
 ## that skipped an entry, or a `continue` that dropped a case cannot reach the
 ## end of this file with the right count.
@@ -40,6 +40,7 @@
 ## coat on.
 
 import std/[strutils, tables, unittest]
+import assertion_tally
 
 import plugin_model
 
@@ -449,7 +450,10 @@ suite "PLAT-7: version ranges":
 
 suite "PLAT-7: every load-time error names the plugin":
 
-  test "the sweep over every error this file produced":
+  # A whole-run check, not a case: it sweeps what every case above
+  # constructed, so it holds only of a run of every case (`ct test` runs each
+  # case alone).
+  whenEveryTestRan "the sweep over every error this file produced":
     # THE SWEEP. Not "the cases I remembered", but every error constructed
     # anywhere above — `ckRefused`, `ckAccepted` and `remember` all feed it.
     checkpoint("swept " & $allErrorsSeen.len & " errors")
@@ -483,8 +487,6 @@ suite "PLAT-7: every load-time error names the plugin":
       inc n
     ck n == 35
 
-suite "PLAT-7: the counted-assertion tally":
-
-  test "the tally":
-    # Written from a run. See the header, Verification-Harness-Traps §4c.
-    check countedAssertions == 198
+whenEveryTestRan "the tally":
+  # Written from a run. See the header, Verification-Harness-Traps §4c.
+  check countedAssertions == 198

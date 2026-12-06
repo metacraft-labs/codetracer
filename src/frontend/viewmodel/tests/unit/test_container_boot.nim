@@ -59,6 +59,7 @@
 ## Runs in `vm-unit` (C) and `vm-unit-js` (node).
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/outcome
 import ../../platform/platform
@@ -409,7 +410,6 @@ suite "several sessions on ONE channel":
     ck unnamed.outcome == cbInstalled
     ck named.outcome == cbPending
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

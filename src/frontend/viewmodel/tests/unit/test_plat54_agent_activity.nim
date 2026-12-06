@@ -33,6 +33,7 @@
 ## the PTY suite and the GPUI suite.
 
 import std/[options, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, owner]
 import isonim/testing/mock_dom
@@ -609,7 +610,7 @@ suite "PLAT-54 a live session's entry as the feed":
       ck vm.sessionKey.val == "tab"
       dispose()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

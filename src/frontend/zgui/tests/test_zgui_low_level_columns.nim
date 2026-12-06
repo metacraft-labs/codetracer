@@ -26,6 +26,7 @@
 ## every stage but drawing).
 
 import std/[json, unittest]
+import ../../../common/assertion_tally
 
 import isonim_zgui/[renderer, testing]
 import isonim/viewmodel
@@ -133,6 +134,6 @@ suite "the Low Level Code pane's address column":
       # The column holds at least 5em, as the desktop's minmax(5em, …).
       ck r.measure(root, instructions[0]).offsetWidth >= 5 * Em - 0.5
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

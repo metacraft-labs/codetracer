@@ -28,6 +28,7 @@
 ##   nim c -r src/ct/extension_selection_test.nim
 
 import std/[os, strutils, unittest]
+import ../common/assertion_tally
 
 import ./extension_selection
 
@@ -127,7 +128,5 @@ suite "PLAT-9: --no-extensions is read before anything is loaded":
     ck found.len == 1
     ck found == @[ExtensionsFlag]
 
-suite "PLAT-9: the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

@@ -25,6 +25,7 @@
 ## `replay-server`.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -202,5 +203,5 @@ suite "PLAT-70 Part E: value origin from the keyboard in the GPUI window":
     checkpoint(bg)
     ck tickOf(back) == t0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check CHECKS == ExpectedAssertions

@@ -73,6 +73,7 @@
 
 import std/[httpclient, json, net, os, osproc, posix, streams, strtabs, strutils,
             times, unittest]
+import ../../common/assertion_tally
 
 # The scratch directory under `/tmp`, and the check that its `CODETRACER_HOME`
 # leaves room for the session manager's Unix sockets (`sun_path`): shared with
@@ -426,7 +427,6 @@ suite "ct host --manifest opens the slice the replay start names":
     checkRefused(refusedHost(%*{"geid": "120045"}, startSliceKeyEnv = UnknownSliceKey),
                  "CODETRACER_START_SLICE_KEY")
 
-suite "assertion count":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

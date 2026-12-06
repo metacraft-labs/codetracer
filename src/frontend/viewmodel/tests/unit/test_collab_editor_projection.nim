@@ -52,6 +52,7 @@
 ## a real capability grant, and the editor is `editing_core.EditingDocument`.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../collab/types
 import ../../collab/reducer
@@ -68,7 +69,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 38
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run.
 
 const
@@ -260,7 +261,7 @@ suite "PLAT-34: a remote edit reaches the document both front-ends draw":
     counted projectEditorViewState(shared.state, q) == 0
     counted q.doc.text == BaseDoc
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

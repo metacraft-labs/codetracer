@@ -49,6 +49,7 @@
 
 import std/[json, os, osproc, sets, streams, strtabs, strutils, tables,
             tempfiles, unittest]
+import ../../../common/assertion_tally
 import ../../gpui/tests/gpui_child_env
 
 import codetracer_embed
@@ -522,9 +523,8 @@ suite "PLAT-68: an overlay hands the focus back":
     checkpoint(before & " -> " & $rt.scopePath)
     ck $rt.scopePath == before
 
-suite "PLAT-68 DIFF-13: assertion count":
-  test "the count is reported":
-    echo "DIFF-13: ", unreachableOnGpui, " GPUI keys in situations no key " &
-         "of their base opens (the writable editor under Vim and Kakoune)"
-    check countedAssertions > 0
-    echo "CHECKS: ", countedAssertions
+whenEveryTestRan "the count is reported":
+  echo "DIFF-13: ", unreachableOnGpui, " GPUI keys in situations no key " &
+       "of their base opens (the writable editor under Vim and Kakoune)"
+  check countedAssertions > 0
+  echo "CHECKS: ", countedAssertions

@@ -90,6 +90,7 @@
 ## `programResult` goes to 1.
 
 import std/[monotimes, options, os, osproc, streams, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -734,7 +735,7 @@ suite "CTUI-12: what the shipped binary costs and what it needs at load time":
     # above, so it reddens here rather than passing quietly.
     ck treeSitter.len > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

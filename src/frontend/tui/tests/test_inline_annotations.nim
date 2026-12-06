@@ -41,6 +41,7 @@
 ## case still prints `[OK]`.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -410,7 +411,7 @@ suite "CTUI-5: inline annotations follow the tick, and clear":
           inc narrowMarkers
       ck narrowMarkers == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck examinedFixtures == 1
     ck verifiedFixtures + skippedFixtures == examinedFixtures
     ck verifiedFixtures >= 1

@@ -37,6 +37,7 @@
 import
   std/[strutils, unittest],
   ./host
+import ../../common/assertion_tally
 
 const ExpectedAssertions = 23
 var counted = 0
@@ -98,6 +99,6 @@ suite "a malformed environment value is refused, not ignored":
     ck resolveHostPort(-1, "70000").error.len > 0
     ck resolveHostPort(-1, "-5").error.len > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $counted
     check counted == ExpectedAssertions

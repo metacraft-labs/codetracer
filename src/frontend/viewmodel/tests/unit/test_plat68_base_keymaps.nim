@@ -35,6 +35,7 @@
 ## function the front-ends call.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../keymap/[overlay_rows, pointer_rows]
@@ -446,7 +447,7 @@ suite "PLAT-68: one keystroke sequence, four bases, four documents":
       for j in i + 1 ..< docs.len:
         ck docs[i] != docs[j]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -34,6 +34,7 @@
 ## tables. A missing document is a compile error naming its path.
 
 import std/[algorithm, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../../test_support/spec_documents
@@ -509,7 +510,7 @@ suite "PLAT-68 KL-3: the Emacs data is Emacs-Keymap.md §3, both directions":
     ck missing.len == 0
     ck extra.len == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

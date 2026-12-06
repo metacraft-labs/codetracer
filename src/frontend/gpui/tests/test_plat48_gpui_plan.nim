@@ -26,6 +26,7 @@
 ## real recording. A missing prerequisite fails by name.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tables, tempfiles,
             unicode, unittest]
@@ -749,6 +750,6 @@ suite "PLAT-48: the GPUI window's top bar and auto-hide panels, as drawn":
         ck b.attr("data-ct-enabled") == "false"
     ck stopTool == 1
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

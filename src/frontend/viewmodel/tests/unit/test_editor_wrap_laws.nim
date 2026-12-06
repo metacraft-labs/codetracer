@@ -88,6 +88,7 @@
 ## ARMING: `run-plat27-coordinate-mutations.py`.
 
 import std/[algorithm, options, os, sequtils, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/selection
@@ -107,7 +108,12 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 2924
+const ExpectedAssertions = 3194
+  ## +270 on 2026-12-06: each of the 90 bijection cells also gives its own
+  ## verdict on `LAW-C1`, `LAW-C2` and `LAW-C3` (three checks a cell), so a
+  ## cell run alone, as `ct test` runs every case, fails on a violation it
+  ## found. Until then the three laws were judged only by their whole-run
+  ## checks, which a run of one case never reaches.
   ## +15 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -134,7 +140,7 @@ const ExpectedAssertions = 2924
   ## `WrapSettings` split, which now has three projection modules and asserts
   ## the classification of every module in the directory rather than of a
   ## list that predates half of them.
-  ## Asserted by the last case against the runtime tally. Update it
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Update it
   ## deliberately, in the same commit as the checks that moved it.
 
 const Seed = 0x27c0de00'u32
@@ -176,18 +182,26 @@ const LawKiller: array[LawId, string] = [
 const LawCount = ord(high(LawId)) - ord(low(LawId)) + 1
 
 # ---------------------------------------------------------------------------
-# The per-law tally. Accumulated by the sweeps, asserted by the six law cells.
+# The per-law tally. Accumulated by the sweeps, asserted by the cells that
+# swept (each on what it found) and, over the whole population, by the six
+# whole-run law checks (`whenEveryTestRan`, src/common/assertion_tally.nim).
 #
 # Verification-Harness-Traps §29: nothing below `check`s outside a test block.
-# These are plain counters; the assertions are in the cells.
+# These are plain counters; the assertions are in the cells and in those checks.
 # ---------------------------------------------------------------------------
 
 var lawChecks: array[LawId, int]
 var lawFailures: array[LawId, seq[string]]
+var lawFailureCount: array[LawId, int]
+  ## Every failure `note` saw, uncapped: `lawFailures` keeps only the first
+  ## four for the report, so a cell compares this count before and after its
+  ## own sweep to judge the laws on what IT found.
 
 proc note(law: LawId; ok: bool; what: string) =
   inc lawChecks[law]
-  if not ok and lawFailures[law].len < 4: lawFailures[law].add what
+  if not ok:
+    inc lawFailureCount[law]
+    if lawFailures[law].len < 4: lawFailures[law].add what
 
 # ---------------------------------------------------------------------------
 # Helpers that are NOT the implementation
@@ -478,7 +492,17 @@ suite "PLAT-27 — the bijection, over the declared cross product":
     let cell = population[cellIdx]
     test "bijection: " & cell.docId & " x w=" & $cell.column:
       let c = cell.cellCache()
+      let failedBefore = lawFailureCount
       let o = sweepCell(c, cell.docId, cell.column)
+      # THIS CELL'S OWN VERDICT ON THE LAWS ITS SWEEP CHECKED. The sweep
+      # records each law's failures for the whole-run law checks below, which
+      # also hold the population's totals and so run only after every cell;
+      # `ct test` runs each cell alone, so the cell must fail on a violation
+      # it found itself. The failing positions are named here.
+      for law in [lawC1, lawC2, lawC3]:
+        if lawFailureCount[law] != failedBefore[law]:
+          for f in lawFailures[law]: checkpoint(LawName[law] & ": " & f)
+        counted lawFailureCount[law] == failedBefore[law]
       inc cellsSwept
       totalForward += o.forwardPositions
       totalForwardIdentity += o.forwardIdentity
@@ -516,7 +540,7 @@ suite "PLAT-27 — the bijection, over the declared cross product":
       # wrapped — the partition holding at its degenerate end.
       counted c.rowCount >= c.lineCount
 
-  test "LAW-C1":
+  whenEveryTestRan "LAW-C1":
     # logical→display→logical, at EVERY byte position of every line of every
     # cell. The identity where the position has a display column of its own,
     # and `columnCanonical` where a zero-width cluster absorbed it — see the
@@ -545,7 +569,7 @@ suite "PLAT-27 — the bijection, over the declared cross product":
     # The identity set is exactly the bijection's logical half.
     counted totalForwardIdentity == totalReverseBoundaries
 
-  test "LAW-C2":
+  whenEveryTestRan "LAW-C2":
     # display→logical→display, at every canonical display position that is a
     # cluster boundary — and the count of those is itself asserted, because a
     # model reporting every display column as a boundary would pass the round
@@ -565,14 +589,14 @@ suite "PLAT-27 — the bijection, over the declared cross product":
     # not cells.
     counted totalReverse < totalForward
 
-  test "LAW-C3":
+  whenEveryTestRan "LAW-C3":
     echo "  LAW-C3 ORDER COMPARISONS: " & $lawChecks[lawC3]
     for f in lawFailures[lawC3]: checkpoint(f)
     counted lawFailures[lawC3].len == 0
     counted lawChecks[lawC3] == 827_940
     counted totalRows > 0
 
-  test "LAW-C4":
+  whenEveryTestRan "LAW-C4":
     echo "  LAW-C4 PARTITIONS: " & $lawChecks[lawC4] & "  rows: " & $totalRows
     for f in lawFailures[lawC4]: checkpoint(f)
     counted lawFailures[lawC4].len == 0
@@ -627,7 +651,7 @@ suite "PLAT-27 — LAW-C5, the width policy, two-sided":
         let rb = rowsOf(initWrapCache(text, wrapSettings(w, TabsAsClusters, other)))
         counted (ra != rb) == manifestSaysDiffer
 
-  test "LAW-C5":
+  whenEveryTestRan "LAW-C5":
     echo "  LAW-C5 CHECKS: " & $lawChecks[lawC5]
     for f in lawFailures[lawC5]: checkpoint(f)
     counted lawFailures[lawC5].len == 0
@@ -688,7 +712,7 @@ suite "PLAT-27 — LAW-C6, the wrap cache":
       counted c.rowCount > 0
       counted rowsOf(c) == rowsOf(initWrapCache(doc, settings))
 
-  test "LAW-C6":
+  whenEveryTestRan "LAW-C6":
     echo "  LAW-C6 SPLICES: " & $lawChecks[lawC6]
     for f in lawFailures[lawC6]: checkpoint(f)
     counted lawFailures[lawC6].len == 0
@@ -1304,6 +1328,10 @@ suite "PLAT-27 — the suite's own non-vacuity":
       ids.add LawName[l]
     counted deduplicate(ids).len == LawCount
     counted "LAW-C7" notin ids
+
+  # Every law ran: the laws' own tests fill `lawChecks`, so this holds
+  # only of a run of every test.
+  whenEveryTestRan "every law ran":
     # EVERY LAW RAN. A law declared and never exercised is the shape that makes
     # a six-row table mean four.
     for l in LawId:
@@ -1567,7 +1595,6 @@ suite "PLAT-27 — the suite's own non-vacuity":
 # The tally
 # ---------------------------------------------------------------------------
 
-suite "PLAT-27 — the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

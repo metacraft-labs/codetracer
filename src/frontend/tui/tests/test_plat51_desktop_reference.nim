@@ -19,6 +19,7 @@
 ## No mocks: a real engine, real recordings, the desktop's own measurements.
 
 import std/[json, os, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 
@@ -173,7 +174,6 @@ suite "PLAT-51: the desktop, measured, as the reference":
       inc compared
     ck compared == samples.len - 1
 
-suite "PLAT-51 desktop reference: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

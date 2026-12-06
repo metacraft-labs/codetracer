@@ -13,6 +13,7 @@
 ## `StyledGrid` for the paint.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../app/layout/cells
 import ../app/views/styled_row
@@ -157,6 +158,6 @@ suite "the paint":
                                     col: 0), 10, 5)
     ck g.rowText(2) == " abcdefgh "
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

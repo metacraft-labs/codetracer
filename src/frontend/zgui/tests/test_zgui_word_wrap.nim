@@ -12,6 +12,7 @@
 ## headless document and its own pointer dispatch.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_zgui/[renderer, testing]
 
@@ -109,6 +110,5 @@ suite "the editor drawn headless":
     finally:
       closeHeadless()
 
-suite "assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

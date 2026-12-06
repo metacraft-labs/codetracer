@@ -52,6 +52,7 @@
 ## `seq[EditingBinding]` would make all three the same green run.
 
 import std/[algorithm, sequtils, sets, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../corpus/vimrc_corpus
 import ../../keymap/vim_import
@@ -807,7 +808,7 @@ vnoremap gE d
     ck notes.contains("Command-line")
     ck notes.contains("text-entry shadow")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

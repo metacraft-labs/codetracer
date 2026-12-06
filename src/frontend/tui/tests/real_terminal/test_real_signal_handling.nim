@@ -63,6 +63,7 @@
 ## `programResult` goes to 1.
 
 import std/[options, os, posix, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -217,7 +218,7 @@ suite "CTUI-14 Tier 2: signals during a live session":
     ck codes[0] != codes[2]
     ck noSurvivingReplayServer()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

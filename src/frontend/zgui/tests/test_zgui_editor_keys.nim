@@ -15,6 +15,7 @@
 ## The router is the shipped `KeymapRouter` over the CUA base.
 
 import std/unittest
+import ../../../common/assertion_tally
 
 import ../app/zgui_editor_keys
 import ../../viewmodel/keymap/[context_keys, operation_catalogue]
@@ -90,5 +91,5 @@ suite "the zgui window's editor key hooks":
     requestEditorTick()
     ck ticks == 1
 
-  test "the suite ran every assertion":
+  whenEveryTestRan "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

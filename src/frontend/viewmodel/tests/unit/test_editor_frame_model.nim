@@ -22,6 +22,7 @@
 ## Everything else is the shipped type over a real `EditingDocument`.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/testing/mock_dom
 
@@ -140,5 +141,5 @@ suite "zones and folds":
     ck folded.frame.lines[0].folded
     ck folded.frame.lines.len == 3 and folded.frame.lines[1].line1 == 42
 
-  test "the suite ran every assertion":
+  whenEveryTestRan "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

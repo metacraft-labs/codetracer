@@ -24,6 +24,7 @@
 ## the build runs is a real `/bin/sh` command. State in a scratch directory.
 
 import std/[algorithm, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -575,7 +576,7 @@ suite "PLAT-70 Part A: the output panes scroll sideways on a real terminal":
         s.cells(row, textLeft, cols) == Wide.shown(Wide.len - cols, cols))
     ck s.text(row).contains("<<BUILD-RIGHT>>")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

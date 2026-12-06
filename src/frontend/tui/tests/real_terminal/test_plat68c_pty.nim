@@ -31,6 +31,7 @@
 ## the user keymap is a real file the binary reads.
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -492,6 +493,5 @@ suite "PLAT-68 on a real terminal: the pending prefix (§3.7)":
     ck "NORMAL [DEBUG]" in sess.snap().status
     sess.quit()
 
-suite "PLAT-68 on a real terminal (plat68c): assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

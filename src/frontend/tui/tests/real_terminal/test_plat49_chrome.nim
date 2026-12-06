@@ -41,6 +41,7 @@
 ## No mocks: the real binary, a real recording, a real engine, a real pty.
 
 import std/[monotimes, os, strutils, tables, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -601,7 +602,6 @@ suite "PLAT-49 on a real terminal: the variables pane":
     ck tagged >= 10
     sess.quit()
 
-suite "PLAT-49 pty: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

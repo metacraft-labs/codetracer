@@ -24,6 +24,7 @@
 
 import std/[base64, monotimes, os, osproc, strutils, tempfiles, times, unicode,
             unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -889,7 +890,6 @@ suite "PLAT-50 on a real terminal: the VCS pane (K34, K53)":
     discard sess.waitFor("   A notes.txt", present = false)
     sess.quit()
 
-suite "PLAT-50 real terminal clicks: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

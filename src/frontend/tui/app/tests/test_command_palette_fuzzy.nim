@@ -74,6 +74,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[algorithm, monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -698,7 +699,7 @@ suite "CTUI-10: the palette ranks isonim-tui's way over real symbols":
         inc disagreed
     ck disagreed == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -46,6 +46,7 @@
 ## the test still reports `[OK]`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/value_presentation
 import ../../../../common/value_visualisers
@@ -281,8 +282,6 @@ suite "PLAT-14: no new degradation concept was added":
     ckEq mediaDependencyState(gap), pdsUnsupported
     ck mediaDependencyState(gap) != pdsAbsent
 
-suite "PLAT-14: the tally":
-
-  test "every assertion in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    ckEq countedAssertions, ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  ckEq countedAssertions, ExpectedAssertions

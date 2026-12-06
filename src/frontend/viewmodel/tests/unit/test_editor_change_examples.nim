@@ -45,6 +45,7 @@
 ## ARMING: `run-plat25-change-algebra-mutations.py`.
 
 import std/[options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/transaction
@@ -61,7 +62,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 226
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -630,7 +631,6 @@ suite "PLAT-25 — transactions, and the first of the five call sites":
 # The tally, asserted against the declared constant
 # ---------------------------------------------------------------------------
 
-suite "PLAT-25 examples — the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

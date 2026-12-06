@@ -21,6 +21,7 @@
 ## suites, not here.
 
 import std/[algorithm, random, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../keymap/keymap_router
@@ -573,6 +574,6 @@ suite "the modal bases: derived layers (§5.5)":
     f.editor.mode = emInsert
     ck v.press(f, EditorPath, "j").op == "char:j"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions
