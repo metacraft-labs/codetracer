@@ -320,19 +320,23 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
         },
     );
 
-    // Cairo language support
-    // tree-sitter-cairo node types: if_expression (Cairo 1), loop_expression, block, function_definition
+    // Cairo language support (Cairo 1/2 uses Rust-family syntax; tree-sitter-rust
+    // parses loop_expression, while_expression, for_expression, if_expression, and function_item cleanly)
     m.insert(
         Lang::Cairo,
         NodeNames {
             if_conditions: vec!["if_expression".to_string()],
             else_conditions: vec!["else_clause".to_string()],
-            loops: vec!["loop_expression".to_string()],
+            loops: vec![
+                "for_expression".to_string(),
+                "loop_expression".to_string(),
+                "while_expression".to_string(),
+            ],
             branches_body: vec!["block".to_string()],
             branches: vec!["block".to_string()],
-            functions: vec!["function_definition".to_string()],
+            functions: vec!["function_item".to_string(), "function_definition".to_string()],
             values: vec!["identifier".to_string()],
-            comments: vec!["comment".to_string()],
+            comments: vec!["//".to_string(), "comment".to_string()],
         },
     );
 
@@ -1158,6 +1162,14 @@ impl ExprLoader {
                 Lang::Erlang
             } else if extension == "gd" {
                 Lang::GDScript
+            } else if extension == "cairo" {
+                Lang::Cairo
+            } else if extension == "circom" {
+                Lang::Circom
+            } else if extension == "leo" {
+                Lang::Leo
+            } else if extension == "sw" {
+                Lang::Sway
             } else {
                 Lang::Unknown
             }
@@ -1179,7 +1191,7 @@ impl ExprLoader {
         );
 
         let mut parser = Parser::new();
-        if lang == Lang::Noir || lang == Lang::Rust {
+        if lang == Lang::Noir || lang == Lang::Rust || lang == Lang::Cairo {
             parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
         } else if lang == Lang::C {
             parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
@@ -1203,8 +1215,6 @@ impl ExprLoader {
             parser.set_language(&tree_sitter_d::LANGUAGE.into())?;
         } else if lang == Lang::Solidity {
             parser.set_language(&tree_sitter_solidity::LANGUAGE.into())?;
-        } else if lang == Lang::Cairo {
-            parser.set_language(&tree_sitter_cairo::LANGUAGE.into())?;
         } else if lang == Lang::Circom {
             parser.set_language(&tree_sitter_circom::LANGUAGE.into())?;
         } else if lang == Lang::Leo {
@@ -2365,14 +2375,20 @@ impl ExprLoader {
                 let parent_kind = parent.kind();
                 // Filter out function definitions, use/import, type names
                 match parent_kind {
-                    "function_definition" => {
+                    "function_definition" | "function_item" => {
                         if let Some(field) = field_name_in_parent(node)
                             && field == "name"
                         {
                             return false;
                         }
                     }
-                    "use_path" | "use_clause" | "mod_item" | "trait_definition" | "impl_item" => return false,
+                    "use_path"
+                    | "use_clause"
+                    | "mod_item"
+                    | "trait_definition"
+                    | "impl_item"
+                    | "type_identifier"
+                    | "scoped_type_identifier" => return false,
                     "call_expression" => {
                         if let Some(field) = field_name_in_parent(node)
                             && field == "function"
@@ -2733,7 +2749,10 @@ impl ExprLoader {
             };
             let file = self.processed_files.get_mut(path).unwrap();
             if !file.non_variable_names.contains(&lookup) {
-                file.variables.entry(start).or_default().push(value);
+                let vars = file.variables.entry(start).or_default();
+                if lang != Lang::Cairo || !vars.contains(&value) {
+                    vars.push(value);
+                }
             }
         // extract function names and positions
         } else if NODE_NAMES[&lang].functions.contains(&node.kind().to_string()) {
@@ -4990,5 +5009,51 @@ fn main(initial_shield: Field, asteroid_masses: pub [Field; 8]) -> pub bool {
         // Lines 17-18: plain println("...") must have zero bogus variable exprs
         assert!(vars_at(17).is_empty());
         assert!(vars_at(18).is_empty());
+    }
+
+    #[test]
+    fn get_current_language_maps_cairo_circom_leo_and_sway_extensions() {
+        let loader = ExprLoader::new(CoreTrace::default());
+        assert_eq!(loader.get_current_language(Path::new("src/vault.cairo")), Lang::Cairo);
+        assert_eq!(
+            loader.get_current_language(Path::new("circuits/mixer.circom")),
+            Lang::Circom
+        );
+        assert_eq!(loader.get_current_language(Path::new("src/main.leo")), Lang::Leo);
+        assert_eq!(loader.get_current_language(Path::new("src/main.sw")), Lang::Sway);
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn cairo_source_parses_functions_loops_and_deduplicates_line_vars() {
+        let src = "\
+fn compute_reward(stake: u128, rate: u128) -> u128 {
+    let mut total = stake + stake;
+    while total < rate {
+        total = total + stake;
+    }
+    total
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.cairo");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::new(CoreTrace::default());
+        loader.load_file(&path).expect("load vault.cairo");
+        let vars_at = |line: i64| -> Vec<String> {
+            loader.processed_files[&path]
+                .variables
+                .get(&Position(line))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(vars_at(2), vec!["total", "stake"]);
+        assert_eq!(vars_at(4), vec!["total", "stake"]);
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 2,
+            ..Location::default()
+        };
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (1, 7));
     }
 }
