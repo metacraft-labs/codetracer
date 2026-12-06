@@ -210,17 +210,27 @@
     # ancestor of 7559a1c9. `scripts/test-flake-pin-alignment.sh` reports the
     # pair until reprobuild's `runquota-src` reaches b07b355d or later, or
     # the pair is recorded in the known-mismatch file.
+    #
+    # It may not be BEHIND the `runquota-src` the pinned reprobuild locks
+    # (`derived.runquota-src` in the org's pins/reprobuild.json): the push
+    # gate compiles reprobuild against this repo's pins in develop mode, and
+    # scripts/test-reprobuild-dependency-pins.sh fails a behind pin. A
+    # reprobuild pin bump therefore usually moves this input (and repro.lock's
+    # runquota) too. At reprobuild d525c28b that is runquota 19a616f2, where
+    # this input is locked.
     runquota = {
       url = "github:metacraft-labs/runquota/agents";
       inputs.nixos-modules.follows = "nix-blockchain-development/nixos-modules";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-parts.follows = "flake-parts";
       inputs.git-hooks.follows = "git-hooks-nix";
-      # runquota's release dev shell takes reprobuild's packaging sources as
-      # `release-packaging-src`, pinned to a reprobuild revision of its own.
-      # Point it at the one `reprobuild` input below rather than add a second
-      # reprobuild pin to this lock.
-      inputs.release-packaging-src.follows = "reprobuild";
+      # runquota's release shell reads Reprobuild from the org tool pins
+      # through its own `metacraft-github-actions` input. Following ours keeps
+      # one pin-set node in this lock, so runquota's release shell and the
+      # `reprobuild` input below are held to the same pin. (runquota no longer
+      # has the `release-packaging-src` input this used to point at
+      # `reprobuild`; Nix warned about the override for a non-existent input.)
+      inputs.metacraft-github-actions.follows = "metacraft-github-actions";
       flake = true;
     };
 
@@ -228,6 +238,35 @@
       # NAMES A BRANCH, NOT A REVISION. The revision lives in flake.lock and
       # only there; this URL says WHICH LINE flake.lock is allowed to hold a
       # revision from. Moving the pin is a re-lock, never a transcribed SHA.
+      #
+      # ## Locked at exactly the organisation's pin
+      #
+      # flake.lock holds this input at the `rev` and `narHash` of
+      # `pins/reprobuild.json` in the `metacraft-github-actions` revision
+      # flake.lock records (the input below): the Reprobuild that CI's
+      # setup-reprobuild installs and the rest of the organisation runs.
+      # repro.lock and locks/*.lock name the same reprobuild revision.
+      # Moving the pin:
+      #
+      #   nix flake update metacraft-github-actions
+      #   rev=<`rev` of pins/reprobuild.json at the revision just locked>
+      #   nix flake lock --override-input reprobuild "github:metacraft-labs/reprobuild/$rev"
+      #   repro lock update reprobuild --to "$rev"
+      #   just test-reprobuild-dependency-pins
+      #
+      # When the last step reports `runquota` BEHIND, move the `runquota`
+      # input and repro.lock's runquota to the pin's `derived.runquota-src`
+      # revision the same way (`--override-input runquota …`, `repro lock
+      # update runquota --to …`); see the comment on `runquota` above.
+      #
+      # (`--override-input` records the revision in `locked` and leaves
+      # `original` at `agents`, so the URL below need not change. A plain
+      # `nix flake update` moves this input to the `agents` tip instead, off
+      # the pin, until the steps above are repeated.)
+      #
+      # It is still an input of this flake, not `builtins.getFlake` of the
+      # pin, so that develop mode's `../reprobuild` sibling override (`.envrc`,
+      # NIX_FLAKE_OVERRIDE_AUTO) keeps replacing it in a workspace checkout.
       #
       # ## Why `agents` and not `release/0.2.10`
       #
@@ -250,9 +289,10 @@
       # two purposes, with nothing keeping them equal. Tracking `agents` here
       # converges them.
       #
-      # What is given up: the `repro` this repo's shells ship is no longer the
-      # one `nixos-modules` pins for the rest of the org, so a reprobuild
-      # regression reaches this repo before it reaches a release. The ONE
+      # What was given up then: the `repro` this repo's shells shipped was not
+      # the one the rest of the org ran. Locking at the org pin (above) undoes
+      # that; the pin itself follows reprobuild `agents`, so a reprobuild
+      # regression reaches the org and this repo together. The ONE
       # thing that must not happen as a result is a lock naming a revision
       # nobody else can obtain; `repro flake refresh-lock` already refuses to
       # record an unpublished sibling HEAD (`flakeClassifyPublication`), and
@@ -268,11 +308,14 @@
       # reprobuild's own flake takes this same shape for its `runquota-src`
       # input, whose URL names runquota's `dev` branch.
       #
-      # This still does NOT `follows` nixos-modules' own reprobuild node,
-      # because a bare `follows` replaces the whole input node and would drop
-      # the overrides below: reprobuild would then be built against a different
-      # nixpkgs and against its own native-recorder pins, producing a different
-      # `repro` binary than the one this repo's shells are meant to ship.
+      # NO `follows` ON ITS INPUTS. Reprobuild's nixpkgs, nixos-modules,
+      # flake-parts and git-hooks come from reprobuild's own flake.lock, so the
+      # `repro` (and `nim-fork`) these shells ship is the same derivation as
+      # `nix build github:metacraft-labs/reprobuild/<pin rev>` gives. Until
+      # the move onto the org pin they followed this flake's, and at reprobuild
+      # 966f1503 that built /nix/store/fxysrnyz…-reprobuild-0.2.38 where the
+      # pin builds /nix/store/yc57fwq7…-reprobuild-0.2.38: the same revision,
+      # another binary than the one CI and the rest of the org run.
       #
       # This pin is also a FLOOR, not only a mirror: `repro.nim` is compiled by
       # the `repro` this resolves to, so a recipe here cannot use a DSL
@@ -323,16 +366,17 @@
       # thing with nothing keeping them equal — the failure mode
       # `scripts/test-flake-pin-alignment.sh` exists to catch for `runquota`.)
       url = "github:metacraft-labs/reprobuild/agents";
-      inputs.nixos-modules.follows = "nix-blockchain-development/nixos-modules";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.flake-parts.follows = "flake-parts";
-      inputs.git-hooks.follows = "git-hooks-nix";
       # Reprobuild owns its own RunQuota source (`runquota-src`) and its input
       # parameterisation. Restating a nested URL overrides the producer's
       # locked child when this parent is updated, even if both happen to
       # match today, so none is restated here.
       flake = true;
     };
+
+    # The organisation's tool pins (`pins/<tool>.json`), read only to say
+    # which Reprobuild this repository must be locked at. A public flake with
+    # no inputs, so it adds one node to the lock.
+    metacraft-github-actions.url = "github:metacraft-labs/metacraft-github-actions/dev";
 
     # Non-flake input: the trace-format Rust workspace.  At runtime in the
     # workspace dev shell, `.envrc` overrides this with `--override-input
@@ -580,7 +624,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/28243245d7c7cfe7f52d3bfc3d8e5a586f144b8e";
+      url = "github:metacraft-labs/reprobuild-packages/964b4cef5ef74597a0e516beeef89e66cbd6bfd6";
       flake = false;
     };
 

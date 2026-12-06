@@ -354,10 +354,11 @@
         # the Nim that builds CodeTracer and the Nim that builds `repro` are
         # the same revision by construction, and the pin moves in one place.
         #
-        # It is built against THIS repo's nixpkgs, not reprobuild's: `flake.nix`
-        # sets `inputs.reprobuild.inputs.nixpkgs.follows = "nixpkgs"`, so the
-        # derivation is instantiated with our pkgs and its zstd / pcre / openssl
-        # come from the same store closure as everything else in our shells.
+        # It is built against REPROBUILD's nixpkgs, not this repo's: the
+        # `reprobuild` input in `flake.nix` takes no `follows`, so this is the
+        # same derivation `packages.nim-fork` of the organisation's reprobuild
+        # pin gives every other consumer, and its zstd / pcre / openssl come
+        # from reprobuild's nixpkgs.
         #
         # The revision reached through the pinned reprobuild (35c5754a, the
         # pin `flake.nix` carries as of 2026-09-21) is
@@ -371,7 +372,7 @@
         # flake pin can only name a published revision, so it cannot be
         # referenced yet. Once it is on `origin/codetracer`, advance
         # reprobuild's `nim-fork-src` to it and mirror the reprobuild pin here
-        # the usual way (nixos-modules first, then `flake.nix`). Nothing in
+        # the usual way (the org pin, then `flake.nix`). Nothing in
         # this repository depends on it today: the renderer no longer passes
         # `--hotCodeReloading:on` at all (see the
         # `ctNimJs` note in `repro.nim`), so the fix is belt-and-braces.
