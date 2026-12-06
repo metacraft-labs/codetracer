@@ -2576,9 +2576,12 @@ proc buildFindWidget(ed: SharedEditor) =
                              (ed.replaceInput, "replace-query", ffReplace)]:
     field.setAttr("data-scope-kind", "input")
     field.setAttr("data-scope-id", cstring(id))
-    let theField = which
-    field.addListener("focus", proc(ev: JsObject) =
-      ed.find.focusField(theField))
+    # One scope per field: a closure made in a loop captures the loop's
+    # variables, so without it every field reported the last one.
+    closureScope:
+      let theField = which
+      field.addListener("focus", proc(ev: JsObject) =
+        ed.find.focusField(theField))
   ed.replaceInput.addListener("input", proc(ev: JsObject) =
     ed.find.setReplace($ed.replaceInput.value.to(cstring)))
   ed.findInput.addListener("input", proc(ev: JsObject) =
@@ -2614,14 +2617,17 @@ proc buildFindWidget(ed: SharedEditor) =
                     (".ct-find-close", "find.close"),
                     (".ct-replace-one", "find.replace-one"),
                     (".ct-replace-all", "find.replace-all")]:
-    let b = w.querySelector(cstring(sel))
-    let theOp = op
-    b.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: propagation
-      discard ev.preventDefault()
-      discard ev.stopPropagation())
-    b.addListener("click", proc(ev: JsObject) =
-      discard ev.stopPropagation()
-      discard ed.findCommand(theOp))
+    # One scope per button: a closure made in a loop captures the loop's
+    # variables, so without it every button ran the last operation.
+    closureScope:
+      let b = w.querySelector(cstring(sel))
+      let theOp = op
+      b.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: propagation
+        discard ev.preventDefault()
+        discard ev.stopPropagation())
+      b.addListener("click", proc(ev: JsObject) =
+        discard ev.stopPropagation()
+        discard ed.findCommand(theOp))
   # A press on the widget is not the editor's, but Monaco still reports it
   # to the editor's mouse-down listeners, as an overlay widget with no
   # position (the desktop's handlers guard on that).

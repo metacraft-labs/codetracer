@@ -584,6 +584,37 @@ proc caseFindAndReplace() {.async.} =
   ck ed.text == Source, "one undo restores every replacement"
   endCase("find highlights incrementally and walks; replace all is one undoable change")
 
+proc caseFindWidgetButtons() {.async.} =
+  ## Each of the find widget's buttons runs its own operation, and each of
+  ## its fields takes the keyboard for itself. Their listeners are made in a
+  ## loop, and a Nim closure made in a loop captured the loop's variables:
+  ## every button ran the last operation (Replace All), and focusing the
+  ## find field gave the session's keyboard to the replace field.
+  beginCase()
+  let ed = fresh()
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 5})
+  discard ed.findCommand("find.open-replace")
+  await settle()
+  ed.replaceInput.value = cstring"value"
+  discard ed.replaceInput.dispatchEvent(newInputEvent())
+  let caseBefore = ed.doc.state.search.options.caseSensitive
+  discard ed.findWidget.querySelector(cstring".ct-find-case").click()
+  await settle()
+  ck ed.doc.state.search.options.caseSensitive != caseBefore,
+    "the Aa button toggles Match Case"
+  ck ed.text == Source, "and replaces nothing"
+  discard ed.findWidget.querySelector(cstring".ct-find-word").click()
+  await settle()
+  ck ed.doc.state.search.options.wholeWord, "the ab button toggles Match Whole Word"
+  ck ed.text == Source
+  discard ed.replaceInput.focus()
+  ck ed.find.focus == ffReplace
+  discard ed.findInput.focus()
+  ck ed.find.focus == ffFind, "the find field has the keyboard"
+  ed.closeFindWidget(restore = false)
+  endCase("each find widget button runs its own operation")
+
 proc caseFindSessionOperations() {.async.} =
   ## The widget's operations all run the shared `FindVM`: backward open,
   ## Ctrl+F3, Replace as one undo step each, Preserve Case, the remembered
@@ -2039,6 +2070,7 @@ proc main() {.async.} =
   await guarded(caseMultipleCursorsAndClipboard, "caseMultipleCursorsAndClipboard")
   await guarded(caseFindAndReplace, "caseFindAndReplace")
   await guarded(caseFindSessionOperations, "caseFindSessionOperations")
+  await guarded(caseFindWidgetButtons, "caseFindWidgetButtons")
   await guarded(caseUnifiedDiff, "caseUnifiedDiff")
   await guarded(caseUnifiedDiffRegions, "caseUnifiedDiffRegions")
   await guarded(caseUnifiedDiffBandPresses, "caseUnifiedDiffBandPresses")
