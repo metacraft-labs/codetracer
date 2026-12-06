@@ -2073,10 +2073,88 @@ proc registerOpenComponent(state: GoldenItemState) =
   if data.ui.openComponentIds[state.content].find(state.id) == -1:
     data.ui.openComponentIds[state.content].add(state.id)
 
-proc mountNativePane(host: kdom.Element; state: GoldenItemState) =
+proc editorTabActivated(editorPath: cstring) =
+  ## An editor tab became its stack's active tab (GoldenLayout's
+  ## `activeContentItemChanged` on the editor's stack, or the native
+  ## renderer's): the editor service, the flow, the generated-code listing
+  ## and the tab history follow it.
+  if not data.ui.editors.hasKey(editorPath): return
+  cdebug "layout: tab changed: active = " & $editorPath
+  data.services.editor.active = editorPath
+  let editor = data.ui.editors[editorPath]
+  editor.refreshFlowAfterActivation()
+
+  # A GENERATED-CODE LISTING FOLLOWS THE ACTIVE SOURCE TAB.
+  # `Generated-Code-Listing.md` §6.2: the leader is the document the
+  # user last interacted with, and switching tabs IS that
+  # interaction. The line travels with the path because each tab
+  # carries its own cursor — a consumer told only the path would
+  # keep the previous tab's line under the new tab's name until the
+  # user happened to move the caret.
+  #
+  # Read from the Monaco instance rather than from `tabInfo
+  # .viewLine`, which is a scroll target and not a caret: they agree
+  # after a jump and diverge the moment a user clicks a line.
+  if not editorActiveTabChangedHook.isNil:
+    var activeLine = 1
+    if not editor.monacoEditor.isNil:
+      let position = editor.monacoEditor.getPosition()
+      if not position.isNil:
+        activeLine = cast[int](position.lineNumber)
+    editorActiveTabChangedHook(editorPath, activeLine)
+  let tab = EditorViewTabArgs(name: editorPath, editorView: editor.editorView)
+  # check if current active tab is newly created or it exists in tab history
+  if data.services.editor.tabHistory.find(tab) == -1:
+    # if the tab is newly created it needs to be added to history without time limit (immediately)
+    data.services.editor.addTabToHistory(tab)
+  else:
+    # if it is existing (already is in the history), the tab history time limit should expire
+    # because existing tab is added to history only if the user keeps it open
+    # if the user switch to another tab before the limit expires - the tab should not be added to history
+    data.services.editor.eventuallyUpdateTabHistory(tab)
+
+proc genericTabTitle(state: GoldenItemState): cstring =
+  ## A generic pane's tab title, as both layout renderers set it: a diff's
+  ## names its target, every other pane its kind's caption.
+  if state.content == Content.UnifiedDiff:
+    let component = data.ui.componentMapping[state.content][state.id]
+    if not component.isNil:
+      let diffComp = UnifiedDiffComponent(component)
+      if not diffComp.diffTarget.isNil and ($diffComp.diffTarget).startsWith("diff:"):
+        let target = ($diffComp.diffTarget)[5 .. ^1]
+        if target == "Working Tree":
+          return "Diff: Working Tree"
+        elif target.startsWith("file:"):
+          let filepath = target[5 .. ^1]
+          let slashIdx = filepath.rfind('/')
+          let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
+          return cstring("Diff: " & baseName)
+        elif target.startsWith("commit:"):
+          let commitPart = target[7 .. ^1]
+          let colonIdx = commitPart.find(':')
+          if colonIdx >= 0:
+            let filepath = commitPart[colonIdx + 1 .. ^1]
+            let slashIdx = filepath.rfind('/')
+            let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
+            return cstring("Diff: " & baseName & " (" & commitPart[0 ..< min(6, colonIdx)] & ")")
+          else:
+            return cstring("Diff: " & commitPart[0 ..< min(6, commitPart.len)])
+        else:
+          return cstring("Diff: " & target)
+      else:
+        return cstring(convertTabTitle($state.content))
+    else:
+      return cstring(convertTabTitle($state.content))
+  else:
+    return cstring(convertTabTitle($state.content))
+
+proc mountNativePane(host: kdom.Element; state: GoldenItemState;
+                     item: JsObject) =
   ## The native renderer's mount (`ui/native_dock`): what the GoldenLayout
   ## registrations of `editorComponent` and `genericUiComponent` do when they
-  ## mount a pane, into the `lm_content` element the renderer made for it.
+  ## mount a pane, into the `lm_content` element the renderer made for it,
+  ## and what their `tab` handlers do (`bindLayoutItemForTab`): the component
+  ## gets the pane's item.
   let element = cast[Element](host)
   markPaneScope(element, state)
   registerOpenComponent(state)
@@ -2084,30 +2162,128 @@ proc mountNativePane(host: kdom.Element; state: GoldenItemState) =
     element.mountComponentContainer(cstring(fmt"editorComponent-{state.id}"))
     let component = editorComponentFor(state)
     if not component.isNil:
+      component.layoutItem = cast[GoldenContentItem](item)
       EditorViewComponent(component).renderTopLevelEditorDirect(
         cast[dom_api.Element](element.firstChild))
   else:
     mountGenericPaneInto(element, state)
+    if data.ui.componentMapping[state.content].hasKey(state.id):
+      let component = data.ui.componentMapping[state.content][state.id]
+      if not component.isNil:
+        component.layoutItem = cast[GoldenContentItem](item)
 
-proc decorateNativeTab(tab: kdom.Element; state: GoldenItemState) =
+proc notOnNativeRenderer(what: string): proc (ev: kdom.Event) =
+  ## A tab menu entry whose behaviour comes with a later slice of the native
+  ## renderer: it is listed as on GoldenLayout, and says so when chosen.
+  result = proc (ev: kdom.Event) =
+    cwarn cstring("layout: " & what & " is not done by the native layout " &
+      "renderer yet")
+
+proc addNativeTabMenu(tab: kdom.Element; item: JsObject) =
+  ## `addPanelTransferContextMenu`'s menu on a native tab: the same entries in
+  ## the same order. Close closes the pane; pinning (with the auto-hide
+  ## docks), maximising (with zoom) and sending to another window (with
+  ## popouts) come with their slices and report that until then.
+  setPressMenu(cast[JsObject](tab), proc(event: JsObject): bool =
+    let x = event.clientX.to(int)
+    let y = event.clientY.to(int)
+    var items = @[
+      ContextMenuItem(name: cstring"Pin to Left", hint: cstring"",
+        handler: notOnNativeRenderer("pinning a pane")),
+      ContextMenuItem(name: cstring"Pin to Bottom", hint: cstring"",
+        handler: notOnNativeRenderer("pinning a pane")),
+      ContextMenuItem(name: cstring"Pin to Right", hint: cstring"",
+        handler: notOnNativeRenderer("pinning a pane")),
+      ContextMenuItem(name: cstring"Close", hint: cstring"",
+        handler: proc(ev: kdom.Event) =
+          discard item.remove()),
+      ContextMenuItem(name: cstring"Maximise container", hint: cstring"",
+        handler: notOnNativeRenderer("maximising a container"))
+    ]
+    when not defined(ctWeb):
+      let session = data.activeSession
+      let tabId = if session.isNil: 0 else: int(session.id)
+      let replayId = if session.isNil: -1 else: session.replayId
+      var sendTo = buildSendToWindowMenuItems(cast[GoldenContentItem](item),
+        tabId, replayId, knownOtherWindows)
+      for entry in sendTo.mitems:
+        entry.handler = notOnNativeRenderer("sending a pane to a window")
+      showContextMenu(items & sendTo, x, y)
+      proc refreshWindows() {.async.} =
+        knownOtherWindows = await requestWindowList()
+      discard refreshWindows()
+    else:
+      showContextMenu(items, x, y)
+    true)
+
+proc decorateNativeTab(tab: kdom.Element; state: GoldenItemState;
+                       item: JsObject) =
   ## What the GoldenLayout registrations' `tab` handlers give a tab, on a tab
   ## the native renderer made: the title (`Tab.setTitle` writes the text into
-  ## `lm_title` and the full title on the tab), the pane marker and the pin
-  ## button. Pinning, the tab menu and tab drag come with the later slices;
-  ## until then the pin button reports that it is not wired.
+  ## `lm_title` and the full title on the tab), the tab menu, the pane marker
+  ## and the pin button, which reports that pinning comes later; and for an
+  ## editor's tab, the editor's stack as the active editor panel. What a press
+  ## on the tab does is its operation's (`native_dock.wireTab`,
+  ## `nativeTabPressed`), not a listener here.
   let title = cast[kdom.Element](tab.toJs.querySelector(cstring".lm_title"))
   let isEditor = state.isEditor and state.content == Content.EditorView
   let full =
     if isEditor: state.label
-    else: cstring(convertTabTitle($state.content))
+    else: genericTabTitle(state)
   tab.setAttribute(cstring"title", full)
   if not title.isNil:
     title.textContent = if isEditor: editorTabText(state.label) else: full
-  if not isEditor:
+  addNativeTabMenu(tab, item)
+  if isEditor:
+    let panel = cast[GoldenContentItem](item.parent)
+    data.ui.activeEditorPanel = panel
+    for view, _ in data.ui.editorPanels:
+      data.ui.editorPanels[view] = panel
+  else:
     markPanelTab(tab.toJs, state.content)
   injectPinButton(tab.toJs, proc() =
     cwarn "layout: pinning a pane is not done by the native layout " &
       "renderer yet")
+
+proc nativePaneClosed(host: kdom.Element; state: GoldenItemState) =
+  ## A pane the native renderer closed: GoldenLayout's `itemDestroyed`
+  ## handler's work (`wireGoldenLayoutEvents`) and the component container's
+  ## `destroy` (its panels disposed with it).
+  if not host.isNil:
+    disposePanelsIn(cast[dom_api.Element](host))
+  if state.isEditor:
+    let id = state.fullPath
+    if data.services.editor.open.hasKey(id):
+      data.closeEditorTab(id)
+  data.closeLayoutTab(state.content, state.id)
+  data.ui.saveLayout = true
+  dispatchLayoutUpdated()
+
+proc nativeTabPressed(host: kdom.Element; state: GoldenItemState) =
+  ## A press on a native tab activated its pane (`layout.activate-tab`): what
+  ## the editor registration's tab `click` handler does on GoldenLayout — the
+  ## file becomes the active editor and its flow is refreshed, now and after
+  ## the layout has settled.
+  if not (state.isEditor and state.content == Content.EditorView):
+    return
+  let editorPathForTab = state.label
+  if data.ui.editors.hasKey(editorPathForTab):
+    let editor = data.ui.editors[editorPathForTab]
+    data.services.editor.active = editorPathForTab
+    editor.refreshFlowAfterActivation()
+    discard setTimeout(proc() =
+      editor.refreshFlowAfterActivation()
+    , 250)
+    discard setTimeout(proc() =
+      editor.refreshFlowAfterActivation()
+    , 1000)
+
+proc nativePaneActivated(host: kdom.Element; state: GoldenItemState) =
+  ## A pane became its stack's active tab on the native renderer: for an
+  ## editor's file, what the editor stack's `activeContentItemChanged`
+  ## handler does.
+  if state.content == Content.EditorView and state.isEditor:
+    editorTabActivated(state.fullPath)
 
 proc initNativeLayout(root: kdom.Element;
                       initialLayout: GoldenLayoutResolvedConfig): bool =
@@ -2121,6 +2297,9 @@ proc initNativeLayout(root: kdom.Element;
     cwarn "layout: the native layout renderer cannot draw this layout; " &
       "using GoldenLayout"
     return false
+  dock.closed = nativePaneClosed
+  dock.activated = nativePaneActivated
+  dock.tabPressed = nativeTabPressed
   data.ui.nativeDock = dock
   dock.render()
   dock.watchResize()
@@ -2295,39 +2474,7 @@ proc initGoldenLayout(root: kdom.Element;
               return
 
             let editorPath = componentState.fullPath.to(cstring)
-            cdebug "layout: tab changed: active = " & $editorPath
-            data.services.editor.active = editorPath
-            let editor = data.ui.editors[editorPath]
-            editor.refreshFlowAfterActivation()
-
-            # A GENERATED-CODE LISTING FOLLOWS THE ACTIVE SOURCE TAB.
-            # `Generated-Code-Listing.md` §6.2: the leader is the document the
-            # user last interacted with, and switching tabs IS that
-            # interaction. The line travels with the path because each tab
-            # carries its own cursor — a consumer told only the path would
-            # keep the previous tab's line under the new tab's name until the
-            # user happened to move the caret.
-            #
-            # Read from the Monaco instance rather than from `tabInfo
-            # .viewLine`, which is a scroll target and not a caret: they agree
-            # after a jump and diverge the moment a user clicks a line.
-            if not editorActiveTabChangedHook.isNil:
-              var activeLine = 1
-              if not editor.monacoEditor.isNil:
-                let position = editor.monacoEditor.getPosition()
-                if not position.isNil:
-                  activeLine = cast[int](position.lineNumber)
-              editorActiveTabChangedHook(editorPath, activeLine)
-            let tab = EditorViewTabArgs(name: editorPath, editorView: editor.editorView)
-            # check if current active tab is newly created or it exists in tab history
-            if data.services.editor.tabHistory.find(tab) == -1:
-              # if the tab is newly created it needs to be added to history without time limit (immediately)
-              data.services.editor.addTabToHistory(tab)
-            else:
-              # if it is existing (already is in the history), the tab history time limit should expire
-              # because existing tab is added to history only if the user keeps it open
-              # if the user switch to another tab before the limit expires - the tab should not be added to history
-              data.services.editor.eventuallyUpdateTabHistory(tab)
+            editorTabActivated(editorPath)
 
       # M21: Attach "Send to Window" context menu to the tab.
       addPanelTransferContextMenu(tab, cast[GoldenContentItem](tab.contentItem))
@@ -2399,37 +2546,7 @@ proc initGoldenLayout(root: kdom.Element;
       # above shares.
       bindLayoutItemForTab(state, container)
 
-      if state.content == Content.UnifiedDiff:
-        let component = data.ui.componentMapping[state.content][state.id]
-        if not component.isNil:
-          let diffComp = UnifiedDiffComponent(component)
-          if not diffComp.diffTarget.isNil and ($diffComp.diffTarget).startsWith("diff:"):
-            let target = ($diffComp.diffTarget)[5 .. ^1]
-            if target == "Working Tree":
-              tab.setTitle("Diff: Working Tree")
-            elif target.startsWith("file:"):
-              let filepath = target[5 .. ^1]
-              let slashIdx = filepath.rfind('/')
-              let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
-              tab.setTitle(cstring("Diff: " & baseName))
-            elif target.startsWith("commit:"):
-              let commitPart = target[7 .. ^1]
-              let colonIdx = commitPart.find(':')
-              if colonIdx >= 0:
-                let filepath = commitPart[colonIdx + 1 .. ^1]
-                let slashIdx = filepath.rfind('/')
-                let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
-                tab.setTitle(cstring("Diff: " & baseName & " (" & commitPart[0 ..< min(6, colonIdx)] & ")"))
-              else:
-                tab.setTitle(cstring("Diff: " & commitPart[0 ..< min(6, commitPart.len)]))
-            else:
-              tab.setTitle(cstring("Diff: " & target))
-          else:
-            tab.setTitle(cstring(convertTabTitle($state.content)))
-        else:
-          tab.setTitle(cstring(convertTabTitle($state.content)))
-      else:
-        tab.setTitle(cstring(convertTabTitle($state.content)))
+      tab.setTitle(genericTabTitle(state))
 
       # M21: Attach "Send to Window" context menu to the tab.
       addPanelTransferContextMenu(tab, cast[GoldenContentItem](tab.contentItem))

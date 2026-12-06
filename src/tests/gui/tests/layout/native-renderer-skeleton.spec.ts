@@ -25,102 +25,11 @@
  * GoldenLayout and a real recording.
  */
 
-import { expect, type ElectronApplication, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { test } from "../../lib/fixtures";
-import { LayoutPage } from "../../page-objects/layout-page";
-
-type Box = { x: number; y: number; w: number; h: number };
-type StackShape = Box & { tabs: string[]; shownHasContent: boolean };
-type Snapshot = { dom: string[]; stacks: StackShape[]; splitters: Box[] };
-
-/** Everything the comparison reads, relative to the layout's root. */
-async function snapshot(page: Page): Promise<Snapshot> {
-  return page.evaluate(() => {
-    const root = document.querySelector(".lm_goldenlayout.lm_root") as HTMLElement | null;
-    if (!root) return { dom: [], stacks: [], splitters: [] };
-    const r = root.getBoundingClientRect();
-    const box = (e: Element) => {
-      const b = e.getBoundingClientRect();
-      return { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height };
-    };
-    // The DOM, as lines of depth, tag, `lm_*` classes and visibility. State
-    // that follows focus (`lm_focused`, `lm_selected`) is left out: it follows
-    // the pointer and the keyboard, not the renderer.
-    const dom: string[] = [];
-    const walk = (e: Element, depth: number) => {
-      const cls = Array.from(e.classList)
-        .filter((c) => c.startsWith("lm_") && c !== "lm_focused" && c !== "lm_selected")
-        .sort().join(".");
-      const hidden = getComputedStyle(e).display === "none" ? " hidden" : "";
-      dom.push(`${depth} ${e.tagName.toLowerCase()}${cls ? "." + cls : ""}${hidden}`);
-      if (e.classList.contains("lm_content")) return;
-      for (const c of Array.from(e.children)) walk(c, depth + 1);
-    };
-    walk(root, 0);
-    const stacks = Array.from(root.querySelectorAll(".lm_stack")).map((s) => {
-      const shown = Array.from(s.querySelectorAll(":scope > .lm_items > * > .lm_content"))
-        .find((c) => getComputedStyle(c.parentElement as Element).display !== "none");
-      return {
-        ...box(s),
-        tabs: Array.from(s.querySelectorAll(":scope > .lm_header .lm_tab .lm_title"))
-          .map((t) => (t.textContent ?? "").trim()),
-        shownHasContent: !!shown && shown.querySelectorAll("*").length > 0,
-      };
-    }).sort((a, b) => a.x - b.x || a.y - b.y);
-    const splitters = Array.from(root.querySelectorAll(".lm_splitter")).map(box)
-      .sort((a, b) => a.x - b.x || a.y - b.y);
-    return { dom, stacks, splitters };
-  });
-}
-
-/** The trace is loaded, the source file has its tab, and the layout is still. */
-async function settled(page: Page): Promise<void> {
-  await new LayoutPage(page).waitForTraceLoaded();
-  await expect.poll(async () => page.locator(".lm_goldenlayout .lm_tab .lm_title")
-    .filter({ hasText: "main.py" }).count(), { timeout: 60_000 }).toBeGreaterThan(0);
-  let last = "";
-  await expect.poll(async () => {
-    const now = JSON.stringify(await snapshot(page));
-    const still = now === last;
-    last = now;
-    return still;
-  }, { timeout: 30_000, intervals: [500] }).toBe(true);
-}
-
-async function resize(page: Page, electronApp: ElectronApplication | null | undefined): Promise<void> {
-  if (electronApp) {
-    await electronApp.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0].setSize(1400, 900));
-  } else {
-    await page.setViewportSize({ width: 1400, height: 900 });
-  }
-  await settled(page);
-}
-
-function expectSame(native: Snapshot, reference: Snapshot, when: string): void {
-  // 1. The DOM.
-  expect(native.dom, `${when}: GoldenLayout's elements, classes and nesting`)
-    .toEqual(reference.dom);
-  // 2. The geometry and the tabs.
-  expect(native.stacks.length, `${when}: stacks`).toBe(reference.stacks.length);
-  for (let i = 0; i < reference.stacks.length; i++) {
-    const a = reference.stacks[i]; const b = native.stacks[i];
-    for (const k of ["x", "y", "w", "h"] as const) {
-      expect(Math.abs(a[k] - b[k]), `${when}: stack ${i} ${k}`).toBeLessThanOrEqual(0.5);
-    }
-    expect(b.tabs, `${when}: stack ${i} tabs`).toEqual(a.tabs);
-    // 3. The shown pane is mounted wherever GoldenLayout's is.
-    expect(b.shownHasContent, `${when}: stack ${i} (${a.tabs.join(",")}) pane content`)
-      .toBe(a.shownHasContent);
-  }
-  expect(native.splitters.length, `${when}: splitters`).toBe(reference.splitters.length);
-  for (let i = 0; i < reference.splitters.length; i++) {
-    for (const k of ["x", "y", "w", "h"] as const) {
-      expect(Math.abs(reference.splitters[i][k] - native.splitters[i][k]),
-        `${when}: splitter ${i} ${k}`).toBeLessThanOrEqual(0.5);
-    }
-  }
-}
+import {
+  expectNative, expectSame, resize, settled, snapshot, type Snapshot,
+} from "../../lib/layout-renderer-parity";
 
 for (const deploymentMode of ["electron", "web"] as const) {
   const reference: { first?: Snapshot; resized?: Snapshot } = {};
@@ -144,6 +53,7 @@ for (const deploymentMode of ["electron", "web"] as const) {
         expect(reference.first.stacks.length).toBeGreaterThan(2);
         expect(reference.first.dom[0]).toContain("lm_goldenlayout");
         await resize(ctPage, electronApp);
+        await settled(ctPage);
         reference.resized = await snapshot(ctPage);
       });
     });
@@ -160,11 +70,10 @@ for (const deploymentMode of ["electron", "web"] as const) {
           test.skip(!reference.first || !reference.resized,
             "the GoldenLayout reference did not run");
           await settled(ctPage);
-          // The native renderer drew this window: GoldenLayout never ran in it.
-          expect(await ctPage.evaluate(() =>
-            !!(window as any).data?.ui?.nativeDock)).toBe(true);
+          await expectNative(ctPage);
           expectSame(await snapshot(ctPage), reference.first!, "first size");
           await resize(ctPage, electronApp);
+          await settled(ctPage);
           expectSame(await snapshot(ctPage), reference.resized!, "after the resize");
         });
     });

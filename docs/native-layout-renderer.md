@@ -24,19 +24,30 @@ log says why; it is never left blank or drawn differently.
 
 ## What the native renderer does today
 
-The skeleton. The layout the desktop would hand GoldenLayout is read into the
-core's tree and drawn with GoldenLayout's own elements, `lm_*` classes and
-inline sizes, with GoldenLayout's own size arithmetic, so the stylesheets style
-both renderers the same way and the two draw the same pixels. Each pane is
-mounted through the same mount GoldenLayout's registrations use, and panes
-opened later — the editor's files — go where GoldenLayout would put them. It
-follows the window's size, updating the elements in place. The auto-hide edge
-strips and the docked panes of the shared default are set up as on the
-GoldenLayout path.
+The layout the desktop would hand GoldenLayout is read into the core's tree
+and drawn with GoldenLayout's own elements, `lm_*` classes and inline sizes,
+with GoldenLayout's own size arithmetic, so the stylesheets style both
+renderers the same way and the two draw the same pixels. Each pane is mounted
+through the same mount GoldenLayout's registrations use, and panes opened
+later — the editor's files — go where GoldenLayout would put them. It follows
+the window's size, updating the elements in place. The auto-hide edge strips
+and the docked panes of the shared default are set up as on the GoldenLayout
+path.
 
-Not yet, and each comes measured against GoldenLayout: switching, closing and
-dragging tabs, dragging splitters, pinning and the auto-hide overlay, popouts,
-zoom and the layout gestures, saving the arrangement.
+Tabs work as GoldenLayout's do: a click activates a tab and focuses its pane,
+the close button closes it, the tab before it (or after the first) becomes
+active, and emptied stacks and containers fold by GoldenLayout's rules. The
+overflow rule is GoldenLayout's too; on the desktop it never moves a tab,
+since the tabs shrink to share their strip, and the button that would open the
+overflow list is removed on both renderers. The tab's right-click menu lists GoldenLayout's entries; Close
+works, and pinning, maximising and sending a pane to another window report
+that they come later. Code that calls GoldenLayout's API on a pane (its parent
+stack, `setActiveContentItem`, `remove`, `setTitle`) gets a GoldenLayout-shaped
+item from the native renderer.
+
+Not yet, and each comes measured against GoldenLayout: dragging tabs (and with
+it reordering a strip), dragging splitters, pinning and the auto-hide docks,
+popouts, zoom and the layout gestures, saving the arrangement.
 
 ## How it is built
 
@@ -44,9 +55,10 @@ zoom and the layout gestures, saving the arrangement.
 |---|---|
 | The setting | `src/common/config.nim` (`layoutRenderer`), `src/frontend/ui/layout_renderer_flag.nim`; the environment variable is applied by `src/frontend/index/config.nim` (`loadConfig`) |
 | The frame as a value: GoldenLayout's elements, classes and pixel boxes for a layout tree | `src/frontend/view_vocabulary/dock_dom_frame.nim` |
-| The DOM writer and the pane placement | `src/frontend/ui/native_dock.nim`; the one fork is in `ui/layout.initLayout`, the placement of panes opened later in `utils.openLayoutTab` |
-| Headless tests (C and JS) | `src/frontend/viewmodel/tests/unit/test_dock_dom_frame.nim`, `test_layout_renderer_flag.nim` (JS) |
-| The two renderers side by side, in Electron and in Chromium through `ct host` | `src/tests/gui/tests/layout/native-renderer-skeleton.spec.ts` |
+| The DOM writer, the tabs and the panes' GoldenLayout-shaped items | `src/frontend/ui/native_dock.nim`; the one fork is in `ui/layout.initLayout`, the placement of panes opened later in `utils.openLayoutTab` |
+| GoldenLayout's activate and close rules on the core's tree | `src/frontend/view_vocabulary/dock_tree_ops.nim` |
+| Headless tests (C and JS) | `src/frontend/viewmodel/tests/unit/test_dock_dom_frame.nim`, `test_dock_tree_ops.nim`, `test_layout_renderer_flag.nim` (JS) |
+| The two renderers side by side, in Electron and in Chromium through `ct host` | `src/tests/gui/tests/layout/native-renderer-skeleton.spec.ts`, `native-renderer-tabs.spec.ts` (shared helpers in `src/tests/gui/lib/layout-renderer-parity.ts`) |
 
 ## Performance
 

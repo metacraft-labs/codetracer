@@ -201,7 +201,8 @@ proc paneTitle(n: LayoutNode): string =
   else: $n.id
 
 proc stackElem(panes: seq[LayoutNode]; active, x, y, width, height: int;
-               dims: DockDimensions; nextLeaf: var int): DockElem =
+               dims: DockDimensions; focusedLeaf: int;
+               nextLeaf: var int): DockElem =
   result = elem(deStack, "div", ["lm_item", "lm_stack"], width, height,
                 x = x, y = y)
   let bodyHeight = max(0, height - dims.headerHeight)
@@ -213,11 +214,19 @@ proc stackElem(panes: seq[LayoutNode]; active, x, y, width, height: int;
   for i, p in panes:
     let leaf = nextLeaf
     inc nextLeaf
+    let focused = leaf == focusedLeaf
     var tabClasses = @["lm_tab"]
     if i == active: tabClasses.add "lm_active"
+    # GoldenLayout's focus (`LayoutManager.setFocusedComponentItem`): the
+    # focused component's tab and title, and its stack's header.
+    if focused:
+      tabClasses.add "lm_focused"
+      header.classes.add "lm_focused"
     let tab = elem(deTab, "div", tabClasses, leaf = leaf)
     tab.title = paneTitle(p)
-    let title = elem(deTitle, "span", ["lm_title"], leaf = leaf)
+    let title = elem(deTitle, "span",
+                     (if focused: @["lm_title", "lm_focused"] else: @["lm_title"]),
+                     leaf = leaf)
     title.title = tab.title
     tab.children = @[title, elem(deCloseTab, "div", ["lm_close_tab"], leaf = leaf)]
     tabs.children.add tab
@@ -262,13 +271,15 @@ proc splitterElem(horizontal: bool; x, y: int; dims: DockDimensions): DockElem =
   result.children = @[handle]
 
 proc project(n: LayoutNode; x, y, width, height: int; dims: DockDimensions;
-             nextLeaf: var int): DockElem =
+             focusedLeaf: int; nextLeaf: var int): DockElem =
   case n.kind
   of lnPane:
-    result = stackElem(@[n], 0, x, y, width, height, dims, nextLeaf)
+    result = stackElem(@[n], 0, x, y, width, height, dims, focusedLeaf,
+                       nextLeaf)
   of lnStack:
     let active = max(0, min(n.activeIndex, n.children.high))
-    result = stackElem(n.children, active, x, y, width, height, dims, nextLeaf)
+    result = stackElem(n.children, active, x, y, width, height, dims,
+                       focusedLeaf, nextLeaf)
   of lnRow, lnColumn:
     let horizontal = n.kind == lnRow
     result =
@@ -295,17 +306,20 @@ proc project(n: LayoutNode; x, y, width, height: int; dims: DockDimensions;
         at += dims.borderWidth
       let e = max(0, extents[i])
       let child =
-        if horizontal: project(c, at, y, e, height, dims, nextLeaf)
-        else: project(c, x, at, width, e, dims, nextLeaf)
+        if horizontal: project(c, at, y, e, height, dims, focusedLeaf, nextLeaf)
+        else: project(c, x, at, width, e, dims, focusedLeaf, nextLeaf)
       result.children.add child
       at += e
 
 proc dockFrame*(tree: LayoutNode; width, height: int;
-                dims = DesktopDockDimensions): DockElem =
+                dims = DesktopDockDimensions; focusedLeaf = -1): DockElem =
   ## The element tree for `tree` in a `width` x `height` layout container.
+  ## `focusedLeaf` is the depth-first ordinal of the focused pane, -1 for
+  ## none.
   result = elem(deRoot, "div", ["lm_goldenlayout", "lm_item", "lm_root"],
                 width, height, x = 0, y = 0)
   if tree.isNil:
     return
   var nextLeaf = 0
-  result.children = @[project(tree, 0, 0, width, height, dims, nextLeaf)]
+  result.children = @[project(tree, 0, 0, width, height, dims, focusedLeaf,
+                              nextLeaf)]

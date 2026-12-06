@@ -15,10 +15,19 @@
 ## files above all — are placed where GoldenLayout's API would put them
 ## (`utils.openLayoutTab` → `openPane`).
 ##
-## Static for now: tabs do not switch on a click, splitters do not drag,
-## nothing is docked to an edge, nothing pops out. Those are later slices of
-## the plan, each measured against GoldenLayout. GoldenLayout is the default
-## and is untouched.
+## Tabs behave as GoldenLayout's do: a click activates a tab and focuses its
+## pane (`lm_focused` on the tab, its title and its header), the close button
+## closes it, GoldenLayout's own rules decide what becomes active and how the
+## emptied stacks and containers fold (`view_vocabulary/dock_tree_ops`), tabs
+## that do not fit their strip go to its overflow list exactly as GoldenLayout's
+## `TabsContainer.tryUpdateTabSizes` sends them there, and each pane has a
+## GoldenLayout-shaped item (`itemOf`) for the code that calls GoldenLayout's
+## API on a pane: its parent stack, `setActiveContentItem`, `remove`,
+## `setTitle`, `toConfig`.
+##
+## Not yet, each a later slice measured against GoldenLayout: dragging tabs
+## (to reorder them as well), dragging splitters, docking to an edge, popouts,
+## zoom. GoldenLayout is the default and is untouched.
 ##
 ## ## The writer
 ##
@@ -38,14 +47,21 @@ import ct_docking_layout/layout_model
 import ../headless_app/codetracer_panes
 from ../headless_app/desktop_panes import PaneContent, goldenConfigToLayoutNode,
   DesktopEditorIndex
-import ../view_vocabulary/dock_dom_frame
+import ../view_vocabulary/[dock_dom_frame, dock_tree_ops]
+import ../viewmodel/input/element_operations
 
 type
-  NativeDockMount* = proc (host: kdom.Element; state: GoldenItemState)
-    ## Mount the pane `state` names into `host` (its `lm_content` element).
-  NativeDockTab* = proc (tab: kdom.Element; state: GoldenItemState)
+  NativeDockMount* = proc (host: kdom.Element; state: GoldenItemState;
+                           item: JsObject)
+    ## Mount the pane `state` names into `host` (its `lm_content` element);
+    ## `item` is the pane's GoldenLayout-shaped item (`itemOf`).
+  NativeDockTab* = proc (tab: kdom.Element; state: GoldenItemState;
+                         item: JsObject)
     ## Give a freshly made `lm_tab` what GoldenLayout's registration gives
     ## the tab of that pane: its title, and CodeTracer's own tab decorations.
+  NativeDockPaneEvent* = proc (host: kdom.Element; state: GoldenItemState)
+    ## A pane was closed (`host` is its `lm_content`, already out of the
+    ## page), or became its stack's active tab.
 
   DockPane* = ref object
     node*: LayoutNode
@@ -54,6 +70,13 @@ type
     host: kdom.Element
       ## Its `lm_content`, made once.
     mounted: bool
+    title: cstring
+      ## A title set through `setTitle` after the tab was decorated; "" for
+      ## none.
+    tab: kdom.Element
+      ## Its `lm_tab` on screen.
+    item: JsObject
+      ## Its GoldenLayout-shaped item, made once (`itemOf`).
 
   NativeDock* = ref object of RootObj
     root*: kdom.Element
@@ -62,11 +85,21 @@ type
       ## The arrangement: the core's tree, the only arrangement state the
       ## renderer holds.
     dims*: DockDimensions
+    tabOverlapAllowance: float
+      ## `settings.tabOverlapAllowance` (GoldenLayout's default 0).
     panes*: seq[DockPane]
     editorStack*: LayoutNode
       ## The stack the editor's files open in, once the first one has.
+    focused: DockPane
+      ## GoldenLayout's focused component, nil for none.
     mount: NativeDockMount
     decorateTab: NativeDockTab
+    closed*: NativeDockPaneEvent
+    activated*: NativeDockPaneEvent
+    tabPressed*: NativeDockPaneEvent
+      ## A press on a pane's tab activated it (`layout.activate-tab`): what
+      ## the GoldenLayout registrations' tab `click` handlers do besides
+      ## GoldenLayout's own activation (an editor's flow refreshed).
     drawn: kdom.Element
       ## The `lm_goldenlayout` element on screen.
     lastFrame: DockElem
@@ -175,6 +208,9 @@ proc newNativeDock*(root: kdom.Element; config: JsObject;
   collectStates(rootItem, states)
   result = NativeDock(root: root, tree: tree, dims: dimensionsOf(parsed),
                       mount: mount, decorateTab: decorateTab)
+  let allowance = parsed{"settings", "tabOverlapAllowance"}
+  if not allowance.isNil and allowance.kind in {JInt, JFloat}:
+    result.tabOverlapAllowance = allowance.getFloat
   var leaves: seq[LayoutNode] = @[]
   leavesOf(tree, leaves)
   for leaf in leaves:
@@ -234,6 +270,36 @@ proc writeAttributes(dock: NativeDock; el: kdom.Element; e, was: DockElem) =
   if was.isNil or was.style != e.style:
     for (k, v) in e.style: el.setStyle(cstring(k), cstring(v))
 
+proc focusPane*(dock: NativeDock; pane: DockPane)
+proc closePane*(dock: NativeDock; pane: DockPane)
+proc itemOf*(dock: NativeDock; pane: DockPane): JsObject
+
+proc setTabTitle(tab: kdom.Element; title: cstring) =
+  ## `Tab.setTitle`: the text into `lm_title`, the whole title on the tab.
+  {.emit: ["""
+  var t = """, tab, """.querySelector('.lm_title');
+  if (t) { t.innerText = """, title, """; }
+  """, tab, """.title = """, title, """;"""].}
+
+proc wireTab(dock: NativeDock; tab: kdom.Element; pane: DockPane) =
+  ## What GoldenLayout's tab listeners do (`controls/tab.ts`), as operations
+  ## the window's one pointer listener performs (Input-Routing-And-Keymaps.md
+  ## §5.1; `viewmodel/input/dom_pointer`): the tab carries
+  ## `layout.activate-tab` — a press on it or its title focuses the pane
+  ## (`notifyFocus`) — and its close button `layout.close-pane`
+  ## (`notifyClose`). No view listener answers the press, so a user's pointer
+  ## row takes it as on any element.
+  let d = dock
+  let p = pane
+  bindElementOperation(tab.toJs, "layout.activate-tab", proc (press: PressInfo) =
+    d.focusPane(p)
+    if not d.tabPressed.isNil: d.tabPressed(p.host, p.state))
+  var close: kdom.Element
+  {.emit: [close, " = ", tab, ".querySelector(':scope > .lm_close_tab');"].}
+  if not close.isNil:
+    bindElementOperation(close.toJs, "layout.close-pane", proc (press: PressInfo) =
+      d.closePane(p))
+
 proc build(dock: NativeDock; e: DockElem; fresh: var seq[DockPane]): kdom.Element =
   let pane =
     if e.leaf >= 0 and e.leaf < dock.leafPanes.len: dock.leafPanes[e.leaf]
@@ -251,8 +317,109 @@ proc build(dock: NativeDock; e: DockElem; fresh: var seq[DockPane]): kdom.Elemen
     fresh.add pane
   for c in e.children:
     result.appendChild(dock.build(c, fresh))
-  if e.kind == deTab and not pane.isNil and not dock.decorateTab.isNil:
-    dock.decorateTab(result, pane.state)
+  if e.kind == deTab and not pane.isNil:
+    pane.tab = result
+    if not dock.decorateTab.isNil:
+      dock.decorateTab(result, pane.state, dock.itemOf(pane))
+    if pane.title.len > 0: setTabTitle(result, pane.title)
+    dock.wireTab(result, pane)
+
+proc tabOverflow(tabsEl, dropdownEl: kdom.Element; tabs: seq[kdom.Element];
+                 activeIndex: int; available, allowance: float) =
+  ## GoldenLayout's `TabsContainer.updateTabSizes` /`tryUpdateTabSizes`, as
+  ## written: the tabs that do not fit `available` pixels, after the overlap
+  ## `allowance` is spent, go to the overflow list; the active tab always
+  ## stays on the strip.
+  {.emit: ["""
+  (function (tabsEl, dropdown, tabs, activeIndex, available, allowance) {
+    function px(v) { return parseFloat(v) || 0; }
+    function attempt(dropdownActive) {
+      var cumulative = 0, exceeded = false;
+      var activeTab = tabs[activeIndex];
+      for (var i = 0; i < tabs.length; i++) {
+        var el = tabs[i];
+        if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
+        var width = el.offsetWidth + px(getComputedStyle(activeTab).marginRight);
+        cumulative += width;
+        var visible = activeIndex <= i ? cumulative
+          : cumulative + activeTab.offsetWidth + px(getComputedStyle(activeTab).marginRight);
+        if (visible > available) {
+          if (!exceeded) {
+            var overlap = (activeIndex > 0 && activeIndex <= i)
+              ? (visible - available) / (i - 1) : (visible - available) / i;
+            if (overlap < allowance) {
+              for (var j = 0; j <= i; j++) {
+                tabs[j].style.zIndex = (i - j) + 'px';
+                tabs[j].style.marginLeft = (j !== activeIndex && j !== 0) ? '-' + overlap + 'px' : '';
+              }
+              if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
+            } else {
+              exceeded = true;
+            }
+          } else if (i === activeIndex) {
+            el.style.zIndex = 'auto';
+            el.style.marginLeft = '';
+            if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
+          }
+          if (exceeded && i !== activeIndex) {
+            if (dropdownActive) {
+              el.style.zIndex = 'auto';
+              el.style.marginLeft = '';
+              if (el.parentElement !== dropdown) dropdown.appendChild(el);
+            } else {
+              return false;
+            }
+          }
+        } else {
+          el.style.zIndex = 'auto';
+          el.style.marginLeft = '';
+          if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
+        }
+      }
+      return true;
+    }
+    if (tabs.length > 0 && !attempt(false)) attempt(true);
+  })(""", tabsEl, ", ", dropdownEl, ", ", tabs, ", ", activeIndex, ", ",
+  available, ", ", allowance, ");"].}
+
+proc applyTabOverflow(dock: NativeDock) =
+  ## Every stack's strip, after the frame is on screen (`Header
+  ## .updateTabSizes`: the header's width less its control bar's, less a
+  ## `tabControlOffset` the desktop sets to 0).
+  var now: seq[DockElem] = @[]
+  preorder(dock.lastFrame, now)
+  var i = 0
+  while i < now.len:
+    if now[i].kind == deStack:
+      let header = dock.elements[i + 1]
+      var tabsEl, dropdownEl, controlsEl: kdom.Element
+      var tabs: seq[kdom.Element] = @[]
+      var active = 0
+      var j = i + 1
+      while j < now.len and (j == i + 1 or now[j].kind notin {deStack, deRow, deColumn, deSplitter}):
+        case now[j].kind
+        of deTabs: tabsEl = dock.elements[j]
+        of deTabDropdown: dropdownEl = dock.elements[j]
+        of deControls: controlsEl = dock.elements[j]
+        of deTab:
+          if "lm_active" in now[j].classes: active = tabs.len
+          tabs.add dock.elements[j]
+        else: discard
+        inc j
+      if not tabsEl.isNil and not dropdownEl.isNil and tabs.len > 0:
+        let available = float(offsetWidthOf(header) -
+          (if controlsEl.isNil: 0 else: offsetWidthOf(controlsEl)))
+        tabOverflow(tabsEl, dropdownEl, tabs, active, available,
+                    dock.tabOverlapAllowance)
+      i = j
+    else:
+      inc i
+
+proc focusedLeaf(dock: NativeDock): int =
+  if dock.focused.isNil: return -1
+  var leaves: seq[LayoutNode] = @[]
+  leavesOf(dock.tree, leaves)
+  leaves.find(dock.focused.node)
 
 proc render*(dock: NativeDock) =
   ## Project the tree at the container's current size and write it; mount
@@ -261,7 +428,7 @@ proc render*(dock: NativeDock) =
   let h = offsetHeightOf(dock.root)
   dock.lastWidth = w
   dock.lastHeight = h
-  let frame = dockFrame(dock.tree, w, h, dock.dims)
+  let frame = dockFrame(dock.tree, w, h, dock.dims, dock.focusedLeaf())
   var leaves: seq[LayoutNode] = @[]
   leavesOf(dock.tree, leaves)
   var leafPanes: seq[DockPane] = @[]
@@ -275,6 +442,7 @@ proc render*(dock: NativeDock) =
       let el = dock.elements[i]
       if not el.isNil: dock.writeAttributes(el, now[i], was[i])
     dock.lastFrame = frame
+    dock.applyTabOverflow()
     return
   dock.leafPanes = leafPanes
   dock.elements = @[]
@@ -284,10 +452,11 @@ proc render*(dock: NativeDock) =
   else: dock.root.replaceChild(drawn, dock.drawn)
   dock.drawn = drawn
   dock.lastFrame = frame
+  dock.applyTabOverflow()
   for p in fresh:
     if not p.mounted and not dock.mount.isNil:
       p.mounted = true
-      dock.mount(p.host, p.state)
+      dock.mount(p.host, p.state, dock.itemOf(p))
 
 proc watchResize*(dock: NativeDock) =
   ## Re-project whenever the container changes size.
@@ -327,28 +496,160 @@ proc stackOf(dock: NativeDock; node: LayoutNode): LayoutNode =
     nil
   search(dock.tree)
 
-proc activatePane*(dock: NativeDock; pane: DockPane) =
-  ## Make `pane` its stack's active tab, as `setActiveContentItem` does.
-  let s = dock.stackOf(pane.node)
-  if s.isNil: return
-  let i = s.children.find(pane.node)
-  if i >= 0 and s.activeIndex != i:
-    s.activeIndex = i
-    dock.render()
+proc activeChanged(dock: NativeDock; s: LayoutNode) =
+  ## `activeContentItemChanged`: the stack `s`'s active pane, to the caller.
+  if s.isNil or dock.activated.isNil or s.children.len == 0: return
+  let p = dock.paneOf(s.children[max(0, min(s.activeIndex, s.children.high))])
+  if not p.isNil: dock.activated(p.host, p.state)
 
-proc insertTopLevel(dock: NativeDock; node: LayoutNode; index: int) =
-  ## `RowOrColumn.addChild` on the root row: the new region gets `1/n` of the
-  ## row and every other one is scaled by `(100 - that) / 100`, the sizes
-  ## first resolved to percentages as GoldenLayout holds them.
+proc activatePane*(dock: NativeDock; pane: DockPane) =
+  ## `Stack.setActiveContentItem(item, focus = false)`: `pane` becomes its
+  ## stack's active tab; the focus moves with it only when its stack has it.
+  let s = dock.stackOf(pane.node)
+  let changed = activateLeaf(dock.tree, pane.node)
+  if not dock.focused.isNil and not s.isNil and
+     dock.stackOf(dock.focused.node) == s:
+    dock.focused = pane
+  if changed or not dock.focused.isNil:
+    dock.render()
+  if changed: dock.activeChanged(s)
+
+proc focusPane*(dock: NativeDock; pane: DockPane) =
+  ## A tab's click (`Stack.setActiveComponentItem(item, focus = true)`):
+  ## `pane` becomes its stack's active tab and the focused component.
+  let changed = activateLeaf(dock.tree, pane.node)
+  if changed or dock.focused != pane:
+    dock.focused = pane
+    dock.render()
+  if changed: dock.activeChanged(dock.stackOf(pane.node))
+
+proc contains(n, target: LayoutNode): bool =
+  if n.isNil: return false
+  if n == target: return true
+  for c in n.children:
+    if c.contains(target): return true
+  false
+
+proc closePane*(dock: NativeDock; pane: DockPane) =
+  ## A tab's close (`Header` → `Stack.removeChild`): the pane goes, GoldenLayout
+  ## decides what becomes active and how emptied stacks and containers fold
+  ## (`dock_tree_ops.closeLeaf`), and the caller hears of it as of
+  ## GoldenLayout's `itemDestroyed`.
+  let s = dock.stackOf(pane.node)
+  let wasActive = not s.isNil and s.children.len > 0 and
+    s.children[max(0, min(s.activeIndex, s.children.high))] == pane.node
+  if dock.focused == pane: dock.focused = nil
+  if not closeLeaf(dock.tree, pane.node): return
+  let at = dock.panes.find(pane)
+  if at >= 0: dock.panes.delete(at)
+  if not dock.editorStack.isNil and not dock.tree.contains(dock.editorStack):
+    dock.editorStack = nil
+  dock.render()
+  if wasActive and not s.isNil and dock.tree.contains(s): dock.activeChanged(s)
+  if not dock.closed.isNil: dock.closed(pane.host, pane.state)
+
+proc setTitle*(dock: NativeDock; pane: DockPane; title: cstring) =
+  ## `ComponentItem.setTitle` → `Tab.setTitle`.
+  pane.title = title
+  if not pane.tab.isNil: setTabTitle(pane.tab, title)
+
+proc defineGetter(o: JsObject; name: cstring; getter: proc (): JsObject)
+  {.importjs: "Object.defineProperty(#, #, { get: function () { return (#)(); } })".}
+
+proc stackItemOf(dock: NativeDock; s: LayoutNode): JsObject =
+  ## The GoldenLayout-shaped stack around `s` (or around a bare pane, a stack
+  ## of one): `isStack`, `contentItems`, `getActiveContentItem`,
+  ## `setActiveContentItem`, `remove`. Read live, so a stack kept by a caller
+  ## (`data.ui.activeEditorPanel`) follows its tabs as GoldenLayout's does.
+  let d = dock
+  let node = s
+  proc panes(): seq[DockPane] =
+    if node.isNil: return
+    if node.kind == lnStack:
+      for c in node.children:
+        let p = d.paneOf(c)
+        if not p.isNil: result.add p
+    else:
+      let p = d.paneOf(node)
+      if not p.isNil: result.add p
+  result = newJsObject()
+  result.isStack = true
+  result.isComponent = false
+  result.defineGetter(cstring"contentItems", proc (): JsObject =
+    var list: seq[JsObject] = @[]
+    for p in panes(): list.add d.itemOf(p)
+    list.toJs)
+  result.getActiveContentItem = proc (): JsObject =
+    let ps = panes()
+    if ps.len == 0: return nil
+    if node.kind != lnStack: return d.itemOf(ps[0])
+    let p = d.paneOf(node.children[max(0, min(node.activeIndex, node.children.high))])
+    if p.isNil: nil else: d.itemOf(p)
+  result.setActiveContentItem = proc (item: JsObject) =
+    for p in panes():
+      if d.itemOf(p) == item:
+        d.activatePane(p)
+        return
+  result.remove = proc () =
+    for p in panes(): d.closePane(p)
+
+proc itemOf*(dock: NativeDock; pane: DockPane): JsObject =
+  ## The pane's GoldenLayout-shaped component item, for the code that calls
+  ## GoldenLayout's API on a pane (`component.layoutItem`): `isComponent`,
+  ## `parent`, `config` / `toConfig()`, `setTitle`, `remove`, `tab`. One per
+  ## pane, so items compare equal as GoldenLayout's do.
+  if not pane.item.isNil: return pane.item
+  let d = dock
+  let p = pane
+  let o = newJsObject()
+  o.isComponent = true
+  o.isStack = false
+  let componentType =
+    if p.state.isEditor and p.state.content == Content.EditorView:
+      cstring"editorComponent"
+    else: cstring"genericUiComponent"
+  let config = newJsObject()
+  config.`type` = cstring"component"
+  config.componentType = componentType
+  config.componentState = p.state.toJs
+  o.config = config
+  o.toConfig = proc (): JsObject = config
+  o.setTitle = proc (title: cstring) = d.setTitle(p, title)
+  o.remove = proc () = d.closePane(p)
+  o.defineGetter(cstring"parent", proc (): JsObject =
+    let s = d.stackOf(p.node)
+    d.stackItemOf(if s.isNil: p.node else: s))
+  o.defineGetter(cstring"tab", proc (): JsObject =
+    let t = newJsObject()
+    t.element = p.tab.toJs
+    t.setTitle = proc (title: cstring) = d.setTitle(p, title)
+    var titleEl: JsObject
+    if not p.tab.isNil:
+      titleEl = p.tab.toJs.querySelector(cstring".lm_title")
+    t.titleElement = titleEl
+    t.contentItem = o
+    t)
+  pane.item = o
+  o
+
+proc insertTopLevel(dock: NativeDock; node: LayoutNode; index: int): bool =
+  ## `RowOrColumn.addChild` on the layout's top container: the new region
+  ## gets `1/n` of it and every other one is scaled by `(100 - that) / 100`,
+  ## the sizes first resolved to percentages as GoldenLayout holds them.
+  ## False when there is no top container to add to (GoldenLayout refuses
+  ## then too: `utils.openNewLayoutContainer`).
+  let top = dock.tree
+  if top.isNil or top.kind notin {lnRow, lnColumn}: return false
   var weights: seq[float] = @[]
-  for c in dock.tree.children: weights.add c.weight
+  for c in top.children: weights.add c.weight
   let percents = goldenLayoutPercents(weights)
-  let n = dock.tree.children.len + 1
+  let n = top.children.len + 1
   let share = (1.0 / float(n)) * 100.0
-  for i, c in dock.tree.children:
+  for i, c in top.children:
     c.weight = percents[i] * ((100.0 - share) / 100.0)
   node.weight = share
-  dock.tree.children.insert(node, max(0, min(index, dock.tree.children.len)))
+  top.children.insert(node, max(0, min(index, top.children.len)))
+  true
 
 proc applyRegionPercent(dock: NativeDock; node: LayoutNode; wanted: float) =
   ## `utils.openNewLayoutContainer`'s width for the editor: `wanted` percent
@@ -366,23 +667,28 @@ proc openPane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
                inEditorArea: bool; editorAreaPercent: float): DockPane =
   ## Place a pane opened at run time where GoldenLayout's API puts it
   ## (`utils.openLayoutTab`): an editor-area pane in the editor's stack,
-  ## created at index 1 of the root row the first time; any other pane in a
-  ## new stack at the end of the root row. The new pane is its stack's active
-  ## tab. Renders and mounts it.
+  ## created at index 1 of the top row the first time; any other pane in a
+  ## new stack at the end of the top row. The new pane is its stack's active
+  ## tab. Renders and mounts it. Nil when the layout has no top container to
+  ## place it in.
   let leaf = pane(kind)
-  if inEditorArea:
-    if dock.editorStack.isNil:
-      dock.editorStack = stack([leaf])
-      dock.insertTopLevel(dock.editorStack, DesktopEditorIndex)
-      dock.applyRegionPercent(dock.editorStack, editorAreaPercent)
-    else:
-      dock.editorStack.children.add leaf
-      dock.editorStack.activeIndex = dock.editorStack.children.high
+  if inEditorArea and not dock.editorStack.isNil:
+    dock.editorStack.children.add leaf
+    dock.editorStack.activeIndex = dock.editorStack.children.high
   else:
-    dock.insertTopLevel(stack([leaf]), dock.tree.children.len)
+    let s = stack([leaf])
+    let at = if inEditorArea: DesktopEditorIndex
+             elif dock.tree.isNil: 0
+             else: dock.tree.children.len
+    if not dock.insertTopLevel(s, at):
+      return nil
+    if inEditorArea:
+      dock.editorStack = s
+      dock.applyRegionPercent(s, editorAreaPercent)
   result = DockPane(node: leaf, state: state)
   dock.panes.add result
   dock.render()
+  dock.activeChanged(dock.stackOf(leaf))
 
 proc nativeDockOf*(data: Data): NativeDock =
   ## The active session's native renderer, or nil under GoldenLayout.

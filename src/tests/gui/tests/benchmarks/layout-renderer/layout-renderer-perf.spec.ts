@@ -325,9 +325,7 @@ test.describe("layout renderer performance", () => {
     const tabCounts = await page.$$eval(".lm_goldenlayout .lm_stack", (stacks) =>
       stacks.map((s) => s.querySelectorAll(":scope > .lm_header > .lm_tabs > .lm_tab").length));
     const widest = tabCounts.indexOf(Math.max(...tabCounts));
-    if (renderer === "native") {
-      scenarios.T1 = { skipped: "the native renderer's tabs do not switch on a click yet" };
-    } else if (widest < 0 || tabCounts[widest] < 2) {
+    if (widest < 0 || tabCounts[widest] < 2) {
       scenarios.T1 = { skipped: "no stack with two or more tabs" };
     } else {
       const tabs = page.locator(".lm_goldenlayout .lm_stack").nth(widest).locator(":scope > .lm_header > .lm_tabs > .lm_tab");
@@ -424,7 +422,7 @@ test.describe("layout renderer performance", () => {
 
     // P1: a pane sent to a new window, until that window draws it.
     if (renderer === "native") {
-      scenarios.P1 = { skipped: "the native renderer has no tab menu or popouts yet" };
+      scenarios.P1 = { skipped: "the native renderer has no popouts yet" };
     } else if (!electronApp) {
       scenarios.P1 = { skipped: "no Electron app to open a window in" };
     } else {
