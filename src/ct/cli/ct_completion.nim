@@ -98,6 +98,12 @@ proc ctCompletionRegistration*(system: bool; prefix = ""):
   ## machine (the local administrator's locations; on Windows under
   ## `prefix`, the installation's root, where the installer already put
   ## `share\ct\completions\ct.ps1`).
+  ##
+  ## `CODETRACER_COMPLETION_TEST_ROOT`, when set, becomes `systemRoot`: a
+  ## verification run's only way to exercise `--system` (the real shells on
+  ## `PATH`, their `$PSHOME` re-rooted) without writing the machine's own
+  ## `$PSHOME\Profile.ps1`. Unset in every real install; never documented
+  ## as a user-facing flag.
   cliCompletionRegistration("ct", (if system: cisSystem else: cisUser),
     proc (shell: CliShell): string = ctCompletionScript($shell, "ct").script,
-    prefix = prefix)
+    prefix = prefix, systemRoot = getEnv("CODETRACER_COMPLETION_TEST_ROOT"))
