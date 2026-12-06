@@ -20,8 +20,8 @@
 ## What it draws, it draws as GPUI does: the matches as the desktop's
 ## `findMatch` / `currentFindMatch` decorations on the editor's frame
 ## (`editor_find_classes`, through `setDecorationLayer`), and the widget over
-## the editor's top right (`find_widget_view`). No replace row: the native
-## front ends do not show one yet.
+## the editor's top right (`find_widget_view`), its replace row (Ctrl+H)
+## with VS Code's Preserve Case toggle included.
 
 import std/[json, os, strutils]
 
@@ -122,7 +122,7 @@ proc findBeforeRoute(router: var KeymapRouter; path: var ScopePath;
   discard router.syncFindLayer(gZguiFind.vm)
   if gZguiFind.vm.open and path.len > 0 and path[^1].kind == ekEditor:
     path.add element(ekOverlay, "find")
-    path.add element(ekInput, "find-query")
+    path.add element(ekInput, gZguiFind.vm.focusedInputId)
   if gZguiFind.browsing and not gZguiFind.vm.open:
     navMode = nmSearch
 
@@ -199,7 +199,10 @@ proc findFacts*(): JsonNode =
   if not gZguiFind.widget.isNil:
     result["widget"] = %*{
       "field": gZguiFind.widget.getAttribute("data-ct-find-field"),
-      "count": gZguiFind.widget.getAttribute("data-ct-find-count")}
+      "count": gZguiFind.widget.getAttribute("data-ct-find-count"),
+      "focus": gZguiFind.widget.getAttribute("data-ct-find-focus"),
+      "replace": gZguiFind.widget.getAttribute("data-ct-replace-field"),
+      "preserveCase": gZguiFind.widget.getAttribute("data-ct-preserve-case")}
   if host.isNil: return
   var found: seq[(ZguiNode, bool)] = @[]
   collectMarks(host, found)

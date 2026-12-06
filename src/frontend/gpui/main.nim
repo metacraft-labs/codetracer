@@ -13353,7 +13353,7 @@ proc windowScopePath(): ScopePath =
     result.add element(ekEditor, "editor:" & openArm.path)
     if gFind.open:
       result.add element(ekOverlay, "find")
-      result.add element(ekInput, "find-query")
+      result.add element(ekInput, gFind.focusedInputId)
   elif result[^1].kind == ekPane and result[^1].paneKind == $paneEditor and
      gDebugDocs.hasKey(path):
     result.add element(ekEditor, "editor:" & path)
@@ -13361,7 +13361,7 @@ proc windowScopePath(): ScopePath =
     # editor it searches (Base-Keymaps §5.3).
     if gFind.open:
       result.add element(ekOverlay, "find")
-      result.add element(ekInput, "find-query")
+      result.add element(ekInput, gFind.focusedInputId)
 
 proc syncOverlayLayers() =
   ## THE PUSHED LAYERS MIRROR THE OVERLAYS (§5.3): the palette's and the
@@ -14344,13 +14344,7 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     traceGesture("find browsing ended"))
   # PLAT-70 Part C: the in-document find session (`find_vm`) — no longer the
   # omnibar's `:grep`, which is Find in Files (§5).
-  window.onEach(["find.open", "find.open-backward", "find.open-symbol-at-caret",
-                 "find.next", "find.previous", "find.close", "find.accept",
-                 "find.cancel", "find.toggle-case", "find.toggle-whole-word",
-                 "find.toggle-regex", "find.toggle-in-selection",
-                 "find.yank-word", "find.next-selection-match",
-                 "find.previous-selection-match"],
-                act(runFindOperation(r, c.name, c.nowMs)))
+  window.onEach(FindOperations, act(runFindOperation(r, c.name, c.nowMs)))
   # PLAT-57: with a pattern, the search; without, the pane and its field.
   window.bindOp("search.find-in-files", act do:
     if c.argument.len > 0: runGpuiFindInFiles(r, c.argument)

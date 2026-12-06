@@ -195,8 +195,8 @@ ARMS = [
      [(PTY, PTY_CUA)],
      "§3.3: the terminal's field does not search as it is typed into"),
     # ---- GPUI ---------------------------------------------------------------------
-    ("G1", [(GPUI_MAIN, "                act(runFindOperation(r, c.name, c.nowMs)))",
-             "                act(openOmnibar(r, CommandPrefix & \"grep \")))")],
+    ("G1", [(GPUI_MAIN, "  window.onEach(FindOperations, act(runFindOperation(r, c.name, c.nowMs)))",
+             "  window.onEach(FindOperations, act(openOmnibar(r, CommandPrefix & \"grep \")))")],
      [(PLAN, None)],
      "GPUI's find is the omnibar's `:grep` again"),
     ("G2", [(GPUI_LEAVES, "    r.setAttribute(band, FindMatchAttribute,",

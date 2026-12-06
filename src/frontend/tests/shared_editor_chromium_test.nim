@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 292
+  ExpectedChecks = 299
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -619,7 +619,8 @@ proc caseFindFollowsVsCode() {.async.} =
   ## CUA's find as VS Code's (OQ-F8, read off microsoft/vscode 856141378e):
   ## a query with no match leaves the selection on the last match
   ## (`_moveToNextMatch` moves nothing), and `Escape` only closes the widget
-  ## (`closeFindWidget`), on an empty field too.
+  ## (`closeFindWidget`), on an empty field too. And the replace row carries
+  ## VS Code's Preserve Case toggle, `AB` (OQ-F9).
   beginCase()
   let ed = fresh()
   ed.focusEditor()
@@ -652,8 +653,25 @@ proc caseFindFollowsVsCode() {.async.} =
   ck str(ed.root.getAttribute(cstring"data-ct-find")) == "closed"
   ck ed.selectedText == "return" and ed.doc.caretLine == line,
     "Escape on an empty field moved to line " & $ed.doc.caretLine
+  # The Preserve Case toggle: in the replace row, VS Code's tooltip, pressed
+  # by a click and by Alt+P alike.
+  discard ed.findCommand("find.open-replace")
+  await settle()
+  let pc = ed.root.querySelector(cstring".ct-replace-part .ct-replace-preserve-case")
+  ck not isNull(pc), "the replace row has the Preserve Case toggle"
+  if not isNull(pc):
+    ck str(pc.getAttribute(cstring"title")) == "Preserve Case (Alt+P)"
+    ck $textOf(pc) == "AB"
+    ck str(pc.getAttribute(cstring"aria-pressed")) == "false"
+    discard pc.click()
+    await settle()
+    ck ed.find.memory.preserveCase
+    ck str(pc.getAttribute(cstring"aria-pressed")) == "true"
+    discard ed.findCommand("find.toggle-preserve-case")
+    await settle()
+    ck str(pc.getAttribute(cstring"aria-pressed")) == "false"
   ed.closeFindWidget(restore = false)
-  endCase("CUA's find follows VS Code")
+  endCase("CUA's find follows VS Code; the replace row has Preserve Case")
 
 proc caseFindSessionOperations() {.async.} =
   ## The widget's operations all run the shared `FindVM`: backward open,

@@ -42,7 +42,7 @@ import ../../keymap/operation_catalogue
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 133
+const ExpectedAssertions = 145
 
 var countedAssertions = 0
 
@@ -64,8 +64,6 @@ let
   Window = element(ekWindow, "window")
   Tab = element(ekTab, "tab:1")
   EditorPath = @[Window, Tab, pane("editor"), element(ekEditor, Owner)]
-  FindPath = EditorPath & @[element(ekOverlay, "find"),
-                            element(ekInput, "find-query")]
 
 type
   Host = object
@@ -106,7 +104,9 @@ proc key(h: var Host; name: string; clipboard = "") =
   ## at the focused path, the operation handed to the shared dispatch.
   discard h.router.syncFindLayer(h.f)
   h.now += 40
-  let path = if h.f.open: FindPath else: EditorPath
+  let path = if h.f.open: EditorPath & @[element(ekOverlay, "find"),
+                                        element(ekInput, h.f.focusedInputId)]
+             else: EditorPath
   let mode = if h.browsing and not h.f.open: nmSearch else: nmNormal
   let res = h.router.route(h.facts, path, mode, name, h.now)
   case res.kind
@@ -477,8 +477,49 @@ suite "the field":
     let o = h.f.typeFind(h.d, "x")
     ck not o.handled
     ck h.d.state.search.pattern == ""
-    ck not h.f.runFind(h.d, "find.open-replace",
+    ck not h.f.runFind(h.d, "find.no-such-operation",
                        FindCall(base: bkCua, owner: Owner)).handled
+
+suite "the replace row":
+  test "Ctrl+H opens it; on an open widget it takes the keys, Ctrl+F gives them back":
+    var h = hostOf(bkCua)
+    h.d.moveCaretTo(0, 0)
+    h.key("Ctrl+h")
+    ck h.f.open and h.f.replaceShown
+    ck h.f.focus == ffFind
+    h.key("Backspace")
+    h.typeKeys("foo")
+    h.key("Ctrl+h")
+    ck h.f.focus == ffReplace
+    h.typeKeys("bar")
+    ck h.f.memory.replaceText == "bar"
+    ck h.f.field == "foo"                           # the query kept
+    h.key("Ctrl+f")
+    ck h.f.focus == ffFind
+
+  test "Replace, Replace All, Preserve Case, and the history":
+    var h = hostOf(bkCua)
+    h.d.moveCaretTo(0, 0)
+    h.key("Ctrl+h")
+    h.key("Backspace")
+    h.typeKeys("foo")
+    let before = h.f.countText(h.d)
+    h.key("Ctrl+h")
+    h.typeKeys("qux")
+    h.key("Alt+p")
+    ck h.f.memory.preserveCase
+    h.key("Enter")                                  # replace one, move on
+    ck h.d.state.doc.count("qux") == 1
+    ck h.f.countText(h.d) != before
+    let all = h.f.runFind(h.d, "find.replace-all",
+                          FindCall(base: bkCua, owner: Owner, nowMs: h.now))
+    ck all.handled and all.message.startsWith("replaced ")
+    ck h.d.state.doc.toLowerAscii.count("foo") == 0
+    h.key("Esc")
+    h.key("Ctrl+f")
+    h.key("Backspace")
+    let back = h.f.runFindField(h.d, "input.history-previous", bkCua)
+    ck back.handled and h.f.field == "foo"
 
 suite "the bounded scan":
   test "frames finish a count the keystroke left partial":

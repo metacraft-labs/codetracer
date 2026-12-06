@@ -87,9 +87,11 @@ const
                      "find.toggle-case", "find.toggle-whole-word",
                      "find.toggle-regex", "find.toggle-in-selection",
                      "find.yank-word", "find.next-selection-match",
-                     "find.previous-selection-match"]
-    ## The session's operations a front-end routes here. Not the replace
-    ## row's: no native front-end shows it yet.
+                     "find.previous-selection-match", "find.open-replace",
+                     "find.replace-one", "find.replace-all",
+                     "find.select-all-matches", "find.toggle-preserve-case"]
+    ## The session's operations a front-end routes here, the replace row's
+    ## included (Find-And-Incremental-Search §3.8).
   NoFindDocumentText* = "there is no document in the editor to search"
 
 func seedFor*(base: BaseKeymap): FindSeed =
@@ -122,11 +124,29 @@ proc runFind*(f: var FindVM; d: var EditingDocument; operation: string;
   let wasOpen = f.open
   result = FindOutcome(handled: true)
   case operation
-  of "find.open", "find.open-backward":
-    result.browsing = fbcEnd
-    result.reveal = f.openFind(d, call.base, call.owner,
-                               operation == "find.open-backward",
-                               seedFor(call.base), call.top, call.leftCol)
+  of "find.open", "find.open-backward", "find.open-replace":
+    if f.open and operation == "find.open-replace":
+      # VS Code's Ctrl+H on an open widget: the replace row shown, its field
+      # taking the keyboard.
+      f.replaceShown = true
+      f.focusField(ffReplace)
+    elif f.open and operation == "find.open" and f.focus == ffReplace:
+      # And Ctrl+F gives the keyboard back to the find field.
+      f.focusField(ffFind)
+    else:
+      result.browsing = fbcEnd
+      result.reveal = f.openFind(d, call.base, call.owner,
+                                 operation == "find.open-backward",
+                                 seedFor(call.base), call.top, call.leftCol,
+                                 replace = operation == "find.open-replace")
+  of "find.replace-one":
+    if f.open: result.reveal = f.replaceOne(d, call.nowMs)
+  of "find.replace-all":
+    if f.open: result.message = "replaced " & $f.replaceAll(d, call.nowMs)
+  of "find.select-all-matches":
+    if f.open: result.message = "selected " & $f.selectAllMatches(d)
+  of "find.toggle-preserve-case":
+    if f.open: f.togglePreserveCase()
   of "find.open-symbol-at-caret":
     result.reveal = f.openSymbolAtCaret(d, call.base, call.owner, call.top,
                                         call.leftCol)
@@ -194,6 +214,8 @@ proc runFindField*(f: var FindVM; d: var EditingDocument; operation: string;
   of "input.move-right": f.moveFieldCursor(1)
   of "input.move-start": f.fieldHome()
   of "input.move-end": f.fieldEnd()
+  of "input.history-previous": result.reveal = f.historyPrevious(d)
+  of "input.history-next": result.reveal = f.historyNext(d)
   of "input.paste":
     # The first line only: the field holds one.
     let pasted = clipboard.splitLines()

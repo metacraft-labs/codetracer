@@ -2359,6 +2359,10 @@ proc refreshFindWidget(ed: SharedEditor) =
   if not isNilOrUndef(rb):
     rb.setAttr("aria-pressed", cstring($ed.doc.state.search.options.regex))
   if not isNilOrUndef(sb): sb.setAttr("aria-pressed", cstring($ed.find.hasScope))
+  # OQ-F9: VS Code's Preserve Case toggle, at the replace field's end.
+  let pb = ed.findWidget.querySelector(cstring".ct-replace-preserve-case")
+  if not isNilOrUndef(pb):
+    pb.setAttr("aria-pressed", cstring($ed.find.memory.preserveCase))
   let rp = ed.findWidget.querySelector(cstring".ct-replace-part")
   if not isNilOrUndef(rp):
     rp.setStyle("display", cstring(if ed.find.replaceShown: "flex" else: "none"))
@@ -2532,8 +2536,9 @@ proc findCommand*(ed: SharedEditor; op: string): bool =
 proc buildFindWidget(ed: SharedEditor) =
   ## Monaco's find widget's place and parts (top right, the field, the count,
   ## Match Case, Whole Word, Use Regular Expression, Find in Selection,
-  ## previous / next, close; the replace row under
-  ## it), driven by the shared find session.
+  ## previous / next, close; the replace row under it, with VS Code's
+  ## Preserve Case toggle after its field), driven by the shared find
+  ## session.
   let w = createEl("div")
   w.setClass("find-widget ct-find-widget")
   w.setAttr("role", "dialog")
@@ -2565,6 +2570,7 @@ proc buildFindWidget(ed: SharedEditor) =
 <button class="ct-find-close" title="Close">&#x00D7;</button></div>
 <div class="ct-replace-part" style="display:none;align-items:center;gap:2px">
 <input class="ct-replace-input" type="text" aria-label="Replace" placeholder="Replace" spellcheck="false">
+<button class="ct-replace-preserve-case" title="Preserve Case (Alt+P)" aria-pressed="false">AB</button>
 <button class="ct-replace-one" title="Replace">Replace</button>
 <button class="ct-replace-all" title="Replace All">All</button></div>"""))
   ed.overlayWidgetsLayer.appendChild(w)
@@ -2615,6 +2621,7 @@ proc buildFindWidget(ed: SharedEditor) =
                     (".ct-find-prev", "find.previous"),
                     (".ct-find-next", "find.next"),
                     (".ct-find-close", "find.close"),
+                    (".ct-replace-preserve-case", "find.toggle-preserve-case"),
                     (".ct-replace-one", "find.replace-one"),
                     (".ct-replace-all", "find.replace-all")]:
     # One scope per button: a closure made in a loop captures the loop's

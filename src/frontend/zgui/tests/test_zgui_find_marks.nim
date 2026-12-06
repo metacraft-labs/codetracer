@@ -31,7 +31,7 @@ import ../../viewmodel/viewmodels/find_vm
 import ../../../common/view_vocabulary/editor_rows
 
 var countedAssertions = 0
-const ExpectedAssertions = 60
+const ExpectedAssertions = 67
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -155,17 +155,45 @@ suite "the find session's matches on the zgui app's editor":
       ck w.getAttribute("data-ct-find-word") == "on"
       ck w.getAttribute("data-ct-find-regex") == "off"
       ck w.getAttribute("data-ct-find-in-selection") == "off"
-      # The field (its caret drawn), the count, then the four toggles.
-      ck w.childCount == 6
+      # One row: the field (its caret drawn), the count, then the four
+      # toggles.
+      ck w.childCount == 1
+      let row = w.nthChild(0)
+      ck row.childCount == 6
       var labels: seq[string] = @[]
-      for i in 2 ..< 6: labels.add w.nthChild(i).getAttribute("data-ct-find-toggle")
+      for i in 2 ..< 6: labels.add row.nthChild(i).getAttribute("data-ct-find-toggle")
       ck labels == @["Aa", "ab", ".*", "\u2261"]
       # Over the editor's top right.
       let b = borderBox(w)
       ck b.ok and b.x + b.w <= W and b.x >= W - FindWidgetPx - 1
+      # The replace row (a writable editor's Ctrl+H; the replay's editor is
+      # read-only and never shows it): its field, VS Code's Preserve Case
+      # toggle, Replace and All, under the find row.
+      s.replaceShown = true
+      s.focusField(ffReplace)
+      s.setReplace("var")
+      s.togglePreserveCase()
+      r.removeChild(host, w)
+      let wr = renderFindWidget(r, host, s, d, W)
+      discard settle()
+      ck wr.childCount == 2
+      ck wr.getAttribute("data-ct-find-focus") == "replace"
+      ck wr.getAttribute("data-ct-replace-field") == "var"
+      ck wr.getAttribute("data-ct-preserve-case") == "on"
+      let second = wr.nthChild(1)
+      var replaceLabels: seq[string] = @[]
+      for i in 1 ..< second.childCount:
+        replaceLabels.add second.nthChild(i).getAttribute("data-ct-find-toggle")
+      ck replaceLabels == @[PreserveCaseLabel, "Replace", "All"]
+      s.replaceShown = false
+      s.focusField(ffFind)
+      r.removeChild(host, wr)
+      let w1 = renderFindWidget(r, host, s, d, W)
+      discard settle()
+      ck w1.childCount == 1
+      r.removeChild(host, w1)
       # No match: the count says so.
       discard s.setQuery(d, "zzz")
-      r.removeChild(host, w)
       let w2 = renderFindWidget(r, host, s, d, W)
       discard settle()
       ck w2.getAttribute("data-ct-find-count") == NoMatchesText
