@@ -35,7 +35,17 @@ jobs:
     # this job building ct itself: consuming ct-build's artifact instead
     # would bring it back under two hours (codetracer-pm
     # issues/2026-12-02-ct-build-runs-past-its-limits-on-the-shared-pool.md).
-    timeout-minutes: 150
+    # 180 since 2026-12-06: run 47670385554 (job 146147931322) hit 150 at +150.2
+    # min, inside "Run ct record CLI dispatch tests", before the browser step.
+    # Measured from the job's start:
+    # - "Build ct": +63.0 to +115.6 (52.5 min; 42 in run 47040486993);
+    # - the recorder-gated suites: +116.7 to +142.1;
+    # - the CLI dispatch tests: from +142.1, cut off at +150.2.
+    # The browser step now runs straight after the recorder-gated suites, whose
+    # replay-server it uses, so it starts near +142 and ends near +145 (2.5 min
+    # in run 47040486993). The desktop reference steps after it have not yet
+    # been measured on this job.
+    timeout-minutes: 180
     name: ViewModel headless tests (WASM, slice, browser)
     steps:
       - name: Generate CI token
@@ -388,15 +398,6 @@ jobs:
         # cannot masquerade as a pass).
         run: nix develop .#devShells.x86_64-linux.default --command just test-vm-recorder-gated
 
-      - name: Run ct record CLI dispatch tests
-        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
-        # Asserts that every language detection produces reaches a recorder,
-        # that a missing recorder fails non-zero naming the language and the
-        # remedy, and that a real `ct record` through the JS recorder sibling
-        # cloned above produces a real CTFS container (with a zero-test guard
-        # against an all-skipped run).
-        run: nix develop .#devShells.x86_64-linux.default --command just test-cli-record
-
       - name: The browser front-end's WebAssembly core on a real recording (Chromium, Firefox)
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
         # The wasm32 core (src/frontend/web_core) and the same core built with
@@ -405,6 +406,15 @@ jobs:
         # step built, served by the replay-server that step built; documents
         # compared stop for stop.
         run: nix develop .#devShells.x86_64-linux.default --command bash -c 'source scripts/detect-siblings.sh && just test-web-core-browser'
+
+      - name: Run ct record CLI dispatch tests
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # Asserts that every language detection produces reaches a recorder,
+        # that a missing recorder fails non-zero naming the language and the
+        # remedy, and that a real `ct record` through the JS recorder sibling
+        # cloned above produces a real CTFS container (with a zero-test guard
+        # against an all-skipped run).
+        run: nix develop .#devShells.x86_64-linux.default --command just test-cli-record
 
       - name: The StoryBook serves the stylesheets in the tree
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
