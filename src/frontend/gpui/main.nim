@@ -1850,6 +1850,9 @@ const
     ## scrolled to is on screen, not clipped below the pane.
 
 proc drawTopBar(r: GpuiRenderer)
+proc currentTopBandPx(): int
+  ## CTF-M3 4e: what the top bar takes above the arrangement now, its rows
+  ## band included (`window_top_bar.topBandPxOf`).
 proc toolAvailable(tool: GToolButton): bool
   ## PLAT-48: the top bar over the window (defined with its handlers below).
 proc handleTopPress(r: GpuiRenderer; x, y: int): bool
@@ -2803,7 +2806,7 @@ proc drawArrangement(r: GpuiRenderer): bool =
   if projection.status == dpsRefused:
     return false
   gGeom = windowGeometryOf(layout, projection.state, pendingViewportWidth,
-                           pendingViewportHeight, GpuiTopBandPx,
+                           pendingViewportHeight, currentTopBandPx(),
                            @[($paneEditor, gEditorTab)],
                            footerLeadPx(footerInfo()))
   if gGeom.root < 0:
@@ -5480,6 +5483,13 @@ var
     ## (`product_menu`), the state every front-end's menu is drawn from.
   gOmnibar: OmnibarVM = nil
   gTopLayout: GTopLayout
+  gTopSpacer: GpuiElement = nil
+    ## The arrangement's spacer under the top bar (`data-ct-top-bar`): as
+    ## tall as the bar and, CTF-M3 4e, the rows band above it.
+  gLastRowsBandPx = 0
+    ## The rows band the arrangement was last laid out under.
+  gTopBandReflow = false
+    ## Set while a changed rows band lays the arrangement out again.
   gTopEls: seq[GpuiElement] = @[]
     ## The band, its parts, the popovers and the hover label: absolutely
     ## placed on the root, rebuilt by `drawTopBar`.
@@ -5513,6 +5523,8 @@ var
     ## ordinal), drawn at half opacity as the desktop's are.
   gChromeSpec = ""
     ## PLAT-69: `--window-chrome`, the frame `--report-window-plan` draws.
+
+proc currentTopBandPx(): int = topBandPxOf(gTopLayout)
 
 type
   GpuiMenuRouteKind = enum
@@ -6289,6 +6301,23 @@ proc drawTopBar(r: GpuiRenderer) =
                                 windowButtons = gChrome.shownButtons,
                                 agentHarbor = gAgentHarbor.topBarItem,
                                 inboxGroup = gTopInbox)
+  # CTF-M3 4e: when the tabs leave the bar's line for rows above it (or come
+  # back), the band's height changes, and the arrangement below it moves:
+  # the spacer and the container take the new height, and the arrangement is
+  # laid out again under it, which draws this bar once more.
+  if gTopLayout.rowsBandPx != gLastRowsBandPx:
+    gLastRowsBandPx = gTopLayout.rowsBandPx
+    if not gTopSpacer.isNil:
+      r.setStyle(gTopSpacer, "height", $currentTopBandPx() & "px")
+    if not gContainer.isNil:
+      r.setStyle(gContainer, "height",
+                 $max(1, pendingViewportHeight - currentTopBandPx() - FooterPx) & "px")
+    if not gTopBandReflow:
+      gTopBandReflow = true
+      let laidOut = drawArrangement(r)
+      gTopBandReflow = false
+      if laidOut:
+        return
   # PLAT-69 (C2): WHERE THE APPLICATION DRAWS THE WINDOW'S FRAME, THE BAR IS
   # ITS TITLE BAR. A transparent strip the width of the window, from its top
   # edge to the band's bottom, is a drag region: a press on any of it that
@@ -6300,7 +6329,7 @@ proc drawTopBar(r: GpuiRenderer) =
   # platform draws the frame there is no strip (PLAT-69-AREQ3).
   if gChrome.clientDecorated:
     let strip = absBox(r, PxRect(x: 0, y: 0, w: pendingViewportWidth,
-                                 h: TopBarPx))
+                                 h: gTopLayout.topArea.h))
     r.setAttribute(strip, WindowRegionAttribute, $wrDrag)
     r.setAttribute(strip, "data-ct-window-drag", "title-bar")
     gTopEls.add strip
@@ -6549,6 +6578,16 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(item, "color", chromeOf(crTabInactiveForeground))
       r.appendChild(item, r.createTextNode(gTopLayout.agentHarborText))
       gTopEls.add item
+    of gtTabMore:
+      # CTF-M3 4e: the `+N` chip ending the last row of tabs past the rows'
+      # cap: how many tabs it holds, in the inactive tabs' ink.
+      let chip = absBox(r, sg.rect, chromeOf(crTabActiveBackground))
+      r.setAttribute(chip, "data-ct-session-tab-more", $sg.index)
+      r.setStyle(chip, "justify", "center")
+      r.setStyle(chip, "rounded", $(sg.rect.h div 2) & "px")
+      r.setStyle(chip, "color", chromeOf(crTabInactiveForeground))
+      r.appendChild(chip, r.createTextNode("+" & $sg.index))
+      gTopEls.add chip
     of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
       # CTF-M7 4b: the inbox group (CTF-P1d step 8 D32), drawn by its
       # component part by part; a story frame draws it the same way.
@@ -6800,7 +6839,7 @@ proc topBarGeometry(): JsonNode =
     "platform": gChrome.platform,
     "drag": (if gChrome.clientDecorated:
                rect(PxRect(x: 0, y: 0, w: pendingViewportWidth,
-                           h: TopBarPx))
+                           h: gTopLayout.topArea.h))
              else: newJNull()),
     "content": [pendingViewportWidth, pendingViewportHeight],
     "title": gWindowTitle,
@@ -8939,7 +8978,8 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
   ## menu / omnibar takes. Answers whether it was taken.
   if gMenu.isNil:
     return false
-  let band = gTopLayout.band
+  # CTF-M3 4e: the bar and the rows band above it, where tabs spill.
+  let band = gTopLayout.topArea
   if gMenu.isOpen:
     let pops = gpuiMenuPopovers(gMenu, gTopLayout, pendingViewportWidth,
                                 pendingViewportHeight)
@@ -9067,6 +9107,11 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
     gInboxPopoverOpen = not gInboxPopoverOpen and gTopInbox.shown
   of gtInboxAuto:
     return true
+  of gtTabMore:
+    # CTF-M3 4e: the chip shows the first tab it holds; the active tab is
+    # always drawn, so that tab comes out from behind it.
+    if gTopLayout.hiddenTabs.len > 0:
+      press(ekTab, "session-tabs.activate", gTopLayout.hiddenTabs[0])
   of gtWindowButton:
     # PLAT-69: the renderer acts on a window button's press itself (its
     # `data-window-region`); the window takes the press so nothing under the
@@ -9663,7 +9708,7 @@ proc handleTopHover(r: GpuiRenderer; x, y: int) =
   var tab = -1
   var add = false
   var windowButton = -1
-  if gTopLayout.band.contains(x, y):
+  if gTopLayout.topArea.contains(x, y):
     let hit = gTopLayout.topBarHitAt(x, y)
     if hit.part == gtControl and hit.rect.w > 0:
       control = hit.index
@@ -15612,7 +15657,7 @@ proc handlePopoverPress(r: GpuiRenderer; kind: GpuiEventKind;
 proc containerHeightPx(): int =
   ## The arrangement's container: the content height less the root's padding
   ## and the top band.
-  max(1, pendingViewportHeight - GpuiTopBandPx - FooterPx)
+  max(1, pendingViewportHeight - currentTopBandPx() - FooterPx)
 
 proc refitEditorRows(r: GpuiRenderer) =
   ## The editor holds as many source rows as its pane now shows
@@ -15745,7 +15790,8 @@ proc paintWindowChrome(root: GpuiElement) {.cdecl.} =
   let topSpacer = r.createElement("div")
   r.setAttribute(topSpacer, "data-ct-top-bar", "spacer")
   r.setStyle(topSpacer, "width", "100%")
-  r.setStyle(topSpacer, "height", $TopBarPx & "px")
+  r.setStyle(topSpacer, "height", $currentTopBandPx() & "px")
+  gTopSpacer = topSpacer
   r.setStyle(topSpacer, "flex-shrink", "0")
   r.appendChild(root, topSpacer)
 
@@ -17820,7 +17866,7 @@ proc editorRowsFor(layout: Layout; viewport: DockViewport;
   editorRowsOf(windowGeometryOf(layout,
                                 (if proj.status == dpsRefused: nil
                                  else: proj.state),
-                                cmd.width, cmd.height, GpuiTopBandPx))
+                                cmd.width, cmd.height, currentTopBandPx()))
 
 proc editorSubRowOffsetFor(layout: Layout; viewport: DockViewport;
                            cmd: GpuiCommand): int =
@@ -17829,7 +17875,7 @@ proc editorSubRowOffsetFor(layout: Layout; viewport: DockViewport;
   let proj = projectDock(layout, viewport)
   let g = windowGeometryOf(layout,
                            (if proj.status == dpsRefused: nil else: proj.state),
-                           cmd.width, cmd.height, GpuiTopBandPx)
+                           cmd.width, cmd.height, currentTopBandPx())
   let i = g.tabsNodeOfPane($paneEditor)
   if i < 0: return 0
   ((g.nodes[i].body.h - EditorPadTopPx) div 2) mod GpuiEditorRowPx
@@ -17842,7 +17888,7 @@ proc editorVisibleRowsFor(layout: Layout; viewport: DockViewport;
   editorVisibleRowsOf(windowGeometryOf(layout,
                                        (if proj.status == dpsRefused: nil
                                         else: proj.state),
-                                       cmd.width, cmd.height, GpuiTopBandPx))
+                                       cmd.width, cmd.height, currentTopBandPx()))
 
 proc editorBodyWidthFor(layout: Layout; viewport: DockViewport;
                         cmd: GpuiCommand): int =
@@ -17855,7 +17901,7 @@ proc editorBodyWidthFor(layout: Layout; viewport: DockViewport;
   editorBodyWidthOf(windowGeometryOf(layout,
                                      (if proj.status == dpsRefused: nil
                                       else: proj.state),
-                                     cmd.width, cmd.height, GpuiTopBandPx))
+                                     cmd.width, cmd.height, currentTopBandPx()))
 
 proc editSurfaceFor(cmd: GpuiCommand; rows: int): EditorSurface =
   ## PLAT-22. **Edit mode's surface: the WORKING TREE, and no recording.**
@@ -18340,7 +18386,7 @@ proc runOpen(cmd: GpuiCommand): int =
     let proj = projectDock(layout, shell.viewport)
     sourceService.fullRows = editorFullRowsOf(windowGeometryOf(layout,
       (if proj.status == dpsRefused: nil else: proj.state),
-      cmd.width, cmd.height, GpuiTopBandPx))
+      cmd.width, cmd.height, currentTopBandPx()))
   sourceService.serveWindow()
 
   # THE VALUES IN SCOPE AT THE STOP, requested here because nothing else does.
@@ -18521,7 +18567,7 @@ proc runOpen(cmd: GpuiCommand): int =
     let proj = projectDock(layout, shell.viewport)
     let g = windowGeometryOf(layout,
                              (if proj.status == dpsRefused: nil else: proj.state),
-                             cmd.width, cmd.height, GpuiTopBandPx)
+                             cmd.width, cmd.height, currentTopBandPx())
     let i = g.tabsNodeOfPane($paneEventLog)
     if i >= 0:
       eventLogPaneWidthPx = g.nodes[i].body.w

@@ -137,7 +137,12 @@ suite "PLAT-48 GPUI: the top bar's geometry":
     let slotX = omni.x - (if lay.omnibarField: OmnibarFieldInsetPx else: 0)
     let slotEnd = omni.x + omni.w
     ck slotX == lastControlEnd + 6 + 6
-    ck lay.segOf(gtTab, 0).rect.x == slotEnd + 2
+    # CTF-M3 4e (ACI-AREQ10): the session line is right-aligned. Its last
+    # tab ends at the bar's end (its 4 px padding, no window buttons), and
+    # the free room is between the omnibox and the first tab.
+    let last = lay.segOf(gtTab, 1).rect
+    ck last.x + last.w == 1440 - BarPadPx and
+       lay.segOf(gtTab, 0).rect.x > slotEnd + StripMarginPx
 
 suite "PLAT-48 GPUI: the menu's popovers":
 

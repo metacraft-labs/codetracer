@@ -406,7 +406,7 @@ proc drawTopBar(r: GpuiRenderer; frame: GpuiElement; p: AhPalette;
                                   icon.svg, ink, icon.w, icon.h))
       r.tag(b, "sb-top", "window-button")
     of gtTab, gtTabClose, gtTabAdd, gtAgentHarbor, gtInboxBell, gtInboxPrev,
-       gtInboxNext, gtInboxAuto:
+       gtInboxNext, gtInboxAuto, gtTabMore:
       # The frame's layout has no session tabs of its own, nor the Agent
       # Harbor item and the inbox group that follow them: the bar's line
       # stands where they are.

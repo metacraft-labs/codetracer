@@ -35,8 +35,9 @@ from ../styles/generated/design_tokens import DesignMode
 from ./chrome import chromeOf, crTabActiveBackground, crTabStripBackground
 from ../styles/agent_harbor_palette import AhPalette, ahPalette,
   PieInks, pieInks, PieTabPx
+import ../viewmodel/viewmodels/sessions_bar_fit
 
-export session_tabs, tables
+export session_tabs, tables, sessions_bar_fit
 
 const
   TopBarPx* = 34
@@ -90,6 +91,18 @@ const
   OmnibarTabGapPx* = 2
     ## Between the omnibox's slot and the session tabs' line (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14);
     ## 4 px when measured on 2026-11-29, before the caption bar's redesign.
+  StripMarginPx* = 8
+    ## CTF-M3 4e (ACI-AREQ10): the room always kept clear between the
+    ## omnibox and the right-aligned session strip, the desktop's 0.5em gap
+    ## before its `.session-tab-bar`. The strip grows leftwards up to it;
+    ## past it the tabs leave the line for rows (`sessions_bar_fit` rule 8).
+  StripRowPx* = 30
+    ## One extra row of session tabs above the bar (the strip's 30 px line).
+  StripRowsPadPx* = 4
+    ## The rows band's padding above its first row and below its last.
+  SessionTabMorePx* = 40
+    ## The `+N` chip that ends the last row when the tabs pass the rows'
+    ## cap (the web strip's chip, `SessionsBarChipPx`).
   ControlRowTrailPx* = 6
     ## After the control row's last button (Stop), to the toolbar host's end
     ## (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14). The omnibox follows it when the controls are wider than its share
@@ -137,6 +150,10 @@ type
       ## Next (`inbox.next`, the window's `Alt+]`).
     gtInboxAuto = "inbox-auto"
       ## The mark shown while auto-switch is on.
+    gtTabMore = "tab-more"
+      ## CTF-M3 4e: the `+N` chip ending the last row of tabs when they pass
+      ## the rows' cap; `index` is how many tabs it holds. A press shows the
+      ## first of them.
     gtWindowButton = "window-button"
       ## PLAT-69: a window button — minimize, maximize / restore, close —
       ## in a window whose title bar the application draws. `index` is the
@@ -193,6 +210,13 @@ type
     agentHarborText*: string
       ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
       ## short form), "" when it draws none.
+    rowsBandPx*: int
+      ## CTF-M3 4e (ACI-AREQ6 and ACI-AREQ9): the height of the band of
+      ## extra tab rows above the bar, 0 when every tab is on the bar's
+      ## line. The bar (`band`) starts below it, and so does the window's
+      ## arrangement (`topBandPx`).
+    hiddenTabs*: seq[int]
+      ## The tabs behind the `+N` chip, in order; empty without a chip.
 
   GPopover* = object
     ## One open menu level (or the omnibar's results), in window pixels.
@@ -357,7 +381,8 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                        canAddTab = false;
                        windowButtons: GWindowButtons = (@[], @[]);
                        agentHarbor = GAgentHarborItem();
-                       inboxGroup = GInboxGroup()): GTopLayout =
+                       inboxGroup = GInboxGroup();
+                       overflow = sboRows): GTopLayout =
   ## Where each part goes in a `width`-pixel window — THE DESKTOP'S CAPTION
   ## BAR, measured on the Electron front-end (2026-10-17): the menu button,
   ## the button groups each after a separator, the omnibox centred between
@@ -399,23 +424,25 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
       let w = titlePx(sessionTabText(t)) + sessionTabPiePx(t) +
               (if t.closable: SessionTabClosePx else: 0)
       tabW.add(if t.agentSession: min(w, AgentHarborTabMaxPx) else: w)
-  var after = OmnibarTabGapPx
-  for w in tabW: after += w + SessionTabGapPx
+  # CTF-M3 4e (ACI-AREQ9, ACI-AREQ10): the tabs no longer take room from
+  # the controls or the omnibox. What the bar holds for the strip before the
+  # omnibox is sized is its fixed parts only: the reserved margin, the "+",
+  # the Agent Harbor item and the inbox group. The tabs then take what the
+  # omnibox leaves, right-aligned, and the shared fit sends the rest to rows.
+  var after = StripMarginPx
   if canAddTab: after += SessionTabAddPx
   # CTF-M7 4b: the inbox group, right-aligned at the strip's end (D32). Its
   # width is held before anything else gives way, so the tools, the
-  # controls, the Agent Harbor item and the tabs go first and the group is
-  # drawn whole; where even the menu button, the omnibox's icon and the
-  # group cannot share the row, it is not drawn at all.
+  # controls and the Agent Harbor item go first and the group is drawn
+  # whole; where even the menu button, the omnibox's icon and the group
+  # cannot share the row, it is not drawn at all.
   var groupW = 0
   if inboxGroup.shown:
     let want = inboxGroupWidthPx(inboxGroup)
-    if x0 + MenuButtonPx + MenuPartGapPx + OmnibarIconPx + OmnibarTabGapPx +
+    if x0 + MenuButtonPx + MenuPartGapPx + OmnibarIconPx + StripMarginPx +
         SessionTabGapPx + want <= x1:
       groupW = want
       after += SessionTabGapPx + groupW
-  let stripEnd = if groupW > 0: x1 - groupW - SessionTabGapPx else: x1
-    ## Where the tabs, the "+" and the item must end.
   # The groups that fit, dropping tools then controls by priority.
   var groups = barGroups()
   let controlsStart = x0 + MenuButtonPx + MenuPartGapPx
@@ -466,7 +493,8 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
       break
   if itemW > 0: after += SessionTabGapPx + itemW
   # The omnibox: its slot centred between two equal-share neighbours, never
-  # over the controls, shrunk (to its icon at last) to leave the tabs room.
+  # over the controls, shrunk (to its icon at last) only for the strip's
+  # fixed parts: the tabs give way to it (ACI-AREQ9).
   let want = omnibarDesktopPx(width)
   let share = (x1 - controlsStart - want - MenuPartGapPx - OmnibarTabGapPx) div 2
   let slotX = controlsStart + max(share, controlsW) + MenuPartGapPx
@@ -481,37 +509,75 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
     result.segs.add GTopSeg(part: gtOmnibar,
                             rect: PxRect(x: slotX + inset, y: rowY - 1,
                                          w: slotW - inset, h: ControlPx))
-  x = slotX + slotW + OmnibarTabGapPx
-  for i, w in tabW:
-    if x + w > stripEnd:
-      break
-    let r = PxRect(x: x, y: rowY, w: w, h: BarContentPx)
+  # The strip: the shared fit over the line from the omnibox's end to the
+  # window buttons (`x1`). The "+" and the item after it are one block on
+  # the line (the fit's `addWidth`), as the desktop's are.
+  let lineX = slotX + slotW
+  let addBlockW = (if canAddTab: SessionTabAddPx else: 0) +
+                  (if itemW > 0: (if canAddTab: SessionTabGapPx else: 0) + itemW
+                   else: 0)
+  var active = -1
+  for i, t in tabs:
+    if t.active and i < tabW.len: active = i
+  let fit = fitSessionsBar(SessionsBarFitInput(
+    area: max(0, x1 - lineX), rowWidth: max(0, x1 - x0), groupWidth: groupW,
+    chipWidth: SessionTabMorePx, gap: SessionTabGapPx, tabMins: tabW,
+    tabWraps: tabW, activeIndex: active, overflow: overflow,
+    rowCap: rowCapOf(terminal = false),
+    rowsAllowed: rowsAllowedOf(terminal = false, 0),
+    addWidth: addBlockW, margin: StripMarginPx))
+  proc addTab(segs: var seq[GTopSeg]; i: int; r: PxRect) =
     # The close control FIRST, so a press on it is not the tab's
     # (`topBarHitAt` answers the first segment that contains the pixel).
     if tabs[i].closable:
-      result.segs.add GTopSeg(part: gtTabClose, index: i,
-                              rect: PxRect(x: x + w - SessionTabClosePx,
-                                           y: r.y, w: SessionTabClosePx,
-                                           h: r.h))
-    result.segs.add GTopSeg(part: gtTab, index: i, rect: r)
-    x += w + SessionTabGapPx
-  # PLAT-49 part B: the "+", after the tabs (with one session, on its own):
-  # the desktop's add control is there either way.
-  if canAddTab and x + SessionTabAddPx <= stripEnd:
-    result.segs.add GTopSeg(part: gtTabAdd,
-                            rect: PxRect(x: x, y: rowY,
-                                         w: SessionTabAddPx, h: BarContentPx))
-    x += SessionTabAddPx + SessionTabGapPx
-  if itemW > 0:
-    if x + itemW <= stripEnd:
-      result.segs.add GTopSeg(part: gtAgentHarbor,
-                              rect: PxRect(x: x, y: rowY, w: itemW,
-                                           h: BarContentPx))
-    else:
-      result.agentHarborText = ""
-  if groupW > 0:
-    result.segs.add inboxGroupSegs(inboxGroup, x1 - groupW, rowY)
+      segs.add GTopSeg(part: gtTabClose, index: i,
+                       rect: PxRect(x: r.x + r.w - SessionTabClosePx,
+                                    y: r.y, w: SessionTabClosePx, h: r.h))
+    segs.add GTopSeg(part: gtTab, index: i, rect: r)
+  result.hiddenTabs = fit.popup
+  for k, slot in fit.inlineOrder:
+    let sx = lineX + fit.inlineX[k]
+    let sw = fit.inlineW[k]
+    case slot.kind
+    of sskTab:
+      result.segs.addTab(slot.index, PxRect(x: sx, y: rowY, w: sw, h: BarContentPx))
+    of sskChip:
+      result.segs.add GTopSeg(part: gtTabMore, index: fit.popup.len,
+                              rect: PxRect(x: sx, y: rowY, w: sw, h: BarContentPx))
+    of sskAdd:
+      # PLAT-49 part B: the "+", then the Agent Harbor item after it.
+      var ax = sx
+      if canAddTab:
+        result.segs.add GTopSeg(part: gtTabAdd,
+                                rect: PxRect(x: ax, y: rowY,
+                                             w: SessionTabAddPx, h: BarContentPx))
+        ax += SessionTabAddPx + SessionTabGapPx
+      if itemW > 0:
+        result.segs.add GTopSeg(part: gtAgentHarbor,
+                                rect: PxRect(x: ax, y: rowY, w: itemW,
+                                             h: BarContentPx))
+    of sskGroup:
+      result.segs.add inboxGroupSegs(inboxGroup, sx, rowY)
   result.segs.add rightSegs
+  # The rows: above the bar (ACI-AREQ6), each right-aligned at the window
+  # buttons; the bar and everything on it move down by the band.
+  if fit.rows.len > 0:
+    let bandH = fit.rows.len * StripRowPx + 2 * StripRowsPadPx
+    result.rowsBandPx = bandH
+    result.band.y += bandH
+    for seg in result.segs.mitems: seg.rect.y += bandH
+    for sep in result.separators.mitems: sep.y += bandH
+    for r, row in fit.rows:
+      var tx = x0 + fit.rowStarts[r]
+      let ty = StripRowsPadPx + r * StripRowPx + (StripRowPx - BarContentPx) div 2
+      for i in row:
+        let w = if i == active: fit.activeWidth else: tabW[i]
+        result.segs.addTab(i, PxRect(x: tx, y: ty, w: w, h: BarContentPx))
+        tx += w + SessionTabGapPx
+      if fit.chip and fit.chipRow == r:
+        result.segs.add GTopSeg(part: gtTabMore, index: fit.popup.len,
+                                rect: PxRect(x: tx, y: ty, w: SessionTabMorePx,
+                                             h: BarContentPx))
 
 proc segOf*(lay: GTopLayout; part: GTopPart; index = 0): GTopSeg =
   for s in lay.segs:
@@ -544,6 +610,16 @@ proc inboxPopoverRect*(lay: GTopLayout; viewportW, viewportH: int): PxRect =
   let x = clamp(bell.x + bell.w - w, 0, max(0, viewportW - w))
   let y = lay.band.y + lay.band.h
   PxRect(x: x, y: y, w: w, h: max(0, min(InboxPopoverMaxHeightPx, viewportH - y - 8)))
+
+func topArea*(lay: GTopLayout): PxRect =
+  ## CTF-M3 4e: everything the top bar takes, the rows band above it
+  ## included: from the window's top edge to the bar's bottom.
+  PxRect(x: lay.band.x, y: 0, w: lay.band.w, h: lay.band.y + lay.band.h)
+
+func topBandPxOf*(lay: GTopLayout): int =
+  ## What the top bar takes above the arrangement: the bar, and the rows
+  ## band above it while the tabs are on rows.
+  GpuiTopBandPx + lay.rowsBandPx
 
 proc topBarHitAt*(lay: GTopLayout; x, y: int): GTopSeg =
   ## The part under a pixel; `index = -1` and an empty rect for none.
