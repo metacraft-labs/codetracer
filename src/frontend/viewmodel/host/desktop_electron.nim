@@ -156,9 +156,30 @@ proc electronIpcSend(channel: cstring; payload: JsObject)
 proc electronIpcListen(channel: cstring; handler: proc(payload: JsObject))
   {.importjs: "require('electron').ipcRenderer.on(#, function (event, payload) { (#)(payload); })".}
 
+proc electronIpcPresent(): bool =
+  ## Whether this page runs in Electron's renderer, with `ipcRenderer` to
+  ## reach a main process. False in a browser (a page `ct host` serves has
+  ## no `require`) and under a plain node without the `electron` module.
+  var present = false
+  {.emit: [present, """ = (function () {
+    try {
+      return typeof require === 'function' &&
+        !!require('electron').ipcRenderer;
+    } catch (e) { return false; }
+  })();"""].}
+  present
+
+proc mainProcessIpcAvailable*(): bool =
+  ## Whether `mainProcessIpc` reaches a main process: a suite installed its
+  ## own IPC, or this is Electron's renderer. The same `ui.js` is served to
+  ## browsers by `ct host`, where there is none, so a feature that needs the
+  ## main process asks this first instead of failing on `require`.
+  not rendererIpc.isNil or electronIpcPresent()
+
 proc mainProcessIpc*(): RendererIpc =
   ## The IPC to the main process: `rendererIpc`, Electron's `ipcRenderer`
-  ## unless a suite installed its own.
+  ## unless a suite installed its own. Ask `mainProcessIpcAvailable` first
+  ## where the page may be a browser's.
   if rendererIpc.isNil:
     rendererIpc = RendererIpc(
       send: proc(channel: cstring; payload: JsObject) =
