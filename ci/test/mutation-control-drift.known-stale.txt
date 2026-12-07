@@ -811,8 +811,8 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 # The session strip suite in the renderer-dom lane moves ci/lib/test-lane-files.sh.
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor.nim	8c103739af48ca2c5a9c8a62e4946e75f40f273eba55d8091974f414afc44662	34cac98097c373a67fc8baa8e0290dc21447f22cafd62857b1bffb56f795d78f
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	55b771c0e2339716d212e7668fb46f04d6bb5163c6db436cab44ce558f894ee3	b161a07c2de94e6fa7363bf869a06245c21181a9a592a8ff3498d57c3b0f32f8
-src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c
-src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c
+src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a
 # A flow the transport timed out is not retried at the same stop (flow_vm.nim, dap.nim,
 # dap_backend.nim, stop_loader.nim, test_stop_loader.nim), unledgered.
 
@@ -1488,3 +1488,7 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmodel/viewmodels/layout_settings.nim	c71a8f7788db21625bb51c58c99b81d0e4793581fd8cb56093c52044197b3d3c	e6925efaeeded3ccb71485d4c72a40f35191ab9f0a36a25bcd8ee700d88de599
 src/frontend/tui/tests/plat70h-scrollbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/layout_settings.nim	c71a8f7788db21625bb51c58c99b81d0e4793581fd8cb56093c52044197b3d3c	e6925efaeeded3ccb71485d4c72a40f35191ab9f0a36a25bcd8ee700d88de599
+
+# 2026-12-07: feat(ui): the arrange mode and the clean tiling gestures on the desktop. Re-grades owed.
+ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a

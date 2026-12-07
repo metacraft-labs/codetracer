@@ -1,0 +1,208 @@
+/**
+ * The tiling gestures on the desktop's GoldenLayout path (Layout-Gestures
+ * §7.1, the clean routes of §7.1a), driven by real key presses:
+ *
+ *  - `Ctrl+K A` opens the arrange mode; `z` maximises the focused stack
+ *    (GoldenLayout's own `lm_maximised`), and `z` again restores it;
+ *  - `n` steps the focused stack's tabs;
+ *  - `r`, `Right`, `Escape` grows the focused stack and puts every size back;
+ *    `r`, `Right`, `Enter` keeps the new size;
+ *  - `=` equalizes the focused stack's container, and a double-click on a
+ *    splitter equalizes its row or column;
+ *  - `Enter` ends the mode.
+ *
+ * Every check reads GoldenLayout's DOM, not the code that drove it.
+ */
+import * as path from "node:path";
+
+import { test, expect, codetracerInstallDir } from "../../lib/fixtures";
+
+const testFolder = path.join(codetracerInstallDir, "test-programs");
+
+async function frames(page: any): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+
+/** The focused stack: its tab titles, the active one, its box, maximised. */
+async function focusedStack(page: any) {
+  await frames(page);
+  return page.evaluate(() => {
+    const header = document.querySelector(".lm_header.lm_focused");
+    const stack = header ? header.closest(".lm_stack") : null;
+    if (!stack) return null;
+    const box = stack.getBoundingClientRect();
+    const titles = [...stack.querySelectorAll(":scope > .lm_header .lm_tab")].map(
+      (t) => (t.querySelector(".lm_title")?.textContent ?? "").trim(),
+    );
+    const active = (
+      stack.querySelector(":scope > .lm_header .lm_tab.lm_active .lm_title")
+        ?.textContent ?? ""
+    ).trim();
+    return {
+      titles,
+      active,
+      width: box.width,
+      height: box.height,
+      maximised: stack.classList.contains("lm_maximised"),
+    };
+  });
+}
+
+async function focusFiles(page: any) {
+  // The Files/VCS stack: a click on its active tab focuses it.
+  const tab = page.locator(".lm_tab", { hasText: /files/i }).first();
+  await tab.click();
+  await frames(page);
+}
+
+test.describe("Layout gestures on the desktop (GoldenLayout path)", () => {
+  test.setTimeout(180_000);
+  test.use({
+    launchMode: "edit",
+    editFolderPath: testFolder,
+    deploymentMode: "web",
+  });
+
+  test("Ctrl+K A, z maximises the focused stack and z restores it", async ({
+    ctPage,
+  }) => {
+    await ctPage.waitForSelector(".lm_goldenlayout", { timeout: 60_000 });
+    await ctPage.waitForSelector(".lm_tab", { timeout: 60_000 });
+    await focusFiles(ctPage);
+    const before = await focusedStack(ctPage);
+    expect(before, "no stack is focused").not.toBeNull();
+    expect(before!.maximised).toBe(false);
+
+    await ctPage.keyboard.press("Control+K");
+    await ctPage.keyboard.press("a");
+    await ctPage.keyboard.press("z");
+    const zoomed = await focusedStack(ctPage);
+    expect(zoomed!.maximised).toBe(true);
+    expect(zoomed!.width).toBeGreaterThan(before!.width);
+    // The region keeps its strip: every tab is still there.
+    expect(zoomed!.titles).toEqual(before!.titles);
+
+    await ctPage.keyboard.press("z");
+    const restored = await focusedStack(ctPage);
+    expect(restored!.maximised).toBe(false);
+    expect(Math.abs(restored!.width - before!.width)).toBeLessThan(1);
+    await ctPage.keyboard.press("Enter");
+  });
+
+  test("a double-click on a splitter equalizes its row or column", async ({
+    ctPage,
+  }) => {
+    await ctPage.waitForSelector(".lm_goldenlayout", { timeout: 60_000 });
+    await ctPage.waitForSelector(".lm_splitter", { timeout: 60_000 });
+    // The first splitter whose two neighbours differ in size.
+    const pick = await ctPage.evaluate(() => {
+      const splitters = [...document.querySelectorAll(".lm_splitter")];
+      for (let i = 0; i < splitters.length; i++) {
+        const sp = splitters[i] as HTMLElement;
+        const parent = sp.parentElement!;
+        const row = parent.classList.contains("lm_row");
+        const kids = [...parent.children].filter((c) =>
+          c.classList.contains("lm_item"),
+        );
+        const ext = kids.map((c) => {
+          const b = c.getBoundingClientRect();
+          return row ? b.width : b.height;
+        });
+        if (ext.length >= 2 && Math.max(...ext) - Math.min(...ext) > 4) {
+          const b = sp.getBoundingClientRect();
+          return { i, x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        }
+      }
+      return null;
+    });
+    expect(pick, "no splitter between unequal panes").not.toBeNull();
+    await ctPage.mouse.dblclick(pick!.x, pick!.y);
+    await frames(ctPage);
+    const spread = await ctPage.evaluate((i: number) => {
+      const sp = document.querySelectorAll(".lm_splitter")[i] as HTMLElement;
+      const parent = sp.parentElement!;
+      const row = parent.classList.contains("lm_row");
+      const ext = [...parent.children]
+        .filter((c) => c.classList.contains("lm_item"))
+        .map((c) => {
+          const b = c.getBoundingClientRect();
+          return row ? b.width : b.height;
+        });
+      return Math.max(...ext) - Math.min(...ext);
+    }, pick!.i);
+    expect(spread).toBeLessThan(2);
+  });
+
+  test("n steps the tabs; Escape reverts a resize session, Enter keeps one", async ({
+    ctPage,
+  }) => {
+    await ctPage.waitForSelector(".lm_goldenlayout", { timeout: 60_000 });
+    await ctPage.waitForSelector(".lm_tab", { timeout: 60_000 });
+    await focusFiles(ctPage);
+    const before = await focusedStack(ctPage);
+    expect(before!.titles.length).toBeGreaterThanOrEqual(2);
+
+    await ctPage.keyboard.press("Control+K");
+    await ctPage.keyboard.press("a");
+    await ctPage.keyboard.press("n");
+    const stepped = await focusedStack(ctPage);
+    expect(stepped!.active).not.toBe(before!.active);
+    await ctPage.keyboard.press("p");
+    expect((await focusedStack(ctPage))!.active).toBe(before!.active);
+
+    await ctPage.keyboard.press("r");
+    await ctPage.keyboard.press("ArrowRight");
+    const grown = await focusedStack(ctPage);
+    expect(grown!.width).toBeGreaterThan(before!.width + 1);
+    await ctPage.keyboard.press("Escape");
+    const reverted = await focusedStack(ctPage);
+    expect(Math.abs(reverted!.width - before!.width)).toBeLessThan(1);
+
+    await ctPage.keyboard.press("r");
+    await ctPage.keyboard.press("ArrowRight");
+    await ctPage.keyboard.press("Enter");
+    const kept = await focusedStack(ctPage);
+    expect(kept!.width).toBeGreaterThan(before!.width + 1);
+
+    // `=` equalizes the row or column the stack is in: its children's
+    // extents along that axis come out equal.
+    await ctPage.keyboard.press("=");
+    await frames(ctPage);
+    const spread = await ctPage.evaluate(() => {
+      const header = document.querySelector(".lm_header.lm_focused");
+      const stack = header ? header.closest(".lm_stack") : null;
+      // The nearest row or column with two items or more.
+      let parent = stack ? stack.parentElement : null;
+      const items = (el: Element) =>
+        [...el.children].filter((c) => c.classList.contains("lm_item"));
+      while (
+        parent &&
+        !(
+          (parent.classList.contains("lm_row") ||
+            parent.classList.contains("lm_column")) &&
+          items(parent).length >= 2
+        )
+      )
+        parent = parent.parentElement;
+      if (!parent) return null;
+      const row = parent.classList.contains("lm_row");
+      const extents = [...parent.children]
+        .filter((c) => c.classList.contains("lm_item"))
+        .map((c) => {
+          const b = c.getBoundingClientRect();
+          return row ? b.width : b.height;
+        });
+      return extents.length >= 2
+        ? Math.max(...extents) - Math.min(...extents)
+        : null;
+    });
+    expect(spread, "the focused stack is not in a row or column").not.toBeNull();
+    expect(spread!).toBeLessThan(2);
+    await ctPage.keyboard.press("Enter");
+  });
+});

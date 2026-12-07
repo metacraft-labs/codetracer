@@ -79,6 +79,8 @@ import ../viewmodel/views/table_overflow_dom
 # Extensibility-Model.md §11.7: installed plugins' keys (`ui/plugin_panes`),
 # decided in this listener from what they pushed.
 import ./plugin_hooks
+import ./layout_gestures_gl   # Layout-Gestures §7.1: the gestures on GoldenLayout
+import ../headless_app/layout_arrange_mode
 import ./word_wrap
 
 type
@@ -296,6 +298,43 @@ proc desktopFacts(): SessionFacts =
                paletteVisible: not data.isNil and not data.ui.isNil and
                                not data.ui.commandPalette.isNil and
                                data.ui.commandPalette.active)
+
+var deskArrange = initArrangeMode()
+  ## The arrange mode (Layout-Gestures §5.3), the same state machine the
+  ## terminal runs; its layers follow it (`syncArrangeLayers`).
+
+proc syncArrangeLayers() =
+  ## The arrange mode's layer, and its resize sub-mode's above it, are on the
+  ## stack exactly while the mode is in that state.
+  proc want(table, label: string; open: bool) =
+    let at = deskRouter.stack.indexOfLayer(table, "window")
+    if open and at < 0:
+      discard deskRouter.pushLayer(table, "window", label)
+    elif not open and at >= 0:
+      discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
+  if deskArrange.state != asResizing: want(ArrangeResizeTable, "RESIZE", false)
+  if not deskArrange.isOpen: want(ArrangeTable, "ARRANGE", false)
+  want(ArrangeTable, "ARRANGE", deskArrange.isOpen)
+  want(ArrangeResizeTable, "RESIZE", deskArrange.state == asResizing)
+
+proc arrangeEvent(ev: ArrangeEvent) =
+  ## One arrange-mode event. On GoldenLayout the resize session is the
+  ## sizes at its start (`layout_gestures_gl`): kept on `Enter`, put back on
+  ## `Escape`.
+  let wasResizing = deskArrange.state == asResizing
+  let s = deskArrange.step(ev, 0)
+  for e in s.effects:
+    case e
+    of efSquashSession: resizeSessionKeep()
+    of efRevertSession: resizeSessionRevert()
+    of efPushResize:
+      if not wasResizing and not data.isNil and not data.ui.isNil:
+        resizeSessionBegin(data.ui.layout)
+    of efPushArrange, efPopArrange, efPopResize: discard
+  syncArrangeLayers()
+
+proc isArrangeLayer(layer: string): bool =
+  layer.endsWith(":" & ArrangeTable) or layer.endsWith(":" & ArrangeResizeTable)
 
 proc syncPaletteLayer() =
   ## The palette's table is pushed exactly while the palette is open.
@@ -840,6 +879,26 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
   of "layout.toggle-side-panels":
     if not toggleSidePanelsHook.isNil: toggleSidePanelsHook(data)
     return nkHandled
+  of "layout.arrange-mode", "layout.arrange-resize",
+     "layout.arrange-resize-keep", "layout.arrange-resize-cancel",
+     "layout.arrange-leave":
+    let (_, ev) = operationEvent(res.operation)
+    arrangeEvent(ev)
+    return nkHandled
+  of "layout.zoom", "layout.zoom-window", "layout.next-tab",
+     "layout.previous-tab", "layout.equalize", "layout.equalize-all",
+     "layout.grow-left", "layout.grow-right", "layout.grow-up",
+     "layout.grow-down", "layout.shrink-left", "layout.shrink-right",
+     "layout.shrink-up", "layout.shrink-down":
+    # Layout-Gestures §7.1: applied to GoldenLayout through its API.
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
+             else: res.operation
+    let note = $glGesture(data.ui.layout, op.cstring, 5)
+    if note.len > 0 and note != "unavailable":
+      showInertNote(note)
+    return nkHandled
   of "debugger.smart-jump", "debugger.run-to-cursor",
      "debugger.source-call-jump":
     let editor = focusedEditorView()
@@ -971,6 +1030,7 @@ proc routeKey(name: string; ev: JsObject) =
   syncMenuLayer()
   syncVideoPickerLayer()
   syncFindLayer()
+  syncArrangeLayers()
   # EXTENSIBILITY-MODEL §11.7: THE PLUGINS, DECIDED IN THIS TURN from what
   # they pushed (`plugin_panes.decideKey`). Every `Esc` is observed for the
   # recovery chord; host modal layers — the palette, the program menu, a
@@ -1025,6 +1085,11 @@ proc routeKey(name: string; ev: JsObject) =
       stop(ev)
       return
   let res = deskRouter.route(facts, path, nmNormal, name, int64(now()))
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if deskArrange.isOpen and res.kind != erPending and
+     not isArrangeLayer(res.layer):
+    arrangeEvent(aeUnboundKey)
   var handled = false
   case res.kind
   of erPending:
@@ -1138,6 +1203,10 @@ proc onKeyUp(ev: JsObject) =
 
 proc onPointerDown(ev: JsObject) =
   deskAltTap.interrupted()       # Alt+click is not Alt tapped
+  # Layout-Gestures §5.3: a click ends the arrange mode (a resize session's
+  # sizes stay).
+  if deskArrange.isOpen:
+    arrangeEvent(aeLeave)
 
 proc onWindowBlur(ev: JsObject) =
   deskAltTap.reset()             # a release may never be reported
@@ -1317,6 +1386,8 @@ proc installKeyRouter*() =
   {.emit: ["window.__CODETRACER_TEST__ = window.__CODETRACER_TEST__ || {};",
            "window.__CODETRACER_TEST__.chordForAction = ", testChordForAction, ";",
            "window.__CODETRACER_TEST__.chordForOperation = ", testChordForOperation, ";"].}
+  installSplitterDoubleClick(proc(): JsObject =
+    if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
   {.emit: ["window.addEventListener('keydown', ", onKeyDown, ", true);",
            "window.addEventListener('keyup', ", onKeyUp, ", true);",
            "window.addEventListener('mousedown', ", onPointerDown, ", true);",

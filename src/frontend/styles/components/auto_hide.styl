@@ -1605,3 +1605,8 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
   &.active,
   &.active .ct-menu-item-label
     color: colors-ui-text-primary-active
+
+// Layout-Gestures §6.3: zooming to the whole window hides the dock strips
+// (`ui/layout_gestures_gl`, `layout.zoom-window`).
+body.ct-zoom-window [id^="auto-hide-strip-"]
+  display: none
