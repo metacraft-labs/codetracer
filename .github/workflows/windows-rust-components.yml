@@ -97,6 +97,7 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
 
       - name: Setup dev env
+        id: dev_env
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: reprobuild
@@ -109,7 +110,8 @@ jobs:
           # prerelease. flake.lock, repro.lock and locks/*.lock hold reprobuild
           # at the pin of the metacraft-github-actions revision flake.lock
           # records (scripts/check-reprobuild-matches-org-pin.sh), so the two
-          # agree whenever that revision carries dev's pin.
+          # agree whenever that revision carries dev's pin. The next step
+          # asserts it.
           gh-token: ${{ steps.ci_token.outputs.token }}
           # THIS LIST HOLDS ONLY WHAT THE LOCK PATH WILL NOT CLONE. `repro develop
           # --all` materialises what repro.lock pins, but it skips a row a recipe
@@ -123,6 +125,30 @@ jobs:
           # it.
           siblings: |
             reprobuild-packages
+
+      # setup-dev-env@dev installs the pin of metacraft-github-actions `dev`;
+      # codetracer's locks record the pin of the revision flake.lock locks. The
+      # two agree only while that revision carries dev's pin, so a `dev` bump
+      # that codetracer has not taken yet would build with a reprobuild its
+      # locks do not name. `repro-commit` is the commit setup-dev-env actually
+      # installed; `--print-rev` is the one the locks record. python3 comes from
+      # the dev environment (repro.nim `uses:`), hence dev-exec.
+      - name: Assert the installed Reprobuild is the pin codetracer's locks record
+        shell: bash
+        env:
+          INSTALLED_REPRO_COMMIT: ${{ steps.dev_env.outputs.repro-commit }}
+        run: |
+          set -euo pipefail
+          locked="$(dev-exec bash scripts/check-reprobuild-matches-org-pin.sh --print-rev)"
+          if [ -z "$INSTALLED_REPRO_COMMIT" ]; then
+            echo "::error::setup-dev-env reported no repro-commit, so the installed Reprobuild cannot be compared with $locked, the pin codetracer's locks record."
+            exit 1
+          fi
+          if [ "$INSTALLED_REPRO_COMMIT" != "$locked" ]; then
+            echo "::error::setup-dev-env@dev installed Reprobuild $INSTALLED_REPRO_COMMIT (the pin on metacraft-github-actions dev), but codetracer's flake.lock, repro.lock and locks/*.lock record $locked (the pin at the metacraft-github-actions revision flake.lock locks). Take dev's pin: nix flake update metacraft-github-actions, then align the locks as scripts/check-reprobuild-matches-org-pin.sh prints."
+            exit 1
+          fi
+          echo "Installed Reprobuild $INSTALLED_REPRO_COMMIT is the pin codetracer's locks record."
 
       - name: Upload env.ps1 component decomposition
         # env.ps1 writes a per-component breakdown of the bootstrap -- wall

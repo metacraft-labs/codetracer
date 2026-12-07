@@ -10,6 +10,14 @@
 # differed. A lock that differs from the pin in rev, in narHash or in
 # repro.lock's rev is the negative control: each must fail.
 #
+# The trust anchor has its own cases: a pin repository other than
+# metacraft-labs/metacraft-github-actions is refused; with --require-on-dev
+# (CI) a locked revision that is not on the fixture's `dev` is refused and an
+# unreachable `dev` is exit 2, while hook mode accepts it; malformed flake.lock
+# fields (an owner holding a quote, a rev that is a git option) are exit 3
+# before anything uses them; and a reprobuild entry in a lock that this check
+# cannot parse is exit 2, never skipped.
+#
 # The pin repository is a local git fixture (CT_ORG_PIN_GIT_URL), and the Nix
 # store route is turned off (CT_ORG_PIN_NO_NIX=1), so this is pure bash, git
 # and python3: no network, no nix, under a few seconds.
@@ -94,16 +102,19 @@ commit_pin() {
 }
 EOF
 	git -C "$PINREPO" add pins/reprobuild.json
-	git -C "$PINREPO" -c commit.gpgsign=false commit -qm "pin $1"
+	git -C "$PINREPO" -c commit.gpgsign=false commit -q --allow-empty -m "pin $1"
 	git -C "$PINREPO" rev-parse HEAD
 }
 MGA1="$(commit_pin "$RB_REV" "$RB_NAR")"
 
 # write_flake_lock <path> <reprobuild-rev> <reprobuild-narHash> [<mga-rev>|none]
+#                  [<mga-owner>]
+# <mga-owner> is spliced into the JSON string verbatim, so a case can hand it
+# an escaped quote.
 write_flake_lock() {
 	local mga_root='"metacraft-github-actions": "metacraft-github-actions",' mga_node
 	mga_node='"metacraft-github-actions": {
-      "locked": { "type": "github", "owner": "metacraft-labs", "repo": "metacraft-github-actions", "rev": "'"${4:-$MGA1}"'", "narHash": "sha256-fixture" },
+      "locked": { "type": "github", "owner": "'"${5:-metacraft-labs}"'", "repo": "metacraft-github-actions", "rev": "'"${4:-$MGA1}"'", "narHash": "sha256-fixture" },
       "original": { "type": "github", "owner": "metacraft-labs", "repo": "metacraft-github-actions", "ref": "dev" }
     },'
 	if [ "${4:-}" = none ]; then
@@ -126,12 +137,14 @@ write_flake_lock() {
 EOF
 }
 
-# write_repro_lock <path> <reprobuild-rev>
+# write_repro_lock <path> <reprobuild-rev>: the shape of the real locks, a
+# one-line `packages` selection row and a one-line `deps` entry.
 write_repro_lock() {
 	cat >"$1" <<EOF
 schema = "reprobuild.solved-graph-lock.v3"
 
 [lock]
+packages = [{ name = "nim", version = "2.2.0", source = "nim", selection = "selected" }, { name = "reprobuild", version = "0.0.0", source = "reprobuild", selection = "selected" }]
 deps = [
   { name = "reprobuild", coord_kind = "vcs", url = "https://github.com/metacraft-labs/reprobuild", revision = "$2", integrity = "git-sha1:$2", version = "", visibility = "public", participation = "", depends = "", tags = "" },
   { name = "reprobuild-packages", coord_kind = "vcs", url = "https://github.com/metacraft-labs/reprobuild-packages", revision = "3333333333333333333333333333333333333333", integrity = "git-sha1:3333333333333333333333333333333333333333", version = "", visibility = "public", participation = "", depends = "", tags = "" },
@@ -150,12 +163,13 @@ fixture() {
 	echo "$d"
 }
 
-# run_check <dir> [args...]: sets OUT (stdout+stderr) and RC.
+# run_check <dir> [args...]: sets OUT (stdout+stderr) and RC. PIN_GIT_URL, when
+# set, replaces the fixture repository's URL.
 run_check() {
 	local d="$1"
 	shift
 	OUT="$(FLAKE_LOCK="$d/flake.lock" REPRO_LOCK="$d/repro.lock" LOCKS_DIR="$d/locks" \
-		CT_ORG_PIN_GIT_URL="file://$PINREPO" CT_ORG_PIN_NO_NIX=1 \
+		CT_ORG_PIN_GIT_URL="${PIN_GIT_URL:-file://$PINREPO}" CT_ORG_PIN_NO_NIX=1 \
 		"$BASH_ABS" "$CHECK" "$@" 2>&1)"
 	RC=$?
 }
@@ -236,6 +250,103 @@ write_repro_lock "$D/repro.lock" "$RB_REV2"
 write_repro_lock "$D/locks/arm64-macosx.lock" "$RB_REV2"
 run_check "$D"
 assert_rc "all three at dev's pin exit 0" "$RC" 0
+
+echo "== the pin repository must be metacraft-labs/metacraft-github-actions"
+D="$(fixture foreignowner)"
+write_flake_lock "$D/flake.lock" "$RB_REV" "$RB_NAR" "$MGA1" someone-else
+run_check "$D"
+assert_rc "a foreign owner exits 1, although the fixture serves a matching pin" "$RC" 1
+assert_contains "names the foreign repository" "$OUT" "github:someone-else/metacraft-github-actions/$MGA1"
+assert_contains "and says the pin was not read from it" "$OUT" "the reprobuild pin was not read from it"
+run_check "$D" --print-rev
+assert_rc "--print-rev refuses it too" "$RC" 1
+assert_absent "and prints no rev" "$OUT" "$RB_REV"
+write_flake_lock "$D/flake.lock" "$RB_REV" "$RB_NAR" "$MGA1" Metacraft-Labs
+run_check "$D"
+assert_rc "the owner in another case is the same GitHub owner: exits 0" "$RC" 0
+
+echo "== --require-on-dev: the locked revision must be on dev"
+git -C "$PINREPO" checkout -q -b pin-bump-under-review
+MGA_SIDE="$(commit_pin "$RB_REV2" "$RB_NAR2")"
+git -C "$PINREPO" checkout -q dev
+D="$(fixture notondev)"
+write_flake_lock "$D/flake.lock" "$RB_REV2" "$RB_NAR2" "$MGA_SIDE"
+write_repro_lock "$D/repro.lock" "$RB_REV2"
+write_repro_lock "$D/locks/arm64-macosx.lock" "$RB_REV2"
+run_check "$D"
+assert_rc "hook mode (no flag) accepts a pin that is not on dev" "$RC" 0
+assert_contains "and says on-dev was not checked" "$OUT" "on-dev not checked"
+run_check "$D" --require-on-dev
+assert_rc "CI mode refuses it" "$RC" 1
+assert_contains "naming the locked revision and dev's tip" "$OUT" "metacraft-github-actions $MGA_SIDE (locked in flake.lock) is not on metacraft-labs/metacraft-github-actions dev (tip $MGA2)"
+assert_contains "and saying it stays a draft until promoted" "$OUT" "stays a draft until it is promoted"
+assert_absent "and not telling anyone to relock reprobuild, whose locks agree" "$OUT" "To align them"
+run_check "$D" --print-rev --require-on-dev
+assert_rc "--print-rev --require-on-dev refuses it too" "$RC" 1
+D="$(fixture ondev)"
+run_check "$D" --require-on-dev
+assert_rc "CI mode accepts a locked revision that is an ancestor of dev" "$RC" 0
+assert_contains "and says so" "$OUT" "metacraft-github-actions $MGA1 is on dev"
+write_flake_lock "$D/flake.lock" "$RB_REV2" "$RB_NAR2" "$MGA2"
+write_repro_lock "$D/repro.lock" "$RB_REV2"
+write_repro_lock "$D/locks/arm64-macosx.lock" "$RB_REV2"
+run_check "$D" --require-on-dev
+assert_rc "and one that is dev's tip" "$RC" 0
+
+echo "== --require-on-dev offline is 'not checked'"
+D="$(fixture offline)"
+PIN_GIT_URL="file://$TMP/no-such-repository" run_check "$D" --require-on-dev
+assert_rc "dev unreachable exits 2" "$RC" 2
+assert_contains "says what it could not determine" "$OUT" "could not determine whether metacraft-github-actions $MGA1 is on dev"
+assert_absent "and accuses no lock" "$OUT" "FAIL: this repository"
+
+echo "== malformed flake.lock fields are refused before use"
+D="$(fixture injectedowner)"
+write_flake_lock "$D/flake.lock" "$RB_REV" "$RB_NAR" "$MGA1" 'metacraft-labs\"; x = builtins.abort \"injected'
+run_check "$D"
+assert_rc "an owner holding a quote exits 3" "$RC" 3
+assert_contains "names the malformed field" "$OUT" "malformed locked owner"
+assert_absent "and accuses no lock" "$OUT" "FAIL: this repository"
+D="$(fixture injectedrev)"
+MARK="$TMP/injected-ran"
+# One word (no space), so it reaches git whole if nothing stops it.
+printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "$MARK" >"$TMP/evil-upload-pack"
+chmod +x "$TMP/evil-upload-pack"
+write_flake_lock "$D/flake.lock" "$RB_REV" "$RB_NAR" "--upload-pack=$TMP/evil-upload-pack"
+run_check "$D"
+assert_rc "a rev that is an option exits 3" "$RC" 3
+assert_contains "names the malformed field" "$OUT" "malformed locked rev"
+if [ -e "$MARK" ]; then bad "and git never ran it"; else ok "and git never ran it"; fi
+D="$(fixture badnarhash)"
+write_flake_lock "$D/flake.lock" "$RB_REV" 'sha256-AAAA\"; y'
+run_check "$D"
+assert_rc "a reprobuild narHash holding a quote exits 3" "$RC" 3
+assert_contains "names the input and field" "$OUT" "input 'reprobuild' has a malformed locked narHash"
+
+echo "== a reprobuild entry this check cannot read is never skipped"
+D="$(fixture multilineplatform)"
+printf '%s\n' 'schema = "reprobuild.solved-graph-lock.v4"' '' '[[lock.deps]]' \
+	'name = "reprobuild"' "revision = \"$RB_REV2\"" >"$D/locks/arm64-macosx.lock"
+run_check "$D"
+assert_rc "a platform lock with a multi-line reprobuild entry exits 2" "$RC" 2
+assert_contains "naming the file" "$OUT" 'arm64-macosx.lock: mentions name = "reprobuild" 1 time(s), but only 0'
+assert_absent "and accuses no lock" "$OUT" "FAIL: this repository"
+D="$(fixture platformnoentry)"
+printf 'schema = "reprobuild.solved-graph-lock.v3"\n' >"$D/locks/arm64-macosx.lock"
+run_check "$D"
+assert_rc "a platform lock that never mentions reprobuild is still optional" "$RC" 0
+D="$(fixture multilinerepro)"
+printf '%s\n' '[[lock.deps]]' 'name = "reprobuild"' "revision = \"$RB_REV2\"" >>"$D/repro.lock"
+run_check "$D"
+assert_rc "repro.lock with one readable and one unreadable entry exits 2" "$RC" 2
+assert_contains "and counts them" "$OUT" 'mentions name = "reprobuild" 3 time(s), but only 2'
+D="$(fixture platformselectiononly)"
+printf '%s\n' 'schema = "reprobuild.solved-graph-lock.v3"' '[lock]' \
+	'packages = [{ name = "reprobuild", version = "0.0.0", source = "reprobuild", selection = "selected" }]' \
+	'deps = []' >"$D/locks/arm64-macosx.lock"
+run_check "$D"
+assert_rc "a platform lock that selects reprobuild but has no deps entry exits 1" "$RC" 1
+assert_contains "and says so" "$OUT" "arm64-macosx.lock has no 'reprobuild' entry"
 
 echo "== an unreadable pin is 'not checked', never a mismatch"
 D="$(fixture unreadable)"

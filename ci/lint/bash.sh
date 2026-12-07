@@ -310,12 +310,18 @@ lint_step "shellcheck: reprobuild dependency pins guard" \
 # local fixture repository, under a few seconds. The real-tree run reads the
 # pin from the Nix store when the input is already there (nix is on PATH in
 # this stage), and otherwise fetches that one revision with git.
+#
+# --require-on-dev is CI-only: it also requires the locked
+# metacraft-github-actions revision to be on that repository's `dev` (it
+# fetches dev's commit history with git), so a lock that points at a pin bump
+# still under review fails here until the bump is promoted. The pre-commit /
+# pre-push hook omits it and stays offline-capable.
 lint_step "shellcheck: reprobuild org pin check" \
 	shellcheck scripts/check-reprobuild-matches-org-pin.sh
 lint_step "contract suite: reprobuild org pin check" \
 	bash ci/test/reprobuild-org-pin-test.sh
-lint_step "reprobuild is the organisation's pin (flake.lock, repro.lock, locks/*.lock)" \
-	bash scripts/check-reprobuild-matches-org-pin.sh
+lint_step "reprobuild is the organisation's pin, on metacraft-github-actions dev (flake.lock, repro.lock, locks/*.lock)" \
+	bash scripts/check-reprobuild-matches-org-pin.sh --require-on-dev
 
 # scripts/test-pinned-repro-sibling-recipes.sh runs the pinned reprobuild's
 # `repro` over the sibling recipes codetracer's build enters with `repro exec`.
