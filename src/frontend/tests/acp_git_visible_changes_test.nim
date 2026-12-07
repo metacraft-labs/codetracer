@@ -57,6 +57,7 @@ proc ck(cond: bool; name: string) =
 proc exitProcess(code: int) {.importjs: "process.exit(#)".}
 proc nodeRequire(module: cstring): JsObject {.importjs: "require(#)".}
 proc setEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
+proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
 proc chdir(path: cstring) {.importjs: "process.chdir(#)".}
 proc currentDir(): cstring {.importjs: "process.cwd()".}
 proc execFileRaw(program: cstring; args: seq[cstring]; cwd: cstring): cstring
@@ -72,6 +73,12 @@ setEnv(cstring"GIT_CONFIG_GLOBAL", cstring(workspace & "/absent-gitconfig"))
 setEnv(cstring"GIT_CONFIG_SYSTEM", cstring(workspace & "/absent-gitconfig"))
 setEnv(cstring"GIT_CONFIG_NOSYSTEM", cstring"1")
 setEnv(cstring"GIT_CEILING_DIRECTORIES", cstring(workspace))
+# Neither half may lean on the caller's environment. With GIT_OPTIONAL_LOCKS=0
+# exported (agent shells and some CI runners do), a plain `git status` leaves
+# the index alone, so the control below could not pass; and the reads under
+# test must keep the index untouched by their own flags
+# (`--no-optional-locks`), not because the environment happened to ask for it.
+unsetEnv(cstring"GIT_OPTIONAL_LOCKS")
 for role in ["AUTHOR", "COMMITTER"]:
   setEnv(cstring("GIT_" & role & "_NAME"), cstring"ACP Git Test")
   setEnv(cstring("GIT_" & role & "_EMAIL"), cstring"acp-git@test.invalid")
