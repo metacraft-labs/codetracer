@@ -396,6 +396,11 @@ type
       ## The children of a container (or a stack's tabs) rotate one place.
     lcReverseSiblings = "reverseSiblings"
       ## The children of a container (or a stack's tabs) reverse their order.
+    lcSequence = "sequence"
+      ## Several commands applied in order as ONE: refused when any step is
+      ## refused (and then nothing changes), a no-op when every step is.
+      ## `LayoutHistory` logs it as one entry, which is how a gesture made of
+      ## steps — a keyboard resize session — is undone in one go.
 
   SplitAxis* = enum
     ## Which container a split creates.
@@ -594,6 +599,8 @@ type
         ## As `axisLevel`; `-1` names the stack the pane is a tab of.
       rotateForward*: bool
         ## `lcRotateSiblings` only: the last child becomes the first.
+    of lcSequence:
+      steps*: seq[LayoutCommand]
 
   LayoutOutcomeKind* = enum
     ## Layout-ViewModel §2.3.
@@ -1391,8 +1398,12 @@ proc cmdReverseSiblings*(pane: PaneId; level = 0): LayoutCommand =
   LayoutCommand(kind: lcReverseSiblings, siblingsPane: pane,
                 siblingsLevel: level)
 
+proc cmdSequence*(steps: openArray[LayoutCommand]): LayoutCommand =
+  ## `steps` applied in order as one command (`lcSequence`).
+  LayoutCommand(kind: lcSequence, steps: @steps)
+
 proc subjectId*(cmd: LayoutCommand): PaneId =
-  ## The pane a command is about.
+  ## The pane a command is about (a sequence's: its first step's).
   case cmd.kind
   of lcActivateTab: cmd.activateTarget
   of lcSetWeight: cmd.weightTarget
@@ -1411,6 +1422,8 @@ proc subjectId*(cmd: LayoutCommand): PaneId =
   of lcSetZoom: cmd.zoomPane
   of lcEqualize: cmd.equalizePane
   of lcRotateSiblings, lcReverseSiblings: cmd.siblingsPane
+  of lcSequence:
+    if cmd.steps.len > 0: subjectId(cmd.steps[0]) else: PaneId("")
 
 proc anchorId*(cmd: LayoutCommand): Option[PaneId] =
   ## The pane a command places relative to, when it has one.
@@ -1486,6 +1499,11 @@ proc `$`*(cmd: LayoutCommand): string =
       (if cmd.rotateForward: ", forward" else: ", back") & ")"
   of lcReverseSiblings:
     "reverseSiblings(" & subject & "^" & $cmd.siblingsLevel & ")"
+  of lcSequence:
+    var parts: seq[string] = @[]
+    for step in cmd.steps:
+      parts.add $step
+    "sequence(" & parts.join("; ") & ")"
 
 # ---------------------------------------------------------------------------
 # §2.3 — apply
@@ -1620,6 +1638,26 @@ proc applyCommand(layout: Layout; cmd: LayoutCommand;
   ##
   ## Purity is what makes undo a command log rather than a second mechanism
   ## (§2.5), and it is what lets a drag preview a drop without committing it.
+  if cmd.kind == lcSequence:
+    # Each step on the previous step's result, with `apply`'s zoom rule after
+    # each; the first refusal is the sequence's, and the caller's layout is
+    # untouched (every step works on a copy).
+    var acc = layout
+    var changed = false
+    for step in cmd.steps:
+      var o = applyCommand(acc, step, vocab)
+      case o.kind
+      of loApplied:
+        if o.layout.zoom.mode != zmOff and
+            not o.layout.tree.contains(o.layout.zoom.pane):
+          o.layout.zoom = LayoutZoom(mode: zmOff)
+        acc = o.layout
+        changed = true
+      of loNoOp:
+        discard
+      of loRefused:
+        return o
+    return (if changed: appliedTo(acc) else: noOp())
   # A command that brings a NEW id into the layout is checked against the
   # caller's vocabulary first: a slot whose id nothing can resolve is a blank
   # region. An id from outside the product (`addedFromOutside`,
@@ -2227,6 +2265,10 @@ proc applyCommand(layout: Layout; cmd: LayoutCommand;
       # The tab the user was looking at stays the visible one.
       t.activeIndex = indexIn(t, active)
     return appliedTo(next)
+
+  of lcSequence:
+    # Handled before the case: a sequence is its steps, each one `apply`.
+    return noOp()
 
 proc apply*(layout: Layout; cmd: LayoutCommand;
             vocab: PaneVocabulary): LayoutOutcome =
@@ -2957,6 +2999,34 @@ proc redo*(h: var LayoutHistory): bool =
   h.value = h.replayPrefix()
   h.keepZoom(zoom)
   true
+
+proc mark*(h: LayoutHistory): int =
+  ## Where the log is now, for a gesture made of several commands to come
+  ## back to (`squashSince`, `revertTo`).
+  h.cursor
+
+proc squashSince*(h: var LayoutHistory; mark: int) =
+  ## The entries applied since `mark` become ONE (`lcSequence`), so a single
+  ## undo takes the whole gesture back. The layout does not change. Nothing
+  ## happens with fewer than two entries, or with a mark the log has since
+  ## been undone past.
+  if mark < 0 or mark > h.cursor or h.cursor - mark < 2:
+    return
+  let steps = h.log[mark ..< h.cursor]
+  h.log.setLen(mark)
+  h.log.add cmdSequence(steps)
+  h.cursor = h.log.len
+
+proc revertTo*(h: var LayoutHistory; mark: int) =
+  ## Back to `mark`, forgetting the entries after it — an abandoned gesture
+  ## leaves nothing to redo. The zoom carries over as `undo` carries it.
+  if mark < 0 or mark > h.cursor:
+    return
+  let zoom = h.value.zoom
+  h.log.setLen(mark)
+  h.cursor = mark
+  h.value = h.replayPrefix()
+  h.keepZoom(zoom)
 
 # ---------------------------------------------------------------------------
 # PLAT-45 — ONE default arrangement, shared by every front-end, and the fold
