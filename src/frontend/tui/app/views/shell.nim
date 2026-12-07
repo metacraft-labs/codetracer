@@ -1453,7 +1453,11 @@ proc shellScreen*(model: ShellModel; width, height: int;
                   policy = DefaultProjectionPolicy): ShellScreen =
   ## The whole frame: `height` rows of exactly `width` cells, plus the geometry
   ## they were painted from.
-  let body = bodyArea(width, height)
+  # CTF-M3 4e: the top bar is laid out first: where its session tabs are on
+  # rows above it, the body starts below them.
+  let bar = model.topBar
+  let barLayout = topBarLayout(bar, width, screenRows = height)
+  let body = bodyArea(width, height, barLayout.barRow)
   # PLAT-6: the dock strips come out of the body first and the tree is
   # projected into what is left. With nothing docked, `geometry.inner == body`
   # and `geometry.projection` is exactly `projectLayout(model.layout, body)` —
@@ -1502,12 +1506,10 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # it, the top bar on a card; each pane fills its own rectangle in `paintPane`
   # and the status line its row below.
   g.fillSurface(0, 0, width, height, srSurfaceCanvas)
-  g.fillSurface(0, 0, width, HeaderRows, srSurfaceTopBar)
+  g.fillSurface(0, 0, width, HeaderRows + barLayout.barRow, srSurfaceTopBar)
   # PLAT-48: ROW 0 IS THE TOP BAR — the menu, the debugger controls, the
   # omnibar and the session tabs (`views/top_bar`). It carries no session
   # header (removed 2026-11-29: `views/header`'s note).
-  let bar = model.topBar
-  let barLayout = topBarLayout(bar, width)
   result.topBarLayout = barLayout
   result.topBar = bar
   paintTopBar(g, bar, barLayout)

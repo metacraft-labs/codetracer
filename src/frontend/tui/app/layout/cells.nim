@@ -52,15 +52,18 @@ const
   MinShellHeight* = ChromeRows + 2
     ## A header, a status bar, and at least a title row plus one content row.
 
-proc bodyArea*(width, height: int): CellArea =
+proc bodyArea*(width, height: int; topRows = 0): CellArea =
   ## The multi-pane region: everything between the header and the status bar.
+  ## `topRows` are the rows of session tabs above the top bar when they no
+  ## longer fit its line (CTF-M3 4e, `top_bar.TopBarLayout.barRow`): the
+  ## body starts below them.
   ##
   ## Clamped at zero rather than allowed to go negative, because a negative
   ## height would propagate into the projection as a rectangle that contains
   ## nothing and overlaps everything. A zero-height body is a reportable
   ## condition (`project.prNoSpace`); a negative one is a bug that hides.
-  CellArea(col: 0, row: HeaderRows, width: max(0, width),
-           height: max(0, height - ChromeRows))
+  CellArea(col: 0, row: HeaderRows + max(0, topRows), width: max(0, width),
+           height: max(0, height - ChromeRows - max(0, topRows)))
 
 proc contentMinWidth(kind: PaneKind): int =
   ## The narrowest column a pane's CONTENT can be given and still say

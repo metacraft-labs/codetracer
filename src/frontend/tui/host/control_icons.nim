@@ -318,27 +318,30 @@ proc controlIconBytes*(state: var ControlIconState; lay: TopBarLayout;
 
   var signature = $protocol & ":" & $cellWidthPx & "x" & $cellHeightPx & "|"
   var placements: seq[Placement] = @[]
+  # CTF-M3 4e: the bar is on `lay.barRow`, below any rows of session tabs
+  # spilled above it, so each picture goes on its segment's own row, and a
+  # move between rows re-places it.
   for s in lay.segments:
     if s.part == tpMenuButton:
-      placements.add Placement(id: LogoImageId, row: 0, col: s.col,
+      placements.add Placement(id: LogoImageId, row: s.row, col: s.col,
                                width: s.width, isLogo: true, ink: iiEnabled)
-      signature.add "L@" & $s.col & ":" & $s.width & ";"
+      signature.add "L@" & $s.row & "," & $s.col & ":" & $s.width & ";"
     elif s.part == tpControl:
       let on = s.index < enabled.len and enabled[s.index]
       let ink = if on: iiEnabled else: iiDisabled
       let id = iconImageId(ink, s.index)
-      placements.add Placement(id: id, row: 0, col: s.col, width: s.width,
+      placements.add Placement(id: id, row: s.row, col: s.col, width: s.width,
                                controlIndex: s.index, ink: ink)
-      signature.add $id & "@" & $s.col & ":" & $s.width & ";"
+      signature.add $id & "@" & $s.row & "," & $s.col & ":" & $s.width & ";"
     else:
       let (ok, kind) = extraKindFor(s.part)
       if ok:
         let on = extraEnabledFor(extra, kind)
         let ink = if on: iiEnabled else: iiDisabled
         let id = extraIconImageId(ink, kind)
-        placements.add Placement(id: id, row: 0, col: s.col, width: s.width,
+        placements.add Placement(id: id, row: s.row, col: s.col, width: s.width,
                                  isExtra: true, extraKind: kind, ink: ink)
-        signature.add $id & "@" & $s.col & ":" & $s.width & ";"
+        signature.add $id & "@" & $s.row & "," & $s.col & ":" & $s.width & ";"
 
   if signature == state.placedSignature:
     return

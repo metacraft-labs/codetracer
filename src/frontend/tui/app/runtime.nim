@@ -836,6 +836,9 @@ type
       ## (`headless_app/auto_hide_hover`). Medium state, held here, never in
       ## the layout.
     topBarPressConsumed*: bool
+    topRows*: int
+      ## CTF-M3 4e: the rows of session tabs above the top bar in the last
+      ## frame (`TopBarLayout.barRow`); the body starts below them.
       ## PLAT-48: the top bar (or an open menu / omnibar) took the last
       ## press, so its release is not a layout gesture.
     labelAction: LayoutAction
@@ -1126,7 +1129,7 @@ proc rebuildFocus(rt: TuiRuntime) =
        rt.app.layoutBinding.interaction.kind == ikDraggingTab:
       rt.app.layoutBinding.layout.tree
     else: model.layout
-  let projection = projectLayout(focusTree, bodyArea(rt.width, rt.height))
+  let projection = projectLayout(focusTree, bodyArea(rt.width, rt.height, rt.topRows))
   var docked: seq[PaneRegion] = @[]
   if rt.layoutBindingEnabled():
     let geometry = rt.layoutGeometry()
@@ -1153,7 +1156,7 @@ proc layoutGeometry*(rt: TuiRuntime): LayoutGeometry =
   ## to conjure one.
   if not rt.layoutBindingEnabled():
     return LayoutGeometry()
-  rt.app.layoutBinding.geometry(bodyArea(rt.width, rt.height))
+  rt.app.layoutBinding.geometry(bodyArea(rt.width, rt.height, rt.topRows))
 
 proc paintedGeometry*(rt: TuiRuntime): LayoutGeometry =
   ## THE ARRANGEMENT ON SCREEN, which is what a press is hit-tested against
@@ -1168,7 +1171,7 @@ proc paintedGeometry*(rt: TuiRuntime): LayoutGeometry =
     return rt.layoutGeometry()
   let model = rt.app.shellModel(rt.width, rt.height)
   geometryOf(initLayout(rt.zoomedTreeOf(model.layout), rt.zoomedDocked(model.docked)),
-             bodyArea(rt.width, rt.height), model.interaction,
+             bodyArea(rt.width, rt.height, rt.topRows), model.interaction,
              DefaultProjectionPolicy, footerLeadCells(model.fileInfo))
 
 proc enableLayoutBinding*(rt: TuiRuntime): LayoutBinding =
@@ -3104,7 +3107,7 @@ proc paintedAreaOf*(rt: TuiRuntime; kind: PaneKind): CellArea =
   ## first): the maximized pane's under `z`, else `paneAreaOf`'s (a tiled
   ## pane, or a docked one shown open or revealed).
   if rt.shownZoom.active or rt.hostingPane:
-    let body = bodyArea(rt.width, rt.height)
+    let body = bodyArea(rt.width, rt.height, rt.topRows)
     let projection = projectLayout(
       rt.zoomedTreeOf(rt.app.shellModel(rt.width, rt.height).layout), body)
     for region in projection.regions:
@@ -8350,7 +8353,7 @@ proc routeWelcomeMouse(rt: TuiRuntime; event: MouseEvent;
   ## option opens its form (or says why it is refused). The body is the
   ## screen's; nothing under it is a layout gesture.
   let w = rt.app.shownWelcome()
-  if w.isNil or event.row == 0 or event.row >= rt.height - 1:
+  if w.isNil or event.row <= rt.topRows or event.row >= rt.height - 1:
     return false
   if event.kind != mekPress or event.button != mbLeft:
     return event.kind != mekMotion
@@ -9032,8 +9035,8 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
     var hoveredInbox = 0
     # The screen-reader mode (Terminal-Adaptation §9.4 SR-D4): no hover
     # speaks — a pointer crossing the top bar leaves the status line alone.
-    if event.row == 0 and not rt.caps.screenReader:
-      let hit = lay.topBarHitAt(event.col)
+    if event.row <= lay.barRow and not rt.caps.screenReader:
+      let hit = lay.topBarHitAt(event.col, row = event.row)
       if hit.kind == thControl:
         hovered = hit.index
       elif hit.kind == thStop:
@@ -9116,7 +9119,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
       outcome.repaint = true
     return true
   if event.kind != mekPress or event.button != mbLeft:
-    return vm.isOpen or rt.app.omnibar.isOpen or event.row == 0
+    return vm.isOpen or rt.app.omnibar.isOpen or event.row <= lay.barRow
   # A left press.
   if vm.isOpen:
     let (inside, path) = menuHitAt(screen.menuDropdowns, event.row, event.col)
@@ -9131,7 +9134,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         else:
           rt.sayRefusal(chosen)
       return true
-    if event.row != 0:
+    if event.row > lay.barRow:
       vm.close()
       rt.topBarPressConsumed = true
       outcome.repaint = true
@@ -9145,18 +9148,18 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         rt.app.omnibar.select(index)
         rt.acceptOmnibar(outcome)
       return true
-    if event.row != 0 or lay.topBarHitAt(event.col).kind != thOmnibar:
+    if event.row != lay.barRow or lay.topBarHitAt(event.col).kind != thOmnibar:
       rt.app.omnibar.close()
-      if event.row != 0:
+      if event.row > lay.barRow:
         rt.topBarPressConsumed = true
         outcome.repaint = true
         return true
-  if event.row != 0:
+  if event.row > lay.barRow:
     return false
   rt.topBarPressConsumed = true
   outcome.repaint = true
   let hit = lay.topBarHitAt(event.col, rt.app.shell.stripTabsOf(
-    rt.app.welcomeTabs, rt.app.editorTabTitle))
+    rt.app.welcomeTabs, rt.app.editorTabTitle), row = event.row)
   # Each element of the bar is pressed through the router (Input-Routing §5.1):
   # a pointer row for the press decides first (a user's `keybindings.json`, the
   # base's session-tab row), else the element's own operation runs by name.
@@ -9228,7 +9231,10 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
   of thInboxBell:
     press(ekButton, "agent-harbor.inbox")
   of thTabMore:
-    rt.app.tabScroll = max(0, rt.app.tabScroll + hit.index)
+    # CTF-M3 4e: the `+N` chip shows the first tab it holds; the active tab
+    # is always drawn, so that tab comes out from behind it.
+    if lay.hiddenTabs.len > 0:
+      press(ekTab, "session-tabs.activate", lay.hiddenTabs[0])
   of thNone:
     discard
   true
@@ -12226,6 +12232,7 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   model.topBar.glyphs = model.glyphs
   model.topBar.mode = rt.caps.mode
   result = shellScreen(model, rt.width, rt.height)
+  rt.topRows = result.topBarLayout.barRow
   rt.noteBarsPainted(result.bars)
   if rt.terminalInfo.open and result.styledRows.len == rt.height:
     # PLAT-71: `:terminal-info` over the body, top bar and status kept.
@@ -12257,7 +12264,7 @@ proc paneBodyRows*(rt: TuiRuntime; pane: PaneKind): int =
     return rt.hostedRows.getOrDefault(pane)
   let model = rt.app.shellModel(rt.width, rt.height)
   let layout = rt.zoomedTreeOf(model.layout)
-  let body = bodyArea(rt.width, rt.height)
+  let body = bodyArea(rt.width, rt.height, rt.topRows)
   let projection = projectLayout(layout, body)
   for region in projection.regions:
     if region.pane == pane:
@@ -12274,7 +12281,7 @@ proc paneBodyCols*(rt: TuiRuntime; pane: PaneKind): int =
     return rt.hostedCols.getOrDefault(pane)
   let model = rt.app.shellModel(rt.width, rt.height)
   let layout = rt.zoomedTreeOf(model.layout)
-  let body = bodyArea(rt.width, rt.height)
+  let body = bodyArea(rt.width, rt.height, rt.topRows)
   let projection = projectLayout(layout, body)
   for region in projection.regions:
     if region.pane == pane:
@@ -12310,7 +12317,7 @@ proc sourcePaneRows*(rt: TuiRuntime): int =
     return rt.hostedRows.getOrDefault(paneEditor)
   let model = rt.app.shellModel(rt.width, rt.height)
   let layout = rt.zoomedTreeOf(model.layout)
-  let projection = projectLayout(layout, bodyArea(rt.width, rt.height))
+  let projection = projectLayout(layout, bodyArea(rt.width, rt.height, rt.topRows))
   # PLAT-70: the horizontal bar takes the pane's last row while the
   # document is wider than the pane (Horizontal-Overflow.md §4.7) — a window
   # one row taller would put the execution line under it.
