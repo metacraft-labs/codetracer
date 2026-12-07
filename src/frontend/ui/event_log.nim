@@ -50,6 +50,10 @@ from isonim/web/dom_api import nil
 from ../viewmodel/views/isonim_event_log_filter_dropdown_view import
   FilterTabRecord, FilterTagRow, FilterKindRecord, FilterDropdownCallbacks,
   FilterDropdownContainerId, mountFilterDropdownInto
+import ../viewmodel/views/isonim_chronology_view
+when defined(js):
+  import isonim/web/web_renderer
+  from isonim/core/owner import createRoot
 import ./panel_host
 when defined(ctWasmPanes):
   import ./wasm_pane_split
@@ -730,6 +734,21 @@ method register*(self: EventLogComponent, api: MediatorWithSubscribers) =
   ## The pane subscribes to nothing: its rows are the session's
   ## `EventLogVM`'s, which asks the engine for them.
   self.api = api
+
+proc mountChronologyPresetInto*(host: dom_api.Element; vm: EventLogVM): proc() =
+  ## Mount the shared unified Chronology view (`cpEventLog`, `cpHttpRequests`,
+  ## or `cpTransactions`) into `host` and return its disposer.
+  when defined(js):
+    var disposeFn: proc() = proc() = discard
+    createRoot proc(dispose: proc()) =
+      disposeFn = dispose
+      let r = WebRenderer()
+      let panel = renderChronologyPanel[WebRenderer, dom_api.Element](r, vm)
+      r.clearChildren(host)
+      r.appendChild(host, panel)
+    disposeFn
+  else:
+    proc() = discard
 
 proc registerEventLogComponent*(component: EventLogComponent, api: MediatorWithSubscribers) {.exportc.} =
   component.register(api)

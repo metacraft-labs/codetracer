@@ -422,6 +422,9 @@ pub struct Handler {
     ///
     /// Spec: `codetracer-specs/Planned-Features/Mixed-Trace-Implicit-Switch.md` §2.
     pub crossing_spans: Vec<SpanRecord>,
+    /// Unified chronology spans (HTTP requests, on-chain tx, P2P, process descriptors)
+    /// settled from the container's span stream at trace open.
+    pub chronology_spans: Vec<SpanRecord>,
 
     /// IS-M2 — the deliberate-descent override carried across moves (spec §2, P3).
     ///
@@ -743,6 +746,7 @@ impl Handler {
             bundled_sources_root: None,
             source_access,
             crossing_spans: Vec::new(),
+            chronology_spans: Vec::new(),
             altitude_state: AltitudeState::default(),
         };
         handler.initialize_breakpoint_cache();
@@ -2970,10 +2974,12 @@ impl Handler {
         let mut reader = reader;
         match reader.settled_spans() {
             Ok(spans) => {
-                self.crossing_spans = spans.into_iter().filter(is_vm_crossing_span).collect();
+                self.crossing_spans = spans.iter().filter(|s| is_vm_crossing_span(s)).cloned().collect();
+                self.chronology_spans = spans;
                 debug!(
-                    "crossing-spans: cached {} VM crossing span(s) from {}",
+                    "crossing-spans: cached {} VM crossing span(s) and {} chronology span(s) from {}",
                     self.crossing_spans.len(),
+                    self.chronology_spans.len(),
                     ct_path.display()
                 );
             }
@@ -3231,20 +3237,80 @@ impl Handler {
                 None
             }
         };
+        // Optional unified chronology filters (`importance`, `categories`, `schemaId`, `includeSpans`).
+        let chronology_filter = crate::chronology::ChronologyFilter {
+            importance: req
+                .arguments
+                .get("importance")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|raw| {
+                    if raw.eq_ignore_ascii_case("all") {
+                        None
+                    } else {
+                        crate::chronology::EventImportance::parse_str(raw)
+                    }
+                }),
+            categories: req
+                .arguments
+                .get("categories")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .filter_map(crate::chronology::EventCategory::parse_str)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            schema_id: req
+                .arguments
+                .get("schemaId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        };
+        let include_spans = req
+            .arguments
+            .get("includeSpans")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_else(|| chronology_filter.is_active());
+
+        let chronology_merged: Option<Vec<ProgramEvent>> = if include_spans && !self.chronology_spans.is_empty() {
+            let base: &[ProgramEvent] = match &merged {
+                Some((events, _)) => events,
+                None => self.cached_events.as_deref().unwrap_or_default(),
+            };
+            let max_step = base.iter().map(|e| e.max_rr_ticks).max().unwrap_or(0);
+            Some(crate::chronology::merge_chronology_events(
+                base,
+                &self.chronology_spans,
+                max_step,
+            ))
+        } else {
+            None
+        };
+
         let recorded_of = |i: usize| -> Option<usize> {
-            match &merged {
-                Some((_, recorded)) => recorded[i],
-                None => Some(i),
+            if chronology_merged.is_some() {
+                None
+            } else {
+                match &merged {
+                    Some((_, recorded)) => recorded[i],
+                    None => Some(i),
+                }
             }
         };
         // Safety: `ensure_events_loaded` guarantees `cached_events` is Some.
-        let all_events: &[ProgramEvent] = match &merged {
-            Some((events, _)) => events,
-            None => match self.cached_events.as_ref() {
-                Some(events) => events,
-                None => {
-                    return Err("internal error: cached_events is None after population".into());
-                }
+        let all_events: &[ProgramEvent] = match &chronology_merged {
+            Some(events) => events,
+            None => match &merged {
+                Some((events, _)) => events,
+                None => match self.cached_events.as_ref() {
+                    Some(events) => events,
+                    None => {
+                        return Err("internal error: cached_events is None after population".into());
+                    }
+                },
             },
         };
 
@@ -3325,6 +3391,14 @@ impl Handler {
                 .collect(),
             None => positions,
         };
+        let positions: Vec<usize> = if chronology_filter.is_active() {
+            positions
+                .into_iter()
+                .filter(|&i| chronology_filter.matches(&all_events[i]))
+                .collect()
+        } else {
+            positions
+        };
         let (skip, take) = if count > 0 { (start, count) } else { (0, 20) };
         // `total` is the size of the list the pane pages through — the search
         // and the kind selection applied — which its scrollbar scrubber spans
@@ -3342,7 +3416,7 @@ impl Handler {
                 // The cached recorded list keeps its tick index; a merged
                 // list (a tracepoint run's events among them) is indexed for
                 // this request.
-                let best = if merged.is_some() {
+                let best = if merged.is_some() || chronology_merged.is_some() {
                     last_event_at_or_before(&event_tick_index_of(all_events), at)
                 } else {
                     if self.event_tick_index.is_none() {

@@ -114,6 +114,10 @@ type
       ## alias is rotated by `onSwitchProcess`.
     calltraceVM*: CalltraceVM
     eventLogVM*: EventLogVM
+    httpChronologyVM*: EventLogVM
+      ## Lean `HTTP Requests` preset (`cpHttpRequests`) over the shared Chronology VM.
+    transactionsChronologyVM*: EventLogVM
+      ## Lean `Transactions` preset (`cpTransactions`) over the shared Chronology VM.
     flowVM*: FlowVM
     editorVM*: EditorVM
     timelineVM*: TimelineVM
@@ -280,6 +284,10 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     installCalltraceProjection(session.collabCore, session.calltraceVM)
   if session.eventLogVM.isNil:
     session.eventLogVM = createEventLogVM(session.store)
+  if session.httpChronologyVM.isNil:
+    session.httpChronologyVM = createHttpRequestsChronologyVM(session.store)
+  if session.transactionsChronologyVM.isNil:
+    session.transactionsChronologyVM = createTransactionsChronologyVM(session.store)
   if session.flowVM.isNil:
     session.flowVM = createFlowVM(session.store)
   if session.editorVM.isNil:
@@ -588,6 +596,10 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.calltraceVM.dispose()
   if not session.eventLogVM.isNil:
     session.eventLogVM.dispose()
+  if not session.httpChronologyVM.isNil:
+    session.httpChronologyVM.dispose()
+  if not session.transactionsChronologyVM.isNil:
+    session.transactionsChronologyVM.dispose()
   if not session.flowVM.isNil:
     session.flowVM.dispose()
   if not session.editorVM.isNil:

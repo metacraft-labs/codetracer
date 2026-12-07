@@ -57,6 +57,7 @@ pub mod watch_expression;
 
 pub mod bench_matrix_report;
 pub mod calltrace;
+pub mod chronology;
 // M25 — Correlation markers (tracepoint-based; no protocol shims).
 // Spec: `codetracer-specs/GUI/Debugging-Features/Correlation-Markers.md`.
 // The scanner + per-language prefix table + TOML loader live here;

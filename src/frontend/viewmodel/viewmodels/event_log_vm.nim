@@ -70,6 +70,8 @@ export row_address
 import ./table_overflow
 import ./table_fit
 import ./nim_display
+import ./chronology_presets
+export chronology_presets
 from ../keymap/operation_catalogue import parseColumnResize
 
 const
@@ -699,6 +701,40 @@ type
       ## rather than the `SessionViewModel` itself so that a single-
       ## recording session — where there is nothing to switch to —
       ## leaves it nil and the jump degrades to a plain seek.
+
+    # -- Unified Chronology / Typed Presets surface --
+    preset*: ChronologyPreset
+      ## Named instantiation (`cpEventLog`, `cpHttpRequests`, `cpTransactions`).
+    presetSignal*: Signal[ChronologyPreset]
+      ## Reactive mirror of `preset` read by `chronologyDisplayMode` and `chronologyRows`.
+    importanceFilter*: Signal[ImportanceFilter]
+      ## `High-level` | `All` segmented toggle in `cpEventLog`.
+    categoryFilters*: Signal[set[ChronologyCategory]]
+      ## Active category chips in `cpEventLog` (empty = all categories).
+    schemaFilter*: Signal[string]
+      ## Optional explicit schema filter (`""`, `"http"`, `"tx"`, etc.).
+    expandedRowKey*: Signal[string]
+      ## Currently expanded row key for the inline detail drawer (empty = none).
+    httpMethodFilter*: Signal[string]
+      ## HTTP method filter used in `cdmHttpTable` mode (`""` = all).
+    statusBucketFilter*: Signal[string]
+      ## Status bucket filter used in typed table modes (`""` = all).
+    typedSortCol*: Signal[ChronologySortCol]
+      ## Active sortable column in typed table modes (`cdmHttpTable` / `cdmTxTable`).
+    typedSortAsc*: Signal[bool]
+      ## Sort direction for `typedSortCol`.
+    chronologyRows*: Memo[seq[EventLogRow]]
+      ## Unified chronological stream (interleaving `eventRows` + `store.requestSpans.requests`,
+      ## filtered by preset/importance/category/schema/search and sorted by `typedSortCol`).
+      ## NEVER reads `store.debugger`, strictly preserving the static-row dimming invariant.
+    chronologyDisplayMode*: Memo[ChronologyDisplayMode]
+      ## Derived layout mode: `cdmMixed`, `cdmHttpTable`, or `cdmTxTable`.
+    chronologyCategoryChips*: Memo[seq[ChronologyCategoryChip]]
+      ## Derived category chips + live counts for `cpEventLog`.
+    hasMultipleProcesses*: Memo[bool]
+      ## True when merged chronology rows span more than one process/tier.
+    openExternalTrace*: proc(tracePath: string; startGeid: int64)
+      ## Optional host hook for opening an external span container.
 
 # ---------------------------------------------------------------------------
 # Row addresses (Shared-DOM-Front-Ends D10)
@@ -1673,6 +1709,42 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     let degradedState = createMemo[PaneDegradation] proc(): PaneDegradation =
       resolveDegradation(store.degradedSnapshot(), EventLogPaneDegradations)
 
+    # Unified Chronology / Typed Presets reactive state.
+    let presetSig = createSignal(cpEventLog)
+    let importanceFilter = createSignal(ifAll)
+    let categoryFilters = createSignal(set[ChronologyCategory]({}))
+    let schemaFilter = createSignal("")
+    let expandedRowKey = createSignal("")
+    let httpMethodFilter = createSignal("")
+    let statusBucketFilter = createSignal("")
+    let typedSortCol = createSignal(cscDefault)
+    let typedSortAsc = createSignal(true)
+
+    let mergedChronology = createMemo[seq[EventLogRow]] proc(): seq[EventLogRow] =
+      mergeChronologyRows(eventRows.val, store.requestSpans.requests.val)
+
+    let chronologyDisplayMode = createMemo[ChronologyDisplayMode] proc(): ChronologyDisplayMode =
+      resolveDisplayMode(presetSig.val, categoryFilters.val, schemaFilter.val)
+
+    let chronologyCategoryChips = createMemo[seq[ChronologyCategoryChip]] proc(): seq[ChronologyCategoryChip] =
+      categoryChipCounts(mergedChronology.val, importanceFilter.val, categoryFilters.val)
+
+    let chronologyRows = createMemo[seq[EventLogRow]] proc(): seq[EventLogRow] =
+      filterAndSortChronologyRows(
+        mergedChronology.val,
+        preset = presetSig.val,
+        importance = importanceFilter.val,
+        categories = categoryFilters.val,
+        schemaFilter = schemaFilter.val,
+        searchQuery = searchQuery.val,
+        httpMethodFilter = httpMethodFilter.val,
+        statusFilter = statusBucketFilter.val,
+        sortCol = typedSortCol.val,
+        sortAsc = typedSortAsc.val)
+
+    let hasMultipleProcesses = createMemo[bool] proc(): bool =
+      hasDistinctProcesses(mergedChronology.val)
+
     let vm = EventLogVM(
       store: store,
       selectedRow: selectedRow,
@@ -1705,6 +1777,20 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       isLoading: isLoading,
       degradedState: degradedState,
       visibleMarkerRows: visibleMarkerRows,
+      preset: cpEventLog,
+      presetSignal: presetSig,
+      importanceFilter: importanceFilter,
+      categoryFilters: categoryFilters,
+      schemaFilter: schemaFilter,
+      expandedRowKey: expandedRowKey,
+      httpMethodFilter: httpMethodFilter,
+      statusBucketFilter: statusBucketFilter,
+      typedSortCol: typedSortCol,
+      typedSortAsc: typedSortAsc,
+      chronologyRows: chronologyRows,
+      chronologyDisplayMode: chronologyDisplayMode,
+      chronologyCategoryChips: chronologyCategoryChips,
+      hasMultipleProcesses: hasMultipleProcesses,
       disposeProc: dispose,
     )
 
@@ -1896,6 +1982,154 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       untrack proc() = vm.appendLiveDebuggerStop(stop)
 
     vm
+
+# ---------------------------------------------------------------------------
+# Unified Chronology actions & named presets
+# ---------------------------------------------------------------------------
+
+proc setImportanceFilter*(vm: EventLogVM; filter: ImportanceFilter) =
+  ## Toggle between `High-level` (`ifHighLevel`) and `All` (`ifAll`).
+  if vm.actionSink.forwards("eventLog", "setImportanceFilter",
+      %*{"importance": $filter}):
+    return
+  if vm.importanceFilter.val != filter:
+    vm.importanceFilter.val = filter
+    vm.expandedRowKey.val = ""
+
+proc setCategoryFilters*(vm: EventLogVM; categories: set[ChronologyCategory]) =
+  ## Replace the active category chip filter set (locked presets ignore changes).
+  if vm.preset != cpEventLog:
+    return
+  if vm.actionSink.forwards("eventLog", "setCategoryFilters",
+      %*{"count": categories.card}):
+    return
+  vm.categoryFilters.val = categories
+  vm.expandedRowKey.val = ""
+
+proc toggleCategoryFilter*(vm: EventLogVM; category: ChronologyCategory) =
+  ## Toggle one category chip in `cpEventLog`.
+  if vm.preset != cpEventLog:
+    return
+  var cats = vm.categoryFilters.val
+  if category in cats:
+    cats.excl category
+  else:
+    cats.incl category
+  vm.setCategoryFilters(cats)
+
+proc setSchemaFilter*(vm: EventLogVM; schemaId: string) =
+  ## Narrow the chronology to a single typed schema (`"http"`, `"tx"`, etc.)
+  ## or `""` for mixed mode.
+  if vm.preset != cpEventLog:
+    return
+  vm.schemaFilter.val = schemaId.strip().toLowerAscii()
+  vm.expandedRowKey.val = ""
+
+proc setHttpMethodFilter*(vm: EventLogVM; httpMethod: string) =
+  vm.httpMethodFilter.val = httpMethod.strip().toUpperAscii()
+  vm.expandedRowKey.val = ""
+
+proc setStatusBucketFilter*(vm: EventLogVM; statusFilter: string) =
+  vm.statusBucketFilter.val = statusFilter.strip().toLowerAscii()
+  vm.expandedRowKey.val = ""
+
+proc toggleChronologyRowExpanded*(vm: EventLogVM; key: string) =
+  if vm.expandedRowKey.val == key:
+    vm.expandedRowKey.val = ""
+  else:
+    vm.expandedRowKey.val = key
+
+proc sortTypedColumn*(vm: EventLogVM; col: ChronologySortCol) =
+  ## Click a sortable column header in typed table mode (`cdmHttpTable` / `cdmTxTable`).
+  if vm.typedSortCol.val == col:
+    vm.typedSortAsc.val = not vm.typedSortAsc.val
+  else:
+    vm.typedSortCol.val = col
+    vm.typedSortAsc.val = true
+
+proc activateChronologyRow*(vm: EventLogVM; row: EventLogRow) =
+  ## Seek the debugger straight to `row`'s `startGeid` / `rrTicks` (switching
+  ## process or opening an external span container when required).
+  if row.noPosition and row.startGeid <= 0 and row.externalTracePath.len == 0:
+    return
+  if row.externalTracePath.len > 0 and not vm.openExternalTrace.isNil:
+    vm.openExternalTrace(row.externalTracePath, row.startGeid)
+    return
+  if row.processName.len > 0 and not vm.onSwitchProcessProc.isNil:
+    vm.onSwitchProcessProc(row.processName)
+  if row.startGeid > 0:
+    let args = %*{
+      "geid": row.startGeid,
+      "spanId": int64(row.spanId),
+      "schemaId": row.schemaId,
+      "category": $row.category,
+      "url": httpUrlOf(row),
+      "httpMethod": httpMethodOf(row),
+      "externalTracePath": row.externalTracePath,
+    }
+    vm.store.requestHistoricalNavigation("ct/seek-to-geid", args)
+  else:
+    let rrTicks =
+      if row.rrTicks != 0'u64: row.rrTicks
+      else: row.eventId
+    let maxRRTicks =
+      if row.maxRRTicks != 0'u64: row.maxRRTicks
+      else: vm.store.timeline.val.maxRRTicks
+    let args = %*{
+      "kind": row.kindId,
+      "content": row.value,
+      "rrEventId": row.eventId,
+      "eventId": row.eventId,
+      "highLevelPath": row.file,
+      "highLevelLine": row.line,
+      "metadata": "",
+      "bytes": row.value.len,
+      "stdout": row.stdout,
+      "directLocationRRTicks": rrTicks,
+      "tracepointResultIndex": -1,
+      "eventIndex": row.eventIndex,
+      "base64Encoded": false,
+      "maxRRTicks": maxRRTicks,
+      "line": row.line,
+      "sourceGeneration": row.sourceGeneration,
+      "sourceDigest": row.sourceDigest,
+    }
+    vm.store.requestHistoricalNavigation("ct/event-jump", args)
+
+proc applyChronologyPreset*(vm: EventLogVM; preset: ChronologyPreset;
+                            initialImportance = ifHighLevel) =
+  ## Reconfigure an `EventLogVM` instance to a named preset (`cpEventLog`,
+  ## `cpHttpRequests`, `cpTransactions`).
+  batch(proc() =
+    vm.preset = preset
+    vm.presetSignal.val = preset
+    vm.importanceFilter.val =
+      if preset == cpEventLog: initialImportance else: ifAll
+    vm.categoryFilters.val = presetLockedCategories(preset)
+    vm.schemaFilter.val = presetSchema(preset)
+    vm.httpMethodFilter.val = ""
+    vm.statusBucketFilter.val = ""
+    vm.typedSortCol.val = cscDefault
+    vm.typedSortAsc.val = true
+    vm.expandedRowKey.val = "")
+
+proc createChronologyVM*(store: ReplayDataStore;
+                         preset: ChronologyPreset = cpEventLog;
+                         initialImportance: ImportanceFilter = ifHighLevel): EventLogVM =
+  ## Instantiate the shared Chronology / Event Log ViewModel with a named preset:
+  ## - `cpEventLog`: full controls (`High-level | All` + category chips + mixed/typed)
+  ## - `cpHttpRequests`: lean preset narrowed to `http`, typed sortable HTTP columns
+  ## - `cpTransactions`: lean preset narrowed to `tx`, typed sortable Tx columns
+  result = createEventLogVM(store)
+  result.applyChronologyPreset(preset, initialImportance)
+
+proc createHttpRequestsChronologyVM*(store: ReplayDataStore): EventLogVM =
+  ## Lean `HTTP Requests` preset over the shared Chronology ViewModel.
+  createChronologyVM(store, preset = cpHttpRequests, initialImportance = ifAll)
+
+proc createTransactionsChronologyVM*(store: ReplayDataStore): EventLogVM =
+  ## Lean `Transactions` preset over the shared Chronology ViewModel.
+  createChronologyVM(store, preset = cpTransactions, initialImportance = ifAll)
 
 # ---------------------------------------------------------------------------
 # The columns as JSON: one ViewModel's columns given to another
