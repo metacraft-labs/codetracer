@@ -44,6 +44,11 @@ type
       ## A signed number of cells, after an optional column name:
       ## `table.resize-column(output,+4)`, or `table.resize-column(-2)` for
       ## the focused column (Horizontal-Overflow.md §5.2).
+    oaEdgeFallback = "edge fallback"
+      ## Optional: `edge` makes a resize step at the outer edge, where the
+      ## pane has no divider on that side, act on the opposite divider
+      ## (`layout.grow-down(edge)`, Vim's `CTRL-W +` on its last window;
+      ## Layout-Gestures §5.3).
     oaTarget = "pane-target"
       ## The element the operation acts on: the row under the pointer, the
       ## row a context menu was opened on, or the focused row from a key
@@ -337,14 +342,22 @@ const
     op("layout.swap-up", GlobalTable, "Swap Pane Up"),
     op("layout.swap-down", GlobalTable, "Swap Pane Down"),
     op("layout.swap-next", GlobalTable, "Swap with Next Pane"),
-    op("layout.grow-left", GlobalTable, "Grow Pane Left"),
-    op("layout.grow-right", GlobalTable, "Grow Pane Right"),
-    op("layout.grow-up", GlobalTable, "Grow Pane Up"),
-    op("layout.grow-down", GlobalTable, "Grow Pane Down"),
-    op("layout.shrink-left", GlobalTable, "Shrink Pane Left"),
-    op("layout.shrink-right", GlobalTable, "Shrink Pane Right"),
-    op("layout.shrink-up", GlobalTable, "Shrink Pane Up"),
-    op("layout.shrink-down", GlobalTable, "Shrink Pane Down"),
+    op("layout.grow-left", GlobalTable, "Grow Pane Left",
+       oaEdgeFallback),
+    op("layout.grow-right", GlobalTable, "Grow Pane Right",
+       oaEdgeFallback),
+    op("layout.grow-up", GlobalTable, "Grow Pane Up",
+       oaEdgeFallback),
+    op("layout.grow-down", GlobalTable, "Grow Pane Down",
+       oaEdgeFallback),
+    op("layout.shrink-left", GlobalTable, "Shrink Pane Left",
+       oaEdgeFallback),
+    op("layout.shrink-right", GlobalTable, "Shrink Pane Right",
+       oaEdgeFallback),
+    op("layout.shrink-up", GlobalTable, "Shrink Pane Up",
+       oaEdgeFallback),
+    op("layout.shrink-down", GlobalTable, "Shrink Pane Down",
+       oaEdgeFallback),
     op("layout.split-out-right", GlobalTable, "Split Tab Out Right"),
     op("layout.split-out-down", GlobalTable, "Split Tab Out Down"),
     op("layout.toggle-axis", GlobalTable, "Toggle Split Direction"),
@@ -873,6 +886,8 @@ func argumentProblem*(name, arg: string): string =
     let parsed = parseColumnResize(arg)
     if parsed.ok: ""
     else: "'" & name & "' takes [column,]cells, a signed number of cells"
+  of oaEdgeFallback:
+    if arg notin ["", "edge"]: "'" & name & "' takes edge or nothing" else: ""
   of oaTarget:
     if arg.len > 0: "'" & name & "' acts on an element, not on '" & arg & "'"
     else: ""

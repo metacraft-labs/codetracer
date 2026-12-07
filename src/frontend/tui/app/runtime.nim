@@ -9300,7 +9300,8 @@ proc arrangeEvent*(rt: TuiRuntime; ev: ArrangeEvent) =
       discard
   rt.syncOverlayLayers()
 
-proc performGesture*(rt: TuiRuntime; operation: string): bool =
+proc performGesture*(rt: TuiRuntime; operation: string;
+                     edgeFallback = false): bool =
   ## A tiling-gesture operation (Layout-Gestures §5.2) on the focused pane:
   ## the ViewModel's answer (`layout_gesture_ops.gestureFor`) performed
   ## through the layout binding. False when `operation` is not a gesture.
@@ -9317,6 +9318,7 @@ proc performGesture*(rt: TuiRuntime; operation: string): bool =
   let b = rt.app.layoutBinding
   var ctx = initGestureContext(toPaneId(focused), rt.focusHistory.preferredOf(0))
   ctx.stepPercent = float(rt.resizeStepPercent)
+  ctx.edgeFallback = edgeFallback
   let a = gestureFor(operation, b.layout, ctx)
   case a.kind
   of gaCommand:
@@ -10723,7 +10725,7 @@ proc buildOperationTables(rt: TuiRuntime) =
   # Layout-Gestures §5.2–§5.3: the tiling gestures and the arrange mode.
   proc gestureOp(rt: TuiRuntime; name: string): TerminalAction =
     (proc(c: TerminalCall; outcome: var RuntimeOutcome): bool =
-       result = rt.performGesture(name)
+       result = rt.performGesture(name, edgeFallback = c.argument == "edge")
        outcome.repaint = true)
   for name in LayoutGestureOperations:
     session.bindOp(name, gestureOp(rt, name))

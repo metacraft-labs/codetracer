@@ -48,6 +48,10 @@ type
     dockShare*: int
       ## The open share an open docked pane is drawn at
       ## (`DefaultDockOpenSharePercent`).
+    edgeFallback*: bool
+      ## A grow / shrink step at the outer edge, where the pane has no
+      ## divider on that side, acts on the opposite divider instead — Vim's
+      ## `CTRL-W +` on its last window (Layout-Gestures §5.3, `+ - < >`).
 
 const LayoutGestureOperations* = [
   "layout.focus-last", "layout.next-tab", "layout.previous-tab",
@@ -207,8 +211,16 @@ proc proposedFor(operation: string; layout: Layout;
         return note("no pane " & $d & " of " & $p)
       return command(cmdSwapPanes(p, n.get))
     of "grow", "shrink":
-      let c = resizeStepFor(layout, p, d, ctx.stepPercent,
+      var c = resizeStepFor(layout, p, d, ctx.stepPercent,
                             grow = verb == "grow")
+      if c.isNone and ctx.edgeFallback:
+        let opposite = case d
+          of dirLeft: dirRight
+          of dirRight: dirLeft
+          of dirUp: dirDown
+          of dirDown: dirUp
+        c = resizeStepFor(layout, p, opposite, ctx.stepPercent,
+                          grow = verb == "grow")
       if c.isNone:
         return note($p & " has no divider on its " & $d & " side")
       return command(c.get)

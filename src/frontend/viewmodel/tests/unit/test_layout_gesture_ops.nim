@@ -19,7 +19,7 @@ import ct_docking_layout/[layout_model, layout_gestures]
 import headless_app/codetracer_panes
 import headless_app/layout_gesture_ops
 
-const ExpectedAssertions = 8
+const ExpectedAssertions = 11
 
 var countedAssertions = 0
 var lawChecks = 0
@@ -120,6 +120,34 @@ suite "Layout-Gestures §5.2: the gesture operations":
         if n > 0 and key(cur) != key(l): cycles = false
     ck back
     ck cycles
+
+  test "the edge fallback: at the outer edge a step acts on the opposite divider":
+    var falls, onlyAtEdge = true
+    var cases = 0
+    for l in Corpus:
+      for p in allPaneIds(l.tree):
+        for (op, opposite) in [("layout.grow-down", "layout.grow-up"),
+                               ("layout.shrink-down", "layout.shrink-up"),
+                               ("layout.grow-right", "layout.grow-left"),
+                               ("layout.shrink-right", "layout.shrink-left")]:
+          var ctx = initGestureContext(p)
+          let plain = gestureFor(op, l, ctx)
+          ctx.edgeFallback = true
+          let fb = gestureFor(op, l, ctx)
+          inc lawChecks
+          if plain.kind == gaCommand:
+            # Not at the edge: the fallback changes nothing.
+            if fb.kind != gaCommand or $fb.command.get != $plain.command.get:
+              onlyAtEdge = false
+          else:
+            let other = gestureFor(opposite, l, initGestureContext(p))
+            if other.kind == gaCommand:
+              inc cases
+              if fb.kind != gaCommand or $fb.command.get != $other.command.get:
+                falls = false
+    ck cases > 0
+    ck falls
+    ck onlyAtEdge
 
   test "focus-last, and an operation that is not a gesture":
     let l = defaultReplayLayoutValue()
