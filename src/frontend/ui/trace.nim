@@ -19,6 +19,7 @@ import ./presented_value
 from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
 import ./editor_surface
 import ../view_vocabulary/editor_replay_classes
+from ../view_vocabulary/markdown_text import markdownText
 import ../viewmodel/input/element_operations
 from ../lib/monaco_appearance import editorGutterLineHtml
 import ../viewmodel/store/replay_data_store
@@ -1291,7 +1292,7 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
           `range`: newMonacoRange(line, 1, line, 1),
           options: js{
             glyphMarginClassName: cstring(glyph),
-            glyphMarginHoverMessage: js{value: cstring(conditionHover(condition))},
+            glyphMarginHoverMessage: js{value: cstring(markdownText(conditionHover(condition)))},
             stickiness: 1}))
       else:
         decorations.add(DeltaDecoration(
@@ -1327,7 +1328,7 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
           options: js{
             glyphMarginClassName: cstring"ct-plugin-marker " &
                                   ensurePluginGlyphClass(m.glyph),
-            glyphMarginHoverMessage: js{value: cstring(m.plugin & ": " & m.text)},
+            glyphMarginHoverMessage: js{value: cstring(markdownText(m.plugin & ": " & m.text))},
             stickiness: 1}))
       else:
         let endColumn = self.monacoEditor.getModel().getLineMaxColumn(line)

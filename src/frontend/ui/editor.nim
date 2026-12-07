@@ -15,6 +15,7 @@ from welcome_screen import resetView
 from breakpoint_condition_dialog import showBreakpointConditionDialog
 from std/os import extractFilename
 from ./plugin_hooks import pluginMarksChanged
+from ../view_vocabulary/markdown_text import markdownText
 import ./editor_chrome
 
 proc findTRNode(node: js): js =
@@ -579,10 +580,12 @@ proc applyColumnBreakpointDecorations*(self: EditorViewComponent) =
             endColumn = maxColumn
           if endColumn <= column:
             endColumn = column + 1
-      let hoverText = cstring("Column breakpoint at line " & $line &
+      # Plain text in Monaco's markdown hover (`markdownText`): the condition
+      # is the user's own text, and must show as written.
+      let hoverText = cstring(markdownText("Column breakpoint at line " & $line &
                               ", column " & $b.column &
                               (if b.condition.len > 0: ", when " & b.condition
-                               else: ""))
+                               else: "")))
       # Computed here, not inside `js{…}`: the literal builds a closure, and `b`
       # is a `lent` loop variable, which a closure cannot capture (the Nix
       # build's compiler refuses it: "cannot be captured as it would violate
