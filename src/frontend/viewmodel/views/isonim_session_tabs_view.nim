@@ -17,6 +17,7 @@ from ./agent_harbor_changes_inbox_words import InboxNextOperation,
 from ../input/element_press import OperationAttribute
 from ../viewmodels/agent_harbor_sessions_bar_words import AutoSwitchIndicatorText,
   AutoSwitchIndicatorTitle
+import ../viewmodels/sessions_bar_fit
 
 # The generic procs expand the DSL at their caller.
 export signals, computation, components
@@ -86,14 +87,31 @@ const
   SessionTabBarSubTabsClass* = "session-tab-bar has-subtabs"
   SessionTabBarSubTabsExpandedClass* = "subtabs-expanded"
   SessionTabBarSubTabsCompactClass* = "subtabs-compact"
-  SessionTabMinWidthPx* = 96
+  SessionTabMinWidthPx* = CaptionStripPx.tabMin
+    ## `.session-tab` `min-width 6em`: below it the strip overflows.
   SessionTabLabelMinWidthPx* = 72
   SessionSubTabMinWidthPx* = 28
   SessionSubTabExpandedMaxWidthPx* = 148
   SessionSubTabGapPx* = 4
   SessionTabButtonWidthPx* = 28
   SessionTabHorizontalPaddingPx* = 8
-  SessionTabGapPx* = 2
+  SessionTabGapPx* = CaptionStripPx.gap
+    ## `.session-tab` `margin-right CONTROL_GAP` (6px), the caption strip's
+    ## gap in every host. It was counted as 2px here while the stylesheet
+    ## drew 6px, so the strip thought it held tabs it had no room for.
+  SessionTabRowsHostId* = "session-tab-rows"
+    ## CTF-M3 4e: the rows band above the caption bar's line (ACI-AREQ6,
+    ## ACI-AREQ9), at the top of `#menu`; empty while every tab is on the
+    ## line.
+  SessionTabRowsClass* = "session-tab-rows"
+  SessionTabRowClass* = "session-tab-row"
+  NativeWindowControlsInsetPx* = 78
+    ## The room the caption bar keeps at its left for macOS's traffic-light
+    ## buttons (`menu_bar.styl` `NATIVE_WINDOW_CONTROLS_INSET`: 3.875rem and
+    ## 1rem at the 16px root), which the rows above the bar keep too.
+  SessionTabRowsHeightVar* = "--session-tab-rows-height"
+    ## The rows band's height, which the caption bar's height takes in
+    ## (`shared_widgets.styl`), so everything under the bar moves down by it.
   SessionTabClass* = "session-tab"
   SessionTabActiveClass* = "session-tab active"
   SessionTabLabelClass* = "session-tab-label"
@@ -470,6 +488,24 @@ proc renderSubTabButton[R, N](
         span(class = SessionSubTabMarkClass, `aria-hidden` = "true"):
           text "\xC3\x97"
 
+proc captionStripWebFitOf*(tabCount, activeIndex, stripWidth, rowWidth: int;
+                           addWidth = SessionTabButtonWidthPx +
+                                      SessionTabHorizontalPaddingPx;
+                           groupWidth = 0;
+                           overflow = DefaultSessionsBarSetting.overflow): SessionsBarFit =
+  ## CTF-M3 4e: where the web's caption strip puts its tabs, the shared fit
+  ## over the caption strip's inputs (`captionStripFitInput`), as GPUI's
+  ## caption bar and the terminal's top bar do: `stripWidth` is the strip's
+  ## measured width, the "+" and the group in it; `rowWidth` an extra row's.
+  ## The chip is counted at the sessions bar's width and margin, as GPUI
+  ## counts it, so the same room gives the same answer in both.
+  captionStripFitOf(CaptionStripPx, tabCount, activeIndex,
+    area = max(0, stripWidth), rowWidth = max(0, rowWidth),
+    addWidth = addWidth, groupWidth = groupWidth,
+    chipWidth = SessionsBarChipPx + SessionsBarChipGapPx,
+    overflow = overflow, rowCap = rowCapOf(terminal = false),
+    rowsAllowed = rowsAllowedOf(terminal = false, 0))
+
 proc renderSessionTab[R, N](
     r: R;
     tab: SessionTabRecord;
@@ -596,6 +632,38 @@ proc renderOverflowButton[R, N](
       # (`.session-tab-overflow::before`), not typed as a character.
       discard
 
+proc renderSessionTabRows*[R, N](
+    r: R;
+    tabs: seq[SessionTabRecord];
+    activeIndex: int;
+    rows: seq[seq[int]];
+    chipRow: int;
+    callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
+    subTabMode: SessionSubTabDisplayMode = sstdExpanded): N =
+  ## CTF-M3 4e: the rows band above the caption bar's line (ACI-AREQ6,
+  ## ACI-AREQ9), for every renderer: one `.session-tab-row` per row of the
+  ## fit (`captionStripWebFitOf`), each right-aligned by the stylesheet, and
+  ## on `chipRow` the overflow button after its tabs, which opens the bar's
+  ## overflow menu. Empty with no rows.
+  mixin createElement, createTextNode, setAttribute, appendChild
+  let multiSession = tabs.len > 1
+  result = ui(r):
+    tdiv(class = SessionTabRowsClass, `data-rows` = $rows.len):
+      discard
+  for k, row in rows:
+    let line = ui(r):
+      tdiv(class = SessionTabRowClass, `data-row` = $k):
+        discard
+    for i in row:
+      if i notin 0 ..< tabs.len: continue
+      r.appendChild(line,
+        renderSessionTab[R, N](r, tabs[i], i, i == activeIndex,
+                               multiSession or tabs[i].agentSession,
+                               subTabMode, callbacks))
+    if k == chipRow:
+      r.appendChild(line, renderOverflowButton[R, N](r, callbacks))
+    r.appendChild(result, line)
+
 proc renderSessionTabsPanel*[R, N](
     r: R;
     tabs: seq[SessionTabRecord];
@@ -604,18 +672,22 @@ proc renderSessionTabsPanel*[R, N](
     callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
     subTabMode: SessionSubTabDisplayMode = sstdExpanded;
     agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord();
-    inboxGroup: InboxGroupRecord = InboxGroupRecord()): N =
+    inboxGroup: InboxGroupRecord = InboxGroupRecord();
+    rowsHoldTabs = false): N =
   ## The session tab bar, for every renderer. `tabs` is a value the caller
   ## re-derives and redraws (`renderSessionTabsInto`). Each element carries
   ## its operation and its tab's index (`SessionTabIndexAttribute`), and a
   ## press on it is routed (`runSessionTabOperation`).
   ## `agentHarbor` is the Agent Harbor item after the "+" (none when its
   ## text is empty); `inboxGroup` the inbox group after it (none unless
-  ## shown).
+  ## shown). With `rowsHoldTabs` the tabs are on the rows above the bar
+  ## (`renderSessionTabRows`), and the line draws none of them.
   mixin createElement, createTextNode, setAttribute, appendChild
   let multiSession = tabs.len > 1
-  let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
-  let visibleIndexes = visibleTabIndexes(tabs.len, activeIndex, visibleCount)
+  let visibleCount = if rowsHoldTabs: tabs.len
+                     else: normalizedVisibleTabCount(tabs.len, visibleTabCount)
+  let visibleIndexes = if rowsHoldTabs: @[]
+                       else: visibleTabIndexes(tabs.len, activeIndex, visibleCount)
   result = ui(r):
     tdiv(id = SessionTabBarId,
          class = tabBarClass(tabs, visibleCount, subTabMode),
@@ -642,7 +714,8 @@ proc renderSessionTabsInto*[R, N](
     callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
     subTabMode: SessionSubTabDisplayMode = sstdExpanded;
     agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord();
-    inboxGroup: InboxGroupRecord = InboxGroupRecord()) =
+    inboxGroup: InboxGroupRecord = InboxGroupRecord();
+    rowsHoldTabs = false) =
   ## Redraw the tab bar into the menu shell's `#session-tab-bar` host, for a
   ## renderer other than the browser's: the host is emptied and given the
   ## bar's class, and the bar's children are moved into it, as the browser's
@@ -652,13 +725,14 @@ proc renderSessionTabsInto*[R, N](
   mixin clearChildren, setAttribute, firstChild, nextSibling, isNilNode,
     appendChild
   r.clearChildren(container)
-  let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
+  let visibleCount = if rowsHoldTabs: tabs.len
+                     else: normalizedVisibleTabCount(tabs.len, visibleTabCount)
   r.setAttribute(container, "class",
                  tabBarClass(tabs, visibleCount, subTabMode))
   r.setAttribute(container, "data-subtab-mode", $subTabMode)
   let panel = renderSessionTabsPanel[R, N](
     r, tabs, activeIndex, visibleCount, callbacks, subTabMode, agentHarbor,
-    inboxGroup)
+    inboxGroup, rowsHoldTabs)
   var child = r.firstChild(panel)
   while not r.isNilNode(child):
     # Read before the move: `appendChild` detaches `child` from the panel.
@@ -683,18 +757,20 @@ when defined(js):
       callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
       subTabMode: SessionSubTabDisplayMode = sstdExpanded;
       agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord();
-      inboxGroup: InboxGroupRecord = InboxGroupRecord()) =
+      inboxGroup: InboxGroupRecord = InboxGroupRecord();
+      rowsHoldTabs = false) =
     let containerNode = isonim_dom.Node(container)
     while not isonim_dom.isNodeNil(containerNode.firstChild):
       discard isonim_dom.removeChild(containerNode, containerNode.firstChild)
 
-    let visibleCount = normalizedVisibleTabCount(tabs.len, visibleTabCount)
+    let visibleCount = if rowsHoldTabs: tabs.len
+                       else: normalizedVisibleTabCount(tabs.len, visibleTabCount)
     r.setAttribute(container, "class",
                    tabBarClass(tabs, visibleCount, subTabMode))
     r.setAttribute(container, "data-subtab-mode", $subTabMode)
     let panel = renderSessionTabsPanel[WebRenderer, isonim_dom.Element](
       r, tabs, activeIndex, visibleCount, callbacks, subTabMode, agentHarbor,
-      inboxGroup)
+      inboxGroup, rowsHoldTabs)
     let panelNode = isonim_dom.Node(panel)
     while not isonim_dom.isNodeNil(panelNode.firstChild):
       discard isonim_dom.appendChild(containerNode, panelNode.firstChild)

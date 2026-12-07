@@ -600,3 +600,37 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
   flex-direction column
   flex 1 1 auto
   min-height 0
+
+// CTF-M3 4e (ACI-AREQ6, ACI-AREQ9): the rows band above the caption bar's
+// line, when the session tabs do not fit on it: the sessions bar's rows
+// (`.ah-sb-rows` / `.ah-sb-row`, agent_harbor_sessions_bar.styl), right-
+// aligned, at the top of `#menu`, whose height takes the band in
+// (`--session-tab-rows-height`). Every tab on a row is 10em, as the shared fit
+// counts it (`captionStripWebFitOf`).
+#session-tab-rows
+  position absolute
+  top 0
+  left 0
+  right 0
+  height var(--session-tab-rows-height, 0px)
+  -webkit-app-region drag
+  &:empty
+    display none
+
+.session-tab-rows
+  display flex
+  flex-direction column
+  box-sizing border-box
+  height 100%
+  padding 0.25rem 0.25rem
+
+.session-tab-row
+  display flex
+  align-items center
+  justify-content flex-end
+  height 1.75rem
+  .session-tab
+    flex 0 0 10em
+  // The overflow button ends the last row when the rows are full.
+  .session-tab-overflow
+    display flex

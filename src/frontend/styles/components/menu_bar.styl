@@ -53,7 +53,9 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   flex-direction: row
   top: 0
   padding: 0.25em
-  padding-top: CAPTION_BAR_PADDING_TOP
+  // CTF-M3 4e: the bar's line sits below the rows band
+  // (`#session-tab-rows`, session_tabs.styl), which the bar's height takes in.
+  padding-top: unquote("calc(%s + var(--session-tab-rows-height, 0px))" % CAPTION_BAR_PADDING_TOP)
   padding-bottom: CAPTION_BAR_PADDING_BOTTOM
   box-sizing: border-box
   -webkit-app-region: drag
@@ -167,6 +169,11 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   #session-tab-bar
     margin-left: 0
 
+// CTF-M3 4e: the session tabs' rows above the bar keep clear of macOS's
+// traffic lights at the window's top-left, as the bar's line does.
+#menu.menu-shell--reserved-window-controls #session-tab-rows
+  left: NATIVE_WINDOW_CONTROLS_INSET
+
 // Native fullscreen: the OS hides its window buttons, so there is nothing left
 // to reserve space for or to divide the bar from.  Left-align the contents at
 // FULLSCREEN_EDGE_GAP and drop the leading divider — see `setCaptionBarFullscreen`
@@ -195,8 +202,9 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   // The same box as the bar's own row, so these buttons centre on the row's
   // line (19px) rather than on the bar's middle (17px) — see
   // CAPTION_BAR_PADDING_TOP.  Absolutely positioned against the bar, so they
-  // do not get its padding by themselves.
-  top: CAPTION_BAR_PADDING_TOP
+  // do not get its padding by themselves; below the session tabs' rows band
+  // when there is one (CTF-M3 4e), on the bar's line.
+  top: unquote("calc(%s + var(--session-tab-rows-height, 0px))" % CAPTION_BAR_PADDING_TOP)
   bottom: CAPTION_BAR_PADDING_BOTTOM
   margin-right: 0
   -webkit-app-region: no-drag

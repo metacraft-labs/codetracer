@@ -28,13 +28,13 @@ import isonim/viewmodel
 
 import backend/[backend_service, mock_backend]
 import store/replay_data_store
-import viewmodels/[command_palette_vm, debug_controls_vm]
+import viewmodels/[command_palette_vm, debug_controls_vm, sessions_bar_fit]
 import views/[debug_control_marks, isonim_command_palette_view,
   isonim_debug_controls_view, isonim_debug_shell_view, isonim_session_tabs_view]
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 25
+const ExpectedAssertions = 36
 
 var countedAssertions = 0
 
@@ -155,6 +155,36 @@ suite "the caption bar's views under any renderer":
     let empty = r.createElement("div")
     ck attachControlMarksTo[MockRenderer, MockNode](r, empty) == 0
     ck empty.children.len == 0
+
+  test "CTF-M3 4e: tabs on rows above the bar, the line holding none":
+    let r = MockRenderer()
+    let host = hostWithStaleChild(r, SessionTabBarId)
+    var records: seq[SessionTabRecord]
+    for i in 0 ..< 5: records.add SessionTabRecord(label: "t" & $i)
+    # The fit's rows: two rows, the chip ending the second.
+    renderSessionTabsInto[MockRenderer, MockNode](r, host, records, 3,
+      rowsHoldTabs = true)
+    var onLine = 0
+    for c in host.elements:
+      if SessionTabClass in c.classOf.splitWhitespace: inc onLine
+    ck onLine == 0
+    ck "has-overflow" notin host.classOf
+    let rows = renderSessionTabRows[MockRenderer, MockNode](r, records, 3,
+      @[@[0, 1, 2], @[3, 4]], chipRow = 1)
+    ck rows.classOf == SessionTabRowsClass
+    ck rows.elements.len == 2
+    ck rows.elements[0].classOf == SessionTabRowClass
+    ck rows.elements[0].elements.len == 3
+    ck rows.elements[1].elements.len == 3      # two tabs, then the chip
+    ck rows.elements[1].elements[0].classOf == SessionTabActiveClass
+    ck rows.elements[1].elements[2].classOf == SessionTabOverflowClass
+
+  test "CTF-M3 4e: the web's fit counts the stylesheet's 6em, 10em and 6px":
+    check SessionTabMinWidthPx == 96 and SessionTabGapPx == 6
+    let fits = captionStripWebFitOf(3, 0, stripWidth = 1000, rowWidth = 1400)
+    ck fits.mode == sfInline and fits.inline.len == 3
+    let rows = captionStripWebFitOf(12, 0, stripWidth = 400, rowWidth = 1400)
+    ck rows.mode == sfRows and rows.rows.len >= 1
 
   whenEveryTestRan "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

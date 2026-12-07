@@ -19,6 +19,7 @@ import
   ../types,
   ../event_helpers,
   ../viewmodel/viewmodels/nim_tracing_vm,
+  ../viewmodel/viewmodels/sessions_bar_fit,
   ../viewmodel/views/isonim_session_tabs_view
 
 export cleanPathBaseName
@@ -50,6 +51,9 @@ when defined(js):
   proc setClass(el: isonim_dom.Element; className: cstring; on: bool) {.
     importcpp: "#.classList.toggle(#, #)".}
   proc clientWidth(el: isonim_dom.Element): int {.importcpp: "#.clientWidth".}
+  proc windowInnerWidth(): int {.importjs: "(window.innerWidth | 0)".}
+  proc setRootStyleProperty(name, value: cstring) {.importjs:
+    "document.documentElement.style.setProperty(#, #)".}
   type DomRect = object
     left, bottom: int
   proc itemRect(selector: cstring): DomRect {.importjs:
@@ -300,23 +304,37 @@ when defined(js):
       tabBarWidth.invalidate()
     tabBarWidth.widthOf(proc(): int = container.clientWidth)
 
-  proc visibleTabCapacity(width: int; tabCount: int): int =
-    ## Fit visible tabs from real caption space. Extra sessions stay reachable
-    ## through the overflow menu instead of forcing tabs below their min width.
-    if tabCount <= 0:
-      return 0
-    if width <= 0:
-      return tabCount
+  proc rowWidthPx(): int =
+    ## CTF-M3 4e: an extra row's width, the sessions bar's row (`.ah-sb-row`):
+    ## the window less 0.25rem at either end, and on macOS less the room the
+    ## bar keeps for the traffic lights at the window's top-left, which the
+    ## rows above the bar would otherwise run under
+    ## (`.menu-shell--reserved-window-controls`, `menu_bar.styl`).
+    result = windowInnerWidth() - 2 * SessionsBarRowInsetPx
+    let menu = isonim_dom.getElementById(isonim_dom.document, cstring"menu")
+    if not isonim_dom.isNodeNil(isonim_dom.Node(menu)) and
+        menu.hasClass(cstring"menu-shell--reserved-window-controls"):
+      result -= NativeWindowControlsInsetPx
+    result = max(0, result)
 
-    let tabStride = SessionTabMinWidthPx + SessionTabGapPx
-    let capacityWithoutOverflow =
-      max(0, (width - SessionTabButtonWidthPx -
-        SessionTabHorizontalPaddingPx) div tabStride)
-    if tabCount <= capacityWithoutOverflow:
-      return tabCount
-
-    max(0, min(tabCount, (width - (SessionTabButtonWidthPx * 2) -
-      SessionTabHorizontalPaddingPx) div tabStride))
+  proc ensureSessionTabRowsHost(): isonim_dom.Element =
+    ## CTF-M3 4e: the rows band's host, the first child of `#menu`, so the
+    ## rows are above the bar's line (`session_tabs.styl`); nil without a
+    ## `#menu`.
+    result = isonim_dom.getElementById(isonim_dom.document,
+                                       cstring SessionTabRowsHostId)
+    if not isonim_dom.isNodeNil(isonim_dom.Node(result)):
+      return
+    let menu = isonim_dom.getElementById(isonim_dom.document, cstring"menu")
+    if isonim_dom.isNodeNil(isonim_dom.Node(menu)):
+      return
+    result = isonim_dom.createElement(isonim_dom.document, cstring"div")
+    isonim_dom.setAttribute(result, cstring"id", cstring SessionTabRowsHostId)
+    let first = isonim_dom.Node(menu).firstChild
+    if isonim_dom.isNodeNil(first):
+      discard isonim_dom.appendChild(isonim_dom.Node(menu), isonim_dom.Node(result))
+    else:
+      insertBeforeNode(menu, result, isonim_dom.Element(first))
 
   proc ensureSessionTabBarHost(): isonim_dom.Element =
     ## Return the static tab-bar host, creating it if an older shell or test
@@ -528,7 +546,12 @@ when defined(js):
         activeStripIndex(model.activeTabIndex, replayCount, strip,
                          ah.shownSession())
       else: model.activeTabIndex
-    let visibleCount = visibleTabCapacity(stripWidth, records.len)
+    # CTF-M3 4e: the shared fit, as GPUI's caption bar and the terminal's
+    # top bar place their tabs (`captionStripWebFitOf`): on the line, on the
+    # rows above it, or behind the overflow button.
+    let fit = captionStripWebFitOf(records.len, active, stripWidth, rowWidthPx())
+    let rowsHoldTabs = fit.mode == sfRows
+    let visibleCount = if rowsHoldTabs: records.len else: fit.inline.len
     let subTabMode = resolveSubTabDisplayMode(records, stripWidth)
     let item =
       if withAgentHarbor: itemRecord(strip, roomy = visibleCount >= records.len)
@@ -546,7 +569,8 @@ when defined(js):
     # first click on "+" often opened no tab. The strip is only drawn again
     # when what it shows has changed (with Agent Harbor, the item's words,
     # the inbox group's state and whether its popover is open, too).
-    var signature = $active & "/" & $visibleCount & "/" & $subTabMode
+    var signature = $active & "/" & $visibleCount & "/" & $subTabMode &
+                    "/" & $fit.rows & "/" & $fit.chipRow
     for record in records:
       signature.add "/" & record.label
       if record.subTabs.len > 0:
@@ -618,9 +642,24 @@ when defined(js):
       callbacks,
       subTabMode,
       agentHarbor = item,
-      inboxGroup = group)
+      inboxGroup = group,
+      rowsHoldTabs = rowsHoldTabs)
     if overflowWasOpen:
       container.addClass(cstring"overflow-open")
+    # CTF-M3 4e: the rows band above the line, and its height, which the
+    # caption bar's height takes in, so everything under the bar moves down
+    # by it (`--session-tab-rows-height`, `shared_widgets.styl`).
+    let rowsHost = ensureSessionTabRowsHost()
+    if not isonim_dom.isNodeNil(isonim_dom.Node(rowsHost)):
+      let rowsNode = isonim_dom.Node(rowsHost)
+      while not isonim_dom.isNodeNil(rowsNode.firstChild):
+        discard isonim_dom.removeChild(rowsNode, rowsNode.firstChild)
+      if fit.rows.len > 0:
+        discard isonim_dom.appendChild(rowsNode, isonim_dom.Node(
+          renderSessionTabRows[WebRenderer, isonim_dom.Element](r, records,
+            active, fit.rows, fit.chipRow, callbacks, subTabMode)))
+    setRootStyleProperty(cstring SessionTabRowsHeightVar,
+                         cstring($rowsBandPx(fit.rows.len) & "px"))
     if ctPlatform().can(capMultiWindow):
       # The strip is the `topBar` press scope (scope_path.TopBarScope). A
       # platform with no second window (the web) has nothing to offer here.
