@@ -104,8 +104,9 @@ import ../../host/native_host
 from ../../viewmodel/sdk/stop_loader import reload, spLowLevelCode
 import ../../host/project_definitions_host   # the checkout's .codetracer/, per session
 import ../../host/session_driver
+import ./collab_ws_client
 
-export native_host
+export native_host, collab_ws_client
 
 const
   SourceOverscan* = 6
@@ -230,6 +231,15 @@ type
       ## over this session's store (so a live agent's session is the one
       ## this session's tab reports), a recorded session it was handed, and
       ## the files and recordings its cards open.
+    collab*: NativeCollabClient
+      ## Cross-surface live collaboration room client (TUI, Neovim, Emacs).
+    collabLastTick*: uint64
+    collabLastLine*: int
+    collabLastFile*: string
+    collabLastBps*: HashSet[string]
+    collabLastTps*: HashSet[string]
+    collabLastWatches*: HashSet[string]
+    collabPrimed*: bool
 
 proc refused*(s: TuiSession): bool =
   ## The engine refused this session's recording, and it opened for its
@@ -370,6 +380,9 @@ proc close*(s: TuiSession) =
   if s.isNil or s.closed:
     return
   s.closed = true
+  if not s.collab.isNil:
+    s.collab.close()
+    s.collab = nil
   s.agent.close()
   s.shell.closeNativeShell()
   # PLAT-59: the player and its worker.
@@ -1941,6 +1954,7 @@ proc refreshOrigins(s: TuiSession; rt: TuiRuntime) =
     rt.app.variables.selectedHop = min(v.selectedHop, hops - 1)
 
 proc refresh*(s: TuiSession; rt: TuiRuntime)
+proc emitCollabDelta*(s: TuiSession)
 
 proc showTracepointHits(s: TuiSession; rt: TuiRuntime;
                         hits: seq[TracepointSweepHit]; title: string) =
@@ -2253,6 +2267,7 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
     # a row sets this (`runtime.routePaneClick`).
     selectedVariable: "",
     functions: @[])
+  s.emitCollabDelta()
 
 proc followPaneViewport*(s: TuiSession; rt: TuiRuntime; pane: PaneKind) =
   ## `pane`'s rectangle changed size at the SAME stop: the pane reports its
@@ -3088,3 +3103,317 @@ proc describe*(s: TuiSession): string =
     "  tick " & $s.session.getCurrentRRTicks() &
     "  extent " & (if s.bounds.known: $s.bounds.minTick & ".." & $s.bounds.maxTick
                    else: "unknown")
+
+# ---------------------------------------------------------------------------
+# Cross-surface collaborative debugging (`collab_ws_client`)
+# ---------------------------------------------------------------------------
+
+proc collabBaseName(p: string): string =
+  let norm = p.replace('\\', '/')
+  let idx = norm.rfind('/')
+  if idx >= 0 and idx + 1 < norm.len: norm[idx + 1 .. ^1]
+  else: norm
+
+proc collabPointKey(path: string; line: int): string =
+  path & ":" & $line
+
+proc splitCollabPointKey(k: string): tuple[path: string, line: int] =
+  let idx = k.rfind(':')
+  if idx > 0 and idx + 1 < k.len:
+    try:
+      return (k[0 ..< idx], parseInt(k[idx + 1 .. ^1]))
+    except ValueError:
+      discard
+  ("", 0)
+
+proc resolveCollabPath(s: TuiSession; remotePath: string): string =
+  if remotePath.len == 0 or s.isNil or s.session.isNil:
+    return remotePath
+  let targetBase = collabBaseName(remotePath)
+  let curFile = s.session.getCurrentFile()
+  if curFile.len > 0 and (curFile == remotePath or collabBaseName(curFile) == targetBase):
+    return curFile
+  if s.entryFile.len > 0 and (s.entryFile == remotePath or collabBaseName(s.entryFile) == targetBase):
+    return s.entryFile
+  if not s.session.session.isNil and not s.session.session.fileTreeVM.isNil:
+    var allFiles: seq[string] = @[]
+    recordedPathsOf(s.session.session.fileTreeVM.rootEntry.val, allFiles)
+    for f in allFiles:
+      if f == remotePath:
+        return f
+    for f in allFiles:
+      if collabBaseName(f) == targetBase:
+        return f
+  for p in s.points():
+    if p.path.len > 0 and (p.path == remotePath or collabBaseName(p.path) == targetBase):
+      return p.path
+  remotePath
+
+proc snapshotCollabSets(s: TuiSession): tuple[bps, tps, watches: HashSet[string]] =
+  result.bps = initHashSet[string]()
+  result.tps = initHashSet[string]()
+  result.watches = initHashSet[string]()
+  if s.isNil or s.ended:
+    return
+  for p in s.points():
+    if p.path.len == 0 or p.line <= 0:
+      continue
+    let k = collabPointKey(p.path, p.line)
+    if p.kind == sptBreakpoint:
+      result.bps.incl k
+    else:
+      result.tps.incl k
+  if not s.state.isNil:
+    for w in s.state.watchExpressions.val:
+      let trimmed = w.strip()
+      if trimmed.len > 0:
+        result.watches.incl trimmed
+
+proc primeCollabTracking(s: TuiSession) =
+  if s.isNil or s.ended:
+    return
+  s.collabLastTick = s.session.getCurrentRRTicks()
+  s.collabLastFile = s.session.getCurrentFile()
+  s.collabLastLine = s.session.getCurrentLine()
+  let sets = s.snapshotCollabSets()
+  s.collabLastBps = sets.bps
+  s.collabLastTps = sets.tps
+  s.collabLastWatches = sets.watches
+  s.collabPrimed = true
+
+proc emitCollabDelta*(s: TuiSession) =
+  if s.isNil or s.ended or s.collab.isNil or not s.collab.connected:
+    return
+  let tick = s.session.getCurrentRRTicks()
+  let file = s.session.getCurrentFile()
+  let line = s.session.getCurrentLine()
+  let sets = s.snapshotCollabSets()
+  if not s.collabPrimed or s.collab.applyingRemote:
+    s.collabLastTick = tick
+    s.collabLastFile = file
+    s.collabLastLine = line
+    s.collabLastBps = sets.bps
+    s.collabLastTps = sets.tps
+    s.collabLastWatches = sets.watches
+    s.collabPrimed = true
+    return
+
+  if tick != s.collabLastTick or line != s.collabLastLine or file != s.collabLastFile:
+    let fnName = if s.callTraceStack.len > 0: s.callTraceStack[0] else: ""
+    discard s.collab.emitPosition(tick, file, line, fnName)
+    s.collabLastTick = tick
+    s.collabLastFile = file
+    s.collabLastLine = line
+
+  for k in sets.bps:
+    if k notin s.collabLastBps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitBreakpoint(p, l, true)
+  for k in s.collabLastBps:
+    if k notin sets.bps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitBreakpoint(p, l, false)
+
+  for k in sets.tps:
+    if k notin s.collabLastTps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitTracepoint(p, l, true)
+  for k in s.collabLastTps:
+    if k notin sets.tps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitTracepoint(p, l, false)
+
+  for w in sets.watches:
+    if w notin s.collabLastWatches:
+      discard s.collab.emitWatch(w, true)
+  for w in s.collabLastWatches:
+    if w notin sets.watches:
+      discard s.collab.emitWatch(w, false)
+
+  s.collabLastBps = sets.bps
+  s.collabLastTps = sets.tps
+  s.collabLastWatches = sets.watches
+
+proc applyRemoteBreakpoint(s: TuiSession; file: string; line: int; present: bool): bool =
+  if s.isNil or s.ended or line <= 0 or file.len == 0:
+    return false
+  let resolved = s.resolveCollabPath(file)
+  if resolved.len == 0:
+    return false
+  var exists = false
+  for p in s.points():
+    if p.kind == sptBreakpoint and p.line == line and
+       (p.path == resolved or collabBaseName(p.path) == collabBaseName(resolved)):
+      exists = true
+      break
+  if present != exists:
+    discard s.toggleBreakpoint(resolved, line)
+    return true
+  false
+
+proc applyRemoteWatch(s: TuiSession; expr: string; present: bool): bool =
+  if s.isNil or s.state.isNil:
+    return false
+  let trimmed = expr.strip()
+  if trimmed.len == 0:
+    return false
+  let cur = s.state.watchExpressions.val
+  let hasIt = trimmed in cur
+  if present and not hasIt:
+    s.state.addWatch(trimmed)
+    return true
+  elif (not present) and hasIt:
+    s.state.removeWatch(trimmed)
+    return true
+  false
+
+proc applyRemotePosition(s: TuiSession; rt: TuiRuntime; pos: CollabPosition): bool =
+  if s.isNil or s.ended or s.collab.isNil:
+    return false
+  s.collab.latestSharedPosition = some(pos)
+  if not s.collab.following:
+    s.collab.statusDirty = true
+    return false
+  let curTick = s.session.getCurrentRRTicks()
+  if pos.rrTicks == curTick and pos.rrTicks > 0'u64:
+    return false
+  s.collab.lastRemoteTick = int64(pos.rrTicks)
+  s.collab.lastRemoteAtMs = collabNowMs()
+  discard s.seekToStartupTick(rt, int64(pos.rrTicks))
+  true
+
+proc pumpCollab*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Poll the live collaboration room socket without blocking, applying any
+  ## incoming snapshot, remote step, breakpoint, tracepoint, watch, or
+  ## participant presence update. Returns true if the screen/panes changed.
+  if s.isNil or s.ended or s.collab.isNil:
+    return false
+  let msgs = s.collab.pollMessages()
+  var stateChanged = false
+  if msgs.len > 0:
+    s.collab.applyingRemote = true
+    defer:
+      s.collab.applyingRemote = false
+      s.primeCollabTracking()
+    for msg in msgs:
+      let msgType = msg{"type"}.getStr("")
+      if msgType == "presence":
+        stateChanged = true
+      elif msgType == "snapshot":
+        stateChanged = true
+        let st = msg{"state"}
+        if not st.isNil and st.kind == JObject:
+          var needRefresh = false
+          let bps = st{"breakpoints"}
+          if not bps.isNil and bps.kind == JArray:
+            for bp in bps:
+              if s.applyRemoteBreakpoint(bp{"file"}.getStr(""), bp{"line"}.getInt(0),
+                                         bp{"enabled"}.getBool(true)):
+                needRefresh = true
+          let watches = st{"watches"}
+          if not watches.isNil and watches.kind == JArray:
+            for w in watches:
+              if s.applyRemoteWatch(w.getStr(""), true):
+                needRefresh = true
+          if needRefresh:
+            s.refresh(rt)
+          let posOpt = parsePosition(st{"position"})
+          if posOpt.isSome:
+            if s.applyRemotePosition(rt, posOpt.get):
+              stateChanged = true
+          else:
+            # First peer in fresh room: announce initial stop after snapshot.
+            let tick = s.session.getCurrentRRTicks()
+            let file = s.session.getCurrentFile()
+            let line = s.session.getCurrentLine()
+            if line > 0 or tick > 0'u64:
+              s.collab.applyingRemote = false
+              let fnName = if s.callTraceStack.len > 0: s.callTraceStack[0] else: ""
+              discard s.collab.emitPosition(tick, file, line, fnName)
+              s.collab.applyingRemote = true
+      elif msgType == "op":
+        let actorId = msg{"actorId"}.getStr("")
+        if actorId.len > 0 and actorId == s.collab.clientId:
+          continue
+        let opId = msg{"opId"}.getStr("")
+        if opId.len > 0 and not s.collab.markSeenOp(opId):
+          continue
+        s.collab.revision = msg{"revision"}.getInt(s.collab.revision)
+        let kind = msg{"kind"}.getStr("")
+        let p = msg{"payload"}
+        if p.isNil or p.kind != JObject:
+          continue
+        case kind
+        of "position":
+          let posOpt = parsePosition(p)
+          if posOpt.isSome and s.applyRemotePosition(rt, posOpt.get):
+            stateChanged = true
+        of "breakpoint_set":
+          if s.applyRemoteBreakpoint(p{"file"}.getStr(""), p{"line"}.getInt(0), true):
+            s.refresh(rt)
+            stateChanged = true
+        of "breakpoint_remove":
+          if s.applyRemoteBreakpoint(p{"file"}.getStr(""), p{"line"}.getInt(0), false):
+            s.refresh(rt)
+            stateChanged = true
+        of "watch_add":
+          if s.applyRemoteWatch(p{"expression"}.getStr(""), true):
+            s.refresh(rt)
+            stateChanged = true
+        of "watch_remove":
+          if s.applyRemoteWatch(p{"expression"}.getStr(""), false):
+            s.refresh(rt)
+            stateChanged = true
+        else:
+          discard
+
+  if s.collab.statusDirty:
+    s.collab.statusDirty = false
+    if not rt.isNil and not rt.app.isNil:
+      let note = s.collab.statusText()
+      if note.len > 0:
+        rt.app.notification = note
+    stateChanged = true
+
+  stateChanged
+
+proc joinCollab*(s: TuiSession; rt: TuiRuntime; url: string;
+                 surface = "tui"; displayName = ""): string =
+  ## Connect `s` to a live cross-surface collaboration room and apply its
+  ## initial snapshot immediately.
+  if s.isNil or s.ended:
+    return EndedSessionNote
+  if not s.collab.isNil:
+    s.collab.close()
+  let tracePath = if not s.session.isNil: s.session.tracePath else: ""
+  s.collab = connectCollabRoom(url, surface = surface, displayName = displayName,
+                               tracePath = tracePath)
+  s.primeCollabTracking()
+  if not s.collab.connected:
+    result = s.collab.statusText()
+    if not rt.isNil and not rt.app.isNil:
+      rt.app.notification = result
+    return
+  # Wait briefly (up to 150ms) for the hub's immediate `snapshot` frame so
+  # late-joining TUI/Neovim/Emacs snaps before the first paint.
+  for _ in 0 ..< 15:
+    if s.pumpCollab(rt) and s.collab.participants.len > 0:
+      break
+    sleep(10)
+  result = s.collab.statusText()
+  if not rt.isNil and not rt.app.isNil and result.len > 0:
+    rt.app.notification = result
+
+proc setCollabFollow*(s: TuiSession; rt: TuiRuntime; follow: bool): string =
+  if s.isNil or s.collab.isNil:
+    return "Not connected to a collaboration room"
+  s.collab.setFollowing(follow)
+  if follow and s.collab.latestSharedPosition.isSome:
+    s.collab.applyingRemote = true
+    defer:
+      s.collab.applyingRemote = false
+      s.primeCollabTracking()
+    discard s.applyRemotePosition(rt, s.collab.latestSharedPosition.get)
+  result = s.collab.statusText()
+  if not rt.isNil and not rt.app.isNil and result.len > 0:
+    rt.app.notification = result

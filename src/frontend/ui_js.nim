@@ -232,7 +232,7 @@ proc bootstrapCollabJoinFromLocation() {.importjs: """
   if (!tokenPart || tokenPart.includes("/")) return;
 
   const token = decodeURIComponent(tokenPart);
-  const response = await fetch("/api/v1/collab/invites/exchange", {
+  const response = await fetch("/api/v1/collab/invites/exchange" + (window.location.search || ""), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -333,6 +333,7 @@ when defined(ctWasmPanes):
   import web_core/renderer_transport
 import viewmodel/collab/[front_end_adapter, invite_bootstrap, join_session,
   reducer, session_core, types]
+import ui/collab_bridge
 import viewmodel/app/isonim_app
 import viewmodel/views/tooltips
 import viewmodel/viewmodels/visual_replay_layout
@@ -549,6 +550,7 @@ proc collabTestState*(): cstring {.exportc.} =
   }))
 
 bootstrapCollabJoinFromLocation()
+discard collab_bridge.ensureCollabClientInstalled()
 
 proc rrBackendPath(data: Data): cstring =
   ## Safely retrieve the RR backend executable path from the config.
@@ -2650,6 +2652,7 @@ proc onInit*(
   data.homedir = response.home
   data.config = response.config
   bootstrapCollabJoinFromLocation()
+  discard collab_bridge.ensureCollabClientInstalled()
   let preserveLiveLayout =
     response.bypass and not data.ui.layout.isNil and
     data.lastRestartKind in {RestartSubsystem, RestartRerecord}
@@ -2687,6 +2690,7 @@ proc onInit*(
   loadTheme(data.config.theme)
 
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   if not response.bypass:
     if not data.backgroundPreparingSession:
@@ -3191,6 +3195,7 @@ proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
     sessionVM.collabCore.localActorId
   )
   sessionVM.collabCore.installFrontEndAdapterProjection(vms.collabAdapter)
+  collab_bridge.attachCollabBridge(sessionVM, data)
   cdebug "[PIPELINE] configureSessionMiddleware: SessionVM + RealBackendService created for session " &
     $dapRef.sessionId
   clog "SessionViewModel: created with real DapApi backend for session " &
@@ -4244,6 +4249,7 @@ proc onStartDeepReview*(sender: js, response: jsobject(config=Config, startOptio
   # and without them every press routed through the pointer keymap did
   # nothing in a review — its call and loop step buttons among them.
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   # The review's first modified file is opened by `tryInitLayout` itself, as
   # soon as the GoldenLayout tree exists (DeepReview-GUI.md §7 step 2).  It
@@ -4719,6 +4725,7 @@ proc onNoTrace(
       js{ folder: data.startOptions.folder, tab: int(data.activeSession.id) }
 
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
   redrawAll()
   if not data.ui.layout.isNil:
     data.ui.layout.updateSize()
@@ -4868,6 +4875,7 @@ proc onWelcomeScreen(
   data.stylusTransactions = response.recentTransactions
   loadTheme(data.config.theme)
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   if data.ui.welcomeScreen.isNil:
     discard data.makeWelcomeScreenComponent()
@@ -7184,10 +7192,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aTraceStaticBlockAtCursor: proc(actionData: JsObject) = # aTraceStaticBlockAtCursor
     data.runNimTraceInActiveEditor(ntaStaticBlock),
   aCollabInvite: proc(actionData: JsObject) = # aCollabInvite
-    openCollabInviteDialog(@[
-      cstring(cgpViewer.presetName),
-      cstring(cgpDriver.presetName),
-      cstring(cgpHost.presetName)]),
+    collab_bridge.openCollabPopover(),
   aRetiredTimeline: proc(actionData: JsObject) = discard, aStartAgenticWorktreeSession: # aRetiredTimeline: the Timeline panel is removed
   proc(actionData: JsObject) = # aStartAgenticWorktreeSession
     agentic_session_launcher.startAgenticWorktreeSessionFromCommandPalette(),

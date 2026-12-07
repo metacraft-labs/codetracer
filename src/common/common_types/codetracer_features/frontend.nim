@@ -424,6 +424,8 @@ type
     frontendSocket*: SocketAddressInfo
     backendSocket*: SocketAddressInfo
     idleTimeoutMs*: int
+    collabJoinUrl*: langstring
+    collabDisplayName*: langstring
     rawTestStrategy*: langstring
     diff*: Diff
     withDiff*: bool

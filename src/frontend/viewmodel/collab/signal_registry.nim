@@ -394,8 +394,17 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "An open 1-to-many counterpart jump menu is this participant's transient UI, like any open drop-down.")
   entries.addEntry("EventLogVM", "filterBar", vscSharedSessionViewState,
     "Parsed marker filter bar mirrors the shared search/filter intent.")
+  entries.addMany("EventLogVM",
+    ["presetSignal", "importanceFilter", "categoryFilters", "schemaFilter",
+     "httpMethodFilter", "statusBucketFilter", "typedSortCol", "typedSortAsc"],
+    vscSharedSessionViewState,
+    "Unified chronology preset, importance/category/schema/method/status filters, and typed table sort are shared logical view state.")
+  entries.addEntry("EventLogVM", "expandedRowKey", vscRendererLocal,
+    "An expanded inline detail drawer is this participant's transient UI.")
   entries.addDerived("EventLogVM",
-    ["totalPages", "isLoading", "visibleMarkerRows", "degradedState"])
+    ["totalPages", "isLoading", "visibleMarkerRows", "degradedState",
+     "chronologyRows", "chronologyDisplayMode", "chronologyCategoryChips",
+     "hasMultipleProcesses"])
 
   entries.addMany("FlowVM", ["flowMode", "showRawValues"],
     vscSharedSessionViewState,
