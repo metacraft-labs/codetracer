@@ -351,13 +351,22 @@ when not LensWasm:
       r.sup.shutdown()
 
     test "a slow git does not hold the sibling plugin":
+      # git sleeps for SlowGitSeconds, and "asking git" must show within HALF
+      # of it. A plugin whose handler waits for the tool shows it only after
+      # git answers, and then only until the answer replaces it, so a wait
+      # bounded only by `Ceiling` could catch that instant or not depending on
+      # the host's load (plat83 M3, graded 2026-12-07: killed by this check at
+      # load 68 and 72, by a later one at load 80). Bounded, it fails every
+      # time for such a plugin and passes at once for one that does not wait.
+      const SlowGitSeconds = 20
       var r = newRig()
-      discard r.slowGit(8)
+      discard r.slowGit(SlowGitSeconds)
       defer: restorePath()
       r.both()
       r.stopAt(r.file, 5, 4, 6, "apply")
       check r.sup.waitUntil("asking git", proc(): bool =
-        "asking git" in r.pane("ct-lens.history/history"))
+        "asking git" in r.pane("ct-lens.history/history"),
+        ceilingMs = SlowGitSeconds * 1000 div 2)
       # While git sleeps, the sibling answers a command and follows a step.
       r.stopAt(r.file, 5, 4, 6, "apply")
       r.locals({"total": "1"})
