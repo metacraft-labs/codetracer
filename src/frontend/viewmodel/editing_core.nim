@@ -436,13 +436,13 @@ proc drainJournal*(d: var EditingDocument) =
   for i, cs in d.state.journal:
     if d.widths.valid:
       let before = d.timeline.text
-      if i == last: discard d.timeline.applyChanges(cs, d.state.doc)
+      if i == last: discard d.timeline.applyChanges(cs, d.state.docText)
       else: discard d.timeline.applyChanges(cs)
       d.remeasure(before, d.timeline.text, cs)
     elif i == last:
       # The last change set's result is the model's document: the timeline
       # shares it rather than building it again.
-      discard d.timeline.applyChanges(cs, d.state.doc)
+      discard d.timeline.applyChanges(cs, d.state.docText)
     else:
       discard d.timeline.applyChanges(cs)
   d.state.journal.setLen(0)

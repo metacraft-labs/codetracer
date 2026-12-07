@@ -83,6 +83,7 @@
 ## it, silently.
 
 import ./change_set
+import ./text_store
 import ./transaction
 
 type
@@ -103,7 +104,9 @@ type
     ## is a timeline whose invariant — `version - oldest == log.len` — is
     ## advice rather than a fact, and the whole boundary is built on that
     ## invariant holding.
-    docText: string
+    docText: SharedText
+      ## The text at `cur`, by handle: the editing model installs the
+      ## document it built (`applyChanges(cs, after)`) instead of a copy.
     cur: DocumentVersion
     oldest: DocumentVersion
     log: seq[ChangeSet]
@@ -152,9 +155,11 @@ proc initVersionedDocument*(text: string;
   ## A document at rest. `at` exists so a reload can continue a timeline
   ## rather than restart one — two documents both claiming `v0` in the same
   ## session is exactly the collision the version exists to make impossible.
-  VersionedDocument(docText: text, cur: at, oldest: at, log: @[])
+  VersionedDocument(docText: sharedText(text), cur: at, oldest: at, log: @[])
 
-func text*(vd: VersionedDocument): string = vd.docText
+func text*(vd: VersionedDocument): lent string =
+  ## The text at `cur`; the timeline's own bytes, not a copy.
+  vd.docText.text
 func version*(vd: VersionedDocument): DocumentVersion = vd.cur
 func oldestKnownVersion*(vd: VersionedDocument): DocumentVersion = vd.oldest
 func historyLen*(vd: VersionedDocument): int = vd.log.len
@@ -176,38 +181,31 @@ proc applyChanges*(vd: var VersionedDocument; cs: ChangeSet): DocumentVersion =
   ## and there is nothing in this module's import closure that could offer one
   ## (`ci/test/editor-import-closure.sh` is what says so, rather than this
   ## sentence).
-  if cs.length != vd.docText.len:
+  if cs.length != vd.docText.text.len:
     raise newException(ChangeSetError,
       "applyChanges: a change set over " & $cs.length &
-      " bytes does not meet a document of " & $vd.docText.len)
-  vd.docText = cs.apply(vd.docText)
+      " bytes does not meet a document of " & $vd.docText.text.len)
+  vd.docText = sharedText(cs.apply(vd.docText.text))
   vd.log.add cs
   vd.mint()
 
-when defined(js):
-  proc installText(vd: var VersionedDocument; text: string) {.importjs:
-    "#.docText = #".}
-else:
-  proc installText(vd: var VersionedDocument; text: string) =
-    vd.docText = text
-
 proc applyChanges*(vd: var VersionedDocument; cs: ChangeSet;
-                   after: string): DocumentVersion =
+                   after: SharedText): DocumentVersion =
   ## `applyChanges(vd, cs)` for a caller that already holds the document
   ## `cs` produces (the editing model, which built it): the timeline takes
   ## `after` rather than building the same bytes a second time. `after` must
   ## be `cs.apply(text)`; its length is checked, and the caller's own
   ## invariant (`editing_core.drainJournal`: the timeline's text is the
   ## model's `doc`) is what makes the bytes the same.
-  if cs.length != vd.docText.len:
+  if cs.length != vd.docText.text.len:
     raise newException(ChangeSetError,
       "applyChanges: a change set over " & $cs.length &
-      " bytes does not meet a document of " & $vd.docText.len)
-  if cs.newLength != after.len:
+      " bytes does not meet a document of " & $vd.docText.text.len)
+  if cs.newLength != after.text.len:
     raise newException(ChangeSetError,
       "applyChanges: a change set producing " & $cs.newLength &
-      " bytes was handed a document of " & $after.len)
-  vd.installText(after)
+      " bytes was handed a document of " & $after.text.len)
+  vd.docText = after
   vd.log.add cs
   vd.mint()
 
@@ -243,7 +241,7 @@ proc delta*(vd: VersionedDocument; since: DocumentVersion): ChangeSet =
       "through change sets it was never computed against.")
   let first = int(since) - int(vd.oldest)
   var acc = identityChangeSet(
-    if first < vd.log.len: vd.log[first].length else: vd.docText.len)
+    if first < vd.log.len: vd.log[first].length else: vd.docText.text.len)
   for i in first ..< vd.log.len:
     acc = compose(acc, vd.log[i])
   acc

@@ -674,8 +674,11 @@ proc incrementalDerivation(prev: ref DerivedDocument; text: SharedText;
   ## answered from the bytes around a position (`selection_ops`). Nothing
   ## here is proportional to the document but the scan for the edit itself.
   ## `test_op_env_memo.nim` holds the whole of this to `fullDerivation`.
-  let old = shared(prev.text.text)
-  let doc = shared(text.text)
+  # Names for the two documents, not bindings: a `let` of a string copies it
+  # on either backend, and these are the whole document twice over — two
+  # copies a keystroke, ~40% of typing at 1,000,000 lines.
+  template old: string = prev.text.text
+  template doc: string = text.text
   var (p, q) = (0, 0)
   if hint.isNil:
     (p, q) = editBetween(old, doc)

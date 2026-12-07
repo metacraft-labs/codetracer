@@ -425,8 +425,10 @@ else:
     refuseWrongDocument(cs, doc)
     # One allocation and one block copy per section. `result.add doc[a ..< b]`
     # built each kept run as a temporary string first and copied it twice,
-    # and a keystroke's kept runs are the whole document.
-    result = newString(cs.newLen)
+    # and a keystroke's kept runs are the whole document. Uninitialised:
+    # every byte is written below, and zero-filling first was a second pass
+    # over the new document.
+    result = newStringUninit(cs.newLen)
     var pos = 0
     var at = 0
     for s in cs.sections:
