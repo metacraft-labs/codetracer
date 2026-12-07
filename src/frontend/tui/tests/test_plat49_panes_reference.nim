@@ -64,6 +64,7 @@ import codetracer_embed
 import headless_session
 import headless_app/layout_interaction
 import headless_app/auto_hide_hover
+import headless_app/codetracer_panes
 import headless_app/session_tabs
 import headless_app/footer_info
 

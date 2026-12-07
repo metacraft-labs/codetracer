@@ -936,13 +936,16 @@ ARMS = [
         "        let want = if opening: i == at or next.docked[i].open\n",
         V2_OPEN,
         "opening a docked pane leaves another one open"),
+    # FT7/FT8 RE-AIMED: the delays are the caller's (`initAutoHideHover`'s
+    # parameters, CodeTracer's values in `codetracer_panes`), so the timer
+    # lines read the machine's own field; the defect is unchanged.
     Arm("FT7", HOVER,
-        "      h.pendingAt = nowMs + HoverPreviewDelayMs\n",
+        "      h.pendingAt = nowMs + h.previewDelayMs\n",
         "      h.pendingAt = nowMs\n",
         V2_HOVER,
         "the preview opens the moment the pointer arrives"),
     Arm("FT8", HOVER,
-        "      h.leaveAt = nowMs + LeaveDismissDelayMs\n",
+        "      h.leaveAt = nowMs + h.leaveDelayMs\n",
         "      h.leaveAt = nowMs\n",
         V2_HOVER,
         "the preview closes the moment the pointer leaves"),

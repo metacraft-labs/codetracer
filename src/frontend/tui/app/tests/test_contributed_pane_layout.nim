@@ -13,6 +13,7 @@
 import std/[options, strutils, tables, unicode, unittest]
 
 import headless_app/auto_hide_hover
+import headless_app/codetracer_panes
 import headless_app/layout_interaction
 import headless_app/layout_model
 
@@ -363,7 +364,7 @@ suite "a plugin pane moves, reveals and marks like a built-in one":
 suite "a docked plugin pane previews on hover like a built-in one":
 
   test "rest on its label previews it, leaving dismisses it, and the preview is painted":
-    var h = initAutoHideHover()
+    var h = initCodeTracerAutoHide()
     let label = some(contributedRef(Flame))
     ck h.pointerAt(label, false, false, 1000).cue == ahcNone
     ck h.tick(1000 + HoverPreviewDelayMs - 1).cue == ahcNone
@@ -397,7 +398,7 @@ suite "a docked plugin pane previews on hover like a built-in one":
     ck gone.cue == ahcDismiss
     ck gone.paneRef.sameSlot(contributedRef(Flame))
     # A built-in label still answers as before.
-    var k = initAutoHideHover()
+    var k = initCodeTracerAutoHide()
     discard k.pointerAt(some(paneBuildOutput), false, false, 0)
     let built = k.tick(HoverPreviewDelayMs)
     ck built.pane == paneBuildOutput

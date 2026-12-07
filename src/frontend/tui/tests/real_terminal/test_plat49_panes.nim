@@ -45,7 +45,7 @@ import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../app/theme/colour_math
 from ../../app/views/shell import DividerGlyph
-from ../../../headless_app/auto_hide_hover import HoverPreviewDelayMs,
+from ../../../headless_app/codetracer_panes import HoverPreviewDelayMs,
   LeaveDismissDelayMs
 import ../../../styles/generated/design_tokens
 import ./screen_tick

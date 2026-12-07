@@ -193,6 +193,7 @@ from ./agent_harbor/ah_changes_inbox_parts import panelPresses
 from ../viewmodel/keymap/scope_path import SessionComposerScope
 from ../viewmodel/views/agent_harbor_palette import ahPalette
 import headless_app/auto_hide_hover
+import headless_app/codetracer_panes
 import headless_app/footer_info
 import headless_app/file_tree_menu   # K19: the Files pane's menu
 from ../viewmodel/host/native_file_tree import wireNativeFileOperations
@@ -1218,7 +1219,7 @@ proc welcomeKey(r: GpuiRenderer; key: string; mods: seq[string]): bool
 proc welcomePress(r: GpuiRenderer; x, y: int): bool
 
 var
-  gAutoHide = initAutoHideHover()
+  gAutoHide = initCodeTracerAutoHide()
     ## PLAT-49 part B: the pointer's timing over the auto-hide labels.
   gHoverClockOffsetMs = 0'i64
     ## What `--window-ops`'s `wait:<ms>` advanced the hover clock by.

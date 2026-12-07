@@ -33,6 +33,7 @@ from ../../store/replay_data_store import callArgsOf, callReturnTextOf
 import headless_app/layout_model
 import headless_app/layout_interaction
 import headless_app/auto_hide_hover
+import headless_app/codetracer_panes
 from headless_app/session_tabs import SessionTabAgent, agentOf, tabLabelOf,
   agentTooltipText, agentProgressText, progressPercent, NewSessionTabGlyph,
   NewSessionTabTitle
@@ -369,7 +370,7 @@ suite "PLAT-49 part B: a docked pane docks OPEN on a click":
 suite "PLAT-49 part B: the desktop's auto-hide hover timing":
 
   test "a preview after the delay; leaving closes it after the grace":
-    var h = initAutoHideHover()
+    var h = initCodeTracerAutoHide()
     let label = some(paneBuildOutput)
     ck h.pointerAt(label, false, false, 1000).cue == ahcNone
     ck h.tick(1000 + HoverPreviewDelayMs - 1).cue == ahcNone
@@ -386,7 +387,7 @@ suite "PLAT-49 part B: the desktop's auto-hide hover timing":
     ck HoverPreviewDelayMs == 300 and LeaveDismissDelayMs == 300
 
   test "leaving before the delay cancels; coming back cancels a dismissal":
-    var h = initAutoHideHover()
+    var h = initCodeTracerAutoHide()
     discard h.pointerAt(some(paneBuildOutput), false, false, 0)
     discard h.pointerAt(none(PaneKind), false, false, 100)
     ck h.tick(1000).cue == ahcNone
@@ -399,7 +400,7 @@ suite "PLAT-49 part B: the desktop's auto-hide hover timing":
     ck h.tick(3000).cue == ahcNone
 
   test "a click ends the preview; an open pane's label previews nothing":
-    var h = initAutoHideHover()
+    var h = initCodeTracerAutoHide()
     discard h.pointerAt(some(paneBuildOutput), false, false, 0)
     discard h.tick(300)
     h.clicked()
@@ -407,7 +408,7 @@ suite "PLAT-49 part B: the desktop's auto-hide hover timing":
     # The pointer still on that label: no new preview until it leaves.
     discard h.pointerAt(some(paneBuildOutput), false, true, 400)
     ck h.tick(2000).cue == ahcNone
-    var o = initAutoHideHover()
+    var o = initCodeTracerAutoHide()
     discard o.pointerAt(some(paneEventLog), false, true, 0)
     ck o.tick(1000).cue == ahcNone
 
