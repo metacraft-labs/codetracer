@@ -325,13 +325,13 @@ suite "CTUI-9: Tab cycles every visible pane once, in every profile":
     ck not notDir
 
   test "`z` maximizes the focused pane and restores the profile":
-    var state = initMaximizeState()
+    var state = initZoomState()
     ck not state.active
     # A maximized layout is ONE pane, projected by the same projector, so its
     # totality is checked by the same coverage rules.
-    ck toggleMaximize(state, paneEditor)
+    ck toggleZoom(state, paneEditor)
     ck state.active
-    ck state.pane == paneEditor
+    ck state.zoomedPane == paneEditor
     let body = bodyArea(120, 40)
     let maxed = projectLayout(layoutFor(state, lpStandard), body)
     ck maxed.status == prOk
@@ -349,11 +349,11 @@ suite "CTUI-9: Tab cycles every visible pane once, in every profile":
 
     # `z` on ANOTHER pane maximizes that one instead of restoring — one
     # keystroke, not two.
-    ck toggleMaximize(state, paneState)
+    ck toggleZoom(state, paneState)
     ck state.active
-    ck state.pane == paneState
+    ck state.zoomedPane == paneState
     # `z` on the pane that is already maximized restores.
-    ck not toggleMaximize(state, paneState)
+    ck not toggleZoom(state, paneState)
     ck not state.active
     let restored = projectLayout(layoutFor(state, lpStandard), body)
     ck restored.regions.len == 5

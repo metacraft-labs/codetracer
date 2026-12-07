@@ -109,7 +109,7 @@ suite "PLAT-50: a tab's right-click menu in the terminal":
     rt.press(closeRow, area.col + 3)
     ck not rt.app.contextMenu.open
     ck not rt.shellScreenOf().rows[1].contains(" VCS ")
-    ck not rt.maximize.active
+    ck not rt.shownZoom.active
 
   test "Pin to Top reaches the fourth dock edge through the runtime":
     let rt = newRuntime(200, 50)

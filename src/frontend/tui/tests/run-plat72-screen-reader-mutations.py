@@ -98,8 +98,11 @@ ARMS = [
     ("S11", [(RUNTIME, "  if wrote:", "  if false:")],
      [(PTY, KEPT)],
      "TA-18: the keystroke's own message overwritten by the announcement"),
-    ("S12", [(RUNTIME, "  if rt.hostingPane or not rt.caps.screenReader:",
-              "  if true:")],
+    # S12 re-aimed 2026-12-07: the mode's one-pane screen is now the zoom
+    # `shownZoom` gives the focused pane; the same defect is that branch
+    # never taken.
+    ("S12", [(RUNTIME, "  if rt.caps.screenReader and had:",
+              "  if false:")],
      [(TIER1, SCREEN)],
      "TA-19: side-by-side panes in the mode (not one pane following focus)"),
     ("S13", [(RUNTIME, "    if event.row == 0 and not rt.caps.screenReader:",

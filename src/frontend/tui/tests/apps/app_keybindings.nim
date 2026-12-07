@@ -103,7 +103,7 @@ type
       ## `action`, `pending`, `text`, `none`, …
     quitRequested*: bool
     focused*: PaneKind
-    maximize*: MaximizeState
+    maximize*: LayoutZoom
 
 proc initAppState*(): AppState =
   AppState(modal: initModalState(), lastKey: "",
@@ -111,7 +111,7 @@ proc initAppState*(): AppState =
            # The shared default's first region (PLAT-45): the Files stack,
            # whose right-hand neighbour is the Source pane.
            quitRequested: false, focused: paneFileTree,
-           maximize: initMaximizeState())
+           maximize: initZoomState())
 
 var current = initAppState()
 var lastCols = 80
@@ -254,7 +254,7 @@ proc applyToken*(st: var AppState; token: string; cols, rows: int;
         if pf.focusPaneKind(kind):
           st.focused = kind
     of kaMaximizePane:
-      discard toggleMaximize(st.maximize, st.focused)
+      discard toggleZoom(st.maximize, st.focused)
     else:
       discard
   of "text":

@@ -53,6 +53,7 @@ import ./input/key_check
 import ./clipboard_read
 import ./layout/persistence
 import ./layout/project
+import ./layout/tab_strip   # the zoomed strip's tab under a press
 import ./theme/degradation
 import ./tui_app
 import ./agent_harbor_hooks   # CTF-M3: the host's Agent Harbor source
@@ -628,7 +629,9 @@ type
       ## dispatch (`runResolution`).
     modal*: ModalState
     focus*: PaneFocus
-    maximize*: MaximizeState
+    zoom*: LayoutZoom
+      ## `layout.zoom`'s state while no layout binding drives the
+      ## arrangement; with one, the binding's layout holds it (`shownZoom`).
     hostingPane*: bool
     focusSpot*: FocusSpot
       ## The screen-reader mode (Terminal-Adaptation §9.4): the focused
@@ -640,8 +643,8 @@ type
       ## The focused pane has been announced by name with a row that said
       ## something: until it has (a pane still opening, its row blank), the
       ## next announcement names it again.
-      ## `hostedPaneRows` is painting one pane for the pane server: what
-      ## `maximize` holds is that pane, whatever the screen-reader mode says.
+      ## `hostedPaneRows` is painting one pane for the pane server: the pane
+      ## `zoom` names is drawn alone, whatever the screen-reader mode says.
     prompt*: CommandLineModel
       ## §3.3.6's `:` / `/` / `?` line. One model rather than three, and the
       ## kind on it says which sigil is showing — `command_line.open` is what
@@ -924,7 +927,7 @@ proc newTuiRuntime*(app: TuiApp; caps: TerminalCapabilities;
                   keyProtocol: caps.keyProtocol)),
     modal: initModalState(),
     focus: newPaneFocus(projection),
-    maximize: initMaximizeState(),
+    zoom: initZoomState(),
     prompt: initCommandLineModel(),
     dispatcher: Dispatcher(),
     context: CommandContext(),
@@ -990,17 +993,6 @@ proc applyUserKeymap*(rt: TuiRuntime; uk: UserKeymap): string =
   rt.router.applyUserKeymap(uk)
   rt.router.loadSummary
 
-proc shownMaximize*(rt: TuiRuntime): MaximizeState =
-  ## The arrangement the screen SHOWS: `z`'s maximize, or — in the
-  ## screen-reader mode (Terminal-Adaptation §9.4 SR-D6) — the focused pane
-  ## maximized, following focus, so no terminal line holds two panes' rows.
-  ## The focus ring is still built from the whole arrangement
-  ## (`rebuildFocus`), so every focus key reaches every pane.
-  if rt.hostingPane or not rt.caps.screenReader:
-    return rt.maximize
-  let (had, focused) = rt.focus.focusedPane()
-  if had: MaximizeState(active: true, pane: focused) else: rt.maximize
-
 proc layoutBindingEnabled*(rt: TuiRuntime): bool =
   ## Whether PLAT-6's layout binding is driving this runtime's arrangement.
   ##
@@ -1011,6 +1003,59 @@ proc layoutBindingEnabled*(rt: TuiRuntime): bool =
   ## always been. That is not a temporary state: see `enableLayoutBinding` for
   ## what would have to change before the default could flip.
   not rt.isNil and not rt.app.isNil and not rt.app.layoutBinding.isNil
+
+proc shownZoom*(rt: TuiRuntime): LayoutZoom =
+  ## The zoom the screen SHOWS (Layout-Gestures §6):
+  ##
+  ##   * the binding's layout's when a binding drives the arrangement, else
+  ##     `rt.zoom`;
+  ##   * following focus (§6.4 rule 2): focusing another pane while zoomed
+  ##     shows THAT pane's region — the focus ring is built from the whole
+  ##     arrangement (`rebuildFocus`), so every focus key reaches every pane;
+  ##   * in the screen-reader mode (Terminal-Adaptation §9.4 SR-D6) the
+  ##     focused pane's region always, so no terminal line holds two panes'
+  ##     rows.
+  let held = if rt.layoutBindingEnabled(): rt.app.layoutBinding.layout.zoom
+             else: rt.zoom
+  if rt.hostingPane:
+    return rt.zoom
+  let (had, focused) = rt.focus.focusedPane()
+  if rt.caps.screenReader and had:
+    return LayoutZoom(mode: (if held.active: held.mode else: zmRegion),
+                      pane: toPaneId(focused))
+  if held.active and had:
+    return LayoutZoom(mode: held.mode, pane: toPaneId(focused))
+  held
+
+proc zoomedTreeOf*(rt: TuiRuntime; base: LayoutNode): LayoutNode =
+  ## The tree the frame projects for `base` (the arrangement `shellModel`
+  ## carries): `base` unzoomed; the zoomed pane's region while zoomed; the
+  ## hosted pane alone, with no strip, for the pane server.
+  if rt.hostingPane:
+    return maximizedLayout(rt.zoom.zoomedPane)
+  zoomedTree(rt.shownZoom, base)
+
+proc zoomedDocked*(rt: TuiRuntime; docked: seq[DockedPane]): seq[DockedPane] =
+  ## The docked panes drawn beside the tree: all of them, except under
+  ## `zmWindow`, which hides the strips (Layout-Gestures §6.3).
+  if rt.shownZoom.mode == zmWindow: @[] else: docked
+
+proc toggleLayoutZoom*(rt: TuiRuntime; focused: PaneKind;
+                       mode: ZoomMode): string =
+  ## `layout.zoom` (`zmRegion`) / `layout.zoom-window` (`zmWindow`) on the
+  ## focused pane, answering the status-line note. With a binding the zoom
+  ## is the binding's layout's (`lcSetZoom`, never in the undo log); without
+  ## one it is `rt.zoom`.
+  var z = rt.shownZoom
+  let on = z.toggleZoom(focused, mode)
+  if rt.layoutBindingEnabled():
+    let act = rt.app.layoutBinding.dispatch(
+      cmdSetZoom(toPaneId(focused), if on: mode else: zmOff))
+    if act.status == lasRefused:
+      return $focused & " cannot be zoomed: " & act.message
+  else:
+    rt.zoom = z
+  result = if on: "maximized " & $focused else: "restored the layout"
 
 proc layoutGeometry*(rt: TuiRuntime): LayoutGeometry
 
@@ -1068,17 +1113,17 @@ proc layoutGeometry*(rt: TuiRuntime): LayoutGeometry =
 
 proc paintedGeometry*(rt: TuiRuntime): LayoutGeometry =
   ## THE ARRANGEMENT ON SCREEN, which is what a press is hit-tested against
-  ## (CodeTracer-TUI.md §4.4). The binding's own geometry, except while a
-  ## pane is maximized (`z`): the frame then paints the one-pane tree
-  ## `maximize.layoutFor` builds, beside the same docked panes, and a press
+  ## (CodeTracer-TUI.md §4.4). The binding's own geometry, except while
+  ## zoomed (`layout.zoom`): the frame then paints the zoomed region
+  ## (`zoomedTreeOf`) beside the docked panes the mode keeps, and a press
   ## read against the binding's tree landed on whichever pane holds that
-  ## cell in the UN-maximized arrangement (codetracer-pm issue
+  ## cell in the UN-zoomed arrangement (codetracer-pm issue
   ## 2026-10-24-tui-maximized-pane-receives-no-pane-clicks). Composed exactly
   ## as `shell.shellScreen` composes the frame.
-  if not rt.shownMaximize.active or not rt.layoutBindingEnabled():
+  if not rt.shownZoom.active or not rt.layoutBindingEnabled():
     return rt.layoutGeometry()
   let model = rt.app.shellModel(rt.width, rt.height)
-  geometryOf(initLayout(rt.shownMaximize.layoutFor(model.profile), model.docked),
+  geometryOf(initLayout(rt.zoomedTreeOf(model.layout), rt.zoomedDocked(model.docked)),
              bodyArea(rt.width, rt.height), model.interaction,
              DefaultProjectionPolicy, footerLeadCells(model.fileInfo))
 
@@ -2999,10 +3044,10 @@ proc paintedAreaOf*(rt: TuiRuntime; kind: PaneKind): CellArea =
   ## The rectangle pane `kind`'s painter is handed this frame (its strip row
   ## first): the maximized pane's under `z`, else `paneAreaOf`'s (a tiled
   ## pane, or a docked one shown open or revealed).
-  if rt.shownMaximize.active:
+  if rt.shownZoom.active or rt.hostingPane:
     let body = bodyArea(rt.width, rt.height)
     let projection = projectLayout(
-      rt.shownMaximize.layoutFor(selectProfile(rt.width, rt.height)), body)
+      rt.zoomedTreeOf(rt.app.shellModel(rt.width, rt.height).layout), body)
     for region in projection.regions:
       if region.pane == kind:
         let frame = paneFrame(region.area, body)
@@ -3215,7 +3260,7 @@ proc routeHorizontalWheel(rt: TuiRuntime; event: MouseEvent;
     return false
   let at = rt.layoutGeometry().paneAt(event.row, event.col)
   var pane = if at.found: at.region.pane else: paneEditor
-  if rt.shownMaximize.active:
+  if rt.shownZoom.active:
     for kind in [paneEditor, paneTerminalOutput, paneBuildOutput,
                  paneEventLog, paneCalltrace, paneState]:
       if rt.paintedAreaOf(kind).contains(event.row, event.col):
@@ -5259,8 +5304,9 @@ proc barScreen(rt: TuiRuntime): ShellScreen =
   ## anything by being hit-tested.
   var model = rt.app.shellModel(rt.width, rt.height)
   rt.editorPaneModel(model, follow = false)
-  if rt.shownMaximize.active:
-    model.layout = rt.shownMaximize.layoutFor(model.profile)
+  if rt.shownZoom.active or rt.hostingPane:
+    model.layout = rt.zoomedTreeOf(model.layout)
+    model.docked = rt.zoomedDocked(model.docked)
   let (hasFocus, focused) = rt.focus.focusedPane()
   model.hasFocus = hasFocus
   model.focused = focused
@@ -5940,7 +5986,7 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
                                                 event.col)
     if pane.isNone:
       return false
-    rt.openContextMenu(tabContextMenu(pane.get, rt.maximize.active),
+    rt.openContextMenu(tabContextMenu(pane.get, rt.shownZoom.active),
                        event.row, event.col, outcome)
     return true
   if not under.contains(event.row, event.col):
@@ -6742,8 +6788,36 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
       rt.hasDockKeys = true
     else:
       rt.hasDockKeys = false
+  # Layout-Gestures §6.2: the zoomed region keeps its tab strip, so a press
+  # on one of its tabs shows that tab, and the zoom follows it (§6.4 rule 2).
+  #
+  # Read from the PAINTED geometry and the zoomed region's own node: the
+  # painted geometry's paths are the zoomed subtree's, not the binding's
+  # tree's, so the binding's own strip hit-test would look them up in the
+  # wrong tree.
+  if rt.shownZoom.active and event.kind == mekPress and
+     event.button == mbLeft and binding.interaction.kind == ikNone:
+    let idx = geometry.regionIndexAt(event.row, event.col)
+    let zoomed = rt.zoomedTreeOf(binding.layout.tree)
+    if idx >= 0 and not zoomed.isNil and zoomed.kind == lnStack:
+      let region = geometry.projection.regions[idx]
+      let at =
+        if region.activeTab >= 0 and region.tabs.len > 0 and
+           event.row == region.area.row:
+          tabSpanAt(region.tabs, region.activeTab,
+                    event.col - region.area.col)
+        else: -1
+      if at >= 0 and at < zoomed.children.len and
+         zoomed.children[at].kind == lnPane:
+        let id = zoomed.children[at].id
+        discard binding.dispatch(cmdActivateTab(id))
+        let kind = paneKind(id)
+        if kind.isSome:
+          discard rt.focus.focusPaneKind(kind.get)
+        outcome.repaint = true
+        return
   let before = binding.interaction.kind
-  let bindingsOwn = not rt.shownMaximize.active or
+  let bindingsOwn = not rt.shownZoom.active or
     geometry.stripIndexAt(event.row, event.col) >= 0 or
     (not geometry.openDock.isEmptyArea and
      geometry.openDock.contains(event.row, event.col)) or
@@ -7176,9 +7250,7 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
               "focused one")
       outcome.repaint = true
       return true
-    discard rt.maximize.toggleMaximize(focused)
-    rt.note(if rt.maximize.active: "maximized " & $focused
-            else: "restored the layout")
+    rt.note(rt.toggleLayoutZoom(focused, zmRegion))
     outcome.repaint = true
     true
   of kaOpenCommandPrompt:
@@ -11343,11 +11415,11 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   # once writable, and its selection over the recording's source while not;
   # PLAT-70: its horizontal view, the caret followed.
   rt.editorPaneModel(model, follow = true)
-  if rt.shownMaximize.active:
-    # `z`. `motions.layoutFor` builds a one-pane `LayoutNode` of the SAME type
-    # the profiles build, so `projectLayout`'s totality checks apply to the
-    # maximized screen unchanged.
-    model.layout = rt.shownMaximize.layoutFor(model.profile)
+  if rt.shownZoom.active or rt.hostingPane:
+    # `layout.zoom`: the zoomed pane's region of the SAME tree, so
+    # `projectLayout`'s totality checks apply to the zoomed screen unchanged.
+    model.layout = rt.zoomedTreeOf(model.layout)
+    model.docked = rt.zoomedDocked(model.docked)
   # §11.7.3: the plugins' status items, beside the last note rather than
   # under it: a note stays until the next one, so items shown only without
   # one were gone after the first command of a session.
@@ -11416,8 +11488,7 @@ proc paneBodyRows*(rt: TuiRuntime; pane: PaneKind): int =
   if rt.hostedRows.len > 0:
     return rt.hostedRows.getOrDefault(pane)
   let model = rt.app.shellModel(rt.width, rt.height)
-  let layout = if rt.shownMaximize.active: rt.shownMaximize.layoutFor(model.profile)
-               else: model.layout
+  let layout = rt.zoomedTreeOf(model.layout)
   let body = bodyArea(rt.width, rt.height)
   let projection = projectLayout(layout, body)
   for region in projection.regions:
@@ -11434,8 +11505,7 @@ proc paneBodyCols*(rt: TuiRuntime; pane: PaneKind): int =
   if rt.hostedRows.len > 0:
     return rt.hostedCols.getOrDefault(pane)
   let model = rt.app.shellModel(rt.width, rt.height)
-  let layout = if rt.shownMaximize.active: rt.shownMaximize.layoutFor(model.profile)
-               else: model.layout
+  let layout = rt.zoomedTreeOf(model.layout)
   let body = bodyArea(rt.width, rt.height)
   let projection = projectLayout(layout, body)
   for region in projection.regions:
@@ -11471,8 +11541,7 @@ proc sourcePaneRows*(rt: TuiRuntime): int =
   if rt.hostedRows.len > 0:
     return rt.hostedRows.getOrDefault(paneEditor)
   let model = rt.app.shellModel(rt.width, rt.height)
-  let layout = if rt.shownMaximize.active: rt.shownMaximize.layoutFor(model.profile)
-               else: model.layout
+  let layout = rt.zoomedTreeOf(model.layout)
   let projection = projectLayout(layout, bodyArea(rt.width, rt.height))
   # PLAT-70: the horizontal bar takes the pane's last row while the
   # document is wider than the pane (Horizontal-Overflow.md §4.7) — a window
@@ -11577,10 +11646,10 @@ proc hostedPaneRows*(rt: TuiRuntime; pane: PaneKind;
   ## and the status row.
   if width <= 0 or height <= 0:
     return @[]
-  let savedMaximize = rt.maximize
+  let savedZoom = rt.zoom
   let savedWidth = rt.width
   let savedHeight = rt.height
-  rt.maximize = MaximizeState(active: true, pane: pane)
+  rt.zoom = LayoutZoom(mode: zmRegion, pane: toPaneId(pane))
   rt.hostingPane = true
   rt.width = width
   rt.height = height + ChromeRows + 1
@@ -11589,7 +11658,7 @@ proc hostedPaneRows*(rt: TuiRuntime; pane: PaneKind;
     for r in HeaderRows + 1 .. HeaderRows + height:
       result.add (if r < screen.styledRows.len: screen.styledRows[r] else: @[])
   finally:
-    rt.maximize = savedMaximize
+    rt.zoom = savedZoom
     rt.hostingPane = false
     rt.width = savedWidth
     rt.height = savedHeight
@@ -12121,7 +12190,7 @@ proc pointerTargetAt(rt: TuiRuntime; event: MouseEvent): HitTarget =
     return
   let geometry = rt.paintedGeometry()
   let binding = rt.app.layoutBinding
-  if not rt.shownMaximize.active:
+  if not rt.shownZoom.active:
     case binding.dividerAxisAt(geometry, r, c)
     of daNone: discard
     of daAcrossColumns: return paneTarget(hkDividerVertical)
