@@ -41,6 +41,8 @@ import ct_docking_layout/layout_model   # where *Show pane* places a plugin's pa
 import headless_app/codetracer_panes
 import ../../viewmodel/session_vm
 import ../../viewmodel/viewmodels/omnibar_vm
+import ../../viewmodel/viewmodels/editor_vm   # `setDocumentVersion` (§11.4.5)
+import ../../viewmodel/editor/document_version   # `VersionedDocument`
 import ../../../common/view_vocabulary/mappings   # `feGpui`
 import ../../../common/view_vocabulary/vocabulary   # `ViewNode`
 import ../../../common/key_names   # `bindingKeyName`
@@ -325,6 +327,20 @@ proc editorDecorations*(panes: PluginPanes; document: string): seq[SourceDecorat
   ## editor shows), as they pushed them: a glyph and a text on a line. A
   ## stopped or disabled plugin draws none (§11.7.5).
   if panes.isNil: @[] else: panes.decorationsFor(document)
+
+proc editorDecorations*(panes: PluginPanes; document: string;
+                        timeline: var VersionedDocument): seq[SourceDecoration] =
+  ## The same for a document the user edited (Extensibility-Model.md
+  ## §11.4.5): each set reconciled against the document's edit timeline —
+  ## moved with its text, or dropped when an edit fell inside it. The editor
+  ## ViewModel's `documentVersions` is told the version, which is how the
+  ## plugins learn it.
+  if panes.isNil: return
+  let sup = if panes.plugins.isNil: nil else: panes.plugins.sup
+  if not sup.isNil and not sup.session.isNil and
+     not sup.session.editorVM.isNil:
+    sup.session.editorVM.setDocumentVersion(document, int(timeline.version))
+  panes.decorationsFor(document, timeline)
 
 proc editorMarkers*(panes: PluginPanes; document: string): seq[SourceDecoration] =
   ## The running plugins' declared `marker` surfaces for `document`: a glyph

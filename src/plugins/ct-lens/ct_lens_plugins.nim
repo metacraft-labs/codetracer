@@ -139,7 +139,8 @@ proc pushHistory(p: Plugin; h: HistoryState) =
   # last changed it, the way a blame lens reads.
   let doc = h.target.file
   if h.decorated.len > 0 and h.decorated != doc:
-    p.pushDecorations(h.decorated, newJArray())
+    p.pushDecorations(h.decorated, p.documentVersion(h.decorated),
+                      newJArray())
     h.decorated = ""
   if doc.len > 0:
     var items = newJArray()
@@ -147,7 +148,7 @@ proc pushHistory(p: Plugin; h: HistoryState) =
       let r = h.rows[0]
       items.add %*{"line": h.target.first, "glyph": "±", "kind": "marker",
                    "text": "history: " & r[0] & " " & r[1] & " " & r[3]}
-    p.pushDecorations(doc, items)
+    p.pushDecorations(doc, p.documentVersion(doc), items)
     h.decorated = doc
 
 proc startHistory(p: Plugin; h: HistoryState; force = false) =

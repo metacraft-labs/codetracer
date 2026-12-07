@@ -70,8 +70,11 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 181
+const ExpectedAssertions = 199
   ## Asserted against the runtime tally after the last test (`whenEveryTestRan`).
+  ## +18 for a sixth producer, `pkPluginDecorations` (Extensibility-Model.md
+  ## §11.4.5); the per-producer examples are quantified over `ProducerKind`,
+  ## so each runs once more for it.
 
 const Seed = 0x29e0a11e'u32
 

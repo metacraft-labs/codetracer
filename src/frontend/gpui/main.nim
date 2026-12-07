@@ -1947,7 +1947,15 @@ proc editorPluginMarks(path: string): seq[EditorPluginMark] =
   ## is told when they change.
   if gPluginPanes.isNil or path.len == 0:
     return
-  for d in gPluginPanes.editorDecorations(path):
+  # §11.4.5: a shown file the user made writable and edited is reconciled
+  # against its edit timeline; one never edited is at `InitialVersion`.
+  let decorations =
+    if gDebugDocs.hasKey(path) and
+       gDebugDocs[path].timeline.version != InitialVersion:
+      gPluginPanes.editorDecorations(path, gDebugDocs[path].timeline)
+    else:
+      gPluginPanes.editorDecorations(path)
+  for d in decorations:
     result.add EditorPluginMark(line: d.line, glyph: d.glyph, text: d.text,
                                 plugin: d.plugin, gutter: false)
   for m in gPluginPanes.editorMarkers(path):

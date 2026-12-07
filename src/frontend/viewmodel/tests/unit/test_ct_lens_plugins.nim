@@ -292,11 +292,15 @@ when not LensWasm:
       r.stopAt(r.file, 5, 4, 6, "apply")
       let newest = expectedHistory(r.repo, r.file, 4, 6)[0].split(' ')[0]
       proc marks(r: Rig; doc: string): JsonNode =
-        r.sup.slot("ct-lens.history").decorations.getOrDefault(doc, newJArray())
+        let dset = r.sup.slot("ct-lens.history").decorations.getOrDefault(doc)
+        if dset.items.isNil: newJArray() else: dset.items
       check r.sup.waitUntil("the decoration", proc(): bool =
         r.marks(r.file).len == 1)
       let m = r.marks(r.file)[0]
       check m{"line"}.getInt(0) == 4
+      # §11.4.5: a replay's source is never edited, so the set names
+      # `InitialVersion`.
+      check r.sup.slot("ct-lens.history").decorations[r.file].version == 0
       check m{"text"}.getStr("").startsWith("history: " & newest & " ")
       check "multiply instead of adding" in m{"text"}.getStr("")
       # Another file: the first one's decoration is withdrawn.

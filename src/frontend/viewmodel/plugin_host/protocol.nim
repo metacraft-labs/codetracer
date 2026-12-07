@@ -129,8 +129,12 @@ const
     ("push-layer", @["plugin", "token", "owner", "bindings"]),
     ("pop-layer", @["plugin", "token"]),
     ("ack", @["plugin", "id"]),
-    ("decorations", @["plugin", "document", "items"])]
-    ## The fields a process message must carry beyond `type`. Replies
+    ("decorations", @["plugin", "document", "version", "items"])]
+    ## The fields a process message must carry beyond `type`. A
+    ## `decorations` message names the `DocumentVersion` of the text it was
+    ## computed from (§11.4.5): without one the host could not tell a mark
+    ## about today's text from one about text the user has since typed over,
+    ## so it is a violation, not a default. Replies
     ## (`answer`, `rows`, `done`, `error`) carry `id`, checked where they are
     ## matched to their request.
 
@@ -318,6 +322,9 @@ proc violation*(msg: JsonNode; registered: seq[string]): string =
       for f in fields:
         if not msg.hasKey(f):
           return "a '" & t & "' message without '" & f & "'"
+  if t == "decorations" and
+     (msg{"version"}.kind != JInt or msg{"version"}.getInt(-1) < 0):
+    return "a 'decorations' message whose 'version' is not a document version"
   if t in ["answer", "rows", "done"] and not msg.hasKey("id"):
     return "a '" & t & "' reply without 'id'"
   ""

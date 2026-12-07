@@ -446,6 +446,9 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addMany("EditorVM", ["showFlowOverlay", "showBreakpointGutter"],
     vscSharedSessionViewState,
     "Logical editor overlays are shared session view preferences.")
+  entries.addEntry("EditorVM", "documentVersions", vscBackendAuthoritative,
+    "Each edited document's version is owned by the primary's editing core; " &
+    "a peer or a plugin receives it and never writes it (Extensibility-Model.md §11.4.5).")
   entries.addDerived("EditorVM",
     ["activeFileName", "activeSourceGeneration", "activeSourceDigest",
      "executionCursorKind", "degradedState", "sourceAvailability",

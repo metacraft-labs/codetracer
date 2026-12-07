@@ -92,9 +92,9 @@ proc pushLineDecoration(p: Plugin; lastDoc: var string) =
   let doc = d.location.file
   if doc.len == 0 or d.location.line <= 0: return
   if lastDoc.len > 0 and lastDoc != doc:
-    p.pushDecorations(lastDoc, newJArray())
+    p.pushDecorations(lastDoc, p.documentVersion(lastDoc), newJArray())
   lastDoc = doc
-  p.pushDecorations(doc, %*[{"line": d.location.line, "glyph": "◆",
+  p.pushDecorations(doc, p.documentVersion(doc), %*[{"line": d.location.line, "glyph": "◆",
                              "text": "metrics: line " & $d.location.line,
                              "kind": "marker"}])
 

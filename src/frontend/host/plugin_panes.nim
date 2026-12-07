@@ -16,6 +16,7 @@
 import std/[json, os, strutils, tables]
 
 import ../viewmodel/plugin_host/supervisor
+import ../viewmodel/editor/[document_version, reconcile]
 import ../../common/plugin_model
 import ../../common/view_vocabulary/[vocabulary, behaviour]
 import ./plugin_processes
@@ -39,6 +40,13 @@ type
     viewEventsSent*: int
       ## Counted for the status report and for a suite: every `view-event`
       ## this front-end sent.
+    decorationStaleness*: StalenessReport
+      ## Editor-ViewModel.md §11's second rule: a plugin decoration dropped
+      ## because the user typed inside its range is counted, not silent. Each
+      ## set is counted once per document version it is reconciled against
+      ## (`reconciled`), however many frames draw it.
+    reconciled: Table[string, tuple[serial: int; at: DocumentVersion;
+                                    lines: seq[SourceDecoration]]]
 
   ContributedPaneInfo* = tuple[id, title: string; running: bool]
 
@@ -243,24 +251,87 @@ proc sameDocument(a, b: string): bool =
              (a.endsWith("/" & b) or b.endsWith("/" & a) or
               a.isAbsolute != b.isAbsolute))
 
-proc decorationsFor*(pp: PluginPanes; document: string): seq[SourceDecoration] =
-  ## Every running plugin's decorations for `document`, as the plugin pushed
-  ## them: `{"line": N, "text": "…", "glyph": "◆"}` items, a document being
-  ## the path the mirrored session names (`location.file`). A plugin whose
-  ## breaker is open or that is disabled draws none (§11.7.5).
+func lineOfOffset(text: string; pos: int): int =
+  ## The 1-based line holding byte `pos` of `text`.
+  result = 1
+  for i in 0 ..< min(pos, text.len):
+    if text[i] == '\n': inc result
+
+proc reconcileSet(pp: PluginPanes; plugin: string; dset: DecorationSet;
+                  current: DocumentVersion; timeline: ptr VersionedDocument):
+    seq[SourceDecoration] =
+  ## One plugin's set for a document, as it stands at `current`
+  ## (Extensibility-Model.md §11.4.5): the editor core's
+  ## `pkPluginDecorations` decides each item. Drawn where sent when the text
+  ## did not move; an item that names its range (`from`, `to`: byte offsets in
+  ## the text the plugin read) is moved through the edits since, or dropped
+  ## when one fell inside it; an item that names only a line cannot be moved,
+  ## so it is dropped once the text moved. Never shown stale.
+  let at = DocumentVersion(dset.version)
+  for it in dset.items:
+    if it.kind != JObject: continue
+    let line = it{"line"}.getInt(0)
+    let glyph = it{"glyph"}.getStr("◆")
+    let text = it{"text"}.getStr("")
+    if at == current:
+      pp.decorationStaleness.record(pkPluginDecorations, roApplied, drNotDropped)
+      if line > 0: result.add (line: line, glyph: glyph, text: text, plugin: plugin)
+      continue
+    if timeline.isNil or not it.hasKey("from") or not it.hasKey("to"):
+      pp.decorationStaleness.record(pkPluginDecorations, roDropped,
+        if timeline.isNil or not timeline[].knows(at): drVersionForgotten
+        else: drEvidenceEdited)
+      continue
+    try:
+      let fromPos = it{"from"}.getInt(-1)
+      let toPos = it{"to"}.getInt(-1)
+      let pr = producerResult(pkPluginDecorations, at, timeline[].lengthAt(at),
+                              fromPos, toPos, carried = @[fromPos])
+      let r = reconcile(timeline[], pr, pp.decorationStaleness)
+      if r.outcome in {roApplied, roMapped}:
+        result.add (line: lineOfOffset(timeline[].text, r.value.evidenceFrom),
+                    glyph: glyph, text: text, plugin: plugin)
+    except CatchableError:
+      # A version this document never had, or a range outside it: the set is
+      # about some other text. Not drawn, and counted as forgotten.
+      pp.decorationStaleness.record(pkPluginDecorations, roDropped,
+                                    drVersionForgotten)
+
+proc decorationsAt(pp: PluginPanes; document: string; current: DocumentVersion;
+                   timeline: ptr VersionedDocument): seq[SourceDecoration] =
   if pp.isNil or pp.plugins.isNil or pp.plugins.sup.isNil or document.len == 0:
     return
   for s in pp.plugins.sup.slots.values:
     if not s.active or not s.enabled or s.sessionDisabled: continue
-    for doc, items in s.decorations:
-      if not sameDocument(doc, document) or items.isNil or
-         items.kind != JArray: continue
-      for it in items:
-        if it.kind != JObject: continue
-        let line = it{"line"}.getInt(0)
-        if line <= 0: continue
-        result.add (line: line, glyph: it{"glyph"}.getStr("◆"),
-                    text: it{"text"}.getStr(""), plugin: s.id)
+    for doc, dset in s.decorations:
+      if not sameDocument(doc, document) or dset.items.isNil or
+         dset.items.kind != JArray: continue
+      let key = s.id & "\0" & doc
+      let cached = pp.reconciled.getOrDefault(key, (serial: -1, at: InitialVersion,
+                                                     lines: @[]))
+      if cached.serial == dset.serial and cached.at == current:
+        result.add cached.lines
+        continue
+      let lines = pp.reconcileSet(s.id, dset, current, timeline)
+      pp.reconciled[key] = (serial: dset.serial, at: current, lines: lines)
+      result.add lines
+
+proc decorationsFor*(pp: PluginPanes; document: string): seq[SourceDecoration] =
+  ## Every running plugin's decorations for a document nobody edits (a
+  ## replay's source: its text is the recording's, at `InitialVersion`), as
+  ## `{"line": N, "text": "…", "glyph": "◆"}` items, a document being the path
+  ## the mirrored session names (`location.file`). A set computed against any
+  ## other version is about text this document never had, and is not drawn. A
+  ## plugin whose breaker is open or that is disabled draws none (§11.7.5).
+  pp.decorationsAt(document, InitialVersion, nil)
+
+proc decorationsFor*(pp: PluginPanes; document: string;
+                     timeline: var VersionedDocument): seq[SourceDecoration] =
+  ## The same, for a document being edited: each set reconciled against
+  ## `timeline` (the open buffer's text and the edits since each set's
+  ## version), so a mark the user typed inside is dropped and one beside the
+  ## edit is moved with its text.
+  pp.decorationsAt(document, timeline.version, addr timeline)
 
 proc markersFor*(pp: PluginPanes; document: string): seq[SourceDecoration] =
   ## Every running plugin's declared `marker` surfaces for `document`, read

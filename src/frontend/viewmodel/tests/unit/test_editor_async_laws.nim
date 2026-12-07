@@ -90,7 +90,11 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 2080
+const ExpectedAssertions = 2376
+  ## +296 for a sixth producer, `pkPluginDecorations` (Extensibility-Model.md
+  ## §11.4.5). The per-producer laws and the schedule are derived from
+  ## `ProducerKindCount`, so every producer-quantified check runs once more
+  ## for it, as the fifth (`pkSemanticTokens`) moved 1784 to 2080.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **+1 ON 2026-09-23: `-` on a version is asserted refused** (the case
@@ -353,7 +357,7 @@ suite "PLAT-29 — the population, before anything is quantified over it":
     counted CorpusClassCount == 9
     counted ClassDocs.len == CorpusClassCount
     counted EditShapeCount == 4
-    counted ProducerKindCount == 5
+    counted ProducerKindCount == 6   # pkSemanticTokens, pkPluginDecorations (Extensibility-Model.md §11.4.5)
     counted ReconcileOutcomeCount == 3
     counted StaleRuleCount == 2
     # The schedule's size is DERIVED from the cardinalities, never written, so
