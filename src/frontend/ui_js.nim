@@ -1890,6 +1890,8 @@ proc configure(data: Data) =
   domwindow.onresize = proc(e: js) =
     if not data.isNil and not data.ui.isNil and not data.ui.layout.isNil:
       data.ui.layout.updateSize()
+    elif not data.isNil and not data.ui.isNil:
+      updateNativeLayoutSize()
 
   # AA-2 — drilling from a `ct test` result in the Agent Activity session feed
   # into the recording of that test.
@@ -4562,10 +4564,14 @@ proc onNoTrace(
   redrawAll()
   if not data.ui.layout.isNil:
     data.ui.layout.updateSize()
+  else:
+    updateNativeLayoutSize()
   discard windowSetTimeout(proc =
     redrawAll()
     if not data.ui.layout.isNil:
-      data.ui.layout.updateSize(), 1_000)
+      data.ui.layout.updateSize()
+    else:
+      updateNativeLayoutSize(), 1_000)
   discard windowSetTimeout(proc = redrawAll(), 5_000)
   # sometimes stuff isn't rendered and it needs redraw
 
@@ -6089,7 +6095,10 @@ proc updateLayout(data: Data) =
   dom.document.documentElement.style.fontSize = &"{data.ui.fontSize}px"
   data.updateGoldenLayoutHeaderHeight(2)
 
-  data.ui.layout.updateSize()
+  if not data.ui.layout.isNil:
+    data.ui.layout.updateSize()
+  else:
+    updateNativeLayoutSize()
 
 proc zoomInEditors*(data: Data) =
   if data.ui.fontSize < MAX_FONTSIZE:

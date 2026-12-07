@@ -2158,6 +2158,31 @@ proc mountNativePane(host: kdom.Element; state: GoldenItemState;
   let element = cast[Element](host)
   markPaneScope(element, state)
   registerOpenComponent(state)
+  # An unpin (`auto_hide.unpinPanel`): the pinned pane's live content moves
+  # into the new pane, as both registrations move it.
+  let panel = if not autoHideState.isNil: autoHideState.findPanelByContentAndId(state.content, state.id) else: nil
+  let isReparenting = not panel.isNil and not panel.liveElement.isNil and
+    (data.ui.isReparenting or state.isReparenting)
+  {.emit: """
+  if (`state`) {
+    delete `state`.isReparenting;
+  }
+  """.}
+  if isReparenting:
+    element.innerHTML = cstring""
+    while panel.liveElement.childNodes.len > 0:
+      element.appendChild(panel.liveElement.childNodes[0])
+    releaseReparentedPanel(panel)
+    dispatchLayoutUpdated()
+    if state.isEditor and state.content == Content.EditorView:
+      let component = editorComponentFor(state)
+      if not component.isNil:
+        component.layoutItem = cast[GoldenContentItem](item)
+    elif data.ui.componentMapping[state.content].hasKey(state.id):
+      let component = data.ui.componentMapping[state.content][state.id]
+      if not component.isNil:
+        component.layoutItem = cast[GoldenContentItem](item)
+    return
   if state.isEditor and state.content == Content.EditorView:
     element.mountComponentContainer(cstring(fmt"editorComponent-{state.id}"))
     let component = editorComponentFor(state)
@@ -2181,19 +2206,22 @@ proc notOnNativeRenderer(what: string): proc (ev: kdom.Event) =
 
 proc addNativeTabMenu(tab: kdom.Element; item: JsObject) =
   ## `addPanelTransferContextMenu`'s menu on a native tab: the same entries in
-  ## the same order. Close closes the pane; pinning (with the auto-hide
-  ## docks), maximising (with zoom) and sending to another window (with
-  ## popouts) come with their slices and report that until then.
+  ## the same order. Pinning pins the pane to that edge and Close closes it;
+  ## maximising (with zoom) and sending to another window (with popouts) come
+  ## with their slices and report that until then.
   setPressMenu(cast[JsObject](tab), proc(event: JsObject): bool =
     let x = event.clientX.to(int)
     let y = event.clientY.to(int)
     var items = @[
       ContextMenuItem(name: cstring"Pin to Left", hint: cstring"",
-        handler: notOnNativeRenderer("pinning a pane")),
+        handler: proc(ev: kdom.Event) =
+          pinPanel(nil, cast[GoldenContentItem](item), AutoHideEdge.Left)),
       ContextMenuItem(name: cstring"Pin to Bottom", hint: cstring"",
-        handler: notOnNativeRenderer("pinning a pane")),
+        handler: proc(ev: kdom.Event) =
+          pinPanel(nil, cast[GoldenContentItem](item), AutoHideEdge.Bottom)),
       ContextMenuItem(name: cstring"Pin to Right", hint: cstring"",
-        handler: notOnNativeRenderer("pinning a pane")),
+        handler: proc(ev: kdom.Event) =
+          pinPanel(nil, cast[GoldenContentItem](item), AutoHideEdge.Right)),
       ContextMenuItem(name: cstring"Close", hint: cstring"",
         handler: proc(ev: kdom.Event) =
           discard item.remove()),
@@ -2221,7 +2249,7 @@ proc decorateNativeTab(tab: kdom.Element; state: GoldenItemState;
   ## What the GoldenLayout registrations' `tab` handlers give a tab, on a tab
   ## the native renderer made: the title (`Tab.setTitle` writes the text into
   ## `lm_title` and the full title on the tab), the tab menu, the pane marker
-  ## and the pin button, which reports that pinning comes later; and for an
+  ## and the pin button, which pins the pane to the left edge; and for an
   ## editor's tab, the editor's stack as the active editor panel. What a press
   ## on the tab does is its operation's (`native_dock.wireTab`,
   ## `nativeTabPressed`), not a listener here.
@@ -2241,9 +2269,15 @@ proc decorateNativeTab(tab: kdom.Element; state: GoldenItemState;
       data.ui.editorPanels[view] = panel
   else:
     markPanelTab(tab.toJs, state.content)
+    # The pane a tab drag starts from, for the drag-to-pin listener
+    # (`setupDragToPinListeners`): set on a press, as the generic
+    # registration's tab handler sets it; an editor's tab never sets it.
+    let pressed = cast[GoldenContentItem](item)
+    tab.addEventListener(cstring"mousedown", proc(ev: kdom.Event) =  # ir1-gate: gesture (the tab drag)
+      activeDraggedItem = pressed)
+  let pinned = cast[GoldenContentItem](item)
   injectPinButton(tab.toJs, proc() =
-    cwarn "layout: pinning a pane is not done by the native layout " &
-      "renderer yet")
+    pinPanel(nil, pinned, AutoHideEdge.Left))
 
 proc nativePaneClosed(host: kdom.Element; state: GoldenItemState) =
   ## A pane the native renderer closed: GoldenLayout's `itemDestroyed`
@@ -2251,6 +2285,10 @@ proc nativePaneClosed(host: kdom.Element; state: GoldenItemState) =
   ## `destroy` (its panels disposed with it).
   if not host.isNil:
     disposePanelsIn(cast[dom_api.Element](host))
+  if not data.ui.isNil and data.ui.isReparenting:
+    # A pin moving the pane to an edge strip, not a close (`itemDestroyed`
+    # is suppressed the same way).
+    return
   if state.isEditor:
     let id = state.fullPath
     if data.services.editor.open.hasKey(id):
@@ -2285,6 +2323,13 @@ proc nativePaneActivated(host: kdom.Element; state: GoldenItemState) =
   if state.content == Content.EditorView and state.isEditor:
     editorTabActivated(state.fullPath)
 
+proc updateNativeLayoutSize*() =
+  ## The native renderer's `updateSize`, for the places that call
+  ## GoldenLayout's (`ui_js`); nothing under GoldenLayout.
+  let dock = nativeDockOf(data)
+  if not dock.isNil:
+    dock.updateSize()
+
 proc initNativeLayout(root: kdom.Element;
                       initialLayout: GoldenLayoutResolvedConfig): bool =
   ## The `layoutRenderer: native` path (`ui/layout_renderer_flag`): draw the
@@ -2302,7 +2347,10 @@ proc initNativeLayout(root: kdom.Element;
   dock.tabPressed = nativeTabPressed
   data.ui.nativeDock = dock
   dock.render()
-  dock.watchResize()
+  # Resized where GoldenLayout would be (`NativeDock.updateSize`); the
+  # auto-hide docks ask through this hook, as they ask GoldenLayout through
+  # `autoHideLayout`.
+  nativeLayoutUpdateSize = proc() = dock.updateSize()
   true
 
 proc initGoldenLayout(root: kdom.Element;
@@ -2828,11 +2876,11 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     if not savedAutoHideState.isNil and not savedAutoHideState.isUndefined:
       restoreAutoHideState(savedAutoHideState)
 
-  # Pinning by drag, the overlay and its docked sidebars are GoldenLayout's
-  # on the native renderer's first slice: its edge strips are drawn below,
-  # its docks come later.
-  if not layout.isNil:
-    setupDragToPinListeners(layout)
+  # Pinning by drag: on either renderer, a tab released within 40 px of the
+  # window's left, right or bottom edge is pinned there, after the drop the
+  # layout made of it (`layout` is nil on the native renderer, which
+  # `pinPanel` does not need).
+  setupDragToPinListeners(layout)
   setupClickToFocusListeners()
   setupSelectedPanelOutline()
   setupDropdownDismissListeners()
@@ -2848,8 +2896,18 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     # issue #692; `auto_hide.unpinPanel` now validates the config before
     # calling this, but a dead dereference should not be here either way.
     if layout.isNil:
-      cwarn "auto_hide: unpinning a pane is not done by the native layout " &
-        "renderer yet"
+      # The native renderer: the same placement, by GoldenLayout's
+      # `addItem(config, index)` rules (`NativeDock.restorePane`).
+      let dock = nativeDockOf(data)
+      if dock.isNil:
+        return
+      let state = cast[GoldenItemState](panel.config.componentState)
+      let kind = paneOfContent(ord(state.content))
+      if kind.isNone:
+        cwarn "auto_hide: the native layout renderer has no pane for '" &
+          $panel.title & "'"
+        return
+      discard dock.restorePane(state, kind.get, panel.edge == AutoHideEdge.Left)
       return
     let edge = panel.edge
     # Place the panel in its own new standalone group at the correct edge.
@@ -2986,9 +3044,9 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     AutoHideEdge.Right)
   requestAutoHideBottomStripRender(cstring"auto-hide-bottom-strip")
 
-  # Wire overlay header buttons and dismissal handlers.
-  if not layout.isNil:
-    setupAutoHideOverlay(layout)
+  # Wire overlay header buttons and dismissal handlers (on either renderer:
+  # `layout` is nil on the native one).
+  setupAutoHideOverlay(layout)
 
   # Register the standalone auto-hide bottom panes — BUILD, PROBLEMS,
   # SEARCH RESULTS and REQUESTS. These panels are not part of the GL layout
@@ -3104,8 +3162,8 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
             $panelDef.title & "': the saved layout holds it as a tab"
           autoHideState.panels = autoHideState.panels.filterIt(it != restoredEntry)
         let component = data.ui.componentMapping[panelDef.content][0]
-        if not layout.isNil and not component.isNil and
-           not component.layoutItem.isNil:
+        if (not layout.isNil or not data.ui.nativeDock.isNil) and
+           not component.isNil and not component.layoutItem.isNil:
           cdebug "auto_hide: pinning GL panel '" & $panelDef.title & "' to bottom auto-hide"
           pinPanel(layout, component.layoutItem, AutoHideEdge.Bottom)
         else:

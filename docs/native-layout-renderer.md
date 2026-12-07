@@ -64,10 +64,24 @@ the two panes either side their new sizes, in the ratio of the pixels either
 side of where it was let go. Double-clicking a splitter does nothing on
 either renderer.
 
-Not yet, and each comes measured against GoldenLayout:
-pinning and the auto-hide docks (including a tab dragged to the window's edge,
-which GoldenLayout's path pins), popouts, zoom and the layout gestures, saving
-the arrangement.
+A pane is pinned to an edge strip as on GoldenLayout: with its tab's pin
+button (to the left), through its tab menu's Pin entries, or by dragging its
+tab to within 40 px of the window's left, right or bottom edge. That drag
+first drops the tab where the layout's own drop zones put it and then pins
+it from there, as GoldenLayout's path does, so the neighbour it was dropped
+beside keeps the size that drop left it. Unpinning puts the pane back where
+GoldenLayout's `addItem` puts it: at the start of the top row for a pane
+pinned to the left, at the end otherwise (in a top stack, as a tab there).
+The docked panels and the hover overlay work on both renderers, and the
+layout is resized only where GoldenLayout's is (`updateSize`: a window
+resize, a font change, the auto-hide docks one frame after they open or
+close and again 200 ms later), so while a docked panel slides in the layout
+keeps its size and then takes the new one, on both.
+
+Not yet, and each comes measured against GoldenLayout: popouts, zoom and the
+layout gestures, saving the arrangement (a pin or an unpin is not saved with
+the layout yet; the strips' own state is, on both renderers), the
+side-panel toggle (Ctrl+B) and Reset Layout's unpinning.
 
 ## How it is built
 
@@ -76,9 +90,9 @@ the arrangement.
 | The setting | `src/common/config.nim` (`layoutRenderer`), `src/frontend/ui/layout_renderer_flag.nim`; the environment variable is applied by `src/frontend/index/config.nim` (`loadConfig`) |
 | The frame as a value: GoldenLayout's elements, classes and pixel boxes for a layout tree | `src/frontend/view_vocabulary/dock_dom_frame.nim` |
 | The DOM writer, the tabs and the panes' GoldenLayout-shaped items | `src/frontend/ui/native_dock.nim`; the one fork is in `ui/layout.initLayout`, the placement of panes opened later in `utils.openLayoutTab` |
-| GoldenLayout's activate, close, drop and splitter rules on the core's tree | `src/frontend/view_vocabulary/dock_tree_ops.nim` |
+| GoldenLayout's activate, close, drop and splitter rules on the core's tree; the pin and unpin hooks are in `ui/layout.nim` and `ui/auto_hide.nim` | `src/frontend/view_vocabulary/dock_tree_ops.nim` |
 | Headless tests (C and JS) | `src/frontend/viewmodel/tests/unit/test_dock_dom_frame.nim`, `test_dock_tree_ops.nim`, `test_layout_renderer_flag.nim` (JS) |
-| The two renderers side by side, in Electron and in Chromium through `ct host` | `src/tests/gui/tests/layout/native-renderer-skeleton.spec.ts`, `native-renderer-tabs.spec.ts` (shared helpers in `src/tests/gui/lib/layout-renderer-parity.ts`) |
+| The two renderers side by side, in Electron and in Chromium through `ct host` | `src/tests/gui/tests/layout/native-renderer-skeleton.spec.ts`, `native-renderer-tabs.spec.ts`, `native-renderer-drag.spec.ts`, `native-renderer-splitters.spec.ts`, `native-renderer-auto-hide.spec.ts` (shared helpers in `src/tests/gui/lib/layout-renderer-parity.ts`) |
 
 ## Performance
 

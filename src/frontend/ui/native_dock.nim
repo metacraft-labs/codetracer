@@ -32,8 +32,12 @@
 ## children either side take their new sizes on release
 ## (`dock_tree_ops.releaseSplitter`).
 ##
-## Not yet, each a later slice measured against GoldenLayout: docking to an
-## edge, popouts, zoom. GoldenLayout is the default and is untouched.
+## Panes pin to the auto-hide edge strips and come back through
+## GoldenLayout's API as the auto-hide code calls it on this renderer's items
+## (`removeChild`, `container.getElement`; `restorePane` for an unpin), and
+## the layout is resized only where GoldenLayout's is (`updateSize`).
+##
+## Not yet, each a later slice measured against GoldenLayout: popouts, zoom. GoldenLayout is the default and is untouched.
 ##
 ## ## The writer
 ##
@@ -586,19 +590,18 @@ proc render*(dock: NativeDock) =
       p.mounted = true
       dock.mount(p.host, p.state, dock.itemOf(p))
 
-proc watchResize*(dock: NativeDock) =
-  ## Re-project whenever the container changes size.
-  let onResize = proc () =
-    if offsetWidthOf(dock.root) != dock.lastWidth or
-       offsetHeightOf(dock.root) != dock.lastHeight:
-      dock.render()
-  {.emit: ["""
-  if (typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(function() { """, onResize, """(); }).observe(""", dock.root, """);
-  } else {
-    window.addEventListener('resize', function() { """, onResize, """(); });
-  }
-  """].}
+proc updateSize*(dock: NativeDock) =
+  ## `LayoutManager.updateSize`: re-project at the container's current size.
+  ## Called where the desktop calls GoldenLayout's (`ui_js`'s window resize
+  ## and start-up, a font change, the auto-hide docks' `deferredUpdateGLSize`)
+  ## and nowhere else: GoldenLayout on the desktop does not follow its
+  ## container by itself (`resizeWithContainerAutomatically` is false when it
+  ## is given a container), so neither does this renderer — while a docked
+  ## panel slides open the layout keeps its size until GoldenLayout's would
+  ## change.
+  if offsetWidthOf(dock.root) != dock.lastWidth or
+     offsetHeightOf(dock.root) != dock.lastHeight:
+    dock.render()
 
 proc findPane*(dock: NativeDock; content: Content; id: int): DockPane =
   ## The pane placed for component `id` of `content`, or nil.
@@ -720,6 +723,13 @@ proc stackItemOf(dock: NativeDock; s: LayoutNode): JsObject =
         return
   result.remove = proc () =
     for p in panes(): d.closePane(p)
+  result.removeChild = proc (item: JsObject) =
+    # `Stack.removeChild` without `keepChild`: the pane goes as a close takes
+    # it (the auto-hide pin detaches a pane this way, `auto_hide.pinPanel`).
+    for p in panes():
+      if d.itemOf(p) == item:
+        d.closePane(p)
+        return
 
 proc itemOf*(dock: NativeDock; pane: DockPane): JsObject =
   ## The pane's GoldenLayout-shaped component item, for the code that calls
@@ -747,6 +757,12 @@ proc itemOf*(dock: NativeDock; pane: DockPane): JsObject =
   o.defineGetter(cstring"parent", proc (): JsObject =
     let s = d.stackOf(p.node)
     d.stackItemOf(if s.isNil: p.node else: s))
+  o.defineGetter(cstring"container", proc (): JsObject =
+    # `ComponentContainer`: its element is the pane's `lm_content`.
+    let c = newJsObject()
+    let host = p.host
+    c.getElement = proc (): JsObject = host.toJs
+    c)
   o.defineGetter(cstring"tab", proc (): JsObject =
     let t = newJsObject()
     t.element = p.tab.toJs
@@ -1156,6 +1172,34 @@ proc openPane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
     if inEditorArea:
       dock.editorStack = s
       dock.applyRegionPercent(s, editorAreaPercent)
+  result = DockPane(node: leaf, state: state,
+    componentTitle:
+      if state.isEditor and state.content == Content.EditorView: cstring"editorComponent"
+      else: cstring"genericUiComponent",
+    attachSeq: dock.nextSeq)
+  inc dock.nextSeq
+  dock.panes.add result
+  dock.render()
+  dock.activeChanged(dock.stackOf(leaf))
+
+proc restorePane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
+                  atStart: bool): DockPane =
+  ## `auto_hide`'s unpin (`layout`'s `unpinPanelTarget`): GoldenLayout's
+  ## `addItem(config, index)` on the layout's top item, at index 0 (`atStart`:
+  ## a pane pinned to the left) or at the end. A top row or column gets a new
+  ## stack holding the pane, sized as `RowOrColumn.addChild` sizes it; a top
+  ## stack gets the pane as a tab there, made active (`Stack.addChild`); an
+  ## empty layout gets the stack as its top. Renders and mounts it; the mount
+  ## moves the pinned pane's live content in (`layout.mountNativePane`).
+  let leaf = pane(kind)
+  if dock.tree.isNil:
+    dock.tree = stack([leaf])
+  elif dock.tree.kind in {lnRow, lnColumn}:
+    discard dock.insertTopLevel(stack([leaf]),
+                                if atStart: 0 else: dock.tree.children.len)
+  else:
+    let n = if dock.tree.kind == lnStack: dock.tree.children.len else: 1
+    dropOnHeader(dock.tree, dock.tree, leaf, if atStart: 0 else: n)
   result = DockPane(node: leaf, state: state,
     componentTitle:
       if state.isEditor and state.content == Content.EditorView: cstring"editorComponent"

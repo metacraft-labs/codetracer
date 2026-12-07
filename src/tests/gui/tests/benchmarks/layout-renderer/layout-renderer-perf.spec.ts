@@ -414,9 +414,7 @@ test.describe("layout renderer performance", () => {
     }
 
     // A1: a bottom-strip pane docked open and closed, five times.
-    if (renderer === "native") {
-      scenarios.A1 = { skipped: "the native renderer does not dock auto-hide panes yet" };
-    } else {
+    {
       const tab = bottomStripTab(page, "BUILD");
       scenarios.A1 = await measure(page, cdp, async () => {
         for (let i = 0; i < 5; i++) {
