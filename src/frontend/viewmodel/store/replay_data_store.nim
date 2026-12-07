@@ -2381,9 +2381,13 @@ proc applyEventLogResponse*(store: ReplayDataStore;
       if isDefaultHiddenBinarySyscallRow(r):
         inc dropped
       else:
-        var kept = r
-        kept.eventIndex = start + filtered.len
-        filtered.add kept
+        # A kept row keeps its `eventIndex`: the event's place in the
+        # RECORDED log, which the `#` column shows and an event jump sends.
+        # The window places rows by `start`, not by this index, so a dropped
+        # row leaves a gap in the numbers and not a shift; renumbering by the
+        # page position numbered a sorted log 0..n and sent a click on a row
+        # after a dropped one to a different event.
+        filtered.add r
     rows = filtered
   let adjTotal = if total >= 0: max(0, total - dropped) else: total
   let adjUnfiltered = if unfilteredTotal >= 0: max(0, unfilteredTotal - dropped) else: unfilteredTotal

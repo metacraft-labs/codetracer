@@ -172,6 +172,25 @@ suite "FDR-3.6 Event Log ANSI SGR stripping and kind=5 binary syscall filtering"
       store.applyEventLogResponse(payload, start = 0, searched = true)
       check store.eventLog.rows.val.len == 4
 
+  test "applyEventLogResponse keeps each kept row's recorded eventIndex":
+    # PLAT-50 K26: a page of a log ordered by output carries each event's
+    # place in the recorded log; hiding a binary row must not renumber it.
+    createRoot proc(dispose: proc()) =
+      defer: dispose()
+      let store = createReplayDataStore(newMockBackendService(autoRespond = true).toBackendService())
+      let payload = %*{
+        "total": 3,
+        "events": [
+          {"kind": 0, "stdout": true, "content": "1 + 2 * 3 - 4 / 2 = 2\n", "rrEventId": 5, "eventIndex": 4, "directLocationRRTicks": 168},
+          {"kind": 5, "stdout": false, "content": "<36 bytes of binary data>", "rrEventId": 1, "eventIndex": 0, "directLocationRRTicks": 20},
+          {"kind": 0, "stdout": true, "content": "10 - 4 + 1 = 7\n", "rrEventId": 3, "eventIndex": 2, "directLocationRRTicks": 68},
+        ]
+      }
+      store.applyEventLogResponse(payload, start = 0, searched = false)
+      check store.eventLog.rows.val.len == 2
+      check store.eventLog.rows.val[0].eventIndex == 4
+      check store.eventLog.rows.val[1].eventIndex == 2
+
   test "applyEventLogResponse filters raw MCR readlink(/proc/self/exe) kind=5 binary-path rows":
     createRoot proc(dispose: proc()) =
       defer: dispose()
