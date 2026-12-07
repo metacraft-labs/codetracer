@@ -95,15 +95,25 @@ proc writeFixtureSourceRoot(root: string) =
 suite "collaborative signal registry":
 
   test "test_collab_signal_registry_covers_session_vm":
-    let inventory = discoverViewModelFields()
+    let inventory = discoverViewModelInventory()
     let registry = collabSignalRegistry()
     let validation = validateRegistry(inventory, registry)
 
-    check inventory.anyIt(it.fieldPath == "ReplayDataStore.session")
-    check inventory.anyIt(it.fieldPath == "CalltraceStore.lines")
-    check inventory.anyIt(it.fieldPath == "CalltraceVM.selectedEntry")
-    check inventory.anyIt(it.fieldPath == "StateVM.watchExpressions")
-    check inventory.anyIt(it.fieldPath == "EditorVM.activeTabIndex")
+    check inventory.fields.anyIt(it.fieldPath == "ReplayDataStore.session")
+    check inventory.fields.anyIt(it.fieldPath == "CalltraceStore.lines")
+    check inventory.fields.anyIt(it.fieldPath == "CalltraceVM.selectedEntry")
+    check inventory.fields.anyIt(it.fieldPath == "StateVM.watchExpressions")
+    check inventory.fields.anyIt(it.fieldPath == "EditorVM.activeTabIndex")
+    # CTF-M1 D87 (a) moved AgentActivityVM and AgentWorkspaceVM to
+    # nim-agents-isonim-viewmodels; codetracer re-exports and hosts them, so
+    # their fields are inventoried through the import path, not dropped.
+    check inventory.scannedFiles.anyIt(
+      it.endsWith("agent_panels" / "agent_activity_vm.nim"))
+    check inventory.scannedFiles.anyIt(
+      it.endsWith("agent_panels" / "agent_workspace_vm.nim"))
+    check inventory.fields.anyIt(it.fieldPath == "AgentActivityVM.messages")
+    check inventory.fields.anyIt(it.fieldPath == "AgentWorkspaceVM.files")
+    check inventory.unresolvedModules.len == 0
 
     check registry.anyIt(it.fieldPath == "CalltraceVM.selectedEntry" and
       it.syncClass == vscSharedSessionViewState and it.requiresStableId)
@@ -143,6 +153,61 @@ suite "collaborative signal registry":
     let validation = validateRegistry(inventory, collabSignalRegistry())
     check not validation.isValid()
     check validation.missing.anyIt(it.fieldPath == "InjectedVM.newMutableSignal")
+
+  test "a re-exported module's unclassified field fails, naming the field and the module":
+    ## The Agent Harbor team's requirement for the moved ViewModels: a later
+    ## move of the viewmodels pin that adds a field must not grow the
+    ## unclassified set silently. A fixture codetracer tree re-exports a module
+    ## from a fixture package on the search path, the way
+    ## `viewmodels/agent_activity_vm.nim` re-exports nim-agents-isonim-viewmodels.
+    let base = getTempDir() / "ct-signal-registry-reexport"
+    removeDir(base)
+    defer: removeDir(base)
+    let root = base / "viewmodel"
+    let pkgRoot = base / "pkgsrc"
+    createDir(root / "viewmodels")
+    createDir(pkgRoot / "fakepkg" / "panels")
+    writeFile(root / "viewmodels" / "moved_shim.nim",
+      "## the old import path\n" &
+      "import fakepkg/panels/moved_vm as\n  moved_moved_vm\n" &
+      "import std/options as opts\n" &
+      "export opts, moved_moved_vm\n")
+    let movedFile = pkgRoot / "fakepkg" / "panels" / "moved_vm.nim"
+    writeFile(movedFile,
+      "type\n  MovedVM* = ref object\n" &
+      "    classified*: Signal[int]\n" &
+      "    addedByAPinMove*: Signal[string]\n")
+    let classified = SignalRegistryEntry(owner: "MovedVM", field: "classified",
+      syncClass: vscRendererLocal, rationale: "fixture")
+    let added = SignalRegistryEntry(owner: "MovedVM", field: "addedByAPinMove",
+      syncClass: vscRendererLocal, rationale: "fixture")
+
+    let inventory = discoverViewModelInventory(root, [pkgRoot])
+    check inventory.unresolvedModules.len == 0
+    check inventory.scannedFiles.anyIt(it == movedFile)
+    # std/options is re-exported too, and is not followed: it holds no ViewModel.
+    check inventory.scannedFiles.len == 2
+
+    # RED: the new field has no classification.
+    let red = validateRegistry(inventory, [classified])
+    check not red.isValid()
+    check red.missing.len == 1
+    check red.missing.anyIt(it.fieldPath == "MovedVM.addedByAPinMove" and
+                            it.sourceFile == movedFile)
+    check red.formatValidation.contains("MovedVM.addedByAPinMove at " & movedFile)
+
+    # GREEN: classified, the same inventory passes.
+    check validateRegistry(inventory, [classified, added]).isValid()
+
+    # A re-exported module that is not on the path fails, naming it, rather
+    # than silently inventorying nothing.
+    let lost = discoverViewModelInventory(root, newSeq[string]())
+    check lost.unresolvedModules.len == 1
+    check lost.unresolvedModules[0].startsWith("fakepkg/panels/moved_vm")
+    let lostValidation = validateRegistry(lost, [classified, added])
+    check not lostValidation.isValid()
+    check lostValidation.formatValidation.contains(
+      "re-exported modules not on the import path: fakepkg/panels/moved_vm")
 
   test "test_collab_renderer_local_fields_are_not_published":
     let registry = collabSignalRegistry()
