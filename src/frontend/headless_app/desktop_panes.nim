@@ -515,6 +515,66 @@ proc goldenConfigToLayoutNode*(config: JsonNode): LayoutNode =
     kids.add pane(paneEditor, weight = roundWeight(editorShare))
   result = row(kids)
 
+# ---------------------------------------------------------------------------
+# Zoom: GoldenLayout's maximised stack is the layout's zoom
+# ---------------------------------------------------------------------------
+#
+# Layout-Gestures §6.6 and §7.1: on the desktop, GoldenLayout's own
+# *Maximise container* is the zoom (`zmRegion`), and its resolved config
+# persists the maximised stack as `maximised: true` on that stack. These two
+# keep the core's `Layout.zoom` and that flag equal in both directions, so a
+# saved desktop layout and a saved shared layout say the same thing.
+
+proc activePaneOf(stackItem: JsonNode): Option[PaneId] =
+  ## The pane of a config stack's active component.
+  let items = stackItem{"content"}.getElems
+  if items.len == 0:
+    return none(PaneId)
+  let at = max(0, min(stackItem{"activeItemIndex"}.getInt(0), items.high))
+  try:
+    let n = goldenItemToNode(items[at])
+    if n.kind == lnPane: some(n.id) else: none(PaneId)
+  except ValueError:
+    none(PaneId)
+
+proc zoomOfGoldenConfig*(config: JsonNode): LayoutZoom =
+  ## The zoom a desktop config carries: the maximised stack's active pane,
+  ## zoomed to its region; off when no stack is maximised.
+  result = LayoutZoom(mode: zmOff)
+  if config.isNil or config.kind != JObject:
+    return
+  let root = if config.hasKey("root"): config["root"] else: config
+  var found = none(PaneId)
+  proc walk(item: JsonNode) =
+    if found.isSome or item.isNil or item.kind != JObject:
+      return
+    if item{"type"}.getStr == "stack" and item{"maximised"}.getBool(false):
+      found = activePaneOf(item)
+      return
+    for c in item{"content"}.getElems:
+      walk(c)
+  walk(root)
+  if found.isSome:
+    result = LayoutZoom(mode: zmRegion, pane: found.get)
+
+proc withZoom*(config: JsonNode; zoom: LayoutZoom): JsonNode =
+  ## `config` with GoldenLayout's `maximised` flag set on exactly the stack
+  ## whose active pane is `zoom`'s (any zoom mode: GoldenLayout has one), and
+  ## cleared on every other. A zoom naming no stack's active pane leaves no
+  ## stack maximised.
+  result = config.copy()
+  let root = if result.hasKey("root"): result["root"] else: result
+  proc walk(item: JsonNode) =
+    if item.isNil or item.kind != JObject:
+      return
+    if item{"type"}.getStr == "stack":
+      let on = zoom.mode != zmOff and activePaneOf(item) == some(zoom.pane)
+      if on: item["maximised"] = %true
+      elif item.hasKey("maximised"): item.delete("maximised")
+    for c in item{"content"}.getElems:
+      walk(c)
+  walk(root)
+
 proc generatedSharedDefaultText*(debugModeConfig: JsonNode): string =
   ## The exact bytes `headless_app/shared_default_layout.generated.json` must
   ## hold, given the desktop's DEBUG-mode default config

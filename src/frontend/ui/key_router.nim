@@ -1386,6 +1386,8 @@ proc installKeyRouter*() =
   {.emit: ["window.__CODETRACER_TEST__ = window.__CODETRACER_TEST__ || {};",
            "window.__CODETRACER_TEST__.chordForAction = ", testChordForAction, ";",
            "window.__CODETRACER_TEST__.chordForOperation = ", testChordForOperation, ";"].}
+  installZoomFollowsFocus(proc(): JsObject =
+    if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
   installSplitterDoubleClick(proc(): JsObject =
     if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
   {.emit: ["window.addEventListener('keydown', ", onKeyDown, ", true);",

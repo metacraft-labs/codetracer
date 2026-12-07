@@ -94,6 +94,40 @@ test.describe("Layout gestures on the desktop (GoldenLayout path)", () => {
     await ctPage.keyboard.press("Enter");
   });
 
+  test("zoom follows focus: focusing another stack while zoomed maximises it", async ({
+    ctPage,
+  }) => {
+    await ctPage.waitForSelector(".lm_goldenlayout", { timeout: 60_000 });
+    await ctPage.waitForSelector(".lm_tab", { timeout: 60_000 });
+    await focusFiles(ctPage);
+    const files = await focusedStack(ctPage);
+    await ctPage.keyboard.press("Control+K");
+    await ctPage.keyboard.press("a");
+    await ctPage.keyboard.press("z");
+    await ctPage.keyboard.press("Enter");
+    expect((await focusedStack(ctPage))!.maximised).toBe(true);
+    // Focus another stack the way the desktop's own click-to-focus does: a
+    // click on that stack's active tab (GoldenLayout's own focus path).
+    const clicked = await ctPage.evaluate(() => {
+      const other = [...document.querySelectorAll(".lm_stack")].find(
+        (s) => !s.classList.contains("lm_maximised"),
+      );
+      const tab = other?.querySelector(":scope > .lm_header .lm_tab.lm_active");
+      if (!tab) return false;
+      (tab as HTMLElement).click();
+      return true;
+    });
+    expect(clicked, "no other stack to focus").toBe(true);
+    const moved = await focusedStack(ctPage);
+    expect(moved, "no stack is focused after the click").not.toBeNull();
+    expect(moved!.titles).not.toEqual(files!.titles);
+    expect(moved!.maximised).toBe(true);
+    const maximisedStacks = await ctPage.evaluate(
+      () => document.querySelectorAll(".lm_stack.lm_maximised").length,
+    );
+    expect(maximisedStacks).toBe(1);
+  });
+
   test("a double-click on a splitter equalizes its row or column", async ({
     ctPage,
   }) => {

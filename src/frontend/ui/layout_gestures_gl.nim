@@ -17,6 +17,8 @@
 ##     focused stack, moved by the resize step, both neighbours kept above a
 ##     floor; with `edge`, at the outer edge the opposite divider moves;
 ##   * a double-click on a splitter equalizes its row or column, one level;
+##   * zoom follows focus: while a stack is maximised, focusing another stack
+##     maximises that one instead (§6.4 rule 2);
 ##   * the arrange mode's resize session: the sizes at its start are kept so
 ##     `Escape` puts them all back (`resizeSessionBegin` / `…Revert`).
 ##
@@ -136,6 +138,32 @@ function ctGlInstallSplitterDoubleClick(getLayout) {
   }, true);
 }
 
+function ctGlInstallZoomFollowsFocus(getLayout) {
+  // Layout-Gestures §6.4 rule 2: focusing another pane while zoomed zooms
+  // that pane's region instead. GoldenLayout marks the focused stack's header
+  // `lm_focused`; when that moves to a stack other than the maximised one,
+  // the maximise moves with it (the window zoom's class stays as it was).
+  var busy = false;
+  var obs = new MutationObserver(function () {
+    if (busy) return;
+    var gl = getLayout();
+    if (!gl) return;
+    var max = null;
+    (function walk(it) {
+      if (!it || max) return;
+      if (it.type === 'stack' && it.isMaximised) { max = it; return; }
+      (it.contentItems || []).forEach(walk);
+    })(gl.rootItem);
+    if (!max) return;
+    var focused = ctGlFocusedStack(gl);
+    if (!focused || focused === max) return;
+    busy = true;
+    try { max.minimise(); focused.maximise(); } finally { busy = false; }
+  });
+  obs.observe(document.body, { subtree: true, attributes: true,
+                               attributeFilter: ['class'] });
+}
+
 function ctGlGesture(gl, op, step) {
   var s = ctGlFocusedStack(gl);
   if (!s) return 'nothing is focused';
@@ -187,6 +215,11 @@ proc installSplitterDoubleClick*(getLayout: proc(): JsObject)
   {.importjs: "ctGlInstallSplitterDoubleClick(#)".}
   ## A double-click on a GoldenLayout splitter equalizes its row or column
   ## (Layout-Gestures §5.5), one capture listener on the document.
+
+proc installZoomFollowsFocus*(getLayout: proc(): JsObject)
+  {.importjs: "ctGlInstallZoomFollowsFocus(#)".}
+  ## While a stack is maximised, focus moving to another stack moves the
+  ## maximise with it (Layout-Gestures §6.4 rule 2).
 
 proc resizeSessionBegin*(layout: auto)
   {.importjs: "(ctGlSession = ctGlSizes(#))".}

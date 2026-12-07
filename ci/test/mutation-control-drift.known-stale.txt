@@ -231,9 +231,9 @@ src/tests/scenarios/plat66-pack-mutation-control.sha256	ci/test/scenarios.sh	4ed
 # plat58: graded at 1cb8dbac0d; d5699320f5  moved
 # src/frontend/tui/app/runtime.nim,src/frontend/tui/host/tui_session.nim after
 # the grade. Re-grade the arms whose needles sit in them.
-src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/headless_app/desktop_panes.nim	59f8f1cb7e52b94930a3ba536d075ea4f59235e19a707ef86eab85ac7de2b540	ebf123f8f1161693eb0afcb208d9c2bac77449556cf63a0bb9c2f91b79767772
-src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/headless_app/desktop_panes.nim	36b8305e6ab36df9d0f6bc0d1a36e209721fda6b3f87cf8c954331b816741634	ebf123f8f1161693eb0afcb208d9c2bac77449556cf63a0bb9c2f91b79767772
-src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/headless_app/desktop_panes.nim	36b8305e6ab36df9d0f6bc0d1a36e209721fda6b3f87cf8c954331b816741634	ebf123f8f1161693eb0afcb208d9c2bac77449556cf63a0bb9c2f91b79767772
+src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/headless_app/desktop_panes.nim	59f8f1cb7e52b94930a3ba536d075ea4f59235e19a707ef86eab85ac7de2b540	e5c78834e5c2b6bf9d94a7b34887bbc5b3862ab5aa06765b92c114d74911aba6
+src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/headless_app/desktop_panes.nim	36b8305e6ab36df9d0f6bc0d1a36e209721fda6b3f87cf8c954331b816741634	e5c78834e5c2b6bf9d94a7b34887bbc5b3862ab5aa06765b92c114d74911aba6
+src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/headless_app/desktop_panes.nim	36b8305e6ab36df9d0f6bc0d1a36e209721fda6b3f87cf8c954331b816741634	e5c78834e5c2b6bf9d94a7b34887bbc5b3862ab5aa06765b92c114d74911aba6
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/view_vocabulary/pane_views.nim	81eff64b1711b9a013b85a03cd3c7014747b8d9014fd3ddc3084ba7383350bea	813945eeb1fc1e3df17daec4c9a1d424165f01c7f98fcf61435c5fa6656e0517
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/layout/cells.nim	7d090f33b6da7e7c5271a0249556571e5ea501aabf9946d8a3b2a8475b5143d4	fe7887620b8d7b4c8bde9f18501439d3f08dbdbe8b13b0b1cd71740b8a5f3eb7
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/tui/app/layout/cells.nim	88fca5934526cdd202bdd4758d5a867bb00b8f1b45fa46f4ac3f7e5a4a86975a	fe7887620b8d7b4c8bde9f18501439d3f08dbdbe8b13b0b1cd71740b8a5f3eb7
@@ -811,8 +811,8 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 # The session strip suite in the renderer-dom lane moves ci/lib/test-lane-files.sh.
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor.nim	8c103739af48ca2c5a9c8a62e4946e75f40f273eba55d8091974f414afc44662	34cac98097c373a67fc8baa8e0290dc21447f22cafd62857b1bffb56f795d78f
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	55b771c0e2339716d212e7668fb46f04d6bb5163c6db436cab44ce558f894ee3	b161a07c2de94e6fa7363bf869a06245c21181a9a592a8ff3498d57c3b0f32f8
-src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a
-src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a
+src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	e91a9ebb6690e328846e6abf911ba02647cd47ee50f0fba8617e1cfc99f2eb93
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	e91a9ebb6690e328846e6abf911ba02647cd47ee50f0fba8617e1cfc99f2eb93
 # A flow the transport timed out is not retried at the same stop (flow_vm.nim, dap.nim,
 # dap_backend.nim, stop_loader.nim, test_stop_loader.nim), unledgered.
 
@@ -1490,5 +1490,5 @@ src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmo
 src/frontend/tui/tests/plat70h-scrollbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/layout_settings.nim	c71a8f7788db21625bb51c58c99b81d0e4793581fd8cb56093c52044197b3d3c	e6925efaeeded3ccb71485d4c72a40f35191ab9f0a36a25bcd8ee700d88de599
 
 # 2026-12-07: feat(ui): the arrange mode and the clean tiling gestures on the desktop. Re-grades owed.
-ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a
-src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	a73c15bb03fb6141d72df90847a267ddc8e6b8e3bb45decd1a9efa0bb7ab7c4a
+ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	e91a9ebb6690e328846e6abf911ba02647cd47ee50f0fba8617e1cfc99f2eb93
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	e91a9ebb6690e328846e6abf911ba02647cd47ee50f0fba8617e1cfc99f2eb93
