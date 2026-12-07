@@ -639,6 +639,47 @@ fn locatable_extent(branch: &Branch) -> Option<BranchExtent> {
     })
 }
 
+/// Whether ANY sibling arm in `branch`'s `if`/`else if`/`else` chain was
+/// observed `Taken` in `check_list`.
+///
+/// Walks the full `opposite` connected component (guarded by `visited`) so
+/// multi-arm `if / else if / else` chains work identically to two-arm
+/// `if / else` pairs.
+fn sibling_observed_taken(branches: &[Branch], branch: &Branch, check_list: &HashMap<usize, BranchState>) -> bool {
+    let start_idx = branch.branch_id.0;
+    if start_idx < 0 || (start_idx as usize) >= branches.len() {
+        return false;
+    }
+    let start_idx = start_idx as usize;
+    let mut visited = vec![false; branches.len()];
+    visited[start_idx] = true;
+    let mut stack: Vec<usize> = branch
+        .opposite
+        .iter()
+        .filter_map(|id| usize::try_from(id.0).ok().filter(|&i| i < branches.len()))
+        .collect();
+    while let Some(idx) = stack.pop() {
+        if visited[idx] {
+            continue;
+        }
+        visited[idx] = true;
+        let sib = &branches[idx];
+        let sib_header = sib.header_line.0 as usize;
+        if check_list.get(&sib_header) == Some(&BranchState::Taken) {
+            return true;
+        }
+        for op in &sib.opposite {
+            if let Ok(next) = usize::try_from(op.0)
+                && next < branches.len()
+                && !visited[next]
+            {
+                stack.push(next);
+            }
+        }
+    }
+    false
+}
+
 thread_local! {
     /// How many source files [`ExprLoader::parse_file`] has parsed on this
     /// thread. See [`tree_sitter_parses_on_this_thread`].
@@ -2865,14 +2906,45 @@ impl ExprLoader {
         check_list: &HashMap<usize, BranchState>,
     ) -> HashMap<usize, BranchState> {
         let mut results: HashMap<usize, BranchState> = HashMap::default();
-        if self.processed_files.contains_key(path) {
-            for branch in &self.processed_files[path].branch {
-                if !check_list.contains_key(&(branch.header_line.0 as usize)) && branch.status == BranchState::Unknown {
-                    results.insert(branch.header_line.0 as usize, BranchState::NotTaken);
+        if let Some(file_info) = self.processed_files.get(path) {
+            let branches = &file_info.branch;
+            for branch in branches {
+                let header = branch.header_line.0 as usize;
+                if check_list.contains_key(&header) || branch.status != BranchState::Unknown {
+                    continue;
+                }
+                // Never stamp `NotTaken` onto an `if`/`else` sibling group when
+                // *neither* sibling arm was observed in the walk (e.g. a Noir
+                // branchless tail `if cond { a } else { b }` emitting zero
+                // source steps inside either arm): stamping both headers red
+                // and dimming both bodies equally is false. Only stamp
+                // `NotTaken` on an unobserved sibling arm when at least one
+                // sibling arm WAS observed `Taken`. Lone `if` headers (empty
+                // `opposite`) are decided by `resolve_pending_branches` or the
+                // per-iteration loop skip pass rather than fabricated here.
+                if !branch.opposite.is_empty() && sibling_observed_taken(branches, branch, check_list) {
+                    results.insert(header, BranchState::NotTaken);
                 }
             }
         }
         results
+    }
+
+    /// Every branch in `path` whose body extent was located by the grammar,
+    /// as `(header_line, extent, is_lone_if)` where `is_lone_if` is true when
+    /// the conditional has no sibling `else` / `else if` arm.
+    pub fn locatable_branches(&self, path: &PathBuf) -> Vec<(usize, BranchExtent, bool)> {
+        let Some(file_info) = self.processed_files.get(path) else {
+            return Vec::new();
+        };
+        file_info
+            .branch
+            .iter()
+            .filter_map(|branch| {
+                let extent = locatable_extent(branch)?;
+                Some((branch.header_line.0 as usize, extent, branch.opposite.is_empty()))
+            })
+            .collect()
     }
 
     /// Where every arm in `path` begins and ends, keyed by its header line.

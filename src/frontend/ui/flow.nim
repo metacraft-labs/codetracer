@@ -3033,6 +3033,49 @@ proc removeOtherIterationValues(self: FlowComponent, step: FlowLayoutStep) =
         node.toJs.remove()
     discard jsDelete(self.multilineValuesDoms[step.line])
 
+proc removeStaleLoopIterationValues*(self: FlowComponent, loopIndex: int,
+                                     activeIteration: int) =
+  ## Remove rendered step nodes belonging to OTHER iterations of `loopIndex`.
+  ##
+  ## `removeOtherIterationValues` only runs for lines that HAVE a step on the
+  ## newly selected iteration. Any line inside a conditional branch that was
+  ## skipped on `activeIteration` never enters `add*StepValues` and would
+  ## otherwise keep the previous iteration's inline pills stuck on screen.
+  if self.flow.isNil or loopIndex <= 0 or loopIndex >= self.flow.loops.len:
+    return
+
+  var clearedLines: seq[int] = @[]
+  for stepCount in self.flow.loops[loopIndex].stepCounts:
+    if not self.validFlowStepCount(stepCount) or
+       not self.stepNodes.hasKey(stepCount):
+      continue
+    let step = self.flow.steps[stepCount]
+    if step.loopIndex == loopIndex and step.iteration != activeIteration:
+      let node = self.stepNodes[stepCount]
+      if not node.isNil:
+        node.toJs.remove()
+      discard jsDelete(self.stepNodes[stepCount])
+
+      if self.flowLines.hasKey(step.line):
+        let flowLine = self.flowLines[step.line]
+        if not flowLine.isNil and not flowLine.stepLoopCells.isUndefined and
+           flowLine.stepLoopCells.hasKey(loopIndex) and
+           flowLine.stepLoopCells[loopIndex].hasKey(step.iteration):
+          let cell = flowLine.stepLoopCells[loopIndex][step.iteration]
+          if not cell.isNil:
+            cell.toJs.remove()
+          discard jsDelete(flowLine.stepLoopCells[loopIndex][step.iteration])
+
+      if step.line notin clearedLines:
+        clearedLines.add(step.line)
+
+  for line in clearedLines:
+    if self.multilineValuesDoms.hasKey(line):
+      for _, node in self.multilineValuesDoms[line]:
+        if not node.isNil:
+          node.toJs.remove()
+      discard jsDelete(self.multilineValuesDoms[line])
+
 proc addParallelRegularStepValues(self: FlowComponent, step: FlowLayoutStep) =
   self.removeOtherIterationValues(step)
 
@@ -4095,6 +4138,15 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
   ## The selection is this file's (it reads the live `flowLoops` DOM registry);
   ## the deduplication, reading order, and skipped-line visibility partition are
   ## `flow_layout.activeLoopBodyLineVisibility`.
+  # First, drop any rendered step nodes from OTHER iterations of each active
+  # loop so lines skipped on the newly selected iteration do not retain stale
+  # inline pills from the previously viewed iteration.
+  for _, flowLoop in self.flowLoops:
+    let loopIndex = flowLoop.loopStep.loopIndex
+    if loopIndex > 0 and loopIndex < self.flow.loops.len:
+      let activeIter = self.activeLoopIterationFor(flowLoop.loopStep)
+      self.removeStaleLoopIterationValues(loopIndex, activeIter)
+
   var activeLoops: seq[tuple[loopIndex, iteration, registeredLine: int]] = @[]
   var seenLoopIds: seq[int] = @[]
   var stepInputs: seq[tuple[stepCount, loopIndex, iteration, line: int]] = @[]
@@ -4110,11 +4162,12 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
 
     let loopStep = self.flowLoops[registeredLine].loopStep
     if loopStep.loopIndex == step.loopIndex:
+      let activeIter = self.activeLoopIterationFor(loopStep)
       if step.loopIndex notin seenLoopIds:
         seenLoopIds.add(step.loopIndex)
         activeLoops.add((
           loopIndex: loopStep.loopIndex,
-          iteration: loopStep.iteration,
+          iteration: activeIter,
           registeredLine: registeredLine,
         ))
       stepInputs.add((
@@ -4919,6 +4972,32 @@ proc redrawFlow*(self: FlowComponent) =
     if not zone.flowZones.isNil:
       zone.flowZones.dom.style.toJs.left = self.leftPos
 
+proc resolveActiveLoopIterationForLine(
+    self: FlowComponent, line: int, flowLine: FlowLine):
+    tuple[loopIndex: int, iteration: int] =
+  ## Active `(loopIndex, iteration)` for `line`.
+  ##
+  ## Prefers `flowLine.activeLoopIteration` when populated; otherwise finds the
+  ## narrowest enclosing loop in `self.flow.loops` that has a live entry in
+  ## `self.loopStates` (which is always maintained by
+  ## `setLoopStatesActiveIteration` / `showLoopIteration`). Returns `(-1, -1)`
+  ## for lines outside every loop so non-loop values are never mistaken for
+  ## skipped loop lines.
+  if flowLine.activeLoopIteration.loopIndex >= 0:
+    return flowLine.activeLoopIteration
+  result = (loopIndex: -1, iteration: -1)
+  var bestSpan = high(int)
+  for loopIdx in 1 ..< self.flow.loops.len:
+    if not self.loopStates.hasKey(loopIdx):
+      continue
+    let loop = self.flow.loops[loopIdx]
+    if loop.first <= line and line <= loop.last:
+      let span = loop.last - loop.first
+      if span < bestSpan:
+        bestSpan = span
+        result = (loopIndex: loopIdx,
+                  iteration: self.loopStates[loopIdx].activeIteration)
+
 proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
   let debuggerLocationRRTicks = rrTicks
   let debuggerLocationLine = line
@@ -4939,8 +5018,19 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
   # whatever value it was built with (#593). This also covers the path in
   # `EditorViewComponent.onCompleteMove` that reuses the existing flow and only
   # calls `redrawFlow()`.
-  for position, _ in self.flowLoops:
+  for position, flowLoop in self.flowLoops:
+    let loopIdx = flowLoop.loopStep.loopIndex
+    if loopIdx > 0 and self.loopStates.hasKey(loopIdx):
+      let activeIter = self.loopStates[loopIdx].activeIteration
+      let updatedStep = self.loopIterationStepAt(loopIdx, activeIter, position)
+      if updatedStep.stepCount != NO_STEP_COUNT:
+        flowLoop.loopStep = updatedStep
     self.updateLoopControlDom(position)
+
+  for loopIdx in 1 ..< self.flow.loops.len:
+    if self.loopStates.hasKey(loopIdx):
+      self.removeStaleLoopIterationValues(
+        loopIdx, self.loopStates[loopIdx].activeIteration)
 
   for position, line in self.flowLines:
     self.setFlowLineActiveIteration(position)
@@ -4951,8 +5041,9 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
     element.classList.toJs.remove("active-flow-step")
 
   for line, flowLine in self.flowLines:
-    let activeLoop = flowLine.activeLoopIteration.loopIndex
-    let activeIteration = flowLine.activeLoopIteration.iteration
+    let resolvedLoop = self.resolveActiveLoopIterationForLine(line, flowLine)
+    let activeLoop = resolvedLoop.loopIndex
+    let activeIteration = resolvedLoop.iteration
 
     # add "active" class to step containers of the steps of the active loop iteration
     if self.loopStates.hasKey(activeLoop) and not flowLine.stepLoopCells.isUndefined:
@@ -4979,7 +5070,7 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
     case self.data.config.flow.realFlowUI:
     of FlowMultiline:
       # change multiline flow values
-      if self.multilineValuesDoms.hasKey(line):
+      if activeLoop >= 0 and self.multilineValuesDoms.hasKey(line):
         for expression, node in self.multilineValuesDoms[line]:
           let steps = self.flow.steps.filterIt(
             it.line == line and
@@ -4987,7 +5078,9 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
             it.iteration == activeIteration)
           if steps.len > 0:
             let step = steps[0]
-            discard jsDelete(node.findNodeInElement(".flow-multiline-value"))
+            let existing = node.findNodeInElement(".flow-multiline-value")
+            if not existing.isNil:
+              existing.remove()
             let valueNode = flowSimpleValue(
               self,
               expression,
@@ -4997,10 +5090,18 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
               false,
               style())
             node.appendChild(valueNode)
+            showDomElement(cast[Element](node))
+          else:
+            # The line was skipped on the active iteration: remove any stale
+            # value pill from the previous iteration and hide the container.
+            let existing = node.findNodeInElement(".flow-multiline-value")
+            if not existing.isNil:
+              existing.remove()
+            hideDomElement(cast[Element](node))
 
     of FlowInline:
       # change inline flow values
-      if flowLine.decorationsIds.len > 0:
+      if activeLoop >= 0 and flowLine.decorationsIds.len > 0:
         for expression, node in flowLine.decorationsDoms:
           let steps = self.flow.steps.filterIt(
             it.line == line and
@@ -5022,6 +5123,13 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
               node.appendChild(valueNode)
             else:
               replaceChild(node, valueNode, node.firstChild)
+            showDomElement(cast[Element](node))
+          else:
+            # The line was skipped on the active iteration: clear any stale
+            # inline value pill left behind by a previous iteration.
+            while not node.firstChild.isNil:
+              node.firstChild.toJs.remove()
+            hideDomElement(cast[Element](node))
 
     else:
       discard

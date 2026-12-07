@@ -773,6 +773,24 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
 proc isLineStyleSet(conditionFlowLines: seq[MonacoLineStyle], position: int): bool =
   MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit") notin conditionFlowLines
 
+proc activeLoopIterations(flow: FlowComponent): seq[(int, int)] =
+  ## Currently displayed `(loopIndex, iteration)` for every loop in `flow`,
+  ## reading `loopStates` (the live source of truth updated on moves and slider
+  ## scrubs) and falling back to `flowLoops` if a loop's state has not been
+  ## created yet.
+  result = @[]
+  if flow.isNil or flow.flow.isNil:
+    return
+  for loopIdx in 1 ..< flow.flow.loops.len:
+    if flow.loopStates.hasKey(loopIdx):
+      result.add((loopIdx, flow.loopStates[loopIdx].activeIteration))
+    else:
+      let regLine = flow.flow.loops[loopIdx].registeredLine
+      if flow.flowLoops.hasKey(regLine):
+        let ls = flow.flowLoops[regLine].loopStep
+        if ls.loopIndex == loopIdx:
+          result.add((loopIdx, ls.iteration))
+
 proc flowStyleLines(self: EditorViewComponent, conditionFlowLines: seq[MonacoLineStyle]): seq[MonacoLineStyle] =
   var lines: seq[MonacoLineStyle] = @[]
   var flow = self.flow
@@ -801,7 +819,8 @@ proc flowStyleLines(self: EditorViewComponent, conditionFlowLines: seq[MonacoLin
     # other reader of `branchesTaken`. Before RV-5 this loop indexed
     # `branchesTaken[0][0]` with no bounds check — a latent `IndexDefect` that
     # aborted the whole of `applyEventualStylesLines`.
-    for styled in flowStyledLinesOf(flow.flow[], flow.flow.finished):
+    let activeIters = activeLoopIterations(flow)
+    for styled in flowStyledLinesOf(flow.flow[], flow.flow.finished, activeIters):
       if isLineStyleSet(conditionFlowLines, styled.position):
         lines.add(MonacoLineStyle(
           line: styled.position,
@@ -1084,18 +1103,9 @@ proc conditionStyleLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   if not flow.isNil and not flow.flow.isNil:
     # conditions outside of loops:
     lines.add(self.conditionToLine(0, 0))
-    var currentStepCount = self.flow.getCurrentStepCount(currentPosition)
-
-    # conditions inside of loops:
-    if currentStepCount != NO_STEP_COUNT:
-      for flowLoop in flow.flowLoops:
-        var currentLoopStep = flowLoop.loopStep
-        if currentLoopStep.loopIndex >= 0 and currentLoopStep.loopIndex < flow.flow.loops.len:
-          var loop = flow.flow.loops[currentLoopStep.loopIndex]
-          var closestStep = self.flow.getClosestIterationStepCount(loop, currentLoopStep.stepCount)
-          if closestStep >= 0 and closestStep < flow.flow.steps.len:
-            var step = flow.flow.steps[closestStep]
-            lines.add(self.conditionToLine(step.loopIndex, step.iteration))
+    # conditions inside of loops (for each loop's currently active iteration):
+    for (loopIdx, iterIdx) in activeLoopIterations(flow):
+      lines.add(self.conditionToLine(loopIdx, iterIdx))
 
   lines
 

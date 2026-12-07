@@ -392,7 +392,6 @@ suite "dimming means the run declined a branch":
     check deepInTheFunction == @[29, 30]
     check justArrived == deepInTheFunction
     check nothingWalkedYet == deepInTheFunction
-
   test "active loop body lines skipped on the selected iteration dim while header and hit lines stay lit":
     # Loop 0 registered at line 10:
     # - iteration 0 executes header (10), body (12), and if-arm (14)
@@ -418,3 +417,106 @@ suite "dimming means the run declined a branch":
     check skippedIter0 == @[16]
     check flowLineStyleClassForIteration(flskHit, 14, skippedIter0) == FlowLineHitClass
     check flowLineStyleClassForIteration(flskHit, 16, skippedIter0) == FlowLineSkipClass
+
+suite "per-iteration loop branch dimming":
+  ## Bug 2 frontend regression: when a specific loop iteration is active via
+  ## `activeIterations`, a conditional arm marked `NotTaken` in
+  ## `branchesTaken[loopIdx][iterIdx]` must dim its body on that iteration
+  ## while staying bright on iterations where it was `Taken`.
+
+  proc isDimmed(styled: seq[FlowStyledLine], position: int): bool =
+    for s in styled:
+      if s.position == position:
+        return s.kind in {flskSkip, flskUnknown}
+    false
+
+  test "lone if in a loop dims on skipped iteration and stays bright on taken iteration":
+    const
+      IfHeader = 23
+      IfArm = ct.BranchExtent(firstLine: 24, lastLine: 25)
+
+    var outerExtents = initTable[int, ct.BranchExtent]()
+    outerExtents[IfHeader] = IfArm
+
+    var iter0 = initTable[int, ct.BranchState]()
+    iter0[IfHeader] = ct.Taken
+    var iter1 = initTable[int, ct.BranchState]()
+    iter1[IfHeader] = ct.Taken
+    var iter2 = initTable[int, ct.BranchState]()
+    iter2[IfHeader] = ct.NotTaken
+    var iter3 = initTable[int, ct.BranchState]()
+    iter3[IfHeader] = ct.Taken
+
+    let branches = @[
+      @[ct.BranchesTaken(table: initTable[int, ct.BranchState](),
+                         extents: outerExtents)],
+      @[
+        ct.BranchesTaken(table: iter0, extents: initTable[int, ct.BranchExtent]()),
+        ct.BranchesTaken(table: iter1, extents: initTable[int, ct.BranchExtent]()),
+        ct.BranchesTaken(table: iter2, extents: initTable[int, ct.BranchExtent]()),
+        ct.BranchesTaken(table: iter3, extents: initTable[int, ct.BranchExtent]()),
+      ],
+    ]
+    let flow = windowOver(20, 28, visited = [21, 22, 24, 26],
+                          branchesTaken = branches)
+
+    # Active iteration 2 (skipped): interior lines 24..25 MUST be dimmed,
+    # header line 23 is left to conditionStyleLines, surrounding lines stay bright.
+    let onSkipped = flowStyledLines(flow, finished = true,
+                                    activeIterations = [(1, 2)])
+    check isDimmed(onSkipped, 24)
+    check isDimmed(onSkipped, 25)
+    check not isDimmed(onSkipped, 22)
+    check not isDimmed(onSkipped, 26)
+    check not isDimmed(onSkipped, IfHeader)
+    for s in onSkipped:
+      check s.position != IfHeader
+
+    # Active iteration 0 (taken): interior lines 24..25 MUST NOT be dimmed.
+    let onTaken = flowStyledLines(flow, finished = true,
+                                  activeIterations = [(1, 0)])
+    check not isDimmed(onTaken, 24)
+    check not isDimmed(onTaken, 25)
+    check FlowStyledLine(position: 24, kind: flskHit) in onTaken
+
+    # Window-wide (no active iteration selected): arm ran in the window, so not dimmed.
+    let windowWide = flowStyledLines(flow, finished = true)
+    check not isDimmed(windowWide, 24)
+    check not isDimmed(windowWide, 25)
+
+  test "alternating if/else inside a loop dims whichever arm was skipped on the active iteration":
+    const
+      IfHeader = 12
+      IfArm = ct.BranchExtent(firstLine: 13, lastLine: 14)
+      ElseHeader = 15
+      ElseArm = ct.BranchExtent(firstLine: 16, lastLine: 17)
+
+    var outerExtents = initTable[int, ct.BranchExtent]()
+    outerExtents[IfHeader] = IfArm
+    outerExtents[ElseHeader] = ElseArm
+
+    var iter0 = initTable[int, ct.BranchState]()
+    iter0[IfHeader] = ct.Taken
+    iter0[ElseHeader] = ct.NotTaken
+    var iter1 = initTable[int, ct.BranchState]()
+    iter1[IfHeader] = ct.NotTaken
+    iter1[ElseHeader] = ct.Taken
+
+    let branches = @[
+      @[ct.BranchesTaken(table: initTable[int, ct.BranchState](),
+                         extents: outerExtents)],
+      @[
+        ct.BranchesTaken(table: iter0, extents: initTable[int, ct.BranchExtent]()),
+        ct.BranchesTaken(table: iter1, extents: initTable[int, ct.BranchExtent]()),
+      ],
+    ]
+    let flow = windowOver(10, 19, visited = [11, 13, 16, 18],
+                          branchesTaken = branches)
+
+    let pass0 = flowStyledLines(flow, finished = true, activeIterations = [(1, 0)])
+    check not isDimmed(pass0, 13)
+    check isDimmed(pass0, 16)
+
+    let pass1 = flowStyledLines(flow, finished = true, activeIterations = [(1, 1)])
+    check isDimmed(pass1, 13)
+    check not isDimmed(pass1, 16)
