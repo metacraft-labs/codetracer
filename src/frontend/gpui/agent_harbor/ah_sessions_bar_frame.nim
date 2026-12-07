@@ -90,16 +90,6 @@ const
   SessionsBarTabWrapPx* = TabMaxPx
     ## A tab's width on an extra row, as the fit is given it: its widest
     ## (12rem, `.ah-tab-strip .session-tab.ah-tab`).
-  SessionsBarChipPx* = 48
-    ## The `+N` chip's width in the bar (`.ah-sb-chip`, 3rem): fixed, so the
-    ## room the fit keeps for it is the room it takes whatever its count.
-  SessionsBarRowInsetPx* = 4
-    ## Each extra row's inset at either end (`.ah-sb-row`, 0.25rem).
-  SessionsBarRowPx* = 28
-    ## One extra row (`.ah-sb-row`, 1.75rem): a 26px tab, a pixel either side.
-  SessionsBarRowsPadPx* = 4
-    ## The rows band's padding above its first row and below its last
-    ## (`.ah-sb-rows`, 0.25rem), when it holds rows.
   SessionsBarDockPx* = 288
     ## The docked session list's width under `panel` (`.ah-sb-dock`, 18rem).
   SessionsBarChipHeightPx = 24
@@ -229,10 +219,6 @@ proc frameFitOf*(vm: SessionTabStripVM; overflow: SessionsBarOverflow;
     rowCap: rowCapOf(terminal = false),
     rowsAllowed: rowsAllowedOf(terminal = false, screenRows = 0),
     activeFloor: vm.tabMinWidth))
-
-proc rowsBandPx*(rows: int): int =
-  ## How tall the rows band is with `rows` rows: nothing for none.
-  if rows <= 0: 0 else: rows * SessionsBarRowPx + 2 * SessionsBarRowsPadPx
 
 proc topBarLayoutOf*(widthPx: int): GTopLayout =
   ## The frame's top bar: the window's own layout with no session tabs of

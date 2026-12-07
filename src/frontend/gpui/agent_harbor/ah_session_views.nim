@@ -28,6 +28,7 @@ from ../../viewmodel/views/agent_harbor_words import
   AgentHarborTabsErrorText, AgentHarborTabsEmptyText, HiddenSummary, HiddenSeverity,
   hiddenSessions, chipTitle, chipPie, countsFloor
 
+from ../../viewmodel/viewmodels/sessions_bar_fit import SessionsBarChipGapPx
 import ./ah_theme
 import ./ah_pie
 
@@ -50,7 +51,8 @@ const
     ## the line's own 2px above its 26px tab), so a tab sits 6px down as on
     ## the web.
   AddButtonPx = 26
-  ChipGapPx* = 12          ## `.ah-tab-overflow-count` margin-right: 0.75rem
+  ChipGapPx* = SessionsBarChipGapPx
+    ## `.ah-tab-overflow-count` margin-right: 0.75rem
   MenuGapPx* = 6           ## DROPDOWN_TRIGGER_GAP: a menu hangs 6px below its bar
   MenuMinPx* = 220         ## `.session-tab-overflow-menu` min-width: 13.75em
   MenuItemPx* = 28         ## `.session-tab-overflow-item` min-height: 1.75rem

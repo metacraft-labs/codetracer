@@ -416,3 +416,96 @@ proc fitSessionsBar*(input: SessionsBarFitInput): SessionsBarFit =
   result.inlineOrder = slotsOf(result)
   placeLine(input, active, result)
   placeRows(input, active, result)
+
+# ---------------------------------------------------------------------------
+# The window hosts' bar geometry, in pixels: one definition for the web's
+# stylesheet (`agent_harbor_sessions_bar.styl`), its IsoNim views and GPUI's
+# frames and caption bar, so a row, the rows band and the chip are the same
+# size in each.
+
+const
+  SessionsBarChipPx* = 48
+    ## The `+N` chip's width in the bar (`.ah-sb-chip`, 3rem): fixed, so the
+    ## room the fit keeps for it is the room it takes whatever its count.
+  SessionsBarChipGapPx* = 12
+    ## The room after the chip (the session strip's `.ah-tab-overflow-count`
+    ## `margin-right: 0.75rem`).
+  SessionsBarRowInsetPx* = 4
+    ## Each extra row's inset at either end (`.ah-sb-row`, 0.25rem).
+  SessionsBarRowPx* = 28
+    ## One extra row (`.ah-sb-row`, 1.75rem): a 26px tab, a pixel either side.
+  SessionsBarRowsPadPx* = 4
+    ## The rows band's padding above its first row and below its last
+    ## (`.ah-sb-rows`, 0.25rem), when it holds rows.
+
+proc rowsBandPx*(rows: int): int =
+  ## How tall the rows band is with `rows` rows: nothing for none.
+  if rows <= 0: 0 else: rows * SessionsBarRowPx + 2 * SessionsBarRowsPadPx
+
+# ---------------------------------------------------------------------------
+# The caption strip: CodeTracer's own session tabs in the top bar (the web's
+# `.session-tab-bar`, GPUI's caption bar, the terminal's top bar). One
+# builder of its fit's inputs, so the three hosts place its tabs the same way
+# (ACI-AREQ9: the same spill rule and settings in every front-end).
+
+type
+  CaptionStripMetrics* = object
+    ## A caption strip's tab sizes, in its host's unit.
+    tabMin*: int
+      ## The narrowest a tab is drawn on the line (the web's `.session-tab`
+      ## `min-width 6em`); below it the strip overflows instead.
+    tabMax*: int
+      ## The widest a tab is drawn: on the line while the strip has room
+      ## (`flex 0 1 10em`, `max-width 10em`), and always on an extra row.
+    gap*: int
+      ## The room after each tab (`.session-tab` `margin-right CONTROL_GAP`).
+
+const
+  CaptionStripPx* = CaptionStripMetrics(tabMin: 96, tabMax: 160, gap: 6)
+    ## The web's and GPUI's, in pixels: 6em, 10em and `CONTROL_GAP` (6px,
+    ## D-32) at the 16px root.
+  CaptionStripCells* = CaptionStripMetrics(tabMin: 12, tabMax: 20, gap: 1)
+    ## The terminal's, in cells: a cell is half an em wide, and one cell of
+    ## the bar between two tabs.
+
+proc captionStripLineTabWidth*(m: CaptionStripMetrics; tabCount,
+                               room: int): int =
+  ## The width each tab is drawn at on the line when `tabCount` of them share
+  ## `room`, as the browser lays out `flex 0 1 tabMax` with `min-width
+  ## tabMin`: `tabMax` while they fit at it, shrinking evenly, never below
+  ## `tabMin`.
+  if tabCount <= 0: return m.tabMax
+  clamp((room - (tabCount - 1) * m.gap) div tabCount, m.tabMin, m.tabMax)
+
+proc captionStripFitInput*(m: CaptionStripMetrics; tabCount, activeIndex,
+                           area, rowWidth: int; addWidth = 0;
+                           groupWidth = 0; chipWidth = 0; margin = 0;
+                           overflow = sboRows; rowCap = 1;
+                           rowsAllowed = true): SessionsBarFitInput =
+  ## The shared fit's input for a caption strip of `tabCount` tabs: every tab
+  ## alike (the active one has no extra width), at the line width
+  ## `captionStripLineTabWidth` gives for the room the fit leaves the tabs,
+  ## and at `tabMax` on a row; a cut active tab is never narrower than
+  ## `tabMin` (rule 6's floor), and below it the line draws no tab (rule 7).
+  let room = area - max(0, margin) -
+             (if groupWidth > 0: groupWidth + m.gap else: 0) -
+             (if addWidth > 0: addWidth + m.gap else: 0)
+  let lineW = captionStripLineTabWidth(m, tabCount, room)
+  result = SessionsBarFitInput(
+    area: area, rowWidth: rowWidth, groupWidth: groupWidth,
+    chipWidth: chipWidth, gap: m.gap, activeIndex: activeIndex,
+    overflow: overflow, rowCap: rowCap, rowsAllowed: rowsAllowed,
+    activeFloor: m.tabMin, addWidth: addWidth, margin: margin)
+  for _ in 0 ..< max(0, tabCount):
+    result.tabMins.add lineW
+    result.tabWraps.add m.tabMax
+
+proc captionStripFitOf*(m: CaptionStripMetrics; tabCount, activeIndex,
+                        area, rowWidth: int; addWidth = 0; groupWidth = 0;
+                        chipWidth = 0; margin = 0; overflow = sboRows;
+                        rowCap = 1; rowsAllowed = true): SessionsBarFit =
+  ## Where a caption strip's tabs go: the shared fit over
+  ## `captionStripFitInput`.
+  fitSessionsBar(captionStripFitInput(m, tabCount, activeIndex, area,
+    rowWidth, addWidth, groupWidth, chipWidth, margin, overflow, rowCap,
+    rowsAllowed))

@@ -77,10 +77,6 @@ const
   SessionsBarRowClass* = "session-tab-bar ah-tab-strip ah-sb-row"
   SessionsBarTabWrapPx* = 192
     ## A tab's width on an extra row: its widest (12rem).
-  SessionsBarChipPx* = 48
-    ## The `+N` chip's width in the bar (3rem, `.ah-sb-chip`).
-  SessionsBarRowInsetPx* = 4
-    ## Each extra row's inset at either end (0.25rem, `.ah-sb-row`).
   SessionsBarInitiativesLineClass* = "session-tab-bar ah-sb-line ah-sb-initiatives"
     ## The bar's line when it holds the initiative tab bar: it takes the
     ## caption bar's free space as the session tabs' bar does, and is not a

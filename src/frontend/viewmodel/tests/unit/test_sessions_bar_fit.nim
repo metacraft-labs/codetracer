@@ -481,3 +481,46 @@ suite "the strip is right-aligned and keeps its margin before the omnibox":
     check fit.inlineOrder == @[tabSlot(0), tabSlot(1), tabSlot(2), tabSlot(3), GroupSlot]
     check fit.inlineX[^1] == 880
     check fit.lineStart == 1000 - 652 - 124
+
+suite "the caption strip's inputs, the same in every host":
+  # CodeTracer's own session tabs (the web's `.session-tab-bar`, GPUI's
+  # caption bar, the terminal's top bar): every tab alike, `flex 0 1 10em`
+  # with `min-width 6em` on the line, 10em on a row, the gap `CONTROL_GAP`.
+  const M = CaptionStripPx
+
+  test "the line's tab width: 10em while they fit, shrinking evenly, never below 6em":
+    check M.captionStripLineTabWidth(3, 1000) == 160
+    check M.captionStripLineTabWidth(3, 3 * 160 + 2 * 6) == 160
+    check M.captionStripLineTabWidth(3, 3 * 120 + 2 * 6) == 120
+    check M.captionStripLineTabWidth(3, 3 * 96 + 2 * 6) == 96
+    check M.captionStripLineTabWidth(3, 100) == 96
+    check M.captionStripLineTabWidth(0, 100) == 160
+
+  test "the inputs: every tab alike, no extra for the active one, the floor the minimum":
+    let input = M.captionStripFitInput(4, 2, area = 600, rowWidth = 900,
+                                       addWidth = 26, margin = 8)
+    # The tabs' room: 600 - 8 - (26 + 6) = 560; 4 tabs and 3 gaps at 135.
+    check input.tabMins == @[135, 135, 135, 135]
+    check input.tabWraps == @[160, 160, 160, 160]
+    check input.gap == 6
+    check input.activeFloor == 96
+
+  test "the tabs stay on the line until 6em each no longer fits":
+    let fits = M.captionStripFitOf(5, 0, area = 5 * 96 + 4 * 6 + 32 + 8,
+                                   rowWidth = 900, addWidth = 26, margin = 8)
+    check fits.mode == sfInline and fits.inline.len == 5
+    let over = M.captionStripFitOf(5, 0, area = 5 * 96 + 4 * 6 + 32 + 7,
+                                   rowWidth = 900, addWidth = 26, margin = 8)
+    check over.mode == sfRows
+    check over.rows == @[@[0, 1, 2, 3, 4]]
+
+  test "under popup the line keeps what fits at 6em, the rest behind the chip":
+    let fit = M.captionStripFitOf(8, 7, area = 500, rowWidth = 900,
+                                  addWidth = 26, chipWidth = 48, margin = 8,
+                                  overflow = sboPopup)
+    check fit.mode != sfRows
+    check fit.chip
+    check 7 notin fit.popup
+    check fit.inline.len + fit.popup.len == 8
+    for k, slot in fit.inlineOrder:
+      if slot.kind == sskTab: check fit.inlineW[k] == 96
