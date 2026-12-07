@@ -41,6 +41,7 @@ import std/[algorithm, json, math, os, strutils, tables, times, nativesockets]
 import ./screen_reading
 import ./domain_models
 import ./vision_producer
+import ./blank_control
 import ./region_locator
 import ./plat42_code_column
 import gui_assert/[image_math, ocr]
@@ -451,6 +452,19 @@ proc main() =
   var frames = newJObject()
   for m in manifest:
     let id = m["id"].getStr
+    # macOS: the blank control is the capture path's refusal record, not a
+    # frame (`blank_control.nim`). An invalid one is refused, not recorded.
+    if id == "blank":
+      let control = blankControl(run)
+      # A run with no control at all is refused too: a record whose blank
+      # entry says `present: false` would read like a control that found
+      # nothing.
+      if control.kind in {bcInvalid, bcMissing}:
+        quit("PLAT-42: refusing to record — " & control.path & ": " &
+             control.detail, 1)
+      if control.kind == bcRefusal:
+        frames[id] = refusalJson(control)
+        continue
     frames[id] = frameJson(run / (id & ".ppm"), scratch)
   let record = %*{
     "_comment": [

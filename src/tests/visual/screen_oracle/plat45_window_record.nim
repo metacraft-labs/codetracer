@@ -26,6 +26,7 @@ import std/[json, math, nativesockets, os, strutils, times]
 
 import ./screen_reading
 import ./vision_producer
+import ./blank_control
 import ./region_locator
 import gui_assert/image_math
 
@@ -319,7 +320,14 @@ proc readFrame(path, scratch: string): JsonNode =
 
 proc main() =
   let root = getCurrentDir()
+  # macOS: the blank control is the capture path's refusal record, not a
+  # frame (`blank_control.nim`). An invalid one is refused like a missing one.
+  let control = blankControl(root / RunDir)
+  if control.kind == bcInvalid:
+    quit("PLAT-45: refusing to record — " & control.path & ": " &
+         control.detail, 1)
   for n in ["blank", "shared"]:
+    if n == "blank" and control.kind == bcRefusal: continue
     if not fileExists(root / RunDir / (n & ".ppm")):
       quit("PLAT-45: refusing to record — frame " & n & " is missing " &
            "(`just plat45-arrangement-window` first)", 1)
@@ -343,7 +351,9 @@ proc main() =
     "host": getHostname(),
     "frames": {
       "shared": readFrame(root / RunDir / "shared.ppm", scratch),
-      "blank": readFrame(root / RunDir / "blank.ppm", scratch)},
+      "blank":
+        if control.kind == bcRefusal: refusalJson(control)
+        else: readFrame(root / RunDir / "blank.ppm", scratch)},
   }
   writeFile(root / Out, record.pretty & "\n")
   echo "wrote ", Out
@@ -351,7 +361,10 @@ proc main() =
     echo "  (", r["x"].getInt, ",", r["y"].getInt, " ", r["w"].getInt, "x",
       r["h"].getInt, ") tabs=", r["tabs"], " active=", r["active"].getStr,
       " strip='", r["strip"].getStr, "' outline=", r["outline"]
-  echo "  blank: located=", record["frames"]["blank"]["located"].getBool,
-    " ", record["frames"]["blank"]["reason"].getStr
+  if control.kind == bcRefusal:
+    echo "  blank: absent-owner refusal (", control.path, ")"
+  else:
+    echo "  blank: located=", record["frames"]["blank"]["located"].getBool,
+      " ", record["frames"]["blank"]["reason"].getStr
 
 main()
