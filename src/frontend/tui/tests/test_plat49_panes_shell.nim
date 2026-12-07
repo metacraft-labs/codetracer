@@ -72,7 +72,7 @@ from ../../styles/agent_harbor_palette import inkContrast
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 242
+const ExpectedAssertions = 243
   ## 214 -> 226 (CTF-M3): a lone Agent Harbor tab cut to a narrow bar, six
   ## checks at each of two widths.
   ## +16: CodeTracer's own agent tab draws its progress pie, counted per
@@ -478,7 +478,11 @@ suite "PLAT-49 part B review: the strip's + opens a recording in a new tab":
     ck g.rowText(0).runeSubStr(add.col, add.width) == " " & NewSessionTabGlyph & " "
     m.hoveredTabAdd = true
     ck m.tooltipText == NewSessionTabTitle
-    ck controlTooltipArea(m, lay, 200).col == add.col
+    # Under the "+", unless that would run it past the row's end: the strip
+    # is right-aligned (CTF-M3 slice 4e), so the tooltip is moved left to fit.
+    let tip = controlTooltipArea(m, lay, 200)
+    ck tip.col == min(add.col, 200 - tip.width)
+    ck tip.col + tip.width <= 200 and add.col < tip.col + tip.width
     # Without a host that can open one, no "+".
     m.canAddTab = false
     ck topBarLayout(m, 200).segmentOf(tpTabAdd).col < 0
@@ -712,7 +716,9 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
     m.hoveredTab = 1
     let lay = topBarLayout(m, 240)
     let a = controlTooltipArea(m, lay, 240)
-    ck a.row == 1 and a.col == lay.segmentOf(tpTab, 1).col
+    # Under the tab, moved left only as far as the row's end needs: the
+    # strip is right-aligned (CTF-M3 slice 4e).
+    ck a.row == 1 and a.col == min(lay.segmentOf(tpTab, 1).col, 240 - a.width)
     var g = newStyledGrid(240, 2)
     paintControlTooltip(g, m, lay, 240)
     ck g.rowText(1).contains("agent — agent working: Fix parser — 2/5 milestones (40%)")
@@ -826,19 +832,22 @@ suite "CTF-M3: an opened Agent Harbor session's tab in a narrow bar":
                           title: title, active: true, label: title,
                           tooltip: "running", closable: true,
                           agentSession: true)])
+    # The tab is on the bar's row, or, where the omnibox leaves the row no
+    # room even for a cut tab, on a row above it (CTF-M3 slice 4e); either
+    # way drawn, with its close control.
     for width in [140, 120]:
       let lay = topBarLayout(m, width)
-      var g = newStyledGrid(width, 1)
+      var g = newStyledGrid(width, lay.barRow + 1)
       paintTopBar(g, m, lay)
       let tab = lay.segmentOf(tpTab, 0)
       ck tab.col >= 0
       ck tab.width >= MinCutTabCells
-      let row = g.rowText(0)
+      let row = g.rowText(tab.row)
       checkpoint("width " & $width & ": tab at " & $tab.col & " x " & $tab.width &
                  ", row: " & row)
       ck row.runeSubStr(tab.col, tab.width).contains("ah claude")
       ck row.runeSubStr(tab.col, tab.width).contains(SessionTabCloseGlyph)
-      ck lay.topBarHitAt(tab.col + tab.width - 2, m.tabs).kind == thTabClose
+      ck lay.topBarHitAt(tab.col + tab.width - 2, m.tabs, tab.row).kind == thTabClose
       # The close control ends the tab: its label does not show after it.
       ck row.runeSubStr(tab.col + tab.width - 1, 1) == " "
 

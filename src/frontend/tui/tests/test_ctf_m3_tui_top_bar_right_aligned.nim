@@ -126,3 +126,24 @@ suite "CTF-M3 4e terminal: past the margin the tabs go to rows above the bar":
     for s in lay.tabSegs:
       if s.index == 1: shown = true
     check shown
+
+suite "CTF-M3 4e terminal: the Agent Harbor item keeps the bar's line":
+  test "whole where its label fits, short where only that fits, never cut":
+    # The item is taken before the tabs, so tabs never squeeze it: it is
+    # drawn whole while the line holds its label, then short, then not at
+    # all, and both forms are drawn somewhere in the sweep.
+    var m = model(4)
+    m.agentHarborItem = "[2 Agent Harbor sessions]"
+    m.agentHarborItemShort = "[2 AH]"
+    var full, short = false
+    for w in countup(40, 200, 2):
+      checkpoint $w
+      let lay = topBarLayout(m, w)
+      let item = lay.segmentOf(tpAgentHarbor)
+      if item.width > 0:
+        check item.row == lay.barRow
+        check lay.agentHarborText in [m.agentHarborItem, m.agentHarborItemShort]
+        check item.width == lay.agentHarborText.len
+        if lay.agentHarborText == m.agentHarborItem: full = true
+        else: short = true
+    check full and short

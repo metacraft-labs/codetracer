@@ -52,7 +52,16 @@ proc newRuntime(cols, rows: int): TuiRuntime =
   result.selectBase(bkVim, ksFlag)
   result.refreshMenuForKeymap()
 
-proc row0(rt: TuiRuntime): string = rt.shellScreenOf().rows[0]
+proc barRow(rt: TuiRuntime): int =
+  ## The top bar's row: 0, or below the rows its tabs spilled onto when the
+  ## line is too narrow for them (CTF-M3 slice 4e).
+  rt.shellScreenOf().topBarLayout.barRow
+
+proc row0(rt: TuiRuntime): string =
+  ## The top bar's text, with the rows of tabs above it: every row down to
+  ## the bar's own.
+  let screen = rt.shellScreenOf()
+  screen.rows[0 .. screen.topBarLayout.barRow].join("\n")
 
 proc tickUntil(rt: TuiRuntime; source: AgentHarborSource;
                done: proc(): bool; seconds = 30): bool =
@@ -109,7 +118,7 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
       let listed = rt.tickUntil(source, proc(): bool = source.listedCount == 2)
       let rowBefore = rt.row0()
       let col = rt.itemCol()
-      rt.click(0, col)
+      rt.click(rt.barRow, col)
       let menuOpen = rt.app.contextMenu.open
       let menuKind = rt.app.contextMenu.menu.kind
       let menuLabels = rt.app.contextMenu.menu.entries.mapIt(it.label)
@@ -173,7 +182,7 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
       rt.wireAgentHarbor(source)
       let listed = rt.tickUntil(source, proc(): bool = source.listedCount == 1)
       let col = rt.itemCol()
-      rt.click(0, col + 1)
+      rt.click(rt.barRow, col + 1)
       let menuOpen = rt.app.contextMenu.open
       let menuKind = rt.app.contextMenu.menu.kind
       if rt.app.contextMenu.selected < 0: discard rt.handleToken(Down, 0)
@@ -190,16 +199,16 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
       let editorFirst = tabSegs.len == 2 and "Editor" in rowOpened and
         rowOpened.find("Editor") < rowOpened.find("edit probe")
       # Back to the editor: the agent tab stays, its view goes.
-      rt.click(0, tabSegs[0].col + 1)
+      rt.click(rt.barRow, tabSegs[0].col + 1)
       let backToEditor = not rt.app.welcomeTabs.welcomeShown and
         rt.app.welcomeTabs.tabs.len == 1 and
         not rt.shellScreenOf().visibleRows().join("\n").contains("Started in") and
         not rt.app.agentSessionViewOf().shown
       # And to the agent tab again.
-      rt.click(0, tabSegs[1].col + 1)
+      rt.click(rt.barRow, tabSegs[1].col + 1)
       let agentAgain = rt.app.agentSessionViewOf().shown
       let closeCol = tabSegs[1].col + tabSegs[1].width - 2
-      rt.click(0, closeCol)
+      rt.click(rt.barRow, closeCol)
       discard rt.tickAgentHarbor(source)
       let rowClosed = rt.row0()
       check listed
@@ -218,7 +227,7 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
       check "edit probe" notin rowClosed
       check "[1 Agent Harbor session]" in rowClosed
 
-  test "a narrow top bar keeps the item, in its short form":
+  test "a narrow top bar keeps the item":
     needsServer:
       let server = startServer(binary, apiKey)
       defer: server.stop()
@@ -231,7 +240,10 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
       let app = newTuiApp()
       app.modes = initModeRegister(pmEdit)
       app.editSession = newEditSession(bkCua)
-      # 92 cells: the strip's tabs fit, the item's full label does not. The
+      # 92 cells: at 100 cells or less the opened session's tab is drawn on
+      # a row above the bar, which moves down by it (CTF-M3 slice 4e), so the
+      # row read and pressed is the bar's (`barRow`). Before that move the
+      # item's full label did not fit here and it was drawn short. The
       # row has lost its session header (agents, "the TUI follows the
       # desktop") and Edit mode has its own, shorter toolbar, so the full
       # label fits down to 99 cells (measured 2026-12-01 at 124: a 25-cell
@@ -244,16 +256,20 @@ suite "CTF-M3: Agent Harbor sessions in the terminal's tab strip":
       defer: source.close()
       rt.wireAgentHarbor(source)
       discard rt.tickUntil(source, proc(): bool = source.listedCount == 3)
-      rt.click(0, rt.itemCol() + 1)
+      rt.click(rt.barRow, rt.itemCol() + 1)
       discard rt.handleToken(Down, 0)
       discard rt.handleToken(Enter, 0)
       discard rt.tickAgentHarbor(source)
       let row = rt.row0()
       let col = rt.itemCol()
-      rt.click(0, col + 1)
+      rt.click(rt.barRow, col + 1)
       let menuOpen = rt.app.contextMenu.open
       check "narrow probe" in row
-      check "[2 AH]" in row
+      # The item stays on the bar. With the session's tab moved to its row,
+      # the line has room again for the item's whole label at 92 cells; in
+      # either form it is there.
+      checkpoint "rows: " & row
+      check "[2 AH]" in row or "[2 Agent Harbor sessions]" in row
       check col >= 0
       check menuOpen
 
@@ -287,7 +303,7 @@ suite "CTF-M3 slice 3d: the terminal's session list":
       rt.wireAgentHarbor(source)
       rt.app.agentHarborItem = source.itemLabel
       rt.app.agentHarborItemShort = source.itemShortLabel
-      rt.click(0, rt.itemCol())
+      rt.click(rt.barRow, rt.itemCol())
       let open = rt.app.contextMenu.open
       let labels = rt.app.contextMenu.menu.entries.mapIt(it.label)
       let frame = rt.shellScreenOf().visibleRows()

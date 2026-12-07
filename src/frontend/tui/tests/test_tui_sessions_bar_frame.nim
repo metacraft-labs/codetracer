@@ -365,8 +365,10 @@ suite "the sessions bar's terminal frame":
           if t.attr("active") == "true":
             check t.width == fit.activeWidth
             check (t.attr("sb-opens-menu") == "true") == fit.popupFromActive
+        # The line draws the chip when the fit keeps it there; below the
+        # floor the tabs, and their chip, are on a row (rule 7).
         let chip = line.chipOf
-        check (chip != nil) == fit.chip
+        check (chip != nil) == (fit.chip and fit.chipRow < 0)
         if chip != nil: check chip.col + chip.width <= line.col + line.width
       m.dispose()
     checkpoint "regimes drawn: " & $seen

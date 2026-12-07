@@ -80,9 +80,13 @@ suite "CTF-M7 4b: the inbox group in the top bar":
     let m = model(group(), tabs = 6)
     let lay = topBarLayout(m, 110)
     check lay.segmentOf(tpInboxBell).width == 2
+    # On the bar's row every tab ends before the bell; the tabs that do not
+    # fit there are on rows above it (CTF-M3 slice 4e), not under the group.
     var lastTabEnd = 0
     for s in lay.segments:
-      if s.part in {tpTab, tpTabMore}: lastTabEnd = max(lastTabEnd, s.col + s.width)
+      if s.part in {tpTab, tpTabMore}:
+        if s.row == lay.barRow: lastTabEnd = max(lastTabEnd, s.col + s.width)
+        else: check s.row < lay.barRow
     check lastTabEnd < lay.segmentOf(tpInboxBell).col
 
   test "the auto mark is every front-end's word for it":
