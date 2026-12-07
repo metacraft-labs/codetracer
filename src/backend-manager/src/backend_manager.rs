@@ -431,7 +431,9 @@ impl BackendManager {
     // -----------------------------------------------------------------------
 
     #[cfg(unix)]
-    pub async fn new() -> Result<Arc<Mutex<Self>>, Box<dyn Error>> {
+    pub async fn new(
+        frontend_gone: mpsc::UnboundedSender<()>,
+    ) -> Result<Arc<Mutex<Self>>, Box<dyn Error>> {
         let res = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
@@ -538,6 +540,15 @@ impl BackendManager {
 
             loop {
                 match socket_read.read(&mut buff).await {
+                    // The frontend closed its end (it exited, or was killed):
+                    // a read now returns end-of-file at once, every time, so
+                    // looping on it spins a core forever. There is no one
+                    // left to serve; say so and stop.
+                    Ok(0) => {
+                        info!("The frontend disconnected; shutting down.");
+                        let _ = frontend_gone.send(());
+                        break;
+                    }
                     Ok(cnt) => {
                         parser.add_bytes(&buff[..cnt]);
 
@@ -562,7 +573,9 @@ impl BackendManager {
                         }
                     }
                     Err(err) => {
-                        error!("Can't read from frontend socket! Error: {err}");
+                        error!("Can't read from frontend socket! Error: {err}; shutting down.");
+                        let _ = frontend_gone.send(());
+                        break;
                     }
                 }
             }
@@ -577,7 +590,9 @@ impl BackendManager {
     /// port number to a file so the frontend can connect, then waits for a
     /// single connection.
     #[cfg(windows)]
-    pub async fn new() -> Result<Arc<Mutex<Self>>, Box<dyn Error>> {
+    pub async fn new(
+        frontend_gone: mpsc::UnboundedSender<()>,
+    ) -> Result<Arc<Mutex<Self>>, Box<dyn Error>> {
         let res = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
@@ -693,6 +708,15 @@ impl BackendManager {
 
             loop {
                 match socket_read.read(&mut buff).await {
+                    // The frontend closed its end (it exited, or was killed):
+                    // a read now returns end-of-file at once, every time, so
+                    // looping on it spins a core forever. There is no one
+                    // left to serve; say so and stop.
+                    Ok(0) => {
+                        info!("The frontend disconnected; shutting down.");
+                        let _ = frontend_gone.send(());
+                        break;
+                    }
                     Ok(cnt) => {
                         parser.add_bytes(&buff[..cnt]);
 
@@ -717,7 +741,9 @@ impl BackendManager {
                         }
                     }
                     Err(err) => {
-                        error!("Can't read from frontend socket! Error: {err}");
+                        error!("Can't read from frontend socket! Error: {err}; shutting down.");
+                        let _ = frontend_gone.send(());
+                        break;
                     }
                 }
             }
