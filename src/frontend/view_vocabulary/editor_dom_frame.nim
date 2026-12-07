@@ -395,19 +395,51 @@ type
     ## The desktop's line index as a source of indents for `editor/folding`'s
     ## rule, measured lazily: a frame asks about the visible lines of what may
     ## be a large document.
-    ix: LineIndex
-    text: string
+    ##
+    ## It REFERS to the index and the text; it never holds a copy. Building
+    ## one per question is what a frame does (a fold chevron per visible line,
+    ## the hidden ranges per layout), and a copy made each time cost a
+    ## keystroke at 200,000 lines ~2.5 s on the desktop (codetracer-pm
+    ## issues/2026-12-07-a-keystroke-in-a-200000-line-file-costs-2-5-s-in-the-desktop-editor.md).
+    ## On C the fields are pointers to the caller's arguments, which outlive
+    ## every use (a value is only ever passed down, never stored). On
+    ## JavaScript a `ptr string` does not survive the backend, and a string
+    ## and a seq are arrays the engine already shares by reference, so the
+    ## value is built as a plain object literal that the backend does not
+    ## copy into (see `indentsOf`).
+    when defined(js):
+      ix: LineIndex
+      text: string
+    else:
+      ix: ptr LineIndex
+      text: ptr string
     policy: ColumnPolicy
 
-func lineCount(s: IndexedIndents): int = s.ix.lineCount
+template indexOf(s: IndexedIndents): untyped =
+  when defined(js): s.ix else: s.ix[]
+
+template textOf(s: IndexedIndents): untyped =
+  when defined(js): s.text else: s.text[]
+
+func lineCount(s: IndexedIndents): int = s.indexOf.lineCount
 
 proc indentOf(s: IndexedIndents; line: int): int =
-  if line < 0 or line >= s.ix.lineCount: -1
-  else: indentColumns(s.ix.lineText(s.text, line), s.policy)
+  if line < 0 or line >= s.indexOf.lineCount: -1
+  else: indentColumns(s.indexOf.lineText(s.textOf, line), s.policy)
 
-func indentsOf(ix: LineIndex; text: string;
-               policy: ColumnPolicy): IndexedIndents =
-  IndexedIndents(ix: ix, text: text, policy: policy)
+when defined(js):
+  # An object literal over the caller's arrays: the backend copies a string
+  # or a seq stored into an object it constructs, and that copy is the one
+  # this exists to avoid.
+  proc indentsOf(ix: LineIndex; text: string;
+                 policy: ColumnPolicy): IndexedIndents {.
+    importjs: "({ix: #, text: #, policy: #})".}
+else:
+  # A template, so the pointers are to the CALLER's arguments: a routine's
+  # own parameters may be copies on its stack, gone when it returns.
+  template indentsOf(ix: LineIndex; text: string;
+                     policy: ColumnPolicy): IndexedIndents =
+    IndexedIndents(ix: unsafeAddr ix, text: unsafeAddr text, policy: policy)
 
 proc foldEnd*(ix: LineIndex; text: string; head0: int;
               policy = DefaultColumnPolicy): int =
@@ -423,6 +455,7 @@ proc isFoldable*(ix: LineIndex; text: string; line0: int;
 proc hiddenRanges*(ix: LineIndex; text: string; folded: openArray[int];
                    policy = DefaultColumnPolicy): seq[tuple[first, last: int]] =
   ## The 0-based line ranges hidden by `folded` heads, merged and sorted.
+  if folded.len == 0: return @[]
   hiddenRanges(indentsOf(ix, text, policy), folded)
 
 func isHidden*(hidden: openArray[tuple[first, last: int]]; line0: int): bool =
