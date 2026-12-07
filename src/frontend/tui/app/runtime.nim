@@ -647,6 +647,9 @@ type
       ## `modifier-drag` (§5.5, D5): `Ctrl+Alt` + drag in a pane's body.
     tabStripWheel*: bool
       ## `tab-strip-wheel` (§5.5, D10): the wheel over a tab strip.
+    modifierResizing*: bool
+      ## A `Ctrl+Alt` right-drag is holding the divider nearest the pointer:
+      ## its motion and release are the divider's (`modifier-drag`).
     zoomedTabPress*: Option[PaneId]
       ## The tab of a zoomed strip a left press is holding: a drag from it
       ## leaves the zoom and becomes the tab drag (Layout-Gestures §6.4
@@ -6827,6 +6830,45 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
     let idx = geometry.regionIndexAt(event.row, event.col)
     if idx >= 0:
       discard binding.beginDrag(geometry.projection.regions[idx].pane)
+      outcome.repaint = true
+      return
+  # …and `Ctrl+Alt` + a right-drag holds the divider nearest the pointer
+  # (i3's nearest border): the quadrant names the side — the vertical
+  # divider on the pointer's half first, else the horizontal one.
+  if rt.modifierResizing:
+    var ev = event
+    ev.button = mbLeft
+    ev.ctrl = false
+    ev.alt = false
+    discard binding.onMouse(rt.layoutGeometry(), ev)
+    if event.kind == mekRelease:
+      rt.modifierResizing = false
+      rt.afterLayoutCommit()
+      rt.rebuildFocus()
+    outcome.repaint = true
+    return
+  if rt.modifierDrag and event.kind == mekPress and event.button == mbRight and
+     event.ctrl and event.alt and not event.shift and
+     binding.interaction.kind == ikNone and not rt.shownZoom.active:
+    let idx = geometry.regionIndexAt(event.row, event.col)
+    if idx >= 0:
+      let a = geometry.projection.regions[idx].area
+      let right = event.col >= a.col + a.width div 2
+      let below = event.row >= a.row + a.height div 2
+      for (dr, dc) in [(event.row, (if right: a.col + a.width - 1 else: a.col - 1)),
+                       ((if below: a.row + a.height - 1 else: a.row - 1), event.col)]:
+        if dr >= 0 and dc >= 0 and
+           binding.dividerAxisAt(geometry, dr, dc) != daNone:
+          var press = event
+          press.button = mbLeft
+          press.ctrl = false
+          press.alt = false
+          press.pixel = false
+          press.row = dr
+          press.col = dc
+          discard binding.onMouse(rt.layoutGeometry(), press)
+          rt.modifierResizing = true
+          break
       outcome.repaint = true
       return
   # Layout-Gestures §5.3: a click ends the arrange mode (and keeps a resize

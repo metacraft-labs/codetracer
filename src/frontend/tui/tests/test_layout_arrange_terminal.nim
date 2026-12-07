@@ -22,7 +22,7 @@ import headless_app/codetracer_panes
 import keymap/operation_catalogue
 import keymap/layer_stack
 
-const ExpectedAssertions = 29
+const ExpectedAssertions = 33
 
 var countedAssertions = 0
 
@@ -182,6 +182,28 @@ suite "Layout-Gestures §5.3: the arrange mode in the terminal":
     ck firstStack(b.layout.tree).activeIndex != before
     discard rt.applyLayoutSetting(lsResizeStep, "20", remember = false)
     ck rt.resizeStepPercent == 20
+
+  test "modifier-drag's right-drag resizes the divider nearest the pointer":
+    let rt = newRuntime()
+    let b = rt.app.layoutBinding
+    var at = (-1, -1)
+    for region in rt.paintedGeometry().projection.regions:
+      if region.pane == paneEditor:
+        # The right half of the body, so the divider on the right is held.
+        at = (region.area.row + 3, region.area.col + region.area.width - 4)
+    ck at[0] >= 0
+    let start = key(b.layout)
+    proc rightDrag(rt: TuiRuntime) =
+      discard rt.handleToken(sgr(26, at[0], at[1]), 0)
+      discard rt.handleToken(sgr(58, at[0], at[1] + 6), 0)
+      discard rt.handleToken(sgr(26, at[0], at[1] + 6, release = true), 0)
+    rt.rightDrag()
+    discard rt.handleToken(Esc, 0)
+    ck key(b.layout) == start
+    discard rt.applyLayoutSetting(lsModifierDrag, "on", remember = false)
+    rt.rightDrag()
+    ck key(b.layout) != start
+    ck not rt.modifierResizing
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: ", countedAssertions
