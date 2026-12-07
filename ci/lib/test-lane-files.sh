@@ -1276,6 +1276,10 @@ test_lane_files() {
 		# keeping its nodes across a redraw that changes nothing, so a press
 		# on "+" whose release comes after a redraw still clicks it.
 		echo src/frontend/tests/session_tab_strip_redraw_test.nim
+		# `calm_subtab_layout_test.nim` holds a same-workspace recording
+		# sub-tab to opening with its recording's layout, the debugger's
+		# panels and no Constraints pane, not the workspace's arrangement.
+		echo src/frontend/tests/calm_subtab_layout_test.nim
 		# `debug_toolbar_follows_active_tab_test.nim` holds the window's one
 		# debugger toolbar to driving the tab on screen: its step, Run to
 		# Entry and history jump reach the active tab's views mediator, not

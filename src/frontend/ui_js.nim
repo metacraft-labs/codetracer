@@ -2448,20 +2448,18 @@ proc onInit*(
       bypass=bool,
       helpers=Helpers)) =
   if data.backgroundPreparingSession:
-    # Background same-workspace sub-tab init: keep the workspace's cloned
-    # layout geometry if already saved, build this session's components, and
-    # leave global window chrome/theme/shortcuts completely undisturbed.
+    # Background same-workspace sub-tab init: build this session's components
+    # with its recording's layout (`session_switch.backgroundSubTabLayout`)
+    # and leave global window chrome/theme/shortcuts completely undisturbed.
     data.startOptions = response.startOptions
     data.startOptions.welcomeScreen = false
     data.startOptions.loading = false
     data.homedir = response.home
     data.config = response.config
-    if not data.activeSession.savedLayoutConfig.isNil:
-      data.ui.resolvedConfig = data.activeSession.savedLayoutConfig
-    else:
-      data.ui.editorAreaPercent =
-        max(0, unclaimedTopLevelPercent(response.layout))
-      data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
+    data.ui.editorAreaPercent =
+      max(0, unclaimedTopLevelPercent(response.layout))
+    data.ui.resolvedConfig = data.activeSession.backgroundSubTabLayout(
+      cast[GoldenLayoutResolvedConfig](response.layout))
     data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
     data.services.flow.enabledFlow = response.config.flow.enabled
     renderer.helpers = response.helpers

@@ -411,6 +411,26 @@ proc createBackgroundSubTabSession*(data: Data; parent: ReplaySession;
     " under workspace " & $result.parentSessionId & " (" & $label & ")"
   refreshSessionTabBar()
 
+proc backgroundSubTabLayout*(session: ReplaySession;
+                              recordingLayout: GoldenLayoutResolvedConfig):
+    GoldenLayoutResolvedConfig =
+  ## The layout a same-workspace recording sub-tab opens with: its RECORDING'S,
+  ## the one the init answer carries (`recordingLayout`), as for a recording
+  ## opened in a tab of its own. It becomes the sub-tab's own, so the sub-tab's
+  ## first activation (`switchSession`) builds that and not something else.
+  ##
+  ## Not the workspace's arrangement, which `createBackgroundSubTabSession`
+  ## cloned into `savedLayoutConfig`. A recording is a replay session, and a
+  ## session's layout is its mode's (Mode-Transitions.md §4). The sub-tab must
+  ## reveal its debugger panels when it becomes ready
+  ## (Multi-Window-Tab-Management.md, "Smart calm in-place loading", rule 4).
+  ## The workspace's edit arrangement has none of them, and it kept the Edit
+  ## default's Constraints pane, which the Debug default does not place
+  ## (Noir-Studio.md §9.2.1). The workspace is undisturbed either way: the
+  ## sub-tab's layout is built in its own off-stage container.
+  session.savedLayoutConfig = recordingLayout
+  recordingLayout
+
 proc createNewSession*(data: Data) =
   ## Create a new, empty ReplaySession and switch to it.
   ##
