@@ -4,7 +4,7 @@ import std / [
 ]
 import results
 import json_serialization
-import paths, types, lang
+import paths, types, lang, ct_home
 import recording_id
 include common_trace_index
 
@@ -2141,3 +2141,101 @@ proc removeRecentFolder*(path: string, test: bool) =
     echo "error: removeRecentFolder: ", getCurrentExceptionMsg()
 
   db.close()
+
+# ---------------------------------------------------------------------------
+# Deleting a recording
+# ---------------------------------------------------------------------------
+#
+# A deletion first marks the recording's folder, then commits the removal of
+# its index rows, and only then removes the folder. Whatever point a deletion
+# is interrupted at, the index never names a recording whose folder is gone:
+#
+# * before the commit, the row and the folder are both still there, and the
+#   deletion can simply be asked for again;
+# * after the commit, the folder is an orphan that carries the marker, and
+#   ``sweepDeletedRecordingFolders`` removes it.
+#
+# The marker is what tells such an orphan from a recording that is still being
+# written, whose folder exists before its row does: the sweep removes only
+# folders that carry it.
+
+const RECORDING_DELETING_MARKER* = ".ct-deleting"
+  ## The file a deletion writes into a recording's folder before it commits
+  ## the removal of the recording's index rows.
+
+proc ownedRecordingFolder*(recordingId: string): string =
+  ## The folder ``ct record`` creates for ``recordingId``. Deletion removes
+  ## this folder and no other: an imported recording's ``outputFolder`` can be
+  ## a directory the user chose, and is left alone.
+  recordingFolder(ctDataDir(), recordingId)
+
+proc markRecordingDeleting*(recordingId: string): bool =
+  ## Writes the deletion marker into the recording's folder. False when the
+  ## folder does not exist (nothing to mark).
+  let folder = ownedRecordingFolder(recordingId)
+  if not dirExists(folder):
+    return false
+  writeFile(folder / RECORDING_DELETING_MARKER, recordingId & "\n")
+  true
+
+proc unindexRecording*(recordingId: string, test: bool): bool =
+  ## Removes the recording's index rows in one committed transaction. False
+  ## when the index has no such recording.
+  let db = ensureDB(test)
+  defer: db.close()
+  db.exec(sql"BEGIN IMMEDIATE")
+  try:
+    let found = db.getValue(
+      sql"SELECT count(*) FROM recordings WHERE recording_id = ?",
+      recordingId).parseInt > 0
+    db.exec(sql"DELETE FROM record_pid_recording_map WHERE recording_id = ?", recordingId)
+    db.exec(sql"DELETE FROM recordings WHERE recording_id = ?", recordingId)
+    db.exec(sql"COMMIT")
+    found
+  except CatchableError:
+    db.exec(sql"ROLLBACK")
+    raise
+
+proc deleteRecording*(recordingId: string, test: bool): bool =
+  ## Deletes a recording: marks its folder, commits the removal of its index
+  ## rows, then removes the folder. False when the index has no such
+  ## recording; then nothing is removed, and the marker is taken back unless
+  ## an earlier interrupted deletion had already left it.
+  if not isCanonicalUuidV7(recordingId):
+    raise newException(ValueError,
+      "deleteRecording: not a recording id: " & recordingId)
+  let marker = ownedRecordingFolder(recordingId) / RECORDING_DELETING_MARKER
+  let alreadyMarked = fileExists(marker)
+  let marked = markRecordingDeleting(recordingId)
+  if not unindexRecording(recordingId, test):
+    if marked and not alreadyMarked:
+      removeFile(marker)
+    return false
+  removeDir(ownedRecordingFolder(recordingId))
+  true
+
+proc sweepDeletedRecordingFolders*(test: bool): int =
+  ## Removes the folders that interrupted deletions left: a recording folder
+  ## that carries the deletion marker and has no index row. Returns how many
+  ## it removed. A folder without the marker is never touched, whether or not
+  ## it has a row.
+  let root = ctDataDir()
+  if not dirExists(root):
+    return 0
+  var candidates: seq[string]
+  for kind, path in walkDir(root):
+    let name = path.extractFilename
+    if kind == pcDir and isCanonicalUuidV7(name) and
+        fileExists(path / RECORDING_DELETING_MARKER):
+      candidates.add name
+  if candidates.len == 0:
+    return 0
+  let db = ensureDB(test)
+  defer: db.close()
+  for name in candidates:
+    let indexed = db.getValue(
+      sql"SELECT count(*) FROM recordings WHERE recording_id = ?",
+      name).parseInt > 0
+    if not indexed:
+      removeDir(root / name)
+      inc result

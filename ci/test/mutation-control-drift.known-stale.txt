@@ -1496,3 +1496,5 @@ src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/ke
 # 2026-12-08: feat(ui): the Vim base's :wincmd on the desktop. Re-grades owed.
 src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui/command.nim	cf180723747f8d4842fc53d0ffc6c787388bcd2ca1c7e740206ae12e71a76e41	43146219f0b925499e5dc459ce4053ccbcd9eeaf5072479ec076d9dd9a611996
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/ui/command.nim	cf180723747f8d4842fc53d0ffc6c787388bcd2ca1c7e740206ae12e71a76e41	43146219f0b925499e5dc459ce4053ccbcd9eeaf5072479ec076d9dd9a611996
+
+src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/common/trace_index.nim	04fc28893b2112d976443511ea8f25a632c3e83529c6d81f0bdf5588201f5fbc	dd6093c7784c3e8188942bb9f521da9d0aefa50b103a60571df1afc89579c951
