@@ -133,8 +133,9 @@ suite "CTF-M3 GPUI: Agent Harbor session tabs in the caption bar (D88, D91)":
   test "a session's long title does not push the item off the bar":
     # Measured in the window on 2026-11-27 (1440 px, a recording and one
     # opened session): a tab as wide as its prompt left no room for the
-    # item, so the sessions still waiting could not be reached. An Agent
-    # Harbor tab is at most `AgentHarborTabMaxPx`, its title elided.
+    # item, so the sessions still waiting could not be reached. Every tab of
+    # the strip is at most 10em (`CaptionStripPx.tabMax`, the web's
+    # `.session-tab` `max-width`), its title elided.
     let long = "Migrate the CI runners to the ephemeral fleet and retire " &
                "the long-lived builders"
     let tabs = @[SessionTabView(title: "calc-2f0db4f45192", closable: true),
@@ -143,13 +144,13 @@ suite "CTF-M3 GPUI: Agent Harbor session tabs in the caption bar (D88, D91)":
     let lay = gpuiTopBarLayout(menu(), newOmnibarVM(), tabs, 1440,
                                canAddTab = true, agentHarbor = item(Full, Short))
     check lay.segOf(gtTab, 1).rect.w > 0
-    check lay.segOf(gtTab, 1).rect.w <= AgentHarborTabMaxPx
+    check lay.segOf(gtTab, 1).rect.w <= CaptionStripPx.tabMax
     check lay.agentHarborText.len > 0
     check lay.segOf(gtAgentHarbor).rect.w > 0
     check lay.noOverlap
-    # A recording's tab keeps its whole title, as before.
-    check lay.segOf(gtTab, 0).rect.w >=
-      textPx(sessionTabText(tabs[0]))
+    # A recording's tab is drawn as wide as the session's: the strip's tabs
+    # are alike, as the web's are.
+    check lay.segOf(gtTab, 0).rect.w == lay.segOf(gtTab, 1).rect.w
 
   test "in Edit mode the editor's tab comes first, without a close control":
     let tabs = agentStrip("main.nim")

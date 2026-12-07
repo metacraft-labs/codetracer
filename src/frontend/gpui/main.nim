@@ -110,6 +110,9 @@ import ./window_top_bar
 import ./abs_box
 import ./agent_harbor/ah_inbox_group
 from ./agent_harbor/ah_pie import drawPie   # a session tab's progress pie
+from ./agent_harbor/ah_session_views import drawOverflowChip, hangMenuLeft,
+  MenuGapPx
+from ../viewmodel/views/agent_harbor_words import hiddenSummary
 from ../styles/agent_harbor_palette import ahPalette, PieTabPx
 import ./hover_label                     # the hover label: a control's tooltip, a menu item's reason
 import ./window_chrome                   # PLAT-69: the top bar as the title bar
@@ -1851,6 +1854,7 @@ const
 
 proc drawTopBar(r: GpuiRenderer)
 proc currentTopBandPx(): int
+proc containerHeightPx(): int
   ## CTF-M3 4e: what the top bar takes above the arrangement now, its rows
   ## band included (`window_top_bar.topBandPxOf`).
 proc toolAvailable(tool: GToolButton): bool
@@ -3468,6 +3472,7 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
   ## PLAT-50: a right-click menu's chosen entry (the keys choose too).
 
 proc openContextMenuAt(r: GpuiRenderer; menu: ContextMenuModel; x, y: int)
+proc toggleOverflowMenu(r: GpuiRenderer)
   ## PLAT-50: forward-declared for the dock labels' right-click menu.
 
 
@@ -6310,8 +6315,7 @@ proc drawTopBar(r: GpuiRenderer) =
     if not gTopSpacer.isNil:
       r.setStyle(gTopSpacer, "height", $currentTopBandPx() & "px")
     if not gContainer.isNil:
-      r.setStyle(gContainer, "height",
-                 $max(1, pendingViewportHeight - currentTopBandPx() - FooterPx) & "px")
+      r.setStyle(gContainer, "height", $containerHeightPx() & "px")
     if not gTopBandReflow:
       gTopBandReflow = true
       let laidOut = drawArrangement(r)
@@ -6519,9 +6523,9 @@ proc drawTopBar(r: GpuiRenderer) =
         r.setStyle(gap, "flex-shrink", "0")
         r.appendChild(b, gap)
       if t.agentSession:
-        # CTF-M3: an Agent Harbor session's tab is at most
-        # `AgentHarborTabMaxPx` wide; its title is elided, clear of the
-        # close control.
+        # CTF-M3: an Agent Harbor session's tab is as wide as the strip
+        # draws every tab (at most 10em, `CaptionStripPx.tabMax`); its title
+        # is elided, clear of the close control.
         r.setStyle(b, "padding-right", $SessionTabClosePx & "px")
         let label = r.createElement("span")
         r.setStyle(label, "white-space", "nowrap")
@@ -6579,15 +6583,26 @@ proc drawTopBar(r: GpuiRenderer) =
       r.appendChild(item, r.createTextNode(gTopLayout.agentHarborText))
       gTopEls.add item
     of gtTabMore:
-      # CTF-M3 4e: the `+N` chip ending the last row of tabs past the rows'
-      # cap: how many tabs it holds, in the inactive tabs' ink.
-      let chip = absBox(r, sg.rect, chromeOf(crTabActiveBackground))
-      r.setAttribute(chip, "data-ct-session-tab-more", $sg.index)
-      r.setStyle(chip, "justify", "center")
-      r.setStyle(chip, "rounded", $(sg.rect.h div 2) & "px")
-      r.setStyle(chip, "color", chromeOf(crTabInactiveForeground))
-      r.appendChild(chip, r.createTextNode("+" & $sg.index))
-      gTopEls.add chip
+      # CTF-M3 4e: the `+N` chip, the shared one every strip draws (D-33):
+      # "⌄ +N", or the pie of the most severe tab it hides, its tooltip
+      # saying so; at the sessions bar's fixed width. A press on it reaches
+      # `handleTopPress`, which opens the `+N` menu.
+      let holder = absBox(r, sg.rect)
+      r.setAttribute(holder, "data-ct-session-tab-more", $sg.index)
+      r.setStyle(holder, "items", "center")
+      var failed = 0
+      for i in gTopLayout.hiddenTabs:
+        if i < tabs.len and tabs[i].agent.present and
+           tabs[i].agent.lifecycle == aslError: inc failed
+      let chip = drawOverflowChip(r, ahPalette(SessionTabPieMode),
+        hiddenSummary(waiting = 0, failed = failed, hidden = sg.index),
+        onClick = nil,
+        open = gCtxMenu.open and gCtxMenu.menu.kind == cmkSessionTabsOverflow)
+      r.setStyle(chip, "min-width", $sg.rect.w & "px")
+      r.setStyle(chip, "padding-left", "0px")
+      r.setStyle(chip, "padding-right", "0px")
+      r.appendChild(holder, chip)
+      gTopEls.add holder
     of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
       # CTF-M7 4b: the inbox group (CTF-P1d step 8 D32), drawn by its
       # component part by part; a story frame draws it the same way.
@@ -9086,6 +9101,11 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
       press(ekInput, "palette.open-commands")
       return true
   of gtTab:
+    # CTF-M3 4e: where the chip gave way to the active tab (the fit's rule
+    # 6), the active tab is where the `+N` menu opens from.
+    if gTopLayout.menuFromActive and hit.index == gTopLayout.activeTab:
+      toggleOverflowMenu(r)
+      return true
     press(ekTab, "session-tabs.activate", hit.index)
   of gtTabClose:
     press(ekButton, "session-tabs.close-tab", hit.index)
@@ -9108,10 +9128,9 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
   of gtInboxAuto:
     return true
   of gtTabMore:
-    # CTF-M3 4e: the chip shows the first tab it holds; the active tab is
-    # always drawn, so that tab comes out from behind it.
-    if gTopLayout.hiddenTabs.len > 0:
-      press(ekTab, "session-tabs.activate", gTopLayout.hiddenTabs[0])
+    # CTF-M3 4e: the chip opens the `+N` menu, or closes it.
+    toggleOverflowMenu(r)
+    return true
   of gtWindowButton:
     # PLAT-69: the renderer acts on a window button's press itself (its
     # `data-window-region`); the window takes the press so nothing under the
@@ -12337,6 +12356,30 @@ proc openContextMenuAt(r: GpuiRenderer; menu: ContextMenuModel; x, y: int) =
   traceGesture("context menu " & $menu.kind & " " & menu.labels.join("|"))
   drawTopBar(r)
 
+proc toggleOverflowMenu(r: GpuiRenderer) =
+  ## CTF-M3 4e: the caption strip's `+N` menu (`session_tabs.overflowMenuOf`,
+  ## the tabs the chip hides), opened through the shared context menu, so
+  ## its keys and presses are the menu's; hung from the chip's right edge,
+  ## or from the active tab's when the chip gave way, below it, as the
+  ## sessions bar's (`hangMenuLeft`). Pressed again, it closes.
+  if gCtxMenu.open and gCtxMenu.menu.kind == cmkSessionTabsOverflow:
+    gCtxMenu.close()
+    drawTopBar(r)
+    return
+  let (right, bottom) = gTopLayout.overflowMenuAnchor
+  if right < 0 or gTopLayout.hiddenTabs.len == 0:
+    return
+  let tabs = if gShell.isNil: @[]
+             else: mainShell().app.stripTabsOf(gWelcomeTabs)
+  let menu = overflowMenuOf(tabs, gTopLayout.hiddenTabs)
+  # Its width, as the menu will draw it, to hang its right edge on the
+  # chip's.
+  var probe: ContextMenuState
+  probe.openAt(menu, 0, 0)
+  let w = contextMenuRect(probe, pendingViewportWidth, pendingViewportHeight).w
+  openContextMenuAt(r, menu, hangMenuLeft(right, w, pendingViewportWidth),
+                    bottom + MenuGapPx)
+
 var gContentOpenedByPress = false
   ## The content was opened by a press whose `contextmenu` event has not
   ## arrived yet: a right-click is a pointer-down AND then a contextmenu
@@ -13073,6 +13116,11 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     # CTF-M3: an entry of the Agent Harbor session list; the session's id is
     # the entry's value, carried in `target.text`.
     openAgentHarborSession(r, target.text)
+  of caActivateSessionTab:
+    # CTF-M3 4e: an entry of the caption strip's `+N` menu; the tab's index
+    # is the entry's value, carried in `target.text`.
+    try: press(ekTab, "session-tabs.activate", parseInt(target.text))
+    except ValueError: traceGesture("no session tab " & target.text)
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
     for (name, value) in target.scratchpadSamplesOf(action):
       gSession.addToScratchpad(name, value)

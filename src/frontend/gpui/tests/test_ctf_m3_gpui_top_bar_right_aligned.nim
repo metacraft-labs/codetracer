@@ -8,8 +8,14 @@
 ##     omnibox than the reserved margin (`StripMarginPx`);
 ##   - the omnibox keeps its width whatever the tabs: past the margin the
 ##     tabs leave the line for extra rows above the bar (the band moves down
-##     by the rows), each row right-aligned the same way, at most three, the
-##     last ending in the `+N` chip;
+##     by the rows, the sessions bar's rows band), each row right-aligned
+##     within the window's insets, at most three, the last ending in the
+##     `+N` chip;
+##   - the tabs are the caption strip's in every host
+##     (`sessions_bar_fit.captionStripFitInput`): 6em to 10em on the line,
+##     10em on a row;
+##   - the chip opens the `+N` menu of the tabs it hides, hung from its right
+##     edge, or from the active tab when the chip gave way to it;
 ##   - at the narrowest widths the omnibox keeps the line and the tabs are
 ##     on a row, the active one always drawn.
 ##
@@ -19,6 +25,7 @@
 import std/unittest
 import codetracer_embed
 import headless_app/session_tabs
+import headless_app/context_menu_model
 import ../window_geometry
 import ../window_top_bar
 
@@ -32,12 +39,15 @@ proc tabs(n: int; active = 0): seq[SessionTabView] =
 const Buttons: GWindowButtons = (@[], @[gwbMinimize, gwbMaximize, gwbClose])
 
 proc layout(width, n: int; active = 0; group = false;
-            item = ""): GTopLayout =
+            item = ""; overflow = sboRows): GTopLayout =
   gpuiTopBarLayout(menu(), newOmnibarVM(), tabs(n, active), width,
                    canAddTab = true, windowButtons = Buttons,
                    agentHarbor = GAgentHarborItem(full: item, short: item),
                    inboxGroup = GInboxGroup(shown: group, badge: "3",
-                                            prevEnabled: true, nextEnabled: true))
+                                            prevEnabled: true, nextEnabled: true),
+                   overflow = overflow)
+
+proc rowEndOf(width: int): int = width - SessionsBarRowInsetPx
 
 proc right(r: PxRect): int = r.x + r.w
 
@@ -113,7 +123,7 @@ suite "CTF-M3 4e GPUI: past the margin the tabs go to rows above the bar":
     check over.onLine(GTopSeg(rect: add))
     check right(add) == stripEndOf(1920)
 
-  test "each row is right-aligned at the window buttons":
+  test "each row is right-aligned within the window's insets":
     let lay = layout(1920, 30)
     check lay.rowsBandPx > 0
     var rowEnds: seq[int]
@@ -126,7 +136,14 @@ suite "CTF-M3 4e GPUI: past the margin the tabs go to rows above the bar":
         rowEnds[^1] = right(s.rect)
     check rowEnds.len >= 2
     for k in 0 ..< rowEnds.len - 1:
-      check rowEnds[k] == stripEndOf(1920)
+      check rowEnds[k] == rowEndOf(1920)
+    # A row is the sessions bar's: 28px, under the band's padding.
+    var ys: seq[int]
+    for s in lay.tabSegs:
+      if s.rect.y notin ys: ys.add s.rect.y
+    for k in 1 ..< ys.len:
+      check ys[k] - ys[k - 1] == SessionsBarRowPx
+    check lay.rowsBandPx == rowsBandPx(ys.len)
 
   test "past three rows the last ends in the chip, the active tab kept":
     let lay = layout(1440, 80, active = 70)
@@ -137,7 +154,9 @@ suite "CTF-M3 4e GPUI: past the margin the tabs go to rows above the bar":
     let chip = lay.segOf(gtTabMore)
     check chip.rect.w > 0
     check chip.rect.y == ys[^1]
-    check right(chip.rect) == stripEndOf(1440)
+    check chip.rect.w == SessionsBarChipPx
+    # The chip keeps its margin after it, as the session strip's does.
+    check right(chip.rect) + SessionsBarChipGapPx == rowEndOf(1440)
     var drawn = 0
     var activeDrawn = false
     for s in lay.tabSegs:
@@ -155,3 +174,69 @@ suite "CTF-M3 4e GPUI: past the margin the tabs go to rows above the bar":
       if s.index == 1: activeDrawn = true
       check not lay.onLine(s)
     check activeDrawn
+
+suite "CTF-M3 4e GPUI: the caption strip is every host's":
+  test "the tabs are 10em while they fit, 6em at the narrowest, 10em on a row":
+    let wide = layout(1920, 2)
+    for t in wide.tabSegs: check t.rect.w == CaptionStripPx.tabMax
+    var shrunk = false
+    for w in countup(800, 1920, 8):
+      let lay = layout(w, 6)
+      if lay.rowsBandPx > 0: continue
+      for t in lay.tabSegs:
+        check t.rect.w in CaptionStripPx.tabMin .. CaptionStripPx.tabMax
+        if t.rect.w < CaptionStripPx.tabMax: shrunk = true
+    check shrunk
+    let rows = layout(1440, 30)
+    check rows.rowsBandPx > 0
+    for t in rows.tabSegs: check t.rect.w == CaptionStripPx.tabMax
+    check SessionTabGapPx == 6
+
+  test "a press on a tab in a row is that tab's, on its close control the close":
+    let lay = layout(1440, 30)
+    var checked = 0
+    for t in lay.tabSegs:
+      if lay.onLine(t): continue
+      let hit = lay.topBarHitAt(t.rect.x + 4, t.rect.y + 4)
+      check hit.part == gtTab and hit.index == t.index
+      let close = lay.segOf(gtTabClose, t.index).rect
+      check close.w > 0
+      let onClose = lay.topBarHitAt(close.x + 2, close.y + 2)
+      check onClose.part == gtTabClose and onClose.index == t.index
+      inc checked
+    check checked >= 8
+
+suite "CTF-M3 4e GPUI: the +N chip opens the menu of the tabs it hides":
+  test "the chip is the strip's, and its menu lists what it hides, hung from it":
+    let lay = layout(1440, 80, active = 70)
+    let chip = lay.segOf(gtTabMore).rect
+    check chip.w == SessionsBarChipPx
+    check lay.topBarHitAt(chip.x + 4, chip.y + 4).part == gtTabMore
+    check not lay.menuFromActive
+    check lay.overflowMenuAnchor == (right(chip), chip.y + chip.h)
+    let menu = overflowMenuOf(tabs(80, 70), lay.hiddenTabs)
+    check menu.kind == cmkSessionTabsOverflow
+    check menu.entries.len == lay.hiddenTabs.len
+    for k, e in menu.entries:
+      check e.action == caActivateSessionTab and e.carriesValue
+      check e.value == $lay.hiddenTabs[k]
+      check e.label == "session " & $lay.hiddenTabs[k]
+    check 70 notin lay.hiddenTabs
+
+  test "where the chip gives way, the menu opens from the active tab":
+    # Under popup, a line with room for the active tab alone and not the
+    # chip beside it (the fit's rule 6).
+    var found = false
+    for w in countup(700, 1300, 2):
+      let lay = layout(w, 6, active = 4, overflow = sboPopup)
+      if not lay.menuFromActive: continue
+      found = true
+      checkpoint $w
+      check lay.segOf(gtTabMore).rect.w == 0
+      check lay.activeTab == 4
+      let t = lay.segOf(gtTab, 4).rect
+      check t.w > 0
+      check lay.overflowMenuAnchor == (right(t), t.y + t.h)
+      check lay.hiddenTabs.len == 5 and 4 notin lay.hiddenTabs
+      break
+    check found
