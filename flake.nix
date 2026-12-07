@@ -580,7 +580,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/28243245d7c7cfe7f52d3bfc3d8e5a586f144b8e";
+      url = "github:metacraft-labs/reprobuild-packages/964b4cef5ef74597a0e516beeef89e66cbd6bfd6";
       flake = false;
     };
 

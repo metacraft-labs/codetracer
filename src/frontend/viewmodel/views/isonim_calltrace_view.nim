@@ -721,6 +721,24 @@ proc renderCallText[R, N](r: R; vm: CalltraceVM; item: proc(): CallLine;
     bindLinkAttributes[R, N](r, el, proc(): string =
       callTextLink(vm, links, row), asButtonWhenUnlinked = true)
 
+proc rowTitle*(item: proc(): CallLine): string =
+  ## The row's hover text: the call's name and WHERE it is — its path, and
+  ## its line when the trace records one — or nothing for a call with no
+  ## recorded location (an empty value removes the attribute).
+  ##
+  ## On the ROW, not only on a control inside it. The toggle's own title
+  ## ("Show or hide the calls it makes") was the only hover text a row had,
+  ## so a reader looking at two rows of the same name — `hash`, say, in two
+  ## libraries — could not tell them apart without opening one. The path was
+  ## already on the row as `data-path`, where only scripts can see it.
+  ## A control inside the row keeps its own title, which the browser shows
+  ## over the control in preference to the row's.
+  let line = item()
+  let file = line.location.file
+  if file.len == 0: return ""
+  let at = if line.location.line > 0: file & ":" & $line.location.line else: file
+  callDisplayName(line) & " — " & at
+
 proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
                               item: proc(): CallLine;
                               links: RowLinks = nil; slot = -1): N =
@@ -746,7 +764,8 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
          `data-code-generation` = $item().codeGeneration,
          `data-rr-ticks` = $item().rrTicks,
          `data-call-key` = item().callKey,
-         `data-call-index` = $item().index):
+         `data-call-index` = $item().index,
+         title = rowTitle(item)):
       span(min_width = $(item().depth * int(CallDepthIndentPx)) & "px"):
         discard
       tdiv(class = "calltrace-child call-depth"):
