@@ -301,7 +301,9 @@ V2_ZONES = "a quarter on each side, the SMALLER centre joins (PLAT-51)"
 V2_HALVES = "a tab's left half inserts before it, its right half after it"
 V2_OPEN = "open, one at a time, close; never persisted"
 V2_HOVER = "a preview after the delay; leaving closes it after the grace"
-V2_AGENT = "an agent working in the session: its progress on the tab"
+V2_AGENT = ("an agent working in the session: its progress in the tooltip, "
+            "not the tab's words")
+S2_PIE = "one pie per agent tab, in its ground's ink at 3.3:1, no n/m on the tab"
 S2_SWEEP = "the hit-test answers GoldenLayout's quarters, cell by cell"
 S2_HALVES = ("a tab's halves insert before and after it; a click is still "
              "that tab's")
@@ -372,7 +374,7 @@ CASE_SUITE = {
     V2_OPEN: VMU2, V2_HOVER: VMU2, V2_AGENT: VMU2,
     S2_SWEEP: T2, S2_HALVES: T2, S2_LONE: T2, S2_FOOTER: T2, S2_DOCK: T2,
     S2_ROLES: T2, S2_HIT: T2, S2_LOGHEAD: T2, S2_TABS: T2, S2_TABTIP: T2,
-    S2_REALTABS: T2,
+    S2_REALTABS: T2, S2_PIE: T2,
     R2_ROWS: REF2,
     P2_JUMP: PTY2, P2_LOG: PTY2, P2_HOVER: PTY2, P2_CLICKS: PTY2,
     G2_ROWS: GPLAN2, G2_JUMP: GPLAN2, G2_LOG: GPLAN2, G2_FOOTER: GPLAN2,
@@ -709,9 +711,11 @@ ARMS = [
         "    lines, start, body.getOrDefault(\"totalCallsCount\").getBiggestInt(0).uint64)\n",
         R2_ROWS,
         "the native decoder drops every call's arguments and return value"),
+    # CT4 RE-AIMED 2026-12-07: b39e640be gave the return value a tooltip,
+    # whose decoder repeats this line; the arm is the text's.
     Arm("CT4", STORE,
-        "  if v.getOrDefault(\"kind\").getInt(NoneValueKind) == NoneValueKind: return \"\"\n",
-        "",
+        "  if v.getOrDefault(\"kind\").getInt(NoneValueKind) == NoneValueKind: return \"\"\n  present(toPValue(v), CalltraceArgBudget).root.text\n",
+        "  present(toPValue(v), CalltraceArgBudget).root.text\n",
         V2_WIRE,
         "a call that returned None shows ` => None`"),
     Arm("CT5", CALLVIEW,
@@ -775,9 +779,11 @@ ARMS = [
     # CT14 RE-AIMED 2026-10-23: `730399e0e` made the desktop decode its call
     # trace sections with the shared store (`applyCalltraceResponse`), so its
     # return values come from `callArgsOf`, the line the native decoder uses.
+    # CT14 RE-AIMED 2026-12-07: b39e640be added the return value's tooltip
+    # to the `__return` argument.
     Arm("CT14", STORE,
-        "  if r.len > 0:\n    result.add CallArg(name: \"__return\", text: r)\n",
-        "  if false:\n    result.add CallArg(name: \"__return\", text: r)\n",
+        "  if r.len > 0:\n    result.add CallArg(name: \"__return\", text: r,\n",
+        "  if false:\n    result.add CallArg(name: \"__return\", text: r,\n",
         D_DESKTOP_B,
         "the desktop's decoder drops the return values again"),
 
@@ -992,10 +998,13 @@ ARMS = [
         "GPUI draws the open pane over the arrangement"),
 
     # --- 7. session tabs -------------------------------------------------------
+    # ST1 RE-AIMED 2026-12-07: 6b9b07e91 moved the tab's progress from its
+    # words to its pie (`session_tabs.pieOf`); with no milestones the pie
+    # shows unknown progress.
     Arm("ST1", SESSTABS,
-        "    result.add \" \" & $a.completed & \"/\" & $a.total\n",
-        "    discard\n",
-        V2_AGENT,
+        "                   a.completed, a.total, puMilestones))\n",
+        "                   0, 0, puMilestones))\n",
+        S2_PIE,
         "a tab whose agent works shows no progress"),
     Arm("ST2", SESSTABS,
         "  if p.len > 0:\n    result.add \" — \" & p\n",
@@ -1012,9 +1021,11 @@ ARMS = [
         "  SessionTabGapCells* = 0\n",
         S2_TABS,
         "the terminal's session tabs run together with no bar between"),
+    # ST5 RE-AIMED 2026-12-07: 6b9b07e91 moved a tab's role into
+    # `sessionTabRole`, which its ground and its pie's ink also read.
     Arm("ST5", TOPBAR,
-        "      let role = if t.active: srTabActive else: srSessionTab\n",
-        "      let role = if t.active: srTabActive else: srTabInactive\n",
+        "  if active: srTabActive else: srSessionTab\n",
+        "  if active: srTabActive else: srTabInactive\n",
         S2_TABS,
         "an inactive session tab on the strips' raised ground"),
     Arm("ST6", TOPBAR,
@@ -1032,11 +1043,14 @@ ARMS = [
         "    x += w\n",
         G2_TABS,
         "GPUI's session tabs run together with no gap"),
+    # ST9 RE-AIMED 2026-12-07: 6b9b07e91 replaced the tab's indicator glyph
+    # with the progress pie; this module decides the room the tab keeps for
+    # it (`main.nim` draws it).
     Arm("ST9", WINTOP,
-        "      of aslConnecting, aslRunning: \"⟳ \"\n",
-        "      of aslConnecting, aslRunning: \"\"\n",
+        "  if pieOf(t.agent).isSome: PieTabPx + SessionTabPieGapPx else: 0\n",
+        "  if false: PieTabPx + SessionTabPieGapPx else: 0\n",
         G2_TABS,
-        "GPUI's tab draws no indicator for a working agent"),
+        "GPUI's tab keeps no room for a working agent's pie"),
 
     # --- the leftover: a click says nothing -----------------------------------
     Arm("LO1", RUNTIME,
