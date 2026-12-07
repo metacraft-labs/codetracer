@@ -1846,6 +1846,34 @@ proc dividerAxisAt*(b: LayoutBinding; geom: LayoutGeometry;
   if container.isSome and container.get.kind == lnColumn: daAcrossRows
   else: daAcrossColumns
 
+proc equalizeAtDivider*(b: LayoutBinding; geom: LayoutGeometry;
+                        row, col: int): LayoutAction =
+  ## Layout-Gestures §5.5: a double-click on a divider equalizes THAT
+  ## container, one level (`lcEqualize`). The container is named to the core
+  ## by a pane under it and how many rows and columns lie between that pane's
+  ## region and the container.
+  let divider = b.dividerAt(geom, row, col)
+  if divider.isNone:
+    return action(lasNoGesture, "no divider here")
+  var path = childPathOf(divider.get[0], 0)
+  var level = 0
+  while true:
+    let info = nodeInfoAtPath(b.layout.tree, path)
+    if info.isNone:
+      return action(lasNoGesture, "no pane under the divider")
+    case info.get.kind
+    of lnRow, lnColumn:
+      inc level
+      path = childPathOf(path, 0)
+    of lnStack:
+      path = childPathOf(path, 0)
+      let leaf = nodeInfoAtPath(b.layout.tree, path)
+      if leaf.isNone or leaf.get.kind != lnPane:
+        return action(lasNoGesture, "no pane under the divider")
+      return b.dispatch(cmdEqualize(leaf.get.id, level))
+    of lnPane:
+      return b.dispatch(cmdEqualize(info.get.id, level))
+
 proc tabUnder*(b: LayoutBinding; geom: LayoutGeometry; row, col: int): bool =
   ## Whether a press here lands on a tab of a strip.
   b.tabAtCell(geom, row, col).isSome

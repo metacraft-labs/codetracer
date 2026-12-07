@@ -21,7 +21,7 @@ import headless_app/codetracer_panes
 import keymap/operation_catalogue
 import keymap/layer_stack
 
-const ExpectedAssertions = 17
+const ExpectedAssertions = 21
 
 var countedAssertions = 0
 
@@ -50,6 +50,10 @@ proc newRuntime(): TuiRuntime =
 proc keys(rt: TuiRuntime; tokens: varargs[string]) =
   for t in tokens:
     discard rt.handleToken(t, 0)
+
+proc sgr(code, row, col: int; release = false): string =
+  "\x1b[<" & $code & ";" & $(col + 1) & ";" & $(row + 1) &
+    (if release: "m" else: "M")
 
 proc key(l: Layout): string = $saveLayout(l)
 
@@ -114,6 +118,25 @@ suite "Layout-Gestures §5.3: the arrange mode in the terminal":
     ck key(b.layout) != before
     rt.typeLine("arrange")
     ck rt.open
+
+  test "a double-click on a divider equalizes its container":
+    let rt = newRuntime()
+    let b = rt.app.layoutBinding
+    discard rt.focus.focusPaneKind(paneEditor)
+    rt.keys(CtrlK, "a", "r", Right, Right, Enter, Esc)
+    let grown = key(b.layout)
+    var at = (-1, -1)
+    for region in rt.paintedGeometry().projection.regions:
+      if region.pane == paneEditor:
+        at = (region.area.row + 1, region.area.col + region.area.width - 1)
+    ck at[0] >= 0
+    ck b.dividerAxisAt(rt.paintedGeometry(), at[0], at[1]) != daNone
+    for _ in 0 .. 1:
+      discard rt.handleToken(sgr(0, at[0], at[1]), 0)
+      discard rt.handleToken(sgr(0, at[0], at[1], release = true), 0)
+    ck key(b.layout) != grown
+    # Equal already: a second equalize of the same container changes nothing.
+    ck b.runLayoutCommand(rt.layoutGeometry(), ":equalize").status == lasNoOp
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: ", countedAssertions

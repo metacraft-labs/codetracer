@@ -46,6 +46,7 @@ import headless_app/file_tree_menu   # K19: the Files pane's menu
 import headless_app/layout_arrange_mode   # Layout-Gestures §5.3
 import headless_app/layout_focus_history  # `layout.focus-last`, MRU ties
 import headless_app/layout_gesture_ops    # Layout-Gestures §5.2
+import ../../viewmodel/input/click_counter # the divider's double-click
 
 import ./commands/interpreter
 import ./edit_binding
@@ -639,6 +640,9 @@ type
       ## The arrange mode (Layout-Gestures §5.3); its layers follow it in
       ## `syncOverlayLayers`.
     focusHistory*: FocusHistory
+    dividerClicks*: ClickCounter
+      ## Layout-Gestures §5.5: a double-click on a divider equalizes its
+      ## container (the same counter the editor's multi-click uses).
       ## The panes that had the focus, most recent first: `layout.focus-last`
       ## and the directional gestures' tie-break.
     hostingPane*: bool
@@ -6841,6 +6845,26 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
           discard rt.focus.focusPaneKind(kind.get)
         outcome.repaint = true
         return
+  # Layout-Gestures §5.5: a double-click on a divider equalizes that
+  # container, one level. The first press starts the usual divider hold,
+  # which its release commits as a no-op.
+  if event.kind == mekRelease:
+    rt.dividerClicks.noteRelease()
+  if not rt.shownZoom.active and event.kind == mekPress and
+     event.button == mbLeft and binding.interaction.kind == ikNone and
+     binding.dividerAxisAt(geometry, event.row, event.col) != daNone:
+    rt.dividerClicks.intervalMs = rt.multiClickIntervalMs
+    let n = rt.dividerClicks.observe(ClickPress(
+      timeMs: getMonoTime().ticks div 1_000_000, button: 0,
+      element: "divider", line: event.row, position: event.col))
+    if n.count == 2 and not n.duplicate:
+      let acted = binding.equalizeAtDivider(geometry, event.row, event.col)
+      if acted.status == lasRefused:
+        rt.note(acted.message)
+      if acted.status == lasApplied:
+        rt.afterLayoutCommit()
+      outcome.repaint = true
+      return
   let before = binding.interaction.kind
   let bindingsOwn = not rt.shownZoom.active or
     geometry.stripIndexAt(event.row, event.col) >= 0 or
