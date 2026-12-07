@@ -32,13 +32,22 @@ const
 
 proc noOverlap(lay: GTopLayout): bool =
   ## Left to right, no part over another, except a tab's close control,
-  ## which sits inside its tab.
+  ## which sits inside its tab. The tabs that do not fit leave the bar's
+  ## line for rows above it (CTF-M3 slice 4e), so each row, and the line,
+  ## is checked on its own: parts on different rows share columns.
   result = true
-  var prev = PxRect()
+  var prevOf: seq[(int, PxRect)]
   for s in lay.segs:
-    if s.part == gtTabClose: continue
-    if prev.w > 0 and s.rect.x < prev.x + prev.w: return false
-    prev = s.rect
+    if s.part == gtTabClose or s.rect.w == 0: continue
+    var k = -1
+    for i, (y, _) in prevOf:
+      if y == s.rect.y: k = i
+    if k < 0:
+      prevOf.add (s.rect.y, s.rect)
+    else:
+      let prev = prevOf[k][1]
+      if s.rect.x < prev.x + prev.w: return false
+      prevOf[k][1] = s.rect
 
 proc agentStrip(editorTitle: string): seq[SessionTabView] =
   ## The strip with one opened Agent Harbor session, built as the window

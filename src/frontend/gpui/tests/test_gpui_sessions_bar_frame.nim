@@ -506,11 +506,17 @@ suite "the sessions bar's GPUI frame":
       let lines = boxes.withFact("sb-line")
       check lines.len == 1
       let line = boxes[lines[0]]
+      # Where a tab on a row ends at the latest: its row's right edge.
+      let rowRight = SessionsBarRowInsetPx + g.rowWidth
+      proc onLine(b: auto): bool = b.y >= line.y and b.y < line.y + line.h
       var activeBox = -1
       for i in boxes.withFact("sb-index"):
         let b = boxes[i]
-        # Nothing ends past the line, nor over the group at its end.
-        check b.x + b.w <= line.x + line.w - room
+        # Nothing ends past its line: the bar's, short of the group at its
+        # end, or, where the line is too narrow even for a cut tab (rule 7),
+        # the row the tabs went to.
+        if b.onLine: check b.x + b.w <= line.x + line.w - room
+        else: check b.x + b.w <= rowRight
         if b.fact("active") == "true": activeBox = i
       check activeBox >= 0
       if activeBox >= 0:
@@ -518,7 +524,9 @@ suite "the sessions bar's GPUI frame":
         check (boxes[activeBox].fact("sb-opens-menu") == "true") == fit.popupFromActive
       let chips = boxes.withFact("sb-chip")
       check chips.len == (if fit.chip: 1 else: 0)
-      for i in chips: check boxes[i].x + boxes[i].w <= line.x + line.w - room
+      for i in chips:
+        if boxes[i].onLine: check boxes[i].x + boxes[i].w <= line.x + line.w - room
+        else: check boxes[i].x + boxes[i].w <= rowRight
       if fit.popupFromActive:
         # The tab opens the menu, and it hangs from the tab.
         m.frame.sessions.toggleOverflow()

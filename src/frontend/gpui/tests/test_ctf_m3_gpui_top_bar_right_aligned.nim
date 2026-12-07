@@ -83,11 +83,15 @@ suite "CTF-M3 4e GPUI: the session strip is right-aligned":
     check lay.tabSegs[0].rect.x - right(omni) > StripMarginPx
 
   test "the omnibox keeps its width whatever the tabs":
+    # Its place on the line and its width never change; only the whole band
+    # moves down by the rows the tabs spilled onto above it.
     let none = layout(1920, 0).segOf(gtOmnibar).rect
     for n in [2, 6, 12, 30]:
       checkpoint $n
-      let omni = layout(1920, n).segOf(gtOmnibar).rect
-      check omni == none
+      let lay = layout(1920, n)
+      let omni = lay.segOf(gtOmnibar).rect
+      check omni.x == none.x and omni.w == none.w and omni.h == none.h
+      check omni.y == none.y + lay.rowsBandPx
 
 suite "CTF-M3 4e GPUI: past the margin the tabs go to rows above the bar":
   test "grown to the margin, then onto a row":

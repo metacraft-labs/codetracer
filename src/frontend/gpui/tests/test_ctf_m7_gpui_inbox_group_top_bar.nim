@@ -33,12 +33,22 @@ proc layout(width: int; g = GInboxGroup(); n = 0;
                    agentHarbor = item, inboxGroup = g)
 
 proc noOverlap(lay: GTopLayout): bool =
+  ## No two parts on the same line overlap. The tabs that do not fit leave
+  ## the bar's line for rows above it (CTF-M3 slice 4e), so each row, and the
+  ## line, is checked on its own: parts on different rows share columns.
   result = true
-  var prev = PxRect()
+  var prevOf: seq[(int, PxRect)]
   for s in lay.segs:
-    if s.part == gtTabClose: continue
-    if prev.w > 0 and s.rect.x < prev.x + prev.w: return false
-    prev = s.rect
+    if s.part == gtTabClose or s.rect.w == 0: continue
+    var k = -1
+    for i, (y, _) in prevOf:
+      if y == s.rect.y: k = i
+    if k < 0:
+      prevOf.add (s.rect.y, s.rect)
+    else:
+      let prev = prevOf[k][1]
+      if s.rect.x < prev.x + prev.w: return false
+      prevOf[k][1] = s.rect
 
 suite "CTF-M7 4b GPUI: the inbox group in the caption bar":
   test "with no group, the bar is exactly what it was":
@@ -85,9 +95,12 @@ suite "CTF-M7 4b GPUI: the inbox group in the caption bar":
                                              short: "2 AH"))
     let bell = lay.segOf(gtInboxBell).rect
     check bell.w == InboxControlWPx
+    # Each gives way by ending before the bell on the bar's line, or by
+    # leaving the line for a row above the band.
     for s in lay.segs:
       if s.part in {gtTab, gtTabClose, gtTabAdd, gtAgentHarbor}:
-        check s.rect.x + s.rect.w <= bell.x
+        check s.rect.x + s.rect.w <= bell.x or
+              s.rect.y + s.rect.h <= lay.band.y
     check lay.noOverlap
 
   test "auto-switch on adds its mark after Next":
