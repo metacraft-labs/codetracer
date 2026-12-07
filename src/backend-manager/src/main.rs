@@ -14,6 +14,7 @@ pub mod browser_stream_receiver;
 mod config;
 mod dap_init;
 mod dap_parser;
+mod dive_in_slice;
 mod errors;
 pub mod mcp_server;
 mod meta_dat;
