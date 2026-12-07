@@ -947,6 +947,7 @@ proc interactive(command: TuiCommand): int =
     let listing = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: listing.files, truncated: listing.truncated))
   wireTopBar(rt)
+  rt.app.readSessionsBarSetting()
   # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer())
@@ -2426,6 +2427,7 @@ proc editInteractive(command: TuiCommand): int =
     let fresh = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: fresh.files, truncated: fresh.truncated))
   wireTopBar(rt)
+  rt.app.readSessionsBarSetting()
   # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer())

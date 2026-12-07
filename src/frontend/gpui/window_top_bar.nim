@@ -30,6 +30,7 @@ import std/[options, strutils, tables]
 
 import codetracer_embed
 import headless_app/session_tabs
+import headless_app/sessions_bar_config
 import ./window_geometry
 from ../styles/generated/design_tokens import DesignMode
 from ./chrome import chromeOf, crTabActiveBackground, crTabStripBackground
@@ -602,6 +603,18 @@ proc agentHarborMenuAnchor*(lay: GTopLayout): tuple[x, y: int] =
   ## item's left edge (the program menu's popovers drop the same way).
   let s = lay.segOf(gtAgentHarbor)
   (s.rect.x, s.rect.y + s.rect.h)
+
+proc captionOverflowOf*(file: string): SessionsBarOverflow =
+  ## CTF-M3 4e: what the caption strip does with the tabs its line has no
+  ## room for, as the configuration `file` says (`sessionsBarOverflow`,
+  ## ACI-AREQ6): onto rows above the bar, or behind the `+N` chip. The
+  ## default where it says nothing it knows.
+  sessionsBarSettingOfFile(file).setting.overflow
+
+proc captionOverflow*(): SessionsBarOverflow =
+  ## CTF-M3 4e: the caption strip's overflow as the user's configuration
+  ## says (`captionOverflowOf` of `sessionsBarConfigFile`).
+  captionOverflowOf(sessionsBarConfigFile())
 
 proc overflowMenuAnchor*(lay: GTopLayout): tuple[right, bottom: int] =
   ## CTF-M3 4e: where the `+N` menu hangs from, as the sessions bar's does

@@ -55,6 +55,7 @@ import ./views/terminal_info
 import ./views/shell
 # PLAT-48: the top bar's shared models come through `codetracer_embed`.
 import headless_app/welcome_tabs   # exports `session_tabs`
+import headless_app/sessions_bar_config   # `SessionsBarSetting`
 import ./views/welcome_view
 import headless_app/footer_info
 import ./views/status_bar   # `productIndicator`, for the status row's room
@@ -94,6 +95,11 @@ type
     ## Not reactive, for the reason `HeadlessApp` records about itself: every
     ## pane's state is already a signal, and the shell's own state is read once
     ## per redraw.
+    sessionsBar*: SessionsBarSetting
+      ## CTF-M3 4e: the sessions bar's setting (ACI-AREQ6), which the top
+      ## bar's session tabs follow (`sessionsBarOverflow`); the host reads it
+      ## from the configuration (`sessions_bar_config`), the default until
+      ## then.
     shell*: HeadlessApp
       ## The session set, its active member, and each session's `LayoutNode`.
       ## Shared with the desktop by construction rather than by convention —
@@ -596,6 +602,15 @@ type
       ## terminal front-end opens one trace through `host/tui_session.nim`,
       ## which spawns `replay-server` and therefore cannot be an `app/` concern.
 
+proc readSessionsBarSetting*(app: TuiApp) =
+  ## CTF-M3 4e: the sessions bar's setting from the user's configuration
+  ## (`sessions_bar_config`); a value it does not know is said on the status
+  ## line, and leaves the default.
+  let (setting, problems) = configuredSessionsBarSetting()
+  app.sessionsBar = setting
+  if problems.len > 0:
+    app.notification = problems[0]
+
 proc newTuiApp*(title: string = "CodeTracer TUI"): TuiApp =
   ## An application with no sessions. Constructing it sends nothing anywhere
   ## and opens nothing: creation is passive, exactly as `newHeadlessApp` and
@@ -867,6 +882,7 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         canAddTab: not app.welcomeHost.isNil or
                                    not app.recordingOpener.isNil,
                         hoveredTabAdd: app.hoveredTabAdd,
+                        stripOverflow: app.sessionsBar.overflow,
                         tabs: app.shell.stripTabsOf(app.welcomeTabs,
                                                     app.editorTabTitle),
                         tabScroll: app.tabScroll,

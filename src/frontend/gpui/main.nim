@@ -5492,6 +5492,9 @@ var
     ## The arrangement's spacer under the top bar (`data-ct-top-bar`): as
     ## tall as the bar and, CTF-M3 4e, the rows band above it.
   gLastRowsBandPx = 0
+  gCaptionOverflow = DefaultSessionsBarSetting.overflow
+    ## CTF-M3 4e: the caption strip's `sessionsBarOverflow`, read once when
+    ## the window starts (`captionOverflow`).
     ## The rows band the arrangement was last laid out under.
   gTopBandReflow = false
     ## Set while a changed rows band lays the arrangement out again.
@@ -6302,6 +6305,7 @@ proc drawTopBar(r: GpuiRenderer) =
                                                editorTitle = stripEditorTitle())
   gTopInbox = gAgentHarbor.inboxGroup
   gTopLayout = gpuiTopBarLayout(gMenu, gOmnibar, tabs, pendingViewportWidth,
+                                overflow = gCaptionOverflow,
                                 canAddTab = gSessionsOpened.len > 0,
                                 windowButtons = gChrome.shownButtons,
                                 agentHarbor = gAgentHarbor.topBarItem,
@@ -13119,8 +13123,17 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
   of caActivateSessionTab:
     # CTF-M3 4e: an entry of the caption strip's `+N` menu; the tab's index
     # is the entry's value, carried in `target.text`.
-    try: press(ekTab, "session-tabs.activate", parseInt(target.text))
-    except ValueError: traceGesture("no session tab " & target.text)
+    # The same operation a press on that tab runs (`handleTopPress`).
+    var index = -1
+    try: index = parseInt(target.text)
+    except ValueError: discard
+    if index < 0:
+      traceGesture("no session tab " & target.text)
+    else:
+      discard pressElement(r, PaneKind.low, ekTab,
+                           ContextActionOperations[caActivateSessionTab],
+                           ContextTarget(index: int64(index)),
+                           scope = TopBarScope)
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
     for (name, value) in target.scratchpadSamplesOf(action):
       gSession.addToScratchpad(name, value)
@@ -18666,6 +18679,10 @@ proc runOpen(cmd: GpuiCommand): int =
   # the index the terminal builds for the same recording.
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
   refreshGpuiMenuAvailability()
+  # CTF-M3 4e: the caption strip's overflow, as the user's configuration
+  # says (`sessionsBarOverflow`).
+  if opensWindow(cmd):
+    gCaptionOverflow = captionOverflow()
   # CTF-M3: the Agent Harbor server this window follows.
   let unfollowed = followAgentHarbor(cmd)
   if unfollowed.len > 0:
