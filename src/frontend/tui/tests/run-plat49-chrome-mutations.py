@@ -174,6 +174,9 @@ T2 = "src/frontend/tui/tests/test_plat49_panes_shell.nim"
 REF2 = "src/frontend/tui/tests/test_plat49_panes_reference.nim"
 PTY2 = "src/frontend/tui/tests/real_terminal/test_plat49_panes.nim"
 GPLAN2 = "src/frontend/gpui/tests/test_plat49_panes_gpui_plan.nim"
+GPLAN54 = "src/frontend/gpui/tests/test_plat54_gpui_agent_activity.nim"
+  # PLAT-54's window suite: a live agent session's tab, read off the window's
+  # render plan, carries one progress pie (ST9's killer).
 DESKTOP_GATE_B = DESKTOP_GATE + "#panes"
 SPEC_B = "src/tests/gui/tests/visual/plat49-panes-capture.spec.ts"
 
@@ -222,7 +225,7 @@ SUITE_KIND = {
 }
 BINARY_SUITES = {PTY, PTY2}
   # graded against a REBUILT codetracer-tui
-GPUI_BINARY_SUITES = {GPLAN, GPLAN2}
+GPUI_BINARY_SUITES = {GPLAN, GPLAN2, GPLAN54}
   # read the WINDOW's render plan of a REBUILT codetracer-gpui
 UNISOLATED_SUITES: set = set()
 
@@ -355,8 +358,10 @@ P3_EDGE = "a drag to the layout's right edge splits the whole layout there"
 P3_ADD = "a recording opened in a new tab, switched to and back, closed"
 G3_ADD = ("the + with one session; a recording chosen opens beside it; a "
           "tab switches; a close stops it")
+G4_AGENTPIE = "a live session: rows arrive over ACP, the tab and the pane agree"
 
 CASE_SUITE = {
+    G4_AGENTPIE: GPLAN54,
     V_TOOLTIP: VMU, V_PLACEHOLDER: VMU, V_CARET: VMU, V_OVERWRITE: VMU,
     V_CATEGORY: VMU,
     S_CLICK: T1, S_DIVIDER: T1, S_STRIPS: T1, S_DIVSURFACE: T1,
@@ -1050,13 +1055,13 @@ ARMS = [
         G2_TABS,
         "GPUI's session tabs run together with no gap"),
     # ST9 RE-AIMED 2026-12-07: 6b9b07e91 replaced the tab's indicator glyph
-    # with the progress pie; this module decides the room the tab keeps for
-    # it (`main.nim` draws it).
-    Arm("ST9", WINTOP,
-        "  if pieOf(t.agent).isSome: PieTabPx + SessionTabPieGapPx else: 0\n",
-        "  if false: PieTabPx + SessionTabPieGapPx else: 0\n",
-        G2_TABS,
-        "GPUI's tab keeps no room for a working agent's pie"),
+    # with the progress pie, which the window draws (`main.nim`); PLAT-54's
+    # live session reads it off the window's render plan.
+    Arm("ST9", GPUIMAIN,
+        "      let pie = pieOf(t.agent)\n      if pie.isSome:\n        r.appendChild(b, drawPie(",
+        "      let pie = pieOf(t.agent)\n      if false:\n        r.appendChild(b, drawPie(",
+        G4_AGENTPIE,
+        "GPUI's tab draws no indicator for a working agent"),
 
     # --- the leftover: a click says nothing -----------------------------------
     Arm("LO1", RUNTIME,
