@@ -1094,6 +1094,274 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
           flex: 1 1 auto
           word-break: break-word
 
+    // LIVE COLLABORATIVE SESSION INDICATOR & UPWARD POPUP MENU
+    //
+    // Compact ambient status-bar readout (matching `.test-certificate-status`
+    // and `.build-status`): monochrome people icon + connected peer count when
+    // in a live session, or subtle icon + "Share" when disconnected. Clicking
+    // opens a native CodeTracer menu popup (`dropdown-surface-chrome()` +
+    // `.ct-menu-item` rows) anchored upward above the footer.
+    .ct-collab-status-host
+      position: relative
+      display: inline-flex
+      align-items: center
+      height: 100%
+      flex: 0 0 auto
+      -webkit-app-region: no-drag
+
+      .ct-collab-status-slot
+        display: inline-flex
+        align-items: center
+
+      .ct-collab-status-trigger
+        display: inline-flex
+        align-items: center
+        gap: 0.3125rem
+        flex: 0 0 auto !important
+        height: CONTROL_HEIGHT_SM
+        padding: 0 0.375rem
+        margin: 0
+        border: none
+        border-radius: CONTROL_RADIUS !important
+        background: transparent
+        color: colors-ui-text-primary-label-subtle
+        font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+        font-size: STATUS_BAR_TEXT_SIZE
+        font-weight: 400
+        font-variant-numeric: tabular-nums
+        line-height: 1
+        white-space: nowrap
+        user-select: none
+        cursor: pointer
+        transition: background-color 120ms ease, color 120ms ease
+
+        &:hover
+          background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.06))
+          color: colors-ui-text-primary-body
+
+        &:focus-visible
+          key-focus()
+
+        &.ct-collab-status-trigger--live
+          color: colors-ui-text-primary-label
+
+          &:hover
+            color: colors-ui-text-primary-body
+
+        &.ct-collab-status-trigger--open
+          background-color: by-mode(rgba(255, 255, 255, 0.10), rgba(0, 0, 0, 0.08))
+          color: colors-ui-text-primary-body
+
+        .ct-collab-status-icon
+          flex: 0 0 auto
+          display: block
+
+        .ct-collab-status-count,
+        .ct-collab-status-label
+          line-height: 1
+
+      .ct-collab-popover
+        display: none
+        position: absolute
+        bottom: 100%
+        right: 0
+        margin-bottom: STATUS_BAR_VERTICAL_PADDING + 0.375rem
+        z-index: 9600
+        width: 19rem
+        padding: 0.25rem
+        box-sizing: border-box
+        dropdown-surface-chrome()
+        overflow: hidden
+        font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+        font-size: 0.875rem
+        color: colors-ui-text-primary-body
+        text-align: left
+        white-space: normal
+        -webkit-app-region: no-drag
+
+        &.open
+          display: block
+
+        .ct-collab-pop-header
+          display: flex
+          align-items: center
+          justify-content: space-between
+          gap: 0.5rem
+          padding: 0.375rem 0.5rem
+          min-height: 2rem
+          box-sizing: border-box
+
+        .ct-collab-pop-heading
+          display: inline-flex
+          align-items: baseline
+          gap: 0.3125rem
+          min-width: 0
+          overflow: hidden
+
+        .ct-collab-pop-title
+          font-size: 0.875rem
+          font-weight: 500
+          color: colors-ui-text-primary-label
+          white-space: nowrap
+
+        .ct-collab-pop-count
+          font-size: 0.8125rem
+          font-weight: 400
+          font-variant-numeric: tabular-nums
+          color: colors-ui-text-primary-label-subtle
+          white-space: nowrap
+
+        .ct-collab-copy-btn
+          display: inline-flex
+          align-items: center
+          gap: 0.25rem
+          flex: 0 0 auto !important
+          height: CONTROL_HEIGHT_SM
+          padding: 0 0.5rem
+          border-radius: CONTROL_RADIUS !important
+          control-button()
+          font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+          font-size: 0.75rem
+          font-weight: 400
+          line-height: 1
+          cursor: pointer
+          white-space: nowrap
+
+          &:hover
+            control-button-hover()
+
+          &:focus-visible
+            key-focus()
+
+          .ct-collab-btn-icon
+            flex: 0 0 auto
+            display: block
+
+        .ct-collab-pop-divider
+          height: 0.0625rem
+          background-color: colors-ui-divider-subtle
+          margin: 0.25rem 0
+
+        .ct-collab-peer-list
+          max-height: 14rem
+          overflow-y: auto
+          dropdown-scrollbar()
+
+        .ct-menu-item
+          background: transparent
+          border-radius: 0.125rem !important
+          flex: none !important
+          width: 100%
+
+          &:hover:not(.ct-menu-item--disabled)
+            background: DROPDOWN_HOVER_BG
+
+          &:focus-visible
+            key-focus()
+
+        .ct-collab-peer-row
+          cursor: default
+          height: 2rem
+
+          .ct-collab-peer-dot
+            width: 0.375rem
+            height: 0.375rem
+            border-radius: 50%
+            display: inline-block
+            flex: 0 0 auto
+
+          .ct-collab-peer-dot--following
+            background-color: colors-ui-icon-success-primary
+
+          .ct-collab-peer-dot--local
+            background-color: colors-ui-icon-primary-subtle
+
+          .ct-collab-peer-you
+            color: colors-ui-text-primary-body-subtle
+
+          .ct-collab-peer-meta
+            margin-left: auto
+            flex: 0 0 auto
+            font-size: 0.75rem
+            color: colors-ui-text-primary-body-subtle
+
+        .ct-collab-action-row
+          cursor: pointer
+          height: 2.25rem
+
+          .ct-menu-item-check
+            display: flex
+            align-items: center
+            justify-content: center
+
+          .ct-collab-stop-meta
+            margin-left: auto
+            flex: 0 0 auto
+            font-family: "SpaceMono", monospace
+            font-size: 0.75rem
+            color: colors-ui-text-primary-body-subtle
+
+        .ct-collab-leave-row
+          .ct-menu-item-icon,
+          .ct-menu-item-label
+            color: colors-ui-text-primary-label
+
+          &:hover
+            .ct-menu-item-icon
+              color: colors-ui-icon-error-primary
+            .ct-menu-item-label
+              color: colors-ui-text-error-primary
+
+        .ct-collab-empty
+          padding: 0.5rem
+          font-size: 0.8125rem
+          color: colors-ui-text-primary-label-subtle
+
+        .ct-collab-join-section
+          padding: 0.375rem 0.5rem 0.5rem
+
+        .ct-collab-join-label
+          font-size: 0.75rem
+          color: colors-ui-text-primary-label-subtle
+          margin-bottom: 0.375rem
+
+        .ct-collab-join-row
+          display: flex
+          align-items: center
+          gap: CONTROL_GAP
+
+        .ct-collab-join-input
+          flex: 1 1 auto
+          min-width: 0
+          width: auto
+          box-sizing: border-box
+
+        .ct-collab-join-btn
+          display: inline-flex
+          align-items: center
+          justify-content: center
+          flex: 0 0 auto !important
+          height: CONTROL_HEIGHT_MD
+          padding: 0 0.625rem
+          border-radius: CONTROL_RADIUS !important
+          control-button()
+          font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+          font-size: 0.8125rem
+          font-weight: 400
+          cursor: pointer
+
+          &:hover
+            control-button-hover()
+
+          &:focus-visible
+            key-focus()
+
+        .ct-collab-err
+          margin-top: 0.375rem
+          font-size: 0.75rem
+          line-height: 1.35
+          color: colors-ui-text-error-primary
+
     #location-status
       float: left
       display: flex

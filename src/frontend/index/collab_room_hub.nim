@@ -7,8 +7,8 @@
 ##   - POST /api/v1/collab/invites/exchange  exchange room/invite token for bootstrap
 ##   - WS   /collab/ws/:roomId               real-time bidirectional op & presence hub
 ##
-## Accepts connections from all 5 CodeTracer surfaces:
-##   desktop (Electron), web (Chromium/Browser), tui, nvim, emacs.
+## Accepts connections from all 6 CodeTracer surfaces:
+##   desktop (Electron), web (Chromium/Browser), vscode (VS Code), tui, nvim, emacs.
 
 when defined(server):
   import std/jsffi
@@ -471,10 +471,26 @@ when defined(server):
       const room = ensureRoom(roomId, info.tracePath || "");
       let clientRecord = null;
 
+      function defaultSurfaceName(surface) {
+        switch (surface) {
+          case "desktop": return "Desktop";
+          case "web": return "Web";
+          case "vscode":
+          case "vs-code":
+          case "vs_code": return "VS Code";
+          case "tui": return "TUI";
+          case "nvim":
+          case "neovim": return "Neovim";
+          case "emacs": return "Emacs";
+          default: return surface ? surface.toUpperCase() : "Peer";
+        }
+      }
+
       function registerClient(hello) {
         const cid = String((hello && hello.clientId) || (searchParams && searchParams.get("clientId")) || ("peer-" + crypto.randomBytes(3).toString("hex")));
-        const surface = String((hello && hello.surface) || (searchParams && searchParams.get("surface")) || "web").toLowerCase();
-        const displayName = String((hello && hello.displayName) || (searchParams && searchParams.get("name")) || surface.toUpperCase());
+        const rawSurface = String((hello && hello.surface) || (searchParams && searchParams.get("surface")) || "web").toLowerCase();
+        const surface = (rawSurface === "vs-code" || rawSurface === "vs_code") ? "vscode" : (rawSurface === "neovim" ? "nvim" : rawSurface);
+        const displayName = String((hello && hello.displayName) || (searchParams && searchParams.get("name")) || defaultSurfaceName(surface));
         const tracePath = String((hello && hello.tracePath) || "");
         if (tracePath && !room.tracePath) {
           room.tracePath = tracePath;

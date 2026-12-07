@@ -275,7 +275,7 @@ proc hostedPageRelays*(vm, action: string): bool =
   ## do. Sent through the mirror's inert backend, the request never left
   ## the page and Continue ran past the breakpoint the gutter showed.
   vm == "viewport" or vm == "calltrace" or vm == "breakpoints" or
-    (vm == "state" and action in ["toggleHistory", "loadMore"]) or
+    (vm == "state" and action in ["toggleHistory", "loadMore", "addWatch", "removeWatch"]) or
     (vm == "requestPanel" and action != "jumpToHandler")
 
 const HostedPageOwnedSignals = ["fileTree.", "lowLevelCode."]

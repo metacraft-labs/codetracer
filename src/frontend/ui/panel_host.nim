@@ -28,7 +28,7 @@
 
 import std/[options, sequtils, json, jsffi]
 
-import isonim/core/[owner, signals, computation]
+import isonim/core/[owner, signals, computation, batch]
 import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 from ./pane_host_lookup import findPaneHost
@@ -39,6 +39,7 @@ from ../communication import emit
 from ../../common/ct_event import InternalAddToScratchpad
 import ../viewmodel/session_vm
 from ../viewmodel/viewmodels/calltrace_vm import followDebuggerCall
+from ../viewmodel/viewmodels/state_vm import StateVM
 from ../viewmodel/viewmodels/low_level_code_vm import setShown
 from ../viewmodel/store/replay_data_store import nil
 from ../viewmodel/store/types as vm_types import nil
@@ -267,9 +268,35 @@ proc render(m: PanelMount; session: SessionViewModel) =
           r, session.calltraceVM)
         dom_api.appendChild(node, dom_api.Node(panel))
       of Content.State:
-        let panel = renderStatePanel[WebRenderer, dom_api.Element](
-          r, session.stateVM)
-        dom_api.appendChild(node, dom_api.Node(panel))
+        # Track `session.activeStateVM()` reactively using `createDetachedRoot`
+        # so multi-process switches rebind the State panel cleanly without
+        # disposing the rendered panel on `activeProcessRecordingId` updates.
+        var activeSubDispose: proc() = nil
+        var activeVm: StateVM = nil
+        onCleanup proc() =
+          if not activeSubDispose.isNil:
+            let d = activeSubDispose
+            activeSubDispose = nil
+            d()
+        createEffect proc() =
+          let vm = session.activeStateVM()
+          if vm.isNil or vm == activeVm:
+            return
+          activeVm = vm
+          if not activeSubDispose.isNil:
+            let prev = activeSubDispose
+            activeSubDispose = nil
+            prev()
+          while not dom_api.isNodeNil(node.firstChild):
+            discard dom_api.removeChild(node, node.firstChild)
+          untrack proc() =
+            createDetachedRoot proc(subDispose: proc()) =
+              activeSubDispose = subDispose
+              let panel = renderStatePanel[WebRenderer, dom_api.Element](r, vm)
+              dom_api.appendChild(node, dom_api.Node(panel))
+              let decorate = decorators[Content.State]
+              if not decorate.isNil:
+                decorate(host, session)
       of Content.LowLevelCode:
         let panel = renderLowLevelCodePanel[WebRenderer, dom_api.Element](
           r, session.lowLevelCodeVM)
@@ -328,7 +355,7 @@ proc render(m: PanelMount; session: SessionViewModel) =
         if not renderPane.isNil:
           dom_api.appendChild(node, dom_api.Node(renderPane(r, host, session)))
     let decorate = decorators[mount.kind]
-    if not decorate.isNil:
+    if not decorate.isNil and not (not byCore and mount.kind == Content.State):
       decorate(host, session)
     mount.startMeasuring(session)
 

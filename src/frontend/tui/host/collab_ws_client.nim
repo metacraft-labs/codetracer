@@ -60,6 +60,7 @@ proc surfaceDisplayLabel*(surface: string): string =
   case surface.toLowerAscii()
   of "desktop": "Desktop"
   of "web": "Web"
+  of "vscode", "vs-code", "vs_code": "VS Code"
   of "tui": "TUI"
   of "nvim", "neovim": "Neovim"
   of "emacs": "Emacs"

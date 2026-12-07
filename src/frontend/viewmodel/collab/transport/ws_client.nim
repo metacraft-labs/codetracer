@@ -1,5 +1,5 @@
-## Cross-surface WebSocket collaboration client & native toolbar popover
-## for CodeTracer Desktop (Electron) and Web (Chromium).
+## Cross-surface WebSocket collaboration client & native status-bar indicator
+## for CodeTracer Desktop (Electron), Web (Chromium), and VS Code.
 ##
 ## Speaks the `ct host` room hub protocol (`ws://.../collab/ws/<roomId>`):
 ##   - Bidirectional sync of SHARED state:
@@ -27,22 +27,22 @@ when defined(js):
     const SURFACE_LABELS = {
       desktop: "Desktop",
       web: "Web",
+      vscode: "VS Code",
       tui: "TUI",
       nvim: "Neovim",
       emacs: "Emacs"
     };
 
-    const SURFACE_COLORS = {
-      desktop: "#58a6ff",
-      web: "#3fb950",
-      tui: "#d29922",
-      nvim: "#7ee787",
-      emacs: "#bc8cff"
-    };
-
     function detectSurface() {
       try {
         if (window.CODETRACER_COLLAB_SURFACE) return String(window.CODETRACER_COLLAB_SURFACE).toLowerCase();
+        if (window.location && window.location.search) {
+          const qp = new URLSearchParams(window.location.search);
+          if (qp.get("collabSurface")) return String(qp.get("collabSurface")).toLowerCase();
+        }
+        if (typeof acquireVsCodeApi === "function" || (window.location && window.location.protocol === "vscode-webview:")) {
+          return "vscode";
+        }
         const isElectron =
           (typeof navigator !== "undefined" && /Electron/i.test(navigator.userAgent || "")) ||
           (typeof process !== "undefined" && process && process.versions && !!process.versions.electron) ||
@@ -168,7 +168,7 @@ when defined(js):
       } finally {
         setTimeout(() => {
           state.applyingRemote = false;
-        }, 120);
+        }, 260);
       }
     }
 
@@ -190,6 +190,31 @@ when defined(js):
       }
     }
 
+    let reconcileTimer = null;
+    function schedulePositionReconcile() {
+      if (reconcileTimer) clearTimeout(reconcileTimer);
+      reconcileTimer = setTimeout(() => {
+        reconcileTimer = null;
+        if (!state.connected || !state.following || !state.latestSharedPosition) return;
+        const target = state.latestSharedPosition;
+        const wantTick = Number(target.rrTicks !== undefined ? target.rrTicks : (target.tick || 0));
+        if (wantTick <= 0) return;
+        const cur = (state.handlers && typeof state.handlers.getCurrentPosition === "function")
+          ? state.handlers.getCurrentPosition()
+          : null;
+        const curTick = cur ? Number(cur.rrTicks !== undefined ? cur.rrTicks : (cur.tick || 0)) : -1;
+        if (curTick !== wantTick) {
+          state.lastRemoteSeekTick = wantTick;
+          state.lastRemoteSeekAt = Date.now();
+          withRemoteGuard(() => {
+            if (state.handlers && typeof state.handlers.applyPosition === "function") {
+              state.handlers.applyPosition(target);
+            }
+          });
+        }
+      }, 320);
+    }
+
     function applyRemotePosition(pos) {
       if (!pos || typeof pos !== "object") return;
       state.latestSharedPosition = pos;
@@ -205,6 +230,7 @@ when defined(js):
           state.handlers.applyPosition(pos);
         }
       });
+      schedulePositionReconcile();
       renderUI();
     }
 
@@ -546,50 +572,33 @@ when defined(js):
     }
 
     // -----------------------------------------------------------------------
-    // Native Toolbar Pill & Popover UI (matches CodeTracer dark chrome)
+    // Native Status-Bar Indicator & Menu Popup (100% styled by status_bar.styl)
     // -----------------------------------------------------------------------
-    function ensureStyles() {
-      if (document.getElementById("ct-collab-styles")) return;
-      const style = document.createElement("style");
-      style.id = "ct-collab-styles";
-      style.textContent = [
-        "#ct-collab-anchor { position: fixed; top: 6px; right: 14px; z-index: 9500; display: flex; align-items: center; gap: 6px; font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; font-size: 12px; user-select: none; }",
-        ".ct-collab-btn { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); background: #21252b; color: #d7dae0; font-size: 11.5px; font-weight: 500; cursor: pointer; transition: background 120ms ease, border-color 120ms ease; white-space: nowrap; }",
-        ".ct-collab-btn:hover { background: #2c313a; border-color: rgba(255,255,255,0.22); }",
-        ".ct-collab-btn.live { border-color: rgba(63,185,80,0.45); background: rgba(33,37,43,0.96); }",
-        ".ct-collab-dot { width: 7px; height: 7px; border-radius: 50%; background: #6e7681; flex-shrink: 0; }",
-        ".ct-collab-dot.live { background: #3fb950; box-shadow: 0 0 6px rgba(63,185,80,0.65); }",
-        ".ct-collab-follow-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); background: #1d2127; color: #9da5b4; font-size: 11px; font-weight: 500; cursor: pointer; }",
-        ".ct-collab-follow-chip.following { color: #79c0ff; border-color: rgba(88,166,255,0.38); background: rgba(88,166,255,0.10); }",
-        ".ct-collab-follow-chip.unfollowed { color: #e3b341; border-color: rgba(210,153,34,0.45); background: rgba(210,153,34,0.12); }",
-        ".ct-collab-surf-pills { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }",
-        ".ct-collab-pill { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 500; background: rgba(255,255,255,0.06); color: #c9d1d9; border: 1px solid rgba(255,255,255,0.08); }",
-        "#ct-collab-popover { position: fixed; top: 36px; right: 14px; z-index: 9600; width: 344px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); background: #1b1f26; color: #d7dae0; box-shadow: 0 12px 32px rgba(0,0,0,0.52); padding: 12px 14px; font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; font-size: 12px; display: none; }",
-        "#ct-collab-popover.open { display: block; }",
-        ".ct-collab-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }",
-        ".ct-collab-title { font-size: 13px; font-weight: 600; color: #f0f6fc; }",
-        ".ct-collab-close { background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 15px; padding: 0 4px; }",
-        ".ct-collab-close:hover { color: #f0f6fc; }",
-        ".ct-collab-sec { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.08); }",
-        ".ct-collab-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #8b949e; margin-bottom: 6px; }",
-        ".ct-collab-row { display: flex; gap: 6px; align-items: center; }",
-        ".ct-collab-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.14); background: #12151a; color: #e6edf3; font-size: 11.5px; font-family: ui-monospace, 'Fira Mono', monospace; outline: none; }",
-        ".ct-collab-input:focus { border-color: #58a6ff; }",
-        ".ct-collab-primary { height: 28px; padding: 0 11px; border-radius: 5px; border: 1px solid rgba(88,166,255,0.5); background: #1f6feb; color: #ffffff; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }",
-        ".ct-collab-primary:hover { background: #388bfd; }",
-        ".ct-collab-secondary { height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.14); background: #262c36; color: #c9d1d9; font-size: 11px; cursor: pointer; white-space: nowrap; }",
-        ".ct-collab-secondary:hover { background: #30363d; }",
-        ".ct-collab-danger { height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid rgba(248,81,73,0.35); background: rgba(248,81,73,0.10); color: #f85149; font-size: 11px; cursor: pointer; }",
-        ".ct-collab-danger:hover { background: rgba(248,81,73,0.18); }",
-        ".ct-collab-peer { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px; border-radius: 5px; background: rgba(255,255,255,0.03); margin-bottom: 4px; }",
-        ".ct-collab-peer-left { display: flex; align-items: center; gap: 7px; }",
-        ".ct-collab-peer-dot { width: 7px; height: 7px; border-radius: 50%; }",
-        ".ct-collab-peer-meta { font-size: 10.5px; color: #8b949e; }",
-        ".ct-collab-note { font-size: 11px; color: #8b949e; line-height: 1.45; }",
-        ".ct-collab-err { margin-top: 8px; padding: 6px 8px; border-radius: 5px; background: rgba(248,81,73,0.12); color: #ffa198; font-size: 11px; }"
-      ].join("\n");
-      document.head.appendChild(style);
-    }
+    const ICON_PEERS_SVG =
+      '<svg class="ct-collab-status-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+        '<circle cx="6" cy="5.5" r="2.25" stroke="currentColor" stroke-width="1.3"/>' +
+        '<path d="M2 13c0-2.1 1.75-3.5 4-3.5s4 1.4 4 3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>' +
+        '<circle cx="11.25" cy="6" r="1.75" stroke="currentColor" stroke-width="1.25"/>' +
+        '<path d="M10.75 9.7c1.65.15 3.25 1.25 3.25 3.3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>' +
+      '</svg>';
+
+    const ICON_COPY_SVG =
+      '<svg class="ct-collab-btn-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+        '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2" stroke="currentColor" stroke-width="1.3"/>' +
+        '<path d="M10.5 5.5V3.7c0-.66-.54-1.2-1.2-1.2H3.7c-.66 0-1.2.54-1.2 1.2v5.6c0 .66.54 1.2 1.2 1.2h1.8" stroke="currentColor" stroke-width="1.3"/>' +
+      '</svg>';
+
+    const ICON_START_SVG =
+      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+        '<circle cx="8" cy="8" r="2" fill="currentColor"/>' +
+        '<path d="M4.8 11.2a4.5 4.5 0 0 1 0-6.4M11.2 4.8a4.5 4.5 0 0 1 0 6.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>' +
+      '</svg>';
+
+    const ICON_LEAVE_SVG =
+      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+        '<path d="M6.5 2.5H3.7c-.66 0-1.2.54-1.2 1.2v8.6c0 .66.54 1.2 1.2 1.2h2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>' +
+        '<path d="M10.5 5.25L13.5 8l-3 2.75M13.25 8H6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
 
     function escapeHtml(s) {
       return String(s || "")
@@ -605,22 +614,77 @@ when defined(js):
       return parts[parts.length - 1] || f;
     }
 
+    let statusObserver = null;
+    let dismissListenersInstalled = false;
+
+    function installDismissListeners() {
+      if (dismissListenersInstalled || typeof document === "undefined") return;
+      dismissListenersInstalled = true;
+      document.addEventListener("mousedown", (ev) => {
+        if (!state.popoverOpen) return;
+        const host = document.getElementById("ct-collab-status-host");
+        if (host && host.contains(ev.target)) return;
+        state.popoverOpen = false;
+        renderUI();
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (!state.popoverOpen) return;
+        if (ev.key === "Escape") {
+          state.popoverOpen = false;
+          renderUI();
+          const btn = document.getElementById("ct-collab-toggle-btn");
+          if (btn) btn.focus();
+        }
+      });
+    }
+
+    function ensureStatusObserver() {
+      if (statusObserver || typeof MutationObserver === "undefined" || !document.body) return;
+      const target = document.getElementById("status") || document.body;
+      statusObserver = new MutationObserver(() => {
+        const host = findStatusHost();
+        if (host && !host.querySelector("#ct-collab-toggle-btn")) {
+          renderUI();
+        }
+      });
+      statusObserver.observe(target, { childList: true, subtree: true });
+    }
+
+    function findStatusHost() {
+      let host = document.getElementById("ct-collab-status-host");
+      if (host) return host;
+      const statusRight = document.querySelector("#status-base .status-right");
+      if (!statusRight) return null;
+      host = document.createElement("span");
+      host.id = "ct-collab-status-host";
+      host.className = "ct-collab-status-host";
+      const locStatus = statusRight.querySelector("#location-status");
+      if (locStatus) statusRight.insertBefore(host, locStatus);
+      else statusRight.appendChild(host);
+      return host;
+    }
+
     function ensureDom() {
       if (!document.body) return null;
-      ensureStyles();
-      let anchor = document.getElementById("ct-collab-anchor");
-      if (!anchor) {
-        anchor = document.createElement("div");
-        anchor.id = "ct-collab-anchor";
-        document.body.appendChild(anchor);
+      installDismissListeners();
+      ensureStatusObserver();
+      const host = findStatusHost();
+      if (!host) return null;
+      let btnWrap = host.querySelector(":scope > .ct-collab-status-slot");
+      if (!btnWrap) {
+        btnWrap = document.createElement("span");
+        btnWrap.className = "ct-collab-status-slot";
+        host.appendChild(btnWrap);
       }
-      let pop = document.getElementById("ct-collab-popover");
+      let pop = host.querySelector(":scope > #ct-collab-popover");
       if (!pop) {
         pop = document.createElement("div");
         pop.id = "ct-collab-popover";
-        document.body.appendChild(pop);
+        pop.className = "ct-collab-popover";
+        pop.setAttribute("role", "menu");
+        host.appendChild(pop);
       }
-      return { anchor, pop };
+      return { host, btnWrap, pop };
     }
 
     function copyText(text, label) {
@@ -642,83 +706,78 @@ when defined(js):
       const dom = ensureDom();
       if (!dom) return;
 
-      // Compact topbar button + follow toggle
-      const surfaces = [];
-      const seenSurf = new Set();
-      for (const p of state.participants) {
-        const s = String(p.surface || "web").toLowerCase();
-        if (!seenSurf.has(s)) {
-          seenSurf.add(s);
-          surfaces.push(s);
-        }
+      const peerCount = state.participants.length;
+      dom.host.setAttribute("data-collab-connected", state.connected ? "true" : "false");
+      dom.host.setAttribute("data-collab-peers", String(peerCount));
+      dom.host.setAttribute("data-collab-following", state.following ? "true" : "false");
+      dom.host.setAttribute("data-collab-open", state.popoverOpen ? "true" : "false");
+
+      // Compact native status-bar trigger: monochrome icon + peer count when live
+      const triggerClasses = ["ct-collab-status-trigger", "status-inline"];
+      if (state.connected) triggerClasses.push("ct-collab-status-trigger--live");
+      if (state.popoverOpen) triggerClasses.push("ct-collab-status-trigger--open");
+      if (state.connected && !state.following) triggerClasses.push("ct-collab-status-trigger--local");
+
+      let triggerTextHtml = "";
+      let triggerTitle = "";
+      if (state.connected) {
+        const countStr = String(peerCount);
+        triggerTextHtml = '<span class="ct-collab-status-count">' + escapeHtml(countStr) + '</span>';
+        triggerTitle = "Live session · " + countStr + " connected" +
+          (state.following ? "" : " (Local view)") + " — Click to view peers";
+      } else if (state.connecting) {
+        triggerTextHtml = '<span class="ct-collab-status-label">…</span>';
+        triggerTitle = "Connecting to live session…";
+      } else {
+        triggerTextHtml = '<span class="ct-collab-status-label">Share</span>';
+        triggerTitle = "Live session — Click to start or join";
       }
 
-      if (state.connected) {
-        const pillsHtml = surfaces.map((s) => {
-          const c = SURFACE_COLORS[s] || "#8b949e";
-          return '<span class="ct-collab-pill"><span style="width:6px;height:6px;border-radius:50%;background:' + c + ';display:inline-block;"></span>' + escapeHtml(surfaceLabel(s)) + '</span>';
-        }).join("");
-        const followClass = state.following ? "following" : "unfollowed";
-        const followText = state.following ? "Following" : "Local view";
-        dom.anchor.innerHTML =
-          '<button id="ct-collab-toggle-btn" class="ct-collab-btn live" title="Live collaborative debugging session">' +
-            '<span class="ct-collab-dot live"></span>' +
-            '<span>Live · ' + state.participants.length + '</span>' +
-            '<span class="ct-collab-surf-pills">' + pillsHtml + '</span>' +
-          '</button>' +
-          '<button id="ct-collab-follow-btn" class="ct-collab-follow-chip ' + followClass + '" title="Toggle following shared debugger steps">' +
-            escapeHtml(followText) +
-          '</button>';
-      } else {
-        dom.anchor.innerHTML =
-          '<button id="ct-collab-toggle-btn" class="ct-collab-btn" title="Start or join a live collaborative debugging room">' +
-            '<span class="ct-collab-dot"></span>' +
-            '<span>' + (state.connecting ? "Connecting…" : "Collaborate") + '</span>' +
-          '</button>';
-      }
+      dom.btnWrap.innerHTML =
+        '<button id="ct-collab-toggle-btn" type="button" class="' + triggerClasses.join(" ") + '"' +
+          ' title="' + escapeHtml(triggerTitle) + '"' +
+          ' aria-haspopup="menu" aria-expanded="' + (state.popoverOpen ? "true" : "false") + '">' +
+          ICON_PEERS_SVG +
+          triggerTextHtml +
+        '</button>';
 
       const toggleBtn = document.getElementById("ct-collab-toggle-btn");
       if (toggleBtn) {
-        toggleBtn.onclick = () => {
+        toggleBtn.onclick = (ev) => {
+          ev.stopPropagation();
           state.popoverOpen = !state.popoverOpen;
           renderUI();
         };
       }
-      const followBtn = document.getElementById("ct-collab-follow-btn");
-      if (followBtn) {
-        followBtn.onclick = () => {
-          setFollow(!state.following);
-        };
-      }
 
-      // Popover panel
+      // Native upward popup menu
       if (!state.popoverOpen) {
-        dom.pop.className = "";
+        dom.pop.className = "ct-collab-popover";
+        dom.pop.innerHTML = "";
         return;
       }
-      dom.pop.className = "open";
+      dom.pop.className = "ct-collab-popover open";
 
       if (!state.connected) {
         dom.pop.innerHTML =
-          '<div class="ct-collab-hdr">' +
-            '<div class="ct-collab-title">Live Collaboration</div>' +
-            '<button id="ct-collab-close-btn" class="ct-collab-close" aria-label="Close">×</button>' +
+          '<div class="ct-collab-pop-header">' +
+            '<span class="ct-collab-pop-title">Live Session</span>' +
           '</div>' +
-          '<div class="ct-collab-note">Debug one recording together across Desktop, Web, TUI, Neovim, and Emacs.</div>' +
-          '<div class="ct-collab-sec">' +
-            '<button id="ct-collab-start-btn" class="ct-collab-primary" style="width:100%;">Start Live Session</button>' +
-          '</div>' +
-          '<div class="ct-collab-sec">' +
-            '<div class="ct-collab-label">Join Existing Room</div>' +
-            '<div class="ct-collab-row">' +
-              '<input id="ct-collab-join-input" class="ct-collab-input" type="text" placeholder="Room URL or ID (ws:// or http://)" value="' + escapeHtml(state.wsUrl || state.joinUrl) + '"/>' +
-              '<button id="ct-collab-join-btn" class="ct-collab-secondary">Join</button>' +
+          '<div class="ct-collab-pop-divider"></div>' +
+          '<button id="ct-collab-start-btn" type="button" class="ct-menu-item ct-collab-action-row" role="menuitem">' +
+            '<span class="ct-menu-item-icon">' + ICON_START_SVG + '</span>' +
+            '<span class="ct-menu-item-label">Start live session</span>' +
+          '</button>' +
+          '<div class="ct-collab-pop-divider"></div>' +
+          '<div class="ct-collab-join-section">' +
+            '<div class="ct-collab-join-label">Join session</div>' +
+            '<div class="ct-collab-join-row">' +
+              '<input id="ct-collab-join-input" class="ct-input-panel ct-collab-join-input" type="text" placeholder="Room URL or ID" value="' + escapeHtml(state.wsUrl || state.joinUrl) + '"/>' +
+              '<button id="ct-collab-join-btn" type="button" class="ct-collab-join-btn">Join</button>' +
             '</div>' +
-          '</div>' +
-          (state.errorMsg ? ('<div class="ct-collab-err">' + escapeHtml(state.errorMsg) + '</div>') : '');
+            (state.errorMsg ? ('<div class="ct-collab-err">' + escapeHtml(state.errorMsg) + '</div>') : '') +
+          '</div>';
 
-        const closeBtn = document.getElementById("ct-collab-close-btn");
-        if (closeBtn) closeBtn.onclick = () => { state.popoverOpen = false; renderUI(); };
         const startBtn = document.getElementById("ct-collab-start-btn");
         if (startBtn) startBtn.onclick = () => { startRoom(); };
         const joinBtn = document.getElementById("ct-collab-join-btn");
@@ -735,62 +794,59 @@ when defined(js):
       } else {
         const peersHtml = state.participants.map((p) => {
           const s = String(p.surface || "web").toLowerCase();
-          const c = SURFACE_COLORS[s] || "#8b949e";
+          const surfText = surfaceLabel(s);
+          const rawName = String(p.displayName || surfText);
           const isMe = p.clientId === state.clientId;
-          const status = p.following === false ? "exploring locally" : "following";
-          return '<div class="ct-collab-peer">' +
-            '<div class="ct-collab-peer-left">' +
-              '<span class="ct-collab-peer-dot" style="background:' + c + ';"></span>' +
-              '<span>' + escapeHtml(p.displayName || surfaceLabel(s)) + (isMe ? " (you)" : "") + '</span>' +
-              '<span class="ct-collab-pill">' + escapeHtml(surfaceLabel(s)) + '</span>' +
-            '</div>' +
-            '<span class="ct-collab-peer-meta">' + escapeHtml(status) + '</span>' +
+          const isFollowing = p.following !== false;
+          const dotClass = isFollowing
+            ? "ct-collab-peer-dot ct-collab-peer-dot--following"
+            : "ct-collab-peer-dot ct-collab-peer-dot--local";
+          const statusText = isFollowing ? "following" : "local view";
+          const showSurfMeta = rawName.toLowerCase() !== surfText.toLowerCase();
+          const subText = showSurfMeta ? (surfText + " · " + statusText) : statusText;
+          return '<div class="ct-menu-item ct-collab-peer-row" role="menuitem">' +
+            '<span class="ct-menu-item-icon"><span class="' + dotClass + '"></span></span>' +
+            '<span class="ct-menu-item-label">' + escapeHtml(rawName) +
+              (isMe ? '<span class="ct-collab-peer-you"> (you)</span>' : '') +
+            '</span>' +
+            '<span class="ct-menu-item-sublabel ct-collab-peer-meta">' + escapeHtml(subText) + '</span>' +
           '</div>';
         }).join("");
 
-        const sharedStop = state.latestSharedPosition
-          ? (shortFile(state.latestSharedPosition.file) + ":" + Number(state.latestSharedPosition.line || 0) + " · tick " + Number(state.latestSharedPosition.rrTicks || state.latestSharedPosition.tick || 0))
-          : "waiting for step";
+        const sharedStop = state.latestSharedPosition && state.latestSharedPosition.file
+          ? (shortFile(state.latestSharedPosition.file) + ":" + Number(state.latestSharedPosition.line || 0))
+          : "";
+        const followLabel = state.following ? "Follow shared cursor" : "Snap & Follow";
+        const followMeta = sharedStop || (state.following ? "Active" : "Local view");
 
         dom.pop.innerHTML =
-          '<div class="ct-collab-hdr">' +
-            '<div class="ct-collab-title">Room · ' + escapeHtml(state.roomId) + '</div>' +
-            '<button id="ct-collab-close-btn" class="ct-collab-close" aria-label="Close">×</button>' +
+          '<div class="ct-collab-pop-header">' +
+            '<span class="ct-collab-pop-heading">' +
+              '<span class="ct-collab-pop-title">Live Session</span>' +
+              '<span class="ct-collab-pop-count">· ' + peerCount + ' connected</span>' +
+            '</span>' +
+            '<button id="ct-collab-copy-join" type="button" class="ct-collab-copy-btn" title="' + escapeHtml(state.joinUrl || "Copy invite URL") + '">' +
+              ICON_COPY_SVG +
+              '<span>' + (state.copiedLabel === "join" ? "Copied" : "Copy URL") + '</span>' +
+            '</button>' +
           '</div>' +
-          '<div class="ct-collab-row" style="margin-bottom:8px;">' +
-            '<input class="ct-collab-input" type="text" readonly value="' + escapeHtml(state.joinUrl) + '"/>' +
-            '<button id="ct-collab-copy-join" class="ct-collab-secondary">' + (state.copiedLabel === "join" ? "Copied" : "Copy URL") + '</button>' +
+          '<div class="ct-collab-pop-divider"></div>' +
+          '<div class="ct-collab-peer-list">' +
+            (peersHtml || '<div class="ct-collab-empty">No peers connected</div>') +
           '</div>' +
-          '<div class="ct-collab-row">' +
-            '<input class="ct-collab-input" type="text" readonly value="' + escapeHtml(state.wsUrl) + '"/>' +
-            '<button id="ct-collab-copy-ws" class="ct-collab-secondary">' + (state.copiedLabel === "ws" ? "Copied" : "Copy WS") + '</button>' +
-          '</div>' +
-          '<div class="ct-collab-sec">' +
-            '<div class="ct-collab-label">Connected Surfaces (' + state.participants.length + ')</div>' +
-            peersHtml +
-          '</div>' +
-          '<div class="ct-collab-sec">' +
-            '<div class="ct-collab-row" style="justify-content:space-between;">' +
-              '<div>' +
-                '<div style="font-weight:500;color:#e6edf3;">' + (state.following ? "Following shared cursor" : "Exploring locally") + '</div>' +
-                '<div class="ct-collab-peer-meta">Shared stop: ' + escapeHtml(sharedStop) + '</div>' +
-              '</div>' +
-              '<button id="ct-collab-pop-follow" class="ct-collab-secondary">' + (state.following ? "Unfollow" : "Snap & Follow") + '</button>' +
-            '</div>' +
-          '</div>' +
-          '<div class="ct-collab-sec">' +
-            '<div class="ct-collab-note"><strong style="color:#c9d1d9;">Shared:</strong> execution step, breakpoints, tracepoints, watches, calltrace.<br/><strong style="color:#c9d1d9;">Local:</strong> scroll, non-active tabs, layout, variables tree.</div>' +
-          '</div>' +
-          '<div class="ct-collab-sec" style="display:flex;justify-content:flex-end;">' +
-            '<button id="ct-collab-leave-btn" class="ct-collab-danger">Leave Session</button>' +
-          '</div>';
+          '<div class="ct-collab-pop-divider"></div>' +
+          '<button id="ct-collab-pop-follow" type="button" class="ct-menu-item ct-collab-action-row" role="menuitemcheckbox" aria-checked="' + (state.following ? "true" : "false") + '">' +
+            '<span class="ct-menu-item-check">' + (state.following ? "✓" : "") + '</span>' +
+            '<span class="ct-menu-item-label">' + escapeHtml(followLabel) + '</span>' +
+            '<span class="ct-menu-item-sublabel ct-collab-stop-meta">' + escapeHtml(followMeta) + '</span>' +
+          '</button>' +
+          '<button id="ct-collab-leave-btn" type="button" class="ct-menu-item ct-collab-action-row ct-collab-leave-row" role="menuitem">' +
+            '<span class="ct-menu-item-icon">' + ICON_LEAVE_SVG + '</span>' +
+            '<span class="ct-menu-item-label">Leave session</span>' +
+          '</button>';
 
-        const closeBtn = document.getElementById("ct-collab-close-btn");
-        if (closeBtn) closeBtn.onclick = () => { state.popoverOpen = false; renderUI(); };
         const copyJoin = document.getElementById("ct-collab-copy-join");
-        if (copyJoin) copyJoin.onclick = () => copyText(state.joinUrl, "join");
-        const copyWs = document.getElementById("ct-collab-copy-ws");
-        if (copyWs) copyWs.onclick = () => copyText(state.wsUrl, "ws");
+        if (copyJoin) copyJoin.onclick = () => copyText(state.joinUrl || state.wsUrl, "join");
         const popFollow = document.getElementById("ct-collab-pop-follow");
         if (popFollow) popFollow.onclick = () => setFollow(!state.following);
         const leaveBtn = document.getElementById("ct-collab-leave-btn");
@@ -825,6 +881,7 @@ when defined(js):
           revision: state.revision,
           participants: state.participants.slice(),
           latestSharedPosition: state.latestSharedPosition,
+          popoverOpen: state.popoverOpen,
           errorMsg: state.errorMsg
         };
       }
@@ -842,15 +899,18 @@ when defined(js):
       const loc = window.location;
       if (loc && (loc.protocol === "http:" || loc.protocol === "https:")) {
         const params = new URLSearchParams(loc.search || "");
+        const surfOverride = params.get("collabSurface") || undefined;
         if (params.get("collab")) {
           connect(params.get("collab"), {
-            displayName: params.get("collabName") || undefined
+            displayName: params.get("collabName") || undefined,
+            surface: surfOverride
           });
         } else if (loc.pathname && loc.pathname.startsWith("/collab/join/")) {
           const roomId = decodeURIComponent(loc.pathname.slice("/collab/join/".length).split("/")[0] || "");
           if (roomId) {
             connect(roomId, {
-              displayName: params.get("collabName") || undefined
+              displayName: params.get("collabName") || undefined,
+              surface: surfOverride
             });
           }
         }

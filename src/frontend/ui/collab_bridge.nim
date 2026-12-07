@@ -191,6 +191,8 @@ when defined(js):
         let name =
           if not data.startOptions.collabDisplayName.isNil and ($data.startOptions.collabDisplayName).len > 0:
             data.startOptions.collabDisplayName
+          elif not jsNullish(st) and not jsNullish(st[cstring"displayName"]) and ($st[cstring"displayName"].to(cstring)).len > 0:
+            st[cstring"displayName"].to(cstring)
           else:
             cstring"Desktop"
         discard api.connect(data.startOptions.collabJoinUrl, js{ displayName: name })

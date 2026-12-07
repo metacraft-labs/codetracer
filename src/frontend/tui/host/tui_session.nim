@@ -2387,7 +2387,10 @@ proc noteWhere(s: TuiSession; rt: TuiRuntime) =
   ## PLAT-50: after a click moved the debugger, the status line says where it
   ## landed — as a step names what it did — instead of keeping the note of
   ## whatever happened before (it kept the startup's `main.py:1 tick 0`).
-  rt.app.notification = s.describe()
+  if not s.collab.isNil and s.collab.connected:
+    rt.app.notification = s.collab.statusText()
+  else:
+    rt.app.notification = s.describe()
 
 proc moved(s: TuiSession; rt: TuiRuntime) =
   ## A click moved the debugger: the panes follow it, and the status line
@@ -2693,6 +2696,8 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
       os.sleep(held)
     rt.app.viewedFile = ""
     s.refresh(rt)
+    if not s.collab.isNil and s.collab.connected:
+      rt.app.notification = s.collab.statusText()
   elif outcome.refreshesSession:
     s.refresh(rt)
   elif outcome.pagesCallTrace:
@@ -2904,6 +2909,8 @@ proc finishLanding*(s: TuiSession; rt: TuiRuntime): bool =
   if s.seekLanding:
     s.seekLanding = false
     s.noteWhere(rt)
+  elif not s.collab.isNil and s.collab.connected:
+    rt.app.notification = s.collab.statusText()
   true
 
 proc finishMove*(s: TuiSession; rt: TuiRuntime) =
