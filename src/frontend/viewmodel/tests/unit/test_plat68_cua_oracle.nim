@@ -68,7 +68,8 @@ const
                  "3.9", "4"]
   EmacsSections = ["3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7", "3.8",
                    "3.9", "3.10", "3.11", "3.12"]
-  ExpectedCuaTuples = 326
+  ExpectedCuaTuples = 327
+    ## +1 on 2026-12-07: the arrange mode's `Ctrl+K A` (Layout-Gestures §5.4).
     ## The binding tuples CUA-Keymap.md §3.1 – §3.9 and §4 publish (their
     ## legacy fallbacks are §3.10's), counted from the document on 2026-10-12
     ## (293, then +10 for §3.8's program-menu rows: `Alt`, `` Alt+` ``, `F10`
@@ -87,7 +88,8 @@ const
     ## `E`, the Nim trace operations; +1 for §3.3's `Insert`,
     ## `input.toggle-overwrite` in the editor; +2 for §3.7's `Ctrl+K G C` / `Ctrl+K G D`,
     ## the generated C and the disassembly).
-  ExpectedEmacsTuples = 193
+  ExpectedEmacsTuples = 194
+    ## +1 on 2026-12-07: the arrange mode's `Ctrl+X W A` (Layout-Gestures §5.4).
     ## 188 until PLAT-70 Part C moved isearch's `Ctrl+W` (§3.9) and `Alt+S .`
     ## (§3.6) into the oracle (`Ctrl+G` and `Enter` changed operation only).
     ## Emacs-Keymap.md §3.1 – §3.12's (+1: `` Alt+` ``, `tmm-menubar`; +1:

@@ -43,6 +43,9 @@ from ../../viewmodel/keymap/scope_path import SessionActivityScope  # CTF-M3
 import ct_docking_layout/auto_hide_hover
 import headless_app/codetracer_panes
 import headless_app/file_tree_menu   # K19: the Files pane's menu
+import headless_app/layout_arrange_mode   # Layout-Gestures §5.3
+import headless_app/layout_focus_history  # `layout.focus-last`, MRU ties
+import headless_app/layout_gesture_ops    # Layout-Gestures §5.2
 
 import ./commands/interpreter
 import ./edit_binding
@@ -632,6 +635,12 @@ type
     zoom*: LayoutZoom
       ## `layout.zoom`'s state while no layout binding drives the
       ## arrangement; with one, the binding's layout holds it (`shownZoom`).
+    arrange*: ArrangeMode
+      ## The arrange mode (Layout-Gestures §5.3); its layers follow it in
+      ## `syncOverlayLayers`.
+    focusHistory*: FocusHistory
+      ## The panes that had the focus, most recent first: `layout.focus-last`
+      ## and the directional gestures' tie-break.
     hostingPane*: bool
     focusSpot*: FocusSpot
       ## The screen-reader mode (Terminal-Adaptation §9.4): the focused
@@ -928,6 +937,8 @@ proc newTuiRuntime*(app: TuiApp; caps: TerminalCapabilities;
     modal: initModalState(),
     focus: newPaneFocus(projection),
     zoom: initZoomState(),
+    arrange: initArrangeMode(),
+    focusHistory: initFocusHistory(),
     prompt: initCommandLineModel(),
     dispatcher: Dispatcher(),
     context: CommandContext(),
@@ -1039,6 +1050,9 @@ proc zoomedDocked*(rt: TuiRuntime; docked: seq[DockedPane]): seq[DockedPane] =
   ## The docked panes drawn beside the tree: all of them, except under
   ## `zmWindow`, which hides the strips (Layout-Gestures §6.3).
   if rt.shownZoom.mode == zmWindow: @[] else: docked
+
+proc arrangeEvent*(rt: TuiRuntime; ev: ArrangeEvent)
+  ## Forward-declared: a click ends the arrange mode (`routeMouseReport`).
 
 proc toggleLayoutZoom*(rt: TuiRuntime; focused: PaneKind;
                        mode: ZoomMode): string =
@@ -1511,7 +1525,8 @@ proc wrappedEditPaneModel*(rt: TuiRuntime): EditPaneModel =
 proc noteFocus(rt: TuiRuntime; pane: PaneKind) =
   ## A focus move's status-line word. In the screen-reader mode the frame's
   ## focus announcement says it (Terminal-Adaptation §9.4 SR-D7), with the
-  ## row, so nothing is written here.
+  ## row, so nothing is written here. The move enters the focus history.
+  rt.focusHistory.noteFocus(0, toPaneId(pane))
   if not rt.caps.screenReader:
     rt.note("focus " & $pane)
 
@@ -6773,6 +6788,10 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
   # were — and nothing else: a tab drag or a divider has no meaning inside
   # a maximized pane, whose tab menu (`routePaneClick`) restores it.
   let geometry = rt.paintedGeometry()
+  # Layout-Gestures §5.3: a click ends the arrange mode (and keeps a resize
+  # session's steps, as one undo entry).
+  if rt.arrange.isOpen and event.kind == mekPress:
+    rt.arrangeEvent(aeLeave)
   # PLAT-55: a left press on a shown docked pane gives it the list keys.
   if event.kind == mekPress and event.button == mbLeft:
     let r = event.row
@@ -9104,6 +9123,11 @@ proc syncOverlayLayers(rt: TuiRuntime) =
                                                           ikRevealingDock}
   if not gesture:
     rt.want(LayoutGestureTable, "window", "", false)
+  # Layout-Gestures §5.3: the resize sub-mode's layer above the mode's.
+  if rt.arrange.state != asResizing:
+    rt.want(ArrangeResizeTable, "window", "RESIZE", false)
+  if not rt.arrange.isOpen:
+    rt.want(ArrangeTable, "window", "ARRANGE", false)
   if not rt.app.menu.isOpen:
     rt.want(MenuTable, "window", "", false)
   if not rt.app.content.open:
@@ -9126,6 +9150,8 @@ proc syncOverlayLayers(rt: TuiRuntime) =
   rt.want(ContextMenuTable, "window", "MENU", rt.app.contextMenu.open)
   rt.want(MenuTable, "window", "", rt.app.menu.isOpen)
   rt.want(LayoutGestureTable, "window", "", gesture)
+  rt.want(ArrangeTable, "window", "ARRANGE", rt.arrange.isOpen)
+  rt.want(ArrangeResizeTable, "window", "RESIZE", rt.arrange.state == asResizing)
   rt.want(ContentViewTable, "window", "", rt.app.content.open)
   rt.want(TerminalInfoTable, "window", "", rt.terminalInfo.open)
   rt.syncVideoPlayerLayers()
@@ -9181,6 +9207,60 @@ proc unmountGoneOwners(rt: TuiRuntime) =
         # stays the document's (`EditorState.search`).
         rt.app.find = FindVM()
 
+proc arrangeEvent*(rt: TuiRuntime; ev: ArrangeEvent) =
+  ## One arrange-mode event: the mode's policy (`layout_arrange_mode`)
+  ## decides; the resize session is squashed or reverted on the binding's
+  ## history here, and the layers follow the mode (`syncOverlayLayers`).
+  let bound = rt.layoutBindingEnabled()
+  let mark = if bound: rt.app.layoutBinding.history.mark else: 0
+  let s = rt.arrange.step(ev, mark)
+  for e in s.effects:
+    case e
+    of efSquashSession:
+      if bound: rt.app.layoutBinding.history.squashSince(s.sessionMark)
+    of efRevertSession:
+      if bound:
+        rt.app.layoutBinding.history.revertTo(s.sessionMark)
+        rt.rebuildFocus()
+    of efPushArrange, efPopArrange, efPushResize, efPopResize:
+      discard
+  rt.syncOverlayLayers()
+
+proc performGesture*(rt: TuiRuntime; operation: string): bool =
+  ## A tiling-gesture operation (Layout-Gestures §5.2) on the focused pane:
+  ## the ViewModel's answer (`layout_gesture_ops.gestureFor`) performed
+  ## through the layout binding. False when `operation` is not a gesture.
+  let (had, focused) = rt.focus.focusedPane()
+  if not had:
+    rt.note("nothing is focused")
+    return true
+  if not rt.layoutBindingEnabled():
+    case operation
+    of "layout.zoom": rt.note(rt.toggleLayoutZoom(focused, zmRegion))
+    of "layout.zoom-window": rt.note(rt.toggleLayoutZoom(focused, zmWindow))
+    else: rt.note(operation & " needs the layout binding (--layout-binding)")
+    return true
+  let b = rt.app.layoutBinding
+  let ctx = initGestureContext(toPaneId(focused), rt.focusHistory.preferredOf(0))
+  let a = gestureFor(operation, b.layout, ctx)
+  case a.kind
+  of gaCommand:
+    let act = b.dispatch(a.command.get)
+    rt.rebuildFocus()
+    if act.status == lasRefused:
+      rt.note(act.message)
+  of gaZoom:
+    rt.note(rt.toggleLayoutZoom(focused, a.zoomMode))
+  of gaFocus:
+    let kind = paneKind(a.focus.get)
+    if kind.isSome and rt.focus.focusPaneKind(kind.get):
+      rt.noteFocus(kind.get)
+  of gaNote:
+    rt.note(a.note)
+  of gaNotGesture:
+    return false
+  true
+
 proc routeKey*(rt: TuiRuntime; name: string; nowMs: int64): EditingResolution =
   ## One canonical key through the shared router, for THIS terminal's scope
   ## path and facts. The router keeps the pending prefix.
@@ -9188,7 +9268,13 @@ proc routeKey*(rt: TuiRuntime; name: string; nowMs: int64): EditingResolution =
   # The PATH FIRST: building it re-hangs the focus tree for what is open
   # now (a closed overlay's nodes come down), and the facts read that tree.
   let path = rt.scopePath
-  rt.router.route(rt.sessionFacts, path, rt.navMode, name, nowMs)
+  result = rt.router.route(rt.sessionFacts, path, rt.navMode, name, nowMs)
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is — the layers below.
+  if rt.arrange.isOpen and result.kind != erPending and
+     not result.layer.endsWith(":" & ArrangeTable) and
+     not result.layer.endsWith(":" & ArrangeResizeTable):
+    rt.arrangeEvent(aeUnboundKey)
 
 proc probeKey*(rt: TuiRuntime; name: string): EditingResolution =
   ## What `name` WOULD resolve to now, with no effect on the router.
@@ -10559,6 +10645,36 @@ proc buildOperationTables(rt: TuiRuntime) =
   session.onEach(["menu.open", "menu.toggle", "menu.open-folder"], act do:
     rt.runMenuOperation(c.name, c.argument))
   session.bindOp("layout.reveal-next-docked", act(rt.cycleReveal(outcome)))
+  # Layout-Gestures §5.2–§5.3: the tiling gestures and the arrange mode.
+  proc gestureOp(rt: TuiRuntime; name: string): TerminalAction =
+    (proc(c: TerminalCall; outcome: var RuntimeOutcome): bool =
+       result = rt.performGesture(name)
+       outcome.repaint = true)
+  for name in LayoutGestureOperations:
+    session.bindOp(name, gestureOp(rt, name))
+  proc arrangeOp(rt: TuiRuntime; ev: ArrangeEvent): TerminalAction =
+    (proc(c: TerminalCall; outcome: var RuntimeOutcome): bool =
+       rt.arrangeEvent(ev)
+       outcome.repaint = true
+       true)
+  for (name, ev) in [("layout.arrange-mode", aeEnter),
+                     ("layout.arrange-resize", aeResize),
+                     ("layout.arrange-resize-keep", aeKeep),
+                     ("layout.arrange-resize-cancel", aeCancel),
+                     ("layout.arrange-leave", aeLeave)]:
+    session.bindOp(name, arrangeOp(rt, ev))
+  session.bindOp("layout.undo", act do:
+    if not rt.layoutBindingEnabled():
+      return false
+    rt.note(rt.app.layoutBinding.undoLayout().message)
+    rt.rebuildFocus())
+  session.bindOp("layout.redo", act do:
+    if not rt.layoutBindingEnabled():
+      return false
+    rt.note(rt.app.layoutBinding.redoLayout().message)
+    rt.rebuildFocus())
+  session.bindOp("layout.move-pane-to-new-window", act do:
+    rt.note("the terminal has one window; a pane cannot move to another"))
   # PLAT-47: `Esc` CANCELS A GESTURE IN FLIGHT — a drag's drop tint and ghost
   # go, a held divider snaps back, and nothing is committed.
   session.bindOp("layout.cancel-drag", act do:

@@ -17,6 +17,7 @@ import ../../../../common/assertion_tally
 import ct_docking_layout/[layout_model, layout_gestures]
 import headless_app/codetracer_panes
 import headless_app/layout_arrange_mode
+import keymap/operation_catalogue
 
 const ExpectedAssertions = 15
 

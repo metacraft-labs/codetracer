@@ -43,22 +43,11 @@ const
     "layout.new-full-calltrace", "layout.new-horizontal-group",
     "layout.new-state", "layout.new-terminal", "layout.new-vertical-group",
     "layout.save", "layout.switch-debug-wide", "layout.switch-edit-normal",
-    # The tiling gestures: catalogued for the palette and users' rows; the
-    # front ends' default chords and arrange mode come with their bindings.
-    "layout.focus-last", "layout.next-tab", "layout.previous-tab",
-    "layout.move-left", "layout.move-right", "layout.move-up",
-    "layout.move-down", "layout.move-to-edge-left",
-    "layout.move-to-edge-right", "layout.move-to-edge-up",
-    "layout.move-to-edge-down", "layout.swap-left", "layout.swap-right",
-    "layout.swap-up", "layout.swap-down", "layout.swap-next",
-    "layout.grow-left", "layout.grow-right", "layout.grow-up",
-    "layout.grow-down", "layout.shrink-left", "layout.shrink-right",
-    "layout.shrink-up", "layout.shrink-down", "layout.split-out-right",
-    "layout.split-out-down", "layout.toggle-axis", "layout.toggle-tabbed",
-    "layout.zoom", "layout.zoom-window", "layout.equalize",
-    "layout.equalize-all", "layout.rotate", "layout.rotate-back",
-    "layout.reverse", "layout.dock-toggle", "layout.move-pane-to-new-window",
-    "layout.arrange-mode", "layout.undo", "layout.redo",
+    # The tiling gestures with no default chord in any base (Layout-Gestures
+    # §5.3–§5.4): reached through the palette and users' rows.
+    "layout.move-to-edge-left", "layout.move-to-edge-right",
+    "layout.move-to-edge-up", "layout.move-to-edge-down", "layout.swap-next",
+    "layout.equalize-all", "layout.reverse",
     "palette.fixed-search", "preferences.options", "search.replace-in-files",
     # the desktop palette's developer setting and keymap choices
     "preferences.toggle-shared-editor", "preferences.keymap-cua",

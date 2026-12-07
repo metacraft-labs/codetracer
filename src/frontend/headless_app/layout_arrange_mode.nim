@@ -1,9 +1,9 @@
 ## headless_app/layout_arrange_mode.nim — the arrange mode's policy, for every
 ## front end (Layout-Gestures §5.3).
 ##
-## The arrange mode is a pushed keymap layer (`ArrangeTable`) entered by one
-## chord per base and then driven by single keys; its `r` sub-mode
-## (`ArrangeResizeTable`) is a second layer above it, in which a direction
+## The arrange mode is a pushed keymap layer (`operation_catalogue.
+## ArrangeTable`) entered by one chord per base and then driven by single
+## keys; its `r` sub-mode (`ArrangeResizeTable`) is a second layer above it, in which a direction
 ## grows the focused region, `Shift`+direction shrinks it, `Enter` keeps the
 ## session and `Escape` reverts it. The mode ends on `Enter`, `Escape`, a
 ## click, or any key its layers do not bind — that key is then resolved as
@@ -61,12 +61,6 @@ type
     state*: ArrangeState
     resizeMark*: int
       ## The history's `mark` when the resize session began; -1 outside one.
-
-const
-  ArrangeTable* = "layout-arrange"
-    ## The arrange mode's layer.
-  ArrangeResizeTable* = "layout-arrange-resize"
-    ## Its `r` sub-mode's layer.
 
 func initArrangeMode*(): ArrangeMode =
   ArrangeMode(state: asClosed, resizeMark: -1)

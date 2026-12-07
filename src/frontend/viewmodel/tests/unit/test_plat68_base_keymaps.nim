@@ -40,7 +40,9 @@ import ../../../../common/assertion_tally
 import ../../editing_core
 import ../../keymap/[overlay_rows, pointer_rows]
 
-const ExpectedAssertions = 1238
+const ExpectedAssertions = 1240
+  ## +2 on 2026-12-07, measured: the arrange mode's entry rows, CUA's
+  ## `Ctrl+K A` and Emacs's `Ctrl+X W A` — one `when` assertion per shipped row.
   ## +1 on 2026-11-29, measured: CUA's editor `Insert` row
   ## (`input.toggle-overwrite` while the editor is writable) — one `when`
   ## assertion per shipped row.

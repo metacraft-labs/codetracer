@@ -156,6 +156,8 @@ const
     BaseRow(chords: "Alt+`", operation: "menu.open", table: G),
     BaseRow(chords: "Ctrl+X O", operation: "layout.focus-next-pane", table: G),
     BaseRow(chords: "Ctrl+X 1", operation: "layout.maximize-pane", table: G),
+    # Layout-Gestures §5.4 (D1): unbound in Emacs 30.1's `window-prefix-map`.
+    BaseRow(chords: "Ctrl+X W A", operation: "layout.arrange-mode", table: G),
     BaseRow(chords: "Ctrl+X B", operation: "session-tabs.next-recent", table: G),
     BaseRow(chords: "Ctrl+X Right", operation: "session-tabs.next", table: G),
     BaseRow(chords: "Ctrl+X Left", operation: "session-tabs.previous", table: G),

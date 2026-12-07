@@ -45,6 +45,8 @@ const
     BaseRow(chords: "Ctrl+W J", operation: "layout.focus-down", table: G, navModes: N),
     BaseRow(chords: "Ctrl+W K", operation: "layout.focus-up", table: G, navModes: N),
     BaseRow(chords: "Ctrl+W L", operation: "layout.focus-right", table: G, navModes: N),
+    # Layout-Gestures §5.4 (D1): the arrange mode, unused in Vim's CTRL-W table.
+    BaseRow(chords: "Ctrl+W A", operation: "layout.arrange-mode", table: G, navModes: N),
     BaseRow(chords: "1", operation: "layout.focus-pane(call-trace)", table: G, navModes: N),
     BaseRow(chords: "2", operation: "layout.focus-pane(editor)", table: G, navModes: N),
     BaseRow(chords: "3", operation: "layout.focus-pane(variables)", table: G, navModes: N),

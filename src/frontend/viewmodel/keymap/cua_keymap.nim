@@ -369,6 +369,8 @@ const
     BaseRow(chords: "Ctrl+K Ctrl+Right", operation: "layout.focus-right", table: G),
     BaseRow(chords: "Ctrl+K Ctrl+Up", operation: "layout.focus-up", table: G),
     BaseRow(chords: "Ctrl+K Ctrl+Down", operation: "layout.focus-down", table: G),
+    # Layout-Gestures §5.4 (D1): not in VS Code's default table.
+    BaseRow(chords: "Ctrl+K A", operation: "layout.arrange-mode", table: G),
     BaseRow(chords: "Ctrl+1", operation: "layout.focus-pane-by-index(1)", table: G),
     BaseRow(chords: "Ctrl+2", operation: "layout.focus-pane-by-index(2)", table: G),
     BaseRow(chords: "Ctrl+3", operation: "layout.focus-pane-by-index(3)", table: G),

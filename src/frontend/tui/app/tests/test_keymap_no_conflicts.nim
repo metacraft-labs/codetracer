@@ -64,7 +64,7 @@ import ./navigation_table
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 338
+const ExpectedAssertions = 340
   ## PLAT-70 Part E: +6 — `g o` and `Menu` in NORMAL and INSPECT (their four
   ## reachability checks), and `CSI 29 ~` / `CSI 57363 u` decoded to `Menu`.
   ## PLAT-70 Part B: +3 — `Shift+K` (`list.show-detail`) in NORMAL and
@@ -107,7 +107,7 @@ const
     ## that a parser which silently stopped at the first odd row — or a table
     ## that lost a row — is red here rather than quietly checking less.
 
-  ExpectedBindingCount = 107
+  ExpectedBindingCount = 108
     ## Every binding in `defaultKeymap()`, across all four modes. The
     ## NON-VACUITY FLOOR: every "for every binding …" sweep below is satisfied
     ## for free by an empty table, and this is the one assertion that is not.
@@ -149,7 +149,7 @@ const
     ("z", "z"), ("n", "n"), ("N", "N"), ("p", "p"), ("s", "s"), ("b", "b"),
     ("f", "f"), ("r", "r"), ("c", "c"), ("o", "o"), ("O", "O"), ("j", "j"),
     ("k", "k"), ("l", "l"), ("h", "h"), ("m", "m"), ("x", "x"), ("q", "q"),
-    ("g", "g"), ("G", "G"), ("t", "t"), ("T", "T"), ("i", "i"),
+    ("g", "g"), ("G", "G"), ("t", "t"), ("T", "T"), ("i", "i"), ("a", "a"),
     ("H", "H"), ("L", "L"), ("0", "0"), ("K", "K"),
     ("[", "["), ("]", "]"), ("{", "{"), ("}", "}"), (".", "."),
     ("/", "/"), ("?", "?"), (":", ":"), (" ", "Space"),
@@ -501,7 +501,7 @@ suite "CTUI-9: the keymap is §4.2, and it has no conflicts":
       if got notin names:
         names.add got
     ck decoded == KeyBytes.len
-    ck decoded == 80
+    ck decoded == 81
 
     var unreachable: seq[string] = @[]
     var chordsChecked = 0
@@ -521,12 +521,13 @@ suite "CTUI-9: the keymap is §4.2, and it has no conflicts":
     # and the TWO §3.3.1 adds, `g t` and `g T`: nine — and the FOUR the output
     # panes' view adds (Horizontal-Overflow.md §4.4), `z h` / `z l` / `z H` /
     # `z L`: thirteen; PLAT-70 Part E's `g o` (Show Value Origin, in the
-    # Variables pane) in NORMAL and INSPECT: fifteen.
+    # Variables pane) in NORMAL and INSPECT: fifteen; `Ctrl+w a` (the arrange
+    # mode, Layout-Gestures §5.4) in NORMAL: sixteen.
     var twoChord = 0
     for bnd in km.bindings:
       if bnd.chords.len == 2:
         inc twoChord
-    ck twoChord == 15
+    ck twoChord == 16
     ck chordsChecked == ExpectedBindingCount + twoChord
 
     # …and the decoder REFUSES what is not a key, so "every chord decodes" is

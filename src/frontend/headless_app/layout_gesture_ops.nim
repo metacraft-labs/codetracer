@@ -49,6 +49,24 @@ type
       ## The open share an open docked pane is drawn at
       ## (`DefaultDockOpenSharePercent`).
 
+const LayoutGestureOperations* = [
+  "layout.focus-last", "layout.next-tab", "layout.previous-tab",
+  "layout.move-left", "layout.move-right", "layout.move-up", "layout.move-down",
+  "layout.move-to-edge-left", "layout.move-to-edge-right",
+  "layout.move-to-edge-up", "layout.move-to-edge-down",
+  "layout.swap-left", "layout.swap-right", "layout.swap-up", "layout.swap-down",
+  "layout.swap-next",
+  "layout.grow-left", "layout.grow-right", "layout.grow-up", "layout.grow-down",
+  "layout.shrink-left", "layout.shrink-right", "layout.shrink-up",
+  "layout.shrink-down", "layout.split-out-right", "layout.split-out-down",
+  "layout.toggle-axis", "layout.toggle-tabbed", "layout.zoom",
+  "layout.zoom-window", "layout.equalize", "layout.equalize-all",
+  "layout.rotate", "layout.rotate-back", "layout.reverse",
+  "layout.dock-toggle"]
+  ## The §5.2 operations `gestureFor` answers. Directional focus, undo and
+  ## redo, the arrange mode's own operations and moving a pane to a new
+  ## window are the front end's.
+
 const DefaultResizeStepPercent* = 5.0
   ## D11: a keyboard resize step is 5% of the container.
 

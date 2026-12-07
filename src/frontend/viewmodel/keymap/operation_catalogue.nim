@@ -85,6 +85,11 @@ const
   ContentViewTable* = "content-view"
   TerminalInfoTable* = "terminal-info"
   LayoutGestureTable* = "layout-gesture"
+  ArrangeTable* = "layout-arrange"
+    ## Pushed while the arrange mode is open (Layout-Gestures §5.3): its single
+    ## keys are the layout gestures; a key it does not bind ends the mode.
+  ArrangeResizeTable* = "layout-arrange-resize"
+    ## Pushed above `ArrangeTable` in the mode's `r` sub-mode.
     ## Pushed while a layout gesture (a drag, a held divider, a revealed dock) is
     ## live: its `Escape` beats every base's, as the terminal's always did.
   VideoPlayerTable* = PaneTablePrefix & "videoPlayer"
@@ -354,6 +359,12 @@ const
     op("layout.dock-toggle", GlobalTable, "Dock / Restore Pane"),
     op("layout.move-pane-to-new-window", GlobalTable, "Move Pane to New Window"),
     op("layout.arrange-mode", GlobalTable, "Arrange Mode"),
+    # The arrange mode's own keys, catalogued so a user can rebind them; their
+    # labels were approved on 2026-12-07 (Layout-Gestures §5.3).
+    op("layout.arrange-leave", ArrangeTable, "Leave Arrange Mode"),
+    op("layout.arrange-resize", ArrangeTable, "Resize Panes"),
+    op("layout.arrange-resize-keep", ArrangeResizeTable, "Keep Resize"),
+    op("layout.arrange-resize-cancel", ArrangeResizeTable, "Cancel Resize"),
     op("layout.undo", GlobalTable, "Undo Layout Change"),
     op("layout.redo", GlobalTable, "Redo Layout Change"),
     op("menu.open", GlobalTable, "Open Menu"),
