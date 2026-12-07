@@ -641,6 +641,10 @@ type
       ## `syncOverlayLayers`.
     focusHistory*: FocusHistory
     dividerClicks*: ClickCounter
+    zoomedTabPress*: Option[PaneId]
+      ## The tab of a zoomed strip a left press is holding: a drag from it
+      ## leaves the zoom and becomes the tab drag (Layout-Gestures §6.4
+      ## rule 4); a release is just the tab switch.
       ## Layout-Gestures §5.5: a double-click on a divider equalizes its
       ## container (the same counter the editor's multi-click uses).
       ## The panes that had the focus, most recent first: `layout.focus-last`
@@ -6843,8 +6847,21 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
         let kind = paneKind(id)
         if kind.isSome:
           discard rt.focus.focusPaneKind(kind.get)
+        rt.zoomedTabPress = some(id)
         outcome.repaint = true
         return
+  # §6.4 rule 4: a drag that starts on a zoomed strip's tab leaves the zoom
+  # and proceeds as the tab drag, as GoldenLayout's maximised stack does.
+  if rt.zoomedTabPress.isSome:
+    let held = rt.zoomedTabPress.get
+    if event.kind == mekMotion and binding.interaction.kind == ikNone:
+      rt.zoomedTabPress = none(PaneId)
+      discard binding.dispatch(cmdSetZoom(held, zmOff))
+      discard binding.beginDrag(paneRefOf(held))
+      rt.rebuildFocus()
+    elif event.kind == mekRelease:
+      rt.zoomedTabPress = none(PaneId)
+      return
   # Layout-Gestures §5.5: a double-click on a divider equalizes that
   # container, one level. The first press starts the usual divider hold,
   # which its release commits as a no-op.

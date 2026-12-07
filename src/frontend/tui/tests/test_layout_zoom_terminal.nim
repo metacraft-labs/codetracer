@@ -17,10 +17,10 @@ import ../app/layout/binding
 import ../app/layout/cells
 import ../app/layout/project
 import ../app/theme/capabilities
-import ct_docking_layout/layout_model
+import ct_docking_layout/[layout_interaction, layout_model]
 import headless_app/codetracer_panes
 
-const ExpectedAssertions = 27
+const ExpectedAssertions = 30
 
 var countedAssertions = 0
 
@@ -120,6 +120,23 @@ suite "Layout-Gestures §6: the terminal's zoom is the core's":
     discard rt.handleToken(sgr(0, at[0], at[1], release = true), 0)
     ck rt.paintedGeometry().projection.regions[0].pane == active
     ck b.layout.zoom.mode == zmRegion
+
+  test "a drag from the zoomed strip's tab leaves the zoom and drags the tab":
+    let rt = newRuntime()
+    let b = rt.app.layoutBinding
+    let stack = firstStack(b.layout.tree)
+    let active = paneKind(stack.children[stack.activeIndex].id).get
+    discard rt.focus.focusPaneKind(active)
+    discard rt.toggleLayoutZoom(active, zmRegion)
+    let strip = rt.paintedGeometry().projection.regions[0].area.row
+    let line = rt.shellScreenOf().rows[strip]
+    let i = line.find(terminalPaneName(active))
+    ck i >= 0
+    let col = line[0 ..< max(i, 0)].runeLen + 1
+    discard rt.handleToken(sgr(0, strip, col), 0)
+    discard rt.handleToken(sgr(32, strip + 10, col + 20), 0)
+    ck b.layout.zoom.mode == zmOff
+    ck b.interaction.kind == ikDraggingTab
 
   test "zoom follows focus; directional focus reads the unzoomed tree":
     let rt = newRuntime()
