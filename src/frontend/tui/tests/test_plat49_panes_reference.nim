@@ -268,8 +268,12 @@ suite "PLAT-49 part B: the desktop is the reference":
       ck actives == 1
       # Separate items: the second starts after the first and its gap.
       ck tabs[1]["x"].getInt >= tabs[0]["x"].getInt + tabs[0]["w"].getInt + 2
+      # The record predates the stylesheet's `CONTROL_GAP` (6px, D-32,
+      # 2026-11-03); it is retaken with CTF-M3 slice 4e's records. GPUI's
+      # gap is the stylesheet's, the caption strip's in every host
+      # (`CaptionStripPx.gap`).
       ck tabs[0]["marginRight"].getStr == "4px"
-      ck SessionTabGapPx == 4
+      ck SessionTabGapPx == 6
       ck tabs[0]["background"].getStr != tabs[1]["background"].getStr
       ck tabs[0]["radius"].getStr == "6px"
 
