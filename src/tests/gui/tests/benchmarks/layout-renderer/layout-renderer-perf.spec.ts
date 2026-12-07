@@ -42,15 +42,18 @@
  *   M2  restore: View > Reset Layout restores the shared default in place
  *   C1  100 layout commands applied and undone
  *
- * Metrics per scenario. Gated (the user's N-D2 decision: measures a loaded
- * host disturbs little): the main thread's CPU time in script, layout, style
- * and paint from a CDP trace's thread clock (`tdur`); how many layouts and
- * style recalculations Blink ran (`Performance.getMetrics` LayoutCount,
- * RecalcStyleCount) and how many paints the trace saw; the long-task count.
- * Reported only: wall ms, event-timing durations (p50/p95/max), frame times
- * from requestAnimationFrame (p50/p95/max, dropped frames), long-task ms, and
- * the wall time of script, layout, style and paint. Per run: JS heap after GC
- * and DOM node count (gated).
+ * Metrics per scenario, every one read from outside the app (the DevTools
+ * protocol, and observers this harness installs in the page): neither
+ * renderer carries measurement code. Gated (the operator's decision 2a:
+ * counts of work only): how many layouts and style recalculations Blink ran
+ * (`Performance.getMetrics` LayoutCount, RecalcStyleCount) and how many
+ * paints a CDP trace saw. Reported only: the main thread's CPU time in
+ * script, layout, style and paint from the trace's thread clock (`tdur`),
+ * wall ms, event-timing durations (p50/p95/max), frame times from
+ * requestAnimationFrame (p50/p95/max, dropped frames), the long-task count
+ * and ms, and the wall time of script, layout, style and paint. Per run: the
+ * DOM node count (`Performance.getMetrics` Nodes, gated) and the JS heap
+ * after GC (reported).
  *
  * No mocks: the real `ct`, the real Electron renderer, a real recording. The
  * bench panes are the one stand-in, and they are not a mock: they replace no

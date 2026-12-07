@@ -32,16 +32,22 @@ import statistics
 import sys
 from pathlib import Path
 
-# The metrics the gate holds; the others are reported only. CPU time on the
-# main thread and counts of work (the user's N-D2 decision, codetracer-pm
-# PLAT-104): wall-clock times on a loaded host vary by 15-50% between two runs
-# of the same renderer, these far less.
+# The metrics the gate holds; the others are reported only. Counts of work
+# only (the operator's decision 2a, codetracer-pm PLAT-104): how many layouts
+# and style recalculations Blink ran (`Performance.getMetrics`), how many
+# paints the trace saw, and the DOM's node count, all read from outside the
+# app through the DevTools protocol, so neither renderer carries code for
+# them. Times — CPU and wall-clock — are measured and reported, not gated: on
+# a loaded host even the main thread's CPU time moved by more than the 5%
+# tolerance between two runs of the same renderer. The long-task count is a
+# count of tasks over 50 ms, so a time in disguise; the heap is memory, not
+# work. Both are reported.
 GATED = {
-    "scriptCpuMs", "layoutCpuMs", "styleCpuMs", "paintCpuMs",
-    "layoutCount", "styleCount", "paintCount", "longTaskCount",
-    "run.heapUsedBytes", "run.domNodes",
+    "layoutCount", "styleCount", "paintCount", "run.domNodes",
 }
 REPORTED = GATED | {
+    "scriptCpuMs", "layoutCpuMs", "styleCpuMs", "paintCpuMs",
+    "longTaskCount", "run.heapUsedBytes",
     "wallMs", "interaction.p50", "interaction.p95", "interaction.max",
     "frame.p50", "frame.p95", "frame.max", "droppedFrames", "longTaskMs",
     "scriptMs", "layoutMs", "styleMs", "paintMs",

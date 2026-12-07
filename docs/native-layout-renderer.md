@@ -84,13 +84,17 @@ the arrangement.
 
 The native renderer must not be slower than GoldenLayout. The comparison runs
 the same scripted scenarios on both renderers in interleaved pairs on one
-machine and judges paired ratios. What it judges is the work done, not the
-time it took on the clock: the main thread's CPU time in script, layout,
-style and paint (the trace's thread clock), how many layouts, style
-recalculations and paints ran, the long-task count, the heap and the DOM size.
-Wall-clock times, event latencies and frame times are reported beside them but
-not judged: on a busy machine two runs of the same renderer differ by 15-50%
-in wall time.
+machine and judges paired ratios against a 5% limit. What it judges is counts
+of work, not time: how many layouts and style recalculations Blink ran
+(`Performance.getMetrics` LayoutCount and RecalcStyleCount), how many paints
+the trace saw, and the DOM's node count. All of them are read from outside
+the app through the DevTools protocol, so neither renderer carries any code
+for the measurement. Times are measured and reported beside them but not
+judged: the main thread's CPU time in script, layout, style and paint (the
+trace's thread clock), wall-clock times, event latencies, frame times and the
+long-task count and time. On a busy machine two runs of the same renderer
+differ by 15-50% in wall time, and by more than 5% even in CPU time. The heap
+is reported too.
 
 | Piece | Where |
 |---|---|
