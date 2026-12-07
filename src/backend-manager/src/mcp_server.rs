@@ -1026,7 +1026,7 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
         let line = match line_result {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("mcp: stdin read error: {e}");
+                log::error!("mcp: stdin read error: {e}");
                 break;
             }
         };
@@ -1041,7 +1041,7 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
         let msg: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("mcp: invalid JSON: {e}");
+                log::warn!("mcp: invalid JSON: {e}");
                 // JSON-RPC spec: parse errors get id=null.
                 let error = jsonrpc_error(&Value::Null, -32700, &format!("Parse error: {e}"));
                 write_jsonrpc_message(&error);
@@ -1062,7 +1062,7 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
             }
             "notifications/initialized" => {
                 // Client acknowledges initialization; nothing to do.
-                eprintln!("mcp: client initialized");
+                log::info!("mcp: client initialized");
             }
             "tools/list" => {
                 let response = handle_tools_list(&id, &config);
@@ -1117,7 +1117,7 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
 fn write_jsonrpc_message(msg: &Value) {
     // Serialize to a single line (no pretty-printing).
     let serialized = serde_json::to_string(msg).unwrap_or_else(|e| {
-        eprintln!("mcp: failed to serialize response: {e}");
+        log::error!("mcp: failed to serialize response: {e}");
         // Return a minimal error response as fallback.
         r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"serialization error"}}"#
             .to_string()
@@ -1967,7 +1967,7 @@ async fn connect_to_daemon_unverified(config: &McpServerConfig) -> Result<UnixSt
     // Spawn the daemon process.
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot determine current executable: {e}"))?;
-    eprintln!("mcp: auto-starting daemon: {} daemon start", exe.display());
+    log::info!("mcp: auto-starting daemon: {} daemon start", exe.display());
 
     let mut daemon_cmd = std::process::Command::new(&exe);
     daemon_cmd
@@ -2059,7 +2059,7 @@ async fn connect_to_daemon(config: &McpServerConfig) -> Result<UnixStream, Strin
     // Spawn the daemon process.
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot determine current executable: {e}"))?;
-    eprintln!("mcp: auto-starting daemon: {} daemon start", exe.display());
+    log::info!("mcp: auto-starting daemon: {} daemon start", exe.display());
 
     let mut daemon_cmd = std::process::Command::new(&exe);
     daemon_cmd
@@ -2445,7 +2445,7 @@ async fn handle_exec_script(
                 loaded_traces.insert(trace_path.to_string(), meta);
             }
             Err(e) => {
-                eprintln!("mcp: warning: could not cache trace metadata for resources: {e}");
+                log::warn!("mcp: could not cache trace metadata for resources: {e}");
             }
         }
     }

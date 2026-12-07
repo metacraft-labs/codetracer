@@ -700,7 +700,6 @@ fn setup(
     }
 
     info!("not a CTFS materialized trace; trying replay-worker (MCR / rr / TTD .run) path");
-    eprintln!("[db-backend setup] trying rr trace path");
     if let Some(path) = resolve_replay_trace_path(trace_folder, trace_file) {
         let mut db = Db::new(&PathBuf::from(""));
         if path.extension().is_some_and(|ext| ext == std::ffi::OsStr::new("ct")) {
@@ -752,9 +751,9 @@ fn setup(
         // §P5 — user-provided variable rename list.
         handler.load_rename_list(trace_folder, rename_list_path);
         if for_launch {
-            eprintln!("[db-backend setup] calling run_to_entry");
+            log::debug!("setup: running to the launch position");
             handler.run_to_launch_position(restore_location, sender)?;
-            eprintln!("[db-backend setup] run_to_entry completed");
+            log::debug!("setup: reached the launch position");
         }
         handler.initialized = true;
         Ok(handler)
@@ -1353,8 +1352,8 @@ fn handle_origin_chain_via_session(
                             // variable. Worth saying out loud: the resulting
                             // chain still renders a boundary hop, so from the
                             // UI it looks like the feature half-worked.
-                            eprintln!(
-                                "[cross-process origin] sibling `{sibling_recording_id}` returned no hops \
+                            log::warn!(
+                                "cross-process origin: sibling `{sibling_recording_id}` returned no hops \
                              for `{display_variable}` @step {step_id} — does that binding exist there?"
                             );
                         }
@@ -1426,8 +1425,8 @@ fn handle_origin_chain_via_session(
                         // awkward to find after the fact. Only reachable
                         // for multi-recording sessions, so it does not
                         // add noise to ordinary single-trace debugging.
-                        eprintln!(
-                            "[cross-process origin] no boundary crossed. chain tail {tail}; \
+                        log::info!(
+                            "cross-process origin: no boundary crossed. chain tail {tail}; \
                              receive markers visible: [{}]",
                             recv_markers.join(", ")
                         );

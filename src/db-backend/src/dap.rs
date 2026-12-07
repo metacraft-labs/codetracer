@@ -305,6 +305,13 @@ pub const FAKE_BUILD_REVISION_ENV: &str = "CODETRACER_TEST_FAKE_REPLAY_BUILD_REV
 /// The revision the `initialize` response reports: this build's, or the one
 /// [`FAKE_BUILD_REVISION_ENV`] plants. Planting `none` reports no revision
 /// at all, as a replay server from before the handshake does.
+/// Writes `note` to stderr, which the VS Code extension shows in the debug
+/// console: a notice for the user, not a log record.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // shown in the debug console, not logging
+fn show_in_debug_console(note: &str) {
+    eprintln!("{note}");
+}
+
 pub fn reported_build_revision() -> Option<String> {
     match std::env::var(FAKE_BUILD_REVISION_ENV) {
         Ok(fake) if !fake.trim().is_empty() => {
@@ -315,7 +322,7 @@ pub fn reported_build_revision() -> Option<String> {
                 env!("CT_REPLAY_REVISION")
             );
             log::warn!("{note}");
-            eprintln!("{note}");
+            show_in_debug_console(&note);
             if fake == "none" { None } else { Some(fake) }
         }
         _ => Some(env!("CT_REPLAY_REVISION").to_string()),

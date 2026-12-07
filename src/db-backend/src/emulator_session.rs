@@ -408,8 +408,8 @@ fn install_memory_regions(blob: &[u8]) -> (usize, u64) {
         if pos + size > blob.len() {
             // Truncated tail. Stop here rather than panic — the
             // already-installed regions are still authoritative.
-            eprintln!(
-                "warning: cp0.mem truncated at region @0x{address:x} (size={size}, \
+            log::warn!(
+                "cp0.mem truncated at region @0x{address:x} (size={size}, \
                  remaining={remaining})",
                 remaining = blob.len() - pos,
             );
@@ -424,8 +424,8 @@ fn install_memory_regions(blob: &[u8]) -> (usize, u64) {
         // per-region budget of 64 MB).
         let rc = unsafe { emulator_ffi::mcrLoadMemoryRegion(address, slice.as_ptr(), size as std::os::raw::c_int) };
         if rc != 0 {
-            eprintln!(
-                "warning: mcrLoadMemoryRegion failed (rc={rc}) for region @0x{address:x} \
+            log::warn!(
+                "mcrLoadMemoryRegion failed (rc={rc}) for region @0x{address:x} \
                  size={size}; subsequent reads of this range will return 0",
             );
             // Continue installing later regions — a failure on one slot
@@ -636,14 +636,14 @@ fn compute_pc_rebase_from_cp0_maps(ctfs: &mut CtfsReader, program: &str, elf_byt
     let blob = match std::str::from_utf8(&maps_bytes) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("warning: cp0.maps is not valid UTF-8 ({e}); skipping PC rebase");
+            log::warn!("cp0.maps is not valid UTF-8 ({e}); skipping PC rebase");
             return None;
         }
     };
     let mut mappings = parse_executable_mappings(blob, program);
     if mappings.is_empty() {
-        eprintln!(
-            "warning: cp0.maps did not list an executable mapping for program `{program}`; \
+        log::warn!(
+            "cp0.maps did not list an executable mapping for program `{program}`; \
              PC rebase disabled (DWARF lookups will use the raw runtime PC)"
         );
         return None;
@@ -706,7 +706,7 @@ fn ctfs_error(msg: impl Into<String>) -> Box<dyn Error> {
 /// only) — origin queries still flow through the M20 algorithm but the
 /// classifier-fabricated fallback is invoked per hop.
 ///
-/// Malformed bytes are logged via `eprintln!` and the decoder is left
+/// Malformed bytes are logged as a warning and the decoder is left
 /// as `None` so the rest of the session continues to load cleanly.
 fn load_origin_metadata_decoder(
     ctfs: &mut crate::ctfs_trace_reader::ctfs_container::CtfsReader,
@@ -718,8 +718,8 @@ fn load_origin_metadata_decoder(
     let source_exprs_bytes = match ctfs.read_file(crate::origin_metadata_indexer::CTFS_SOURCE_EXPRS_FILE) {
         Ok(bytes) if !bytes.is_empty() => bytes,
         _ => {
-            eprintln!(
-                "warning: EmulatorReplaySession found `{}` without `{}`; metadata decoder disabled",
+            log::warn!(
+                "EmulatorReplaySession found `{}` without `{}`; metadata decoder disabled",
                 crate::origin_metadata_indexer::CTFS_ORIGINMETA_FILE,
                 crate::origin_metadata_indexer::CTFS_SOURCE_EXPRS_FILE
             );
@@ -729,8 +729,8 @@ fn load_origin_metadata_decoder(
     match crate::origin_metadata_indexer::OriginMetadataDecoder::load(&originmeta_bytes, &source_exprs_bytes) {
         Some(decoder) => Some(decoder),
         None => {
-            eprintln!(
-                "warning: EmulatorReplaySession could not parse `{}` / `{}`; metadata decoder disabled",
+            log::warn!(
+                "EmulatorReplaySession could not parse `{}` / `{}`; metadata decoder disabled",
                 crate::origin_metadata_indexer::CTFS_ORIGINMETA_FILE,
                 crate::origin_metadata_indexer::CTFS_SOURCE_EXPRS_FILE
             );
@@ -1072,8 +1072,8 @@ impl EmulatorReplaySession {
             Some(bytes) => match DwarfIndex::from_elf_bytes(bytes) {
                 Ok(index) => Some(index),
                 Err(e) => {
-                    eprintln!(
-                        "warning: EmulatorReplaySession could not parse bundled `{BUNDLED_DEBUG_FILE}` \
+                    log::warn!(
+                        "EmulatorReplaySession could not parse bundled `{BUNDLED_DEBUG_FILE}` \
                          ({e}); falling back to placeholder line numbers"
                     );
                     None
@@ -1093,8 +1093,8 @@ impl EmulatorReplaySession {
             Some(bytes) => match StackUnwinder::from_elf_bytes(bytes) {
                 Ok(unwinder) => Some(unwinder),
                 Err(e) => {
-                    eprintln!(
-                        "warning: EmulatorReplaySession could not build a CFI unwinder from \
+                    log::warn!(
+                        "EmulatorReplaySession could not build a CFI unwinder from \
                          `{BUNDLED_DEBUG_FILE}` ({e}); load_callstack will surface only the \
                          current frame"
                     );
@@ -1230,8 +1230,8 @@ impl EmulatorReplaySession {
                     true
                 }
                 None => {
-                    eprintln!(
-                        "warning: cp0.regs present but unparseable ({} bytes); leaving \
+                    log::warn!(
+                        "cp0.regs present but unparseable ({} bytes); leaving \
                          emulator registers zero-initialised",
                         reg_bytes.len(),
                     );

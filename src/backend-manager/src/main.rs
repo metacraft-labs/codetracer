@@ -1,3 +1,7 @@
+// println!/eprintln! bypass the logger: use the log macros. Output meant for
+// the user carries an allow that says so (clippy.toml).
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 #[macro_use]
 extern crate log;
 
@@ -548,6 +552,7 @@ async fn read_port_file(path: &PathBuf) -> Result<u16, Box<dyn Error>> {
 ///
 /// Waits briefly for the acknowledgement response before returning.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     let mut stream = match UnixStream::connect(socket_path).await {
         Ok(s) => s,
@@ -589,6 +594,7 @@ async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
 ///
 /// On Windows, `socket_path` is actually a port file containing the TCP port.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     let port = read_port_file(socket_path).await?;
     let mut stream = match TcpStream::connect(format!("127.0.0.1:{port}")).await {
@@ -628,6 +634,7 @@ async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
 /// Checks whether the daemon is running and prints a human-readable status
 /// line to stdout.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
     // First, check the PID file.
     let pid_info = if pid_path.exists() {
@@ -656,6 +663,7 @@ async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
 
 /// Checks whether the daemon is running via TCP connection on Windows.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
     let pid_info = if pid_path.exists() {
         match read_to_string(pid_path).await {
@@ -688,6 +696,7 @@ async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
 
 /// Auto-daemonization: connects to the daemon, starting it if necessary.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_connect(socket_path: &PathBuf, pid_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     // Try to connect to an existing daemon.
     if socket_path.exists() {
@@ -763,6 +772,7 @@ async fn daemon_connect(socket_path: &PathBuf, pid_path: &PathBuf) -> Result<(),
 /// Auto-daemonization on Windows: connects to the daemon via TCP, starting
 /// it if necessary.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_connect(socket_path: &PathBuf, pid_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     // Try to connect to an existing daemon.
     if let Ok(port) = read_port_file(socket_path).await {
@@ -2300,6 +2310,7 @@ async fn run_mock_dap_backend(socket_path: &str) -> Result<(), Box<dyn Error>> {
 /// If a log file path is configured (via [`DaemonConfig`]), writes logs to
 /// that file.  Otherwise, writes to `~/.codetracer/daemon.log`.  Falls back
 /// to stderr if file logging cannot be set up.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // before the logger exists, not logging
 fn init_daemon_logging(config: &DaemonConfig) {
     let log_path = config.log_file.clone().or_else(|| {
         // `$CODETRACER_HOME/state/daemon.log`, else `~/.codetracer/daemon.log`
@@ -2719,6 +2730,7 @@ fn cli_trace_request(mut args: Value) -> Value {
 /// Reads the script (from a file or inline `-c`), connects to the daemon,
 /// sends `ct/exec-script`, and prints the result.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_query(
     trace_path: &std::path::Path,
     script_file: Option<&std::path::Path>,
@@ -2837,6 +2849,7 @@ async fn run_trace_query(
 /// Connects to the daemon and sends `ct/close-trace` to explicitly
 /// tear down a session and kill the backend process.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_session_close(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -2873,6 +2886,7 @@ async fn run_session_close(
 /// Connects to the daemon, opens the trace (if not already open), sends
 /// `ct/trace-info`, and pretty-prints the metadata.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_info(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -2967,6 +2981,7 @@ async fn run_trace_info(
 /// methods produce.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_origin(
     trace_path: &std::path::Path,
     variable: &str,
@@ -3057,6 +3072,7 @@ async fn run_trace_origin(
 
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_origin(
     trace_path: &std::path::Path,
     variable: &str,
@@ -3131,6 +3147,7 @@ async fn run_trace_origin(
 
 /// Implements `ct trace query` on Windows (TCP-based daemon connection).
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_query(
     trace_path: &std::path::Path,
     script_file: Option<&std::path::Path>,
@@ -3229,6 +3246,7 @@ async fn run_trace_query(
 
 /// Implements `ct trace query --session-close` on Windows.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_session_close(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -3262,6 +3280,7 @@ async fn run_session_close(
 
 /// Implements `ct trace info` on Windows.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_info(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -3350,6 +3369,7 @@ async fn run_trace_info(
 ///
 /// On Unix we install a SIGINT/SIGTERM handler that triggers the graceful
 /// shutdown path on the host; on Windows we use the Ctrl+C handler.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_record_web(
     bind: &str,
     out_dir: &Path,
@@ -3590,11 +3610,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             TraceAction::CheckConfinement => match script_confinement::probe() {
                 Ok(()) => {
-                    println!("exec_script scripts can be confined on this host");
+                    cli_println(format_args!("exec_script scripts can be confined on this host"));
                     return Ok(());
                 }
                 Err(reason) => {
-                    eprintln!("exec_script scripts cannot be confined on this host: {reason}");
+                    cli_eprintln(format_args!("exec_script scripts cannot be confined on this host: {reason}"));
                     std::process::exit(1);
                 }
             },
@@ -3606,7 +3626,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 if let Some(names) = tools
                     && let Err(e) = mcp_server::check_tool_names(names)
                 {
-                    eprintln!("trace mcp --tools: {e}");
+                    cli_eprintln(format_args!("trace mcp --tools: {e}"));
                     std::process::exit(2);
                 }
                 // MCP server: redirect all logging to stderr only.
@@ -3614,7 +3634,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 if let Err(e) = flexi_logger::Logger::try_with_str("info")
                     .and_then(|l| l.log_to_stderr().start())
                 {
-                    eprintln!("Warning: could not configure MCP logging: {e}");
+                    cli_eprintln(format_args!("Warning: could not configure MCP logging: {e}"));
                 }
                 let config = mcp_server::McpServerConfig {
                     daemon_socket_path: daemon_socket_path.clone(),
@@ -3758,7 +3778,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     tokio::select! {
         _ = signal::ctrl_c() => {
-            println!("Ctrl+C detected. Shutting down...")
+            cli_println(format_args!("Ctrl+C detected. Shutting down..."));
         },
         _ = shutdown_recv.recv() => {},
     }
@@ -3797,6 +3817,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
 /// `ct_data_breakpoints::conformance_cases()`; this module drives the
 /// MOCK through the same table.  Either one going red means the two
 /// have diverged again.
+/// A line of command output on stdout, for the places that print it outside a
+/// command function that allows `println!` as a whole (clippy.toml).
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
+pub(crate) fn cli_println(line: std::fmt::Arguments<'_>) {
+    println!("{line}");
+}
+
+/// A line of command output on stderr: a refusal or a notice for the user, not
+/// a log record.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
+pub(crate) fn cli_eprintln(line: std::fmt::Arguments<'_>) {
+    eprintln!("{line}");
+}
+
 #[cfg(test)]
 mod mock_data_breakpoint_parity_tests {
     use super::{MOCK_TRACE_VARIABLES, mock_set_data_breakpoints_results, mock_trace_vocabulary};
@@ -3983,6 +4017,7 @@ mod mock_data_breakpoint_parity_tests {
         );
     }
 }
+
 
 #[cfg(test)]
 mod idle_timeout_parsing_tests {

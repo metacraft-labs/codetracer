@@ -65,6 +65,17 @@ check_db_backend_build() {
 	# TODO: check how to fix it in CI : cargo clippy -- -D warnings
 }
 
+# db-backend's clippy is not clean yet, so this pass allows its other lints
+# and keeps only what its crate roots deny, among them print_stdout and
+# print_stderr: logging goes through the log macros, and real CLI output says
+# so with an allow. The build script is not under those roots; it reports to
+# cargo on stdout and stderr.
+check_db_backend_print_lint() {
+	set -e
+	cd src/db-backend
+	cargo clippy --release -- -A clippy::all
+}
+
 check_backend_manager_build() {
 	set -e
 	cd src/backend-manager
@@ -85,6 +96,7 @@ check_tui_build() {
 
 lint_step "db-backend: dap_types.rs matches the generator" check_dap_types
 lint_step "db-backend: cargo check (warnings are errors)" check_db_backend_build
+lint_step "db-backend: no println!/eprintln! outside CLI output" check_db_backend_print_lint
 lint_step "backend-manager: cargo check (warnings are errors)" check_backend_manager_build
 lint_step "backend-manager: cargo clippy (warnings are errors)" check_backend_manager_clippy
 lint_step "tui: cargo build" check_tui_build

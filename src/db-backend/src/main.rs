@@ -1,3 +1,6 @@
+// println!/eprintln! bypass the logger: use the log macros. Output meant for
+// the user carries an allow that says so (clippy.toml).
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::new_without_default)]
 #![deny(clippy::panic)]
@@ -360,15 +363,22 @@ fn main() {}
 
 // #[cfg(not(any(feature = "io-transport", feature = "browser-transport")))]
 
+/// `--build-revision`'s answer, the prerequisite probe's one line of output.
+#[cfg(feature = "io-transport")]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
+fn print_build_revision() {
+    println!(
+        "codetracer-replay-build-v1 {} {}",
+        env!("CT_REPLAY_REVISION"),
+        env!("CT_REPLAY_FINGERPRINT")
+    );
+}
+
 #[cfg(feature = "io-transport")]
 fn main() -> Result<(), Box<dyn Error>> {
     // A prerequisite probe must not initialize logging, user state or DAP.
     if std::env::args().skip(1).eq(["--build-revision"]) {
-        println!(
-            "codetracer-replay-build-v1 {} {}",
-            env!("CT_REPLAY_REVISION"),
-            env!("CT_REPLAY_FINGERPRINT")
-        );
+        print_build_revision();
         return Ok(());
     }
     panic::set_hook(Box::new(panic_handler));
@@ -436,7 +446,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // remove_dir_all(&run_dir)?;
     create_dir_all(&run_dir)?;
     let last_link = tmp_path.join("last");
-    eprintln!("last {:?}", last_link.display());
+    log::debug!("last {:?}", last_link.display());
     if last_link.exists() {
         // On Windows this is a directory symlink (`symlink_dir`), so remove_dir is required.
         let _ = std::fs::remove_dir(&last_link);
@@ -444,7 +454,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Err(e) = symlink_path(run_dir, &last_link) {
         // ignore if it can't happen: it's just a help for debugging
-        eprintln!("error symlink {e:?}");
+        log::warn!("could not link {} to this run: {e:?}", last_link.display());
     }
 
     match cli.cmd {
@@ -522,6 +532,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// command is intentionally read-only so users can verify their
 /// manifest before launching the full DAP session through the
 /// frontend.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_session_subcommand(manifest_path: &std::path::Path) -> Result<(), Box<dyn Error>> {
     use crate::session_manifest::SessionManifest;
     let manifest = SessionManifest::load(manifest_path)
@@ -549,6 +560,7 @@ fn run_session_subcommand(manifest_path: &std::path::Path) -> Result<(), Box<dyn
 /// Dispatcher for the `ct trace ...` family.  Reads
 /// `meta_dat/origin-config.toml` (or creates an empty one when the
 /// trace lacks it) and applies the requested operation.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_trace_subcommand(op: TraceOp) -> Result<(), Box<dyn Error>> {
     use crate::origin_metadata_indexer::{ORIGIN_CONFIG_FILE, OriginConfig, OriginMode, ProbeReport};
     match op {
@@ -601,6 +613,7 @@ fn run_trace_subcommand(op: TraceOp) -> Result<(), Box<dyn Error>> {
 ///
 /// The diagnostic flow per spec §10 makes this command **read-only**:
 /// no tracepoint cache is mutated, no trace files are rewritten.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_correlations_subcommand(path: &std::path::Path) -> Result<(), Box<dyn Error>> {
     use crate::correlation_index::{CorrelationReport, MarkerEventView, PairIndex};
     use crate::correlation_markers::{MarkerPayload, MarkerScanner};
@@ -698,6 +711,7 @@ fn synthesise_path_a(_source_expr_text: &str) -> Option<crate::origin_metadata_i
 /// The text/json/markdown rendering paths are exercised end-to-end;
 /// each rendered hop carries the owning process's role + recording
 /// id so multi-trace surfaces are visible.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_origin_subcommand(
     session: &std::path::Path,
     variable: &str,

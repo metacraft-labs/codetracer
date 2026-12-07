@@ -184,6 +184,7 @@ fn read_diff(args: &ReviewCollectArgs) -> Result<DiffSource, Box<dyn Error>> {
 /// Writing the JSON here rather than in a separate export step is the same
 /// property RV-1 established for the native path: one command in, one command
 /// out, and `ct review <the same DIR>` opens what was just produced.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 pub fn run(args: &ReviewCollectArgs) -> Result<CollectReport, Box<dyn Error>> {
     let recordings = discover_recordings(&args.recordings)?;
     if recordings.is_empty() {

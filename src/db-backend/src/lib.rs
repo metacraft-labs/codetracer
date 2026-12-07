@@ -1,3 +1,6 @@
+// println!/eprintln! bypass the logger: use the log macros. Output meant for
+// the user carries an allow that says so (clippy.toml).
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![allow(clippy::uninlined_format_args)]
 #![allow(clippy::expect_used)]
 #![allow(dead_code)]
