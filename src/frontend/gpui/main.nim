@@ -5398,6 +5398,9 @@ type
     gmrFindInFiles
     gmrWordWrap
       ## View › Word Wrap: the shown file's soft wrap (`toggleWordWrap`).
+    gmrAbout
+      ## Help › About CodeTracer: the shared About model (`about_vm`) in the
+      ## window's content overlay, as the terminal shows it (About-Dialog.md).
     gmrExit
       ## File › Exit CodeTracer: the event loop stopped (`gpui_quit`), which
       ## ends the window as its own close does.
@@ -5488,6 +5491,7 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
                              "Word Wrap acts on the editor's file: open one"
                            else: ""))
   of "aExit": GpuiMenuRoute(kind: gmrExit)
+  of AboutAction: GpuiMenuRoute(kind: gmrAbout)
   # File: the Welcome Screen's own flows (Multi-Window-Tab-Management.md rule
   # 3, Welcome-Screen.md § The native front-ends), as in the terminal.
   of "aNewTraceTab": GpuiMenuRoute(kind: gmrNewTab)
@@ -8159,6 +8163,7 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
   of gmrFindSymbol: openOmnibar(r, ":sym ")
   of gmrFindInFiles: openFindInFiles(r)
   of gmrWordWrap: toggleWordWrap(r)
+  of gmrAbout: showContent(r, AboutTitle, aboutText(aboutModel(afGpui)))
   of gmrPane: showPaneFromMenu(r, route.pane)
   of gmrGeneratedC: showGeneratedC(r)
   of gmrExit:
@@ -14509,6 +14514,13 @@ proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
   if openArm.isNil:
     return false
   var r: GpuiRenderer
+  # A text shown over the window (About CodeTracer, a `:plugins` report) owns
+  # every key here as it does in a replay window (`handleTopKey`): `Esc`,
+  # `Enter` or `q` close it and the arrows scroll it. Without this the editor
+  # under it took the keys and the text could only be dismissed by a press.
+  if gContent.open:
+    discard handleTopKey(r, key, mods)
+    return true
   if not gOmnibar.isNil and gOmnibar.isOpen:
     routeWindowKey(r, key, mods)
     return true

@@ -22,6 +22,7 @@
 ## `applyPlatform` marks what a given front-end does not show.
 
 import ./menu_vm
+from ./about_vm import AboutMenuLabel, AboutAction
 
 export menu_vm
 
@@ -39,8 +40,12 @@ func macRole(role: string): MenuItem =
   item(role, "forwardContinue", os = OsMac, role = role)
 
 func macStandardFolder(): MenuItem =
+  # About CodeTracer (About-Dialog.md §3.1): the application menu's first item,
+  # where Electron's `about` role used to put its own panel, which showed the
+  # name and the version only. Same label, same place; it opens the About
+  # dialog every front end shows (`about_vm`).
   folder("CodeTracer", @[
-    sep(macRole("about")),
+    sep(item(AboutMenuLabel, AboutAction, os = OsMac)),
     sep(macRole("services")),
     macRole("hide"), macRole("hideOthers"), sep(macRole("unhide")),
     macRole("quit")], os = OsMac, role = "")
@@ -66,6 +71,8 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
         sep(macRole("front")),
         macRole("window")], os = OsMac, role = "window"),
       folder("Help", @[], os = OsMac, role = "help"),
+      folder("Help", @[item(AboutMenuLabel, AboutAction)], os = OsNonMac,
+             mnemonic = 'h'),
       item("Exit CodeTracer", "aExit", os = OsNonMac)])
 
   folder(program, @[
@@ -165,7 +172,11 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
     folder("Window", @[], os = OsMac, role = "window"),
     folder("Help", @[item("Report a Problem...", "aReportProblem")],
            os = OsMac, role = "help"),
-    folder("Help", @[item("Report a Problem...", "aReportProblem")],
+    # About CodeTracer closes the Help folder on Linux and Windows, after a
+    # separator, as a classic Help menu does (About-Dialog.md §3.1); on macOS
+    # it is the application menu's.
+    folder("Help", @[sep(item("Report a Problem...", "aReportProblem")),
+                     item(AboutMenuLabel, AboutAction)],
            os = OsNonMac, mnemonic = 'h')])
 
 func hiddenOn*(os: int; ownsWindow: bool): bool =

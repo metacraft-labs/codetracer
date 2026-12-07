@@ -611,6 +611,11 @@ export nim_tracing_vm
 import viewmodels/word_wrap_setting
 export word_wrap_setting
 
+# The About CodeTracer dialog (About-Dialog.md): the version, the build and the
+# license notices, which every front end draws from this one model.
+import viewmodels/about_vm
+export about_vm
+
 const
   CodeTracerEmbedFacadeModule* = "codetracer_embed"
     ## The one module name a consumer may import from this SDK. The import

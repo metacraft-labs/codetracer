@@ -38,7 +38,7 @@ const
     "app.suspend", "build.compile", "build.run-program-in-current-tab",
     "build.run-static",
     "flow.loop-level-at-position", "flow.zoom-loop-in", "flow.zoom-loop-out",
-    "help.about", "help.check-key-delivery", "help.suggest-feature",
+    "help.check-key-delivery", "help.suggest-feature",
     "help.user-manual", "layout.load", "layout.new-event-log",
     "layout.new-full-calltrace", "layout.new-horizontal-group",
     "layout.new-state", "layout.new-terminal", "layout.new-vertical-group",

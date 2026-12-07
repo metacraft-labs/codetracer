@@ -63,6 +63,7 @@ import
   ui/shared_editor_flag,
   ui/formatted_source_view,
   ui/word_wrap,
+  ui/about_dialog,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
   # the server describes; `browser_tab` supplies the ten operations that are
@@ -7230,6 +7231,13 @@ data.actions[ClientAction.aReportProblem] = proc(actionData: JsObject) =
   if not data.ui.status.isNil:
     data.ui.status.showBugReport = not data.ui.status.showBugReport
     data.ui.status.redraw()
+
+# Help > About CodeTracer (the application menu's item on macOS): the dialog
+# `ui/about_dialog` draws from the shared About model (About-Dialog.md). By
+# name, like the two above, because `aAbout` is the last member of the same
+# four-`nil` group.
+data.actions[ClientAction.aAbout] = proc(actionData: JsObject) =
+  openAboutDialog()
 
 when defined(ctWeb):
   # The entry arms must be MUTUALLY EXCLUSIVE: this one and the dev server's

@@ -998,4 +998,14 @@ lint_step "contract suite: Playwright recipe arguments stay intact" \
 lint_step "contract suite: AGENTS.md names the Playwright suite the recipes run" \
 	bash ci/test/agents-md-playwright-dir-test.sh
 
+# The About dialog's license notices (codetracer-pm GUI/About-Dialog.md §4):
+# every component CodeTracer ships — each lock file's packages, each declared
+# Nim library, vendored file and font — has a disclosure entry in
+# resources/third-party-notices.json, or the check names it; and the check's
+# own red/green shows it does. Pure python3 + git over the committed tree.
+lint_step "the third-party notices cover every shipped component" \
+	python3 scripts/third-party-notices.py check
+lint_step "contract suite: the third-party notices check fails by name" \
+	bash ci/test/third-party-notices-check-test.sh
+
 lint_summary

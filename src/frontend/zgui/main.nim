@@ -66,7 +66,8 @@ import ../../common/key_names
 import ../../common/value_presentation
 import ../../common/view_vocabulary
 import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions,
-             zgui_editor_keys, zgui_find]
+             zgui_editor_keys, zgui_find, zgui_about]
+import viewmodels/about_vm
 from ../viewmodel/editing_core import applyResolved, caretLine, caretColumn
 from ../view_vocabulary/editor_frame_view import editorFrameStylesheet
 import viewmodels/[low_level_code_vm, generated_code_presenter]
@@ -182,6 +183,8 @@ var
   gSource: GpuiSourceService
   gLeaves: ZguiLeaves
   gTopBar: ZguiTopBar
+  gAbout: ZguiAbout
+    ## Help > About CodeTracer's dialog (`zgui_about`).
   gMenu: MenuVM
   gRouter: KeymapRouter
   gOps: seq[Operation]
@@ -981,6 +984,9 @@ proc onWindowKey(ev: ZguiEvent): uint32 =
     stderr.writeLine("codetracer-zgui: key '" & ev.key & "' mods " &
                      $ev.modifiers & " -> '" &
                      canonicalKeyOfZgui(ev.key, ev.modifiers) & "'")
+  # The About dialog is modal: every key is its while it is open.
+  if gAbout.isOpen and gAbout.aboutKey(ev.key):
+    return 3
   if not gTopBar.isNil and gTopBar.menuKey(ev.key):
     return 3
   let name = canonicalKeyOfZgui(ev.key, ev.modifiers)
@@ -1041,6 +1047,10 @@ proc onAction(action: string) =
   of "aViewGeneratedCSource": viewGeneratedC()
   of "aViewDisassembly": viewDisassembly()
   of "aLowLevel1": viewLowLevelCode()
+  of AboutAction:
+    # Help > About CodeTracer (About-Dialog.md): the shared model, drawn by
+    # `zgui_about` over the window.
+    if not gAbout.isNil: gAbout.openAbout(gTopBar.el, aboutModel(afZgui))
   else: discard
 
 # ---------------------------------------------------------------------------
@@ -1080,6 +1090,7 @@ proc buildWindow(root: ZguiNode) =
     controls.add TopBarControl(id: id, label: label,
       enabled: not vm.isNil and vm.transportAvailable(id))
   gTopBar = renderTopBar(r, gMenu, windowTitle(), controls, onAction)
+  gAbout = ZguiAbout(renderer: r)
   gLeaves = renderLeaves(r, gShell.leavesFor(gWindow, shown = true),
                          gShell.projectionFor(gWindow, shown = true), gTopBar.el)
   gLeaves.onViewKey = proc(paneId: string; binding: ZguiBinding) =
@@ -1163,7 +1174,7 @@ proc buildWindow(root: ZguiNode) =
 
 proc stylesheet(): string =
   ZguiVocabularyCss & ZguiLeavesCss & ZguiTopBarCss & ZguiLowLevelCss &
-    ZguiSessionsCss
+    ZguiSessionsCss & ZguiAboutCss
 
 const
   MonacoSheet = "public/third_party/monaco-editor/min/vs/editor/editor.main.css"
@@ -1339,6 +1350,26 @@ proc writeFacts(path: string) =
                    "line": gSession.getCurrentLine()}
   if not gLeaves.editorTab.isNil:
     doc["editorTab"] = %textContent(gLeaves.editorTab)
+  if gAbout.isOpen:
+    # The About dialog as drawn: its title, its fields and the license lines
+    # in view, read back out of zgui's document.
+    var fields = newJObject()
+    var shown: seq[string]
+    for el in gAbout.lineEls: shown.add textContent(el)
+    var c = gRenderer.firstChild(gAbout.el)
+    while not c.isNil:
+      let label = getAttribute(c, "data-about-field")
+      if label.len > 0:
+        let labelEl = gRenderer.firstChild(c)
+        let value = if labelEl.isNil: noNode else: gRenderer.nextSibling(labelEl)
+        fields[label] = %(if value.isNil: "" else: textContent(value))
+      c = gRenderer.nextSibling(c)
+    let layer = gRenderer.parentNode(gAbout.el)
+    doc["about"] = %*{"title": getAttribute(gAbout.el, "aria-label"),
+                      "fields": fields, "licenseLines": gAbout.lines.len,
+                      "top": gAbout.top, "shown": shown,
+                      "inModalLayer": not layer.isNil and
+                        layer == overlayRoot(gTopBar.el, olModal)}
   if not gTopBar.popup.isNil:
     doc["openMenu"] = %getAttribute(gTopBar.popup, "data-ct-menu")
     doc["openMenuText"] = %textContent(gTopBar.popup)
@@ -1465,6 +1496,8 @@ proc clickOn(spec: string) =
     target = findTagged(gTopBar.el, attr, value)
     if target.isNil and not gTopBar.popup.isNil:
       target = findTagged(gTopBar.popup, attr, value)
+    if target.isNil and gAbout.isOpen:
+      target = findTagged(gAbout.el, attr, value)
   if target.isNil:
     raise newException(ValueError, "--clicks: nothing to click for '" & spec & "'")
   let before = gOps.len

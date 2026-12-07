@@ -1842,7 +1842,11 @@ test_lane_files() {
 		# `component_ids_across_sessions_test.nim` (#835) imports `utils.nim`,
 		# whose `generateId` reads every tab's `componentMapping` through the same
 		# JS-only `Data`; it holds editor and diff ids unique across the window.
+		# `about_dialog_test.nim` holds the desktop's About CodeTracer dialog
+		# (`ui/about_dialog`) to the shared About model; JS-only because the
+		# desktop compiles the notices into its bundle and its `ui/` is JS.
 		printf '%s\n' \
+			src/frontend/tests/about_dialog_test.nim \
 			src/frontend/tests/acp_git_visible_changes_test.nim \
 			src/frontend/tests/acp_notification_test.nim \
 			src/frontend/tests/acp_sessions_per_client_test.nim \

@@ -7706,6 +7706,9 @@ type
       ## `point_menu_ops` table GPUI's menu reads too), at the editor caret.
     mrWordWrap
       ## View > Word Wrap: the shown file's soft wrap (`toggleWordWrap`).
+    mrAbout
+      ## Help > About CodeTracer: the shared About model (`about_vm`) in the
+      ## content overlay (About-Dialog.md §5).
 
   MenuBufferOp* = enum
     mboClose, mboReopen, mboNext, mboPrevious, mboSwitch
@@ -7848,6 +7851,8 @@ proc menuRouteOf*(rt: TuiRuntime; action: string): MenuRoute =
     result = MenuRoute(kind: mrWordWrap)
     if rt.wordWrapPath().len == 0:
       result.reason = NoWrapFileReason
+  of AboutAction:
+    result = MenuRoute(kind: mrAbout)
   of StopMenuAction:
     # M76: Stop ends the session behind the tab; with none, it is disabled
     # and says so.
@@ -8547,6 +8552,9 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
     rt.runBufferOp(route.buffer, outcome)
   of mrWordWrap:
     rt.toggleWordWrap(outcome)
+  of mrAbout:
+    rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal)),
+                   outcome = outcome)
   of mrNone:
     # Unreachable: `menuRouteOf` gives `mrNone` a reason.
     rt.note(action & " is not available in the terminal")
