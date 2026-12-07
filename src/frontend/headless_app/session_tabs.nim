@@ -21,6 +21,7 @@ import codetracer_embed   # the store's agent sessions (`AgentSessionsState`)
 import nim_agents_isonim_viewmodels/agent_harbor/progress_pie
 
 import ./headless_app
+import ./context_menu_model
 
 type
   SessionTabAgent* = object
@@ -275,3 +276,21 @@ func scrollToShow*(widths: seq[int]; active, budget, current: int): int =
       break
     inc first
   first
+
+proc overflowMenuOf*(tabs: openArray[SessionTabView];
+                     hidden: openArray[int]): ContextMenuModel =
+  ## CTF-M3 4e: the caption strip's `+N` menu, the tabs its chip hides
+  ## (`hidden`, the fit's `popup`), in strip order: one entry per tab, called
+  ## by what the tab says (`label`, else its title) with the agent's state as
+  ## its hint, carrying the tab's index as its value. Choosing one shows that
+  ## tab (`caActivateSessionTab`, `session-tabs.activate`). GPUI and the
+  ## terminal open the same menu, the web the same entries in its own.
+  result = ContextMenuModel(kind: cmkSessionTabsOverflow)
+  for i in hidden:
+    if i notin 0 ..< tabs.len: continue
+    let t = tabs[i]
+    result.entries.add ContextMenuEntry(
+      label: (if t.label.len > 0: t.label else: t.title),
+      hint: (if t.agent.present: agentStateText(t.agent.lifecycle) else: ""),
+      action: caActivateSessionTab, enabled: true, carriesValue: true,
+      value: $i)

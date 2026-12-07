@@ -121,6 +121,9 @@ type
       ## CTF-M3: an entry of the Agent Harbor session list (the top bar's
       ## `[N Agent Harbor sessions]` menu): opens that session as a tab; the
       ## entry carries the session's id as its value.
+    caActivateSessionTab = "activate-session-tab"
+      ## CTF-M3 4e: an entry of the caption strip's `+N` menu: shows that
+      ## session tab; the entry carries the tab's index as its value.
       ## A Pixel History entry's "Show value origin" (K76): the origin chain
       ## of the recorded value the colour that draw wrote came from, or the
       ## refusal by name (`pixel_history_vm.valueOriginOf`); the entry is
@@ -171,6 +174,9 @@ type
     cmkTestResultsRow = "test-results-row"
       ## CTFEAT-M3: a test row's right-click context menu in the Test Results
       ## pane (`Test-Results-Pane.md` TR-AREQ2/TR-AREQ3).
+    cmkSessionTabsOverflow = "session-tabs-overflow"
+      ## CTF-M3 4e: the caption strip's `+N` menu, opened from its chip (or
+      ## from the active tab when the chip gave way): the tabs it hides.
 
   ContextMenuEntry* = object
     label*: string
@@ -299,6 +305,7 @@ const ContextActionOperations*: array[ContextAction, string] = [
     caToggleMacroExpansion: "editor.toggle-macro-expansion",
     caPixelShowValueOrigin: "pixel-history.show-value-origin",
     caOpenAgentHarborSession: "agent-harbor.open-session",
+    caActivateSessionTab: "session-tabs.activate",
     caTestSmartOpenOrRecord: "tests.smart-open-or-record",
     caTestRerecord: "tests.rerecord-test",
     caTestEnterLastRecording: "tests.enter-last-recording",
