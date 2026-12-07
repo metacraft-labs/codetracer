@@ -128,6 +128,38 @@ suite "the Call Trace panel":
       check panel.allByClass("toggle-call").len == 1
       dispose()
 
+  test "a row's hover text names its call and where it is":
+    createRoot proc(dispose: proc()) =
+      let (store, vm, _) = setup()
+      let panel = renderCalltracePanel[MockRenderer, MockNode](MockRenderer(), vm)
+      var a = line(0, "hash")
+      a.location = Location(file: "/lib/poseidon2.nr", line: 42)
+      var b = line(1, "hash")
+      b.location = Location(file: "/lib/sha256.nr", line: 7)
+      var c = line(2, "anonymous")
+      c.location = Location(file: "", line: 0)
+      store.updateCalltraceSection(@[a, b, c], 0'i64, 3'u64)
+      let rows = panel.allByClass("calltrace-call-line")
+      check rows.len == 3
+      if rows.len == 3:
+        let ta = rows[0].attributes.getOrDefault("title")
+        let tb = rows[1].attributes.getOrDefault("title")
+        check "/lib/poseidon2.nr:42" in ta
+        check "/lib/sha256.nr:7" in tb
+        # Two calls of one name are told apart on hover, not only by script.
+        check ta != tb
+        check "hash" in ta and "hash" in tb
+        # No recorded location: no hover text, rather than an empty one.
+        check rows[2].attributes.getOrDefault("title", "") == ""
+      # A row element reused for another call follows it.
+      var d = line(0, "main")
+      d.location = Location(file: "/src/other.py", line: 3)
+      store.updateCalltraceSection(@[d], 0'i64, 1'u64)
+      let again = panel.allByClass("calltrace-call-line")
+      check again.len == 1 and
+        "/src/other.py:3" in again[0].attributes.getOrDefault("title")
+      dispose()
+
   test "the search results follow the engine's answer":
     createRoot proc(dispose: proc()) =
       let (_, vm, _) = setup()
