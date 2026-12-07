@@ -250,9 +250,22 @@ impl SessionHandler {
     /// The result is collected up front so the pure aggregators below can
     /// read it while borrowing the session immutably.
     fn collect_inner_threads(&mut self) -> Vec<Vec<(u32, String)>> {
+        let is_multi_trace = self.traces.len() > 1;
         self.traces
             .iter_mut()
-            .map(|loaded| loaded.handler.collect_thread_descriptors())
+            .enumerate()
+            .map(|(slot_idx, loaded)| {
+                // In multi-trace sessions, avoid eagerly spawning idle secondary
+                // native (rr/mcr) replay workers just to build the initial
+                // process list before the user switches to those traces. Once a
+                // secondary trace's worker is started, subsequent queries fetch
+                // and cache its full recorded process list.
+                if is_multi_trace && slot_idx > 0 && loaded.handler.replay.has_unstarted_worker() {
+                    vec![(crate::dap_handler::REPLAYED_THREAD_ID, "<thread 1>".to_string())]
+                } else {
+                    loaded.handler.collect_thread_descriptors()
+                }
+            })
             .collect()
     }
 

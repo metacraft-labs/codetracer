@@ -154,23 +154,30 @@ pub const ROLE_FRONTEND_JS: &str = "frontend-js";
 /// cross-tracer audit (TCT-M1) for the browser-WASM half of the
 /// three-trace north-star scenario.
 pub const ROLE_FRONTEND_WASM: &str = "frontend-wasm";
+/// Canonical role prefix for third-tier on-chain traces (e.g. `"on-chain"`,
+/// `"on-chain-evm"`, `"on-chain-solana"`, `"on-chain-miden"`), accepted in the
+/// same third-tier slot as `"frontend-wasm"` in three-trace sessions.
+pub const ROLE_ON_CHAIN_PREFIX: &str = "on-chain";
 /// Canonical role token: `"backend"`.
 pub const ROLE_BACKEND: &str = "backend";
 
 /// Maximum number of `[[trace]]` entries a session manifest may carry.
-/// The cross-tracer audit (TCT-M1) sets the cap at 3 — JS frontend +
-/// WASM frontend + backend. Manifests with more entries are rejected
-/// to keep the multi-process UI affordances (process tree, breadcrumb
-/// chips) bounded; widening this is a separate spec decision.
-pub const MAX_TRACES_PER_SESSION: usize = 3;
+/// Matches [`crate::session_handler::MAX_TRACES_PER_SESSION`] (the 8-bit
+/// trace-slot budget encoded in composed DAP thread ids) so multi-client
+/// distributed sessions (e.g. 6–8 Ethereum CL/EL clients or larger peer
+/// testnets) load through `session.toml` directly.
+pub const MAX_TRACES_PER_SESSION: usize = 256;
+
+/// Number of traces in a canonical TCT-M1 three-tier web manifest.
+const THREE_TIER_TRACE_COUNT: usize = 3;
 
 /// Normalise a `role = "..."` token at parse time so downstream
 /// consumers see the canonical spelling. Today only `"frontend"` is
 /// remapped (to `"frontend-js"`) to preserve back-compat with §14.1
 /// two-entry manifests authored before TCT-M1. Unknown tokens pass
-/// through verbatim — the canonical role-set is only **enforced** by
-/// [`enforce_three_trace_roles`] when the manifest carries exactly
-/// three entries.
+/// through verbatim — the canonical 3-tier role-set is only **enforced**
+/// by [`enforce_three_trace_roles`] when a three-entry manifest uses the
+/// 3-tier web vocabulary.
 fn canonicalise_role(token: &str) -> String {
     match token {
         "frontend" => ROLE_FRONTEND_JS.to_string(),
@@ -178,23 +185,33 @@ fn canonicalise_role(token: &str) -> String {
     }
 }
 
+fn is_three_tier_web_role(role: &str) -> bool {
+    matches!(role, ROLE_FRONTEND_JS | ROLE_FRONTEND_WASM | ROLE_BACKEND) || role.starts_with(ROLE_ON_CHAIN_PREFIX)
+}
+
 /// Enforce the TCT-M1 three-trace role contract: when a session
-/// contains exactly three `[[trace]]` entries, exactly one of each
-/// of {`frontend-js`, `frontend-wasm`, `backend`} must appear. The
-/// two-trace + single-trace shapes are intentionally unconstrained
-/// here so legacy manifests + the synthetic `single_trace` manifest
-/// continue to load unchanged.
+/// contains exactly three `[[trace]]` entries and participates in the
+/// 3-tier web role vocabulary (`frontend-js`, `frontend-wasm`,
+/// `on-chain*`, `backend`), exactly one of each of
+/// {`frontend-js`, `frontend-wasm` | `on-chain*`, `backend`} must appear.
+/// Three-trace custom peer manifests that use non-web roles (e.g.
+/// `nimbus-cl`, `lighthouse-cl`, `geth-el`) and sessions with 4..=256
+/// traces are validated by [`enforce_multi_trace_roles`] instead.
 fn enforce_three_trace_roles(traces: &[TraceEntry]) -> Result<(), ManifestError> {
-    if traces.len() != MAX_TRACES_PER_SESSION {
+    if traces.len() != THREE_TIER_TRACE_COUNT {
+        return Ok(());
+    }
+    if !traces.iter().any(|trace| is_three_tier_web_role(trace.role.as_str())) {
         return Ok(());
     }
     let mut has_js = false;
-    let mut has_wasm = false;
+    let mut has_third_tier = false;
     let mut has_backend = false;
     for trace in traces {
         match trace.role.as_str() {
             ROLE_FRONTEND_JS => has_js = true,
-            ROLE_FRONTEND_WASM => has_wasm = true,
+            ROLE_FRONTEND_WASM => has_third_tier = true,
+            r if r.starts_with(ROLE_ON_CHAIN_PREFIX) => has_third_tier = true,
             ROLE_BACKEND => has_backend = true,
             other => {
                 return Err(ManifestError::InvalidThreeTraceRole {
@@ -203,8 +220,35 @@ fn enforce_three_trace_roles(traces: &[TraceEntry]) -> Result<(), ManifestError>
             }
         }
     }
-    if !(has_js && has_wasm && has_backend) {
+    if !(has_js && has_third_tier && has_backend) {
         return Err(ManifestError::IncompleteThreeTraceRoles);
+    }
+    Ok(())
+}
+
+/// Validate roles across any session manifest:
+/// - Every trace must carry a non-empty role.
+/// - Multi-process sessions with 3 or more traces (after any 3-tier web
+///   check has passed) must assign distinct roles to each trace so peer
+///   pickers, process trees, and correlation jump menus can identify
+///   every client unambiguously.
+fn enforce_multi_trace_roles(traces: &[TraceEntry]) -> Result<(), ManifestError> {
+    for trace in traces {
+        if trace.role.trim().is_empty() {
+            return Err(ManifestError::EmptyRole {
+                recording_id: trace.recording_id.0.clone(),
+            });
+        }
+    }
+    if traces.len() >= THREE_TIER_TRACE_COUNT {
+        let mut seen_roles = std::collections::HashSet::with_capacity(traces.len());
+        for trace in traces {
+            if !seen_roles.insert(trace.role.as_str()) {
+                return Err(ManifestError::DuplicateRole {
+                    role: trace.role.clone(),
+                });
+            }
+        }
     }
     Ok(())
 }
@@ -349,9 +393,7 @@ impl SessionManifest {
         if traces.is_empty() {
             return Err(ManifestError::NoTraces);
         }
-        // TCT-M1: cap the trace count at the cross-tracer audit's
-        // three-process ceiling so the multi-process UI affordances
-        // (process tree, breadcrumb chips) stay bounded.
+        // Cap trace count at the session-wide 8-bit slot budget (256).
         if traces.len() > MAX_TRACES_PER_SESSION {
             return Err(ManifestError::TooManyTraces {
                 count: traces.len(),
@@ -369,10 +411,11 @@ impl SessionManifest {
                 });
             }
         }
-        // TCT-M1: enforce the canonical role-set on exactly-three
-        // entries. Two-trace + single-trace shapes are intentionally
-        // unconstrained so legacy manifests continue to load.
+        // Preserve the TCT-M1 canonical role-set validation for 3-tier
+        // web manifests, and enforce non-empty distinct roles for
+        // arbitrary multi-process / multi-client sessions (up to 256).
         enforce_three_trace_roles(&traces)?;
+        enforce_multi_trace_roles(&traces)?;
 
         Ok(SessionManifest {
             version,
@@ -537,10 +580,19 @@ pub enum ManifestError {
     },
     NoTraces,
     /// Manifest contains more than [`MAX_TRACES_PER_SESSION`]
-    /// `[[trace]]` entries (TCT-M1 cap).
+    /// `[[trace]]` entries.
     TooManyTraces {
         count: usize,
         max: usize,
+    },
+    /// A `[[trace]]` entry carries an empty or whitespace-only `role`.
+    EmptyRole {
+        recording_id: String,
+    },
+    /// Multi-process manifest assigns the same `role` to more than one
+    /// `[[trace]]` entry.
+    DuplicateRole {
+        role: String,
     },
     /// Three-trace manifest carries a `role` outside the canonical
     /// TCT-M1 vocabulary (`"frontend-js"` | `"frontend-wasm"` |
@@ -587,17 +639,24 @@ impl fmt::Display for ManifestError {
             ManifestError::NoTraces => write!(f, "session manifest contains no [[trace]] entries"),
             ManifestError::TooManyTraces { count, max } => write!(
                 f,
-                "session manifest contains {count} [[trace]] entries; the TCT-M1 cap is {max}"
+                "session manifest contains {count} [[trace]] entries; maximum per session is {max}"
+            ),
+            ManifestError::EmptyRole { recording_id } => {
+                write!(f, "session manifest trace {recording_id:?} has an empty role")
+            }
+            ManifestError::DuplicateRole { role } => write!(
+                f,
+                "session manifest contains duplicate role {role:?}; multi-process traces require distinct roles"
             ),
             ManifestError::InvalidThreeTraceRole { role } => write!(
                 f,
                 "three-trace session manifest carries unknown role {role:?}; \
-                 expected one of \"frontend-js\" | \"frontend-wasm\" | \"backend\""
+                 expected one of \"frontend-js\" | \"frontend-wasm\" | \"on-chain*\" | \"backend\""
             ),
             ManifestError::IncompleteThreeTraceRoles => write!(
                 f,
                 "three-trace session manifest must contain exactly one of each \
-                 of \"frontend-js\", \"frontend-wasm\", \"backend\""
+                 of \"frontend-js\", \"frontend-wasm\" (or \"on-chain*\"), \"backend\""
             ),
         }
     }
@@ -817,6 +876,65 @@ correlation_index_mode = "eager"
         assert_eq!(parsed.traces[2].default_thread_prefix, "be");
     }
 
+    #[test]
+    fn session_toml_parses_three_trace_manifest_with_on_chain_role() {
+        for third_role in ["on-chain", "on-chain-solana", "on-chain-evm", "on-chain-miden"] {
+            let manifest_text = format!(
+                r#"
+version = 1
+
+[[trace]]
+recording_id = "rec-fe"
+path = "./web-frontend.ct"
+role = "frontend-js"
+default_thread_prefix = "fe"
+
+[[trace]]
+recording_id = "rec-be"
+path = "./api-backend.ct"
+role = "backend"
+default_thread_prefix = "be"
+
+[[trace]]
+recording_id = "rec-chain"
+path = "./program.ct"
+role = "{third_role}"
+default_thread_prefix = "chain"
+"#
+            );
+            let parsed = SessionManifest::parse(&manifest_text, Path::new(".")).unwrap();
+            assert_eq!(parsed.traces.len(), 3);
+            assert_eq!(parsed.traces[0].role, ROLE_FRONTEND_JS);
+            assert_eq!(parsed.traces[1].role, ROLE_BACKEND);
+            assert_eq!(parsed.traces[2].role, third_role);
+        }
+    }
+
+    #[test]
+    fn three_trace_manifest_rejects_duplicate_on_chain_without_backend() {
+        let text = r#"
+[[trace]]
+recording_id = "a"
+path = "a.ct"
+role = "frontend-js"
+default_thread_prefix = "fe"
+
+[[trace]]
+recording_id = "b"
+path = "b.ct"
+role = "on-chain-evm"
+default_thread_prefix = "evm"
+
+[[trace]]
+recording_id = "c"
+path = "c.ct"
+role = "on-chain-solana"
+default_thread_prefix = "sol"
+"#;
+        let err = SessionManifest::parse(text, Path::new(".")).unwrap_err();
+        assert!(matches!(err, ManifestError::IncompleteThreeTraceRoles));
+    }
+
     /// TCT-M1: the legacy `"frontend"` token in a two-entry manifest
     /// is normalised to `"frontend-js"` on parse so consumers compare
     /// against a single canonical string. The two-entry shape is
@@ -896,18 +1014,184 @@ default_thread_prefix = "be"
         assert!(matches!(err, ManifestError::IncompleteThreeTraceRoles));
     }
 
-    /// TCT-M1: a fourth `[[trace]]` exceeds [`MAX_TRACES_PER_SESSION`]
-    /// and is rejected.
+    /// Multi-client cap: 256 traces fit the 8-bit slot budget (matching
+    /// `session_handler::MAX_TRACES_PER_SESSION`), while 257 is rejected.
     #[test]
-    fn four_trace_manifest_exceeds_cap_and_is_rejected() {
-        let mut text = String::new();
-        for (i, role) in ["frontend-js", "frontend-wasm", "backend", "extra"].iter().enumerate() {
-            text.push_str(&format!(
-                "[[trace]]\nrecording_id = \"r{i}\"\npath = \"r{i}.ct\"\nrole = \"{role}\"\ndefault_thread_prefix = \"t{i}\"\n\n"
+    fn manifest_accepts_up_to_256_traces_and_rejects_257() {
+        assert_eq!(MAX_TRACES_PER_SESSION, crate::session_handler::MAX_TRACES_PER_SESSION);
+
+        let mut text_256 = String::from("version = 1\n\n");
+        for i in 0..MAX_TRACES_PER_SESSION {
+            text_256.push_str(&format!(
+                "[[trace]]\nrecording_id = \"rec-{i}\"\npath = \"peer-{i}.ct\"\nrole = \"peer-{i}\"\ndefault_thread_prefix = \"p{i}\"\n\n"
             ));
         }
-        let err = SessionManifest::parse(&text, Path::new(".")).unwrap_err();
-        assert!(matches!(err, ManifestError::TooManyTraces { count: 4, max: 3 }));
+        let parsed = SessionManifest::parse(&text_256, Path::new(".")).unwrap();
+        assert_eq!(parsed.traces.len(), 256);
+        assert_eq!(parsed.traces[0].role, "peer-0");
+        assert_eq!(parsed.traces[255].role, "peer-255");
+
+        let mut text_257 = text_256;
+        text_257.push_str(
+            "[[trace]]\nrecording_id = \"rec-256\"\npath = \"peer-256.ct\"\nrole = \"peer-256\"\ndefault_thread_prefix = \"p256\"\n",
+        );
+        let err = SessionManifest::parse(&text_257, Path::new(".")).unwrap_err();
+        assert!(matches!(err, ManifestError::TooManyTraces { count: 257, max: 256 }));
+    }
+
+    #[test]
+    fn six_trace_heterogeneous_ethereum_manifest_parses() {
+        let text = r#"
+version = 1
+
+[[trace]]
+recording_id = "eth-nimbus-cl"
+path = "./nimbus-cl"
+role = "nimbus-cl"
+default_thread_prefix = "nimbus"
+
+[[trace]]
+recording_id = "eth-lighthouse-cl"
+path = "./lighthouse-cl"
+role = "lighthouse-cl"
+default_thread_prefix = "lh"
+
+[[trace]]
+recording_id = "eth-prysm-cl"
+path = "./prysm-cl"
+role = "prysm-cl"
+default_thread_prefix = "prysm"
+
+[[trace]]
+recording_id = "eth-lodestar-cl"
+path = "./lodestar-cl.ct"
+role = "lodestar-cl"
+default_thread_prefix = "lodestar"
+
+[[trace]]
+recording_id = "eth-geth-el"
+path = "./geth-el"
+role = "geth-el"
+default_thread_prefix = "geth"
+
+[[trace]]
+recording_id = "eth-reth-el"
+path = "./reth-el"
+role = "reth-el"
+default_thread_prefix = "reth"
+
+[correlation]
+correlation_index_mode = "eager"
+"#;
+        let parsed = SessionManifest::parse(text, Path::new("/tmp/eth-sim")).unwrap();
+        assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.traces.len(), 6);
+        let roles: Vec<&str> = parsed.traces.iter().map(|t| t.role.as_str()).collect();
+        assert_eq!(
+            roles,
+            vec![
+                "nimbus-cl",
+                "lighthouse-cl",
+                "prysm-cl",
+                "lodestar-cl",
+                "geth-el",
+                "reth-el",
+            ]
+        );
+        assert_eq!(parsed.correlation.index_mode, CorrelationIndexMode::Eager);
+    }
+
+    #[test]
+    fn eight_trace_heterogeneous_ethereum_manifest_parses() {
+        let clients = [
+            ("eth-nimbus", "./nimbus-cl", "nimbus-cl", "nimbus"),
+            ("eth-lighthouse", "./lighthouse-cl", "lighthouse-cl", "lh"),
+            ("eth-prysm", "./prysm-cl", "prysm-cl", "prysm"),
+            ("eth-lodestar", "./lodestar-cl.ct", "lodestar-cl", "lodestar"),
+            ("eth-geth", "./geth-el", "geth-el", "geth"),
+            ("eth-reth", "./reth-el", "reth-el", "reth"),
+            ("eth-nethermind", "./nethermind-el.ct", "nethermind-el", "nm"),
+            ("eth-besu", "./besu-el.ct", "besu-el", "besu"),
+        ];
+        let mut text = String::from("version = 1\n\n");
+        for (id, path, role, prefix) in clients {
+            text.push_str(&format!(
+                "[[trace]]\nrecording_id = \"{id}\"\npath = \"{path}\"\nrole = \"{role}\"\ndefault_thread_prefix = \"{prefix}\"\n\n"
+            ));
+        }
+        let parsed = SessionManifest::parse(&text, Path::new("/tmp/eth-sim")).unwrap();
+        assert_eq!(parsed.traces.len(), 8);
+        assert_eq!(parsed.traces[6].role, "nethermind-el");
+        assert_eq!(parsed.traces[7].role, "besu-el");
+    }
+
+    #[test]
+    fn three_trace_custom_peer_manifest_parses_distinct_roles() {
+        let text = r#"
+[[trace]]
+recording_id = "r0"
+path = "./nimbus-cl"
+role = "nimbus-cl"
+default_thread_prefix = "nimbus"
+
+[[trace]]
+recording_id = "r1"
+path = "./lighthouse-cl"
+role = "lighthouse-cl"
+default_thread_prefix = "lh"
+
+[[trace]]
+recording_id = "r2"
+path = "./geth-el"
+role = "geth-el"
+default_thread_prefix = "geth"
+"#;
+        let parsed = SessionManifest::parse(text, Path::new(".")).unwrap();
+        assert_eq!(parsed.traces.len(), 3);
+        assert_eq!(parsed.traces[0].role, "nimbus-cl");
+        assert_eq!(parsed.traces[1].role, "lighthouse-cl");
+        assert_eq!(parsed.traces[2].role, "geth-el");
+    }
+
+    #[test]
+    fn multi_trace_manifest_rejects_empty_and_duplicate_roles() {
+        let empty_role = r#"
+[[trace]]
+recording_id = "r0"
+path = "a.ct"
+role = ""
+default_thread_prefix = "a"
+"#;
+        let err = SessionManifest::parse(empty_role, Path::new(".")).unwrap_err();
+        assert!(matches!(err, ManifestError::EmptyRole { .. }));
+
+        let dup_role = r#"
+[[trace]]
+recording_id = "r0"
+path = "a.ct"
+role = "nimbus-cl"
+default_thread_prefix = "n0"
+
+[[trace]]
+recording_id = "r1"
+path = "b.ct"
+role = "lighthouse-cl"
+default_thread_prefix = "lh"
+
+[[trace]]
+recording_id = "r2"
+path = "c.ct"
+role = "geth-el"
+default_thread_prefix = "g"
+
+[[trace]]
+recording_id = "r3"
+path = "d.ct"
+role = "nimbus-cl"
+default_thread_prefix = "n1"
+"#;
+        let err = SessionManifest::parse(dup_role, Path::new(".")).unwrap_err();
+        assert!(matches!(err, ManifestError::DuplicateRole { ref role } if role == "nimbus-cl"));
     }
 
     #[test]

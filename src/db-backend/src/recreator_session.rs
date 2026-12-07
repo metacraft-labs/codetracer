@@ -2336,6 +2336,10 @@ impl ReplaySession for RecreatorReplaySession {
         Ok(processes)
     }
 
+    fn has_unstarted_worker(&self) -> bool {
+        !self.stable.active
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }

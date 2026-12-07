@@ -212,6 +212,7 @@ pub const LANGUAGE_COMMENT_PREFIXES: &[(&str, &[&str])] = &[
     ("hpp", &["//"]),
     ("rs", &["//"]),
     ("go", &["//"]),
+    ("cs", &["//"]),
     ("java", &["//"]),
     ("swift", &["//"]),
     ("js", &["//"]),

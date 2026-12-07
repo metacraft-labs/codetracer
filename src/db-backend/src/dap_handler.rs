@@ -240,6 +240,11 @@ pub struct Handler {
     /// `cached_events` drops this cache.
     cached_terminal_events: Option<Vec<ProgramEvent>>,
 
+    /// Cached thread descriptors returned by `collect_thread_descriptors()` for
+    /// non-live recordings so repeated `ct/listProcesses` and `threads` queries
+    /// across multi-trace sessions do not repeat worker IPC round-trips.
+    cached_thread_descriptors: Option<Vec<(u32, String)>>,
+
     /// The terminal output split into lines (`ct/load-terminal-lines`), with
     /// each write's text and tick; built from `cached_terminal_events` and
     /// dropped with it.
@@ -482,6 +487,11 @@ pub struct PairIndexLookupArguments {
 #[serde(rename_all = "camelCase")]
 pub struct PairIndexCounterpart {
     pub recording_id: String,
+    /// Optional manifest role of the counterpart trace (e.g.
+    /// `"lighthouse-cl"`, `"prysm-cl"`). Populated on session-wide
+    /// lookups so 1:N multicast pickers can label peer targets directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     pub step_id: i64,
     pub source_path: String,
     pub source_line: usize,
@@ -727,6 +737,7 @@ impl Handler {
             full_locals: None,
             flow_held_back: std::collections::VecDeque::new(),
             cached_terminal_events: None,
+            cached_thread_descriptors: None,
             cached_terminal_lines: None,
             native_call_tree: None,
             macro_sourcemaps: MacroSourceMapCollection::default(),
@@ -3629,6 +3640,7 @@ impl Handler {
             .filter(|view| view.payload.key_value == args.key_value)
             .map(|view| PairIndexCounterpart {
                 recording_id: view.recording_id.clone(),
+                role: None,
                 step_id: view.step_id,
                 source_path: view.source_path.clone(),
                 source_line: view.source_line,
@@ -8026,7 +8038,17 @@ impl Handler {
     /// recordings, an empty `rr ps`, or a worker error) keep the historical
     /// single thread `(1, "<thread 1>")`.
     pub fn collect_thread_descriptors(&mut self) -> Vec<(u32, String)> {
-        thread_descriptors_from_processes(self.replay.list_processes())
+        let live = self.is_live_recreator_session();
+        if !live && let Some(cached) = self.cached_thread_descriptors.as_ref() {
+            return cached.clone();
+        }
+        let result = self.replay.list_processes();
+        let cacheable = !live && result.is_ok();
+        let descriptors = thread_descriptors_from_processes(result);
+        if cacheable {
+            self.cached_thread_descriptors = Some(descriptors.clone());
+        }
+        descriptors
     }
 
     pub fn threads(&mut self, request: dap::Request, sender: Sender<DapMessage>) -> Result<(), Box<dyn Error>> {

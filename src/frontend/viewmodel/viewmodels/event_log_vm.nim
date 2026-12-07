@@ -115,6 +115,22 @@ type
       ## counterpart carries its originating recording id so the §5.3
       ## jump button can render `→ recv (be:thread-1)` correctly).
       ## Empty for rows that come from the local event-load response.
+    role*: string
+      ## Optional manifest role populated by session-wide
+      ## `ct/pairIndexLookup` responses (e.g. `"lighthouse-cl"`,
+      ## `"prysm-cl"`) so 1-to-many multicast pickers label peer
+      ## clients cleanly.
+
+  CounterpartPickerState* = object
+    ## Transient UI state of the 1-to-many multicast counterpart jump
+    ## menu opened when clicking a boundary chip that resolves to more
+    ## than one peer counterpart.
+    open*: bool
+    sourceMarkerId*: int
+    sourceEventIndex*: int
+    boundaryId*: string
+    keyValue*: string
+    counterparts*: seq[MarkerEventRow]
 
   CounterpartKey* = tuple
     ## Composite cache key used by `EventLogVM.counterpartCache`. The
@@ -651,6 +667,9 @@ type
       ## the view never re-issues `ct/pairIndexLookup` for the same
       ## key (the §3.2.1 one-time-evaluation contract on the GUI
       ## side).
+    counterpartPicker*: Signal[CounterpartPickerState]
+      ## Open state and peer list for a 1-to-many multicast boundary
+      ## chip jump menu. Closed when empty/1:1; renderer-local UI state.
     loadingBanner*: Signal[MarkerLoadingBanner]
     filterBar*: Signal[MarkerFilterBar]
     emptyState*: Signal[MarkerEmptyState]
@@ -812,6 +831,7 @@ proc resetLog*(vm: EventLogVM) =
   ## A new recording: drop the previous one's rows, counts and live stops,
   ## and ask for the new log's window.
   vm.liveStops = @[]
+  vm.counterpartPicker.val = CounterpartPickerState()
   vm.store.clearEventLog()
   vm.reload()
 
@@ -1186,6 +1206,8 @@ proc rowFromJson*(node: JsonNode): MarkerEventRow =
   if node.hasKey("stepId"): result.stepId = node["stepId"].getBiggestInt
   if node.hasKey("recordingId") and node["recordingId"].kind == JString:
     result.recordingId = node["recordingId"].getStr
+  if node.hasKey("role") and node["role"].kind == JString:
+    result.role = node["role"].getStr
 
 func summarise*(base: string; width: int): string =
   ## `base` reduced to at most `width` CHARACTERS, with a middle ellipsis.
@@ -1303,6 +1325,7 @@ proc applyMarkerRowsResponse*(vm: EventLogVM; payload: JsonNode) =
   var rows: seq[MarkerEventRow] = @[]
   for entry in markersNode:
     rows.add(rowFromJson(entry))
+  vm.counterpartPicker.val = CounterpartPickerState()
   vm.markerRows.val = rows
 
 proc applyPairIndexLookupResponse*(vm: EventLogVM; key: CounterpartKey; response: JsonNode) =
@@ -1577,6 +1600,55 @@ proc jumpToCounterpart*(vm: EventLogVM; row: MarkerEventRow) =
   # A move made from the pane, over this side's connection, as the lookup.
   discard vm.store.directBackend.send("ct/goto-ticks", gotoArgs)
 
+proc isCounterpartPickerOpenFor*(vm: EventLogVM; row: MarkerEventRow): bool =
+  ## True when the 1-to-many counterpart jump menu is currently open
+  ## for `row`.
+  let picker = vm.counterpartPicker.val
+  picker.open and
+    picker.sourceMarkerId == row.markerId and
+    picker.sourceEventIndex == row.eventIndex and
+    picker.boundaryId == row.boundaryId and
+    picker.keyValue == row.keyValue
+
+proc closeCounterpartPicker*(vm: EventLogVM) =
+  ## Dismiss any open 1-to-many counterpart jump menu.
+  if vm.counterpartPicker.val.open:
+    vm.counterpartPicker.val = CounterpartPickerState()
+
+proc selectCounterpart*(vm: EventLogVM; target: MarkerEventRow) =
+  ## Choose one peer counterpart from an open 1-to-many picker menu,
+  ## close the menu, and navigate to that peer's trace and tick.
+  vm.closeCounterpartPicker()
+  vm.jumpToCounterpart(target)
+
+proc counterpartDisplayLabel*(row: MarkerEventRow): string =
+  ## Primary peer label shown in a 1-to-many counterpart menu item.
+  ## Prefers the manifest `role` (e.g. `"lighthouse-cl"`), falling back
+  ## to `recordingId` or `boundaryId`.
+  if row.role.len > 0:
+    return row.role
+  if row.recordingId.len > 0:
+    return row.recordingId
+  row.boundaryId
+
+proc counterpartDisplayMeta*(row: MarkerEventRow): string =
+  ## Compact secondary location/step hint for a 1-to-many menu item.
+  if row.sourcePath.len > 0:
+    var slashIdx = -1
+    for i in countdown(row.sourcePath.len - 1, 0):
+      if row.sourcePath[i] == '/' or row.sourcePath[i] == '\\':
+        slashIdx = i
+        break
+    let baseName =
+      if slashIdx >= 0 and slashIdx + 1 < row.sourcePath.len:
+        row.sourcePath[slashIdx + 1 .. ^1]
+      else:
+        row.sourcePath
+    if row.sourceLine > 0:
+      return baseName & ":" & $row.sourceLine
+    return baseName
+  "@" & $row.stepId
+
 proc jumpToCounterpartOf*(vm: EventLogVM; row: MarkerEventRow) =
   ## §5.3 — the boundary-chip gesture on a marker row.
   ##
@@ -1584,13 +1656,12 @@ proc jumpToCounterpartOf*(vm: EventLogVM; row: MarkerEventRow) =
   ## is not itself the jump target: the target is its counterpart on
   ## the other side of the boundary, which lives in a sibling
   ## recording and is the only row that carries a `recordingId`.
-  ## Resolve the counterpart set (from the cache, or by issuing
-  ## `ct/pairIndexLookup`) and navigate to the first member.
   ##
-  ## An unmatched marker — one whose boundary the session's other
-  ## recordings never declared — resolves to an empty set and the
-  ## click does nothing, which is the honest outcome: there is no
-  ## other side to go to.
+  ## - 0 counterparts (unmatched): close any open picker and do nothing.
+  ## - 1 counterpart (1:1 pair or receiver -> 1 proposer): jump directly.
+  ## - >1 counterparts (1:N broadcast/multicast fan-out): toggle the
+  ##   native peer picker dropdown so the user chooses which peer
+  ##   client to jump to.
   # A mirror's chip (a VS Code panel): the lookup and the jump take the
   # primary's connection to the replay, which the mirror does not have. The
   # row is named by what the primary's own copy of it carries.
@@ -1598,10 +1669,26 @@ proc jumpToCounterpartOf*(vm: EventLogVM; row: MarkerEventRow) =
       %*{"markerId": row.markerId, "eventIndex": row.eventIndex}):
     return
   let vmRef = vm
+  let sourceRow = row
   vm.requestCounterparts(row, proc(counterparts: seq[MarkerEventRow]) =
     if counterparts.len == 0:
+      vmRef.closeCounterpartPicker()
       return
-    vmRef.jumpToCounterpart(counterparts[0]))
+    if counterparts.len == 1:
+      vmRef.closeCounterpartPicker()
+      vmRef.jumpToCounterpart(counterparts[0])
+      return
+    if vmRef.isCounterpartPickerOpenFor(sourceRow):
+      vmRef.closeCounterpartPicker()
+    else:
+      vmRef.counterpartPicker.val = CounterpartPickerState(
+        open: true,
+        sourceMarkerId: sourceRow.markerId,
+        sourceEventIndex: sourceRow.eventIndex,
+        boundaryId: sourceRow.boundaryId,
+        keyValue: sourceRow.keyValue,
+        counterparts: counterparts,
+      ))
 
 # ---------------------------------------------------------------------------
 # Factory
@@ -1649,6 +1736,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     # M25b — Marker reactive surface (spec §5).
     let markerRows = createSignal(newSeq[MarkerEventRow]())
     let counterpartCache = createSignal(initTable[CounterpartKey, seq[MarkerEventRow]]())
+    let counterpartPicker = createSignal(CounterpartPickerState())
     let loadingBanner = createSignal(MarkerLoadingBanner(phase: mlbIdle, loaded: 0, total: 0))
     let filterBar = createSignal(MarkerFilterBar())
     let emptyState = createSignal(MarkerEmptyState(kind: mesHidden, declaredCount: 0))
@@ -1768,6 +1856,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       loadingState: loadingState,
       markerRows: markerRows,
       counterpartCache: counterpartCache,
+      counterpartPicker: counterpartPicker,
       loadingBanner: loadingBanner,
       filterBar: filterBar,
       emptyState: emptyState,

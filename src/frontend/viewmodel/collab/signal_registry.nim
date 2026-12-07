@@ -390,6 +390,8 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "A nudge to ask this front-end's window again; the rows it brings are the backend's.")
   entries.addEntry("EventLogVM", "columnsMenuOpen", vscRendererLocal,
     "An open column menu is this participant's transient UI, like any open drop-down.")
+  entries.addEntry("EventLogVM", "counterpartPicker", vscRendererLocal,
+    "An open 1-to-many counterpart jump menu is this participant's transient UI, like any open drop-down.")
   entries.addEntry("EventLogVM", "filterBar", vscSharedSessionViewState,
     "Parsed marker filter bar mirrors the shared search/filter intent.")
   entries.addDerived("EventLogVM",

@@ -407,6 +407,15 @@ pub trait ReplaySession: std::fmt::Debug {
         }])
     }
 
+    /// Returns true when querying process metadata would eagerly spawn
+    /// an out-of-process native replay worker that has not yet been
+    /// started. Multi-trace sessions use this to avoid launching N-1
+    /// idle native workers (`rr`/`mcr`) at session-open time before the
+    /// user activates those secondary traces.
+    fn has_unstarted_worker(&self) -> bool {
+        false
+    }
+
     /// Downcast hook used by `Handler::origin_chain` to call into the
     /// concrete `MaterializedReplaySession::origin_chain_inferred` (M2).
     /// The default implementation returns `None` so non-materialized

@@ -553,9 +553,11 @@ proc markerDirectionGlyph(direction: MarkerDirection): string =
 
 proc renderMarkerRow*[R, N](r: R; vm: EventLogVM;
                             item: proc(): MarkerEventRow): N =
-  ## §5.1 marker row: direction icon, boundary chip (§5.3, the jump to the
-  ## counterpart on the other side of the boundary), formatted show value.
-  ui(r):
+  ## §5.1 marker row: direction icon, boundary chip (§5.3, jumping directly
+  ## for 1:1 / recv->send or opening a native peer dropdown for 1:N multicast
+  ## fan-out), formatted show value.
+  var menuEl: N
+  result = ui(r):
     tdiv(class = "marker-row marker-direction-" & directionWireText(item().direction),
          `data-marker-id` = $item().markerId,
          `data-boundary-id` = item().boundaryId,
@@ -569,12 +571,39 @@ proc renderMarkerRow*[R, N](r: R; vm: EventLogVM;
            role = "img",
            `aria-label` = markerDirectionLabel(item().direction)):
         text markerDirectionGlyph(item().direction)
-      span(class = "marker-boundary-chip",
-           role = "button", tabindex = "0",
-           onclick = proc() = vm.jumpToCounterpartOf(item())):
-        text markerBoundaryChip(item())
+      span(class = "marker-boundary-chip-wrapper"):
+        span(class = "marker-boundary-chip",
+             role = "button", tabindex = "0",
+             `aria-haspopup` = "menu",
+             `aria-expanded` = (if vm.isCounterpartPickerOpenFor(item()): "true" else: "false"),
+             onclick = proc() = vm.jumpToCounterpartOf(item())):
+          text markerBoundaryChip(item())
+        tdiv(ref = menuEl,
+             class = "marker-counterpart-menu",
+             role = "menu",
+             display = displayIf(vm.isCounterpartPickerOpenFor(item()))):
+          discard
       span(class = "marker-show-value"):
         text formatShowValue(item())
+
+  indexEach[MarkerEventRow, R, N](r, menuEl,
+    proc(): seq[MarkerEventRow] =
+      if vm.isCounterpartPickerOpenFor(item()):
+        vm.counterpartPicker.val.counterparts
+      else:
+        @[],
+    proc(cp: proc(): MarkerEventRow, index: int): N =
+      ui(r):
+        tdiv(class = "marker-counterpart-option ct-menu-item",
+             role = "menuitem", tabindex = "-1",
+             `data-recording-id` = cp().recordingId,
+             `data-role` = cp().role,
+             `data-step-id` = $cp().stepId,
+             onclick = proc() = vm.selectCounterpart(cp())):
+          span(class = "marker-counterpart-peer ct-menu-item-label"):
+            text counterpartDisplayLabel(cp())
+          span(class = "marker-counterpart-meta"):
+            text counterpartDisplayMeta(cp()))
 
 # ---------------------------------------------------------------------------
 # Browser decoration

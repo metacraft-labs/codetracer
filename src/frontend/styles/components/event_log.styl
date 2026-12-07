@@ -980,6 +980,12 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
 .marker-direction-recv .marker-direction-icon
   mask-icon(ICON_RECEIVE)
 
+.marker-boundary-chip-wrapper
+  position: relative
+  display: inline-flex
+  align-items: center
+  flex: 0 0 auto
+
 // The tag's look is shared (origin_chain_panel.styl); here it is a button:
 // a press jumps to the other side of the boundary.
 .marker-boundary-chip
@@ -993,10 +999,35 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
     outline: 0.09375rem solid colors-ui-border-focus
     outline-offset: 0.0625rem
 
+// Native 1-to-many multicast peer picker dropdown (reuses `dropdown-surface()`
+// and `.ct-menu-item` per D-26/D-29/D-30; zero left-bracket borders).
+.marker-counterpart-menu
+  dropdown-surface()
+  position: absolute
+  top: "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
+  left: 0
+  z-index: 20
+  min-width: 12rem
+  max-width: 24rem
+  font-size: 0.875rem
+  padding: 0.25rem
+
+  .marker-counterpart-option
+    justify-content: space-between
+    gap: 0.75rem
+
+    .marker-counterpart-peer
+      flex: 1 1 auto
+      min-width: 0
+
+    .marker-counterpart-meta
+      flex: 0 0 auto
+      font-family: FONT_CODE
+      color: colors-ui-text-primary-body-subtle
+
 .marker-show-value
   flex: 1 1 auto
   min-width: 0
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
-
