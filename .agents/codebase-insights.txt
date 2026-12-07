@@ -8970,3 +8970,19 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - The captured dev env `/tmp/psa/env.sh` (and copies) `cd`s into the checkout
   it was captured in. Always `cd <your tree>` AFTER sourcing it, or `nim check`
   silently checks someone else's tree.
+- TILING GESTURES IN THE DOCKING CORE (2026-12-07). `ct_docking_layout/layout_gestures`
+  holds the geometry (`unitRegionsOf`, `neighbourOf` = the terminal's
+  `areaInDirection` rule plus a `preferred` MRU tie-break on the facing edge,
+  `moveCommandFor`, `resizeStepFor`, `edgeQuery`, `entryTarget`); the
+  commands are in `layout_model` (`lcSwapPanes`, `lcSetAxis` with collapse
+  rule 5, `lcStackRegion`/`lcUnstack`, `lcSetZoom` + `Layout.zoom`,
+  `lcEqualize`, `lcRotateSiblings`/`lcReverseSiblings`). Zoom is projection
+  state: `apply` clears it when its pane leaves the tree, `LayoutHistory`
+  never logs `lcSetZoom` and keeps the zoom across undo/redo while its pane
+  is placed, `zoomedRegion`/`showsDocks` are what a front end projects. The
+  laws live in `libs/ct-docking-layout/tests/test_layout_gesture_laws.nim`;
+  two read relationally: a move puts the pane on the requested side of the
+  pane it PASSED (a collapse can shift absolute positions), and same-axis
+  nesting may pre-exist in a layout (splits create it), so rule 5 is only
+  asserted where the toggle itself flattens. The focus MRU is the ViewModel's
+  (`headless_app/layout_focus_history.nim`).

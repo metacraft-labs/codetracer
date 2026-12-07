@@ -339,7 +339,9 @@ suite "Interaction — separate from Layout, structurally (§4.1)":
     # 6), and `DockedPane.pane` + `contributedPane` and `beside` +
     # `besideContributed` became `id` and `besideId` (the docked pane's is
     # 10). Identities, not extents.
-    check checkedFields == 6 + 10 + 3
+    # The tiling gestures added `Layout.zoom` — the region drawn alone, a
+    # persisted projection choice (decision D9), not a transient gesture.
+    check checkedFields == 6 + 10 + 4
 
   test "layout_model names none of the transient types, and cannot":
     # `layout_interaction` imports `layout_model`; the reverse import is a

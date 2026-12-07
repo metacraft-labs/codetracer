@@ -26,7 +26,7 @@ import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 14
+const ExpectedAssertions = 15
 
 var countedAssertions = 0
 
@@ -107,7 +107,17 @@ const
         {"kind": "pane", "pane": "editor"},
         {"kind": "pane", "pane": "state"}]},
         "docked": [{"pane": "eventLog", "edge": "bottom", "order": 0,
-                    "openShare": 35}]}""")]
+                    "openShare": 35}]}"""),
+    (13, """{"version": 13, "layout": {"kind": "row", "children": [
+        {"kind": "pane", "pane": "editor"},
+        {"kind": "stack", "activeIndex": 1, "children": [
+          {"kind": "pane", "pane": "state"},
+          {"kind": "pane", "pane": "calltrace"}]}]},
+        "docked": [], "zoom": {"mode": "region", "pane": "calltrace"}}""")]
+  RecordedThrough = 12
+    ## The last version the golden holds: it was recorded before version 13
+    ## (zoom) existed. A later version's document is held to re-encoding to
+    ## itself instead.
 
 proc encodings(): seq[(string, JsonNode)] =
   ## Each version decoded on its own: a refusal is recorded against that
@@ -119,6 +129,15 @@ proc encodings(): seq[(string, JsonNode)] =
     except LayoutDecodeError as e:
       encoded = %*{"refused": $e.kind, "detail": e.detail}
     result.add ("v" & $version, encoded)
+
+proc withoutVersion(j: JsonNode): JsonNode =
+  ## The encoding with its `version` key removed: a version bump that changes
+  ## nothing else (a new optional key, written only when set) moves that
+  ## number and must not move any other byte. The version itself is checked
+  ## against `LayoutSchemaVersion` below.
+  result = copy(j)
+  if result.kind == JObject and result.hasKey("version"):
+    result.delete("version")
 
 suite "a saved layout of every historical version loads to the same tree":
 
@@ -133,10 +152,14 @@ suite "a saved layout of every historical version loads to the same tree":
       countedAssertions = ExpectedAssertions
       return
     let golden = parseFile(goldenPath)
-    ck golden.len == entries.len
-    for (name, encoded) in entries:
+    ck golden.len == RecordedThrough
+    for i, (name, encoded) in entries:
       checkpoint name
-      ck golden.hasKey(name) and $golden[name] == $encoded
+      if i < RecordedThrough:
+        ck golden.hasKey(name) and $withoutVersion(golden[name]) ==
+          $withoutVersion(encoded)
+      else:
+        ck $encoded == $parseJson(Documents[i][1])
 
   test "the corpus covers every version this build reads":
     ck Documents.len == LayoutSchemaVersion - FirstLayoutSchemaVersion + 1

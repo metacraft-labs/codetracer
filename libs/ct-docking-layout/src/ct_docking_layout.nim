@@ -18,7 +18,8 @@
 
 import ct_docking_layout/[layout_model, layout_interaction, golden_layout_hit,
                           extent_distribution, auto_hide_hover, window_set,
-                          arrangement_relation]
+                          arrangement_relation, layout_gestures]
 
 export layout_model, layout_interaction, golden_layout_hit,
-       extent_distribution, auto_hide_hover, window_set, arrangement_relation
+       extent_distribution, auto_hide_hover, window_set, arrangement_relation,
+       layout_gestures

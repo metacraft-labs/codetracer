@@ -210,6 +210,17 @@ type
       ## stack (tabs share one region), or the first/last child of its row or
       ## column on the side named. Also a `weightLevel` that climbs past the
       ## root, or is negative.
+    lpSamePane = "SamePane"
+      ## `lcSwapPanes` named one pane twice. Refused rather than `loNoOp`,
+      ## which would hide the caller's mistake.
+    lpNoContainer = "NoContainer"
+      ## A command about the row or column (or stack) around a pane named a
+      ## level that has none: the pane is the root, or the level climbs past
+      ## it, or the pane is not a tab of a stack where one is needed.
+    lpZoomedPaneNotPlaced = "ZoomedPaneNotPlaced"
+      ## A layout zoomed on a pane that is not in the tree. `apply` clears the
+      ## zoom in the same command that removes its pane, so only a document
+      ## built or edited by hand can hold one.
 
   LayoutProblemSource* = enum
     ## Where a `LayoutProblemKind` can come from. A kind may have both
@@ -301,14 +312,36 @@ type
       ## survives a restart. Set by `cmdSetDockShare`, persisted
       ## (`"openShare"`, schema version 12) only when set.
 
+  ZoomMode* = enum
+    ## How much of the window a zoomed region takes.
+    zmOff = "off"
+    zmRegion = "region"
+      ## The zoomed region fills the TREE's area; the dock strips and an open
+      ## docked pane stay.
+    zmWindow = "window"
+      ## The zoomed region fills the layout's whole area; the dock strips are
+      ## hidden and an open docked pane is masked (not closed) for the zoom's
+      ## duration.
+
+  LayoutZoom* = object
+    ## Zoom is PROJECTION state, not tree state: it names the region to draw
+    ## alone (the region holding `pane`: its stack, or the bare pane) and
+    ## changes no node, weight or docked entry, so leaving it is exact.
+    mode*: ZoomMode
+    pane*: PaneId
+
   Layout* = object
-    ## The persisted unit: a tree, the panes docked beside it, and a version.
+    ## The persisted unit: a tree, the panes docked beside it, its zoom, and
+    ## a version.
     ##
     ## `LayoutNode` stays exactly as it was, which is the point — see
     ## `DockedPane`.
     tree*: LayoutNode
     docked*: seq[DockedPane]
     version*: int
+    zoom*: LayoutZoom
+      ## `mode == zmOff` when nothing is zoomed. Set only by `lcSetZoom`;
+      ## cleared by any command that takes its pane out of the tree.
 
   PanePlacement* = enum
     ## Where a pane is, and the enumeration IS Layout-ViewModel §3A.2's
@@ -345,6 +378,24 @@ type
       ## (`DockedPane.openShare`). A command of its own rather than an
       ## `lcSetAutoHide` direction: it changes no placement, and a pane need
       ## not be open for its size to be set.
+    lcSwapPanes = "swapPanes"
+      ## Two placed panes exchange positions; each position keeps its weight.
+    lcSetAxis = "setAxis"
+      ## The row or column around a pane becomes the other kind of container.
+    lcStackRegion = "stackRegion"
+      ## The row or column around a pane becomes one stack of its panes.
+    lcUnstack = "unstack"
+      ## A stack's tabs are spread into a row or column.
+    lcSetZoom = "setZoom"
+      ## Zoom on the region holding a pane, or leave zoom. Not an arrangement
+      ## change: `LayoutHistory` does not log it.
+    lcEqualize = "equalize"
+      ## The children of a container (and, recursively, of its descendants)
+      ## take equal shares.
+    lcRotateSiblings = "rotateSiblings"
+      ## The children of a container (or a stack's tabs) rotate one place.
+    lcReverseSiblings = "reverseSiblings"
+      ## The children of a container (or a stack's tabs) reverse their order.
 
   SplitAxis* = enum
     ## Which container a split creates.
@@ -512,6 +563,37 @@ type
       dockShareDefault*: int
         ## The caller's default share (`cmdSetDockShare`), against which
         ## "already that size" is judged for a pane with no share of its own.
+    of lcSwapPanes:
+      swapA*, swapB*: PaneId
+    of lcSetAxis:
+      axisPane*: PaneId
+      axisLevel*: int
+        ## The container `axisLevel` levels above the pane's REGION (0 = the
+        ## row or column that holds the pane, or its stack).
+      axisValue*: SplitAxis
+    of lcStackRegion:
+      stackPane*: PaneId
+      stackLevel*: int
+        ## As `axisLevel`.
+    of lcUnstack:
+      unstackPane*: PaneId
+        ## A tab of the stack to spread.
+      unstackAxis*: SplitAxis
+    of lcSetZoom:
+      zoomPane*: PaneId
+      zoomMode*: ZoomMode
+        ## `zmOff` leaves zoom; `zoomPane` is then not read.
+    of lcEqualize:
+      equalizePane*: PaneId
+      equalizeLevel*: int
+        ## As `axisLevel`.
+      equalizeRecursive*: bool
+    of lcRotateSiblings, lcReverseSiblings:
+      siblingsPane*: PaneId
+      siblingsLevel*: int
+        ## As `axisLevel`; `-1` names the stack the pane is a tab of.
+      rotateForward*: bool
+        ## `lcRotateSiblings` only: the last child becomes the first.
 
   LayoutOutcomeKind* = enum
     ## Layout-ViewModel §2.3.
@@ -596,7 +678,7 @@ type
     detail*: string
 
 const
-  LayoutShapeVersion* = 4
+  LayoutShapeVersion* = 5
     ## The version of the TREE'S SHAPE this build writes and reads: which
     ## keys a document has and what they mean, never which panes it names.
     ## The panes are the caller's vocabulary, and a product versions that
@@ -621,6 +703,9 @@ const
     ## | 4 | a `docked` entry may carry `openShare`, the percent of its axis
     ##       the pane takes when shown open. Every shape-3 document is a
     ##       shape-4 one. |
+    ## | 5 | the document may carry `zoom: {mode, pane}` (or
+    ##       `contributedPane`), the region drawn alone. Every shape-4
+    ##       document is a shape-5 one, unzoomed. |
 
   FirstLayoutShapeVersion* = 1
     ## The oldest shape this build can read. Below it, or above
@@ -1096,7 +1181,7 @@ proc clone*(layout: Layout): Layout =
   ## A deep copy. `docked` is a `seq` of values so it copies itself; the tree
   ## is a `ref` and does not, which is the whole reason this exists.
   Layout(tree: layout.tree.clone(), docked: layout.docked,
-         version: layout.version)
+         version: layout.version, zoom: layout.zoom)
 
 proc dockedIndex*(layout: Layout; id: PaneId): int =
   ## Where `id` sits in `docked`, or -1.
@@ -1257,6 +1342,55 @@ func openSharePercent*(d: DockedPane; defaultShare: int): int =
 proc cmdRename*(pane: PaneId; title: string): LayoutCommand =
   LayoutCommand(kind: lcRename, renameTarget: pane, renameTitle: title)
 
+proc cmdSwapPanes*(a, b: PaneId): LayoutCommand =
+  ## Exchange two placed panes' positions; each position keeps its weight,
+  ## so the geometry is unchanged and only the occupants trade. Within one
+  ## stack it swaps tab order.
+  LayoutCommand(kind: lcSwapPanes, swapA: a, swapB: b)
+
+proc cmdSetAxis*(pane: PaneId; axis: SplitAxis; level = 0): LayoutCommand =
+  ## Make the container `level` levels above `pane`'s region a row
+  ## (`saRow`) or a column (`saColumn`). Where that makes it the same kind as
+  ## its parent, it is flattened into the parent (collapse rule 5: a row
+  ## directly inside a row is a hole in the tree).
+  LayoutCommand(kind: lcSetAxis, axisPane: pane, axisLevel: level,
+                axisValue: axis)
+
+proc cmdStackRegion*(pane: PaneId; level = 0): LayoutCommand =
+  ## Turn the container `level` above `pane`'s region into one stack of all
+  ## its panes, in reading order; `pane` is the active tab.
+  LayoutCommand(kind: lcStackRegion, stackPane: pane, stackLevel: level)
+
+proc cmdUnstack*(pane: PaneId; axis: SplitAxis): LayoutCommand =
+  ## Spread the stack `pane` is a tab of into a row or column of equal
+  ## shares, in tab order.
+  LayoutCommand(kind: lcUnstack, unstackPane: pane, unstackAxis: axis)
+
+proc cmdSetZoom*(pane: PaneId; mode: ZoomMode): LayoutCommand =
+  ## Zoom on the region holding `pane` (`zmRegion` / `zmWindow`), or leave
+  ## zoom (`zmOff`; `pane` is not read).
+  LayoutCommand(kind: lcSetZoom, zoomPane: pane, zoomMode: mode)
+
+proc cmdEqualize*(pane: PaneId; level = 0; recursive = false): LayoutCommand =
+  ## Give the children of the container `level` above `pane`'s region equal
+  ## shares (and, with `recursive`, every container below it too).
+  LayoutCommand(kind: lcEqualize, equalizePane: pane, equalizeLevel: level,
+                equalizeRecursive: recursive)
+
+proc cmdRotateSiblings*(pane: PaneId; level = 0;
+                        forward = true): LayoutCommand =
+  ## Rotate the children of the container `level` above `pane`'s region one
+  ## place (`level` -1: the tabs of `pane`'s stack). Forward moves the last
+  ## child to the front. Weights travel with the children.
+  LayoutCommand(kind: lcRotateSiblings, siblingsPane: pane,
+                siblingsLevel: level, rotateForward: forward)
+
+proc cmdReverseSiblings*(pane: PaneId; level = 0): LayoutCommand =
+  ## Reverse the children of the container `level` above `pane`'s region
+  ## (`level` -1: the tabs of `pane`'s stack).
+  LayoutCommand(kind: lcReverseSiblings, siblingsPane: pane,
+                siblingsLevel: level)
+
 proc subjectId*(cmd: LayoutCommand): PaneId =
   ## The pane a command is about.
   case cmd.kind
@@ -1270,6 +1404,13 @@ proc subjectId*(cmd: LayoutCommand): PaneId =
   of lcSetAutoHide: cmd.autoHidePane
   of lcRename: cmd.renameTarget
   of lcSetDockShare: cmd.dockSharePane
+  of lcSwapPanes: cmd.swapA
+  of lcSetAxis: cmd.axisPane
+  of lcStackRegion: cmd.stackPane
+  of lcUnstack: cmd.unstackPane
+  of lcSetZoom: cmd.zoomPane
+  of lcEqualize: cmd.equalizePane
+  of lcRotateSiblings, lcReverseSiblings: cmd.siblingsPane
 
 proc anchorId*(cmd: LayoutCommand): Option[PaneId] =
   ## The pane a command places relative to, when it has one.
@@ -1279,6 +1420,7 @@ proc anchorId*(cmd: LayoutCommand): Option[PaneId] =
   of lcSplit:
     if cmd.splitRoot: none(PaneId) else: some(cmd.splitTarget)
   of lcMergeIntoStack: some(cmd.mergeBeside)
+  of lcSwapPanes: some(cmd.swapB)
   of lcSetAutoHide:
     if cmd.autoHideDirection == ahRestore: cmd.autoHideRestoreBeside
     else: none(PaneId)
@@ -1328,6 +1470,22 @@ proc `$`*(cmd: LayoutCommand): string =
   of lcRename: "rename(" & subject & ", '" & cmd.renameTitle & "')"
   of lcSetDockShare:
     "setDockShare(" & subject & ", " & $cmd.dockSharePercent & "%)"
+  of lcSwapPanes: "swapPanes(" & subject & ", " & anchorText & ")"
+  of lcSetAxis:
+    "setAxis(" & subject & "^" & $cmd.axisLevel & ", " & $cmd.axisValue & ")"
+  of lcStackRegion: "stackRegion(" & subject & "^" & $cmd.stackLevel & ")"
+  of lcUnstack: "unstack(" & subject & ", " & $cmd.unstackAxis & ")"
+  of lcSetZoom:
+    if cmd.zoomMode == zmOff: "setZoom(off)"
+    else: "setZoom(" & subject & ", " & $cmd.zoomMode & ")"
+  of lcEqualize:
+    "equalize(" & subject & "^" & $cmd.equalizeLevel &
+      (if cmd.equalizeRecursive: ", recursive" else: "") & ")"
+  of lcRotateSiblings:
+    "rotateSiblings(" & subject & "^" & $cmd.siblingsLevel &
+      (if cmd.rotateForward: ", forward" else: ", back") & ")"
+  of lcReverseSiblings:
+    "reverseSiblings(" & subject & "^" & $cmd.siblingsLevel & ")"
 
 # ---------------------------------------------------------------------------
 # §2.3 — apply
@@ -1366,8 +1524,93 @@ proc orderTaken(layout: Layout; edge: LayoutEdge; order: int;
       return true
   false
 
-proc apply*(layout: Layout; cmd: LayoutCommand;
-            vocab: PaneVocabulary): LayoutOutcome =
+proc regionNodeOf(tree: LayoutNode; id: PaneId): LayoutNode =
+  ## The region holding `id`: its stack when it is a tab, else its leaf; nil
+  ## when `id` is not placed.
+  let leaf = find(tree, id)
+  if leaf.isNil:
+    return nil
+  let parent = parentOf(tree, leaf)
+  if not parent.isNil and parent.kind == lnStack: parent else: leaf
+
+proc containerAt(tree: LayoutNode; id: PaneId; level: int): LayoutNode =
+  ## The container `level` levels above `id`'s REGION (0 = the row or column
+  ## holding the region), or nil.
+  if level < 0:
+    return nil
+  var node = regionNodeOf(tree, id)
+  if node.isNil:
+    return nil
+  var c = parentOf(tree, node)
+  for _ in 0 ..< level:
+    if c.isNil:
+      return nil
+    c = parentOf(tree, c)
+  c
+
+proc spliceSameAxis(parent: LayoutNode; at: int) =
+  ## Collapse rule 5: `parent.children[at]` has `parent`'s own axis, so it is
+  ## a hole in the tree; its children take its place, their weights scaled
+  ## so that together they keep its share.
+  let child = parent.children[at]
+  var total = 0.0
+  for g in child.children:
+    total += effectiveWeight(g)
+  let share = effectiveWeight(child)
+  var kids: seq[LayoutNode] = @[]
+  for g in child.children:
+    g.weight = effectiveWeight(g) / total * share
+    kids.add g
+  parent.children = parent.children[0 ..< at] & kids &
+                    parent.children[at + 1 .. ^1]
+
+proc flattenAround(tree, node: LayoutNode) =
+  ## Apply rule 5 where `node`'s kind just changed: into its parent when they
+  ## now share an axis, and its same-axis children into it.
+  if node.kind notin {lnRow, lnColumn}:
+    return
+  var i = 0
+  while i < node.children.len:
+    if node.children[i].kind == node.kind:
+      let n = node.children[i].children.len
+      spliceSameAxis(node, i)
+      i += n
+    else:
+      inc i
+  let parent = parentOf(tree, node)
+  if not parent.isNil and parent.kind == node.kind:
+    spliceSameAxis(parent, indexIn(parent, node))
+
+proc equalizeNode(n: LayoutNode; recursive: bool) =
+  ## Equal shares for `n`'s children (the container's total is kept), and
+  ## below, with `recursive`. A value already equal is left as it is, so a
+  ## second equalize is a no-op byte for byte.
+  if n.kind in {lnRow, lnColumn} and n.children.len > 0:
+    var total = 0.0
+    for c in n.children:
+      total += effectiveWeight(c)
+    let mean = total / float(n.children.len)
+    for c in n.children:
+      if abs(effectiveWeight(c) - mean) > 1e-12 * total:
+        c.weight = mean
+  if recursive:
+    for c in n.children:
+      if c.kind in {lnRow, lnColumn}:
+        equalizeNode(c, recursive)
+
+proc siblingsTarget(tree: LayoutNode; id: PaneId; level: int): LayoutNode =
+  ## The node whose children `lcRotateSiblings` / `lcReverseSiblings` move:
+  ## `id`'s stack for level -1, else the row or column at `level`.
+  if level == -1:
+    let leaf = find(tree, id)
+    let parent = parentOf(tree, leaf)
+    if not parent.isNil and parent.kind == lnStack: parent else: nil
+  else:
+    let c = containerAt(tree, id, level)
+    if not c.isNil and c.kind in {lnRow, lnColumn}: c else: nil
+
+proc applyCommand(layout: Layout; cmd: LayoutCommand;
+                  vocab: PaneVocabulary): LayoutOutcome =
   ## Layout-ViewModel §2.1. **Never mutates its argument.**
   ##
   ## It returns either a new layout (`loApplied`), the statement that the
@@ -1852,10 +2095,167 @@ proc apply*(layout: Layout; cmd: LayoutCommand;
     next.docked[at].openShare = share
     return appliedTo(next)
 
+  of lcSwapPanes:
+    let (a, b) = (cmd.swapA, cmd.swapB)
+    if a == b:
+      return refusedFor(lpSamePane, a)
+    let la = tree.find(a)
+    if la.isNil:
+      return refusedFor(lpPaneNotPlaced, a)
+    let lb = tree.find(b)
+    if lb.isNil:
+      return refusedFor(lpPaneNotPlaced, b)
+    # The positions keep their weights; only the occupants (and the titles
+    # they carry) trade.
+    swap(la.id, lb.id)
+    swap(la.title, lb.title)
+    return appliedTo(next)
+
+  of lcSetAxis:
+    let pane = cmd.axisPane
+    if not tree.contains(pane):
+      return refusedFor(lpPaneNotPlaced, pane)
+    let c = containerAt(tree, pane, cmd.axisLevel)
+    if c.isNil or c.kind notin {lnRow, lnColumn}:
+      return refusedFor(lpNoContainer, pane)
+    let want = if cmd.axisValue == saRow: lnRow else: lnColumn
+    if c.kind == want:
+      return noOp()
+    c.kind = want
+    flattenAround(tree, c)
+    return appliedTo(next)
+
+  of lcStackRegion:
+    let pane = cmd.stackPane
+    if not tree.contains(pane):
+      return refusedFor(lpPaneNotPlaced, pane)
+    let c = containerAt(tree, pane, cmd.stackLevel)
+    if c.isNil or c.kind notin {lnRow, lnColumn}:
+      return refusedFor(lpNoContainer, pane)
+    # Reading order; a stack's tabs in tab order. A nested row or column
+    # would have to become a tab, which a stack cannot hold (stacks hold
+    # panes only), so it is refused by kind rather than reinterpreted.
+    var tabs: seq[LayoutNode] = @[]
+    for child in c.children:
+      case child.kind
+      of lnPane:
+        tabs.add child
+      of lnStack:
+        for t in child.children:
+          tabs.add t
+      of lnRow, lnColumn:
+        return refusedFor(lpStackChildNotPane, pane)
+    var active = 0
+    for i, t in tabs:
+      t.weight = 0.0
+      if t.id == pane:
+        active = i
+    c.becomes(LayoutNode(kind: lnStack, weight: c.weight, activeIndex: active,
+                         children: tabs))
+    return appliedTo(next)
+
+  of lcUnstack:
+    let pane = cmd.unstackPane
+    let leaf = tree.find(pane)
+    if leaf.isNil:
+      return refusedFor(lpPaneNotPlaced, pane)
+    let stackNode = parentOf(tree, leaf)
+    if stackNode.isNil or stackNode.kind != lnStack:
+      return refusedFor(lpNoContainer, pane)
+    if stackNode.children.len <= 1:
+      return noOp()
+    for t in stackNode.children:
+      t.weight = 0.0
+    let kind = if cmd.unstackAxis == saRow: lnRow else: lnColumn
+    stackNode.becomes(LayoutNode(kind: kind, weight: stackNode.weight,
+                                 children: stackNode.children))
+    flattenAround(tree, stackNode)
+    return appliedTo(next)
+
+  of lcSetZoom:
+    if cmd.zoomMode == zmOff:
+      if next.zoom.mode == zmOff:
+        return noOp()
+      next.zoom = LayoutZoom(mode: zmOff)
+      return appliedTo(next)
+    let pane = cmd.zoomPane
+    if not tree.contains(pane):
+      # Only a placed pane zooms: a docked pane's "show it large" is its
+      # reveal.
+      return refusedFor(lpPaneNotPlaced, pane)
+    if next.zoom.mode == cmd.zoomMode and next.zoom.pane == pane:
+      return noOp()
+    next.zoom = LayoutZoom(mode: cmd.zoomMode, pane: pane)
+    return appliedTo(next)
+
+  of lcEqualize:
+    let pane = cmd.equalizePane
+    if not tree.contains(pane):
+      return refusedFor(lpPaneNotPlaced, pane)
+    let c = containerAt(tree, pane, cmd.equalizeLevel)
+    if c.isNil or c.kind notin {lnRow, lnColumn}:
+      return refusedFor(lpNoContainer, pane)
+    equalizeNode(c, cmd.equalizeRecursive)
+    if equalTrees(tree, layout.tree):
+      return noOp()
+    return appliedTo(next)
+
+  of lcRotateSiblings, lcReverseSiblings:
+    let pane = cmd.siblingsPane
+    if not tree.contains(pane):
+      return refusedFor(lpPaneNotPlaced, pane)
+    let t = siblingsTarget(tree, pane, cmd.siblingsLevel)
+    if t.isNil:
+      return refusedFor(lpNoContainer, pane)
+    if t.children.len < 2:
+      return noOp()
+    let active =
+      if t.kind == lnStack: t.children[t.activeIndex] else: nil
+    if cmd.kind == lcReverseSiblings:
+      var reversed: seq[LayoutNode] = @[]
+      for i in countdown(t.children.high, 0):
+        reversed.add t.children[i]
+      t.children = reversed
+    elif cmd.rotateForward:
+      let last = t.children.pop()
+      t.children.insert(last, 0)
+    else:
+      let first = t.children[0]
+      t.children.delete(0)
+      t.children.add first
+    if not active.isNil:
+      # The tab the user was looking at stays the visible one.
+      t.activeIndex = indexIn(t, active)
+    return appliedTo(next)
+
+proc apply*(layout: Layout; cmd: LayoutCommand;
+            vocab: PaneVocabulary): LayoutOutcome =
+  ## Apply `cmd` (`applyCommand`, above), then keep the zoom honest: a
+  ## command that took the zoomed pane out of the tree — remove, dock, move
+  ## to another window — clears the zoom in the same outcome, so no layout
+  ## ever names an absent zoomed pane. Every other command keeps the zoom
+  ## and changes the arrangement underneath it.
+  result = applyCommand(layout, cmd, vocab)
+  if result.kind == loApplied and result.layout.zoom.mode != zmOff and
+      not result.layout.tree.contains(result.layout.zoom.pane):
+    result.layout.zoom = LayoutZoom(mode: zmOff)
+
 proc apply*(node: LayoutNode; cmd: LayoutCommand;
             vocab: PaneVocabulary): LayoutOutcome =
   ## `apply` over a bare tree with no docked panes.
   apply(initLayout(node), cmd, vocab)
+
+proc zoomedRegion*(layout: Layout): LayoutNode =
+  ## The node a front end draws alone while the layout is zoomed — the stack
+  ## holding the zoomed pane, or its bare leaf — or nil when nothing is
+  ## zoomed. The tree is not changed: leaving zoom is exact.
+  if layout.zoom.mode == zmOff: nil
+  else: regionNodeOf(layout.tree, layout.zoom.pane)
+
+func showsDocks*(layout: Layout): bool =
+  ## Whether the dock strips (and an open docked pane) are drawn: always,
+  ## except under `zmWindow`.
+  layout.zoom.mode != zmWindow
 
 proc layoutOr*(outcome: LayoutOutcome; fallback: Layout): Layout =
   ## The layout an outcome leaves in effect: the new one for `loApplied`, and
@@ -2002,8 +2402,12 @@ proc problemSources*(kind: LayoutProblemKind): set[LayoutProblemSource] =
   of lpPaneNeitherPlacedNorDocked:
     {lpsStructural, lpsRefusal}
   of lpPaneNotPlaced, lpPaneNotDocked, lpTargetNotAStack, lpIndexOutOfRange,
-     lpNoDivider:
+     lpNoDivider, lpSamePane, lpNoContainer:
     {lpsRefusal}
+  of lpZoomedPaneNotPlaced:
+    ## Structural only: `apply` never leaves one behind (it clears the zoom
+    ## with the pane), so only a document can hold it.
+    {lpsStructural}
   of lpUnknownPane:
     ## Both: a hand-built or hand-edited tree can hold one (`validate`
     ## reports it), and a command can be asked to bring one in (`apply`
@@ -2061,6 +2465,9 @@ proc validate*(layout: Layout; vocab: PaneVocabulary;
     if not layout.tree.contains(p) and layout.dockedIndex(p) < 0:
       result.add(LayoutProblem(kind: lpPaneNeitherPlacedNorDocked, path: "",
                                id: some(p)))
+  if layout.zoom.mode != zmOff and not layout.tree.contains(layout.zoom.pane):
+    result.add(LayoutProblem(kind: lpZoomedPaneNotPlaced, path: "zoom",
+                             id: some(layout.zoom.pane)))
 
 proc isValid*(layout: Layout; vocab: PaneVocabulary;
               owned: HashSet[PaneId]): bool =
@@ -2150,6 +2557,16 @@ proc saveLayout*(layout: Layout; vocab: PaneVocabulary): JsonNode =
   for d in layout.docked:
     arr.add(toJson(d, vocab))
   result["docked"] = arr
+  if layout.zoom.mode != zmOff:
+    # Written only when set (shape 5), under the key the pane's namespace
+    # uses everywhere else.
+    var z = newJObject()
+    z["mode"] = %($layout.zoom.mode)
+    if vocab.isClosed(layout.zoom.pane):
+      z["pane"] = %($layout.zoom.pane)
+    else:
+      z["contributedPane"] = %($layout.zoom.pane)
+    result["zoom"] = z
 
 proc saveLayout*(node: LayoutNode; vocab: PaneVocabulary): JsonNode =
   ## The tree alone, as the same document with an empty `docked`.
@@ -2361,6 +2778,32 @@ proc restoreLayoutShape*(j: JsonNode; vocab: PaneVocabulary;
       d.openShare = clamp(entry["openShare"].getInt, MinDockSharePercent,
                           MaxDockSharePercent)
     result.docked.add(d)
+  if doc.hasKey("zoom"):
+    let z = doc["zoom"]
+    if z.kind != JObject:
+      raiseDecode(ldeWrongFieldType, "zoom is " & $z.kind)
+    if not z.hasKey("mode") or z["mode"].kind != JString:
+      raiseDecode(ldeMissingField, "zoom.mode")
+    var mode = zmOff
+    var known = false
+    for m in ZoomMode:
+      if $m == z["mode"].getStr:
+        mode = m
+        known = true
+    if not known:
+      raiseDecode(ldeWrongFieldType, "zoom.mode is '" & z["mode"].getStr & "'")
+    # A zoom naming a pane this vocabulary does not know, or one not placed
+    # in the decoded tree, is DROPPED: it is never restored as an empty
+    # region, and the arrangement underneath it is still the user's.
+    var pane = none(PaneId)
+    if z.hasKey("pane") and z["pane"].kind == JString and
+        vocab.isClosed(paneId(z["pane"].getStr)):
+      pane = some(paneId(z["pane"].getStr))
+    elif z.hasKey("contributedPane") and z["contributedPane"].kind == JString and
+        vocab.openProblem(paneId(z["contributedPane"].getStr)).len == 0:
+      pane = some(paneId(z["contributedPane"].getStr))
+    if mode != zmOff and pane.isSome and result.tree.contains(pane.get):
+      result.zoom = LayoutZoom(mode: mode, pane: pane.get)
 
 proc restoreLayoutDocument*(j: JsonNode; vocab: PaneVocabulary): Layout =
   ## Decode a document whose `version` key IS its shape version (the
@@ -2471,6 +2914,11 @@ proc dispatch*(h: var LayoutHistory; cmd: LayoutCommand): LayoutOutcome =
   result = apply(h.value, cmd, h.vocab)
   if result.kind != loApplied:
     return
+  if cmd.kind == lcSetZoom:
+    # Zoom is not an arrangement: it changes what is shown, not the layout
+    # undo walks through, so it never enters the log.
+    h.value = result.layout
+    return
   # A new command after an undo discards the redo tail — the standard editor
   # rule, and the only one under which the log stays a straight line.
   if h.cursor < h.log.len:
@@ -2478,6 +2926,14 @@ proc dispatch*(h: var LayoutHistory; cmd: LayoutCommand): LayoutOutcome =
   h.log.add(cmd)
   h.cursor = h.log.len
   h.value = result.layout
+
+proc keepZoom(h: var LayoutHistory; zoom: LayoutZoom) =
+  ## Undo and redo replay arrangement commands only, so the zoom in effect
+  ## carries over — and is cleared when its pane is not placed afterwards
+  ## (the rule `apply` follows for a command that removes it).
+  h.value.zoom =
+    if zoom.mode != zmOff and h.value.tree.contains(zoom.pane): zoom
+    else: LayoutZoom(mode: zmOff)
 
 proc canUndo*(h: LayoutHistory): bool = h.cursor > 0
 proc canRedo*(h: LayoutHistory): bool = h.cursor < h.log.len
@@ -2488,14 +2944,18 @@ proc undo*(h: var LayoutHistory): bool =
   if not h.canUndo():
     return false
   dec h.cursor
+  let zoom = h.value.zoom
   h.value = h.replayPrefix()
+  h.keepZoom(zoom)
   true
 
 proc redo*(h: var LayoutHistory): bool =
   if not h.canRedo():
     return false
   inc h.cursor
+  let zoom = h.value.zoom
   h.value = h.replayPrefix()
+  h.keepZoom(zoom)
   true
 
 # ---------------------------------------------------------------------------

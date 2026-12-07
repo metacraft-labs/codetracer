@@ -1066,8 +1066,13 @@ suite "Layout algebra — invariants (§7)":
           # third party's id reaches a layout through, and the id below is
           # spelled exactly like a built-in pane.
           some(cmdAddContributedPane("editor"))
+        of lpSamePane: some(cmdSwapPanes(paneEditor, paneEditor))
+        of lpNoContainer:
+          # The editor is no tab of a stack: there is nothing to spread.
+          some(cmdUnstack(paneEditor, saRow))
         of lpEmptyContainer, lpPaneWithChildren, lpContainerWithPaneField,
-           lpActiveIndexOutOfRange, lpSingleChildContainer:
+           lpActiveIndexOutOfRange, lpSingleChildContainer,
+           lpZoomedPaneNotPlaced:
           none(LayoutCommand)
       checkpoint("witness for " & $kind)
       if lpsRefusal in problemSources(kind):
@@ -1085,7 +1090,8 @@ suite "Layout algebra — invariants (§7)":
         check witness.isNone
     # A positive control: if `problemSources` declared everything structural,
     # every branch would be skipped and this test would still be green.
-    check refusalCovered == 13
+    # (15 since the tiling gestures: `lpSamePane` and `lpNoContainer`.)
+    check refusalCovered == 15
 
 # ---------------------------------------------------------------------------
 # §3A.2 — the floating-panel non-goal, asserted structurally
@@ -1155,7 +1161,9 @@ suite "Layout algebra — floating panels are not expressible (§3A.2)":
     # 6), and `DockedPane.pane` + `contributedPane` and `beside` +
     # `besideContributed` became `id` and `besideId` (the docked pane's is
     # 10). Identities, not extents.
-    check checkedFields == 6 + 10 + 3
+    # The tiling gestures added `Layout.zoom` — the region drawn alone, a
+    # persisted projection choice (decision D9), not a transient gesture.
+    check checkedFields == 6 + 10 + 4
 
   test "every visible pane occupies a distinct region of the split tree":
     # The model's half of the projection's total-and-disjoint invariant: each

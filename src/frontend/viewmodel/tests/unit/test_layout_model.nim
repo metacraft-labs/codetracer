@@ -377,8 +377,15 @@ suite "Layout model — validation":
           # `cmdAddContributedPane` refuses it — `test_plugin_surfaces`.)
           some(initLayout(row([pane(paneEditor),
                                contributedPaneNode("not-namespaced")])))
+        of lpZoomedPaneNotPlaced:
+          # Only a hand-built document can hold one: `apply` clears a zoom
+          # with its pane.
+          block:
+            var zoomed = initLayout(row([pane(paneEditor), pane(paneState)]))
+            zoomed.zoom = LayoutZoom(mode: zmRegion, pane: paneId(paneScratchpad))
+            some(zoomed)
         of lpPaneNotPlaced, lpPaneNotDocked, lpTargetNotAStack,
-           lpIndexOutOfRange, lpNoDivider:
+           lpIndexOutOfRange, lpNoDivider, lpSamePane, lpNoContainer:
           none(Layout)
       checkpoint("witness for " & $kind)
       if lpsStructural in problemSources(kind):
@@ -402,7 +409,8 @@ suite "Layout model — validation":
     # A positive control for the loop above: if `problemSources` ever declared
     # every kind refusal-only, every branch would be skipped and the test
     # would still be green (Verification-Harness-Traps §4).
-    check structuralCovered == 13
+    # (14 since the tiling gestures: `lpZoomedPaneNotPlaced`.)
+    check structuralCovered == 14
 
 # ---------------------------------------------------------------------------
 # Serialisation — the replacement for saving a GoldenLayoutResolvedConfig

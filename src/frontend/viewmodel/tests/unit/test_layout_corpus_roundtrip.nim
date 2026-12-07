@@ -31,7 +31,7 @@ import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 21
+const ExpectedAssertions = 22
 
 var countedAssertions = 0
 
@@ -85,6 +85,15 @@ proc corpus(): seq[(string, JsonNode)] =
                        ("dock-share-v12", dockShareV12)]:
     result.add (name, saveLayout(restoreLayoutDocument(parseJson(text))))
 
+proc withoutVersion(j: JsonNode): JsonNode =
+  ## The encoding with its `version` key removed: a version bump that changes
+  ## nothing else (a new optional key, written only when set) moves that
+  ## number and must not move any other byte. The version itself is checked
+  ## against `LayoutSchemaVersion` below.
+  result = copy(j)
+  if result.kind == JObject and result.hasKey("version"):
+    result.delete("version")
+
 suite "every saved layout round-trips to the same tree and bytes":
 
   test "the corpus matches the golden recorded before the change":
@@ -101,7 +110,14 @@ suite "every saved layout round-trips to the same tree and bytes":
     ck golden.len == entries.len
     for (name, encoded) in entries:
       checkpoint name
-      ck golden.hasKey(name) and $golden[name] == $encoded
+      ck golden.hasKey(name) and $withoutVersion(golden[name]) ==
+        $withoutVersion(encoded)
+    var current = 0
+    for (name, encoded) in entries:
+      if not encoded.hasKey("version") or
+          encoded["version"].getInt == LayoutSchemaVersion:
+        inc current
+    ck current == entries.len
 
   test "re-encoding a decoded entry is the identity":
     # The second half of the law, needing no golden: what the codec writes,

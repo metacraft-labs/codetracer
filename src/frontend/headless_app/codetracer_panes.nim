@@ -662,7 +662,7 @@ func pointerAt*(h: var AutoHideHover; label: Option[PaneRef];
 # ---------------------------------------------------------------------------
 
 const
-  LayoutSchemaVersion* = 12
+  LayoutSchemaVersion* = 13
     ## CODETRACER'S saved-layout version: the number its layout documents
     ## carry under `version`. It moves when CodeTracer's pane VOCABULARY
     ## changes (a pane added, renamed or retired) and when the docking core's
@@ -748,6 +748,11 @@ const
     ##       document (no entry has the key, so each takes the default), so
     ##       no vocabulary step is needed; the bump makes an older
     ##       build refuse a document whose dock sizes it would drop. |
+    ## | 13 | the document may carry `zoom` (`{mode, pane}`), the region shown
+    ##       alone — the docking core's shape 5. Every v12 document is a v13
+    ##       document, unzoomed, so no vocabulary step is needed; the bump
+    ##       makes an older build refuse a document whose zoom it would
+    ##       drop. |
     ##
     ## ### The v2→v3 migration changes nothing, and that is not a reason to
     ## ### have skipped the bump
@@ -793,7 +798,8 @@ func shapeOfVersion*(version: int): int =
   if version <= 1: 1        # {version, layout}
   elif version <= 10: 2     # + docked
   elif version == 11: 3     # + docked open-namespace panes
-  else: 4                   # + openShare
+  elif version == 12: 4     # + openShare
+  else: 5                   # + zoom
 
 type
   VocabularyMigration* = object
