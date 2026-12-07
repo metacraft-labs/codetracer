@@ -1135,9 +1135,11 @@ ARMS = [
         "    srBorderMenu: fgOnly(dgBorder, dtColorsUiBorderPrimary),\n",
         "    srBorderMenu: fgOnly(dgBorder, dtColorsUiBorderSecondary),\n",
         R_MENU, "the dropdown frame in the subtle border"),
+    # SH4 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the top bar's ground covers
+    # the rows of tabs above it as well (`barRow`).
     Arm("SH4", SHELL,
-        "  g.fillSurface(0, 0, width, HeaderRows, srSurfaceTopBar)\n",
-        "  g.fillSurface(0, 0, width, HeaderRows, srSurfaceCard)\n",
+        "  g.fillSurface(0, 0, width, HeaderRows + barLayout.barRow, srSurfaceTopBar)\n",
+        "  g.fillSurface(0, 0, width, HeaderRows + barLayout.barRow, srSurfaceCard)\n",
         C_BAR, "row 0's empty cells on the card"),
     Arm("TB3", TOPBAR,
         "                    if hovered: srTabActive else: srSurfaceTopBar)\n",

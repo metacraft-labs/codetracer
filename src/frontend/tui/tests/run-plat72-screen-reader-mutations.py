@@ -105,8 +105,10 @@ ARMS = [
               "  if false:")],
      [(TIER1, SCREEN)],
      "TA-19: side-by-side panes in the mode (not one pane following focus)"),
-    ("S13", [(RUNTIME, "    if event.row == 0 and not rt.caps.screenReader:",
-              "    if event.row == 0:")],
+    # S13 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the top rows are the bar's
+    # and the rows of tabs above it (`barRow`).
+    ("S13", [(RUNTIME, "    if event.row <= lay.barRow and not rt.caps.screenReader:",
+              "    if event.row <= lay.barRow:")],
      [(PTY, HOVER)],
      "TA-20: a control's hover words on the status line in the mode"),
     ("S14", [(REPORT, '  result.add pad("Screen reader") &',

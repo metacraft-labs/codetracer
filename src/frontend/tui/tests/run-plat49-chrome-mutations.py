@@ -617,9 +617,11 @@ ARMS = [
         "                shape: ckBlock),\n",
         P_OMNIBAR,
         "the terminal's caret is a block while inserting"),
+    # OB5 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the field is painted on its
+    # segment's row, the bar's, which moves down below rows of tabs.
     Arm("OB5", TOPBAR,
-        "        g.fillSurface(0, s.col, s.width, 1, OmnibarGround)\n        g.paint(0, s.col, spaces(s.width), OmnibarTextStyle)\n",
-        "        g.fillSurface(0, s.col, s.width, 1, srSurfaceTopBar)\n        g.paint(0, s.col, spaces(s.width),\n                CellStyle(role: srChromeText, surface: srSurfaceTopBar))\n",
+        "        g.fillSurface(s.row, s.col, s.width, 1, OmnibarGround)\n        g.paint(s.row, s.col, spaces(s.width), OmnibarTextStyle)\n",
+        "        g.fillSurface(s.row, s.col, s.width, 1, srSurfaceTopBar)\n        g.paint(s.row, s.col, spaces(s.width),\n                CellStyle(role: srChromeText, surface: srSurfaceTopBar))\n",
         S_FIELD,
         "the omnibar field on the bar's own ground (PLAT-51: the editor's)",
         # The text is painted on the field's surface over the whole box, so
@@ -1038,9 +1040,11 @@ ARMS = [
         "    \"\"\n",
         S2_TABTIP,
         "a hovered session tab shows no tooltip"),
+    # ST8 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the tabs are placed by the
+    # shared fit, whose `gap` sets the room between them.
     Arm("ST8", WINTOP,
-        "    x += w + SessionTabGapPx\n",
-        "    x += w\n",
+        "    chipWidth: SessionTabMorePx, gap: SessionTabGapPx, tabMins: tabW,\n",
+        "    chipWidth: SessionTabMorePx, gap: 0, tabMins: tabW,\n",
         G2_TABS,
         "GPUI's session tabs run together with no gap"),
     # ST9 RE-AIMED 2026-12-07: 6b9b07e91 replaced the tab's indicator glyph
@@ -1206,9 +1210,11 @@ ARMS = [
     # measured desktop bar); the "+" is laid out against it.
     # RE-AIMED again 2026-12-05: the tabs' room now ends at `stripEnd`, before
     # the inbox group the bar keeps at its end; the defect is unchanged.
+    # NT8 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the "+" is placed with the
+    # Agent Harbor item as the fit's add slot, at the strip's end.
     Arm("NT8", WINTOP,
-        "  if canAddTab and x + SessionTabAddPx <= stripEnd:\n",
-        "  if false:\n",
+        "      if canAddTab:\n        result.segs.add GTopSeg(part: gtTabAdd,\n",
+        "      if false:\n        result.segs.add GTopSeg(part: gtTabAdd,\n",
         G3_ADD,
         "GPUI's band has no \"+\""),
     Arm("NT9", NATIVEHOST,
