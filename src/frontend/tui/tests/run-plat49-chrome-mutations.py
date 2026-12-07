@@ -1018,9 +1018,11 @@ ARMS = [
         "                              closable: true,\n",
         S2_REALTABS,
         "a lone session's tab offers a close control"),
+    # ST4 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the terminal's tabs are
+    # the caption strip's, whose gap the layout reads from its metrics.
     Arm("ST4", TOPBAR,
-        "  SessionTabGapCells* = 1\n",
-        "  SessionTabGapCells* = 0\n",
+        "  var metrics = CaptionStripCells\n",
+        "  var metrics = CaptionStripCells\n  metrics.gap = 0\n",
         S2_TABS,
         "the terminal's session tabs run together with no bar between"),
     # ST5 RE-AIMED 2026-12-07: 6b9b07e91 moved a tab's role into
@@ -1043,8 +1045,8 @@ ARMS = [
     # ST8 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the tabs are placed by the
     # shared fit, whose `gap` sets the room between them.
     Arm("ST8", WINTOP,
-        "    chipWidth: SessionTabMorePx, gap: SessionTabGapPx, tabMins: tabW,\n",
-        "    chipWidth: SessionTabMorePx, gap: 0, tabMins: tabW,\n",
+        "  let fit = captionStripFitOf(CaptionStripPx, tabCount, active,\n",
+        "  let fit = captionStripFitOf(CaptionStripMetrics(tabMin: CaptionStripPx.tabMin, tabMax: CaptionStripPx.tabMax, gap: 0), tabCount, active,\n",
         G2_TABS,
         "GPUI's session tabs run together with no gap"),
     # ST9 RE-AIMED 2026-12-07: 6b9b07e91 replaced the tab's indicator glyph

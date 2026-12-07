@@ -237,11 +237,13 @@ ARMS = [
      [(VPSPEC, None)],
      "the desktop never pushes the picker's layer: Escape does not cancel it"),
     # ---- the top bar, a tab's pin and a docked label ----------------------------
-    ("B1", [(RUNTIME, '  of thTab:\n    press(ekTab, "session-tabs.activate", hit.index)',
-             '  of thTab:\n'
-             '    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, hit.index)\n'
-             '    if at.isWelcome: rt.showWelcomeTab(at.welcomeIndex, outcome)\n'
-             '    else: rt.showSessionTab(at.sessionIndex, outcome)')],
+    # B1 and B3 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): a press on the active
+    # tab may open the `+N` menu first; the arm is the plain tab's press.
+    ("B1", [(RUNTIME, '    else:\n      press(ekTab, "session-tabs.activate", hit.index)',
+             '    else:\n'
+             '      let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, hit.index)\n'
+             '      if at.isWelcome: rt.showWelcomeTab(at.welcomeIndex, outcome)\n'
+             '      else: rt.showSessionTab(at.sessionIndex, outcome)')],
      [(TABLES, None)],
      "the terminal's session-tab press bypasses the router: a user's row cannot take it"),
     ("B2", [(RUNTIME, '    discard rt.pressElement(event, pane, ekButton, "layout.toggle-docked-pane",\n'
@@ -249,11 +251,11 @@ ARMS = [
              '    rt.labelAction = binding.toggleDockOpen(pane)')],
      [(TABLES, None)],
      "the terminal's docked label press bypasses the router"),
-    ("B3", [(GMAIN, '  of gtTab:\n    press(ekTab, "session-tabs.activate", hit.index)',
-             '  of gtTab:\n'
+    ("B3", [(GMAIN, '    press(ekTab, "session-tabs.activate", hit.index)\n  of gtTabClose:',
              '    let at = mainShell().app.stripTabAt(gWelcomeTabs, hit.index)\n'
              '    if at.isWelcome: showWelcomeTab(r, at.welcomeIndex)\n'
-             '    else: showSessionTab(r, at.sessionIndex)')],
+             '    else: showSessionTab(r, at.sessionIndex)\n'
+             '  of gtTabClose:')],
      [(PLAN, None)],
      "GPUI's session-tab press bypasses the router: a user's row cannot take it"),
     ("B4", [(GMAIN, '  of gtTabAdd:\n    press(ekButton, "session-tabs.new")',
