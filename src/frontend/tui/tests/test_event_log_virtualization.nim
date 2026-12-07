@@ -49,6 +49,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[sequtils, sets, strutils, unittest]
+import ../../../common/assertion_tally
 from std/unicode import runeSubStr, runeLen
 
 import isonim/core/[signals, computation]
@@ -352,7 +353,7 @@ suite "CTUI-8: the event log pages, fetches each page once, and releases":
       let pendingRow = rowText(unfetched.rows[2])
       ck pendingRow.runeSubStr(0, pendingRow.runeLen - 1).strip() == PendingText
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CTUI-8 VIRTUALIZATION: examined ", examinedFixtures,
          " fixture case(s), ", verifiedFixtures, " verified, ",
          skippedFixtures, " skipped"

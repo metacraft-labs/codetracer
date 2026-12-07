@@ -22,6 +22,7 @@
 ## No mocks: the binary, the engine and the recordings are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 import ../../tui/tests/fixtures/fixture_provider
@@ -295,7 +296,7 @@ suite "PLAT-52: the GPUI window draws a full-screen program's SCREEN":
     ck attr(lines.pane, "data-ct-terminal") == "lines"
     ck t2.contains("terminal view lines")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

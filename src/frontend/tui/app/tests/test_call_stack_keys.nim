@@ -34,6 +34,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../input/call_stack_keys
 import ../views/call_stack
@@ -277,7 +278,7 @@ suite "CTUI-6: the call stack's keys and mouse are a pure function":
     ck empty.totalRows == 0
     ck rowText(empty.rows[1]).contains(EmptyStackText)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

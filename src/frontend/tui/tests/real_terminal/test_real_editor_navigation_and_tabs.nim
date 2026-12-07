@@ -40,6 +40,7 @@
 ## directory on disk.
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -387,7 +388,7 @@ suite "the focused pane's tab strip, on a real terminal":
       sess.quit()
       sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

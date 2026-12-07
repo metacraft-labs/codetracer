@@ -40,6 +40,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import ../input/keymap
 import ./navigation_table
@@ -457,7 +458,7 @@ suite "CTUI-9: the modal state machine decides every event":
     ck escaped.kind == "pending-abandoned"
     ck km.router.pendingLabel == ""
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -22,6 +22,7 @@
 ## injects into its own scope; inside a `proc` that symbol is invisible.
 
 import std/[os, unittest]
+import ../../../../common/assertion_tally
 
 import ../../testing/dual_snap
 
@@ -92,7 +93,7 @@ suite "dual-snap stamp parsers":
     writeFile(module, "const k = \"staticRead(x)\" # slurp(y)\n")
     ck not compileTimeReads(module).computed
 
-  test "every assertion in this file ran":
+  whenEveryTestRan "every assertion in this file ran":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

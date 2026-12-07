@@ -47,6 +47,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[json, monotimes, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -517,7 +518,7 @@ suite "CTUI-8: `]` walks the call boundaries the backend reports":
       session.close()
     ck benchedFixtures > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CTUI-8 CALL BOUNDARY: examined ", examinedFixtures,
          " fixture case(s), ", verifiedFixtures, " verified, ",
          skippedFixtures, " skipped"

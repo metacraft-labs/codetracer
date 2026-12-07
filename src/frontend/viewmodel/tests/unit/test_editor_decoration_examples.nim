@@ -60,6 +60,7 @@
 ## ARMING: `run-plat28-decoration-mutations.py`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/anchor
 import ../../editor/decoration
@@ -778,7 +779,6 @@ suite "PLAT-28 — a line table moves with the text (§8.2)":
     counted remote.tracepoints == @[1]
     counted remote.trackedLines == @[-1, 1]
 
-suite "PLAT-28 — the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

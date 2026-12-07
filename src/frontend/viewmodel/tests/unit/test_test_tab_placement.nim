@@ -62,6 +62,7 @@
 ## `tui-real-terminal` and `gpui-shell` suites.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation]
 
@@ -619,5 +620,5 @@ suite "§9.5: the desktop host opens after it records":
       ck vm.runFailure.val.join(" ").contains(NoReplayHostText)
       dispose()
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check asserted == ExpectedAssertions

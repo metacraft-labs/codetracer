@@ -73,6 +73,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_plugin_effect_budget.nim
 
 import std/[monotimes, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/graph
 
@@ -319,8 +320,6 @@ suite "PLAT-7: the budget is the host's, and a plugin cannot raise it":
       ck DefaultEffectBudget > initDuration(milliseconds = 0)
       disposeRoot()
 
-suite "PLAT-7: the counted-assertion tally":
-
-  test "the tally":
-    # Written from a run. Verification-Harness-Traps §4c.
-    check countedAssertions == 45
+whenEveryTestRan "the tally":
+  # Written from a run. Verification-Harness-Traps §4c.
+  check countedAssertions == 45

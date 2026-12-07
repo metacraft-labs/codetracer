@@ -87,6 +87,7 @@
 ## directory on disk.
 
 import std/[monotimes, options, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -551,7 +552,7 @@ suite "PLAT-16 Tier 2: `--edit` refusals":
     ck screen.contains("--edit")
     sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

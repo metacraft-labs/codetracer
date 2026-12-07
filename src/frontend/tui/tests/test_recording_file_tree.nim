@@ -26,6 +26,7 @@
 ## host's own `applyOutcome`, the path `main.nim` drives.
 
 import std/[algorithm, json, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import store/types as store_types
 import ../../view_vocabulary/pane_views
@@ -279,7 +280,6 @@ suite "M102 (#877): a FILES press on a recording shows the file":
     ck had and focused == paneEditor
     ck rt.app.notification.contains("opened ")
 
-suite "the replay FILES pane: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

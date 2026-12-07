@@ -42,6 +42,7 @@
 ## `raised.contains(...)` checks below it.
 
 import std/[os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -391,7 +392,7 @@ suite "CTUI-2: cross-tier snapshot equivalence":
     ck raised.contains("same tier")
     ck raised.contains("tier1-isonim-tui")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

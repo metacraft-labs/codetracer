@@ -15,6 +15,7 @@
 ##   nim c -r <gpui-shell flags> src/frontend/gpui/tests/test_gpui_hover_label.nim
 
 import std/[json, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/[renderer, bindings]
 
@@ -241,6 +242,6 @@ suite "the drawn label":
     ck rows[1].nodesWith(HoverLabelIconAttribute).len == 0
     ck rows[1].style("padding-left") == $iconSlotPx(Icon) & "px"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

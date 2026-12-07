@@ -69,6 +69,7 @@
 ## `programResult` goes to 1.
 
 import std/[monotimes, options, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import nim_libvterm
 import term_assert
@@ -391,7 +392,7 @@ suite "CTUI-14 Tier 2: a hundred steps over a link with injected delay":
     truncated.cells.setLen(fast.cells.len - 1)
     ck firstDifference(fast, truncated, Cols).contains("cell counts differ")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

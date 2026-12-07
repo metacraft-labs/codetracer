@@ -145,6 +145,10 @@ run_nim_test src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim
 # The same path over one of this repository's own `std/unittest` test files,
 # which the dev shell's fork `std/unittest` makes answer the tests entry.
 run_nim_test src/ct_test/ct_test_collects_own_unittest_test.nim
+# Every test of this repository's own suites stands alone under that per-test
+# run: no test reads an assertion tally other tests filled (the tally is a
+# whole-run check, src/common/assertion_tally.nim).
+run_nim_test src/ct_test/ct_test_runs_each_own_test_alone_test.nim
 
 echo "ct-providers: running framework gate suites"
 run_nim_test src/ct_test/contracts_test.nim

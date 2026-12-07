@@ -31,6 +31,7 @@
 ## libvterm).
 
 import std/[monotimes, options, os, sets, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -335,5 +336,5 @@ suite "PLAT-47 deliverable 6: the drop indication on a real terminal":
     ck sess.waitExit(initDuration(seconds = 30)) == some(0)
     sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

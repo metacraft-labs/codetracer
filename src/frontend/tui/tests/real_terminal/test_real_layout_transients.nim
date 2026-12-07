@@ -77,6 +77,7 @@
 ## Verification-Harness-Traps §13.
 
 import std/[options, os, strutils, tables, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 import term_assert
@@ -349,6 +350,33 @@ proc probeDecorationsOnTheTerminal(sess: var TuiTestSession;
     else:
       drawnStates.add $state & " at " & $atCols & "x" & $atRows
 
+proc sweepForProbesOnly() =
+  ## The sweep the first case below makes, WITHOUT its comparisons: every
+  ## transient state at every geometry on a real terminal, each probed into the
+  ## registers above. It runs only when that case did not run in this process
+  ## (`ct test` runs each case alone), so the probe case can give its verdict
+  ## by itself. It asserts nothing; in a run of every case it never runs.
+  for g in Geometries:
+    compileChildApp(Stem)
+    var sess = newTuiTest(appBinaryPath(Stem),
+                          @["--cols=" & $g.cols, "--rows=" & $g.rows])
+      .width(g.cols).height(g.rows)
+      .spawn()
+    try:
+      for step in 0 ..< transApp.TransientStateCount:
+        if step > 0:
+          sess.send(TestAppStepKey)
+        waitForCursorAt(sess, 0, transApp.cursorParkColumn(step, g.cols),
+                        FrameTimeoutMs)
+        inc statesSwept
+        probeDecorationsOnTheTerminal(sess, transApp.stateFor(step), g.cols,
+                                      g.rows)
+      sess.send($TestAppQuitByte)
+      discard sess.waitExit(initDuration(seconds = 10))
+    finally:
+      sess.terminate()
+      sess.close()
+
 # ---------------------------------------------------------------------------
 
 suite "PLAT-6 Tier 2: the transient states, harness against a real terminal":
@@ -402,6 +430,11 @@ suite "PLAT-6 Tier 2: the transient states, harness against a real terminal":
     # `run-plat6-mutations.py` carries the arm that demonstrates the split: it
     # makes the painter use one glyph for every decoration, and the case above
     # survives while this one dies.
+    #
+    # RUN ALONE (`ct test` runs each case in its own process) the registers are
+    # empty, so this case makes the same sweep itself, without the comparisons.
+    if statesSwept == 0:
+      sweepForProbesOnly()
     for note in probeNotes:
       checkpoint(note)
     if probeMismatches.len > 0:
@@ -473,7 +506,7 @@ suite "PLAT-6 Tier 2: the transient states, harness against a real terminal":
       ck d.tier2.contains(before.rune)
       ck d.summary == "the runes differ"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

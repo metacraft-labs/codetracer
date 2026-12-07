@@ -24,6 +24,7 @@
 ## NO MOCKS. A real directory and the real editing core.
 
 import std/[os, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_arm
@@ -177,7 +178,6 @@ suite "PLAT-44: the arm writes the core, and saves through the project writer":
     finally:
       removeDir(dir)
 
-suite "PLAT-44 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

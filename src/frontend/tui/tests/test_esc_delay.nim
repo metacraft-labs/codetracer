@@ -31,6 +31,7 @@
 ## NO MOCKS: a real pipe, the shipped driver, the shipped framer.
 
 import std/[monotimes, os, posix, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import ../host/terminal_driver
 import ../host/terminal_probe
@@ -459,7 +460,6 @@ suite "a terminal's answer behind a held ESC":
     let (none, _) = d.nextToken(150)
     ck none == ""
 
-suite "ESC delay — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

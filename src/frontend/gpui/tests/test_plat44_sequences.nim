@@ -40,6 +40,7 @@
 
 import std/[json, os, osproc, sets, streams, strutils, tables,
             tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ./gpui_child_env
@@ -184,7 +185,6 @@ suite "PLAT-44: the thirty, as keys":
       finally:
         removeDir(dir)
 
-suite "PLAT-44 sequences — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

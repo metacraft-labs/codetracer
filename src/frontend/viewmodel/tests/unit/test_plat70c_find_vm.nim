@@ -31,6 +31,7 @@
 ## written as data. Nothing is stood in for.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../viewmodels/find_vm
@@ -502,7 +503,6 @@ suite "the rows, through the shipped router":
       ck isCatalogued(name)
       ck tableOfOperation(name) == table
 
-suite "PLAT-70 Part C: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

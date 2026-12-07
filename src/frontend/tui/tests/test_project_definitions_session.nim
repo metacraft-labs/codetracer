@@ -37,6 +37,7 @@
 ## documented override, not a stand-in.
 
 import std/[os, osproc, sequtils, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import backend/stdio_backend
@@ -368,5 +369,5 @@ suite "a terminal session reads the checkout it opens":
       s.refresh(rt)
       ck rt.valueOf("t") == "6"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", CHECKS

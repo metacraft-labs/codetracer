@@ -14,6 +14,7 @@
 ##   nim js -r src/frontend/viewmodel/tests/unit/test_device_grant.nim
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../identity/device_grant
 
@@ -24,7 +25,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 180
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 const T0 = 1_787_875_200'i64
@@ -503,5 +504,5 @@ suite "device authorization grant (ID2)":
     counted grantOf("not json")[0].len > 0
     counted grantOf("[]")[0].len > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

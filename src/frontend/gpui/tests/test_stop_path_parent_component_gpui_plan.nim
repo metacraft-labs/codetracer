@@ -20,6 +20,7 @@
 ## Python recorder, a real `replay-server`.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -214,5 +215,5 @@ suite "a stop path with a `..` component, in the GPUI window":
     ck plan.nodesWith("data-ct-row").len == 0
     removeDir(copy)
 
-  test "the assertion count matches the declared constant":
+  whenEveryTestRan "the assertion count matches the declared constant":
     check CHECKS == ExpectedAssertions

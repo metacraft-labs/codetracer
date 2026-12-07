@@ -78,6 +78,7 @@
 ## printed above it. Every `check` below is in a `test` body or in a template.
 
 import std/[algorithm, options, sequtils, strutils, tables, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui/text/width as widthMod
 
@@ -645,7 +646,7 @@ suite "PLAT-30: FUZZ-8 — every operation is total, over the corpus classes":
 
 suite "PLAT-30: the sweeps' own counts, asserted as equalities":
 
-  test "the operation sweep ACTED on every operation of every document":
+  whenEveryTestRan "the operation sweep ACTED on every operation of every document":
     let cells = ExpectedOperations * ExpectedScenarioDocs
     checkpoint("acted " & $actedTotal & " / no-op " & $noOpTotal &
                " / refused " & $refusedTotal & " of " & $cells)
@@ -656,12 +657,12 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
     ck refusedTotal == 0
     ck actedTotal + noOpTotal + refusedTotal == cells
 
-  test "every scenario document was used, the same number of times":
+  whenEveryTestRan "every scenario document was used, the same number of times":
     ck docsUsed.len == ExpectedScenarioDocs
     for d in docs:
       ck docsUsed.getOrDefault(d.id) == ExpectedOperations
 
-  test "the display sweep's two halves are 24 and 200, and the 24 are by name":
+  whenEveryTestRan "the display sweep's two halves are 24 and 200, and the 24 are by name":
     checkpoint("display-dependent and differing: " & $positiveDiffering)
     checkpoint("display-independent and identical: " & $negativeIdentical)
     ck positiveDiffering == ExpectedDisplayDependent
@@ -843,7 +844,7 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
       ck jumped.outcome == ooActed
       ck jumped.state.selection.mainRange.head == moved
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

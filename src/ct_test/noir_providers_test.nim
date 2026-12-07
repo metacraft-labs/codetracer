@@ -19,6 +19,7 @@
 ## said.
 
 import std/[algorithm, options, os, sequtils, strutils, tables, unittest]
+import ../common/assertion_tally
 
 import contracts
 import ct_test
@@ -48,7 +49,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 175
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 proc noirRoot(): string =
@@ -518,7 +519,7 @@ suite "ct-test Noir nargo provider":
     let laneFiles = readFile("ci/lib/test-lane-files.sh")
     counted "src/ct_test/noir_providers_test.nim" in laneFiles
 
-  test "noir_nargo_assertion_count_is_measured":
+  whenEveryTestRan "noir_nargo_assertion_count_is_measured":
     # The count is asserted so that deleting or short-circuiting a check above
     # cannot pass silently: it has to move this number in the same commit.
     # This case's own two checks are not counted, which is why the comparison

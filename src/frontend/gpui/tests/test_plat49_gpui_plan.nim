@@ -38,6 +38,7 @@
 ## real recording. A missing prerequisite fails by name.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tables, tempfiles,
             unittest]
@@ -434,8 +435,7 @@ suite "PLAT-49: the GPUI window's chrome, as drawn":
                               "key:insert,key:c")
     ck replaced.nodesWith("data-ct-omnibar")[0].textOf == "ac█"
 
-suite "PLAT-49 GPUI plan: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $CHECKS
-    check expectedNoHeadingChecks > 0
-    check CHECKS == FixedAssertions + expectedNoHeadingChecks
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $CHECKS
+  check expectedNoHeadingChecks > 0
+  check CHECKS == FixedAssertions + expectedNoHeadingChecks

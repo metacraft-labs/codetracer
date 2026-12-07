@@ -19,6 +19,7 @@
 import
   std/unittest,
   ./host
+import ../../common/assertion_tally
 
 # THE TALLY IS PART OF THE SUITE, not decoration: a `test` block that asserts
 # nothing still prints one `[OK]`, so the lane's case count cannot tell a live
@@ -63,6 +64,6 @@ suite "ct host bind resolution":
     # bind fail and name the address.
     ck resolveHostBind("not-an-address", "") == "not-an-address"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $counted
     check counted == ExpectedAssertions

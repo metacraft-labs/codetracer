@@ -33,6 +33,7 @@
 ## `test_plat53_test_results_host.nim`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals]
 
@@ -234,5 +235,5 @@ suite "PLAT-53: the columns":
     ck f.widths[3] == 6
     ck f.widths[1] == 0 and f.widths[2] == 0
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check asserted == ExpectedAssertions

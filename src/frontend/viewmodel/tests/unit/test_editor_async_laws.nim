@@ -73,6 +73,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_editor_async_laws.nim
 
 import std/[algorithm, os, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/document_version
@@ -111,7 +112,7 @@ const ExpectedAssertions = 1784
   ## AND THIS SUITE SAID SO BEFORE THAT MILESTONE'S OWN SUITES EXISTED.**
   ## §35's enumeration firing for the sixth time, from a milestone that had
   ## been green for a day. The repair is a list entry and this number.
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run, and updated deliberately in the same commit as the checks that moved
   ## it.
   ##
@@ -755,6 +756,10 @@ suite "PLAT-29 — the suite's own non-vacuity":
       counted LawKiller[l].len >= 15
       ids.add LawName[l]
     counted deduplicate(ids).len == LawCount
+
+  # Every law ran: the laws' own tests fill `lawChecks`, so this holds
+  # only of a run of every test.
+  whenEveryTestRan "every law ran":
     # EVERY LAW RAN. A law declared and never exercised is the shape that makes
     # a five-row table mean three.
     for l in LawId:
@@ -827,8 +832,8 @@ suite "PLAT-29 — the suite's own non-vacuity":
     counted compiles(InitialVersion.ordinal)
 
 # ===========================================================================
-suite "PLAT-29 — the tally":
+# PLAT-29 — the tally: whole-run checks, after every test
 # ===========================================================================
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

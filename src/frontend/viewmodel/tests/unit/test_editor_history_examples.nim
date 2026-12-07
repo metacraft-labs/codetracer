@@ -40,6 +40,7 @@
 ## agrees with itself — and the arm would then be a survivor.
 
 import std/[options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/history
 import ../../editor/operations
@@ -52,7 +53,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 522
-  ## Asserted by the last case against the runtime tally. Written LAST, from
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from
   ## a run.
 
 
@@ -718,8 +719,8 @@ suite "PLAT-32 — the four published operations, over the event history":
     counted compiles(st.history)
 
 # ===========================================================================
-suite "PLAT-32 — the tally":
+# PLAT-32 — the tally: whole-run checks, after every test
 # ===========================================================================
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

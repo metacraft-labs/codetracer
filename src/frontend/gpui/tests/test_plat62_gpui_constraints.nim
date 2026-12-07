@@ -31,6 +31,7 @@
 ## `replay-server` on a real crate, the real Electron app's answers.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -303,5 +304,5 @@ suite "PLAT-62: the GPUI window's Constraints pane":
     ck tr.contains("constraints: opened src/main.nr:" & $Plat62MainLine)
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

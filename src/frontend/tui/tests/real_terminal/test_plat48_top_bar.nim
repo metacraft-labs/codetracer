@@ -30,6 +30,7 @@
 
 import std/[base64, monotimes, options, os, sets, strutils, times, unicode,
             unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -574,6 +575,6 @@ suite "PLAT-48 pty: assertion count":
     ck opened
     sess.quit()
 
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

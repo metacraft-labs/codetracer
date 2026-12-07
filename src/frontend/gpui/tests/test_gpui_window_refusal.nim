@@ -42,6 +42,7 @@
 ## recording.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[dynlib, os, osproc, sha1, strtabs, strutils, tempfiles, times,
             unittest]
@@ -212,7 +213,6 @@ suite "codetracer-gpui refuses a window launch the featureless shim cannot serve
     ck "no window backend" notin r.stderr
     ck r.stdout.strip.startsWith("{")
 
-suite "codetracer-gpui window refusal: the tally":
-  test "every assertion above ran":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "every assertion above ran":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

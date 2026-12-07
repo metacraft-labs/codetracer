@@ -30,6 +30,7 @@
 ## an empty argv would satisfy "no usage error" for free.
 
 import std/[strutils, unittest]
+import ../common/assertion_tally
 
 import ui_selection
 
@@ -650,9 +651,7 @@ suite "PLAT-1: the flag's spellings, and what is left for confutils":
       ck plan.ctArgs == args
     ck compared == 5
 
-suite "assertion count":
-
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

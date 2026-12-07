@@ -28,6 +28,7 @@
 ## skips.
 
 import std/[json, os, osproc, streams, sequtils, strtabs, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../../gpui/tests/nim_ct_recording
 from ../../tui/tests/fixtures/fixture_provider import MissingPrereqSkipPrefix
@@ -145,8 +146,8 @@ suite "codetracer-zgui shows a Nim stop's generated C and machine code":
       ck f{"focusMarkedTabs"} == %["lowLevelCode"]
       ck f{"lowLevel", "executingIndex"}.getInt != d{"lowLevel", "executingIndex"}.getInt
 
-  test "every assertion ran":
-    removeDir(base)
+  removeDir(base)
+  whenEveryTestRan "every assertion ran":
     if not skipped and missing.len == 0:
       echo "CHECKS: " & $countedAssertions
       check countedAssertions == ExpectedAssertions

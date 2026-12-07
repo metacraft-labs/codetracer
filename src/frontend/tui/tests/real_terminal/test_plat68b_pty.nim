@@ -33,6 +33,7 @@
 ## No mocks: the real binary, a real recording, a real engine, a real pty.
 
 import std/[base64, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -551,6 +552,5 @@ suite "PLAT-68 Phase B on a real terminal: the program menu from the keyboard":
       s.findRow(" Reverse Step Over")[0] < 0)
     sess.quit()
 
-suite "PLAT-68 Phase B on a real terminal: assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

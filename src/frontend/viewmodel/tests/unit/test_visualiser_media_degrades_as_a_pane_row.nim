@@ -31,6 +31,7 @@
 ## the test still reports `[OK]`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/value_presentation
 import ../../../../common/value_visualisers
@@ -205,5 +206,5 @@ suite "PLAT-12: a media gap is the degraded state a pane already renders":
     ck degraded.root.text.contains("width:64")
     ck degraded.root.children.len > 0
 
-  test "every assertion in this file ran":
+  whenEveryTestRan "every assertion in this file ran":
     ckEq countedAssertions, ExpectedAssertions

@@ -41,6 +41,7 @@
 ## `check` is a template; the procs return what they found.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
@@ -488,6 +489,5 @@ suite "CTF-P3: the presses (the panels' changes.* and inbox.* press operations) 
     ck vm.openCards == opened
     ck vm.activeTab.val != shown
 
-suite "CTF-P3: assertion count":
-  test "every assertion ran":
-    check countedAssertions == 39 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == 39 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4

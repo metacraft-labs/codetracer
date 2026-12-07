@@ -21,6 +21,7 @@
 ## No mocks: the shipped base rows, the shipped router, the shipped table.
 
 import std/[unittest, tables]
+import ../../common/assertion_tally
 
 import ../ui/monaco_operations
 import ../viewmodel/keymap/[keymap_router, base_rows, cua_keymap,
@@ -103,6 +104,6 @@ suite "the chords the old registries disagreed about":
     counted r.route(facts, inEditor, nmNormal, "Ctrl+Shift+b", 0).operation ==
       "build.run"
 
-  test "monaco_operations_assertion_count_is_measured":
+  whenEveryTestRan "monaco_operations_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

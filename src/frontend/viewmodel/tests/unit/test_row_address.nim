@@ -36,6 +36,7 @@
 ## `""` must produce no `href` at all.
 
 import std/[options, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[async_compat, owner]
 import isonim/testing/mock_dom
@@ -286,5 +287,5 @@ suite "a host's link builder makes the row's control a link":
       ck mock.findCommand("ct/event-jump").isSome
       dispose()
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     check checks == ExpectedAssertions

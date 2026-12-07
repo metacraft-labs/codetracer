@@ -26,6 +26,7 @@
 ## one (`CODETRACER_TUI_LAYOUT_DIR`), the engine and the recordings are real.
 
 import std/[options, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 
@@ -522,7 +523,7 @@ suite "PLAT-52: a full-screen program's SCREEN, and its scrubber":
       ck rt.app.terminalOutput.view == tvScreen
     removeDir(state)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

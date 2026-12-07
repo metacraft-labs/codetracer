@@ -33,6 +33,7 @@
 ## one, the engine and the recording are real.
 
 import std/[os, sequtils, strutils, tables, unicode, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
 import headless_app/layout_model
@@ -440,7 +441,6 @@ suite "PLAT-51 terminal: menus, Shift, the omnibox":
     ck selected == 1
     s.send(rt, Esc)
 
-suite "PLAT-51 terminal parity: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

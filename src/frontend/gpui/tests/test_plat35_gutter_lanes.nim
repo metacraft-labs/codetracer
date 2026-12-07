@@ -62,6 +62,7 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import std/[json, os, sequtils, sets, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import ../app/leaves
 import ../../styles/generated/design_tokens
@@ -73,7 +74,7 @@ template ck(cond: untyped) =
   check(cond)
 
 # ---------------------------------------------------------------------------
-# THE POPULATIONS. Every count in the last case is a function of these, so a
+# THE POPULATIONS. Every count in the whole-run check is a function of these, so a
 # fifth mark or a fifth width moves the expected total without an edit.
 # ---------------------------------------------------------------------------
 const
@@ -433,7 +434,7 @@ suite "PLAT-35 tier 3 — the gutter's lanes":
       ck p{"viewport"}.getStr in scenarios{"viewports"}
     ck unstepped > 0
 
-  test "every case ran":
+  whenEveryTestRan "every case ran":
     # **AN EXACT EQUALITY AGAINST A FORMULA, NOT AGAINST A CONSTANT**, so a
     # fifth mark or a fifth number width keeps this green while a CASE THAT
     # STOPS RUNNING still reddens it. Every term is a population counted from

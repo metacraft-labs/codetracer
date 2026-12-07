@@ -12,6 +12,7 @@
 ## `test_gpui_word_wrap_window.nim`'s, through the shipped binary.
 
 import std/[json, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 import isonim_gpui/bindings
@@ -152,6 +153,5 @@ suite "a wrapped line in the GPUI editor":
     ck fit[^1].line == 4
     ck fit.len == 5
 
-suite "assertion count":
-  test "the declared count was reached":
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check CHECKS == ExpectedAssertions

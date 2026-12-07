@@ -30,6 +30,7 @@
 ## header: a production agent cannot hold a known session on demand).
 
 import std/[json, monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen
 
 import term_assert
@@ -286,7 +287,7 @@ suite "PLAT-54 on a real terminal: Agent Activity":
     s = sess.waitScreen("ct test record")
     ck s.join("\n").contains("[Open recording]")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

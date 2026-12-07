@@ -30,6 +30,7 @@
 ## fake clock is the frame count itself: nothing in the scan reads time.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../viewmodels/find_vm
@@ -288,7 +289,6 @@ suite "the highlights while scanning":
     ck during == after
     discard f.cancel(d)
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

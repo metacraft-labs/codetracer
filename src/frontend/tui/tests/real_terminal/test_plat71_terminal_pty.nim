@@ -64,6 +64,7 @@
 
 import std/[json, monotimes, os, osproc, posix, strutils, tables, times,
             unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 import term_assert
@@ -739,8 +740,8 @@ suite "PLAT-71 Tier 2: the binary adapts to the terminal it runs in":
         # client's TERM behind it.
         ck via[0].getStr.len > "tmux ".len
 
-  test "assertion count":
-    removeDir(stateRoot)
+  removeDir(stateRoot)
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

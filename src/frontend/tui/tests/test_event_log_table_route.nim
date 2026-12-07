@@ -140,6 +140,7 @@
 ##   nim c -r src/frontend/tui/tests/test_event_log_table_route.nim
 
 import std/[json, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/signals
 import isonim/viewmodel
@@ -658,7 +659,7 @@ suite "the event log's two routes describe one recording":
           break
       ck wouldMisreadAsFirstPage
 
-  test "the fixture corpus was reached":
+  whenEveryTestRan "the fixture corpus was reached":
     echo "EVENT LOG TABLE ROUTE: examined ", examinedFixtures,
          ", verified ", verifiedFixtures, ", skipped ", skippedFixtures
     ck examinedFixtures == 2

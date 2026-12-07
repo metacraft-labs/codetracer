@@ -67,6 +67,7 @@
 ## return values and call `check` nowhere.
 
 import std/[algorithm, json, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import ./plat37_vision
 import ../chrome
@@ -1656,7 +1657,6 @@ suite "PLAT-37: the front-end reaches the window through gpui_launch":
     ck nimIdentKey("destroy") notin identifierKeys("  gpui_destroy_element(n)")
     ck nimIdentKey("destroy") in identifierKeys("  win.destroy()")
 
-suite "PLAT-37: the assertion count":
-  test "every case ran":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case ran":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

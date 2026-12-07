@@ -85,6 +85,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_plugin_grant_lifecycle.nim
 
 import std/[asyncdispatch, os, strutils, tables, times, unittest]
+import ../../../../common/assertion_tally
 
 import codetracer_embed
 import plugin_host/host
@@ -560,7 +561,5 @@ suite "PLAT-10: the grant is inspectable":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-10: the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

@@ -75,6 +75,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_editor_async_closure.nim
 
 import std/[os, osproc, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/editor_core_admission
 
@@ -501,8 +502,8 @@ suite "PLAT-29 — the seven routes past a text scan":
     counted RouteCount == 13
 
 # ===========================================================================
-suite "PLAT-29 — the tally":
+# PLAT-29 — the tally: whole-run checks, after every test
 # ===========================================================================
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

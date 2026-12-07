@@ -31,6 +31,7 @@
 ## recording and a real file.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, sets, streams, strtabs, strutils, tempfiles,
             unittest]
@@ -168,6 +169,6 @@ suite "codetracer-gpui --layout= opens a saved layout with a docked pane":
     finally:
       removeDir(dir)
 
-  test "every check ran":
+  whenEveryTestRan "every check ran":
     echo "CHECKS: ", CHECKS
     check CHECKS == 13

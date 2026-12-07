@@ -44,6 +44,7 @@
 ## painters are the product's.
 
 import std/[json, options, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals]
 
@@ -590,6 +591,6 @@ suite "PLAT-59: the Visual Replay panes on the terminal":
 
     s.close()
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     if skip.len == 0:
       check countedAssertions == ExpectedAssertions

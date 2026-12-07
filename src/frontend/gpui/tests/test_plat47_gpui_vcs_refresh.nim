@@ -57,6 +57,7 @@
 ## `test_gpui_vcs_off_loop_window.nim`'s, in a real window.
 
 import std/[os, osproc, sequtils, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import std/[monotimes, times]
 
@@ -186,7 +187,6 @@ suite "PLAT-47 deliverable 4: GPUI's VCS pane refreshes when the window is activ
     resetWindows()
     removeDir(dir)
 
-suite "assertion tally":
-  test "count":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "count":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

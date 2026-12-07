@@ -50,6 +50,7 @@
 ## values and call `check` nowhere.
 
 import std/[json, options, os, strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -1685,7 +1686,7 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
     # closes. Asserted as a fact so the record cannot rot.
     ck compiles(compact().tree.children)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     checkpoint("CHECKS: " & $countedAssertions)
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

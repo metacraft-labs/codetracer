@@ -25,6 +25,7 @@
 ## with what is missing.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals]
 
@@ -225,10 +226,7 @@ suite "Toggle Macro Expansion on the terminal, over a `ct record` Nim recording"
       ck not s.session.session.store.stop.val.isExpanded
       ck s.session.getCurrentLine() == MacroCall
 
-suite "terminal macro expansion suite self-check":
-  test "macro_expansion_native_assertion_count_is_measured":
-    if skipped:
-      skip()
-    else:
-      checkpoint("assertions: " & $countedAssertions)
-      check countedAssertions == ExpectedAssertions
+whenEveryTestRan "macro_expansion_native_assertion_count_is_measured":
+  if not skipped:
+    checkpoint("assertions: " & $countedAssertions)
+    check countedAssertions == ExpectedAssertions

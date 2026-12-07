@@ -32,6 +32,7 @@
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/value_presentation
 import ../../../../common/value_visualisers
@@ -279,10 +280,8 @@ mediaFrom = "pixels"
     var onScope = modelWith(scopePath(skLocals))
     ck onScope.degradationOf() == ""
 
-suite "PLAT-2 deliverable 4: assertion tally":
-
-  test "every assertion above ran":
-    if countedAssertions != ExpectedAssertions:
-      checkpoint "assertion count is " & $countedAssertions &
-        ", expected " & $ExpectedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion above ran":
+  if countedAssertions != ExpectedAssertions:
+    checkpoint "assertion count is " & $countedAssertions &
+      ", expected " & $ExpectedAssertions
+  check countedAssertions == ExpectedAssertions

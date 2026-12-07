@@ -108,6 +108,7 @@
 
 import std/[algorithm, json, options, os, sequtils, sets, strutils, tables,
             unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -1173,6 +1174,9 @@ suite "the four keyboard panes, exported for the browser's two oracles":
 
 suite "PLAT-21: the session is closed":
   test "the replay-server child is released":
+    # Opened here when no earlier case opened it in this process (`ct test`
+    # runs each case alone), so there is a child to release.
+    openLive()
     if liveSkip.len > 0:
       echo liveSkip
       check true
@@ -1202,9 +1206,8 @@ suite "PLAT-21: the session is closed":
 # per key of the seventeen, the path check, each pane and the whole fixture).
 const ExpectedAssertions = 308
 
-suite "PLAT-21: the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check sameBytesRows >= ProgramVariables
-    check countedAssertions == ExpectedAssertions + 4 * sameBytesRows
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check sameBytesRows >= ProgramVariables
+  check countedAssertions == ExpectedAssertions + 4 * sameBytesRows

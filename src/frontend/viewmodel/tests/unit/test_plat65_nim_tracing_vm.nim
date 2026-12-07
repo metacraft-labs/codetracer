@@ -32,6 +32,7 @@
 ## own functions over literal text.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/nim_tracing_vm
 import ../../viewmodels/omnibar_vm
@@ -312,5 +313,5 @@ suite "the names: catalogue, keymap, palette":
         inc listed
     ck listed == 4
 
-  test "the assertion count is the one declared":
+  whenEveryTestRan "the assertion count is the one declared":
     check countedAssertions == ExpectedAssertions

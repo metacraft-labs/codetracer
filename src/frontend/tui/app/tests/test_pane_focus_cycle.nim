@@ -38,6 +38,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import headless_app/layout_model
 
@@ -426,7 +427,7 @@ suite "CTUI-9: Tab cycles every visible pane once, in every profile":
     ck sortedPaneNames(Geometries[2].panes) ==
        @["calltrace", "editor", "eventLog", "fileTree", "state"]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

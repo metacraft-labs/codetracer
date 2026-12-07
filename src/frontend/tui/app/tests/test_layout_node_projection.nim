@@ -68,6 +68,7 @@
 ## `testStatusIMPL`, sets `programResult = 1`, and lets the case print `[OK]`.
 
 import std/[monotimes, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import headless_app/layout_model
 
@@ -537,7 +538,7 @@ suite "CTUI-3: the LayoutNode -> Yoga -> cells projection is total and faithful"
     checkpoint(report)
     ck best < RecomputeBudgetMs
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

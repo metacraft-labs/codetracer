@@ -9,6 +9,7 @@
 ## `test_plat48_gpui_window.nim`). No mocks.
 
 import std/[json, options, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_app/layout_model
@@ -259,7 +260,6 @@ suite "PLAT-48 GPUI: the TOP dock edge":
     ck projection.state.hasKey("bottom_dock")
     ck not projection.state.hasKey("top_dock")
 
-suite "PLAT-48 GPUI top bar: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

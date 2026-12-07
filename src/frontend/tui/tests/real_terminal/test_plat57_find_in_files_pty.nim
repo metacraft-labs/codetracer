@@ -26,6 +26,7 @@
 ## shared runner, with `rg` when the lane's PATH has it.
 
 import std/[algorithm, monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen
 
 import term_assert
@@ -392,5 +393,5 @@ suite "PLAT-57 on a real terminal: Find in Files":
     sess.close()
     removeDir(state)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

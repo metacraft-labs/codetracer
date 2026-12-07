@@ -30,6 +30,7 @@
 ## on the C and the JS backends.
 
 import std/[math, random, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../editor/change_set
@@ -344,6 +345,6 @@ suite "PLAT-70 Part A: the horizontal view, the bar's model":
       ck run(base, "state", "z") == "layout.maximize-pane"
       ck run(base, "calltrace", "0") != "view.scroll-to-line-start"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

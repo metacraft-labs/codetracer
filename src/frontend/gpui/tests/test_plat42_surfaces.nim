@@ -24,6 +24,7 @@
 ## editor breaking after the record was taken; re-recording does that.
 
 import std/[json, os, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 import ./plat42_gutter
 
 var CHECKS = 0
@@ -286,7 +287,6 @@ suite "PLAT-47 — the window is served until it holds still":
           inc loading
       ck loading == 0
 
-suite "PLAT-42 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

@@ -29,6 +29,7 @@
 ##     paints nothing for either.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/noir_build
 import ../../platform/noir_template
@@ -45,7 +46,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 170
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -397,7 +398,7 @@ suite "the template can be run":
       if file.path == noirInputsFile: inc found
     counted found == 1
 
-  test "noir_build_marshalling_assertion_count_is_measured":
+  whenEveryTestRan "noir_build_marshalling_assertion_count_is_measured":
     # The count is asserted so deleting or short-circuiting a check above
     # cannot pass silently: it has to move this number in the same commit.
     # Universal quantification over an empty set passes vacuously, and several

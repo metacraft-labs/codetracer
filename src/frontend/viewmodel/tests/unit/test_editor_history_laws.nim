@@ -68,6 +68,7 @@
 ##    contains one of those names or one of their values.
 
 import std/[options, os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/history
 import ../generators/history_generator
@@ -97,7 +98,7 @@ const ExpectedAssertions = 3296
   ## mapping if one were ever written: `receiveUpdates` and `rebaseUpdates`
   ## are the last two of the reference's five sites, and they are the two the
   ## reference spells out by hand. It does not; it calls `rebase`.
-  ## Asserted by the last case against the runtime tally. Written LAST, from
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from
   ## a run, and updated deliberately in the same commit as the checks that
   ## moved it — §10.1's *"a static one cannot see a case that returned
   ## early"* is why `CHECKS:` is printed as well.
@@ -896,13 +897,13 @@ suite "PLAT-32 — FUZZ-4 over the corpus classes":
       counted session.history.undoDepth == 0
 
 # ===========================================================================
-suite "PLAT-32 — the tally":
+# PLAT-32 — the tally: whole-run checks, after every test
 # ===========================================================================
-  test "every law ran":
-    for l in LawId:
-      checkpoint(LawName[l] & " realised " & $lawChecks[l] & " checks")
-      counted lawChecks[l] > 0
+whenEveryTestRan "every law ran":
+  for l in LawId:
+    checkpoint(LawName[l] & " realised " & $lawChecks[l] & " checks")
+    counted lawChecks[l] > 0
 
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

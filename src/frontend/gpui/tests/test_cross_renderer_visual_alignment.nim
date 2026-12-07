@@ -94,6 +94,7 @@
 ## return values and call `check` nowhere.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import corpus_row_pins
 import std/[algorithm, json, options, os, sequtils, sets, strutils, tables,
@@ -1507,7 +1508,6 @@ suite "PLAT-35: BOTH POINTS ON ONE LINE name the same marks on both front-ends":
     ck lineOfEntry(g[0]) == lineOfEntry(plainGpui[0])
     ck lineOfEntry(e[0]) == lineOfEntry(plainElectron[0])
 
-suite "PLAT-35: the assertion count":
-  test "every case ran":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case ran":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

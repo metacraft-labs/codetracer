@@ -92,6 +92,7 @@
 ## and call `check` nowhere.
 
 import std/[algorithm, json, options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import headless_app/layout_model
 # `ProductMode` (`pmEdit`) for the Edit-mode cases, through the facade the
@@ -988,7 +989,7 @@ suite "PLAT-6: the `:` prompt reaches the layout binding, and only on request":
     ck not rt.layoutPersistenceEnabled()
     ck rt.layoutPersistPlanOf().intent == lpiQuarantine
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     checkpoint("CHECKS: " & $countedAssertions)
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

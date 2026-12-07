@@ -30,6 +30,7 @@
 ## ceiling, and a threshold that is not a case's subject is widened.
 
 import std/[json, options, os, posix, sequtils, sets, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[owner]
 import isonim_gpui/[bindings, renderer]
@@ -585,6 +586,6 @@ suite "GPUI: the window's plugins (host/gpui_plugins)":
     ck markers.len == 1
     ck markers.len == 1 and elementText(markers[0]) == "★"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck CHECKS == 165
     echo "CHECKS: ", CHECKS

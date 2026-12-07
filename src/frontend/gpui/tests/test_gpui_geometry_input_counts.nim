@@ -26,6 +26,7 @@
 ## real recording. A missing prerequisite fails by name.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, sequtils, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -129,6 +130,6 @@ suite "the geometry report counts keys apart from pointer events":
     checkpoint($r)
     ck not r["written"].getBool
 
-  test "CHECKS":
+  whenEveryTestRan "CHECKS":
     echo "CHECKS: ", CHECKS
     check CHECKS == 10

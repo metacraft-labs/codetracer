@@ -2628,6 +2628,7 @@ test_lane_files() {
 			src/ct_test/ruby_providers_test.nim \
 			src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim \
 			src/ct_test/ct_test_collects_own_unittest_test.nim \
+			src/ct_test/ct_test_runs_each_own_test_alone_test.nim \
 			src/ct_test/contracts_test.nim \
 			src/ct_test/discovery_test.nim \
 			src/ct_test/run_orchestration_test.nim \

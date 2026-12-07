@@ -21,6 +21,7 @@
 ## routes act on the layout and the runtime's own models.
 
 import std/[options, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import ../app/runtime
 import ../app/cli
@@ -253,7 +254,6 @@ suite "PLAT-50: the edges degrade, and --dividers is parsed":
     ck bad.message.contains("unknown dividers 'loud'")
     ck dividerLineRole(dcSubtle) == srBorderPane
 
-suite "PLAT-50 shell: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

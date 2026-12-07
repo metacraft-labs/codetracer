@@ -45,6 +45,7 @@
 ## See `test_layout_profiles.nim`'s header.
 
 import std/[strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -293,7 +294,7 @@ suite "CTUI-3: reflow across ten resize increments":
     ck fresh == model.shellRows(140, 45)[0]
     h.dispose()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

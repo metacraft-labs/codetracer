@@ -25,6 +25,7 @@
 ## No mocks: the scanned files are the tree's own.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -177,7 +178,6 @@ suite "PLAT-43: the selector is not a second resolver":
     ck scanned > 100
     ck offenders.len == 0
 
-suite "PLAT-43 selector sources — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

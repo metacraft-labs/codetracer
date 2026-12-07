@@ -23,6 +23,7 @@
 ## with a real file the binary reads.
 
 import std/[algorithm, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -277,7 +278,6 @@ suite "OQ-F5 on a real terminal: Alt+L":
     ck not refused.status.contains("[in selection]")
     sess.quit()
 
-suite "OQ-F5 on a real terminal: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

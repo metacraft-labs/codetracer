@@ -25,6 +25,7 @@
 ## `vm-unit` lanes drive.
 
 import std/[unittest, tables, strutils]
+import ../../../../common/assertion_tally
 
 import isonim/core/owner
 import nim_agents/agent_harbor/fleet_records
@@ -147,6 +148,5 @@ suite "the web fleet view sets the error class by the rule":
       if activityLineIsError(row, i): inc shownErrors
     ck marked.len == shownErrors
 
-suite "assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

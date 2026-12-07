@@ -34,6 +34,7 @@
 ## state root. Everything else is the real runtime over a real session.
 
 import std/[algorithm, cpuinfo, json, monotimes, options, os, strutils, times, unicode, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
 import headless_app/layout_model
@@ -717,7 +718,6 @@ suite "PLAT-51 part B: a new tab opens the Welcome Screen":
     ck rt.app.welcomeTabs.tabs.len == 0 and rt.app.welcomes.len == 0
     ck not rt.app.welcomeTabs.welcomeShown
 
-suite "PLAT-51 part B: assertion count":
-  test "assertion count":
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

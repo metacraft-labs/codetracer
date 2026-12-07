@@ -52,6 +52,7 @@
 ## gitignored, PLAT-35's reason).
 
 import std/[json, os, osproc, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_session
@@ -627,7 +628,6 @@ suite "PLAT-40 4 — DIFF-9: the surfaces that draw each pane, compared as domai
             "item(\"Breakpoints & Tracepoints\", \"aPointList\")")
     ck live("src/frontend/ui_js.nim", "menuNodeOf(productMenuTree(")
 
-suite "PLAT-40 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

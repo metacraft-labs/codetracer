@@ -29,6 +29,7 @@
 ##     src/frontend/gpui/tests/test_gpui_project_visualisers.nim
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -161,7 +162,6 @@ suite "the GPUI Variables pane reads the checkout's visualisers":
       removeDir(declared)
       removeDir(bare)
 
-suite "every case in this file ran":
-  test "the assertion count is the one this file declares":
-    echo "CHECKS: " & $CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "the assertion count is the one this file declares":
+  echo "CHECKS: " & $CHECKS
+  check CHECKS == ExpectedAssertions

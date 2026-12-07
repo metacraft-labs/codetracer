@@ -55,6 +55,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, tables, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -575,7 +576,7 @@ suite "CTUI-7: the shell paints the pane into the `state` rectangle":
       ck not after[area.row].contains(VariablesTitle)
     ck checkedGeometries == 2
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -42,6 +42,7 @@
 ## binary that vanished between them fails them by spawning, loudly.
 
 import std/[options, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -209,7 +210,7 @@ suite "CTUI-0 Tier 2: the entrypoint through a real pty":
     ck not screen.contains("note: standard output")
     sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

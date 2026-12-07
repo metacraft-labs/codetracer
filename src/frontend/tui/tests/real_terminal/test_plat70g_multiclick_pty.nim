@@ -10,6 +10,7 @@
 ## No mocks.
 
 import std/[base64, monotimes, os, osproc, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -640,5 +641,5 @@ suite "Under tmux":
       sess.terminate()
       sess.close()
 
-test "the assertion count":
+whenEveryTestRan "the assertion count":
   check countedAssertions == ExpectedAssertions

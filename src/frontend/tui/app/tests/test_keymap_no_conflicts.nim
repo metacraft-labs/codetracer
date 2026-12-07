@@ -48,6 +48,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[algorithm, os, sequtils, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 # The one module that knows where a published specification document is
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
@@ -663,7 +664,7 @@ NORMAL = step-over
     # needs `viewmodel/host/keybindings_file`, which this declared SDK
     # consumer may not import (`ci/test/sdk-facade-boundary.sh`).
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

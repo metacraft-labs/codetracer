@@ -12,6 +12,7 @@
 ## No mocks: real files in a scratch directory.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../../viewmodel/host/keybindings_file
@@ -81,6 +82,5 @@ suite "PLAT-68: the one-time import of .cttui-keys":
     let written = readKeybindings(target)
     ck written.keymap.errors.len == 0 and written.keymap.rows.len == 0
 
-suite "PLAT-68 keybindings file: assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

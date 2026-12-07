@@ -28,6 +28,7 @@
 ## No mocks: the shipped base rows, binding sets and router.
 
 import std/[strutils, unittest, options, sets]
+import ../../common/assertion_tally
 
 import ../types
 import ../ui/shortcut_dialog
@@ -70,7 +71,7 @@ template counted(condition: untyped) =
 
 const ExpectedAssertions = 871
   ## PLAT-68: 809 → 825 — the rows are read from the router, per preset's
-  ## include set, and the last case asserts every move of a bound preset has
+  ## include set, and the whole-run check after the last test asserts every move of a bound preset has
   ## a chord there. 825 → 871: the shortcut reference's own case (10), and
   ## its section in every dialog the no-markup walk visits (4 dialogs × 9:
   ## the section and its heading, their text, tags and attributes).
@@ -445,6 +446,6 @@ suite "which preset is in force, and why":
       if e.shadowedBy.len > 0: anyShadow = true
     counted not anyShadow
 
-  test "shortcut_dialog_assertion_count_is_measured":
+  whenEveryTestRan "shortcut_dialog_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -29,6 +29,7 @@
 ## are taken after the window settles.
 
 import std/[algorithm, json, math, os, strutils, unittest]
+import ../../../common/assertion_tally
 from std/unicode import runeLen
 import ./plat42_gutter
 
@@ -267,7 +268,6 @@ suite "PLAT-42: the four surfaces in a real window":
         if r["changed"].getFloat <= TwinFloor: inc quiet
       ck quiet > 5
 
-suite "PLAT-42 window — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

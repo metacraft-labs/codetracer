@@ -40,6 +40,7 @@
 ## The design tokens, the role table and the runtime the binary runs.
 
 import std/[strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -239,7 +240,7 @@ suite "the painted frame":
     checkpoint($now & " strip " & $moved)
     ck moved.countRole(srTabActiveFocused) == 1
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

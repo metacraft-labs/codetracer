@@ -24,6 +24,7 @@
 ## real recording. A missing prerequisite fails by name.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -468,6 +469,6 @@ suite "PLAT-69: the command line":
       ck r.rc != 0
       ck r.err.len > 0
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     echo "CHECKS: ", CHECKS
     check CHECKS == ExpectedAssertions

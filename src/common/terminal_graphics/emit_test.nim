@@ -29,6 +29,7 @@
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 
 import std/[base64, strutils, unittest]
+import ../assertion_tally
 
 import ../terminal_graphics
 
@@ -43,7 +44,7 @@ template ckEq(a, b: untyped) =
   check a == b
 
 const ExpectedAssertions = 104
-  ## Written from a run. See the final case.
+  ## Written from a run. See the whole-run check at the end of the file.
 
 const
   Abc = [0x41'u8, 0x42'u8, 0x43'u8]
@@ -436,8 +437,6 @@ suite "PLAT-14 §3: the escape scanner can see what it is asked to refuse":
     ck cells.contains("\x1b[")
     ck not containsGraphicsEscape("plain text with no escapes")
 
-suite "PLAT-14: the tally":
-
-  test "every assertion in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    ckEq countedAssertions, ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  ckEq countedAssertions, ExpectedAssertions

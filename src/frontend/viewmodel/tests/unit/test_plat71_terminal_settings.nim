@@ -16,6 +16,7 @@
 ## Pure values; no mocks.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import viewmodels/layout_settings
 import viewmodels/omnibar_sources
@@ -159,7 +160,7 @@ suite "PLAT-71: the terminal settings":
     ck terminalLabels == listed
     ck windowLabels == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $(CHECKS + sweptAssertions)
     check CHECKS == ExpectedAssertions
     check sweptAssertions == ExpectedSweptAssertions

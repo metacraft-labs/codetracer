@@ -12,6 +12,7 @@
 ## depends on it.
 
 import std/unittest
+import ../../../../common/assertion_tally
 
 import ../../backend/replay_session_service
 
@@ -159,5 +160,5 @@ suite "the Run path can ask for a replay session without knowing how to open one
     counted requestReplaySession(request("{}"))
     counted not requestReplaySession(request(""))
 
-  test "the assertion count is measured":
+  whenEveryTestRan "the assertion count is measured":
     check countedAssertions == ExpectedAssertions

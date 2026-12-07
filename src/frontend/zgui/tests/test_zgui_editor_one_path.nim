@@ -50,6 +50,7 @@
 ## test.
 
 import std/[macros, sequtils, strutils, tables, unittest]
+import ../../../common/assertion_tally
 from std/os import parentDir, normalizedPath, `/`, isAbsolute, splitPath
 
 var countedAssertions = 0
@@ -390,6 +391,5 @@ suite "the planted divergences are reported":
     ck ModelNotDeriving.mentions("no longer derives through frameOf")
     ck ModelNotDeriving.len == 1
 
-suite "assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

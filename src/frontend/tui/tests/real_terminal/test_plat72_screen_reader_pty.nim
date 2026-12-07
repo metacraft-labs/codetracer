@@ -32,6 +32,7 @@
 ## Templates, not procs, for anything that calls `check`.
 
 import std/[os, sequtils, strutils, tables, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -328,7 +329,7 @@ suite "the screen-reader mode on a real pty (§9.4)":
     ck bytes.contains("(environment: ACCESSIBLE=1)")
     report.close()
 
-  test "the count":
+  whenEveryTestRan "the count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions
 

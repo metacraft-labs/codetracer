@@ -844,19 +844,21 @@ printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 	elif grep -qE '^[[:space:]]*const[[:space:]]+ExpectedAssertions[[:space:]]*=[[:space:]]*[0-9]+' "${f}" 2>/dev/null; then
 		# THE CONVENTION THIS TREE ALREADY HAS, READ INSTEAD OF REPLACED.
 		#
-		# 27 files under `src/frontend/viewmodel/tests/unit/` declare
+		# Files declare
 		#
 		#     const ExpectedAssertions = <n>
 		#
-		# and ALL 27 also assert `countedAssertions == ExpectedAssertions` in a
-		# case of their own. That second half is what makes the number readable
-		# from here: the file is not merely claiming a count, it FAILS when its
-		# own tally disagrees — so on a run that exited 0, `<n>` has been
-		# validated by the file against itself.
+		# and also assert `countedAssertions == ExpectedAssertions` after their
+		# last test, in a whole-run check (`whenEveryTestRan`,
+		# src/common/assertion_tally.nim; never a test of its own, because
+		# `ct test` runs each test alone). That second half is what makes the
+		# number readable from here: the file is not merely claiming a count,
+		# it FAILS when its own tally disagrees, and this lane runs the whole
+		# file, so on a run that exited 0, `<n>` has been validated by the file
+		# against itself.
 		#
-		# Reading it costs nothing and makes the tally meaningful today, for 27
-		# of the 63 files in the `vm-unit` lane. Inventing `CHECKS:` and waiting
-		# for adoption would have left the report at "0 declared" indefinitely,
+		# Reading it costs nothing. Inventing `CHECKS:` and waiting for
+		# adoption would have left the report at "0 declared" indefinitely,
 		# which is the same shape as the flag nobody sets.
 		#
 		# `CHECKS:` above still wins when present: it is a RUNTIME count, and a
@@ -872,7 +874,7 @@ printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 	total_oks=$((total_oks + oks))
 	total_skips=$((total_skips + skips))
 	total_fails=$((total_fails + fails))
-	verdict="$(classify_test_run "${rc}" "${oks}" "${fails}" "${checks}")"
+	verdict="$(classify_test_run "${rc}" "${oks}" "${fails}" "${checks}" "${skips}")"
 	test_run_headline "${verdict}" "${rc}" "${oks}" "${fails}" "${skips}"
 
 	# THE KNOWN-FAILURE LEDGER (ci/lib/known-test-failures.tsv).

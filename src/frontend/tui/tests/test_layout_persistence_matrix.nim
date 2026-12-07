@@ -131,6 +131,7 @@
 ## `template`; the `proc`s return values and call `check` nowhere.
 
 import std/[algorithm, json, options, os, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import headless_app/layout_model
 
@@ -1510,7 +1511,7 @@ suite "PLAT-6: the persistence decision, enumerated":
     ck viaSession.status == lrsRestored
     ck viaSession.kind != $ldeDockedPanesUnsupported
 
-  test "cell count":
+  whenEveryTestRan "cell count":
     # §4b's fingerprint, promoted into the check (§4c). A lane that returned
     # early, a filter that matched nothing, a row that drifted out of every
     # lane — none of them can reach this line with the right number.
@@ -1522,7 +1523,7 @@ suite "PLAT-6: the persistence decision, enumerated":
       echo EaccesPreconditionBanner
       check countedCells == ExpectedCells - EaccesLaneCells
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     checkpoint("CHECKS: " & $countedAssertions)
     echo "CHECKS: ", countedAssertions
     # TWO INDEPENDENT SKIPS, AND NEITHER IS A RELAXATION. Every one of the four

@@ -92,6 +92,7 @@
 ## terminal is a real pty and libvterm.
 
 import std/[math, options, os, sequtils, sets, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runes, runeAt, `$`, `==`
 
 import term_assert
@@ -3212,6 +3213,5 @@ suite "CTF-P1c D7: a tree node's counts keep their floor":
     ck cutTextProblems(m).join(" ").contains("below their floor")
     m.dispose()
 
-suite "CTF-P1b: assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

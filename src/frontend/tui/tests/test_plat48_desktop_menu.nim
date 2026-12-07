@@ -21,6 +21,7 @@
 ## FAILS BY NAME when the answers file is absent. No mocks.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_app/layout_model
@@ -95,7 +96,6 @@ suite "PLAT-48: the desktop's menu is the shared Menu ViewModel's":
       for d in sharedDefaultDocked(): shared.add d.title
       ck labels == shared
 
-suite "PLAT-48 desktop menu: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

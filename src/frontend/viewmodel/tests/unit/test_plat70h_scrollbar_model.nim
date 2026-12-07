@@ -16,6 +16,7 @@
 ## No mocks: pure functions of values. Runs on the C and the JS backends.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import viewmodels/scrollbar_scrubber
 import viewmodels/scrollbar_interaction
@@ -295,8 +296,7 @@ suite "PLAT-70 Part H: the scrollbar settings":
     ck not s.assignValue(lsScrollbarFade, "maybe")
     ck s == defaultLayoutSettings()
 
-suite "PLAT-70 Part H: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $(CHECKS + sweptAssertions)
-    check CHECKS == ExpectedAssertions
-    check sweptAssertions == ExpectedSweptAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $(CHECKS + sweptAssertions)
+  check CHECKS == ExpectedAssertions
+  check sweptAssertions == ExpectedSweptAssertions

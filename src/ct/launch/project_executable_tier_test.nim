@@ -53,6 +53,7 @@
 ##   nim c -r src/ct/launch/project_executable_tier_test.nim
 
 import std/[os, strutils, unittest]
+import ../../common/assertion_tally
 
 when defined(posix):
   import std/posix
@@ -867,7 +868,5 @@ suite "PLAT-13: a decision the ledger refused is NOT reported as taken":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-13: the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

@@ -28,6 +28,7 @@
 ## vm-unit-js). No mocks.
 
 import std/[sets, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import headless_app/layout_model
 import headless_app/pane_clicks
@@ -352,7 +353,6 @@ suite "PLAT-50: the event log's order (K26)":
       EventLogOrder(column: elcTick, ascending: false)
     ck byOutput.clickedHeader(elcIndex).ascending
 
-suite "PLAT-50 click models: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

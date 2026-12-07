@@ -24,6 +24,7 @@
 ## zgui is the real runtime on its headless platform.
 
 import std/[strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/testing/mock_dom
 import isonim_zgui/testing
@@ -314,7 +315,6 @@ suite "the comparison can go red":
     finally:
       closeHeadless()
 
-suite "assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

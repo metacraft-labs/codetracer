@@ -28,6 +28,7 @@
 ## `test_plat47_gpui_vcs_refresh.nim`'s and `test_plat47_gpui_window.nim`'s.
 
 import std/[os, osproc, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import gpui/host/gpui_host
 import gpui/app/leaves
@@ -141,7 +142,6 @@ suite "GPUI's VCS history reads what its list shows":
     ck vm.commits.val.len == 5
     ck not follow(vm, repo, high(int) div 2, 3)
 
-suite "GPUI VCS history viewport: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $CHECKS
+  check CHECKS == ExpectedAssertions

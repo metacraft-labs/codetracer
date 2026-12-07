@@ -32,6 +32,7 @@
 ## No mocks: the binary, the engine and the recordings are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -374,7 +375,6 @@ suite "PLAT-51 GPUI: values, the caret, menus, the omnibox, the pointer":
     ck marks[0].attr(PointerMarkAttribute) == "highlight_line_arrow.svg"
     ck not plan.textOf.contains("▶")
 
-suite "PLAT-51 GPUI plan: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

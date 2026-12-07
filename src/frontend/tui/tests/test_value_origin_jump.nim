@@ -126,6 +126,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[json, options, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -959,7 +960,7 @@ suite "CTUI-10: `o` lands on the origin OriginChainVM reports":
       ck wantTick > 0'u64
       ck h.session.getCurrentRRTicks() == wantTick
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CTUI-10 ORIGIN JUMP: examined ", examinedFixtures,
          " fixture case(s), ", verifiedFixtures, " verified, ",
          skippedFixtures, " skipped"

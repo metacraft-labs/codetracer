@@ -31,6 +31,7 @@
 ## or satisfy the real-recording case.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, posix, streams, strtabs, strutils, tempfiles,
             times, unittest]
@@ -611,7 +612,6 @@ suite "M74 (#841) GPUI: a disabled File item says why, beside it":
         if beside:
           ck ls[0].besideRow(pop, close, width)
 
-suite "PLAT-51 part B GPUI: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

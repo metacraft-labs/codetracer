@@ -53,6 +53,7 @@
 ## checked.
 
 import std/[json, os, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 # Declared on ONE line because `ci/lib/run-nim-test-lane.sh` reads exactly that
 # spelling; inside a `const` block it is invisible to the lane.
@@ -412,7 +413,7 @@ suite "CTUI-14: the committed benchmark artifact":
       ck extra.count("cpus=") == 1
       ck extra.count("alert-threshold=") == 1
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     # Printed as well as asserted: `ci/lib/run-nim-test-lane.sh` reads a
     # `CHECKS: <n>` line as a RUNTIME assertion count, which is better
     # evidence than the `[OK]` markers it otherwise tallies — unittest prints

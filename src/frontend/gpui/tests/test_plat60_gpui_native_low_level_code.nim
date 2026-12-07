@@ -39,6 +39,7 @@
 import replay_prerequisite
 import ../../../common/replay_server_path
 import std/[json, os, osproc, sequtils, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 import ./gpui_child_env
 
 import headless_session
@@ -476,10 +477,7 @@ echo acc
     ck "no `nim` to compile calc.nim" in plan.lowLevelError
     removeDir(project)
 
-suite "native GPUI suite self-check":
-  test "native_gpui_assertion_count_is_measured":
-    if skipped:
-      skip()
-    else:
-      checkpoint("assertions: " & $countedAssertions)
-      check countedAssertions == ExpectedAssertions
+whenEveryTestRan "native_gpui_assertion_count_is_measured":
+  if not skipped:
+    checkpoint("assertions: " & $countedAssertions)
+    check countedAssertions == ExpectedAssertions

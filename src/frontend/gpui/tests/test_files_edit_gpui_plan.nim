@@ -48,6 +48,7 @@
 ## user's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, sequtils, streams, strtabs, strutils, tempfiles,
             unittest]
@@ -680,7 +681,6 @@ suite "GPUI Edit mode: a folder tab":
     removeDir(project)
     removeDir(data)
 
-suite "GPUI Edit mode Files: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

@@ -35,6 +35,7 @@
 ##   nim c -r src/common/plugin_surfaces_test.nim
 
 import std/[options, strutils, unittest]
+import assertion_tally
 
 import ./plugin_model
 
@@ -697,9 +698,7 @@ suite "PLAT-9: the new declarations are validated where they enter":
 # The counted-assertion tally (Verification-Harness-Traps §4c)
 # ---------------------------------------------------------------------------
 
-suite "PLAT-9: the counted-assertion tally":
-
-  test "the tally":
-    # Written from a run. A suite whose cases silently stopped running would
-    # still report green without this.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  # Written from a run. A suite whose cases silently stopped running would
+  # still report green without this.
+  check countedAssertions == ExpectedAssertions

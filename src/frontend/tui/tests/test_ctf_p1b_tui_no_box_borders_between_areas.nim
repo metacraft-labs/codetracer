@@ -40,6 +40,7 @@
 ## No mocks: the real views over the committed synthetic fixture set.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 from std/unicode import runes, Rune, `$`
 
 import ../agent_harbor/ah_tui_stories
@@ -359,6 +360,5 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
     for problem in problems: echo "  ", problem
     ck problems.len == 0 and resolved == 2
 
-suite "CTF-P1b: assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

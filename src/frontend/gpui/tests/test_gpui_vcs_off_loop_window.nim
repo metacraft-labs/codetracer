@@ -26,6 +26,7 @@
 ##   * the loop ended on the sentinel, not on the backstop.
 
 import std/[json, os, unittest]
+import ../../../common/assertion_tally
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -62,5 +63,5 @@ suite "GPUI: the window answers input while the VCS pane's git is held":
     ck "vcs-applied" in kinds
     ck kinds.find("key") < kinds.find("vcs-applied")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck CHECKS == ExpectedAssertions

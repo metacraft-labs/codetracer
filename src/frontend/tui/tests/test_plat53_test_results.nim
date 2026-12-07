@@ -47,6 +47,7 @@
 ## real recording (`traceFolderProblem`): it captures, it does not pretend.
 
 import std/[os, posix, strutils, monotimes, tempfiles, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -849,7 +850,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     removeDir(state)
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions
 
 removeDir(certificates)

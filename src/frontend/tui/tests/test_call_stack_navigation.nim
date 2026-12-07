@@ -55,6 +55,7 @@
 ## `programResult` goes to 1.
 
 import std/[json, monotimes, os, sequtils, strutils, times, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -744,7 +745,7 @@ suite "CTUI-6: the call stack pane navigates without moving the debugger":
       # …and the painter's heading never shows through below it.
       ck not shellText[paneTop].contains(CallStackTitle)
 
-  test "every fixture was examined, and the assertion tally proves it":
+  whenEveryTestRan "every fixture was examined, and the assertion tally proves it":
     ck examinedFixtures == 1
     ck verifiedFixtures + skippedFixtures == examinedFixtures
     ck verifiedFixtures >= 1
@@ -759,7 +760,7 @@ suite "CTUI-6: the call stack pane navigates without moving the debugger":
     checkpoint("counted " & $countedAssertions & ", derived " & $expected)
     ck countedAssertions == expected
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

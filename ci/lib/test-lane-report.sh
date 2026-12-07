@@ -38,14 +38,21 @@
 #   verdict=$(classify_test_run "$rc" "$oks" "$fails")
 #   test_run_headline "$verdict" "$rc" "$oks" "$fails"
 
-# classify_test_run RC OKS FAILS
+# classify_test_run RC OKS FAILS [CHECKS] [SKIPS]
 #
 # Prints exactly one verdict token on stdout:
 #
 #   crashed        the process was killed by a signal. Whatever it printed is a
 #                  prefix of the run, not the run.
-#   no-results     it produced no [OK] and no [FAILED] at all: it failed to
-#                  compile, or failed to start.
+#   no-results     it produced no [OK], no [FAILED] and no [SKIPPED] at all:
+#                  it failed to compile, or failed to start. A run whose every
+#                  case reported `[SKIPPED]` did start, and is classified like
+#                  any other run (SKIPS, argument 5; a caller that passes none
+#                  keeps the old reading, in which skips are not results).
+#                  Such runs became common when the assertion tallies stopped
+#                  being cases (`src/common/assertion_tally.nim`): the tally
+#                  used to be the one `[OK]` of a file whose fixture-gated
+#                  cases all skipped.
 #
 #                  THIS LINE USED TO END "or asserted nothing", AND THAT WAS
 #                  FALSE. `oks` is `grep -c '\[OK\]'`, and `std/unittest` prints
@@ -73,7 +80,7 @@
 #   partial        it reported at least one [FAILED]. The ordinary red run.
 #   ok             every case reported [OK] and the process exited 0.
 classify_test_run() {
-	local rc="$1" oks="$2" fails="$3" checks="${4:-}"
+	local rc="$1" oks="$2" fails="$3" checks="${4:-}" skips="${5:-0}"
 
 	# FIRST, and deliberately so: a death by signal outranks every count.
 	# Bash reports a signalled child as 128+N, and no Nim `unittest` run exits
@@ -83,7 +90,7 @@ classify_test_run() {
 		return 0
 	fi
 
-	if [ "${oks}" -eq 0 ] && [ "${fails}" -eq 0 ]; then
+	if [ "${oks}" -eq 0 ] && [ "${fails}" -eq 0 ] && [ "${skips}" -eq 0 ]; then
 		echo "no-results"
 		return 0
 	fi

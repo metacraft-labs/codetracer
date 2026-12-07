@@ -82,6 +82,7 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import std/[json, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/async_compat
 import isonim/core/[signals, computation]
@@ -423,11 +424,9 @@ suite "PLAT35-F12: what is NOT drawn, and why it is residue":
         ck cell.style("border_left_width") == ""
         ck cell.style("border_right_width") == ""
 
-suite "PLAT35-F5 / F12: every case in this file ran":
-
-  test "the assertion count is the one this file declares":
-    checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
-    doAssert CHECKS == ExpectedAssertions,
-      "counted " & $CHECKS & " assertions, declared " &
-      $ExpectedAssertions &
-      " — a case stopped running, or one was added without updating the count"
+whenEveryTestRan "the assertion count is the one this file declares":
+  checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
+  doAssert CHECKS == ExpectedAssertions,
+    "counted " & $CHECKS & " assertions, declared " &
+    $ExpectedAssertions &
+    " — a case stopped running, or one was added without updating the count"

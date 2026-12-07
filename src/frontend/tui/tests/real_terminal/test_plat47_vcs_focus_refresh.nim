@@ -60,6 +60,7 @@
 
 import std/[monotimes, options, os, osproc, posix, strutils, tempfiles,
             times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -284,5 +285,5 @@ suite "PLAT-47 deliverable 4: the terminal's VCS pane refreshes on focus":
     sess.close()
     removeDir(repo.parentDir)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

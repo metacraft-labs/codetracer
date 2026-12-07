@@ -45,6 +45,7 @@
 ## host's and is exercised on a real PTY (`real_terminal/test_plat49_panes`).
 
 import std/[options, sets, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 
@@ -840,7 +841,6 @@ suite "CTF-M3: an opened Agent Harbor session's tab in a narrow bar":
       # The close control ends the tab: its label does not show after it.
       ck row.runeSubStr(tab.col + tab.width - 1, 1) == " "
 
-suite "PLAT-49 part B shell: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

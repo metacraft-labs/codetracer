@@ -116,6 +116,7 @@
 ## shim's, and the terminal is a real pty and libvterm.
 
 import std/[json, os, osproc, sets, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import `$`
 from nim_agents_isonim_viewmodels/agent_harbor/fixture_source import AgentHarborFixtureRoot
 
@@ -1763,7 +1764,6 @@ suite "CTF-P1c: a +N chip takes the most severe status of what it hides":
       ck now.len == 3 and now[2].startsWith("terminal failed | ") and title in now[2] and
         now[2].endsWith(sign) and now[2].count(" | pie ") + now[2].count(" | mark ") == 1
 
-suite "CTF-P1c: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions >= 20
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions >= 20

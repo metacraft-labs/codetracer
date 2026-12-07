@@ -43,6 +43,7 @@
 
 import std/[algorithm, json, math, monotimes, os, sets, strutils, tables,
             times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import nim_libvterm
 import term_assert
@@ -565,6 +566,6 @@ suite "PLAT-47: --goto centres the stop, and auto-detection keeps Dark":
        DesignTokenHex[dtEditorThemeGround][dmLight]
     quit(light)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

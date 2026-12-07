@@ -25,6 +25,7 @@
 ## that produced `mergeFamilyOf`, and the two would agree about a misreading.
 
 import std/[json, strutils, tables]
+import ../../../../common/assertion_tally
 import unittest
 
 import ../../editor/change_set
@@ -563,9 +564,9 @@ suite "PLAT-33 — the two lanes are reached by a workflow":
       counted window.contains("!cancelled()")
 
 # ===========================================================================
-suite "PLAT-33 — the tally":
+# PLAT-33 — the tally: whole-run checks, after every test
 # ===========================================================================
 
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

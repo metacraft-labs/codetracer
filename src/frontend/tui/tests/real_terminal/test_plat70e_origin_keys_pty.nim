@@ -28,6 +28,7 @@
 ## `replay-server`, a real pty (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -401,5 +402,5 @@ suite "PLAT-70 Part E on a real terminal: value origin from the keyboard":
       proc(s: Snapshot): bool = s.tick == 118)
     ck s.tick == 118
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

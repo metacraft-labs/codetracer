@@ -61,6 +61,7 @@
 ## node).
 
 import std/[unittest, jsffi, strutils, asyncjs, tables]
+import ../../common/assertion_tally
 
 import ../index/ipc_subsystems/dap
 import ../index/window_routing
@@ -357,7 +358,7 @@ suite "two windows showing one replay":
     ck primaryWindow() == second
     ck openWindowCount() == 1
 
-  test "every check ran":
+  whenEveryTestRan "every check ran":
     ck checks > 30
     ck failedChecks == 0
 

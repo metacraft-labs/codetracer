@@ -42,6 +42,7 @@
 ## No mocks: the binary, the engine and the recording are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, math, os, osproc, streams, strtabs, strutils, tempfiles,
             unittest]
 import ./gpui_child_env
@@ -368,6 +369,6 @@ suite "M73 (#840): the GPUI editor's rows move under the user's input":
     ck m.field("trackTop") + m.field("trackPx") + m.field("corner") ==
        m.field("paneH")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

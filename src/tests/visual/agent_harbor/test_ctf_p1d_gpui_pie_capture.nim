@@ -61,6 +61,7 @@
 ## palette's.
 
 import std/[json, math, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ./ctf_layout_judge
 import ../../../common/png
@@ -386,6 +387,6 @@ suite "CTF-P1d: the pie capture measure can fail":
     ck f.wedgePixels(pie) == 0
     ck f.wedgeProblems(pie).len == 1
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

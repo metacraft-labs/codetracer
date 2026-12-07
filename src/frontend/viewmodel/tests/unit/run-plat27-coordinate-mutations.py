@@ -909,7 +909,13 @@ def main() -> int:
     if control.failed or not control.ran:
         print(f"CONTROL IS NOT GREEN: rc={control.rc} failed={control.failed}")
         return 1
-    missing = [c for c in NAMED_CASES if c not in control.passed]
+    # THE SIX LAW CHECKS ARE WHOLE-RUN CHECKS, NOT CASES. Each aggregates what
+    # the cell cases counted, so it is a `whenEveryTestRan` check
+    # (src/common/assertion_tally.nim): `[FAILED] LAW-Cn` and exit 1 when it
+    # fails, no result line when it passes. A control that exited 0 has them.
+    whole_run = {L_C1, L_C2, L_C3, L_C4, L_C5, L_C6}
+    missing = [c for c in NAMED_CASES if c not in control.passed and
+               not (c in whole_run and control.rc == 0)]
     if missing:
         print(f"CONTROL DID NOT RUN {len(missing)} NAMED CASES: {missing}")
         return 1

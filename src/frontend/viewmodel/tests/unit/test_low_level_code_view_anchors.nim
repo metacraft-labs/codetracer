@@ -29,6 +29,7 @@
 ## `not hasAnchors`.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/testing/mock_dom
@@ -408,7 +409,5 @@ suite "Low-level syntax highlighting, blank C rows, and formatted C StopLocation
     counted offsets.len == 1
     counted offsets[0].textContent == "0x5f6ca0cf3666"
 
-suite "NS4 view suite self-check":
-
-  test "low_level_code_view_anchors_assertion_count_is_measured":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "low_level_code_view_anchors_assertion_count_is_measured":
+  check countedAssertions == ExpectedAssertions

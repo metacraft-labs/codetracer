@@ -42,6 +42,7 @@
 ## StoryBook render of the same stories uses.
 
 import std/[math, options, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_zgui/[bindings, renderer, testing]
 
@@ -777,5 +778,5 @@ suite "a panel story mounted through ZguiRenderer":
       if frame.dispose != nil: frame.dispose()
       closeHeadless()
 
-  test "the suite ran every assertion":
+  whenEveryTestRan "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

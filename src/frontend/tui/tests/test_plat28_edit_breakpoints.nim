@@ -22,6 +22,7 @@
 ## keys enter as the bytes a terminal sends, through `handleToken`.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_binding
@@ -174,7 +175,6 @@ suite "PLAT-28: Vim's and Kakoune's `o` / `O` open a line AND enter insert mode"
     kak.typeKeys(["o", "b", "\x1b", "O", "a", "\x1b"])
     ck kak.app.editSession.activeBuffer().text == "one\ntwo\nthree\na\nb\nfour\nfive\n"
 
-suite "PLAT-28 edit breakpoints — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

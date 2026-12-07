@@ -52,6 +52,7 @@
 ##     where, and three Escapes take the keyboard back from the mode.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -220,5 +221,5 @@ suite "GPUI: installed plugins in a real window":
     ck w["footerAfterChord"].getStr.len > 0
     ended(w)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck CHECKS == ExpectedAssertions

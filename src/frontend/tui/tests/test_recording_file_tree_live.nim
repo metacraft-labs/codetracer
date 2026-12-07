@@ -47,6 +47,7 @@
 
 import std/[algorithm, atomics, json, monotimes, os, strutils, times,
             typedthreads, unittest]
+import ../../../common/assertion_tally
 
 import store/types as store_types   # `FilesystemEntryNode`
 import ../../host/native_host
@@ -1130,7 +1131,6 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     ck MaxPayloadListingEntries >= 10 * MaxLiveListingEntries
     ck PayloadListingBudget >= LiveListingBudget
 
-suite "#892: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

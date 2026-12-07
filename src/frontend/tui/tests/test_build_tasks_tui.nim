@@ -29,6 +29,7 @@
 ## `main.nim`'s Edit loop wires them (`wireEditServices`).
 
 import std/[os, strutils, monotimes, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -360,7 +361,6 @@ suite "build tasks on the terminal":
 
 removeDir(project)
 
-suite "the count":
-  test "every assertion ran":
-    checkpoint("asserted: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  checkpoint("asserted: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

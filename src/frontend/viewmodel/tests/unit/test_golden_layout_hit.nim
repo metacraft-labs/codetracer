@@ -28,6 +28,7 @@
 ## file). Pure: values in, values out; vm-unit and vm-unit-js. No mocks.
 
 import std/[options, unittest]
+import ../../../../common/assertion_tally
 
 import headless_app/layout_model
 import headless_app/layout_interaction
@@ -277,7 +278,6 @@ suite "PLAT-51: the decision named in panes, committed against the committed lay
     ck goldenDropOf(gaveUp, paths).kind == gdNone
     ck goldenDropOf(GlDecision(found: false), paths).kind == gdNone
 
-suite "PLAT-51: assertion count":
-  test "assertion count":
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

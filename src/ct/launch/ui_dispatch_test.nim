@@ -33,6 +33,7 @@
 ## publication.
 
 import std/[os, osproc, streams, strutils, unittest]
+import ../../common/assertion_tally
 
 import ui_dispatch
 import ../../common/config
@@ -65,9 +66,15 @@ let
   shippedDefaultConfig = root / "src" / "config" / "default_config.yaml"
   shippedCaps = root / "packaging" / "codetracer-tui.caps"
 
-var
-  scratch = ""
-  originalDir = ""
+# Made here, before any case, rather than by the first case: `ct test` runs
+# each case alone, in its own process, and a case that found `scratch` empty
+# would write its configuration files into the working directory. The first
+# case asserts the tree exists; the last removes it.
+let
+  originalDir = getCurrentDir()
+  scratch = getTempDir() / ("plat1-ui-dispatch-" & $getCurrentProcessId())
+removeDir(scratch)
+createDir(scratch)
 
 proc writeConfig(dir, body: string) =
   createDir(dir)
@@ -91,10 +98,6 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # than as a resolution failure several cases later. Not a skip.
     ck fileExists(shippedDefaultConfig)
     ck fileExists(shippedCaps)
-    originalDir = getCurrentDir()
-    scratch = getTempDir() / ("plat1-ui-dispatch-" & $getCurrentProcessId())
-    removeDir(scratch)
-    createDir(scratch)
     ck dirExists(scratch)
 
   test "a top-level `ui` key is read, in every spelling a user writes":
@@ -312,9 +315,11 @@ suite "PLAT-1 §3: finding the component the handoff names":
     removeDir(scratch)
     ck not dirExists(scratch)
 
-suite "assertion count":
+# A run of one case (`ct test`) leaves the tree the case above removes; this
+# removes it, and is a no-op after that case.
+removeDir(scratch)
 
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

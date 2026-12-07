@@ -52,6 +52,7 @@
 ## No mocks: the shipped binary, real recordings, a real `replay-server`.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -727,7 +728,6 @@ suite "PLAT-50 GPUI: the chrome":
       ck l.px("w") == 1
       ck l.style("bg") == dark(dtColorsUiBorderSecondary)
 
-suite "PLAT-50 GPUI plan: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $CHECKS
+  check CHECKS == ExpectedAssertions
