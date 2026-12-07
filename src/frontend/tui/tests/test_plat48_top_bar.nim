@@ -62,7 +62,9 @@ import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 528
+const ExpectedAssertions = 537
+  ## 528 -> 537: CTF-M3 4e checks each session tab against the caption
+  ## strip: its width and where its label starts.
   ## 527 -> 528 (2026-12-10): the omnibar frame case checks the ranked first
   ## result on row 2 and that the debugger's step commands are still listed.
   ## 515 -> 527 (2026-11-29): the session header left the row. The narrow
@@ -539,9 +541,13 @@ suite "PLAT-48: session tabs":
     ck tabs.len == 3
     for (s, t) in [(tabs[0], "alpha"), (tabs[1], "beta"), (tabs[2], "gamma")]:
       # PLAT-49 part B: each tab ends with its close control while there are
-      # several sessions, as the desktop's does.
-      ck screen.rows[0].runeSubStr(s.col, s.width) ==
-         " " & t & " " & SessionTabCloseGlyph & " "
+      # several sessions, as the desktop's does; CTF-M3 4e: every tab is the
+      # strip's width, its label at its start.
+      let cells = screen.rows[0].runeSubStr(s.col, s.width)
+      ck s.width == CaptionStripCells.tabMax
+      ck cells.startsWith(" " & t & " ")
+      ck cells.endsWith(SessionTabCloseGlyph & " ")
+      ck cells.count(SessionTabCloseGlyph) == 1
     ck rt.app.shell.activeTabIndex() == 2
     discard rt.handleToken("\x1b[<0;" & $(tabs[0].col + 2) & ";1M", 0)
     ck rt.app.shell.activeTabIndex() == 0
@@ -583,8 +589,9 @@ suite "PLAT-48: session tabs":
     for sg in screen.topBarLayout.segments:
       if sg.part == tpTab and sg.index == rt.app.shell.activeTabIndex():
         active = screen.rows[0].runeSubStr(sg.col, sg.width)
-    # The tab carries its close control (PLAT-49 part B, finding 7).
-    ck active == " gamma × "
+    # The tab carries its close control (PLAT-49 part B, finding 7), at the
+    # end of the strip's width (CTF-M3 4e).
+    ck active.startsWith(" gamma ") and active.endsWith("× ")
     # A bare `t` is still seek-to-tick's prefix, not a tab step: the `g`
     # prefix is what makes `t` a tab key.
     discard rt.handleToken("t", 0)

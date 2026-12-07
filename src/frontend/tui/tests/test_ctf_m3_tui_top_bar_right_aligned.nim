@@ -19,6 +19,7 @@ import std/unittest
 
 import codetracer_embed
 import headless_app/session_tabs
+import headless_app/context_menu_model
 import ../app/views/top_bar
 
 const Bell = "\xE2\x8D\xBE"
@@ -147,3 +148,59 @@ suite "CTF-M3 4e terminal: the Agent Harbor item keeps the bar's line":
         if lay.agentHarborText == m.agentHarborItem: full = true
         else: short = true
     check full and short
+
+suite "CTF-M3 4e terminal: the caption strip is every host's":
+  test "the tabs are 20 cells while they fit, 12 at the narrowest, 20 on a row":
+    for t in topBarLayout(model(2), 240).tabSegs:
+      check t.width == CaptionStripCells.tabMax
+    let rows = topBarLayout(model(30), 160)
+    check rows.barRow > 0
+    for t in rows.tabSegs:
+      if t.row < rows.barRow: check t.width == CaptionStripCells.tabMax
+
+  test "a press on a tab in a row is that tab's, on its close control the close":
+    let m = model(30)
+    let lay = topBarLayout(m, 160)
+    var checked = 0
+    for t in lay.tabSegs:
+      if t.row >= lay.barRow: continue
+      check lay.topBarHitAt(t.col + 1, m.tabs, t.row).kind == thTab
+      check lay.topBarHitAt(t.col + 1, m.tabs, t.row).index == t.index
+      check lay.topBarHitAt(t.col + t.width - 2, m.tabs, t.row).kind == thTabClose
+      inc checked
+    check checked >= 7
+
+suite "CTF-M3 4e terminal: the +N chip opens the menu of the tabs it hides":
+  test "the chip's menu lists what it hides, hung under it":
+    let m = model(60, active = 50)
+    let lay = topBarLayout(m, 160)
+    let chip = lay.segmentOf(tpTabMore)
+    check chip.width > 0
+    check lay.topBarHitAt(chip.col, m.tabs, chip.row).kind == thTabMore
+    check not lay.menuFromActive
+    check lay.overflowMenuAnchor == (chip.row + 1, chip.col + chip.width)
+    let menu = overflowMenuOf(m.tabs, lay.hiddenTabs)
+    check menu.kind == cmkSessionTabsOverflow
+    check menu.entries.len == lay.hiddenTabs.len
+    for k, e in menu.entries:
+      check e.action == caActivateSessionTab
+      check e.value == $lay.hiddenTabs[k]
+    check 50 notin lay.hiddenTabs
+
+  test "where the chip gives way, the menu opens from the active tab":
+    var m = model(6, active = 4)
+    m.stripOverflow = sboPopup
+    var found = false
+    for w in countup(60, 200):
+      let lay = topBarLayout(m, w)
+      if not lay.menuFromActive: continue
+      found = true
+      checkpoint $w
+      check lay.segmentOf(tpTabMore).width == 0
+      check lay.activeTab == 4
+      let t = lay.segmentOf(tpTab, 4)
+      check t.width > 0
+      check lay.overflowMenuAnchor == (t.row + 1, t.col + t.width)
+      check 4 notin lay.hiddenTabs
+      break
+    check found

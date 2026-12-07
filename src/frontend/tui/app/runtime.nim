@@ -2747,6 +2747,27 @@ proc openContextMenu(rt: TuiRuntime; menu: ContextMenuModel; row, col: int;
   rt.app.menu.close()
   outcome.repaint = true
 
+proc toggleOverflowMenu(rt: TuiRuntime; lay: TopBarLayout;
+                        outcome: var RuntimeOutcome) =
+  ## CTF-M3 4e: the caption strip's `+N` menu (`session_tabs.overflowMenuOf`,
+  ## the tabs the chip hides), opened as the context menu, so its keys and
+  ## presses are the menu's; under the chip (or the active tab, when the chip
+  ## gave way to it), its right edge on the chip's, as the window hosts hang
+  ## it. Pressed again, it closes.
+  if rt.app.contextMenu.open and
+     rt.app.contextMenu.menu.kind == cmkSessionTabsOverflow:
+    rt.app.contextMenu.close()
+    outcome.repaint = true
+    return
+  let (row, right) = lay.overflowMenuAnchor
+  if right < 0 or lay.hiddenTabs.len == 0: return
+  let menu = overflowMenuOf(rt.app.shell.stripTabsOf(rt.app.welcomeTabs),
+                            lay.hiddenTabs)
+  var probe: ContextMenuState
+  probe.openAt(menu, row, 0)
+  let w = contextMenuArea(probe, rt.width, rt.height).width
+  rt.openContextMenu(menu, row, max(0, right - w), outcome)
+
 proc requestClick(outcome: var RuntimeOutcome; request: PaneClickRequest) =
   outcome.paneClick = request
   outcome.repaint = true
@@ -6882,6 +6903,22 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
               else: rt.app.agentHarbor.open(target.text)
     if why.len > 0: rt.note(why)
     outcome.repaint = true
+  of caActivateSessionTab:
+    # CTF-M3 4e: an entry of the caption strip's `+N` menu; the tab's index
+    # is the entry's value, carried in `target.text`.
+    var index = -1
+    try: index = parseInt(target.text)
+    except ValueError: discard
+    if index < 0:
+      rt.note("no session tab " & target.text)
+    else:
+      if rt.operations.isNil:
+        rt.buildOperationTables()
+      let answer = rt.operations.invoke(TerminalCall(
+        name: ContextActionOperations[caActivateSessionTab],
+        target: ContextTarget(index: int64(index))), outcome)
+      if answer.kind == oiDisabled: rt.note(answer.reason)
+    outcome.repaint = true
 
 proc routeOverlayMouse(rt: TuiRuntime; event: MouseEvent;
                        outcome: var RuntimeOutcome): bool =
@@ -9217,7 +9254,12 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
   of thStop:
     press(ekButton, "debugger.stop")
   of thTab:
-    press(ekTab, "session-tabs.activate", hit.index)
+    # CTF-M3 4e: where the chip gave way to the active tab (the fit's rule
+    # 6), the active tab is where the `+N` menu opens from.
+    if lay.menuFromActive and hit.index == lay.activeTab:
+      rt.toggleOverflowMenu(lay, outcome)
+    else:
+      press(ekTab, "session-tabs.activate", hit.index)
   of thTabClose:
     press(ekButton, "session-tabs.close-tab", hit.index)
   of thTabAdd:
@@ -9231,10 +9273,8 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
   of thInboxBell:
     press(ekButton, "agent-harbor.inbox")
   of thTabMore:
-    # CTF-M3 4e: the `+N` chip shows the first tab it holds; the active tab
-    # is always drawn, so that tab comes out from behind it.
-    if lay.hiddenTabs.len > 0:
-      press(ekTab, "session-tabs.activate", lay.hiddenTabs[0])
+    # CTF-M3 4e: the chip opens the `+N` menu, or closes it.
+    rt.toggleOverflowMenu(lay, outcome)
   of thNone:
     discard
   true

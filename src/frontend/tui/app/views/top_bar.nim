@@ -241,7 +241,13 @@ type
       ## above the bar (at most two), so the bar's own row; 0 when every tab
       ## is on the bar's line.
     hiddenTabs*: seq[int]
-      ## The tabs behind the `+N` chip (`tpTabMore`), in order.
+      ## The tabs behind the `+N` chip (`tpTabMore`, the fit's `popup`), in
+      ## order; the `+N` menu lists them (`session_tabs.overflowMenuOf`).
+    menuFromActive*: bool
+      ## The chip gave way to the active tab (the fit's `popupFromActive`,
+      ## rule 6): a press on the active tab opens the `+N` menu.
+    activeTab*: int
+      ## The active tab's index among the strip's tabs; -1 for none drawn.
     agentHarborText*: string
       ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
       ## short form), "" when it has none.
@@ -341,10 +347,11 @@ const
   MinCutTabCells* = 12
     ## CTF-M3: the narrowest a cut tab is drawn (a few cells of its label and
     ## its close control).
-  SessionTabGapCells* = 1
+  SessionTabGapCells* = CaptionStripCells.gap
     ## PLAT-49 part B (finding 7): one cell of the bar between two session
     ## tabs, so each is a separate item on its own ground (the desktop's
-    ## `.session-tab` `margin-right 0.25em`).
+    ## `.session-tab` `margin-right CONTROL_GAP`), the caption strip's gap in
+    ## cells (`sessions_bar_fit.CaptionStripCells`).
 
 func agentGlyph*(a: SessionTabAgent; glyphs = DefaultGlyphs): string =
   ## The agent indicator a tab draws before its label: its progress pie
@@ -611,7 +618,7 @@ proc topBarLayout*(m: TopBarModel; width: int;
   ## Which cells each part of the row gets. See the module header for the
   ## priority order.
   result = TopBarLayout(width: width, effectiveIcons: m.effectiveIconsOf,
-                        tabFirst: 0)
+                        tabFirst: 0, activeTab: -1)
   if width <= 0:
     return
   let avail = width
@@ -731,12 +738,13 @@ proc topBarLayout*(m: TopBarModel; width: int;
   var holdsAgentTab = false
   for t in m.tabs:
     if t.agentSession: holdsAgentTab = true
-  var widths: seq[int] = @[]
+  # The caption strip's tabs, alike in every host
+  # (`sessions_bar_fit.captionStripFitInput`): an opened Agent Harbor
+  # session's tab is drawn even alone (CTF-M3).
+  let tabCount = if m.tabs.len >= 2 or holdsAgentTab: m.tabs.len else: 0
   var active = -1
-  if m.tabs.len >= 2 or holdsAgentTab:
-    for i, t in m.tabs:
-      widths.add tabCells(t, m.glyphs)
-      if t.active: active = i
+  for i in 0 ..< tabCount:
+    if m.tabs[i].active: active = i
   # Place, left to right: menu, controls; the omnibar CENTRED.
   #
   # PLAT-50 (the user, 2026-10-02: "the omnibox is centred in the top bar in
@@ -803,15 +811,22 @@ proc topBarLayout*(m: TopBarModel; width: int;
   # CTF-M3 4e (ACI-AREQ10): the strip, through the shared fit, over the line
   # from the omnibox's end to one cell before the row's end; right-aligned,
   # the tabs on rows above the bar where the line has no room for them.
-  let fit = fitSessionsBar(SessionsBarFitInput(
-    area: max(0, width - 1 - col), rowWidth: max(0, width - 1),
-    groupWidth: groupW, chipWidth: TabMoreChipCells, gap: SessionTabGapCells,
-    tabMins: widths, tabWraps: widths, activeIndex: active,
-    overflow: m.stripOverflow, rowCap: rowCapOf(terminal = true),
-    rowsAllowed: rowsAllowedOf(terminal = true, screenRows),
-    activeFloor: MinCutTabCells, addWidth: addBlockW,
-    margin: StripMarginCells))
+  # The screen-reader mode draws a tab's pie as its words (`agentGlyph`),
+  # several cells: a tab is then as wide as its words need, so a reader
+  # hears them whole, and the strip is otherwise the caption strip's.
+  var metrics = CaptionStripCells
+  if m.glyphs.quiet:
+    for i in 0 ..< tabCount:
+      metrics.tabMax = max(metrics.tabMax, tabCells(m.tabs[i], m.glyphs))
+  let fit = captionStripFitOf(metrics, tabCount, active,
+    area = max(0, width - 1 - col), rowWidth = max(0, width - 1),
+    addWidth = addBlockW, groupWidth = groupW, chipWidth = TabMoreChipCells,
+    margin = StripMarginCells, overflow = m.stripOverflow,
+    rowCap = rowCapOf(terminal = true),
+    rowsAllowed = rowsAllowedOf(terminal = true, screenRows))
   result.hiddenTabs = fit.popup
+  result.menuFromActive = fit.popupFromActive and fit.popup.len > 0
+  result.activeTab = active
   result.barRow = fit.rows.len
   if active >= 0 and fit.activeRegime != sarDrawn:
     result.tabFirst = active
@@ -839,7 +854,7 @@ proc topBarLayout*(m: TopBarModel; width: int;
   for r, row in fit.rows:
     var tc = fit.rowStarts[r]
     for i in row:
-      let w = if i == active: fit.activeWidth else: widths[i]
+      let w = if i == active: fit.activeWidth else: metrics.tabMax
       result.segments.add TopBarSegment(part: tpTab, row: r, col: tc, width: w,
                                         index: i)
       tc += w + SessionTabGapCells
@@ -1069,15 +1084,14 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
       let t = m.tabs[s.index]
       let role = sessionTabRole(t.active)
       g.fillSurface(s.row, s.col, s.width, 1, role)
-      # CTF-M3: a tab cut to a narrow bar (`MinCutTabCells`) cuts its label,
-      # not its close control: the label in the cells before ` × `.
-      var text = tabText(t, g.glyphs)
-      if t.closable and textCells(text) > s.width:
-        var bare = t
-        bare.closable = false
-        text = fitCells(tabText(bare, g.glyphs), s.width - 2) &
-               g.glyphs.glyph(grTabClose) & " "
-      g.paint(s.row, s.col, fitCells(text, s.width),
+      # CTF-M3 4e: every tab is the strip's width (the caption strip's,
+      # `CaptionStripCells`), so its label is cut to, or ends short of, the
+      # cells before its close control, which is painted once, at the tab's
+      # end (below).
+      var bare = t
+      bare.closable = false
+      let room = if t.closable and s.width >= 3: s.width - 2 else: s.width
+      g.paint(s.row, s.col, fitCells(tabText(bare, g.glyphs), room),
               CellStyle(role: role, bold: t.active))
       let glyph = agentGlyph(t.agent, g.glyphs)
       # The glyph takes the pie's ink; in the screen-reader mode the pie is
@@ -1458,3 +1472,15 @@ proc rowText*(m: TopBarModel; width: int): string =
   var g = newStyledGrid(width, lay.barRow + 1)
   paintTopBar(g, m, lay)
   g.rowText(lay.barRow)
+
+proc overflowMenuAnchor*(lay: TopBarLayout): tuple[row, right: int] =
+  ## CTF-M3 4e: where the `+N` menu hangs from, as in the window hosts: the
+  ## row under the chip and the cell after its last, or under the active tab
+  ## when the chip gave way to it (`menuFromActive`); (-1, -1) for neither.
+  var s = TopBarSegment(col: -1)
+  for seg in lay.segments:
+    if lay.menuFromActive:
+      if seg.part == tpTab and seg.index == lay.activeTab: s = seg
+    elif seg.part == tpTabMore: s = seg
+  if s.col < 0 or s.width <= 0: return (-1, -1)
+  (s.row + 1, s.col + s.width)
