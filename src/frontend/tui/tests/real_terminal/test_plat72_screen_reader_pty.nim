@@ -42,7 +42,7 @@ import ./persona_peer
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 32
+const ExpectedAssertions = 34
 
 var countedAssertions = 0
 
@@ -250,8 +250,10 @@ suite "the screen-reader mode on a real pty (§9.4)":
     ck not s.rowAt(1).toLowerAscii.contains(firstPane.toLowerAscii)
     ck s.cursorVisible()
     # A move inside a list: the row alone (the pane was named on entry), and
-    # the cursor with it. The Files tree, reached with F6; a click selects
-    # its file row.
+    # the cursor with it. The Files tree, reached with F6; `Down` walks it to
+    # its file row, the keyboard being the contract (PLAT-111: until
+    # 2026-12-07 this step selected the row with a click, because the keys
+    # did not move a replay's tree).
     var current = second
     for i in 0 ..< 12:
       if saidPane(current) == "Files": break
@@ -265,9 +267,19 @@ suite "the screen-reader mode on a real pty (§9.4)":
     for r in 2 ..< Rows - 1:
       if s.rowAt(r).contains("main.py"): fileRow = r
     ck fileRow > 0
-    s.sendMouseClick(fileRow, 4)
-    let moved = s.waitStatus(proc(t: string): bool = t != current)
-    checkpoint("after the click: " & moved)
+    var moved = current
+    var presses = 0
+    var rowAlone = true
+    while not moved.contains("main.py") and presses < Rows:
+      s.send("\x1b[B")                       # Down
+      inc presses
+      let was = moved
+      moved = s.waitStatus(proc(t: string): bool = t != was)
+      # Every move is said as the row alone, the pane named only on entry.
+      if moved.strip.startsWith("Files: "): rowAlone = false
+    checkpoint("after " & $presses & " Down: " & moved)
+    ck presses > 0
+    ck rowAlone
     let after = s.cursorPosition()
     ck after.row == fileRow
     ck moved.contains("main.py")

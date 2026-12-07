@@ -238,6 +238,17 @@ const
     ##   * the terminal's chrome keys of PLAT-48 — `F12` opens the program
     ##     menu, `Ctrl+O` reveals the next docked pane — which the modal
     ##     machine had beside §4.2 and keeps in NORMAL.
+    ##   * a list or tree pane's page and end keys. Filesystem-Pane.md's
+    ##     keyboard paragraph: while the Files pane has the focus, `Up` /
+    ##     `Down` (the modal bases' `j` / `k`), `PageUp` / `PageDown`, `Home` /
+    ##     `End` move the selected row. §4.2 gives the arrows and `j` / `k`
+    ##     (`editor.scroll-line-*`, which a list pane reads as its next and
+    ##     previous row) and nothing for the other four, so under these two
+    ##     bases a replay's Files tree could not be paged or sent to its ends
+    ##     from the keyboard (PLAT-111). They are the list table's own rows, as
+    ##     CUA's and Emacs's are, and as Vim's popup menu takes `<PageUp>` /
+    ##     `<PageDown>` (`:help popupmenu-keys`); `listFocus` keeps them off
+    ##     the editor, whose page keys stay the editing layer's.
     ##   * `Enter` in the read-only Debug editor opens the tracepoint editor,
     ##     as under every base (Base-Keymaps-And-Layer-Stack.md §3.2). A
     ##     modal base's read-only editor has no editor layer (§5.5), so the row
@@ -264,6 +275,14 @@ const
     BaseRow(chords: "PageDown", operation: "palette.focus-page-down", table: PaletteTable),
     BaseRow(chords: "Enter", operation: "palette.accept", table: PaletteTable),
     BaseRow(chords: "Escape", operation: "palette.close", table: PaletteTable),
+    BaseRow(chords: "PageUp", operation: "list.focus-page-up", whenText: "listFocus",
+            table: ListTable),
+    BaseRow(chords: "PageDown", operation: "list.focus-page-down", whenText: "listFocus",
+            table: ListTable),
+    BaseRow(chords: "Home", operation: "list.focus-first", whenText: "listFocus",
+            table: ListTable),
+    BaseRow(chords: "End", operation: "list.focus-last", whenText: "listFocus",
+            table: ListTable),
     BaseRow(chords: "Up", operation: "context-menu.focus-previous", table: ContextMenuTable),
     BaseRow(chords: "Down", operation: "context-menu.focus-next", table: ContextMenuTable),
     BaseRow(chords: "Enter", operation: "context-menu.accept", table: ContextMenuTable),
