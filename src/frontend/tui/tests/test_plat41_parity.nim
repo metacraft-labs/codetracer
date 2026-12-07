@@ -56,6 +56,7 @@ import headless_app/codetracer_panes
 import headless_app/headless_app
 import ../../view_vocabulary/pane_views
 import ../../../common/value_presentation
+import ../../../tests/visual/screen_oracle/blank_control
 import ../../host/native_host
 import ../../../tests/visual/screen_oracle/pane_grammar
 import ./fixtures/fixture_provider
@@ -180,9 +181,14 @@ suite "PLAT-41 2 — PLAT-39's reader over each new pane":
       ck (reading == "read") == gpuiDrawsData(p)
 
   test "the controls say no":
-    for pane, r in rec["gpui"]["blank"]:
-      if pane in ["width", "height", "located"]: continue
-      ck r["kind"].getStr == "unreadable"
+    # On macOS the blank control is the capture path's refusal of an absent
+    # owner, recorded in the frame's place (`blank_control.nim`).
+    if isRefusalEntry(rec["gpui"]["blank"]):
+      ck refusalEntryHolds(rec["gpui"]["blank"])
+    else:
+      for pane, r in rec["gpui"]["blank"]:
+        if pane in ["width", "height", "located"]: continue
+        ck r["kind"].getStr == "unreadable"
     var located = initHashSet[string]()
     for p in rec["gpui"]["default"]["located"]: located.incl p.getStr
     for p in NewPanes:

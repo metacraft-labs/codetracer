@@ -79,3 +79,18 @@ proc refusalJson*(c: BlankControl): JsonNode =
      "outcome": c.record["outcome"],
      "matched": c.record["attestation"]["matched"],
      "refusal": c.record{"refusal"}.getStr("")}
+
+proc isRefusalEntry*(entry: JsonNode): bool =
+  ## Whether a record's blank entry is the macOS refusal (`refusalJson`)
+  ## rather than a frame reading. The suites assert a refusal entry with
+  ## `refusalEntryHolds` and a frame reading exactly as before.
+  not entry.isNil and entry.kind == JObject and entry.hasKey("control")
+
+proc refusalEntryHolds*(entry: JsonNode): bool =
+  ## A refusal entry is a control only when it names the absent-owner
+  ## refusal, says `refused` and attests zero windows.
+  isRefusalEntry(entry) and
+    entry{"control"}.getStr("") == "absent-owner-refusal" and
+    entry{"outcome"}.getStr("") == "refused" and
+    not entry{"matched"}.isNil and entry["matched"].kind == JInt and
+    entry["matched"].getInt == 0

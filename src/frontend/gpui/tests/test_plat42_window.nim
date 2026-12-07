@@ -32,6 +32,7 @@ import std/[algorithm, json, math, os, strutils, unittest]
 import ../../../common/assertion_tally
 from std/unicode import runeLen
 import ./plat42_gutter
+import ../../../tests/visual/screen_oracle/blank_control
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -254,10 +255,15 @@ suite "PLAT-42: the four surfaces in a real window":
     # so no pointer, no row, no value and no mark — the control every
     # surface reading above is measured against.
     let b = rec()["frames"]["blank"]
-    ck b["present"].getBool
-    ck not b["editorLocated"].getBool
-    ck b["executionLine"].getInt == -1
-    ck b["rows"].len == 0
+    # On macOS the blank control is the capture path's refusal of an absent
+    # owner, recorded in the frame's place (`blank_control.nim`).
+    if isRefusalEntry(b):
+      ck refusalEntryHolds(b)
+    else:
+      ck b["present"].getBool
+      ck not b["editorLocated"].getBool
+      ck b["executionLine"].getInt == -1
+      ck b["rows"].len == 0
 
   test "the twins' untouched rows sit at the noise floor":
     # The floor is justified by the record, not asserted into it: every row a

@@ -65,6 +65,7 @@ import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
 import ../../view_vocabulary/pane_views
 import ../../../common/value_presentation
+import ../../../tests/visual/screen_oracle/blank_control
 import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
@@ -533,8 +534,13 @@ suite "PLAT-40 4 — DIFF-9: the surfaces that draw each pane, compared as domai
   test "the controls say no: no breakpoint list under the default layout, nothing on a blank screen":
     ck rec["gpui"]["default"]["pointList"]["kind"].getStr == "unreadable"
     ck rec["gpui"]["default"]["pointList"]["reason"].getStr == "region-not-located"
-    for pane in ["calltrace", "eventLog", "pointList"]:
-      ck rec["gpui"]["blank"][pane]["kind"].getStr == "unreadable"
+    # On macOS the blank control is the capture path's refusal of an absent
+    # owner, recorded in the frame's place (`blank_control.nim`).
+    if isRefusalEntry(rec["gpui"]["blank"]):
+      ck refusalEntryHolds(rec["gpui"]["blank"])
+    else:
+      for pane in ["calltrace", "eventLog", "pointList"]:
+        ck rec["gpui"]["blank"][pane]["kind"].getStr == "unreadable"
 
   # THE SURFACES, PER PANE — a measured population (see the header): the
   # call trace on the two that draw one, the event log and the breakpoint list

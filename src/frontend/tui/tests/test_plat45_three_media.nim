@@ -47,6 +47,7 @@ import headless_app/codetracer_panes
 import headless_app/desktop_panes
 import ct_docking_layout/arrangement_relation
 import ../../../common/types
+import ../../../tests/visual/screen_oracle/blank_control
 
 import ../app/runtime
 import ../app/tui_app
@@ -320,7 +321,12 @@ suite "PLAT-45: same panes, same places, three media":
     ck got.canonical == PinnedArrangement
     # THE NEGATIVE CONTROL: the same reader on a compositor with no window
     # finds no arrangement at all, so the reading above is of the window.
-    ck not record["frames"]["blank"]["located"].getBool
+    # On macOS that control is the capture path's refusal of an absent
+    # owner, recorded in the frame's place (`blank_control.nim`).
+    if isRefusalEntry(record["frames"]["blank"]):
+      ck refusalEntryHolds(record["frames"]["blank"])
+    else:
+      ck not record["frames"]["blank"]["located"].getBool
 
   test "the GPUI binary's dock document is the shared default too":
     let (rc, plan, dock, err) = gpuiRun()
