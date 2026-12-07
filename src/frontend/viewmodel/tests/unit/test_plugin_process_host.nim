@@ -737,6 +737,34 @@ suite "§11.7.4, §11.7.5: input deadlines and the breaker":
     check r.sup.allLayers.len == 0
     r.sup.shutdown()
 
+  test "a key a plugin never answered is dropped, never replayed to the next layer":
+    # §11.7.4: "The key is dropped, never replayed": it was consumed when it
+    # was routed, and replaying it half a second later would reorder input
+    # and run it against a context that has moved. Beneath the flame layer,
+    # metrics binds the same key in the plugin pass; the `j` the layer never
+    # answered must not reach it, now or later.
+    var doc = parseJson(inputManifest())
+    doc["plugins"][0]["keybindings"].add %*{"key": "j", "command": "metrics.step",
+                                           "scope": "window"}
+    var r = newRig("swallow-input", manifest = $doc,
+                   tune = proc(s: Supervisor) = discard)
+    r.sup.inputDeadlineMs = InputDeadlineMs     # the subject: the spec's value
+    r.both()
+    check r.layerUp()
+    check r.sup.waitUntil("metrics ready", proc(): bool =
+      r.sup.enablementOf("acme-tools.metrics", "metrics.step").enabled)
+    # The premise: metrics' row for `j` is live beneath the layer.
+    check r.sup.resolveStaticKey("j", "").plugin == "acme-tools.metrics"
+    check r.press("j").plugin == "acme-tools.flame"
+    check r.sup.waitUntil("missed deadline", proc(): bool =
+      r.sup.slot("acme-tools.flame").suspect)
+    # Give a replay every chance to arrive and be answered.
+    let replayed = r.sup.waitUntil("a replayed key answered", proc(): bool =
+      r.sup.slot("acme-tools.metrics").ackSamples.len > 0, ceilingMs = 1_500)
+    check not replayed
+    check r.sup.slot("acme-tools.metrics").ackSamples.len == 0
+    r.sup.shutdown()
+
   test "a key acknowledged under the deadline is no strike, and its latency is recorded":
     var r = newRig("slow-ack", manifest = inputManifest())
     r.sup.inputDeadlineMs = 10_000   # widened: 300 ms is the subject, not the clock
