@@ -53,13 +53,37 @@ fail() {
 	exit 1
 }
 
+# macOS: no compositor. The window opens on this session's window server, a
+# settle grab is the window's own surface (`gpui_grab_frame`), and the keys
+# are real OS key events posted to the window's process by GuiAssert's input
+# bundle (`ci/test/wtype-keys.sh`'s macOS branch).
+DARWIN=0
+[ "$(uname -s)" = "Darwin" ] && DARWIN=1
+if [ "${DARWIN}" = "1" ]; then
+	# shellcheck source=/dev/null
+	. "${root}/ci/lib/gpui-window-capture.sh"
+fi
+
+# Milliseconds since the epoch: GNU date's %N, which BSD date lacks.
+now_ms() {
+	if [ "${DARWIN}" = "1" ]; then
+		python3 -c 'import time; print(int(time.time() * 1000))'
+	else
+		date +%s%3N
+	fi
+}
+
 settle() {
 	# Two consecutive identical non-blank grabs, or the budget.
 	local dir="$1" prev="$1/prev.ppm" cur="$1/cur.ppm" same=0 waited=0
 	while [ "${waited}" -lt "${SETTLE_MAX_S}" ]; do
 		sleep "${POLL_S}"
 		waited=$((waited + POLL_S))
-		grim -t ppm "${cur}" >/dev/null 2>&1 || continue
+		if [ "${DARWIN}" = "1" ]; then
+			gpui_grab_frame "${cur}" /dev/null "${dir##*/}" || continue
+		else
+			grim -t ppm "${cur}" >/dev/null 2>&1 || continue
+		fi
 		if [ -f "${prev}" ] && cmp -s "${prev}" "${cur}"; then
 			same=$((same + 1))
 		else
@@ -144,7 +168,7 @@ json.dump({"id": s["id"], "model": s["model"], "expected": s["expected"],
            "keys": keys, "dropped": drop}, open(out + "/meta.json", "w"))
 PY
 	local started ended rc waited
-	started=$(date +%s%3N)
+	started=$(now_ms)
 	CODETRACER_GPUI_PROBE_SENTINEL="${SENTINEL}" \
 		CODETRACER_TUI_LAYOUT_DIR="${dir}/state" \
 		LD_LIBRARY_PATH="${CODETRACER_GPUI_RUNTIME_LIB_PATH:-}:${LD_LIBRARY_PATH:-}" \
@@ -154,12 +178,13 @@ PY
 		>"${dir}/run.log" 2>&1 &
 	local app=$!
 	waited="$(settle "${dir}")"
+	[ "${DARWIN}" = "1" ] && export GPUI_KEYS_TARGET_PID="${app}"
 	if [ "${waited}" -ge 0 ] 2>/dev/null; then
 		WTYPE_PRIME=0 WTYPE_LEAD_MS=1 xargs -0 bash "${root}/ci/test/wtype-keys.sh" <"${dir}/wtype.args" >"${dir}/wtype.log" 2>&1
 	fi
 	wait "${app}"
 	rc=$?
-	ended=$(date +%s%3N)
+	ended=$(now_ms)
 	python3 - "${dir}" "${rc}" "$((ended - started))" "${QUIT_AFTER_MS}" \
 		"${waited}" <<'PY' >>"${OUT}/runs.jsonl"
 import json, os, sys
@@ -203,14 +228,24 @@ fi
 
 [ -f "${PLAN}" ] || fail "no plan at ${PLAN} — \`just plat44-sequences-plan\` first"
 [ -x "${BIN}" ] || fail "${BIN} is not built"
-for tool in sway wayland-info wtype grim python3; do
-	command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
-done
+if [ "${DARWIN}" = "0" ]; then
+	for tool in sway wayland-info wtype grim python3; do
+		command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
+	done
+fi
 [ "${CODETRACER_WINDOW_BIN_PINS_SHIM:-0}" = "1" ] ||
 	fail "this lane needs a binary built with -d:gpuiShimPath=<windowed shim>
       (CODETRACER_WINDOW_BIN_PINS_SHIM=1); it does not swap the shared shim."
-bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+if [ "${DARWIN}" = "1" ]; then
+	command -v python3 >/dev/null 2>&1 || fail "'python3' is not on PATH"
+	gpui_capture_darwin_prereqs "${root}" || fail "the macOS capture prerequisites (above)"
+	gpui_keys_darwin_prereqs "${root}" "${BIN}" || fail "the macOS key prerequisites (above)"
 	bash "${root}/ci/test/plat44-sequences-window.sh" --inside
-rc=$?
+	rc=$?
+else
+	bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+		bash "${root}/ci/test/plat44-sequences-window.sh" --inside
+	rc=$?
+fi
 echo "plat44-sequences-window: rc=${rc}"
 exit "${rc}"

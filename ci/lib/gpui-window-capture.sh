@@ -151,6 +151,31 @@ gpui_capture_darwin_prereqs() {
 	}
 }
 
+# gpui_keys_darwin_prereqs <root> <binary> — macOS only. Builds the key
+# poster `ci/test/wtype-keys.sh` hands its arguments to there
+# (`ci/test/macos_keys.nim`, over GuiAssert's `GuiAssertInput.app`), checks
+# that the input bundle holds a grant (`denied` is refused here, by name,
+# before any window opens), and names the window's process as the target.
+# Exports GPUI_MACOS_KEYS and GPUI_KEYS_TARGET_NAME.
+gpui_keys_darwin_prereqs() {
+	local root="$1" bin="$2"
+	export GPUI_MACOS_KEYS="${root}/build/macos_keys"
+	mkdir -p "${root}/build"
+	nim c --hints:off --warnings:off --path:"${root}/../GuiAssert/src" \
+		--nimcache:"${root}/nimcache/macoskeys" -o:"${GPUI_MACOS_KEYS}" \
+		"${root}/ci/test/macos_keys.nim" || {
+		echo "FAIL: the macOS key poster did not compile" >&2
+		return 1
+	}
+	"${GPUI_MACOS_KEYS}" --preflight || {
+		echo "FAIL: GuiAssertInput.app holds neither the PostEvent nor the
+      Accessibility grant, so no key can reach the window. Grant it at this
+      Mac's console (System Settings > Privacy & Security > Accessibility)." >&2
+		return 1
+	}
+	export GPUI_KEYS_TARGET_NAME="${GPUI_KEYS_TARGET_NAME:-${bin##*/}}"
+}
+
 # capture_window <id> [extra args…] — writes ${OUT}/<id>.ppm, <id>.plan.json,
 # <id>.run.log, and appends one JSON line to ${OUT}/manifest.jsonl.
 capture_window() {

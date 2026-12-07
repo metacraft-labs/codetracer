@@ -33,7 +33,10 @@ WS="$(cd "${root}/.." && pwd)"
 ISONIM_GPUI="${WS}/isonim-gpui"
 OUT="${root}/build/plat42-frames"
 BIN="${CODETRACER_PLAT42_BIN:-${root}/build/bin/codetracer-gpui}"
-WINDOWED_SHIM="${CODETRACER_PLAT42_WINDOWED_SHIM:-${ISONIM_GPUI}/rust/target/plat37/libgpui_nim_shim.windowed.so}"
+# The shim's suffix is the platform's (isonim-gpui's `just plat37-shims`).
+SHIM_EXT=so
+[ "$(uname -s)" = "Darwin" ] && SHIM_EXT=dylib
+WINDOWED_SHIM="${CODETRACER_PLAT42_WINDOWED_SHIM:-${ISONIM_GPUI}/rust/target/plat37/libgpui_nim_shim.windowed.${SHIM_EXT}}"
 LINES=40000
 SETTLE_S=16
 QUIT_AFTER_MS=420000
@@ -48,7 +51,7 @@ fail() {
 	exit 1
 }
 
-LIVE_SHIM="${ISONIM_GPUI}/rust/target/debug/libgpui_nim_shim.so"
+LIVE_SHIM="${ISONIM_GPUI}/rust/target/debug/libgpui_nim_shim.${SHIM_EXT}"
 # Stages and restores the shim: `ci/lib/gpui-shim-stage.sh` says how, and why.
 # shellcheck source=ci/lib/gpui-shim-stage.sh disable=SC1091
 source "${root}/ci/lib/gpui-shim-stage.sh" || fail "ci/lib/gpui-shim-stage.sh could not be loaded"
@@ -106,12 +109,21 @@ if [ "${INSIDE}" = "1" ]; then
 fi
 
 [ -x "${BIN}" ] || fail "${BIN} is not built"
-for tool in sway wayland-info wtype python3; do
-	command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
-done
+DARWIN=0
+[ "$(uname -s)" = "Darwin" ] && DARWIN=1
+if [ "${DARWIN}" = "0" ]; then
+	for tool in sway wayland-info wtype python3; do
+		command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
+	done
+fi
 [ -f "${WINDOWED_SHIM}" ] || fail "no windowed shim at ${WINDOWED_SHIM}"
-grep -q 'gpui_frame_count' <<<"$(nm -D --defined-only "${WINDOWED_SHIM}" 2>/dev/null)" ||
-	fail "${WINDOWED_SHIM} predates the frame-timing ABI; rebuild it"
+if [ "${DARWIN}" = "0" ]; then
+	grep -q 'gpui_frame_count' <<<"$(nm -D --defined-only "${WINDOWED_SHIM}" 2>/dev/null)" ||
+		fail "${WINDOWED_SHIM} predates the frame-timing ABI; rebuild it"
+else
+	nm -gU "${WINDOWED_SHIM}" 2>/dev/null | grep -q '_gpui_frame_count$' ||
+		fail "${WINDOWED_SHIM} predates the frame-timing ABI; rebuild it"
+fi
 # A binary built with `-d:gpuiShimPath=<windowed shim>` loads its own shim and
 # the shared one is left alone (`CODETRACER_WINDOW_BIN_PINS_SHIM=1`); otherwise
 # the shared file is swapped for the run and restored by the trap.
@@ -120,8 +132,20 @@ if [ "${CODETRACER_WINDOW_BIN_PINS_SHIM:-0}" != "1" ]; then
 	gpui_shim_stage "${LIVE_SHIM}" "${WINDOWED_SHIM}" ||
 		fail "the windowed shim could not be staged at ${LIVE_SHIM}"
 fi
-bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+if [ "${DARWIN}" = "1" ]; then
+	# No compositor: the window opens on this session's window server, and the
+	# keys are real OS key events posted to it by GuiAssert's input bundle
+	# (`ci/test/wtype-keys.sh`'s macOS branch).
+	# shellcheck source=/dev/null
+	. "${root}/ci/lib/gpui-window-capture.sh"
+	command -v python3 >/dev/null 2>&1 || fail "'python3' is not on PATH"
+	gpui_keys_darwin_prereqs "${root}" "${BIN}" || fail "the macOS key prerequisites (above)"
 	bash "${root}/ci/test/plat42-frame-budget.sh" --inside
-rc=$?
+	rc=$?
+else
+	bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+		bash "${root}/ci/test/plat42-frame-budget.sh" --inside
+	rc=$?
+fi
 echo "plat42-frame-budget: rc=${rc}"
 exit "${rc}"
