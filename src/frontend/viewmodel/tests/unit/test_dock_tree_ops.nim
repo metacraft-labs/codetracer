@@ -26,6 +26,16 @@
 ##      side of the whole layout (`Stack.onDrop`, `GroundItem.onDrop`).
 ##   5. The frame draws GoldenLayout's focus: `lm_focused` on the focused
 ##      pane's tab, its title and its stack's header, and nowhere else.
+##   6. A splitter drag does what `RowOrColumn`'s splitter handlers do: the
+##      frame names each splitter's container and place; the drag's limits
+##      are the pixels either side less the total of each side's OWN
+##      children's minimums (a pane's 200 px on the desktop per tab of a
+##      stack or for a bare pane, GoldenLayout's default per child of a nested
+##      row or column: 10 px across a row, 0 down a column); the
+##      offset is clamped to them; on release the two children share their
+##      combined size in the ratio of the pixels either side of the release
+##      point, the others keep theirs, and the sizes held are GoldenLayout's
+##      percentages after `respectMinItemSize`.
 ##
 ## No mocks: every case is a pure function of values.
 
@@ -216,5 +226,182 @@ suite "dock_tree_ops: drops":
     ck root.kind == lnColumn
     ck root.children[0] == oldRoot
     ck abs(oldRoot.weight - 50.0) < 1e-9
+
+proc splittersOf(frame: DockElem): seq[DockElem] =
+  var found: seq[DockElem] = @[]
+  walk(frame, proc (e: DockElem) =
+    if e.kind == deSplitter: found.add e)
+  found
+
+proc extentsOf(frame: DockElem; kind: DockElemKind): seq[int] =
+  ## The widths (a row) or heights (a column) of the first `kind`'s children.
+  var found: DockElem
+  walk(frame, proc (e: DockElem) =
+    if found.isNil and e.kind == kind: found = e)
+  for c in found.children:
+    if c.kind != deSplitter:
+      result.add(if kind == deRow: c.width else: c.height)
+
+suite "dock_tree_ops: splitters":
+  test "the frame names each splitter's container and place":
+    let root = row([stack([pane(paneState)]),
+                    column([pane(paneEventLog), pane(paneCalltrace)]),
+                    pane(paneScratchpad)])
+    let frame = dockFrame(root, 1008, 600)
+    var containers: seq[LayoutNode] = @[]
+    containersOf(root, containers)
+    ck containers.len == 2
+    ck containers[0] == root
+    ck containers[1] == root.children[1]
+    let sp = splittersOf(frame)
+    ck sp.len == 3
+    ck sp[0].container == 0 and sp[0].splitIndex == 0
+    ck sp[1].container == 1 and sp[1].splitIndex == 0
+    ck sp[2].container == 0 and sp[2].splitIndex == 1
+
+  test "the span is the pixels either side, read from the frame":
+    let root = row([stack([pane(paneState)], weight = 40.0),
+                    pane(paneEventLog, weight = 60.0)])
+    let frame = dockFrame(root, 1004, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    ck span.container == 0
+    ck span.index == 0
+    ck span.horizontal
+    ck span.beforePx == 400
+    ck span.afterPx == 600
+    ck span.childrenPx == 1000
+
+  test "the limits leave each side its own children's minimums":
+    # GoldenLayout's defaults alone (no pane minimum): a stack of two tabs
+    # before, 2 x 10 px; a bare pane after, 10 px.
+    var glDims = DesktopDockDimensions
+    glDims.componentMinSize = 0
+    let s = stack([pane(paneState), pane(paneCalltrace)], weight = 40.0)
+    let root = row([s, pane(paneEventLog, weight = 60.0)])
+    let frame = dockFrame(root, 1004, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    let lim = splitterLimits(root, span, glDims)
+    ck lim.lo == -380.0
+    ck lim.hi == 590.0
+    ck clampSplitter(1000.0, lim) == 590.0
+    ck clampSplitter(-1000.0, lim) == -380.0
+    ck clampSplitter(37.5, lim) == 37.5
+
+  test "on the desktop every pane holds 200 px, one per tab":
+    let s = stack([pane(paneState), pane(paneCalltrace)], weight = 40.0)
+    let root = row([s, pane(paneEventLog, weight = 60.0)])
+    let frame = dockFrame(root, 1004, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    let lim = splitterLimits(root, span, DesktopDockDimensions)
+    ck lim.lo == 0.0
+    ck lim.hi == 400.0
+
+  test "a nested row or column counts its container's default per child":
+    let col = column([pane(paneState), pane(paneEventLog), pane(paneCalltrace)],
+                     weight = 50.0)
+    let root = row([col, pane(paneScratchpad, weight = 50.0)])
+    let frame = dockFrame(root, 1004, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    let lim = splitterLimits(root, span, DesktopDockDimensions)
+    ck lim.lo == -float(span.beforePx - 30)
+    ck lim.hi == float(span.afterPx - 200)
+
+  test "a pane's 200 px holds down a column too":
+    let root = column([pane(paneState, weight = 30.0),
+                       pane(paneEventLog, weight = 70.0)])
+    let frame = dockFrame(root, 800, 1004)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    ck not span.horizontal
+    ck span.beforePx == 300 and span.afterPx == 700
+    let lim = splitterLimits(root, span, DesktopDockDimensions)
+    ck lim.lo == -100.0
+    ck lim.hi == 500.0
+
+  test "a column's default minimum is 0":
+    var glDims = DesktopDockDimensions
+    glDims.componentMinSize = 0
+    let root = column([column([pane(paneState), pane(paneCalltrace)], weight = 30.0),
+                       pane(paneEventLog, weight = 70.0)])
+    let frame = dockFrame(root, 800, 1004)
+    let span = splitterSpan(frame, splittersOf(frame)[^1])
+    let lim = splitterLimits(root, span, glDims)
+    ck lim.lo == -float(span.beforePx)
+    ck lim.hi == float(span.afterPx)
+
+  test "a side under its minimum pushes the splitter away (unordered limits)":
+    # Three tabs need 600 px and have 300: the lower limit is +300, and
+    # GoldenLayout applies it before the upper one.
+    let s = stack([pane(paneState), pane(paneCalltrace), pane(paneScratchpad)],
+                  weight = 30.0)
+    let root = column([s, pane(paneEventLog, weight = 70.0)])
+    let frame = dockFrame(root, 800, 1004)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    let lim = splitterLimits(root, span, DesktopDockDimensions)
+    ck lim.lo == 300.0
+    ck lim.hi == 500.0
+    ck clampSplitter(-50.0, lim) == 300.0
+
+  test "a release shares the two sides' size at the release point":
+    let a = stack([pane(paneState)], weight = 40.0)
+    let b = pane(paneEventLog, weight = 60.0)
+    let root = row([a, b])
+    let frame = dockFrame(root, 1004, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    releaseSplitter(root, span, 100.0, DesktopDockDimensions)
+    ck abs(a.weight - 50.0) < 1e-9
+    ck abs(b.weight - 50.0) < 1e-9
+    ck extentsOf(dockFrame(root, 1004, 600), deRow) == @[500, 500]
+
+  test "a side let go at 0 px stays at 0 px, not unsized":
+    # A row of two stacks above a pane, in a column: the row's minimum is 0
+    # (a column's default per child), so the splitter goes to the top and
+    # GoldenLayout holds the row at 0%.
+    let r = row([stack([pane(paneState)]), stack([pane(paneCalltrace)])],
+                weight = 58.0)
+    let b = stack([pane(paneEventLog)], weight = 42.0)
+    let root = column([r, b])
+    let frame = dockFrame(root, 1000, 968)
+    let span = splitterSpan(frame, splittersOf(frame)[^1])
+    let lim = splitterLimits(root, span, DesktopDockDimensions)
+    ck lim.lo == -float(span.beforePx)
+    releaseSplitter(root, span, lim.lo, DesktopDockDimensions)
+    ck r.weight > 0.0
+    ck extentsOf(dockFrame(root, 1000, 968), deColumn) == @[0, 964]
+
+  test "a release leaves the other children their sizes":
+    let a = pane(paneState, weight = 20.0)
+    let b = pane(paneEventLog, weight = 30.0)
+    let c = pane(paneCalltrace, weight = 50.0)
+    let root = row([a, b, c])
+    let frame = dockFrame(root, 1008, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[1])
+    ck span.beforePx == 300 and span.afterPx == 500
+    releaseSplitter(root, span, -100.0, DesktopDockDimensions)
+    ck abs(a.weight - 20.0) < 1e-9
+    ck abs(b.weight - 20.0) < 1e-9
+    ck abs(c.weight - 60.0) < 1e-9
+
+  test "unsized children are released as the percentages they resolve to":
+    let a = pane(paneState)
+    let b = pane(paneEventLog)
+    let root = row([a, b])
+    let frame = dockFrame(root, 1004, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[0])
+    releaseSplitter(root, span, -250.0, DesktopDockDimensions)
+    ck abs(a.weight - 25.0) < 1e-9
+    ck abs(b.weight - 75.0) < 1e-9
+
+  test "the sizes held are GoldenLayout's, after respectMinItemSize":
+    # 5 px of 1000 is under the 10 px minimum: GoldenLayout lifts it to 10
+    # and keeps 1% as that child's size, taking the room from the others.
+    let a = pane(paneState, weight = 0.5)
+    let b = pane(paneEventLog, weight = 49.5)
+    let c = pane(paneCalltrace, weight = 50.0)
+    let root = row([a, b, c])
+    let frame = dockFrame(root, 1008, 600)
+    let span = splitterSpan(frame, splittersOf(frame)[1])
+    releaseSplitter(root, span, 0.0, DesktopDockDimensions)
+    ck abs(a.weight - 1.0) < 1e-9
+    ck abs(a.weight + b.weight + c.weight - 100.0) < 1e-9
 
 echo "CHECKS: ", CHECKS

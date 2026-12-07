@@ -34,6 +34,21 @@
 ##     first or last and takes half of the neighbour's size; else the top is
 ##     put into a new row or column beside the new stack, 50% each.
 ##
+## * **Dragging a splitter** (`RowOrColumn.onSplitterDragStart`,
+##   `onSplitterDrag`, `onSplitterDragStop`) moves only the splitter while
+##   the pointer is held, within limits fixed when the drag starts: the child
+##   before it may shrink to the total of ITS OWN children's minimum sizes,
+##   and so may the child after it — a stack counts one pane's minimum per
+##   tab, a bare pane (a stack of one) one, a nested row or column the
+##   container's default minimum (`defaultMinItemWidth` in a row,
+##   `defaultMinItemHeight` in a column) per child. A pane's minimum is its
+##   `minSize`, which the desktop sets to 200 px on every pane
+##   (`DockDimensions.componentMinSize`), else that default. The limits are
+##   not ordered: a side already under its minimum pushes the splitter away
+##   as soon as it moves. On release the two children share
+##   their combined size in the ratio of the pixels either side of where the
+##   splitter was let go; the other children keep theirs.
+##
 ## Pure functions of the tree, so the C and JS backends test them headless.
 
 import ct_docking_layout/[layout_model, golden_layout_hit]
@@ -204,3 +219,107 @@ proc dropOnSide*(root: var LayoutNode; leaf: LayoutNode; side: GlSide) =
     sibling.weight = sibling.weight * 0.5
     added.weight = sibling.weight
     resolvePercents(root)
+
+type
+  SplitterSpan* = object
+    ## What a splitter drag reads when it starts: the splitter's container
+    ## and place in it, and the pixel sizes GoldenLayout reads from the
+    ## inline styles of the children either side (and of all of them).
+    container*: int
+      ## `DockElem.container`.
+    index*: int
+      ## The splitter divides child `index` from child `index + 1`.
+    beforePx*, afterPx*: int
+    childrenPx*: int
+      ## The container's extent less its splitters: what its children share.
+    horizontal*: bool
+      ## A row's splitter (moves along x); a column's moves along y.
+
+proc splitterSpan*(frame, splitter: DockElem): SplitterSpan =
+  ## The span of `splitter`, an element of `frame`. `container` is -1 when
+  ## the splitter is not in the frame.
+  result.container = -1
+  proc search(e: DockElem; r: var SplitterSpan): bool =
+    if e.kind in {deRow, deColumn}:
+      let at = e.children.find(splitter)
+      if at > 0 and at + 1 < e.children.len:
+        r.container = e.container
+        r.index = splitter.splitIndex
+        r.horizontal = e.kind == deRow
+        let before = e.children[at - 1]
+        let after = e.children[at + 1]
+        r.beforePx = if r.horizontal: before.width else: before.height
+        r.afterPx = if r.horizontal: after.width else: after.height
+        r.childrenPx = 0
+        for c in e.children:
+          if c.kind != deSplitter:
+            r.childrenPx += (if r.horizontal: c.width else: c.height)
+        return true
+    for c in e.children:
+      if search(c, r): return true
+    false
+  discard search(frame, result)
+
+proc minItemAlong(container: LayoutNode; dims: DockDimensions): int =
+  ## `calculateContentItemMinSize` of an item without its own `minSize`.
+  if container.kind == lnColumn: dims.minItemHeight else: dims.minItemWidth
+
+proc childrenMinSize(child: LayoutNode; minItem: int;
+                     dims: DockDimensions): int =
+  ## `calculateContentItemsTotalMinSize(item.contentItems)`: one minimum per
+  ## child of the item. A stack's children are panes (a bare pane is
+  ## GoldenLayout's stack of one), each with its `minSize` when it has one; a
+  ## row's or a column's are containers, with the default.
+  let pane = if dims.componentMinSize > 0: dims.componentMinSize else: minItem
+  case child.kind
+  of lnPane: pane
+  of lnStack: child.children.len * pane
+  else: child.children.len * minItem
+
+proc splitterLimits*(container: LayoutNode; span: SplitterSpan;
+                     dims: DockDimensions): tuple[lo, hi: float] =
+  ## `onSplitterDragStart`: how far the splitter may move, in pixels from
+  ## where it is (`lo` <= 0 <= `hi` unless a child is already under its
+  ## minimum).
+  let minItem = minItemAlong(container, dims)
+  let before = container.children[span.index]
+  let after = container.children[span.index + 1]
+  (lo: -float(span.beforePx - childrenMinSize(before, minItem, dims)),
+   hi: float(span.afterPx - childrenMinSize(after, minItem, dims)))
+
+proc clampSplitter*(offset: float; limits: tuple[lo, hi: float]): float =
+  ## `onSplitterDrag`: the pointer's offset along the container's axis, held
+  ## within the limits (the lower one first, as GoldenLayout applies them).
+  min(max(offset, limits.lo), limits.hi)
+
+const ZeroPercent* = 1e-300
+  ## GoldenLayout's 0% as a core weight (where 0 means unsized): no extent is
+  ## large enough for its share to reach a pixel, and adding it to 100 leaves
+  ## 100.
+
+proc releaseSplitter*(container: LayoutNode; span: SplitterSpan;
+                      position: float; dims: DockDimensions) =
+  ## `onSplitterDragStop` with the splitter let go `position` pixels from
+  ## where it was (already clamped): the children either side share their
+  ## combined size in the ratio of the pixels either side of it. The sizes
+  ## are the ones GoldenLayout holds — percentages, after its last
+  ## `respectMinItemSize` — and every child keeps that form.
+  var weights: seq[float] = @[]
+  for c in container.children: weights.add c.weight
+  let held = respectMinItemPercents(span.childrenPx,
+                                    goldenLayoutPercents(weights),
+                                    minItemAlong(container, dims))
+  for i, c in container.children: c.weight = held[i]
+  let before = container.children[span.index]
+  let after = container.children[span.index + 1]
+  let inRange = (position + float(span.beforePx)) /
+                float(span.beforePx + span.afterPx)
+  let total = before.weight + after.weight
+  before.weight = inRange * total
+  after.weight = (1.0 - inRange) * total
+  # A side let go at a limit of 0 px (a column's default minimum) is 0% on
+  # GoldenLayout, but a weight of 0 is the core's "unsized", which shares
+  # what the sized siblings leave: hold it as the least share instead, which
+  # every step of GoldenLayout's arithmetic floors to the same 0 px.
+  if before.weight <= 0.0: before.weight = ZeroPercent
+  if after.weight <= 0.0: after.weight = ZeroPercent

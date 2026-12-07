@@ -54,7 +54,17 @@ it there by GoldenLayout's rules — into a strip at an index (which reorders a
 strip too), beside a stack, into a new row or column, or on a side of the
 whole layout.
 
-Not yet, and each comes measured against GoldenLayout: dragging splitters,
+A splitter can be dragged as on GoldenLayout: after the pointer moves 10 px
+(or after 1800 ms held) only the splitter follows it, held within
+GoldenLayout's limits — each side keeps its own children's minimum sizes:
+200 px per tab, the minimum the desktop gives every pane (in a row and in a
+column alike), and GoldenLayout's default for each container nested in it
+(10 px across a row, nothing down a column) — and the release gives
+the two panes either side their new sizes, in the ratio of the pixels either
+side of where it was let go. Double-clicking a splitter does nothing on
+either renderer.
+
+Not yet, and each comes measured against GoldenLayout:
 pinning and the auto-hide docks (including a tab dragged to the window's edge,
 which GoldenLayout's path pins), popouts, zoom and the layout gestures, saving
 the arrangement.
@@ -66,7 +76,7 @@ the arrangement.
 | The setting | `src/common/config.nim` (`layoutRenderer`), `src/frontend/ui/layout_renderer_flag.nim`; the environment variable is applied by `src/frontend/index/config.nim` (`loadConfig`) |
 | The frame as a value: GoldenLayout's elements, classes and pixel boxes for a layout tree | `src/frontend/view_vocabulary/dock_dom_frame.nim` |
 | The DOM writer, the tabs and the panes' GoldenLayout-shaped items | `src/frontend/ui/native_dock.nim`; the one fork is in `ui/layout.initLayout`, the placement of panes opened later in `utils.openLayoutTab` |
-| GoldenLayout's activate and close rules on the core's tree | `src/frontend/view_vocabulary/dock_tree_ops.nim` |
+| GoldenLayout's activate, close, drop and splitter rules on the core's tree | `src/frontend/view_vocabulary/dock_tree_ops.nim` |
 | Headless tests (C and JS) | `src/frontend/viewmodel/tests/unit/test_dock_dom_frame.nim`, `test_dock_tree_ops.nim`, `test_layout_renderer_flag.nim` (JS) |
 | The two renderers side by side, in Electron and in Chromium through `ct host` | `src/tests/gui/tests/layout/native-renderer-skeleton.spec.ts`, `native-renderer-tabs.spec.ts` (shared helpers in `src/tests/gui/lib/layout-renderer-parity.ts`) |
 

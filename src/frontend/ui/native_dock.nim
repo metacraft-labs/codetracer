@@ -25,9 +25,15 @@
 ## API on a pane: its parent stack, `setActiveContentItem`, `remove`,
 ## `setTitle`, `toConfig`.
 ##
-## Not yet, each a later slice measured against GoldenLayout: dragging tabs
-## (to reorder them as well), dragging splitters, docking to an edge, popouts,
-## zoom. GoldenLayout is the default and is untouched.
+## Tabs drag as GoldenLayout's do (`startDrag`): onto a strip, beside a
+## stack, onto a side of the layout, within GoldenLayout's own drop zones.
+## Splitters drag as GoldenLayout's do (`wireSplitter`): only the splitter
+## moves while the pointer is held, within GoldenLayout's limits, and the two
+## children either side take their new sizes on release
+## (`dock_tree_ops.releaseSplitter`).
+##
+## Not yet, each a later slice measured against GoldenLayout: docking to an
+## edge, popouts, zoom. GoldenLayout is the default and is untouched.
 ##
 ## ## The writer
 ##
@@ -323,6 +329,7 @@ proc writeAttributes(dock: NativeDock; el: kdom.Element; e, was: DockElem) =
 proc focusPane*(dock: NativeDock; pane: DockPane)
 proc closePane*(dock: NativeDock; pane: DockPane)
 proc startDrag(dock: NativeDock; pane: DockPane; x, y: float)
+proc wireSplitter(dock: NativeDock; splitter: kdom.Element)
 proc itemOf*(dock: NativeDock; pane: DockPane): JsObject
 
 proc setTabTitle(tab: kdom.Element; title: cstring) =
@@ -402,6 +409,8 @@ proc build(dock: NativeDock; e: DockElem; fresh: var seq[DockPane]): kdom.Elemen
     pane.component = result
   for c in e.children:
     result.appendChild(dock.build(c, fresh))
+  if e.kind == deSplitter:
+    dock.wireSplitter(result)
   if e.kind == deTab and not pane.isNil:
     pane.tab = result
     if not dock.decorateTab.isNil:
@@ -1029,6 +1038,101 @@ proc startDrag(dock: NativeDock; pane: DockPane; x, y: float) =
     document.addEventListener('pointermove', m);
     document.addEventListener('pointerup', u, { passive: true });
   })(""", onMove, ", ", onUp, ");"].}
+
+type
+  SplitterSession = ref object
+    ## One splitter drag: what `onSplitterDragStart` fixed.
+    container: LayoutNode
+    span: SplitterSpan
+    limits: tuple[lo, hi: float]
+    position: float
+
+proc splitterStart(dock: NativeDock; splitter: kdom.Element): SplitterSession =
+  ## `RowOrColumn.onSplitterDragStart`: the splitter's container and the
+  ## limits of its movement, from the sizes on screen.
+  if dock.lastFrame.isNil: return nil
+  let at = dock.elements.find(splitter)
+  if at < 0: return nil
+  var frame: seq[DockElem] = @[]
+  preorder(dock.lastFrame, frame)
+  let span = splitterSpan(dock.lastFrame, frame[at])
+  if span.container < 0: return nil
+  var containers: seq[LayoutNode] = @[]
+  containersOf(dock.tree, containers)
+  if span.container >= containers.len: return nil
+  let c = containers[span.container]
+  SplitterSession(container: c, span: span,
+                  limits: splitterLimits(c, span, dock.dims))
+
+proc wireSplitter(dock: NativeDock; splitter: kdom.Element) =
+  ## GoldenLayout's `Splitter`: a `DragListener` on the splitter and its
+  ## drag handle (a press on either becomes a drag once the pointer moves
+  ## more than 10 px either way, or after 1800 ms held; while it drags,
+  ## `lm_dragging` is on the body and the splitter and an iframe takes no
+  ## pointer events). While dragged the splitter alone moves (its `left` in a
+  ## row, `top` in a column), held within its limits; on release it goes
+  ## back to 0 and, on the next animation frame, the two children either
+  ## side take their new sizes (`onSplitterDrag`, `onSplitterDragStop`).
+  let d = dock
+  var session: SplitterSession
+  let onStart = proc () =
+    session = d.splitterStart(splitter)
+  let onDrag = proc (dx, dy: float) =
+    if session.isNil: return
+    let offset = clampSplitter(
+      if session.span.horizontal: dx else: dy, session.limits)
+    session.position = offset
+    let v = cstring($offset & "px")
+    if session.span.horizontal: splitter.setStyle(cstring"left", v)
+    else: splitter.setStyle(cstring"top", v)
+  let onStop = proc () =
+    let s = session
+    session = nil
+    if s.isNil: return
+    releaseSplitter(s.container, s.span, s.position, d.dims)
+    splitter.setStyle(cstring"top", cstring"0px")
+    splitter.setStyle(cstring"left", cstring"0px")
+    let redraw = proc () = d.render()
+    {.emit: ["requestAnimationFrame(function () { ", redraw, "(); });"].}
+  {.emit: ["""
+  (function (el, start, drag, stop) {
+    var handle = el.querySelector(':scope > .lm_drag_handle');
+    el.addEventListener('pointerdown', function (ev) {  // ir1-gate: gesture (a splitter drag: `wireSplitter`'s session owns the rest)
+      if ((ev.target !== el && ev.target !== handle) || !ev.isPrimary) return;
+      var ox = ev.pageX, oy = ev.pageY, dragging = false;
+      function begin() {
+        clearTimeout(timer);
+        dragging = true;
+        document.body.classList.add('lm_dragging');
+        el.classList.add('lm_dragging');
+        var f = document.querySelector('iframe');
+        if (f) f.style.setProperty('pointer-events', 'none');
+        start();
+      }
+      function move(e) {
+        var x = e.pageX - ox, y = e.pageY - oy;
+        if (!dragging && (Math.abs(x) > 10 || Math.abs(y) > 10)) begin();
+        if (dragging) drag(x, y);
+        e.preventDefault();
+      }
+      function up() {
+        clearTimeout(timer);
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        if (dragging) {
+          document.body.classList.remove('lm_dragging');
+          el.classList.remove('lm_dragging');
+          var f = document.querySelector('iframe');
+          if (f) f.style.setProperty('pointer-events', '');
+          dragging = false;
+          stop();
+        }
+      }
+      var timer = setTimeout(begin, 1800);
+      document.addEventListener('pointermove', move);
+      document.addEventListener('pointerup', up, { passive: true });
+    }, { passive: true });
+  })(""", splitter, ", ", onStart, ", ", onDrag, ", ", onStop, ");"].}
 
 proc openPane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
                inEditorArea: bool; editorAreaPercent: float): DockPane =

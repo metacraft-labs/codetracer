@@ -359,9 +359,7 @@ test.describe("layout renderer performance", () => {
     }
 
     // R1: 200 pointer steps on the first row splitter, out and back.
-    if (renderer === "native") {
-      scenarios.R1 = { skipped: "the native renderer's splitters do not drag yet" };
-    } else {
+    {
       const s = await box(page, ".lm_goldenlayout .lm_splitter.lm_horizontal");
       const x0 = s.x + s.width / 2; const y0 = s.y + s.height / 2;
       scenarios.R1 = await measure(page, cdp, async () => {

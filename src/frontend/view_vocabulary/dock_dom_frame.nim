@@ -90,6 +90,13 @@ type
       ## components, contents); `-1` otherwise.
     title*: string
       ## A tab's or a title's text.
+    container*: int
+      ## A row's, a column's or a splitter's container: the depth-first
+      ## ordinal of that row or column among the tree's rows and columns
+      ## (`containersOf`); `-1` otherwise.
+    splitIndex*: int
+      ## A splitter's place in its container: it divides child `splitIndex`
+      ## from child `splitIndex + 1`; `-1` otherwise.
     children*: seq[DockElem]
 
   DockDimensions* = object
@@ -104,21 +111,34 @@ type
       ## the others can give the room (`RowOrColumn.respectMinItemSize`).
     minItemHeight*: int
       ## `dimensions.defaultMinItemHeight`, likewise for a column child.
+    componentMinSize*: int
+      ## The `minSize` every pane (GoldenLayout's component item) carries, in
+      ## pixels; 0 for none, when a pane's minimum is its container's default
+      ## like any other item's. It only bounds a splitter drag
+      ## (`dock_tree_ops.splitterLimits`).
 
 const DesktopDockDimensions* = DockDimensions(
   borderWidth: 4, borderGrabWidth: 8, headerHeight: 32,
-  minItemWidth: 10, minItemHeight: 0)
+  minItemWidth: 10, minItemHeight: 0, componentMinSize: 200)
   ## The dimensions the desktop's GoldenLayout runs with:
   ## `src/config/default_layout.json`'s `borderWidth`, the grab width and
   ## header height `layout.initLayout` sets before loading a layout (8, and
   ## twice the font size: 32 at 16 px), and GoldenLayout's defaults for the
   ## minimum sizes (`ResolvedLayoutConfig.Dimensions.defaults`). The native
   ## renderer reads the ones the window's layout config actually carries.
+  ##
+  ## `componentMinSize` is CodeTracer's, not GoldenLayout's: on every
+  ## `stateChanged` the desktop sets each component item's `minSize` to
+  ## 200 px (`layout.enforceMinStackWidth`). Its 50 px for a column is never
+  ## taken — it tests `isColumn` on the GoldenLayout instance, which has no
+  ## such field — so a pane's minimum is 200 px across a row and down a
+  ## column alike.
 
 proc elem(kind: DockElemKind; tag: string; classes: openArray[string];
           width = -1; height = -1; leaf = -1; x = -1; y = -1): DockElem =
   DockElem(kind: kind, tag: tag, classes: @classes, x: x, y: y,
-           width: width, height: height, leaf: leaf)
+           width: width, height: height, leaf: leaf, container: -1,
+           splitIndex: -1)
 
 proc goldenLayoutPercents*(weights: openArray[float]): seq[float] =
   ## `RowOrColumn.calculateRelativeSizes`: the children's sizes as
@@ -150,51 +170,72 @@ proc goldenLayoutPercents*(weights: openArray[float]): seq[float] =
   for i in 0 ..< result.len:
     result[i] = (result[i] / total) * 100.0
 
+proc absoluteSizes(total: int; percents: openArray[float]): (seq[int], int) =
+  ## `RowOrColumn.calculateAbsoluteSizes`: each share of `total` floored, and
+  ## the pixels the flooring lost.
+  var assigned = 0
+  var items: seq[int] = @[]
+  for s in percents:
+    let px = int(floor(float(total) * (s / 100.0)))
+    assigned += px
+    items.add px
+  (items, total - assigned)
+
+proc respectMinItemPercents*(total: int; percents: openArray[float];
+                             minItem: int): seq[float] =
+  ## `RowOrColumn.respectMinItemSize`, which GoldenLayout runs after every
+  ## `calculateRelativeSizes` and whose result it keeps as the children's
+  ## sizes: every child under `minItem` pixels of `total` is lifted to it,
+  ## the room taken evenly from the children over it and the rest from the
+  ## last one. Unchanged when nothing is under, or when there is not enough
+  ## over to make up for it.
+  result = @percents
+  if minItem <= 0 or percents.len <= 1:
+    return
+  let (items, _) = absoluteSizes(total, percents)
+  var underMin, overMin = 0
+  var entries = newSeq[int](items.len)
+  var over: seq[int] = @[]
+  for i, px in items:
+    if px < minItem:
+      underMin += minItem - px
+      entries[i] = minItem
+    else:
+      overMin += px - minItem
+      entries[i] = px
+      over.add i
+  if underMin == 0 or underMin > overMin:
+    return
+  let reduce = float(underMin) / float(overMin)
+  var remaining = underMin
+  for i in over:
+    let cut = int(round(float(entries[i] - minItem) * reduce))
+    remaining -= cut
+    entries[i] -= cut
+  if remaining != 0:
+    entries[^1] -= remaining
+  for i in 0 ..< result.len:
+    result[i] = (float(entries[i]) / float(total)) * 100.0
+
 proc goldenLayoutExtents*(total: int; percents: openArray[float];
                           minItem = 0): seq[int] =
   ## `RowOrColumn.calculateAbsoluteSizes` + `setAbsoluteSizes` (after
   ## `respectMinItemSize`): each child's share of `total` pixels, floored,
   ## and the pixels the flooring lost given one each to the first children.
-  var sizes = @percents
-  proc absolute(sizes: seq[float]): (seq[int], int) =
-    var assigned = 0
-    var items: seq[int] = @[]
-    for s in sizes:
-      let px = int(floor(float(total) * (s / 100.0)))
-      assigned += px
-      items.add px
-    (items, total - assigned)
-  if minItem > 0 and sizes.len > 1:
-    # `respectMinItemSize`: lift every child under the minimum to it, taking
-    # the room evenly from the children over it, the rest from the last one.
-    let (items, _) = absolute(sizes)
-    var underMin, overMin = 0
-    var entries = newSeq[int](items.len)
-    var over: seq[int] = @[]
-    for i, px in items:
-      if px < minItem:
-        underMin += minItem - px
-        entries[i] = minItem
-      else:
-        overMin += px - minItem
-        entries[i] = px
-        over.add i
-    if underMin > 0 and underMin <= overMin:
-      let reduce = float(underMin) / float(overMin)
-      var remaining = underMin
-      for i in over:
-        let cut = int(round(float(entries[i] - minItem) * reduce))
-        remaining -= cut
-        entries[i] -= cut
-      if remaining != 0:
-        entries[^1] -= remaining
-      for i in 0 ..< sizes.len:
-        sizes[i] = (float(entries[i]) / float(total)) * 100.0
-  let (items, additional) = absolute(sizes)
+  let (items, additional) =
+    absoluteSizes(total, respectMinItemPercents(total, percents, minItem))
   result = items
   for i in 0 ..< result.len:
     if additional - i > 0:
       inc result[i]
+
+proc containersOf*(tree: LayoutNode; into: var seq[LayoutNode]) =
+  ## The tree's rows and columns in depth-first order: what
+  ## `DockElem.container` numbers.
+  if tree.isNil: return
+  if tree.kind in {lnRow, lnColumn}:
+    into.add tree
+    for c in tree.children: containersOf(c, into)
 
 proc paneTitle(n: LayoutNode): string =
   if n.title.len > 0: n.title
@@ -246,7 +287,8 @@ proc stackElem(panes: seq[LayoutNode]; active, x, y, width, height: int;
   header.children = @[tabs, controls, dropdown]
   result.children = @[header, items]
 
-proc splitterElem(horizontal: bool; x, y: int; dims: DockDimensions): DockElem =
+proc splitterElem(horizontal: bool; x, y: int; dims: DockDimensions;
+                  container, index: int): DockElem =
   ## `Splitter`: `lm_horizontal` in a row (it is sized by its width),
   ## `lm_vertical` in a column; GoldenLayout names a splitter by the axis it
   ## divides, not by the line it draws. The drag handle is `borderGrabWidth`
@@ -268,10 +310,12 @@ proc splitterElem(horizontal: bool; x, y: int; dims: DockDimensions): DockElem =
     result = elem(deSplitter, "div", ["lm_splitter", "lm_vertical"],
                   -1, dims.borderWidth, x = x, y = y)
     handle.style = @[("top", offsetPx), ("height", $grab & "px")]
+  result.container = container
+  result.splitIndex = index
   result.children = @[handle]
 
 proc project(n: LayoutNode; x, y, width, height: int; dims: DockDimensions;
-             focusedLeaf: int; nextLeaf: var int): DockElem =
+             focusedLeaf: int; nextLeaf, nextContainer: var int): DockElem =
   case n.kind
   of lnPane:
     result = stackElem(@[n], 0, x, y, width, height, dims, focusedLeaf,
@@ -288,6 +332,8 @@ proc project(n: LayoutNode; x, y, width, height: int; dims: DockDimensions;
       else:
         elem(deColumn, "div", ["lm_item", "lm_column"], width, height,
              x = x, y = y)
+    result.container = nextContainer
+    inc nextContainer
     let count = n.children.len
     if count == 0:
       return
@@ -301,13 +347,15 @@ proc project(n: LayoutNode; x, y, width, height: int; dims: DockDimensions;
     for i, c in n.children:
       if i > 0:
         result.children.add(
-          if horizontal: splitterElem(true, at, y, dims)
-          else: splitterElem(false, x, at, dims))
+          if horizontal: splitterElem(true, at, y, dims, result.container, i - 1)
+          else: splitterElem(false, x, at, dims, result.container, i - 1))
         at += dims.borderWidth
       let e = max(0, extents[i])
       let child =
-        if horizontal: project(c, at, y, e, height, dims, focusedLeaf, nextLeaf)
-        else: project(c, x, at, width, e, dims, focusedLeaf, nextLeaf)
+        if horizontal:
+          project(c, at, y, e, height, dims, focusedLeaf, nextLeaf, nextContainer)
+        else:
+          project(c, x, at, width, e, dims, focusedLeaf, nextLeaf, nextContainer)
       result.children.add child
       at += e
 
@@ -321,5 +369,6 @@ proc dockFrame*(tree: LayoutNode; width, height: int;
   if tree.isNil:
     return
   var nextLeaf = 0
+  var nextContainer = 0
   result.children = @[project(tree, 0, 0, width, height, dims, focusedLeaf,
-                              nextLeaf)]
+                              nextLeaf, nextContainer)]
