@@ -234,7 +234,33 @@ check_prereqs() {
 # So the arm is selected by putting the right bytes at the baked path, and the
 # original is restored on exit whatever happens.
 SHIM_DIR="${ISONIM_GPUI}/rust/target/plat37"
-LIVE_SHIM="${ISONIM_GPUI}/rust/target/debug/libgpui_nim_shim.so"
+
+# THE SHIM'S SPELLING FOLLOWS THE PLATFORM, as isonim-gpui's producer side
+# (`just plat37-shims`) spells it: a `.so` read with `ldd` / `nm -D` on Linux,
+# a `.dylib` read with `otool -L` / `nm -gU` (symbols without Mach-O's leading
+# underscore) on macOS. The compositor matrix below is Linux's; macOS's window
+# lane is `ci/test/plat37-macos-window-capture.sh`.
+SHIM_EXT=so
+[ "$(uname -s)" = "Darwin" ] && SHIM_EXT=dylib
+LIVE_SHIM="${ISONIM_GPUI}/rust/target/debug/libgpui_nim_shim.${SHIM_EXT}"
+
+# shim_link_closure <lib> — the library's direct link closure, one per line.
+shim_link_closure() {
+	if [ "${SHIM_EXT}" = "dylib" ]; then
+		otool -L "$1"
+	else
+		ldd "$1"
+	fi
+}
+
+# shim_exported_symbols <lib> — the defined dynamic symbols' names.
+shim_exported_symbols() {
+	if [ "${SHIM_EXT}" = "dylib" ]; then
+		nm -gU "$1" 2>/dev/null | awk '{print $NF}' | sed 's/^_//'
+	else
+		nm -D --defined-only "$1" 2>/dev/null | awk '{print $NF}'
+	fi
+}
 
 # Stages and restores the shim: `ci/lib/gpui-shim-stage.sh` says how, and why.
 # shellcheck source=ci/lib/gpui-shim-stage.sh disable=SC1091
@@ -243,7 +269,7 @@ gpui_shim_install_traps
 
 use_shim() {
 	local config="$1"
-	local src="${SHIM_DIR}/libgpui_nim_shim.${config}.so"
+	local src="${SHIM_DIR}/libgpui_nim_shim.${config}.${SHIM_EXT}"
 	[ -f "${src}" ] || fail "the ${config} shim is not at ${src}.
       Build all three in the sibling's own dev shell, which is where the
       linker flags for the windowed one are declared:
@@ -258,12 +284,12 @@ use_shim() {
 	gpui_shim_stage "${LIVE_SHIM}" "${src}" ||
 		fail "the ${config} shim could not be staged at ${LIVE_SHIM}"
 	echo "shim in place: ${config} ($(wc -c <"${LIVE_SHIM}") bytes, \
-$(ldd "${LIVE_SHIM}" | wc -l) ldd entries)"
+$(shim_link_closure "${LIVE_SHIM}" | wc -l) ldd entries)"
 }
 
 record_shim() {
 	local config="$1"
-	local src="${SHIM_DIR}/libgpui_nim_shim.${config}.so"
+	local src="${SHIM_DIR}/libgpui_nim_shim.${config}.${SHIM_EXT}"
 	local dest="${OUT}/shim/${config}"
 	mkdir -p "${dest}"
 	[ -f "${src}" ] || fail "the ${config} shim is not at ${src}"
@@ -271,7 +297,7 @@ record_shim() {
 	# as an `ldd` closure of libgcc + libc; `just build-gpui` only WARNS when
 	# the cdylib is missing, so a build that silently linked the stub is the
 	# state this reading exists against.
-	cp -f "${src}" "${dest}/libgpui_nim_shim.so"
+	cp -f "${src}" "${dest}/libgpui_nim_shim.${SHIM_EXT}"
 	# **`LD_LIBRARY_PATH` IS CLEARED FOR THIS READING, AND THAT IS THE WHOLE
 	# DIFFERENCE BETWEEN TWO TRUE NUMBERS.** `ldd` cannot recurse through a
 	# library it did not find, so the windowed shim reports EIGHT entries on
@@ -282,9 +308,14 @@ record_shim() {
 	# whether this function happened to run before or after the export would
 	# be a figure nobody could reproduce. The DIRECT dependencies are what
 	# the feature adds, so the bare reading is the one recorded.
-	env -u LD_LIBRARY_PATH ldd "${src}" >"${dest}/ldd.txt" 2>&1
-	nm -D --defined-only "${src}" 2>/dev/null |
-		awk '{print $NF}' | grep '^gpui_' | sort -u >"${dest}/symbols.txt"
+	# `ldd.txt` keeps its name on macOS, where it holds `otool -L`'s answer.
+	if [ "${SHIM_EXT}" = "dylib" ]; then
+		otool -L "${src}" >"${dest}/ldd.txt" 2>&1
+	else
+		env -u LD_LIBRARY_PATH ldd "${src}" >"${dest}/ldd.txt" 2>&1
+	fi
+	shim_exported_symbols "${src}" |
+		grep '^gpui_' | sort -u >"${dest}/symbols.txt"
 	echo "  ${config}: $(wc -c <"${src}") bytes, \
 $(wc -l <"${dest}/ldd.txt") ldd entries, $(wc -l <"${dest}/symbols.txt") gpui_ symbols"
 }
@@ -872,10 +903,15 @@ def shim(config):
     d = os.path.join(out, "shim", config)
     ldd = open(os.path.join(d, "ldd.txt")).read().splitlines()
     syms = open(os.path.join(d, "symbols.txt")).read().split()
+    # `record_shim` copies it under the platform's own suffix.
+    lib = next((os.path.join(d, n) for n in ("libgpui_nim_shim.so",
+                                            "libgpui_nim_shim.dylib")
+                if os.path.exists(os.path.join(d, n))),
+               os.path.join(d, "libgpui_nim_shim.so"))
     return {
         "config": config,
-        "path": os.path.join(d, "libgpui_nim_shim.so"),
-        "bytes": os.path.getsize(os.path.join(d, "libgpui_nim_shim.so")),
+        "path": lib,
+        "bytes": os.path.getsize(lib),
         # THE ARTEFACT'S OWN ANSWER about which features it was built with.
         # `sonames` rather than the raw `ldd` text so the comparison is over a
         # set and not over a store path that moves with every nixpkgs bump.

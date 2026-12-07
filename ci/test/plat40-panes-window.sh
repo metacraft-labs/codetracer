@@ -21,6 +21,10 @@
 #   blank      the compositor before any window exists: the reader must find
 #              no pane at all.
 #
+# On macOS the window opens on the session's window server instead and each
+# grab is the window's own surface at its point extent; the blank control is
+# the capture path's refusal of an absent owner (`ci/lib/gpui-window-capture.sh`).
+#
 # `src/tests/visual/screen_oracle/plat40_record.nim` reads the frames into
 # PLAT-39's domain types and writes `src/tests/visual/plat40-readings.json`;
 # `test_plat40_producers.nim` asserts over that record.
@@ -55,7 +59,7 @@ fail() {
 inside() {
 	rm -rf "${OUT}"
 	mkdir -p "${OUT}"
-	capture_blank
+	capture_blank || return 1
 	capture_window panes "--layout=${LAYOUT}"
 	capture_window default
 }
@@ -67,14 +71,26 @@ fi
 
 [ -x "${BIN}" ] || fail "${BIN} is not built"
 [ -d "${CALC}" ] || fail "the calc recording is not at ${CALC} — run 'just test-tui' once"
-for tool in sway wayland-info grim python3; do
-	command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
-done
+DARWIN=0
+[ "$(uname -s)" = "Darwin" ] && DARWIN=1
+if [ "${DARWIN}" = "0" ]; then
+	for tool in sway wayland-info grim python3; do
+		command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
+	done
+fi
 [ "${CODETRACER_WINDOW_BIN_PINS_SHIM:-0}" = "1" ] ||
 	fail "this lane needs a binary built with -d:gpuiShimPath=<windowed shim>
       (CODETRACER_WINDOW_BIN_PINS_SHIM=1); it does not swap the shared shim."
-bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+if [ "${DARWIN}" = "1" ]; then
+	# No compositor: the window opens on the window server of the session
+	# this runs in, which must be a live, unlocked GUI session.
+	gpui_capture_darwin_prereqs "${root}" || fail "the macOS capture prerequisites (above)"
 	bash "${root}/ci/test/plat40-panes-window.sh" --inside
-rc=$?
+	rc=$?
+else
+	bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+		bash "${root}/ci/test/plat40-panes-window.sh" --inside
+	rc=$?
+fi
 echo "plat40-panes-window: rc=${rc}"
 exit "${rc}"
