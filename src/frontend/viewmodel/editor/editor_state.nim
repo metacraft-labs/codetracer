@@ -437,6 +437,15 @@ func `==`*(a, b: LanguageComments): bool =
 func `==`*(a, b: PendingChords): bool =
   a.chords == b.chords and a.startedMs == b.startedMs
 
+func sameDocument*(a, b: EditorState): bool =
+  ## The two documents are the same bytes. A state copied from another
+  ## shares its handle (`DocumentText`), and an operation that does not edit
+  ## returns the handle it was given, so identity answers almost every
+  ## comparison `settle` makes without reading the bytes; a byte comparison
+  ## per key cost a motion ~4 ms at 1,000,000 lines. Two handles over equal
+  ## bytes are still equal.
+  a.docText == b.docText or a.doc == b.doc
+
 func `==`*(a, b: EditorState): bool =
   ## **FIELD BY FIELD, AND EVERY FIELD.** The display-dependence sweep (§2.3)
   ## compares two results of one operation at two wrap columns and asserts
@@ -447,7 +456,7 @@ func `==`*(a, b: EditorState): bool =
   ## added `pending`; the number is in prose and the FIELD LIST below is
   ## what is executed, so a field added and not compared is a field this
   ## comparison silently ignores — which is exactly what `M15` performs.)
-  a.doc == b.doc and a.selection == b.selection and a.mode == b.mode and
+  sameDocument(a, b) and a.selection == b.selection and a.mode == b.mode and
     a.registers == b.registers and a.activeRegister == b.activeRegister and
     a.count == b.count and a.pendingOperator == b.pendingOperator and
     a.pending == b.pending and

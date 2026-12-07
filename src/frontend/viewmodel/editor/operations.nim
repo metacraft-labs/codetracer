@@ -3247,7 +3247,7 @@ proc applyOperationAt*(st: EditorState; index: int; args: OpArgs;
     res.state.recorded = res.state.recorded & @[op.name]
   # …and so is the last change, which `repeat-last-change` repeats. Only a
   # DOCUMENT change counts: Vim's `.` repeats an edit, not a motion.
-  if depth == 0 and res.outcome == ooActed and res.state.doc != st.doc and
+  if depth == 0 and res.outcome == ooActed and not sameDocument(res.state, st) and
      d.name notin ["undo", "redo", "repeat-last-change"]:
     res.state.lastChange = @[op.name]
   res

@@ -439,8 +439,8 @@ ARMS = [
 
     Arm(
         "M15", STATE,
-        "  a.doc == b.doc and a.selection == b.selection and a.mode == b.mode and\n",
-        "  a.doc == b.doc and a.selection == b.selection and\n",
+        "  sameDocument(a, b) and a.selection == b.selection and a.mode == b.mode and\n",
+        "  sameDocument(a, b) and a.selection == b.selection and\n",
         OP_ENTER_VISUAL,
         "THE STATE COMPARISON STOPS READING THE MODE. `settle` decides `acted` "
         "from `noOp` by comparing the whole state, so a comparison that reads "
