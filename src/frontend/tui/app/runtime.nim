@@ -2362,6 +2362,12 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
     if text.startsWith(":"):
       text = text[1 .. ^1].strip()
     let words = text.splitWhitespace()
+    if words.len > 0 and words[0] == "arrange":
+      # `:arrange` opens the arrange mode, which is this front end's.
+      rt.arrangeEvent(aeEnter)
+      rt.note("arrange mode")
+      outcome.detail = "arrange mode"
+      return
     if words.len > 0 and parseLayoutVerb(words[0])[0]:
       # The pane a layout verb acts on is THE ONE `Tab` AND `Ctrl+w` MOVED TO.
       # Synchronised here rather than kept in step by convention, so `:dock

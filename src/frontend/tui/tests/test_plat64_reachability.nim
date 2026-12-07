@@ -45,8 +45,6 @@ const
     "layout.save", "layout.switch-debug-wide", "layout.switch-edit-normal",
     # The tiling gestures with no default chord in any base (Layout-Gestures
     # §5.3–§5.4): reached through the palette and users' rows.
-    "layout.move-to-edge-left", "layout.move-to-edge-right",
-    "layout.move-to-edge-up", "layout.move-to-edge-down", "layout.swap-next",
     "layout.equalize-all", "layout.reverse",
     "palette.fixed-search", "preferences.options", "search.replace-in-files",
     # the desktop palette's developer setting and keymap choices

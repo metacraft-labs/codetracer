@@ -158,6 +158,16 @@ const
     BaseRow(chords: "Ctrl+X 1", operation: "layout.maximize-pane", table: G),
     # Layout-Gestures §5.4 (D1): unbound in Emacs 30.1's `window-prefix-map`.
     BaseRow(chords: "Ctrl+X W A", operation: "layout.arrange-mode", table: G),
+    # Layout-Gestures §5.4: GNU Emacs 30.1's window bindings (`lisp/window.el`).
+    BaseRow(chords: "Ctrl+X 2", operation: "layout.split-out-down", table: G),
+    BaseRow(chords: "Ctrl+X 3", operation: "layout.split-out-right", table: G),
+    BaseRow(chords: "Ctrl+X +", operation: "layout.equalize", table: G),
+    BaseRow(chords: "Ctrl+X ^", operation: "layout.grow-down", table: G),
+    BaseRow(chords: "Ctrl+X }", operation: "layout.grow-right", table: G),
+    BaseRow(chords: "Ctrl+X {", operation: "layout.shrink-right", table: G),
+    BaseRow(chords: "Ctrl+X W ^ F", operation: "layout.move-pane-to-new-window", table: G),
+    BaseRow(chords: "Ctrl+X W 2", operation: "layout.move-to-edge-down", table: G),
+    BaseRow(chords: "Ctrl+X W 3", operation: "layout.move-to-edge-right", table: G),
     BaseRow(chords: "Ctrl+X B", operation: "session-tabs.next-recent", table: G),
     BaseRow(chords: "Ctrl+X Right", operation: "session-tabs.next", table: G),
     BaseRow(chords: "Ctrl+X Left", operation: "session-tabs.previous", table: G),

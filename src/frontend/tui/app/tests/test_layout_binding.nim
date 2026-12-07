@@ -71,7 +71,9 @@ import ./plat45_old_profiles
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it. `+ 3`: PLAT-49 part B's positive controls
 # (a lone pane's header joined; a tab's insert and append halves were seen).
-const ExpectedAssertions = 2685 + 17 + 2 + 3 + 97 + 5 - 21 + 4 + 8
+const ExpectedAssertions = 2685 + 17 + 2 + 3 + 97 + 5 - 21 + 4 + 8 + 28 + 19
+  ## +28 + 19 on 2026-12-07: the seven gesture verbs (Layout-Gestures §7.2) —
+  ## four checks each in the name/enum sweep — and their own block.
   ## + 8: `:close-pane` — its four checks in the every-verb sweep, and the
   ## sweeps over `LayoutVerb` (names, parse, exercised) meeting one more verb.
   ## PLAT-51: -21 — the shared default lost a pane (the Timeline, a tab of
@@ -1523,6 +1525,32 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
       ck b.runLayoutCommand(geom, ":close-pane nowhere").status ==
         lasBadArgument
       verbsRun.incl lvClosePane
+
+    # The gesture verbs (Layout-Gestures §7.2), on the binding: each one is
+    # answered (applied, or a note saying why not, never "unknown"), `:zoom`
+    # toggles the core's zoom, and a bad argument is reported as one.
+    block:
+      let b = bindingOn(compact(), lpCompact, focus = paneTerminalOutput)
+      let geom = b.geometry(bodyFor(80, 24))
+      let z = b.runLayoutCommand(geom, ":zoom")
+      ck z.status == lasApplied and b.layout.zoom.mode == zmRegion
+      ck b.runLayoutCommand(geom, ":zoom").status == lasApplied and
+         b.layout.zoom.mode == zmOff
+      ck b.runLayoutCommand(geom, ":zoom sideways").status == lasBadArgument
+      verbsRun.incl lvZoom
+      for (line, verb) in [(":swap next", lvSwap), (":equalize", lvEqualize),
+                           (":equalize all", lvEqualize),
+                           (":toggle-axis", lvToggleAxis),
+                           (":toggle-tabbed", lvToggleTabbed),
+                           (":rotate", lvRotate), (":rotate back", lvRotate)]:
+        let a = b.runLayoutCommand(geom, line)
+        checkpoint(line & " -> " & a.message)
+        ck a.status in {lasApplied, lasNoOp}
+        ckMessageIsNeverSilent(a, line)
+        verbsRun.incl verb
+      ck b.runLayoutCommand(geom, ":swap sideways").status == lasBadArgument
+      ck b.runLayoutCommand(geom, ":arrange").status == lasNoGesture
+      verbsRun.incl lvArrange
 
     checkpoint("verbs exercised: " & $verbsRun)
     for v in LayoutVerb:

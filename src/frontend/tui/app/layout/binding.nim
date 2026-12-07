@@ -95,6 +95,7 @@ from std/unicode import runeLen
 import ct_docking_layout/layout_interaction
 import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
+import headless_app/layout_gesture_ops   # the gesture verbs (Layout-Gestures §5.2)
 
 # PLAT-45: `ProductMode`, for the mode whose default `resize` and
 # `resetToProfile` return to.
@@ -2197,6 +2198,19 @@ type
     lvUnpin = "unpin"
       ## PLAT-48. The desktop's UNPIN: a docked pane goes back into the
       ## layout (`lcRestoreDocked`) — the revealed one, or the one named.
+    lvSwap = "swap"
+      ## Layout-Gestures §7.2: `:swap left|right|up|down|next`.
+    lvEqualize = "equalize"
+      ## `:equalize` (one level) or `:equalize all`.
+    lvZoom = "zoom"
+      ## `:zoom` (the region) or `:zoom window`; again to leave.
+    lvToggleAxis = "toggle-axis"
+    lvToggleTabbed = "toggle-tabbed"
+    lvRotate = "rotate"
+      ## `:rotate` or `:rotate back`.
+    lvArrange = "arrange"
+      ## Opens the arrange mode — the front end's, so the runtime answers it
+      ## before the binding is asked.
     lvClosePane = "close-pane"
       ## The tab menu's CLOSE, typed: the focused pane — or the one named, a
       ## built-in pane or an extension's — leaves the layout
@@ -2207,7 +2221,8 @@ const
   LayoutVerbNames*: array[LayoutVerb, string] = [
     "move-tab", "move-pane", "merge-pane", "dock", "undock", "reveal",
     "hide", "resize", "focus", "undo-layout", "redo-layout", "reset-layout",
-    "pin", "unpin", "close-pane"]
+    "pin", "unpin", "swap", "equalize", "zoom", "toggle-axis",
+    "toggle-tabbed", "rotate", "arrange", "close-pane"]
     ## Spelled out rather than read from `$verb`, so the published names and
     ## the enum can be compared as two things in the suite instead of one
     ## thing compared with itself.
@@ -2421,6 +2436,26 @@ proc closePane(b: LayoutBinding; arg: string): LayoutAction =
     if b.focusContributed == pane.id:
       b.focusContributed = ""
 
+proc gestureVerb(b: LayoutBinding; operation: string): LayoutAction =
+  ## A gesture verb: what `layout_gesture_ops.gestureFor` answers for the
+  ## focused pane, applied through the undo log (a zoom never enters it).
+  let focused = toPaneId(b.focusRef)
+  let a = gestureFor(operation, b.layout, initGestureContext(focused))
+  case a.kind
+  of gaCommand:
+    b.dispatch(a.command.get)
+  of gaZoom:
+    let z = b.layout.zoom
+    let leave = z.mode == a.zoomMode and z.pane == focused
+    b.dispatch(cmdSetZoom(focused, if leave: zmOff else: a.zoomMode))
+  of gaFocus:
+    b.focusOn(paneRefOf(a.focus.get))
+    action(lasNoOp, "focus " & $a.focus.get)
+  of gaNote:
+    action(lasNoOp, a.note)
+  of gaNotGesture:
+    action(lasUnknownCommand, operation & " is not a layout gesture")
+
 proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
                        line: string): LayoutAction =
   ## One typed layout command. **Nothing here is silent**: an unknown word, a
@@ -2526,6 +2561,29 @@ proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
     # Back beside the pane it was pinned from, while that pane is placed:
     # the docked entry remembers it (`DockedPane.beside`).
     b.dispatch(cmdRestoreDocked(pane))
+  of lvSwap:
+    if arg notin ["left", "right", "up", "down", "next"]:
+      action(lasBadArgument, ":swap needs left|right|up|down|next")
+    else: b.gestureVerb("layout.swap-" & arg)
+  of lvEqualize:
+    case arg
+    of "": b.gestureVerb("layout.equalize")
+    of "all": b.gestureVerb("layout.equalize-all")
+    else: action(lasBadArgument, "'" & arg & "' is not all")
+  of lvZoom:
+    case arg
+    of "": b.gestureVerb("layout.zoom")
+    of "window": b.gestureVerb("layout.zoom-window")
+    else: action(lasBadArgument, "'" & arg & "' is not window")
+  of lvToggleAxis: b.gestureVerb("layout.toggle-axis")
+  of lvToggleTabbed: b.gestureVerb("layout.toggle-tabbed")
+  of lvRotate:
+    case arg
+    of "": b.gestureVerb("layout.rotate")
+    of "back": b.gestureVerb("layout.rotate-back")
+    else: action(lasBadArgument, "'" & arg & "' is not back")
+  of lvArrange:
+    action(lasNoGesture, "the arrange mode is opened by the front end")
   of lvClosePane:
     b.closePane(arg)
 

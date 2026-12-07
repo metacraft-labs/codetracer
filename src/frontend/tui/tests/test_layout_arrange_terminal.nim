@@ -21,7 +21,7 @@ import headless_app/codetracer_panes
 import keymap/operation_catalogue
 import keymap/layer_stack
 
-const ExpectedAssertions = 13
+const ExpectedAssertions = 17
 
 var countedAssertions = 0
 
@@ -52,6 +52,13 @@ proc keys(rt: TuiRuntime; tokens: varargs[string]) =
     discard rt.handleToken(t, 0)
 
 proc key(l: Layout): string = $saveLayout(l)
+
+proc typeLine(rt: TuiRuntime; line: string) =
+  ## `:`, the characters, `Enter`, one token at a time.
+  discard rt.handleToken(":", 0)
+  for ch in line:
+    discard rt.handleToken($ch, 0)
+  discard rt.handleToken(Enter, 0)
 
 proc open(rt: TuiRuntime): bool =
   rt.router.stack.indexOfLayer(ArrangeTable, "window") >= 0
@@ -93,6 +100,20 @@ suite "Layout-Gestures §5.3: the arrange mode in the terminal":
     ck not rt.open
     rt.keys(Esc)
     ck not rt.open
+
+  test "the gesture verbs: :zoom, :zoom again, :swap, :arrange":
+    let rt = newRuntime()
+    let b = rt.app.layoutBinding
+    discard rt.focus.focusPaneKind(paneEditor)
+    rt.typeLine("zoom")
+    ck b.layout.zoom.mode == zmRegion
+    rt.typeLine("zoom")
+    ck b.layout.zoom.mode == zmOff
+    let before = key(b.layout)
+    rt.typeLine("swap right")
+    ck key(b.layout) != before
+    rt.typeLine("arrange")
+    ck rt.open
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: ", countedAssertions

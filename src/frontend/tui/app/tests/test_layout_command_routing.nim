@@ -106,7 +106,10 @@ import ../theme/capabilities
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 597
+const ExpectedAssertions = 695
+# 597 → 695: the seven gesture verbs of Layout-Gestures §7.2 (`:swap`,
+# `:equalize`, `:zoom`, `:toggle-axis`, `:toggle-tabbed`, `:rotate`,
+# `:arrange`) — fourteen checks each, as for `:close-pane` below.
 # 583 → 597: one more layout verb (`:close-pane`) — four checks in each of
 # the three geometries of the off-by-default sweep, and two in the
 # every-verb-reaches-the-binding sweep.

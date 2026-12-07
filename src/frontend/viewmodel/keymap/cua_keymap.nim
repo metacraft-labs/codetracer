@@ -371,6 +371,17 @@ const
     BaseRow(chords: "Ctrl+K Ctrl+Down", operation: "layout.focus-down", table: G),
     # Layout-Gestures §5.4 (D1): not in VS Code's default table.
     BaseRow(chords: "Ctrl+K A", operation: "layout.arrange-mode", table: G),
+    # Layout-Gestures §5.4: VS Code's editor-group chords for the gestures
+    # (`moveActiveEditorGroup*`, `toggleMaximizeEditorGroup`,
+    # `evenEditorWidths`, `splitEditor` / `splitEditorOrthogonal`).
+    BaseRow(chords: "Ctrl+K Left", operation: "layout.move-left", table: G),
+    BaseRow(chords: "Ctrl+K Right", operation: "layout.move-right", table: G),
+    BaseRow(chords: "Ctrl+K Up", operation: "layout.move-up", table: G),
+    BaseRow(chords: "Ctrl+K Down", operation: "layout.move-down", table: G),
+    BaseRow(chords: "Ctrl+K Ctrl+M", operation: "layout.zoom", table: G),
+    BaseRow(chords: "Ctrl+K =", operation: "layout.equalize", table: G),
+    BaseRow(chords: "Ctrl+\\", operation: "layout.split-out-right", table: G),
+    BaseRow(chords: "Ctrl+K Ctrl+\\", operation: "layout.split-out-down", table: G),
     BaseRow(chords: "Ctrl+1", operation: "layout.focus-pane-by-index(1)", table: G),
     BaseRow(chords: "Ctrl+2", operation: "layout.focus-pane-by-index(2)", table: G),
     BaseRow(chords: "Ctrl+3", operation: "layout.focus-pane-by-index(3)", table: G),
