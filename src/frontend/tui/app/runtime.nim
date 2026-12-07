@@ -641,6 +641,12 @@ type
       ## `syncOverlayLayers`.
     focusHistory*: FocusHistory
     dividerClicks*: ClickCounter
+    resizeStepPercent*: int
+      ## `resize-step` (Layout-Gestures §5.5, D11): a keyboard resize step.
+    modifierDrag*: bool
+      ## `modifier-drag` (§5.5, D5): `Ctrl+Alt` + drag in a pane's body.
+    tabStripWheel*: bool
+      ## `tab-strip-wheel` (§5.5, D10): the wheel over a tab strip.
     zoomedTabPress*: Option[PaneId]
       ## The tab of a zoomed strip a left press is holding: a drag from it
       ## leaves the zoom and becomes the tab drag (Layout-Gestures §6.4
@@ -947,6 +953,7 @@ proc newTuiRuntime*(app: TuiApp; caps: TerminalCapabilities;
     zoom: initZoomState(),
     arrange: initArrangeMode(),
     focusHistory: initFocusHistory(),
+    resizeStepPercent: DefaultResizeStep,
     prompt: initCommandLineModel(),
     dispatcher: Dispatcher(),
     context: CommandContext(),
@@ -1696,6 +1703,14 @@ proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
     rt.multiClickIntervalMs = parseInt(value)
   of lsWordSeparators:
     rt.app.editorSettings.wordSeparators = value
+  of lsResizeStep:
+    rt.resizeStepPercent = parseInt(value)
+  of lsModifierDrag:
+    rt.modifierDrag = on
+  of lsTabStripWheel:
+    rt.tabStripWheel = on
+    if not rt.app.layoutBinding.isNil:
+      rt.app.layoutBinding.tabStripWheel = on
   of lsModernUnicode, lsGlyphs, lsAmbiguousWidth, lsColors,
      lsTerminalProbe, lsReduceMotion, lsPointerShapes, lsScreenReader,
      lsTerminalHints:
@@ -6802,6 +6817,18 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
   # were — and nothing else: a tab drag or a divider has no meaning inside
   # a maximized pane, whose tab menu (`routePaneClick`) restores it.
   let geometry = rt.paintedGeometry()
+  # Layout-Gestures §5.5, behind its setting (off by default):
+  # `modifier-drag`: `Ctrl+Alt` + a left press in a pane's body starts that
+  # pane's tab drag (`Shift` stays the terminal's selection modifier). The
+  # wheel over a tab strip is the binding's (`LayoutBinding.tabStripWheel`).
+  if rt.modifierDrag and event.kind == mekPress and event.button == mbLeft and
+     event.ctrl and event.alt and not event.shift and
+     binding.interaction.kind == ikNone and not rt.shownZoom.active:
+    let idx = geometry.regionIndexAt(event.row, event.col)
+    if idx >= 0:
+      discard binding.beginDrag(geometry.projection.regions[idx].pane)
+      outcome.repaint = true
+      return
   # Layout-Gestures §5.3: a click ends the arrange mode (and keeps a resize
   # session's steps, as one undo entry).
   if rt.arrange.isOpen and event.kind == mekPress:
@@ -9288,7 +9315,8 @@ proc performGesture*(rt: TuiRuntime; operation: string): bool =
     else: rt.note(operation & " needs the layout binding (--layout-binding)")
     return true
   let b = rt.app.layoutBinding
-  let ctx = initGestureContext(toPaneId(focused), rt.focusHistory.preferredOf(0))
+  var ctx = initGestureContext(toPaneId(focused), rt.focusHistory.preferredOf(0))
+  ctx.stepPercent = float(rt.resizeStepPercent)
   let a = gestureFor(operation, b.layout, ctx)
   case a.kind
   of gaCommand:

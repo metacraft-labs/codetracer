@@ -49,6 +49,9 @@ func listedWords(which: LayoutSetting): int =
   # The editor pointer's.
   of lsMultiClickInterval: 4
   of lsWordSeparators: 2
+  # The layout gestures' (Layout-Gestures §5.5).
+  of lsResizeStep: 3
+  of lsModifierDrag, lsTabStripWheel: 2
 
 var sweptAssertions = 0
 template swept(cond: untyped) =

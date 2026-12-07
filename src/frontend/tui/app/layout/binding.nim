@@ -303,6 +303,9 @@ type
       ## label) WOULD pick up. A press alone picks nothing up: the drag
       ## begins only when the pointer has moved `DragThresholdCells` from the
       ## press (`dragThresholdPassed`); a release before that is a click.
+    tabStripWheel*: bool
+      ## `tab-strip-wheel` (Layout-Gestures §5.5, D10): the wheel over a tab
+      ## strip steps its tabs. Off by default, as VS Code's setting is.
     liveResize*: bool
       ## PLAT-51 deliverable 11 (Layout-ViewModel §4.3a): a divider drag
       ## REFLOWS the panes at every pointer position (`presentedLayout`), the
@@ -1997,6 +2000,8 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
   of mbWheelUp, mbWheelDown:
     if event.kind != mekPress:
       return action(lasNoGesture, "wheel release ignored")
+    if not b.tabStripWheel:
+      return action(lasNoGesture, "the wheel over a tab strip is off (tab-strip-wheel)")
     let idx = geom.regionIndexAt(event.row, event.col)
     if idx < 0:
       return action(lasNoGesture, "wheel outside the layout")

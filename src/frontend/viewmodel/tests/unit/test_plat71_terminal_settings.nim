@@ -45,7 +45,8 @@ func terminalWords(which: LayoutSetting): seq[string] =
   of lsTerminalHints: @["on", "off"]
   of lsFocusHighlight, lsLiveResize, lsOverflowMarkers, lsScrollbarThickness,
      lsScrollbarFade, lsScrollbarTrack, lsScrollbarClick,
-     lsMultiClickInterval, lsWordSeparators: @[]
+     lsMultiClickInterval, lsWordSeparators, lsResizeStep, lsModifierDrag,
+     lsTabStripWheel: @[]
 
 func ownedByTerminal(which: LayoutSetting): bool =
   terminalWords(which).len > 0

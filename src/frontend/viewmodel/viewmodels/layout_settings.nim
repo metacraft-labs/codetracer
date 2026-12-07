@@ -74,6 +74,15 @@ type
     lsTerminalHints = "terminal-hints"
     lsMultiClickInterval = "multi-click-interval"
     lsWordSeparators = "word-separators"
+    lsResizeStep = "resize-step"
+      ## Layout-Gestures §5.5 (D11): a keyboard resize step, percent of the
+      ## container, 1–50, default 5.
+    lsModifierDrag = "modifier-drag"
+      ## §5.5 (D5): modifier + drag in a pane's body moves it (as a tab
+      ## drag), modifier + right-drag resizes; off by default.
+    lsTabStripWheel = "tab-strip-wheel"
+      ## §5.5 (D10): the wheel over a tab strip steps the tabs; off by
+      ## default.
 
   TerminalSettingWords* = object
     ## The terminal settings' value words (PLAT-71). `modern-unicode` lives
@@ -106,6 +115,9 @@ type
     scoped*: seq[ScopedSettings]
     multiClickIntervalMs*: int
     wordSeparators*: string
+    resizeStepPercent*: int
+    modifierDrag*: bool
+    tabStripWheel*: bool
 
   SettingOverride* = enum
     ## A CLI flag's answer for one setting. The zero value is "not given".
@@ -139,6 +151,9 @@ const
 
 const
   MaxMultiClickIntervalMs* = 5000
+  DefaultResizeStep* = 5
+    ## D11: 5% of the container.
+  MaxResizeStep* = 50
 
 const
   DefaultTerminalSettingWords* = TerminalSettingWords(
@@ -156,7 +171,9 @@ func defaultLayoutSettings*(overflowMarkers = true): LayoutSettings =
                  scrollbars: DefaultScrollbarOptions,
                  terminal: DefaultTerminalSettingWords,
                  multiClickIntervalMs: DefaultMultiClickIntervalMs,
-                 wordSeparators: UsualWordSeparators)
+                 wordSeparators: UsualWordSeparators,
+                 resizeStepPercent: DefaultResizeStep,
+                 modifierDrag: false, tabStripWheel: false)
 
 func isTerminalSetting*(which: LayoutSetting): bool =
   ## PLAT-71: a setting only the terminal front-end has (§5.3).
@@ -169,7 +186,7 @@ func isOnOff*(which: LayoutSetting): bool =
   which notin {lsScrollbarThickness, lsScrollbarClick, lsModernUnicode,
                lsGlyphs, lsAmbiguousWidth, lsColors, lsReduceMotion,
                lsPointerShapes, lsScreenReader, lsMultiClickInterval,
-               lsWordSeparators}
+               lsWordSeparators, lsResizeStep}
 
 func settingValues*(which: LayoutSetting): seq[string] =
   ## The words the setting takes, in the order the omnibox lists them.
@@ -186,6 +203,7 @@ func settingValues*(which: LayoutSetting): seq[string] =
   of lsPointerShapes: result = @["auto", "on", "off"]
   of lsScreenReader: result = @["auto", "on", "off"]
   of lsMultiClickInterval: result = @["300", "400", "500", "600"]
+  of lsResizeStep: result = @["5", "10", "20"]
   of lsWordSeparators:
     # The default, and the default with `-` a word character (kebab-case names).
     result = @[UsualWordSeparators, UsualWordSeparators.replace("-", "")]
@@ -194,6 +212,8 @@ func settingValues*(which: LayoutSetting): seq[string] =
 func valuesText(which: LayoutSetting): string =
   if which == lsMultiClickInterval:
     return "a time in milliseconds, 1 to " & $MaxMultiClickIntervalMs
+  if which == lsResizeStep:
+    return "a percent of the container, 1 to " & $MaxResizeStep
   if which == lsWordSeparators:
     return "the characters that separate words, with no spaces"
   let v = settingValues(which)
@@ -227,6 +247,14 @@ func parseValue*(which: LayoutSetting; word: string):
   if which == lsWordSeparators:
     let w = word.strip
     return (w.len > 0, w)
+  if which == lsResizeStep:
+    try:
+      let pct = parseInt(word.strip)
+      if pct >= 1 and pct <= MaxResizeStep:
+        return (true, $pct)
+    except ValueError:
+      discard
+    return (false, "")
   if which == lsMultiClickInterval:
     try:
       let ms = parseInt(word.strip)
@@ -264,6 +292,9 @@ func valueText*(s: LayoutSettings; which: LayoutSetting): string =
   of lsTerminalHints: s.terminal.terminalHints
   of lsMultiClickInterval: $s.multiClickIntervalMs
   of lsWordSeparators: s.wordSeparators
+  of lsResizeStep: $s.resizeStepPercent
+  of lsModifierDrag: onOffWord(s.modifierDrag)
+  of lsTabStripWheel: onOffWord(s.tabStripWheel)
 
 proc assignValue*(s: var LayoutSettings; which: LayoutSetting;
                   value: string): bool =
@@ -294,6 +325,9 @@ proc assignValue*(s: var LayoutSettings; which: LayoutSetting;
   of lsTerminalHints: s.terminal.terminalHints = v
   of lsMultiClickInterval: s.multiClickIntervalMs = parseInt(v)
   of lsWordSeparators: s.wordSeparators = v
+  of lsResizeStep: s.resizeStepPercent = parseInt(v)
+  of lsModifierDrag: s.modifierDrag = on
+  of lsTabStripWheel: s.tabStripWheel = on
   of lsScrollbarThickness:
     for t in BarThickness:
       if $t == v: s.scrollbars.thickness = t
@@ -511,6 +545,11 @@ func settingCommandLabel*(which: LayoutSetting; value: string): string =
     of lsTerminalHints: "Terminal hints"
     of lsMultiClickInterval: "Multi-click interval"
     of lsWordSeparators: "Word separators"
+    # The layout gestures' settings (Layout-Gestures §5.5); their omnibox
+    # labels were approved on 2026-12-07.
+    of lsResizeStep: "Resize step"
+    of lsModifierDrag: "Modifier drag"
+    of lsTabStripWheel: "Tab strip wheel"
   name & ": " & value
 
 func settingCommandLabel*(which: LayoutSetting; on: bool): string =

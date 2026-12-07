@@ -99,6 +99,7 @@ import headless_app/codetracer_panes
 # `ProductMode` (`pmEdit`) for the Edit-mode cases, through the facade the
 # modules under test use.
 import codetracer_embed
+import viewmodels/layout_settings   # `tab-strip-wheel`
 
 import ../runtime
 import ../theme/capabilities
@@ -770,7 +771,10 @@ suite "PLAT-6: the `:` prompt reaches the layout binding, and only on request":
         break
     ck activeNow == 1
 
-    # A WHEEL on the same strip moves it on again.
+    # A WHEEL on the same strip moves it on again — with `tab-strip-wheel`
+    # on (Layout-Gestures §5.5, D10; off by default, when the wheel over a
+    # strip is no gesture).
+    discard rt.applyLayoutSetting(lsTabStripWheel, "on", remember = false)
     let scrolled = rt.handleToken(sgrReport(65, stackRow, stackCol, true), 0'i64)
     checkpoint("wheel down on the strip -> " & scrolled.detail)
     ck scrolled.repaint

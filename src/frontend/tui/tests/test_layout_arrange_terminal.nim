@@ -16,12 +16,13 @@ import ../app/runtime
 import ../app/views/shell
 import ../app/layout/binding
 import ../app/theme/capabilities
-import ct_docking_layout/layout_model
+import ct_docking_layout/[layout_interaction, layout_model]
+import viewmodels/layout_settings
 import headless_app/codetracer_panes
 import keymap/operation_catalogue
 import keymap/layer_stack
 
-const ExpectedAssertions = 21
+const ExpectedAssertions = 29
 
 var countedAssertions = 0
 
@@ -56,6 +57,15 @@ proc sgr(code, row, col: int; release = false): string =
     (if release: "m" else: "M")
 
 proc key(l: Layout): string = $saveLayout(l)
+
+proc firstStack(node: LayoutNode): LayoutNode =
+  ## The first stack of two or more panes.
+  if node.isNil or node.kind == lnPane: return nil
+  if node.kind == lnStack and node.children.len >= 2: return node
+  for c in node.children:
+    let found = firstStack(c)
+    if not found.isNil: return found
+  nil
 
 proc typeLine(rt: TuiRuntime; line: string) =
   ## `:`, the characters, `Enter`, one token at a time.
@@ -137,6 +147,41 @@ suite "Layout-Gestures §5.3: the arrange mode in the terminal":
     ck key(b.layout) != grown
     # Equal already: a second equalize of the same container changes nothing.
     ck b.runLayoutCommand(rt.layoutGeometry(), ":equalize").status == lasNoOp
+
+  test "modifier-drag and tab-strip-wheel act only when their setting is on":
+    let rt = newRuntime()
+    let b = rt.app.layoutBinding
+    ck rt.resizeStepPercent == 5 and not rt.modifierDrag and not rt.tabStripWheel
+    var body = (-1, -1)
+    for region in rt.paintedGeometry().projection.regions:
+      if region.pane == paneEditor:
+        body = (region.area.row + 3, region.area.col + 3)
+    ck body[0] >= 0
+    # Off: Ctrl+Alt + press is an ordinary press.
+    discard rt.handleToken(sgr(24, body[0], body[1]), 0)
+    discard rt.handleToken(sgr(24, body[0], body[1], release = true), 0)
+    ck b.interaction.kind != ikDraggingTab
+    discard rt.applyLayoutSetting(lsModifierDrag, "on", remember = false)
+    discard rt.handleToken(sgr(24, body[0], body[1]), 0)
+    ck b.interaction.kind == ikDraggingTab
+    discard rt.handleToken(Esc, 0)
+    # The wheel over a stack's strip.
+    let stack = firstStack(b.layout.tree)
+    var strip, stripCol = -1
+    for region in rt.paintedGeometry().projection.regions:
+      if region.activeTab >= 0 and
+         region.pane == paneKind(stack.children[stack.activeIndex].id).get:
+        strip = region.area.row
+        stripCol = region.area.col + 2
+    ck strip >= 0
+    let before = stack.activeIndex
+    discard rt.handleToken(sgr(65, strip, stripCol), 0)
+    ck firstStack(b.layout.tree).activeIndex == before
+    discard rt.applyLayoutSetting(lsTabStripWheel, "on", remember = false)
+    discard rt.handleToken(sgr(65, strip, stripCol), 0)
+    ck firstStack(b.layout.tree).activeIndex != before
+    discard rt.applyLayoutSetting(lsResizeStep, "20", remember = false)
+    ck rt.resizeStepPercent == 20
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: ", countedAssertions

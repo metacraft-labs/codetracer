@@ -71,7 +71,8 @@ import ./plat45_old_profiles
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it. `+ 3`: PLAT-49 part B's positive controls
 # (a lone pane's header joined; a tab's insert and append halves were seen).
-const ExpectedAssertions = 2685 + 17 + 2 + 3 + 97 + 5 - 21 + 4 + 8 + 28 + 19
+const ExpectedAssertions = 2685 + 17 + 2 + 3 + 97 + 5 - 21 + 4 + 8 + 28 + 19 + 2
+  ## + 2: the strip wheel with `tab-strip-wheel` off is no gesture.
   ## +28 + 19 on 2026-12-07: the seven gesture verbs (Layout-Gestures §7.2) —
   ## four checks each in the name/enum sweep — and their own block.
   ## + 8: `:close-pane` — its four checks in the every-verb sweep, and the
@@ -1614,7 +1615,9 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
       ck c.layout.tree.isVisible(paneTerminalOutput)
       ck c.interaction.kind == ikNone
 
-    # THE WHEEL, on the same protocol (buttons 64 and 65).
+    # THE WHEEL, on the same protocol (buttons 64 and 65) — with
+    # `tab-strip-wheel` on (Layout-Gestures §5.5, D10); off, the default,
+    # the wheel over a strip is no gesture.
     block:
       let c = bindingOn(compact(), lpCompact)
       let g2 = c.geometry(bodyFor(80, 24))
@@ -1622,6 +1625,10 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
       let (ok, ev) = decodeMouse(sgr(65, region.area.row, region.area.col, true))
       ck ok
       ck ev.button == mbWheelDown
+      let off = c.onMouse(g2, ev)
+      ck off.status == lasNoGesture
+      ck not c.layout.tree.isVisible(paneTerminalOutput)
+      c.tabStripWheel = true
       let scrolled = c.onMouse(g2, ev)
       checkpoint("wheel down on the tab strip -> " & scrolled.message)
       ck scrolled.status == lasApplied
