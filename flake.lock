@@ -11053,17 +11053,17 @@
     "reprobuild-packages": {
       "flake": false,
       "locked": {
-        "lastModified": 1796534773,
-        "narHash": "sha256-D1uF7MswHMIoQfaiABMNxCIeU4vRiLG4gfIQiRxY+wg=",
+        "lastModified": 1796571976,
+        "narHash": "sha256-UPLFYeXb3szA77wi+9HCh8bGe4hkacapNhGyVRS7IF0=",
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "964b4cef5ef74597a0e516beeef89e66cbd6bfd6",
+        "rev": "2b0f2d99b2ec4b17f232cadf2df88bf86596c63a",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "964b4cef5ef74597a0e516beeef89e66cbd6bfd6",
+        "rev": "2b0f2d99b2ec4b17f232cadf2df88bf86596c63a",
         "type": "github"
       }
     },
