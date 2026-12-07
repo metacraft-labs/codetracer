@@ -40,7 +40,8 @@
 import std/[strutils, unittest]
 import ../../../../common/assertion_tally
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../input/motions
 import ../layout/profile

@@ -6352,7 +6352,7 @@ Two traps in the same area, both live:
   full repaint. `tmux capture-pane -e` is DIFFERENTIAL across lines (SGR state
   carries from the previous line) and trims trailing cells unless `-N`.
 
-- PLAT-45, ONE DEFAULT ARRANGEMENT. `headless_app/layout_model.sharedDefaultLayout()`
+- PLAT-45, ONE DEFAULT ARRANGEMENT. `headless_app/codetracer_panes.sharedDefaultLayout()`
   is the tree every front-end opens with (plus a fold order). Since PLAT-47 it
   is NOT authored: it `staticRead`s `headless_app/shared_default_layout.generated.json`,
   the desktop's DEBUG-MODE layout (bundled config -> `modeDefaultLayout`:
@@ -6377,7 +6377,7 @@ Two traps in the same area, both live:
   ARE GENERATED: `just generate-default-layout` compiles
   `headless_app/generate_default_layout.nim` with `nim js` and runs it under
   NODE (the derivation is `importjs` code the desktop runs; `--out=`/`--check=`).
-  The generated JSON must exist for `layout_model` to compile (staticRead), so
+  The generated JSON must exist for `codetracer_panes` to compile (staticRead), so
   a bootstrap needs a placeholder. `ci/test/default-layout-fresh.sh` (a
   `ci/lint/nim.sh` step) diffs both. Edit the bundled tree / pane homes, never
   the JSON. A TUI started with a `tui-layout.json` remembered before PLAT-47
@@ -8944,3 +8944,29 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   every character.
 - In-document find (2026-12-03): the native front ends run `find.*` and the find field's `input.*` through `viewmodel/viewmodels/find_dispatch.nim` (`runFind`, `runFindField`, `typeFind`, `syncFindLayer`), which answers a `FindOutcome` (reveal line, origin to restore, find-layer push/pop, browsing start/end, message); GPUI only scrolls, focuses and draws it. Under Vim, the browsing `n` after a committed search resolves to the editor's `move-search-next`, not `find.next`. No front end calls `FindVM.continueScan` per frame yet (GPUI and the TUI rely on the keystroke's own scan budget); `findScanFrame` is that per-frame call.
 - zgui's in-document find (2026-12-03) is `zgui/app/zgui_find.nim` on the editor key hooks (`zgui_editor_keys`): it syncs the find layer and sets `findWidgetVisible` in `beforeRoute`, and the layer's owner must be the id of the `ekEditor` element on the window's scope path ("editor"), not "editor:<path>" — a layer whose owner is not on the path is inactive, and CUA's Enter then resolved to `editor.toggle-tracepoint`. zgui has no frame loop: `onFrame` runs once per `requestEditorTick()`, so the bounded scan asks again while it has work. The widget is the shared `view_vocabulary/find_widget_view` (GPUI draws the same), and the marks are `editor_find_classes.findMatchRequests` through `ZguiEditorFrame.setDecorationLayer`.
+
+- THE DOCKING-LAYOUT CORE NAMES PANES BY OPAQUE ID (2026-12-07). The seven
+  core modules (`headless_app/{layout_model,layout_interaction,
+  golden_layout_hit,extent_distribution,auto_hide_hover,window_set,
+  arrangement_relation}`) know `PaneId` (a distinct string), never
+  `PaneKind`. CodeTracer's side is `headless_app/codetracer_panes.nim`:
+  `PaneKind` + `ReplayCorePanes`, `paneId(k)` / `paneKind(id)`, CONVERTERS
+  from `PaneKind` and `PaneRef` to `PaneId` (so `cmdActivateTab(paneEditor)`,
+  `tree.contains(paneState)` and `interaction.source == paneCalltrace` read as
+  before), readers (`node.pane`, `d.contributedPane`, `problem.pane`,
+  `builtinOf(id)` / `contributedOf(id)` for two-field records), and
+  vocabulary-bound wrappers (`apply(layout, cmd)`, `validate(layout, owned)`,
+  `saveLayout`, `restoreLayoutDocument`, `newLayoutHistory`, window-set
+  persistence). Any module calling those must import `codetracer_panes`
+  beside the core; the core's own versions take a `PaneVocabulary`
+  (`CodeTracerPanes` for CodeTracer, `anyPaneVocabulary()` inside the core).
+  A converter does not reach inside `Option[...]`/`set[...]`: write
+  `some(paneId(k))`, `paneKind(id).get` or the `Option[PaneKind]` overloads.
+  A contributed pane added from a manifest goes through
+  `cmdAddContributedPane` (sets `addedFromOutside`), which is what makes
+  `apply` refuse an outside id spelled like a built-in pane.
+  `test_layout_corpus_roundtrip` holds every saved layout to the golden
+  recorded on the tree before a codec change (`LAYOUT_CORPUS_RECORD=1`).
+- The captured dev env `/tmp/psa/env.sh` (and copies) `cd`s into the checkout
+  it was captured in. Always `cd <your tree>` AFTER sourcing it, or `nim check`
+  silently checks someone else's tree.

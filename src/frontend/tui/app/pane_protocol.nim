@@ -26,7 +26,8 @@
 import std/[json, unicode]
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ./runtime
 import ./views/styled_row
@@ -157,7 +158,7 @@ proc layoutJson*(node: LayoutNode): JsonNode =
   ## A mode's layout, logically: the persisted layout document's node shape
   ## (`layout_model.toJson`) — splits with their orientation and relative
   ## weights, leaves naming a pane.
-  layout_model.toJson(node)
+  codetracer_panes.toJson(node)
 
 proc keymapJson*(entries: seq[ReferenceEntry];
                  shadowed: seq[string]): JsonNode =

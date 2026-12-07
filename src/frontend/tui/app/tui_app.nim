@@ -47,7 +47,7 @@ import std/[options, os, tables]
 
 import codetracer_embed
 import headless_app/headless_app
-import headless_app/layout_interaction
+import ct_docking_layout/layout_interaction
 import isonim_tui
 
 import ./edit_binding

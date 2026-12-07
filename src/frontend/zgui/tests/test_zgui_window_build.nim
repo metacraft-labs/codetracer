@@ -26,7 +26,8 @@ import ../../../common/assertion_tally
 
 import isonim_zgui/[renderer, testing]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../../gpui/app/shell
 import ../../gpui/app/dock_projection
 import ../../view_vocabulary/[editor_surface, zgui_binding]

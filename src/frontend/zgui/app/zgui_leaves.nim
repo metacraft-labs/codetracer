@@ -46,7 +46,8 @@ from ./zgui_editor_keys import hookBeforeDraw
 import ../../tui/app/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 from codetracer_embed import wrapRowsOf, ColumnPolicy, ViewColumnPolicy
 from isonim_tui/text/width import awNarrow
 

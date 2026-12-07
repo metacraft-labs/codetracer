@@ -88,7 +88,8 @@ import ../../../../common/assertion_tally
 
 import term_assert
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../../app/runtime
 import ../../testing/dual_snap

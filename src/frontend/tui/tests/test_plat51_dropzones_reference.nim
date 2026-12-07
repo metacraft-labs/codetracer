@@ -30,7 +30,7 @@
 import std/[json, os, strutils, unittest]
 import ../../../common/assertion_tally
 
-import headless_app/layout_interaction
+import ct_docking_layout/layout_interaction
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.

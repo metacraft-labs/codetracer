@@ -41,7 +41,8 @@ import ../viewmodel/input/dom_pointer
 from ./session_viewmodels import tabScopedKey
 from ./pane_host_lookup import findPaneHost
 from isonim/web/dom_api import nil
-from ../headless_app/layout_model import sharedDefaultDocked, DockedPane
+from ct_docking_layout/layout_model import DockedPane
+from ../headless_app/codetracer_panes import sharedDefaultDocked, pane
 from ../headless_app/desktop_panes import PaneContent, paneOfContent
 # Extensibility-Model.md §6.1, §11: an installed plugin's contributed pane.
 from ./plugin_panes import mountPluginPane
@@ -2693,7 +2694,7 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       label: cstring   ## The component label used as DOM id and renderer key
 
     # PLAT-48: THE FOOTER IS THE SHARED DEFAULT'S DOCKED PANES
-    # (`layout_model.sharedDefaultDocked`), translated through the one table
+    # (`codetracer_panes.sharedDefaultDocked`), translated through the one table
     # that relates a `PaneKind` to the desktop's `Content` and component
     # label (`desktop_panes.PaneContent`). The terminal and the GPUI window
     # draw the same list as their bottom dock strip, so the three front-ends

@@ -8,7 +8,8 @@
 ## renderer's Agent Harbor session list) imports the types without the menu
 ## builders' SDK dependencies. Pure data: native and JavaScript.
 
-import ./layout_model
+import ct_docking_layout/layout_model
+import ./codetracer_panes
 
 type
   ContextAction* = enum

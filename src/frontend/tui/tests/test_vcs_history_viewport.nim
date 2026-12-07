@@ -45,7 +45,8 @@ import ../app/theme/capabilities
 import ../host/vcs_source
 import viewport
 import viewmodels/vcs_vm
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.

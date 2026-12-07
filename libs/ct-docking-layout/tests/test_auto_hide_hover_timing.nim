@@ -1,7 +1,7 @@
 ## test_auto_hide_hover_timing.nim — the docking-layout core's auto-hide
 ## pointer machine is timed by its CALLER, not by constants of its own.
 ##
-## `auto_hide_hover` is part of the reusable docking-layout core, so how long
+## `auto_hide_hover` is part of the docking-layout package, so how long
 ## a hover waits before it previews and how long a preview survives the
 ## pointer leaving are parameters (`initAutoHideHover(previewDelayMs,
 ## leaveDelayMs)`). This suite drives the machine with delays CodeTracer does
@@ -17,16 +17,22 @@
 ## nothing to stand in for.
 
 import std/[options, unittest]
-import ../../../../common/assertion_tally
+import ./assertion_tally
 
-import headless_app/layout_model
-import headless_app/auto_hide_hover
+import ct_docking_layout/[layout_model, auto_hide_hover]
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
 const ExpectedAssertions = 31
 
 var countedAssertions = 0
+
+let
+  output = paneId("output")
+  log = paneId("log")
+  vars = paneId("vars")
+    ## Ids of this suite's own: the machine is timed by its caller whatever
+    ## the caller's panes are called.
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -37,25 +43,25 @@ proc previewAfter(previewDelay, leaveDelay: int64; t0: int64) =
   ## preview exactly at `t0 + previewDelay`.
   var h = initAutoHideHover(previewDelay, leaveDelay)
   ck h.previewDelayMs == previewDelay and h.leaveDelayMs == leaveDelay
-  ck h.pointerAt(some(paneBuildOutput), false, false, t0).cue == ahcNone
+  ck h.pointerAt(some(output), false, false, t0).cue == ahcNone
   ck h.nextDueMs == t0 + previewDelay
   if previewDelay > 0:
     ck h.tick(t0 + previewDelay - 1).cue == ahcNone
   let shown = h.tick(t0 + previewDelay)
-  ck shown.cue == ahcPreview and shown.pane == paneBuildOutput
+  ck shown.cue == ahcPreview and shown.id == output
 
 proc dismissAfter(previewDelay, leaveDelay: int64; t0: int64) =
   ## A preview is up; the pointer leaves the zone at `t0`: the overlay stays
   ## until `t0 + leaveDelay - 1` and closes exactly at `t0 + leaveDelay`.
   var h = initAutoHideHover(previewDelay, leaveDelay)
-  discard h.pointerAt(some(paneEventLog), false, false, 0)
+  discard h.pointerAt(some(log), false, false, 0)
   ck h.tick(previewDelay).cue == ahcPreview
-  ck h.pointerAt(none(PaneKind), false, false, t0).cue == ahcNone
+  ck h.pointerAt(none(PaneId), false, false, t0).cue == ahcNone
   ck h.nextDueMs == t0 + leaveDelay
   if leaveDelay > 0:
     ck h.tick(t0 + leaveDelay - 1).cue == ahcNone
   let gone = h.tick(t0 + leaveDelay)
-  ck gone.cue == ahcDismiss and gone.pane == paneEventLog
+  ck gone.cue == ahcDismiss and gone.id == log
 
 suite "the auto-hide machine is timed by its caller":
 
@@ -75,11 +81,11 @@ suite "the auto-hide machine is timed by its caller":
 
   test "coming back into the zone before the leave delay cancels it":
     var h = initAutoHideHover(50, 1000)
-    discard h.pointerAt(some(paneState), false, false, 0)
+    discard h.pointerAt(some(vars), false, false, 0)
     ck h.tick(50).cue == ahcPreview
-    discard h.pointerAt(none(PaneKind), false, false, 100)
+    discard h.pointerAt(none(PaneId), false, false, 100)
     ck h.nextDueMs == 1100
-    discard h.pointerAt(none(PaneKind), true, false, 1099)
+    discard h.pointerAt(none(PaneId), true, false, 1099)
     ck h.nextDueMs < 0
     ck h.tick(5000).cue == ahcNone
 

@@ -56,7 +56,8 @@ import std/[algorithm, strutils, tables]
 import isonim_tui
 
 import codetracer_embed   # PLAT-68: the scope path's element vocabulary
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../layout/profile
 import ../layout/project
@@ -460,7 +461,7 @@ proc maximizedLayout*(pane: PaneKind; title = ""): LayoutNode =
   ## own totality checks (`coverageProblems`) then apply to the maximized screen
   ## unchanged — a maximize that left invisible zero-width regions behind would
   ## be reported by the projection instead of discovered on a screenshot.
-  layout_model.pane(pane, title)
+  codetracer_panes.pane(pane, title)
 
 proc layoutFor*(state: MaximizeState; profile: LayoutProfile): LayoutNode =
   ## The tree to project: one pane while maximized, the profile's own

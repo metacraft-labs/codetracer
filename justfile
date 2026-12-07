@@ -4166,6 +4166,17 @@ test-vm-unit: vm-test-prereqs
   exec > >(tee test-logs/test-vm-unit.log) 2>&1
   bash ci/lib/run-nim-test-lane.sh vm-unit
 
+# The docking-layout package's own suites (libs/ct-docking-layout/tests), with
+# nothing of CodeTracer's on the path, and the proof that a package module
+# reaching into CodeTracer would not compile.
+test-docking-layout:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-docking-layout.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh docking-layout
+  bash ci/test/docking-layout-standalone.sh
+
 # `vm-unit-js` runs the ViewModel suites whose subject ships under `nim js`,
 # and only those: the script builds every bundle that ships under `nim js`
 # (the renderer shell, the main process and `ct host`, the subwindow, the

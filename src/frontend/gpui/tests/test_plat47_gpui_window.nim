@@ -36,7 +36,7 @@ from gpui/window_geometry import TabStripPx, FooterPx,
   EditorHScrollBandPx
   # the pane's tab strip, the window's footer (PLAT-49 part B), the editor's
   # row pitch and its horizontal scrollbar's band
-from headless_app/golden_layout_hit import GlSideAreaPx
+from ct_docking_layout/golden_layout_hit import GlSideAreaPx
   # GoldenLayout's ground band, where a drop splits the whole layout
 from gpui/app/leaves import EditorScrollbarThumbColour, EditorVScrollbarPx
   # the editor's scrollbar thumb (Monaco's `scrollbarSlider.background`, a

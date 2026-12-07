@@ -92,8 +92,9 @@
 import std/[json, math, options, strutils]
 from std/unicode import runeLen
 
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # PLAT-45: `ProductMode`, for the mode whose default `resize` and
 # `resetToProfile` return to.
@@ -108,7 +109,7 @@ import ./project
 import ./tab_strip
 import ./cells
 
-export layout_interaction, layout_model
+export layout_interaction, layout_model, codetracer_panes
 export profile, project, tab_strip
 export mouse, motions
 
@@ -588,8 +589,8 @@ proc geometryOf*(layout: Layout; body: CellArea;
       result.contributedPaths.add (region.id, p.get)
   if interaction.kind == ikRevealingDock:
     result.revealing = true
-    result.revealPane = interaction.pane
-    result.revealContributed = interaction.paneContributed
+    result.revealPane = builtinOf(interaction.pane)
+    result.revealContributed = contributedOf(interaction.pane)
     result.reveal = revealAreaFor(result.inner, interaction.edge)
 
 proc pathOfPane*(geom: LayoutGeometry; pane: PaneKind): Option[string] =
@@ -2028,7 +2029,7 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
       b.pendingPickRef = none(PaneRef)
       b.pressWasRevealing = b.interaction.kind == ikRevealingDock
       if b.pressWasRevealing:
-        b.pressRevealedPane = b.interaction.pane
+        b.pressRevealedPane = builtinOf(b.interaction.pane)
       if b.pressWasRevealing:
         # PLAT-48: A REVEALED PANE IS AN OVERLAY. A press inside it belongs to
         # it and moves nothing behind it; a press outside it — anywhere but
@@ -2518,7 +2519,7 @@ proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
                       "'")
       pane = named
     elif b.interaction.kind == ikRevealingDock:
-      pane = builtinRef(b.interaction.pane)
+      pane = paneRefOf(b.interaction.pane)
     if b.layout.dockedIndex(pane) < 0:
       return action(lasRefused, $pane & " is not pinned to a strip")
     b.interaction = noInteraction()

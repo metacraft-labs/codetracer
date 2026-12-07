@@ -54,7 +54,8 @@ import ../host/tui_session
 from backend/stdio_backend import toBackendService
 import ../../../common/terminal_graphics/[raster, path_raster]
 import headless_app/session_tabs
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/welcome_tabs
 import codetracer_embed
 import ./fixtures/fixture_provider

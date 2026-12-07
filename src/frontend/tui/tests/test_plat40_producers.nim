@@ -61,7 +61,8 @@ import store/replay_data_store
 import backend/stdio_backend
 import viewmodels/[calltrace_vm, event_log_vm, point_list_vm]
 import viewport
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../../view_vocabulary/pane_views
 import ../../../common/value_presentation
 import ../app/runtime

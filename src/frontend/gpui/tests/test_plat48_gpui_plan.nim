@@ -33,7 +33,8 @@ import std/[json, os, osproc, streams, strtabs, strutils, tables, tempfiles,
 import ./gpui_child_env
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import gpui/chrome
 import gpui/window_geometry
 import gpui/design_font_metrics

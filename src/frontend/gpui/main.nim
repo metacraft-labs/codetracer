@@ -192,7 +192,7 @@ from ../viewmodel/views/agent_harbor_session_composer_words import
 from ./agent_harbor/ah_changes_inbox_parts import panelPresses
 from ../viewmodel/keymap/scope_path import SessionComposerScope
 from ../viewmodel/views/agent_harbor_palette import ahPalette
-import headless_app/auto_hide_hover
+import ct_docking_layout/auto_hide_hover
 import headless_app/codetracer_panes
 import headless_app/footer_info
 import headless_app/file_tree_menu   # K19: the Files pane's menu
@@ -2720,7 +2720,8 @@ proc drawArrangement(r: GpuiRenderer): bool =
       r.removeChild(parent, pane)
   if not gTop.isNil:
     r.removeChild(gContainer, gTop)
-  gTop = drawWindowBody(r, (if gGestures.revealing: some(gGestures.reveal.pane)
+  gTop = drawWindowBody(r, (if gGestures.revealing:
+                              some(builtinOf(gGestures.reveal.pane))
                             else: none(PaneKind)))
   # PLAT-51 deliverable 8: A NEW TAB'S WELCOME SCREEN takes the layout's
   # place — the panes belong to a session, and this tab has none yet.
@@ -4905,9 +4906,9 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       if c.kind == lcSetAutoHide and c.autoHideDirection in {ahOpen, ahClose}:
         # K8: the click on the label is a press of it, through the router
         # (Input-Routing §5.1); `layout.toggle-docked-pane` docks it.
-        discard pressElement(r, c.autoHidePane, ekButton,
+        discard pressElement(r, builtinOf(c.autoHidePane), ekButton,
                              "layout.toggle-docked-pane",
-                             ContextTarget(pane: c.autoHidePane))
+                             ContextTarget(pane: builtinOf(c.autoHidePane)))
       else:
         applyGestureCommand(r, c)
       # A tab's press initially hits the pane that was active before it.

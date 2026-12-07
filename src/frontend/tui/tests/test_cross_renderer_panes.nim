@@ -125,7 +125,8 @@ import viewmodels/calltrace_vm
 import viewmodels/event_log_vm
 import viewmodels/point_list_vm
 import viewmodels/point_collection_source
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import gpui/app/shell as gpui_shell
 import ../app/tui_app
 

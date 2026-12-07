@@ -54,8 +54,9 @@
 import std/[algorithm, json, options, sets, strutils, unittest]
 import ../../../common/assertion_tally
 
-import headless_app/layout_model
-import headless_app/window_set
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/window_set
 
 import ../app/layout/project
 import ../app/layout/profile

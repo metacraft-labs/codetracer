@@ -86,7 +86,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]            # .../codetracer
 
 # -- subjects ---------------------------------------------------------------
-MODEL = "src/frontend/headless_app/layout_model.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 DESK = "src/frontend/headless_app/desktop_panes.nim"
 DEFAULT = "src/config/default_layout.json"
 GENERATED = "src/frontend/headless_app/shared_default_layout.generated.json"
@@ -225,7 +226,8 @@ ARMS = [
         C_GPUI3,
         "the Files stack's tabs reordered in the shared default: the GPUI "
         "window's dock document follows, and the pinned decision notices"),
-    Arm("S1b", MODEL,
+    Arm("S1b", CTPANES,
+        # Re-aimed 2026-12-07: CodeTracer's catalogue (the shared layouts, the capability reports) moved out of the docking core into codetracer_panes.nim; same defect.
         "      stack([pane(paneTestResults)]),\n"
         "      stack([pane(paneConstraints)])],\n      weight = 18.75)])",
         "      stack([pane(paneConstraints)]),\n"
@@ -315,7 +317,8 @@ ARMS = [
         "the folded tree keeps the desktop's proportions: the source pane gets "
         "a quarter of the width whatever the fold does"),
     Arm("E2", PROFILE,
-        "      if not r.isNil and not drawsAny(tree, step.region, c):\n"
+        # Re-aimed 2026-12-07: a fold step names its region by pane id, read back as CodeTracer's pane.
+        "      if not r.isNil and not drawsAny(tree, builtinOf(step.region), c):\n"
         "        pick = i\n        break",
         "      discard",
         C_REPORTFIRST,
@@ -334,7 +337,8 @@ ARMS = [
         "a resize inside one depth keeps the old size's cell counts: the "
         "source pane falls under its minimum"),
     # --- the capability --------------------------------------------------------
-    Arm("C1", MODEL,
+    Arm("C1", CTPANES,
+        # Re-aimed 2026-12-07: CodeTracer's catalogue (the shared layouts, the capability reports) moved out of the docking core into codetracer_panes.nim; same defect.
         "  for p in allPanes(tree):\n    if not c.canDraw(p):\n"
         "      result.add ReportLeaf(",
         "  for p in allPanes(tree):\n    if not c.canDraw(p) and p != paneVcs:\n"
@@ -350,9 +354,11 @@ ARMS = [
         "the GPUI window silently omits an undrawable pane from its plan "
         "instead of drawing its report"),
     # --- the format, the table, the translation --------------------------------
-    Arm("V1", MODEL,
-        "    of 3:\n      result = migrateV3toV4(result)\n",
-        "",
+    Arm("V1", CTPANES,
+        # Re-aimed 2026-12-07: CodeTracer's versions map onto the core's shapes (no per-version step remains); the same defect is a v3 document refused by the version check.
+        "  if result > LayoutSchemaVersion or result < FirstLayoutSchemaVersion:\n",
+        "  if result > LayoutSchemaVersion or result < FirstLayoutSchemaVersion or\n"
+        "      result == 3:\n",
         C_V3,
         "the v3 -> v4 step missing from the chain: every v3 document is refused"),
     Arm("T1", DESK,

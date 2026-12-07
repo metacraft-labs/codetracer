@@ -94,8 +94,9 @@ import std/[algorithm, strutils, tables]
 
 import isonim_tui
 
-import headless_app/layout_model
-import headless_app/extent_distribution
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/extent_distribution
 
 import ./cells
 

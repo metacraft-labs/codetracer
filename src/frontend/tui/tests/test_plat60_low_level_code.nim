@@ -44,7 +44,8 @@ import ../../../common/assertion_tally
 import isonim/core/[signals]
 
 import headless_session
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import view_vocabulary/pane_views
 import ../../../common/view_vocabulary
 

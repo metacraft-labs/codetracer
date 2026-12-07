@@ -30,9 +30,10 @@ import ../../viewmodels/event_log_vm
 import ../../viewmodels/[omnibar_vm, omnibar_sources]
 import ../../store/types
 from ../../store/replay_data_store import callArgsOf, callReturnTextOf
-import headless_app/layout_model
-import headless_app/layout_interaction
-import headless_app/auto_hide_hover
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/auto_hide_hover
 import headless_app/codetracer_panes
 from headless_app/session_tabs import SessionTabAgent, agentOf, tabLabelOf,
   agentTooltipText, agentProgressText, progressPercent, NewSessionTabGlyph,

@@ -38,7 +38,8 @@ import ../../../../common/key_names
 import std/sequtils
 import ../../../visual/screen_oracle/pane_grammar
 import ../../../../frontend/gpui/app/pane_names
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ./code_digits
 
 proc gpuiBinary*(): string =

@@ -921,6 +921,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-vm
 
+      - name: The docking-layout package, on its own
+        if: ${{ !cancelled() }}
+        # libs/ct-docking-layout's suites compiled with nothing of CodeTracer's
+        # on the path, and a planted CodeTracer import refused by the compiler.
+        run: nix develop .#devShells.x86_64-linux.default --command just test-docking-layout
+
       - name: The editing core keeps its speed budgets (native)
         if: ${{ !cancelled() }}
         # A keystroke, a page, a find, a reflow and the per-frame reads on a

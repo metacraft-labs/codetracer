@@ -11,7 +11,8 @@
 ## (`leaves.renderLeaves` draws `pane_views`' report text in its slot), which is
 ## what makes "every product opens with the same panes" literally true.
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../../view_vocabulary/pane_views
 
 proc gpuiCapability*(): PaneCapability =

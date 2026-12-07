@@ -38,7 +38,8 @@ import isonim_gpui/[bindings, renderer]
 import codetracer_embed
 import backend/mock_backend
 import plugin_host/[protocol, supervisor]
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../app/shell
 import ../app/leaves
 import ../../view_vocabulary/[editor_surface, pane_views]
@@ -468,11 +469,11 @@ suite "GPUI: the window's plugins (host/gpui_plugins)":
   test "Show pane places a plugin's pane as a tab beside the Variables stack":
     let tree = sharedDefaultLayout().tree
     let cmd = tree.pluginPaneCommand("acme-tools.metrics/overview", "Metrics")
-    ck cmd.kind == lcAddContributedPane
-    ck cmd.addContributedAfter == some(paneState)
+    ck cmd.kind == lcAddPane and cmd.addedFromOutside
+    ck cmd.addAfter == some(paneId(paneState))
     # With no anchor placed, it still goes somewhere.
     let bare = contributedPaneNode("acme-tools.flame/flame", "Flame", 1.0)
-    ck bare.pluginPaneCommand("acme-tools.metrics/overview", "Metrics").addContributedAfter.isNone
+    ck bare.pluginPaneCommand("acme-tools.metrics/overview", "Metrics").addAfter.isNone
 
   test "a key on a focused plugin pane goes to its view, and the plugin answers it":
     let home = newHome()

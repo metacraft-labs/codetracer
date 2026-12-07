@@ -37,7 +37,8 @@ import std/[json, options, os, sets, strutils]
 import ../../host/plugin_processes
 import ../../host/plugin_panes   # a plugin pane's view events, its decorations and markers
 import ../../viewmodel/plugin_host/supervisor
-import headless_app/layout_model   # where *Show pane* places a plugin's pane
+import ct_docking_layout/layout_model   # where *Show pane* places a plugin's pane
+import headless_app/codetracer_panes
 import ../../viewmodel/session_vm
 import ../../viewmodel/viewmodels/omnibar_vm
 import ../../../common/view_vocabulary/mappings   # `feGpui`

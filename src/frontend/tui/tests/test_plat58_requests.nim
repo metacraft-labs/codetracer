@@ -63,7 +63,8 @@ import results
 import isonim/testing/mock_dom
 import headless_session
 import headless_app/pane_clicks
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import codetracer_embed
 import views/isonim_request_panel_view
 import view_vocabulary/pane_views

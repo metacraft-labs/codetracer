@@ -65,8 +65,9 @@
 
 import std/[json, options, sets, strutils, unittest]
 
-import headless_app/layout_model
-import headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import ./sample_panes
+import ct_docking_layout/layout_interaction
 
 # ---------------------------------------------------------------------------
 # Assertion helpers. TEMPLATES, NOT PROCS — see the header, trap 13.
@@ -307,7 +308,7 @@ suite "Interaction — separate from Layout, structurally (§4.1)":
       inc checkedFields
       if name in Transient:
         offenders.add("LayoutNode." & name)
-    var dock = DockedPane(pane: paneEditor, edge: leLeft, order: 0)
+    var dock = DockedPane(id: paneId(paneEditor), edge: leLeft, order: 0)
     for name, _ in dock.fieldPairs:
       inc checkedFields
       if name in Transient:
@@ -333,14 +334,19 @@ suite "Interaction — separate from Layout, structurally (§4.1)":
     # (identities, persisted, not transient), so it is 11.
     # `DockedPane.openShare` (the open size, persisted, not transient) makes
     # it 12.
-    check checkedFields == 7 + 12 + 3
+    # Opaque pane ids (2026-12-07) folded each identity pair into ONE field:
+    # `LayoutNode.pane` + `contributedPane` became `id` (the node's arity is
+    # 6), and `DockedPane.pane` + `contributedPane` and `beside` +
+    # `besideContributed` became `id` and `besideId` (the docked pane's is
+    # 10). Identities, not extents.
+    check checkedFields == 6 + 10 + 3
 
   test "layout_model names none of the transient types, and cannot":
     # `layout_interaction` imports `layout_model`; the reverse import is a
     # cycle Nim rejects, so a `Layout` field of type `Interaction` is not a
     # review question. This reads the module's own source to say so, and the
     # positive control is what stops a mistyped path from passing vacuously.
-    const modelSource = staticRead("../../../headless_app/layout_model.nim")
+    const modelSource = staticRead("../src/ct_docking_layout/layout_model.nim")
     check modelSource.len > 10_000
     check modelSource.contains("Layout* = object")   # we read the right file
     for name in ["layout_interaction", "Interaction", "DropTarget",
@@ -692,8 +698,8 @@ suite "dropTargetsFor — refusals asserted as refusals (§4.2)":
     checkRefused apply(l, cmdSplitMove(paneEditor, paneShell, saRow)),
       lpPaneNotPlaced
     let both = Layout(tree: stackedLayout().tree, docked: @[DockedPane(
-      pane: paneEventLog, title: "Event Log", edge: leBottom, order: 0)],
-      version: LayoutSchemaVersion)
+      id: paneId(paneEventLog), title: "Event Log", edge: leBottom, order: 0)],
+      version: LayoutShapeVersion)
     checkRefused apply(both, cmdSplitMove(paneEditor, paneEventLog, saRow)),
       lpPaneBothPlacedAndDocked
 
@@ -776,8 +782,8 @@ suite "dropTargetsFor — refusals asserted as refusals (§4.2)":
     checkRefused apply(bare, cmdMergeIntoStack(paneShell, paneEditor)),
       lpPaneNotPlaced
     let both = Layout(tree: twoStacks().tree, docked: @[DockedPane(
-      pane: paneFlow, title: "Flow", edge: leLeft, order: 0)],
-      version: LayoutSchemaVersion)
+      id: paneId(paneFlow), title: "Flow", edge: leLeft, order: 0)],
+      version: LayoutShapeVersion)
     checkRefused apply(both, cmdMoveTab(paneFlow, paneState, 0)),
       lpPaneBothPlacedAndDocked
     checkRefused apply(both, cmdMergeIntoStack(paneFlow, paneState)),
@@ -1339,10 +1345,12 @@ suite "Interaction — dragging one divider (§4.3)":
       check shared.get.proposeDivider(l, 0.5).proposed == shared.get.proposed
     check noInteraction().proposeDivider(l, 0.5).kind == ikNone
 
-  test "a region holding only contributed panes is dragged from its neighbour's side":
-    # Every command but PLAT-9's contributed pair is typed on `PaneKind`, so a
-    # contributed leaf cannot anchor `cmdSetDivider`. The SAME divider is
-    # named from the other side instead, and moves the same two weights.
+  test "a region holding only contributed panes is dragged by its own pane":
+    # The docking core names panes by id, so an extension's leaf anchors
+    # `cmdSetDivider` exactly as a built-in one does: the divider is named
+    # from the dragged region's own side and moves the same two weights.
+    # (Before ids, a contributed leaf could not anchor a command and the
+    # divider was named from the neighbour's side.)
     let l = initLayout(row([contributedPaneNode("acme.graph", "Graph"),
                             pane(paneState, "State")]))
     let started = beginResizeDivider(l, "", 0)
@@ -1352,8 +1360,8 @@ suite "Interaction — dragging one divider (§4.3)":
       let produced = commit(l, moved)
       check produced.isSome
       if produced.isSome:
-        check produced.get.weightTarget == paneState
-        check produced.get.weightDivider == some(ssBefore)
+        check produced.get.weightTarget == paneId("acme.graph")
+        check produced.get.weightDivider == some(ssAfter)
         let outcome = apply(l, produced.get)
         checkApplied outcome
         if outcome.kind == loApplied:
@@ -1428,9 +1436,8 @@ suite "the drop indication — what a front-end draws (PLAT-47)":
   test "a DropIndication carries no measurement":
     # PLAT-5's purity law, for the value a renderer reads: its only integer is
     # an index into the model (the tab slot), and its strings a path and the
-    # dragged pane's contributed id (an identity, not a measurement).
+    # dragged pane's id (an identity, not a measurement).
     var names: seq[string] = @[]
     for name, _ in DropIndication().fieldPairs:
       names.add name
-    check names == @["kind", "source", "sourceContributed", "path", "side",
-                     "slot", "axis"]
+    check names == @["kind", "source", "path", "side", "slot", "axis"]

@@ -36,9 +36,10 @@
 
 import std/[json, options, sets, strutils, unittest]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/desktop_panes
-import headless_app/arrangement_relation
+import ct_docking_layout/arrangement_relation
 import ../../../../common/types
 
 when defined(js):
@@ -443,8 +444,8 @@ suite "PLAT-45 deliverable 3 — the shared default's content":
   test "its fold order names placed panes only, and never the editor first":
     let s = sharedDefaultLayout()
     for step in s.folds:
-      ck step.region in panesOf(s.tree)
-      ck step.into in panesOf(s.tree)
+      ck paneKind(step.region).get in panesOf(s.tree)
+      ck paneKind(step.into).get in panesOf(s.tree)
       ck step.region != paneEditor
 
   test "the edit default is the bundled tree minus the replay-only panes, plus the build pane":

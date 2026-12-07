@@ -64,7 +64,7 @@ import std/[json, sets, tables]
 
 import codetracer_embed
 import headless_app/headless_app
-import headless_app/window_set
+import ct_docking_layout/window_set
 import ./dock_projection
 import ./pane_names
 

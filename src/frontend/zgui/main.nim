@@ -45,7 +45,8 @@ import headless_session
 import viewmodels/[source_vm, debug_controls_vm, calltrace_vm]
 import viewport
 import backend/stdio_backend
-import headless_app/[headless_app, layout_model, window_set]
+import headless_app/[headless_app, codetracer_panes]
+import ct_docking_layout/[layout_model, window_set]
 import ../gpui/app/[shell, dock_projection]
 import ../gpui/host/gpui_host
 import ../gpui/replay_ops

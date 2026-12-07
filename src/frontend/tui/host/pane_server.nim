@@ -45,7 +45,8 @@ when defined(js):
 
 import std/[base64, json, net, options, os, posix, selectors, strutils, tables, times, unicode]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import codetracer_embed
 
 import ../app/cli

@@ -46,7 +46,8 @@
 
 import std/[json, math, options, strutils]
 
-import layout_model
+import ct_docking_layout/layout_model
+import codetracer_panes
 import ../../common/types
 
 type

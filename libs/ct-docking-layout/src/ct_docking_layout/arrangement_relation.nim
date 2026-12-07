@@ -30,7 +30,7 @@
 
 import std/[algorithm, sets, strutils]
 
-import layout_model
+import ./layout_model
 
 type
   RegionRect* = object
@@ -38,7 +38,7 @@ type
     x*, y*, w*, h*: float
     tabs*: seq[string]
       ## The panes of the region in tab order (one for an unstacked pane),
-      ## spelled as `PaneKind` strings.
+      ## spelled as their pane ids.
     active*: int
       ## Index into `tabs` of the visible one.
 
@@ -197,12 +197,12 @@ proc treeNode(n: LayoutNode): ArrangementNode =
   case n.kind
   of lnPane:
     ArrangementNode(axis: "", region: RegionRect(
-      tabs: @[(if n.isContributed: n.contributedPane else: $n.pane)],
+      tabs: @[$n.id],
       active: 0))
   of lnStack:
     var tabs: seq[string] = @[]
     for c in n.children:
-      tabs.add(if c.isContributed: c.contributedPane else: $c.pane)
+      tabs.add($c.id)
     ArrangementNode(axis: "", region: RegionRect(tabs: tabs,
                                                   active: n.activeIndex))
   of lnRow, lnColumn:

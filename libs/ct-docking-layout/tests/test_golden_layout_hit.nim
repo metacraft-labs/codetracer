@@ -28,10 +28,11 @@
 ## file). Pure: values in, values out; vm-unit and vm-unit-js. No mocks.
 
 import std/[options, unittest]
-import ../../../../common/assertion_tally
+import ./assertion_tally
 
-import headless_app/layout_model
-import headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import ./sample_panes
+import ct_docking_layout/layout_interaction
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.

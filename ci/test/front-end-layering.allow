@@ -8,7 +8,6 @@
 # line, and this list only shrinks. Do not add lines: move the code instead
 # (codetracer-pm spec/Architecture/Front-End-Layering.md §5 says where).
 
-core-imports-outside src/frontend/headless_app/layout_model.nim src/common/contributed_pane_id.nim  # issues/2026-12-01-the-docking-layout-core-is-typed-over-codetracers-pane-catalogue.md (L1)
 core-imports-outside src/frontend/viewmodel/editor/row_projection.nim src/common/view_vocabulary/editor_rows.nim  # issues/2026-12-01-the-editor-core-imports-the-terminal-renderers-width-module-and-codetracers-row-vocabulary.md (E2)
 core-imports-outside src/frontend/viewmodel/editor/selection.nim isonim_tui/text/width  # issues/2026-12-01-the-editor-core-imports-the-terminal-renderers-width-module-and-codetracers-row-vocabulary.md (E1)
 core-imports-outside src/frontend/viewmodel/editor/selection_ops.nim isonim_tui/text/width  # issues/2026-12-01-the-editor-core-imports-the-terminal-renderers-width-module-and-codetracers-row-vocabulary.md (E1)

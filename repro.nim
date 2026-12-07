@@ -257,6 +257,7 @@ const
     projectRootPath / "libs/nim-result",
     projectRootPath / "libs/nim-confutils",
     projectRootPath / "libs/nim-cli-spec/src",
+    projectRootPath / "libs/ct-docking-layout/src",
     projectRootPath / "libs/nimcrypto",
     projectRootPath / "libs/zip",
     projectRootPath / "libs/jsony/src",

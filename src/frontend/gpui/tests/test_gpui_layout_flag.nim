@@ -37,7 +37,8 @@ import std/[json, os, osproc, sets, streams, strtabs, strutils, tempfiles,
             unittest]
 import ./gpui_child_env
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 var CHECKS = 0
 template ck(cond: untyped) =

@@ -31,7 +31,8 @@ import gui_assert/image_math
 
 import ../../../frontend/gpui/app/pane_names
 import ../../../frontend/gpui/chrome
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 const
   RunDir = "build/plat45"

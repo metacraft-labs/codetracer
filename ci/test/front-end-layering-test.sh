@@ -40,10 +40,15 @@ make_tree() {
 	put "${t}/src/frontend/viewmodel/editor/text_store.nim" 'import std/strutils'
 	put "${t}/src/frontend/viewmodel/editor/wrap.nim" 'import ./text_store
 import regex'
-	put "${t}/src/frontend/headless_app/layout_model.nim" 'import std/[options, tables]'
-	put "${t}/src/frontend/headless_app/auto_hide_hover.nim" 'import ./layout_model'
-	put "${t}/src/frontend/headless_app/desktop_panes.nim" 'import ./layout_model
+	put "${t}/libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim" 'import std/[options, tables]'
+	put "${t}/libs/ct-docking-layout/src/ct_docking_layout/auto_hide_hover.nim" 'import ./layout_model'
+	put "${t}/libs/ct-docking-layout/src/ct_docking_layout.nim" 'import ct_docking_layout/[layout_model, auto_hide_hover]'
+	put "${t}/src/frontend/headless_app/desktop_panes.nim" 'import ct_docking_layout/layout_model
 import ../../common/types'
+	put "${t}/src/frontend/headless_app/codetracer_panes.nim" 'import ct_docking_layout/layout_model
+import ct_docking_layout/auto_hide_hover
+import ../../common/contributed_pane_id'
+	put "${t}/src/common/contributed_pane_id.nim" 'import std/strutils'
 	put "${t}/src/frontend/viewmodel/viewmodels/word_wrap_setting.nim" 'import ../editor/wrap
 import ../backend/backend_service'
 	put "${t}/src/frontend/viewmodel/backend/backend_service.nim" 'import std/options'
@@ -85,19 +90,25 @@ plant() { # plant FILE CONTENT — append CONTENT to FILE in a fresh tree
 plant src/frontend/viewmodel/editor/wrap.nim 'import ../viewmodels/word_wrap_setting'
 run_case "editor core imports a ViewModel" 1
 
-plant src/frontend/headless_app/layout_model.nim 'import ../tui/app/editor_view'
+plant libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim 'import tui/app/editor_view'
 run_case "layout core imports a terminal view" 1
 
-plant src/frontend/headless_app/auto_hide_hover.nim 'import ../../common/types'
+plant libs/ct-docking-layout/src/ct_docking_layout/auto_hide_hover.nim 'import common/types'
 run_case "layout core imports a CodeTracer shared module" 1
 
-plant src/frontend/headless_app/auto_hide_hover.nim 'import ./desktop_panes'
+plant libs/ct-docking-layout/src/ct_docking_layout/auto_hide_hover.nim 'import headless_app/desktop_panes'
 run_case "layout core imports CodeTracer's pane catalogue beside it" 1
+
+plant libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim 'import headless_app/codetracer_panes'
+run_case "layout core imports CodeTracer's panes module (catalogue, vocabulary, defaults)" 1
+
+plant libs/ct-docking-layout/src/ct_docking_layout.nim 'import ../../../src/common/types'
+run_case "the docking package's facade reaches into CodeTracer by a relative path" 1
 
 plant src/frontend/viewmodel/editor/text_store.nim 'import isonim_tui/text/width'
 run_case "editor core imports a front-end package" 1
 
-plant src/frontend/viewmodel/editor/text_store.nim 'import ../../headless_app/layout_model'
+plant src/frontend/viewmodel/editor/text_store.nim 'import ct_docking_layout/layout_model'
 run_case "one core imports the other" 1
 
 plant src/frontend/viewmodel/viewmodels/word_wrap_setting.nim 'import ../../ui/flow'

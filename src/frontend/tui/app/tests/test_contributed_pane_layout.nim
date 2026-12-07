@@ -12,10 +12,11 @@
 
 import std/[options, strutils, tables, unicode, unittest]
 
-import headless_app/auto_hide_hover
+import ct_docking_layout/auto_hide_hover
 import headless_app/codetracer_panes
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../input/mouse
 import ../layout/binding

@@ -104,7 +104,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]            # .../codetracer
 
 # --- subjects ---------------------------------------------------------------
-LAYOUT = "src/frontend/headless_app/layout_model.nim"
+LAYOUT = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 PMENU = "src/frontend/viewmodel/viewmodels/product_menu.nim"
 SCRUB = "src/frontend/viewmodel/viewmodels/scrollbar_scrubber.nim"
 VCH = "src/frontend/viewmodel/viewmodels/value_changes.nim"
@@ -135,8 +136,8 @@ DCONFIG = "src/frontend/index/config.nim"
 DSTATE = "src/frontend/viewmodel/views/isonim_state_view.nim"
 ENGINE = "src/db-backend/src/dap_handler.rs"
 # Part B (deliverables 8-11, and the future-output issue).
-GLHITS = "src/frontend/headless_app/golden_layout_hit.nim"
-LINTER = "src/frontend/headless_app/layout_interaction.nim"
+GLHITS = "libs/ct-docking-layout/src/ct_docking_layout/golden_layout_hit.nim"
+LINTER = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
 TBINDING = "src/frontend/tui/app/layout/binding.nim"
 TSHELL = "src/frontend/tui/app/views/shell.nim"
 TROLES = "src/frontend/tui/app/theme/roles.nim"
@@ -171,7 +172,7 @@ PRODUCERS = "src/frontend/tui/tests/test_plat40_producers.nim"
 FRAMEV = "src/frontend/tui/app/tests/test_frame_viewer_pane.nim"
 PTY = "src/frontend/tui/tests/real_terminal/test_plat51_pty.nim"
 GPLAN = "src/frontend/gpui/tests/test_plat51_gpui_plan.nim"
-GLHIT = "src/frontend/viewmodel/tests/unit/test_golden_layout_hit.nim"
+GLHIT = "libs/ct-docking-layout/tests/test_golden_layout_hit.nim"
 DROPREF = "src/frontend/tui/tests/test_plat51_dropzones_reference.nim"
 PARITYB = "src/frontend/tui/tests/test_plat51b_parity.nim"
 TOUT = "src/frontend/tui/tests/test_plat52_terminal_output.nim"
@@ -391,19 +392,23 @@ class Arm:
 
 ARMS = [
     # --- the layout model: the Timeline removed, a saved layout migrated -----
-    Arm("L1", LAYOUT,
+    Arm("L1", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "  if node.hasKey(\"pane\") and node[\"pane\"].kind == JString and\n      node[\"pane\"].getStr in RetiredPaneSpellings:\n    return nil\n",
         "  if false:\n    return nil\n",
         U_V5, "a v5 document's Timeline leaf is decoded, not dropped"),
-    Arm("L2", LAYOUT,
+    Arm("L2", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "    var mapped = survivors.find(old)\n",
         "    var mapped = 0\n",
         U_ACTIVE, "the stack's active tab falls on its first tab, not the one that slid in"),
-    Arm("L3", LAYOUT,
+    Arm("L3", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "      node[\"kind\"].getStr in [\"row\", \"column\"] and kept.len == 1 and\n",
         "      false and kept.len == 1 and\n",
         U_ALONE, "a row or column left with one child is kept as such"),
-    Arm("L4", LAYOUT,
+    Arm("L4", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "        d.delete(\"beside\")\n",
         "        discard\n",
         U_DOCKED, "a docked pane keeps a `beside` naming the retired Timeline"),
@@ -639,11 +644,13 @@ ARMS += [
     # H4 and H5 RE-AIMED 2026-12-01: the drag removes a builtin or an
     # extension's pane through one `cmd` (f594351d5).
     Arm("H4", LINTER,
-        "  let o = apply(layout, cmd)\n  if o.kind == loApplied: o.layout else: layout\n",
+        # Re-aimed 2026-12-07: the drag layout removes the source by id in one call.
+        "  let o = apply(layout, cmdRemovePane(source), anyPaneVocabulary())\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         H_PROXY, "the drag measures the arrangement with the dragged pane still in it"),
     Arm("H5", LINTER,
-        "  let o = apply(layout, cmd)\n  if o.kind == loApplied: o.layout else: layout\n",
+        # Re-aimed 2026-12-07: the drag layout removes the source by id in one call.
+        "  let o = apply(layout, cmdRemovePane(source), anyPaneVocabulary())\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         B_LIFT, "the terminal draws and hit-tests the drag with the pane still in place"),
     Arm("H6", GLHITS,

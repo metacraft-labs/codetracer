@@ -106,7 +106,8 @@ import viewmodels/macro_expansion_vm   # §E15: the Macro Expansion pane
 import viewmodels/verification_vm   # PLAT-63: the Verification pane
 import viewmodels/visual_replay_panes_vm   # PLAT-59: the Visual Replay panes
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../../common/view_vocabulary
 import ../../common/value_presentation

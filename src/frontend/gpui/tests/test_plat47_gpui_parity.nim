@@ -36,8 +36,9 @@ import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
-import headless_app/layout_model
-import headless_app/arrangement_relation
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/arrangement_relation
 import gpui/chrome
 import styles/generated/design_tokens
 

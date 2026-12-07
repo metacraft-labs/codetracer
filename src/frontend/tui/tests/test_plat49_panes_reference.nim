@@ -62,8 +62,8 @@ import ../../../common/assertion_tally
 import isonim/core/signals
 import codetracer_embed
 import headless_session
-import headless_app/layout_interaction
-import headless_app/auto_hide_hover
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/auto_hide_hover
 import headless_app/codetracer_panes
 import headless_app/session_tabs
 import headless_app/footer_info

@@ -38,7 +38,8 @@ import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_app/file_tree_menu
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import host/native_file_tree
 
 import ../app/edit_binding

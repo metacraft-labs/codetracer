@@ -17,8 +17,9 @@
 
 import std/[json, options, sets, unittest]
 
-import headless_app/layout_model
-import headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
 
 const
   Metrics = "acme-tools.metrics/overview"
@@ -82,8 +83,10 @@ suite "the layout commands name a contributed pane":
   test "move a contributed tab within its stack and into another":
     let within = applied(base().apply(
       cmdMoveTab(m(), builtinRef(paneState), 0)))
+    # The core's debug form prints every pane by its id; a contributed
+    # pane's id is its dotted name.
     ck $within.tree.children[0].children[1] ==
-      "stack(*contributed:" & Metrics & ", pane:state)"
+      "stack(*pane:" & Metrics & ", pane:state)"
     # Flame is a bare leaf; merge it into the stack first, then move Metrics
     # out of it by moving it beside Flame's new home.
     let merged = applied(base().apply(cmdMergeIntoStack(f(), m())))
@@ -192,7 +195,7 @@ suite "the layout commands name a contributed pane":
   test "PaneKind commands are the commands they always were":
     ck cmdActivateTab(paneState).subjectRef.sameSlot(builtinRef(paneState))
     ck cmdActivateTab(builtinRef(paneState)).activateTarget == paneState
-    ck cmdActivateTab(builtinRef(paneState)).activateContributed == ""
+    ck not cmdActivateTab(builtinRef(paneState)).subjectRef.isContributed
     ck cmdMoveTab(m(), builtinRef(paneState), 0).anchorRef.get.sameSlot(
       builtinRef(paneState))
     let a = base().apply(cmdRemovePane(paneState))

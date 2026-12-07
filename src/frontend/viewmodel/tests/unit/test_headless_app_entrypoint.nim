@@ -578,7 +578,7 @@ suite "Headless app — saving and restoring layouts":
     try:
       discard app.openSession(mockBackend().toBackendService(), "b",
         layout = initLayout(defaultReplayLayout(), @[DockedPane(
-          pane: paneEventLog, edge: leBottom, order: 0)]))
+          id: paneId(paneEventLog), edge: leBottom, order: 0)]))
     except HeadlessAppError:
       caught = true
     check caught

@@ -82,7 +82,8 @@ import isonim/core/[signals, computation]
 import isonim/viewmodel
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_session
 import store/replay_data_store
 import viewmodels/[debug_controls_vm, source_vm]

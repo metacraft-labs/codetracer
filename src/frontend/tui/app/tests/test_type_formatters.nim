@@ -59,7 +59,8 @@ import ../../../../common/assertion_tally
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../../../../common/value_presentation
 import ../formatters/type_formatters

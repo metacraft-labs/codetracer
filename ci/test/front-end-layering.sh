@@ -92,13 +92,15 @@ cd "${ROOT}" || exit 2
 
 # Search roots, as the ViewModel lanes compile (`--path:src/frontend/viewmodel`)
 # plus the frontend and src roots config.nims adds.
-SEARCH_ROOTS=("src/frontend/viewmodel" "src/frontend" "src" ".")
+SEARCH_ROOTS=("src/frontend/viewmodel" "src/frontend" "src" "libs/ct-docking-layout/src" ".")
 
 # ---------------------------------------------------------------------------
 # The layer table. ONE function, and every path below the three roots must
 # land in exactly one arm.
 # ---------------------------------------------------------------------------
-LAYOUT_CORE_MODULES="layout_model layout_interaction golden_layout_hit extent_distribution auto_hide_hover window_set arrangement_relation"
+# The docking-layout core is the package `libs/ct-docking-layout` (its root
+# is on the search roots above); every module of its `src/` is the core.
+LAYOUT_CORE_ROOT="libs/ct-docking-layout/src"
 
 # classify PATH — sets REPLY to the layer. A variable rather than output, so
 # the per-edge calls below cost no subshell (the gate makes thousands).
@@ -107,13 +109,8 @@ classify() {
 	case "${p}" in
 	*/tests/* | */benchmarks/* | */test_support/* | */property_test/*) REPLY="test" ;;
 	src/frontend/viewmodel/editor/*.nim) REPLY=core-editor ;;
-	src/frontend/headless_app/*.nim)
-		base="$(basename "${p}" .nim)"
-		case " ${LAYOUT_CORE_MODULES} " in
-		*" ${base} "*) REPLY=core-layout ;;
-		*) REPLY=vm ;;
-		esac
-		;;
+	"${LAYOUT_CORE_ROOT}"/*.nim | "${LAYOUT_CORE_ROOT}"/*/*.nim) REPLY=core-layout ;;
+	src/frontend/headless_app/*.nim) REPLY=vm ;;
 	# Views that happen to live under viewmodel/: the IsoNim web views, the
 	# web app shells and the DOM input adapters.
 	# `codetracer_ui_components` is the rendered-panes package surface
@@ -282,7 +279,7 @@ work="$(mktemp -d)"
 # The library's trap removes its log; this one replaces it, so remove both.
 trap 'rm -rf "${work}" "${IMPORT_UNANALYSABLE_LOG}"' EXIT
 
-mapfile -t files < <(find src/frontend src/common -name '*.nim' -type f 2>/dev/null | LC_ALL=C sort)
+mapfile -t files < <(find src/frontend src/common "${LAYOUT_CORE_ROOT}" -name '*.nim' -type f 2>/dev/null | LC_ALL=C sort)
 subjects=()
 for f in "${files[@]}"; do
 	classify "${f}"
@@ -293,7 +290,7 @@ done
 
 export -f classify external_class core_admits_external resolve check_file note \
 	nim_imports normpath
-export LAYOUT_CORE_MODULES IMPORT_UNANALYSABLE_LOG
+export LAYOUT_CORE_ROOT IMPORT_UNANALYSABLE_LOG
 SEARCH_ROOTS_STR="${SEARCH_ROOTS[*]}"
 export SEARCH_ROOTS_STR
 

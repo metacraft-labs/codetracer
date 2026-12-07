@@ -58,7 +58,8 @@ import codetracer_embed
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../edit_binding
 import ../layout/profile

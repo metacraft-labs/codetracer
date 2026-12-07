@@ -45,23 +45,20 @@ type
 
   AutoHideReply* = object
     cue*: AutoHideCue
-    pane*: PaneKind
-      ## The built-in pane the cue is about; meaningful only when `paneRef`
-      ## names a built-in pane (an extension's docked pane previews too).
-    paneRef*: PaneRef
-      ## The pane the cue is about, in either namespace.
+    id*: PaneId
+      ## The pane the cue is about.
 
   AutoHideHover* = object
     ## The pointer's timing. A value; the front-end keeps one.
-    pending*: Option[PaneRef]
+    pending*: Option[PaneId]
       ## The label under the pointer whose preview is due at `pendingAt`.
     pendingAt*: int64
-    previewing*: Option[PaneRef]
+    previewing*: Option[PaneId]
       ## The pane this machine is previewing (its overlay is up).
     leaveAt*: int64
       ## When a preview closes because the pointer left the zone; -1 while
       ## it is inside (or no preview is up).
-    overLabel*: Option[PaneRef]
+    overLabel*: Option[PaneId]
       ## The label the pointer was over at its last report.
     previewDelayMs*: int64
       ## How long the pointer rests on a label before its pane previews.
@@ -75,21 +72,18 @@ func initAutoHideHover*(previewDelayMs, leaveDelayMs: int64): AutoHideHover =
   ## delays. Both must be non-negative; zero means "at the next `tick`".
   doAssert previewDelayMs >= 0 and leaveDelayMs >= 0,
     "auto-hide delays are durations"
-  AutoHideHover(pending: none(PaneRef), pendingAt: -1,
-                previewing: none(PaneRef), leaveAt: -1,
-                overLabel: none(PaneRef),
+  AutoHideHover(pending: none(PaneId), pendingAt: -1,
+                previewing: none(PaneId), leaveAt: -1,
+                overLabel: none(PaneId),
                 previewDelayMs: previewDelayMs, leaveDelayMs: leaveDelayMs)
 
-func same(a, b: Option[PaneRef]): bool =
-  ## Slot identity, whichever namespace (`layout_model.sameSlot`).
-  if a.isSome != b.isSome: return false
-  a.isNone or sameSlot(a.get, b.get)
+func same(a, b: Option[PaneId]): bool =
+  a == b
 
-func replyFor(cue: AutoHideCue; r: PaneRef): AutoHideReply =
-  AutoHideReply(cue: cue, paneRef: r,
-                pane: (if r.isContributed: PaneKind.low else: r.builtin))
+func replyFor(cue: AutoHideCue; id: PaneId): AutoHideReply =
+  AutoHideReply(cue: cue, id: id)
 
-func pointerAt*(h: var AutoHideHover; label: Option[PaneRef];
+func pointerAt*(h: var AutoHideHover; label: Option[PaneId];
                 inOverlay: bool; labelIsOpen: bool;
                 nowMs: int64): AutoHideReply =
   ## The pointer moved: it is over `label` (a strip label, or none), inside
@@ -100,14 +94,14 @@ func pointerAt*(h: var AutoHideHover; label: Option[PaneRef];
   let entered = label.isSome and not same(h.overLabel, label)
   h.overLabel = label
   if label.isNone:
-    h.pending = none(PaneRef)
+    h.pending = none(PaneId)
   elif entered:
     if labelIsOpen:
-      h.pending = none(PaneRef)
+      h.pending = none(PaneId)
       # The desktop: hovering a docked-open tab closes a preview of another.
       if h.previewing.isSome and not same(h.previewing, label):
         result = replyFor(ahcDismiss, h.previewing.get)
-        h.previewing = none(PaneRef)
+        h.previewing = none(PaneId)
         h.leaveAt = -1
         return
     elif not same(h.previewing, label):
@@ -120,24 +114,17 @@ func pointerAt*(h: var AutoHideHover; label: Option[PaneRef];
     elif h.leaveAt < 0:
       h.leaveAt = nowMs + h.leaveDelayMs
 
-func pointerAt*(h: var AutoHideHover; label: Option[PaneKind];
-                inOverlay: bool; labelIsOpen: bool;
-                nowMs: int64): AutoHideReply =
-  ## `pointerAt` over a built-in pane's label (or none).
-  let r = if label.isSome: some(builtinRef(label.get)) else: none(PaneRef)
-  h.pointerAt(r, inOverlay, labelIsOpen, nowMs)
-
 func tick*(h: var AutoHideHover; nowMs: int64): AutoHideReply =
   ## The clock moved: a due preview opens, a due dismissal closes.
   if h.pending.isSome and nowMs >= h.pendingAt:
     let pane = h.pending.get
-    h.pending = none(PaneRef)
+    h.pending = none(PaneId)
     h.previewing = some(pane)
     h.leaveAt = -1
     return replyFor(ahcPreview, pane)
   if h.previewing.isSome and h.leaveAt >= 0 and nowMs >= h.leaveAt:
     let pane = h.previewing.get
-    h.previewing = none(PaneRef)
+    h.previewing = none(PaneId)
     h.leaveAt = -1
     return replyFor(ahcDismiss, pane)
   AutoHideReply(cue: ahcNone)
@@ -153,11 +140,11 @@ func nextDueMs*(h: AutoHideHover): int64 =
 func clicked*(h: var AutoHideHover) =
   ## A label was clicked (it docks open or closes): no preview is pending or
   ## up any more — the layout's command hides the overlay.
-  h.pending = none(PaneRef)
-  h.previewing = none(PaneRef)
+  h.pending = none(PaneId)
+  h.previewing = none(PaneId)
   h.leaveAt = -1
 
 func overlayClosed*(h: var AutoHideHover) =
   ## The overlay closed for another reason (Escape, an outside click).
-  h.previewing = none(PaneRef)
+  h.previewing = none(PaneId)
   h.leaveAt = -1

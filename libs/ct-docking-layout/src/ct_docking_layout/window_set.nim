@@ -48,7 +48,7 @@
 ## front-end whose windows have no bounds it can state (a terminal) says so by
 ## leaving it `none` rather than by writing zeros.
 
-import std/[json, options]
+import std/[json, options, sets]
 
 import ./layout_model
 
@@ -125,7 +125,7 @@ type
   WindowSetProblem* = object
     kind*: WindowSetProblemKind
     window*: Option[WindowId]
-    pane*: Option[PaneKind]
+    id*: Option[PaneId]
     layoutProblem*: Option[LayoutProblem]
       ## Set when the refusal came from the `Layout` half — the `apply` that
       ## said no. Carried rather than flattened, so a caller can report "the
@@ -211,11 +211,11 @@ proc clone*(ws: WindowSet): WindowSet =
 # ---------------------------------------------------------------------------
 
 proc refuse(kind: WindowSetProblemKind; window = none(WindowId);
-            pane = none(PaneKind);
+            id = none(PaneId);
             lp = none(LayoutProblem)): WindowSetOutcome =
   WindowSetOutcome(kind: wsRefused,
                    problem: WindowSetProblem(kind: kind, window: window,
-                                             pane: pane, layoutProblem: lp))
+                                             id: id, layoutProblem: lp))
 
 proc applied(ws: WindowSet): WindowSetOutcome =
   WindowSetOutcome(kind: wsApplied, windows: ws)
@@ -224,8 +224,8 @@ proc applied(ws: WindowSet): WindowSetOutcome =
 # Operations
 # ---------------------------------------------------------------------------
 
-proc applyIn*(ws: WindowSet; id: WindowId;
-              cmd: LayoutCommand): WindowSetOutcome =
+proc applyIn*(ws: WindowSet; id: WindowId; cmd: LayoutCommand;
+              vocab: PaneVocabulary): WindowSetOutcome =
   ## Run an ordinary `LayoutCommand` against one window. Never mutates `ws`.
   ##
   ## This is what makes the set a thin layer rather than a second algebra:
@@ -234,20 +234,20 @@ proc applyIn*(ws: WindowSet; id: WindowId;
   let at = ws.indexOf(id)
   if at < 0:
     return refuse(wpUnknownWindow, window = some(id))
-  let outcome = apply(ws.windows[at].layout, cmd)
+  let outcome = apply(ws.windows[at].layout, cmd, vocab)
   case outcome.kind
   of loNoOp:
     WindowSetOutcome(kind: wsNoOp)
   of loRefused:
-    refuse(wpLayoutRefused, window = some(id), pane = outcome.problem.pane,
+    refuse(wpLayoutRefused, window = some(id), id = outcome.problem.id,
            lp = some(outcome.problem))
   of loApplied:
     var next = ws.clone()
     next.windows[at].layout = outcome.layout
     applied(next)
 
-proc moveTabToWindow*(ws: WindowSet; pane: PaneKind; source, destination: WindowId;
-                      beside: Option[PaneKind] = none(PaneKind)):
+proc moveTabToWindow*(ws: WindowSet; pane: PaneId; source, destination: WindowId;
+                      beside: Option[PaneId] = none(PaneId)):
     WindowSetOutcome =
   ## §3A.1's headline: move a pane to another top-level window.
   ##
@@ -263,28 +263,31 @@ proc moveTabToWindow*(ws: WindowSet; pane: PaneKind; source, destination: Window
   ##     produces a VALUE; if the insertion then refuses, that value is
   ##     discarded and `ws` was never touched. There is no half-move to undo.
   if source == destination:
-    return refuse(wpSameWindow, window = some(source), pane = some(pane))
+    return refuse(wpSameWindow, window = some(source), id = some(pane))
   let srcAt = ws.indexOf(source)
   if srcAt < 0:
-    return refuse(wpUnknownWindow, window = some(source), pane = some(pane))
+    return refuse(wpUnknownWindow, window = some(source), id = some(pane))
   let dstAt = ws.indexOf(destination)
   if dstAt < 0:
     return refuse(wpUnknownWindow, window = some(destination),
-                  pane = some(pane))
+                  id = some(pane))
   let title =
     block:
       let leaf = ws.windows[srcAt].layout.tree.find(pane)
       if leaf.isNil: "" else: leaf.title
-  let removal = apply(ws.windows[srcAt].layout, cmdRemovePane(pane))
+  # The pane is already one of the set's, so no vocabulary judges it here.
+  let removal = apply(ws.windows[srcAt].layout, cmdRemovePane(pane),
+                      anyPaneVocabulary())
   case removal.kind
   of loNoOp:
     return WindowSetOutcome(kind: wsNoOp)
   of loRefused:
-    return refuse(wpLayoutRefused, window = some(source), pane = some(pane),
+    return refuse(wpLayoutRefused, window = some(source), id = some(pane),
                   lp = some(removal.problem))
   of loApplied: discard
   let insertion = apply(ws.windows[dstAt].layout,
-                        cmdAddPane(pane, title, after = beside))
+                        cmdAddPane(pane, title, after = beside),
+                        anyPaneVocabulary())
   case insertion.kind
   of loNoOp:
     return WindowSetOutcome(kind: wsNoOp)
@@ -292,7 +295,7 @@ proc moveTabToWindow*(ws: WindowSet; pane: PaneKind; source, destination: Window
     # The removal is discarded here. That is the atomicity, and it is a
     # consequence of `apply` returning values rather than mutating.
     return refuse(wpPaneInTwoWindows, window = some(destination),
-                  pane = some(pane), lp = some(insertion.problem))
+                  id = some(pane), lp = some(insertion.problem))
   of loApplied: discard
   var next = ws.clone()
   next.windows[srcAt].layout = removal.layout
@@ -309,9 +312,9 @@ proc openWindow*(ws: WindowSet; id: WindowId; layout: Layout;
   if ws.indexOf(id) >= 0:
     return refuse(wpDuplicateWindowId, window = some(id))
   for w in ws.windows:
-    for p in w.layout.allPanes():
+    for p in w.layout.allPaneIds():
       if layout.tree.contains(p) or layout.dockedIndex(p) >= 0:
-        return refuse(wpPaneInTwoWindows, window = some(id), pane = some(p))
+        return refuse(wpPaneInTwoWindows, window = some(id), id = some(p))
   var next = ws.clone()
   next.windows.add(WindowSlot(id: id, layout: layout, bounds: bounds))
   applied(next)
@@ -345,7 +348,8 @@ proc focus*(ws: WindowSet; id: WindowId): WindowSetOutcome =
 # Validation
 # ---------------------------------------------------------------------------
 
-proc validate*(ws: WindowSet; owned: set[PaneKind]): seq[WindowSetProblem] =
+proc validate*(ws: WindowSet; vocab: PaneVocabulary;
+               owned: HashSet[PaneId]): seq[WindowSetProblem] =
   ## Every way the set is wrong. Layout-level defects are reported through
   ## `layoutProblem`, so one walk answers both levels.
   ##
@@ -354,35 +358,35 @@ proc validate*(ws: WindowSet; owned: set[PaneKind]): seq[WindowSetProblem] =
   result = @[]
   if ws.windows.len == 0:
     result.add(WindowSetProblem(kind: wpNoWindows, window: none(WindowId),
-                                pane: none(PaneKind),
+                                id: none(PaneId),
                                 layoutProblem: none(LayoutProblem)))
     return
   if ws.focused < 0 or ws.focused >= ws.windows.len:
     result.add(WindowSetProblem(kind: wpFocusOutOfRange, window: none(WindowId),
-                                pane: none(PaneKind),
+                                id: none(PaneId),
                                 layoutProblem: none(LayoutProblem)))
   for i, w in ws.windows:
     for j in 0 ..< i:
       if ws.windows[j].id == w.id:
         result.add(WindowSetProblem(kind: wpDuplicateWindowId,
-                                    window: some(w.id), pane: none(PaneKind),
+                                    window: some(w.id), id: none(PaneId),
                                     layoutProblem: none(LayoutProblem)))
     # `{}` is exact here, not a shortcut: ownership spans the SET (below), so
     # asking each window alone would report every pane another window holds.
-    for p in validate(w.layout, {}):
+    for p in validate(w.layout, vocab, initHashSet[PaneId]()):
       result.add(WindowSetProblem(kind: wpLayoutInvalid, window: some(w.id),
-                                  pane: p.pane, layoutProblem: some(p)))
+                                  id: p.id, layoutProblem: some(p)))
   # A pane may appear in exactly one window. `panel_transfer.nim` removes
   # before it adds for this reason; a set in which it did not would render the
   # same ViewModel in two windows, which is `lpDuplicatePane` across a
   # boundary `validate(Layout)` cannot see.
   for i, w in ws.windows:
-    for p in w.layout.allPanes():
+    for p in w.layout.allPaneIds():
       for j in (i + 1) ..< ws.windows.len:
         if ws.windows[j].layout.tree.contains(p) or
            ws.windows[j].layout.dockedIndex(p) >= 0:
           result.add(WindowSetProblem(kind: wpPaneInTwoWindows,
-                                      window: some(w.id), pane: some(p),
+                                      window: some(w.id), id: some(p),
                                       layoutProblem: none(LayoutProblem)))
   # `owned` is the shell's set, exactly as it is for `validate(Layout)`, and
   # here it spans the whole set rather than one window — which is the answer a
@@ -394,18 +398,20 @@ proc validate*(ws: WindowSet; owned: set[PaneKind]): seq[WindowSetProblem] =
         found = true
     if not found:
       result.add(WindowSetProblem(
-        kind: wpLayoutInvalid, window: none(WindowId), pane: some(p),
+        kind: wpLayoutInvalid, window: none(WindowId), id: some(p),
         layoutProblem: some(LayoutProblem(kind: lpPaneNeitherPlacedNorDocked,
-                                          path: "", pane: some(p)))))
+                                          path: "", id: some(p)))))
 
-proc isValid*(ws: WindowSet; owned: set[PaneKind]): bool =
-  validate(ws, owned).len == 0
+proc isValid*(ws: WindowSet; vocab: PaneVocabulary;
+              owned: HashSet[PaneId]): bool =
+  validate(ws, vocab, owned).len == 0
 
 # ---------------------------------------------------------------------------
 # Persistence
 # ---------------------------------------------------------------------------
 
-proc saveWindowSet*(ws: WindowSet): JsonNode =
+proc saveWindowSet*(ws: WindowSet;
+                    saveLayout: proc (l: Layout): JsonNode): JsonNode =
   ## §3A.1: "restoring a session should restore the window SET, not one
   ## window's arrangement — which is more than `savedLayoutConfig` captures
   ## today."
@@ -425,10 +431,12 @@ proc saveWindowSet*(ws: WindowSet): JsonNode =
     arr.add(entry)
   result["windows"] = arr
 
-proc restoreWindowSet*(j: JsonNode): WindowSet =
-  ## Decode. Each window's layout goes through `restoreLayoutDocument`, so a
-  ## v1 layout inside a v1 window set migrates without this module knowing
-  ## that layouts have versions at all.
+proc restoreWindowSet*(j: JsonNode;
+                       restoreLayout: proc (doc: JsonNode): Layout): WindowSet =
+  ## Decode. Each window's layout goes through the caller's `restoreLayout`
+  ## (the product's codec, with its own migrations), so an old layout inside
+  ## a window set migrates without this module knowing that layouts have
+  ## versions at all.
   if j.isNil or j.kind != JObject:
     raise (ref LayoutDecodeError)(
       kind: ldeNotAnObject,
@@ -476,7 +484,7 @@ proc restoreWindowSet*(j: JsonNode): WindowSet =
         kind: ldeMissingField, detail: "layout",
         msg: "restoreWindowSet: window has no 'layout'")
     var slot = WindowSlot(id: WindowId(entry["id"].getInt),
-                          layout: restoreLayoutDocument(entry["layout"]),
+                          layout: restoreLayout(entry["layout"]),
                           bounds: none(WindowBounds))
     if entry.hasKey("bounds"):
       let b = entry["bounds"]

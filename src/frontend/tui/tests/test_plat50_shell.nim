@@ -33,7 +33,8 @@ import ../app/theme/capabilities
 import ../app/theme/roles
 import ../app/theme/cell_style
 import ../app/views/point_list
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.

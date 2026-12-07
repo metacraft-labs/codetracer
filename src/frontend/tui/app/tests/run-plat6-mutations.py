@@ -4,7 +4,7 @@
 Every case in PLAT-6's four suites claims to detect something. This script
 proves it, one case at a time: it patches a single line of the SUBJECT
 (`app/layout/binding.nim`, `app/layout/tab_strip.nim`, `app/input/mouse.nim`,
-`app/runtime.nim`, or `headless_app/layout_model.nim` where the property is one
+`app/runtime.nim`, or `ct_docking_layout/layout_model.nim` where the property is one
 PLAT-4 owns and this binding depends on) and requires that the **named** case
 fails. A mutation killed only by some other case is MISDIRECTED and is a
 failure of this harness, not a pass.
@@ -142,9 +142,9 @@ DOC = "src/frontend/tui/app/layout/persistence.nim"
 MOUSE = "src/frontend/tui/app/input/mouse.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 STORE = "src/frontend/tui/host/layout_store.nim"
-INTER = "src/frontend/headless_app/layout_interaction.nim"
-GLHIT = "src/frontend/headless_app/golden_layout_hit.nim"
-MODEL = "src/frontend/headless_app/layout_model.nim"
+INTER = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
+GLHIT = "libs/ct-docking-layout/src/ct_docking_layout/golden_layout_hit.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
 
 # THE HARNESS'S OWN INSTRUMENTS, held to the same restoration check as the

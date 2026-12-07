@@ -31,7 +31,8 @@ import ../../keymap/operation_catalogue
 import ../../keymap/binding_sets
 import ../../keymap/user_keymap
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # ---------------------------------------------------------------------------
 # KL-2 beyond the editor: a base covers every catalogued operation of every

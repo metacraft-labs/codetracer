@@ -94,7 +94,8 @@
 import std/[algorithm, json, options, strutils, unittest]
 import ../../../../common/assertion_tally
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 # `ProductMode` (`pmEdit`) for the Edit-mode cases, through the facade the
 # modules under test use.
 import codetracer_embed

@@ -41,7 +41,8 @@ import ../../../../common/assertion_tally
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import codetracer_embed
 
 import ../layout/profile

@@ -65,7 +65,8 @@ import headless_session
 import store/[replay_data_store, types]
 import viewmodels/[calltrace_vm, debug_controls_vm, source_vm]
 import sdk/source_provider
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/call_stack_binding
 import ../app/input/call_stack_keys

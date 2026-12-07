@@ -100,7 +100,8 @@ OMNIVM = "src/frontend/viewmodel/viewmodels/omnibar_vm.nim"
 OMNISRC = "src/frontend/viewmodel/viewmodels/omnibar_sources.nim"
 ICONS = "src/frontend/viewmodel/viewmodels/transport_icons.nim"
 RASTER = "src/common/terminal_graphics/path_raster.nim"
-LAYOUTMODEL = "src/frontend/headless_app/layout_model.nim"
+LAYOUTMODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 TABS = "src/frontend/headless_app/session_tabs.nim"
 TOPBAR = "src/frontend/tui/app/views/top_bar.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
@@ -371,8 +372,9 @@ ARMS = [
         C_TABS,
         "stepping past the last session tab does not wrap"),
     # --- the shared default's footer ------------------------------------------------
-    Arm("SD1", LAYOUTMODEL,
-        "               order: 2),\n    DockedPane(pane: paneRequests, "
+    Arm("SD1", CTPANES,
+        # Re-aimed 2026-12-07: the shared default's docked footer is CodeTracer's catalogue (codetracer_panes.nim) and names its panes by id.
+        "               order: 2),\n    DockedPane(id: paneId(paneRequests), "
         "title: \"REQUESTS\", edge: leBottom,\n               order: 3)]\n",
         "               order: 2)]\n",
         C_FOOTER,

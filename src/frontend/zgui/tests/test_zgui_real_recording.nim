@@ -43,7 +43,8 @@ import ../../../common/value_presentation
 import ../../styles/generated/design_tokens
 import ../../tui/tests/fixtures/fixture_provider
 import ../app/zgui_leaves
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 var countedAssertions = 0
 const ExpectedAssertions = 64

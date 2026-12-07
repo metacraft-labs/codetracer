@@ -17,7 +17,8 @@
 
 import std/[importutils, json, options, os, sequtils, strutils, tables, tempfiles, times, unittest]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/runtime
 import ../app/views/shell

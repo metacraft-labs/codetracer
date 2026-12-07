@@ -32,7 +32,8 @@
 
 import std/[strutils, unicode]
 
-import ./layout_model
+import ct_docking_layout/layout_model
+import ./codetracer_panes
 # The menu types and each action's operation; re-exported so every importer
 # of this module keeps reading them from here.
 import ./context_menu_model

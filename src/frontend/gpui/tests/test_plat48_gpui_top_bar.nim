@@ -12,7 +12,8 @@ import std/[json, options, strutils, tables, unittest]
 import ../../../common/assertion_tally
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../app/dock_projection
 import ../chrome
 import ../window_geometry

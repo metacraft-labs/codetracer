@@ -30,7 +30,8 @@ import ../../../common/assertion_tally
 
 import store/types as store_types
 import ../../view_vocabulary/pane_views
-import ../../headless_app/layout_model
+import ct_docking_layout/layout_model
+import ../../headless_app/codetracer_panes
 import ../../../common/view_vocabulary
 import ../../../common/value_presentation
 import ../app/runtime

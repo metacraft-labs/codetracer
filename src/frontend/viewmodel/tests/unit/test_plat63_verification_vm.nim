@@ -47,7 +47,8 @@ import ../../viewmodels/verification_payload
 import ../../viewmodels/verification_vm
 import ../../viewmodels/counterexample_session_vm
 import ../../views/isonim_verification_view
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/desktop_panes
 import ../../../../common/types
 

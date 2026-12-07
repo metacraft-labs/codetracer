@@ -158,21 +158,16 @@ type
     region*: DropRegion
     case kind*: DropTargetKind
     of dtIntoStack:
-      stackAnchor*: PaneKind
+      stackAnchor*: PaneId
         ## A pane in the destination stack. Named by pane rather than by path
         ## for `lcMoveTab`'s reason: a path is a renderer's way of pointing.
-        ## Meaningful only when `stackAnchorContributed` is empty.
-      stackAnchorContributed*: string
-        ## The anchor is an extension's pane (`anchorOf` reads both).
       index*: int
         ## Which slot of the tab strip. Meaningful when the anchor is already
         ## in a stack; when it is a BARE pane the drop turns it into a two-tab
         ## stack and the newcomer is always the second tab, so the index is
         ## `1` and `lcMergeIntoStack` — which has no index — is what commits.
     of dtSplitBefore, dtSplitAfter:
-      splitTarget*: PaneKind
-      splitTargetContributed*: string
-        ## The split target is an extension's pane (`splitOf` reads both).
+      splitTarget*: PaneId
       axis*: SplitAxis
     of dtDockEdge, dtSplitRoot:
       edge*: LayoutEdge
@@ -202,10 +197,8 @@ type
     ## Layout-ViewModel §4.1, verbatim in its field set.
     case kind*: InteractionKind
     of ikDraggingTab:
-      source*: PaneKind
-        ## Meaningful only when `sourceContributed` is empty: the dragged pane
-        ## may be an extension's (`sourceRef` reads both).
-      sourceContributed*: string
+      source*: PaneId
+        ## The dragged pane.
       origin*: DragOrigin
       hover*: Option[DropTarget]
         ## Where it would land right now. `none` while the pointer is over
@@ -229,9 +222,8 @@ type
         ## carry (a proposal equal to the committed weights names no pair).
     of ikRevealingDock:
       edge*: LayoutEdge
-      pane*: PaneKind
-        ## Meaningful only when `paneContributed` is empty (`revealRef`).
-      paneContributed*: string
+      pane*: PaneId
+        ## The docked pane shown as an overlay.
     of ikNone:
       discard
 
@@ -334,22 +326,15 @@ type
     ## change to the persisted model's representation, which is PLAT-4's
     ## decision and not a binding's to take. What IS true, and is what this
     ## type buys, is that the terminal binding never holds a node reference at
-    ## all: it resolves paths to `NodeInfo` and panes to `PaneKind`, and its
+    ## all: it resolves paths to `NodeInfo` and panes to `PaneId`, and its
     ## whole public surface is free of `LayoutNode`.
     path*: string
       ## The path this describes, echoed back so a caller that resolved a
       ## pointer keeps the two together.
     kind*: LayoutNodeKind
-    pane*: PaneKind
-      ## Meaningful only when `kind == lnPane` AND `contributedPane` is empty;
-      ## `PaneKind.low` otherwise, and a caller must branch on `kind` first.
-      ## Not an `Option` because the branch is already mandatory for every
-      ## other field here.
-    contributedPane*: string
-      ## The leaf's contributed pane id, or `""` for a built-in pane and for
-      ## every container. A copied string, like every field here: a caller
-      ## that reads `pane` without checking this would name `paneEditor` for an
-      ## extension's tab — `paneRef` is the reading that cannot.
+    id*: PaneId
+      ## The leaf's pane; empty for a container, and a caller must branch on
+      ## `kind` first.
     title*: string
     weight*: float
     childCount*: int
@@ -368,16 +353,9 @@ proc nodeInfoAtPath*(root: LayoutNode; path: string): Option[NodeInfo] =
     return none(NodeInfo)
   some(NodeInfo(
     path: path, kind: node.kind,
-    pane: (if node.kind == lnPane and not node.isContributed: node.pane
-           else: PaneKind.low),
-    contributedPane: (if node.isContributed: node.contributedPane else: ""),
+    id: (if node.kind == lnPane: node.id else: PaneId("")),
     title: node.title, weight: node.weight, childCount: node.children.len,
     activeIndex: (if node.kind == lnStack: node.activeIndex else: -1)))
-
-func paneRef*(info: NodeInfo): PaneRef =
-  ## A leaf's identity in its own namespace. Only meaningful for a leaf.
-  if info.contributedPane.len > 0: contributedRef(info.contributedPane)
-  else: builtinRef(info.pane)
 
 proc parentPath*(path: string): Option[string] =
   ## The path of the node one level up, or `none` for the root — which has no
@@ -398,14 +376,9 @@ proc childPathOf*(path: string; index: int): string =
   ## them.
   childPath(path, index)
 
-proc panePath*(layout: Layout; kind: PaneKind): Option[string] =
-  ## The path of the leaf holding `kind`, or `none` when it is not placed.
-  let leaf = layout.tree.find(kind)
-  if leaf.isNil: none(string) else: nodePath(layout.tree, leaf)
-
-proc panePath*(layout: Layout; r: PaneRef): Option[string] =
-  ## The path of the leaf holding the pane `r` names, in either namespace.
-  let leaf = layout.tree.find(r)
+proc panePath*(layout: Layout; id: PaneId): Option[string] =
+  ## The path of the leaf holding `id`, or `none` when it is not placed.
+  let leaf = layout.tree.find(id)
   if leaf.isNil: none(string) else: nodePath(layout.tree, leaf)
 
 # ---------------------------------------------------------------------------
@@ -413,54 +386,24 @@ proc panePath*(layout: Layout; r: PaneRef): Option[string] =
 # are variant objects and a test compares whole candidate lists.
 # ---------------------------------------------------------------------------
 
-func anchorOf*(t: DropTarget): PaneRef =
-  ## A join target's anchor, in its own namespace.
-  if t.stackAnchorContributed.len > 0: contributedRef(t.stackAnchorContributed)
-  else: builtinRef(t.stackAnchor)
-
-func splitOf*(t: DropTarget): PaneRef =
-  ## A split target's pane, in its own namespace.
-  if t.splitTargetContributed.len > 0: contributedRef(t.splitTargetContributed)
-  else: builtinRef(t.splitTarget)
-
-func sourceRef*(i: Interaction): PaneRef =
-  ## The dragged pane, in its own namespace. Only for `ikDraggingTab`.
-  if i.sourceContributed.len > 0: contributedRef(i.sourceContributed)
-  else: builtinRef(i.source)
-
-func revealRef*(i: Interaction): PaneRef =
-  ## The revealed docked pane, in its own namespace. Only for
-  ## `ikRevealingDock`.
-  if i.paneContributed.len > 0: contributedRef(i.paneContributed)
-  else: builtinRef(i.pane)
-
-func kindPart(r: PaneRef): PaneKind =
-  if r.isContributed: PaneKind.low else: r.builtin
-
-func idPart(r: PaneRef): string =
-  if r.isContributed: r.id else: ""
-
-proc intoStackTarget(anchor: PaneRef; index: int;
+proc intoStackTarget(anchor: PaneId; index: int;
                      region: DropRegion): DropTarget =
-  DropTarget(kind: dtIntoStack, stackAnchor: kindPart(anchor),
-             stackAnchorContributed: idPart(anchor), index: index,
+  DropTarget(kind: dtIntoStack, stackAnchor: anchor, index: index,
              region: region)
 
-proc splitTargetOf(kind: DropTargetKind; target: PaneRef; axis: SplitAxis;
+proc splitTargetOf(kind: DropTargetKind; target: PaneId; axis: SplitAxis;
                    region: DropRegion): DropTarget =
   if kind == dtSplitBefore:
-    DropTarget(kind: dtSplitBefore, splitTarget: kindPart(target),
-               splitTargetContributed: idPart(target), axis: axis,
+    DropTarget(kind: dtSplitBefore, splitTarget: target, axis: axis,
                region: region)
   else:
-    DropTarget(kind: dtSplitAfter, splitTarget: kindPart(target),
-               splitTargetContributed: idPart(target), axis: axis,
+    DropTarget(kind: dtSplitAfter, splitTarget: target, axis: axis,
                region: region)
 
-proc draggingOf(source: PaneRef; origin: DragOrigin;
+proc draggingOf(source: PaneId; origin: DragOrigin;
                 hover: Option[DropTarget]): Interaction =
-  Interaction(kind: ikDraggingTab, source: kindPart(source),
-              sourceContributed: idPart(source), origin: origin, hover: hover)
+  Interaction(kind: ikDraggingTab, source: source, origin: origin,
+              hover: hover)
 
 proc `==`*(a, b: DropRegion): bool =
   if a.kind != b.kind or a.path != b.path:
@@ -475,12 +418,9 @@ proc `==`*(a, b: DropTarget): bool =
     return false
   case a.kind
   of dtIntoStack:
-    a.stackAnchor == b.stackAnchor and
-      a.stackAnchorContributed == b.stackAnchorContributed and
-      a.index == b.index
+    a.stackAnchor == b.stackAnchor and a.index == b.index
   of dtSplitBefore, dtSplitAfter:
-    a.splitTarget == b.splitTarget and
-      a.splitTargetContributed == b.splitTargetContributed and a.axis == b.axis
+    a.splitTarget == b.splitTarget and a.axis == b.axis
   of dtDockEdge, dtSplitRoot: a.edge == b.edge
 
 proc `$`*(r: DropRegion): string =
@@ -494,9 +434,9 @@ proc `$`*(r: DropRegion): string =
 proc `$`*(t: DropTarget): string =
   case t.kind
   of dtIntoStack:
-    "intoStack(" & $t.anchorOf & ", " & $t.index & ") @" & $t.region
+    "intoStack(" & $t.stackAnchor & ", " & $t.index & ") @" & $t.region
   of dtSplitBefore, dtSplitAfter:
-    $t.kind & "(" & $t.splitOf & ", " & $t.axis & ") @" & $t.region
+    $t.kind & "(" & $t.splitTarget & ", " & $t.axis & ") @" & $t.region
   of dtDockEdge:
     "dockEdge(" & $t.edge & ") @" & $t.region
   of dtSplitRoot:
@@ -512,7 +452,7 @@ proc `$`*(i: Interaction): string =
   case i.kind
   of ikNone: "none"
   of ikDraggingTab:
-    "draggingTab(" & $i.sourceRef & " from " & $i.origin & ", hover=" &
+    "draggingTab(" & $i.source & " from " & $i.origin & ", hover=" &
       (if i.hover.isSome: $i.hover.get else: "-") & ")"
   of ikResizingSplit:
     var parts: seq[string] = @[]
@@ -521,7 +461,7 @@ proc `$`*(i: Interaction): string =
     "resizingSplit('" & i.node & "', [" & parts.join(", ") & "]" &
       (if i.divider.isSome: ", divider " & $i.divider.get else: "") & ")"
   of ikRevealingDock:
-    "revealingDock(" & $i.revealRef & "@" & $i.edge & ")"
+    "revealingDock(" & $i.pane & "@" & $i.edge & ")"
 
 # ---------------------------------------------------------------------------
 # §4.2 — the drop-target model
@@ -557,7 +497,7 @@ func rootSplitOf(edge: LayoutEdge): (SplitAxis, SplitSide) =
   of leTop: (saColumn, ssBefore)
   of leBottom: (saColumn, ssAfter)
 
-proc commandFor*(layout: Layout; source: PaneRef;
+proc commandFor*(layout: Layout; source: PaneId;
                  target: DropTarget): Option[LayoutCommand] =
   ## The command a drop on `target` would issue. **Pure, and the only place
   ## the target vocabulary meets the command vocabulary** — `commit` is this
@@ -578,13 +518,13 @@ proc commandFor*(layout: Layout; source: PaneRef;
     # the tree (PLAT-5's closing pass, 2026-09-27). Until then a docked source
     # rejoined a stack through `ahRestore`, which places AFTER an anchor — so
     # the first slot and a bare-pane anchor were not reachable at all.
-    let anchorLeaf = layout.tree.find(target.anchorOf)
+    let anchorLeaf = layout.tree.find(target.stackAnchor)
     if anchorLeaf.isNil:
       return none(LayoutCommand)
     let parent = parentOf(layout.tree, anchorLeaf)
     if not parent.isNil and parent.kind == lnStack:
-      return some(cmdMoveTab(source, target.anchorOf, target.index))
-    some(cmdMergeIntoStack(source, target.anchorOf))
+      return some(cmdMoveTab(source, target.stackAnchor, target.index))
+    some(cmdMergeIntoStack(source, target.stackAnchor))
   of dtSplitBefore, dtSplitAfter:
     let side = if target.kind == dtSplitBefore: ssBefore else: ssAfter
     # PLACED OR DOCKED, ONE COMMAND EITHER WAY. `lcSplit`'s `splitMovesPane`
@@ -593,19 +533,15 @@ proc commandFor*(layout: Layout; source: PaneRef;
     # docked source had no spelling here: `lcSplit` refused it
     # (`lpPaneBothPlacedAndDocked`) and restore-then-split would have made
     # this layer sequence two commands, which §4.3 does not allow.
-    some(cmdSplitMove(target.splitOf, source, target.axis, side))
+    some(cmdSplitMove(target.splitTarget, source, target.axis, side))
   of dtDockEdge:
     some(cmdDock(source, target.edge))
   of dtSplitRoot:
     let (axis, side) = rootSplitOf(target.edge)
     some(cmdSplitRootMove(source, axis, side))
 
-proc commandFor*(layout: Layout; source: PaneKind;
-                 target: DropTarget): Option[LayoutCommand] =
-  ## `commandFor` for a built-in source.
-  commandFor(layout, builtinRef(source), target)
 
-proc intoStackCandidates(layout: Layout; source: PaneRef; leaf: LayoutNode;
+proc intoStackCandidates(layout: Layout; source: PaneId; leaf: LayoutNode;
                          leafPath: string): seq[DropTarget] =
   ## Every "become a tab here" target the node under the pointer offers.
   ##
@@ -616,9 +552,7 @@ proc intoStackCandidates(layout: Layout; source: PaneRef; leaf: LayoutNode;
   result = @[]
   let parent = parentOf(layout.tree, leaf)
   if not parent.isNil and parent.kind == lnStack:
-    # `paneRefOf`, never `.pane`: the first tab may be an extension's, whose
-    # `pane` field is the enum's zero value.
-    let anchor = paneRefOf(parent.children[0])
+    let anchor = parent.children[0].id
     let stackPath = nodePath(layout.tree, parent)
     if stackPath.isNone:
       return
@@ -629,7 +563,7 @@ proc intoStackCandidates(layout: Layout; source: PaneRef; leaf: LayoutNode;
         DropRegion(kind: drTabSlot, path: stackPath.get, slot: slot)))
     return
   # A bare pane: dropping onto its body turns it into a two-tab stack.
-  result.add(intoStackTarget(paneRefOf(leaf), 1,
+  result.add(intoStackTarget(leaf.id, 1,
     DropRegion(kind: drWholeNode, path: leafPath)))
 
 proc splitCandidates(leaf: LayoutNode; leafPath: string): seq[DropTarget] =
@@ -637,7 +571,7 @@ proc splitCandidates(leaf: LayoutNode; leafPath: string): seq[DropTarget] =
   ## from a side to an (axis, side) pair is stated once, here, because two
   ## front-ends disagreeing about which way "left" splits is precisely the
   ## "a binding never decides layout semantics" failure §5 names.
-  let r = paneRefOf(leaf)
+  let r = leaf.id
   @[splitTargetOf(dtSplitBefore, r, saRow,
                   DropRegion(kind: drNodeStrip, path: leafPath, side: leLeft)),
     splitTargetOf(dtSplitAfter, r, saRow,
@@ -648,16 +582,16 @@ proc splitCandidates(leaf: LayoutNode; leafPath: string): seq[DropTarget] =
                   DropRegion(kind: drNodeStrip, path: leafPath,
                              side: leBottom))]
 
-proc isLegal(layout: Layout; source: PaneRef; target: DropTarget): bool =
+proc isLegal(layout: Layout; source: PaneId; target: DropTarget): bool =
   ## Whether a drop here would be accepted. **Answered by `apply`, never by a
   ## rule restated here**: a candidate list built from its own idea of what is
   ## legal would drift from the algebra the moment either changed.
   let cmd = commandFor(layout, source, target)
   if cmd.isNone:
     return false
-  apply(layout, cmd.get).kind != loRefused
+  apply(layout, cmd.get, anyPaneVocabulary()).kind != loRefused
 
-proc dropTargetsFor*(layout: Layout; source: PaneRef;
+proc dropTargetsFor*(layout: Layout; source: PaneId;
                      pointer: LayoutPointer): seq[DropTarget] =
   ## Layout-ViewModel §4.2. **A pure function of the committed layout, the
   ## pane being dragged, and a pointer** — returning the candidate targets
@@ -700,10 +634,6 @@ proc dropTargetsFor*(layout: Layout; source: PaneRef;
     if isLegal(layout, source, candidate):
       result.add(candidate)
 
-proc dropTargetsFor*(layout: Layout; source: PaneKind;
-                     pointer: LayoutPointer): seq[DropTarget] =
-  ## `dropTargetsFor` for a built-in source.
-  dropTargetsFor(layout, builtinRef(source), pointer)
 
 proc regionForZone(layout: Layout; pointer: LayoutPointer): Option[DropRegion] =
   ## Which region of the pointer's node the pointer's zone selects. The
@@ -751,7 +681,7 @@ proc regionForZone(layout: Layout; pointer: LayoutPointer): Option[DropRegion] =
   else:
     none(DropRegion)
 
-proc hoveredTarget*(layout: Layout; source: PaneRef;
+proc hoveredTarget*(layout: Layout; source: PaneId;
                     pointer: LayoutPointer): Option[DropTarget] =
   ## The ONE candidate the pointer is currently on, or `none`. Always a member
   ## of `dropTargetsFor(layout, source, pointer)` — it is selected from that
@@ -769,9 +699,6 @@ proc hoveredTarget*(layout: Layout; source: PaneRef;
 # §4.1 — the machine
 # ---------------------------------------------------------------------------
 
-proc hoveredTarget*(layout: Layout; source: PaneKind;
-                    pointer: LayoutPointer): Option[DropTarget] =
-  hoveredTarget(layout, builtinRef(source), pointer)
 
 proc noInteraction*(): Interaction =
   ## The resting state. `ikNone` is a value rather than an `Option[Interaction]`
@@ -779,7 +706,7 @@ proc noInteraction*(): Interaction =
   ## branch on "is there one" before branching on "which".
   Interaction(kind: ikNone)
 
-proc originOf(layout: Layout; source: PaneRef): Option[DragOrigin] =
+proc originOf(layout: Layout; source: PaneId): Option[DragOrigin] =
   let at = layout.dockedIndex(source)
   if at >= 0:
     let d = layout.docked[at]
@@ -799,8 +726,8 @@ proc originOf(layout: Layout; source: PaneRef): Option[DragOrigin] =
     return none(DragOrigin)
   some(DragOrigin(kind: doRegion, regionPath: leafPath.get))
 
-proc beginDragTab*(layout: Layout; source: PaneRef): Option[Interaction] =
-  ## Start dragging `source` — a built-in pane or an extension's. `none` when
+proc beginDragTab*(layout: Layout; source: PaneId): Option[Interaction] =
+  ## Start dragging `source`. `none` when
   ## the pane is in neither the tree nor `docked` — there is nothing to pick
   ## up, and saying so here means every later routine can assume the gesture
   ## is well formed.
@@ -809,8 +736,6 @@ proc beginDragTab*(layout: Layout; source: PaneRef): Option[Interaction] =
     return none(Interaction)
   some(draggingOf(source, origin.get, none(DropTarget)))
 
-proc beginDragTab*(layout: Layout; source: PaneKind): Option[Interaction] =
-  beginDragTab(layout, builtinRef(source))
 
 proc hoverAt*(interaction: Interaction; layout: Layout;
               pointer: LayoutPointer): Interaction =
@@ -819,8 +744,8 @@ proc hoverAt*(interaction: Interaction; layout: Layout;
   ## written as a mutation, so it is the one most worth having as a value.
   if interaction.kind != ikDraggingTab:
     return interaction
-  draggingOf(interaction.sourceRef, interaction.origin,
-             hoveredTarget(layout, interaction.sourceRef, pointer))
+  draggingOf(interaction.source, interaction.origin,
+             hoveredTarget(layout, interaction.source, pointer))
 
 type
   DropIndicationKind* = enum
@@ -847,10 +772,9 @@ type
   DropIndication* = object
     ## The drop in flight, as a renderer draws it.
     kind*: DropIndicationKind
-    source*: PaneKind
+    source*: PaneId
       ## What is being dragged — the ghost label follows the pointer with its
-      ## name. Meaningful only when `sourceContributed` is empty.
-    sourceContributed*: string
+      ## name.
     path*: string
     side*: LayoutEdge
     slot*: int
@@ -867,8 +791,7 @@ proc dropIndicationOf*(interaction: Interaction): DropIndication =
   ## value against their own layouts.
   if interaction.kind != ikDraggingTab:
     return DropIndication(kind: diNone)
-  result = DropIndication(kind: diNone, source: interaction.source,
-                          sourceContributed: interaction.sourceContributed)
+  result = DropIndication(kind: diNone, source: interaction.source)
   if interaction.hover.isNone:
     return
   let t = interaction.hover.get
@@ -897,7 +820,7 @@ proc dropIndicationOf*(interaction: Interaction): DropIndication =
     result.kind = diRootBand
     result.side = t.edge
 
-proc beginResize*(layout: Layout; pane: PaneRef): Option[Interaction] =
+proc beginResize*(layout: Layout; pane: PaneId): Option[Interaction] =
   ## Start resizing the region holding `pane` — in either namespace — against
   ## its siblings.
   ##
@@ -919,9 +842,6 @@ proc beginResize*(layout: Layout; pane: PaneRef): Option[Interaction] =
   some(Interaction(kind: ikResizingSplit, node: path.get, proposed: weights,
                    divider: none(SplitSide)))
 
-proc beginResize*(layout: Layout; pane: PaneKind): Option[Interaction] =
-  ## `beginResize` for a built-in pane.
-  beginResize(layout, builtinRef(pane))
 
 proc beginResizeDivider*(layout: Layout; containerPath: string;
                          divider: int): Option[Interaction] =
@@ -1093,7 +1013,7 @@ proc proposeShare*(interaction: Interaction; layout: Layout;
   Interaction(kind: ikResizingSplit, node: interaction.node, proposed: weights,
               divider: none(SplitSide))
 
-proc beginReveal*(layout: Layout; pane: PaneRef): Option[Interaction] =
+proc beginReveal*(layout: Layout; pane: PaneId): Option[Interaction] =
   ## Reveal a docked pane as an overlay. `none` when the pane is not docked.
   ##
   ## **The reveal lives here and nowhere else.** `DockedPane.revealed` exists
@@ -1104,40 +1024,32 @@ proc beginReveal*(layout: Layout; pane: PaneRef): Option[Interaction] =
   if at < 0:
     return none(Interaction)
   some(Interaction(kind: ikRevealingDock, edge: layout.docked[at].edge,
-                   pane: kindPart(pane), paneContributed: idPart(pane)))
+                   pane: pane))
 
-proc beginReveal*(layout: Layout; pane: PaneKind): Option[Interaction] =
-  beginReveal(layout, builtinRef(pane))
 
-proc isRevealed*(interaction: Interaction; pane: PaneRef): bool =
+proc isRevealed*(interaction: Interaction; pane: PaneId): bool =
   ## Whether a renderer should be drawing `pane`'s overlay. The query that
   ## replaces reading `DockedPane.revealed`.
   interaction.kind == ikRevealingDock and
-    sameSlot(interaction.revealRef, pane)
+    interaction.pane == pane
 
-proc isRevealed*(interaction: Interaction; pane: PaneKind): bool =
-  isRevealed(interaction, builtinRef(pane))
 
 # ---------------------------------------------------------------------------
 # §4.3 — commit and cancel
 # ---------------------------------------------------------------------------
 
-proc builtInPaneBelow(node: LayoutNode; depth: int;
-                      found: var PaneKind; level: var int): bool =
-  ## A BUILT-IN pane somewhere under `node`, and how many levels below it the
-  ## pane's leaf sits — the `(pane, level)` pair `cmdSetDivider` names a node
-  ## by. A contributed leaf is skipped: every command but the contributed
-  ## pair is typed on `PaneKind` (PLAT-9), so it cannot anchor one.
+proc paneBelow(node: LayoutNode; depth: int;
+               found: var PaneId; level: var int): bool =
+  ## The first pane under `node`, and how many levels below it the pane's
+  ## leaf sits — the `(pane, level)` pair `cmdSetDivider` names a node by.
   if node.isNil:
     return false
   if node.kind == lnPane:
-    if node.isContributed:
-      return false
-    found = node.pane
+    found = node.id
     level = depth
     return true
   for c in node.children:
-    if builtInPaneBelow(c, depth + 1, found, level):
+    if paneBelow(c, depth + 1, found, level):
       return true
   false
 
@@ -1145,11 +1057,9 @@ proc dividerCommand(layout: Layout;
                     interaction: Interaction): Option[LayoutCommand] =
   ## The ONE command a divider drag commits: `cmdSetDivider`, naming the
   ## node by a pane beneath it and the level it sits above that pane's leaf.
-  ##
-  ## If the node holds no built-in pane (a region of contributed panes only),
-  ## the SAME divider is named from the other side — the neighbour, with the
-  ## side reversed and the neighbour's proposed weight — which moves the same
-  ## two weights to the same place.
+  ## Every node of a well-formed tree holds a pane, so every node can be
+  ## named this way; a node holding none (an empty container, which
+  ## `validate` reports) commits nothing.
   let node = nodeAtPath(layout.tree, interaction.node)
   if node.isNil:
     return none(LayoutCommand)
@@ -1160,16 +1070,11 @@ proc dividerCommand(layout: Layout;
   let (at, across) = dividerPair(interaction, parent, node)
   if at < 0:
     return none(LayoutCommand)
-  var anchor = PaneKind.low
+  var anchor = PaneId("")
   var level = 0
-  if builtInPaneBelow(node, 0, anchor, level):
+  if paneBelow(node, 0, anchor, level):
     return some(cmdSetDivider(anchor, interaction.proposed[at],
                               interaction.divider.get, level))
-  let other = parent.children[across]
-  if builtInPaneBelow(other, 0, anchor, level):
-    let reversed = if interaction.divider.get == ssBefore: ssAfter else: ssBefore
-    return some(cmdSetDivider(anchor, interaction.proposed[across], reversed,
-                              level))
   none(LayoutCommand)
 
 proc pendingCommand*(layout: Layout;
@@ -1184,7 +1089,7 @@ proc pendingCommand*(layout: Layout;
     if interaction.hover.isNone:
       none(LayoutCommand)
     else:
-      commandFor(layout, interaction.sourceRef, interaction.hover.get)
+      commandFor(layout, interaction.source, interaction.hover.get)
   of ikResizingSplit:
     if interaction.divider.isSome:
       return dividerCommand(layout, interaction)
@@ -1200,7 +1105,7 @@ proc pendingCommand*(layout: Layout;
         at = i
     if at < 0:
       return none(LayoutCommand)
-    some(cmdSetWeight(paneRefOf(leaf), interaction.proposed[at]))
+    some(cmdSetWeight(leaf.id, interaction.proposed[at]))
   of ikRevealingDock:
     # A reveal commits nothing. It is an overlay the user looked at; PINNING
     # the pane back into the tree is `cmdRestoreDocked`, an explicit command
@@ -1221,7 +1126,7 @@ proc commit*(layout: Layout;
   let cmd = pendingCommand(layout, interaction)
   if cmd.isNone:
     return none(LayoutCommand)
-  if apply(layout, cmd.get).kind != loApplied:
+  if apply(layout, cmd.get, anyPaneVocabulary()).kind != loApplied:
     return none(LayoutCommand)
   cmd
 
@@ -1265,7 +1170,7 @@ type
       ## The stack (or bare pane) in the DRAG layout.
     index*: int
 
-proc dragLayoutFor*(layout: Layout; source: PaneRef): Layout =
+proc dragLayoutFor*(layout: Layout; source: PaneId): Layout =
   ## The arrangement while `source` is dragged: GoldenLayout's `DragProxy`
   ## removes the dragged item from its parent BEFORE `calculateItemAreas`,
   ## so the stack it left closes up (or, when it was the stack's only tab,
@@ -1274,13 +1179,9 @@ proc dragLayoutFor*(layout: Layout; source: PaneRef): Layout =
   ## then the committed layout is the answer.
   if layout.placement(source) != plPlaced:
     return layout
-  let cmd = if source.isContributed: cmdRemoveContributedPane(source.id)
-            else: cmdRemovePane(source.builtin)
-  let o = apply(layout, cmd)
+  let o = apply(layout, cmdRemovePane(source), anyPaneVocabulary())
   if o.kind == loApplied: o.layout else: layout
 
-proc dragLayoutFor*(layout: Layout; source: PaneKind): Layout =
-  dragLayoutFor(layout, builtinRef(source))
 
 func splitOfEdge(edge: LayoutEdge): (SplitAxis, DropTargetKind) =
   case edge
@@ -1289,7 +1190,7 @@ func splitOfEdge(edge: LayoutEdge): (SplitAxis, DropTargetKind) =
   of leTop: (saColumn, dtSplitBefore)
   of leBottom: (saColumn, dtSplitAfter)
 
-proc targetOfGolden*(layout, dragLayout: Layout; source: PaneRef;
+proc targetOfGolden*(layout, dragLayout: Layout; source: PaneId;
                      drop: GoldenDrop): Option[DropTarget] =
   ## The drop target GoldenLayout's decision names, or `none` when it names
   ## nothing or `apply` would refuse it (a highlighted target is always one
@@ -1326,12 +1227,12 @@ proc targetOfGolden*(layout, dragLayout: Layout; source: PaneRef;
         else: drop.stackPath
       let region = DropRegion(kind: drNodeStrip, path: panePathHere,
                               side: drop.edge)
-      target = splitTargetOf(kind, paneRefOf(active), axis, region)
+      target = splitTargetOf(kind, active.id, axis, region)
     else:
       let index = if drop.kind == gdCentre: tabs
                   else: max(0, min(drop.index, tabs))
-      let anchor = if isStack: paneRefOf(node.children[0])
-                   else: paneRefOf(node)
+      let anchor = if isStack: node.children[0].id
+                   else: node.id
       target = intoStackTarget(anchor, (if isStack: index else: 1),
                                DropRegion(kind: drTabSlot,
                                           path: drop.stackPath, slot: index))
@@ -1339,9 +1240,6 @@ proc targetOfGolden*(layout, dragLayout: Layout; source: PaneRef;
     return none(DropTarget)
   some(target)
 
-proc targetOfGolden*(layout, dragLayout: Layout; source: PaneKind;
-                     drop: GoldenDrop): Option[DropTarget] =
-  targetOfGolden(layout, dragLayout, builtinRef(source), drop)
 
 proc hoverGolden*(interaction: Interaction; layout, dragLayout: Layout;
                   drop: GoldenDrop): Interaction =
@@ -1349,8 +1247,8 @@ proc hoverGolden*(interaction: Interaction; layout, dragLayout: Layout;
   ## the target it names (or none). Not a drag: unchanged.
   if interaction.kind != ikDraggingTab:
     return interaction
-  draggingOf(interaction.sourceRef, interaction.origin,
-             targetOfGolden(layout, dragLayout, interaction.sourceRef, drop))
+  draggingOf(interaction.source, interaction.origin,
+             targetOfGolden(layout, dragLayout, interaction.source, drop))
 
 proc goldenStackPaths*(layout: Layout): seq[string] =
   ## Every node GoldenLayout would hold as a STACK — a stack, or a pane that

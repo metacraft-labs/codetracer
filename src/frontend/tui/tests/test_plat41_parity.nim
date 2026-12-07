@@ -51,7 +51,8 @@ import store/replay_data_store
 import backend/stdio_backend   # `toBackendService` over the live transport
 import viewmodels/[debug_controls_vm, filesystem_vm, flow_vm, timeline_vm,
                    search_results_vm, scratchpad_vm, shell_vm]
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/headless_app
 import ../../view_vocabulary/pane_views
 import ../../../common/value_presentation

@@ -60,7 +60,8 @@ import std/[json, options, os, sets, strutils, tables, unittest]
 import ../../../../common/assertion_tally
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import plugin_host/host
 
 import plugin_fixtures/desktop_only_plugin

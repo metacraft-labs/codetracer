@@ -42,9 +42,10 @@ import std/[json, options, os, osproc, sets, streams, strtabs, strutils, tempfil
             unicode, unittest]
 import ../../gpui/tests/gpui_child_env
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/desktop_panes
-import headless_app/arrangement_relation
+import ct_docking_layout/arrangement_relation
 import ../../../common/types
 
 import ../app/runtime

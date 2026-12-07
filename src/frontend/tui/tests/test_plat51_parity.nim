@@ -36,7 +36,8 @@ import std/[os, sequtils, strutils, tables, unicode, unittest]
 import ../../../common/assertion_tally
 
 import headless_session
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import viewmodels/product_menu
 
 import ../app/runtime

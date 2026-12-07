@@ -47,8 +47,9 @@ import ../../host/build_runner
 from ../../host/edit_host import readProjectFile, TuiHostError
 import ../../viewmodel/tests/unit/build_fixtures/plat56_c_build
 import ../../viewmodel/tests/unit/build_fixtures/plat56_gcc_quotes
-import ../../headless_app/layout_model
-import ../../headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import ../../headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.

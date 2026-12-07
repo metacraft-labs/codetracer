@@ -1,0 +1,1218 @@
+{
+  "visual/plat40-layout.json": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "title": "Editor",
+          "weight": 1.0
+        },
+        {
+          "kind": "column",
+          "weight": 1.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "calltrace",
+              "title": "Call Trace",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "eventLog",
+              "title": "Event Log",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "pointList",
+              "title": "Breakpoints",
+              "weight": 1.0
+            }
+          ]
+        }
+      ]
+    },
+    "docked": []
+  },
+  "visual/plat41-all-panes.json": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "column",
+          "weight": 1.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "editor",
+              "title": "Editor",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "calltrace",
+              "title": "Call Trace",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "state",
+              "title": "State",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "eventLog",
+              "title": "Event Log",
+              "weight": 1.0
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "weight": 1.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "debugControls",
+              "title": "Debug Controls",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "flow",
+              "title": "Flow",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "search",
+              "title": "Search",
+              "weight": 1.0
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "weight": 1.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "pointList",
+              "title": "Breakpoints",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "scratchpad",
+              "title": "Scratchpad",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "shell",
+              "title": "Shell",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "fileTree",
+              "title": "Files",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "buildOutput",
+              "title": "Build",
+              "weight": 1.0
+            }
+          ]
+        }
+      ]
+    },
+    "docked": []
+  },
+  "visual/plat41-layout.json": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "column",
+          "weight": 1.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "debugControls",
+              "title": "Debug Controls",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "flow",
+              "title": "Flow",
+              "weight": 1.0
+            }
+          ]
+        },
+        {
+          "kind": "pane",
+          "pane": "search",
+          "title": "Search",
+          "weight": 1.0
+        },
+        {
+          "kind": "column",
+          "weight": 1.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "scratchpad",
+              "title": "Scratchpad",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "shell",
+              "title": "Shell",
+              "weight": 1.0
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "weight": 1.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "fileTree",
+              "title": "Files",
+              "weight": 1.0
+            },
+            {
+              "kind": "pane",
+              "pane": "buildOutput",
+              "title": "Build",
+              "weight": 1.0
+            }
+          ]
+        }
+      ]
+    },
+    "docked": []
+  },
+  "shared_default_layout.generated.json": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 20.0,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "fileTree"
+          },
+          {
+            "kind": "pane",
+            "pane": "vcs"
+          },
+          {
+            "kind": "pane",
+            "pane": "testResults"
+          }
+        ]
+      },
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 25.0
+      },
+      {
+        "kind": "column",
+        "weight": 55.0,
+        "children": [
+          {
+            "kind": "row",
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "state"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "scratchpad"
+                  }
+                ]
+              },
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "calltrace"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "agentActivity"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "eventLog"
+              },
+              {
+                "kind": "pane",
+                "pane": "terminalOutput"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "defaultReplayLayoutValue": {
+    "version": 12,
+    "layout": {
+      "kind": "column",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "debugControls",
+          "title": "Debug Controls",
+          "weight": 1.0
+        },
+        {
+          "kind": "row",
+          "weight": 9.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "editor",
+              "title": "Editor",
+              "weight": 3.0
+            },
+            {
+              "kind": "column",
+              "weight": 2.0,
+              "children": [
+                {
+                  "kind": "pane",
+                  "pane": "calltrace",
+                  "title": "Call Trace",
+                  "weight": 1.0
+                },
+                {
+                  "kind": "stack",
+                  "activeIndex": 0,
+                  "weight": 1.0,
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "pane": "state",
+                      "title": "Variables"
+                    },
+                    {
+                      "kind": "pane",
+                      "pane": "eventLog",
+                      "title": "Event Log"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "docked": []
+  },
+  "sharedBundledLayout": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 15.0,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "fileTree"
+          },
+          {
+            "kind": "pane",
+            "pane": "vcs"
+          }
+        ]
+      },
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 25.0
+      },
+      {
+        "kind": "column",
+        "weight": 41.25,
+        "children": [
+          {
+            "kind": "row",
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "state"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "scratchpad"
+                  }
+                ]
+              },
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "calltrace"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "agentActivity"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "eventLog"
+              },
+              {
+                "kind": "pane",
+                "pane": "terminalOutput"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "column",
+        "weight": 18.75,
+        "children": [
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "testResults"
+              }
+            ]
+          },
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "constraints"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sharedDefaultLayout": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "stack",
+          "activeIndex": 0,
+          "weight": 20.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "fileTree"
+            },
+            {
+              "kind": "pane",
+              "pane": "vcs"
+            },
+            {
+              "kind": "pane",
+              "pane": "testResults"
+            }
+          ]
+        },
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "weight": 25.0
+        },
+        {
+          "kind": "column",
+          "weight": 55.0,
+          "children": [
+            {
+              "kind": "row",
+              "weight": 50.0,
+              "children": [
+                {
+                  "kind": "stack",
+                  "activeIndex": 0,
+                  "weight": 50.0,
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "pane": "state"
+                    },
+                    {
+                      "kind": "pane",
+                      "pane": "scratchpad"
+                    }
+                  ]
+                },
+                {
+                  "kind": "stack",
+                  "activeIndex": 0,
+                  "weight": 50.0,
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "pane": "calltrace"
+                    },
+                    {
+                      "kind": "pane",
+                      "pane": "agentActivity"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "stack",
+              "activeIndex": 0,
+              "weight": 50.0,
+              "children": [
+                {
+                  "kind": "pane",
+                  "pane": "eventLog"
+                },
+                {
+                  "kind": "pane",
+                  "pane": "terminalOutput"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "docked": [
+      {
+        "pane": "buildOutput",
+        "edge": "bottom",
+        "order": 0,
+        "title": "BUILD"
+      },
+      {
+        "pane": "problems",
+        "edge": "bottom",
+        "order": 1,
+        "title": "PROBLEMS"
+      },
+      {
+        "pane": "search",
+        "edge": "bottom",
+        "order": 2,
+        "title": "FIND IN FILES"
+      },
+      {
+        "pane": "requests",
+        "edge": "bottom",
+        "order": 3,
+        "title": "REQUESTS"
+      }
+    ]
+  },
+  "sharedDefaultLayout/fold0": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 20.0,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "fileTree"
+          },
+          {
+            "kind": "pane",
+            "pane": "vcs"
+          },
+          {
+            "kind": "pane",
+            "pane": "testResults"
+          }
+        ]
+      },
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 25.0
+      },
+      {
+        "kind": "column",
+        "weight": 55.0,
+        "children": [
+          {
+            "kind": "row",
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "state"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "scratchpad"
+                  }
+                ]
+              },
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "calltrace"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "agentActivity"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "eventLog"
+              },
+              {
+                "kind": "pane",
+                "pane": "terminalOutput"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sharedDefaultLayout/fold1": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 31.25
+      },
+      {
+        "kind": "column",
+        "weight": 68.75,
+        "children": [
+          {
+            "kind": "row",
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "state"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "scratchpad"
+                  }
+                ]
+              },
+              {
+                "kind": "stack",
+                "activeIndex": 0,
+                "weight": 50.0,
+                "children": [
+                  {
+                    "kind": "pane",
+                    "pane": "calltrace"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "agentActivity"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "fileTree"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "vcs"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "testResults"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "eventLog"
+              },
+              {
+                "kind": "pane",
+                "pane": "terminalOutput"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sharedDefaultLayout/fold2": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 31.25
+      },
+      {
+        "kind": "column",
+        "weight": 68.75,
+        "children": [
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "state"
+              },
+              {
+                "kind": "pane",
+                "pane": "scratchpad"
+              },
+              {
+                "kind": "pane",
+                "pane": "calltrace"
+              },
+              {
+                "kind": "pane",
+                "pane": "agentActivity"
+              },
+              {
+                "kind": "pane",
+                "pane": "fileTree"
+              },
+              {
+                "kind": "pane",
+                "pane": "vcs"
+              },
+              {
+                "kind": "pane",
+                "pane": "testResults"
+              }
+            ]
+          },
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "weight": 50.0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "eventLog"
+              },
+              {
+                "kind": "pane",
+                "pane": "terminalOutput"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sharedDefaultLayout/fold3": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 31.25
+      },
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 68.75,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "state"
+          },
+          {
+            "kind": "pane",
+            "pane": "scratchpad"
+          },
+          {
+            "kind": "pane",
+            "pane": "calltrace"
+          },
+          {
+            "kind": "pane",
+            "pane": "agentActivity"
+          },
+          {
+            "kind": "pane",
+            "pane": "fileTree"
+          },
+          {
+            "kind": "pane",
+            "pane": "vcs"
+          },
+          {
+            "kind": "pane",
+            "pane": "testResults"
+          },
+          {
+            "kind": "pane",
+            "pane": "eventLog"
+          },
+          {
+            "kind": "pane",
+            "pane": "terminalOutput"
+          }
+        ]
+      }
+    ]
+  },
+  "sharedDefaultLayout/fold4": {
+    "kind": "stack",
+    "activeIndex": 0,
+    "children": [
+      {
+        "kind": "pane",
+        "pane": "editor"
+      },
+      {
+        "kind": "pane",
+        "pane": "state"
+      },
+      {
+        "kind": "pane",
+        "pane": "scratchpad"
+      },
+      {
+        "kind": "pane",
+        "pane": "calltrace"
+      },
+      {
+        "kind": "pane",
+        "pane": "agentActivity"
+      },
+      {
+        "kind": "pane",
+        "pane": "fileTree"
+      },
+      {
+        "kind": "pane",
+        "pane": "vcs"
+      },
+      {
+        "kind": "pane",
+        "pane": "testResults"
+      },
+      {
+        "kind": "pane",
+        "pane": "eventLog"
+      },
+      {
+        "kind": "pane",
+        "pane": "terminalOutput"
+      }
+    ]
+  },
+  "sharedEditLayout": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "stack",
+          "activeIndex": 0,
+          "weight": 20.0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "fileTree"
+            },
+            {
+              "kind": "pane",
+              "pane": "vcs"
+            }
+          ]
+        },
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "weight": 55.0
+        },
+        {
+          "kind": "column",
+          "weight": 25.0,
+          "children": [
+            {
+              "kind": "stack",
+              "activeIndex": 0,
+              "children": [
+                {
+                  "kind": "pane",
+                  "pane": "buildOutput"
+                },
+                {
+                  "kind": "pane",
+                  "pane": "testResults"
+                }
+              ]
+            },
+            {
+              "kind": "stack",
+              "activeIndex": 0,
+              "children": [
+                {
+                  "kind": "pane",
+                  "pane": "constraints"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "docked": [
+      {
+        "pane": "problems",
+        "edge": "bottom",
+        "order": 1,
+        "title": "PROBLEMS"
+      },
+      {
+        "pane": "search",
+        "edge": "bottom",
+        "order": 2,
+        "title": "FIND IN FILES"
+      },
+      {
+        "pane": "requests",
+        "edge": "bottom",
+        "order": 3,
+        "title": "REQUESTS"
+      }
+    ]
+  },
+  "sharedEditLayout/fold0": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 20.0,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "fileTree"
+          },
+          {
+            "kind": "pane",
+            "pane": "vcs"
+          }
+        ]
+      },
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 55.0
+      },
+      {
+        "kind": "column",
+        "weight": 25.0,
+        "children": [
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "buildOutput"
+              },
+              {
+                "kind": "pane",
+                "pane": "testResults"
+              }
+            ]
+          },
+          {
+            "kind": "stack",
+            "activeIndex": 0,
+            "children": [
+              {
+                "kind": "pane",
+                "pane": "constraints"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sharedEditLayout/fold1": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 20.0,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "fileTree"
+          },
+          {
+            "kind": "pane",
+            "pane": "vcs"
+          }
+        ]
+      },
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 55.0
+      },
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 25.0,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "buildOutput"
+          },
+          {
+            "kind": "pane",
+            "pane": "testResults"
+          },
+          {
+            "kind": "pane",
+            "pane": "constraints"
+          }
+        ]
+      }
+    ]
+  },
+  "sharedEditLayout/fold2": {
+    "kind": "row",
+    "children": [
+      {
+        "kind": "pane",
+        "pane": "editor",
+        "weight": 68.75
+      },
+      {
+        "kind": "stack",
+        "activeIndex": 0,
+        "weight": 31.25,
+        "children": [
+          {
+            "kind": "pane",
+            "pane": "buildOutput"
+          },
+          {
+            "kind": "pane",
+            "pane": "testResults"
+          },
+          {
+            "kind": "pane",
+            "pane": "constraints"
+          },
+          {
+            "kind": "pane",
+            "pane": "fileTree"
+          },
+          {
+            "kind": "pane",
+            "pane": "vcs"
+          }
+        ]
+      }
+    ]
+  },
+  "sharedEditLayout/fold3": {
+    "kind": "stack",
+    "activeIndex": 0,
+    "children": [
+      {
+        "kind": "pane",
+        "pane": "editor"
+      },
+      {
+        "kind": "pane",
+        "pane": "buildOutput"
+      },
+      {
+        "kind": "pane",
+        "pane": "testResults"
+      },
+      {
+        "kind": "pane",
+        "pane": "constraints"
+      },
+      {
+        "kind": "pane",
+        "pane": "fileTree"
+      },
+      {
+        "kind": "pane",
+        "pane": "vcs"
+      }
+    ]
+  },
+  "docked-extension-v11": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "weight": 2.0
+        },
+        {
+          "kind": "pane",
+          "contributedPane": "acme-tools.flame/graph"
+        }
+      ]
+    },
+    "docked": [
+      {
+        "contributedPane": "acme-tools.flame/notes",
+        "edge": "left",
+        "order": 0,
+        "title": "Notes",
+        "besideContributedPane": "acme-tools.flame/graph",
+        "weight": 1.5,
+        "besideBefore": true
+      },
+      {
+        "pane": "calltrace",
+        "edge": "bottom",
+        "order": 0,
+        "beside": "editor"
+      }
+    ]
+  },
+  "dock-share-v12": {
+    "version": 12,
+    "layout": {
+      "kind": "column",
+      "children": [
+        {
+          "kind": "stack",
+          "activeIndex": 1,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "state",
+              "title": "Variables"
+            },
+            {
+              "kind": "pane",
+              "pane": "eventLog"
+            }
+          ]
+        },
+        {
+          "kind": "pane",
+          "pane": "editor"
+        }
+      ]
+    },
+    "docked": [
+      {
+        "pane": "buildOutput",
+        "edge": "bottom",
+        "order": 0,
+        "title": "BUILD",
+        "openShare": 40
+      }
+    ]
+  }
+}

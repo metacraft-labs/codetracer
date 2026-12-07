@@ -54,8 +54,9 @@ import ../../../../common/assertion_tally
 
 import isonim_tui
 
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../input/mouse
 import ../layout/binding
@@ -92,10 +93,12 @@ const
     ## The three sizes CTUI-3's own suites walk, so the profile each one
     ## selects is the profile this binding is exercised on.
 
-  NodeInfoFieldCount = 8
-    ## Eight since `contributedPane` (a copied string, the leaf's contributed
-    ## identity): a new field moves this count on purpose, so the walk below
-    ## is re-read whenever `NodeInfo` grows.
+  NodeInfoFieldCount = 7
+    ## Seven since the docking core names panes by an opaque id: the leaf's
+    ## `pane` and `contributedPane` became one copied `id` (CodeTracer reads
+    ## them back through `codetracer_panes`). A field added or removed moves
+    ## this count on purpose, so the walk below is re-read whenever `NodeInfo`
+    ## changes.
     ## The counted control for the reference-freedom walk below
     ## (Verification-Harness-Traps §4b): a `fieldPairs` loop that visited
     ## nothing would satisfy "no field is a reference" for free.

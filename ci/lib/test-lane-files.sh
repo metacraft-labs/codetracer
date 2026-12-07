@@ -337,6 +337,7 @@ main-process
 frontend-native-units
 frontend-js
 vm-unit
+docking-layout
 vm-unit-js
 vm-unit-wasm
 plugin-tls
@@ -397,6 +398,7 @@ test_lane_description() {
 	frontend-native-units) echo "src/frontend/tests suites that compile with the C backend" ;;
 	frontend-js) echo "src/frontend/tests suites that must run under node" ;;
 	vm-unit) echo "ViewModel unit suites under src/frontend/viewmodel/tests/unit" ;;
+	docking-layout) echo "the docking-layout package's own suites (libs/ct-docking-layout/tests), compiled with nothing of CodeTracer's on the path" ;;
 	vm-unit-js) echo "the same ViewModel unit suites, JS backend via node" ;;
 	vm-unit-wasm) echo "the same ViewModel unit suites, WASM backend (nim c --cpu:wasm32 via Emscripten) under node" ;;
 	plugin-tls) echo "plugins' TLS connections against a real TLS server (needs -d:ssl and openssl)" ;;
@@ -828,6 +830,15 @@ test_lane_extra_flags() {
 		# the incremental/ subtree, because `ct-test` ships it as a standalone
 		# process seam).
 		echo "--path:src"
+		;;
+	docking-layout)
+		# `--skipParentCfg`: the repository's config.nims puts CodeTracer's
+		# source roots on every compile; the package's suites must compile
+		# without them, so only `libs/ct-docking-layout/tests/config.nims`
+		# (the package root and the tests directory) is read. A package
+		# module that reached into CodeTracer would not compile here, and
+		# `ci/test/docking-layout-standalone.sh` proves that by planting one.
+		echo "--skipParentCfg"
 		;;
 	vm-unit | vm-unit-js | vm-unit-wasm | vm-collab-units | vm-collab-integration | vm-native | vm-js | vm-gui-headless | vm-recorder-gated | host-instantiations)
 		# The ViewModel suites import their subjects by bare module name.
@@ -2685,6 +2696,12 @@ test_lane_files() {
 
 	book-isonim)
 		_tlf_find docs/book-isonim/tests 'test_*.nim'
+		;;
+
+	docking-layout)
+		# The package's suites, against a sample product of their own
+		# (`tests/sample_panes.nim`), never CodeTracer's catalogue.
+		_tlf_find libs/ct-docking-layout/tests 'test_*.nim'
 		;;
 
 	tui)

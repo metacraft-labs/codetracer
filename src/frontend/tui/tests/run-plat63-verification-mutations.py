@@ -57,7 +57,8 @@ TIMEOUT = 3600
 VM = "src/frontend/viewmodel/viewmodels/verification_vm.nim"
 VIEW = "src/frontend/viewmodel/views/isonim_verification_view.nim"
 HOSTVM = "src/frontend/viewmodel/host/native_verification_host.nim"
-LAYOUT = "src/frontend/headless_app/layout_model.nim"
+LAYOUT = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 DESKTOP_PANES = "src/frontend/headless_app/desktop_panes.nim"
 CLICKS = "src/frontend/headless_app/pane_clicks.nim"
 TUI_PANE = "src/frontend/tui/app/views/verification_pane.nim"
@@ -178,7 +179,12 @@ ARMS = [
      [(TBL, TBL_RUN)],
      "the action runs outside the project, and its report is not found"),
     # ---- the persisted vocabulary and the shared menu ----------------------
-    ("L1", [(LAYOUT, "    of 7:\n      result = migrateV7toV8(result)", "    of 7777:\n      result = migrateV7toV8(result)")],
+    # L1 re-aimed 2026-12-07: CodeTracer's versions map onto the docking
+    # core's shapes (codetracer_panes.nim) with no per-version step; the same
+    # defect is a version-7 document refused by the version check.
+    ("L1", [(CTPANES, "  if result > LayoutSchemaVersion or result < FirstLayoutSchemaVersion:",
+             "  if result > LayoutSchemaVersion or result < FirstLayoutSchemaVersion or\n"
+             "      result == 7:")],
      [(VMU, None)],
      "a version-7 layout is no longer read"),
     ("L2", [(DESKTOP_PANES, "                                  content: Content.Verification,",

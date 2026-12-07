@@ -107,8 +107,9 @@ import isonim_gpui/renderer
 import isonim_gpui/bindings
 
 import headless_session
-import headless_app/layout_model
-import headless_app/window_set
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/window_set
 
 import ../app/shell as gpui_shell
 import ../app/leaves

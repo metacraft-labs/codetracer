@@ -52,8 +52,9 @@
 
 import std/[json, options, sets, strutils, unittest]
 
-import headless_app/layout_model
-import headless_app/window_set
+import ct_docking_layout/layout_model
+import ./sample_panes
+import ct_docking_layout/window_set
 
 # ---------------------------------------------------------------------------
 # Assertion helpers. TEMPLATES, NOT PROCS — see the header, trap 13.
@@ -357,10 +358,10 @@ suite "Layout algebra — every command against every shape (the matrix)":
           # way (neither placed nor docked) fails here by kind, and one that
           # invented a pane fails the equality below it.
           var conserved = paneSet(before)
-          if cmd.kind == lcAddPane: conserved.incl cmd.addedPane
+          if cmd.kind == lcAddPane: conserved.incl paneKind(cmd.addedPane).get
           if cmd.kind == lcSplit and not cmd.splitMovesPane:
-            conserved.incl cmd.splitNewPane
-          if cmd.kind == lcRemovePane: conserved.excl cmd.removedPane
+            conserved.incl paneKind(cmd.splitNewPane).get
+          if cmd.kind == lcRemovePane: conserved.excl paneKind(cmd.removedPane).get
           checkpoint(name & " / " & $cmd & " -> " & $o)
           check validate(o.layout, conserved).len == 0
           check paneSet(o.layout) == conserved
@@ -727,7 +728,7 @@ suite "Layout algebra — split":
       lpPaneBothPlacedAndDocked
     # A layout that ALREADY breaks §3.3 is refused, not guessed at.
     let both = initLayout(stackedLayout().tree, @[DockedPane(
-      pane: paneEventLog, title: "Event Log", edge: leBottom, order: 0)])
+      id: paneId(paneEventLog), title: "Event Log", edge: leBottom, order: 0)])
     checkRefused apply(both, cmdSplitMove(paneEditor, paneEventLog, saColumn)),
       lpPaneBothPlacedAndDocked
     # And a pane that is nowhere cannot be moved from anywhere.
@@ -952,7 +953,7 @@ suite "Layout algebra — invariants (§7)":
     # The milestone's named test. This is the invariant that keeps `allPanes`
     # meaning what it says.
     let bad = initLayout(row([pane(paneEditor), pane(paneState)]),
-                         @[DockedPane(pane: paneState, edge: leLeft, order: 0)])
+                         @[DockedPane(id: paneId(paneState), edge: leLeft, order: 0)])
     var kinds: seq[LayoutProblemKind] = @[]
     for p in validate(bad, {}):
       kinds.add(p.kind)
@@ -970,7 +971,7 @@ suite "Layout algebra — invariants (§7)":
     # And the same layout with the pane docked is fine — which is what makes
     # the check about PRESENCE rather than about placement.
     let withDock = initLayout(row([pane(paneEditor), pane(paneState)]),
-                              @[DockedPane(pane: paneCalltrace, edge: leLeft,
+                              @[DockedPane(id: paneId(paneCalltrace), edge: leLeft,
                                            order: 0)])
     check withDock.isValid(owned = {paneEditor, paneState, paneCalltrace})
 
@@ -1011,16 +1012,16 @@ suite "Layout algebra — invariants (§7)":
 
   test "two docked panes on the same (edge, order) fail validate":
     let bad = initLayout(pane(paneEditor), @[
-      DockedPane(pane: paneState, edge: leBottom, order: 2),
-      DockedPane(pane: paneShell, edge: leBottom, order: 2)])
+      DockedPane(id: paneId(paneState), edge: leBottom, order: 2),
+      DockedPane(id: paneId(paneShell), edge: leBottom, order: 2)])
     var kinds: seq[LayoutProblemKind] = @[]
     for p in validate(bad, {}):
       kinds.add(p.kind)
     check lpDockOrderCollision in kinds
     # The same orders on DIFFERENT edges are two strips, not a collision.
     check initLayout(pane(paneEditor), @[
-      DockedPane(pane: paneState, edge: leBottom, order: 2),
-      DockedPane(pane: paneShell, edge: leTop, order: 2)]).isValid({})
+      DockedPane(id: paneId(paneState), edge: leBottom, order: 2),
+      DockedPane(id: paneId(paneShell), edge: leTop, order: 2)]).isValid({})
 
   test "an empty root fails validate":
     var kinds: seq[LayoutProblemKind] = @[]
@@ -1122,7 +1123,7 @@ suite "Layout algebra — floating panels are not expressible (§3A.2)":
       inc checkedFields
       if name in Positional:
         offenders.add("LayoutNode." & name)
-    var dock = DockedPane(pane: paneEditor, edge: leLeft, order: 0)
+    var dock = DockedPane(id: paneId(paneEditor), edge: leLeft, order: 0)
     for name, _ in dock.fieldPairs:
       inc checkedFields
       if name in Positional:
@@ -1149,7 +1150,12 @@ suite "Layout algebra — floating panels are not expressible (§3A.2)":
     # it is 11. `DockedPane.openShare` (PLAT-20 residue 3) is the share of its
     # axis the pane takes when open — a SHARE, like `weight`, never a pixel or
     # a coordinate; the medium derives the band — so it is 12.
-    check checkedFields == 7 + 12 + 3
+    # Opaque pane ids (2026-12-07) folded each identity pair into ONE field:
+    # `LayoutNode.pane` + `contributedPane` became `id` (the node's arity is
+    # 6), and `DockedPane.pane` + `contributedPane` and `beside` +
+    # `besideContributed` became `id` and `besideId` (the docked pane's is
+    # 10). Identities, not extents.
+    check checkedFields == 6 + 10 + 3
 
   test "every visible pane occupies a distinct region of the split tree":
     # The model's half of the projection's total-and-disjoint invariant: each
@@ -1264,7 +1270,7 @@ suite "Layout algebra — persistence (§6)":
     # the encoder does not emit the key, and the decoder forces the field
     # false even for a document that carries it.
     var l = initLayout(row([pane(paneEditor), pane(paneState)]))
-    l.docked.add(DockedPane(pane: paneShell, title: "Shell", edge: leBottom,
+    l.docked.add(DockedPane(id: paneId(paneShell), title: "Shell", edge: leBottom,
                             order: 0, revealed: true))
     let doc = saveLayout(l)
     check not doc["docked"][0].hasKey("revealed")
@@ -1293,7 +1299,7 @@ suite "Layout algebra — persistence (§6)":
           {"kind": "pane", "pane": "editor", "title": "Editor", "weight": 3.0},
           {"kind": "pane", "pane": "state", "title": "State"}]}}
     let restored = restoreLayoutDocument(v1)
-    check restored.version == LayoutSchemaVersion
+    check restored.version == LayoutShapeVersion
     check restored.docked.len == 0
     check restored.tree.allPanes() == @[paneEditor, paneState]
     check restored.tree.find(paneEditor).weight == 3.0
@@ -1303,19 +1309,19 @@ suite "Layout algebra — persistence (§6)":
     # There is no backward migration and there must not be one: an older
     # build refusing a newer layout is correct.
     var doc = saveLayout(defaultReplayLayoutValue())
-    doc["version"] = %(LayoutSchemaVersion + 1)
+    doc["version"] = %(LayoutShapeVersion + 1)
     var caught = false
     try:
       discard restoreLayoutDocument(doc)
     except LayoutDecodeError as e:
       caught = true
       check e.kind == ldeUnknownVersion
-      check e.detail == $(LayoutSchemaVersion + 1)
+      check e.detail == $(LayoutShapeVersion + 1)
     check caught
 
   test "a version below the oldest readable one is refused by the same kind":
     var doc = saveLayout(defaultReplayLayoutValue())
-    doc["version"] = %(FirstLayoutSchemaVersion - 1)
+    doc["version"] = %(FirstLayoutShapeVersion - 1)
     var caught = false
     try:
       discard restoreLayoutDocument(doc)
@@ -1328,7 +1334,7 @@ suite "Layout algebra — persistence (§6)":
     # The same rule `ldeUnknownPane` embodies, applied to the second
     # persisted vocabulary.
     let doc = %*{
-      "version": LayoutSchemaVersion,
+      "version": LayoutShapeVersion,
       "layout": {"kind": "pane", "pane": "editor"},
       "docked": [{"pane": "shell", "edge": "northwest", "order": 0}]}
     var caught = false
@@ -1342,7 +1348,7 @@ suite "Layout algebra — persistence (§6)":
 
   test "an unknown docked pane is a typed refusal, never a blank strip":
     let doc = %*{
-      "version": LayoutSchemaVersion,
+      "version": LayoutShapeVersion,
       "layout": {"kind": "pane", "pane": "editor"},
       "docked": [{"pane": "notARealPane", "edge": "left", "order": 0}]}
     var caught = false
@@ -1358,14 +1364,14 @@ suite "Layout algebra — persistence (§6)":
     # are, so all four are round-tripped rather than a representative sample.
     for e in LayoutEdge:
       let l = initLayout(pane(paneEditor),
-                         @[DockedPane(pane: paneShell, edge: e, order: 0)])
+                         @[DockedPane(id: paneId(paneShell), edge: e, order: 0)])
       checkpoint($e)
       check restoreLayoutDocument(saveLayout(l)).docked[0].edge == e
 
   test "a docked entry missing a required field is refused by kind":
     for missing in ["pane", "edge", "order"]:
       var doc = saveLayout(initLayout(pane(paneEditor),
-        @[DockedPane(pane: paneShell, edge: leLeft, order: 0)]))
+        @[DockedPane(id: paneId(paneShell), edge: leLeft, order: 0)]))
       doc["docked"][0].delete(missing)
       var caught = false
       try:
@@ -1381,7 +1387,7 @@ suite "Layout algebra — persistence (§6)":
     # A bare `LayoutNode` cannot represent a docked pane, so returning one
     # would drop the panes silently — §1.3's blank-slot failure, one level up.
     let doc = saveLayout(initLayout(pane(paneEditor),
-      @[DockedPane(pane: paneShell, edge: leLeft, order: 0)]))
+      @[DockedPane(id: paneId(paneShell), edge: leLeft, order: 0)]))
     var caught = false
     try:
       discard restoreLayout(doc)

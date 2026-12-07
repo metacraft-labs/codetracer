@@ -37,8 +37,9 @@ import std/[algorithm, cpuinfo, json, monotimes, options, os, strutils, times, u
 import ../../../common/assertion_tally
 
 import headless_session
-import headless_app/layout_model
-import headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
 import headless_app/welcome_tabs
 
 import ../app/cli

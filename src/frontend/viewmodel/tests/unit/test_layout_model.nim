@@ -40,7 +40,8 @@
 
 import std/[json, options, unittest]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # ---------------------------------------------------------------------------
 # Construction and the default
@@ -308,7 +309,7 @@ suite "Layout model — validation":
     check lpStackChildNotPane in kinds
 
   test "a leaf carrying children is reported — the flat-record hazard":
-    let bad = LayoutNode(kind: lnPane, pane: paneState,
+    let bad = LayoutNode(kind: lnPane, id: paneId(paneState),
                          children: @[pane(paneEventLog)])
     var kinds: seq[LayoutProblemKind] = @[]
     for p in bad.validate():
@@ -343,10 +344,10 @@ suite "Layout model — validation":
         case kind
         of lpEmptyContainer: some(initLayout(column([])))
         of lpPaneWithChildren:
-          some(initLayout(LayoutNode(kind: lnPane, pane: paneState,
+          some(initLayout(LayoutNode(kind: lnPane, id: paneId(paneState),
                                      children: @[pane(paneEventLog)])))
         of lpContainerWithPaneField:
-          some(initLayout(LayoutNode(kind: lnColumn, pane: paneState,
+          some(initLayout(LayoutNode(kind: lnColumn, id: paneId(paneState),
                                      children: @[pane(paneEventLog)])))
         of lpStackChildNotPane:
           some(initLayout(stack([pane(paneState), column([pane(paneEventLog)])])))
@@ -361,19 +362,21 @@ suite "Layout model — validation":
         of lpEmptyRoot: some(initLayout(column([])))
         of lpDockOrderCollision:
           some(initLayout(row([pane(paneEditor), pane(paneState)]), @[
-            DockedPane(pane: paneShell, edge: leBottom, order: 0),
-            DockedPane(pane: paneScratchpad, edge: leBottom, order: 0)]))
+            DockedPane(id: paneId(paneShell), edge: leBottom, order: 0),
+            DockedPane(id: paneId(paneScratchpad), edge: leBottom, order: 0)]))
         of lpPaneBothPlacedAndDocked:
           some(initLayout(row([pane(paneEditor), pane(paneState)]), @[
-            DockedPane(pane: paneState, edge: leLeft, order: 0)]))
+            DockedPane(id: paneId(paneState), edge: leLeft, order: 0)]))
         of lpPaneNeitherPlacedNorDocked:
           some(initLayout(row([pane(paneEditor), pane(paneState)])))
         of lpMalformedContributedPane:
-          # PLAT-9. A hand-built tree carrying an id that is not namespaced —
-          # which is exactly the spelling a BUILT-IN pane has, and therefore
-          # the shape a hostile manifest would try in order to collide.
+          # PLAT-9. A hand-built tree carrying an id that is neither one of
+          # CodeTracer's panes nor a namespaced extension id. (An id spelled
+          # exactly like a built-in pane IS that pane once panes are ids; a
+          # manifest cannot reach a layout with one, because
+          # `cmdAddContributedPane` refuses it — `test_plugin_surfaces`.)
           some(initLayout(row([pane(paneEditor),
-                               contributedPaneNode("editor")])))
+                               contributedPaneNode("not-namespaced")])))
         of lpPaneNotPlaced, lpPaneNotDocked, lpTargetNotAStack,
            lpIndexOutOfRange, lpNoDivider:
           none(Layout)
