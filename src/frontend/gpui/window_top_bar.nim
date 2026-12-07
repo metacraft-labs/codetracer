@@ -216,6 +216,11 @@ type
       ## rule 6): a press on the active tab opens the `+N` menu.
     activeTab*: int
       ## The active tab's index among the strip's tabs; -1 for none drawn.
+    stripRoom*: int
+      ## The room the strip's fit had on the line, from the omnibox's end to
+      ## the window buttons, the reserved margin in it.
+    addRoom*: int
+      ## What the "+" and the Agent Harbor item after it take on the line.
 
   GPopover* = object
     ## One open menu level (or the omnibar's results), in window pixels.
@@ -534,6 +539,8 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
   result.hiddenTabs = fit.popup
   result.menuFromActive = fit.popupFromActive and fit.popup.len > 0
   result.activeTab = active
+  result.stripRoom = max(0, x1 - lineX)
+  result.addRoom = addBlockW
   for k, slot in fit.inlineOrder:
     let sx = lineX + fit.inlineX[k]
     let sw = fit.inlineW[k]

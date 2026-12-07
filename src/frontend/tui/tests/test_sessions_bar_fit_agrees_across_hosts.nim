@@ -88,6 +88,11 @@ from ../../gpui/agent_harbor/ah_theme import ahPalette
 import ../../viewmodel/views/isonim_agent_harbor_sessions_bar_view as webBar
 import ../../../../tools/stories/emit_storybook_stories
 from ../../../tests/visual/agent_harbor/ctf_layout_judge import PxTolerance
+import codetracer_embed
+import headless_app/session_tabs
+from ../../gpui/window_top_bar import gpuiTopBarLayout, GTopLayout, GTopSeg,
+  GTopPart, gtTab, StripMarginPx
+from ../../viewmodel/views/isonim_session_tabs_view import captionStripWebFitOf
 
 const
   WebSizes = [("laptop", 1440, 900), ("wide", 1920, 1080)]
@@ -787,3 +792,107 @@ suite "the sessions bar's cross-host comparison can fail":
     let all = problems.join(" ")
     check "inbox group ends at" in all
     check "px on the web and" in all
+
+
+# ---------------------------------------------------------------------------
+# The caption strip: CodeTracer's own session tabs in the top bar. The web
+# measures its strip and fits it (`isonim_session_tabs_view
+# .captionStripWebFitOf`), GPUI's caption bar fits the room it lays out
+# (`window_top_bar.gpuiTopBarLayout`); both build the fit's inputs with the
+# caption strip's one builder (`sessions_bar_fit.captionStripFitInput`). Given
+# the same room, the two must put every tab in the same place: the same tabs
+# on the line, on each row, and behind the chip.
+
+type CaptionPlacement = object
+  line: seq[int]
+  rows: seq[seq[int]]
+  hidden: seq[int]
+
+proc captionTabs(n, active: int): seq[SessionTabView] =
+  for i in 0 ..< n:
+    result.add SessionTabView(title: "session " & $i, active: i == active,
+                              closable: true)
+
+proc gpuiPlacementOf(lay: GTopLayout): CaptionPlacement =
+  ## The tabs GPUI's layout drew, read off its segments: the line's left to
+  ## right, each row's (top to bottom) left to right.
+  var rowYs: seq[int]
+  var rowTabs: seq[seq[(int, int)]]
+  var lineTabs: seq[(int, int)]
+  for s in lay.segs:
+    if s.part != gtTab: continue
+    if s.rect.y >= lay.band.y:
+      lineTabs.add (s.rect.x, s.index)
+    else:
+      var k = rowYs.find(s.rect.y)
+      if k < 0:
+        rowYs.add s.rect.y
+        rowTabs.add @[]
+        k = rowYs.high
+      rowTabs[k].add (s.rect.x, s.index)
+  proc ordered(xs: seq[(int, int)]): seq[int] =
+    var v = xs
+    for i in 1 ..< v.len:
+      var j = i
+      while j > 0 and v[j - 1][0] > v[j][0]:
+        swap(v[j - 1], v[j])
+        dec j
+    for (_, i) in v: result.add i
+  result.line = ordered(lineTabs)
+  var order = newSeq[int](rowYs.len)
+  for i in 0 ..< order.len: order[i] = i
+  for i in 1 ..< order.len:
+    var j = i
+    while j > 0 and rowYs[order[j - 1]] > rowYs[order[j]]:
+      swap(order[j - 1], order[j])
+      dec j
+  for k in order: result.rows.add ordered(rowTabs[k])
+  result.hidden = lay.hiddenTabs
+
+proc webPlacementOf(fit: SessionsBarFit): CaptionPlacement =
+  CaptionPlacement(line: fit.inline, rows: fit.rows, hidden: fit.popup)
+
+proc captionDisagreements(webFit: proc(n, active, stripWidth, rowWidth,
+                                       addWidth: int): SessionsBarFit):
+    tuple[problems: seq[string], compared: int] =
+  ## Every case where the web's fit, given the room GPUI's caption bar gave
+  ## its strip, would place a tab elsewhere than GPUI drew it.
+  for n in [2, 3, 5, 8, 12, 20, 40]:
+    for width in countup(560, 2560, 40):
+      let active = n div 2
+      let lay = gpuiTopBarLayout(newMenuVM(nativeFrontEndMenu("calc")),
+                                 newOmnibarVM(), captionTabs(n, active), width,
+                                 canAddTab = true)
+      inc result.compared
+      # The web's strip starts after the caption bar's gap before it, the
+      # room GPUI keeps as its reserved margin.
+      let fit = webFit(n, active, lay.stripRoom - StripMarginPx,
+                       width - 2 * SessionsBarRowInsetPx, lay.addRoom)
+      let gpui = gpuiPlacementOf(lay)
+      let web = webPlacementOf(fit)
+      if gpui != web:
+        result.problems.add $n & " tabs at " & $width & "px: GPUI drew " &
+          $gpui & ", the web's fit " & $web
+
+suite "the caption strip's fit agrees across the web and GPUI":
+  test "for the same room, the web's fit puts every tab where GPUI's caption bar does":
+    let (problems, compared) = captionDisagreements(
+      proc(n, active, stripWidth, rowWidth, addWidth: int): SessionsBarFit =
+        captionStripWebFitOf(n, active, stripWidth, rowWidth, addWidth))
+    for p in problems: echo "  CAPTION ", p
+    check compared > 300
+    check problems.len == 0
+
+  test "a web fit that counted the old 2px gap is reported":
+    # Before the caption strip's one builder, the web counted 2px between its
+    # tabs while its stylesheet drew 6px.
+    var planted = CaptionStripPx
+    planted.gap = 2
+    let (problems, _) = captionDisagreements(
+      proc(n, active, stripWidth, rowWidth, addWidth: int): SessionsBarFit =
+        captionStripFitOf(planted, n, active, area = stripWidth,
+          rowWidth = rowWidth, addWidth = addWidth,
+          chipWidth = SessionsBarChipPx + SessionsBarChipGapPx,
+          rowCap = rowCapOf(terminal = false),
+          rowsAllowed = rowsAllowedOf(terminal = false, 0)))
+    check problems.len > 0
