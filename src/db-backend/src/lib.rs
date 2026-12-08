@@ -134,6 +134,7 @@ pub mod mixed_altitude;
 // refusal) `dap_server`.
 pub mod materialized_source;
 pub mod nim_mangling;
+pub mod nimony_plugin_manifest;
 // M18 — Omniscient DB trait + FFI-backed default impl. The Nim shim
 // at `codetracer-native-recorder/ct_emulator/src/ct_emulator/omniscient_db_ffi.nim`
 // owns the storage; this module exposes it through a Rust trait that

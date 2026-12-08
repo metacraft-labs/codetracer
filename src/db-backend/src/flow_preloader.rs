@@ -2022,8 +2022,27 @@ impl<'a> CallFlowPreloader<'a> {
                 }
             }
 
-            // Strategy 2: Try _N suffixes for local variables (Nim 2.2+ uses _1, _2, etc.)
+            // Strategy 2: Try _N suffixes for local variables (Nim 2.2+ uses _1.._5;
+            // Nimony uses `<mangledBase>_0`..`_5`, e.g. `myQ_var_0`, `x_0`).
             if found_value.is_none() {
+                for suffixed_name in nim_mangling::nimony_local_candidates(value_name, 5) {
+                    if let Ok(value) = self.load_one_flow_value(replay, &suffixed_name)
+                        && !value.is_not_found()
+                    {
+                        info!(
+                            "    found Nim/Nimony local via suffixed name: {} -> {}",
+                            value_name, suffixed_name
+                        );
+                        found_value = Some(value);
+                        found_spelling = Some(suffixed_name);
+                        break;
+                    }
+                }
+            }
+
+            if found_value.is_none() && nim_mangling::mangle_nimony_ident(value_name) != value_name {
+                // Classic Nim 2.2+ preserves underscores in locals (`my_var_1`),
+                // whereas Nimony mangled them to `myQ_var_0` above.
                 for suffix in 1..=5 {
                     let suffixed_name = format!("{}_{}", value_name, suffix);
                     if let Ok(value) = self.load_one_flow_value(replay, &suffixed_name)
@@ -2040,8 +2059,8 @@ impl<'a> CallFlowPreloader<'a> {
                 }
             }
 
-            // Strategy 3: Try mangled names for global variables (module-level)
-            // Uses both Nim 1.6 (ROT13) and Nim 2.x (direct) styles
+            // Strategy 3: Try mangled names across Nim 1.6 (ROT13), Nim 2.x (direct),
+            // and Nimony (V3_Nimony) styles.
             if found_value.is_none() {
                 let path = Path::new(&location.path);
                 if let Some(mut iter) = nim_mangling::MangledNameDualIterator::new(value_name, path, 20) {
@@ -2173,8 +2192,13 @@ impl<'a> CallFlowPreloader<'a> {
                     // languages whose locals are not suffixed (C/C++/…), so this
                     // is a no-op everywhere except genuine Nim source variables.
                     let value_name = if self.lang == Lang::Nim {
-                        nim_mangling::nim_local_source_name(&local.expression)
-                            .unwrap_or_else(|| local.expression.clone())
+                        // Drop Nim/Nimony compiler temporaries (`X60*`, `LENGC_ERR_*`,
+                        // `LENGC_OVF_*`, `colontmp*`, `nimErr_`, …) so Flow pills stay clean,
+                        // while demangling locals/params/globals and passing LLVM `was` names through.
+                        let Some(recovered) = nim_mangling::recover_nim_local_name(&local.expression) else {
+                            continue;
+                        };
+                        recovered
                     } else {
                         local.expression.clone()
                     };

@@ -96,6 +96,8 @@ mod materialized_source;
 // resolver via the `crate::mixed_altitude` path.
 mod mixed_altitude;
 mod nim_mangling;
+#[allow(dead_code)]
+mod nimony_plugin_manifest;
 // M18 — Omniscient DB trait + FFI-backed default impl. Mirrors the
 // lib.rs declaration above; the bin needs its own copy because
 // `dap_handler` (and the M20 successor) reach for the trait via
