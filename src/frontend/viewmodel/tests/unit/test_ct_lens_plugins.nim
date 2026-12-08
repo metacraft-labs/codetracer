@@ -358,7 +358,10 @@ when not LensWasm:
       # the host's load (plat83 M3, graded 2026-12-07: killed by this check at
       # load 68 and 72, by a later one at load 80). Bounded, it fails every
       # time for such a plugin and passes at once for one that does not wait.
-      const SlowGitSeconds = 20
+      # git must still answer inside the history plugin's own 15 s deadline
+      # (`timeoutMs`), or the case's last wait, for git's answer, can never
+      # pass: 20 s did exactly that.
+      const SlowGitSeconds = 12
       var r = newRig()
       discard r.slowGit(SlowGitSeconds)
       defer: restorePath()
