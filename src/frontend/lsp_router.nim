@@ -280,7 +280,6 @@ proc sendDidChange(entry: SyncedEntry; changeEvent: JsObject = nil) =
     dec endChar
 
   let lspChanges = newArray()
-  let currentText = $entry.model.getValue()
   if not changeEvent.isNil:
     let rawChanges = field(changeEvent, "changes")
     if not rawChanges.isNil and arrayLen(rawChanges) > 0:
@@ -310,8 +309,12 @@ proc sendDidChange(entry: SyncedEntry; changeEvent: JsObject = nil) =
         push(lspChanges, lspChange)
         inc idx
   if arrayLen(lspChanges) == 0:
+    # Only a change the event did not describe sends the whole document. The
+    # text is read here and nowhere else: reading it on every keystroke
+    # converted the whole document to a JavaScript string and back per key,
+    # most of a keystroke's time on a large file.
     let change = newObject()
-    setField(change, "text", toJs(currentText.cstring))
+    setField(change, "text", toJs(entry.model.getValue()))
     push(lspChanges, change)
   setField(params, "contentChanges", lspChanges)
   logPayload(cstring"[LSP didChange]", params)
