@@ -80,6 +80,7 @@ import ../viewmodel/views/table_overflow_dom
 # decided in this listener from what they pushed.
 import ./plugin_hooks
 import ./layout_gestures_gl   # Layout-Gestures §7.1: the gestures on GoldenLayout
+import ./layout_preference   # the resize step (Layout-Gestures §5.5)
 import ../headless_app/layout_arrange_mode
 import ./word_wrap
 
@@ -895,7 +896,8 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
       return nkLeaveToElement
     let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
              else: res.operation
-    let note = $glGesture(data.ui.layout, op.cstring, 5)
+    let note = $glGesture(data.ui.layout, op.cstring,
+                          desktopLayoutSettings().resizeStepPercent)
     if note.len > 0 and note != "unavailable":
       showInertNote(note)
     return nkHandled

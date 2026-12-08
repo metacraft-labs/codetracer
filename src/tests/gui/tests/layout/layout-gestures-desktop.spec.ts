@@ -9,13 +9,16 @@
  *    `r`, `Right`, `Enter` keeps the new size;
  *  - `=` equalizes the focused stack's container, and a double-click on a
  *    splitter equalizes its row or column;
- *  - `Enter` ends the mode.
+ *  - `Enter` ends the mode;
+ *  - the palette's **Resize step: 20** makes one step a fifth of the
+ *    container, and the choice is remembered in the browser's storage.
  *
  * Every check reads GoldenLayout's DOM, not the code that drove it.
  */
 import * as path from "node:path";
 
 import { test, expect, codetracerInstallDir } from "../../lib/fixtures";
+import { CommandPalette } from "../../page-objects/command-palette/command-palette";
 
 const testFolder = path.join(codetracerInstallDir, "test-programs");
 
@@ -238,5 +241,44 @@ test.describe("Layout gestures on the desktop (GoldenLayout path)", () => {
     expect(spread, "the focused stack is not in a row or column").not.toBeNull();
     expect(spread!).toBeLessThan(2);
     await ctPage.keyboard.press("Enter");
+  });
+
+  test("Resize step: 20 from the palette makes one step a fifth of the container", async ({
+    ctPage,
+  }) => {
+    await ctPage.waitForSelector(".lm_goldenlayout", { timeout: 60_000 });
+    await ctPage.waitForSelector(".lm_tab", { timeout: 60_000 });
+    const palette = new CommandPalette(ctPage);
+    await palette.executeCommand("Resize step: 20");
+    const stored = await ctPage.evaluate(
+      () => localStorage.getItem("codetracer.ui.layout") ?? "",
+    );
+    expect(stored).toContain("resize-step=20");
+
+    await focusFiles(ctPage);
+    const before = await focusedStack(ctPage);
+    // The row the stack's width is a share of.
+    const rowWidth = await ctPage.evaluate(() => {
+      const header = document.querySelector(".lm_header.lm_focused");
+      let el = header ? header.closest(".lm_stack")!.parentElement : null;
+      while (el && !el.classList.contains("lm_row")) el = el.parentElement;
+      return el ? el.getBoundingClientRect().width : null;
+    });
+    expect(rowWidth, "the focused stack is not in a row").not.toBeNull();
+
+    await ctPage.keyboard.press("Control+K");
+    await ctPage.keyboard.press("a");
+    await ctPage.keyboard.press("r");
+    await ctPage.keyboard.press("ArrowRight");
+    const grown = await focusedStack(ctPage);
+    await ctPage.keyboard.press("Escape");
+    await ctPage.keyboard.press("Enter");
+    // A 5% step would move it by a twentieth; 20% moves it by a fifth.
+    expect(grown!.width - before!.width).toBeGreaterThan(rowWidth! * 0.15);
+
+    await palette.executeCommand("Resize step: 5");
+    expect(
+      await ctPage.evaluate(() => localStorage.getItem("codetracer.ui.layout") ?? ""),
+    ).toContain("resize-step=5");
   });
 });

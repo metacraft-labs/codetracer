@@ -315,6 +315,7 @@ from viewmodel/keymap/editing_keymap import BaseKeymap, bkCua, bkEmacs, bkVim,
   bkKakoune
 from ui/pane_host_lookup import tabOfPaneHost
 from ui/key_router import userBindsKey   # a key a user row binds is the user's, not a plugin's
+import ui/layout_preference   # Layout-Gestures §5.5: the desktop's layout settings
 from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
@@ -2004,6 +2005,16 @@ proc getCommands(node: MenuNode): JsAssoc[cstring, Command] =
   node.getCommand(names)
   return names
 
+proc layoutSettingChoice(data: Data; which: LayoutSetting;
+                         value, label: string): proc() =
+  ## One palette entry's action: set and remember the value, and say so. A
+  ## proc of its own so each entry keeps its own value (a closure made in the
+  ## loop would share the loop's last one).
+  result = proc() =
+    if setDesktopLayoutSetting(which, value):
+      data.viewsApi.showNotification(newNotification(
+        NotificationKind.NotificationInfo, label))
+
 proc refreshCommandPaletteMenuIndex*(data: Data) =
   if data.isNil or data.ui.isNil or data.ui.menuNode.isNil:
     return
@@ -2060,6 +2071,23 @@ proc refreshCommandPaletteMenuIndex*(data: Data) =
         shortcut: displayedChord(action))
       keymaps.subcommands.add cstring(label)
     data.ui.commandPalette.interpreter.commands[cstring"Keymap"] = keymaps
+  # The layout settings the desktop has (Layout-Gestures §5.5), one entry
+  # per offered value, labelled as the native front ends' omnibox labels them
+  # (`Resize step: 10`). Each setting is also a parent command over its
+  # values, so `:Resize step: 10` picks the value by its argument, as
+  # `:Keymap: vim` picks a base.
+  for choice in desktopSettingChoices():
+    let (which, value, label) = choice
+    let parentName = cstring(settingCommandLabel(which, value).
+                             split(": ", 1)[0])
+    if not data.ui.commandPalette.interpreter.commands.hasKey(parentName):
+      data.ui.commandPalette.interpreter.commands[parentName] = Command(
+        name: parentName, kind: ParentCommand, subcommands: @[])
+    data.ui.commandPalette.interpreter.commands[parentName].subcommands.add(
+      cstring(label))
+    data.ui.commandPalette.interpreter.commands[cstring(label)] = Command(
+      name: cstring(label), kind: ActionCommand,
+      run: layoutSettingChoice(data, which, value, label))
   # The installed plugins' entries (Extensibility-Model.md §11.7.6): the
   # reserved `Plugins:` verbs, which no plugin can shadow, and the running
   # plugins' commands and panes.

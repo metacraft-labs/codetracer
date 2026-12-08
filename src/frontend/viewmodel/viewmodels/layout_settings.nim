@@ -564,3 +564,27 @@ func parseSettingToggleTarget*(target: string): tuple[ok: bool;
   if not target.startsWith(LayoutSettingTogglePrefix):
     return (false, lsFocusHighlight)
   parseSettingName(target[LayoutSettingTogglePrefix.len .. ^1])
+
+const
+  DesktopLayoutSettings* = {lsResizeStep}
+    ## The settings the desktop/web front end offers (Layout-Gestures §5.5):
+    ## the ones whose behaviour it has. It keeps them in the browser's
+    ## storage, as it keeps the base keymap (`ui/layout_preference.nim`).
+
+func storedLayoutSettings*(text: string;
+                           defaults = defaultLayoutSettings()): LayoutSettings =
+  ## The settings a remembered text holds, or `defaults` when there is none
+  ## or it cannot be read: a lost or unreadable preference returns the user
+  ## to the defaults, never to a half-read set.
+  if text.len == 0:
+    return defaults
+  let decoded = decodeLayoutSettings(text, defaults)
+  if decoded.ok: decoded.settings else: defaults
+
+func desktopSettingChoices*(): seq[tuple[setting: LayoutSetting;
+                                         value, label: string]] =
+  ## One palette entry per offered value of each desktop setting, labelled
+  ## as the native front ends' omnibox labels it (`Resize step: 10`).
+  for which in DesktopLayoutSettings:
+    for value in settingValues(which):
+      result.add (which, value, settingCommandLabel(which, value))
