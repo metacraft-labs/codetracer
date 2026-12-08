@@ -37,6 +37,7 @@ mod core;
 // because `main.rs::run_correlations_subcommand` reaches in directly.
 mod correlation_index;
 mod correlation_markers;
+mod patch_anchor;
 // M29 — Cross-process origin chain extender. Mirror of the lib.rs
 // declaration above so the bin's `dap_handler` can reach the
 // extender via the `crate::cross_process_origin` path.

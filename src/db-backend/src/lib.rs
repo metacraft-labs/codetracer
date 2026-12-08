@@ -65,6 +65,7 @@ pub mod chronology;
 // `correlation_index`.
 pub mod correlation_index;
 pub mod correlation_markers;
+pub mod patch_anchor;
 // M29 — Cross-process origin chain extender (spec §14.3). Owns the
 // receive→send composer the dispatcher applies after the per-backend
 // single-trace algorithm. Lives next to `correlation_index` because

@@ -46,6 +46,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::patch_anchor::{AnchorResolution, ContextAnchor, parse_unified_diff, resolve_context_anchor};
+
 /// Direction of a correlation marker. Spec §2: send-side fires before
 /// a value crosses a boundary; recv-side fires when it lands on the
 /// other side. Two markers pair when they share `(boundary_id, key)`
@@ -94,6 +96,73 @@ impl MarkerDirection {
 /// rendering rules) can re-parse without coupling.
 pub type MarkerFormatSpec = String;
 
+/// Function-relative placement for TOML markers (`at = "entry" | "return"`),
+/// per spec §2.3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkerAttachmentPoint {
+    Entry,
+    Return,
+}
+
+impl MarkerAttachmentPoint {
+    pub fn parse(token: &str) -> Option<Self> {
+        match token {
+            "entry" => Some(Self::Entry),
+            "return" => Some(Self::Return),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Entry => "entry",
+            Self::Return => "return",
+        }
+    }
+}
+
+/// Delivery semantics declared in `.codetracer/correlation-markers.toml` (§2.3)
+/// for streaming undelivered-message detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryMode {
+    #[default]
+    PointToPoint,
+    Multicast,
+    FireAndForget,
+}
+
+impl DeliveryMode {
+    pub fn parse(token: &str) -> Option<Self> {
+        match token {
+            "point_to_point" => Some(Self::PointToPoint),
+            "multicast" => Some(Self::Multicast),
+            "fire_and_forget" => Some(Self::FireAndForget),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PointToPoint => "point_to_point",
+            Self::Multicast => "multicast",
+            Self::FireAndForget => "fire_and_forget",
+        }
+    }
+}
+
+/// Explicit delivery contract attached to a correlation marker (spec §2.3).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DeliveryContract {
+    #[serde(default)]
+    pub delivery: DeliveryMode,
+    #[serde(default)]
+    pub expected_roles: Vec<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
 /// One declared correlation marker — the output of the scanner per
 /// spec §3.1.  Source-location-keyed; the marker's hidden tracepoint
 /// is registered at `(location.path, location.line)` by the M25
@@ -109,6 +178,15 @@ pub struct MarkerDecl {
     pub description: Option<String>,
     pub format: Option<MarkerFormatSpec>,
     pub location: MarkerLocation,
+    /// Optional function-relative attachment point (`entry` / `return`) from TOML §2.3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<MarkerAttachmentPoint>,
+    /// Optional drift-resistant context anchor from TOML §2.3 or patch overlay §2.3a.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_anchor: Option<ContextAnchor>,
+    /// Optional delivery contract (`delivery`, `expected_roles`, `timeout_ms`) from TOML §2.3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_contract: Option<DeliveryContract>,
 }
 
 /// Source-location pin for a [`MarkerDecl`]. Kept as a separate type
@@ -271,6 +349,30 @@ pub enum MarkerParseError {
     MissingKeyField,
     UnknownField(String),
     MalformedField(String),
+    /// Informational diagnostic: context anchor shifted cleanly across edits.
+    AnchorShifted {
+        original_line: usize,
+        resolved_line: usize,
+        delta: isize,
+    },
+    /// Soft warning: context anchor matched fuzzily (score in thousandths, e.g. 750 = 75.0%).
+    AnchorFuzzy {
+        original_line: usize,
+        resolved_line: usize,
+        score_millis: u16,
+    },
+    /// Drift error: multiple candidate lines matched equally; marker skipped.
+    AnchorAmbiguous {
+        candidates: Vec<usize>,
+    },
+    /// Drift error: target code was deleted/refactored beyond threshold; marker skipped.
+    AnchorUnmatched {
+        reason: String,
+    },
+    /// Unified-diff patch syntax error.
+    PatchParse(String),
+    /// Patch hunk referenced a source file unavailable via `source_lookup`.
+    MissingSourceFile(String),
 }
 
 impl std::fmt::Display for MarkerParseError {
@@ -284,6 +386,29 @@ impl std::fmt::Display for MarkerParseError {
             Self::MissingKeyField => write!(f, "marker missing mandatory `key=` field"),
             Self::UnknownField(n) => write!(f, "marker has unknown field `{n}`"),
             Self::MalformedField(detail) => write!(f, "marker has malformed field: {detail}"),
+            Self::AnchorShifted {
+                original_line,
+                resolved_line,
+                delta,
+            } => write!(
+                f,
+                "context anchor shifted by {delta:+} lines (line {original_line} -> {resolved_line})"
+            ),
+            Self::AnchorFuzzy {
+                original_line,
+                resolved_line,
+                score_millis,
+            } => write!(
+                f,
+                "context anchor resolved via fuzzy match ({:.1}%, line {original_line} -> {resolved_line})",
+                f64::from(*score_millis) / 10.0
+            ),
+            Self::AnchorAmbiguous { candidates } => {
+                write!(f, "context anchor is ambiguous across lines {candidates:?}")
+            }
+            Self::AnchorUnmatched { reason } => write!(f, "context anchor drifted (unmatched): {reason}"),
+            Self::PatchParse(msg) => write!(f, "patch parse error: {msg}"),
+            Self::MissingSourceFile(path) => write!(f, "patch target source file not found: `{path}`"),
         }
     }
 }
@@ -361,6 +486,9 @@ pub(crate) fn parse_marker_body(body: &str, location: MarkerLocation) -> Result<
         description,
         format,
         location,
+        at: None,
+        context_anchor: None,
+        delivery_contract: None,
     })
 }
 
@@ -549,26 +677,42 @@ pub fn scan_file_for_markers(path: &Path, source: &str) -> ScanResult {
 // ---------------------------------------------------------------------------
 
 /// On-disk TOML schema for `.codetracer/correlation-markers.toml`.
-/// Mirrors the comment grammar field-for-field (per spec §2.3) so a
-/// marker can move between authoring paths without renaming.
+/// Mirrors the comment grammar field-for-field (per spec §2.3) and adds
+/// optional context-anchor fields (`before`, `anchor`, `after`, `line_hint`,
+/// `at`) plus delivery contracts (`delivery`, `expected_roles`, `timeout_ms`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlMarkerFile {
     #[serde(default, rename = "marker")]
     markers: Vec<TomlMarker>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlMarker {
     /// Either `function` or `path` identifies the source location.
-    /// For M25 we accept the explicit `path` + `line` pair (the more
-    /// general shape) and treat `function` as an opaque label stashed
-    /// in the diagnostic surface when present.
     #[serde(default)]
     function: Option<String>,
     #[serde(default)]
     path: Option<String>,
     #[serde(default)]
     line: Option<usize>,
+    /// Optional 1-based line hint for context-anchor disambiguation and shift
+    /// delta reporting (§2.3).
+    #[serde(default)]
+    line_hint: Option<usize>,
+    /// Context lines immediately preceding the target statement (§2.3).
+    #[serde(default)]
+    before: Vec<String>,
+    /// Target statement line for drift-resistant context anchoring (§2.3).
+    #[serde(default)]
+    anchor: Option<String>,
+    /// Context lines immediately following the target statement (§2.3).
+    #[serde(default)]
+    after: Vec<String>,
+    /// Optional function-relative placement (`"entry"` | `"return"`).
+    #[serde(default)]
+    at: Option<String>,
     direction: String,
     boundary_id: String,
     key: String,
@@ -578,11 +722,20 @@ struct TomlMarker {
     desc: Option<String>,
     #[serde(default)]
     format: Option<String>,
+    /// Delivery contract mode: `"point_to_point"` | `"multicast"` | `"fire_and_forget"`.
+    #[serde(default)]
+    delivery: Option<String>,
+    /// Expected recipient recording roles for `point_to_point` / `multicast`.
+    #[serde(default)]
+    expected_roles: Vec<String>,
+    /// Optional streaming delivery deadline in milliseconds.
+    #[serde(default)]
+    timeout_ms: Option<u64>,
 }
 
-/// Errors emitted by [`load_toml_markers`]. The session-load layer
-/// surfaces these the same way it surfaces comment-scanner
-/// diagnostics.
+/// Errors emitted by [`parse_toml_markers`] / [`MarkerScanner::load_toml`].
+/// The session-load layer surfaces these the same way it surfaces
+/// comment-scanner diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TomlMarkerError {
     Parse(String),
@@ -602,78 +755,118 @@ impl std::fmt::Display for TomlMarkerError {
 
 impl std::error::Error for TomlMarkerError {}
 
-/// Parse a `.codetracer/correlation-markers.toml` document into
-/// `MarkerDecl`s. We use a minimal hand-rolled parser over the
-/// document text because the M25 crate already has `serde` but does
-/// not yet depend on the `toml` crate; for the V1 schema (one
-/// `[[marker]]` table at a time with flat scalar fields) the parser
-/// stays small and entirely focused on what the spec defines.
+/// Parse a `.codetracer/correlation-markers.toml` document into `MarkerDecl`s.
+/// Supports both legacy `path` + `line` / `function` declarations and §2.3
+/// context-anchor (`before`, `anchor`, `after`, `line_hint`, `at`) and
+/// delivery-contract (`delivery`, `expected_roles`, `timeout_ms`) fields.
 pub fn parse_toml_markers(text: &str) -> Result<Vec<MarkerDecl>, TomlMarkerError> {
-    let mut markers: Vec<MarkerDecl> = Vec::new();
-    let mut current: Option<TomlMarker> = None;
-    for (lineno, raw) in text.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line == "[[marker]]" {
-            if let Some(prev) = current.take() {
-                markers.push(toml_marker_into_decl(prev)?);
-            }
-            current = Some(TomlMarker {
-                function: None,
-                path: None,
-                line: None,
-                direction: String::new(),
-                boundary_id: String::new(),
-                key: String::new(),
-                show: None,
-                desc: None,
-                format: None,
-            });
-            continue;
-        }
-        let Some(eq) = line.find('=') else {
-            return Err(TomlMarkerError::Parse(format!(
-                "line {}: expected `key = value`, got `{line}`",
-                lineno + 1
-            )));
-        };
-        let name = line[..eq].trim();
-        let value_raw = line[eq + 1..].trim();
-        let value = value_raw.trim_start_matches('"').trim_end_matches('"').to_string();
-        let m = current.as_mut().ok_or_else(|| {
-            TomlMarkerError::Parse(format!(
-                "line {}: `{name}=...` appears before any `[[marker]]` table",
-                lineno + 1
-            ))
-        })?;
-        match name {
-            "function" => m.function = Some(value),
-            "path" => m.path = Some(value),
-            "line" => {
-                m.line = Some(value.parse::<usize>().map_err(|e| {
-                    TomlMarkerError::Parse(format!("line {}: line number not an integer ({e})", lineno + 1))
-                })?)
-            }
-            "direction" => m.direction = value,
-            "boundary_id" => m.boundary_id = value,
-            "key" => m.key = value,
-            "show" => m.show = Some(value),
-            "desc" => m.desc = Some(value),
-            "format" => m.format = Some(value),
-            other => {
-                return Err(TomlMarkerError::Parse(format!(
-                    "line {}: unknown marker field `{other}`",
-                    lineno + 1
-                )));
-            }
-        }
-    }
-    if let Some(last) = current.take() {
-        markers.push(toml_marker_into_decl(last)?);
+    let parsed: TomlMarkerFile =
+        toml::from_str(text).map_err(|e| TomlMarkerError::Parse(e.to_string()))?;
+    let mut markers = Vec::with_capacity(parsed.markers.len());
+    for entry in parsed.markers {
+        markers.push(toml_marker_into_decl(entry)?);
     }
     Ok(markers)
+}
+
+/// Parse a `.codetracer/correlation-markers.toml` document and resolve any
+/// context-anchored markers in memory against `source_lookup`.
+///
+/// Markers without `before`/`anchor`/`after` pass through with their declared
+/// `location`. Markers with context anchors resolve through
+/// [`resolve_context_anchor`]: `Shifted` / `Fuzzy` update `location.line` and
+/// emit an informational/warning diagnostic; `Ambiguous` / `Unmatched` emit a
+/// drift diagnostic and skip the marker rather than attaching to a stale line.
+pub fn resolve_toml_markers<F>(
+    text: &str,
+    source_lookup: F,
+) -> Result<(Vec<MarkerDecl>, Vec<MarkerDiagnostic>), TomlMarkerError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let raw_decls = parse_toml_markers(text)?;
+    let mut resolved = Vec::with_capacity(raw_decls.len());
+    let mut diagnostics = Vec::new();
+    let mut source_cache: HashMap<String, Option<String>> = HashMap::new();
+
+    for mut decl in raw_decls {
+        let Some(anchor) = decl.context_anchor.clone() else {
+            resolved.push(decl);
+            continue;
+        };
+
+        let path_key = decl.location.path.clone();
+        let source_opt = source_cache
+            .entry(path_key.clone())
+            .or_insert_with(|| source_lookup(&path_key));
+
+        let Some(source_text) = source_opt.as_deref() else {
+            diagnostics.push(MarkerDiagnostic {
+                path: PathBuf::from(&path_key),
+                line: anchor.line_hint.unwrap_or(decl.location.line),
+                error: MarkerParseError::MissingSourceFile(path_key),
+            });
+            continue;
+        };
+
+        let source_lines: Vec<&str> = source_text.lines().collect();
+        match resolve_context_anchor(&source_lines, &anchor) {
+            AnchorResolution::Exact { line } => {
+                decl.location.line = line;
+                resolved.push(decl);
+            }
+            AnchorResolution::Shifted {
+                original_line,
+                resolved_line,
+                delta,
+            } => {
+                decl.location.line = resolved_line;
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: resolved_line,
+                    error: MarkerParseError::AnchorShifted {
+                        original_line,
+                        resolved_line,
+                        delta,
+                    },
+                });
+                resolved.push(decl);
+            }
+            AnchorResolution::Fuzzy {
+                original_line,
+                resolved_line,
+                score,
+            } => {
+                decl.location.line = resolved_line;
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: resolved_line,
+                    error: MarkerParseError::AnchorFuzzy {
+                        original_line,
+                        resolved_line,
+                        score_millis: score_to_millis(score),
+                    },
+                });
+                resolved.push(decl);
+            }
+            AnchorResolution::Ambiguous { candidates } => {
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: anchor.line_hint.unwrap_or(decl.location.line),
+                    error: MarkerParseError::AnchorAmbiguous { candidates },
+                });
+            }
+            AnchorResolution::Unmatched { reason } => {
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: anchor.line_hint.unwrap_or(decl.location.line),
+                    error: MarkerParseError::AnchorUnmatched { reason },
+                });
+            }
+        }
+    }
+
+    Ok((resolved, diagnostics))
 }
 
 fn toml_marker_into_decl(m: TomlMarker) -> Result<MarkerDecl, TomlMarkerError> {
@@ -684,13 +877,50 @@ fn toml_marker_into_decl(m: TomlMarker) -> Result<MarkerDecl, TomlMarkerError> {
         .clone()
         .or_else(|| m.function.clone())
         .ok_or_else(|| TomlMarkerError::MissingLocation(m.boundary_id.clone()))?;
+    let at = match m.at.as_deref() {
+        None => None,
+        Some(raw) => Some(MarkerAttachmentPoint::parse(raw).ok_or_else(|| {
+            TomlMarkerError::Parse(format!(
+                "marker `{}` has unknown `at` value `{raw}` (expected `entry` or `return`)",
+                m.boundary_id
+            ))
+        })?),
+    };
+    let delivery_mode = match m.delivery.as_deref() {
+        None => None,
+        Some(raw) => Some(DeliveryMode::parse(raw).ok_or_else(|| {
+            TomlMarkerError::Parse(format!(
+                "marker `{}` has unknown `delivery` value `{raw}` (expected `point_to_point`, `multicast`, or `fire_and_forget`)",
+                m.boundary_id
+            ))
+        })?),
+    };
+    let delivery_contract =
+        if delivery_mode.is_some() || !m.expected_roles.is_empty() || m.timeout_ms.is_some() {
+            Some(DeliveryContract {
+                delivery: delivery_mode.unwrap_or_default(),
+                expected_roles: m.expected_roles,
+                timeout_ms: m.timeout_ms,
+            })
+        } else {
+            None
+        };
+    let context_anchor = if !m.before.is_empty() || m.anchor.is_some() || !m.after.is_empty() {
+        Some(ContextAnchor {
+            before: m.before,
+            anchor: m.anchor,
+            after: m.after,
+            function_hint: m.function.clone(),
+            line_hint: m.line_hint.or(m.line),
+        })
+    } else {
+        None
+    };
     // When `function` is the only locator, line defaults to 1 — the
     // session-load layer that owns the §3.1 source resolution
     // upgrades this to the function's entry line through the
-    // existing function-index lookup. For M25 we keep the loader
-    // scoped to schema construction and leave the function→line
-    // resolution to the integrator.
-    let line = m.line.unwrap_or(1);
+    // existing function-index lookup.
+    let line = m.line.or(m.line_hint).unwrap_or(1);
     Ok(MarkerDecl {
         boundary_id: m.boundary_id,
         direction,
@@ -699,7 +929,155 @@ fn toml_marker_into_decl(m: TomlMarker) -> Result<MarkerDecl, TomlMarkerError> {
         description: m.desc,
         format: m.format,
         location: MarkerLocation::new(path, line),
+        at,
+        context_anchor,
+        delivery_contract,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Unified-diff patch overlay path (spec §2.3a)
+// ---------------------------------------------------------------------------
+
+/// Parse a `.codetracer/correlation-markers.patch` or `.codetracer/tracepoints.patch`
+/// overlay **purely in-memory**, resolve each hunk's [`ContextAnchor`] against
+/// `source_lookup`, and parse each inserted `+` comment line through
+/// [`MarkerDecl::parse_comment`].
+///
+/// Returns `(markers, diagnostics)`:
+/// - `Exact` hunks emit markers with no anchor diagnostic.
+/// - `Shifted` hunks emit markers at `resolved_line` plus an informational
+///   [`MarkerParseError::AnchorShifted`] diagnostic.
+/// - `Fuzzy` hunks emit markers at `resolved_line` plus a soft
+///   [`MarkerParseError::AnchorFuzzy`] warning.
+/// - `Ambiguous` and `Unmatched` hunks are **skipped** (never silently falling
+///   back to a stale raw line number) and emit explicit drift diagnostics.
+pub fn load_patch_markers<F>(patch_text: &str, source_lookup: F) -> (Vec<MarkerDecl>, Vec<MarkerDiagnostic>)
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let mut markers: Vec<MarkerDecl> = Vec::new();
+    let mut diagnostics: Vec<MarkerDiagnostic> = Vec::new();
+
+    let hunks = match parse_unified_diff(patch_text) {
+        Ok(h) => h,
+        Err(err) => {
+            diagnostics.push(MarkerDiagnostic {
+                path: PathBuf::from("<patch>"),
+                line: err.line(),
+                error: MarkerParseError::PatchParse(err.to_string()),
+            });
+            return (markers, diagnostics);
+        }
+    };
+
+    let mut source_cache: HashMap<String, Option<String>> = HashMap::new();
+
+    for hunk in hunks {
+        let path_key = hunk.path.clone();
+        let source_opt = source_cache
+            .entry(path_key.clone())
+            .or_insert_with(|| source_lookup(&path_key));
+
+        let Some(source_text) = source_opt.as_deref() else {
+            diagnostics.push(MarkerDiagnostic {
+                path: PathBuf::from(&path_key),
+                line: hunk.anchor.line_hint.unwrap_or(hunk.patch_line),
+                error: MarkerParseError::MissingSourceFile(path_key),
+            });
+            continue;
+        };
+
+        let source_lines: Vec<&str> = source_text.lines().collect();
+        let resolved_line = match resolve_context_anchor(&source_lines, &hunk.anchor) {
+            AnchorResolution::Exact { line } => line,
+            AnchorResolution::Shifted {
+                original_line,
+                resolved_line,
+                delta,
+            } => {
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: resolved_line,
+                    error: MarkerParseError::AnchorShifted {
+                        original_line,
+                        resolved_line,
+                        delta,
+                    },
+                });
+                resolved_line
+            }
+            AnchorResolution::Fuzzy {
+                original_line,
+                resolved_line,
+                score,
+            } => {
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: resolved_line,
+                    error: MarkerParseError::AnchorFuzzy {
+                        original_line,
+                        resolved_line,
+                        score_millis: score_to_millis(score),
+                    },
+                });
+                resolved_line
+            }
+            AnchorResolution::Ambiguous { candidates } => {
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: hunk.anchor.line_hint.unwrap_or(hunk.patch_line),
+                    error: MarkerParseError::AnchorAmbiguous { candidates },
+                });
+                continue;
+            }
+            AnchorResolution::Unmatched { reason } => {
+                diagnostics.push(MarkerDiagnostic {
+                    path: PathBuf::from(&path_key),
+                    line: hunk.anchor.line_hint.unwrap_or(hunk.patch_line),
+                    error: MarkerParseError::AnchorUnmatched { reason },
+                });
+                continue;
+            }
+        };
+
+        let prefixes = comment_prefixes_for_path(Path::new(&path_key));
+        for added in &hunk.added_lines {
+            for prefix in prefixes {
+                let mut residue = added.as_str();
+                while let Some(idx) = residue.find(prefix) {
+                    let candidate = &residue[idx..];
+                    let location = MarkerLocation::new(path_key.clone(), resolved_line);
+                    match MarkerDecl::parse_comment(candidate, prefix, location) {
+                        Ok(mut decl) => {
+                            decl.context_anchor = Some(hunk.anchor.clone());
+                            markers.push(decl);
+                        }
+                        Err(MarkerParseError::NotAMarker) => {}
+                        Err(err) => {
+                            diagnostics.push(MarkerDiagnostic {
+                                path: PathBuf::from(&path_key),
+                                line: resolved_line,
+                                error: err,
+                            });
+                        }
+                    }
+                    let advance = idx + prefix.len();
+                    if advance >= residue.len() {
+                        break;
+                    }
+                    residue = &residue[advance..];
+                }
+            }
+        }
+    }
+
+    (markers, diagnostics)
+}
+
+fn score_to_millis(score: f64) -> u16 {
+    let clamped = (score * 1000.0).round().clamp(0.0, 1000.0);
+    clamped as u16
 }
 
 /// Scanner facade combining the comment-path and TOML-path inputs
@@ -1221,5 +1599,370 @@ format = "json"
         assert_eq!(decls[0].location.line, 42);
         assert_eq!(decls[0].key_text, "msg.id");
         assert_eq!(decls[0].show_text.as_deref(), Some("msg.body"));
+        assert!(decls[0].at.is_none());
+        assert!(decls[0].context_anchor.is_none());
+        assert!(decls[0].delivery_contract.is_none());
+    }
+
+    #[test]
+    fn toml_context_anchor_and_delivery_contract_round_trip() {
+        let text = r#"
+[[marker]]
+path = "src/orders/dispatch.nim"
+function = "sendMessage"
+at = "entry"
+line_hint = 12
+before = [
+  "let env = buildEnvelope(msg)",
+]
+anchor = "network.send(env)"
+after = [
+  "metrics.incSent(msg.kind)",
+]
+direction = "send"
+boundary_id = "order-processing"
+key = "msg.id"
+show = "msg.body"
+desc = "Outbound order"
+format = "json"
+delivery = "multicast"
+expected_roles = ["worker-a", "worker-b"]
+timeout_ms = 5000
+
+[[marker]]
+path = "src/orders/audit.py"
+function = "emit_audit"
+at = "return"
+line = 9
+direction = "send"
+boundary_id = "audit-log"
+key = "evt.id"
+delivery = "fire_and_forget"
+"#;
+        let decls = parse_toml_markers(text).unwrap();
+        assert_eq!(decls.len(), 2);
+
+        let first = &decls[0];
+        assert_eq!(first.at, Some(MarkerAttachmentPoint::Entry));
+        let anchor = first.context_anchor.as_ref().expect("context_anchor");
+        assert_eq!(anchor.before, vec!["let env = buildEnvelope(msg)"]);
+        assert_eq!(anchor.anchor.as_deref(), Some("network.send(env)"));
+        assert_eq!(anchor.after, vec!["metrics.incSent(msg.kind)"]);
+        assert_eq!(anchor.line_hint, Some(12));
+        assert_eq!(anchor.function_hint.as_deref(), Some("sendMessage"));
+
+        let contract = first.delivery_contract.as_ref().expect("delivery_contract");
+        assert_eq!(contract.delivery, DeliveryMode::Multicast);
+        assert_eq!(contract.expected_roles, vec!["worker-a", "worker-b"]);
+        assert_eq!(contract.timeout_ms, Some(5000));
+
+        let second = &decls[1];
+        assert_eq!(second.at, Some(MarkerAttachmentPoint::Return));
+        assert!(second.context_anchor.is_none());
+        let c2 = second.delivery_contract.as_ref().expect("delivery_contract");
+        assert_eq!(c2.delivery, DeliveryMode::FireAndForget);
+        assert!(c2.expected_roles.is_empty());
+        assert_eq!(c2.timeout_ms, None);
+
+        // Now resolve the context-anchored TOML marker against a shifted Nim source.
+        let shifted_nim = "\
+# extra header 1
+# extra header 2
+proc sendMessage(msg: Msg) =
+  let env = buildEnvelope(msg)
+  network.send(env)
+  metrics.incSent(msg.kind)
+";
+        let (resolved, diags) = resolve_toml_markers(text, |p| match p {
+            "src/orders/dispatch.nim" => Some(shifted_nim.to_string()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(resolved.len(), 2);
+        assert_eq!(resolved[0].location.line, 5);
+        assert_eq!(resolved[1].location.line, 9);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(
+            diags[0].error,
+            MarkerParseError::AnchorShifted {
+                original_line: 12,
+                resolved_line: 5,
+                delta: -7,
+            }
+        );
+    }
+
+    #[test]
+    fn load_patch_markers_across_nim_rust_go_and_python() {
+        let patch = "\
+--- a/src/sender.nim
++++ b/src/sender.nim
+@@ -2,3 +2,4 @@ proc sendOrder(order: Order) =
+   let payload = encode(order)
++  # codetracer: send \"orders\" key=order.id show=payload
+   socket.write(payload)
+   inc sentCount
+--- a/src/handler.rs
++++ b/src/handler.rs
+@@ -2,3 +2,4 @@ fn on_order(frame: Frame) {
+     let order = decode(&frame);
++    // codetracer: recv \"orders\" key=order.id desc=\"Rust receiver\"
+     persist(&order);
+     ack(order.id);
+--- a/pkg/relay.go
++++ b/pkg/relay.go
+@@ -2,3 +2,4 @@ func Forward(pkt Packet) {
+ \tvalidate(pkt)
++\t// codetracer: send \"relay\" key=pkt.ID
+ \ttransport.Push(pkt)
+ \tmetrics.Count()
+--- a/app/consumer.py
++++ b/app/consumer.py
+@@ -2,3 +2,4 @@ def consume(msg):
+     body = parse(msg)
++    # codetracer: recv \"relay\" key=msg.id show=body format=json
+     store(body)
+     return True
+";
+        let nim_src = "\
+proc sendOrder(order: Order) =
+  let payload = encode(order)
+  socket.write(payload)
+  inc sentCount
+";
+        let rs_src = "\
+fn on_order(frame: Frame) {
+    let order = decode(&frame);
+    persist(&order);
+    ack(order.id);
+}
+";
+        let go_src = "\
+func Forward(pkt Packet) {
+\tvalidate(pkt)
+\ttransport.Push(pkt)
+\tmetrics.Count()
+}
+";
+        let py_src = "\
+def consume(msg):
+    body = parse(msg)
+    store(body)
+    return True
+";
+
+        let (markers, diags) = load_patch_markers(patch, |path| match path {
+            "src/sender.nim" => Some(nim_src.to_string()),
+            "src/handler.rs" => Some(rs_src.to_string()),
+            "pkg/relay.go" => Some(go_src.to_string()),
+            "app/consumer.py" => Some(py_src.to_string()),
+            _ => None,
+        });
+
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+        assert_eq!(markers.len(), 4);
+
+        assert_eq!(markers[0].location, MarkerLocation::new("src/sender.nim", 3));
+        assert_eq!(markers[0].direction, MarkerDirection::Send);
+        assert_eq!(markers[0].boundary_id, "orders");
+        assert_eq!(markers[0].key_text, "order.id");
+        assert_eq!(markers[0].show_text.as_deref(), Some("payload"));
+
+        assert_eq!(markers[1].location, MarkerLocation::new("src/handler.rs", 3));
+        assert_eq!(markers[1].direction, MarkerDirection::Recv);
+        assert_eq!(markers[1].boundary_id, "orders");
+        assert_eq!(markers[1].description.as_deref(), Some("Rust receiver"));
+
+        assert_eq!(markers[2].location, MarkerLocation::new("pkg/relay.go", 3));
+        assert_eq!(markers[2].direction, MarkerDirection::Send);
+        assert_eq!(markers[2].boundary_id, "relay");
+        assert_eq!(markers[2].key_text, "pkt.ID");
+
+        assert_eq!(markers[3].location, MarkerLocation::new("app/consumer.py", 3));
+        assert_eq!(markers[3].direction, MarkerDirection::Recv);
+        assert_eq!(markers[3].boundary_id, "relay");
+        assert_eq!(markers[3].format.as_deref(), Some("json"));
+    }
+
+    #[test]
+    fn load_patch_markers_handles_plus_250_and_minus_80_line_shifts() {
+        let patch = "\
+--- a/src/down.py
++++ b/src/down.py
+@@ -1,4 +1,5 @@ def emit(msg):
+ def emit(msg):
+     env = build(msg)
++    # codetracer: send \"pipe\" key=env.id
+     wire.send(env)
+     return env.id
+--- a/src/up.rs
++++ b/src/up.rs
+@@ -101,4 +101,5 @@ fn recv(pkt: Pkt) {
+ fn recv(pkt: Pkt) {
+     let id = pkt.id;
++    // codetracer: recv \"pipe\" key=id
+     handle(pkt);
+     done();
+";
+        let mut down_lines: Vec<String> = (1..=250).map(|i| format!("# added header {i}")).collect();
+        down_lines.push("def emit(msg):".into());
+        down_lines.push("    env = build(msg)".into());
+        down_lines.push("    wire.send(env)".into());
+        down_lines.push("    return env.id".into());
+        let down_src = down_lines.join("\n");
+
+        let mut up_lines: Vec<String> = (1..=20).map(|i| format!("// top {i}")).collect();
+        up_lines.push("fn recv(pkt: Pkt) {".into());
+        up_lines.push("    let id = pkt.id;".into());
+        up_lines.push("    handle(pkt);".into());
+        up_lines.push("    done();".into());
+        let up_src = up_lines.join("\n");
+
+        let (markers, diags) = load_patch_markers(patch, |path| match path {
+            "src/down.py" => Some(down_src.clone()),
+            "src/up.rs" => Some(up_src.clone()),
+            _ => None,
+        });
+
+        assert_eq!(markers.len(), 2);
+        assert_eq!(markers[0].location, MarkerLocation::new("src/down.py", 253));
+        assert_eq!(markers[1].location, MarkerLocation::new("src/up.rs", 23));
+
+        assert_eq!(diags.len(), 2);
+        assert_eq!(
+            diags[0].error,
+            MarkerParseError::AnchorShifted {
+                original_line: 3,
+                resolved_line: 253,
+                delta: 250,
+            }
+        );
+        assert_eq!(
+            diags[1].error,
+            MarkerParseError::AnchorShifted {
+                original_line: 103,
+                resolved_line: 23,
+                delta: -80,
+            }
+        );
+    }
+
+    #[test]
+    fn load_patch_markers_fuzzy_edit_and_unmatched_drift_refusal() {
+        let patch = "\
+--- a/src/service.nim
++++ b/src/service.nim
+@@ -1,5 +1,6 @@ proc publish(evt: Event) =
+ proc publish(evt: Event) =
+   let key = evt.id
+   oldLog(\"sending\", key)
++  # codetracer: send \"bus\" key=key
+   bus.emit(evt)
+   metrics.incSent()
+--- a/src/deleted.py
++++ b/src/deleted.py
+@@ -1,4 +1,5 @@ def removed_fn(x):
+ def removed_fn(x):
+     y = transform(x)
++    # codetracer: send \"gone\" key=y
+     legacy_send(y)
+     return y
+";
+        let nim_src = "\
+proc publish(evt: Event) =
+  let key = evt.id
+  structuredTrace(\"dispatch\", key)
+  bus.emit(evt)
+  metrics.incSent()
+";
+        let rewritten_py = "\
+def brand_new_entrypoint():
+    cfg = load_defaults()
+    run_loop(cfg)
+    cleanup()
+";
+
+        let (markers, diags) = load_patch_markers(patch, |path| match path {
+            "src/service.nim" => Some(nim_src.to_string()),
+            "src/deleted.py" => Some(rewritten_py.to_string()),
+            _ => None,
+        });
+
+        // Only the fuzzy-matched Nim marker loads; the deleted Python hunk MUST NOT
+        // silently fall back to stale line 3.
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].location, MarkerLocation::new("src/service.nim", 4));
+        assert_eq!(markers[0].boundary_id, "bus");
+
+        assert_eq!(diags.len(), 2);
+        match &diags[0].error {
+            MarkerParseError::AnchorFuzzy {
+                original_line,
+                resolved_line,
+                score_millis,
+            } => {
+                assert_eq!(*original_line, 4);
+                assert_eq!(*resolved_line, 4);
+                assert!(*score_millis >= 600);
+            }
+            other => panic!("expected AnchorFuzzy, got {other:?}"),
+        }
+        match &diags[1].error {
+            MarkerParseError::AnchorUnmatched { reason } => {
+                assert!(reason.contains("legacy_send(y)"), "reason={reason}");
+            }
+            other => panic!("expected AnchorUnmatched, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_patch_markers_disambiguates_duplicates_with_line_hint_and_flags_ambiguous() {
+        let dup_src = "\
+fn one(id: u64) {
+    prepare(id);
+    send(id);
+    finish(id);
+}
+
+fn two(id: u64) {
+    prepare(id);
+    send(id);
+    finish(id);
+}
+";
+        // Hunk near line 9 uniquely picks `two`.
+        let patch_disambiguated = "\
+--- a/src/dup.rs
++++ b/src/dup.rs
+@@ -8,3 +8,4 @@ fn two(id: u64) {
+     prepare(id);
++    // codetracer: send \"dup\" key=id
+     send(id);
+     finish(id);
+";
+        let (markers, diags) = load_patch_markers(patch_disambiguated, |_| Some(dup_src.to_string()));
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].location.line, 9);
+
+        // Hunk at line 6 is equidistant (distance 3 from both line 3 and line 9) -> Ambiguous!
+        let patch_equidistant = "\
+--- a/src/dup.rs
++++ b/src/dup.rs
+@@ -5,3 +5,4 @@
+     prepare(id);
++    // codetracer: send \"dup\" key=id
+     send(id);
+     finish(id);
+";
+        let (markers_amb, diags_amb) = load_patch_markers(patch_equidistant, |_| Some(dup_src.to_string()));
+        assert!(markers_amb.is_empty(), "ambiguous hunk must not attach");
+        assert_eq!(diags_amb.len(), 1);
+        assert_eq!(
+            diags_amb[0].error,
+            MarkerParseError::AnchorAmbiguous {
+                candidates: vec![3, 9],
+            }
+        );
     }
 }
