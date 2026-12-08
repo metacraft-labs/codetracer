@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# NOT-A-CI-GATE: a maintenance tool that re-grades a harness and records one
+# subject's digest (it pays a ledger line); it checks nothing in CI. The drift
+# gate, ci/test/mutation-control-drift.sh, is what CI runs over the ledger.
 """mutation-regrade-subject.py — pay ONE ledger line: re-grade the arms a
 subject owes, and record that subject's digest alone.
 
