@@ -22,9 +22,8 @@
 ##   * the arrange mode's resize session: the sizes at its start are kept so
 ##     `Escape` puts them all back (`resizeSessionBegin` / `…Revert`).
 ##
-## The structural gestures (move, swap, split out, axis, tabbed, rotate) need
-## re-parenting live items (the audit's fragile routes) and are not here yet;
-## `glGesture` answers that they are not available on this path.
+## The structural gestures (move, swap, split out, axis, tabbed, rotate)
+## re-parent live items, the audit's fragile route: `ui/layout_structure_gl`.
 ##
 ## JS backend only.
 

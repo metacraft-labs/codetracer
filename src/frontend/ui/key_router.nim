@@ -80,6 +80,7 @@ import ../viewmodel/views/table_overflow_dom
 # decided in this listener from what they pushed.
 import ./plugin_hooks
 import ./layout_gestures_gl   # Layout-Gestures §7.1: the gestures on GoldenLayout
+import ./layout_structure_gl   # …and the structural ones, by re-parenting
 import ./layout_preference   # the resize step (Layout-Gestures §5.5)
 import ../viewmodel/keymap/wincmd   # the Vim base's `:wincmd {key}`
 import ../headless_app/layout_arrange_mode
@@ -899,6 +900,22 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
              else: res.operation
     let note = $glGesture(data.ui.layout, op.cstring,
                           desktopLayoutSettings().resizeStepPercent)
+    if note.len > 0 and note != "unavailable":
+      showInertNote(note)
+    return nkHandled
+  of "layout.move-left", "layout.move-right", "layout.move-up",
+     "layout.move-down", "layout.move-to-edge-left",
+     "layout.move-to-edge-right", "layout.move-to-edge-up",
+     "layout.move-to-edge-down", "layout.swap-left", "layout.swap-right",
+     "layout.swap-up", "layout.swap-down", "layout.swap-next",
+     "layout.split-out-right", "layout.split-out-down", "layout.toggle-axis",
+     "layout.toggle-tabbed", "layout.rotate", "layout.rotate-back",
+     "layout.reverse":
+    # Layout-Gestures §7.1: the core decides, the live components are
+    # re-parented to its answer (`ui/layout_structure_gl`).
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let note = glStructuralGesture(cast[JsObject](data.ui.layout), res.operation)
     if note.len > 0 and note != "unavailable":
       showInertNote(note)
     return nkHandled
