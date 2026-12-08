@@ -438,6 +438,11 @@ pub struct Handler {
     /// [`Handler::complete_move`] already consults it and the P3 wiring lands
     /// additively later.
     pub altitude_state: AltitudeState,
+
+    /// Last `(requested_ticks, landed_step_id)` completed by `goto_ticks`.
+    /// Lets repeat cross-process correlation jumps skip redundant `SeekToTicks`
+    /// when this recording's worker is still parked at the same landing stop.
+    pub(crate) last_goto_ticks: Option<(i64, StepId)>,
 }
 
 /// M25b — Event-Log marker row returned by `ct/event-load`. The
@@ -759,6 +764,7 @@ impl Handler {
             crossing_spans: Vec::new(),
             chronology_spans: Vec::new(),
             altitude_state: AltitudeState::default(),
+            last_goto_ticks: None,
         };
         handler.initialize_breakpoint_cache();
         handler
@@ -6778,23 +6784,39 @@ impl Handler {
         arg: GoToTicksArguments,
         sender: Sender<DapMessage>,
     ) -> Result<(), Box<dyn Error>> {
-        self.replay.jump_to(StepId(arg.ticks))?;
-        // On multi-threaded rr recordings, a background logger thread's tick
-        // count can be smaller than the main thread's dynamic-linker startup,
-        // landing before user symbols are mapped (empty path / line <= 0).
-        // When that happens, advance to the binary's entry point so the user
-        // always lands on real source with a valid stack frame.
-        if self.trace_kind == TraceKind::Recreator
-            && let Ok(loc) = self.replay.load_location(&mut self.expr_loader)
-            && (loc.path.is_empty() || loc.line <= 0)
-        {
-            info!(
-                "goto_ticks({}) landed at unresolved location ({}:{}); advancing to entry",
-                arg.ticks, loc.path, loc.line
-            );
-            let _ = self.replay.run_to_entry();
+        // If this recording's worker is already stopped at the exact landing
+        // position of the requested `ticks` (e.g. bouncing back to a correlated
+        // peer that has not been stepped away from), skip the redundant
+        // `SeekToTicks` so cross-process navigation stays instantaneous.
+        let already_at_target = self.trace_kind == TraceKind::Recreator
+            && self
+                .last_goto_ticks
+                .is_some_and(|(req_ticks, landed)| req_ticks == arg.ticks && landed == self.step_id)
+            && self
+                .replay
+                .load_location(&mut self.expr_loader)
+                .map(|loc| !loc.path.is_empty() && loc.line > 0)
+                .unwrap_or(false);
+        if !already_at_target {
+            self.replay.jump_to(StepId(arg.ticks))?;
+            // On multi-threaded rr recordings, a background logger thread's tick
+            // count can be smaller than the main thread's dynamic-linker startup,
+            // landing before user symbols are mapped (empty path / line <= 0).
+            // When that happens, advance to the binary's entry point so the user
+            // always lands on real source with a valid stack frame.
+            if self.trace_kind == TraceKind::Recreator
+                && let Ok(loc) = self.replay.load_location(&mut self.expr_loader)
+                && (loc.path.is_empty() || loc.line <= 0)
+            {
+                info!(
+                    "goto_ticks({}) landed at unresolved location ({}:{}); advancing to entry",
+                    arg.ticks, loc.path, loc.line
+                );
+                let _ = self.replay.run_to_entry();
+            }
+            self.step_id = self.replay.current_step_id();
+            self.last_goto_ticks = Some((arg.ticks, self.step_id));
         }
-        self.step_id = self.replay.current_step_id();
         self.complete_move(false, sender.clone())?;
         self.respond_dap(req, serde_json::json!({}), sender)?;
         Ok(())
