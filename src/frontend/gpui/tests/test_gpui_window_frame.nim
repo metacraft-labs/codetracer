@@ -124,7 +124,11 @@ import ../replay_ops
 # inbox work: 1092 → 1119 measured (`CHECKS: 1119`), 3 x 9 for CTF-M7 4b's
 # `abs_box.nim`, `agent_harbor/ah_inbox_group.nim` and
 # `agent_harbor/ah_inbox_popover.nim`.
-const ExpectedAssertions = 1119
+# RE-COUNTED 2026-12-08: 1119 → 1137 measured (`CHECKS: 1137`, `scanned 71
+# source files`) at codetracer `23ba4399a`, 2 x 9 for CTF-M13's GPUI session
+# composer (`agent_harbor/ah_session_composer.nim`,
+# `host/agent_harbor_session_composers.nim`).
+const ExpectedAssertions = 1137
   ## 2026-12-03 (the merge of the sessions bar frame and the Agent Harbor
   ## views' tooltips): 1065 -> 1074. Each side added one scanned source file
   ## (`agent_harbor/ah_sessions_bar_frame.nim`, `agent_harbor/ah_hover_label.nim`);

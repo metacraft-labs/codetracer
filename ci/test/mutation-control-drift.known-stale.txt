@@ -331,7 +331,7 @@ src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend
 # scanned element_reuse.nim, then 1047 -> 1056 for the process switcher, then 1056 -> 1065 for the
 # sessions bar frame and for the Agent Harbor views' tooltips (ah_hover_label.nim) on either side,
 # and 1065 -> 1074 where both meet. Only ExpectedAssertions and its history comment changed.
-src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/tests/test_gpui_window_frame.nim	40f5de09b1e97db5d711bbbc47ea609c1b675e2f73e2a80c8adb382d3f709677	726eed3b3a36d43cb45dc9ada33a1830870370cfddc6d33948752f3a242ad63a
+src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/tests/test_gpui_window_frame.nim	40f5de09b1e97db5d711bbbc47ea609c1b675e2f73e2a80c8adb382d3f709677	f4f3f7dff181a4cf21e80824afcaf199d690e42e9e1939d2bd51f4473689bd0c
 # The status line keeps a message a late answer did not write (`fix(tui): a terminal's late answer
 # no longer replaces a message on the status line`) moved src/frontend/tui/main.nim.
 # Re-grade the arms whose needles sit in it.
