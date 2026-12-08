@@ -620,7 +620,7 @@ src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/common/k
 # tui/app/runtime.nim, gpui/main.nim and ci/lib/test-lane-files.sh moved after that
 # grade, so their lines above still owe a re-grade of the arms whose needles sit in them.
 src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/termassert/ct_term_binding.nim	4e8868c3a9d9b320145a538499112672abbc040935a896a2b73b7f2d98bb8fdc	09fd44cbbd4801bd4bb04b6b9781bd795702b5f5ed2c0fe7afec85db1862845d
-src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/gpui/tests/test_plat50_gpui_plan.nim	fb9de0ba3d5680daf96ba9435c4c8ec19d4bca5d6dc78fd62662e661fc3edb21	d44e51a4f6488e0f82b8ee4a95ae709b9812482ed41c58b48c32ba5a5ab2a3ce
+src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/gpui/tests/test_plat50_gpui_plan.nim	fb9de0ba3d5680daf96ba9435c4c8ec19d4bca5d6dc78fd62662e661fc3edb21	7e72e4994e2a01f9df0414baab515b2a4e748a734adf0577feb3448b63a2c486
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/gpui/tests/test_plat47_gpui_vcs_refresh.nim	746e016dc942cbf3e6dfd9e8554cdf1b89ad2ef14676771baf00078576e38261	ed28e01a13f6e984f3372031cfa71b7da666af71504449be7790db1b6e278974
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/viewmodel/viewmodels/terminal_output_vm.nim	e94568287f58d6cf7fb2817f5d5910468d22c01480004cd440148c6500e94230	095b7575f5c47155ca2ed853f8449c8f464fb24fd12507c9ea55d7901a1ef28a
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/viewmodel/views/pane_measure_dom.nim	e56c65daedd51c2a5a90863c831de5acc29421953202d82eaa815a96051d45bd	8ecfafb07d0eb7b18a0afb6da9a42b04fd68978b9f5629e207ae04655c24c383

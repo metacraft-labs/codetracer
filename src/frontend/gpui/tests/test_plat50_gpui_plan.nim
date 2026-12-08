@@ -701,12 +701,14 @@ suite "PLAT-50 GPUI: the chrome":
     ck o.px("w") == OmnibarDesktopFloorPx - OmnibarFieldInsetPx  # 24% of 1440 is below it
     # Centred between equal shares only where the controls leave room; at
     # 1440 px they do not, so the slot follows them (never over them): the
-    # caption bar's part gap after the last control or tool.
+    # control row's trailing gap after its last button (the desktop's 0.5em
+    # after Stop, `ControlRowTrailPx`), then the caption bar's part gap.
     var controlsEnd = 0
     for attribute in ["data-ct-control", "data-ct-tool"]:
       for n in plan.nodesWith(attribute):
         controlsEnd = max(controlsEnd, n.px("left") + n.px("w"))
-    ck o.px("left") == controlsEnd + MenuPartGapPx + OmnibarFieldInsetPx
+    ck o.px("left") == controlsEnd + ControlRowTrailPx + MenuPartGapPx +
+                       OmnibarFieldInsetPx
     # 2026-10-17: the bar's own ground, as the desktop's
     # `.command-input-row` is measured — the window's (it was the editor's).
     ck o.style("bg") == chromeOf(crWindowBackground)
