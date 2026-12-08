@@ -43,6 +43,25 @@ when defined(js):
     {.importjs: "#.scrollTop = #".}
   proc domClientHeight(el: isonim_dom.Element): int
     {.importjs: "Math.max(0, Math.floor(#.clientHeight || 0))".}
+  proc domClientWidth(el: isonim_dom.Element): int
+    {.importjs: "Math.max(0, Math.floor(#.clientWidth || 0))".}
+  proc observeElementWidth(el: isonim_dom.Element; cb: proc(w: int))
+    {.importjs: """(function(el, cb){
+      if (!el) return;
+      var notify = function(){ cb(Math.max(0, Math.floor(el.clientWidth || 0))); };
+      if (typeof ResizeObserver !== 'undefined') {
+        var ro = new ResizeObserver(notify);
+        ro.observe(el);
+      }
+      if (typeof window !== 'undefined') {
+        window.addEventListener('resize', notify, { passive: true });
+      }
+      if (typeof requestAnimationFrame !== 'undefined') {
+        requestAnimationFrame(notify);
+      } else {
+        setTimeout(notify, 0);
+      }
+    })(#, #)""".}
   proc seqInputValue(node: isonim_dom.Node): cstring
     {.importjs: "(#.value || '')".}
   proc setSeqInputValue(node: isonim_dom.Node; v: cstring)
@@ -110,11 +129,38 @@ func slaModifierClass*(status: SequenceSlaStatus): string =
 # Geometry helpers
 # ---------------------------------------------------------------------------
 
+func columnWidthAt*(participantIdx, participantCount, viewportWidthPx: int;
+                    minColWidth: int = SequenceColWidthPx): int =
+  let pCount = max(1, participantCount)
+  let minTotal = pCount * minColWidth
+  if viewportWidthPx <= minTotal:
+    return minColWidth
+  let baseW = viewportWidthPx div pCount
+  let rem = viewportWidthPx mod pCount
+  baseW + (if participantIdx < rem: 1 else: 0)
+
+func columnLeftX*(participantIdx, participantCount, viewportWidthPx: int;
+                  minColWidth: int = SequenceColWidthPx): int =
+  let pCount = max(1, participantCount)
+  let minTotal = pCount * minColWidth
+  if viewportWidthPx <= minTotal:
+    return participantIdx * minColWidth
+  let baseW = viewportWidthPx div pCount
+  let rem = viewportWidthPx mod pCount
+  participantIdx * baseW + min(participantIdx, rem)
+
 func columnCenterX*(participantIdx: int; colWidth: int = SequenceColWidthPx): int =
   participantIdx * colWidth + (colWidth div 2)
 
-func totalCanvasWidth*(participantCount: int; colWidth: int = SequenceColWidthPx): int =
-  max(1, participantCount) * colWidth
+func columnCenterXFit*(participantIdx, participantCount, viewportWidthPx: int;
+                       minColWidth: int = SequenceColWidthPx): int =
+  columnLeftX(participantIdx, participantCount, viewportWidthPx, minColWidth) +
+    (columnWidthAt(participantIdx, participantCount, viewportWidthPx, minColWidth) div 2)
+
+func totalCanvasWidth*(participantCount: int; colWidth: int = SequenceColWidthPx;
+                       viewportWidthPx: int = 0): int =
+  let minTotal = max(1, participantCount) * colWidth
+  if viewportWidthPx > minTotal: viewportWidthPx else: minTotal
 
 func edgeDeliveryBadge*(state: SequenceDeliveryState): string =
   case state
@@ -129,11 +175,13 @@ func edgeDeliveryBadge*(state: SequenceDeliveryState): string =
 # ---------------------------------------------------------------------------
 
 proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
-                       participantCount: int): N =
-  let width = totalCanvasWidth(participantCount)
+                       participantCount: int;
+                       viewportWidthPx: int = 0): N =
+  let pCount = max(1, participantCount)
+  let width = totalCanvasWidth(pCount, SequenceColWidthPx, viewportWidthPx)
   let height = SequenceRowHeightPx
   let midY = height div 2 + 6
-  let fromX = columnCenterX(edge.fromParticipant)
+  let fromX = columnCenterXFit(edge.fromParticipant, pCount, viewportWidthPx)
 
   let svg = createSvgEl[R, N](r, "svg")
   r.setAttribute(svg, "class", "ct-seq-row-svg")
@@ -142,10 +190,11 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
   r.setAttribute(svg, "viewBox", "0 0 " & $width & " " & $height)
 
   # Subtle vertical lifeline segments for this row
-  for pIdx in 0 ..< max(1, participantCount):
-    let lx = columnCenterX(pIdx)
+  for pIdx in 0 ..< pCount:
+    let lx = columnCenterXFit(pIdx, pCount, viewportWidthPx)
     let line = createSvgEl[R, N](r, "line")
     r.setAttribute(line, "class", "ct-seq-lifeline")
+    r.setAttribute(line, "shape-rendering", "crispEdges")
     r.setAttribute(line, "x1", $lx)
     r.setAttribute(line, "y1", "0")
     r.setAttribute(line, "x2", $lx)
@@ -153,6 +202,8 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
     r.appendChild(svg, line)
 
   let stateClass = "ct-seq-arrow-" & edgeDeliveryBadge(edge.deliveryState)
+  let slaMod = slaModifierClass(edge.slaStatus)
+  let slaCls = if slaMod.len > 0: " " & slaMod else: ""
   let kindClass =
     case edge.kind
     of sekMatched: "ct-seq-kind-matched"
@@ -164,10 +215,11 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
 
   if edge.toParticipants.len == 0:
     # Unmatched / Pending / In-flight / External stub arrow
-    let dir = if edge.fromParticipant + 1 < participantCount: 1 else: -1
+    let dir = if edge.fromParticipant + 1 < pCount: 1 else: -1
     let stubEnd = fromX + dir * 56
     let shaft = createSvgEl[R, N](r, "line")
-    r.setAttribute(shaft, "class", "ct-seq-shaft ct-seq-shaft-dashed " & stateClass)
+    r.setAttribute(shaft, "class", "ct-seq-shaft ct-seq-shaft-dashed " & stateClass & slaCls)
+    r.setAttribute(shaft, "stroke-linecap", "round")
     r.setAttribute(shaft, "x1", $fromX)
     r.setAttribute(shaft, "y1", $midY)
     r.setAttribute(shaft, "x2", $stubEnd)
@@ -193,7 +245,7 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
     else:
       # Neutral open circle terminator for Pending / External / InFlight
       let term = createSvgEl[R, N](r, "circle")
-      r.setAttribute(term, "class", "ct-seq-stub-end " & stateClass)
+      r.setAttribute(term, "class", "ct-seq-stub-end " & stateClass & slaCls)
       r.setAttribute(term, "cx", $stubEnd)
       r.setAttribute(term, "cy", $midY)
       r.setAttribute(term, "r", "3.5")
@@ -203,7 +255,7 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
     var minX = fromX
     var maxX = fromX
     for toP in edge.toParticipants:
-      let tx = columnCenterX(toP)
+      let tx = columnCenterXFit(toP, pCount, viewportWidthPx)
       if tx < minX: minX = tx
       if tx > maxX: maxX = tx
 
@@ -214,9 +266,10 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
               " C " & $(fromX + 36) & " " & $(midY - 5) & ", " &
               $(fromX + 36) & " " & $(midY + 7) & ", " &
               $(fromX + 4) & " " & $(midY + 7)
-      r.setAttribute(loopPath, "class", "ct-seq-shaft " & kindClass & " " & stateClass)
+      r.setAttribute(loopPath, "class", "ct-seq-shaft " & kindClass & " " & stateClass & slaCls)
       r.setAttribute(loopPath, "d", d)
       r.setAttribute(loopPath, "fill", "none")
+      r.setAttribute(loopPath, "stroke-linecap", "round")
       r.appendChild(svg, loopPath)
     else:
       let trunk = createSvgEl[R, N](r, "line")
@@ -225,49 +278,78 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
           " ct-seq-shaft-dashed"
         else:
           ""
-      r.setAttribute(trunk, "class", "ct-seq-shaft " & kindClass & " " & stateClass & dashed)
-      r.setAttribute(trunk, "x1", $minX)
+      # Inset trunk ends slightly inside arrowheads so strokes never poke past dart tips
+      var shaftX1 = minX
+      var shaftX2 = maxX
+      if edge.toParticipants.len == 1:
+        let tx = columnCenterXFit(edge.toParticipants[0], pCount, viewportWidthPx)
+        if tx > fromX:
+          shaftX2 = max(fromX, tx - 7)
+        elif tx < fromX:
+          shaftX1 = min(fromX, tx + 7)
+      else:
+        if maxX > fromX:
+          shaftX2 = max(fromX, maxX - 5)
+        if minX < fromX:
+          shaftX1 = min(fromX, minX + 5)
+      r.setAttribute(trunk, "class", "ct-seq-shaft " & kindClass & " " & stateClass & slaCls & dashed)
+      r.setAttribute(trunk, "stroke-linecap", "round")
+      r.setAttribute(trunk, "x1", $shaftX1)
       r.setAttribute(trunk, "y1", $midY)
-      r.setAttribute(trunk, "x2", $maxX)
+      r.setAttribute(trunk, "x2", $shaftX2)
       r.setAttribute(trunk, "y2", $midY)
       r.appendChild(svg, trunk)
 
     # Individual arrowheads at every receiver lifeline
     for toP in edge.toParticipants:
-      let tx = columnCenterX(toP)
+      let tx = columnCenterXFit(toP, pCount, viewportWidthPx)
       let dir = if tx >= fromX: 1 else: -1
       let tipX = tx - dir * 2
-      let baseX = tipX - dir * 8
+      let baseX = tipX - dir * 7
+      let notchX = tipX - dir * 5
       let pts = $tipX & "," & $midY & " " &
-                $baseX & "," & $(midY - 4) & " " &
-                $baseX & "," & $(midY + 4)
+                $baseX & "," & $(float(midY) - 3.5) & " " &
+                $notchX & "," & $midY & " " &
+                $baseX & "," & $(float(midY) + 3.5)
       let arrow = createSvgEl[R, N](r, "polygon")
-      r.setAttribute(arrow, "class", "ct-seq-arrowhead " & kindClass & " " & stateClass)
+      r.setAttribute(arrow, "class", "ct-seq-arrowhead " & kindClass & " " & stateClass & slaCls)
       r.setAttribute(arrow, "points", pts)
       r.appendChild(svg, arrow)
 
+      if edge.toParticipants.len > 1:
+        # Subtle lifeline arrival node makes 1:N fan-out delivery points unmistakable
+        let recvNode = createSvgEl[R, N](r, "circle")
+        r.setAttribute(recvNode, "class", "ct-seq-recv-dot " & kindClass & " " & stateClass & slaCls)
+        r.setAttribute(recvNode, "cx", $tx)
+        r.setAttribute(recvNode, "cy", $midY)
+        r.setAttribute(recvNode, "r", "2.25")
+        r.appendChild(svg, recvNode)
+
   # Sender tail origin dot
   let originDot = createSvgEl[R, N](r, "circle")
-  r.setAttribute(originDot, "class", "ct-seq-sender-dot " & kindClass & " " & stateClass)
+  r.setAttribute(originDot, "class", "ct-seq-sender-dot " & kindClass & " " & stateClass & slaCls)
   r.setAttribute(originDot, "cx", $fromX)
   r.setAttribute(originDot, "cy", $midY)
-  r.setAttribute(originDot, "r", "4")
+  r.setAttribute(originDot, "r", "3.5")
   r.appendChild(svg, originDot)
 
   svg
 
-proc buildLifelinesOnlySvg[R, N](r: R; participantCount: int): N =
-  let width = totalCanvasWidth(participantCount)
+proc buildLifelinesOnlySvg[R, N](r: R; participantCount: int;
+                                 viewportWidthPx: int = 0): N =
+  let pCount = max(1, participantCount)
+  let width = totalCanvasWidth(pCount, SequenceColWidthPx, viewportWidthPx)
   let height = SequenceRowHeightPx
   let svg = createSvgEl[R, N](r, "svg")
   r.setAttribute(svg, "class", "ct-seq-row-svg")
   r.setAttribute(svg, "width", $width)
   r.setAttribute(svg, "height", $height)
   r.setAttribute(svg, "viewBox", "0 0 " & $width & " " & $height)
-  for pIdx in 0 ..< max(1, participantCount):
-    let lx = columnCenterX(pIdx)
+  for pIdx in 0 ..< pCount:
+    let lx = columnCenterXFit(pIdx, pCount, viewportWidthPx)
     let line = createSvgEl[R, N](r, "line")
     r.setAttribute(line, "class", "ct-seq-lifeline")
+    r.setAttribute(line, "shape-rendering", "crispEdges")
     r.setAttribute(line, "x1", $lx)
     r.setAttribute(line, "y1", "0")
     r.setAttribute(line, "x2", $lx)
@@ -278,9 +360,10 @@ proc buildLifelinesOnlySvg[R, N](r: R; participantCount: int): N =
 proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
                         participants: seq[SequenceParticipantItem];
                         playheadIdx: Option[int];
-                        selectedIdx: Option[int]): N =
+                        selectedIdx: Option[int];
+                        viewportWidthPx: int = 0): N =
   let pCount = max(1, participants.len)
-  let width = totalCanvasWidth(pCount)
+  let width = totalCanvasWidth(pCount, SequenceColWidthPx, viewportWidthPx)
   let isPlayhead = playheadIdx.isSome and playheadIdx.get == edge.index
   let isSelected = selectedIdx.isSome and selectedIdx.get == edge.index
 
@@ -335,6 +418,11 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
       " (@ tick " & $edge.sourceJump.tick & ")")
     r.addEventListener(pill, "click", makeSenderJumpHandler(vm, edge.index))
 
+    let pillDot = r.createElement("span")
+    r.setAttribute(pillDot, "class", "ct-seq-milestone-dot")
+    r.setAttribute(pillDot, "aria-hidden", "true")
+    r.appendChild(pill, pillDot)
+
     let pillLabel = r.createElement("span")
     r.setAttribute(pillLabel, "class", "ct-seq-milestone-label")
     r.appendChild(pillLabel, r.createTextNode(edge.label))
@@ -351,9 +439,9 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
 
   if edge.kind == sekSpan:
     # Lifeline Activation / Computational Span (`span_start` -> `span_end`)
-    r.appendChild(row, buildLifelinesOnlySvg[R, N](r, pCount))
+    r.appendChild(row, buildLifelinesOnlySvg[R, N](r, pCount, viewportWidthPx))
 
-    let barCenterX = columnCenterX(edge.fromParticipant) + edge.depth * 10
+    let barCenterX = columnCenterXFit(edge.fromParticipant, pCount, viewportWidthPx) + edge.depth * 10
     var barClass = "ct-seq-span-bar"
     if slaMod.len > 0:
       barClass.add(" " & slaMod)
@@ -364,7 +452,7 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
     r.setAttribute(bar, "class", barClass)
     r.setAttribute(bar, "data-depth", $edge.depth)
     var barStyle = "left:" & $(barCenterX - 6) & "px;"
-    if edge.slaColor.len > 0:
+    if edge.slaColor.len > 0 and slaMod.len == 0:
       barStyle.add("border-color:" & edge.slaColor & ";")
     r.setAttribute(bar, "style", barStyle)
 
@@ -404,11 +492,15 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
     let durStr = formatLatencyUs(edge.durationUs)
     let pill = r.createElement("button")
     r.setAttribute(pill, "type", "button")
+    let alignLeft = edge.fromParticipant >= pCount - 1 and pCount > 1
     var pillClass = "ct-seq-label-pill ct-seq-span-pill"
+    if alignLeft:
+      pillClass.add(" is-align-left")
     if slaMod.len > 0:
       pillClass.add(" " & slaMod)
     r.setAttribute(pill, "class", pillClass)
-    r.setAttribute(pill, "style", "left:" & $(barCenterX + 14) & "px;")
+    let pillX = if alignLeft: barCenterX - 14 else: barCenterX + 14
+    r.setAttribute(pill, "style", "left:" & $pillX & "px;")
     r.setAttribute(pill, "title",
       edge.topic & " · " & edge.label &
       (if durStr.len > 0: " (" & durStr & ")" else: "") &
@@ -448,8 +540,8 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
 
   if edge.kind == sekNote:
     # Compact inline point annotation pinned to one participant lifeline
-    r.appendChild(row, buildLifelinesOnlySvg[R, N](r, pCount))
-    let noteX = columnCenterX(edge.fromParticipant)
+    r.appendChild(row, buildLifelinesOnlySvg[R, N](r, pCount, viewportWidthPx))
+    let noteX = columnCenterXFit(edge.fromParticipant, pCount, viewportWidthPx)
     let noteBtn = r.createElement("button")
     r.setAttribute(noteBtn, "type", "button")
     r.setAttribute(noteBtn, "class", "ct-seq-note-pill")
@@ -471,19 +563,33 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
     return row
 
   # 1) SVG lifelines + arrow geometry
-  r.appendChild(row, buildRowSvg[R, N](r, edge, pCount))
+  r.appendChild(row, buildRowSvg[R, N](r, edge, pCount, viewportWidthPx))
 
-  # 2) Floating message label pill positioned over the arrow span
-  let fromX = columnCenterX(edge.fromParticipant)
+  # 2) Floating message label pill centered across the full arrow / 1:N fan-out span
+  let fromX = columnCenterXFit(edge.fromParticipant, pCount, viewportWidthPx)
   var labelCenterX = fromX + 36
   if edge.toParticipants.len > 0:
-    let firstToX = columnCenterX(edge.toParticipants[0])
-    if firstToX != fromX:
-      labelCenterX = (fromX + firstToX) div 2
+    var spanMinX = fromX
+    var spanMaxX = fromX
+    for toP in edge.toParticipants:
+      let tx = columnCenterXFit(toP, pCount, viewportWidthPx)
+      if tx < spanMinX: spanMinX = tx
+      if tx > spanMaxX: spanMaxX = tx
+    if spanMaxX > spanMinX:
+      labelCenterX = (spanMinX + spanMaxX) div 2
+  if width >= 360:
+    labelCenterX = max(168, min(width - 168, labelCenterX))
+  elif width >= 220:
+    labelCenterX = max(96, min(width - 96, labelCenterX))
   let latStr = formatLatencyUs(edge.latencyUs)
   let labelBtn = r.createElement("button")
   r.setAttribute(labelBtn, "type", "button")
-  r.setAttribute(labelBtn, "class", "ct-seq-label-pill")
+  var labelPillClass = "ct-seq-label-pill"
+  if slaMod.len > 0:
+    labelPillClass.add(" " & slaMod)
+  if edge.deliveryState == sdsUndelivered:
+    labelPillClass.add(" is-undelivered")
+  r.setAttribute(labelBtn, "class", labelPillClass)
   r.setAttribute(labelBtn, "style", "left:" & $labelCenterX & "px;")
   r.setAttribute(labelBtn, "title",
     edge.topic & " · " & edge.label &
@@ -548,7 +654,7 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
 
   # 4) Clickable receiver arrowhead hotspots (one per receiver lifeline!)
   for recvPos, toP in edge.toParticipants:
-    let rx = columnCenterX(toP)
+    let rx = columnCenterXFit(toP, pCount, viewportWidthPx)
     let recvLabel =
       if toP >= 0 and toP < participants.len:
         participants[toP].label
@@ -588,29 +694,9 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   r.setAttribute(root, "role", "region")
   r.setAttribute(root, "aria-label", "Multi-Process Sequence Diagram")
 
-  # -- 1. Toolbar: search + Config Preset + Follow Playhead + Sync + Mermaid + Live
+  # -- 1. Toolbar: Config Preset + Search + Follow Playhead + Sync + Mermaid + Live
   let toolbar = r.createElement("div")
   r.setAttribute(toolbar, "class", "ct-seq-toolbar")
-
-  let searchInput = r.createElement("input")
-  r.setAttribute(searchInput, "type", "search")
-  r.setAttribute(searchInput, "class", "ct-input ct-seq-search")
-  r.setAttribute(searchInput, "placeholder", "Search or query (status:late, duration>500ms, kind:span)...")
-  r.setAttribute(searchInput, "aria-label", "Filter or query sequence diagram")
-  when N is MockNode:
-    let captureSearch = searchInput
-    r.addEventListener(searchInput, "input", proc() =
-      vm.setSearchQuery(captureSearch.attributes.getOrDefault("value", "")))
-    createEffect proc() =
-      r.setAttribute(captureSearch, "value", vm.searchQuery.val)
-  when defined(js):
-    when N is isonim_dom.Element:
-      let searchNode = isonim_dom.Node(searchInput)
-      isonim_dom.addEventListener(searchNode, cstring"input", proc(ev: isonim_dom.Event) =
-        vm.setSearchQuery($searchNode.seqInputValue()))
-      createEffect proc() =
-        setSeqInputValue(searchNode, cstring(vm.searchQuery.val))
-  r.appendChild(toolbar, searchInput)
 
   # Config selector dropdown (visible when `.codetracer/sequence-diagrams/*.toml` exist)
   let configSelect = r.createElement("select")
@@ -652,6 +738,26 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
       when N is isonim_dom.Element:
         setSeqInputValue(isonim_dom.Node(configSelect), cstring(activeCfg))
   r.appendChild(toolbar, configSelect)
+
+  let searchInput = r.createElement("input")
+  r.setAttribute(searchInput, "type", "search")
+  r.setAttribute(searchInput, "class", "ct-input ct-input-search-image ct-seq-search")
+  r.setAttribute(searchInput, "placeholder", "Query (status:late, duration>500ms, kind:span)...")
+  r.setAttribute(searchInput, "aria-label", "Filter or query sequence diagram")
+  when N is MockNode:
+    let captureSearch = searchInput
+    r.addEventListener(searchInput, "input", proc() =
+      vm.setSearchQuery(captureSearch.attributes.getOrDefault("value", "")))
+    createEffect proc() =
+      r.setAttribute(captureSearch, "value", vm.searchQuery.val)
+  when defined(js):
+    when N is isonim_dom.Element:
+      let searchNode = isonim_dom.Node(searchInput)
+      isonim_dom.addEventListener(searchNode, cstring"input", proc(ev: isonim_dom.Event) =
+        vm.setSearchQuery($searchNode.seqInputValue()))
+      createEffect proc() =
+        setSeqInputValue(searchNode, cstring(vm.searchQuery.val))
+  r.appendChild(toolbar, searchInput)
 
   let controls = r.createElement("div")
   r.setAttribute(controls, "class", "ct-seq-toolbar-controls")
@@ -749,6 +855,11 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
         c.label & " (" & c.query & ") — click to filter")
       r.addEventListener(labelBtn, "click", makeCounterFilterHandler(vm, c.id))
 
+      let dotSpan = r.createElement("span")
+      r.setAttribute(dotSpan, "class", "ct-seq-counter-dot")
+      r.setAttribute(dotSpan, "aria-hidden", "true")
+      r.appendChild(labelBtn, dotSpan)
+
       let nameSpan = r.createElement("span")
       r.setAttribute(nameSpan, "class", "ct-seq-counter-name")
       r.appendChild(nameSpan, r.createTextNode(c.label & ":"))
@@ -835,12 +946,16 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   r.setAttribute(viewport, "class", "ct-seq-viewport")
   r.setAttribute(viewport, "role", "grid")
   r.setAttribute(viewport, "aria-label", "Sequence diagram timeline")
+  let viewportWidthSig = createSignal(0)
 
   when defined(js):
     when R is WebRenderer:
       let vpEl = viewport
       var programmaticScroll = false
       var lastSyncSerial = 0
+      observeElementWidth(vpEl, proc(w: int) =
+        if w > 0 and w != viewportWidthSig.val:
+          viewportWidthSig.val = w)
       createEffect proc() =
         if vm.syncScrollRequest.isNil:
           return
@@ -863,17 +978,19 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   createEffect proc() =
     let parts = vm.participants.val
     let activeParts = vm.activeParticipants.val
-    let width = totalCanvasWidth(parts.len)
+    let vpW = viewportWidthSig.val
+    let width = totalCanvasWidth(parts.len, SequenceColWidthPx, vpW)
     r.setAttribute(header, "style", "width:" & $width & "px;")
     r.clearChildren(header)
-    for p in parts:
+    for pIdx, p in parts:
       let isFiltered = p.processId in activeParts or p.role in activeParts
+      let colW = columnWidthAt(pIdx, parts.len, vpW)
       let col = r.createElement("button")
       r.setAttribute(col, "type", "button")
       r.setAttribute(col, "role", "columnheader")
       r.setAttribute(col, "class",
         if isFiltered: "ct-seq-participant is-active" else: "ct-seq-participant")
-      r.setAttribute(col, "style", "width:" & $SequenceColWidthPx & "px;")
+      r.setAttribute(col, "style", "width:" & $colW & "px;")
       r.setAttribute(col, "data-process-id", p.processId)
       r.setAttribute(col, "title",
         p.label & " (" & p.role & " · " & p.language & ") — click to filter")
@@ -918,7 +1035,8 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
     let parts = vm.participants.val
     let playhead = vm.playheadIndex.val
     let selected = vm.selectedEdgeIndex.val
-    let width = totalCanvasWidth(parts.len)
+    let vpW = viewportWidthSig.val
+    let width = totalCanvasWidth(parts.len, SequenceColWidthPx, vpW)
     let totalHeight = max(SequenceRowHeightPx, total * SequenceRowHeightPx)
     let offsetY = startIdx * SequenceRowHeightPx
 
@@ -955,7 +1073,7 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
 
     for edge in edges:
       r.appendChild(windowEl,
-        buildEdgeRow[R, N](r, vm, edge, parts, playhead, selected))
+        buildEdgeRow[R, N](r, vm, edge, parts, playhead, selected, vpW))
 
   r.appendChild(spacer, windowEl)
   r.appendChild(viewport, spacer)
@@ -977,14 +1095,30 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
       if total == 0:
         $pCount & " participants · 0 messages"
       else:
-        $pCount & " participants · showing " & $(startIdx + 1) & "–" &
+        $pCount & " participants · window " & $(startIdx + 1) & "–" &
         $(startIdx + shown) & " of " & $total
     r.appendChild(summary, r.createTextNode(text))
     r.appendChild(footer, summary)
 
     let legend = r.createElement("span")
     r.setAttribute(legend, "class", "ct-seq-footer-legend")
-    r.appendChild(legend, r.createTextNode("● 1:1  ⇢ 1:N  ▮ Span  ━ Milestone  ✎ Note  ✕ Undelivered"))
+    const LegendItems = [
+      ("ct-seq-swatch-matched", "1:1"),
+      ("ct-seq-swatch-multicast", "1:N"),
+      ("ct-seq-swatch-span", "Span"),
+      ("ct-seq-swatch-milestone", "Slot"),
+      ("ct-seq-swatch-slow", "Slow"),
+      ("ct-seq-swatch-late", "Late/Drop"),
+    ]
+    for (cls, label) in LegendItems:
+      let item = r.createElement("span")
+      r.setAttribute(item, "class", "ct-seq-legend-item")
+      let sw = r.createElement("span")
+      r.setAttribute(sw, "class", "ct-seq-legend-swatch " & cls)
+      r.setAttribute(sw, "aria-hidden", "true")
+      r.appendChild(item, sw)
+      r.appendChild(item, r.createTextNode(label))
+      r.appendChild(legend, item)
     r.appendChild(footer, legend)
   r.appendChild(root, footer)
 

@@ -554,7 +554,9 @@ proc applyLoadResponse*(vm: SequenceDiagramVM; body: JsonNode) =
     if not activeCfgDescNode.isNil and activeCfgDescNode.kind == JString: activeCfgDescNode.getStr("")
     else: ""
 
-  let playheadNode = body.getOrDefault("currentPlayheadIndex")
+  var playheadNode = body.getOrDefault("currentPlayheadIndex")
+  if playheadNode.isNil or playheadNode.kind != JInt:
+    playheadNode = body.getOrDefault("playheadIndex")
   let playheadOpt =
     if not playheadNode.isNil and playheadNode.kind == JInt:
       some(playheadNode.getInt(0))
