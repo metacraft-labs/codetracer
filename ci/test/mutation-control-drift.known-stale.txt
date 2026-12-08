@@ -811,8 +811,8 @@ src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/front
 # The session strip suite in the renderer-dom lane moves ci/lib/test-lane-files.sh.
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor.nim	8c103739af48ca2c5a9c8a62e4946e75f40f273eba55d8091974f414afc44662	34cac98097c373a67fc8baa8e0290dc21447f22cafd62857b1bffb56f795d78f
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	55b771c0e2339716d212e7668fb46f04d6bb5163c6db436cab44ce558f894ee3	b161a07c2de94e6fa7363bf869a06245c21181a9a592a8ff3498d57c3b0f32f8
-src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	622f783827e6c3ced54773b43c823cc1bd0ba4f582ee12983e691f944263f926
-src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	622f783827e6c3ced54773b43c823cc1bd0ba4f582ee12983e691f944263f926
+src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	89b65d7404e6c9e14e30ea62b362f91d1c062a6af7fbb3b38d015c64585e8ac5
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	89b65d7404e6c9e14e30ea62b362f91d1c062a6af7fbb3b38d015c64585e8ac5
 # A flow the transport timed out is not retried at the same stop (flow_vm.nim, dap.nim,
 # dap_backend.nim, stop_loader.nim, test_stop_loader.nim), unledgered.
 
@@ -1490,5 +1490,9 @@ src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/viewmo
 src/frontend/tui/tests/plat70h-scrollbar-mutation-control.sha256	src/frontend/viewmodel/viewmodels/layout_settings.nim	c71a8f7788db21625bb51c58c99b81d0e4793581fd8cb56093c52044197b3d3c	c658da1507aedf4db3b2ebce0fe73982e90cdb4ca01e816990c9e30409199468
 
 # 2026-12-07: feat(ui): the arrange mode and the clean tiling gestures on the desktop. Re-grades owed.
-ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	622f783827e6c3ced54773b43c823cc1bd0ba4f582ee12983e691f944263f926
-src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	622f783827e6c3ced54773b43c823cc1bd0ba4f582ee12983e691f944263f926
+ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	89b65d7404e6c9e14e30ea62b362f91d1c062a6af7fbb3b38d015c64585e8ac5
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/ui/key_router.nim	3c74602c6863aee7ff4b099434c879f9d726bf7c7570cbc55910284c5ed09c6c	89b65d7404e6c9e14e30ea62b362f91d1c062a6af7fbb3b38d015c64585e8ac5
+
+# 2026-12-08: feat(ui): the Vim base's :wincmd on the desktop. Re-grades owed.
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui/command.nim	cf180723747f8d4842fc53d0ffc6c787388bcd2ca1c7e740206ae12e71a76e41	43146219f0b925499e5dc459ce4053ccbcd9eeaf5072479ec076d9dd9a611996
+src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/ui/command.nim	cf180723747f8d4842fc53d0ffc6c787388bcd2ca1c7e740206ae12e71a76e41	43146219f0b925499e5dc459ce4053ccbcd9eeaf5072479ec076d9dd9a611996

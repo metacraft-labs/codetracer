@@ -81,6 +81,7 @@ import ../viewmodel/views/table_overflow_dom
 import ./plugin_hooks
 import ./layout_gestures_gl   # Layout-Gestures §7.1: the gestures on GoldenLayout
 import ./layout_preference   # the resize step (Layout-Gestures §5.5)
+import ../viewmodel/keymap/wincmd   # the Vim base's `:wincmd {key}`
 import ../headless_app/layout_arrange_mode
 import ./word_wrap
 
@@ -1388,6 +1389,18 @@ proc installKeyRouter*() =
   {.emit: ["window.__CODETRACER_TEST__ = window.__CODETRACER_TEST__ || {};",
            "window.__CODETRACER_TEST__.chordForAction = ", testChordForAction, ";",
            "window.__CODETRACER_TEST__.chordForOperation = ", testChordForOperation, ";"].}
+  wincmdRoute = proc(line: string): string =
+    # Layout-Gestures §5.4: Vim's own spelling of its `Ctrl+W` commands,
+    # where the browser keeps `Ctrl+W` for itself. The Vim base's only.
+    if deskRouter.base != bkVim:
+      return "`:wincmd` is the Vim base's"
+    let answer = wincmdOperation(line)
+    if not answer.ok:
+      return answer.message
+    let res = EditingResolution(kind: erOperation, operation: answer.operation,
+                                argument: answer.argument)
+    if runDesktopOperation(res) == nkHandled: ""
+    else: "`:" & line.strip & "` has nothing to act on here"
   installZoomFollowsFocus(proc(): JsObject =
     if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
   installSplitterDoubleClick(proc(): JsObject =

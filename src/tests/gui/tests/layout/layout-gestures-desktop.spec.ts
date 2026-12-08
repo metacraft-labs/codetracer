@@ -11,7 +11,10 @@
  *    splitter equalizes its row or column;
  *  - `Enter` ends the mode;
  *  - the palette's **Resize step: 20** makes one step a fifth of the
- *    container, and the choice is remembered in the browser's storage.
+ *    container, and the choice is remembered in the browser's storage;
+ *  - in the Vim base, `:wincmd o` on the palette's command line is
+ *    `Ctrl+W o` (the web's fallback, where the browser keeps `Ctrl+W`); in
+ *    another base it is refused and does nothing.
  *
  * Every check reads GoldenLayout's DOM, not the code that drove it.
  */
@@ -280,5 +283,46 @@ test.describe("Layout gestures on the desktop (GoldenLayout path)", () => {
     expect(
       await ctPage.evaluate(() => localStorage.getItem("codetracer.ui.layout") ?? ""),
     ).toContain("resize-step=5");
+  });
+
+  test(":wincmd o is the Vim base's Ctrl+W o; another base refuses it", async ({
+    ctPage,
+  }) => {
+    await ctPage.waitForSelector(".lm_goldenlayout", { timeout: 60_000 });
+    await ctPage.waitForSelector(".lm_tab", { timeout: 60_000 });
+    const palette = new CommandPalette(ctPage);
+    // The palette's command line, typed and run as a user does: `:wincmd o`
+    // matches no palette entry, so there is no result to wait for.
+    const commandLine = async (line: string) => {
+      await palette.open();
+      await ctPage.locator("#command-query-text").fill(`:${line}`);
+      await ctPage.locator("#command-query-text").press("Enter");
+      await expect.poll(() => palette.isVisible()).toBe(false);
+    };
+
+    // The base a palette pick selects is in force once the router answers
+    // with its chords: the arrange mode's is `Ctrl+W A` in Vim, `Ctrl+K A`
+    // in CUA.
+    const arrangeChord = () =>
+      ctPage.evaluate(
+        () =>
+          (window as any).__CODETRACER_TEST__.chordForOperation(
+            "layout.arrange-mode",
+          ) as string,
+      );
+    await palette.executeCommand("Keymap: vim");
+    await expect.poll(arrangeChord).toMatch(/^Ctrl\+W/);
+    await focusFiles(ctPage);
+    expect((await focusedStack(ctPage))!.maximised).toBe(false);
+    await commandLine("wincmd o");
+    expect((await focusedStack(ctPage))!.maximised).toBe(true);
+    await commandLine("wincmd o");
+    expect((await focusedStack(ctPage))!.maximised).toBe(false);
+
+    await palette.executeCommand("Keymap: cua");
+    await expect.poll(arrangeChord).toMatch(/^Ctrl\+K/);
+    await focusFiles(ctPage);
+    await commandLine("wincmd o");
+    expect((await focusedStack(ctPage))!.maximised).toBe(false);
   });
 });

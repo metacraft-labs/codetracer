@@ -231,3 +231,9 @@ proc resizeSessionRevert*()
 
 proc resizeSessionKeep*() {.importjs: "(ctGlSession = null)".}
   ## `Enter`: the session's sizes stay.
+
+var wincmdRoute*: proc(line: string): string
+  ## The Vim base's `:wincmd {key}` on the palette's command line
+  ## (Layout-Gestures §5.4): set by `ui/key_router`, which owns the dispatch,
+  ## and run by `ui/command`, which cannot import it. Answers "" when the
+  ## line ran, else why not.
