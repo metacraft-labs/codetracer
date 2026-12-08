@@ -1439,15 +1439,15 @@ suite "the test-only thresholds (Extensibility-Model §11.7.7)":
   # installed: the thresholds are read before any package is.
   proc openWith(value: string; dir: string): SessionPlugins =
     let prior = getEnv(TestThresholdsEnv, "")
-    let priorState = getEnv("XDG_STATE_HOME", "")
+    let priorHome = getEnv("CODETRACER_HOME", "")
     if value.len > 0: putEnv(TestThresholdsEnv, value)
     else: delEnv(TestThresholdsEnv)
-    putEnv("XDG_STATE_HOME", dir / "state")
+    putEnv("CODETRACER_HOME", dir / "ct-home")   # the plugin log
     defer:
       if prior.len > 0: putEnv(TestThresholdsEnv, prior)
       else: delEnv(TestThresholdsEnv)
-      if priorState.len > 0: putEnv("XDG_STATE_HOME", priorState)
-      else: delEnv("XDG_STATE_HOME")
+      if priorHome.len > 0: putEnv("CODETRACER_HOME", priorHome)
+      else: delEnv("CODETRACER_HOME")
     let mock = newMockBackendService(autoRespond = true)
     var session: SessionViewModel
     createRoot proc(dispose: proc()) =

@@ -485,7 +485,14 @@ suite "CODETRACER_HOME — the sweeps":
        "write where the developer opens them; CODETRACER_DEMO_DIR overrides"),
       ("justfile", "demo-request-panel-live", "§3.1: as demo-request-panel"),
       ("scripts/require-runtime-assets.sh", "", "a message naming where `ct` " &
-       "copies its default config on first run; nothing is resolved")]
+       "copies its default config on first run; nothing is resolved"),
+      ("ci/test/runquota-bridge-test.sh", "", "§3: the profile directories it " &
+       "makes are inside the suite's own scratch HOME, which the recipe " &
+       "sandbox it tests binds; the developer's profile is never named"),
+      ("ci/test/scenarios.sh", "", "§3: Playwright's own browser cache " &
+       "(~/.cache/ms-playwright), shared with every Playwright user and " &
+       "moved by PLAYWRIGHT_BROWSERS_PATH; not CodeTracer state, so " &
+       "CODETRACER_HOME deliberately does not move it")]
     var scanned, resolving = 0
     var used: seq[string] = @[]
     var files: seq[string] = @[repoRoot / "justfile"]

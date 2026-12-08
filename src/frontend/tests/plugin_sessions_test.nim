@@ -217,10 +217,10 @@ proc main() {.async.} =
     if ($a).startsWith("--only="):
       onlySections = ($a)["--only=".len .. ^1].split(',')
   setEnv("CT_PLUGIN_TEST_SCRATCH", cstring(getTempDir() / "ct-plugin-sessions-test"))
-  # The plugin log goes under XDG_STATE_HOME (`openSessionPlugins`), as every
-  # other plugin suite points it: at the test's own state root, never the
-  # user's.
-  setEnv("XDG_STATE_HOME", cstring(getTempDir() / "ct-plugin-sessions-test" / "state"))
+  # The plugin log goes under CodeTracer's state (`openSessionPlugins`), as
+  # every other plugin suite points it: at the test's own CODETRACER_HOME,
+  # never the user's.
+  setEnv("CODETRACER_HOME", cstring(getTempDir() / "ct-plugin-sessions-test" / "ct-home"))
   discard buildPackageExecutable()
 
   if section("desktop", "the desktop: a renderer tab's session, mirrored, and its plugins beside it"):

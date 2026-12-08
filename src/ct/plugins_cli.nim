@@ -13,15 +13,14 @@
 
 import std/[algorithm, json, os, strutils, times]
 
-import ../common/plugin_model
+import ../common/[ct_home, plugin_model]
 import ./launch/[grant_store, plugin_components]
 
 const PluginsUsage* = "usage: ct plugins [status]"
 
 proc latestPluginLog(): string =
   ## The most recently written session plugin log, or "".
-  let stateHome = getEnv("XDG_STATE_HOME", getHomeDir() / ".local" / "state")
-  let root = stateHome / "codetracer" / "plugin-logs"
+  let root = ctStateDir() / "plugin-logs"
   if not dirExists(root): return ""
   var best: tuple[t: Time, p: string]
   for kind, dir in walkDir(root):

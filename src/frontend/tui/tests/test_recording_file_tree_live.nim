@@ -307,6 +307,8 @@ suite "#892 review: the live walk is bounded (untrusted recording metadata)":
     ck tree.children.len == 0
 
   guarded "a root at the user's home, or above it, is refused":
+    # ct-home-sweep: not codetracer state -- HOME is redirected because the
+    # rule under test refuses a recording root at the user's home folder.
     let root = scratch("home")
     defer: removeDir(root)
     let savedHome = getEnv("HOME")

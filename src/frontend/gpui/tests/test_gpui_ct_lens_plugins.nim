@@ -84,7 +84,7 @@ proc newRig(): Rig =
   result.file = makeHistoryRepo(result.repo)
   putEnv("CODETRACER_COMPONENTS_ROOT", home / "components")
   putEnv("CODETRACER_USER_ROOT", home / "user-root")
-  putEnv("XDG_STATE_HOME", home / "state")
+  putEnv("CODETRACER_HOME", home / "ct-home")   # the plugin logs, and all other state
   let mock = newMockBackendService(autoRespond = true)
   result.mock = mock
   var session: SessionViewModel

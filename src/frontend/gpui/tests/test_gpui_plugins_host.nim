@@ -93,7 +93,7 @@ proc newHome(capture = false; flameMode = ""; flameSettings: JsonNode = nil): st
       $(%*{"plugins": {"acme-tools.flame": {"settings": settings}}}))
   putEnv("CODETRACER_COMPONENTS_ROOT", result / "components")
   putEnv("CODETRACER_USER_ROOT", result / "user-root")
-  putEnv("XDG_STATE_HOME", result / "state")
+  putEnv("CODETRACER_HOME", result / "ct-home")   # the plugin logs, and all other state
 
 proc newSession(): SessionViewModel =
   let mock = newMockBackendService(autoRespond = true)

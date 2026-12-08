@@ -48,6 +48,8 @@ fn trace_static_block(tool: &Path, dir: &Path) -> PathBuf {
         .arg(format!("--nimcache:{}", dir.join("cache").display()))
         .arg(&source)
         .current_dir(dir)
+        // ct-home-sweep: not codetracer state -- nimsuggest's own cache, kept
+        // out of the developer's home.
         .env("XDG_CACHE_HOME", dir.join("xdg-cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

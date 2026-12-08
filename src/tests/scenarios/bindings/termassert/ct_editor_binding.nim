@@ -262,6 +262,8 @@ proc launchEditor(ctx: TermContext; kind: EditorKind; s: StageState) =
     .envSet("CT_SCENARIO_FILE", file)
     .envSet("CT_SCENARIO_PLUGIN", pluginDir(kind)).envSet("CT_SCENARIO_EDITOR_DIR", dir)
     .envSet("HOME", s.root)
+    # The TUI the editor's plugin starts keeps its state in the scenario too.
+    .envSet("CODETRACER_HOME", s.root / "ct-home")
   for k, v in s.launch.env: b = b.envSet(k, v)
   ctx.sess = b.spawn()
   ctx.running = true
