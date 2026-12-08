@@ -367,8 +367,16 @@ proc scanHtmlBlocks(text: string; baseByteOffset, depth: int;
   let low = text.toLowerAscii()
   var pos = 0
   while pos < low.len:
+    let commentIdx = low.find("<!--", pos)
     let scriptIdx = low.find("<script", pos)
     let styleIdx = low.find("<style", pos)
+    # Skip HTML comments before considering <script>/<style> so commented tags never inject
+    if commentIdx >= 0 and
+       (scriptIdx < 0 or commentIdx < scriptIdx) and
+       (styleIdx < 0 or commentIdx < styleIdx):
+      let closeCmt = low.find("-->", commentIdx + 4)
+      pos = if closeCmt >= 0: closeCmt + 3 else: low.len
+      continue
     var tagIdx = -1
     var isScript = false
     if scriptIdx >= 0 and (styleIdx < 0 or scriptIdx < styleIdx):

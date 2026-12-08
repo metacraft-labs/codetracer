@@ -352,7 +352,17 @@ proc applySemanticTokensRange*(vm: SyntaxHighlightVM;
     decodedTokens = dec.tokens
     vm.semanticCache.put(vm.uri, vm.version.ordinal, rKey, decodedTokens)
 
-  let newSpans = semanticTokensToResolvedSpans(decodedTokens, vm.languageId)
+  var newSpans = semanticTokensToResolvedSpans(decodedTokens, vm.languageId)
+  # If a semantic token falls inside a nested injection region (e.g. a Markdown
+  # fenced Nim block), attribute its languageId to the deepest containing injection!
+  if vm.injections.len > 0:
+    for idx in 0 ..< newSpans.len:
+      var bestDepth = -1
+      for reg in vm.injections:
+        if newSpans[idx].startByte >= reg.startByte and
+           newSpans[idx].endByte <= reg.endByte and reg.depth > bestDepth:
+          bestDepth = reg.depth
+          newSpans[idx].languageId = reg.languageId
   # Replace any previous semantic spans inside [rangeStartByte, effEnd), keeping
   # semantic spans outside that range untouched!
   var kept: seq[ResolvedSpan] = @[]
@@ -520,12 +530,122 @@ proc lexLinesToSpans(langId: string; layer: HighlightLayer;
         layer: layer,
         languageId: langId)
 
+proc lexCssRegionInViewport(doc: Rope; reg: InjectionRegion;
+                            vpStart, vpEnd: int): seq[ResolvedSpan] =
+  ## Lightweight structural CSS lexer for injected `<style>` / ```css blocks
+  ## (supports multi-line `/* ... */` comments, selectors, properties, hex/px
+  ## values, strings, and `@rules`/`!important`).
+  result = @[]
+  var inComment = false
+  var inBraces = false
+  for sub in reg.subRanges:
+    if sub.endByte <= sub.startByte:
+      continue
+    let slice = doc.sliceBytes(sub.startByte, sub.endByte)
+    let n = slice.len
+    var i = 0
+    while i < n:
+      let absI = sub.startByte + i
+      if inComment:
+        let closeC = slice.find("*/", i)
+        let stop = if closeC >= 0: closeC + 2 else: n
+        let s = max(vpStart, absI)
+        let e = min(vpEnd, sub.startByte + stop)
+        if e > s:
+          result.add ResolvedSpan(startByte: s, endByte: e, class: tcComment,
+                                  layer: hlInjection, languageId: "css")
+        inComment = closeC < 0
+        i = stop
+        continue
+      if i + 1 < n and slice[i] == '/' and slice[i + 1] == '*':
+        inComment = true
+        continue
+      let ch = slice[i]
+      if ch == '{':
+        inBraces = true
+        inc i
+        continue
+      if ch == '}':
+        inBraces = false
+        inc i
+        continue
+      if ch in {'"', '\''}:
+        let q = ch
+        var j = i + 1
+        while j < n and slice[j] != q:
+          if slice[j] == '\\' and j + 1 < n: inc j
+          inc j
+        if j < n: inc j
+        let s = max(vpStart, absI)
+        let e = min(vpEnd, sub.startByte + j)
+        if e > s:
+          result.add ResolvedSpan(startByte: s, endByte: e, class: tcString,
+                                  layer: hlInjection, languageId: "css")
+        i = j
+        continue
+      if ch == '#' and inBraces:
+        var j = i + 1
+        while j < n and slice[j] in {'0'..'9', 'a'..'f', 'A'..'F'}: inc j
+        if j > i + 1:
+          let s = max(vpStart, absI)
+          let e = min(vpEnd, sub.startByte + j)
+          if e > s:
+            result.add ResolvedSpan(startByte: s, endByte: e, class: tcNumber,
+                                    layer: hlInjection, languageId: "css")
+          i = j
+          continue
+      if ch in {'0'..'9'} and inBraces:
+        var j = i
+        while j < n and slice[j] in {'0'..'9', '.', '%', 'a'..'z', 'A'..'Z'}: inc j
+        let s = max(vpStart, absI)
+        let e = min(vpEnd, sub.startByte + j)
+        if e > s:
+          result.add ResolvedSpan(startByte: s, endByte: e, class: tcNumber,
+                                  layer: hlInjection, languageId: "css")
+        i = j
+        continue
+      if ch in {'@', '!'}:
+        var j = i + 1
+        while j < n and slice[j] in {'a'..'z', 'A'..'Z', '-', '_'}: inc j
+        if j > i + 1:
+          let s = max(vpStart, absI)
+          let e = min(vpEnd, sub.startByte + j)
+          if e > s:
+            result.add ResolvedSpan(startByte: s, endByte: e, class: tcKeyword,
+                                    layer: hlInjection, languageId: "css")
+          i = j
+          continue
+      if ch in {'a'..'z', 'A'..'Z', '-', '_', '.', '#'}:
+        var j = i + 1
+        while j < n and slice[j] in {'a'..'z', 'A'..'Z', '0'..'9', '-', '_'}: inc j
+        var cls = tcPlain
+        if not inBraces:
+          cls = if ch in {'.', '#'}: tcType else: tcTag
+        else:
+          var k = j
+          while k < n and slice[k] in {' ', '\t'}: inc k
+          if k < n and slice[k] == ':':
+            cls = tcVariable
+          else:
+            cls = tcKeyword
+        if cls != tcPlain:
+          let s = max(vpStart, absI)
+          let e = min(vpEnd, sub.startByte + j)
+          if e > s:
+            result.add ResolvedSpan(startByte: s, endByte: e, class: cls,
+                                    layer: hlInjection, languageId: "css")
+        i = j
+        continue
+      inc i
+
 proc lexRegionInViewport(doc: Rope; reg: InjectionRegion;
                          vpStart, vpEnd: int): seq[ResolvedSpan] =
   ## Lex a non-Tree-sitter injected block (e.g., Python/Rust/JS/CSS/Markdown
   ## inside a Markdown/Org/AsciiDoc/reST/HTML/Nim doc-comment) over its
   ## intersection with `[vpStart, vpEnd)` using Monarch Tier 2 (`lexical.nim`).
   let norm = normalizeLanguageId(reg.languageId)
+  if norm == "css":
+    return lexCssRegionInViewport(doc, reg, vpStart, vpEnd)
   let lexer = lexerIdForLanguage(norm)
   if lexer == lxNone:
     return @[]
@@ -604,11 +724,41 @@ proc lexHostMarkupStructural(langId: string; lines: openArray[string];
                                 class: tcKeyword, layer: hlLexical,
                                 languageId: "rst")
   of "html":
+    var inHtmlComment = false
     for idx, line in lines:
       let b = lineStartBytes[idx]
       var i = 0
       while i < line.len:
+        if inHtmlComment:
+          let closeCmt = line.find("-->", i)
+          if closeCmt < 0:
+            result.add ResolvedSpan(startByte: b + i, endByte: b + line.len,
+                                    class: tcComment, layer: hlLexical,
+                                    languageId: "html")
+            break
+          else:
+            result.add ResolvedSpan(startByte: b + i, endByte: b + closeCmt + 3,
+                                    class: tcComment, layer: hlLexical,
+                                    languageId: "html")
+            inHtmlComment = false
+            i = closeCmt + 3
+            continue
+        let cmtStart = line.find("<!--", i)
         let lt = line.find('<', i)
+        if cmtStart >= 0 and (lt < 0 or cmtStart <= lt):
+          let closeCmt = line.find("-->", cmtStart + 4)
+          if closeCmt < 0:
+            result.add ResolvedSpan(startByte: b + cmtStart, endByte: b + line.len,
+                                    class: tcComment, layer: hlLexical,
+                                    languageId: "html")
+            inHtmlComment = true
+            break
+          else:
+            result.add ResolvedSpan(startByte: b + cmtStart, endByte: b + closeCmt + 3,
+                                    class: tcComment, layer: hlLexical,
+                                    languageId: "html")
+            i = closeCmt + 3
+            continue
         if lt < 0: break
         let gt = line.find('>', lt)
         if gt < 0: break

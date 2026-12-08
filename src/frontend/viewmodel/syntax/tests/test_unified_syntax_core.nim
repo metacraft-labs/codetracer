@@ -622,6 +622,368 @@ proc healthyBlock(x: int): int =
     ck vm.injections.len == 2
 
 # ===========================================================================
+suite "3b. Nested-Grammar Hardening (Incremental Edits, HTML JS/CSS/Comments, Semantic Overlay & Boundary-Crossing)":
+# ===========================================================================
+
+  test "Incremental edit INSIDE nested Nim block #1 preserves sibling Aiken/Cairo/Python & outer Markdown":
+    let mdDoc = """# Outer Architecture Doc
+
+## Section 1: Nim Core
+
+```nim
+proc computeSum(a: int; b: int): int =
+  let base = a + b
+  result = base
+```
+
+## Section 2: Aiken Validator
+
+```aiken
+pub fn check_limit(v: Int) -> Bool {
+  let ok = v > 10
+  ok
+}
+```
+
+## Section 3: Cairo Kernel
+
+```cairo
+fn scale_felt(x: felt252) -> felt252 {
+    return x * 2;
+}
+```
+
+## Section 4: Python Driver
+
+```python
+def run_driver(tag):
+    return "ok:" + tag
+```
+"""
+    let backend = newTreeSitterBackend()
+    let vm = newSyntaxHighlightVM("multi_edit.md", mdDoc, tier1 = backend)
+    ck vm.injections.len == 4
+    let beforeVp = vm.viewportHighlights(1, vm.lineCount)
+    let beforeLines = vm.viewportLines(1, vm.lineCount)
+
+    # Record baseline spans for sibling Aiken, Cairo, Python blocks and outer heading
+    var baseAikenSpans, baseCairoSpans, basePySpans: seq[ResolvedSpan]
+    for i, ln in beforeLines:
+      if "pub fn check_limit" in ln: baseAikenSpans = beforeVp[i]
+      elif "return x * 2" in ln: baseCairoSpans = beforeVp[i]
+      elif "def run_driver" in ln: basePySpans = beforeVp[i]
+    let baseHeadingSpans = beforeVp[0]
+    ck baseAikenSpans.len > 0 and baseCairoSpans.len > 0 and basePySpans.len > 0
+
+    # Apply incremental edit INSIDE Nim block #1 (right after `let base = a + b\n`)
+    let targetNeedle = "  let base = a + b\n"
+    let needlePos = vm.rope.text.find(targetNeedle)
+    ck needlePos >= 0
+    let insertAt = needlePos + targetNeedle.len
+    let insertCode = "  let boosted: int = base + 777\n  echo \"nim-updated\"\n"
+    let incBefore = vm.incrementalParseCount
+    discard vm.applyChangeSet(changeSet(vm.rope.len, insertAt, insertAt, insertCode))
+    ck vm.incrementalParseCount == incBefore + 1
+
+    let afterVp = vm.viewportHighlights(1, vm.lineCount)
+    let afterLines = vm.viewportLines(1, vm.lineCount)
+
+    # 1. Outer Markdown heading untouched
+    ck afterVp[0] == baseHeadingSpans
+    ck afterVp[0][0].languageId == "markdown"
+
+    # 2. Newly inserted Nim lines are accurately parsed by child Tree-sitter tree!
+    var sawBoosted, sawEchoStr, sawAikenUnchanged, sawCairoUnchanged, sawPyUnchanged = false
+    for i, ln in afterLines:
+      if "let boosted: int = base + 777" in ln:
+        let fLet = findSpanWithText(ln, afterVp[i], "let")
+        let fInt = findSpanWithText(ln, afterVp[i], "int")
+        let f777 = findSpanWithText(ln, afterVp[i], "777")
+        ck fLet.found and fLet.span.class == tcKeyword and
+           fLet.span.layer == hlInjection and fLet.span.languageId == "nim"
+        ck fInt.found and fInt.span.class == tcKeywordType and
+           fInt.span.languageId == "nim"
+        ck f777.found and f777.span.class == tcNumber and
+           f777.span.languageId == "nim"
+        sawBoosted = true
+      elif "echo \"nim-updated\"" in ln:
+        let fStr = findSpanWithText(ln, afterVp[i], "\"nim-updated\"")
+        ck fStr.found and fStr.span.class == tcString and
+           fStr.span.layer == hlInjection and fStr.span.languageId == "nim"
+        sawEchoStr = true
+      elif "pub fn check_limit" in ln:
+        ck afterVp[i] == baseAikenSpans
+        sawAikenUnchanged = true
+      elif "return x * 2" in ln:
+        ck afterVp[i] == baseCairoSpans
+        sawCairoUnchanged = true
+      elif "def run_driver" in ln:
+        ck afterVp[i] == basePySpans
+        sawPyUnchanged = true
+    ck sawBoosted and sawEchoStr
+    ck sawAikenUnchanged and sawCairoUnchanged and sawPyUnchanged
+
+    # 3. 100% equivalence with a fresh scratch parse of the edited document!
+    let fresh = newSyntaxHighlightVM("multi_edit.md", vm.rope.text, tier1 = backend)
+    ck afterVp == fresh.viewportHighlights(1, fresh.lineCount)
+
+  test "HTML <script> (JS) + <style> (CSS) + multi-line comments resolve cleanly without leakage":
+    let htmlDoc = """<!DOCTYPE html>
+<html>
+<!--
+  Multi-line HTML comment containing fake <script>const fake = 1;</script>
+  and fake <style>body { color: red; }</style> that MUST NOT inject!
+-->
+<head>
+<style>
+/* Multi-line CSS comment
+   inside style block */
+.card {
+  color: #22d3ee;
+  padding: 16px;
+}
+</style>
+</head>
+<body>
+<div class="card">Host HTML after style</div>
+<script>
+const threshold = 42;
+function greet(name) {
+  return "hello " + name;
+}
+</script>
+<footer>Host HTML after script</footer>
+</body>
+</html>
+"""
+    let backend = newTreeSitterBackend()
+    let vm = newSyntaxHighlightVM("nested_web.html", htmlDoc, tier1 = backend)
+
+    # Exactly 2 real injections (1 css + 1 javascript) — commented tags did NOT inject!
+    ck vm.injections.len == 2
+    ck vm.injections[0].languageId == "css"
+    ck vm.injections[1].languageId == "javascript"
+
+    let vp = vm.viewportHighlights(1, vm.lineCount)
+    let lines = vm.viewportLines(1, vm.lineCount)
+
+    var sawHtmlCmt, sawCssCmt, sawCssSel, sawCssProp, sawCssHex, sawCssPx = false
+    var sawHostAfterStyle, sawJsConst, sawJsFn, sawJsStr, sawHostAfterScript = false
+    for i, ln in lines:
+      if "fake <script>const fake" in ln:
+        # Must be HTML comment, NOT javascript injection!
+        ck vp[i].len > 0
+        for sp in vp[i]:
+          ck sp.class == tcComment and sp.languageId == "html"
+        sawHtmlCmt = true
+      elif "inside style block */" in ln:
+        let fCmt = findSpanWithText(ln, vp[i], "inside style block */")
+        ck fCmt.found and fCmt.span.class == tcComment and
+           fCmt.span.layer == hlInjection and fCmt.span.languageId == "css"
+        sawCssCmt = true
+      elif ".card {" in ln:
+        let fSel = findSpanWithText(ln, vp[i], ".card")
+        ck fSel.found and fSel.span.class == tcType and
+           fSel.span.layer == hlInjection and fSel.span.languageId == "css"
+        sawCssSel = true
+      elif "color: #22d3ee;" in ln:
+        let fProp = findSpanWithText(ln, vp[i], "color")
+        let fHex = findSpanWithText(ln, vp[i], "#22d3ee")
+        ck fProp.found and fProp.span.class == tcVariable and fProp.span.languageId == "css"
+        ck fHex.found and fHex.span.class == tcNumber and fHex.span.languageId == "css"
+        sawCssProp = true
+        sawCssHex = true
+      elif "padding: 16px;" in ln:
+        let fPx = findSpanWithText(ln, vp[i], "16px")
+        ck fPx.found and fPx.span.class == tcNumber and fPx.span.languageId == "css"
+        sawCssPx = true
+      elif "<div class=\"card\">Host HTML after style</div>" in ln:
+        # Zero CSS leakage after </style>!
+        let fDiv = findSpanWithText(ln, vp[i], "<div class=\"card\">")
+        ck fDiv.found and fDiv.span.class == tcTag and fDiv.span.languageId == "html"
+        for sp in vp[i]:
+          ck sp.languageId == "html"
+        sawHostAfterStyle = true
+      elif "const threshold = 42;" in ln:
+        let fConst = findSpanWithText(ln, vp[i], "const")
+        let f42 = findSpanWithText(ln, vp[i], "42")
+        ck fConst.found and fConst.span.class == tcKeyword and
+           fConst.span.layer == hlInjection and fConst.span.languageId == "javascript"
+        ck f42.found and f42.span.class == tcNumber and f42.span.languageId == "javascript"
+        sawJsConst = true
+      elif "function greet(name)" in ln:
+        let fFn = findSpanWithText(ln, vp[i], "function")
+        ck fFn.found and fFn.span.class == tcKeyword and fFn.span.languageId == "javascript"
+        sawJsFn = true
+      elif "return \"hello \"" in ln:
+        let fStr = findSpanWithText(ln, vp[i], "\"hello \"")
+        ck fStr.found and fStr.span.class == tcString and fStr.span.languageId == "javascript"
+        sawJsStr = true
+      elif "<footer>Host HTML after script</footer>" in ln:
+        # Zero JS leakage after </script>!
+        let fFoot = findSpanWithText(ln, vp[i], "<footer>")
+        ck fFoot.found and fFoot.span.class == tcTag and fFoot.span.languageId == "html"
+        for sp in vp[i]:
+          ck sp.languageId == "html"
+        sawHostAfterScript = true
+
+    ck sawHtmlCmt and sawCssCmt and sawCssSel and sawCssProp and sawCssHex and sawCssPx
+    ck sawHostAfterStyle and sawJsConst and sawJsFn and sawJsStr and sawHostAfterScript
+
+  test "LSP Semantic Tokens overlaid INSIDE nested Markdown ```nim block refine TS without clobbering":
+    let mdDoc = """# Embedded Semantic Token Guide
+
+Prose before block.
+
+```nim
+macro traceBlock(body: untyped): untyped = body
+proc inspect(argVal: int): int =
+  let frozenVal = argVal + 10
+  traceBlock:
+    result = frozenVal
+```
+
+Prose after block.
+"""
+    let backend = newTreeSitterBackend()
+    let vm = newSyntaxHighlightVM("guide_sem.md", mdDoc, tier1 = backend)
+    let lines = vm.viewportLines(1, vm.lineCount)
+
+    # Locate exact line indices inside the fenced Nim block
+    var macroLine, procLine, letLine, callLine = -1
+    for i, ln in lines:
+      if "macro traceBlock" in ln: macroLine = i
+      elif "proc inspect(argVal" in ln: procLine = i
+      elif "let frozenVal = argVal" in ln: letLine = i
+      elif "traceBlock:" in ln: callLine = i
+    ck macroLine > 0 and procLine > macroLine and letLine > procLine and callLine > letLine
+
+    let semPayload = encodeLspTokens([
+      (macroLine, lines[macroLine].find("traceBlock"), "traceBlock".len,
+       sttMacro, {smDeclaration, smDefinition}),
+      (procLine, lines[procLine].find("argVal"), "argVal".len,
+       sttParameter, {smDeclaration}),
+      (letLine, lines[letLine].find("frozenVal"), "frozenVal".len,
+       sttVariable, {smReadonly, smDeclaration}),
+      (letLine, lines[letLine].find("argVal"), "argVal".len,
+       sttParameter, {}),
+      (callLine, lines[callLine].find("traceBlock"), "traceBlock".len,
+       sttMacro, {}),
+    ])
+    let rangeStart = vm.rope.lineStartOffset(macroLine)
+    let rangeEnd = vm.rope.lineStartOffset(callLine + 1)
+    ck vm.applySemanticTokensRange(semPayload, rangeStart, rangeEnd)
+
+    let vp = vm.viewportHighlights(1, vm.lineCount)
+
+    # 1. Semantic tokens refine the injected Nim identifiers with exact metadata & languageId="nim"
+    let fMacroCall = findSpanWithText(lines[callLine], vp[callLine], "traceBlock")
+    ck fMacroCall.found and fMacroCall.span.layer == hlSemantic and
+       fMacroCall.span.hasSemantic and fMacroCall.span.semanticType == sttMacro and
+       fMacroCall.span.class == tcTag and fMacroCall.span.languageId == "nim"
+
+    let fParam = findSpanWithText(lines[procLine], vp[procLine], "argVal")
+    ck fParam.found and fParam.span.layer == hlSemantic and
+       fParam.span.semanticType == sttParameter and
+       smDeclaration in fParam.span.modifiers and fParam.span.languageId == "nim"
+
+    let fFrozen = findSpanWithText(lines[letLine], vp[letLine], "frozenVal")
+    ck fFrozen.found and fFrozen.span.layer == hlSemantic and
+       fFrozen.span.semanticType == sttVariable and
+       smReadonly in fFrozen.span.modifiers and fFrozen.span.languageId == "nim"
+
+    # 2. Surrounding injected Tree-sitter Nim keywords/types/numbers remain intact!
+    let fProcKw = findSpanWithText(lines[procLine], vp[procLine], "proc")
+    let fIntTy = findSpanWithText(lines[procLine], vp[procLine], "int")
+    let fLetKw = findSpanWithText(lines[letLine], vp[letLine], "let")
+    let f10 = findSpanWithText(lines[letLine], vp[letLine], "10")
+    ck fProcKw.found and fProcKw.span.class == tcKeyword and
+       fProcKw.span.layer == hlInjection and fProcKw.span.languageId == "nim"
+    ck fIntTy.found and fIntTy.span.class == tcKeywordType and
+       fIntTy.span.layer == hlInjection
+    ck fLetKw.found and fLetKw.span.class == tcKeyword and
+       fLetKw.span.layer == hlInjection
+    ck f10.found and f10.span.class == tcNumber and f10.span.layer == hlInjection
+
+    # 3. Outer Markdown heading outside block is untouched!
+    ck vp[0].len > 0 and vp[0][0].languageId == "markdown"
+
+  test "Nested block boundary-crossing edits: delete & re-insert closing ``` fence recovers 100%":
+    let mdDoc = """# Boundary Recovery Test
+
+```nim
+let firstBlockVal = 11
+```
+
+## Middle Prose Heading
+
+Regular prose paragraph between blocks.
+
+```aiken
+pub fn verify_tail(n: Int) -> Bool {
+  n > 0
+}
+```
+
+```python
+def tail_py(x):
+    return x + 1
+```
+"""
+    let backend = newTreeSitterBackend()
+    let vm = newSyntaxHighlightVM("boundary.md", mdDoc, tier1 = backend)
+    let baselineVp = vm.viewportHighlights(1, vm.lineCount)
+    ck vm.injections.len == 3
+
+    # Locate the first closing ``` fence (right after `let firstBlockVal = 11\n`)
+    let closeFenceNeedle = "let firstBlockVal = 11\n```\n"
+    let needleAt = vm.rope.text.find(closeFenceNeedle)
+    ck needleAt >= 0
+    let fenceStart = needleAt + "let firstBlockVal = 11\n".len
+    let fenceLen = "```\n".len
+
+    # Step 1: DELETE closing ``` fence mid-document -> Nim block swallows prose until next ```!
+    discard vm.applyChangeSet(changeSet(vm.rope.len, fenceStart, fenceStart + fenceLen, ""))
+    let brokenVp = vm.viewportHighlights(1, vm.lineCount)
+    let freshBroken = newSyntaxHighlightVM("boundary.md", vm.rope.text, tier1 = backend)
+    ck brokenVp == freshBroken.viewportHighlights(1, freshBroken.lineCount)
+    # Confirm middle heading was absorbed into the unclosed Nim block during the broken state
+    let brokenLines = vm.viewportLines(1, vm.lineCount)
+    var middleInNim = false
+    for i, ln in brokenLines:
+      if "## Middle Prose Heading" in ln:
+        for sp in brokenVp[i]:
+          if sp.languageId == "nim": middleInNim = true
+    ck middleInNim
+
+    # Step 2: RE-INSERT the closing ``` fence -> downstream prose & Aiken/Python blocks recover 100%!
+    discard vm.applyChangeSet(changeSet(vm.rope.len, fenceStart, fenceStart, "```\n"))
+    ck vm.injections.len == 3
+    let recoveredVp = vm.viewportHighlights(1, vm.lineCount)
+    let freshRecovered = newSyntaxHighlightVM("boundary.md", vm.rope.text, tier1 = backend)
+    ck recoveredVp == freshRecovered.viewportHighlights(1, freshRecovered.lineCount)
+    ck recoveredVp == baselineVp
+
+    # Explicitly confirm Aiken & Python & Markdown prose recovered cleanly
+    let recLines = vm.viewportLines(1, vm.lineCount)
+    var sawMdMid, sawAikenTail, sawPyTail = false
+    for i, ln in recLines:
+      if "## Middle Prose Heading" in ln:
+        ck recoveredVp[i].len > 0 and recoveredVp[i][0].languageId == "markdown"
+        sawMdMid = true
+      elif "pub fn verify_tail" in ln:
+        let fPub = findSpanWithText(ln, recoveredVp[i], "pub")
+        ck fPub.found and fPub.span.class == tcKeyword and
+           fPub.span.layer == hlInjection and fPub.span.languageId == "aiken"
+        sawAikenTail = true
+      elif "def tail_py" in ln:
+        let fDef = findSpanWithText(ln, recoveredVp[i], "def")
+        ck fDef.found and fDef.span.class == tcKeyword and
+           fDef.span.layer == hlInjection and fDef.span.languageId == "python"
+        sawPyTail = true
+    ck sawMdMid and sawAikenTail and sawPyTail
+
+# ===========================================================================
 suite "4. LSP semantic highlighting overlay & adversarial stale async reconciliation":
 # ===========================================================================
 
