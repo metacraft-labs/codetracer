@@ -1008,7 +1008,7 @@ src/frontend/tui/tests/plat56-build-output-mutation-control.sha256	src/frontend/
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	a61d87c74a222b2ee626aa2e190a4f71781ea8dc0b0a313ddd630666688fb40a	9f629e32751894388bf594513ab59da8eb33f5a55ee7c393b9e972a8dc4862f3
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/app/runtime.nim	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3	868a738b2103fd88261898e9c470d2d203056ff0c69076398e4980b6fa8245f0
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/main.nim	918a8651174471ad5dcd9a1066e690b1bd0683174a99954937da570441bc5f67	ee4f069c860582259ac9f65202a34456447d034a4b1e86da7861163592149c6e
-src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	868a738b2103fd88261898e9c470d2d203056ff0c69076398e4980b6fa8245f0
+src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/tui/app/runtime.nim	f576bfe6f32f50b4b80bb95fa8aee37531160751659482efc394ebd7795c4fe7	868a738b2103fd88261898e9c470d2d203056ff0c69076398e4980b6fa8245f0
 src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/viewmodel/views/isonim_state_view.nim	28585a8d9f882dd4fdb6dc4c1eb72110400973a373b1e0869aff4fae77b7c067	ed0fdcf065073013eba308447a7f8b86b02dd6b523673ff813b27bd08f9776ec
 # process_link.nim refuses a -d:ctWeb build (renderer-host-reach-budget.sh counts its three Node
 # requires as webexcluded): a guard before the imports; no code the plat81 arms aim at moved.
