@@ -46,6 +46,7 @@ import viewmodels/[source_vm, debug_controls_vm, calltrace_vm]
 import viewport
 import backend/stdio_backend
 import headless_app/[headless_app, codetracer_panes]
+import headless_app/[layout_gesture_ops, layout_arrange_mode]   # Layout-Gestures §5.2, §5.3
 import ct_docking_layout/[layout_model, window_set]
 import ../gpui/app/[shell, dock_projection]
 import ../gpui/host/gpui_host
@@ -59,6 +60,8 @@ from ../../common/window_policy import findUserConfigFile
 from ../../common/ct_home import ctConfigDir
 import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
                             scope_path]
+from ../viewmodel/keymap/operation_catalogue import ArrangeTable,
+  ArrangeResizeTable
 import ../../common/key_names
 import ../../common/value_presentation
 import ../../common/view_vocabulary
@@ -441,8 +444,8 @@ proc showLowLevelPane() =
     widenLowLevel()
   else:
     discard gShell.applyIn(gWindow, cmdAddPane(paneLowLevelCode))
-  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
-                             gShell.projectionFor(gWindow))
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                             gShell.projectionFor(gWindow, shown = true))
   let vm = gSession.session.lowLevelCodeVM
   if not vm.isNil: vm.setShown(true)
 
@@ -683,12 +686,88 @@ proc focusPane(kind: PaneKind) =
                                                 activateTarget: kind))
   let host = gLeaves.panes.getOrDefault($kind)
   if host.isNil:
-    gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
-                               gShell.projectionFor(gWindow))
+    gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                               gShell.projectionFor(gWindow, shown = true))
     refreshWindow()
   let fresh = gLeaves.panes.getOrDefault($kind)
   if not fresh.isNil and not fresh.binding.isNil:
     fresh.binding.root.focus()
+
+proc showArrangement() =
+  ## The window's arrangement redrawn from the layout as it now is: what it
+  ## draws (`shownLayout`, the zoomed region alone while zoomed).
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                             gShell.projectionFor(gWindow, shown = true))
+  refreshWindow()
+
+proc performGesture(operation: string; edgeFallback: bool) =
+  ## Layout-Gestures §5.2: the core's answer for `operation` with the focus
+  ## on the focused pane (`gestureFor`), applied through the shell. A command
+  ## the core would refuse is never proposed: it comes back as a note.
+  var ctx = initGestureContext(paneId(gFocusPane))
+  ctx.edgeFallback = edgeFallback
+  let layout = windowLayout()
+  let answer = gestureFor(operation, layout, ctx)
+  case answer.kind
+  of gaCommand:
+    discard gShell.applyIn(gWindow, answer.command.get)
+    showArrangement()
+  of gaZoom:
+    let off = layout.zoom.mode == answer.zoomMode
+    discard gShell.applyIn(gWindow, cmdSetZoom(paneId(gFocusPane),
+                                               if off: zmOff else: answer.zoomMode))
+    showArrangement()
+  of gaFocus:
+    let p = $answer.focus.get
+    for k in PaneKind:
+      if $k == p: focusPane(k)
+  of gaNote:
+    stderr.writeLine("codetracer-zgui: " & answer.note)
+  of gaNotGesture:
+    discard
+
+var gArrange = initArrangeMode()
+  ## Layout-Gestures §5.3: the arrange mode (`layout_arrange_mode`).
+var gArrangeSession: JsonNode
+  ## The arrangement when the resize sub-mode opened: `Escape` puts it back.
+
+proc syncArrangeLayers() =
+  ## The arrange mode's layer, and its resize sub-mode's above it, are on
+  ## the stack exactly while the mode is in that state.
+  proc want(table, label: string; open: bool) =
+    let at = gRouter.stack.indexOfLayer(table, "window")
+    if open and at < 0:
+      discard gRouter.pushLayer(table, "window", label)
+    elif not open and at >= 0:
+      discard gRouter.popLayer(gRouter.stack.layers[at].token)
+  if gArrange.state != asResizing: want(ArrangeResizeTable, "RESIZE", false)
+  if not gArrange.isOpen: want(ArrangeTable, "ARRANGE", false)
+  want(ArrangeTable, "ARRANGE", gArrange.isOpen)
+  want(ArrangeResizeTable, "RESIZE", gArrange.state == asResizing)
+
+proc arrangeEvent(ev: ArrangeEvent) =
+  ## One arrange-mode event: its layers follow the state, and the resize
+  ## session is kept or put back.
+  let wasResizing = gArrange.state == asResizing
+  let s = gArrange.step(ev, 0)
+  for e in s.effects:
+    case e
+    of efPushResize:
+      if not wasResizing:
+        gArrangeSession = gShell.saveWindowLayout(gWindow)
+    of efSquashSession:
+      gArrangeSession = nil
+    of efRevertSession:
+      if not gArrangeSession.isNil:
+        discard gShell.restoreWindowLayout(gWindow, gArrangeSession)
+        gArrangeSession = nil
+        showArrangement()
+    of efPushArrange, efPopArrange, efPopResize:
+      discard
+  syncArrangeLayers()
+
+proc isArrangeLayer(layer: string): bool =
+  layer.endsWith(":" & ArrangeTable) or layer.endsWith(":" & ArrangeResizeTable)
 
 proc lowLevelStep(operation: string): bool =
   ## A step pressed while the Low Level Code listing has the keyboard goes
@@ -740,8 +819,8 @@ proc showSession(s: ZguiSession) =
   gSession = s.session
   gSource = s.source
   gLeaves.caret = s.caret
-  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
-                             gShell.projectionFor(gWindow))
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                             gShell.projectionFor(gWindow, shown = true))
   setFocusPane($paneEditor)
   if not gStrip.isNil: gStrip.setSessions(sessionTabs())
   if not gTopBar.isNil: gTopBar.setTitle(windowTitle())
@@ -847,6 +926,13 @@ proc runOperation(operation, argument: string) =
   if operation == ToggleWordWrapOperation:
     toggleWordWrap()
     return
+  if operation in LayoutGestureOperations:
+    performGesture(operation, edgeFallback = argument == "edge")
+    return
+  let (arrangeOp, ev) = operationEvent(operation)
+  if arrangeOp:
+    arrangeEvent(ev)
+    return
   let control = controlForOperation(operation)
   if control.len > 0:
     if lowLevelStep(operation): return
@@ -918,6 +1004,10 @@ proc onWindowKey(ev: ZguiEvent): uint32 =
     stderr.writeLine("codetracer-zgui:   -> " & $res.kind & " '" &
                      res.operation & "'")
   if res.kind == erPending: return 3
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if gArrange.isOpen and not isArrangeLayer(res.layer):
+    arrangeEvent(aeUnboundKey)
   if hookResolved(res, nowMs): return 3
   if not frame.isNil and gFocusPane == $paneEditor and
      (res.kind == erCharacter or (res.kind == erOperation and '.' notin res.operation)):
@@ -986,8 +1076,8 @@ proc buildWindow(root: ZguiNode) =
     controls.add TopBarControl(id: id, label: label,
       enabled: not vm.isNil and vm.transportAvailable(id))
   gTopBar = renderTopBar(r, gMenu, windowTitle(), controls, onAction)
-  gLeaves = renderLeaves(r, gShell.leavesFor(gWindow),
-                         gShell.projectionFor(gWindow), gTopBar.el)
+  gLeaves = renderLeaves(r, gShell.leavesFor(gWindow, shown = true),
+                         gShell.projectionFor(gWindow, shown = true), gTopBar.el)
   gLeaves.onViewKey = proc(paneId: string; binding: ZguiBinding) =
     gOps.add Operation(name: "view-key:" & paneId,
                        framesBefore: int(zg_frame_count()),
