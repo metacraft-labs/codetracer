@@ -308,3 +308,48 @@ suite "Layer 4 — Ultra-Fast TUI Editor & Live Preview":
     check st.previewSource == psEventLog
     discard st.applyKey(TuiKey(kind: tkCtrlT))
     check st.themeKind == rtkLight
+
+  test "unified SyntaxHighlightVM bridge preserves multi-line comments, docstrings, and quoted fences":
+    # `initMarkdownTui` lazily installs the unified syntax highlighter bridge
+    check not getRichCodeBlockHighlighter().isNil
+    let md =
+      "# Multi-line Code Blocks\n\n" &
+      "```nim\n" &
+      "#[\n" &
+      "  multi-line Nim comment\n" &
+      "]#\n" &
+      "proc ok(): int = 42\n" &
+      "```\n\n" &
+      "```python\n" &
+      "def f():\n" &
+      "    \"\"\"line one\n" &
+      "    line two docstring\"\"\"\n" &
+      "    return 1\n" &
+      "```\n\n" &
+      "> ```rust\n" &
+      "> /* multi-line\n" &
+      ">    rust comment */\n" &
+      "> fn main() {}\n" &
+      "> ```\n"
+    let html = docToBlessedHtml(dfMarkdown, md)
+    check "<code class=\"language-nim\">" in html
+    check "<code class=\"language-python\">" in html
+    check "<code class=\"language-rust\">" in html
+    check "<span class=\"ct-tok-cmt\">  multi-line Nim comment</span>" in html
+    check "<span class=\"ct-tok-str\">    line two docstring" in html
+    check "<blockquote><pre class=\"ct-code-block\"" in html
+    check "<span class=\"ct-tok-cmt\">   rust comment */</span>" in html
+
+    let hl = highlightDocLines(dfMarkdown, md)
+    var sawNimCmt, sawPyDoc, sawRustCmt = false
+    for ln in hl:
+      for sp in ln.spans:
+        if sp.kind == rskCodeCmt and "multi-line Nim comment" in sp.text:
+          sawNimCmt = true
+        if sp.kind == rskCodeStr and "line two docstring" in sp.text:
+          sawPyDoc = true
+        if sp.kind == rskCodeCmt and "rust comment */" in sp.text:
+          sawRustCmt = true
+    check sawNimCmt
+    check sawPyDoc
+    check sawRustCmt

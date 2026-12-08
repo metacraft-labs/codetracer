@@ -16,6 +16,8 @@ import ../injection_scanner
 import ../syntax_backend
 import ../syntax_highlight_vm
 import ../ts_incremental
+import ../rich_html_bridge
+import ../../../../common/rich_html/[code_highlight, markdown_doc, doc_formats]
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -982,6 +984,310 @@ def tail_py(x):
            fDef.span.layer == hlInjection and fDef.span.languageId == "python"
         sawPyTail = true
     ck sawMdMid and sawAikenTail and sawPyTail
+
+# ===========================================================================
+suite "3c. Markdown nested code-block edge cases & Rich-HTML <-> Unified Syntax parity":
+# ===========================================================================
+
+  test "Blockquote-prefixed fenced Nim block: exact host ByteSubRanges excluding '> ', real Tree-sitter tokens":
+    let mdDoc = """# Quoted Code Example
+
+> Note: quoted Nim routine with multi-line comment
+> ```nim
+> #[ multi-line
+>    block comment inside quote ]#
+> proc quotedAdd(a: int; b: int): int =
+>   let total = a + b + 7
+>   result = total
+> ```
+> Trailing quoted prose
+"""
+    let backend = newTreeSitterBackend()
+    let vm = newSyntaxHighlightVM("quoted.md", mdDoc, tier1 = backend)
+
+    # Injection scanner discovers 1 Nim fence with per-line subRanges excluding `> `
+    ck vm.injections.len == 1
+    let reg = vm.injections[0]
+    ck reg.languageId == "nim" and reg.depth == 1 and reg.closed
+    ck reg.subRanges.len == 5
+    for sub in reg.subRanges:
+      let slice = vm.rope.sliceBytes(sub.startByte, sub.endByte)
+      ck not slice.startsWith(">")
+
+    let lines = vm.viewportLines(1, vm.lineCount)
+    let vp = vm.viewportHighlights(1, vm.lineCount)
+
+    var sawCmt1, sawCmt2, sawProc, sawLet = false
+    for i, ln in lines:
+      if "#[ multi-line" in ln:
+        # `> ` prefix MUST NOT receive Nim injection highlighting!
+        for sp in vp[i]:
+          if sp.startByte < 2:
+            ck sp.languageId != "nim"
+        let fCmt = findSpanWithText(ln, vp[i], "#[ multi-line")
+        ck fCmt.found and fCmt.span.class == tcComment and
+           fCmt.span.layer == hlInjection and fCmt.span.languageId == "nim"
+        sawCmt1 = true
+      elif "block comment inside quote ]#" in ln:
+        # Multi-line Tree-sitter comment clipped to subRanges -> `> ` untouched!
+        for sp in vp[i]:
+          if sp.startByte < 2:
+            ck sp.languageId != "nim"
+        let fCmt = findSpanWithText(ln, vp[i], "block comment inside quote ]#")
+        ck fCmt.found and fCmt.span.class == tcComment and
+           fCmt.span.layer == hlInjection and fCmt.span.languageId == "nim"
+        sawCmt2 = true
+      elif "proc quotedAdd" in ln:
+        for sp in vp[i]:
+          if sp.startByte < 2:
+            ck sp.languageId != "nim"
+        let fProc = findSpanWithText(ln, vp[i], "proc")
+        let fInt = findSpanWithText(ln, vp[i], "int")
+        let fFn = findSpanWithText(ln, vp[i], "quotedAdd")
+        ck fProc.found and fProc.span.class == tcKeyword and
+           fProc.span.layer == hlInjection and fProc.span.languageId == "nim"
+        ck fInt.found and fInt.span.class == tcKeywordType and
+           fInt.span.layer == hlInjection
+        ck fFn.found and fFn.span.hasSemantic and
+           fFn.span.semanticType == sttFunction and fFn.span.layer == hlInjection
+        sawProc = true
+      elif "let total = a + b + 7" in ln:
+        let fLet = findSpanWithText(ln, vp[i], "let")
+        let fNum = findSpanWithText(ln, vp[i], "7")
+        ck fLet.found and fLet.span.class == tcKeyword and fLet.span.layer == hlInjection
+        ck fNum.found and fNum.span.class == tcNumber and fNum.span.layer == hlInjection
+        sawLet = true
+    ck sawCmt1 and sawCmt2 and sawProc and sawLet
+
+  test "List-indented fenced Aiken (Tree-sitter) & Python (Monarch) blocks":
+    let mdDoc = """# List-Indented Code Blocks
+
+- Step 1: Verify on-chain validator
+
+    ```aiken
+    validator always_ok {
+      spend(_d: Option<Data>, _r: Data, _o: OutputReference, _tx: Transaction) {
+        let count = 42
+        count > 0
+      }
+    }
+    ```
+
+1. Step 2: Check off-chain Python helper
+
+    ```python
+    def compute_score(items):
+        '''Multi-line
+        docstring inside list'''
+        return len(items) + 99
+    ```
+"""
+    let backend = newTreeSitterBackend()
+    let vm = newSyntaxHighlightVM("list_blocks.md", mdDoc, tier1 = backend)
+
+    ck vm.injections.len == 2
+    ck vm.injections[0].languageId == "aiken" and vm.injections[0].closed
+    ck vm.injections[1].languageId == "python" and vm.injections[1].closed
+    # Opening fence indent (4 spaces) stripped cleanly from subRanges
+    for sub in vm.injections[0].subRanges:
+      let s = vm.rope.sliceBytes(sub.startByte, sub.endByte)
+      ck not s.startsWith("    validator")
+
+    let lines = vm.viewportLines(1, vm.lineCount)
+    let vp = vm.viewportHighlights(1, vm.lineCount)
+
+    var sawAikenVal, sawAikenLet, sawPyDef, sawPyDoc1, sawPyDoc2, sawPyRet = false
+    for i, ln in lines:
+      if "validator always_ok" in ln:
+        let fVal = findSpanWithText(ln, vp[i], "validator")
+        ck fVal.found and fVal.span.class == tcKeyword and
+           fVal.span.layer == hlInjection and fVal.span.languageId == "aiken"
+        sawAikenVal = true
+      elif "let count = 42" in ln:
+        let fLet = findSpanWithText(ln, vp[i], "let")
+        let fNum = findSpanWithText(ln, vp[i], "42")
+        ck fLet.found and fLet.span.class == tcKeyword and
+           fLet.span.layer == hlInjection and fLet.span.languageId == "aiken"
+        ck fNum.found and fNum.span.class == tcNumber and
+           fNum.span.layer == hlInjection and fNum.span.languageId == "aiken"
+        sawAikenLet = true
+      elif "def compute_score" in ln:
+        let fDef = findSpanWithText(ln, vp[i], "def")
+        ck fDef.found and fDef.span.class == tcKeyword and
+           fDef.span.layer == hlInjection and fDef.span.languageId == "python"
+        sawPyDef = true
+      elif "Multi-line" in ln:
+        let fDoc = findSpanWithText(ln, vp[i], "Multi-line")
+        ck fDoc.found and fDoc.span.class == tcString and
+           fDoc.span.layer == hlInjection and fDoc.span.languageId == "python"
+        sawPyDoc1 = true
+      elif "docstring inside list" in ln:
+        let fDoc = findSpanWithText(ln, vp[i], "docstring inside list")
+        ck fDoc.found and fDoc.span.class == tcString and
+           fDoc.span.layer == hlInjection and fDoc.span.languageId == "python"
+        sawPyDoc2 = true
+      elif "return len(items) + 99" in ln:
+        let fRet = findSpanWithText(ln, vp[i], "return")
+        let f99 = findSpanWithText(ln, vp[i], "99")
+        ck fRet.found and fRet.span.class == tcKeyword and
+           fRet.span.layer == hlInjection and fRet.span.languageId == "python"
+        ck f99.found and f99.span.class == tcNumber and
+           f99.span.layer == hlInjection and f99.span.languageId == "python"
+        sawPyRet = true
+    ck sawAikenVal and sawAikenLet and sawPyDef and sawPyDoc1 and sawPyDoc2 and sawPyRet
+
+  test "Recursively nested Markdown fences (````markdown -> ```nim & > ````markdown -> > ```nim)":
+    let mdDoc = """# Outer Markdown
+
+````markdown
+## Inner Markdown Spec
+
+```nim
+#[
+  multi-line block comment
+  inside recursively nested Nim fence
+]#
+proc nestedCalc(x: int): int =
+  let doubled = x * 2
+  result = doubled
+```
+
+```python
+def nested_py(v):
+    return v + 5
+```
+````
+
+> ````markdown
+> ```nim
+> let deepQuoted = 123
+> ```
+> ````
+"""
+    let backend = newTreeSitterBackend()
+    let vm = newSyntaxHighlightVM("recursive.md", mdDoc, tier1 = backend)
+
+    # Expect depth-1 markdown regions AND depth-2 nim/python regions inside both!
+    var mdD1Count, nimD2Count, pyD2Count = 0
+    for reg in vm.injections:
+      if reg.languageId == "markdown" and reg.depth == 1: inc mdD1Count
+      elif reg.languageId == "nim" and reg.depth == 2: inc nimD2Count
+      elif reg.languageId == "python" and reg.depth == 2: inc pyD2Count
+    ck mdD1Count == 2
+    ck nimD2Count == 2
+    ck pyD2Count == 1
+
+    let lines = vm.viewportLines(1, vm.lineCount)
+    let vp = vm.viewportHighlights(1, vm.lineCount)
+
+    var sawInnerCmt, sawInnerProc, sawInnerPy, sawDeepQuoted = false
+    for i, ln in lines:
+      if "inside recursively nested Nim fence" in ln:
+        let fCmt = findSpanWithText(ln, vp[i], "inside recursively nested Nim fence")
+        ck fCmt.found and fCmt.span.class == tcComment and
+           fCmt.span.layer == hlInjection and fCmt.span.languageId == "nim"
+        sawInnerCmt = true
+      elif "proc nestedCalc" in ln:
+        let fProc = findSpanWithText(ln, vp[i], "proc")
+        let fInt = findSpanWithText(ln, vp[i], "int")
+        ck fProc.found and fProc.span.class == tcKeyword and
+           fProc.span.layer == hlInjection and fProc.span.languageId == "nim"
+        ck fInt.found and fInt.span.class == tcKeywordType and
+           fInt.span.layer == hlInjection and fInt.span.languageId == "nim"
+        sawInnerProc = true
+      elif "def nested_py" in ln:
+        let fDef = findSpanWithText(ln, vp[i], "def")
+        ck fDef.found and fDef.span.class == tcKeyword and
+           fDef.span.layer == hlInjection and fDef.span.languageId == "python"
+        sawInnerPy = true
+      elif "let deepQuoted = 123" in ln:
+        for sp in vp[i]:
+          if sp.startByte < 2:
+            ck sp.languageId != "nim"
+        let fLet = findSpanWithText(ln, vp[i], "let")
+        let f123 = findSpanWithText(ln, vp[i], "123")
+        ck fLet.found and fLet.span.class == tcKeyword and
+           fLet.span.layer == hlInjection and fLet.span.languageId == "nim"
+        ck f123.found and f123.span.class == tcNumber and
+           f123.span.layer == hlInjection and f123.span.languageId == "nim"
+        sawDeepQuoted = true
+    ck sawInnerCmt and sawInnerProc and sawInnerPy and sawDeepQuoted
+
+  test "Rich-HTML <-> Unified SyntaxHighlightVM parity (Nim #[ ]#, Aiken validator, Python \"\"\" docstring)":
+    let backend = newTreeSitterBackend()
+    installUnifiedSyntaxHighlighter(tier1 = backend)
+    defer: uninstallUnifiedSyntaxHighlighter()
+
+    let nimCode = """#[
+  multi-line Nim block comment
+  spanning multiple lines
+]#
+proc verifySum(a: int): int =
+  result = a + 7"""
+
+    let aikenCode = """validator treasury {
+  spend(_d: Option<Data>, _r: Data, _o: OutputReference, _tx: Transaction) {
+    let limit = 100
+    limit > 0
+  }
+}"""
+
+    let pyCode =
+      "def summarize(items):\n" &
+      "    \"\"\"Multi-line Python\n" &
+      "    triple-quoted docstring\"\"\"\n" &
+      "    return len(items) + 1"
+
+    let mdDoc = "# Unified Parity Doc\n\n```nim\n" & nimCode & "\n```\n\n```aiken\n" &
+                aikenCode & "\n```\n\n```python\n" & pyCode & "\n```\n"
+
+    # 1. Blessed HTML output via docToBlessedHtml(dfMarkdown, mdDoc)
+    let html = docToBlessedHtml(dfMarkdown, mdDoc)
+    ck "<code class=\"language-nim\">" in html
+    ck "<code class=\"language-aiken\">" in html
+    ck "<code class=\"language-python\">" in html
+    # Multi-line Nim block comment line 2 & 3 MUST be ct-tok-cmt (impossible with single-line scanner!)
+    ck "<span class=\"ct-tok-cmt\">  multi-line Nim block comment</span>" in html
+    ck "<span class=\"ct-tok-cmt\">  spanning multiple lines</span>" in html
+    # Real Tree-sitter Nim function definition & keyword & type
+    ck "<span class=\"ct-tok-kw\">proc</span>" in html
+    ck "<span class=\"ct-tok-fn\">verifySum</span>" in html
+    ck "<span class=\"ct-tok-type\">int</span>" in html
+    # Real Tree-sitter Aiken validator keyword & type & number
+    ck "<span class=\"ct-tok-kw\">validator</span>" in html
+    ck "<span class=\"ct-tok-type\">Option</span>" in html
+    ck "<span class=\"ct-tok-num\">100</span>" in html
+    # Multi-line Python triple-quoted docstring line 2 MUST be ct-tok-str!
+    ck "<span class=\"ct-tok-str\">    triple-quoted docstring" in html
+    ck "<span class=\"ct-tok-kw\">def</span>" in html
+    ck "<span class=\"ct-tok-kw\">return</span>" in html
+
+    # 2. TUI editor lines via highlightDocLines(dfMarkdown, mdDoc)
+    let hlLines = highlightDocLines(dfMarkdown, mdDoc)
+    var sawNimCmtLine2, sawNimFn, sawAikenVal, sawPyDocLine2 = false
+    for ln in hlLines:
+      for sp in ln.spans:
+        if sp.kind == rskCodeCmt and "multi-line Nim block comment" in sp.text:
+          sawNimCmtLine2 = true
+        if sp.kind == rskCodeFn and sp.text == "verifySum":
+          sawNimFn = true
+        if sp.kind == rskCodeKw and sp.text == "validator":
+          sawAikenVal = true
+        if sp.kind == rskCodeStr and "triple-quoted docstring" in sp.text:
+          sawPyDocLine2 = true
+    ck sawNimCmtLine2 and sawNimFn and sawAikenVal and sawPyDocLine2
+
+    # 3. Direct parity check against SyntaxHighlightVM line-for-line on all 3 blocks!
+    for (lang, code) in [("nim", nimCode), ("aiken", aikenCode), ("python", pyCode)]:
+      let directVm = newSyntaxHighlightVM("direct." & lang, code,
+                                          tier1 = backend, languageId = lang)
+      let rawLines = code.splitLines()
+      let vmResolved = directVm.viewportHighlights(1, rawLines.len)
+      let richSpans = highlightCodeBlock(rawLines, lang)
+      ck richSpans.len == rawLines.len
+      for i in 0 ..< rawLines.len:
+        let expected = resolvedSpansToCodeSpans(rawLines[i], vmResolved[i])
+        ck richSpans[i] == expected
 
 # ===========================================================================
 suite "4. LSP semantic highlighting overlay & adversarial stale async reconciliation":

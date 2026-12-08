@@ -233,29 +233,19 @@ proc splitOrgHeading(rawLine: string): tuple[
     rest = rest[4 .. ^1].strip()
   result.title = rest
 
-proc highlightOrgLines*(text: string): seq[RichSyntaxLine] =
+proc highlightOrgLines*(text: string;
+                        highlighter: CodeBlockHighlighter = nil): seq[RichSyntaxLine] =
   let lines = text.splitLines()
   result = newSeq[RichSyntaxLine](lines.len)
-  var inSrc = false
   var inQuote = false
   var inDrawer = false
-  var srcLang = ""
 
-  for idx, rawLine in lines:
-    var sl = RichSyntaxLine(inCodeBlock: inSrc, codeLang: srcLang)
+  var idx = 0
+  while idx < lines.len:
+    let rawLine = lines[idx]
+    var sl = RichSyntaxLine()
     let stripped = rawLine.strip()
     let up = stripped.toUpperAscii()
-
-    if inSrc:
-      if up.startsWith("#+END_SRC") or up.startsWith("#+END_EXAMPLE"):
-        sl.addSpan(rskFence, rawLine)
-        inSrc = false
-        srcLang = ""
-      else:
-        for cs in highlightCodeLine(rawLine, srcLang):
-          sl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
-      result[idx] = sl
-      continue
 
     if inQuote:
       if up.startsWith("#+END_QUOTE"):
@@ -264,37 +254,64 @@ proc highlightOrgLines*(text: string): seq[RichSyntaxLine] =
       else:
         highlightInlineOrg(rawLine, sl, rskQuoteText)
       result[idx] = sl
+      inc idx
       continue
 
     if up.startsWith("#+BEGIN_SRC") or up.startsWith("#+BEGIN_EXAMPLE"):
-      inSrc = true
       let parts = stripped.splitWhitespace()
-      srcLang = if up.startsWith("#+BEGIN_SRC") and parts.len >= 2: parts[1] else: ""
+      let srcLang = if up.startsWith("#+BEGIN_SRC") and parts.len >= 2: parts[1] else: ""
       sl.inCodeBlock = true
       sl.codeLang = srcLang
       sl.addSpan(rskFence, rawLine)
       result[idx] = sl
+      let bodyStart = idx + 1
+      var j = bodyStart
+      var closeIdx = -1
+      var bodyLines: seq[string] = @[]
+      while j < lines.len:
+        let ju = lines[j].strip().toUpperAscii()
+        if ju.startsWith("#+END_SRC") or ju.startsWith("#+END_EXAMPLE"):
+          closeIdx = j
+          var csl = RichSyntaxLine(inCodeBlock: true, codeLang: srcLang)
+          csl.addSpan(rskFence, lines[j])
+          result[j] = csl
+          break
+        bodyLines.add lines[j]
+        inc j
+      if bodyLines.len > 0:
+        let blockSpans = highlightCodeBlock(bodyLines, srcLang, highlighter)
+        for k in 0 ..< bodyLines.len:
+          var bsl = RichSyntaxLine(inCodeBlock: true, codeLang: srcLang)
+          if k < blockSpans.len:
+            for cs in blockSpans[k]:
+              bsl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
+          result[bodyStart + k] = bsl
+      idx = if closeIdx >= 0: closeIdx + 1 else: j
       continue
 
     if up.startsWith("#+BEGIN_QUOTE"):
       inQuote = true
       sl.addSpan(rskDirective, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     if stripped.startsWith("#+"):
       sl.addSpan(rskDirective, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     if stripped == ":PROPERTIES:" or stripped == ":LOGBOOK:" or stripped == ":END:":
       inDrawer = stripped != ":END:"
       sl.addSpan(rskDrawer, rawLine)
       result[idx] = sl
+      inc idx
       continue
     if inDrawer:
       sl.addSpan(rskDrawer, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     # Org Heading `* TODO [#A] Title :tag:`
@@ -321,6 +338,7 @@ proc highlightOrgLines*(text: string): seq[RichSyntaxLine] =
           sl.addSpan(rskPlain, " ")
           sl.addSpan(rskTag, ":" & h.tags.join(":") & ":")
         result[idx] = sl
+        inc idx
         continue
 
     # Org Table
@@ -343,6 +361,7 @@ proc highlightOrgLines*(text: string): seq[RichSyntaxLine] =
           if isHdr: sl.addSpan(rskTableHeader, seg)
           else: highlightInlineOrg(seg, sl)
       result[idx] = sl
+      inc idx
       continue
 
     # List & Org Checkboxes `- [X]`, `- [ ]`, `- [-]`
@@ -364,12 +383,15 @@ proc highlightOrgLines*(text: string): seq[RichSyntaxLine] =
       else:
         highlightInlineOrg(rest, sl)
       result[idx] = sl
+      inc idx
       continue
 
     highlightInlineOrg(rawLine, sl)
     result[idx] = sl
+    inc idx
 
-proc orgToBlessedHtml*(text: string): string =
+proc orgToBlessedHtml*(text: string;
+                       highlighter: CodeBlockHighlighter = nil): string =
   let lines = text.splitLines()
   var html = newStringOfCap(text.len * 2)
   html.add "<article class=\"ct-doc ct-doc-org\">"
@@ -430,19 +452,16 @@ proc orgToBlessedHtml*(text: string): string =
     if up.startsWith("#+BEGIN_SRC") or up.startsWith("#+BEGIN_EXAMPLE"):
       let parts = t.splitWhitespace()
       let lang = if up.startsWith("#+BEGIN_SRC") and parts.len >= 2: parts[1] else: ""
-      html.add "<pre class=\"ct-code-block\" data-lang=\"" & escapeHtml(lang) & "\"><code>"
       inc i
-      var first = true
+      var blockLines: seq[string] = @[]
       while i < n:
         let lu = lines[i].strip().toUpperAscii()
         if lu.startsWith("#+END_SRC") or lu.startsWith("#+END_EXAMPLE"):
           inc i
           break
-        if not first: html.add "\n"
-        first = false
-        html.add codeLineToBlessedHtml(lines[i], lang)
+        blockLines.add lines[i]
         inc i
-      html.add "</code></pre>"
+      emitCodeBlockHtml(html, blockLines, lang, highlighter)
       continue
 
     # #+BEGIN_QUOTE
@@ -629,28 +648,18 @@ proc inlineAdocToHtml(s: string): string =
     result.add escapeHtml($ch)
     inc i
 
-proc highlightAsciiDocLines*(text: string): seq[RichSyntaxLine] =
+proc highlightAsciiDocLines*(text: string;
+                             highlighter: CodeBlockHighlighter = nil): seq[RichSyntaxLine] =
   let lines = text.splitLines()
   result = newSeq[RichSyntaxLine](lines.len)
-  var inCode = false
   var pendingLang = ""
-  var codeLang = ""
   var inTable = false
 
-  for idx, rawLine in lines:
-    var sl = RichSyntaxLine(inCodeBlock: inCode, codeLang: codeLang)
+  var idx = 0
+  while idx < lines.len:
+    let rawLine = lines[idx]
+    var sl = RichSyntaxLine()
     let t = rawLine.strip()
-
-    if inCode:
-      if t == "----":
-        sl.addSpan(rskFence, rawLine)
-        inCode = false
-        codeLang = ""
-      else:
-        for cs in highlightCodeLine(rawLine, codeLang):
-          sl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
-      result[idx] = sl
-      continue
 
     if t.startsWith("[source"):
       let comma = t.find(',')
@@ -658,22 +667,45 @@ proc highlightAsciiDocLines*(text: string): seq[RichSyntaxLine] =
         pendingLang = t[comma + 1 .. ^2].strip()
       sl.addSpan(rskDirective, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     if t == "----":
-      inCode = true
-      codeLang = pendingLang
+      let codeLang = pendingLang
       pendingLang = ""
       sl.inCodeBlock = true
       sl.codeLang = codeLang
       sl.addSpan(rskFence, rawLine)
       result[idx] = sl
+      let bodyStart = idx + 1
+      var j = bodyStart
+      var closeIdx = -1
+      var bodyLines: seq[string] = @[]
+      while j < lines.len:
+        if lines[j].strip() == "----":
+          closeIdx = j
+          var csl = RichSyntaxLine(inCodeBlock: true, codeLang: codeLang)
+          csl.addSpan(rskFence, lines[j])
+          result[j] = csl
+          break
+        bodyLines.add lines[j]
+        inc j
+      if bodyLines.len > 0:
+        let blockSpans = highlightCodeBlock(bodyLines, codeLang, highlighter)
+        for k in 0 ..< bodyLines.len:
+          var bsl = RichSyntaxLine(inCodeBlock: true, codeLang: codeLang)
+          if k < blockSpans.len:
+            for cs in blockSpans[k]:
+              bsl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
+          result[bodyStart + k] = bsl
+      idx = if closeIdx >= 0: closeIdx + 1 else: j
       continue
 
     if t == "|===":
       inTable = not inTable
       sl.addSpan(rskTablePipe, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     if inTable and t.startsWith("|"):
@@ -681,6 +713,7 @@ proc highlightAsciiDocLines*(text: string): seq[RichSyntaxLine] =
         if ch == '|': sl.addSpan(rskTablePipe, "|")
         else: sl.addSpan(rskPlain, $ch)
       result[idx] = sl
+      inc idx
       continue
 
     # Headings `= Title`, `== Section`
@@ -696,12 +729,14 @@ proc highlightAsciiDocLines*(text: string): seq[RichSyntaxLine] =
           else: rskHeading4
         sl.addSpan(hk, t[lvl .. ^1])
         result[idx] = sl
+        inc idx
         continue
 
     # Document attribute `:key: val`
     if t.startsWith(":") and t.find(':', 1) > 1:
       sl.addSpan(rskDirective, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     # Admonition `NOTE: ...`
@@ -714,11 +749,13 @@ proc highlightAsciiDocLines*(text: string): seq[RichSyntaxLine] =
         break
     if matchedAdmon:
       result[idx] = sl
+      inc idx
       continue
 
     if t == "'''":
       sl.addSpan(rskRule, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     # Lists `* `, `- `
@@ -734,12 +771,15 @@ proc highlightAsciiDocLines*(text: string): seq[RichSyntaxLine] =
       else:
         highlightInlineMd(rest, sl)
       result[idx] = sl
+      inc idx
       continue
 
     highlightInlineMd(rawLine, sl)
     result[idx] = sl
+    inc idx
 
-proc asciiDocToBlessedHtml*(text: string): string =
+proc asciiDocToBlessedHtml*(text: string;
+                            highlighter: CodeBlockHighlighter = nil): string =
   let lines = text.splitLines()
   var html = newStringOfCap(text.len * 2)
   html.add "<article class=\"ct-doc ct-doc-adoc\">"
@@ -782,16 +822,13 @@ proc asciiDocToBlessedHtml*(text: string): string =
     if t == "----":
       let lang = pendingLang
       pendingLang = ""
-      html.add "<pre class=\"ct-code-block\" data-lang=\"" & escapeHtml(lang) & "\"><code>"
       inc i
-      var first = true
+      var blockLines: seq[string] = @[]
       while i < n and lines[i].strip() != "----":
-        if not first: html.add "\n"
-        first = false
-        html.add codeLineToBlessedHtml(lines[i], lang)
+        blockLines.add lines[i]
         inc i
       if i < n: inc i
-      html.add "</code></pre>"
+      emitCodeBlockHtml(html, blockLines, lang, highlighter)
       continue
 
     if t == "|===":
@@ -934,38 +971,49 @@ proc inlineRstToHtml(s: string): string =
     result.add escapeHtml($ch)
     inc i
 
-proc highlightRstLines*(text: string): seq[RichSyntaxLine] =
+proc highlightRstLines*(text: string;
+                        highlighter: CodeBlockHighlighter = nil): seq[RichSyntaxLine] =
   let lines = text.splitLines()
   result = newSeq[RichSyntaxLine](lines.len)
-  var inCode = false
-  var codeIndent = 0
-  var codeLang = ""
 
-  for idx, rawLine in lines:
-    var sl = RichSyntaxLine(inCodeBlock: inCode, codeLang: codeLang)
+  var idx = 0
+  while idx < lines.len:
+    let rawLine = lines[idx]
+    var sl = RichSyntaxLine()
     let t = rawLine.strip()
     let lead = rawLine.len - rawLine.strip(trailing = false).len
-
-    if inCode:
-      if t.len == 0 or lead >= codeIndent:
-        for cs in highlightCodeLine(rawLine, codeLang):
-          sl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
-        result[idx] = sl
-        continue
-      else:
-        inCode = false
-        codeLang = ""
 
     # Directive `.. code-block:: lang` or `.. note::`
     if t.startsWith(".. ") and "::" in t:
       sl.addSpan(rskDirective, rawLine)
+      result[idx] = sl
       let low = t.toLowerAscii()
       if low.startsWith(".. code-block::") or low.startsWith(".. sourcecode::"):
         let parts = t.split("::")
-        codeLang = if parts.len >= 2: parts[1].strip() else: ""
-        inCode = true
-        codeIndent = lead + 2
-      result[idx] = sl
+        let codeLang = if parts.len >= 2: parts[1].strip() else: ""
+        let codeIndent = lead + 2
+        let bodyStart = idx + 1
+        var j = bodyStart
+        var bodyLines: seq[string] = @[]
+        while j < lines.len:
+          let bt = lines[j].strip()
+          let bLead = lines[j].len - lines[j].strip(trailing = false).len
+          if bt.len == 0 or bLead >= codeIndent:
+            bodyLines.add lines[j]
+            inc j
+          else:
+            break
+        if bodyLines.len > 0:
+          let blockSpans = highlightCodeBlock(bodyLines, codeLang, highlighter)
+          for k in 0 ..< bodyLines.len:
+            var bsl = RichSyntaxLine(inCodeBlock: true, codeLang: codeLang)
+            if k < blockSpans.len:
+              for cs in blockSpans[k]:
+                bsl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
+            result[bodyStart + k] = bsl
+        idx = j
+        continue
+      inc idx
       continue
 
     # Heading title whose next line is === / --- / ~~~
@@ -979,23 +1027,28 @@ proc highlightRstLines*(text: string): seq[RichSyntaxLine] =
           else: rskHeading4
         sl.addSpan(hk, rawLine)
         result[idx] = sl
+        inc idx
         continue
 
     if isRstUnderline(rawLine) != '\0':
       sl.addSpan(rskHeadingMarker, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     if t.len >= 2 and t[0] in {'-', '*'} and t[1] == ' ':
       sl.addSpan(rskListBullet, rawLine[0 ..< lead + 2])
       highlightInlineMd(t[2 .. ^1], sl)
       result[idx] = sl
+      inc idx
       continue
 
     highlightInlineMd(rawLine, sl)
     result[idx] = sl
+    inc idx
 
-proc rstToBlessedHtml*(text: string): string =
+proc rstToBlessedHtml*(text: string;
+                       highlighter: CodeBlockHighlighter = nil): string =
   let lines = text.splitLines()
   var html = newStringOfCap(text.len * 2)
   html.add "<article class=\"ct-doc ct-doc-rst\">"
@@ -1056,12 +1109,10 @@ proc rstToBlessedHtml*(text: string): string =
         inc i
       if minIndent == 999: minIndent = 0
       if dirName in ["code-block", "sourcecode", "code"]:
-        html.add "<pre class=\"ct-code-block\" data-lang=\"" & escapeHtml(dirArg) & "\"><code>"
-        for idx, bl in blockLines:
-          if idx > 0: html.add "\n"
-          let strippedBl = if bl.len >= minIndent: bl[minIndent .. ^1] else: bl
-          html.add codeLineToBlessedHtml(strippedBl, dirArg)
-        html.add "</code></pre>"
+        var strippedLines = newSeqOfCap[string](blockLines.len)
+        for bl in blockLines:
+          strippedLines.add(if bl.len >= minIndent: bl[minIndent .. ^1] else: bl)
+        emitCodeBlockHtml(html, strippedLines, dirArg, highlighter)
       elif dirName in ["note", "tip", "warning", "important", "caution", "attention"]:
         let tone =
           case dirName
@@ -1182,18 +1233,20 @@ proc highlightHtmlLines*(text: string): seq[RichSyntaxLine] =
 # 5. UNIFIED LAYER 1 DISPATCHER
 # ===========================================================================
 
-proc highlightDocLines*(fmt: RichDocFormat; text: string): seq[RichSyntaxLine] =
+proc highlightDocLines*(fmt: RichDocFormat; text: string;
+                        highlighter: CodeBlockHighlighter = nil): seq[RichSyntaxLine] =
   case fmt
-  of dfMarkdown: highlightMarkdownLines(text)
-  of dfOrg: highlightOrgLines(text)
-  of dfAsciiDoc: highlightAsciiDocLines(text)
-  of dfRst: highlightRstLines(text)
+  of dfMarkdown: highlightMarkdownLines(text, highlighter)
+  of dfOrg: highlightOrgLines(text, highlighter)
+  of dfAsciiDoc: highlightAsciiDocLines(text, highlighter)
+  of dfRst: highlightRstLines(text, highlighter)
   of dfHtml: highlightHtmlLines(text)
 
-proc docToBlessedHtml*(fmt: RichDocFormat; text: string): string =
+proc docToBlessedHtml*(fmt: RichDocFormat; text: string;
+                       highlighter: CodeBlockHighlighter = nil): string =
   case fmt
-  of dfMarkdown: markdownToBlessedHtml(text)
-  of dfOrg: orgToBlessedHtml(text)
-  of dfAsciiDoc: asciiDocToBlessedHtml(text)
-  of dfRst: rstToBlessedHtml(text)
+  of dfMarkdown: markdownToBlessedHtml(text, highlighter)
+  of dfOrg: orgToBlessedHtml(text, highlighter)
+  of dfAsciiDoc: asciiDocToBlessedHtml(text, highlighter)
+  of dfRst: rstToBlessedHtml(text, highlighter)
   of dfHtml: sanitizeRichHtml(text)

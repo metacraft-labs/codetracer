@@ -954,6 +954,30 @@ proc applyEditsTsDoc*(tsDoc: IncrementalTsDoc; langId: string; doc: Rope;
     incremental: wasIncremental,
     injectionParseCount: injCount)
 
+proc clipSpansToSubRanges(spans: seq[ResolvedSpan];
+                          subRanges: seq[ByteSubRange]): seq[ResolvedSpan] =
+  ## Clip Tree-sitter child spans to the disjoint `subRanges` of a line-prefixed
+  ## injection (e.g. `> ` blockquote fences or `## ` Nim doc-comments) so
+  ## multi-line tokens such as `#[ ... ]#` comments or triple-quoted strings
+  ## NEVER bleed across the host-language line prefixes!
+  if spans.len == 0 or subRanges.len <= 1:
+    return spans
+  result = newSeqOfCap[ResolvedSpan](spans.len)
+  var ri = 0
+  for sp in spans:
+    while ri < subRanges.len and subRanges[ri].endByte <= sp.startByte:
+      inc ri
+    var j = ri
+    while j < subRanges.len and subRanges[j].startByte < sp.endByte:
+      let s = max(sp.startByte, subRanges[j].startByte)
+      let e = min(sp.endByte, subRanges[j].endByte)
+      if e > s:
+        var clipped = sp
+        clipped.startByte = s
+        clipped.endByte = e
+        result.add clipped
+      inc j
+
 proc queryViewportTsDoc*(tsDoc: IncrementalTsDoc; doc: Rope;
                          startByte, endByte: int): seq[ResolvedSpan] =
   ## Extract root + nested tree-sitter highlights STRICTLY over `[startByte, endByte)`.
@@ -978,9 +1002,11 @@ proc queryViewportTsDoc*(tsDoc: IncrementalTsDoc; doc: Rope;
       let lo = max(startByte, child.region.startByte)
       let hi = min(endByte, child.region.endByte)
       if hi > lo and child.tree != nil:
-        let childSpans = querySpansInRange(child.tree, doc,
+        var childSpans = querySpansInRange(child.tree, doc,
                                            child.region.languageId,
                                            hlInjection, lo, hi)
+        if child.region.subRanges.len > 1:
+          childSpans = clipSpansToSubRanges(childSpans, child.region.subRanges)
         if childSpans.len > 0:
           result = mergeHighlightLayers(result, childSpans)
 

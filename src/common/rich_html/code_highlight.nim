@@ -26,6 +26,25 @@ type
     kind*: CodeTokenKind
     text*: string
 
+  CodeBlockHighlighter* = proc(lang, code: string): seq[seq[CodeSpan]]
+    ## Pluggable whole-block syntax highlighter hook (e.g. wired to
+    ## `SyntaxHighlightVM` via `syntax/rich_html_bridge.nim`) returning one
+    ## `seq[CodeSpan]` per line of `code` while preserving multi-line comments,
+    ## multi-line strings, and Tree-sitter / Monarch language accuracy.
+
+var gRichCodeBlockHighlighter: CodeBlockHighlighter = nil
+
+proc setRichCodeBlockHighlighter*(cb: CodeBlockHighlighter) =
+  ## Install (or clear with `nil`) the global whole-block code highlighter used
+  ## by `highlightCodeBlock`, `docToBlessedHtml`, and `highlightDocLines`.
+  {.cast(gcsafe).}:
+    gRichCodeBlockHighlighter = cb
+
+proc getRichCodeBlockHighlighter*(): CodeBlockHighlighter =
+  ## Return the currently installed global whole-block code highlighter (or `nil`).
+  {.cast(gcsafe).}:
+    result = gRichCodeBlockHighlighter
+
 const
   NimKeywords = [
     "proc", "func", "method", "iterator", "template", "macro", "converter",
@@ -106,6 +125,7 @@ func normalizeLang*(lang: string): string =
   of "sql": "sql"
   of "html", "xml", "svg": "html"
   of "css": "css"
+  of "ak", "aiken": "aiken"
   else: l
 
 func isKeyword(lang, word: string): bool =
@@ -136,17 +156,110 @@ proc pushSpan(spans: var seq[CodeSpan]; kind: CodeTokenKind; text: string) =
   else:
     spans.add CodeSpan(kind: kind, text: text)
 
-proc highlightCodeLine*(line, rawLang: string): seq[CodeSpan] =
-  ## Tokenize a single line of source code into styled spans.
-  let lang = normalizeLang(rawLang)
+type
+  FallbackBlockState = object
+    nimCommentDepth: int    ## nesting depth of `#[ ... ]#` / `##[ ... ]##`
+    cBlockComment: bool     ## inside `/* ... */`
+    tripleQuoteChar: char   ## `'"'` or `'\''` when inside `"""..."""` / `'''...'''`
+
+proc highlightFallbackLineWithState(line, lang: string;
+                                    st: var FallbackBlockState): seq[CodeSpan] =
   let hashComment = lang in ["nim", "python", "bash", "toml", "yaml", ""]
-  let slashComment = lang in ["rust", "js", "go", "c", "css"]
+  let slashComment = lang in ["rust", "js", "go", "c", "css", "aiken"]
   let dashComment = lang == "sql"
+  let supportsNimBlock = lang == "nim"
+  let supportsCBlock = lang in ["rust", "js", "go", "c", "css"]
+  let supportsTriple = lang in ["python", "nim"]
 
   var i = 0
   let n = line.len
   while i < n:
+    # Continue open Nim nested block comment `#[ ... ]#`
+    if st.nimCommentDepth > 0:
+      var j = i
+      while j < n and st.nimCommentDepth > 0:
+        if j + 1 < n and line[j] == '#' and line[j + 1] == '[':
+          inc st.nimCommentDepth
+          j += 2
+        elif j + 2 < n and line[j] == '#' and line[j + 1] == '#' and line[j + 2] == '[':
+          inc st.nimCommentDepth
+          j += 3
+        elif j + 2 < n and line[j] == ']' and line[j + 1] == '#' and line[j + 2] == '#':
+          dec st.nimCommentDepth
+          j += 3
+        elif j + 1 < n and line[j] == ']' and line[j + 1] == '#':
+          dec st.nimCommentDepth
+          j += 2
+        else:
+          inc j
+      result.pushSpan(ctkComment, line[i ..< j])
+      i = j
+      continue
+
+    # Continue open C-style block comment `/* ... */`
+    if st.cBlockComment:
+      let closePos = line.find("*/", i)
+      if closePos < 0:
+        result.pushSpan(ctkComment, line[i .. ^1])
+        break
+      result.pushSpan(ctkComment, line[i ..< closePos + 2])
+      st.cBlockComment = false
+      i = closePos + 2
+      continue
+
+    # Continue open triple-quoted string `"""..."""` or `'''...'''`
+    if st.tripleQuoteChar != '\0':
+      let q = st.tripleQuoteChar
+      let delim = repeat(q, 3)
+      var j = i
+      var closed = false
+      while j < n:
+        if lang == "python" and line[j] == '\\' and j + 1 < n:
+          j += 2
+          continue
+        if j + 2 < n and line[j] == q and line[j + 1] == q and line[j + 2] == q:
+          j += 3
+          closed = true
+          break
+        inc j
+      discard delim
+      result.pushSpan(ctkString, line[i ..< j])
+      if closed:
+        st.tripleQuoteChar = '\0'
+      i = j
+      continue
+
     let ch = line[i]
+
+    # Start of Nim block comment `#[` or `##[`
+    if supportsNimBlock and ch == '#':
+      if i + 2 < n and line[i + 1] == '#' and line[i + 2] == '[':
+        st.nimCommentDepth = 1
+        result.pushSpan(ctkComment, "##[")
+        i += 3
+        continue
+      elif i + 1 < n and line[i + 1] == '[':
+        st.nimCommentDepth = 1
+        result.pushSpan(ctkComment, "#[")
+        i += 2
+        continue
+
+    # Start of C-style block comment `/*`
+    if supportsCBlock and ch == '/' and i + 1 < n and line[i + 1] == '*':
+      st.cBlockComment = true
+      result.pushSpan(ctkComment, "/*")
+      i += 2
+      continue
+
+    # Start of triple-quoted string `"""` or `'''`
+    if supportsTriple and ch in {'"', '\''} and i + 2 < n and
+       line[i + 1] == ch and line[i + 2] == ch and
+       (ch == '"' or lang == "python"):
+      st.tripleQuoteChar = ch
+      result.pushSpan(ctkString, line[i .. i + 2])
+      i += 3
+      continue
+
     # Line comments
     if (hashComment and ch == '#') or
        (slashComment and ch == '/' and i + 1 < n and line[i + 1] == '/') or
@@ -173,7 +286,7 @@ proc highlightCodeLine*(line, rawLang: string): seq[CodeSpan] =
         i = close + 1
         continue
 
-    # Strings
+    # Single-line strings
     if ch in {'"', '\''} or (lang == "js" and ch == '`'):
       let q = ch
       var j = i + 1
@@ -240,6 +353,36 @@ proc highlightCodeLine*(line, rawLang: string): seq[CodeSpan] =
     result.pushSpan(ctkPlain, line[i ..< j])
     i = j
 
+proc highlightCodeLine*(line, rawLang: string): seq[CodeSpan] =
+  ## Tokenize a single line of source code into styled spans.
+  var st = FallbackBlockState()
+  highlightFallbackLineWithState(line, normalizeLang(rawLang), st)
+
+proc highlightCodeBlock*(lines: openArray[string]; rawLang: string;
+                         highlighter: CodeBlockHighlighter = nil): seq[seq[CodeSpan]] =
+  ## Highlight a full multi-line code block into per-line `seq[CodeSpan]`.
+  ## Delegates to `highlighter` (when non-nil) or the globally installed
+  ## `setRichCodeBlockHighlighter` hook (such as `SyntaxHighlightVM` via
+  ## `rich_html_bridge.nim`), falling back to the built-in stateful multi-line
+  ## scanner when no hook handles the language.
+  if lines.len == 0:
+    return @[]
+  let cb = if not highlighter.isNil: highlighter else: getRichCodeBlockHighlighter()
+  if not cb.isNil:
+    let code = lines.join("\n")
+    let hooked = cb(rawLang, code)
+    if hooked.len == lines.len:
+      return hooked
+  let lang = normalizeLang(rawLang)
+  var st = FallbackBlockState()
+  result = newSeq[seq[CodeSpan]](lines.len)
+  for idx, ln in lines:
+    result[idx] = highlightFallbackLineWithState(ln, lang, st)
+
+proc highlightCodeBlock*(code, rawLang: string;
+                         highlighter: CodeBlockHighlighter = nil): seq[seq[CodeSpan]] =
+  highlightCodeBlock(code.splitLines(), rawLang, highlighter)
+
 func tokenCssClass*(k: CodeTokenKind): string =
   case k
   of ctkPlain: ""
@@ -253,9 +396,8 @@ func tokenCssClass*(k: CodeTokenKind): string =
   of ctkMeta: "ct-tok-meta"
   of ctkPunct: "ct-tok-punct"
 
-proc codeLineToBlessedHtml*(line, lang: string): string =
-  let spans = highlightCodeLine(line, lang)
-  result = newStringOfCap(line.len * 2)
+proc codeSpansToBlessedHtml*(spans: openArray[CodeSpan]): string =
+  result = newStringOfCap(spans.len * 16)
   for sp in spans:
     let cls = tokenCssClass(sp.kind)
     if cls.len == 0:
@@ -266,3 +408,16 @@ proc codeLineToBlessedHtml*(line, lang: string): string =
       result.add "\">"
       result.add escapeHtml(sp.text)
       result.add "</span>"
+
+proc codeLineToBlessedHtml*(line, lang: string): string =
+  codeSpansToBlessedHtml(highlightCodeLine(line, lang))
+
+proc codeBlockToBlessedHtml*(lines: openArray[string]; lang: string;
+                             highlighter: CodeBlockHighlighter = nil): string =
+  ## Highlight a whole multi-line code block and emit Blessed HTML `<span>`s.
+  let lineSpans = highlightCodeBlock(lines, lang, highlighter)
+  result = newStringOfCap(lines.len * 48)
+  for i, spans in lineSpans:
+    if i > 0:
+      result.add "\n"
+    result.add codeSpansToBlessedHtml(spans)

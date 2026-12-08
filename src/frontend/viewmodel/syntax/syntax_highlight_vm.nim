@@ -831,12 +831,25 @@ proc viewportHighlights*(vm: SyntaxHighlightVM; firstLine, rowCount: int):
     combined = vm.tier1.queryViewport(vm.tsHandle, vm.rope,
                                       vpStartByte, vpEndByte)
   elif not vm.deferTreeSitter:
-    let lexSpans = lexLinesToSpans(vm.languageId, hlLexical,
-                                   lineTexts, lineStarts)
-    if lexSpans.len > 0:
-      combined = lexSpans
+    if vm.languageId == "css":
+      let fullReg = InjectionRegion(
+        languageId: "css",
+        startByte: 0,
+        endByte: vm.rope.len,
+        depth: 0,
+        kind: ikHtmlStyle,
+        closed: true,
+        subRanges: @[ByteSubRange(startByte: 0, endByte: vm.rope.len)])
+      combined = lexCssRegionInViewport(vm.rope, fullReg, vpStartByte, vpEndByte)
+      for idx in 0 ..< combined.len:
+        combined[idx].layer = hlLexical
     else:
-      combined = lexHostMarkupStructural(vm.languageId, lineTexts, lineStarts)
+      let lexSpans = lexLinesToSpans(vm.languageId, hlLexical,
+                                     lineTexts, lineStarts)
+      if lexSpans.len > 0:
+        combined = lexSpans
+      else:
+        combined = lexHostMarkupStructural(vm.languageId, lineTexts, lineStarts)
 
   # If root is a markup language (Markdown/Org/AsciiDoc/reST/HTML) AND we also
   # had a Tree-sitter handle for its child blocks, make sure host prose outside
@@ -884,27 +897,32 @@ proc viewportHighlights*(vm: SyntaxHighlightVM; firstLine, rowCount: int):
     for idx in ordered:
       let reg = activeInjections[idx]
       var injSpans = lexRegionInViewport(vm.rope, reg, vpStartByte, vpEndByte)
-      # Carve out any deeper nested injection regions so a shallower non-TS
-      # layer (e.g., depth-1 Markdown inside a Nim `##` doc-comment) never
-      # clobbers a deeper Tree-sitter or lexical injection (e.g., depth-2 Nim).
+      # Carve out any deeper nested injection regions (using their exact
+      # `subRanges` so line-prefixed blocks preserve outer `> ` / `## ` tokens)
+      # so a shallower non-TS layer (e.g., depth-1 Markdown inside a Nim `##`
+      # doc-comment or ````markdown fence) never clobbers a deeper Tree-sitter
+      # or lexical injection (e.g., depth-2 Nim or Python).
       if injSpans.len > 0:
         for other in activeInjections:
           if other.depth > reg.depth and
              other.endByte > reg.startByte and other.startByte < reg.endByte:
-            var carved: seq[ResolvedSpan] = @[]
-            for sp in injSpans:
-              if other.endByte <= sp.startByte or other.startByte >= sp.endByte:
-                carved.add sp
-              else:
-                if other.startByte > sp.startByte:
-                  var l = sp
-                  l.endByte = other.startByte
-                  carved.add l
-                if other.endByte < sp.endByte:
-                  var r = sp
-                  r.startByte = other.endByte
-                  carved.add r
-            injSpans = carved
+            for osub in other.subRanges:
+              if osub.endByte <= osub.startByte:
+                continue
+              var carved: seq[ResolvedSpan] = @[]
+              for sp in injSpans:
+                if osub.endByte <= sp.startByte or osub.startByte >= sp.endByte:
+                  carved.add sp
+                else:
+                  if osub.startByte > sp.startByte:
+                    var l = sp
+                    l.endByte = osub.startByte
+                    carved.add l
+                  if osub.endByte < sp.endByte:
+                    var r = sp
+                    r.startByte = osub.endByte
+                    carved.add r
+              injSpans = carved
       if injSpans.len > 0:
         combined = mergeHighlightLayers(combined, injSpans)
 

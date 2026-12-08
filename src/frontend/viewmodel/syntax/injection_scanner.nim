@@ -141,24 +141,124 @@ func countLeadingSpaces(text: string; a, b: int): int =
     inc i
     inc result
 
+func stripBlockquotePrefix(text: string; a, b: int;
+                           maxDepth = high(int)): tuple[depth: int, pos: int] =
+  ## Strip up to `maxDepth` CommonMark blockquote markers (`0..3` leading spaces
+  ## followed by `>` and an optional single space).
+  var p = a
+  var d = 0
+  while d < maxDepth and p < b:
+    let sp = countLeadingSpaces(text, p, b)
+    if sp <= 3 and p + sp < b and text[p + sp] == '>':
+      inc d
+      p = p + sp + 1
+      if p < b and text[p] == ' ':
+        inc p
+    else:
+      break
+  (d, p)
+
+func isThematicBreakSlice(text: string; a, b: int): bool =
+  var marker = '\0'
+  var count = 0
+  for i in a ..< b:
+    let ch = text[i]
+    if ch in {' ', '\t'}:
+      continue
+    if marker == '\0':
+      if ch notin {'-', '*', '_'}:
+        return false
+      marker = ch
+    elif ch != marker:
+      return false
+    inc count
+  count >= 3
+
+func parseListItemMarker(text: string; a, b, maxMarkerIndent: int):
+    tuple[isList: bool, markerIndent: int, contentIndent: int] =
+  ## Detect a CommonMark unordered (`-`, `*`, `+`) or ordered (`1.`, `1)`) list
+  ## item marker starting at `a ..< b` with leading indent `<= maxMarkerIndent`.
+  let lead = countLeadingSpaces(text, a, b)
+  if lead > maxMarkerIndent:
+    return (false, 0, 0)
+  let p = a + lead
+  if p >= b:
+    return (false, 0, 0)
+
+  var afterMarker = -1
+  if text[p] in {'-', '*', '+'} and
+     (p + 1 == b or text[p + 1] in {' ', '\t'}):
+    if isThematicBreakSlice(text, p, b):
+      return (false, 0, 0)
+    afterMarker = p + 1
+  elif text[p] in {'0'..'9'}:
+    var d = p
+    while d < b and d - p < 9 and text[d] in {'0'..'9'}:
+      inc d
+    if d > p and d < b and text[d] in {'.', ')'} and
+       (d + 1 == b or text[d + 1] in {' ', '\t'}):
+      afterMarker = d + 1
+
+  if afterMarker < 0:
+    return (false, 0, 0)
+
+  var ws = 0
+  var q = afterMarker
+  while q < b and text[q] in {' ', '\t'}:
+    ws += (if text[q] == '\t': 4 else: 1)
+    inc q
+  let effWs =
+    if q == b or ws == 0 or ws > 4: 1
+    else: ws
+  let contentIndent = (afterMarker - a) + effWs
+  (true, lead, contentIndent)
+
 proc scanMarkdownFences(text: string; baseByteOffset, depth: int;
                         outRegions: var seq[InjectionRegion];
                         lineMap: seq[ByteSubRange] = @[]) =
-  ## Scan Markdown fenced code blocks (```lang / ~~~lang).
-  ## When `lineMap` is non-empty (recursive scan inside a Nim `##` doc-comment),
-  ## `lineMap[i]` gives the exact host-document byte range of line `i`'s
-  ## stripped content (including its trailing newline if present), so the
-  ## emitted `InjectionRegion` has exact host `subRanges`!
+  ## Scan Markdown fenced code blocks (```lang / ~~~lang), including:
+  ##   - Top-level CommonMark fences (`lead <= 3` spaces)
+  ##   - Blockquote-prefixed fenced blocks (`> ```lang`, `> > ```lang`),
+  ##     emitting per-line `ByteSubRange`s excluding the `> ` prefix
+  ##   - List-item indented fenced blocks (`- item\n\n    ```lang`, `1. ...`),
+  ##     emitting per-line `ByteSubRange`s stripping up to the opening fence's
+  ##     indentation prefix per CommonMark §4.5
+  ## When `lineMap` is non-empty (recursive scan inside a Nim `##` doc-comment
+  ## or multi-range nested Markdown fence), `lineMap[i]` gives the exact
+  ## host-document byte range of line `i`'s stripped content (including its
+  ## trailing newline if present), so the emitted `InjectionRegion` has exact
+  ## host `subRanges`!
   let lines = splitLineSlices(text)
+  var listStack: seq[int] = @[]
+  var listQuoteDepth = 0
+  var sawBlankLine = false
+
   var i = 0
   while i < lines.len:
     let ln = lines[i]
-    let lead = countLeadingSpaces(text, ln.startByte, ln.endByte)
-    if lead <= 3 and ln.startByte + lead < ln.endByte:
-      let ch = text[ln.startByte + lead]
+    let (quoteDepth, qPos) = stripBlockquotePrefix(text, ln.startByte, ln.endByte)
+    if quoteDepth != listQuoteDepth:
+      listStack.setLen(0)
+      listQuoteDepth = quoteDepth
+      sawBlankLine = false
+
+    let lead = countLeadingSpaces(text, qPos, ln.endByte)
+    let isBlank = qPos + lead >= ln.endByte
+    if isBlank:
+      sawBlankLine = true
+      inc i
+      continue
+
+    let maxFenceIndent =
+      if listStack.len > 0: listStack[^1] + 3
+      else: 3
+
+    # Check for opening fence (` ``` ` or `~~~`)
+    if lead <= maxFenceIndent and qPos + lead < ln.endByte:
+      let ch = text[qPos + lead]
       if ch == '`' or ch == '~':
         var fenceLen = 0
-        var p = ln.startByte + lead
+        var p = qPos + lead
         while p < ln.endByte and text[p] == ch:
           inc fenceLen
           inc p
@@ -167,16 +267,31 @@ proc scanMarkdownFences(text: string; baseByteOffset, depth: int;
           # Backtick fences cannot have backticks in info string (CommonMark)
           if not (ch == '`' and '`' in info):
             let lang = normalizeLanguageId(info)
+            let fenceIndent = lead
+            let maxCloseIndent = max(3, maxFenceIndent)
             let bodyLineStart = i + 1
             var closeIdx = -1
+            var bodyLineEnd = lines.len
+            var bodyDeltas: seq[int] = @[]
+
             var j = bodyLineStart
             while j < lines.len:
               let cln = lines[j]
-              let cLead = countLeadingSpaces(text, cln.startByte, cln.endByte)
-              if cLead <= 3 and cln.startByte + cLead < cln.endByte and
-                 text[cln.startByte + cLead] == ch:
+              var cContentStart = cln.startByte
+              if quoteDepth > 0:
+                let (cqd, cqPos) =
+                  stripBlockquotePrefix(text, cln.startByte, cln.endByte, quoteDepth)
+                if cqd < quoteDepth:
+                  # Blockquote container terminated before closing fence
+                  bodyLineEnd = j
+                  break
+                cContentStart = cqPos
+
+              let cLead = countLeadingSpaces(text, cContentStart, cln.endByte)
+              if cLead <= maxCloseIndent and cContentStart + cLead < cln.endByte and
+                 text[cContentStart + cLead] == ch:
                 var cLen = 0
-                var cp = cln.startByte + cLead
+                var cp = cContentStart + cLead
                 while cp < cln.endByte and text[cp] == ch:
                   inc cLen
                   inc cp
@@ -188,16 +303,35 @@ proc scanMarkdownFences(text: string; baseByteOffset, depth: int;
                   inc cp
                 if cLen >= fenceLen and onlySpace:
                   closeIdx = j
+                  bodyLineEnd = j
                   break
+
+              let stripIndent = min(cLead, fenceIndent)
+              bodyDeltas.add((cContentStart - cln.startByte) + stripIndent)
               inc j
 
-            let bodyLineEnd = if closeIdx >= 0: closeIdx else: lines.len
             if lang.len > 0 and bodyLineStart < bodyLineEnd:
-              if lineMap.len > 0:
+              let needsPerLineRanges =
+                lineMap.len > 0 or quoteDepth > 0 or fenceIndent > 0
+              if needsPerLineRanges:
                 var subs: seq[ByteSubRange] = @[]
-                for k in bodyLineStart ..< min(bodyLineEnd, lineMap.len):
-                  if lineMap[k].endByte > lineMap[k].startByte:
-                    subs.add lineMap[k]
+                for offsetIdx, delta in bodyDeltas:
+                  let k = bodyLineStart + offsetIdx
+                  if k >= bodyLineEnd:
+                    break
+                  if lineMap.len > 0:
+                    if k < lineMap.len:
+                      let hs = min(lineMap[k].startByte + delta, lineMap[k].endByte)
+                      let he = lineMap[k].endByte
+                      if he > hs:
+                        subs.add ByteSubRange(startByte: hs, endByte: he)
+                  else:
+                    let kln = lines[k]
+                    let hs = min(baseByteOffset + kln.startByte + delta,
+                                 baseByteOffset + kln.nextLineByte)
+                    let he = baseByteOffset + kln.nextLineByte
+                    if he > hs:
+                      subs.add ByteSubRange(startByte: hs, endByte: he)
                 if subs.len > 0:
                   outRegions.add InjectionRegion(
                     languageId: lang,
@@ -211,6 +345,7 @@ proc scanMarkdownFences(text: string; baseByteOffset, depth: int;
                 let bStart = baseByteOffset + lines[bodyLineStart].startByte
                 let bEnd =
                   if closeIdx >= 0: baseByteOffset + lines[closeIdx].startByte
+                  elif bodyLineEnd < lines.len: baseByteOffset + lines[bodyLineEnd].startByte
                   else: baseByteOffset + text.len
                 if bEnd > bStart:
                   outRegions.add InjectionRegion(
@@ -221,8 +356,27 @@ proc scanMarkdownFences(text: string; baseByteOffset, depth: int;
                     kind: ikMarkdownFence,
                     closed: closeIdx >= 0,
                     subRanges: @[ByteSubRange(startByte: bStart, endByte: bEnd)])
-            i = if closeIdx >= 0: closeIdx + 1 else: lines.len
+
+            sawBlankLine = false
+            i = if closeIdx >= 0: closeIdx + 1 else: bodyLineEnd
             continue
+
+    # Update active list-item indentation stack for subsequent list-indented fences
+    let maxMarkerIndent =
+      if listStack.len > 0: listStack[^1] + 3
+      else: 3
+    let lm = parseListItemMarker(text, qPos, ln.endByte, maxMarkerIndent)
+    if lm.isList:
+      while listStack.len > 0 and lm.markerIndent < listStack[^1]:
+        listStack.setLen(listStack.len - 1)
+      listStack.add lm.contentIndent
+    elif listStack.len > 0:
+      let firstCh = text[qPos + lead]
+      if sawBlankLine or firstCh == '#' or isThematicBreakSlice(text, qPos + lead, ln.endByte):
+        while listStack.len > 0 and lead < listStack[^1]:
+          listStack.setLen(listStack.len - 1)
+
+    sawBlankLine = false
     inc i
 
 proc scanOrgBlocks(text: string; baseByteOffset, depth: int;
@@ -503,6 +657,58 @@ proc scanNimDocComments(text: string; baseByteOffset, depth, maxDepth: int;
 
 proc scanInjections*(text: string; hostLanguage: string;
                      baseByteOffset = 0; depth = 0;
+                     maxDepth = 4): seq[InjectionRegion]
+
+proc scanNestedChildren(text: string; baseByteOffset, maxDepth: int;
+                        regions: var seq[InjectionRegion];
+                        startIdx, stopIdx: int) =
+  for idx in startIdx ..< stopIdx:
+    let reg = regions[idx]
+    if reg.depth >= maxDepth or reg.kind == ikNimDocComment:
+      continue # ikNimDocComment already recursively scanned with lineMap
+    if reg.subRanges.len == 1:
+      let relStart = reg.subRanges[0].startByte - baseByteOffset
+      let relEnd = reg.subRanges[0].endByte - baseByteOffset
+      if relStart >= 0 and relEnd <= text.len and relEnd > relStart:
+        let nested = scanInjections(text[relStart ..< relEnd], reg.languageId,
+                                    reg.subRanges[0].startByte, reg.depth,
+                                    maxDepth)
+        for n in nested:
+          regions.add n
+    elif reg.subRanges.len > 1 and reg.languageId == "markdown":
+      var stripped = ""
+      var nestedLineMap: seq[ByteSubRange] = @[]
+      for sub in reg.subRanges:
+        let rs = sub.startByte - baseByteOffset
+        let re = sub.endByte - baseByteOffset
+        if rs >= 0 and re <= text.len and re > rs:
+          let seg = text[rs ..< re]
+          var pos = 0
+          while pos < seg.len:
+            let nl = seg.find('\n', pos)
+            let segEnd = if nl < 0: seg.len else: nl + 1
+            let cleanEnd =
+              if nl >= 0 and nl > pos and seg[nl - 1] == '\r': nl - 1
+              elif nl < 0 and seg.len > pos and seg[^1] == '\r': seg.len - 1
+              elif nl >= 0: nl
+              else: seg.len
+            stripped.add seg[pos ..< cleanEnd]
+            if nl >= 0:
+              stripped.add '\n'
+            nestedLineMap.add ByteSubRange(
+              startByte: sub.startByte + pos,
+              endByte: sub.startByte + segEnd)
+            pos = segEnd
+      if stripped.len > 0:
+        let before = regions.len
+        scanMarkdownFences(stripped, baseByteOffset, reg.depth + 1,
+                           regions, nestedLineMap)
+        if regions.len > before and reg.depth + 1 < maxDepth:
+          scanNestedChildren(text, baseByteOffset, maxDepth,
+                             regions, before, regions.len)
+
+proc scanInjections*(text: string; hostLanguage: string;
+                     baseByteOffset = 0; depth = 0;
                      maxDepth = 4): seq[InjectionRegion] =
   ## Scan `text` for nested language injections up to `maxDepth`.
   ## Returns regions ordered by discovery (outer depth before inner depth).
@@ -526,22 +732,12 @@ proc scanInjections*(text: string; hostLanguage: string;
   else:
     discard
 
-  # Recursively scan inside discovered non-Markdown/non-Nim-doc blocks (e.g.,
-  # Markdown inside Org, or Nim inside Markdown containing a Nim doc-comment!)
-  if depth + 1 < maxDepth:
-    let initialCount = result.len
-    for idx in 0 ..< initialCount:
-      let reg = result[idx]
-      if reg.kind == ikNimDocComment:
-        continue # already recursively scanned with lineMap
-      if reg.subRanges.len == 1:
-        let relStart = reg.startByte - baseByteOffset
-        let relEnd = reg.endByte - baseByteOffset
-        if relStart >= 0 and relEnd <= text.len and relEnd > relStart:
-          let nested = scanInjections(text[relStart ..< relEnd], reg.languageId,
-                                      reg.startByte, reg.depth, maxDepth)
-          for n in nested:
-            result.add n
+  # Recursively scan inside discovered blocks up to `maxDepth` (e.g.,
+  # ````markdown wrapping ```nim / ```python, blockquote- or list-indented
+  # nested Markdown fences, Markdown inside Org, or Nim inside Markdown
+  # containing a Nim doc-comment!).
+  if depth + 1 < maxDepth and result.len > 0:
+    scanNestedChildren(text, baseByteOffset, maxDepth, result, 0, result.len)
 
 proc scanInjectionsInRange*(doc: Rope; hostLanguage: string;
                             startByte = 0; endByte = -1;

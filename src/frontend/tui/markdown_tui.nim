@@ -18,6 +18,9 @@
 
 import std/[math, monotimes, os, posix, strformat, strutils, termios, times]
 import ../../common/rich_html
+import ../viewmodel/syntax/rich_html_bridge
+when defined(ctRichHtmlTreeSitter):
+  import ../viewmodel/syntax/ts_incremental
 
 type
   PreviewSource* = enum
@@ -87,12 +90,26 @@ proc queryTermSize*(): tuple[cols, rows, pxW, pxH: int] =
 # State Init & Editing Operations
 # ---------------------------------------------------------------------------
 
+proc ensureUnifiedSyntaxHighlighter*() =
+  ## Lazily wire `rich_html`'s code-block highlighter hook to the unified
+  ## `SyntaxHighlightVM` core if no custom hook is already installed.
+  ## Performs zero grammar parsing at startup — Monarch and (when compiled with
+  ## `-d:ctRichHtmlTreeSitter`) Tree-sitter initialize lazily only when a
+  ## visible code fence actually needs highlighting.
+  if getRichCodeBlockHighlighter().isNil:
+    when defined(ctRichHtmlTreeSitter):
+      installUnifiedSyntaxHighlighter(
+        tier1Factory = proc(): SyntaxTier1Backend = newTreeSitterBackend())
+    else:
+      installUnifiedSyntaxHighlighter()
+
 proc initMarkdownTui*(filePath = ""; initialContent = "";
                       themeKind = rtkDark;
                       graphicsMode = rgmAuto;
                       previewOpen = false;
                       previewSource = psDocument;
                       startupMs = 0.0): MarkdownTuiState =
+  ensureUnifiedSyntaxHighlighter()
   var content = initialContent
   var fmt = dfMarkdown
   if filePath.len > 0:

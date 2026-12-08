@@ -174,47 +174,125 @@ func isRuleLine(s: string): bool =
     inc count
   count >= 3
 
-proc highlightMarkdownLines*(text: string): seq[RichSyntaxLine] =
-  ## Fast line-by-line GFM/CommonMark highlighter producing styled spans for TUI editing.
+func splitMdQuotePrefix(rawLine: string; maxDepth = high(int)):
+    tuple[depth: int, prefix, rest: string] =
+  var p = 0
+  let n = rawLine.len
+  var d = 0
+  while d < maxDepth and p < n:
+    var sp = 0
+    while p + sp < n and rawLine[p + sp] == ' ':
+      inc sp
+    if sp <= 3 and p + sp < n and rawLine[p + sp] == '>':
+      inc d
+      p = p + sp + 1
+      if p < n and rawLine[p] == ' ':
+        inc p
+    else:
+      break
+  (d, rawLine[0 ..< p], rawLine[p .. ^1])
+
+func parseMdFenceOpen(s: string):
+    tuple[ok: bool, leadSpaces: int, fenceChar: char, fenceLen: int, lang: string] =
+  var lead = 0
+  while lead < s.len and s[lead] == ' ':
+    inc lead
+  if lead < s.len and s[lead] in {'`', '~'}:
+    let ch = s[lead]
+    var fc = 0
+    while lead + fc < s.len and s[lead + fc] == ch:
+      inc fc
+    if fc >= 3:
+      let info = s[lead + fc .. ^1].strip()
+      if not (ch == '`' and '`' in info):
+        let parts = info.splitWhitespace()
+        let lang = if parts.len > 0: parts[0] else: ""
+        return (true, lead, ch, fc, lang)
+  (false, 0, '\0', 0, "")
+
+func isMdFenceClose(s: string; fenceChar: char; minLen: int): bool =
+  let t = s.strip()
+  t.len >= minLen and t.allCharsInSet({fenceChar})
+
+proc highlightMarkdownLines*(text: string;
+                             highlighter: CodeBlockHighlighter = nil): seq[RichSyntaxLine] =
+  ## Fast GFM/CommonMark highlighter producing styled spans for TUI editing.
+  ## Collects complete fenced code blocks (including blockquote-prefixed and
+  ## list-indented fences) and delegates whole-block highlighting to
+  ## `highlightCodeBlock` so multi-line comments/strings and unified Tree-sitter
+  ## / Monarch highlighting are preserved accurately.
   let lines = text.splitLines()
   result = newSeq[RichSyntaxLine](lines.len)
-  var inFence = false
-  var fenceChar = '`'
-  var fenceLen = 3
-  var fenceLang = ""
 
-  for idx, rawLine in lines:
-    var sl = RichSyntaxLine(inCodeBlock: inFence, codeLang: fenceLang)
+  var idx = 0
+  while idx < lines.len:
+    let rawLine = lines[idx]
+    var sl = RichSyntaxLine()
     let stripped = rawLine.strip(trailing = false)
 
-    if inFence:
-      # Check closing fence
-      if stripped.len >= fenceLen and stripped.strip().allCharsInSet({fenceChar}):
-        sl.addSpan(rskFence, rawLine)
-        inFence = false
-        fenceLang = ""
-      else:
-        for cs in highlightCodeLine(rawLine, fenceLang):
-          sl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
+    # Opening fence (top-level, list-indented, or blockquote-prefixed `> ```lang`)
+    let qp = splitMdQuotePrefix(rawLine)
+    let fence = parseMdFenceOpen(qp.rest)
+    if fence.ok:
+      let openQuoteDepth = qp.depth
+      let fenceChar = fence.fenceChar
+      let fenceLen = fence.fenceLen
+      let fenceLang = fence.lang
+      let fenceIndent = fence.leadSpaces
+      sl.inCodeBlock = true
+      sl.codeLang = fenceLang
+      if qp.prefix.len > 0:
+        sl.addSpan(rskQuoteBar, qp.prefix)
+      sl.addSpan(rskFence, qp.rest)
       result[idx] = sl
-      continue
 
-    # Opening fence
-    if stripped.len >= 3 and stripped[0] in {'`', '~'}:
-      var fc = 0
-      while fc < stripped.len and stripped[fc] == stripped[0]: inc fc
-      if fc >= 3:
-        inFence = true
-        fenceChar = stripped[0]
-        fenceLen = fc
-        fenceLang = stripped[fc .. ^1].strip().splitWhitespace().join(" ")
-        if fenceLang.len > 0:
-          fenceLang = fenceLang.splitWhitespace()[0]
-        sl.inCodeBlock = true
-        sl.codeLang = fenceLang
-        sl.addSpan(rskFence, rawLine)
-        result[idx] = sl
-        continue
+      var bodyLines: seq[string] = @[]
+      var bodyQuotePrefixes: seq[string] = @[]
+      var bodyIndentPrefixes: seq[string] = @[]
+      let bodyStart = idx + 1
+      var j = bodyStart
+      var closeIdx = -1
+      while j < lines.len:
+        let bline = lines[j]
+        var bqPrefix = ""
+        var bRest = bline
+        if openQuoteDepth > 0:
+          let bqp = splitMdQuotePrefix(bline, openQuoteDepth)
+          if bqp.depth < openQuoteDepth:
+            break
+          bqPrefix = bqp.prefix
+          bRest = bqp.rest
+        if isMdFenceClose(bRest, fenceChar, fenceLen):
+          closeIdx = j
+          var csl = RichSyntaxLine(inCodeBlock: true, codeLang: fenceLang)
+          if bqPrefix.len > 0:
+            csl.addSpan(rskQuoteBar, bqPrefix)
+          csl.addSpan(rskFence, bRest)
+          result[j] = csl
+          break
+        var ind = 0
+        while ind < bRest.len and ind < fenceIndent and bRest[ind] == ' ':
+          inc ind
+        bodyQuotePrefixes.add bqPrefix
+        bodyIndentPrefixes.add bRest[0 ..< ind]
+        bodyLines.add bRest[ind .. ^1]
+        inc j
+
+      if bodyLines.len > 0:
+        let blockSpans = highlightCodeBlock(bodyLines, fenceLang, highlighter)
+        for k in 0 ..< bodyLines.len:
+          var bsl = RichSyntaxLine(inCodeBlock: true, codeLang: fenceLang)
+          if bodyQuotePrefixes[k].len > 0:
+            bsl.addSpan(rskQuoteBar, bodyQuotePrefixes[k])
+          if bodyIndentPrefixes[k].len > 0:
+            bsl.addSpan(rskCodePlain, bodyIndentPrefixes[k])
+          if k < blockSpans.len:
+            for cs in blockSpans[k]:
+              bsl.addSpan(codeKindToRichSpan(cs.kind), cs.text)
+          result[bodyStart + k] = bsl
+
+      idx = if closeIdx >= 0: closeIdx + 1 else: j
+      continue
 
     # ATX Heading
     if stripped.startsWith("#"):
@@ -234,12 +312,14 @@ proc highlightMarkdownLines*(text: string): seq[RichSyntaxLine] =
         if lvl < stripped.len:
           sl.addSpan(hKind, stripped[lvl .. ^1])
         result[idx] = sl
+        inc idx
         continue
 
     # Horizontal rule
     if isRuleLine(rawLine):
       sl.addSpan(rskRule, rawLine)
       result[idx] = sl
+      inc idx
       continue
 
     # Blockquote & GitHub Callout (> [!NOTE], > [!TIP], > [!WARNING])
@@ -259,6 +339,7 @@ proc highlightMarkdownLines*(text: string): seq[RichSyntaxLine] =
       else:
         highlightInlineMd(rest, sl, rskQuoteText)
       result[idx] = sl
+      inc idx
       continue
 
     # GFM Table line
@@ -281,6 +362,7 @@ proc highlightMarkdownLines*(text: string): seq[RichSyntaxLine] =
         elif isHeader: sl.addSpan(rskTableHeader, seg)
         else: highlightInlineMd(seg, sl, rskPlain)
       result[idx] = sl
+      inc idx
       continue
 
     # Bullet / Task list / Ordered list
@@ -301,6 +383,7 @@ proc highlightMarkdownLines*(text: string): seq[RichSyntaxLine] =
       else:
         highlightInlineMd(rest, sl)
       result[idx] = sl
+      inc idx
       continue
 
     # Ordered list (e.g. `1. `)
@@ -311,11 +394,13 @@ proc highlightMarkdownLines*(text: string): seq[RichSyntaxLine] =
       sl.addSpan(rskListBullet, stripped[0 .. d + 1])
       highlightInlineMd(stripped[d + 2 .. ^1], sl)
       result[idx] = sl
+      inc idx
       continue
 
     # Regular paragraph line
     highlightInlineMd(rawLine, sl)
     result[idx] = sl
+    inc idx
 
 # ---------------------------------------------------------------------------
 # CommonMark / GFM -> Blessed HTML lowering
@@ -413,12 +498,22 @@ func splitPipeRow(line: string): seq[string] =
   for cell in t.split('|'):
     result.add cell.strip()
 
-proc markdownToBlessedHtml*(text: string): string =
-  ## Lower CommonMark/GFM document into clean, sanitized Blessed HTML with
-  ## syntax-highlighted code blocks, GFM tables, callouts, and task lists.
+proc emitCodeBlockHtml*(html: var string; lines: openArray[string];
+                        lang: string; highlighter: CodeBlockHighlighter = nil) =
+  let normLang = lang.strip()
+  let codeOpen =
+    if normLang.len > 0:
+      "<code class=\"language-" & escapeHtml(normLang) & "\">"
+    else:
+      "<code>"
+  html.add "<pre class=\"ct-code-block\" data-lang=\"" & escapeHtml(normLang) & "\">" & codeOpen
+  html.add codeBlockToBlessedHtml(lines, normLang, highlighter)
+  html.add "</code></pre>"
+
+proc markdownBodyToBlessedHtml(text: string;
+                               highlighter: CodeBlockHighlighter = nil): string =
   let lines = text.splitLines()
   var html = newStringOfCap(text.len * 2)
-  html.add "<article class=\"ct-doc ct-doc-md\">"
 
   var i = 0
   let n = lines.len
@@ -429,28 +524,26 @@ proc markdownToBlessedHtml*(text: string): string =
       inc i
       continue
 
-    # Fenced code block
-    if t.len >= 3 and t[0] in {'`', '~'}:
-      var fc = 0
-      while fc < t.len and t[fc] == t[0]: inc fc
-      if fc >= 3:
-        let fChar = t[0]
-        let lang = t[fc .. ^1].strip().splitWhitespace().join(" ")
-        let normLang = if lang.len > 0: lang.splitWhitespace()[0] else: ""
-        html.add "<pre class=\"ct-code-block\" data-lang=\"" & escapeHtml(normLang) & "\"><code>"
-        inc i
-        var first = true
-        while i < n:
-          let lt = lines[i].strip()
-          if lt.len >= fc and lt.allCharsInSet({fChar}):
-            inc i
-            break
-          if not first: html.add "\n"
-          first = false
-          html.add codeLineToBlessedHtml(lines[i], normLang)
+    # Fenced code block (top-level or list-indented)
+    let fence = parseMdFenceOpen(raw)
+    if fence.ok:
+      let fChar = fence.fenceChar
+      let fc = fence.fenceLen
+      let normLang = fence.lang
+      let fenceIndent = fence.leadSpaces
+      inc i
+      var blockLines: seq[string] = @[]
+      while i < n:
+        if isMdFenceClose(lines[i], fChar, fc):
           inc i
-        html.add "</code></pre>"
-        continue
+          break
+        var ind = 0
+        while ind < lines[i].len and ind < fenceIndent and lines[i][ind] == ' ':
+          inc ind
+        blockLines.add lines[i][ind .. ^1]
+        inc i
+      emitCodeBlockHtml(html, blockLines, normLang, highlighter)
+      continue
 
     # ATX Heading
     if t.startsWith("#"):
@@ -490,7 +583,7 @@ proc markdownToBlessedHtml*(text: string): string =
       html.add "</tbody></table>"
       continue
 
-    # Blockquote / GitHub Callout
+    # Blockquote / GitHub Callout (including fenced code blocks inside blockquotes!)
     if t.startsWith(">"):
       var qLines: seq[string] = @[]
       while i < n and lines[i].strip().startsWith(">"):
@@ -506,12 +599,24 @@ proc markdownToBlessedHtml*(text: string): string =
         elif first == "[!TIP]": tone = "success"; calloutTitle = "TIP"; qLines.delete(0)
         elif first == "[!IMPORTANT]": tone = "accent"; calloutTitle = "IMPORTANT"; qLines.delete(0)
         elif first in ["[!WARNING]", "[!CAUTION]"]: tone = "warning"; calloutTitle = first[2 .. ^2]; qLines.delete(0)
+      var hasNestedFence = false
+      for ql in qLines:
+        if parseMdFenceOpen(ql).ok:
+          hasNestedFence = true
+          break
       if tone.len > 0:
         html.add "<blockquote class=\"ct-callout\" data-tone=\"" & tone & "\">"
         html.add "<div class=\"ct-callout-title\">" & calloutTitle & "</div>"
-        html.add "<p>" & inlineMdToHtml(qLines.join(" ")) & "</p></blockquote>"
+        if hasNestedFence:
+          html.add markdownBodyToBlessedHtml(qLines.join("\n"), highlighter)
+        else:
+          html.add "<p>" & inlineMdToHtml(qLines.join(" ")) & "</p>"
+        html.add "</blockquote>"
       else:
-        html.add "<blockquote><p>" & inlineMdToHtml(qLines.join(" ")) & "</p></blockquote>"
+        if hasNestedFence:
+          html.add "<blockquote>" & markdownBodyToBlessedHtml(qLines.join("\n"), highlighter) & "</blockquote>"
+        else:
+          html.add "<blockquote><p>" & inlineMdToHtml(qLines.join(" ")) & "</p></blockquote>"
       continue
 
     # Unordered / Task List
@@ -580,5 +685,11 @@ proc markdownToBlessedHtml*(text: string): string =
       inc i
     html.add "<p>" & inlineMdToHtml(pLines.join(" ")) & "</p>"
 
-  html.add "</article>"
   html
+
+proc markdownToBlessedHtml*(text: string;
+                            highlighter: CodeBlockHighlighter = nil): string =
+  ## Lower CommonMark/GFM document into clean, sanitized Blessed HTML with
+  ## syntax-highlighted code blocks, GFM tables, callouts, and task lists.
+  "<article class=\"ct-doc ct-doc-md\">" &
+    markdownBodyToBlessedHtml(text, highlighter) & "</article>"
