@@ -77,6 +77,19 @@ proc createText(s: cstring): JsObject {.importjs: "document.createTextNode(#)".}
 proc appendChild(p, c: JsObject) {.importjs: "#.appendChild(#)".}
 proc removeEl(e: JsObject) {.importjs: "((e) => e && e.parentNode && e.parentNode.removeChild(e))(#)".}
 proc clearChildren(e: JsObject) {.importjs: "(#.textContent = '')".}
+proc syncChildren(parent: JsObject; want: JsObject) {.importjs: """
+  (function(p, w){
+    const keep = new Set(w);
+    for (const c of Array.from(p.childNodes)) if (!keep.has(c)) p.removeChild(c);
+    let cur = p.firstChild;
+    for (const n of w) {
+      if (n === cur) cur = cur.nextSibling;
+      else p.insertBefore(n, cur);
+    }
+  })(#, #)""".}
+  ## Make `parent`'s children exactly the nodes of the JS array `want`, in
+  ## order, moving or removing only what differs: a node that stays in place
+  ## is not re-attached, so the browser keeps its style and layout.
 proc setAttr(e: JsObject; k, v: cstring) {.importjs: "#.setAttribute(#, #)".}
 proc setStyle(e: JsObject; k, v: cstring) {.importjs: "#.style.setProperty(#, #)".}
 proc setClass(e: JsObject; v: cstring) {.importjs: "(#.className = #)".}
@@ -203,6 +216,11 @@ type
       linesLayer, widgetsLayer, cursorsLayer,
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
       measureSpan: JsObject
+    drawnLines: Table[(int, int), tuple[sig: string, node: JsObject]]
+      ## The `.view-line` drawn for `(line1, row)` and everything it was drawn
+      ## from (`render`): a row whose inputs did not change keeps its node.
+    drawnGutter: Table[int, tuple[sig: string, node: JsObject]]
+      ## The same for each line's margin row.
     chromeSettings*: EditorChromeSettings
     gitDiffLines*: Table[int, OverviewMarkerKind]
       ## Optional explicit 1-based line -> git diff marker kind map, feeding
@@ -1242,7 +1260,16 @@ proc render*(ed: SharedEditor) =
     isNilOrUndef(ed.options["renderLineHighlight"]) or
     $jsStr(ed.options["renderLineHighlight"]) != "none"
   # ---- write: the lines, the gutter and the overlay rows ----------------
-  ed.linesLayer.clearChildren()
+  # The text lines and the margin rows are KEPT where nothing they are drawn
+  # from changed (`drawnLines`, `drawnGutter`), and rebuilt otherwise. A
+  # keystroke changes one line's text, so it re-lays one line, not the
+  # viewport: rebuilding every line made the browser lay the whole viewport
+  # out again on every key (measured at 100,000 lines: the layout forced by
+  # the read phase was the largest cost of a keystroke's frame).
+  var wantLines = jsArray()
+  var wantGutter = jsArray()
+  var nextLines = initTable[(int, int), tuple[sig: string, node: JsObject]]()
+  var nextGutter = initTable[int, tuple[sig: string, node: JsObject]]()
   # Monaco's text and overlay layers have a box: a page that asks whether
   # `.view-lines` is visible (a zero-height box is not), or presses its
   # middle, finds it over the drawn text: as wide as the view or the widest
@@ -1257,7 +1284,6 @@ proc render*(ed: SharedEditor) =
   # `max(scrollWidth, contentWidth)`), so a zone's `width: 100%` content (a
   # tracepoint editor, its results table) fits the view, not the 1e6 px box.
   ed.zonesLayer.setStyle("width", layerW)
-  ed.marginOverlays.clearChildren()
   ed.glyphLayer.clearChildren()
   ed.overlays.clearChildren()
   var overlayRows = initTable[(int, int), JsObject]()
@@ -1286,29 +1312,62 @@ proc render*(ed: SharedEditor) =
     let folded = line0 in ed.doc.state.folded
     var nextSpan = 0
     for k in 0 ..< rows.len:
-      let vl = createEl("div")
-      vl.setClass("view-line")
-      vl.setAttr("data-line", cstring($line1))
-      vl.setAttr("data-row", cstring($k))
-      vl.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
-      vl.setStyle("height", cstring($ed.lineHeight & "px"))
-      vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
-      let outer = createEl("span")
       let last = k == rows.len - 1
+      let firstSpan = nextSpan
       while nextSpan < spans.len and
             (last or spans[nextSpan].fromCol < rows[k + 1].startByte):
-        outer.appendChild(ed.spanEl(spans[nextSpan]))
         inc nextSpan
-      if last and folded and foldable:
-        # Monaco's folded-line ellipsis.
-        let ell = createEl("span")
-        ell.setClass("inline-folded")
-        ell.textContent = cstring(" \u22EF ")
-        outer.appendChild(ell)
-      vl.appendChild(outer)
-      ed.linesLayer.appendChild(vl)
-    ed.marginOverlays.appendChild(ed.renderGutterLine(line1, top, deco,
-      line0 == caretLine0, foldable, folded, line0 in caretLines0))
+      # Everything the row is drawn from: a row with the same inputs is the
+      # same node (`spanEl`'s colour comes from the theme, so it is in here).
+      var sig = $(top + k * ed.lineHeight) & "|" & $ed.lineHeight
+      for i in firstSpan ..< nextSpan:
+        let sp = spans[i]
+        sig.add "|" & $sp.fromCol & ":" & $sp.kind & ":" & $sp.tokenClass & ":" &
+          sp.classes.join(",") & ":" &
+          (if sp.kind == skText and sp.tokenClass != tcPlain: ed.tokenColour(sp.tokenClass)
+           else: "") & ":" & sp.text
+      if last and folded and foldable: sig.add "|folded"
+      let kept = ed.drawnLines.getOrDefault((line1, k))
+      var vl: JsObject
+      if not kept.node.isNil and kept.sig == sig:
+        vl = kept.node
+      else:
+        vl = createEl("div")
+        vl.setClass("view-line")
+        vl.setAttr("data-line", cstring($line1))
+        vl.setAttr("data-row", cstring($k))
+        vl.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
+        vl.setStyle("height", cstring($ed.lineHeight & "px"))
+        vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
+        let outer = createEl("span")
+        for i in firstSpan ..< nextSpan:
+          outer.appendChild(ed.spanEl(spans[i]))
+        if last and folded and foldable:
+          # Monaco's folded-line ellipsis.
+          let ell = createEl("span")
+          ell.setClass("inline-folded")
+          ell.textContent = cstring(" \u22EF ")
+          outer.appendChild(ell)
+        vl.appendChild(outer)
+      nextLines[(line1, k)] = (sig, vl)
+      wantLines.jsPush(vl)
+    block gutter:
+      let active = line0 == caretLine0
+      let highlighted = line0 in caretLines0
+      # Everything `renderGutterLine` draws the row from.
+      let gsig = $top & "|" & $ed.lineHeight & "|" & $active & $highlighted &
+        $foldable & $folded & "|" & $deco.marginClasses & $deco.lineClasses &
+        $deco.lineDecoClasses & "|" & ed.gutterVcsClassFor(line1, deco) & "|" &
+        $ed.numberLabel(line1) & "|" & $ed.gutterPx & "," & $ed.glyphPx & "," &
+        $ed.decoPx & "," & $ed.foldPx & "," & $ed.fixedSeparatorLeftPx & "|" &
+        $codiconFontPresent()
+      let keptG = ed.drawnGutter.getOrDefault(line1)
+      let g =
+        if not keptG.node.isNil and keptG.sig == gsig: keptG.node
+        else: ed.renderGutterLine(line1, top, deco, active, foldable, folded,
+                                  highlighted)
+      nextGutter[line1] = (gsig, g)
+      wantGutter.jsPush(g)
     ed.glyphLayer.appendChild(ed.glyphCell(line1, top, deco))
     for k in 0 ..< rows.len:
       let ov = createEl("div")
@@ -1337,6 +1396,10 @@ proc render*(ed: SharedEditor) =
       ed.overlays.appendChild(ov)
       overlayRows[(line1, k)] = ov
     lineRowsOf[line1] = rows
+  ed.linesLayer.syncChildren(wantLines)
+  ed.marginOverlays.syncChildren(wantGutter)
+  ed.drawnLines = nextLines
+  ed.drawnGutter = nextGutter
   # ---- read: every x this frame needs, measured after one layout --------
   ed.renderPhase = cstring"read"
   # The text area's x, at the caret, read here rather than after the last

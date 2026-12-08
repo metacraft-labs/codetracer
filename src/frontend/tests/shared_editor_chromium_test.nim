@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 279
+  ExpectedChecks = 283
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1501,6 +1501,37 @@ proc caseRevealsAsMonaco() {.async.} =
     "without sticky scroll, line 50's middle at the view's middle"
   endCase("the API's reveals scroll as Monaco's do")
 
+proc caseKeystrokeKeepsOtherLines() {.async.} =
+  beginCase()
+  # A keystroke re-draws the line it changed and keeps every other line's
+  # node and margin row (`render`'s `drawnLines` / `drawnGutter`), so the
+  # browser lays out one line, not the viewport. Node IDENTITY is the
+  # observable: a row rebuilt from the same inputs is a different element.
+  var src: seq[string]
+  for i in 1 .. 30: src.add "    value_" & $i & " = compute(" & $i & ")"
+  let ed = fresh(src.join("\n"))
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 5, column: 5})
+  ed.render()
+  proc gutterRow(n: int): JsObject =
+    ed.root.querySelector(cstring(".margin-view-overlays > div[data-line=\"" & $n & "\"]"))
+  var lineNodes, rowNodes: seq[JsObject]
+  for n in 1 .. 20:
+    lineNodes.add viewLine(n)
+    rowNodes.add gutterRow(n)
+  discard ed.applyKeyName("x")
+  ed.render()
+  var keptLines, keptRows = 0
+  for n in 1 .. 20:
+    if n == 5: continue
+    if viewLine(n) == lineNodes[n - 1]: inc keptLines
+    if gutterRow(n) == rowNodes[n - 1]: inc keptRows
+  ck keptLines == 19, "lines kept: " & $keptLines & " of 19"
+  ck keptRows == 19, "margin rows kept: " & $keptRows & " of 19"
+  ck viewLine(5) != lineNodes[4], "the typed line was drawn again"
+  ck ($textOf(viewLine(5))).contains("x"), "the typed line shows the key"
+  endCase("a keystroke re-draws the line it changed and keeps the others")
+
 proc caseHugeFile() {.async.} =
   beginCase()
   # 200,000 lines (PLAT-24's corpus size): the editor opens it, draws only
@@ -2004,6 +2035,7 @@ proc main() {.async.} =
   await guarded(caseJumpLaysOutOnce, "caseJumpLaysOutOnce")
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
+  await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
