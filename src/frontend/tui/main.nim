@@ -54,7 +54,7 @@
 ## constructed without a `TerminalCapabilities`, and the paint is a method on
 ## the driver.
 
-import std/[os, strutils, tables, times]
+import std/[options, os, strutils, tables, times]
 
 from isonim_tui import caretSupportFor, caretBytes, TextCaret, CaretSupport,
   caretShapes, caretDrawn, ckBar, ckBlock
@@ -134,6 +134,8 @@ import ./host/frame_image   # PLAT-59: the Video Player's frame at tier 0
 import ./app/theme/palette
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/keybindings_file
+import ../viewmodel/host/nested_tiling_socket   # PLAT-98: a window manager's gestures
+import ct_docking_layout/layout_gestures        # `Direction`, for `pass`
 import ../viewmodel/keymap/keymap_router
 
 const ShippedDesktopConfig = staticRead("../../config/default_config.yaml")
@@ -1136,8 +1138,13 @@ proc interactive(command: TuiCommand): int =
   # `hello` or acknowledgement is read when it arrives, not on the next turn.
   # …and so does the engine's answer to a move in flight
   # (`TuiSession.moveWakeFds`): the loop draws the stop the moment it lands.
+  # Nested-Tiling-Protocol §6: a window manager's socket, when one is
+  # advertised; its frames wake the wait too.
+  let nested = startNestedTiling(rt)
+  defer:
+    if not nested.isNil: nested.close()
   driver.extraWakeFds = proc(): seq[cint] =
-    plugins.sup.wakeFds() & session.moveWakeFds()
+    plugins.sup.wakeFds() & session.moveWakeFds() & nestedWakeFds(nested)
   defer: driver.extraWakeFds = nil
   rt.plugins = plugins.service()
   var pluginMoves = new(seq[PluginMove])
@@ -1871,6 +1878,7 @@ proc interactive(command: TuiCommand): int =
       # Extensibility-Model.md §11: the plugin processes — what they pushed,
       # their liveness, their deadlines and breakers. Never blocks.
       var pluginsChanged = plugins.pump()
+      if rt.pumpNestedTiling(nested, nowMs()): pluginsChanged = true
       # CTF-M3: what the Agent Harbor source read, the item, the tabs.
       let harborChanged = rt.tickAgentHarbor(agentHarbor)
       # EVERY ACTION A PLUGIN RELAYED, run on the terminal's own route
@@ -2409,6 +2417,13 @@ proc editInteractive(command: TuiCommand): int =
 
   paint(driver, rt)
 
+  # Nested-Tiling-Protocol §6: a window manager's socket, as in replay.
+  let nested = startNestedTiling(rt)
+  defer:
+    if not nested.isNil: nested.close()
+  driver.extraWakeFds = proc(): seq[cint] = nestedWakeFds(nested)
+  defer: driver.extraWakeFds = nil
+
   var loop = true
   while loop:
     let ev = driver.nextEvent(idleWaitMs(rt))
@@ -2416,6 +2431,8 @@ proc editInteractive(command: TuiCommand): int =
     of dekEof:
       loop = false
     of dekIdle:
+      if rt.pumpNestedTiling(nested, nowMs()):
+        paint(driver, rt)
       discard rt.clipboardReadDue(driver)
       if not rt.clipboardRead.open:
         negotiation.closeReplyWindow(driver)

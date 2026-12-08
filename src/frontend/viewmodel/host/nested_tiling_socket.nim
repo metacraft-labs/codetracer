@@ -35,6 +35,17 @@ type
       ## for longer than the budget (hung, or busy) sees its gestures as late
       ## and does not act on them after the host has.
 
+proc terminalWindowsFromEnv*(): seq[NtWindow] =
+  ## The handle a terminal app's window is known to its host by (§6.1): a
+  ## multiplexer's pane (`$TMUX_PANE`) when one tiles it, else the terminal
+  ## emulator's X11 window (`$WINDOWID`). Empty when neither is known.
+  let pane = getEnv("TMUX_PANE")
+  if pane.len > 0:
+    return @[NtWindow(handle: pane, kind: hkMuxPane)]
+  let window = getEnv("WINDOWID")
+  if window.len > 0:
+    return @[NtWindow(handle: window, kind: hkX11)]
+
 proc advertisedSocket*(): string =
   ## The socket path a host advertised, or "".
   getEnv(NestedTilingSocketVar)
