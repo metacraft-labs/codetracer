@@ -164,8 +164,17 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
             if_conditions: vec!["if_stmt".to_string(), "when_stmt".to_string(), "case_stmt".to_string()],
             else_conditions: vec!["else_branch".to_string()],
             loops: vec!["for_stmt".to_string(), "while_stmt".to_string()],
-            branches_body: vec!["inline_stmt_list".to_string()],
-            branches: vec!["inline_stmt_list".to_string()],
+            branches_body: vec![
+                "inline_stmt_list".to_string(),
+                "simple_stmt_line".to_string(),
+                "compound_stmt".to_string(),
+                "section_stmt".to_string(),
+            ],
+            // Multi-line Nim `if`/`else` bodies are flattened child lists of
+            // `simple_stmt_line` / `compound_stmt` / `section_stmt`; leaving
+            // `branches` empty lets `extract_branches` accumulate all body lines
+            // into a single Branch before flushing on `else_branch` or loop end.
+            branches: vec![],
             functions: vec!["routine_definition".to_string()],
             values: vec!["identifier".to_string()],
             comments: vec!["comment".to_string()],
@@ -1412,6 +1421,7 @@ impl ExprLoader {
         let mut branch = Branch::new();
         branch.header_line = *start;
         branch.code_first_line = self.get_first_line(node).inc();
+        let mut pushed_branch = false;
 
         for (i, n) in node.children(&mut node.walk()).enumerate() {
             if NODE_NAMES[&lang].branches_body.contains(&n.kind().to_string()) {
@@ -1426,6 +1436,7 @@ impl ExprLoader {
                             .push(branch.branch_id.clone());
                     }
                     self.processed_files.get_mut(path).unwrap().branch.push(branch.clone());
+                    pushed_branch = true;
                 }
             } else if (NODE_NAMES[&lang].if_conditions.contains(&n.kind().to_string())
                 || NODE_NAMES[&lang].else_conditions.contains(&n.kind().to_string()))
@@ -1440,11 +1451,22 @@ impl ExprLoader {
                         .push(branch.branch_id.clone());
                 }
                 self.processed_files.get_mut(path).unwrap().branch.push(branch.clone());
+                pushed_branch = true;
                 self.extract_branches(&n, &self.get_first_line(&n), path, &branch.branch_id.clone());
                 if !NODE_NAMES[&lang].if_conditions.contains(&n.kind().to_string()) {
                     break;
                 }
             }
+        }
+        if !pushed_branch && !branch.is_none {
+            branch.branch_id = BranchId(self.processed_files[path].branch.len() as i64);
+            if opposite != &NO_BRANCH_ID {
+                branch.opposite.push(opposite.clone());
+                self.processed_files.get_mut(path).unwrap().branch[opposite.0 as usize]
+                    .opposite
+                    .push(branch.branch_id.clone());
+            }
+            self.processed_files.get_mut(path).unwrap().branch.push(branch);
         }
     }
 
