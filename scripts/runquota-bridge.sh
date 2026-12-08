@@ -84,14 +84,15 @@
 #                width is written into the command lines the adapters know (nextest and cargo test
 #                as for `test`, Playwright's --workers, nim's --parallelBuild) and is in
 #                RUNQUOTA_RUN_WIDTH for the others.
-# The limits, both measured with runquota 0.1.3: (1) the 1 is the slot of the job the call is, as in
-# GNU make's protocol, where the jobserver-aware parent (make, cargo, ninja) took a token to start
-# it; commands that a parent which takes no tokens starts at once (a shell's `a & b`, `xargs -P`, a
-# test runner's workers, a `make -jN` or `ninja -jN` with its own width) each count that slot, so
-# between them they can run wider than the grant. (2) Under an outer `run` lease each call takes its
-# own jobserver sub-lease, and the daemon granted two parallel sub-leases of a 3-slot run 3 slots
-# each: sub-leases do not divide their parent's grant, so calls started in parallel under a `run`
-# lease are bounded one by one, not between them.
+# The limit, measured with runquota 0.1.3: the 1 is the slot of the job the call is, as in GNU
+# make's protocol, where the jobserver-aware parent (make, cargo, ninja) took a token to start it;
+# commands that a parent which takes no tokens starts at once (a shell's `a & b`, `xargs -P`, a test
+# runner's workers, a `make -jN` or `ninja -jN` with its own width) each count that slot, so between
+# them they can run wider than the grant. Calls started in parallel under an outer `run` lease are
+# bounded between them: each takes its own jobserver sub-lease, and the daemon divides the parent's
+# grant among its sub-leases, queueing one whose minimum does not fit until a sibling releases
+# (measured with runquota 0.1.3 and at runquota 9427b53: two parallel calls under a 3-slot run ran
+# one after the other at width 3).
 # Where it uses less than it could: a nested call inside another nested call gets the tokens the
 # outer one left, often none, so it runs at 1; and a call whose MAKEFLAGS no longer names the lease's
 # FIFO (a `make -jN` in between serves its own slots) runs at 1.
