@@ -18,8 +18,9 @@
 
 import ct_docking_layout/[layout_model, layout_interaction, golden_layout_hit,
                           extent_distribution, auto_hide_hover, window_set,
-                          arrangement_relation, layout_gestures]
+                          arrangement_relation, layout_gestures,
+                          nested_tiling_wire]
 
 export layout_model, layout_interaction, golden_layout_hit,
        extent_distribution, auto_hide_hover, window_set, arrangement_relation,
-       layout_gestures
+       layout_gestures, nested_tiling_wire
