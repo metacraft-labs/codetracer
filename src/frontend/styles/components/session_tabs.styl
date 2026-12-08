@@ -26,14 +26,9 @@
   margin-top -0.0625rem
   margin-bottom -0.0625rem
   padding 0
-  // Right-aligned (ACI-AREQ10): the tabs, the "+", the Agent Harbor item and
-  // the inbox group sit together at the bar's right end, docked to the
-  // window buttons, and grow leftwards towards the omnibox. The caption
-  // bar's 0.5em gap before this bar is the room always kept clear before the
-  // omnibox: once the strip would reach it, the tabs go behind the overflow
-  // button instead.
-  justify-content flex-end
-  margin-left 0
+  // #menu has gap: 0.5em between flex children. Negative margin brings the
+  // effective gap between the omnibox and the "+" button down to 0.25em.
+  margin-left calc(0.25em - 0.5em)
   z-index 21  // Above #menu (z-index 20) so tabs are clickable
   -webkit-app-region drag  // Empty bar area is draggable; child tabs/buttons override with no-drag
   overflow hidden
@@ -510,9 +505,7 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
   align-items center
   flex 0 0 auto
   gap 0.125em
-  // Docked after the Agent Harbor item (the bar itself is right-aligned),
-  // with the same 0.25em before it as the item has.
-  margin-left 0.25em
+  margin-left auto
   padding-right 0.25em
   -webkit-app-region no-drag
   button
@@ -638,3 +631,20 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
   // The overflow button ends the last row when the rows are full.
   .session-tab-overflow
     display flex
+
+// CTF-M3 4e (ACI-AREQ10): the CAPTION STRIP is right-aligned: its tabs, the
+// "+", the Agent Harbor item and the inbox group sit together at the bar's
+// right end, docked to the window buttons, and grow leftwards towards the
+// omnibox. The caption bar's 0.5em gap before it is the room always kept
+// clear before the omnibox: once the strip would reach it, the tabs go to
+// rows (or behind the overflow button). Scoped to the caption strip's own
+// bar (`#session-tab-bar`): the Agent Harbor sessions bar's line
+// (`.session-tab-bar.ah-sb-line`) shares the class and is placed by its own
+// fit, not by this rule.
+#session-tab-bar
+  justify-content flex-end
+  margin-left 0
+  .session-tab-inbox-group
+    // Docked after the Agent Harbor item, with the same 0.25em before it as
+    // the item has.
+    margin-left 0.25em
