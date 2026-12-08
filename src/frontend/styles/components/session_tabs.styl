@@ -638,10 +638,11 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
 // omnibox. The caption bar's 0.5em gap before it is the room always kept
 // clear before the omnibox: once the strip would reach it, the tabs go to
 // rows (or behind the overflow button). Scoped to the caption strip's own
-// bar (`#session-tab-bar`): the Agent Harbor sessions bar's line
-// (`.session-tab-bar.ah-sb-line`) shares the class and is placed by its own
-// fit, not by this rule.
-#session-tab-bar
+// bar (`#session-tab-bar`), and not to an Agent Harbor strip drawn there
+// (`.ah-tab-strip`: the initiative tab bar takes that id and slot; the
+// sessions bar's line shares the class), which its own fit places, as GPUI
+// does.
+#session-tab-bar:not(.ah-tab-strip)
   justify-content flex-end
   margin-left 0
   .session-tab-inbox-group
