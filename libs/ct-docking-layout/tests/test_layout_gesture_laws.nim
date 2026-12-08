@@ -21,11 +21,13 @@
 ##   * zoom — no tree, weight or docked byte changes; leaving restores the
 ##     layout; a command removing the zoomed pane clears the zoom; zoom
 ##     round-trips through the codec; no number of toggles enters the undo log;
-##   * equalize — the second one is a no-op;
+##   * equalize — the container's children end with equal weights and the
+##     container's total is kept; the second one is a no-op;
 ##   * rotate / reverse — n rotations of n children, and two reversals, are
 ##     the identity;
 ##   * edge query — `eaAtEdge` exactly when the op's own query reports the
-##     edge.
+##     edge, unzoomed and under both zooms (the zoom ladder's edge is the
+##     window zoom).
 ##
 ## Then one example per new refusal kind. Everything is built from values
 ## here and the sample product; nothing is stood in for.
@@ -353,6 +355,21 @@ suite "the gesture laws, over every layout within three gestures of the default"
           if e1.kind == loRefused: continue
           let after = e1.layoutOr(l)
           law(apply(after, cmdEqualize(p, 0, rec)).kind == loNoOp, "equalize idempotent")
+          # The container's children end with equal weights, and the
+          # container's total is what it was (a uniformly scaled "equal" is
+          # not: the container would have grown against its siblings).
+          let c0 = containerOf(l, p)
+          let c1 = containerOf(after, p)
+          if not c0.isNil and not c1.isNil and c1.children.len >= 2:
+            var t0, t1 = 0.0
+            for c in c0.children: t0 += effectiveWeight(c)
+            for c in c1.children: t1 += effectiveWeight(c)
+            var equal = true
+            for c in c1.children:
+              if abs(effectiveWeight(c) - t1 / float(c1.children.len)) > Eps * t1:
+                equal = false
+            law(equal and abs(t1 - t0) <= Eps * max(1.0, t0),
+                "equalize: equal shares, total kept, " & $p)
 
   test "rotate n times on n children, and reverse twice, are the identity":
     for l in Layouts:
@@ -373,20 +390,27 @@ suite "the gesture laws, over every layout within three gestures of the default"
           law(equalTrees(r2.layoutOr(l).tree, l.tree), "reverse twice")
 
   test "edge query: at the edge exactly when the op's own query says so":
-    for l in Layouts:
-      for p in placed(l):
-        for d in Directions:
-          for op in NestedOp:
-            let a = edgeQuery(l, p, op, d, Share, Step, SamplePanes)
-            let expected =
-              case op
-              of noFocus, noSwap: neighbourOf(l, p, d, Share).isNone
-              of noMove: moveCommandFor(l, p, d, Share).kind == maAtEdge
-              of noResizeGrow, noResizeShrink:
-                let s = resizeStepFor(l, p, d, Step, grow = op == noResizeGrow)
-                s.isNone or apply(l, s.get).kind == loNoOp
-              of noZoom: l.zoom.mode == zmWindow
-            law((a.kind == eaAtEdge) == expected, $op & " " & $p & " " & $d)
+    for l0 in Layouts:
+      for p in placed(l0):
+        # Unzoomed, zoomed to the region, and zoomed to the window: the zoom
+        # ladder's edge is the window zoom.
+        for zoom in [zmOff, zmRegion, zmWindow]:
+          var l = l0
+          if zoom != zmOff:
+            l = apply(l0, cmdSetZoom(p, zoom)).layoutOr(l0)
+          for d in Directions:
+            for op in NestedOp:
+              let a = edgeQuery(l, p, op, d, Share, Step, SamplePanes)
+              let expected =
+                case op
+                of noFocus, noSwap: neighbourOf(l, p, d, Share).isNone
+                of noMove: moveCommandFor(l, p, d, Share).kind == maAtEdge
+                of noResizeGrow, noResizeShrink:
+                  let s = resizeStepFor(l, p, d, Step, grow = op == noResizeGrow)
+                  s.isNone or apply(l, s.get).kind == loNoOp
+                of noZoom: l.zoom.mode == zmWindow
+              law((a.kind == eaAtEdge) == expected,
+                  $op & " " & $p & " " & $d & " " & $zoom)
 
 suite "the gestures, by example":
 
