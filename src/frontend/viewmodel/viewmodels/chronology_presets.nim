@@ -12,7 +12,7 @@
 
 import std/[algorithm, sets, strutils]
 import ../store/[types, replay_data_store]
-import ../views/blessed_html
+import ./blessed_html
 import ./nim_display
 
 type

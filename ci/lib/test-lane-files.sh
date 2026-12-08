@@ -1037,8 +1037,11 @@ test_lane_files() {
 
 	common-units)
 		# Discovery. src/common holds no test helpers, so the glob is the
-		# whole rule.
-		_tlf_find src/common '*_test.nim'
+		# whole rule. Also include top-level shared rich-html suite.
+		{
+			_tlf_find src/common '*_test.nim'
+			[ -f tests/test_rich_html_core.nim ] && echo tests/test_rich_html_core.nim
+		} | LC_ALL=C sort
 		;;
 
 	ct-cli-units)
