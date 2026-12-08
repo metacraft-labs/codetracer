@@ -1067,7 +1067,6 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/ap
 
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_async_laws.nim	a2f2e9e17de9fcfdc6404650dce2587aa946fd9e359e9817f0674ee5766b5e2f	e1997f1637ec54f615456571903246d1f0d82e1b853d1768265c4affe11b1f1e
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/history.nim	e01e274c6e32ea5ea562c867f19fe654a06d91cd042efb76a057830d47a2caf0	6e492aae5917a4ec2f614d611b9ea076595e495ee554f2a7d7219511dca8741b
-src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_vim_import.nim	a7833b98c682bf02e379f4f0aed52d3b22bc79cd4c4483b9e52c0671970c3f0d	022973a51d0d3ee15df0baab0f8cbd1066bf33cdd1351dbd118d67ec58417e41
 ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/viewmodel/viewmodels/find_vm.nim	4296a346187f648071b72d879d0dd253d90648944c78d39b6882e0b26c27ca8b	379b217614546fb8205693dd76382f33e88ff9c62b6ac912117ef73ff5c47acb
 src/frontend/tui/tests/plat42-surface-mutation-control.sha256	src/frontend/view_vocabulary/editor_surface.nim	2709b9364df4cafb4857136061f86cb343468cf7b2836fe36ce770ba61a9996f	cf0e7b9f5108255fbb00b558136c758b17ecf5b6305cefe0c3082782b882c981
 src/frontend/tui/tests/plat50-stop-path-mutation-control.sha256	src/frontend/view_vocabulary/editor_surface.nim	2709b9364df4cafb4857136061f86cb343468cf7b2836fe36ce770ba61a9996f	cf0e7b9f5108255fbb00b558136c758b17ecf5b6305cefe0c3082782b882c981
@@ -1088,7 +1087,6 @@ src/frontend/viewmodel/tests/unit/plat4-layout-mutation-control.sha256	src/front
 # recording's untrusted metadata feeds (trace_source_paths.sourceFolderRootsOf
 # and outermostSourceRoots) is linear instead of quadratic. plat41 owes a
 # re-grade for these bytes; its needle scan is clean (8 arms, X6 included).
-src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/host/edit_host.nim	c753c826064116ed10ef53239a2975dc799add1f8ea96e2a5de195e43a8e8db3	115f47fe8dffa0f4449c7f10c4e2773c1219d52169ec25283093e257e38552cf
 # 2026-12-02, GitHub #884 (Pxor-Bugs M105): the launch welcome screen builds the
 # navigation menu (ui_js.nim, ui/menu.nim) and its caption model test joined the
 # renderer-dom lane (ci/lib/test-lane-files.sh). The lines above for those
@@ -1306,8 +1304,6 @@ src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/f
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/tests/test_editor_front_end_observed.nim	d3b36e3474c83bd4036503b5bc3440493c23187115f96615839b8d2dcde4f6eb	2e7824ac2238c0c74a5cff4e15eadc1f3201f39b2866eff8a4e7a3a136684316
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_collab_editor_projection.nim	69821136663f943080e9950c62cc796d21d2fb5600240509bc6cdaedb36ee9de	b83d6dc1ae4fa2c6209a6d6505f90af32c69dc05ce5cc5addf407282c12cc499
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/tests/test_edit_mode_source.nim	79479128b7f65661aaa36d29eea189c2438d803d3736c9eba7364d6252a85d94	5bcc931af67501b238cd2642c8cbc255896452e086f54928ca22964fb2f61e01
-src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_vim_import_differential.nim	b0eaf3151d2dad01949614ff49f9a460de524ea4ae7ecfc910996547523c0445	720f794966f4f186d0b73727a6efd091687c9a65c547a49f9f74541b4fb8c32f
-src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/tests/test_plat36_source_command.nim	ac94faeb90dad3fe4e01b97a78ab8988a5fc6a03636685eb94bf6f64a347ee9b	886fff99eada5581b100e0cc451566311ca2e5ec8e8f0b7e7749a8148ba8a249
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat68_key_decoding.nim	a8e9df0a2bd6733d79f217a70813e0f76f968f796b1c4c319d4ab22f9615589a	59185c7d6e5a10cf5538b892cdca5b564635e8535886f0df46fa1e126594082d
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/tests/test_plat68_gpui_keys_plan.nim	99dc10f084b9d664dd2edd52fb2d0483b9d79534be21e6dba1e6118cf7162133	288b1433a466c1dd126c080b614e500c501cdf003f79f8329dafb03cd936862c
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/tests/test_plat68_diff13.nim	4bea93814fb094d75bfbc1233e386f2b3e7f8bc51ecc7b6519da4531b8eafea1	d2575eb1bff80e0cac76e75c23a5d98fc978849a797fa22a96d5a8abd4234e6e
