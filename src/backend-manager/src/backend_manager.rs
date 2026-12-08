@@ -6,7 +6,12 @@ mod request_cleanup_harness;
 #[allow(unused_imports)]
 use std::os::windows::process::CommandExt;
 use std::{
-    collections::HashMap, error::Error, fmt::Debug, path::PathBuf, sync::Arc, time::Duration,
+    collections::HashMap,
+    error::Error,
+    fmt::Debug,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
 /// Windows `CREATE_NO_WINDOW` flag — prevents console apps from creating
@@ -177,9 +182,14 @@ struct ScriptGrant {
 
 impl ScriptGrant {
     /// The commands a script's queries are made of: the Python API's
-    /// (`python-api/codetracer`), each naming the run's trace.
+    /// (`python-api/codetracer`), each naming the run's trace or session.
     fn admits_command(command: &str) -> bool {
-        command == "ct/open-trace" || command == "ct/close-trace" || command.starts_with("ct/py-")
+        command == "ct/open-trace"
+            || command == "ct/close-trace"
+            || command == "ct/sequence-diagram-load"
+            || command == "ct/event-load"
+            || command == "ct/load-history"
+            || command.starts_with("ct/py-")
     }
 
     /// `message` as it is dispatched (its `hostSourceReads` set to the
@@ -200,7 +210,7 @@ impl ScriptGrant {
             return Err(format!("`{command}` names no trace"));
         };
         let mut named = 0;
-        for key in ["tracePath", "recordTrace"] {
+        for key in ["tracePath", "recordTrace", "sessionPath"] {
             if let Some(value) = arguments.get(key).cloned() {
                 let Some(path) = value.as_str() else {
                     return Err(format!("`{command}`: {key} is not a path"));
@@ -225,7 +235,7 @@ impl ScriptGrant {
         if named == 0 {
             return Err(format!("`{command}` names no trace"));
         }
-        if arguments.contains_key("tracePath") {
+        if arguments.contains_key("tracePath") || arguments.contains_key("sessionPath") {
             arguments.insert(
                 "hostSourceReads".to_string(),
                 Value::Bool(self.host_source_reads.is_allowed()),
@@ -1314,25 +1324,25 @@ impl BackendManager {
                 // to avoid borrowing pending_navigations and next_seq simultaneously.
                 let st_seq = ds.py_bridge.next_seq();
 
-                let should_send = if let Some(pending) =
+                let nav_thread_id = if let Some(pending) =
                     ds.py_bridge.pending_navigations.iter_mut().find(|p| {
                         p.backend_id == bid && p.state == PendingPyNavState::AwaitingStopped
                     }) {
                     pending.state = PendingPyNavState::AwaitingStackTrace;
                     pending.stack_trace_seq = Some(st_seq);
-                    true
+                    Some(pending.thread_id)
                 } else {
-                    false
+                    None
                 };
 
-                if should_send {
+                if let Some(thread_id) = nav_thread_id {
                     // Send a stackTrace request to the backend so we can
                     // extract the current location for the Python client.
                     let st_request = serde_json::json!({
                         "type": "request",
                         "command": "stackTrace",
                         "seq": st_seq,
-                        "arguments": {"threadId": 1}
+                        "arguments": {"threadId": thread_id}
                     });
                     if let Some(sender) = self.parent_senders.get(bid).and_then(|s| s.as_ref()) {
                         let _ = sender.send(st_request);
@@ -1643,6 +1653,32 @@ impl BackendManager {
                 return;
             }
 
+            // Silently consume ct/updated-events when a Python `ct/event-load`
+            // (chronology) request is pending — the Python caller consumes the
+            // DAP response body which carries events + total + markers.
+            if event_name == "ct/updated-events"
+                && ds
+                    .py_bridge
+                    .pending_requests
+                    .iter()
+                    .any(|p| p.kind == PendingPyRequestKind::EventLoad)
+            {
+                return;
+            }
+
+            // Silently consume ct/updated-history when a Python `ct/load-history`
+            // request is pending — the Python caller consumes the formatted DAP
+            // response body.
+            if event_name == "ct/updated-history"
+                && ds
+                    .py_bridge
+                    .pending_requests
+                    .iter()
+                    .any(|p| matches!(p.kind, PendingPyRequestKind::LoadHistory { .. }))
+            {
+                return;
+            }
+
             // Silently consume ct/updated-events-content events — the content
             // is supplementary and the main events response has already been
             // sent above when we processed ct/updated-events.
@@ -1924,6 +1960,12 @@ impl BackendManager {
                     location["endOfTrace"] = serde_json::json!(true);
                 }
 
+                if let Some(ref ts_key) = pending.trace_session
+                    && let Some(ticks) = location.get("ticks").and_then(Value::as_i64)
+                {
+                    ds.py_bridge.last_ticks.insert(ts_key.clone(), ticks);
+                }
+
                 let py_response = serde_json::json!({
                     "type": "response",
                     "request_seq": pending.original_seq,
@@ -2142,6 +2184,26 @@ impl BackendManager {
                             &pending.expression,
                         )
                     }
+                    PendingPyRequestKind::SequenceDiagramLoad => {
+                        python_bridge::format_sequence_diagram_response(msg)
+                    }
+                    PendingPyRequestKind::EventLoad => {
+                        python_bridge::format_event_load_response(msg)
+                    }
+                    PendingPyRequestKind::LoadHistory {
+                        variable_name,
+                        start,
+                    } => python_bridge::format_load_history_response(msg, &variable_name, start),
+                    PendingPyRequestKind::BranchCoverage {
+                        path,
+                        function,
+                        source_text,
+                    } => python_bridge::format_branch_coverage_response(
+                        msg,
+                        &path,
+                        function.as_deref(),
+                        source_text.as_deref(),
+                    ),
                     PendingPyRequestKind::AddBreakpoint { .. }
                     | PendingPyRequestKind::AddWatchpoint { .. }
                     | PendingPyRequestKind::RemoveWatchpoint { .. }
@@ -2160,7 +2222,7 @@ impl BackendManager {
                         "body": body_or_error,
                     })
                 } else {
-                    serde_json::json!({
+                    let mut err_resp = serde_json::json!({
                         "type": "response",
                         "request_seq": pending.original_seq,
                         "success": false,
@@ -2168,7 +2230,18 @@ impl BackendManager {
                         "message": body_or_error.get("message")
                             .and_then(Value::as_str)
                             .unwrap_or("unknown error"),
-                    })
+                    });
+                    if let Some(obj) = body_or_error.as_object() {
+                        let structured: serde_json::Map<String, Value> = obj
+                            .iter()
+                            .filter(|(k, _)| k.as_str() != "message")
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect();
+                        if !structured.is_empty() {
+                            err_resp["body"] = Value::Object(structured);
+                        }
+                    }
+                    err_resp
                 };
 
                 self.send_to_client(pending.client_id, py_response);
@@ -2246,6 +2319,13 @@ impl BackendManager {
             // timer already fired in this case).
             if let Some(backend_id) = ds.session_manager.remove_session(&trace_path) {
                 info!("TTL expired for session {trace_path} (backend_id={backend_id})");
+                if ds.py_bridge.multi_sessions.remove(&trace_path).is_some() {
+                    ds.py_bridge
+                        .member_routes
+                        .retain(|_, r| r.parent_session_key != trace_path);
+                    ds.py_bridge.overlay_markers.remove(&trace_path);
+                }
+                ds.py_bridge.last_ticks.remove(&trace_path);
 
                 // Stop the child replay process.
                 if let Err(e) = locked.stop_replay(backend_id).await {
@@ -3482,6 +3562,26 @@ impl BackendManager {
                     "ct/mcrMemoryDiffRecordVsReplay" => {
                         self.handle_py_memory_diff_record_vs_replay(seq, args).await
                     }
+                    "ct/py-open-session" => self.handle_py_open_session(seq, args).await,
+                    "ct/py-select-session-role" => {
+                        self.handle_py_select_session_role(seq, args).await
+                    }
+                    "ct/py-close-session" => self.handle_py_close_session(seq, args).await,
+                    "ct/sequence-diagram-load" => {
+                        self.handle_sequence_diagram_load(seq, args, &message).await
+                    }
+                    "ct/event-load" => self.handle_event_load(seq, args, &message).await,
+                    "ct/load-history" => self.handle_load_history(seq, args, &message).await,
+                    "ct/py-apply-marker-patch" => {
+                        self.handle_py_apply_marker_patch(seq, args).await
+                    }
+                    "ct/py-add-correlation-marker" => {
+                        self.handle_py_add_correlation_marker(seq, args).await
+                    }
+                    "ct/py-macro-expansions" => self.handle_py_macro_expansions(seq, args).await,
+                    "ct/py-generated-code" => self.handle_py_generated_code(seq, args).await,
+                    "ct/py-branch-coverage" => self.handle_py_branch_coverage(seq, args).await,
+                    "ct/py-present-in-ui" => self.handle_py_present_in_ui(seq, args).await,
                     "ct/open-trace" => self.handle_open_trace(seq, args).await,
                     "ct/trace-info" => self.handle_trace_info(seq, args),
                     "ct/exec-script" => self.handle_exec_script(seq, args),
@@ -3636,18 +3736,15 @@ impl BackendManager {
 
         let session = SessionKey::for_request(&trace_path_str, args);
 
-        // Look up the backend for this trace.
-        let backend_id = match self
-            .daemon_state
-            .as_ref()
-            .and_then(|ds| ds.session_manager.get_session_backend_id(&session))
-        {
-            Some(id) => id,
+        // Look up the backend (and composed thread id if multi-process) for this trace.
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session) {
+            Some(target) => target,
             None => {
                 self.send_py_error(seq, &self.no_session_error_message(&trace_path_str));
                 return Ok(());
             }
         };
+        let thread_id = routing_thread_id.unwrap_or(1);
 
         // Reset TTL for this trace (navigation counts as activity).
         self.reset_ttl_for_backend_id(backend_id);
@@ -3663,13 +3760,18 @@ impl BackendManager {
 
         // Build DAP request arguments (`goto_ticks` carries the ticks,
         // `goto_geid` the geid; an invalid geid is refused, not defaulted).
-        let dap_args = match python_bridge::navigation_dap_arguments(&method, args) {
+        let mut dap_args = match python_bridge::navigation_dap_arguments(&method, args) {
             Ok(dap_args) => dap_args,
             Err(message) => {
                 self.send_py_error(seq, &message);
                 return Ok(());
             }
         };
+        if let Some(tid) = routing_thread_id
+            && let Some(obj) = dap_args.as_object_mut()
+        {
+            obj.insert("threadId".to_string(), json!(tid));
+        }
 
         // Get a unique seq for the DAP command sent to the backend.
         let dap_seq = match self.daemon_state.as_mut() {
@@ -3709,6 +3811,8 @@ impl BackendManager {
                     rr_ticks: None,
                     end_of_trace: false,
                     not_reached: None,
+                    thread_id,
+                    trace_session: Some(session),
                 });
         }
 
@@ -3760,13 +3864,120 @@ impl BackendManager {
         }
     }
 
+    /// Sends a Python bridge error response with a structured `body` (e.g.
+    /// `AnchorDriftError` or `RefusalError` fields) to the originating client.
+    fn send_py_structured_error(&self, seq: i64, command: &str, message: &str, body: Value) {
+        let response = serde_json::json!({
+            "type": "response",
+            "request_seq": seq,
+            "success": false,
+            "command": command,
+            "message": message,
+            "body": body,
+        });
+        let client_id = self.lookup_client_for_seq(seq);
+        if self.daemon_state.is_some() {
+            if let Some(cid) = client_id {
+                self.send_to_client(cid, response);
+            }
+        } else {
+            self.send_manager_message(response);
+        }
+    }
+
+    /// Resolves `(backend_id, optional_composed_thread_id)` for a single-trace
+    /// session, a multi-process session root path, or an individual member
+    /// trace path inside an open multi-process session.
+    fn resolve_trace_target(&self, session: &SessionKey) -> Option<(usize, Option<i64>)> {
+        let ds = self.daemon_state.as_ref()?;
+
+        // 1. Multi-process session root key (e.g. `sessionPath` = `.../session.toml`).
+        if let Some(ms) = ds.py_bridge.multi_sessions.get(session) {
+            let tid = ms.active_member().map(|m| m.composed_thread_id);
+            return Some((ms.backend_id, tid));
+        }
+
+        // 2. Member trace key inside an open multi-process session (e.g. `s["api"]._path`).
+        if let Some(route) = ds.py_bridge.member_routes.get(session) {
+            return Some((route.backend_id, Some(route.composed_thread_id)));
+        }
+
+        // 3. Regular single-trace session.
+        if let Some(id) = ds.session_manager.get_session_backend_id(session) {
+            return Some((id, None));
+        }
+
+        // 4. Canonicalized path fallback (handles symlinks or non-normalized paths).
+        let canonical = canonical_trace_path(&session.trace_path.to_string_lossy());
+        if canonical != session.trace_path {
+            let canon_key = SessionKey::new(canonical, session.host_source_reads);
+            if let Some(ms) = ds.py_bridge.multi_sessions.get(&canon_key) {
+                let tid = ms.active_member().map(|m| m.composed_thread_id);
+                return Some((ms.backend_id, tid));
+            }
+            if let Some(route) = ds.py_bridge.member_routes.get(&canon_key) {
+                return Some((route.backend_id, Some(route.composed_thread_id)));
+            }
+            if let Some(id) = ds.session_manager.get_session_backend_id(&canon_key) {
+                return Some((id, None));
+            }
+        }
+
+        None
+    }
+
     /// Looks up the backend ID for a given trace path from the session
-    /// manager.  Returns `None` if not in daemon mode or the trace has
-    /// no active session.
+    /// manager or an active multi-process session.  Returns `None` if not in
+    /// daemon mode or the trace has no active session.
     fn backend_id_for_trace(&self, session: &SessionKey) -> Option<usize> {
-        self.daemon_state
-            .as_ref()
-            .and_then(|ds| ds.session_manager.get_session_backend_id(session))
+        self.resolve_trace_target(session).map(|(bid, _)| bid)
+    }
+
+    /// Collects the recording directory roots and known source files for a
+    /// session or trace key (used by purely in-memory patch anchoring,
+    /// correlation markers, macro sourcemaps, and branch coverage).
+    fn source_lookup_context(&self, session: &SessionKey) -> (Vec<PathBuf>, Vec<String>, String) {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        let mut files: Vec<String> = Vec::new();
+        let mut lang = String::new();
+        if let Some(ds) = self.daemon_state.as_ref() {
+            // Multi-process session root.
+            if let Some(ms) = ds.py_bridge.multi_sessions.get(session) {
+                roots.push(ms.base_dir.clone());
+                for m in &ms.members {
+                    roots.push(m.trace_path.clone());
+                    files.extend(m.source_files.iter().cloned());
+                }
+                if let Some(active) = ms.active_member() {
+                    lang = active.language.clone();
+                }
+                return (roots, files, lang);
+            }
+            // Member of a multi-process session.
+            if let Some(route) = ds.py_bridge.member_routes.get(session)
+                && let Some(ms) = ds.py_bridge.multi_sessions.get(&route.parent_session_key)
+            {
+                if let Some(member) = ms.members.iter().find(|m| m.slot == route.slot) {
+                    roots.push(member.trace_path.clone());
+                    files.extend(member.source_files.iter().cloned());
+                    lang = member.language.clone();
+                }
+                roots.push(ms.base_dir.clone());
+                return (roots, files, lang);
+            }
+            // Single-trace session.
+            if let Some(info) = ds.session_manager.get_session(session) {
+                roots.push(session.trace_path.clone());
+                if !info.workdir.is_empty() {
+                    roots.push(PathBuf::from(&info.workdir));
+                }
+                files.extend(info.source_files.iter().cloned());
+                lang = info.language.clone();
+                return (roots, files, lang);
+            }
+        }
+        roots.push(session.trace_path.clone());
+        (roots, files, lang)
     }
 
     /// Builds an actionable error message for "no session loaded" errors.
@@ -3840,8 +4051,8 @@ impl BackendManager {
 
         let session = SessionKey::for_request(&trace_path_str, args);
 
-        let backend_id = match self.backend_id_for_trace(&session) {
-            Some(id) => id,
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session) {
+            Some(t) => t,
             None => {
                 self.send_py_command_error(
                     seq,
@@ -3901,18 +4112,22 @@ impl BackendManager {
         // The arguments must match the backend's `CtLoadLocalsArguments`
         // schema (camelCase):
         //   https://github.com/nicholasgasior/codetracer/blob/main/codetracer/src/replay-server/src/task.rs
+        let mut backend_args = serde_json::json!({
+            "rrTicks": rr_ticks,
+            "countBudget": count_budget,
+            "minCountLimit": min_count_limit,
+            "lang": lang,
+            "watchExpressions": [],
+            "depthLimit": depth_limit,
+        });
+        if let Some(tid) = routing_thread_id {
+            backend_args["threadId"] = json!(tid);
+        }
         let dap_request = serde_json::json!({
             "type": "request",
             "command": "ct/load-locals",
             "seq": dap_seq,
-            "arguments": {
-                "rrTicks": rr_ticks,
-                "countBudget": count_budget,
-                "minCountLimit": min_count_limit,
-                "lang": lang,
-                "watchExpressions": [],
-                "depthLimit": depth_limit,
-            },
+            "arguments": backend_args,
         });
 
         if let Err(e) = self.message(backend_id, dap_request).await {
@@ -4147,8 +4362,8 @@ impl BackendManager {
 
         let session = SessionKey::for_request(&trace_path_str, args);
 
-        let backend_id = match self.backend_id_for_trace(&session) {
-            Some(id) => id,
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session) {
+            Some(target) => target,
             None => {
                 self.send_py_command_error(
                     seq,
@@ -4174,7 +4389,7 @@ impl BackendManager {
             "command": "stackTrace",
             "seq": dap_seq,
             "arguments": {
-                "threadId": 1,
+                "threadId": routing_thread_id.unwrap_or(1),
             },
         });
 
@@ -5142,18 +5357,6 @@ impl BackendManager {
             }
         };
 
-        let line = match args.and_then(|a| a.get("line")).and_then(Value::as_i64) {
-            Some(l) => l,
-            None => {
-                self.send_py_command_error(
-                    seq,
-                    "ct/py-add-tracepoint",
-                    "missing 'line' in arguments",
-                );
-                return Ok(());
-            }
-        };
-
         let expression = match args
             .and_then(|a| a.get("expression"))
             .and_then(Value::as_str)
@@ -5183,6 +5386,95 @@ impl BackendManager {
             return Ok(());
         }
 
+        // Resolve either via patch/context anchoring (`anchorContext`) or via
+        // the legacy explicit `line` argument.
+        let mut anchor_status_meta: Option<(String, usize, isize)> = None;
+        let line = if let Some(anchor) = args.and_then(crate::session_api::context_anchor_from_args)
+            && anchor.has_context()
+        {
+            let (roots, known_files, _) = self.source_lookup_context(&session);
+            let Some((_, source_text)) = crate::session_api::read_source_for_roots(
+                &source_path,
+                &roots,
+                &known_files,
+                session.host_source_reads,
+            ) else {
+                let diag = crate::session_api::AnchorResolution::Unmatched {
+                    reason: format!("source file `{source_path}` not found in recording"),
+                }
+                .to_diagnostic_json(&source_path, None);
+                self.send_py_structured_error(
+                    seq,
+                    "ct/py-add-tracepoint",
+                    &format!("add_tracepoint({source_path:?}) anchor drifted: source file not found"),
+                    json!({
+                        "errorKind": "anchor_drift",
+                        "anchorStatus": "unmatched",
+                        "path": source_path,
+                        "candidates": [],
+                        "reason": diag["reason"],
+                        "hint": diag["hint"],
+                        "diagnostics": [diag],
+                    }),
+                );
+                return Ok(());
+            };
+            let source_lines: Vec<&str> = source_text.lines().collect();
+            let resolution = crate::session_api::resolve_context_anchor(&source_lines, &anchor);
+            match resolution.resolved_line() {
+                Some(resolved_line) => {
+                    let delta = match &resolution {
+                        crate::session_api::AnchorResolution::Shifted { delta, .. } => *delta,
+                        crate::session_api::AnchorResolution::Fuzzy {
+                            original_line,
+                            resolved_line,
+                            ..
+                        } => (*resolved_line as isize) - (*original_line as isize),
+                        _ => 0,
+                    };
+                    anchor_status_meta = Some((
+                        resolution.status_str().to_string(),
+                        resolved_line,
+                        delta,
+                    ));
+                    resolved_line as i64
+                }
+                None => {
+                    let diag = resolution.to_diagnostic_json(&source_path, None);
+                    self.send_py_structured_error(
+                        seq,
+                        "ct/py-add-tracepoint",
+                        &format!(
+                            "add_tracepoint({source_path:?}) anchor drifted ({})",
+                            resolution.status_str()
+                        ),
+                        json!({
+                            "errorKind": "anchor_drift",
+                            "anchorStatus": resolution.status_str(),
+                            "path": source_path,
+                            "candidates": diag["candidates"],
+                            "reason": diag["reason"],
+                            "hint": diag["hint"],
+                            "diagnostics": [diag],
+                        }),
+                    );
+                    return Ok(());
+                }
+            }
+        } else {
+            match args.and_then(|a| a.get("line")).and_then(Value::as_i64) {
+                Some(l) => l,
+                None => {
+                    self.send_py_command_error(
+                        seq,
+                        "ct/py-add-tracepoint",
+                        "missing 'line' or 'anchorContext' in arguments",
+                    );
+                    return Ok(());
+                }
+            }
+        };
+
         let tp_id = match self.daemon_state.as_mut() {
             Some(ds) => {
                 let bp_state = ds.py_bridge.breakpoint_state_mut(&session);
@@ -5192,12 +5484,19 @@ impl BackendManager {
             None => return Ok(()),
         };
 
+        let mut body = json!({"tracepointId": tp_id});
+        if let Some((status, resolved_line, delta)) = anchor_status_meta {
+            body["anchorStatus"] = json!(status);
+            body["resolvedLine"] = json!(resolved_line);
+            body["delta"] = json!(delta);
+        }
+
         let response = json!({
             "type": "response",
             "request_seq": seq,
             "success": true,
             "command": "ct/py-add-tracepoint",
-            "body": {"tracepointId": tp_id}
+            "body": body,
         });
         self.send_response_for_seq(seq, response);
         Ok(())
@@ -6112,8 +6411,8 @@ impl BackendManager {
 
         let session = SessionKey::for_request(&trace_path_str, args);
 
-        let backend_id = match self.backend_id_for_trace(&session) {
-            Some(id) => id,
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session) {
+            Some(t) => t,
             None => {
                 self.send_py_command_error(
                     seq,
@@ -6134,16 +6433,20 @@ impl BackendManager {
         };
 
         // Build and send the DAP `source` request to the backend.
+        let mut backend_args = serde_json::json!({
+            "source": {"path": source_path},
+            // Required by the DAP schema; 0 means "read by path".
+            "sourceReference": 0,
+            "allowWorkingTree": session.host_source_reads.is_allowed(),
+        });
+        if let Some(tid) = routing_thread_id {
+            backend_args["threadId"] = json!(tid);
+        }
         let dap_request = serde_json::json!({
             "type": "request",
             "command": "source",
             "seq": dap_seq,
-            "arguments": {
-                "source": {"path": source_path},
-                // Required by the DAP schema; 0 means "read by path".
-                "sourceReference": 0,
-                "allowWorkingTree": session.host_source_reads.is_allowed(),
-            },
+            "arguments": backend_args,
         });
 
         if let Err(e) = self.message(backend_id, dap_request).await {
@@ -6243,8 +6546,8 @@ impl BackendManager {
 
         let session = SessionKey::for_request(&trace_path_str, args);
 
-        let backend_id = match self.backend_id_for_trace(&session) {
-            Some(id) => id,
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session) {
+            Some(target) => target,
             None => {
                 self.send_py_command_error(
                     seq,
@@ -6286,12 +6589,15 @@ impl BackendManager {
         // every key here must be one of its camelCase fields — do not
         // forward the client's argument object wholesale (it carries
         // `tracePath`, which the backend would reject).
+        // For multi-process sessions, `threadId` is read by db-backend's
+        // session router and stripped by `without_routing_thread_id` before
+        // `CtOriginChainArguments` deserialization.
         let mut backend_args = serde_json::json!({
             "variableName": variable_name,
             "variablePath": [],
             "frameId": frame_id,
             "stepId": step_id,
-            "threadId": 0,
+            "threadId": routing_thread_id.unwrap_or(0),
             "maxHops": max_hops,
             "lazy": lazy,
             "sessionId": "",
@@ -7062,6 +7368,1956 @@ impl BackendManager {
             }
         }
         None
+    }
+
+    // -----------------------------------------------------------------------
+    // Agentic Python API Session & Distributed Debugging Handlers
+    //
+    // - ct/py-open-session / ct/py-select-session-role / ct/py-close-session
+    // - ct/sequence-diagram-load / ct/event-load / ct/load-history
+    // - ct/py-apply-marker-patch / ct/py-add-correlation-marker
+    // - ct/py-macro-expansions / ct/py-generated-code / ct/py-branch-coverage
+    // - ct/py-present-in-ui
+    // -----------------------------------------------------------------------
+
+    /// Helper for the three pass-through commands (`ct/sequence-diagram-load`,
+    /// `ct/event-load`, `ct/load-history`) when called by a legacy GUI/TUI
+    /// client without `sessionPath` or `tracePath`: preserves the exact
+    /// `replay-id` / `self.selected` routing behaviour.
+    async fn forward_legacy_request(
+        &mut self,
+        args: Option<&Value>,
+        message: &Value,
+    ) -> Result<(), Box<dyn Error>> {
+        if let Some(Value::Object(obj_args)) = args
+            && let Some(Value::Number(id)) = obj_args.get("replay-id")
+            && let Some(id) = id.as_u64()
+        {
+            let backend_id = id as usize;
+            let mut forwarded = message.clone();
+            if let Some(obj) = forwarded
+                .get_mut("arguments")
+                .and_then(Value::as_object_mut)
+            {
+                obj.remove("replay-id");
+            }
+            self.reset_ttl_for_backend_id(backend_id);
+            return self.message(backend_id, forwarded).await;
+        }
+        self.reset_ttl_for_backend_id(self.selected);
+        self.message_selected(message.clone()).await
+    }
+
+    /// Resolve `ct-native-replay` binary for RR / TTD / MCR traces.
+    fn resolve_native_replay_worker_exe() -> Option<PathBuf> {
+        std::env::var("CODETRACER_CT_NATIVE_REPLAY_CMD")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                let exe_suffix = std::env::consts::EXE_SUFFIX;
+                let exe_name = format!("ct-native-replay{exe_suffix}");
+                if let Ok(self_exe) = std::env::current_exe()
+                    && let Some(sibling) = self_exe
+                        .parent()
+                        .map(|dir| dir.join(&exe_name))
+                        .filter(|p| p.is_file())
+                {
+                    return Some(sibling);
+                }
+                let which_cmd = if cfg!(windows) { "where" } else { "which" };
+                std::process::Command::new(which_cmd)
+                    .arg(&exe_name)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| {
+                        let s = String::from_utf8_lossy(&o.stdout)
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        if s.is_empty() {
+                            None
+                        } else {
+                            Some(PathBuf::from(s))
+                        }
+                    })
+            })
+    }
+
+    /// Handles `ct/py-open-session`: opens a multi-process `session.toml` (or
+    /// directory containing `session.toml`, or single-trace fallback) on a
+    /// `replay-server` (`SessionHandler`) child and returns `{sessionId,
+    /// activeRole, processes}`.
+    async fn handle_py_open_session(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let session_path_str = match args
+            .and_then(|a| a.get("sessionPath").or_else(|| a.get("tracePath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) if !p.trim().is_empty() => p.to_string(),
+            _ => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-open-session",
+                    "missing 'sessionPath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let raw_path = PathBuf::from(&session_path_str);
+        if !raw_path.exists() {
+            self.send_py_command_error(
+                seq,
+                "ct/py-open-session",
+                &format!("session path not found: {session_path_str}"),
+            );
+            return Ok(());
+        }
+
+        let session_key = SessionKey::for_request(&session_path_str, args);
+
+        // Reuse an already-open session for the exact same SessionKey.
+        if let Some(ds) = self.daemon_state.as_mut()
+            && let Some(existing) = ds.py_bridge.multi_sessions.get(&session_key).cloned()
+        {
+            ds.session_manager.reset_ttl(&session_key);
+            let response = json!({
+                "type": "response",
+                "request_seq": seq,
+                "success": true,
+                "command": "ct/py-open-session",
+                "body": existing.to_open_response_body(),
+            });
+            self.send_response_for_seq(seq, response);
+            return Ok(());
+        }
+
+        // Check max sessions limit.
+        if let Some(ds) = self.daemon_state.as_ref()
+            && ds.session_manager.session_count() >= ds.config.max_sessions
+        {
+            self.send_py_command_error(
+                seq,
+                "ct/py-open-session",
+                &format!(
+                    "maximum number of sessions ({}) reached",
+                    ds.config.max_sessions
+                ),
+            );
+            return Ok(());
+        }
+
+        // Determine whether this is a `session.toml` manifest or a single trace.
+        let manifest_path: Option<PathBuf> = if raw_path.is_file()
+            && raw_path.extension().is_some_and(|ext| ext == "toml")
+        {
+            Some(raw_path.clone())
+        } else if raw_path.is_dir() && raw_path.join("session.toml").is_file() {
+            Some(raw_path.join("session.toml"))
+        } else {
+            None
+        };
+
+        let manifest_info = match &manifest_path {
+            Some(mp) => match crate::session_api::SessionManifestInfo::load(mp) {
+                Ok(info) => Some(info),
+                Err(e) => {
+                    self.send_py_command_error(
+                        seq,
+                        "ct/py-open-session",
+                        &format!("cannot read session manifest: {e}"),
+                    );
+                    return Ok(());
+                }
+            },
+            None => None,
+        };
+
+        let base_dir = manifest_info
+            .as_ref()
+            .map(|m| m.base_dir.clone())
+            .unwrap_or_else(|| {
+                if raw_path.is_file() {
+                    raw_path
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| PathBuf::from("."))
+                } else {
+                    raw_path.clone()
+                }
+            });
+
+        // Resolve replay-server command and subcommand (identical to handle_open_trace).
+        let backend_cmd = std::env::var("CODETRACER_REPLAY_SERVER_CMD")
+            .or_else(|_| std::env::var("CODETRACER_DB_BACKEND_CMD"))
+            .unwrap_or_else(|_| "replay-server".to_string());
+
+        #[cfg(test)]
+        let backend_cmd = args
+            .and_then(|a| a.get("testReplayServerCommand"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or(backend_cmd);
+
+        let subcommand = match replay_backend_subcommand(
+            std::env::var_os(REPLAY_SERVER_MOCK_DAP_ENV).as_deref(),
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-open-session",
+                    &format!("cannot choose the replay backend: {e}"),
+                );
+                return Ok(());
+            }
+        };
+        let backend_args = [subcommand];
+
+        let dap_timeout = match dap_init::dap_init_timeout_from(
+            std::env::var(dap_init::DAP_INIT_TIMEOUT_ENV)
+                .ok()
+                .as_deref(),
+        ) {
+            Ok(t) => t,
+            Err(message) => {
+                self.send_py_command_error(seq, "ct/py-open-session", &message);
+                return Ok(());
+            }
+        };
+
+        let (backend_id, sender, mut receiver) =
+            match self.start_replay_raw(&backend_cmd, &backend_args).await {
+                Ok(r) => r,
+                Err(e) => {
+                    self.send_py_command_error(
+                        seq,
+                        "ct/py-open-session",
+                        &format!("failed to spawn backend: {e}"),
+                    );
+                    return Ok(());
+                }
+            };
+
+        let needs_rr_support = match &manifest_info {
+            Some(info) => info.traces.iter().any(|t| {
+                let p = info.resolved_trace_path(t);
+                crate::session_api::trace_path_needs_native_replay(&p) || has_ctfs_magic(&p)
+            }),
+            None => {
+                crate::session_api::trace_path_needs_native_replay(&raw_path)
+                    || has_ctfs_magic(&raw_path)
+            }
+        };
+        let mut dap_launch_opts = dap_init::DapLaunchOptions {
+            host_source_reads: Some(session_key.host_source_reads),
+            ..dap_init::DapLaunchOptions::default()
+        };
+        if needs_rr_support {
+            dap_launch_opts.ct_rr_worker_exe = Self::resolve_native_replay_worker_exe();
+        }
+
+        let launch_target = manifest_path.as_deref().unwrap_or(raw_path.as_path());
+        if let Err(e) = dap_init::run_dap_init(
+            &sender,
+            &mut receiver,
+            launch_target,
+            dap_timeout,
+            &dap_launch_opts,
+        )
+        .await
+        {
+            warn!("DAP init failed for session {}: {e}", launch_target.display());
+            let _ = self.stop_replay(backend_id).await;
+            self.send_py_command_error(
+                seq,
+                "ct/py-open-session",
+                &format!("DAP initialization failed: {e}"),
+            );
+            return Ok(());
+        }
+
+        // Query `ct/listProcesses` on the freshly-launched SessionHandler so we
+        // have the exact composed threadIds and roles from db-backend.
+        let list_processes_body: Option<Value> = {
+            let req_msg = json!({
+                "type": "request",
+                "command": "ct/listProcesses",
+                "seq": 999_998,
+                "arguments": {}
+            });
+            let _ = sender.send(req_msg);
+            let mut found = None;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                tokio::select! {
+                    msg = receiver.recv() => {
+                        match msg {
+                            Some(m) => {
+                                if m.get("type").and_then(Value::as_str) == Some("response")
+                                    && m.get("command").and_then(Value::as_str) == Some("ct/listProcesses")
+                                {
+                                    if m.get("success").and_then(Value::as_bool).unwrap_or(false) {
+                                        found = m.get("body").cloned();
+                                    }
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    _ = tokio::time::sleep(remaining) => break,
+                }
+            }
+            found
+        };
+
+        // Query initial stackTrace for slot 0 (best effort).
+        let initial_location = {
+            let st_request = json!({
+                "type": "request",
+                "command": "stackTrace",
+                "seq": 999_999,
+                "arguments": {"threadId": 1}
+            });
+            let _ = sender.send(st_request);
+            let mut location =
+                json!({"path": "", "line": 0, "column": 0, "ticks": 0, "endOfTrace": false});
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                tokio::select! {
+                    msg = receiver.recv() => {
+                        match msg {
+                            Some(m) => {
+                                if m.get("type").and_then(Value::as_str) == Some("response")
+                                    && m.get("command").and_then(Value::as_str) == Some("stackTrace")
+                                {
+                                    location = python_bridge::extract_location_from_stack_trace(&m);
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    _ = tokio::time::sleep(remaining) => break,
+                }
+            }
+            location
+        };
+
+        // Build authoritative member list combining `ct/listProcesses` + manifest + metadata.
+        let topo_langs = crate::session_api::load_topology_languages(&base_dir);
+        let backend_procs = list_processes_body
+            .as_ref()
+            .and_then(|b| b.get("processes"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        let mut members: Vec<crate::session_api::MultiProcessMember> = Vec::new();
+        if let Some(info) = &manifest_info {
+            for (idx, entry) in info.traces.iter().enumerate() {
+                let slot = idx as u8;
+                let resolved_path = info.resolved_trace_path(entry);
+                let bproc = backend_procs.get(idx);
+                let role = bproc
+                    .and_then(|p| p.get("role"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&entry.role)
+                    .to_string();
+                let recording_id = bproc
+                    .and_then(|p| p.get("recordingId"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&entry.recording_id)
+                    .to_string();
+                let display_name = bproc
+                    .and_then(|p| p.get("displayName"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        resolved_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&role)
+                            .to_string()
+                    });
+                let thread_ids: Vec<i64> = bproc
+                    .and_then(|p| p.get("threadIds"))
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_i64).collect())
+                    .filter(|v: &Vec<i64>| !v.is_empty())
+                    .unwrap_or_else(|| vec![((slot as i64) << 24) | 1]);
+                let composed_thread_id = thread_ids[0];
+                let trace_meta = trace_metadata::read_trace_metadata(&resolved_path).ok();
+                let language = topo_langs
+                    .get(&role)
+                    .or_else(|| topo_langs.get(&recording_id))
+                    .or_else(|| topo_langs.get(&display_name))
+                    .cloned()
+                    .or_else(|| {
+                        trace_meta
+                            .as_ref()
+                            .map(|m| m.language.clone())
+                            .filter(|l| !l.is_empty() && l != "unknown")
+                    })
+                    .unwrap_or_default();
+                let source_files = trace_meta
+                    .as_ref()
+                    .map(|m| m.source_files.clone())
+                    .unwrap_or_default();
+                let total_events = trace_meta.as_ref().map(|m| m.total_events).unwrap_or(0);
+                let init_loc = if slot == 0 {
+                    initial_location.clone()
+                } else {
+                    json!({"path": "", "line": 0, "column": 0, "ticks": 0})
+                };
+                members.push(crate::session_api::MultiProcessMember {
+                    slot,
+                    role,
+                    display_name,
+                    recording_id,
+                    trace_path: resolved_path,
+                    composed_thread_id,
+                    thread_ids,
+                    language,
+                    source_files,
+                    total_events,
+                    initial_location: init_loc,
+                });
+            }
+        } else {
+            // Single-trace fallback opened via `open_session(...)`.
+            let trace_meta = trace_metadata::read_trace_metadata(&raw_path).ok();
+            let bproc = backend_procs.first();
+            let role = bproc
+                .and_then(|p| p.get("role"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("main")
+                .to_string();
+            let recording_id = bproc
+                .and_then(|p| p.get("recordingId"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| trace_meta.as_ref().map(|m| m.recording_id.clone()))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| role.clone());
+            let display_name = bproc
+                .and_then(|p| p.get("displayName"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    raw_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("main")
+                        .to_string()
+                });
+            let thread_ids: Vec<i64> = bproc
+                .and_then(|p| p.get("threadIds"))
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_i64).collect())
+                .filter(|v: &Vec<i64>| !v.is_empty())
+                .unwrap_or_else(|| vec![1]);
+            let composed_thread_id = thread_ids[0];
+            members.push(crate::session_api::MultiProcessMember {
+                slot: 0,
+                role,
+                display_name,
+                recording_id,
+                trace_path: raw_path.clone(),
+                composed_thread_id,
+                thread_ids,
+                language: trace_meta
+                    .as_ref()
+                    .map(|m| m.language.clone())
+                    .unwrap_or_default(),
+                source_files: trace_meta
+                    .as_ref()
+                    .map(|m| m.source_files.clone())
+                    .unwrap_or_default(),
+                total_events: trace_meta.as_ref().map(|m| m.total_events).unwrap_or(0),
+                initial_location,
+            });
+        }
+
+        // Install channels for normal routing.
+        self.install_replay_channels(backend_id, sender, receiver);
+
+        let session_id = base_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("{s}-{backend_id}"))
+            .unwrap_or_else(|| format!("session-{backend_id}"));
+
+        let multi_session = crate::session_api::MultiProcessSession {
+            session_key: session_key.clone(),
+            session_id,
+            manifest_path,
+            base_dir: base_dir.clone(),
+            backend_id,
+            members: members.clone(),
+            active_slot: 0,
+        };
+        let response_body = multi_session.to_open_response_body();
+
+        let synth_meta = trace_metadata::TraceMetadata {
+            recording_id: members
+                .first()
+                .map(|m| m.recording_id.clone())
+                .unwrap_or_default(),
+            language: members
+                .first()
+                .map(|m| m.language.clone())
+                .unwrap_or_default(),
+            total_events: members.iter().map(|m| m.total_events).sum(),
+            source_files: members
+                .iter()
+                .flat_map(|m| m.source_files.iter().cloned())
+                .collect(),
+            program: session_path_str.clone(),
+            workdir: base_dir.to_string_lossy().to_string(),
+        };
+
+        if let Some(ds) = self.daemon_state.as_mut() {
+            if let Err(e) = ds.session_manager.add_session_with_metadata(
+                session_key.clone(),
+                backend_id,
+                &synth_meta,
+            ) {
+                warn!("Failed to register multi-process session {session_key}: {e}");
+            }
+            for m in &members {
+                let member_key = SessionKey::new(m.trace_path.clone(), session_key.host_source_reads);
+                ds.py_bridge.member_routes.insert(
+                    member_key,
+                    crate::session_api::MemberRoute {
+                        parent_session_key: session_key.clone(),
+                        backend_id,
+                        slot: m.slot,
+                        composed_thread_id: m.composed_thread_id,
+                        role: m.role.clone(),
+                        recording_id: m.recording_id.clone(),
+                    },
+                );
+            }
+            ds.py_bridge
+                .multi_sessions
+                .insert(session_key, multi_session);
+        }
+
+        let response = json!({
+            "type": "response",
+            "request_seq": seq,
+            "success": true,
+            "command": "ct/py-open-session",
+            "body": response_body,
+        });
+        self.send_response_for_seq(seq, response);
+        Ok(())
+    }
+
+    /// Handles `ct/py-select-session-role`: switches the active process in an
+    /// open multi-process session by role name or recording_id / processId.
+    async fn handle_py_select_session_role(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let session_path_str = match args
+            .and_then(|a| a.get("sessionPath").or_else(|| a.get("tracePath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-select-session-role",
+                    "missing 'sessionPath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let requested_role = args
+            .and_then(|a| {
+                a.get("role")
+                    .or_else(|| a.get("processId"))
+                    .or_else(|| a.get("recordingId"))
+            })
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let fallback_pid = args
+            .and_then(|a| a.get("processId").or_else(|| a.get("recordingId")))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+
+        let Some(target_token) = requested_role.or(fallback_pid.clone()) else {
+            self.send_py_command_error(
+                seq,
+                "ct/py-select-session-role",
+                "missing 'role' or 'processId' in arguments",
+            );
+            return Ok(());
+        };
+
+        let session_key = SessionKey::for_request(&session_path_str, args);
+        let canon_key = SessionKey::new(
+            canonical_trace_path(&session_path_str),
+            session_key.host_source_reads,
+        );
+
+        let result = if let Some(ds) = self.daemon_state.as_mut() {
+            let ms_opt = if ds.py_bridge.multi_sessions.contains_key(&session_key) {
+                ds.py_bridge.multi_sessions.get_mut(&session_key)
+            } else {
+                ds.py_bridge.multi_sessions.get_mut(&canon_key)
+            };
+            if let Some(ms) = ms_opt {
+                let matched = ms
+                    .find_member(&target_token)
+                    .or_else(|| fallback_pid.as_deref().and_then(|id| ms.find_member(id)))
+                    .cloned();
+                match matched {
+                    Some(member) => {
+                        ms.active_slot = member.slot;
+                        Ok((ms.backend_id, member))
+                    }
+                    None => {
+                        let avail: Vec<&str> =
+                            ms.members.iter().map(|m| m.role.as_str()).collect();
+                        Err(format!(
+                            "unknown session role {target_token:?}; available roles: {avail:?}"
+                        ))
+                    }
+                }
+            } else {
+                Err(self.no_session_error_message(&session_path_str))
+            }
+        } else {
+            Err("daemon state not initialized".to_string())
+        };
+
+        match result {
+            Ok((backend_id, member)) => {
+                self.reset_ttl_for_backend_id(backend_id);
+                let response = json!({
+                    "type": "response",
+                    "request_seq": seq,
+                    "success": true,
+                    "command": "ct/py-select-session-role",
+                    "body": {
+                        "role": member.role,
+                        "processId": member.recording_id,
+                        "recordingId": member.recording_id,
+                        "tracePath": member.trace_path.to_string_lossy(),
+                        "slot": member.slot,
+                        "threadId": member.composed_thread_id,
+                    },
+                });
+                self.send_response_for_seq(seq, response);
+            }
+            Err(msg) => {
+                self.send_py_command_error(seq, "ct/py-select-session-role", &msg);
+            }
+        }
+        Ok(())
+    }
+
+    /// Handles `ct/py-close-session`: tears down a multi-process session,
+    /// cleans up all member routes + in-memory overlays, and stops the backend.
+    async fn handle_py_close_session(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let session_path_str = match args
+            .and_then(|a| a.get("sessionPath").or_else(|| a.get("tracePath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-close-session",
+                    "missing 'sessionPath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let session_key = SessionKey::for_request(&session_path_str, args);
+        let canon_key = SessionKey::new(
+            canonical_trace_path(&session_path_str),
+            session_key.host_source_reads,
+        );
+
+        let removed_backend_id = if let Some(ds) = self.daemon_state.as_mut() {
+            let removed_ms = ds
+                .py_bridge
+                .multi_sessions
+                .remove(&session_key)
+                .or_else(|| ds.py_bridge.multi_sessions.remove(&canon_key));
+            if let Some(ms) = removed_ms {
+                let parent_key = ms.session_key.clone();
+                ds.py_bridge
+                    .member_routes
+                    .retain(|_, route| route.parent_session_key != parent_key);
+                ds.py_bridge.overlay_markers.remove(&parent_key);
+                ds.py_bridge.last_ticks.remove(&parent_key);
+                let _ = ds.session_manager.remove_session(&parent_key);
+                Some(ms.backend_id)
+            } else {
+                ds.session_manager
+                    .remove_session(&session_key)
+                    .or_else(|| ds.session_manager.remove_session(&canon_key))
+            }
+        } else {
+            None
+        };
+
+        match removed_backend_id {
+            Some(bid) => {
+                if let Err(e) = self.stop_replay(bid).await {
+                    warn!("Failed to stop backend {bid} for session {session_path_str}: {e}");
+                }
+                let response = json!({
+                    "type": "response",
+                    "request_seq": seq,
+                    "success": true,
+                    "command": "ct/py-close-session",
+                    "body": {
+                        "sessionPath": session_path_str,
+                        "closed": true,
+                    },
+                });
+                self.send_response_for_seq(seq, response);
+            }
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-close-session",
+                    &self.no_session_error_message(&session_path_str),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Routes `ct/sequence-diagram-load` for Python clients (`sessionPath` or
+    /// `tracePath` in arguments) to the owning `db-backend` child; falls
+    /// through to legacy forwarding when neither field is present.
+    async fn handle_sequence_diagram_load(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+        original_message: &Value,
+    ) -> Result<(), Box<dyn Error>> {
+        let Some(path_str) = args
+            .and_then(|a| a.get("sessionPath").or_else(|| a.get("tracePath")))
+            .and_then(Value::as_str)
+        else {
+            return self.forward_legacy_request(args, original_message).await;
+        };
+
+        let session_key = SessionKey::for_request(path_str, args);
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session_key) {
+            Some(t) => t,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/sequence-diagram-load",
+                    &self.no_session_error_message(path_str),
+                );
+                return Ok(());
+            }
+        };
+
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let mut backend_args = args.cloned().unwrap_or_else(|| json!({}));
+        if let Some(obj) = backend_args.as_object_mut() {
+            obj.remove("sessionPath");
+            obj.remove("tracePath");
+            obj.remove(HostSourceReads::REQUEST_FIELD);
+            if let Some(tid) = routing_thread_id {
+                obj.insert("threadId".to_string(), json!(tid));
+            }
+        }
+
+        let dap_seq = match self.daemon_state.as_mut() {
+            Some(ds) => ds.py_bridge.next_seq(),
+            None => return Ok(()),
+        };
+        let dap_request = json!({
+            "type": "request",
+            "command": "ct/sequence-diagram-load",
+            "seq": dap_seq,
+            "arguments": backend_args,
+        });
+
+        if let Err(e) = self.message(backend_id, dap_request).await {
+            self.send_py_command_error(
+                seq,
+                "ct/sequence-diagram-load",
+                &format!("failed to send command to backend: {e}"),
+            );
+            return Ok(());
+        }
+
+        let client_id = self.lookup_client_for_seq(seq).unwrap_or(0);
+        if let Some(ds) = self.daemon_state.as_mut() {
+            ds.py_bridge.pending_requests.push(PendingPyRequest {
+                kind: PendingPyRequestKind::SequenceDiagramLoad,
+                client_id,
+                original_seq: seq,
+                backend_seq: dap_seq,
+                response_command: "ct/sequence-diagram-load".to_string(),
+                expression: String::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Routes `ct/event-load` for Python clients (`tracePath` or `sessionPath`
+    /// in arguments, e.g. `Trace.chronology()`) to the owning trace/member
+    /// `db-backend`; falls through to legacy forwarding otherwise.
+    async fn handle_event_load(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+        original_message: &Value,
+    ) -> Result<(), Box<dyn Error>> {
+        let Some(path_str) = args
+            .and_then(|a| a.get("tracePath").or_else(|| a.get("sessionPath")))
+            .and_then(Value::as_str)
+        else {
+            return self.forward_legacy_request(args, original_message).await;
+        };
+
+        let session_key = SessionKey::for_request(path_str, args);
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session_key) {
+            Some(t) => t,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/event-load",
+                    &self.no_session_error_message(path_str),
+                );
+                return Ok(());
+            }
+        };
+
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let mut backend_args = args.cloned().unwrap_or_else(|| json!({}));
+        if let Some(obj) = backend_args.as_object_mut() {
+            obj.remove("tracePath");
+            obj.remove("sessionPath");
+            obj.remove(HostSourceReads::REQUEST_FIELD);
+            if let Some(tid) = routing_thread_id {
+                obj.insert("threadId".to_string(), json!(tid));
+            }
+        }
+
+        let dap_seq = match self.daemon_state.as_mut() {
+            Some(ds) => ds.py_bridge.next_seq(),
+            None => return Ok(()),
+        };
+        let dap_request = json!({
+            "type": "request",
+            "command": "ct/event-load",
+            "seq": dap_seq,
+            "arguments": backend_args,
+        });
+
+        if let Err(e) = self.message(backend_id, dap_request).await {
+            self.send_py_command_error(
+                seq,
+                "ct/event-load",
+                &format!("failed to send command to backend: {e}"),
+            );
+            return Ok(());
+        }
+
+        let client_id = self.lookup_client_for_seq(seq).unwrap_or(0);
+        if let Some(ds) = self.daemon_state.as_mut() {
+            ds.py_bridge.pending_requests.push(PendingPyRequest {
+                kind: PendingPyRequestKind::EventLoad,
+                client_id,
+                original_seq: seq,
+                backend_seq: dap_seq,
+                response_command: "ct/event-load".to_string(),
+                expression: String::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Routes `ct/load-history` for Python clients (`tracePath` or
+    /// `sessionPath` in arguments, e.g. `Trace.value_history()`) by translating
+    /// the Python arguments into `db-backend`'s strict `LoadHistoryArg` schema
+    /// and formatting the response (or structured `RefusalError` on non-DB
+    /// backends). Falls through to legacy forwarding when neither path is set.
+    async fn handle_load_history(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+        original_message: &Value,
+    ) -> Result<(), Box<dyn Error>> {
+        let Some(path_str) = args
+            .and_then(|a| a.get("tracePath").or_else(|| a.get("sessionPath")))
+            .and_then(Value::as_str)
+        else {
+            return self.forward_legacy_request(args, original_message).await;
+        };
+
+        let variable_name = match args
+            .and_then(|a| a.get("variableName").or_else(|| a.get("expression")))
+            .and_then(Value::as_str)
+        {
+            Some(v) if !v.trim().is_empty() => v.to_string(),
+            _ => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/load-history",
+                    "missing 'variableName' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let session_key = SessionKey::for_request(path_str, args);
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session_key) {
+            Some(t) => t,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/load-history",
+                    &self.no_session_error_message(path_str),
+                );
+                return Ok(());
+            }
+        };
+
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let start = args
+            .and_then(|a| a.get("start"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+        let count = args
+            .and_then(|a| a.get("count"))
+            .and_then(Value::as_u64)
+            .unwrap_or(60) as usize;
+        let current_ticks = args
+            .and_then(|a| a.get("ticks").or_else(|| a.get("rrTicks")))
+            .and_then(Value::as_i64)
+            .or_else(|| {
+                self.daemon_state
+                    .as_ref()
+                    .and_then(|ds| ds.py_bridge.last_ticks.get(&session_key).copied())
+            })
+            .unwrap_or(0);
+
+        let mut backend_args = json!({
+            "expression": variable_name,
+            "location": crate::session_api::default_dap_location(current_ticks),
+            "isForward": true,
+            "start": start,
+            "count": count,
+        });
+        if let Some(tid) = routing_thread_id {
+            backend_args["threadId"] = json!(tid);
+        }
+
+        let dap_seq = match self.daemon_state.as_mut() {
+            Some(ds) => ds.py_bridge.next_seq(),
+            None => return Ok(()),
+        };
+        let dap_request = json!({
+            "type": "request",
+            "command": "ct/load-history",
+            "seq": dap_seq,
+            "arguments": backend_args,
+        });
+
+        if let Err(e) = self.message(backend_id, dap_request).await {
+            self.send_py_command_error(
+                seq,
+                "ct/load-history",
+                &format!("failed to send command to backend: {e}"),
+            );
+            return Ok(());
+        }
+
+        let client_id = self.lookup_client_for_seq(seq).unwrap_or(0);
+        if let Some(ds) = self.daemon_state.as_mut() {
+            ds.py_bridge.pending_requests.push(PendingPyRequest {
+                kind: PendingPyRequestKind::LoadHistory {
+                    variable_name: variable_name.clone(),
+                    start,
+                },
+                client_id,
+                original_seq: seq,
+                backend_seq: dap_seq,
+                response_command: "ct/load-history".to_string(),
+                expression: variable_name,
+            });
+        }
+        Ok(())
+    }
+
+    /// Handles `ct/py-apply-marker-patch`: parses a unified-diff marker /
+    /// tracepoint patch purely in-memory, resolves every hunk via the 4-stage
+    /// context-anchor cascade against recorded sources, and returns
+    /// `{applied, appliedCount, shiftedCount, fuzzyCount, driftedCount,
+    /// markersRegistered, markers_added, tracepointsRegistered, diagnostics}`
+    /// (or structured `AnchorDriftError` body when `strict=true` and any hunk
+    /// drifts).
+    async fn handle_py_apply_marker_patch(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let session_path_str = match args
+            .and_then(|a| a.get("sessionPath").or_else(|| a.get("tracePath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-apply-marker-patch",
+                    "missing 'sessionPath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let patch_text = match args.and_then(|a| a.get("patch")).and_then(Value::as_str) {
+            Some(p) if !p.trim().is_empty() => p,
+            _ => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-apply-marker-patch",
+                    "missing or empty 'patch' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let strict = args
+            .and_then(|a| a.get("strict"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let session_key = SessionKey::for_request(&session_path_str, args);
+        let backend_id = match self.backend_id_for_trace(&session_key) {
+            Some(id) => id,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-apply-marker-patch",
+                    &self.no_session_error_message(&session_path_str),
+                );
+                return Ok(());
+            }
+        };
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let hunks = match crate::session_api::parse_unified_diff(patch_text) {
+            Ok(h) => h,
+            Err(e) => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-apply-marker-patch",
+                    &format!("invalid unified diff: {e}"),
+                );
+                return Ok(());
+            }
+        };
+
+        let (roots, known_files, _) = self.source_lookup_context(&session_key);
+        let mut applied_count: usize = 0;
+        let mut shifted_count: usize = 0;
+        let mut fuzzy_count: usize = 0;
+        let mut drifted_count: usize = 0;
+        let mut diagnostics: Vec<Value> = Vec::new();
+        let mut pending_markers: Vec<crate::session_api::OverlayMarker> = Vec::new();
+        let mut pending_tracepoints: Vec<(String, i64, String)> = Vec::new();
+
+        for hunk in hunks {
+            let Some((matched_path, source_text)) = crate::session_api::read_source_for_roots(
+                &hunk.path,
+                &roots,
+                &known_files,
+                session_key.host_source_reads,
+            ) else {
+                drifted_count += 1;
+                let res = crate::session_api::AnchorResolution::Unmatched {
+                    reason: format!("source file `{}` not found in recording", hunk.path),
+                };
+                diagnostics.push(res.to_diagnostic_json(&hunk.path, None));
+                continue;
+            };
+
+            let source_lines: Vec<&str> = source_text.lines().collect();
+            let resolution =
+                crate::session_api::resolve_context_anchor(&source_lines, &hunk.anchor);
+            match &resolution {
+                crate::session_api::AnchorResolution::Exact { line } => {
+                    applied_count += 1;
+                    let mut first_marker_id: Option<String> = None;
+                    for added in &hunk.added_lines {
+                        if let Some(dir) = crate::session_api::parse_patch_added_line(added) {
+                            match dir {
+                                crate::session_api::PatchDirective::CorrelationMarker {
+                                    direction,
+                                    boundary_id,
+                                    key,
+                                    show,
+                                    desc,
+                                    format,
+                                } => {
+                                    let mid = self
+                                        .daemon_state
+                                        .as_mut()
+                                        .map(|ds| ds.py_bridge.next_marker_id("patch-marker"))
+                                        .unwrap_or_else(|| "patch-marker-0".to_string());
+                                    if first_marker_id.is_none() {
+                                        first_marker_id = Some(mid.clone());
+                                    }
+                                    pending_markers.push(crate::session_api::OverlayMarker {
+                                        marker_id: mid,
+                                        path: matched_path.clone(),
+                                        resolved_line: *line,
+                                        direction,
+                                        boundary_id,
+                                        key,
+                                        show,
+                                        desc,
+                                        format,
+                                        role: None,
+                                    });
+                                }
+                                crate::session_api::PatchDirective::Tracepoint { expression } => {
+                                    pending_tracepoints.push((
+                                        matched_path.clone(),
+                                        *line as i64,
+                                        expression,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    diagnostics.push(
+                        resolution.to_diagnostic_json(&hunk.path, first_marker_id.as_deref()),
+                    );
+                }
+                crate::session_api::AnchorResolution::Shifted { resolved_line, .. } => {
+                    applied_count += 1;
+                    shifted_count += 1;
+                    let mut first_marker_id: Option<String> = None;
+                    for added in &hunk.added_lines {
+                        if let Some(dir) = crate::session_api::parse_patch_added_line(added) {
+                            match dir {
+                                crate::session_api::PatchDirective::CorrelationMarker {
+                                    direction,
+                                    boundary_id,
+                                    key,
+                                    show,
+                                    desc,
+                                    format,
+                                } => {
+                                    let mid = self
+                                        .daemon_state
+                                        .as_mut()
+                                        .map(|ds| ds.py_bridge.next_marker_id("patch-marker"))
+                                        .unwrap_or_else(|| "patch-marker-0".to_string());
+                                    if first_marker_id.is_none() {
+                                        first_marker_id = Some(mid.clone());
+                                    }
+                                    pending_markers.push(crate::session_api::OverlayMarker {
+                                        marker_id: mid,
+                                        path: matched_path.clone(),
+                                        resolved_line: *resolved_line,
+                                        direction,
+                                        boundary_id,
+                                        key,
+                                        show,
+                                        desc,
+                                        format,
+                                        role: None,
+                                    });
+                                }
+                                crate::session_api::PatchDirective::Tracepoint { expression } => {
+                                    pending_tracepoints.push((
+                                        matched_path.clone(),
+                                        *resolved_line as i64,
+                                        expression,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    diagnostics.push(
+                        resolution.to_diagnostic_json(&hunk.path, first_marker_id.as_deref()),
+                    );
+                }
+                crate::session_api::AnchorResolution::Fuzzy { resolved_line, .. } => {
+                    applied_count += 1;
+                    fuzzy_count += 1;
+                    let mut first_marker_id: Option<String> = None;
+                    for added in &hunk.added_lines {
+                        if let Some(dir) = crate::session_api::parse_patch_added_line(added) {
+                            match dir {
+                                crate::session_api::PatchDirective::CorrelationMarker {
+                                    direction,
+                                    boundary_id,
+                                    key,
+                                    show,
+                                    desc,
+                                    format,
+                                } => {
+                                    let mid = self
+                                        .daemon_state
+                                        .as_mut()
+                                        .map(|ds| ds.py_bridge.next_marker_id("patch-marker"))
+                                        .unwrap_or_else(|| "patch-marker-0".to_string());
+                                    if first_marker_id.is_none() {
+                                        first_marker_id = Some(mid.clone());
+                                    }
+                                    pending_markers.push(crate::session_api::OverlayMarker {
+                                        marker_id: mid,
+                                        path: matched_path.clone(),
+                                        resolved_line: *resolved_line,
+                                        direction,
+                                        boundary_id,
+                                        key,
+                                        show,
+                                        desc,
+                                        format,
+                                        role: None,
+                                    });
+                                }
+                                crate::session_api::PatchDirective::Tracepoint { expression } => {
+                                    pending_tracepoints.push((
+                                        matched_path.clone(),
+                                        *resolved_line as i64,
+                                        expression,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    diagnostics.push(
+                        resolution.to_diagnostic_json(&hunk.path, first_marker_id.as_deref()),
+                    );
+                }
+                crate::session_api::AnchorResolution::Ambiguous { .. }
+                | crate::session_api::AnchorResolution::Unmatched { .. } => {
+                    drifted_count += 1;
+                    diagnostics.push(resolution.to_diagnostic_json(&hunk.path, None));
+                }
+            }
+        }
+
+        if strict && drifted_count > 0 {
+            let first_drift = diagnostics.iter().find(|d| {
+                matches!(
+                    d.get("status").and_then(Value::as_str),
+                    Some("ambiguous" | "unmatched")
+                )
+            });
+            let status = first_drift
+                .and_then(|d| d.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("unmatched");
+            let path = first_drift
+                .and_then(|d| d.get("path"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let candidates = first_drift
+                .and_then(|d| d.get("candidates"))
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let reason = first_drift
+                .and_then(|d| d.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or("anchor drifted");
+            let hint = first_drift
+                .and_then(|d| d.get("hint"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            self.send_py_structured_error(
+                seq,
+                "ct/py-apply-marker-patch",
+                &format!("Marker patch had {drifted_count} drifted hunk(s)"),
+                json!({
+                    "errorKind": "anchor_drift",
+                    "anchorStatus": status,
+                    "path": path,
+                    "candidates": candidates,
+                    "reason": reason,
+                    "hint": hint,
+                    "diagnostics": diagnostics,
+                }),
+            );
+            return Ok(());
+        }
+
+        let markers_registered = pending_markers.len();
+        let tracepoints_registered = pending_tracepoints.len();
+        if let Some(ds) = self.daemon_state.as_mut() {
+            ds.py_bridge
+                .overlay_markers
+                .entry(session_key.clone())
+                .or_default()
+                .extend(pending_markers);
+            let bp_state = ds.py_bridge.breakpoint_state_mut(&session_key);
+            for (tp_path, tp_line, tp_expr) in pending_tracepoints {
+                bp_state.add_tracepoint(&tp_path, tp_line, &tp_expr);
+            }
+        }
+
+        let response = json!({
+            "type": "response",
+            "request_seq": seq,
+            "success": true,
+            "command": "ct/py-apply-marker-patch",
+            "body": {
+                "applied": drifted_count == 0,
+                "appliedCount": applied_count,
+                "shiftedCount": shifted_count,
+                "fuzzyCount": fuzzy_count,
+                "driftedCount": drifted_count,
+                "markersRegistered": markers_registered,
+                "markers_added": markers_registered,
+                "tracepointsRegistered": tracepoints_registered,
+                "diagnostics": diagnostics,
+            },
+        });
+        self.send_response_for_seq(seq, response);
+        Ok(())
+    }
+
+    /// Handles `ct/py-add-correlation-marker`: registers one purely in-memory
+    /// correlation marker using 4-stage context anchoring or explicit line,
+    /// returning an `AnchorDiagnostic` or structured `AnchorDriftError` on drift.
+    async fn handle_py_add_correlation_marker(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let session_path_str = match args
+            .and_then(|a| a.get("sessionPath").or_else(|| a.get("tracePath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-add-correlation-marker",
+                    "missing 'sessionPath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let path = match args.and_then(|a| a.get("path")).and_then(Value::as_str) {
+            Some(p) if !p.is_empty() => p.to_string(),
+            _ => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-add-correlation-marker",
+                    "missing 'path' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let direction = match args
+            .and_then(|a| a.get("direction"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+        {
+            Some(d) if d == "send" || d == "recv" => d,
+            _ => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-add-correlation-marker",
+                    "direction must be 'send' or 'recv'",
+                );
+                return Ok(());
+            }
+        };
+
+        let boundary_id = args
+            .and_then(|a| a.get("boundaryId").or_else(|| a.get("boundary")))
+            .and_then(Value::as_str)
+            .unwrap_or("custom")
+            .to_string();
+        let key = args
+            .and_then(|a| a.get("key"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let show = args
+            .and_then(|a| a.get("show"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let desc = args
+            .and_then(|a| a.get("desc"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let format = args
+            .and_then(|a| a.get("format"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let role = args
+            .and_then(|a| a.get("role"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+
+        let session_key = SessionKey::for_request(&session_path_str, args);
+        let backend_id = match self.backend_id_for_trace(&session_key) {
+            Some(id) => id,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-add-correlation-marker",
+                    &self.no_session_error_message(&session_path_str),
+                );
+                return Ok(());
+            }
+        };
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let resolution = if let Some(anchor) =
+            args.and_then(crate::session_api::context_anchor_from_args)
+            && anchor.has_context()
+        {
+            let (roots, known_files, _) = self.source_lookup_context(&session_key);
+            match crate::session_api::read_source_for_roots(
+                &path,
+                &roots,
+                &known_files,
+                session_key.host_source_reads,
+            ) {
+                Some((_, source_text)) => {
+                    let lines: Vec<&str> = source_text.lines().collect();
+                    crate::session_api::resolve_context_anchor(&lines, &anchor)
+                }
+                None => crate::session_api::AnchorResolution::Unmatched {
+                    reason: format!("source file `{path}` not found in recording"),
+                },
+            }
+        } else if let Some(explicit_line) = args.and_then(|a| a.get("line")).and_then(Value::as_u64)
+        {
+            crate::session_api::AnchorResolution::Exact {
+                line: explicit_line.max(1) as usize,
+            }
+        } else {
+            crate::session_api::AnchorResolution::Unmatched {
+                reason: "no anchorContext or line provided".to_string(),
+            }
+        };
+
+        let Some(resolved_line) = resolution.resolved_line() else {
+            let diag = resolution.to_diagnostic_json(&path, None);
+            self.send_py_structured_error(
+                seq,
+                "ct/py-add-correlation-marker",
+                &format!(
+                    "correlation marker in {path:?} drifted ({})",
+                    resolution.status_str()
+                ),
+                json!({
+                    "errorKind": "anchor_drift",
+                    "anchorStatus": resolution.status_str(),
+                    "path": path,
+                    "candidates": diag["candidates"],
+                    "reason": diag["reason"],
+                    "hint": diag["hint"],
+                    "diagnostics": [diag],
+                }),
+            );
+            return Ok(());
+        };
+
+        let marker_id = self
+            .daemon_state
+            .as_mut()
+            .map(|ds| ds.py_bridge.next_marker_id("corr"))
+            .unwrap_or_else(|| "corr-0".to_string());
+
+        if let Some(ds) = self.daemon_state.as_mut() {
+            ds.py_bridge
+                .overlay_markers
+                .entry(session_key)
+                .or_default()
+                .push(crate::session_api::OverlayMarker {
+                    marker_id: marker_id.clone(),
+                    path: path.clone(),
+                    resolved_line,
+                    direction,
+                    boundary_id,
+                    key,
+                    show,
+                    desc,
+                    format,
+                    role,
+                });
+        }
+
+        let diag = resolution.to_diagnostic_json(&path, Some(&marker_id));
+        let response = json!({
+            "type": "response",
+            "request_seq": seq,
+            "success": true,
+            "command": "ct/py-add-correlation-marker",
+            "body": {
+                "diagnostic": diag,
+                "markerId": marker_id,
+                "resolvedLine": resolved_line,
+            },
+        });
+        self.send_response_for_seq(seq, response);
+        Ok(())
+    }
+
+    /// Handles `ct/py-macro-expansions`: queries schema-2 `macro_sourcemap*.json`
+    /// for `(path, line)` or returns structured `RefusalError` (`noMacroSourcemap`).
+    async fn handle_py_macro_expansions(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let trace_path_str = match args
+            .and_then(|a| a.get("tracePath").or_else(|| a.get("sessionPath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-macro-expansions",
+                    "missing 'tracePath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+        let path = args
+            .and_then(|a| a.get("path"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let line = args.and_then(|a| a.get("line")).and_then(Value::as_i64).unwrap_or(0);
+
+        let session_key = SessionKey::for_request(&trace_path_str, args);
+        let backend_id = match self.backend_id_for_trace(&session_key) {
+            Some(id) => id,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-macro-expansions",
+                    &self.no_session_error_message(&trace_path_str),
+                );
+                return Ok(());
+            }
+        };
+        self.reset_ttl_for_backend_id(backend_id);
+
+        match crate::session_api::query_macro_expansions(Path::new(&trace_path_str), path, line) {
+            Ok(expansions) => {
+                let response = json!({
+                    "type": "response",
+                    "request_seq": seq,
+                    "success": true,
+                    "command": "ct/py-macro-expansions",
+                    "body": { "expansions": expansions },
+                });
+                self.send_response_for_seq(seq, response);
+            }
+            Err(reason) => {
+                self.send_py_structured_error(
+                    seq,
+                    "ct/py-macro-expansions",
+                    &reason,
+                    json!({
+                        "refusal": "noMacroSourcemap",
+                        "refusalCode": "no_macro_sourcemap",
+                        "hint": "This recording does not carry a schema-2 macro_sourcemap.json. Re-compile Nim targets with --sourcemap:on to capture macro expansions.",
+                    }),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Handles `ct/py-generated-code`: queries generated code / sourcemap
+    /// mappings for `(path, line)` or returns structured `RefusalError`
+    /// (`noSourcemap`).
+    async fn handle_py_generated_code(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let trace_path_str = match args
+            .and_then(|a| a.get("tracePath").or_else(|| a.get("sessionPath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-generated-code",
+                    "missing 'tracePath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+        let path = args
+            .and_then(|a| a.get("path"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let line = args.and_then(|a| a.get("line")).and_then(Value::as_i64).unwrap_or(0);
+
+        let session_key = SessionKey::for_request(&trace_path_str, args);
+        let backend_id = match self.backend_id_for_trace(&session_key) {
+            Some(id) => id,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-generated-code",
+                    &self.no_session_error_message(&trace_path_str),
+                );
+                return Ok(());
+            }
+        };
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let (_, _, language) = self.source_lookup_context(&session_key);
+        match crate::session_api::query_generated_code(
+            Path::new(&trace_path_str),
+            path,
+            line,
+            &language,
+        ) {
+            Ok(body) => {
+                let response = json!({
+                    "type": "response",
+                    "request_seq": seq,
+                    "success": true,
+                    "command": "ct/py-generated-code",
+                    "body": body,
+                });
+                self.send_response_for_seq(seq, response);
+            }
+            Err(reason) => {
+                self.send_py_structured_error(
+                    seq,
+                    "ct/py-generated-code",
+                    &reason,
+                    json!({
+                        "refusal": "noSourcemap",
+                        "refusalCode": "no_sourcemap",
+                        "hint": "This recording does not carry a sourcemap (.map) or schema-2 macro_sourcemap.json for the requested file.",
+                    }),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Handles `ct/py-branch-coverage`: queries `ct/load-step-lines` on the
+    /// owning `db-backend` to compute real branch coverage for `(path, function)`
+    /// on materialized traces, or returns a structured `RefusalError`
+    /// (`backendLacksBranchCoverage`) on non-materialized RR/MCR traces.
+    async fn handle_py_branch_coverage(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let trace_path_str = match args
+            .and_then(|a| a.get("tracePath").or_else(|| a.get("sessionPath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-branch-coverage",
+                    "missing 'tracePath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+        let path = match args.and_then(|a| a.get("path")).and_then(Value::as_str) {
+            Some(p) if !p.is_empty() => p.to_string(),
+            _ => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-branch-coverage",
+                    "missing 'path' in arguments",
+                );
+                return Ok(());
+            }
+        };
+        let function = args
+            .and_then(|a| a.get("function"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+
+        let session_key = SessionKey::for_request(&trace_path_str, args);
+        let (backend_id, routing_thread_id) = match self.resolve_trace_target(&session_key) {
+            Some(t) => t,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-branch-coverage",
+                    &self.no_session_error_message(&trace_path_str),
+                );
+                return Ok(());
+            }
+        };
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let (roots, known_files, _) = self.source_lookup_context(&session_key);
+        let source_text = crate::session_api::read_source_for_roots(
+            &path,
+            &roots,
+            &known_files,
+            session_key.host_source_reads,
+        )
+        .map(|(_, text)| text);
+
+        let mut backend_args = json!({
+            "location": crate::session_api::default_dap_location(0),
+            "backwardCount": 0,
+            "forwardCount": 100_000,
+        });
+        if let Some(tid) = routing_thread_id {
+            backend_args["threadId"] = json!(tid);
+        }
+
+        let dap_seq = match self.daemon_state.as_mut() {
+            Some(ds) => ds.py_bridge.next_seq(),
+            None => return Ok(()),
+        };
+        let dap_request = json!({
+            "type": "request",
+            "command": "ct/load-step-lines",
+            "seq": dap_seq,
+            "arguments": backend_args,
+        });
+
+        if let Err(e) = self.message(backend_id, dap_request).await {
+            self.send_py_command_error(
+                seq,
+                "ct/py-branch-coverage",
+                &format!("failed to send command to backend: {e}"),
+            );
+            return Ok(());
+        }
+
+        let client_id = self.lookup_client_for_seq(seq).unwrap_or(0);
+        if let Some(ds) = self.daemon_state.as_mut() {
+            ds.py_bridge.pending_requests.push(PendingPyRequest {
+                kind: PendingPyRequestKind::BranchCoverage {
+                    path,
+                    function,
+                    source_text,
+                },
+                client_id,
+                original_seq: seq,
+                backend_seq: dap_seq,
+                response_command: "ct/py-branch-coverage".to_string(),
+                expression: String::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Handles `ct/py-present-in-ui`: synchronises connected UI clients (or a
+    /// configured collaborative room URL) to the agent's current role/location,
+    /// or refuses with structured `RefusalError` (`noCollabRoom`) when no live
+    /// UI client or room URL is available.
+    async fn handle_py_present_in_ui(
+        &mut self,
+        seq: i64,
+        args: Option<&Value>,
+    ) -> Result<(), Box<dyn Error>> {
+        let session_path_str = match args
+            .and_then(|a| a.get("sessionPath").or_else(|| a.get("tracePath")))
+            .and_then(Value::as_str)
+        {
+            Some(p) => p.to_string(),
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-present-in-ui",
+                    "missing 'sessionPath' in arguments",
+                );
+                return Ok(());
+            }
+        };
+
+        let session_key = SessionKey::for_request(&session_path_str, args);
+        let backend_id = match self.backend_id_for_trace(&session_key) {
+            Some(id) => id,
+            None => {
+                self.send_py_command_error(
+                    seq,
+                    "ct/py-present-in-ui",
+                    &self.no_session_error_message(&session_path_str),
+                );
+                return Ok(());
+            }
+        };
+        self.reset_ttl_for_backend_id(backend_id);
+
+        let explicit_room = args
+            .and_then(|a| a.get("roomUrl"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                std::env::var("CODETRACER_COLLAB_ROOM_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            });
+
+        let requesting_client = self.lookup_client_for_seq(seq);
+        let other_ui_clients: usize = self
+            .daemon_state
+            .as_ref()
+            .map(|ds| {
+                ds.clients
+                    .iter()
+                    .filter(|(cid, h)| {
+                        h.script.is_none() && Some(**cid) != requesting_client
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+
+        if explicit_room.is_none() && other_ui_clients == 0 {
+            self.send_py_structured_error(
+                seq,
+                "ct/py-present-in-ui",
+                "no live collaborative UI room or connected UI client is available for handoff",
+                json!({
+                    "refusal": "noCollabRoom",
+                    "refusalCode": "no_collab_room",
+                    "hint": "Start a collaborative UI session (`ct host` or CodeTracer desktop) or pass room_url='...' to present_in_ui().",
+                }),
+            );
+            return Ok(());
+        }
+
+        let session_id = args
+            .and_then(|a| a.get("sessionId"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                self.daemon_state
+                    .as_ref()
+                    .and_then(|ds| ds.py_bridge.multi_sessions.get(&session_key))
+                    .map(|ms| ms.session_id.clone())
+            })
+            .unwrap_or_else(|| session_path_str.clone());
+        let role = args
+            .and_then(|a| a.get("role"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let ticks = args
+            .and_then(|a| a.get("ticks"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let location = args
+            .and_then(|a| a.get("location"))
+            .cloned()
+            .unwrap_or_else(|| json!({"path": "", "line": 0, "column": 0}));
+        let note = args
+            .and_then(|a| a.get("note"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let open_panels = args
+            .and_then(|a| a.get("openPanels"))
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+
+        let resolved_room = explicit_room.unwrap_or_else(|| format!("codetracer://local/{session_id}"));
+        let sep = if resolved_room.contains('?') { '&' } else { '?' };
+        let deep_link = format!("{resolved_room}{sep}session={session_id}&role={role}&ticks={ticks}");
+
+        // Notify any connected UI clients via a `ct/ui-handoff` DAP event.
+        if let Some(ds) = self.daemon_state.as_ref() {
+            let handoff_event = json!({
+                "type": "event",
+                "seq": 0,
+                "event": "ct/ui-handoff",
+                "body": {
+                    "sessionId": session_id,
+                    "sessionPath": session_path_str,
+                    "role": role,
+                    "ticks": ticks,
+                    "location": location,
+                    "note": note,
+                    "openPanels": open_panels,
+                    "roomUrl": resolved_room,
+                    "deepLink": deep_link,
+                },
+            });
+            for (cid, handle) in ds.clients.iter() {
+                if handle.script.is_none() && Some(*cid) != requesting_client {
+                    let _ = handle.sender.send(handoff_event.clone());
+                }
+            }
+        }
+
+        let response = json!({
+            "type": "response",
+            "request_seq": seq,
+            "success": true,
+            "command": "ct/py-present-in-ui",
+            "body": {
+                "roomUrl": resolved_room,
+                "sessionId": session_id,
+                "role": role,
+                "ticks": ticks,
+                "location": location,
+                "note": note,
+                "connectedClients": other_ui_clients,
+                "deepLink": deep_link,
+            },
+        });
+        self.send_response_for_seq(seq, response);
+        Ok(())
     }
 
     // -----------------------------------------------------------------------
@@ -8909,7 +11165,6 @@ mod dispatch_step_tests {
         assert_eq!(drain(&mut rx[1]).len(), 1);
     }
 }
-
 /// Desktop-Self-Diagnostics §3 on real processes: a replay killed with
 /// SIGKILL is restarted alone, in its slot, with its session set up again,
 /// while its sibling keeps running; a replay the manager stops is not.
@@ -9043,5 +11298,693 @@ while True:
             "no failure is reported for a stopped replay: {later:?}"
         );
         manager.stop_replay(a).await.expect("stop a");
+    }
+}
+
+#[cfg(test)]
+mod py_session_wiring_tests {
+    use super::*;
+    use crate::session_api::{MemberRoute, MultiProcessMember, MultiProcessSession};
+
+    fn make_daemon_with_backend(
+        session_dir: &Path,
+        num_clients: u64,
+    ) -> (
+        BackendManager,
+        Vec<UnboundedReceiver<Value>>,
+        UnboundedReceiver<Value>,
+        SessionKey,
+        SessionKey,
+        SessionKey,
+    ) {
+        let (shutdown_tx, _shutdown_rx) = mpsc::unbounded_channel();
+        let (mut session_manager, _ttl_rx) = SessionManager::new(Duration::from_secs(300), 16);
+        let mut clients = HashMap::new();
+        let mut client_rxs = Vec::new();
+        for cid in 1..=num_clients {
+            let (tx, rx) = mpsc::unbounded_channel();
+            clients.insert(
+                cid,
+                ClientHandle {
+                    sender: ClientSender::new(tx),
+                    script: None,
+                },
+            );
+            client_rxs.push(rx);
+        }
+
+        // Install a synthetic backend at backend_id = 0 to observe outgoing DAP messages.
+        let (backend_tx, backend_rx) = mpsc::unbounded_channel();
+        let (_dummy_tx, dummy_rx) = mpsc::unbounded_channel();
+
+        let session_path = session_dir.join("session.toml");
+        let api_dir = session_dir.join("api");
+        let worker_dir = session_dir.join("worker");
+
+        let session_key = SessionKey::new(session_path.clone(), HostSourceReads::Refused);
+        let api_key = SessionKey::new(api_dir.clone(), HostSourceReads::Refused);
+        let worker_key = SessionKey::new(worker_dir.clone(), HostSourceReads::Refused);
+
+        session_manager
+            .add_session(session_key.clone(), 0)
+            .expect("register session");
+
+        let mut py_bridge = PyBridgeState::new();
+        let members = vec![
+            MultiProcessMember {
+                slot: 0,
+                role: "api".to_string(),
+                display_name: "api".to_string(),
+                recording_id: "01900000-0000-7000-8000-000000000001".to_string(),
+                trace_path: api_dir.clone(),
+                composed_thread_id: 1,
+                thread_ids: vec![1],
+                language: "python".to_string(),
+                source_files: vec!["src/api.py".to_string()],
+                total_events: 10,
+                initial_location: json!({"path": "src/api.py", "line": 1, "column": 1, "ticks": 0}),
+            },
+            MultiProcessMember {
+                slot: 1,
+                role: "worker".to_string(),
+                display_name: "worker".to_string(),
+                recording_id: "01900000-0000-7000-8000-000000000002".to_string(),
+                trace_path: worker_dir.clone(),
+                composed_thread_id: (1i64 << 24) | 1,
+                thread_ids: vec![(1i64 << 24) | 1],
+                language: "rust".to_string(),
+                source_files: vec!["src/worker.rs".to_string()],
+                total_events: 15,
+                initial_location: json!({"path": "src/worker.rs", "line": 1, "column": 1, "ticks": 0}),
+            },
+        ];
+        for m in &members {
+            py_bridge.member_routes.insert(
+                SessionKey::new(m.trace_path.clone(), HostSourceReads::Refused),
+                MemberRoute {
+                    parent_session_key: session_key.clone(),
+                    backend_id: 0,
+                    slot: m.slot,
+                    composed_thread_id: m.composed_thread_id,
+                    role: m.role.clone(),
+                    recording_id: m.recording_id.clone(),
+                },
+            );
+        }
+        py_bridge.multi_sessions.insert(
+            session_key.clone(),
+            MultiProcessSession {
+                session_key: session_key.clone(),
+                session_id: "test-session-0".to_string(),
+                manifest_path: Some(session_path),
+                base_dir: session_dir.to_path_buf(),
+                backend_id: 0,
+                members,
+                active_slot: 0,
+            },
+        );
+
+        let dummy_child = Command::new("sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn dummy child");
+
+        let manager = BackendManager {
+            children: vec![Some(dummy_child)],
+            children_receivers: vec![Some(dummy_rx)],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
+            parent_senders: vec![Some(backend_tx)],
+            selected: 0,
+            manager_receiver: None,
+            manager_sender: None,
+            daemon_state: Some(DaemonState {
+                clients,
+                request_client_map: HashMap::new(),
+                shutdown_tx: Some(shutdown_tx),
+                session_manager,
+                config: DaemonConfig::default(),
+                py_bridge,
+                inbound_tx: None,
+                next_client_id: Arc::new(std::sync::atomic::AtomicU64::new(num_clients + 1)),
+                next_daemon_seq: DAEMON_SEQ_BASE,
+                self_ref: std::sync::Weak::new(),
+            }),
+        };
+
+        (manager, client_rxs, backend_rx, session_key, api_key, worker_key)
+    }
+
+    fn drain(rx: &mut UnboundedReceiver<Value>) -> Vec<Value> {
+        let mut out = Vec::new();
+        while let Ok(v) = rx.try_recv() {
+            out.push(v);
+        }
+        out
+    }
+
+    fn req(command: &str, seq: i64, arguments: Value) -> Value {
+        json!({
+            "type": "request",
+            "command": command,
+            "seq": seq,
+            "arguments": arguments,
+        })
+    }
+
+    #[tokio::test]
+    async fn select_role_and_pass_through_routes_work_end_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut manager, mut rxs, mut backend_rx, session_key, _api_key, worker_key) =
+            make_daemon_with_backend(dir.path(), 1);
+        let sess_path = session_key.trace_path.to_string_lossy().to_string();
+        let worker_path = worker_key.trace_path.to_string_lossy().to_string();
+
+        // 1. ct/py-select-session-role switches active slot to "worker" (slot 1).
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-select-session-role",
+                    1,
+                    json!({"sessionPath": sess_path, "role": "worker"}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["role"], json!("worker"));
+        assert_eq!(answers[0]["body"]["slot"], json!(1));
+        assert_eq!(answers[0]["body"]["threadId"], json!((1i64 << 24) | 1));
+
+        // Unknown role is refused cleanly.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-select-session-role",
+                    2,
+                    json!({"sessionPath": sess_path, "role": "nonexistent"}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(false));
+
+        // 2. ct/sequence-diagram-load routes to backend 0 with active slot's threadId and strips sessionPath.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/sequence-diagram-load",
+                    3,
+                    json!({"sessionPath": sess_path, "startIndex": 0, "count": 60}),
+                ),
+            )
+            .await;
+        let to_backend = drain(&mut backend_rx);
+        assert_eq!(to_backend.len(), 1);
+        assert_eq!(to_backend[0]["command"], json!("ct/sequence-diagram-load"));
+        assert!(to_backend[0]["arguments"].get("sessionPath").is_none());
+        assert_eq!(
+            to_backend[0]["arguments"]["threadId"],
+            json!((1i64 << 24) | 1)
+        );
+        let dap_seq = to_backend[0]["seq"].as_i64().unwrap();
+        manager.route_daemon_message(
+            Some(0),
+            &json!({
+                "type": "response",
+                "request_seq": dap_seq,
+                "success": true,
+                "command": "ct/sequence-diagram-load",
+                "body": {"participants": [], "topics": [], "edges": [], "totalCount": 0, "startIndex": 0, "hasMoreBefore": false, "hasMoreAfter": false, "isLive": false},
+            }),
+        );
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["request_seq"], json!(3));
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["totalCount"], json!(0));
+
+        // 3. ct/event-load for member "worker" routes with worker's composed threadId.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/event-load",
+                    4,
+                    json!({"tracePath": worker_path, "start": 0, "count": 20, "importance": "high_level", "includeSpans": true}),
+                ),
+            )
+            .await;
+        let to_backend = drain(&mut backend_rx);
+        assert_eq!(to_backend.len(), 1);
+        assert_eq!(to_backend[0]["command"], json!("ct/event-load"));
+        assert_eq!(
+            to_backend[0]["arguments"]["threadId"],
+            json!((1i64 << 24) | 1)
+        );
+        assert!(to_backend[0]["arguments"].get("tracePath").is_none());
+        let dap_seq = to_backend[0]["seq"].as_i64().unwrap();
+        // Suppress unsolicited ct/updated-events while EventLoad is pending.
+        manager.route_daemon_message(
+            Some(0),
+            &json!({"type": "event", "event": "ct/updated-events", "body": []}),
+        );
+        assert!(drain(&mut rxs[0]).is_empty());
+        manager.route_daemon_message(
+            Some(0),
+            &json!({
+                "type": "response",
+                "request_seq": dap_seq,
+                "success": true,
+                "command": "ct/event-load",
+                "body": {"events": [{"eventIndex": 0, "kind": 0, "content": "GET /health"}], "total": 1},
+            }),
+        );
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["request_seq"], json!(4));
+        assert_eq!(answers[0]["body"]["totalCount"], json!(1));
+
+        // 4. ct/load-history translates Python args -> LoadHistoryArg and formats HistoryUpdate & RefusalError.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/load-history",
+                    5,
+                    json!({"tracePath": worker_path, "variableName": "balance", "start": 0, "count": 10}),
+                ),
+            )
+            .await;
+        let to_backend = drain(&mut backend_rx);
+        assert_eq!(to_backend.len(), 1);
+        assert_eq!(to_backend[0]["command"], json!("ct/load-history"));
+        assert_eq!(to_backend[0]["arguments"]["expression"], json!("balance"));
+        assert_eq!(to_backend[0]["arguments"]["isForward"], json!(true));
+        assert!(to_backend[0]["arguments"]["location"].is_object());
+        let dap_seq = to_backend[0]["seq"].as_i64().unwrap();
+        manager.route_daemon_message(
+            Some(0),
+            &json!({
+                "type": "response",
+                "request_seq": dap_seq,
+                "success": true,
+                "command": "ct/load-history",
+                "body": {
+                    "expression": "balance",
+                    "results": [{"value": {"kind": 7, "i": "42"}, "location": {"path": "src/worker.rs", "line": 12, "rrTicks": 99}}],
+                    "total": 1,
+                    "start": 0
+                }
+            }),
+        );
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["history"][0]["ticks"], json!(99));
+        assert_eq!(answers[0]["body"]["history"][0]["variable"], json!("balance"));
+
+        // Non-materialized load-history refusal returns structured RefusalError payload (code 6206).
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/load-history",
+                    6,
+                    json!({"tracePath": worker_path, "variableName": "balance"}),
+                ),
+            )
+            .await;
+        let to_backend = drain(&mut backend_rx);
+        let dap_seq = to_backend[0]["seq"].as_i64().unwrap();
+        manager.route_daemon_message(
+            Some(0),
+            &json!({
+                "type": "response",
+                "request_seq": dap_seq,
+                "success": false,
+                "command": "ct/load-history",
+                "message": "EmulatorReplaySession::load_history is not available for MCR traces",
+            }),
+        );
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(answers[0]["body"]["refusal"], json!("backendLacksValueHistory"));
+        assert_eq!(answers[0]["body"]["refusalCode"], json!("6206"));
+        assert!(!answers[0]["body"]["hint"].as_str().unwrap_or("").is_empty());
+
+        // 5. ct/py-close-session tears down session cleanly.
+        manager
+            .dispatch_client_message(
+                1,
+                req("ct/py-close-session", 7, json!({"sessionPath": sess_path})),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["closed"], json!(true));
+        assert!(manager.resolve_trace_target(&session_key).is_none());
+        assert!(manager.resolve_trace_target(&worker_key).is_none());
+    }
+
+    #[tokio::test]
+    async fn marker_patch_correlation_marker_and_anchor_drift_work_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let src_dir = dir.path().join("api").join("files").join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let original_src = "def handle(req):\n    user = req.user\n    send_to_worker(req)\n    send_to_worker(req)\n    return ok\n";
+        let src_file = src_dir.join("api.py");
+        std::fs::write(&src_file, original_src).unwrap();
+
+        let (mut manager, mut rxs, _backend_rx, session_key, api_key, _worker_key) =
+            make_daemon_with_backend(dir.path(), 1);
+        let sess_path = session_key.trace_path.to_string_lossy().to_string();
+        let api_path = api_key.trace_path.to_string_lossy().to_string();
+
+        // Exact marker patch succeeds without mutating the file on disk.
+        let exact_patch = "\
+--- a/src/api.py
++++ b/src/api.py
+@@ -1,4 +1,5 @@ def handle(req):
+ def handle(req):
+     user = req.user
++    # @ct.send(http, key=req.id, show=user)
+     send_to_worker(req)
+     send_to_worker(req)
+";
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-apply-marker-patch",
+                    10,
+                    json!({"sessionPath": sess_path, "patch": exact_patch, "strict": true}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["applied"], json!(true));
+        assert_eq!(answers[0]["body"]["markersRegistered"], json!(1));
+        assert_eq!(answers[0]["body"]["markers_added"], json!(1));
+        assert_eq!(answers[0]["body"]["diagnostics"][0]["status"], json!("exact"));
+        assert_eq!(answers[0]["body"]["diagnostics"][0]["resolvedLine"], json!(3));
+        assert_eq!(
+            std::fs::read_to_string(&src_file).unwrap(),
+            original_src,
+            "patch overlay must stay strictly in-memory"
+        );
+
+        // Drifted patch with strict=true returns structured AnchorDriftError payload.
+        let drifted_patch = "\
+--- a/src/api.py
++++ b/src/api.py
+@@ -1,3 +1,4 @@
+ completely_missing_before()
++    # @ct.send(http, key=req.id)
+ nonexistent_call()
+";
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-apply-marker-patch",
+                    11,
+                    json!({"sessionPath": sess_path, "patch": drifted_patch, "strict": true}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(answers[0]["body"]["errorKind"], json!("anchor_drift"));
+        assert_eq!(answers[0]["body"]["anchorStatus"], json!("unmatched"));
+        assert!(!answers[0]["body"]["hint"].as_str().unwrap_or("").is_empty());
+
+        // Ambiguous add_correlation_marker returns candidates [3, 4] and hint.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-add-correlation-marker",
+                    12,
+                    json!({
+                        "sessionPath": sess_path,
+                        "path": "src/api.py",
+                        "direction": "send",
+                        "boundaryId": "http",
+                        "key": "req.id",
+                        "anchorContext": {
+                            "anchor": "    send_to_worker(req)"
+                        }
+                    }),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(answers[0]["body"]["errorKind"], json!("anchor_drift"));
+        assert_eq!(answers[0]["body"]["anchorStatus"], json!("ambiguous"));
+        assert_eq!(answers[0]["body"]["candidates"], json!([3, 4]));
+        assert!(!answers[0]["body"]["hint"].as_str().unwrap_or("").is_empty());
+
+        // Context-anchored tracepoint attaches cleanly to resolved line 3.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-add-tracepoint",
+                    13,
+                    json!({
+                        "tracePath": api_path,
+                        "path": "src/api.py",
+                        "expression": "log(req.id)",
+                        "anchorContext": {
+                            "before": ["    user = req.user"],
+                            "anchor": "    send_to_worker(req)",
+                            "after": ["    send_to_worker(req)"],
+                            "lineHint": 3
+                        }
+                    }),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["anchorStatus"], json!("exact"));
+        assert_eq!(answers[0]["body"]["resolvedLine"], json!(3));
+    }
+
+    #[tokio::test]
+    async fn macro_generated_branch_coverage_and_present_in_ui_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        let api_dir = dir.path().join("api");
+        let worker_dir = dir.path().join("worker");
+        std::fs::create_dir_all(&api_dir).unwrap();
+        std::fs::create_dir_all(&worker_dir).unwrap();
+
+        // Write a schema-2 macro_sourcemap.json + expanded.nim into `api/`.
+        std::fs::write(
+            api_dir.join("expanded.nim"),
+            "var c1 = 0\nvar c2 = 1\ninc c1\n",
+        )
+        .unwrap();
+        std::fs::write(
+            api_dir.join("macro_sourcemap.json"),
+            json!({
+                "schema": 2,
+                "expandedFilename": "expanded.nim",
+                "expansions": [{
+                    "path": "expanded.nim",
+                    "firstLine": 1,
+                    "lastLine": 2,
+                    "site": {"file": "src/api.py", "line": 10, "col": 1},
+                    "definition": {"file": "macros.nim", "line": 3, "col": 1},
+                    "name": "defineCounters",
+                    "fromMacro": true
+                }],
+                "expandedEntries": {
+                    "src/api.py": {"10": 1}
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Single client first (no other UI client connected).
+        let (mut manager, mut rxs, mut backend_rx, session_key, api_key, worker_key) =
+            make_daemon_with_backend(dir.path(), 1);
+        let sess_path = session_key.trace_path.to_string_lossy().to_string();
+        let api_path = api_key.trace_path.to_string_lossy().to_string();
+        let worker_path = worker_key.trace_path.to_string_lossy().to_string();
+
+        // 1. Macro expansions: real data on `api`, structured RefusalError on `worker`.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-macro-expansions",
+                    20,
+                    json!({"tracePath": api_path, "path": "src/api.py", "line": 10}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["expansions"][0]["name"], json!("defineCounters"));
+        assert!(answers[0]["body"]["expansions"][0]["expandedCode"]
+            .as_str()
+            .unwrap()
+            .contains("var c1 = 0"));
+
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-macro-expansions",
+                    21,
+                    json!({"tracePath": worker_path, "path": "src/worker.rs", "line": 5}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(answers[0]["body"]["refusal"], json!("noMacroSourcemap"));
+
+        // 2. Generated code: real data on `api`, structured RefusalError on `worker`.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-generated-code",
+                    22,
+                    json!({"tracePath": api_path, "path": "src/api.py", "line": 10}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["generatedPath"], json!("expanded.nim"));
+        assert_eq!(answers[0]["body"]["generatedLine"], json!(1));
+        assert_eq!(answers[0]["body"]["generatedText"], json!("var c1 = 0"));
+
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-generated-code",
+                    23,
+                    json!({"tracePath": worker_path, "path": "src/worker.rs", "line": 5}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(answers[0]["body"]["refusal"], json!("noSourcemap"));
+
+        // 3. Branch coverage: forwards to ct/load-step-lines and computes branches.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-branch-coverage",
+                    24,
+                    json!({"tracePath": api_path, "path": "src/api.py"}),
+                ),
+            )
+            .await;
+        let to_backend = drain(&mut backend_rx);
+        assert_eq!(to_backend[0]["command"], json!("ct/load-step-lines"));
+        let dap_seq = to_backend[0]["seq"].as_i64().unwrap();
+        manager.route_daemon_message(
+            Some(0),
+            &json!({
+                "type": "response",
+                "request_seq": dap_seq,
+                "success": true,
+                "command": "ct/load-step-lines",
+                "body": {
+                    "results": [
+                        {"location": {"path": "src/api.py", "line": 2, "functionName": "f"}, "sourceLine": "if x > 0:"},
+                        {"location": {"path": "src/api.py", "line": 3, "functionName": "f"}, "sourceLine": "    return 1"}
+                    ]
+                }
+            }),
+        );
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["totalBranches"], json!(1));
+        assert_eq!(answers[0]["body"]["coveredBranches"], json!(1));
+
+        // 4. present_in_ui without roomUrl or UI client -> RefusalError (noCollabRoom).
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-present-in-ui",
+                    25,
+                    json!({"sessionPath": sess_path, "role": "api", "ticks": 42}),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(answers[0]["body"]["refusal"], json!("noCollabRoom"));
+
+        // 5. present_in_ui with explicit roomUrl succeeds and returns deepLink.
+        manager
+            .dispatch_client_message(
+                1,
+                req(
+                    "ct/py-present-in-ui",
+                    26,
+                    json!({
+                        "sessionPath": sess_path,
+                        "role": "api",
+                        "ticks": 42,
+                        "roomUrl": "https://app.codetracer.com/room/demo",
+                        "note": "Root cause here"
+                    }),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rxs[0]);
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(
+            answers[0]["body"]["roomUrl"],
+            json!("https://app.codetracer.com/room/demo")
+        );
+        assert!(answers[0]["body"]["deepLink"]
+            .as_str()
+            .unwrap()
+            .contains("role=api&ticks=42"));
+    }
+
+    #[test]
+    fn script_grant_admits_new_session_and_passthrough_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("session.toml");
+        std::fs::write(&own, "version = 1\n").unwrap();
+        let grant = ScriptGrant {
+            trace_path: std::fs::canonicalize(&own).unwrap(),
+            host_source_reads: HostSourceReads::Refused,
+        };
+        let own_str = own.to_string_lossy().to_string();
+        for (cmd, key) in [
+            ("ct/sequence-diagram-load", "sessionPath"),
+            ("ct/event-load", "tracePath"),
+            ("ct/load-history", "tracePath"),
+            ("ct/py-open-session", "sessionPath"),
+            ("ct/py-apply-marker-patch", "sessionPath"),
+            ("ct/py-branch-coverage", "tracePath"),
+        ] {
+            let msg = req(cmd, 1, json!({key: own_str}));
+            let admitted = grant.admit(msg).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+            assert_eq!(admitted["arguments"]["hostSourceReads"], json!(false));
+        }
     }
 }

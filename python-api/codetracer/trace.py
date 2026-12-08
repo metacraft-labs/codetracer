@@ -31,6 +31,7 @@ from codetracer.session import (
     ValueChange,
     _parse_location,
     _raise_if_anchor_drift,
+    _raise_if_refusal,
     _validate_paging,
 )
 from codetracer.types import (
@@ -2064,6 +2065,9 @@ class Trace:
             {"tracePath": self._path, "path": path, "line": int(line)},
         )
         if not response.get("success"):
+            _raise_if_refusal(
+                response, default_message=f"macro_expansions({path!r}, {line}) refused"
+            )
             raise TraceError(
                 response.get(
                     "message", f"macro_expansions({path!r}, {line}) failed"
@@ -2106,6 +2110,9 @@ class Trace:
             {"tracePath": self._path, "path": path, "line": int(line)},
         )
         if not response.get("success"):
+            _raise_if_refusal(
+                response, default_message=f"generated_code({path!r}, {line}) refused"
+            )
             raise TraceError(
                 response.get(
                     "message", f"generated_code({path!r}, {line}) failed"
@@ -2149,6 +2156,9 @@ class Trace:
             "ct/py-branch-coverage", args
         )
         if not response.get("success"):
+            _raise_if_refusal(
+                response, default_message=f"branch_coverage({path!r}) refused"
+            )
             raise TraceError(
                 response.get("message", f"branch_coverage({path!r}) failed")
             )

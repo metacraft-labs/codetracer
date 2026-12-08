@@ -1016,6 +1016,27 @@ def _raise_if_anchor_drift(
         )
 
 
+def _raise_if_refusal(
+    response: dict,
+    *,
+    default_message: str = "Operation refused",
+) -> None:
+    """Inspect a daemon error response and raise :class:`RefusalError` when structured."""
+    body = response.get("body") or {}
+    refusal = str(body.get("refusal", "") or "")
+    code = str(
+        body.get("refusalCode", body.get("refusal_code", body.get("code", ""))) or ""
+    )
+    hint = str(body.get("hint", "") or "")
+    if refusal or code:
+        raise RefusalError(
+            response.get("message", default_message),
+            code=code or refusal,
+            refusal=refusal or code,
+            hint=hint,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Multi-process Session handle
 # ---------------------------------------------------------------------------
@@ -1777,6 +1798,7 @@ class Session:
 
         response = self._connection.send_request("ct/py-present-in-ui", args)
         if not response.get("success"):
+            _raise_if_refusal(response, default_message="present_in_ui() refused")
             raise TraceError(
                 response.get("message", "present_in_ui() failed")
             )

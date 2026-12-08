@@ -26,6 +26,7 @@ mod replay_supervision;
 mod script_confinement;
 mod script_executor;
 mod session;
+pub mod session_api;
 mod trace_metadata;
 
 use std::error::Error;
