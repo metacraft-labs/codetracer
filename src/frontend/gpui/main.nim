@@ -104,6 +104,8 @@ import ./window_geometry
 import ./window_gestures
 import ./welcome_leaf
 import headless_app/welcome_tabs
+import headless_app/layout_gesture_ops   # Layout-Gestures §5.2: what a gesture does
+import headless_app/layout_arrange_mode  # …and §5.3, the arrange mode
 import ./window_top_bar
 import ./abs_box
 import ./agent_harbor/ah_inbox_group
@@ -193,6 +195,7 @@ from ./agent_harbor/ah_changes_inbox_parts import panelPresses
 from ../viewmodel/keymap/scope_path import SessionComposerScope
 from ../viewmodel/views/agent_harbor_palette import ahPalette
 import ct_docking_layout/auto_hide_hover
+from ct_docking_layout/layout_interaction import equalizeContainerCommand
 import headless_app/codetracer_panes
 import headless_app/footer_info
 import headless_app/file_tree_menu   # K19: the Files pane's menu
@@ -281,6 +284,8 @@ OPTIONS:
                     and the same events aimed at a part of the window by
                     name, read off the window's geometry:
                       menu:<title>  control:<id> (the pointer rests on it)
+                      divider:<i>[:<d>] (the i-th divider pressed and
+                        released, or dragged d px along its axis first)
                       menuitem:<label> (an item of the open menu, pressed)
                       label:<pane> (its strip label)  pin:<pane>  unpin
                       drag:<pane>:top (its tab to the top margin)
@@ -756,6 +761,8 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
                        # M73 (#840), M71 (#838): the plain vertical wheel.
                        "wheel", "vbar",
                        "ctx", "label-menu",
+                       # Layout-Gestures §5.5: a divider pressed or dragged.
+                       "divider",
                        # PLAT-52: the Terminal Output pane's events.
                        "term",
                        # PLAT-51: a list pane's scrollbar scrubber, and
@@ -1612,9 +1619,6 @@ var
     ## PLAT-68 (Mode-Transitions §8.1): the status line's note
     ## (`gStatusNote`) is a key's inert-in-this-mode note, which the next key
     ## the router answers takes away.
-  gMaximised = none(PaneKind)
-    ## PLAT-50 (K7): the pane whose container "Maximise container" shows
-    ## alone, until "Minimise container".
   gTracepointsRun = 0
     ## PLAT-50: how many tracepoints the omnibar swept (each its own id).
   gTracepointAt: tuple[path: string, line: int]
@@ -2604,8 +2608,20 @@ proc footerInfo(): string =
     footerFileInfoText(gSession.getCurrentFile())
   else: ""
 
-proc maximisedLayout(layout: Layout; pane: PaneKind): Layout
-  ## PLAT-50 (K7): forward-declared; defined with the clicks.
+
+var gArrange = initArrangeMode()
+  ## Layout-Gestures §5.3: the arrange mode (`layout_arrange_mode`).
+var gArrangeSession: JsonNode
+  ## The arrangement when the resize sub-mode opened (`saveWindowLayout`):
+  ## `Escape` puts it back, `Enter` keeps what the session did.
+
+proc arrangeEvent(r: GpuiRenderer; ev: ArrangeEvent)
+  ## Forward-declared: a press ends the mode (`windowPointer`).
+
+var gDividerPress: tuple[container: string; index: int; atMs: int64] =
+  ("", -1, 0'i64)
+  ## The last press on a divider: a second one on the same divider within
+  ## the multi-click interval is a double-click (Layout-Gestures §5.5).
 
 proc stripHeading(r: GpuiRenderer; pane: GpuiElement)
   ## Forward-declared for `adoptNewLeaves`.
@@ -2695,9 +2711,9 @@ proc drawArrangement(r: GpuiRenderer): bool =
   ## arrangement was drawn (a refused projection leaves the last one).
   var layout = gGestures.previewLayout(committedLayout(),
                                       gLayoutSettings.liveResize)
-  # PLAT-50 (K7): a maximised container is drawn alone.
-  if gMaximised.isSome:
-    layout = maximisedLayout(layout, gMaximised.get)
+  # Layout-Gestures §6 (PLAT-50 K7): the zoomed region is drawn alone
+  # (`shownLayout`); "Maximise container" is that zoom.
+  layout = shownLayout(layout)
   let projection = projectDock(layout, gShell.viewport)
   if projection.status == dpsRefused:
     return false
@@ -4611,6 +4627,10 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
   # it (a press on a Files row has left it already, `onPaneClick`).
   if kind in {gekPointerDown, gekContextMenu, gekAuxDown}:
     leaveFilesField(r)
+    # Layout-Gestures §5.3: a press ends the arrange mode (a resize
+    # session's sizes stay).
+    if gArrange.isOpen:
+      arrangeEvent(r, aeLeave)
   case kind
   of gekContextMenu:
     # PLAT-58 (K59): a right press on a Requests row opens its menu.
@@ -4761,8 +4781,29 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
     # PLAT-51: a new tab's Welcome Screen owns the body.
     if welcomePress(r, x, y):
       return
+    # Layout-Gestures §5.5: a double-click on a divider equalizes its row or
+    # column, one level (`equalizeContainerCommand`); the second press
+    # starts no drag.
+    let onDivider = gGeom.dividerAt(x, y)
+    if onDivider >= 0:
+      let dv = gGeom.dividers[onDivider]
+      let nowMs = int64(epochTime() * 1000)
+      if gDividerPress.container == dv.container and
+         gDividerPress.index == dv.index and
+         nowMs - gDividerPress.atMs <= int64(gLayoutSettings.multiClickIntervalMs):
+        gDividerPress = ("", -1, 0'i64)
+        let c = equalizeContainerCommand(committedLayout(), dv.container)
+        if c.isSome:
+          applyGestureCommand(r, c.get)
+          discard drawArrangement(r)
+        return
+      gDividerPress = (dv.container, dv.index, nowMs)
     step = gGestures.pointerDown(committedLayout(), gGeom, x, y)
   of gekPointerMove:
+    # A divider that was dragged was not clicked: its press is no half of a
+    # double-click.
+    if gGestures.active:
+      gDividerPress = ("", -1, 0'i64)
     if gColumnDrag.active:
       dragEventSeparator(r, x, release = false)
       return
@@ -11969,25 +12010,16 @@ proc editorMenuAt(path: string; line, column: int): ContextMenuModel =
 
 # ---- the window's maximised container --------------------------------------
 
-proc maximisedLayout(layout: Layout; pane: PaneKind): Layout =
-  ## PLAT-50 (K7): "Maximise container" — the window shows the stack `pane`
-  ## is in (the desktop's GoldenLayout container), alone; the docked panes
-  ## stay docked. The committed layout is untouched: minimising shows it
-  ## again.
-  result = clone(layout)
-  let leaf = result.tree.find(pane)
-  if leaf.isNil:
-    return
-  let parent = result.tree.parentOf(leaf)
-  let container = if not parent.isNil and parent.kind == lnStack: parent
-                  else: leaf
-  result.tree = clone(container)
-  result.tree.weight = 1.0
+proc layoutZoomed(): bool =
+  committedLayout().zoom.mode != zmOff
 
 proc toggleMaximised(r: GpuiRenderer; pane: PaneKind) =
-  gMaximised = if gMaximised.isSome: none(PaneKind) else: some(pane)
-  traceGesture(if gMaximised.isSome: "maximised " & $pane
-               else: "minimised")
+  ## "Maximise container" / "Minimise container": the core's zoom
+  ## (`cmdSetZoom`), so the tab menu, the chord and the remembered layout
+  ## hold one state.
+  let zoomed = layoutZoomed()
+  applyGestureCommand(r, cmdSetZoom(pane, if zoomed: zmOff else: zmRegion))
+  traceGesture(if zoomed: "minimised" else: "maximised " & $pane)
   discard drawArrangement(r)
 
 # ---- the event log's order -------------------------------------------------
@@ -13174,6 +13206,60 @@ proc cycleFocus(r: GpuiRenderer; step: int) =
 proc editorFocused(): bool =
   gFocusPane == $paneEditor
 
+proc performGesture(r: GpuiRenderer; operation: string; edgeFallback: bool) =
+  ## Layout-Gestures §5.2 in the window: the core's answer for `operation`
+  ## with the focus on the focused pane (`gestureFor`), applied through the
+  ## shell's one door (`applyGestureCommand`). A command the core would
+  ## refuse is never proposed: it comes back as a note for the status line.
+  var ctx = initGestureContext(paneId(gFocusPane))
+  ctx.stepPercent = float(gLayoutSettings.resizeStepPercent)
+  ctx.edgeFallback = edgeFallback
+  let layout = committedLayout()
+  let answer = gestureFor(operation, layout, ctx)
+  case answer.kind
+  of gaCommand:
+    applyGestureCommand(r, answer.command.get)
+    discard drawArrangement(r)
+  of gaZoom:
+    let off = layout.zoom.mode == answer.zoomMode
+    applyGestureCommand(r, cmdSetZoom(paneId(gFocusPane),
+                                      if off: zmOff else: answer.zoomMode))
+    traceGesture(if off: "minimised" else: "maximised " & gFocusPane)
+    discard drawArrangement(r)
+  of gaFocus:
+    focusPaneByKeys(r, $answer.focus.get)
+  of gaNote:
+    sayStatus(answer.note)
+  of gaNotGesture:
+    discard
+
+proc arrangeEvent(r: GpuiRenderer; ev: ArrangeEvent) =
+  ## One arrange-mode event: its layers pushed and popped with the state,
+  ## and the resize session kept or put back.
+  let wasResizing = gArrange.state == asResizing
+  let s = gArrange.step(ev, 0)
+  for e in s.effects:
+    case e
+    of efPushResize:
+      if not wasResizing:
+        gArrangeSession = gShell.saveWindowLayout(gWindow)
+    of efSquashSession:
+      gArrangeSession = nil
+    of efRevertSession:
+      if not gArrangeSession.isNil:
+        let back = gShell.restoreWindowLayout(gWindow, gArrangeSession)
+        traceGesture(if back.kind == wsApplied: "resize session reverted"
+                     else: "the resize session could not be reverted")
+        gArrangeSession = nil
+    of efPushArrange, efPopArrange, efPopResize:
+      discard
+  traceGesture("arrange " & $gArrange.state)
+  syncOverlayLayers()
+  discard drawArrangement(r)
+
+proc isArrangeLayer(layer: string): bool =
+  layer.endsWith(":" & ArrangeTable) or layer.endsWith(":" & ArrangeResizeTable)
+
 proc windowSessionFacts(): SessionFacts =
   ## The ViewModels' facts the context keys derive from (`contextKeysOf`) —
   ## the terminal's `runtime.sessionFacts`, from this window's models.
@@ -13287,6 +13373,12 @@ proc syncOverlayLayers() =
   want(MenuTable, "", menuOpen)
   want(LayoutGestureTable, "", gesture)
   want(ContentViewTable, "", gContent.open)
+  # Layout-Gestures §5.3: the arrange mode's layer, and its resize
+  # sub-mode's above it, exactly while the mode is in that state.
+  if gArrange.state != asResizing: want(ArrangeResizeTable, "RESIZE", false)
+  if not gArrange.isOpen: want(ArrangeTable, "ARRANGE", false)
+  want(ArrangeTable, "ARRANGE", gArrange.isOpen)
+  want(ArrangeResizeTable, "RESIZE", gArrange.state == asResizing)
   syncVideoPlayerLayers()
 
 proc refreshMenuShortcuts() =
@@ -14160,6 +14252,15 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
   # PLAT-70 Part E: `F6` / `Shift+F6` — the keyboard's way to a pane.
   window.onEach(["layout.focus-next-pane", "layout.focus-previous-pane"], act do:
     cycleFocus(r, (if c.name == "layout.focus-next-pane": 1 else: -1)))
+  # Layout-Gestures §5.2: the tiling gestures, as the docking core answers
+  # them. `edge` lets a resize step at the outer edge move the other divider.
+  window.onEach(@LayoutGestureOperations, act do:
+    performGesture(r, c.name, edgeFallback = c.argument == "edge"))
+  window.onEach(["layout.arrange-mode", "layout.arrange-resize",
+                 "layout.arrange-resize-keep", "layout.arrange-resize-cancel",
+                 "layout.arrange-leave"], act do:
+    let (_, ev) = operationEvent(c.name)
+    arrangeEvent(r, ev))
   window.bindOp("list.copy", act do:
     let (text, what) = focusedRowText()
     if text.len == 0: traceGesture("nothing is selected here to copy")
@@ -14543,6 +14644,11 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
   traceGesture("key " & name & " at " & $path)
   let mode = if gFindBrowsing and not gFind.open: nmSearch else: nmNormal
   let res = gRouter.route(windowSessionFacts(), path, mode, name, nowMs)
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if gArrange.isOpen and res.kind != erPending and
+     not isArrangeLayer(res.layer):
+    arrangeEvent(r, aeUnboundKey)
   # An inert note says what the LAST key did; the next one the router
   # answers takes it away (a note `sayStatus` wrote for anything else stays).
   let hadNote = gInertNoteShown
@@ -14806,7 +14912,7 @@ proc onPaneClick(c: GPaneClick) =
       return
     for k in PaneKind:
       if $k == c.key:
-        openContextMenuAt(r, tabContextMenu(k, gMaximised.isSome), c.x, c.y)
+        openContextMenuAt(r, tabContextMenu(k, layoutZoomed()), c.x, c.y)
   of gcpStateControl:
     # PLAT-51: a Variables row's value controls — the history button (K40),
     # the origin badge (K41), a watch's remove control.
@@ -16306,6 +16412,24 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
       else:
         return "unknown scrub event '" & parts[2] & "'"
     of "press": windowPointer(r, gekPointerDown, at(1), at(2))
+    of "divider":
+      # Layout-Gestures §5.5: `divider:<i>` presses and releases the middle
+      # of the window's i-th divider (`gGeom.dividers`); `divider:<i>:<d>`
+      # drags it `d` pixels along its axis first.
+      let i = at(1)
+      if i < 0 or i >= gGeom.dividers.len:
+        return "no divider " & $i
+      let dv = gGeom.dividers[i]
+      let cx = dv.rect.x + dv.rect.w div 2
+      let cy = dv.rect.y + dv.rect.h div 2
+      windowPointer(r, gekPointerDown, cx, cy)
+      if parts.len > 2:
+        let d = at(2)
+        let (tx, ty) = if dv.horizontal: (cx + d, cy) else: (cx, cy + d)
+        windowPointer(r, gekPointerMove, tx, ty)
+        windowPointer(r, gekPointerUp, tx, ty)
+      else:
+        windowPointer(r, gekPointerUp, cx, cy)
     of "contextmenu":  # ir1-gate: not a key (the `contextmenu:` window-op, a dispatch)
       # the `contextmenu` event a right-click sends after its press
       windowPointer(r, gekContextMenu, at(1), at(2))
