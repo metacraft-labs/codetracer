@@ -71,6 +71,7 @@ import viewmodels/[
   request_panel_vm,
   trace_log_vm,
   command_palette_vm,
+  sequence_diagram_vm,
 ]
 
 type
@@ -118,6 +119,8 @@ type
       ## Lean `HTTP Requests` preset (`cpHttpRequests`) over the shared Chronology VM.
     transactionsChronologyVM*: EventLogVM
       ## Lean `Transactions` preset (`cpTransactions`) over the shared Chronology VM.
+    sequenceDiagramVM*: SequenceDiagramVM
+      ## Strictly backend-windowed multi-process Sequence Diagram VM.
     flowVM*: FlowVM
     editorVM*: EditorVM
     timelineVM*: TimelineVM
@@ -292,6 +295,8 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     session.httpChronologyVM = createHttpRequestsChronologyVM(session.store)
   if session.transactionsChronologyVM.isNil:
     session.transactionsChronologyVM = createTransactionsChronologyVM(session.store)
+  if session.sequenceDiagramVM.isNil:
+    session.sequenceDiagramVM = createSequenceDiagramVM(session.store)
   if session.flowVM.isNil:
     session.flowVM = createFlowVM(session.store)
   if session.editorVM.isNil:
@@ -610,6 +615,8 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.httpChronologyVM.dispose()
   if not session.transactionsChronologyVM.isNil:
     session.transactionsChronologyVM.dispose()
+  if not session.sequenceDiagramVM.isNil:
+    session.sequenceDiagramVM.dispose()
   if not session.flowVM.isNil:
     session.flowVM.dispose()
   if not session.editorVM.isNil:

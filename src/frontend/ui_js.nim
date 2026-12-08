@@ -30,7 +30,7 @@ import
   asyncjs, strformat, strutils, sequtils, jsffi, algorithm, jsconsole, macros,
   options, json, tables,
   ui/[agent_activity, agent_workspace, layout, editor, trace, event_log,
-      state, calltrace, menu, status,
+      sequence_diagram, state, calltrace, menu, status,
       debug_toolbar, flow, filesystem, vcs, value, repl,
       build, errors, search_results, welcome_screen, scratchpad,
       trace_log, terminal_output, shell,
@@ -3092,6 +3092,9 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
     # that recording in the process tree would.
     if not sessionVM.eventLogVM.isNil:
       sessionVM.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
+        sessionVM.onSwitchProcess(recordingId, runToEntry = false)
+    if not sessionVM.sequenceDiagramVM.isNil:
+      sessionVM.sequenceDiagramVM.onSwitchProcessProc = proc(recordingId: string) =
         sessionVM.onSwitchProcess(recordingId, runToEntry = false)
 
   initPanelVM("installBuildRunner"):

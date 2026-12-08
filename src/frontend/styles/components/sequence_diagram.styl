@@ -1,0 +1,471 @@
+@import "../generated/index"
+@import "widget_constants"
+
+// Multi-Process Sequence Diagram Pane
+// Strictly virtualized viewport using CodeTracer's Dark & Light design tokens.
+
+.ct-sequence-diagram,
+.ct-sequence-diagram.component-container
+  height: 100%
+  display: flex
+  flex-direction: column
+  overflow: hidden
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: "SpaceGrotesk", sans-serif
+  font-size: 0.75rem !important
+  line-height: 1.35 !important
+  box-sizing: border-box
+
+// ---------------------------------------------------------------------------
+// Toolbar
+// ---------------------------------------------------------------------------
+
+.ct-seq-toolbar
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  gap: CONTROL_GAP
+  padding: 0.375rem PANEL_INSET
+  flex-shrink: 0
+  background: colors-ui-surface-base-panel
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+.ct-seq-search
+  flex: 1 1 10rem
+  min-width: 7.5rem
+  font-family: "SpaceGrotesk", sans-serif !important
+  height: INPUT_HEIGHT_MD
+  max-height: INPUT_HEIGHT_MD
+
+.ct-seq-toolbar-controls
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  gap: CONTROL_GAP
+  flex: 0 1 auto
+
+.ct-seq-btn
+  appearance: none
+  height: CONTROL_HEIGHT_MD
+  padding: 0 0.5625rem
+  border-radius: CONTROL_RADIUS
+  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  background: colors-ui-surface-base-raised
+  color: colors-ui-text-primary-body-subtle
+  font-family: "SpaceGrotesk", sans-serif
+  font-size: 0.6875rem
+  font-weight: 500
+  white-space: nowrap
+  cursor: pointer
+
+  &:hover
+    background: LIST_HOVER_BG
+    color: colors-ui-text-primary-headings
+
+  &[data-active="true"]
+    background: by-mode(rgba(99, 102, 241, 0.18), rgba(79, 70, 229, 0.12))
+    border-color: by-mode(rgba(129, 140, 248, 0.65), rgba(79, 70, 229, 0.5))
+    color: by-mode(#c7d2fe, #3730a3)
+
+.ct-seq-live-badge
+  display: none
+  align-items: center
+  padding: 0.125rem 0.4375rem
+  border-radius: 999px
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  font-weight: 700
+  letter-spacing: 0.06em
+  background: rgba(16, 185, 129, 0.16)
+  border: 0.0625rem solid rgba(16, 185, 129, 0.45)
+  color: by-mode(#6ee7b7, #047857)
+
+  &[data-live="true"]
+    display: inline-flex
+
+// ---------------------------------------------------------------------------
+// Topic Filter Chips Strip
+// ---------------------------------------------------------------------------
+
+.ct-seq-chips
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  gap: 0.375rem
+  padding: 0.3125rem PANEL_INSET
+  flex-shrink: 0
+  background: colors-ui-surface-base-panel
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+  &:empty
+    display: none
+
+.ct-seq-chip
+  appearance: none
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  gap: 0.3125rem
+  height: 1.375rem
+  padding: 0 0.5rem
+  border-radius: DROPDOWN_RADIUS !important
+  border: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-base-raised
+  color: colors-ui-text-primary-body-subtle
+  font-family: "SpaceGrotesk", sans-serif
+  font-size: 0.6875rem
+  font-weight: 500
+  line-height: 1
+  white-space: nowrap
+  cursor: pointer
+
+  &:hover
+    background: LIST_HOVER_BG
+    color: colors-ui-text-primary-body
+
+  &.is-active
+    background: colors-ui-surface-base-card
+    border-color: colors-ui-border-primary
+    color: colors-ui-text-primary-headings
+
+.ct-seq-chip-count
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-label
+
+// ---------------------------------------------------------------------------
+// Virtualized Scroll Viewport & Sticky Participant Header
+// ---------------------------------------------------------------------------
+
+.ct-seq-viewport
+  flex: 1 1 0
+  min-height: 0
+  overflow: auto
+  position: relative
+  background: colors-ui-surface-base-panel
+
+.ct-seq-header
+  position: sticky
+  top: 0
+  z-index: 6
+  display: flex
+  align-items: stretch
+  background: colors-ui-surface-base-card
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  box-shadow: 0 1px 0 colors-ui-border-secondary
+
+.ct-seq-participant
+  appearance: none
+  flex: 0 0 auto
+  display: flex
+  flex-direction: column
+  align-items: center
+  justify-content: center
+  gap: 0.25rem
+  padding: 0.5rem 0.5rem
+  border: 0
+  border-right: 0.0625rem solid colors-ui-border-secondary
+  background: transparent
+  color: colors-ui-text-primary-headings
+  cursor: pointer
+  box-sizing: border-box
+
+  &:last-child
+    border-right: 0
+
+  &:hover
+    background: LIST_HOVER_BG
+
+  &.is-active
+    background: colors-editor-surface-select
+
+.ct-seq-participant-top
+  display: flex
+  align-items: center
+  justify-content: center
+  max-width: 100%
+
+.ct-seq-participant-label
+  font-size: 0.75rem
+  font-weight: 600
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+  color: colors-ui-text-primary-headings
+
+.ct-seq-participant-meta
+  display: inline-flex
+  align-items: center
+  gap: 0.375rem
+
+.ct-seq-lang-pill
+  display: inline-flex
+  align-items: center
+  padding: 0.0625rem 0.375rem
+  border-radius: 999px
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  font-weight: 600
+  border: 0.0625rem solid transparent
+
+.ct-seq-lang-nim
+  background: by-mode(rgba(250, 204, 21, 0.14), rgba(202, 138, 4, 0.12))
+  border-color: by-mode(rgba(250, 204, 21, 0.35), rgba(202, 138, 4, 0.35))
+  color: by-mode(#fde047, #a16207)
+
+.ct-seq-lang-go
+  background: by-mode(rgba(56, 189, 248, 0.14), rgba(2, 132, 199, 0.12))
+  border-color: by-mode(rgba(56, 189, 248, 0.35), rgba(2, 132, 199, 0.35))
+  color: by-mode(#7dd3fc, #0369a1)
+
+.ct-seq-lang-rust
+  background: by-mode(rgba(251, 146, 60, 0.14), rgba(234, 88, 12, 0.12))
+  border-color: by-mode(rgba(251, 146, 60, 0.35), rgba(234, 88, 12, 0.35))
+  color: by-mode(#fdba74, #c2410c)
+
+.ct-seq-lang-ts
+  background: by-mode(rgba(96, 165, 250, 0.14), rgba(37, 99, 235, 0.12))
+  border-color: by-mode(rgba(96, 165, 250, 0.35), rgba(37, 99, 235, 0.35))
+  color: by-mode(#93c5fd, #1d4ed8)
+
+.ct-seq-lang-py
+  background: by-mode(rgba(52, 211, 153, 0.14), rgba(5, 150, 105, 0.12))
+  border-color: by-mode(rgba(52, 211, 153, 0.35), rgba(5, 150, 105, 0.35))
+  color: by-mode(#6ee7b7, #047857)
+
+.ct-seq-lang-vm
+  background: by-mode(rgba(192, 132, 252, 0.14), rgba(147, 51, 234, 0.12))
+  border-color: by-mode(rgba(192, 132, 252, 0.35), rgba(147, 51, 234, 0.35))
+  color: by-mode(#d8b4fe, #7e22ce)
+
+.ct-seq-lang-default
+  background: colors-ui-surface-base-raised
+  border-color: colors-ui-border-secondary
+  color: colors-ui-text-primary-label
+
+.ct-seq-participant-count
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-label
+
+// ---------------------------------------------------------------------------
+// Virtual Spacer, Translated Window & SVG Arrows
+// ---------------------------------------------------------------------------
+
+.ct-seq-spacer
+  position: relative
+  box-sizing: border-box
+
+.ct-seq-window
+  position: relative
+  will-change: transform
+
+.ct-seq-row
+  position: relative
+  box-sizing: border-box
+  border-bottom: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.03), rgba(0, 0, 0, 0.04))
+
+  &:hover
+    background: LIST_HOVER_BG
+
+  &.is-selected
+    background: colors-editor-surface-select
+
+  &.is-playhead
+    background: by-mode(rgba(99, 102, 241, 0.10), rgba(79, 70, 229, 0.07))
+
+  &.is-future
+    opacity: 0.48
+
+.ct-seq-row-svg
+  display: block
+  pointer-events: none
+
+.ct-seq-lifeline
+  stroke: colors-ui-border-secondary
+  stroke-width: 1
+  stroke-dasharray: 3 3
+
+.ct-seq-shaft
+  stroke-width: 1.75
+  stroke: by-mode(#94a3b8, #475569)
+
+  &.ct-seq-kind-matched
+    stroke: by-mode(#38bdf8, #0284c7)
+
+  &.ct-seq-kind-multicast
+    stroke: by-mode(#a78bfa, #7c3aed)
+
+  &.ct-seq-arrow-pending
+    stroke: by-mode(#fbbf24, #d97706)
+
+  &.ct-seq-arrow-undelivered
+    stroke: by-mode(#f87171, #dc2626)
+
+  &.ct-seq-arrow-in-flight
+    stroke: by-mode(#94a3b8, #64748b)
+
+.ct-seq-shaft-dashed
+  stroke-dasharray: 5 3
+
+.ct-seq-arrowhead
+  fill: by-mode(#94a3b8, #475569)
+
+  &.ct-seq-kind-matched
+    fill: by-mode(#38bdf8, #0284c7)
+
+  &.ct-seq-kind-multicast
+    fill: by-mode(#a78bfa, #7c3aed)
+
+  &.ct-seq-arrow-undelivered
+    fill: by-mode(#f87171, #dc2626)
+
+.ct-seq-sender-dot
+  fill: by-mode(#e2e8f0, #334155)
+  stroke: colors-ui-surface-base-panel
+  stroke-width: 1.5
+
+  &.ct-seq-kind-matched
+    fill: by-mode(#38bdf8, #0284c7)
+
+  &.ct-seq-kind-multicast
+    fill: by-mode(#a78bfa, #7c3aed)
+
+  &.ct-seq-arrow-undelivered
+    fill: by-mode(#f87171, #dc2626)
+
+.ct-seq-undelivered-x
+  stroke: by-mode(#f87171, #dc2626)
+  stroke-width: 2
+  stroke-linecap: round
+
+.ct-seq-stub-end
+  fill: colors-ui-surface-base-panel
+  stroke: by-mode(#94a3b8, #64748b)
+  stroke-width: 1.5
+
+// Floating label pill above arrow
+.ct-seq-label-pill
+  appearance: none
+  position: absolute
+  top: 2px
+  transform: translateX(-50%)
+  z-index: 2
+  display: inline-flex
+  align-items: center
+  gap: 0.3125rem
+  max-width: 18rem
+  padding: 0.0625rem 0.4375rem
+  border-radius: 0.25rem
+  border: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-base-card
+  color: colors-ui-text-primary-body
+  font-family: "SpaceGrotesk", sans-serif
+  font-size: 0.6875rem
+  line-height: 1.25
+  white-space: nowrap
+  cursor: pointer
+
+  &:hover
+    border-color: colors-ui-border-primary
+    color: colors-ui-text-primary-headings
+
+.ct-seq-label-topic
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  color: colors-ui-text-primary-label
+
+.ct-seq-label-text
+  overflow: hidden
+  text-overflow: ellipsis
+  font-weight: 500
+
+.ct-seq-fanout-badge
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  padding: 0 0.25rem
+  border-radius: 0.1875rem
+  background: by-mode(rgba(167, 139, 250, 0.18), rgba(124, 58, 237, 0.12))
+  color: by-mode(#ddd6fe, #6d28d9)
+
+.ct-seq-label-latency
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-label
+
+.ct-seq-state-pill
+  font-family: "SpaceMono", monospace
+  font-size: 0.5625rem
+  text-transform: uppercase
+  padding: 0 0.25rem
+  border-radius: 0.1875rem
+
+.ct-seq-state-pill-pending
+  background: rgba(251, 191, 36, 0.18)
+  color: by-mode(#fde68a, #b45309)
+
+.ct-seq-state-pill-undelivered
+  background: rgba(248, 113, 113, 0.18)
+  color: by-mode(#fecaca, #b91c1c)
+
+.ct-seq-state-pill-in-flight
+  background: rgba(148, 163, 184, 0.18)
+  color: colors-ui-text-primary-label
+
+// Clickable sender tail & receiver arrowhead hit targets
+.ct-seq-hit
+  appearance: none
+  position: absolute
+  top: 20px
+  width: 16px
+  height: 16px
+  margin-left: -8px
+  padding: 0
+  border: 0
+  border-radius: 999px
+  background: transparent
+  cursor: pointer
+  z-index: 3
+
+  &:hover,
+  &:focus-visible
+    background: by-mode(rgba(99, 102, 241, 0.28), rgba(79, 70, 229, 0.22))
+    outline: 1.5px solid by-mode(#818cf8, #4f46e5)
+
+// Live indigo horizontal playhead bar
+.ct-seq-playhead-bar
+  position: absolute
+  left: 0
+  height: 2px
+  z-index: 4
+  pointer-events: none
+  background: by-mode(#6366f1, #4f46e5)
+  box-shadow: 0 0 6px by-mode(rgba(99, 102, 241, 0.75), rgba(79, 70, 229, 0.45))
+
+.ct-seq-empty
+  padding: 1.5rem PANEL_INSET
+  color: colors-ui-text-primary-label
+  font-size: 0.75rem
+  text-align: center
+
+// ---------------------------------------------------------------------------
+// Footer
+// ---------------------------------------------------------------------------
+
+.ct-seq-footer
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.75rem
+  padding: 0.25rem PANEL_INSET
+  flex-shrink: 0
+  background: colors-ui-surface-base-card
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  color: colors-ui-text-primary-label
+  font-family: "SpaceMono", monospace
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums

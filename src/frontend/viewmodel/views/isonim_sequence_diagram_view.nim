@@ -1,0 +1,615 @@
+## views/isonim_sequence_diagram_view.nim
+##
+## Strictly virtualized IsoNim view for the multi-process Sequence Diagram pane.
+##
+## Virtualization invariant:
+## - `.ct-seq-spacer` sets `height: <totalCount * SequenceRowHeightPx>px`.
+## - `.ct-seq-window` is translated via `transform: translateY(<windowStart * SequenceRowHeightPx>px)`.
+## - ONLY `vm.windowEdges.val` (bounded server-side to <= 200 rows) are ever
+##   materialized in the DOM/SVG tree, regardless of whether the trace has
+##   300 edges or 1,000,000 edges.
+##
+## Works identically over both `WebRenderer` (browser/Electron SVG namespace)
+## and `MockRenderer` (native unit tests).
+
+import std/[options, strutils]
+
+import isonim/core/[signals, computation]
+import isonim/dsl/[ui, components]
+import isonim/testing/mock_dom
+
+when defined(js):
+  import isonim/web/web_renderer
+  import isonim/web/dom_api as isonim_dom
+
+import ../viewmodels/sequence_diagram_vm
+
+export signals, computation, components
+
+const
+  SequenceDiagramContainerClass* = "component-container ct-sequence-diagram"
+  SequenceColWidthPx* = 168
+
+# ---------------------------------------------------------------------------
+# SVG element helper (SVG namespace on WebRenderer, plain element on MockRenderer)
+# ---------------------------------------------------------------------------
+
+when defined(js):
+  proc createSvgDomElement(tag: cstring): isonim_dom.Element
+    {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
+  proc domScrollTop(el: isonim_dom.Element): int
+    {.importjs: "Math.max(0, Math.floor(#.scrollTop || 0))".}
+  proc domClientHeight(el: isonim_dom.Element): int
+    {.importjs: "Math.max(0, Math.floor(#.clientHeight || 0))".}
+  proc seqInputValue(node: isonim_dom.Node): cstring
+    {.importjs: "(#.value || '')".}
+  proc attachScrollListener(el: isonim_dom.Element; cb: proc())
+    {.importjs: "#.addEventListener('scroll', #, { passive: true })".}
+  proc copyTextToClipboard(text: cstring)
+    {.importjs: "(navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(#) : Promise.resolve())".}
+
+proc createSvgEl[R, N](r: R; tag: string): N =
+  when defined(js):
+    when R is WebRenderer:
+      createSvgDomElement(cstring(tag))
+    else:
+      r.createElement(tag)
+  else:
+    r.createElement(tag)
+
+# ---------------------------------------------------------------------------
+# Closure factories (safe inside loops on Nim JS backend)
+# ---------------------------------------------------------------------------
+
+proc makeTopicClickHandler(vm: SequenceDiagramVM; topic: string): proc() =
+  let captured = topic
+  result = proc() = vm.toggleTopicFilter(captured)
+
+proc makeParticipantClickHandler(vm: SequenceDiagramVM; pid: string): proc() =
+  let captured = pid
+  result = proc() = vm.toggleParticipantFilter(captured)
+
+proc makeSenderJumpHandler(vm: SequenceDiagramVM; edgeIdx: int): proc() =
+  let captured = edgeIdx
+  result = proc() = vm.jumpToEdgeSender(captured)
+
+proc makeReceiverJumpHandler(vm: SequenceDiagramVM; edgeIdx, recvPos: int): proc() =
+  let capturedEdge = edgeIdx
+  let capturedPos = recvPos
+  result = proc() = vm.jumpToEdgeReceiver(capturedEdge, capturedPos)
+
+# ---------------------------------------------------------------------------
+# Geometry helpers
+# ---------------------------------------------------------------------------
+
+func columnCenterX*(participantIdx: int; colWidth: int = SequenceColWidthPx): int =
+  participantIdx * colWidth + (colWidth div 2)
+
+func totalCanvasWidth*(participantCount: int; colWidth: int = SequenceColWidthPx): int =
+  max(1, participantCount) * colWidth
+
+func edgeDeliveryBadge*(state: SequenceDeliveryState): string =
+  case state
+  of sdsPending: "pending"
+  of sdsDelivered: "delivered"
+  of sdsUndelivered: "undelivered"
+  of sdsInFlightAtTraceEnd: "in-flight"
+  of sdsExternal: "external"
+
+# ---------------------------------------------------------------------------
+# SVG arrow row renderer
+# ---------------------------------------------------------------------------
+
+proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
+                       participantCount: int): N =
+  let width = totalCanvasWidth(participantCount)
+  let height = SequenceRowHeightPx
+  let midY = height div 2 + 6
+  let fromX = columnCenterX(edge.fromParticipant)
+
+  let svg = createSvgEl[R, N](r, "svg")
+  r.setAttribute(svg, "class", "ct-seq-row-svg")
+  r.setAttribute(svg, "width", $width)
+  r.setAttribute(svg, "height", $height)
+  r.setAttribute(svg, "viewBox", "0 0 " & $width & " " & $height)
+
+  # Subtle vertical lifeline segments for this row
+  for pIdx in 0 ..< max(1, participantCount):
+    let lx = columnCenterX(pIdx)
+    let line = createSvgEl[R, N](r, "line")
+    r.setAttribute(line, "class", "ct-seq-lifeline")
+    r.setAttribute(line, "x1", $lx)
+    r.setAttribute(line, "y1", "0")
+    r.setAttribute(line, "x2", $lx)
+    r.setAttribute(line, "y2", $height)
+    r.appendChild(svg, line)
+
+  let stateClass = "ct-seq-arrow-" & edgeDeliveryBadge(edge.deliveryState)
+  let kindClass =
+    case edge.kind
+    of sekMatched: "ct-seq-kind-matched"
+    of sekMulticast: "ct-seq-kind-multicast"
+    of sekUnmatched: "ct-seq-kind-unmatched"
+
+  if edge.toParticipants.len == 0:
+    # Unmatched / Pending / In-flight / External stub arrow
+    let dir = if edge.fromParticipant + 1 < participantCount: 1 else: -1
+    let stubEnd = fromX + dir * 56
+    let shaft = createSvgEl[R, N](r, "line")
+    r.setAttribute(shaft, "class", "ct-seq-shaft ct-seq-shaft-dashed " & stateClass)
+    r.setAttribute(shaft, "x1", $fromX)
+    r.setAttribute(shaft, "y1", $midY)
+    r.setAttribute(shaft, "x2", $stubEnd)
+    r.setAttribute(shaft, "y2", $midY)
+    r.appendChild(svg, shaft)
+
+    if edge.deliveryState == sdsUndelivered:
+      # Red × terminator for contract-violating Undelivered edge
+      let x1 = createSvgEl[R, N](r, "line")
+      r.setAttribute(x1, "class", "ct-seq-undelivered-x")
+      r.setAttribute(x1, "x1", $(stubEnd - 4))
+      r.setAttribute(x1, "y1", $(midY - 4))
+      r.setAttribute(x1, "x2", $(stubEnd + 4))
+      r.setAttribute(x1, "y2", $(midY + 4))
+      r.appendChild(svg, x1)
+      let x2 = createSvgEl[R, N](r, "line")
+      r.setAttribute(x2, "class", "ct-seq-undelivered-x")
+      r.setAttribute(x2, "x1", $(stubEnd - 4))
+      r.setAttribute(x2, "y1", $(midY + 4))
+      r.setAttribute(x2, "x2", $(stubEnd + 4))
+      r.setAttribute(x2, "y2", $(midY - 4))
+      r.appendChild(svg, x2)
+    else:
+      # Neutral open circle terminator for Pending / External / InFlight
+      let term = createSvgEl[R, N](r, "circle")
+      r.setAttribute(term, "class", "ct-seq-stub-end " & stateClass)
+      r.setAttribute(term, "cx", $stubEnd)
+      r.setAttribute(term, "cy", $midY)
+      r.setAttribute(term, "r", "3.5")
+      r.appendChild(svg, term)
+  else:
+    # Draw trunk from sender across all receiver lifelines (1:1 or 1:N fan-out)
+    var minX = fromX
+    var maxX = fromX
+    for toP in edge.toParticipants:
+      let tx = columnCenterX(toP)
+      if tx < minX: minX = tx
+      if tx > maxX: maxX = tx
+
+    if minX == maxX:
+      # Self-loop arrow on the same participant
+      let loopPath = createSvgEl[R, N](r, "path")
+      let d = "M " & $fromX & " " & $(midY - 5) &
+              " C " & $(fromX + 36) & " " & $(midY - 5) & ", " &
+              $(fromX + 36) & " " & $(midY + 7) & ", " &
+              $(fromX + 4) & " " & $(midY + 7)
+      r.setAttribute(loopPath, "class", "ct-seq-shaft " & kindClass & " " & stateClass)
+      r.setAttribute(loopPath, "d", d)
+      r.setAttribute(loopPath, "fill", "none")
+      r.appendChild(svg, loopPath)
+    else:
+      let trunk = createSvgEl[R, N](r, "line")
+      let dashed =
+        if edge.deliveryState in {sdsUndelivered, sdsPending, sdsInFlightAtTraceEnd}:
+          " ct-seq-shaft-dashed"
+        else:
+          ""
+      r.setAttribute(trunk, "class", "ct-seq-shaft " & kindClass & " " & stateClass & dashed)
+      r.setAttribute(trunk, "x1", $minX)
+      r.setAttribute(trunk, "y1", $midY)
+      r.setAttribute(trunk, "x2", $maxX)
+      r.setAttribute(trunk, "y2", $midY)
+      r.appendChild(svg, trunk)
+
+    # Individual arrowheads at every receiver lifeline
+    for toP in edge.toParticipants:
+      let tx = columnCenterX(toP)
+      let dir = if tx >= fromX: 1 else: -1
+      let tipX = tx - dir * 2
+      let baseX = tipX - dir * 8
+      let pts = $tipX & "," & $midY & " " &
+                $baseX & "," & $(midY - 4) & " " &
+                $baseX & "," & $(midY + 4)
+      let arrow = createSvgEl[R, N](r, "polygon")
+      r.setAttribute(arrow, "class", "ct-seq-arrowhead " & kindClass & " " & stateClass)
+      r.setAttribute(arrow, "points", pts)
+      r.appendChild(svg, arrow)
+
+  # Sender tail origin dot
+  let originDot = createSvgEl[R, N](r, "circle")
+  r.setAttribute(originDot, "class", "ct-seq-sender-dot " & kindClass & " " & stateClass)
+  r.setAttribute(originDot, "cx", $fromX)
+  r.setAttribute(originDot, "cy", $midY)
+  r.setAttribute(originDot, "r", "4")
+  r.appendChild(svg, originDot)
+
+  svg
+
+proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
+                        participants: seq[SequenceParticipantItem];
+                        playheadIdx: Option[int];
+                        selectedIdx: Option[int]): N =
+  let pCount = max(1, participants.len)
+  let width = totalCanvasWidth(pCount)
+  let isPlayhead = playheadIdx.isSome and playheadIdx.get == edge.index
+  let isSelected = selectedIdx.isSome and selectedIdx.get == edge.index
+
+  var rowClass = "ct-seq-row ct-seq-state-" & edgeDeliveryBadge(edge.deliveryState)
+  if edge.isFuture:
+    rowClass.add(" is-future")
+  if isPlayhead:
+    rowClass.add(" is-playhead")
+  if isSelected:
+    rowClass.add(" is-selected")
+
+  let row = r.createElement("div")
+  r.setAttribute(row, "class", rowClass)
+  r.setAttribute(row, "role", "row")
+  r.setAttribute(row, "data-edge-index", $edge.index)
+  r.setAttribute(row, "data-kind", $edge.kind)
+  r.setAttribute(row, "data-delivery-state", $edge.deliveryState)
+  r.setAttribute(row, "style",
+    "height:" & $SequenceRowHeightPx & "px;width:" & $width & "px;")
+
+  # 1) SVG lifelines + arrow geometry
+  r.appendChild(row, buildRowSvg[R, N](r, edge, pCount))
+
+  # 2) Floating message label pill positioned over the arrow span
+  let fromX = columnCenterX(edge.fromParticipant)
+  var labelCenterX = fromX + 36
+  if edge.toParticipants.len > 0:
+    let firstToX = columnCenterX(edge.toParticipants[0])
+    if firstToX != fromX:
+      labelCenterX = (fromX + firstToX) div 2
+  let latStr = formatLatencyUs(edge.latencyUs)
+  let labelBtn = r.createElement("button")
+  r.setAttribute(labelBtn, "type", "button")
+  r.setAttribute(labelBtn, "class", "ct-seq-label-pill")
+  r.setAttribute(labelBtn, "style", "left:" & $labelCenterX & "px;")
+  r.setAttribute(labelBtn, "title",
+    edge.topic & " · " & edge.label &
+    (if edge.detail.len > 0: " — " & edge.detail else: ""))
+  r.addEventListener(labelBtn, "click", makeSenderJumpHandler(vm, edge.index))
+
+  let topicSpan = r.createElement("span")
+  r.setAttribute(topicSpan, "class", "ct-seq-label-topic")
+  r.appendChild(topicSpan, r.createTextNode(edge.topic))
+  r.appendChild(labelBtn, topicSpan)
+
+  let textSpan = r.createElement("span")
+  r.setAttribute(textSpan, "class", "ct-seq-label-text")
+  r.appendChild(textSpan, r.createTextNode(edge.label))
+  r.appendChild(labelBtn, textSpan)
+
+  if edge.kind == sekMulticast and edge.toParticipants.len > 1:
+    let fanout = r.createElement("span")
+    r.setAttribute(fanout, "class", "ct-seq-fanout-badge")
+    r.appendChild(fanout, r.createTextNode("1:" & $edge.toParticipants.len))
+    r.appendChild(labelBtn, fanout)
+
+  if latStr.len > 0:
+    let latSpan = r.createElement("span")
+    r.setAttribute(latSpan, "class", "ct-seq-label-latency")
+    r.appendChild(latSpan, r.createTextNode(latStr))
+    r.appendChild(labelBtn, latSpan)
+
+  if edge.deliveryState in {sdsPending, sdsUndelivered, sdsInFlightAtTraceEnd}:
+    let stSpan = r.createElement("span")
+    r.setAttribute(stSpan, "class", "ct-seq-state-pill ct-seq-state-pill-" &
+      edgeDeliveryBadge(edge.deliveryState))
+    r.appendChild(stSpan, r.createTextNode(edgeDeliveryBadge(edge.deliveryState)))
+    r.appendChild(labelBtn, stSpan)
+
+  r.appendChild(row, labelBtn)
+
+  # 3) Clickable sender tail hotspot
+  let senderLabel =
+    if edge.fromParticipant >= 0 and edge.fromParticipant < participants.len:
+      participants[edge.fromParticipant].label
+    else:
+      edge.sourceJump.processId
+  let senderHit = r.createElement("button")
+  r.setAttribute(senderHit, "type", "button")
+  r.setAttribute(senderHit, "class", "ct-seq-hit ct-seq-hit-sender")
+  r.setAttribute(senderHit, "data-role", "sender-jump")
+  r.setAttribute(senderHit, "data-edge-index", $edge.index)
+  r.setAttribute(senderHit, "style", "left:" & $fromX & "px;")
+  r.setAttribute(senderHit, "title",
+    "Jump to sender " & senderLabel & " @ tick " & $edge.sourceJump.tick)
+  r.setAttribute(senderHit, "aria-label",
+    "Jump to sender " & senderLabel & " for " & edge.label)
+  r.addEventListener(senderHit, "click", makeSenderJumpHandler(vm, edge.index))
+  r.appendChild(row, senderHit)
+
+  # 4) Clickable receiver arrowhead hotspots (one per receiver lifeline!)
+  for recvPos, toP in edge.toParticipants:
+    let rx = columnCenterX(toP)
+    let recvLabel =
+      if toP >= 0 and toP < participants.len:
+        participants[toP].label
+      elif recvPos < edge.targetJumps.len:
+        edge.targetJumps[recvPos].processId
+      else:
+        "receiver"
+    let recvTick =
+      if recvPos < edge.targetJumps.len: edge.targetJumps[recvPos].tick
+      else: 0'i64
+    let recvHit = r.createElement("button")
+    r.setAttribute(recvHit, "type", "button")
+    r.setAttribute(recvHit, "class", "ct-seq-hit ct-seq-hit-receiver")
+    r.setAttribute(recvHit, "data-role", "receiver-jump")
+    r.setAttribute(recvHit, "data-edge-index", $edge.index)
+    r.setAttribute(recvHit, "data-receiver-pos", $recvPos)
+    r.setAttribute(recvHit, "style", "left:" & $rx & "px;")
+    r.setAttribute(recvHit, "title",
+      "Jump to receiver " & recvLabel & " @ tick " & $recvTick)
+    r.setAttribute(recvHit, "aria-label",
+      "Jump to receiver " & recvLabel & " for " & edge.label)
+    r.addEventListener(recvHit, "click", makeReceiverJumpHandler(vm, edge.index, recvPos))
+    r.appendChild(row, recvHit)
+
+  row
+
+# ---------------------------------------------------------------------------
+# Main Panel Component
+# ---------------------------------------------------------------------------
+
+proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
+  ## Render the strictly virtualized multi-process Sequence Diagram pane.
+  let copiedState = createSignal(false)
+
+  let root = r.createElement("div")
+  r.setAttribute(root, "class", SequenceDiagramContainerClass)
+  r.setAttribute(root, "role", "region")
+  r.setAttribute(root, "aria-label", "Multi-Process Sequence Diagram")
+
+  # -- 1. Toolbar: search + Follow Playhead + Copy Mermaid + Live badge ----
+  let toolbar = r.createElement("div")
+  r.setAttribute(toolbar, "class", "ct-seq-toolbar")
+
+  let searchInput = r.createElement("input")
+  r.setAttribute(searchInput, "type", "search")
+  r.setAttribute(searchInput, "class", "ct-input ct-seq-search")
+  r.setAttribute(searchInput, "placeholder", "Filter topic, key, or client...")
+  r.setAttribute(searchInput, "aria-label", "Filter sequence diagram")
+  when N is MockNode:
+    let captureSearch = searchInput
+    r.addEventListener(searchInput, "input", proc() =
+      vm.setSearchQuery(captureSearch.attributes.getOrDefault("value", "")))
+  when defined(js):
+    when N is isonim_dom.Element:
+      let searchNode = isonim_dom.Node(searchInput)
+      isonim_dom.addEventListener(searchNode, cstring"input", proc(ev: isonim_dom.Event) =
+        vm.setSearchQuery($searchNode.seqInputValue()))
+  r.appendChild(toolbar, searchInput)
+
+  let controls = r.createElement("div")
+  r.setAttribute(controls, "class", "ct-seq-toolbar-controls")
+
+  let followBtn = r.createElement("button")
+  r.setAttribute(followBtn, "type", "button")
+  r.setAttribute(followBtn, "class", "ct-seq-btn ct-seq-follow-btn")
+  r.addEventListener(followBtn, "click", proc() = vm.setFollowPlayhead(not vm.followPlayhead.val))
+  createEffect proc() =
+    let on = vm.followPlayhead.val
+    r.setAttribute(followBtn, "aria-pressed", if on: "true" else: "false")
+    r.setAttribute(followBtn, "data-active", if on: "true" else: "false")
+    r.clearChildren(followBtn)
+    r.appendChild(followBtn, r.createTextNode(
+      if on: "Follow Playhead" else: "Follow Playhead"))
+  r.appendChild(controls, followBtn)
+
+  let mermaidBtn = r.createElement("button")
+  r.setAttribute(mermaidBtn, "type", "button")
+  r.setAttribute(mermaidBtn, "class", "ct-seq-btn ct-seq-mermaid-btn")
+  r.setAttribute(mermaidBtn, "title", "Copy the currently visible window as Mermaid sequenceDiagram")
+  r.addEventListener(mermaidBtn, "click", proc() =
+    let txt = vm.copyVisibleWindowAsMermaid()
+    when defined(js):
+      when R is WebRenderer:
+        if txt.len > 0:
+          copyTextToClipboard(cstring(txt))
+    copiedState.val = true)
+  createEffect proc() =
+    r.clearChildren(mermaidBtn)
+    r.appendChild(mermaidBtn, r.createTextNode(
+      if copiedState.val: "Copied Mermaid" else: "Copy Mermaid"))
+  r.appendChild(controls, mermaidBtn)
+
+  let liveBadge = r.createElement("span")
+  r.setAttribute(liveBadge, "class", "ct-seq-live-badge")
+  createEffect proc() =
+    let live = vm.isLive.val
+    r.setAttribute(liveBadge, "data-live", if live: "true" else: "false")
+    r.clearChildren(liveBadge)
+    if live:
+      r.appendChild(liveBadge, r.createTextNode("LIVE"))
+  r.appendChild(controls, liveBadge)
+
+  r.appendChild(toolbar, controls)
+  r.appendChild(root, toolbar)
+
+  # -- 2. Topic filter chips strip -----------------------------------------
+  let chipBar = r.createElement("div")
+  r.setAttribute(chipBar, "class", "ct-seq-chips")
+  r.setAttribute(chipBar, "role", "toolbar")
+  r.setAttribute(chipBar, "aria-label", "Protocol and topic filters")
+  createEffect proc() =
+    let topics = vm.topics.val
+    let active = vm.activeTopics.val
+    r.clearChildren(chipBar)
+    if active.len > 0 or vm.activeParticipants.val.len > 0 or vm.searchQuery.val.len > 0:
+      let clearBtn = r.createElement("button")
+      r.setAttribute(clearBtn, "type", "button")
+      r.setAttribute(clearBtn, "class", "ct-seq-chip ct-seq-chip-clear")
+      r.addEventListener(clearBtn, "click", proc() = vm.clearFilters())
+      r.appendChild(clearBtn, r.createTextNode("All"))
+      r.appendChild(chipBar, clearBtn)
+    for t in topics:
+      let isOn = t.topic in active
+      let chip = r.createElement("button")
+      r.setAttribute(chip, "type", "button")
+      r.setAttribute(chip, "class",
+        if isOn: "ct-seq-chip is-active" else: "ct-seq-chip")
+      r.setAttribute(chip, "aria-pressed", if isOn: "true" else: "false")
+      r.setAttribute(chip, "data-topic", t.topic)
+      r.addEventListener(chip, "click", makeTopicClickHandler(vm, t.topic))
+
+      let nameEl = r.createElement("span")
+      r.setAttribute(nameEl, "class", "ct-seq-chip-name")
+      r.appendChild(nameEl, r.createTextNode(t.topic))
+      r.appendChild(chip, nameEl)
+
+      let cntEl = r.createElement("span")
+      r.setAttribute(cntEl, "class", "ct-seq-chip-count")
+      r.appendChild(cntEl, r.createTextNode($t.count))
+      r.appendChild(chip, cntEl)
+
+      r.appendChild(chipBar, chip)
+  r.appendChild(root, chipBar)
+
+  # -- 3. Virtual scroll viewport (sticky participant header + virtual canvas)
+  let viewport = r.createElement("div")
+  r.setAttribute(viewport, "class", "ct-seq-viewport")
+  r.setAttribute(viewport, "role", "grid")
+  r.setAttribute(viewport, "aria-label", "Sequence diagram timeline")
+
+  when defined(js):
+    when R is WebRenderer:
+      let vpEl = viewport
+      attachScrollListener(vpEl, proc() =
+        vm.onViewportScroll(domScrollTop(vpEl), domClientHeight(vpEl)))
+
+  # Sticky top header with participant columns
+  let header = r.createElement("div")
+  r.setAttribute(header, "class", "ct-seq-header")
+  r.setAttribute(header, "role", "row")
+  createEffect proc() =
+    let parts = vm.participants.val
+    let activeParts = vm.activeParticipants.val
+    let width = totalCanvasWidth(parts.len)
+    r.setAttribute(header, "style", "width:" & $width & "px;")
+    r.clearChildren(header)
+    for p in parts:
+      let isFiltered = p.processId in activeParts or p.role in activeParts
+      let col = r.createElement("button")
+      r.setAttribute(col, "type", "button")
+      r.setAttribute(col, "role", "columnheader")
+      r.setAttribute(col, "class",
+        if isFiltered: "ct-seq-participant is-active" else: "ct-seq-participant")
+      r.setAttribute(col, "style", "width:" & $SequenceColWidthPx & "px;")
+      r.setAttribute(col, "data-process-id", p.processId)
+      r.setAttribute(col, "title",
+        p.label & " (" & p.role & " · " & p.language & ") — click to filter")
+      r.addEventListener(col, "click", makeParticipantClickHandler(vm, p.processId))
+
+      let topRow = r.createElement("div")
+      r.setAttribute(topRow, "class", "ct-seq-participant-top")
+      let titleEl = r.createElement("span")
+      r.setAttribute(titleEl, "class", "ct-seq-participant-label")
+      r.appendChild(titleEl, r.createTextNode(p.label))
+      r.appendChild(topRow, titleEl)
+      r.appendChild(col, topRow)
+
+      let metaRow = r.createElement("div")
+      r.setAttribute(metaRow, "class", "ct-seq-participant-meta")
+      let langPill = r.createElement("span")
+      r.setAttribute(langPill, "class", "ct-seq-lang-pill " & languageToneClass(p.language))
+      r.appendChild(langPill, r.createTextNode(p.language))
+      r.appendChild(metaRow, langPill)
+
+      let edgeCnt = r.createElement("span")
+      r.setAttribute(edgeCnt, "class", "ct-seq-participant-count")
+      r.appendChild(edgeCnt, r.createTextNode($p.edgeCount))
+      r.appendChild(metaRow, edgeCnt)
+
+      r.appendChild(col, metaRow)
+      r.appendChild(header, col)
+  r.appendChild(viewport, header)
+
+  # Virtual scroll spacer (`height = totalCount * SequenceRowHeightPx`)
+  let spacer = r.createElement("div")
+  r.setAttribute(spacer, "class", "ct-seq-spacer")
+
+  # Translated active window (`transform: translateY(windowStart * ROW_HEIGHT)`)
+  let windowEl = r.createElement("div")
+  r.setAttribute(windowEl, "class", "ct-seq-window")
+
+  createEffect proc() =
+    let total = vm.totalCount.val
+    let startIdx = vm.windowStart.val
+    let edges = vm.windowEdges.val
+    let parts = vm.participants.val
+    let playhead = vm.playheadIndex.val
+    let selected = vm.selectedEdgeIndex.val
+    let width = totalCanvasWidth(parts.len)
+    let totalHeight = max(SequenceRowHeightPx, total * SequenceRowHeightPx)
+    let offsetY = startIdx * SequenceRowHeightPx
+
+    r.setAttribute(spacer, "style",
+      "height:" & $totalHeight & "px;width:" & $width & "px;")
+    r.setAttribute(windowEl, "style",
+      "transform:translateY(" & $offsetY & "px);width:" & $width & "px;")
+    r.setAttribute(windowEl, "data-window-start", $startIdx)
+    r.setAttribute(windowEl, "data-window-count", $edges.len)
+    r.clearChildren(windowEl)
+
+    if total == 0:
+      let emptyEl = r.createElement("div")
+      r.setAttribute(emptyEl, "class", "ct-seq-empty")
+      let msg =
+        if vm.loading.val: "Loading sequence diagram window..."
+        elif vm.errorMessage.val.len > 0: vm.errorMessage.val
+        else: "No cross-process messages match the current filters."
+      r.appendChild(emptyEl, r.createTextNode(msg))
+      r.appendChild(windowEl, emptyEl)
+      return
+
+    # Live indigo horizontal playhead bar when playhead lies inside window
+    if playhead.isSome:
+      let pIdx = playhead.get
+      if pIdx >= startIdx and pIdx < startIdx + edges.len:
+        let bar = r.createElement("div")
+        let barTop = (pIdx - startIdx) * SequenceRowHeightPx + SequenceRowHeightPx - 2
+        r.setAttribute(bar, "class", "ct-seq-playhead-bar")
+        r.setAttribute(bar, "style",
+          "top:" & $barTop & "px;width:" & $width & "px;")
+        r.setAttribute(bar, "aria-hidden", "true")
+        r.appendChild(windowEl, bar)
+
+    for edge in edges:
+      r.appendChild(windowEl,
+        buildEdgeRow[R, N](r, vm, edge, parts, playhead, selected))
+
+  r.appendChild(spacer, windowEl)
+  r.appendChild(viewport, spacer)
+  r.appendChild(root, viewport)
+
+  # -- 4. Compact status footer --------------------------------------------
+  let footer = r.createElement("div")
+  r.setAttribute(footer, "class", "ct-seq-footer")
+  createEffect proc() =
+    let total = vm.totalCount.val
+    let startIdx = vm.windowStart.val
+    let shown = vm.windowEdges.val.len
+    let pCount = vm.participants.val.len
+    r.clearChildren(footer)
+
+    let summary = r.createElement("span")
+    r.setAttribute(summary, "class", "ct-seq-footer-summary")
+    let text =
+      if total == 0:
+        $pCount & " participants · 0 messages"
+      else:
+        $pCount & " participants · showing " & $(startIdx + 1) & "–" &
+        $(startIdx + shown) & " of " & $total
+    r.appendChild(summary, r.createTextNode(text))
+    r.appendChild(footer, summary)
+
+    let legend = r.createElement("span")
+    r.setAttribute(legend, "class", "ct-seq-footer-legend")
+    r.appendChild(legend, r.createTextNode("● 1:1  ⇢ 1:N  … Pending  ✕ Undelivered"))
+    r.appendChild(footer, legend)
+  r.appendChild(root, footer)
+
+  root

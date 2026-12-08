@@ -282,6 +282,8 @@ const EVENT_KIND_TO_DAP_MAPPING*: array[CtEventKind, cstring] = [
   # M25b §5.3 — Event Log boundary-chip counterpart lookup.
   CtPairIndexLookup: "ct/pairIndexLookup",
   CtPairIndexLookupResponse: "",
+  CtSequenceDiagramLoad: "ct/sequence-diagram-load",
+  CtSequenceDiagramLoadResponse: "",
   CtGotoTicks: "ct/goto-ticks",
 ]
 
@@ -369,6 +371,7 @@ func toCtDapResponseEventKind*(kind: CtEventKind): CtEventKind =
   # Multi-process sessions (M42 §14.8)
   of CtListProcesses: CtListProcessesResponse
   of CtPairIndexLookup: CtPairIndexLookupResponse
+  of CtSequenceDiagramLoad: CtSequenceDiagramLoadResponse
   else: raise newException(ValueError, fmt"no response ct event kind for {kind} defined")
 
 

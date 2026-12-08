@@ -1921,12 +1921,18 @@ fn load_rr_events_from_write_events_file(path: &Path) -> Result<Events, Box<dyn 
         if tokens.len() != 8 {
             continue;
         }
-        let Ok(rr_ticks) = tokens[0].parse::<i64>() else { continue };
-        let Ok(rr_event_id) = tokens[1].parse::<usize>() else { continue };
+        let Ok(rr_ticks) = tokens[0].parse::<i64>() else {
+            continue;
+        };
+        let Ok(rr_event_id) = tokens[1].parse::<usize>() else {
+            continue;
+        };
         let fd = tokens[2];
         let filename = tokens[3].to_string();
         let file_target = tokens[4];
-        let Ok(bytes) = tokens[6].parse::<usize>() else { continue };
+        let Ok(bytes) = tokens[6].parse::<usize>() else {
+            continue;
+        };
         let original_content = tokens[7];
         let content = if let Some(stripped) = original_content.strip_suffix("\\n") {
             format!("{stripped}\n")

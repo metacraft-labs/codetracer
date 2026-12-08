@@ -134,6 +134,7 @@ const VALID_DAP_COMMANDS_SEQ*: seq[string] = @[
   # keep in sync had already drifted.
   "ct/listProcesses",
   "ct/pairIndexLookup",
+  "ct/sequence-diagram-load",
   "ct/goto-ticks",
 
   # ---------------------------------------------------------------------

@@ -760,8 +760,7 @@ impl std::error::Error for TomlMarkerError {}
 /// context-anchor (`before`, `anchor`, `after`, `line_hint`, `at`) and
 /// delivery-contract (`delivery`, `expected_roles`, `timeout_ms`) fields.
 pub fn parse_toml_markers(text: &str) -> Result<Vec<MarkerDecl>, TomlMarkerError> {
-    let parsed: TomlMarkerFile =
-        toml::from_str(text).map_err(|e| TomlMarkerError::Parse(e.to_string()))?;
+    let parsed: TomlMarkerFile = toml::from_str(text).map_err(|e| TomlMarkerError::Parse(e.to_string()))?;
     let mut markers = Vec::with_capacity(parsed.markers.len());
     for entry in parsed.markers {
         markers.push(toml_marker_into_decl(entry)?);
@@ -895,16 +894,15 @@ fn toml_marker_into_decl(m: TomlMarker) -> Result<MarkerDecl, TomlMarkerError> {
             ))
         })?),
     };
-    let delivery_contract =
-        if delivery_mode.is_some() || !m.expected_roles.is_empty() || m.timeout_ms.is_some() {
-            Some(DeliveryContract {
-                delivery: delivery_mode.unwrap_or_default(),
-                expected_roles: m.expected_roles,
-                timeout_ms: m.timeout_ms,
-            })
-        } else {
-            None
-        };
+    let delivery_contract = if delivery_mode.is_some() || !m.expected_roles.is_empty() || m.timeout_ms.is_some() {
+        Some(DeliveryContract {
+            delivery: delivery_mode.unwrap_or_default(),
+            expected_roles: m.expected_roles,
+            timeout_ms: m.timeout_ms,
+        })
+    } else {
+        None
+    };
     let context_anchor = if !m.before.is_empty() || m.anchor.is_some() || !m.after.is_empty() {
         Some(ContextAnchor {
             before: m.before,
@@ -1960,9 +1958,7 @@ fn two(id: u64) {
         assert_eq!(diags_amb.len(), 1);
         assert_eq!(
             diags_amb[0].error,
-            MarkerParseError::AnchorAmbiguous {
-                candidates: vec![3, 9],
-            }
+            MarkerParseError::AnchorAmbiguous { candidates: vec![3, 9] }
         );
     }
 }

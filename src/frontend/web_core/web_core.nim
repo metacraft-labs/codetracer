@@ -51,7 +51,8 @@ import ../viewmodel/backend/worker_backend
 import ../viewmodel/sdk/stop_loader
 import ../viewmodel/viewport
 import ../viewmodel/input/pane_presses
-import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm]
+import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm, sequence_diagram_vm]
+import ../viewmodel/views/isonim_sequence_diagram_view
 from ../viewmodel/store/types import Location
 from ../viewmodel/store/types import CallLine
 from ../viewmodel/views/state_view import fullValueOf
@@ -226,14 +227,17 @@ proc mountPanes() =
     # before the chip's `ct/goto-ticks` leaves (`ui/panel_host.shellAction`).
     s.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
       hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))
+  if not s.sequenceDiagramVM.isNil:
+    s.sequenceDiagramVM.onSwitchProcessProc = proc(recordingId: string) =
+      hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))
   for m in pendingMirror:
     applyShellMirror(m)
   pendingMirror = @[]
 
 const ExtraPanes* = ["build", "command-palette", "errors", "filesystem",
                      "low-level-code", "point-list", "repl", "scratchpad",
-                     "search-results", "step-list", "terminal-output",
-                     "trace-log"]
+                     "search-results", "sequence-diagram", "step-list",
+                     "terminal-output", "trace-log"]
   ## Panes a host can ask for by name beyond the three every host gets
   ## (`ctwMountPane`); the panel host's pane kinds, in the views' names.
 
@@ -255,6 +259,12 @@ proc renderExtraPane(name: string): bool =
   of "repl": panel = renderReplPanel[FrameRenderer, FrameNode](r, s.replVM)
   of "scratchpad": panel = renderScratchpadPanel[FrameRenderer, FrameNode](r, s.scratchpadVM)
   of "search-results": panel = renderSearchResultsPanel[FrameRenderer, FrameNode](r, s.searchResultsVM)
+  of "sequence-diagram":
+    panel = renderSequenceDiagramPanel[FrameRenderer, FrameNode](r, s.sequenceDiagramVM)
+    if not s.sequenceDiagramVM.isNil:
+      s.sequenceDiagramVM.followDebuggerMoves(s.activeProcessRecordingId)
+      s.sequenceDiagramVM.fetchWindow(0, SequenceDefaultWindowCount,
+                                      anchorToCurrentStep = s.sequenceDiagramVM.followPlayhead.val)
   of "step-list": panel = renderStepListPanel[FrameRenderer, FrameNode](r, s.stepListVM)
   of "terminal-output":
     panel = renderTerminalOutputPanel[FrameRenderer, FrameNode](r, s.terminalOutputVM)

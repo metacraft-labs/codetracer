@@ -430,6 +430,9 @@ pub struct Handler {
     /// Unified chronology spans (HTTP requests, on-chain tx, P2P, process descriptors)
     /// settled from the container's span stream at trace open.
     pub chronology_spans: Vec<SpanRecord>,
+    /// Single-trace cached streaming sequence diagram model (used when
+    /// `ct/sequence-diagram-load` is served directly by a single `Handler`).
+    pub cached_sequence_diagram: Option<crate::sequence_diagram::StreamingSequenceModel>,
 
     /// IS-M2 — the deliberate-descent override carried across moves (spec §2, P3).
     ///
@@ -763,6 +766,7 @@ impl Handler {
             source_access,
             crossing_spans: Vec::new(),
             chronology_spans: Vec::new(),
+            cached_sequence_diagram: None,
             altitude_state: AltitudeState::default(),
             last_goto_ticks: None,
         };
@@ -3174,6 +3178,129 @@ impl Handler {
         out
     }
 
+    /// True while this handler is attached to a live streaming recreator
+    /// recording whose event log is still growing.
+    pub fn is_live_session(&self) -> bool {
+        self.is_live_recreator_session()
+    }
+
+    /// Collect correlation markers for [`crate::sequence_diagram::StreamingSequenceModel`],
+    /// enriching each firing with an optional wall-clock `timestamp_ns` extracted
+    /// from the recorded log line when available.
+    pub fn sequence_marker_inputs(&mut self, recording_id: &str) -> Vec<crate::sequence_diagram::SequenceMarkerInput> {
+        use crate::correlation_markers::MarkerPayload;
+        use crate::sequence_diagram::{SequenceMarkerInput, extract_log_timestamp_ns};
+
+        let mut out: Vec<SequenceMarkerInput> = Vec::new();
+
+        for (_, firings) in self.event_db.firings_by_source_location.iter() {
+            for firing in firings {
+                let Some(event) = self.event_db.program_event_at(firing) else {
+                    continue;
+                };
+                let Some(payload) = MarkerPayload::decode(&event.metadata) else {
+                    continue;
+                };
+                let ts_ns = extract_log_timestamp_ns(&event.content);
+                out.push(SequenceMarkerInput::new(
+                    recording_id,
+                    firing.step_id.0,
+                    firing.step_id.0,
+                    ts_ns,
+                    event.high_level_path.clone(),
+                    event.high_level_line.max(0) as usize,
+                    payload,
+                ));
+            }
+        }
+
+        if let Err(err) = self.ensure_events_loaded() {
+            log::warn!("sequence markers: could not load the event log: {err}");
+            return out;
+        }
+        if let Some(events) = self.cached_events.as_ref() {
+            for event in events {
+                let Some(payload) = MarkerPayload::decode(&event.metadata) else {
+                    continue;
+                };
+                let ts_ns = extract_log_timestamp_ns(&event.content);
+                out.push(SequenceMarkerInput::new(
+                    recording_id,
+                    event.direct_location_rr_ticks,
+                    event.direct_location_rr_ticks,
+                    ts_ns,
+                    event.high_level_path.clone(),
+                    event.high_level_line.max(0) as usize,
+                    payload,
+                ));
+            }
+        }
+
+        out
+    }
+
+    /// Single-trace `ct/sequence-diagram-load` DAP handler.
+    ///
+    /// Multi-process sessions are answered at the `SessionHandler` layer in
+    /// `dap_server.rs::handle_request_via_session`; this method provides the
+    /// identical windowed wire contract for direct single-trace launches.
+    pub fn sequence_diagram_load(
+        &mut self,
+        req: dap::Request,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        use crate::sequence_diagram::{
+            PlayheadRef, SequenceDiagramLoadArgs, SequenceParticipant, StreamingSequenceModel,
+        };
+
+        let args: SequenceDiagramLoadArgs = if req.arguments.is_null() {
+            SequenceDiagramLoadArgs::default()
+        } else {
+            req.load_args()?
+        };
+
+        let live = self.is_live_recreator_session();
+        if live || self.cached_sequence_diagram.is_none() {
+            let pid = "local".to_string();
+            let participants = vec![SequenceParticipant {
+                index: 0,
+                process_id: pid.clone(),
+                label: "Process".to_string(),
+                language: "Process".to_string(),
+                role: "local".to_string(),
+                edge_count: 0,
+            }];
+            let mut model = StreamingSequenceModel::new(participants, std::collections::HashMap::new());
+            for marker in self.sequence_marker_inputs(&pid) {
+                model.push_marker_event(marker);
+            }
+            if !self.chronology_spans.is_empty() {
+                let spans = self.chronology_spans.clone();
+                for span in &spans {
+                    model.push_chronology_span(&pid, span);
+                }
+            }
+            if !live {
+                model.finalize_stream();
+            }
+            self.cached_sequence_diagram = Some(model);
+        }
+
+        let playhead = PlayheadRef {
+            process_id: Some("local".to_string()),
+            tick: Some(self.step_id.0),
+            step_id: Some(self.step_id.0),
+            timestamp_ns: None,
+        };
+        let response = self
+            .cached_sequence_diagram
+            .as_ref()
+            .map(|m| m.query(&args, Some(&playhead)))
+            .unwrap_or_else(|| StreamingSequenceModel::default().query(&args, Some(&playhead)));
+        self.respond_dap(req, serde_json::to_value(response)?, sender)?;
+        Ok(())
+    }
+
     fn ensure_events_loaded(&mut self) -> Result<(), Box<dyn Error>> {
         if self.cached_events.is_none() || self.is_live_recreator_session() {
             let events_data = self.replay.load_events()?;
@@ -3192,6 +3319,7 @@ impl Handler {
             // gained since the terminal was last built.
             self.cached_terminal_events = None;
             self.cached_terminal_lines = None;
+            self.cached_sequence_diagram = None;
         }
         Ok(())
     }

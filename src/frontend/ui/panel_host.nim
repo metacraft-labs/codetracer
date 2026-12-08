@@ -51,7 +51,10 @@ import ../viewmodel/views/[isonim_calltrace_view, isonim_state_view,
                             isonim_repl_view, isonim_filesystem_view,
                             isonim_command_palette_view]
 import ../viewmodel/views/[isonim_search_results_view, isonim_trace_log_view,
-                            isonim_terminal_output_view, isonim_event_log_view]
+                            isonim_terminal_output_view, isonim_event_log_view,
+                            isonim_sequence_diagram_view]
+from ../viewmodel/viewmodels/sequence_diagram_vm import followDebuggerMoves,
+  fetchWindow, SequenceDefaultWindowCount
 from ../viewmodel/viewmodels/event_log_vm import followStop, EventLogVM,
   columnsToJson, columnsFromJson
 import ../viewmodel/views/pane_measure_dom
@@ -70,7 +73,7 @@ const
                      Content.TestResults, Content.Constraints,
                      Content.CommandPalette, Content.Verification,
                      Content.UnifiedDiff, Content.VCS, Content.EventLog,
-                     Content.Shell}
+                     Content.SequenceDiagram, Content.Shell}
     ## The panes `mountPanel` renders.
 
 type
@@ -346,6 +349,19 @@ proc render(m: PanelMount; session: SessionViewModel) =
         let panel = renderEventLogPanel[WebRenderer, dom_api.Element](
           r, session.eventLogVM)
         dom_api.appendChild(node, dom_api.Node(panel))
+      of Content.SequenceDiagram:
+        if not session.sequenceDiagramVM.isNil:
+          let vm = session.sequenceDiagramVM
+          if vm.onSwitchProcessProc.isNil:
+            let s = session
+            vm.onSwitchProcessProc = proc(recordingId: string) =
+              s.onSwitchProcess(recordingId, runToEntry = false)
+          vm.followDebuggerMoves(session.activeProcessRecordingId)
+          vm.fetchWindow(0, SequenceDefaultWindowCount,
+                         anchorToCurrentStep = vm.followPlayhead.val)
+          let panel = renderSequenceDiagramPanel[WebRenderer, dom_api.Element](
+            r, vm)
+          dom_api.appendChild(node, dom_api.Node(panel))
       of Content.Scratchpad:
         let panel = renderScratchpadPanel[WebRenderer, dom_api.Element](
           r, session.scratchpadVM)

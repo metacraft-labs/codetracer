@@ -33,6 +33,7 @@ mod async_continuation;
 mod calltrace;
 mod chronology;
 mod core;
+mod sequence_diagram;
 // M25 — Correlation markers. Both modules belong to the bin's tree
 // because `main.rs::run_correlations_subcommand` reaches in directly.
 mod correlation_index;

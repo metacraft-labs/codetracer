@@ -144,6 +144,8 @@ type
     # resolved nothing and rotated nothing.
     CtPairIndexLookup,
     CtPairIndexLookupResponse,
+    CtSequenceDiagramLoad,
+    CtSequenceDiagramLoadResponse,
     # M25b §5.3 / M49 — seek the active recording's timeline to a
     # marker firing's step. `EventLogVM.jumpToCounterpart` has always
     # named this command; it had no kind, so the send raised and the
@@ -259,6 +261,7 @@ func commandToCtResponseEventKind*(command: string): CtEventKind =
   # Multi-process sessions (M42 §14.8)
   of "ct/listProcesses": CtListProcessesResponse
   of "ct/pairIndexLookup": CtPairIndexLookupResponse
+  of "ct/sequence-diagram-load": CtSequenceDiagramLoadResponse
   # Navigation jumps and seeks (#762). The engine calls respond_dap after
   # each of these, but the navigated-to position travels in the standard
   # stopped / ct/complete-move event sequence, not in the response body.

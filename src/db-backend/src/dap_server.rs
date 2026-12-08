@@ -1139,6 +1139,41 @@ fn build_session_pair_index_lookup_response(
     Ok(serde_json::json!({ "counterparts": counterparts }))
 }
 
+/// Answer `ct/sequence-diagram-load` from the session-wide cached
+/// [`crate::sequence_diagram::StreamingSequenceModel`].
+///
+/// Strictly windowed: the backend enforces `MAX_WINDOW_COUNT` (200) and
+/// computes `currentPlayheadIndex` via O(log N) lookup against the active
+/// trace slot's current step/tick (unless overridden in request arguments).
+fn build_session_sequence_diagram_load_response(
+    session: &mut SessionHandler,
+    req: &dap::Request,
+) -> Result<Value, Box<dyn Error>> {
+    let args: crate::sequence_diagram::SequenceDiagramLoadArgs = if req.arguments.is_null() {
+        crate::sequence_diagram::SequenceDiagramLoadArgs::default()
+    } else {
+        req.load_args()?
+    };
+
+    let active_slot = extract_thread_id_from_request(req)
+        .map(|tid| decompose_thread_id(tid).0)
+        .filter(|&slot| (slot as usize) < session.trace_count())
+        .unwrap_or(0);
+
+    let default_playhead = session
+        .trace(active_slot)
+        .map(|loaded| crate::sequence_diagram::PlayheadRef {
+            process_id: Some(loaded.entry.recording_id.0.clone()),
+            tick: Some(loaded.handler.step_id.0),
+            step_id: Some(loaded.handler.step_id.0),
+            timestamp_ns: None,
+        });
+
+    let model = session.sequence_diagram_model();
+    let response = model.query(&args, default_playhead.as_ref());
+    Ok(serde_json::to_value(response)?)
+}
+
 /// Build the `ct/listProcesses` payload. Each entry carries the
 /// manifest role, recording id, thread count, and the composed thread
 /// ids the frontend uses to drive cross-trace navigation.
@@ -1318,6 +1353,22 @@ fn handle_request_via_session(
     // clicking it resolved no counterpart and so rotated nothing.
     if req.command == "ct/pairIndexLookup" {
         let body = build_session_pair_index_lookup_response(session, &req)?;
+        let response = dap::DapMessage::Response(dap::Response {
+            base: dap::ProtocolMessage {
+                seq: 0,
+                type_: "response".to_string(),
+            },
+            request_seq: req.base.seq,
+            success: true,
+            command: req.command.clone(),
+            message: None,
+            body,
+        });
+        sender.send(response)?;
+        return Ok(());
+    }
+    if req.command == "ct/sequence-diagram-load" {
+        let body = build_session_sequence_diagram_load_response(session, &req)?;
         let response = dap::DapMessage::Response(dap::Response {
             base: dap::ProtocolMessage {
                 seq: 0,
@@ -2476,6 +2527,7 @@ pub fn handle_request(
             req.load_args::<crate::dap_handler::PairIndexLookupArguments>()?,
             sender.clone(),
         )?,
+        "ct/sequence-diagram-load" => handler.sequence_diagram_load(req.clone(), sender.clone())?,
         // Same guard, and this is the command the defect was filed against:
         // two of its three callers sent payloads with no field in common with
         // `Location`, and every "Jump back" and every origin-chain hop seek

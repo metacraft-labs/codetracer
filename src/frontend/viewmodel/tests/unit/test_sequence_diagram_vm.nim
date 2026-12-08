@@ -1,0 +1,407 @@
+## Unit tests for SequenceDiagramVM & isonim_sequence_diagram_view
+##
+## Covers:
+## 1. Pure window-planning logic (`computeNeededWindow`, `needsFetch`, `shouldRefreshForDelta`)
+## 2. Strictly bounded lazy scroll fetching (zero redundant fetches inside overscan;
+##    just-in-time slice fetch when approaching window edge)
+## 3. Cross-process jump handlers (`jumpToEdgeSender` & `jumpToEdgeReceiver` on 1:1 & 1:N multicast)
+## 4. Playhead sync (`onDebuggerMoved` in-window update vs out-of-window `anchorToCurrentStep`)
+## 5. Live streaming delta viewport intersection (`applyStreamingDelta`)
+## 6. Bounded visible-window Mermaid export (`renderVisibleWindowAsMermaid`)
+## 7. MockDOM rendering of `renderSequenceDiagramPanel` (spacer height for 100,000 edges,
+##    `translateY` window offset, ONLY loaded slice rendered, clickable sender/receiver hits,
+##    live playhead bar & future-row dimming)
+## 8. SessionViewModel lifecycle (`initializePanelViewModels` + `dispose`)
+##
+## Compile + run:
+##   nim c -r src/frontend/viewmodel/tests/unit/test_sequence_diagram_vm.nim
+
+import std/[json, options, strutils, tables, unittest]
+
+import isonim/core/[async_compat, owner, signals, computation]
+import isonim/viewmodel
+import isonim/testing/mock_dom
+
+import ../../backend/mock_backend
+import ../../store/replay_data_store
+import ../../session_vm
+import ../../viewmodels/sequence_diagram_vm
+import ../../views/isonim_sequence_diagram_view
+
+proc drain() =
+  drainPlatformCallbacks()
+
+proc findAllByClass(node: MockNode; cls: string): seq[MockNode] =
+  if node.isNil:
+    return @[]
+  let attr = node.attributes.getOrDefault("class", "")
+  for tok in attr.splitWhitespace():
+    if tok == cls:
+      result.add node
+      break
+  for ch in node.children:
+    result.add findAllByClass(ch, cls)
+
+proc findAllByAttr(node: MockNode; key, val: string): seq[MockNode] =
+  if node.isNil:
+    return @[]
+  if node.attributes.getOrDefault(key, "") == val:
+    result.add node
+  for ch in node.children:
+    result.add findAllByAttr(ch, key, val)
+
+proc textContent(node: MockNode): string =
+  if node.isNil:
+    return ""
+  if node.kind == mnkText:
+    return node.text
+  for ch in node.children:
+    result.add textContent(ch)
+
+proc makeWindowResponse(startIdx, count, totalCount: int;
+                        playheadIdx: int = -1;
+                        isLive: bool = false): JsonNode =
+  let actualEnd = min(totalCount, startIdx + min(count, SequenceMaxWindowCount))
+  let edges = newJArray()
+  for idx in startIdx ..< actualEnd:
+    let isMulticast = (idx mod 3 == 0)
+    let isUnmatched = (idx mod 5 == 4)
+    let kindStr =
+      if isUnmatched: "unmatched"
+      elif isMulticast: "multicast"
+      else: "matched"
+    let stateStr =
+      if isUnmatched: "undelivered"
+      else: "delivered"
+    let toParts =
+      if isUnmatched: %*[]
+      elif isMulticast: %*[1, 2]
+      else: %*[1]
+    let targetJumps = newJArray()
+    if not isUnmatched:
+      targetJumps.add(%*{
+        "processId": "prysm-id",
+        "tick": int64(idx * 10 + 3),
+        "stepId": int64(idx * 10 + 3),
+        "timestampNs": int64(1_000_000_000 + idx * 1_000_000 + 400_000),
+        "sourcePath": "sync.go",
+        "sourceLine": 42,
+      })
+      if isMulticast:
+        targetJumps.add(%*{
+          "processId": "lighthouse-id",
+          "tick": int64(idx * 10 + 5),
+          "stepId": int64(idx * 10 + 5),
+          "timestampNs": int64(1_000_000_000 + idx * 1_000_000 + 800_000),
+          "sourcePath": "network.rs",
+          "sourceLine": 99,
+        })
+    edges.add(%*{
+      "index": idx,
+      "kind": kindStr,
+      "deliveryState": stateStr,
+      "topic": if isMulticast: "block-gossip" else: "engine-new-payload",
+      "label": "slot=" & $idx,
+      "key": "0x" & $idx,
+      "detail": "detail-" & $idx,
+      "fromParticipant": 0,
+      "toParticipants": toParts,
+      "sourceJump": {
+        "processId": "nimbus-id",
+        "tick": int64(idx * 10),
+        "stepId": int64(idx * 10),
+        "timestampNs": int64(1_000_000_000 + idx * 1_000_000),
+        "sourcePath": "gossip.nim",
+        "sourceLine": 12,
+      },
+      "targetJumps": targetJumps,
+      "latencyUs": if isUnmatched: newJNull() else: %400,
+      "isFuture": playheadIdx >= 0 and idx > playheadIdx,
+    })
+
+  %* {
+    "success": true,
+    "body": {
+      "participants": [
+        {"index": 0, "processId": "nimbus-id", "label": "Nimbus", "language": "Nim", "role": "nimbus-cl", "edgeCount": totalCount},
+        {"index": 1, "processId": "prysm-id", "label": "Prysm", "language": "Go", "role": "prysm-cl", "edgeCount": totalCount div 2},
+        {"index": 2, "processId": "lighthouse-id", "label": "Lighthouse", "language": "Rust", "role": "lighthouse-cl", "edgeCount": totalCount div 3},
+      ],
+      "topics": [
+        {"topic": "block-gossip", "count": totalCount div 3},
+        {"topic": "engine-new-payload", "count": totalCount - (totalCount div 3)},
+      ],
+      "totalCount": totalCount,
+      "startIndex": startIdx,
+      "hasMoreBefore": startIdx > 0,
+      "hasMoreAfter": actualEnd < totalCount,
+      "currentPlayheadIndex": if playheadIdx >= 0: %playheadIdx else: newJNull(),
+      "isLive": isLive,
+      "edges": edges,
+    }
+  }
+
+suite "SequenceDiagramVM & Strictly Virtualized View":
+
+  test "pure window planning computes bounded overscan slices and fetch triggers":
+    # Empty trace -> (0, 0)
+    check computeNeededWindow(0, 600, 44, 15, 0) == (0, 0)
+    check not needsFetch(0, 10, 0, 0, 6, 0)
+
+    # Top of a 100,000-edge trace: viewport ~14 rows + 15 overscan below = 29 rows
+    let topWin = computeNeededWindow(0, 616, 44, 15, 100_000)
+    check topWin.startIdx == 0
+    check topWin.count == 29
+    check topWin.count <= SequenceMaxWindowCount
+
+    # Middle scroll: scrollTop = 50_000 * 44
+    let midWin = computeNeededWindow(50_000 * 44, 440, 44, 15, 100_000)
+    check midWin.startIdx == 49_985
+    check midWin.count == 40
+
+    # Oversized viewport is hard-capped at SequenceMaxWindowCount (200)
+    let hugeWin = computeNeededWindow(0, 50_000, 44, 50, 100_000)
+    check hugeWin.count == SequenceMaxWindowCount
+
+    # needsFetch: comfortably inside loaded [100..160) -> false
+    check not needsFetch(115, 130, 100, 160, 6, 100_000)
+    # Approaching lower edge (visibleEnd 156 > 160 - 6) -> true
+    check needsFetch(142, 156, 100, 160, 6, 100_000)
+    # Approaching upper edge (visibleStart 103 < 100 + 6, loadedStart > 0) -> true
+    check needsFetch(103, 118, 100, 160, 6, 100_000)
+    # At absolute top (loadedStart == 0): no need to fetch before 0!
+    check not needsFetch(0, 14, 0, 60, 6, 100_000)
+    # At absolute bottom (loadedEnd == totalCount): no need to fetch after end!
+    check not needsFetch(99_985, 100_000, 99_940, 100_000, 6, 100_000)
+
+    # Streaming delta viewport intersection
+    check shouldRefreshForDelta([105], 100, 160)
+    check not shouldRefreshForDelta([99, 160, 500], 100, 160)
+
+  test "lazy virtual scrolling fetches slices just-in-time and skips redundant fetches":
+    let mock = newMockBackendService(autoRespond = true)
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(0, 60, 100_000, playheadIdx = 10))
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(49_985, 42, 100_000, playheadIdx = 10))
+
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createSequenceDiagramVM(store)
+    defer:
+      vm.dispose()
+      store.dispose()
+
+    # Passive construction issues zero requests.
+    check vm.fetchCount.val == 0
+
+    # Initial load of window [0..60)
+    vm.fetchWindow(0, 60)
+    drain()
+    check vm.fetchCount.val == 1
+    check vm.totalCount.val == 100_000
+    check vm.windowStart.val == 0
+    check vm.windowEdges.val.len == 60
+    check vm.hasMoreAfter.val
+    check not vm.hasMoreBefore.val
+
+    # Scrolling inside the overscan cushion (rows 5..18) triggers ZERO backend calls!
+    vm.onViewportScroll(5 * SequenceRowHeightPx, 13 * SequenceRowHeightPx)
+    drain()
+    check vm.fetchCount.val == 1
+
+    # Scrolling deep into the trace (row 50_000) fetches ONLY that viewport + overscan!
+    vm.onViewportScroll(50_000 * SequenceRowHeightPx, 12 * SequenceRowHeightPx)
+    drain()
+    check vm.fetchCount.val == 2
+    check mock.receivedCommands.len == 2
+    check mock.receivedCommands[1].command == "ct/sequence-diagram-load"
+    check mock.receivedCommands[1].args{"startIndex"}.getInt(-1) == 49_985
+    check mock.receivedCommands[1].args{"count"}.getInt(-1) == 42
+    check vm.windowStart.val == 49_985
+    check vm.windowEdges.val.len == 42
+    check vm.windowEdges.val[0].index == 49_985
+    check vm.hasMoreBefore.val
+    check vm.hasMoreAfter.val
+
+  test "clickable sender tail and individual 1:N receiver arrowheads jump cross-process":
+    let mock = newMockBackendService(autoRespond = true)
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(0, 10, 10, playheadIdx = 3))
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createSequenceDiagramVM(store)
+    defer:
+      vm.dispose()
+      store.dispose()
+
+    var switchedProcesses: seq[string] = @[]
+    vm.onSwitchProcessProc = proc(pid: string) =
+      switchedProcesses.add(pid)
+
+    vm.fetchWindow(0, 10)
+    drain()
+
+    # Edge 0 is a 1:2 multicast (Nimbus -> Prysm, Lighthouse)
+    check vm.windowEdges.val[0].kind == sekMulticast
+    check vm.windowEdges.val[0].targetJumps.len == 2
+
+    # Click sender tail (Nimbus @ tick 0)
+    vm.jumpToEdgeSender(0)
+    check switchedProcesses == @["nimbus-id"]
+
+    # Click 2nd receiver arrowhead (Lighthouse @ tick 5)
+    vm.jumpToEdgeReceiver(0, 1)
+    check switchedProcesses == @["nimbus-id", "lighthouse-id"]
+
+    # Click 1st receiver arrowhead (Prysm @ tick 3)
+    vm.jumpToEdgeReceiver(0, 0)
+    check switchedProcesses == @["nimbus-id", "lighthouse-id", "prysm-id"]
+
+    var gotoTicks: seq[int] = @[]
+    for rec in mock.receivedCommands:
+      if rec.command == "ct/goto-ticks":
+        gotoTicks.add(rec.args{"ticks"}.getInt(-1))
+    check gotoTicks == @[0, 5, 3]
+
+  test "playhead sync updates in-window without re-fetch and anchors when out-of-window":
+    let mock = newMockBackendService(autoRespond = true)
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(0, 40, 1_000, playheadIdx = 20))
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(480, 40, 1_000, playheadIdx = 500))
+
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createSequenceDiagramVM(store)
+    defer:
+      vm.dispose()
+      store.dispose()
+
+    vm.fetchWindow(0, 40)
+    drain()
+    check vm.fetchCount.val == 1
+
+    # Debugger steps to tick 150 (edge 15, well inside [0..40) with margin 6) -> NO fetch!
+    vm.onDebuggerMoved("nimbus-id", 150)
+    drain()
+    check vm.fetchCount.val == 1
+    check vm.playheadIndex.val == some(15)
+    check not vm.windowEdges.val[15].isFuture
+    check vm.windowEdges.val[16].isFuture
+
+    # Debugger jumps far away to tick 5000 (edge 500, outside [0..40)) -> anchored fetch!
+    vm.onDebuggerMoved("nimbus-id", 5000)
+    drain()
+    check vm.fetchCount.val == 2
+    check mock.receivedCommands[1].args{"anchorToCurrentStep"}.getBool(false)
+    check vm.playheadIndex.val == some(500)
+    check vm.windowStart.val == 480
+
+  test "live streaming delta only re-fetches when mutated indices intersect viewport":
+    let mock = newMockBackendService(autoRespond = true)
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(10, 20, 50, isLive = true))
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(10, 20, 51, isLive = true))
+
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createSequenceDiagramVM(store)
+    defer:
+      vm.dispose()
+      store.dispose()
+
+    vm.fetchWindow(10, 20) # loaded [10..30)
+    drain()
+    check vm.fetchCount.val == 1
+    check vm.isLive.val
+
+    # Mutation at index 45 (outside [10..30)) -> updates totalCount only, ZERO fetch!
+    vm.applyStreamingDelta(51, [45])
+    drain()
+    check vm.totalCount.val == 51
+    check vm.fetchCount.val == 1
+
+    # Mutation at index 18 (inside [10..30)) -> refreshes visible slice!
+    vm.applyStreamingDelta(51, [18])
+    drain()
+    check vm.fetchCount.val == 2
+
+  test "bounded Mermaid export renders only visible window with valid syntax":
+    let parts = @[
+      SequenceParticipantItem(index: 0, processId: "p0", label: "Nimbus", language: "Nim", role: "nimbus-cl"),
+      SequenceParticipantItem(index: 1, processId: "p1", label: "Prysm", language: "Go", role: "prysm-cl"),
+      SequenceParticipantItem(index: 2, processId: "p2", label: "Geth", language: "Go", role: "geth-el-0"),
+    ]
+    let edges = @[
+      SequenceEdgeItem(
+        index: 0, kind: sekMulticast, deliveryState: sdsDelivered,
+        topic: "block-gossip", label: "slot=1",
+        fromParticipant: 0, toParticipants: @[1, 2], latencyUs: some(1200'i64)),
+      SequenceEdgeItem(
+        index: 1, kind: sekUnmatched, deliveryState: sdsUndelivered,
+        topic: "engine-fcu", label: "blk#2",
+        fromParticipant: 0, toParticipants: @[]),
+    ]
+    let mmd = renderVisibleWindowAsMermaid(parts, edges)
+    check mmd.startsWith("sequenceDiagram\n")
+    check "participant P0 as Nimbus (Nim)" in mmd
+    check "P0->>P1: block-gossip: slot=1 (1.2ms)" in mmd
+    check "P0->>P2: block-gossip: slot=1 (1.2ms)" in mmd
+    check "Note over P0: [undelivered] engine-fcu: blk#2" in mmd
+
+  test "MockDOM renders strictly virtualized 100k-edge canvas with clickable sender/receiver hits":
+    let mock = newMockBackendService(autoRespond = true)
+    mock.expect("ct/sequence-diagram-load", makeWindowResponse(500, 20, 100_000, playheadIdx = 505))
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createSequenceDiagramVM(store)
+    var jumpedTarget = ""
+    vm.onSwitchProcessProc = proc(pid: string) = jumpedTarget = pid
+
+    var disposeRoot: proc()
+    var root: MockNode
+    createRoot proc(dispose: proc()) =
+      disposeRoot = dispose
+      let r = MockRenderer()
+      root = renderSequenceDiagramPanel[MockRenderer, MockNode](r, vm)
+    defer:
+      disposeRoot()
+      vm.dispose()
+      store.dispose()
+
+    vm.fetchWindow(500, 20)
+    drain()
+
+    # Virtual spacer carries full 100,000 * 44px height, window translates by 500 * 44px
+    let spacers = findAllByClass(root, "ct-seq-spacer")
+    check spacers.len == 1
+    check "height:" & $(100_000 * SequenceRowHeightPx) & "px" in spacers[0].attributes["style"]
+
+    let windows = findAllByClass(root, "ct-seq-window")
+    check windows.len == 1
+    check "translateY(" & $(500 * SequenceRowHeightPx) & "px)" in windows[0].attributes["style"]
+
+    # ONLY 20 rows materialized for a 100,000-edge trace!
+    let rows = findAllByClass(root, "ct-seq-row")
+    check rows.len == 20
+
+    # Sticky header renders all 3 participants + language pills
+    let headerCols = findAllByClass(root, "ct-seq-participant")
+    check headerCols.len == 3
+    check "Nimbus" in textContent(headerCols[0])
+    check "Nim" in textContent(headerCols[0])
+
+    # Live playhead bar present and future rows dimmed
+    check findAllByClass(root, "ct-seq-playhead-bar").len == 1
+    let futureRows = findAllByClass(root, "is-future")
+    check futureRows.len == 14 # edges 506..519
+
+    # Click receiver arrowhead button on first matched/multicast edge -> jumps to Prysm
+    let recvHits = findAllByAttr(root, "data-role", "receiver-jump")
+    check recvHits.len > 0
+    fireEvent(recvHits[0], "click")
+    check jumpedTarget == "prysm-id"
+
+  test "SessionViewModel initializes and disposes sequenceDiagramVM cleanly":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = createSessionVM(mock.toBackendService())
+    session.initializePanelViewModels()
+    check not session.sequenceDiagramVM.isNil
+    check session.sequenceDiagramVM.fetchCount.val == 0
+    session.dispose()

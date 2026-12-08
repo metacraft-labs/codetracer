@@ -155,7 +155,10 @@ impl std::fmt::Display for PatchParseError {
                 write!(f, "patch line {line}: malformed unified-diff hunk header `{content}`")
             }
             Self::HunkBeforeFileHeader { line } => {
-                write!(f, "patch line {line}: hunk header appeared before `---`/`+++` file header")
+                write!(
+                    f,
+                    "patch line {line}: hunk header appeared before `---`/`+++` file header"
+                )
             }
         }
     }
@@ -327,20 +330,16 @@ fn parse_hunk_header(line: &str, patch_line: usize) -> Result<(usize, usize, usi
     let close_idx = after_open.find(" @@").ok_or_else(malformed)?;
     let range_spec = after_open[..close_idx].trim();
     let tail = after_open[close_idx + 3..].trim();
-    let function_hint = if tail.is_empty() {
-        None
-    } else {
-        Some(tail.to_string())
-    };
+    let function_hint = if tail.is_empty() { None } else { Some(tail.to_string()) };
 
     let mut parts = range_spec.split_whitespace();
     let old_part = parts.next().ok_or_else(malformed)?;
     let new_part = parts.next().ok_or_else(malformed)?;
 
-    let (old_start, old_count) = parse_range_pair(old_part.strip_prefix('-').ok_or_else(malformed)?)
-        .ok_or_else(malformed)?;
-    let (_new_start, new_count) = parse_range_pair(new_part.strip_prefix('+').ok_or_else(malformed)?)
-        .ok_or_else(malformed)?;
+    let (old_start, old_count) =
+        parse_range_pair(old_part.strip_prefix('-').ok_or_else(malformed)?).ok_or_else(malformed)?;
+    let (_new_start, new_count) =
+        parse_range_pair(new_part.strip_prefix('+').ok_or_else(malformed)?).ok_or_else(malformed)?;
 
     Ok((old_start, old_count, new_count, function_hint))
 }
@@ -454,9 +453,8 @@ pub fn resolve_context_anchor<S: AsRef<str>>(source_lines: &[S], anchor: &Contex
     }
 
     // Build contiguous pattern slice and the target line offset inside it.
-    let mut pattern: Vec<&str> = Vec::with_capacity(
-        anchor.before.len() + usize::from(anchor.anchor.is_some()) + anchor.after.len(),
-    );
+    let mut pattern: Vec<&str> =
+        Vec::with_capacity(anchor.before.len() + usize::from(anchor.anchor.is_some()) + anchor.after.len());
     for b in &anchor.before {
         pattern.push(b.as_str());
     }
@@ -525,7 +523,11 @@ pub fn resolve_context_anchor<S: AsRef<str>>(source_lines: &[S], anchor: &Contex
     };
     let anchor_desc = match &anchor.anchor {
         Some(a) => format!("anchor=`{}`", a.trim()),
-        None => format!("before={} lines, after={} lines", anchor.before.len(), anchor.after.len()),
+        None => format!(
+            "before={} lines, after={} lines",
+            anchor.before.len(),
+            anchor.after.len()
+        ),
     };
     AnchorResolution::Unmatched {
         reason: format!(
@@ -938,7 +940,10 @@ def send_message(msg):
             function_hint: Some("def send_message(msg):".into()),
             line_hint: Some(3),
         };
-        assert_eq!(resolve_context_anchor(&src, &anchor), AnchorResolution::Exact { line: 3 });
+        assert_eq!(
+            resolve_context_anchor(&src, &anchor),
+            AnchorResolution::Exact { line: 3 }
+        );
     }
 
     #[test]
@@ -1108,9 +1113,7 @@ fn second() {
         };
         assert_eq!(
             resolve_context_anchor(&src, &anchor_no_hint),
-            AnchorResolution::Ambiguous {
-                candidates: vec![3, 9],
-            }
+            AnchorResolution::Ambiguous { candidates: vec![3, 9] }
         );
 
         // Equidistant line_hint (6 is distance 3 from both 3 and 9) must report Ambiguous.
@@ -1120,9 +1123,7 @@ fn second() {
         };
         assert_eq!(
             resolve_context_anchor(&src, &anchor_equidistant),
-            AnchorResolution::Ambiguous {
-                candidates: vec![3, 9],
-            }
+            AnchorResolution::Ambiguous { candidates: vec![3, 9] }
         );
     }
 

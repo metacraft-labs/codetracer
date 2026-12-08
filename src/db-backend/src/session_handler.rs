@@ -47,6 +47,7 @@ use std::collections::HashMap;
 use crate::correlation_index::{MarkerEventView, PairIndex};
 
 use crate::dap_handler::Handler;
+use crate::sequence_diagram::{StreamingSequenceModel, load_topology_languages, participant_from_trace_entry};
 use crate::session_manifest::{RecordingId, SessionManifest, TraceEntry};
 
 /// Trace slot — the position of a `[[trace]]` entry in the manifest.
@@ -141,6 +142,10 @@ pub struct SessionHandler {
     /// Original manifest. Retained so the `ct/listProcesses` response
     /// can surface manifest-level metadata (correlation mode, etc.).
     manifest: SessionManifest,
+    /// Cached streaming sequence diagram index spanning every trace in this
+    /// session. Built lazily on the first `ct/sequence-diagram-load` request
+    /// and reused across viewport scrolls, filters, and playhead moves.
+    sequence_diagram_cache: Option<StreamingSequenceModel>,
 }
 
 impl SessionHandler {
@@ -171,6 +176,7 @@ impl SessionHandler {
             traces,
             by_recording_id,
             manifest,
+            sequence_diagram_cache: None,
         })
     }
 
@@ -240,6 +246,54 @@ impl SessionHandler {
             events.extend(loaded.handler.correlation_markers(&recording_id));
         }
         PairIndex::build(&events)
+    }
+
+    /// Invalidate the cached sequence diagram index (e.g. if a live session
+    /// receives new recorded events).
+    pub fn invalidate_sequence_diagram_cache(&mut self) {
+        self.sequence_diagram_cache = None;
+    }
+
+    /// Return the session-wide [`StreamingSequenceModel`], building and caching
+    /// it lazily on first access.
+    ///
+    /// Live sessions re-derive against the growing event log without calling
+    /// `finalize_stream()`, so unpaired sends stay in `Pending` state until
+    /// their counterpart arrives or a peer watermark expires their contract.
+    /// Post-mortem sessions feed every recorded trace through the exact same
+    /// `push_marker_event` / `push_chronology_span` state machine and call
+    /// `finalize_stream()` once, then serve all subsequent windowed
+    /// `ct/sequence-diagram-load` queries straight from the cached index.
+    pub fn sequence_diagram_model(&mut self) -> &StreamingSequenceModel {
+        let any_live = self.traces.iter().any(|loaded| loaded.handler.is_live_session());
+        if any_live || self.sequence_diagram_cache.is_none() {
+            let topo_langs = load_topology_languages(&self.manifest.base_dir);
+            let participants = self
+                .traces
+                .iter()
+                .enumerate()
+                .map(|(idx, loaded)| participant_from_trace_entry(idx, &loaded.entry, &topo_langs))
+                .collect();
+            let mut model = StreamingSequenceModel::new(participants, HashMap::new());
+            for loaded in &mut self.traces {
+                let recording_id = loaded.entry.recording_id.0.clone();
+                for marker in loaded.handler.sequence_marker_inputs(&recording_id) {
+                    model.push_marker_event(marker);
+                }
+                if !loaded.handler.chronology_spans.is_empty() {
+                    let spans = loaded.handler.chronology_spans.clone();
+                    for span in &spans {
+                        model.push_chronology_span(&recording_id, span);
+                    }
+                }
+            }
+            if !any_live {
+                model.finalize_stream();
+            }
+            self.sequence_diagram_cache = Some(model);
+        }
+        self.sequence_diagram_cache
+            .get_or_insert_with(StreamingSequenceModel::default)
     }
 
     /// Ask every loaded trace for the DAP threads it contributes

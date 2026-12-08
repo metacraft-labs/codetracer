@@ -583,6 +583,10 @@ type
       ## Terminal Output per-cell write history (Terminal-Output-Pane.md §§5-6).
       ## Additive tab opened beside `Content.State` (Variables / Watch) when a
       ## terminal cell is clicked in Screen view, mirroring `PixelHistory`.
+    SequenceDiagram = 51
+      ## Multi-process Sequence Diagram pane (`ct/sequence-diagram-load`),
+      ## strictly backend-windowed and lazily virtualized. Absent from default
+      ## single-process layouts; opened on demand in multi-process sessions.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,
