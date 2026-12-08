@@ -1043,7 +1043,6 @@ src/frontend/tui/tests/plat81-plugin-panes-mutation-control.sha256	src/frontend/
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	a3b3b04110209339f0b045e6312f8f08d429a1a3c507481fcf63398480001c1d
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	f10392f1389a5e2366907ab572f207f0126f7b5a4967a322565285b0168cf6ab
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	f10392f1389a5e2366907ab572f207f0126f7b5a4967a322565285b0168cf6ab
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	5f2ba6976d3a263e94c58e98092e4ff9289f91f0c0b0e6027511e6caa2326fdd	bde12dc2974690bff4f4371b4541d0e203cf62451fd6626a9f69c49efdb93020
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8	d25bf481e03573a0d8f43b36c86ff265759c261118add26800b94b5f83d11c19
 # The status line's location gives way to a long note since 71d2d2a0a, and only the focused pane's active tab
 # marks the focus since 2d29c2f8a: these real-terminal suites read the tick through screen_tick.statusTick
