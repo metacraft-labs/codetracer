@@ -6,6 +6,8 @@
 # AGENT_HARBOR_REAL_SERVER_CLI. The spec starts its own private `ah server`
 # through the launcher; AH_SERVER_BIN names the `ah` it starts.
 # Run inside the dev shell: `repro exec . -- bash scripts/test-agent-harbor-sessions-gui.sh`.
+# An argument names another spec that uses the launcher, such as
+# tests/session-chrome/session-tab-rows.spec.ts (the caption strip's rows).
 set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 harbor_root="${NIM_AGENT_HARBOR_REPO:-$repo_root/../nim-agent-harbor}"
@@ -30,4 +32,4 @@ just build-once
 export AGENT_HARBOR_REAL_SERVER_CLI="$out_dir/real_server_cli"
 # `test-gui-prebuilt` runs the spec against the build above, under Xvfb on
 # Linux (with the Electron flags CI uses); `test-e2e` alone needs a display.
-just test-gui-prebuilt tests/session-chrome/agent-harbor-sessions.spec.ts
+just test-gui-prebuilt "${1:-tests/session-chrome/agent-harbor-sessions.spec.ts}"

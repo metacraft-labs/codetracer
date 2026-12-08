@@ -1,0 +1,191 @@
+/**
+ * CTF-M3 slice 4e in the desktop app: the caption strip's tabs spill onto
+ * rows above the caption bar when the line has no room for them
+ * (ACI-AREQ9 and ACI-AREQ10, through the shared fit
+ * `sessions_bar_fit.captionStripFitInput`, as GPUI and the terminal place
+ * them).
+ *
+ * The app is launched on a recording with a real Agent Harbor server, and
+ * the suite opens a dozen of its sessions as tabs, so the strip holds
+ * thirteen. Then, at window widths the suite sets through the main process,
+ * it checks what the window shows:
+ *   - the tabs are on the line or on the rows, never both;
+ *   - on the rows every tab is 10em, every row is the sessions bar's 28px,
+ *     and every full row ends 4px from the window's right edge;
+ *   - the rows band is `rowsBandPx(rows)` tall (the `--session-tab-rows-height`
+ *     the caption bar's height takes in), and the bar sits under it;
+ *   - at most three rows, the last ending in the `+N` chip; a press on the
+ *     chip opens the strip's tab menu, and choosing a tab there shows it.
+ *
+ * No mocks: the server is nim-agent-harbor's real-server launcher
+ * (`../../lib/agent-harbor-real-server`), started per worker and stopped with
+ * it; its sessions are probe tasks the launcher creates. Without the
+ * launcher the suite fails, never skips.
+ */
+import { expect, test as base } from "../../lib/fixtures";
+import { startRealServer, type RealServer } from "../../lib/agent-harbor-real-server";
+import type { ElectronApplication, Page } from "playwright";
+
+const ApiKey = "codetracer-gui-session-tab-rows-key";
+const Sessions = 12;
+
+const test = base.extend<{ server: RealServer }>({
+  server: async ({}, use) => {
+    const server = await startRealServer(ApiKey);
+    for (let i = 0; i < Sessions; i++) {
+      await server.create(`Caption strip rows probe ${i + 1}`);
+    }
+    await use(server);
+    await server.stop();
+  },
+});
+
+const item = ".session-tab-agent-harbor";
+const menuItem = "#context-menu-container .context-menu-item";
+const rowsHost = "#session-tab-rows";
+const row = "#session-tab-rows .session-tab-row";
+const bar = "#session-tab-bar";
+
+// The shared geometry (`sessions_bar_fit.nim`): a row is 28px, the band is
+// padded by 4px above and below, and a row ends 4px from the window's edge.
+const RowPx = 28;
+const RowsPadPx = 4;
+const RowInsetPx = 4;
+const rowsBandPx = (rows: number) => (rows <= 0 ? 0 : rows * RowPx + 2 * RowsPadPx);
+
+/** Sets the window's content width through the main process. */
+async function resize(app: ElectronApplication | null, page: Page, width: number) {
+  expect(app, "the window must be sized through the main process").not.toBeNull();
+  const win = await app!.browserWindow(page);
+  const height = await page.evaluate(() => window.innerHeight);
+  await win.evaluate((w, s) => {
+    const bw = w as unknown as {
+      setResizable: (b: boolean) => void;
+      unmaximize: () => void;
+      setFullScreen: (b: boolean) => void;
+      setContentSize: (a: number, b: number) => void;
+    };
+    bw.setResizable(true);
+    bw.setFullScreen(false);
+    bw.unmaximize();
+    bw.setContentSize(s.width, s.height);
+  }, { width, height });
+  await expect.poll(async () => page.evaluate(() => window.innerWidth), { timeout: 20_000 }).toBe(width);
+}
+
+type StripState = {
+  width: number;
+  lineTabs: number;
+  rows: { right: number; height: number; tabs: number[]; chip: boolean }[];
+  bandVar: string;
+  hostHeight: number;
+  barTop: number;
+};
+
+/** What the strip shows: the tabs on the line, and each row's geometry. */
+async function stripState(page: Page): Promise<StripState> {
+  return await page.evaluate(([rowSel, barSel, hostSel]) => {
+    const rows = [...document.querySelectorAll(rowSel)].map((r) => {
+      const box = r.getBoundingClientRect();
+      const tabs = [...r.querySelectorAll(".session-tab")].map((t) => t.getBoundingClientRect().width);
+      const kids = [...r.children];
+      const last = kids[kids.length - 1];
+      // The row's box spans the window; its last child is where it ends.
+      return {
+        right: last !== undefined ? last.getBoundingClientRect().right : box.left,
+        height: box.height,
+        tabs,
+        chip: last !== undefined && last.classList.contains("session-tab-overflow"),
+      };
+    });
+    const host = document.querySelector(hostSel) as HTMLElement | null;
+    const barEl = document.querySelector(barSel) as HTMLElement | null;
+    return {
+      width: window.innerWidth,
+      lineTabs: barEl ? barEl.querySelectorAll(":scope > .session-tab").length : -1,
+      rows,
+      bandVar: getComputedStyle(document.documentElement).getPropertyValue("--session-tab-rows-height").trim(),
+      hostHeight: host ? host.getBoundingClientRect().height : -1,
+      barTop: barEl ? barEl.getBoundingClientRect().top : -1,
+    };
+  }, [row, bar, rowsHost] as const);
+}
+
+/** Every rule the strip keeps at any width. */
+function checkStrip(s: StripState, label: string) {
+  const onRows = s.rows.reduce((n, r) => n + r.tabs.length, 0);
+  // On the line or on the rows, never both.
+  expect(s.lineTabs === 0 || onRows === 0, `${label}: tabs on the line and on rows`).toBe(true);
+  expect(s.rows.length, `${label}: at most three rows`).toBeLessThanOrEqual(3);
+  expect(s.bandVar, `${label}: the rows band's height`).toBe(`${rowsBandPx(s.rows.length)}px`);
+  if (s.rows.length === 0) return;
+  expect(Math.round(s.hostHeight), `${label}: the band is drawn at its height`).toBe(rowsBandPx(s.rows.length));
+  expect(s.barTop, `${label}: the bar sits under the band`).toBeGreaterThanOrEqual(rowsBandPx(s.rows.length) - 1);
+  const em = 16;
+  s.rows.forEach((r, k) => {
+    expect(Math.round(r.height), `${label}: row ${k} is the sessions bar's row`).toBe(RowPx);
+    for (const w of r.tabs) expect(Math.round(w), `${label}: a tab on row ${k} is 10em`).toBe(10 * em);
+    // Every row is right-aligned within the window's insets: its last tab
+    // ends at the inset; the chip keeps its own margin before it.
+    if (r.chip) expect(Math.round(r.right), `${label}: row ${k}'s chip within the inset`).toBeLessThanOrEqual(s.width - RowInsetPx);
+    else expect(Math.round(r.right), `${label}: row ${k} ends ${RowInsetPx}px from the edge`).toBe(s.width - RowInsetPx);
+  });
+  s.rows.slice(0, -1).forEach((r, k) => expect(r.chip, `${label}: only the last row has the chip (row ${k})`).toBe(false));
+}
+
+test.describe("CTF-M3 4e: the caption strip's tabs spill onto rows above the bar", () => {
+  test.use({ sourcePath: "py_console_logs/main.py", launchMode: "trace", deploymentMode: "electron" });
+  test.use({
+    launchEnv: async ({ server }, use) =>
+      use({
+        CODETRACER_AGENT_HARBOR_URL: server.url,
+        CODETRACER_AGENT_HARBOR_API_KEY: server.key,
+      }),
+  });
+
+  test("the line or the rows, rows of 10em tabs, the chip and its menu", async ({ ctPage, electronApp }, testInfo) => {
+    test.setTimeout(240_000);
+    await expect(ctPage.locator(item)).toHaveText(`${Sessions} Agent Harbor sessions`, { timeout: 60_000 });
+    // Each session opened as its tab: the list's first entry, a dozen times.
+    for (let i = 0; i < Sessions; i++) {
+      await ctPage.locator(item).click();
+      await expect(ctPage.locator(menuItem).first()).toBeVisible();
+      await ctPage.locator(menuItem).first().click();
+      await expect(ctPage.locator(".session-tab.agent-harbor-session")).toHaveCount(i + 1, { timeout: 30_000 });
+    }
+
+    // Wide: whatever the fit chose, the strip keeps its rules.
+    await resize(electronApp, ctPage, 2400);
+    await expect.poll(async () => (await stripState(ctPage)).width).toBe(2400);
+    checkStrip(await stripState(ctPage), "2400px");
+    await ctPage.screenshot({ path: testInfo.outputPath("1-wide.png") });
+
+    // Narrower: the tabs leave the line for rows, under three of them.
+    await resize(electronApp, ctPage, 1200);
+    await expect.poll(async () => (await stripState(ctPage)).rows.length).toBeGreaterThan(0);
+    const rows = await stripState(ctPage);
+    checkStrip(rows, "1200px");
+    expect(rows.lineTabs).toBe(0);
+    await ctPage.screenshot({ path: testInfo.outputPath("2-rows.png") });
+
+    // Narrowest: three rows, the last ending in the +N chip.
+    await resize(electronApp, ctPage, 640);
+    await expect.poll(async () => (await stripState(ctPage)).rows.length).toBe(3);
+    const full = await stripState(ctPage);
+    checkStrip(full, "640px");
+    expect(full.rows[2].chip, "the last row ends in the chip").toBe(true);
+    await ctPage.screenshot({ path: testInfo.outputPath("3-chip.png") });
+
+    // The chip opens the strip's tab menu; choosing a tab there shows it.
+    await ctPage.locator(`${row} .session-tab-overflow`).click();
+    await expect(ctPage.locator(`${bar}.overflow-open .session-tab-overflow-menu`)).toBeVisible();
+    const entries = ctPage.locator(`${bar} .session-tab-overflow-item`);
+    await expect(entries).toHaveCount(Sessions + 1);
+    await ctPage.screenshot({ path: testInfo.outputPath("4-menu.png") });
+    const chosen = Sessions; // the last tab, which the chip hides at this width
+    await entries.nth(chosen).click();
+    await expect(entries.nth(chosen)).toHaveClass(/\bactive\b/);
+    await expect.poll(async () => ctPage.evaluate(() =>
+      [...document.querySelectorAll("#session-tab-rows .session-tab.active")].length)).toBe(1);
+  });
+});
