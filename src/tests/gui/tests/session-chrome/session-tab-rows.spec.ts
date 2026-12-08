@@ -6,8 +6,8 @@
  * them).
  *
  * The app is launched on a recording with a real Agent Harbor server, and
- * the suite opens a dozen of its sessions as tabs, so the strip holds
- * thirteen. Then, at window widths the suite sets through the main process,
+ * the suite opens twenty of its sessions as tabs, so the strip holds
+ * twenty-one. Then, at window widths the suite sets through the main process,
  * it checks what the window shows:
  *   - the tabs are on the line or on the rows, never both;
  *   - on the rows every tab is 10em, every row is the sessions bar's 28px,
@@ -27,7 +27,7 @@ import { startRealServer, type RealServer } from "../../lib/agent-harbor-real-se
 import type { ElectronApplication, Page } from "playwright";
 
 const ApiKey = "codetracer-gui-session-tab-rows-key";
-const Sessions = 12;
+const Sessions = 20;
 
 const test = base.extend<{ server: RealServer }>({
   server: async ({}, use) => {
@@ -148,9 +148,9 @@ test.describe("CTF-M3 4e: the caption strip's tabs spill onto rows above the bar
   });
 
   test("the line or the rows, rows of 10em tabs, the chip and its menu", async ({ ctPage, electronApp }, testInfo) => {
-    test.setTimeout(240_000);
+    test.setTimeout(420_000);
     await expect(ctPage.locator(item)).toHaveText(`${Sessions} Agent Harbor sessions`, { timeout: 60_000 });
-    // Each session opened as its tab: the list's first entry, a dozen times.
+    // Each session opened as its tab: the list's first entry, twenty times.
     for (let i = 0; i < Sessions; i++) {
       await ctPage.locator(item).click();
       await expect(ctPage.locator(menuItem).first()).toBeVisible();
@@ -171,11 +171,13 @@ test.describe("CTF-M3 4e: the caption strip's tabs spill onto rows above the bar
     expect(rows.lineTabs).toBe(0);
     await ctPage.screenshot({ path: testInfo.outputPath("2-rows.png") });
 
-    // Narrowest: three rows, the last ending in the +N chip.
-    await resize(electronApp, ctPage, 640);
+    // Narrowest: three rows, the last ending in the +N chip. The desktop
+    // window is never narrower than 1050px (`MinWindowWidth`); at 1060px a
+    // row holds six 10em tabs, so twenty-one tabs overflow three rows.
+    await resize(electronApp, ctPage, 1060);
     await expect.poll(async () => (await stripState(ctPage)).rows.length).toBe(3);
     const full = await stripState(ctPage);
-    checkStrip(full, "640px");
+    checkStrip(full, "1060px");
     expect(full.rows[2].chip, "the last row ends in the chip").toBe(true);
     await ctPage.screenshot({ path: testInfo.outputPath("3-chip.png") });
 
