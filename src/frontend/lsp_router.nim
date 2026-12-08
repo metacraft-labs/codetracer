@@ -73,6 +73,14 @@ proc sendDiagnosticsRequest(
 proc sendInitializePromise(client: JsObject): JsObject {.importjs: "#.onReady()".}
 proc sendNotification(client: JsObject; methodName: cstring; payload: JsObject) {.importjs: "#.sendNotification(#, #)".}
 proc logPayload(prefix: cstring; payload: JsObject) {.importjs: "console.log(#, JSON.stringify(#, null, 2))".}
+proc lspDebug(): bool {.importjs: "(globalThis.ctLspDebug === true)".}
+  ## Document notifications are logged only when a developer sets
+  ## `globalThis.ctLspDebug = true`, and then only by size: a didOpen or a
+  ## didChange carries document text, and printing it on every keystroke
+  ## (pretty-printed JSON, on the console) is a cost proportional to the
+  ## document.
+proc logDocumentSync(prefix: cstring; params: JsObject) {.importjs:
+  "((p, x) => console.log(p, x.textDocument.uri, JSON.stringify(x).length + ' bytes'))(#, #)".}
 proc objectKeys(obj: JsObject): JsObject {.importjs: "Object.keys(#)".}
 
 proc disposeListener(handle: JsObject) =
@@ -240,7 +248,7 @@ proc ensureDocumentOpened(entry: SyncedEntry) =
   setFieldInt(textDoc, "version", entry.model.getVersionId())
   setField(textDoc, "text", toJs(entry.model.getValue()))
   setField(params, "textDocument", textDoc)
-  logPayload(cstring"[LSP didOpen]", params)
+  if lspDebug(): logDocumentSync(cstring"[LSP didOpen]", params)
   sendNotification(client, didOpenMethod, params)
   entry.opened = true
   if usesPullDiagnostics(entry.lspKind):
@@ -317,7 +325,7 @@ proc sendDidChange(entry: SyncedEntry; changeEvent: JsObject = nil) =
     setField(change, "text", toJs(entry.model.getValue()))
     push(lspChanges, change)
   setField(params, "contentChanges", lspChanges)
-  logPayload(cstring"[LSP didChange]", params)
+  if lspDebug(): logDocumentSync(cstring"[LSP didChange]", params)
   sendNotification(client, didChangeMethod, params)
   if usesPullDiagnostics(entry.lspKind):
     requestDiagnostics(entry)
