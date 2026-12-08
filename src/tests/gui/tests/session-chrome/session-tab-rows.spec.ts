@@ -84,6 +84,7 @@ type StripState = {
   bandVar: string;
   hostHeight: number;
   barTop: number;
+  add: { left: number; right: number; barLeft: number; barRight: number } | null;
 };
 
 /** What the strip shows: the tabs on the line, and each row's geometry. */
@@ -111,6 +112,12 @@ async function stripState(page: Page): Promise<StripState> {
       bandVar: getComputedStyle(document.documentElement).getPropertyValue("--session-tab-rows-height").trim(),
       hostHeight: host ? host.getBoundingClientRect().height : -1,
       barTop: barEl ? barEl.getBoundingClientRect().top : -1,
+      add: (() => {
+        const add = barEl?.querySelector(":scope > .session-tab-add") as HTMLElement | null;
+        if (!barEl || !add) return null;
+        const a = add.getBoundingClientRect(), bb = barEl.getBoundingClientRect();
+        return { left: a.left, right: a.right, barLeft: bb.left, barRight: bb.right };
+      })(),
     };
   }, [row, bar, rowsHost] as const);
 }
@@ -122,6 +129,11 @@ function checkStrip(s: StripState, label: string) {
   expect(s.lineTabs === 0 || onRows === 0, `${label}: tabs on the line and on rows`).toBe(true);
   expect(s.rows.length, `${label}: at most three rows`).toBeLessThanOrEqual(3);
   expect(s.bandVar, `${label}: the rows band's height`).toBe(`${rowsBandPx(s.rows.length)}px`);
+  // The "+" stays on the line, whole, at every width (ACI-AREQ10): the bar
+  // clips what does not fit after it, never the "+" itself.
+  expect(s.add, `${label}: the "+" is on the line`).not.toBeNull();
+  expect(s.add!.left, `${label}: the "+" is not cut at the bar's start`).toBeGreaterThanOrEqual(s.add!.barLeft - 0.5);
+  expect(s.add!.right, `${label}: the "+" is not cut at the bar's end`).toBeLessThanOrEqual(s.add!.barRight + 0.5);
   if (s.rows.length === 0) return;
   expect(Math.round(s.hostHeight), `${label}: the band is drawn at its height`).toBe(rowsBandPx(s.rows.length));
   expect(s.barTop, `${label}: the bar sits under the band`).toBeGreaterThanOrEqual(rowsBandPx(s.rows.length) - 1);

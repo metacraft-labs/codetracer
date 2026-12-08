@@ -643,7 +643,12 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
 // sessions bar's line shares the class), which its own fit places, as GPUI
 // does.
 #session-tab-bar:not(.ah-tab-strip)
-  justify-content flex-end
+  // `safe`: where the bar is narrower than what it holds (the narrowest
+  // windows, with the tabs on rows), the overflow falls past its end, as it
+  // did before the strip was right-aligned, so the "+" stays in view and
+  // only what follows it is clipped. Plain `flex-end` clipped the "+" and the
+  // inbox bell off the bar's start.
+  justify-content safe flex-end
   margin-left 0
   .session-tab-inbox-group
     // Docked after the Agent Harbor item, with the same 0.25em before it as
