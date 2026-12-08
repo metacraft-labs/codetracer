@@ -3,7 +3,7 @@
 # Refreshed with --record-control-hashes, gated by the needle
 # scan (§39a).
 5b322241f6c9aeb977548b135edcf9f5995b56d6c3c9469379a6ef1810c677f0  src/frontend/view_vocabulary/pane_views.nim
-16807682651cea0d2bce2ab2e5879e23dbf2ef91a8c2c13a6200eeed00f22422  src/frontend/viewmodel/viewmodels/flow_vm.nim
+a50b1f508b498c49a8140de01a6b8f6fad4ab4a5ca8ea1e9af11bf73d84ddb49  src/frontend/viewmodel/viewmodels/flow_vm.nim
 d0c3477d47aa0aec0e6b33674b55ceb5a74022dbd8fb4aa0678ae08ae657ef2c  src/frontend/viewmodel/store/replay_data_store.nim
 61836de1344e7e9ab3c02926b0a9c7d4fe45439146764044a890f62cc9d1696b  src/frontend/host/native_host.nim
 094f79d7ce65bca148eb8b54882e85c46e558e8bcfa99e8d55d5e0c06c383096  src/frontend/headless_app/headless_app.nim

@@ -2,7 +2,7 @@
   "C1": "vm.instructionStepOffered",
   "C2": "vm.store.stop.val.pc == 93824992235913'i64 + 8",
   "D1": "rows[1].hasClass(\"execution-pointer\")",
-  "D2": "Error: no instruction drawn; the view says: sync on",
+  "D2": "Error: no instruction drawn; the view says: steps by line",
   "G1": "before.nodesWith(EditorExecutionAttribute)[0]{\"styles\"}{\"h\"}.getStr ==",
   "G2": "plan.listingRows == desktopRows(desk[\"listing\"])",
   "G3": "refs.len == 1",

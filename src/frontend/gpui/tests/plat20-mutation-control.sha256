@@ -18,7 +18,7 @@
 # along with the bytes.
 79fdf29c9ddd22c900c3555e221652dd3dbcbadca9e6cac66a0442faf567729c  src/frontend/gpui/app/dock_projection.nim
 f6f2612139b329e72b9c0152731dd63bc9843c6a6f952fdcbd7419d605f865c3  src/frontend/gpui/app/shell.nim
-16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d  src/frontend/gpui/app/leaves.nim
+01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d  src/frontend/gpui/app/leaves.nim
 17936a2eb728f155e928a4c892a979829cfa9a7dec7dc6cbff3299d03076496e  src/frontend/headless_app/extent_distribution.nim
 ff398d15c8fab2de97cacf4d917b9d20bdf5c36b967ab0dfa036b1c79010f900  src/ct/ui_selection.nim
 2ccbf371ada562a14c0692f64d2afc84190949d0a8d25e8494452e3150cd8fce  src/ct/launch/ui_dispatch.nim

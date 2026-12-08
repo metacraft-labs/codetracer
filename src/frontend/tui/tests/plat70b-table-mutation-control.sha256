@@ -2,8 +2,8 @@
 # subjects AND the suites the arms are graded by (§16c).
 # Refreshed with --record-control-hashes, gated by the
 # needle scan (§39a).
-2a798fae1408b2147eea9779d4726bd3dbbf8c778c41ecf3caaff20e8c858d40  src/frontend/viewmodel/viewmodels/table_overflow.nim
-4ed7dabd60d9dc02bd38e2ac1c94c43ed0aa4037833e99ea415d7cf07b8f102d  src/frontend/viewmodel/viewmodels/event_log_vm.nim
+eb00da4ad80745c67e34315cbf83ab2426c1b89797ce7afc374d888d6e20e0ba  src/frontend/viewmodel/viewmodels/table_overflow.nim
+30f1e6f37cde4bec0486962df2408906d27b3d114e4a3c96d02b5ed9cbf46126  src/frontend/viewmodel/viewmodels/event_log_vm.nim
 60e1d468f4b73668f3f4ebad6913195151b66c472599c3240a17ea1e171e5c8f  src/common/value_presentation/surfaces.nim
 219102ad49fa20f568a94167a7102c3b2e8c570ac750da616484d6ccd7ad5450  src/frontend/viewmodel/keymap/cua_keymap.nim
 1b9acaca3df38bc17c99e63c4f6e0d0e088ab37f1d7f67309937e5529242af9c  src/frontend/viewmodel/keymap/emacs_keymap.nim
@@ -15,8 +15,8 @@ aac0db5d3efaf494bd1da75fd17cf7c3210c35430ea8a02d9f2ce2e55ea9d0e4  src/frontend/t
 f6afa1dcc541b233197768547e9cb98d808ef881768dec16c4d20b400dd46076  src/frontend/tui/app/views/tooltip.nim
 7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0  src/frontend/tui/app/runtime.nim
 5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a  src/frontend/gpui/main.nim
-16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d  src/frontend/gpui/app/leaves.nim
-651dc6c35d6eb035eda0eb6e83cfb7d48fc61d50618e29cbe67e098c825d64f4  src/frontend/viewmodel/views/table_overflow_dom.nim
+01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d  src/frontend/gpui/app/leaves.nim
+22eca75cbd4b67434a9ab0d9b8caab8916e5de91165c974a614ba59234bc34db  src/frontend/viewmodel/views/table_overflow_dom.nim
 d8df26f455c88d12ac5645586500b58c9cc517a9ca1ba9e1f299cd363a74da2d  src/frontend/viewmodel/tests/unit/test_plat70b_table_overflow.nim
 9f33e8576d4e88da42549ec819dfec27c54ae119bb365a307874ec4fb03addd6  src/frontend/tui/tests/test_plat70b_tables.nim
 c6e4ad7368663ec44643d28035771eee04ef45e36913ef212c6fb64ee3d68e91  src/frontend/tui/tests/real_terminal/test_plat70b_tables_pty.nim
