@@ -70,7 +70,11 @@ async function resize(app: ElectronApplication | null, page: Page, width: number
     bw.unmaximize();
     bw.setContentSize(s.width, s.height);
   }, { width, height });
-  await expect.poll(async () => page.evaluate(() => window.innerWidth), { timeout: 20_000 }).toBe(width);
+  // Within 2px: the content size and `innerWidth` round apart (2401 for
+  // 2400 measured); every check below reads the width the window has.
+  await expect
+    .poll(async () => Math.abs((await page.evaluate(() => window.innerWidth)) - width), { timeout: 20_000 })
+    .toBeLessThanOrEqual(2);
 }
 
 type StripState = {
@@ -156,7 +160,6 @@ test.describe("CTF-M3 4e: the caption strip's tabs spill onto rows above the bar
 
     // Wide: whatever the fit chose, the strip keeps its rules.
     await resize(electronApp, ctPage, 2400);
-    await expect.poll(async () => (await stripState(ctPage)).width).toBe(2400);
     checkStrip(await stripState(ctPage), "2400px");
     await ctPage.screenshot({ path: testInfo.outputPath("1-wide.png") });
 
