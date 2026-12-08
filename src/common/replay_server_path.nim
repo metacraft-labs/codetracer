@@ -136,6 +136,16 @@ proc findReplayServerIn*(root: string): string =
       return candidate
   ""
 
+proc replayServerBeside*(exe: string): string =
+  ## The `replay-server` installed beside `exe` (a `ct` from the same build:
+  ## the build that produced one produced the other), or "" when there is
+  ## none. For a caller that already holds a binary from the build whose engine
+  ## it wants; it is not a step of the checkout search above.
+  if exe.len == 0:
+    return ""
+  let beside = exe.parentDir / ReplayServerExe
+  if fileExists(beside): beside else: ""
+
 proc codetracerCheckoutRoot*(): string =
   ## The checkout this module was compiled from, found by walking up from its
   ## source file to the first directory holding both `src/db-backend` and a
