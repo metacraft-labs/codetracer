@@ -148,7 +148,7 @@ jobs:
             # Private, so the public repro.lock cannot pin them: flake.lock's revisions.
             codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
-            codetracer-native-backend=51387678cfdb28dda236fbb1b941c2b088cc73f8
+            codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
             # The desktop scenario lane's recorders and recordings: the BEAM
             # recorder at repro.lock's pin, and the example recordings at the
             # pin of the test lock (ci/test/siblings/repro.lock), the commit their
