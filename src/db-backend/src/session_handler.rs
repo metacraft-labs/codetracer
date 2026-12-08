@@ -48,6 +48,9 @@ use crate::correlation_index::{MarkerEventView, PairIndex};
 
 use crate::dap_handler::Handler;
 use crate::sequence_diagram::{StreamingSequenceModel, load_topology_languages, participant_from_trace_entry};
+use crate::sequence_diagram_config::{
+    LoadedSequenceDiagramConfig, discover_sequence_diagram_configs, find_sequence_diagram_config,
+};
 use crate::session_manifest::{RecordingId, SessionManifest, TraceEntry};
 
 /// Trace slot — the position of a `[[trace]]` entry in the manifest.
@@ -146,6 +149,8 @@ pub struct SessionHandler {
     /// session. Built lazily on the first `ct/sequence-diagram-load` request
     /// and reused across viewport scrolls, filters, and playhead moves.
     sequence_diagram_cache: Option<StreamingSequenceModel>,
+    /// Discovered `.codetracer/sequence-diagrams/*.toml` named configs for this session.
+    sequence_diagram_configs: Option<Vec<LoadedSequenceDiagramConfig>>,
 }
 
 impl SessionHandler {
@@ -177,6 +182,7 @@ impl SessionHandler {
             by_recording_id,
             manifest,
             sequence_diagram_cache: None,
+            sequence_diagram_configs: None,
         })
     }
 
@@ -252,20 +258,41 @@ impl SessionHandler {
     /// receives new recorded events).
     pub fn invalidate_sequence_diagram_cache(&mut self) {
         self.sequence_diagram_cache = None;
+        self.sequence_diagram_configs = None;
+    }
+
+    fn ensure_sequence_diagram_configs(&mut self) -> &[LoadedSequenceDiagramConfig] {
+        if self.sequence_diagram_configs.is_none() {
+            let mut roots: Vec<&std::path::Path> = vec![self.manifest.base_dir.as_path()];
+            if let Some(parent) = self.manifest.base_dir.parent() {
+                roots.push(parent);
+            }
+            self.sequence_diagram_configs = Some(discover_sequence_diagram_configs(&roots));
+        }
+        self.sequence_diagram_configs.as_deref().unwrap_or(&[])
     }
 
     /// Return the session-wide [`StreamingSequenceModel`], building and caching
     /// it lazily on first access.
-    ///
-    /// Live sessions re-derive against the growing event log without calling
-    /// `finalize_stream()`, so unpaired sends stay in `Pending` state until
-    /// their counterpart arrives or a peer watermark expires their contract.
-    /// Post-mortem sessions feed every recorded trace through the exact same
-    /// `push_marker_event` / `push_chronology_span` state machine and call
-    /// `finalize_stream()` once, then serve all subsequent windowed
-    /// `ct/sequence-diagram-load` queries straight from the cached index.
     pub fn sequence_diagram_model(&mut self) -> &StreamingSequenceModel {
+        self.sequence_diagram_model_with_config(None)
+    }
+
+    /// Return the session-wide [`StreamingSequenceModel`] with an optional named
+    /// `.codetracer/sequence-diagrams/<name>.toml` preset applied.
+    ///
+    /// - `config_name == None`: preserves the currently active config on the cached model.
+    /// - `config_name == Some("")` or `Some("default")`: clears the active config.
+    /// - `config_name == Some(name)`: activates the matching discovered config.
+    pub fn sequence_diagram_model_with_config(&mut self, config_name: Option<&str>) -> &StreamingSequenceModel {
+        let configs = self.ensure_sequence_diagram_configs().to_vec();
+        let available_ids: Vec<String> = configs.iter().map(|c| c.id.clone()).collect();
         let any_live = self.traces.iter().any(|loaded| loaded.handler.is_live_session());
+        let prev_active_id = self
+            .sequence_diagram_cache
+            .as_ref()
+            .and_then(|m| m.active_config_id().map(str::to_string));
+
         if any_live || self.sequence_diagram_cache.is_none() {
             let topo_langs = load_topology_languages(&self.manifest.base_dir);
             let participants = self
@@ -275,6 +302,16 @@ impl SessionHandler {
                 .map(|(idx, loaded)| participant_from_trace_entry(idx, &loaded.entry, &topo_langs))
                 .collect();
             let mut model = StreamingSequenceModel::new(participants, HashMap::new());
+            model.set_available_configs(available_ids);
+            let desired_cfg = match config_name {
+                Some(sel) => find_sequence_diagram_config(&configs, sel),
+                None => prev_active_id
+                    .as_deref()
+                    .and_then(|id| find_sequence_diagram_config(&configs, id)),
+            };
+            if let Some(cfg) = desired_cfg {
+                model.apply_config(Some(cfg));
+            }
             for loaded in &mut self.traces {
                 let recording_id = loaded.entry.recording_id.0.clone();
                 for marker in loaded.handler.sequence_marker_inputs(&recording_id) {
@@ -291,6 +328,15 @@ impl SessionHandler {
                 model.finalize_stream();
             }
             self.sequence_diagram_cache = Some(model);
+        } else if let Some(sel) = config_name {
+            let desired = find_sequence_diagram_config(&configs, sel);
+            let desired_id = desired.map(|c| c.id.as_str());
+            if let Some(model) = self.sequence_diagram_cache.as_mut() {
+                model.set_available_configs(available_ids);
+                if model.active_config_id() != desired_id {
+                    model.apply_config(desired);
+                }
+            }
         }
         self.sequence_diagram_cache
             .get_or_insert_with(StreamingSequenceModel::default)

@@ -41,6 +41,25 @@ type
     sekMulticast = "multicast"
     sekUnmatched = "unmatched"
     sekMilestone = "milestone"
+    sekSpan = "span"
+    sekNote = "note"
+
+  SequenceSlaStatus* = enum
+    slaOk = "ok"
+    slaLateStart = "late_start"
+    slaSlow = "slow"
+    slaMissedDeadline = "missed_deadline"
+
+  SequenceHeaderCounterItem* = object
+    id*: string
+    label*: string
+    query*: string
+    count*: int
+    severity*: string
+    showStepper*: bool
+    currentMatchPos*: Option[int]
+    prevIndex*: Option[int]
+    nextIndex*: Option[int]
 
   SequenceScrollRequest* = object
     ## Programmatic scroll command sent to the Sequence Diagram viewport when
@@ -99,6 +118,15 @@ type
     targetJumps*: seq[SequenceJumpTargetItem]
     latencyUs*: Option[int64]
     isFuture*: bool
+    startJump*: Option[SequenceJumpTargetItem]
+    endJump*: Option[SequenceJumpTargetItem]
+    durationUs*: Option[int64]
+    depth*: int
+    slaStatus*: SequenceSlaStatus
+    slaSeverity*: string
+    slaDeltaMs*: Option[int64]
+    slaBadge*: string
+    slaColor*: string
 
   SequenceDiagramVM* = ref object of ViewModel
     store*: ReplayDataStore
@@ -110,9 +138,14 @@ type
     hasMoreBefore*: Signal[bool]
     hasMoreAfter*: Signal[bool]
 
-    # -- Column header & filter chip metadata ------------------------------
+    # -- Column header, config presets & anomaly quick-jump counters -------
     participants*: Signal[seq[SequenceParticipantItem]]
     topics*: Signal[seq[SequenceTopicItem]]
+    headerCounters*: Signal[seq[SequenceHeaderCounterItem]]
+    availableConfigs*: Signal[seq[string]]
+    activeConfig*: Signal[string]
+    activeConfigDescription*: Signal[string]
+    activeCounterId*: Signal[string]
 
     # -- Playhead & live streaming state -----------------------------------
     playheadIndex*: Signal[Option[int]]
@@ -158,6 +191,8 @@ type
       ## Loop-prevention guard active while applying a programmatic sync scroll.
     pendingSyncAnchorScroll: bool
       ## True while awaiting an anchored backend fetch triggered by Event Log scroll.
+    pendingCounterFocusIndex: Option[int]
+      ## When set, emitting a counter quick-jump highlights & syncs this exact row on load.
 
     # -- Internal concurrency / follow-playhead bookkeeping ----------------
     requestGen: int
@@ -288,6 +323,23 @@ func renderVisibleWindowAsMermaid*(participants: openArray[SequenceParticipantIt
       else:
         result.add("    Note over P0: " & text & "\n")
       continue
+    if e.kind == sekSpan:
+      let fromId = mermaidParticipantAlias(e.fromParticipant)
+      let dur = formatLatencyUs(e.durationUs)
+      let slaSuffix = if e.slaBadge.len > 0: " [" & e.slaBadge & "]" else: ""
+      let text = sanitizeMermaidText(
+        e.topic & ": " & e.label &
+        (if dur.len > 0: " (" & dur & ")" else: "") & slaSuffix)
+      result.add("    activate " & fromId & "\n")
+      result.add("    Note over " & fromId & ": " & text & "\n")
+      if e.deliveryState != sdsPending:
+        result.add("    deactivate " & fromId & "\n")
+      continue
+    if e.kind == sekNote:
+      let fromId = mermaidParticipantAlias(e.fromParticipant)
+      let text = sanitizeMermaidText(e.label)
+      result.add("    Note over " & fromId & ": " & text & "\n")
+      continue
     let fromId = mermaidParticipantAlias(e.fromParticipant)
     let lat = formatLatencyUs(e.latencyUs)
     let text = sanitizeMermaidText(
@@ -319,7 +371,16 @@ proc parseEdgeKind(raw: string): SequenceEdgeKind =
   of "matched": sekMatched
   of "multicast": sekMulticast
   of "milestone": sekMilestone
+  of "span": sekSpan
+  of "note": sekNote
   else: sekUnmatched
+
+proc parseSlaStatus(raw: string): SequenceSlaStatus =
+  case raw.toLowerAscii()
+  of "late_start", "late-start", "late": slaLateStart
+  of "slow": slaSlow
+  of "missed_deadline", "missed-deadline", "missed": slaMissedDeadline
+  else: slaOk
 
 proc parseDeliveryState(raw: string): SequenceDeliveryState =
   case raw.toLowerAscii()
@@ -401,6 +462,30 @@ proc applyLoadResponse*(vm: SequenceDiagramVM; body: JsonNode) =
           some(int64(latNode.getBiggestInt(0)))
         else:
           none(int64)
+      let durNode = e.getOrDefault("durationUs")
+      let durOpt =
+        if not durNode.isNil and durNode.kind == JInt:
+          some(int64(durNode.getBiggestInt(0)))
+        else:
+          none(int64)
+      let startJumpNode = e.getOrDefault("startJump")
+      let startJumpOpt =
+        if not startJumpNode.isNil and startJumpNode.kind == JObject:
+          some(parseJumpTarget(startJumpNode))
+        else:
+          none(SequenceJumpTargetItem)
+      let endJumpNode = e.getOrDefault("endJump")
+      let endJumpOpt =
+        if not endJumpNode.isNil and endJumpNode.kind == JObject:
+          some(parseJumpTarget(endJumpNode))
+        else:
+          none(SequenceJumpTargetItem)
+      let deltaNode = e.getOrDefault("slaDeltaMs")
+      let deltaOpt =
+        if not deltaNode.isNil and deltaNode.kind == JInt:
+          some(int64(deltaNode.getBiggestInt(0)))
+        else:
+          none(int64)
       edgeList.add(SequenceEdgeItem(
         index: e{"index"}.getInt(edgeList.len),
         kind: parseEdgeKind(e{"kind"}.getStr("unmatched")),
@@ -415,7 +500,59 @@ proc applyLoadResponse*(vm: SequenceDiagramVM; body: JsonNode) =
         targetJumps: targetJumps,
         latencyUs: latOpt,
         isFuture: e{"isFuture"}.getBool(false),
+        startJump: startJumpOpt,
+        endJump: endJumpOpt,
+        durationUs: durOpt,
+        depth: e{"depth"}.getInt(0),
+        slaStatus: parseSlaStatus(e{"slaStatus"}.getStr("ok")),
+        slaSeverity: e{"slaSeverity"}.getStr(""),
+        slaDeltaMs: deltaOpt,
+        slaBadge: e{"slaBadge"}.getStr(""),
+        slaColor: e{"slaColor"}.getStr(""),
       ))
+
+  var counterList = newSeq[SequenceHeaderCounterItem]()
+  let rawCounters = body{"headerCounters"}
+  if not rawCounters.isNil and rawCounters.kind == JArray:
+    for c in rawCounters:
+      if c.kind != JObject:
+        continue
+      let curPosNode = c.getOrDefault("currentMatchPos")
+      let prevNode = c.getOrDefault("prevIndex")
+      let nextNode = c.getOrDefault("nextIndex")
+      counterList.add(SequenceHeaderCounterItem(
+        id: c{"id"}.getStr(""),
+        label: c{"label"}.getStr(""),
+        query: c{"query"}.getStr(""),
+        count: c{"count"}.getInt(0),
+        severity: c{"severity"}.getStr("info"),
+        showStepper: c{"showStepper"}.getBool(true),
+        currentMatchPos:
+          if not curPosNode.isNil and curPosNode.kind == JInt: some(curPosNode.getInt(0))
+          else: none(int),
+        prevIndex:
+          if not prevNode.isNil and prevNode.kind == JInt: some(prevNode.getInt(0))
+          else: none(int),
+        nextIndex:
+          if not nextNode.isNil and nextNode.kind == JInt: some(nextNode.getInt(0))
+          else: none(int),
+      ))
+
+  var configList = newSeq[string]()
+  let rawConfigs = body{"availableConfigs"}
+  if not rawConfigs.isNil and rawConfigs.kind == JArray:
+    for cfg in rawConfigs:
+      if cfg.kind == JString and cfg.getStr("").len > 0:
+        configList.add(cfg.getStr(""))
+
+  let activeCfgNode = body.getOrDefault("activeConfig")
+  let activeCfgStr =
+    if not activeCfgNode.isNil and activeCfgNode.kind == JString: activeCfgNode.getStr("")
+    else: ""
+  let activeCfgDescNode = body.getOrDefault("activeConfigDescription")
+  let activeCfgDescStr =
+    if not activeCfgDescNode.isNil and activeCfgDescNode.kind == JString: activeCfgDescNode.getStr("")
+    else: ""
 
   let playheadNode = body.getOrDefault("currentPlayheadIndex")
   let playheadOpt =
@@ -427,6 +564,11 @@ proc applyLoadResponse*(vm: SequenceDiagramVM; body: JsonNode) =
   vm.hasLoadedOnce = true
   vm.participants.val = parts
   vm.topics.val = topicList
+  vm.headerCounters.val = counterList
+  vm.availableConfigs.val = configList
+  if body.hasKey("activeConfig"):
+    vm.activeConfig.val = activeCfgStr
+  vm.activeConfigDescription.val = activeCfgDescStr
   vm.totalCount.val = body{"totalCount"}.getInt(edgeList.len)
   vm.windowStart.val = body{"startIndex"}.getInt(0)
   vm.hasMoreBefore.val = body{"hasMoreBefore"}.getBool(false)
@@ -435,6 +577,35 @@ proc applyLoadResponse*(vm: SequenceDiagramVM; body: JsonNode) =
   vm.isLive.val = body{"isLive"}.getBool(false)
   vm.windowEdges.val = edgeList
   vm.errorMessage.val = ""
+
+  if vm.pendingCounterFocusIndex.isSome:
+    let targetIdx = vm.pendingCounterFocusIndex.get
+    vm.pendingCounterFocusIndex = none(int)
+    vm.selectedEdgeIndex.val = some(targetIdx)
+    let targetScroll = max(0, targetIdx * SequenceRowHeightPx)
+    let prevSuppress = vm.suppressSyncEmit
+    vm.suppressSyncEmit = true
+    try:
+      vm.scrollTopPx.val = targetScroll
+      let cur = vm.syncScrollRequest.val
+      vm.syncScrollRequest.val = SequenceScrollRequest(
+        serial: cur.serial + 1,
+        targetIndex: targetIdx,
+        scrollTopPx: targetScroll,
+      )
+    finally:
+      vm.suppressSyncEmit = prevSuppress
+    if not vm.onVisibleAnchorChangedProc.isNil:
+      for e in edgeList:
+        if e.index == targetIdx:
+          vm.onVisibleAnchorChangedProc(SequenceVisibleAnchor(
+            edgeIndex: e.index,
+            timestampNs: e.sourceJump.timestampNs,
+            tick: if e.sourceJump.tick != 0: e.sourceJump.tick else: e.sourceJump.stepId,
+            stepId: e.sourceJump.stepId,
+            processId: e.sourceJump.processId,
+          ))
+          break
 
   if vm.pendingSyncAnchorScroll:
     vm.pendingSyncAnchorScroll = false
@@ -464,7 +635,9 @@ proc fetchWindow*(vm: SequenceDiagramVM;
                   anchorToCurrentStep: bool = false;
                   overrideProcessId: string = "";
                   overrideTick: Option[int64] = none(int64);
-                  overrideTimestampNs: Option[int64] = none(int64)) =
+                  overrideTimestampNs: Option[int64] = none(int64);
+                  cursorIndex: Option[int] = none(int);
+                  sendConfig: bool = false) =
   ## Request one strictly bounded window from `ct/sequence-diagram-load`.
   if vm.isNil or vm.store.isNil or vm.store.directBackend.isNil:
     return
@@ -497,6 +670,14 @@ proc fetchWindow*(vm: SequenceDiagramVM;
   let q = vm.searchQuery.val.strip()
   if q.len > 0:
     args["search"] = %q
+
+  if sendConfig or vm.activeConfig.val.len > 0:
+    args["config"] = %vm.activeConfig.val
+
+  if cursorIndex.isSome:
+    args["cursorIndex"] = %cursorIndex.get
+  elif vm.selectedEdgeIndex.val.isSome:
+    args["cursorIndex"] = %vm.selectedEdgeIndex.val.get
 
   let activePid =
     if overrideProcessId.len > 0: overrideProcessId
@@ -712,12 +893,115 @@ proc setSearchQuery*(vm: SequenceDiagramVM; query: string) =
   vm.searchQuery.val = query
   vm.reloadForCurrentFilters()
 
+proc selectConfig*(vm: SequenceDiagramVM; configName: string) =
+  ## Activate (or clear with "" / "default") a named `.codetracer/sequence-diagrams/<name>.toml` config.
+  if vm.isNil:
+    return
+  let normalized =
+    if configName.strip().toLowerAscii() == "default": ""
+    else: configName.strip()
+  vm.activeConfig.val = normalized
+  vm.activeCounterId.val = ""
+  vm.selectedEdgeIndex.val = none(int)
+  let vp = max(SequenceRowHeightPx * 10, vm.viewportHeightPx.val)
+  let count = min(
+    SequenceMaxWindowCount,
+    max(SequenceDefaultWindowCount, (vp div SequenceRowHeightPx) + SequenceDefaultOverscan * 2),
+  )
+  vm.fetchWindow(0, count, anchorToCurrentStep = vm.followPlayhead.val, sendConfig = true)
+
+proc filterByCounter*(vm: SequenceDiagramVM; counterId: string) =
+  ## Toggle structured search filtering for a header anomaly counter chip.
+  if vm.isNil or counterId.len == 0:
+    return
+  for c in vm.headerCounters.val:
+    if c.id == counterId:
+      if vm.activeCounterId.val == counterId and vm.searchQuery.val.strip() == c.query.strip():
+        vm.activeCounterId.val = ""
+        vm.setSearchQuery("")
+      else:
+        vm.activeCounterId.val = counterId
+        vm.setSearchQuery(c.query)
+      return
+
+proc stepCounter*(vm: SequenceDiagramVM; counterId: string; forward: bool = true) =
+  ## Step `◀` / `▶` to the previous or next matching anomaly/milestone for `counterId`.
+  ## Immediately scrolls & fetches the Sequence Diagram window centered on that
+  ## exact row AND syncs the sibling Event Log timeline!
+  if vm.isNil or counterId.len == 0:
+    return
+  var foundCounter = false
+  var counter: SequenceHeaderCounterItem
+  for c in vm.headerCounters.val:
+    if c.id == counterId:
+      counter = c
+      foundCounter = true
+      break
+  if not foundCounter or counter.count <= 0:
+    return
+
+  let targetOpt = if forward: counter.nextIndex else: counter.prevIndex
+  if targetOpt.isNone:
+    return
+  let targetIdx = targetOpt.get
+  vm.activeCounterId.val = counterId
+  vm.selectedEdgeIndex.val = some(targetIdx)
+
+  # Compute a centered window around `targetIdx` and fetch with `cursorIndex = targetIdx`
+  # so `prevIndex` / `nextIndex` / `currentMatchPos` immediately update for subsequent clicks.
+  let vp = max(SequenceRowHeightPx * 10, vm.viewportHeightPx.val)
+  let count = min(
+    SequenceMaxWindowCount,
+    max(SequenceDefaultWindowCount, (vp div SequenceRowHeightPx) + SequenceDefaultOverscan * 2),
+  )
+  let total = max(vm.totalCount.val, targetIdx + 1)
+  let centeredStart = min(max(0, targetIdx - (count div 2)), max(0, total - count))
+
+  # Immediately scroll DOM to target row and sync Event Log if edge is already in window.
+  let targetScroll = max(0, targetIdx * SequenceRowHeightPx)
+  let prevSuppress = vm.suppressSyncEmit
+  vm.suppressSyncEmit = true
+  try:
+    vm.scrollTopPx.val = targetScroll
+    let cur = vm.syncScrollRequest.val
+    vm.syncScrollRequest.val = SequenceScrollRequest(
+      serial: cur.serial + 1,
+      targetIndex: targetIdx,
+      scrollTopPx: targetScroll,
+    )
+  finally:
+    vm.suppressSyncEmit = prevSuppress
+
+  var syncedNow = false
+  if not vm.onVisibleAnchorChangedProc.isNil:
+    for e in vm.windowEdges.val:
+      if e.index == targetIdx:
+        vm.onVisibleAnchorChangedProc(SequenceVisibleAnchor(
+          edgeIndex: e.index,
+          timestampNs: e.sourceJump.timestampNs,
+          tick: if e.sourceJump.tick != 0: e.sourceJump.tick else: e.sourceJump.stepId,
+          stepId: e.sourceJump.stepId,
+          processId: e.sourceJump.processId,
+        ))
+        syncedNow = true
+        break
+
+  if not syncedNow:
+    vm.pendingCounterFocusIndex = some(targetIdx)
+  vm.fetchWindow(
+    centeredStart,
+    count,
+    anchorToCurrentStep = false,
+    cursorIndex = some(targetIdx),
+  )
+
 proc clearFilters*(vm: SequenceDiagramVM) =
   if vm.isNil:
     return
   vm.activeTopics.val = @[]
   vm.activeParticipants.val = @[]
   vm.searchQuery.val = ""
+  vm.activeCounterId.val = ""
   vm.reloadForCurrentFilters()
 
 proc setFollowPlayhead*(vm: SequenceDiagramVM; enabled: bool) =
@@ -856,6 +1140,32 @@ proc jumpToEdgeReceiver*(vm: SequenceDiagramVM; edgeIdx: int; receiverPos: int) 
   vm.selectedEdgeIndex.val = some(edgeIdx)
   vm.jumpToTarget(edge.targetJumps[receiverPos])
 
+proc jumpToSpanStart*(vm: SequenceDiagramVM; edgeIdx: int) =
+  ## Click handler for a lifeline activation span's top (`start`) cap.
+  let edgeOpt = vm.findLoadedEdge(edgeIdx)
+  if edgeOpt.isNone:
+    return
+  let edge = edgeOpt.get
+  vm.selectedEdgeIndex.val = some(edgeIdx)
+  if edge.startJump.isSome:
+    vm.jumpToTarget(edge.startJump.get)
+  else:
+    vm.jumpToTarget(edge.sourceJump)
+
+proc jumpToSpanEnd*(vm: SequenceDiagramVM; edgeIdx: int) =
+  ## Click handler for a lifeline activation span's bottom (`end`) cap.
+  let edgeOpt = vm.findLoadedEdge(edgeIdx)
+  if edgeOpt.isNone:
+    return
+  let edge = edgeOpt.get
+  vm.selectedEdgeIndex.val = some(edgeIdx)
+  if edge.endJump.isSome:
+    vm.jumpToTarget(edge.endJump.get)
+  elif edge.startJump.isSome:
+    vm.jumpToTarget(edge.startJump.get)
+  else:
+    vm.jumpToTarget(edge.sourceJump)
+
 proc copyVisibleWindowAsMermaid*(vm: SequenceDiagramVM): string =
   ## Render the currently loaded visible window as bounded Mermaid text and
   ## pass it to `onCopyMermaidProc` when wired by the host.
@@ -879,6 +1189,12 @@ proc reset*(vm: SequenceDiagramVM) =
   vm.hasMoreAfter.val = false
   vm.participants.val = @[]
   vm.topics.val = @[]
+  vm.headerCounters.val = @[]
+  vm.availableConfigs.val = @[]
+  vm.activeConfig.val = ""
+  vm.activeConfigDescription.val = ""
+  vm.activeCounterId.val = ""
+  vm.pendingCounterFocusIndex = none(int)
   vm.playheadIndex.val = none(int)
   vm.selectedEdgeIndex.val = none(int)
   vm.loading.val = false
@@ -901,6 +1217,11 @@ proc createSequenceDiagramVM*(store: ReplayDataStore): SequenceDiagramVM =
       hasMoreAfter: createSignal(false),
       participants: createSignal(newSeq[SequenceParticipantItem]()),
       topics: createSignal(newSeq[SequenceTopicItem]()),
+      headerCounters: createSignal(newSeq[SequenceHeaderCounterItem]()),
+      availableConfigs: createSignal(newSeq[string]()),
+      activeConfig: createSignal(""),
+      activeConfigDescription: createSignal(""),
+      activeCounterId: createSignal(""),
       playheadIndex: createSignal(none(int)),
       followPlayhead: createSignal(true),
       isLive: createSignal(false),
@@ -917,6 +1238,7 @@ proc createSequenceDiagramVM*(store: ReplayDataStore): SequenceDiagramVM =
       syncScrollEnabled: createSignal(true),
       syncScrollAvailable: createSignal(true),
       syncScrollRequest: createSignal(SequenceScrollRequest()),
+      pendingCounterFocusIndex: none(int),
       requestGen: 0,
       followingDebugger: false,
       hasLoadedOnce: false,

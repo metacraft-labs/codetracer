@@ -1169,8 +1169,40 @@ fn build_session_sequence_diagram_load_response(
             timestamp_ns: None,
         });
 
-    let model = session.sequence_diagram_model();
+    let model = session.sequence_diagram_model_with_config(args.config.as_deref());
     let response = model.query(&args, default_playhead.as_ref());
+    Ok(serde_json::to_value(response)?)
+}
+
+/// Answer `ct/sequence-diagram-stats` from the session-wide cached
+/// [`crate::sequence_diagram::StreamingSequenceModel`].
+fn build_session_sequence_diagram_stats_response(
+    session: &mut SessionHandler,
+    req: &dap::Request,
+) -> Result<Value, Box<dyn Error>> {
+    let args: crate::sequence_diagram::SequenceDiagramStatsArgs = if req.arguments.is_null() {
+        crate::sequence_diagram::SequenceDiagramStatsArgs::default()
+    } else {
+        req.load_args()?
+    };
+    let model = session.sequence_diagram_model_with_config(args.config.as_deref());
+    let response = model.stats(&args);
+    Ok(serde_json::to_value(response)?)
+}
+
+/// Answer `ct/sequence-diagram-jump-match` via O(log N) counter stepping on the
+/// session-wide cached [`crate::sequence_diagram::StreamingSequenceModel`].
+fn build_session_sequence_diagram_jump_match_response(
+    session: &mut SessionHandler,
+    req: &dap::Request,
+) -> Result<Value, Box<dyn Error>> {
+    let args: crate::sequence_diagram::SequenceDiagramJumpMatchArgs = if req.arguments.is_null() {
+        crate::sequence_diagram::SequenceDiagramJumpMatchArgs::default()
+    } else {
+        req.load_args()?
+    };
+    let model = session.sequence_diagram_model_with_config(args.config.as_deref());
+    let response = model.jump_match(&args);
     Ok(serde_json::to_value(response)?)
 }
 
@@ -1369,6 +1401,38 @@ fn handle_request_via_session(
     }
     if req.command == "ct/sequence-diagram-load" {
         let body = build_session_sequence_diagram_load_response(session, &req)?;
+        let response = dap::DapMessage::Response(dap::Response {
+            base: dap::ProtocolMessage {
+                seq: 0,
+                type_: "response".to_string(),
+            },
+            request_seq: req.base.seq,
+            success: true,
+            command: req.command.clone(),
+            message: None,
+            body,
+        });
+        sender.send(response)?;
+        return Ok(());
+    }
+    if req.command == "ct/sequence-diagram-stats" {
+        let body = build_session_sequence_diagram_stats_response(session, &req)?;
+        let response = dap::DapMessage::Response(dap::Response {
+            base: dap::ProtocolMessage {
+                seq: 0,
+                type_: "response".to_string(),
+            },
+            request_seq: req.base.seq,
+            success: true,
+            command: req.command.clone(),
+            message: None,
+            body,
+        });
+        sender.send(response)?;
+        return Ok(());
+    }
+    if req.command == "ct/sequence-diagram-jump-match" {
+        let body = build_session_sequence_diagram_jump_match_response(session, &req)?;
         let response = dap::DapMessage::Response(dap::Response {
             base: dap::ProtocolMessage {
                 seq: 0,
@@ -2528,6 +2592,8 @@ pub fn handle_request(
             sender.clone(),
         )?,
         "ct/sequence-diagram-load" => handler.sequence_diagram_load(req.clone(), sender.clone())?,
+        "ct/sequence-diagram-stats" => handler.sequence_diagram_stats(req.clone(), sender.clone())?,
+        "ct/sequence-diagram-jump-match" => handler.sequence_diagram_jump_match(req.clone(), sender.clone())?,
         // Same guard, and this is the command the defect was filed against:
         // two of its three callers sent payloads with no field in common with
         // `Location`, and every "Jump back" and every origin-chain hop seek

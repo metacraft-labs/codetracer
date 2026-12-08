@@ -219,8 +219,12 @@ impl CorrelationReport {
                 match direction {
                     MarkerDirection::Send => entry.0.push(event.clone()),
                     MarkerDirection::Recv => entry.1.push(event.clone()),
-                    // Milestones are unpaired chronological dividers; they never form send/recv pairs.
-                    MarkerDirection::Milestone => {}
+                    // Milestones, lifeline activation spans, and point notes never form
+                    // cross-process send/recv message pairs.
+                    MarkerDirection::Milestone
+                    | MarkerDirection::SpanStart
+                    | MarkerDirection::SpanEnd
+                    | MarkerDirection::Note => {}
                 }
             }
         }

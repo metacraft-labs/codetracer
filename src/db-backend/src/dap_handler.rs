@@ -607,7 +607,7 @@ fn decode_event_log_marker_payload(
         other => other.to_string(),
     }) {
         Some(k) => k,
-        None if direction == crate::correlation_markers::MarkerDirection::Milestone => String::new(),
+        None if direction.allows_empty_key() => String::new(),
         None => return None,
     };
     let show_value = content
@@ -3285,27 +3285,26 @@ impl Handler {
         out
     }
 
-    /// Single-trace `ct/sequence-diagram-load` DAP handler.
-    ///
-    /// Multi-process sessions are answered at the `SessionHandler` layer in
-    /// `dap_server.rs::handle_request_via_session`; this method provides the
-    /// identical windowed wire contract for direct single-trace launches.
-    pub fn sequence_diagram_load(
-        &mut self,
-        req: dap::Request,
-        sender: Sender<DapMessage>,
-    ) -> Result<(), Box<dyn Error>> {
-        use crate::sequence_diagram::{
-            PlayheadRef, SequenceDiagramLoadArgs, SequenceParticipant, StreamingSequenceModel,
-        };
-
-        let args: SequenceDiagramLoadArgs = if req.arguments.is_null() {
-            SequenceDiagramLoadArgs::default()
-        } else {
-            req.load_args()?
-        };
+    fn ensure_sequence_diagram_model_with_config(&mut self, config_name: Option<&str>) {
+        use crate::sequence_diagram::{SequenceParticipant, StreamingSequenceModel};
+        use crate::sequence_diagram_config::{discover_sequence_diagram_configs, find_sequence_diagram_config};
 
         let live = self.is_live_recreator_session();
+        let mut roots: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(dir) = self.trace_folder.as_ref() {
+            roots.push(dir.clone());
+            if let Some(parent) = dir.parent() {
+                roots.push(parent.to_path_buf());
+            }
+        }
+        let root_refs: Vec<&std::path::Path> = roots.iter().map(std::path::PathBuf::as_path).collect();
+        let configs = discover_sequence_diagram_configs(&root_refs);
+        let available_ids: Vec<String> = configs.iter().map(|c| c.id.clone()).collect();
+        let prev_active_id = self
+            .cached_sequence_diagram
+            .as_ref()
+            .and_then(|m| m.active_config_id().map(str::to_string));
+
         if live || self.cached_sequence_diagram.is_none() {
             let pid = "local".to_string();
             let participants = vec![SequenceParticipant {
@@ -3317,6 +3316,16 @@ impl Handler {
                 edge_count: 0,
             }];
             let mut model = StreamingSequenceModel::new(participants, std::collections::HashMap::new());
+            model.set_available_configs(available_ids);
+            let desired_cfg = match config_name {
+                Some(sel) => find_sequence_diagram_config(&configs, sel),
+                None => prev_active_id
+                    .as_deref()
+                    .and_then(|id| find_sequence_diagram_config(&configs, id)),
+            };
+            if let Some(cfg) = desired_cfg {
+                model.apply_config(Some(cfg));
+            }
             for marker in self.sequence_marker_inputs(&pid) {
                 model.push_marker_event(marker);
             }
@@ -3330,7 +3339,37 @@ impl Handler {
                 model.finalize_stream();
             }
             self.cached_sequence_diagram = Some(model);
+        } else if let Some(sel) = config_name {
+            let desired = find_sequence_diagram_config(&configs, sel);
+            let desired_id = desired.map(|c| c.id.as_str());
+            if let Some(model) = self.cached_sequence_diagram.as_mut() {
+                model.set_available_configs(available_ids);
+                if model.active_config_id() != desired_id {
+                    model.apply_config(desired);
+                }
+            }
         }
+    }
+
+    /// Single-trace `ct/sequence-diagram-load` DAP handler.
+    ///
+    /// Multi-process sessions are answered at the `SessionHandler` layer in
+    /// `dap_server.rs::handle_request_via_session`; this method provides the
+    /// identical windowed wire contract for direct single-trace launches.
+    pub fn sequence_diagram_load(
+        &mut self,
+        req: dap::Request,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        use crate::sequence_diagram::{PlayheadRef, SequenceDiagramLoadArgs, StreamingSequenceModel};
+
+        let args: SequenceDiagramLoadArgs = if req.arguments.is_null() {
+            SequenceDiagramLoadArgs::default()
+        } else {
+            req.load_args()?
+        };
+
+        self.ensure_sequence_diagram_model_with_config(args.config.as_deref());
 
         let playhead = PlayheadRef {
             process_id: Some("local".to_string()),
@@ -3343,6 +3382,52 @@ impl Handler {
             .as_ref()
             .map(|m| m.query(&args, Some(&playhead)))
             .unwrap_or_else(|| StreamingSequenceModel::default().query(&args, Some(&playhead)));
+        self.respond_dap(req, serde_json::to_value(response)?, sender)?;
+        Ok(())
+    }
+
+    /// Single-trace `ct/sequence-diagram-stats` DAP handler.
+    pub fn sequence_diagram_stats(
+        &mut self,
+        req: dap::Request,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        use crate::sequence_diagram::{SequenceDiagramStatsArgs, StreamingSequenceModel};
+
+        let args: SequenceDiagramStatsArgs = if req.arguments.is_null() {
+            SequenceDiagramStatsArgs::default()
+        } else {
+            req.load_args()?
+        };
+        self.ensure_sequence_diagram_model_with_config(args.config.as_deref());
+        let response = self
+            .cached_sequence_diagram
+            .as_ref()
+            .map(|m| m.stats(&args))
+            .unwrap_or_else(|| StreamingSequenceModel::default().stats(&args));
+        self.respond_dap(req, serde_json::to_value(response)?, sender)?;
+        Ok(())
+    }
+
+    /// Single-trace `ct/sequence-diagram-jump-match` DAP handler.
+    pub fn sequence_diagram_jump_match(
+        &mut self,
+        req: dap::Request,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        use crate::sequence_diagram::{SequenceDiagramJumpMatchArgs, StreamingSequenceModel};
+
+        let args: SequenceDiagramJumpMatchArgs = if req.arguments.is_null() {
+            SequenceDiagramJumpMatchArgs::default()
+        } else {
+            req.load_args()?
+        };
+        self.ensure_sequence_diagram_model_with_config(args.config.as_deref());
+        let response = self
+            .cached_sequence_diagram
+            .as_ref()
+            .map(|m| m.jump_match(&args))
+            .unwrap_or_else(|| StreamingSequenceModel::default().jump_match(&args));
         self.respond_dap(req, serde_json::to_value(response)?, sender)?;
         Ok(())
     }

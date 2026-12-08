@@ -284,6 +284,10 @@ const EVENT_KIND_TO_DAP_MAPPING*: array[CtEventKind, cstring] = [
   CtPairIndexLookupResponse: "",
   CtSequenceDiagramLoad: "ct/sequence-diagram-load",
   CtSequenceDiagramLoadResponse: "",
+  CtSequenceDiagramStats: "ct/sequence-diagram-stats",
+  CtSequenceDiagramStatsResponse: "",
+  CtSequenceDiagramJumpMatch: "ct/sequence-diagram-jump-match",
+  CtSequenceDiagramJumpMatchResponse: "",
   CtGotoTicks: "ct/goto-ticks",
 ]
 
@@ -372,6 +376,8 @@ func toCtDapResponseEventKind*(kind: CtEventKind): CtEventKind =
   of CtListProcesses: CtListProcessesResponse
   of CtPairIndexLookup: CtPairIndexLookupResponse
   of CtSequenceDiagramLoad: CtSequenceDiagramLoadResponse
+  of CtSequenceDiagramStats: CtSequenceDiagramStatsResponse
+  of CtSequenceDiagramJumpMatch: CtSequenceDiagramJumpMatchResponse
   else: raise newException(ValueError, fmt"no response ct event kind for {kind} defined")
 
 

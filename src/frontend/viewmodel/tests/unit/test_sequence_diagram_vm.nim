@@ -568,3 +568,203 @@ suite "SequenceDiagramVM & Strictly Virtualized View":
     evVm.emitVisibleAnchorForRow(0)
     check evVm.syncScrollRequest.val.serial == evSerialOff
     check seqVm.syncScrollRequest.val.serial == seqSerialOff
+
+  test "Phase 2: Activation spans, SLA badges, notes, config selector & anomaly counter quick-jump":
+    let mock = newMockBackendService(autoRespond = true)
+    let phase2Resp = %*{
+      "success": true,
+      "body": {
+        "participants": [
+          {"index": 0, "processId": "nimbus-id", "label": "Nimbus", "language": "Nim", "role": "nimbus-cl", "edgeCount": 4},
+          {"index": 1, "processId": "geth-id", "label": "Geth", "language": "Go", "role": "geth-el-0", "edgeCount": 2},
+        ],
+        "topics": [
+          {"topic": "produce-block", "count": 2},
+          {"topic": "builder-note", "count": 1},
+        ],
+        "totalCount": 3,
+        "startIndex": 0,
+        "hasMoreBefore": false,
+        "hasMoreAfter": false,
+        "isLive": false,
+        "availableConfigs": ["eth-honest-validator", "engine-latency"],
+        "activeConfig": "eth-honest-validator",
+        "activeConfigDescription": "Slot-relative SLA rules",
+        "headerCounters": [
+          {
+            "id": "late-duties",
+            "label": "Late Duties",
+            "query": "status:late",
+            "count": 2,
+            "severity": "error",
+            "showStepper": true,
+            "currentMatchPos": 0,
+            "prevIndex": 2,
+            "nextIndex": 1
+          },
+          {
+            "id": "undelivered",
+            "label": "Undelivered",
+            "query": "status:undelivered",
+            "count": 0,
+            "severity": "error",
+            "showStepper": true
+          }
+        ],
+        "edges": [
+          {
+            "index": 0,
+            "kind": "span",
+            "deliveryState": "delivered",
+            "topic": "produce-block",
+            "label": "Produce Slot 1",
+            "key": "slot-1",
+            "fromParticipant": 0,
+            "toParticipants": [],
+            "sourceJump": {"processId": "nimbus-id", "tick": 100, "stepId": 100, "timestampNs": 10840000000},
+            "targetJumps": [],
+            "startJump": {"processId": "nimbus-id", "tick": 100, "stepId": 100, "timestampNs": 10840000000},
+            "endJump": {"processId": "nimbus-id", "tick": 165, "stepId": 165, "timestampNs": 10940000000},
+            "durationUs": 100000,
+            "depth": 1,
+            "slaStatus": "late_start",
+            "slaSeverity": "error",
+            "slaDeltaMs": 640,
+            "slaBadge": "+640ms late",
+            "slaColor": "#ef4444"
+          },
+          {
+            "index": 1,
+            "kind": "span",
+            "deliveryState": "delivered",
+            "topic": "produce-block",
+            "label": "Produce Slot 2",
+            "key": "slot-2",
+            "fromParticipant": 0,
+            "toParticipants": [],
+            "sourceJump": {"processId": "nimbus-id", "tick": 200, "stepId": 200, "timestampNs": 20050000000},
+            "targetJumps": [],
+            "startJump": {"processId": "nimbus-id", "tick": 200, "stepId": 200, "timestampNs": 20050000000},
+            "endJump": {"processId": "nimbus-id", "tick": 290, "stepId": 290, "timestampNs": 20670000000},
+            "durationUs": 620000,
+            "depth": 0,
+            "slaStatus": "slow",
+            "slaSeverity": "warn",
+            "slaDeltaMs": 120,
+            "slaBadge": "+120ms slow"
+          },
+          {
+            "index": 2,
+            "kind": "note",
+            "deliveryState": "delivered",
+            "topic": "builder-note",
+            "label": "Local payload built",
+            "key": "",
+            "fromParticipant": 1,
+            "toParticipants": [],
+            "sourceJump": {"processId": "geth-id", "tick": 250, "stepId": 250, "timestampNs": 20300000000},
+            "targetJumps": []
+          }
+        ]
+      }
+    }
+    mock.expect("ct/sequence-diagram-load", phase2Resp)
+    mock.expect("ct/sequence-diagram-load", phase2Resp)
+    mock.expect("ct/sequence-diagram-load", phase2Resp)
+    mock.expect("ct/sequence-diagram-load", phase2Resp)
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createSequenceDiagramVM(store)
+    defer:
+      vm.dispose()
+      store.dispose()
+
+    var jumpedTicks: seq[int64] = @[]
+    var syncedAnchors: seq[int] = @[]
+    vm.onJumpDispatchedProc = proc(t: SequenceJumpTargetItem) =
+      jumpedTicks.add(t.tick)
+    vm.onVisibleAnchorChangedProc = proc(a: SequenceVisibleAnchor) =
+      syncedAnchors.add(a.edgeIndex)
+
+    var disposeView: proc()
+    var root: MockNode
+    createRoot proc(d: proc()) =
+      disposeView = d
+      root = renderSequenceDiagramPanel[MockRenderer, MockNode](MockRenderer(), vm)
+    defer: disposeView()
+
+    vm.fetchWindow(0, 20)
+    drain()
+
+    # 1. Config selector dropdown populated with discovered configs
+    let cfgSelects = findAllByClass(root, "ct-seq-config-select")
+    check cfgSelects.len == 1
+    check vm.availableConfigs.val == @["eth-honest-validator", "engine-latency"]
+    check vm.activeConfig.val == "eth-honest-validator"
+    check "display:none" notin cfgSelects[0].attributes.getOrDefault("style", "")
+
+    # Selecting another config passes `config` in `ct/sequence-diagram-load`
+    vm.selectConfig("engine-latency")
+    drain()
+    check mock.receivedCommands[^1].command == "ct/sequence-diagram-load"
+    check mock.receivedCommands[^1].args{"config"}.getStr("") == "engine-latency"
+
+    # 2. Lifeline activation bars (.ct-seq-span-bar, .is-late, .is-slow) & clickable start/end caps
+    let spanBars = findAllByClass(root, "ct-seq-span-bar")
+    check spanBars.len == 2
+    check "is-late" in spanBars[0].attributes.getOrDefault("class", "")
+    check spanBars[0].attributes.getOrDefault("data-depth", "") == "1"
+    check "is-slow" in spanBars[1].attributes.getOrDefault("class", "")
+
+    let slaBadges = findAllByClass(root, "ct-seq-sla-badge")
+    check slaBadges.len == 2
+    check textContent(slaBadges[0]) == "+640ms late"
+    check textContent(slaBadges[1]) == "+120ms slow"
+
+    let startCaps = findAllByAttr(root, "data-role", "span-start-jump")
+    let endCaps = findAllByAttr(root, "data-role", "span-end-jump")
+    check startCaps.len == 2
+    check endCaps.len == 2
+
+    # Click top (start) cap -> jumps to tick 100; click bottom (end) cap -> jumps to tick 165!
+    fireEvent(startCaps[0], "click")
+    fireEvent(endCaps[0], "click")
+    check jumpedTicks == @[100'i64, 165'i64]
+
+    # 3. Inline point note pill (.ct-seq-note-pill) clickable jump -> tick 250
+    let notePills = findAllByClass(root, "ct-seq-note-pill")
+    check notePills.len == 1
+    check textContent(notePills[0]) == "Local payload built"
+    fireEvent(notePills[0], "click")
+    check jumpedTicks == @[100'i64, 165'i64, 250'i64]
+
+    # 4. Header quick-jump anomaly counter chips (`◀ ▶`) scroll, fetch with `cursorIndex`, and sync Event Log!
+    let counterChips = findAllByClass(root, "ct-seq-counter-chip")
+    check counterChips.len == 2
+    let nextBtns = findAllByAttr(root, "data-role", "counter-next")
+    check nextBtns.len == 1 # only non-zero counter has stepper
+    let serialBefore = vm.syncScrollRequest.val.serial
+    fireEvent(nextBtns[0], "click")
+    drain()
+    check vm.selectedEdgeIndex.val == some(1)
+    check vm.syncScrollRequest.val.serial == serialBefore + 1
+    check vm.syncScrollRequest.val.targetIndex == 1
+    check 1 in syncedAnchors
+    check mock.receivedCommands[^1].args{"cursorIndex"}.getInt(-1) == 1
+
+    # Clicking counter label applies its structured query into `searchQuery`
+    let filterBtns = findAllByAttr(root, "data-role", "counter-filter")
+    fireEvent(filterBtns[0], "click")
+    drain()
+    check vm.searchQuery.val == "status:late"
+    check mock.receivedCommands[^1].args{"search"}.getStr("") == "status:late"
+
+    # 5. Mermaid export includes activate/deactivate for spans and Note for notes
+    let mmd = vm.copyVisibleWindowAsMermaid()
+    check "activate P0" in mmd
+    check "deactivate P0" in mmd
+    check "+640ms late" in mmd
+    check "Note over P1: Local payload built" in mmd

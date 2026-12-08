@@ -45,6 +45,8 @@ when defined(js):
     {.importjs: "Math.max(0, Math.floor(#.clientHeight || 0))".}
   proc seqInputValue(node: isonim_dom.Node): cstring
     {.importjs: "(#.value || '')".}
+  proc setSeqInputValue(node: isonim_dom.Node; v: cstring)
+    {.importjs: "(function(el, val){ if (el && el.value !== val) el.value = val; })(#, #)".}
   proc attachScrollListener(el: isonim_dom.Element; cb: proc())
     {.importjs: "#.addEventListener('scroll', #, { passive: true })".}
   proc copyTextToClipboard(text: cstring)
@@ -79,6 +81,30 @@ proc makeReceiverJumpHandler(vm: SequenceDiagramVM; edgeIdx, recvPos: int): proc
   let capturedEdge = edgeIdx
   let capturedPos = recvPos
   result = proc() = vm.jumpToEdgeReceiver(capturedEdge, capturedPos)
+
+proc makeSpanStartJumpHandler(vm: SequenceDiagramVM; edgeIdx: int): proc() =
+  let captured = edgeIdx
+  result = proc() = vm.jumpToSpanStart(captured)
+
+proc makeSpanEndJumpHandler(vm: SequenceDiagramVM; edgeIdx: int): proc() =
+  let captured = edgeIdx
+  result = proc() = vm.jumpToSpanEnd(captured)
+
+proc makeCounterFilterHandler(vm: SequenceDiagramVM; counterId: string): proc() =
+  let captured = counterId
+  result = proc() = vm.filterByCounter(captured)
+
+proc makeCounterStepHandler(vm: SequenceDiagramVM; counterId: string; forward: bool): proc() =
+  let captured = counterId
+  let dir = forward
+  result = proc() = vm.stepCounter(captured, dir)
+
+func slaModifierClass*(status: SequenceSlaStatus): string =
+  case status
+  of slaOk: ""
+  of slaLateStart: "is-late"
+  of slaSlow: "is-slow"
+  of slaMissedDeadline: "is-missed"
 
 # ---------------------------------------------------------------------------
 # Geometry helpers
@@ -133,6 +159,8 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
     of sekMulticast: "ct-seq-kind-multicast"
     of sekUnmatched: "ct-seq-kind-unmatched"
     of sekMilestone: "ct-seq-kind-milestone"
+    of sekSpan: "ct-seq-kind-span"
+    of sekNote: "ct-seq-kind-note"
 
   if edge.toParticipants.len == 0:
     # Unmatched / Pending / In-flight / External stub arrow
@@ -228,6 +256,25 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
 
   svg
 
+proc buildLifelinesOnlySvg[R, N](r: R; participantCount: int): N =
+  let width = totalCanvasWidth(participantCount)
+  let height = SequenceRowHeightPx
+  let svg = createSvgEl[R, N](r, "svg")
+  r.setAttribute(svg, "class", "ct-seq-row-svg")
+  r.setAttribute(svg, "width", $width)
+  r.setAttribute(svg, "height", $height)
+  r.setAttribute(svg, "viewBox", "0 0 " & $width & " " & $height)
+  for pIdx in 0 ..< max(1, participantCount):
+    let lx = columnCenterX(pIdx)
+    let line = createSvgEl[R, N](r, "line")
+    r.setAttribute(line, "class", "ct-seq-lifeline")
+    r.setAttribute(line, "x1", $lx)
+    r.setAttribute(line, "y1", "0")
+    r.setAttribute(line, "x2", $lx)
+    r.setAttribute(line, "y2", $height)
+    r.appendChild(svg, line)
+  svg
+
 proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
                         participants: seq[SequenceParticipantItem];
                         playheadIdx: Option[int];
@@ -237,6 +284,7 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
   let isPlayhead = playheadIdx.isSome and playheadIdx.get == edge.index
   let isSelected = selectedIdx.isSome and selectedIdx.get == edge.index
 
+  let slaMod = slaModifierClass(edge.slaStatus)
   var rowClass = "ct-seq-row ct-seq-state-" & edgeDeliveryBadge(edge.deliveryState)
   if edge.isFuture:
     rowClass.add(" is-future")
@@ -244,9 +292,15 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
     rowClass.add(" is-playhead")
   if isSelected:
     rowClass.add(" is-selected")
+  if slaMod.len > 0:
+    rowClass.add(" " & slaMod)
 
   if edge.kind == sekMilestone:
     rowClass.add(" ct-seq-row-milestone")
+  elif edge.kind == sekSpan:
+    rowClass.add(" ct-seq-row-span")
+  elif edge.kind == sekNote:
+    rowClass.add(" ct-seq-row-note")
 
   let row = r.createElement("div")
   r.setAttribute(row, "class", rowClass)
@@ -254,6 +308,8 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
   r.setAttribute(row, "data-edge-index", $edge.index)
   r.setAttribute(row, "data-kind", $edge.kind)
   r.setAttribute(row, "data-delivery-state", $edge.deliveryState)
+  if edge.slaStatus != slaOk:
+    r.setAttribute(row, "data-sla-status", $edge.slaStatus)
   r.setAttribute(row, "style",
     "height:" & $SequenceRowHeightPx & "px;width:" & $width & "px;")
 
@@ -291,6 +347,127 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
     r.appendChild(divider, rightRule)
 
     r.appendChild(row, divider)
+    return row
+
+  if edge.kind == sekSpan:
+    # Lifeline Activation / Computational Span (`span_start` -> `span_end`)
+    r.appendChild(row, buildLifelinesOnlySvg[R, N](r, pCount))
+
+    let barCenterX = columnCenterX(edge.fromParticipant) + edge.depth * 10
+    var barClass = "ct-seq-span-bar"
+    if slaMod.len > 0:
+      barClass.add(" " & slaMod)
+    if edge.deliveryState == sdsPending:
+      barClass.add(" is-pending")
+
+    let bar = r.createElement("div")
+    r.setAttribute(bar, "class", barClass)
+    r.setAttribute(bar, "data-depth", $edge.depth)
+    var barStyle = "left:" & $(barCenterX - 6) & "px;"
+    if edge.slaColor.len > 0:
+      barStyle.add("border-color:" & edge.slaColor & ";")
+    r.setAttribute(bar, "style", barStyle)
+
+    let startTick =
+      if edge.startJump.isSome: edge.startJump.get.tick else: edge.sourceJump.tick
+    let startCap = r.createElement("button")
+    r.setAttribute(startCap, "type", "button")
+    r.setAttribute(startCap, "class", "ct-seq-span-cap ct-seq-span-cap-start")
+    r.setAttribute(startCap, "data-role", "span-start-jump")
+    r.setAttribute(startCap, "data-edge-index", $edge.index)
+    r.setAttribute(startCap, "title",
+      "Jump to span start " & edge.topic & " @ tick " & $startTick)
+    r.setAttribute(startCap, "aria-label",
+      "Jump to start of " & edge.label)
+    r.addEventListener(startCap, "click", makeSpanStartJumpHandler(vm, edge.index))
+    r.appendChild(bar, startCap)
+
+    let endTick =
+      if edge.endJump.isSome: edge.endJump.get.tick else: startTick
+    let endCap = r.createElement("button")
+    r.setAttribute(endCap, "type", "button")
+    r.setAttribute(endCap, "class", "ct-seq-span-cap ct-seq-span-cap-end")
+    r.setAttribute(endCap, "data-role", "span-end-jump")
+    r.setAttribute(endCap, "data-edge-index", $edge.index)
+    r.setAttribute(endCap, "title",
+      if edge.endJump.isSome:
+        "Jump to span end " & edge.topic & " @ tick " & $endTick
+      else:
+        "Span still open (jumps to start @ tick " & $startTick & ")")
+    r.setAttribute(endCap, "aria-label",
+      "Jump to end of " & edge.label)
+    r.addEventListener(endCap, "click", makeSpanEndJumpHandler(vm, edge.index))
+    r.appendChild(bar, endCap)
+
+    r.appendChild(row, bar)
+
+    let durStr = formatLatencyUs(edge.durationUs)
+    let pill = r.createElement("button")
+    r.setAttribute(pill, "type", "button")
+    var pillClass = "ct-seq-label-pill ct-seq-span-pill"
+    if slaMod.len > 0:
+      pillClass.add(" " & slaMod)
+    r.setAttribute(pill, "class", pillClass)
+    r.setAttribute(pill, "style", "left:" & $(barCenterX + 14) & "px;")
+    r.setAttribute(pill, "title",
+      edge.topic & " · " & edge.label &
+      (if durStr.len > 0: " (" & durStr & ")" else: "") &
+      (if edge.slaBadge.len > 0: " · " & edge.slaBadge else: "") &
+      (if edge.detail.len > 0: " — " & edge.detail else: ""))
+    r.addEventListener(pill, "click", makeSpanStartJumpHandler(vm, edge.index))
+
+    let topicSpan = r.createElement("span")
+    r.setAttribute(topicSpan, "class", "ct-seq-label-topic")
+    r.appendChild(topicSpan, r.createTextNode(edge.topic))
+    r.appendChild(pill, topicSpan)
+
+    let textSpan = r.createElement("span")
+    r.setAttribute(textSpan, "class", "ct-seq-label-text")
+    r.appendChild(textSpan, r.createTextNode(edge.label))
+    r.appendChild(pill, textSpan)
+
+    if durStr.len > 0:
+      let durEl = r.createElement("span")
+      r.setAttribute(durEl, "class", "ct-seq-label-latency")
+      r.appendChild(durEl, r.createTextNode(durStr))
+      r.appendChild(pill, durEl)
+    elif edge.deliveryState == sdsPending:
+      let pendEl = r.createElement("span")
+      r.setAttribute(pendEl, "class", "ct-seq-state-pill ct-seq-state-pill-pending")
+      r.appendChild(pendEl, r.createTextNode("active"))
+      r.appendChild(pill, pendEl)
+
+    if edge.slaBadge.len > 0:
+      let slaEl = r.createElement("span")
+      r.setAttribute(slaEl, "class", "ct-seq-sla-badge " & slaMod)
+      r.appendChild(slaEl, r.createTextNode(edge.slaBadge))
+      r.appendChild(pill, slaEl)
+
+    r.appendChild(row, pill)
+    return row
+
+  if edge.kind == sekNote:
+    # Compact inline point annotation pinned to one participant lifeline
+    r.appendChild(row, buildLifelinesOnlySvg[R, N](r, pCount))
+    let noteX = columnCenterX(edge.fromParticipant)
+    let noteBtn = r.createElement("button")
+    r.setAttribute(noteBtn, "type", "button")
+    r.setAttribute(noteBtn, "class", "ct-seq-note-pill")
+    r.setAttribute(noteBtn, "data-role", "note-jump")
+    r.setAttribute(noteBtn, "data-edge-index", $edge.index)
+    r.setAttribute(noteBtn, "style", "left:" & $noteX & "px;")
+    r.setAttribute(noteBtn, "title",
+      edge.topic & ": " & edge.label &
+      (if edge.detail.len > 0: " — " & edge.detail else: "") &
+      " (@ tick " & $edge.sourceJump.tick & ")")
+    r.addEventListener(noteBtn, "click", makeSenderJumpHandler(vm, edge.index))
+
+    let noteText = r.createElement("span")
+    r.setAttribute(noteText, "class", "ct-seq-note-label")
+    r.appendChild(noteText, r.createTextNode(edge.label))
+    r.appendChild(noteBtn, noteText)
+
+    r.appendChild(row, noteBtn)
     return row
 
   # 1) SVG lifelines + arrow geometry
@@ -341,6 +518,12 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
       edgeDeliveryBadge(edge.deliveryState))
     r.appendChild(stSpan, r.createTextNode(edgeDeliveryBadge(edge.deliveryState)))
     r.appendChild(labelBtn, stSpan)
+
+  if edge.slaBadge.len > 0:
+    let slaSpan = r.createElement("span")
+    r.setAttribute(slaSpan, "class", "ct-seq-sla-badge " & slaMod)
+    r.appendChild(slaSpan, r.createTextNode(edge.slaBadge))
+    r.appendChild(labelBtn, slaSpan)
 
   r.appendChild(row, labelBtn)
 
@@ -405,25 +588,70 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   r.setAttribute(root, "role", "region")
   r.setAttribute(root, "aria-label", "Multi-Process Sequence Diagram")
 
-  # -- 1. Toolbar: search + Follow Playhead + Copy Mermaid + Live badge ----
+  # -- 1. Toolbar: search + Config Preset + Follow Playhead + Sync + Mermaid + Live
   let toolbar = r.createElement("div")
   r.setAttribute(toolbar, "class", "ct-seq-toolbar")
 
   let searchInput = r.createElement("input")
   r.setAttribute(searchInput, "type", "search")
   r.setAttribute(searchInput, "class", "ct-input ct-seq-search")
-  r.setAttribute(searchInput, "placeholder", "Filter topic, key, or client...")
-  r.setAttribute(searchInput, "aria-label", "Filter sequence diagram")
+  r.setAttribute(searchInput, "placeholder", "Search or query (status:late, duration>500ms, kind:span)...")
+  r.setAttribute(searchInput, "aria-label", "Filter or query sequence diagram")
   when N is MockNode:
     let captureSearch = searchInput
     r.addEventListener(searchInput, "input", proc() =
       vm.setSearchQuery(captureSearch.attributes.getOrDefault("value", "")))
+    createEffect proc() =
+      r.setAttribute(captureSearch, "value", vm.searchQuery.val)
   when defined(js):
     when N is isonim_dom.Element:
       let searchNode = isonim_dom.Node(searchInput)
       isonim_dom.addEventListener(searchNode, cstring"input", proc(ev: isonim_dom.Event) =
         vm.setSearchQuery($searchNode.seqInputValue()))
+      createEffect proc() =
+        setSeqInputValue(searchNode, cstring(vm.searchQuery.val))
   r.appendChild(toolbar, searchInput)
+
+  # Config selector dropdown (visible when `.codetracer/sequence-diagrams/*.toml` exist)
+  let configSelect = r.createElement("select")
+  r.setAttribute(configSelect, "class", "ct-seq-config-select")
+  r.setAttribute(configSelect, "aria-label", "Sequence diagram configuration preset")
+  when N is MockNode:
+    let captureConfig = configSelect
+    r.addEventListener(configSelect, "change", proc() =
+      vm.selectConfig(captureConfig.attributes.getOrDefault("value", "")))
+  when defined(js):
+    when N is isonim_dom.Element:
+      let cfgNode = isonim_dom.Node(configSelect)
+      isonim_dom.addEventListener(cfgNode, cstring"change", proc(ev: isonim_dom.Event) =
+        vm.selectConfig($cfgNode.seqInputValue()))
+  createEffect proc() =
+    let configs = vm.availableConfigs.val
+    let activeCfg = vm.activeConfig.val
+    let desc = vm.activeConfigDescription.val
+    r.setAttribute(configSelect, "style", if configs.len > 0: "" else: "display:none;")
+    if desc.len > 0:
+      r.setAttribute(configSelect, "title", desc)
+    else:
+      r.setAttribute(configSelect, "title", "Select sequence diagram SLA & layout config")
+    r.clearChildren(configSelect)
+    let defOpt = r.createElement("option")
+    r.setAttribute(defOpt, "value", "")
+    if activeCfg.len == 0:
+      r.setAttribute(defOpt, "selected", "selected")
+    r.appendChild(defOpt, r.createTextNode("Default"))
+    r.appendChild(configSelect, defOpt)
+    for cfgName in configs:
+      let opt = r.createElement("option")
+      r.setAttribute(opt, "value", cfgName)
+      if cfgName == activeCfg:
+        r.setAttribute(opt, "selected", "selected")
+      r.appendChild(opt, r.createTextNode(cfgName))
+      r.appendChild(configSelect, opt)
+    when defined(js):
+      when N is isonim_dom.Element:
+        setSeqInputValue(isonim_dom.Node(configSelect), cstring(activeCfg))
+  r.appendChild(toolbar, configSelect)
 
   let controls = r.createElement("div")
   r.setAttribute(controls, "class", "ct-seq-toolbar-controls")
@@ -486,6 +714,82 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
 
   r.appendChild(toolbar, controls)
   r.appendChild(root, toolbar)
+
+  # -- 1b. Header Quick-Jump Anomaly Counter Chips (`Undelivered: 2 ◀ ▶`, ...)
+  let counterBar = r.createElement("div")
+  r.setAttribute(counterBar, "class", "ct-seq-counters")
+  r.setAttribute(counterBar, "role", "toolbar")
+  r.setAttribute(counterBar, "aria-label", "Anomaly quick-jump counters")
+  createEffect proc() =
+    let counters = vm.headerCounters.val
+    let activeCid = vm.activeCounterId.val
+    r.clearChildren(counterBar)
+    for c in counters:
+      let sevClass =
+        case c.severity.toLowerAscii()
+        of "error": "is-error"
+        of "warn", "warning": "is-warn"
+        else: "is-info"
+      var chipClass = "ct-seq-counter-chip " & sevClass
+      if c.count == 0:
+        chipClass.add(" is-zero")
+      if activeCid == c.id:
+        chipClass.add(" is-active")
+
+      let chip = r.createElement("div")
+      r.setAttribute(chip, "class", chipClass)
+      r.setAttribute(chip, "data-counter-id", c.id)
+
+      let labelBtn = r.createElement("button")
+      r.setAttribute(labelBtn, "type", "button")
+      r.setAttribute(labelBtn, "class", "ct-seq-counter-label-btn")
+      r.setAttribute(labelBtn, "data-role", "counter-filter")
+      r.setAttribute(labelBtn, "data-counter-id", c.id)
+      r.setAttribute(labelBtn, "title",
+        c.label & " (" & c.query & ") — click to filter")
+      r.addEventListener(labelBtn, "click", makeCounterFilterHandler(vm, c.id))
+
+      let nameSpan = r.createElement("span")
+      r.setAttribute(nameSpan, "class", "ct-seq-counter-name")
+      r.appendChild(nameSpan, r.createTextNode(c.label & ":"))
+      r.appendChild(labelBtn, nameSpan)
+
+      let cntSpan = r.createElement("span")
+      r.setAttribute(cntSpan, "class", "ct-seq-counter-count")
+      let cntText =
+        if c.currentMatchPos.isSome and c.count > 0:
+          $(c.currentMatchPos.get + 1) & "/" & $c.count
+        else:
+          $c.count
+      r.appendChild(cntSpan, r.createTextNode(cntText))
+      r.appendChild(labelBtn, cntSpan)
+      r.appendChild(chip, labelBtn)
+
+      if c.showStepper and c.count > 0:
+        let prevBtn = r.createElement("button")
+        r.setAttribute(prevBtn, "type", "button")
+        r.setAttribute(prevBtn, "class", "ct-seq-counter-step-btn")
+        r.setAttribute(prevBtn, "data-role", "counter-prev")
+        r.setAttribute(prevBtn, "data-counter-id", c.id)
+        r.setAttribute(prevBtn, "title", "Jump to previous " & c.label)
+        r.setAttribute(prevBtn, "aria-label", "Previous " & c.label)
+        r.addEventListener(prevBtn, "click", makeCounterStepHandler(vm, c.id, false))
+        r.appendChild(prevBtn, r.createTextNode("◀"))
+        r.appendChild(chip, prevBtn)
+
+        let nextBtn = r.createElement("button")
+        r.setAttribute(nextBtn, "type", "button")
+        r.setAttribute(nextBtn, "class", "ct-seq-counter-step-btn")
+        r.setAttribute(nextBtn, "data-role", "counter-next")
+        r.setAttribute(nextBtn, "data-counter-id", c.id)
+        r.setAttribute(nextBtn, "title", "Jump to next " & c.label)
+        r.setAttribute(nextBtn, "aria-label", "Next " & c.label)
+        r.addEventListener(nextBtn, "click", makeCounterStepHandler(vm, c.id, true))
+        r.appendChild(nextBtn, r.createTextNode("▶"))
+        r.appendChild(chip, nextBtn)
+
+      r.appendChild(counterBar, chip)
+  r.appendChild(root, counterBar)
 
   # -- 2. Topic filter chips strip -----------------------------------------
   let chipBar = r.createElement("div")
@@ -680,7 +984,7 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
 
     let legend = r.createElement("span")
     r.setAttribute(legend, "class", "ct-seq-footer-legend")
-    r.appendChild(legend, r.createTextNode("● 1:1  ⇢ 1:N  ━ Milestone  … Pending  ✕ Undelivered"))
+    r.appendChild(legend, r.createTextNode("● 1:1  ⇢ 1:N  ▮ Span  ━ Milestone  ✎ Note  ✕ Undelivered"))
     r.appendChild(footer, legend)
   r.appendChild(root, footer)
 
