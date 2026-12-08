@@ -30,6 +30,7 @@
   "M48": "jumped != start",
   "M49": "inPane",
   "M5": "not r.sup.resolveLayerKey(\"j\", \"\").found",
+  "M50": "not replayed",
   "M6": "errs.anyIt(it.code == pecReservedKey and it.plugin == \"acme-tools.flame\")",
   "M7": "r.sup.observeEscape()",
   "M8": "r.sup.slot(\"acme-tools.flame\").latched",
