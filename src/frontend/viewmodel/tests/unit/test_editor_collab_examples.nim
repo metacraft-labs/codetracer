@@ -52,7 +52,11 @@ proc withCalledWorkflows(dir, name: static string): string {.compileTime.} =
   ## `dir & name` followed by each `./.github/workflows/<file>` it calls.
   const caller = staticRead(dir & name)
   result = caller
-  for line in caller.splitLines:
+  # Bound to a `let` first: the JS-lane guard refuses a loop over a
+  # `staticRead` const (quadratic on the JS backend). This proc runs at
+  # compile time, so the binding costs nothing.
+  let source = caller
+  for line in source.splitLines:
     let t = line.strip
     const prefix = "uses: ./.github/workflows/"
     if t.startsWith(prefix) and (t.endsWith(".yml") or t.endsWith(".yaml")):
