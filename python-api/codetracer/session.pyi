@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Generic, Iterator, Optional, TypeVar, Union, overload
 
-from codetracer.connection import DaemonConnection
+from codetracer.connection import DaemonConnection, VmHostConnection
 from codetracer.trace import Trace
 from codetracer.types import DictAccessMixin, Location
 
@@ -282,13 +282,18 @@ def open_session(
     daemon_socket: Optional[Union[str, Path]] = ...,
     host_source_reads: bool = ...,
     daemon_fd: Optional[int] = ...,
+    transport: str = ...,
+    vm_host_socket: Optional[Union[str, Path]] = ...,
+    vm_host_command: Optional[list[str]] = ...,
+    vm_host_handler: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = ...,
+    processes: Optional[list[dict[str, Any]]] = ...,
 ) -> Session: ...
 
 class Session:
     def __init__(
         self,
         path: Union[str, Path],
-        connection: DaemonConnection,
+        connection: Union[DaemonConnection, VmHostConnection],
         *,
         processes: Optional[list[SessionProcess]] = ...,
         active_role: Optional[str] = ...,
@@ -345,6 +350,27 @@ class Session:
         start: int = ...,
         count: int = ...,
     ) -> Page[Communication]: ...
+
+    def sequence_jump_match(
+        self,
+        counter_id: str,
+        *,
+        direction: str = ...,
+        action: str = ...,
+        edge_index: Optional[int] = ...,
+        receiver_pos: int = ...,
+    ) -> dict[str, Any]: ...
+
+    def toggle_sync_scroll(self, *, enabled: Optional[bool] = ...) -> bool: ...
+
+    def search_event_log(
+        self,
+        query: str,
+        *,
+        start: int = ...,
+        count: int = ...,
+        emit_anchor_row: Optional[int] = ...,
+    ) -> Page[ChronologyEvent]: ...
 
     def apply_marker_patch(
         self,

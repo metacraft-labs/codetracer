@@ -1,5 +1,6 @@
 """Type stubs for the codetracer package."""
 
+from codetracer.connection import VmHostConnection as VmHostConnection
 from codetracer.trace import Trace as Trace, open_trace as open_trace
 from codetracer.session import (
     DEFAULT_PAGE_COUNT as DEFAULT_PAGE_COUNT,

@@ -3,6 +3,7 @@
 Navigate, inspect, and analyze recorded program executions across single-
 and multi-process sessions.
 """
+from codetracer.connection import VmHostConnection
 from codetracer.trace import Trace, open_trace
 from codetracer.session import (
     DEFAULT_PAGE_COUNT,
@@ -73,6 +74,7 @@ __all__ = [
     # Core Trace API
     "Trace",
     "open_trace",
+    "VmHostConnection",
     "DictAccessMixin",
     "Location",
     "Variable",

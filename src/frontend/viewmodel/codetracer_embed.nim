@@ -171,6 +171,9 @@ export calltrace_vm
 import viewmodels/event_log_vm
 export event_log_vm
 
+import viewmodels/sequence_diagram_vm
+export sequence_diagram_vm
+
 # The Timeline panel's ViewModel (CTUI-8).
 #
 # Exported for the same reason `origin_chain_vm` was, and it adds NOTHING to

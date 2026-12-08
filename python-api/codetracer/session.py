@@ -41,7 +41,7 @@ from typing import (
     overload,
 )
 
-from codetracer.connection import DaemonConnection
+from codetracer.connection import DaemonConnection, VmHostConnection
 from codetracer.exceptions import (
     AnchorDriftError,
     NavigationError,
@@ -1048,23 +1048,55 @@ def open_session(
     daemon_socket: Optional[Union[str, Path]] = None,
     host_source_reads: bool = False,
     daemon_fd: Optional[int] = None,
+    transport: str = "daemon",
+    vm_host_socket: Optional[Union[str, Path]] = None,
+    vm_host_command: Optional[list[str]] = None,
+    vm_host_handler: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
+    processes: Optional[list[dict[str, Any]]] = None,
 ) -> "Session":
     """Open a multi-process debugging session from a ``session.toml`` or folder.
 
-    Connects to the CodeTracer daemon, sends ``ct/py-open-session``, and
-    returns a :class:`Session` exposing role-indexed :class:`Trace` handles
-    (``s["api"]``, ``s.active``), correlation queries, windowed sequence
-    diagrams, in-memory patch overlays, and live UI handoff.
+    When ``transport="vm_host"``, connects via :class:`VmHostConnection` and
+    routes every query and navigation call exclusively through the shared
+    headless ViewModels (``headless_vm_rpc``: ``DebuggerSession`` ->
+    ``SessionViewModel`` -> ``SequenceDiagramVM`` / ``EventLogVM`` /
+    ``CalltraceVM`` / ``FlowVM`` / ``StateVM`` / ``OriginChainVM``).
+
+    When ``transport="daemon"`` (transitional default), connects to the
+    backend-manager daemon via :class:`DaemonConnection`.
     """
+    p = Path(session_toml_or_dir)
+    resolved = str(p.resolve()) if p.exists() else str(session_toml_or_dir)
+
+    if transport == "vm_host":
+        vm_conn = VmHostConnection(
+            socket_path=vm_host_socket,
+            command=vm_host_command,
+            handler=vm_host_handler,
+            host_source_reads=host_source_reads,
+        )
+        vm_conn.connect()
+        open_params: dict[str, Any] = {"sessionPath": resolved}
+        if processes is not None:
+            open_params["processes"] = list(processes)
+        try:
+            body = vm_conn.call("vm/open-session", open_params)
+        except Exception:
+            vm_conn.close()
+            raise
+        return Session._from_open_response(resolved, vm_conn, body)
+
+    if transport != "daemon":
+        raise ValueError(
+            f"Unsupported transport {transport!r}; expected 'daemon' or 'vm_host'"
+        )
+
     conn = DaemonConnection(
         socket_path=daemon_socket,
         host_source_reads=host_source_reads,
         socket_fd=daemon_fd,
     )
     conn.connect()
-
-    p = Path(session_toml_or_dir)
-    resolved = str(p.resolve()) if p.exists() else str(session_toml_or_dir)
 
     response = conn.send_request(
         "ct/py-open-session", {"sessionPath": resolved}
@@ -1091,7 +1123,7 @@ class Session:
     def __init__(
         self,
         path: Union[str, Path],
-        connection: DaemonConnection,
+        connection: Union[DaemonConnection, VmHostConnection],
         *,
         processes: Optional[list[SessionProcess]] = None,
         active_role: Optional[str] = None,
@@ -1580,6 +1612,135 @@ class Session:
             delivery="undelivered",
             start=start,
             count=count,
+        )
+
+    def sequence_jump_match(
+        self,
+        counter_id: str,
+        *,
+        direction: str = "next",
+        action: str = "counter",
+        edge_index: Optional[int] = None,
+        receiver_pos: int = 0,
+    ) -> dict[str, Any]:
+        """Step an anomaly counter or jump target through ``SequenceDiagramVM``.
+
+        Routes via ``vm/sequence-jump-match`` on :class:`VmHostConnection` (or
+        ``ct/sequence-diagram-jump-match`` on :class:`DaemonConnection`).
+        """
+        args: dict[str, Any] = {
+            "sessionPath": self._path,
+            "sessionId": self._session_id,
+            "counterId": counter_id,
+            "direction": direction,
+            "action": action,
+            "receiverPos": int(receiver_pos),
+        }
+        if edge_index is not None:
+            args["edgeIndex"] = int(edge_index)
+        if isinstance(self._connection, VmHostConnection):
+            return self._connection.call("vm/sequence-jump-match", args)
+        response = self._connection.send_request(
+            "ct/sequence-diagram-jump-match", args
+        )
+        if not response.get("success"):
+            raise TraceError(
+                response.get("message", "sequence_jump_match() failed")
+            )
+        return response.get("body") or {}
+
+    def toggle_sync_scroll(self, *, enabled: Optional[bool] = None) -> bool:
+        """Toggle or explicitly set bidirectional Sequence Diagram <-> Event Log synced scrolling."""
+        args: dict[str, Any] = {"sessionId": self._session_id}
+        if enabled is not None:
+            args["enabled"] = bool(enabled)
+        if isinstance(self._connection, VmHostConnection):
+            res = self._connection.call("vm/toggle-sync-scroll", args)
+            return bool(res.get("syncScrollEnabled", False))
+        response = self._connection.send_request("vm/toggle-sync-scroll", args)
+        if not response.get("success"):
+            raise TraceError(
+                response.get("message", "toggle_sync_scroll() failed")
+            )
+        body = response.get("body") or {}
+        return bool(body.get("syncScrollEnabled", False))
+
+    def search_event_log(
+        self,
+        query: str,
+        *,
+        start: int = 0,
+        count: int = DEFAULT_PAGE_COUNT,
+        emit_anchor_row: Optional[int] = None,
+    ) -> Page[ChronologyEvent]:
+        """Run Event Log live search through the shared ``EventLogVM``."""
+        start, count = _validate_paging(start, count)
+        args: dict[str, Any] = {
+            "sessionId": self._session_id,
+            "query": str(query),
+            "start": start,
+            "count": count,
+        }
+        if emit_anchor_row is not None:
+            args["emitAnchorRow"] = int(emit_anchor_row)
+        if isinstance(self._connection, VmHostConnection):
+            body = self._connection.call("vm/search-event-log", args)
+        else:
+            response = self._connection.send_request(
+                "ct/event-load",
+                {
+                    "sessionPath": self._path,
+                    "search": str(query),
+                    "start": start,
+                    "count": count,
+                },
+            )
+            if not response.get("success"):
+                raise TraceError(
+                    response.get("message", "search_event_log() failed")
+                )
+            body = response.get("body") or {}
+
+        raw_items = body.get("items") or body.get("events") or []
+        events: list[ChronologyEvent] = []
+        for idx, raw in enumerate(raw_items):
+            if not isinstance(raw, dict):
+                continue
+            ticks_val = int(raw.get("ticks", raw.get("directLocationRRTicks", 0)) or 0)
+            ev_id_raw = raw.get("id", raw.get("eventId", start + idx))
+            try:
+                ev_id = int(ev_id_raw)
+            except (TypeError, ValueError):
+                ev_id = start + idx
+            loc = _parse_location(raw)
+            events.append(
+                ChronologyEvent(
+                    id=ev_id,
+                    kind=str(raw.get("kind", "TraceLog")),
+                    importance=str(raw.get("importance", "high_level")),
+                    category=str(raw.get("category", raw.get("kind", ""))),
+                    schema_id=raw.get("schemaId"),
+                    process_name=str(raw.get("processName", self._active_role)),
+                    message=str(raw.get("message", raw.get("value", ""))),
+                    ticks=ticks_val,
+                    step_id=int(raw.get("stepId", ticks_val) or 0),
+                    location=loc,
+                )
+            )
+        total = int(body.get("total", start + len(events)) or 0)
+        has_more = bool(body.get("hasMore", (start + len(events)) < total))
+        return Page(
+            events,
+            start=start,
+            count=count,
+            total=total,
+            has_more=has_more,
+            fetch_next=lambda next_s, next_c: self.search_event_log(
+                query,
+                start=next_s,
+                count=next_c,
+                emit_anchor_row=emit_anchor_row,
+            ),
         )
 
     # --- Patch-anchored markers ---
