@@ -77,7 +77,16 @@ function ctGlDescribe(gl, again) {
   }
   var root = gl ? gl.rootItem : null;
   if (!root) return '';
-  return JSON.stringify({ tree: walk(root), focused: focused });
+  var tree = walk(root);
+  // The zoom: GoldenLayout's maximised stack (its active component), and
+  // the window zoom's class on the page.
+  var maxKey = -1;
+  var mx = gl.maximisedStack;
+  if (mx && mx.getActiveComponentItem) {
+    maxKey = ctGlStructComps.indexOf(mx.getActiveComponentItem());
+  }
+  return JSON.stringify({ tree: tree, focused: focused, maxKey: maxKey,
+    zoomWindow: document.body.classList.contains('ct-zoom-window') });
 }
 
 function ctGlMorph(gl, targetText) {
@@ -139,9 +148,12 @@ function ctGlFocusComponent(k) {
 }
 """.}
 
-proc glDescribe(layout: JsObject; again: bool): cstring {.importjs: "ctGlDescribe(#, #)".}
-proc glMorph(layout: JsObject; target: cstring): cstring {.importjs: "ctGlMorph(#, #)".}
-proc glFocusComponent(k: int) {.importjs: "ctGlFocusComponent(#)".}
+proc glDescribe*(layout: JsObject; again: bool): cstring {.importjs: "ctGlDescribe(#, #)".}
+  ## The live tree, described (`headless_app/desktop_structure` reads it).
+proc glMorph*(layout: JsObject; target: cstring): cstring {.importjs: "ctGlMorph(#, #)".}
+  ## Re-parent the live components to `target`.
+proc glFocusComponent*(k: int) {.importjs: "ctGlFocusComponent(#)".}
+  ## Give component `k` of the last description the focus.
 
 proc glStructuralGesture*(layout: JsObject; operation: string): string =
   ## Perform `operation` on the live GoldenLayout: "" when it applied, a note

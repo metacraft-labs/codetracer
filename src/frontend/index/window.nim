@@ -2,6 +2,7 @@ import
   std / [ async, jsffi, json, strutils, strformat, os, tables ],
   electron_vars, server_config, base_handlers, config, lsp_bridge,
   visual_replay_player, window_routing, agent_harbor_follower,
+  nested_tiling_main,
   ../lib/[ jslib, electron_lib ],
   ../[ types, config as frontend_config ],
   ../../common/[ paths, ct_logging, window_policy, config_file_write ]
@@ -155,6 +156,10 @@ proc createMainWindow*(config: Config = nil): js =
     win.loadURL(cstring(url))
 
     win.on("close", proc(e: js) = onWindowClose(win, e))
+
+    # PLAT-98: a window manager's nested-tiling socket, when one is
+    # advertised, once the renderer can answer it.
+    win.webContents.on("did-finish-load", proc() = startNestedTilingMain(win))
 
     when defined(ctmacos):
       # macOS hides the traffic-light buttons in native fullscreen, so the

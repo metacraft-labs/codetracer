@@ -81,6 +81,10 @@ import ../viewmodel/views/table_overflow_dom
 import ./plugin_hooks
 import ./layout_gestures_gl   # Layout-Gestures §7.1: the gestures on GoldenLayout
 import ./layout_structure_gl   # …and the structural ones, by re-parenting
+import ./nested_tiling_desktop   # PLAT-98: a window manager's gestures
+from ../headless_app/desktop_structure import directionalFocusOf, edgeOfStructural
+from ct_docking_layout/nested_tiling_wire import NtOp, NtDirection
+from ct_docking_layout/layout_gestures import Direction, dirLeft, dirRight, dirUp, dirDown
 import ./layout_preference   # the resize step (Layout-Gestures §5.5)
 import ../viewmodel/keymap/wincmd   # the Vim base's `:wincmd {key}`
 import ../headless_app/layout_arrange_mode
@@ -799,6 +803,22 @@ proc openContextMenuOfFocus(): bool =
   discard target.dispatchEvent(ev)
   true
 
+proc nestedOfOperation(operation: string): (NtOp, NtDirection) =
+  ## A directional structural gesture as the protocol's op and direction.
+  let dash = operation.rfind('-')
+  let dir = case operation[dash + 1 .. ^1]
+    of "left": NtDirection.ntdLeft
+    of "right": NtDirection.ntdRight
+    of "up": NtDirection.ntdUp
+    of "down": NtDirection.ntdDown
+    else: NtDirection.ntdNone
+  let op =
+    if operation.startsWith("layout.move-"): NtOp.ntoMove
+    elif operation.startsWith("layout.swap-"): NtOp.ntoSwap
+    elif operation.startsWith("layout.grow-"): NtOp.ntoResize
+    else: NtOp.ntoShrink
+  (op, dir)
+
 proc runDesktopOperation(res: EditingResolution): NativeKind =
   ## **THE DESKTOP'S DISPATCH** of a resolved operation.
   let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
@@ -900,6 +920,14 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
              else: res.operation
     let note = $glGesture(data.ui.layout, op.cstring,
                           desktopLayoutSettings().resizeStepPercent)
+    # Nested-Tiling-Protocol §6.2: a resize step at the layout's outer edge
+    # goes on in a connected window manager (`pass`).
+    if note == "there is no divider on that side" and nestedConnected and
+       (res.operation.startsWith("layout.grow-") or
+        res.operation.startsWith("layout.shrink-")):
+      let (nop, ndir) = nestedOfOperation(res.operation)
+      nestedPass(data.ipc, nop, ndir)
+      return nkHandled
     if note.len > 0 and note != "unavailable":
       showInertNote(note)
     return nkHandled
@@ -915,9 +943,36 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
     # re-parented to its answer (`ui/layout_structure_gl`).
     if data.isNil or data.ui.isNil:
       return nkLeaveToElement
-    let note = glStructuralGesture(cast[JsObject](data.ui.layout), res.operation)
+    let gl = cast[JsObject](data.ui.layout)
+    # Nested-Tiling-Protocol §6.2: at the layout's edge, a window manager
+    # that is connected goes on with it (`pass`).
+    if nestedConnected and edgeOfStructural($glDescribe(gl, false), res.operation):
+      let (op, dir) = nestedOfOperation(res.operation)
+      nestedPass(data.ipc, op, dir)
+      return nkHandled
+    let note = glStructuralGesture(gl, res.operation)
     if note.len > 0 and note != "unavailable":
       showInertNote(note)
+    return nkHandled
+  of "layout.focus-left", "layout.focus-right", "layout.focus-up",
+     "layout.focus-down":
+    # Layout-Gestures N2 on the desktop: the core's neighbour over the live
+    # tree; at the edge, a connected window manager goes on (`pass`).
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let side = res.operation["layout.focus-".len .. ^1]
+    let (dir, wire) = case side
+      of "left": (dirLeft, NtDirection.ntdLeft)
+      of "right": (dirRight, NtDirection.ntdRight)
+      of "up": (dirUp, NtDirection.ntdUp)
+      else: (dirDown, NtDirection.ntdDown)
+    let step = directionalFocusOf($glDescribe(cast[JsObject](data.ui.layout), false), dir)
+    if step.key >= 0:
+      glFocusComponent(step.key)
+    elif step.atEdge and nestedConnected:
+      nestedPass(data.ipc, NtOp.ntoFocus, wire)
+    elif step.atEdge:
+      showInertNote("no pane " & side & " of the focused one")
     return nkHandled
   of "debugger.smart-jump", "debugger.run-to-cursor",
      "debugger.source-call-jump":
@@ -1427,6 +1482,9 @@ proc installKeyRouter*() =
            "window.addEventListener('mousedown', ", onPointerDown, ", true);",
            "window.addEventListener('blur', ", onWindowBlur, ");"].}
   if not data.isNil and not data.ipc.isNil:
+    # PLAT-98: answer a window manager's nested-tiling gestures.
+    installNestedTilingDesktop(cast[JsObject](data.ipc), proc(): JsObject =
+      if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
     data.ipc.on(KeybindingsMessage, proc(event: JsObject; payload: JsObject) =
       var notes: seq[string] = @[]
       let raw = payload[cstring"notes"]

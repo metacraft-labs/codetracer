@@ -7,6 +7,7 @@ import
   shell_sessions,
   hcr_launch,
   build_runner,
+  nested_tiling_main,
   verification_runner,
   file_tree_operations,
   tab_answers,
@@ -400,6 +401,11 @@ proc configureIpcMain* =
     # process, and stopped (`index/build_runner`, Build-Output-Pane.md §4.2).
     "build-start"
     "build-cancel"
+    # PLAT-98: the desktop as a nested-tiling app — the renderer's answer to
+    # a window manager's gesture, and its own chord passed outwards
+    # (`index/nested_tiling_main`).
+    "nested-decision"
+    "nested-pass"
     # The Verification pane's Run / Stop: the project's declared Verno action
     # run by the main process (`index/verification_runner`,
     # Verification-Payload-Contract-v1.md §11).

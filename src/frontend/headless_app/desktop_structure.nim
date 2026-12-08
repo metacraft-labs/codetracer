@@ -16,8 +16,9 @@
 
 import std/[json, options, strutils]
 
-import ct_docking_layout/layout_model
+import ct_docking_layout/[layout_model, layout_gestures, nested_tiling_wire]
 import ./layout_gesture_ops
+import ./nested_tiling
 
 type
   StructuralPlanKind* = enum
@@ -102,16 +103,34 @@ proc shapeOf(n: LayoutNode): string =
     (if n.kind == lnRow: "row(" else: "column(") & parts.join(",") & ")"
 
 proc describedTree(text: string): tuple[ok: bool; tree: LayoutNode;
-                                         focused: int] =
+                                         focused: int; zoom: LayoutZoom] =
+  ## The described tree, its focused component, and its zoom: GoldenLayout's
+  ## maximised stack (`maxKey`, its active component) is `zmRegion`, and with
+  ## the window zoom's class on the page (`zoomWindow`) `zmWindow`.
   if text.len == 0:
-    return (false, nil, -1)
+    return (false, nil, -1, LayoutZoom(mode: zmOff))
   try:
     let j = parseJson(text)
     let tree = nodeOf(j["tree"])
     discard normaliseInPlace(tree)
-    (true, tree, j{"focused"}.getInt(-1))
+    var zoom = LayoutZoom(mode: zmOff)
+    let maxKey = j{"maxKey"}.getInt(-1)
+    if maxKey >= 0:
+      zoom = LayoutZoom(mode: (if j{"zoomWindow"}.getBool(false): zmWindow
+                               else: zmRegion),
+                        pane: keyPane(maxKey))
+    (true, tree, j{"focused"}.getInt(-1), zoom)
   except CatchableError:
-    (false, nil, -1)
+    (false, nil, -1, LayoutZoom(mode: zmOff))
+
+proc describedLayout(text: string): tuple[ok: bool; layout: Layout;
+                                           focused: int] =
+  let d = describedTree(text)
+  if not d.ok:
+    return (false, Layout(), -1)
+  var l = initLayout(d.tree)
+  l.zoom = d.zoom
+  (true, l, d.focused)
 
 proc describedShape*(text: string): string =
   ## The shape of a described tree, or "" when it cannot be read.
@@ -146,3 +165,107 @@ proc structuralPlan*(described: string; operation: string): StructuralPlan =
     let predicted = outcome.layout.tree
     StructuralPlan(kind: spMorph, target: $targetOf(predicted),
                    shape: shapeOf(predicted), focused: live.focused)
+
+# ---------------------------------------------------------------------------
+# Nested-Tiling-Protocol §6 (PLAT-98): the desktop as the app
+# ---------------------------------------------------------------------------
+
+const DesktopDockShare = 21
+  ## The docking core's open-dock share; the described tree holds no docks.
+
+type
+  DesktopNestedActionKind* = enum
+    dnaNone = "none"
+    dnaFocus = "focus"     ## focus component `key`
+    dnaZoom = "zoom"       ## GoldenLayout's maximise, `zoomMode` (off: restore)
+    dnaMorph = "morph"     ## re-parent to `target` (`ctGlMorph`), then focus `key`
+
+  DesktopNestedAction* = object
+    kind*: DesktopNestedActionKind
+    key*: int
+    zoomMode*: ZoomMode
+    target*: string
+    shape*: string
+
+  DesktopNestedDecision* = object
+    result*: NtResult
+    detail*: string
+    action*: DesktopNestedAction
+      ## What to do if the answer is acted on.
+
+proc actionOf(layout: Layout; edge: EdgeAnswer): DesktopNestedAction =
+  if edge.target.isSome:
+    return DesktopNestedAction(kind: dnaFocus, key: keyOf(edge.target.get))
+  if edge.command.isNone:
+    return DesktopNestedAction(kind: dnaNone)
+  let cmd = edge.command.get
+  if cmd.kind == lcSetZoom:
+    return DesktopNestedAction(kind: dnaZoom, zoomMode: cmd.zoomMode)
+  let o = apply(layout, cmd, anyPaneVocabulary())
+  if o.kind != loApplied:
+    return DesktopNestedAction(kind: dnaNone)
+  DesktopNestedAction(kind: dnaMorph, target: $targetOf(o.layout.tree),
+                      shape: shapeOf(o.layout.tree))
+
+proc nestedDecisionOf*(described: string; gesture: NtMessage;
+                       stepPercent: float): DesktopNestedDecision =
+  ## The desktop's answer to a host's `gesture` over its described
+  ## GoldenLayout tree (`decideGesture`), with the action to take if it is
+  ## acted on. An unreadable tree, or no focused component, is `at-edge`:
+  ## the host acts.
+  let live = describedLayout(described)
+  if not live.ok or live.focused < 0:
+    return DesktopNestedDecision(result: ntrAtEdge)
+  let d = decideGesture(live.layout, keyPane(live.focused), gesture,
+                        GestureSettings(stepPercent: stepPercent,
+                                        dockShare: DesktopDockShare,
+                                        vocabulary: anyPaneVocabulary()))
+  result = DesktopNestedDecision(result: d.result, detail: d.detail)
+  if d.result == ntrHandled:
+    result.action = actionOf(live.layout, d.edge)
+    if result.action.kind == dnaMorph:
+      result.action.key = live.focused    # the focus stays where it was
+
+proc directionalFocusOf*(described: string; dir: Direction):
+    tuple[atEdge: bool; key: int] =
+  ## Layout-Gestures N2 on the desktop: the component focus moves to from
+  ## the focused one towards `dir` (`edgeQuery`'s `noFocus`), or `atEdge`.
+  let live = describedLayout(described)
+  if not live.ok or live.focused < 0:
+    return (false, -1)
+  let e = edgeQuery(live.layout, keyPane(live.focused), noFocus, dir,
+                    DesktopDockShare, 5.0, anyPaneVocabulary())
+  case e.kind
+  of eaInside: (false, keyOf(e.target.get))
+  of eaAtEdge: (true, -1)
+  of eaRefused: (false, -1)
+
+proc edgeOfStructural*(described: string; operation: string): bool =
+  ## Whether a directional structural gesture (move, swap, grow, shrink) is
+  ## at the described layout's edge — what goes out as `pass`.
+  let live = describedLayout(described)
+  if not live.ok or live.focused < 0:
+    return false
+  for (prefix, op) in [("layout.move-", noMove), ("layout.swap-", noSwap),
+                       ("layout.grow-", noResizeGrow),
+                       ("layout.shrink-", noResizeShrink)]:
+    if operation.startsWith(prefix):
+      let rest = operation[prefix.len .. ^1]
+      let dir = case rest
+        of "left": dirLeft
+        of "right": dirRight
+        of "up": dirUp
+        of "down": dirDown
+        else: return false
+      return edgeQuery(live.layout, keyPane(live.focused), op, dir,
+                       DesktopDockShare, 5.0, anyPaneVocabulary()).kind == eaAtEdge
+  false
+
+proc enterKeyOf*(described: string; enter: NtMessage): int =
+  ## The component that takes the focus when the host moves focus in
+  ## (`enter`), or -1.
+  let live = describedLayout(described)
+  if not live.ok:
+    return -1
+  let p = enterTargetOf(live.layout, enter, DesktopDockShare)
+  if p.isSome: keyOf(p.get) else: -1
