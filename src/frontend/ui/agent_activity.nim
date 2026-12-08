@@ -41,6 +41,7 @@ when defined(js):
   import isonim/web/web_renderer
   import ./panel_host
   from ../viewmodel/session_vm import SessionViewModel
+  import ../viewmodel/input/dom_pointer
 
 const AGENT_MSG_DIV = "msg-content"
 const DIFF_EDITOR_DIV = "diff-editor"
@@ -980,6 +981,42 @@ when defined(js):
       renderAgentActivityPanel[WebRenderer, isonim_dom_api.Element](
         r, vm, componentId, safeStr(component.commandInputId),
         component.buildAgentActivityCallbacks()))
+
+  # A message's Accept Changes and Discard Changes buttons carry their
+  # operation and the message (`data-ct-operation`, `data-message-id`): the
+  # pointer router (`dom_pointer`) runs these procedures on the press, so a
+  # user's pointer row can take the press over. Each finds the pane the
+  # button is in — its `agentActivityComponent-<id>` host, in its tab — and
+  # performs the decision through that pane's ViewModel and callbacks, as the
+  # button's own handler did.
+  proc agentActivityHostOf(el: JsObject): isonim_dom_api.Element {.importjs:
+    "((e) => (e && e.closest) ? e.closest('[id^=\"agentActivityComponent-\"]') : null)(#)".}
+
+  proc messageIdOf(el: JsObject): cstring {.importjs:
+    "((e) => (e && e.getAttribute) ? (e.getAttribute('data-message-id') || '') : '')(#)".}
+
+  proc agentActivityPress(press: ElementPress;
+                          decide: proc(vm: AgentActivityVM;
+                                       callbacks: AgentActivityCallbacks;
+                                       messageId: string)): bool =
+    let host = agentActivityHostOf(press.element)
+    let messageId = $messageIdOf(press.element)
+    if host.isNil or messageId.len == 0:
+      return false
+    let key = tabScopedKey(data.hostTab(host), hostComponentId(host))
+    if not agentActivityComponentRefs.hasKey(key):
+      return false
+    let component = agentActivityComponentRefs[key]
+    let vm = ensureAgentActivityVM(component)
+    if vm.isNil:
+      return false
+    decide(vm, component.buildAgentActivityCallbacks(), messageId)
+    true
+
+  registerElementOperation(AgentAcceptChangesOperation,
+    proc(press: ElementPress): bool = agentActivityPress(press, acceptChanges))
+  registerElementOperation(AgentDiscardChangesOperation,
+    proc(press: ElementPress): bool = agentActivityPress(press, discardChanges))
 
 method register*(self: AgentActivityComponent, api: MediatorWithSubscribers) =
   self.api = api

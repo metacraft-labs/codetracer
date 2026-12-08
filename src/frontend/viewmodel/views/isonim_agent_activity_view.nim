@@ -570,21 +570,28 @@ proc removeContextPathHandler(vm: AgentActivityVM; idx: int): proc() =
   ## Removes THIS context path.
   result = proc() = vm.removeContextPath(idx)
 
-proc acceptChangesHandler(vm: AgentActivityVM;
-                          callbacks: AgentActivityCallbacks;
-                          messageId: string): proc() =
-  result = proc() =
-    vm.acceptMessageDiffs(messageId)
-    if callbacks.onAcceptChanges != nil:
-      callbacks.onAcceptChanges(messageId)
+const
+  AgentAcceptChangesOperation* = "agent-activity.accept-changes"
+    ## The operation a message's Accept Changes button carries
+    ## (`data-ct-operation`, with the message in `data-message-id`): the
+    ## pointer router runs the host's procedure for it, which calls
+    ## `acceptChanges` on the pane the button is in.
+  AgentDiscardChangesOperation* = "agent-activity.discard-changes"
+    ## The same for Discard Changes (`discardChanges`).
 
-proc discardChangesHandler(vm: AgentActivityVM;
-                           callbacks: AgentActivityCallbacks;
-                           messageId: string): proc() =
-  result = proc() =
-    vm.discardMessageDiffs(messageId)
-    if callbacks.onDiscardChanges != nil:
-      callbacks.onDiscardChanges(messageId)
+proc acceptChanges*(vm: AgentActivityVM; callbacks: AgentActivityCallbacks;
+                    messageId: string) =
+  ## Accept a message's changes: the ViewModel's decision, then the host's.
+  vm.acceptMessageDiffs(messageId)
+  if callbacks.onAcceptChanges != nil:
+    callbacks.onAcceptChanges(messageId)
+
+proc discardChanges*(vm: AgentActivityVM; callbacks: AgentActivityCallbacks;
+                     messageId: string) =
+  ## Discard a message's changes: the ViewModel's decision, then the host's.
+  vm.discardMessageDiffs(messageId)
+  if callbacks.onDiscardChanges != nil:
+    callbacks.onDiscardChanges(messageId)
 
 proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                       message: AgentActivityMessageEntry;
@@ -985,11 +992,13 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                 if diffState == adrPending:
                   button(class = "ct-button-md-primary agent-diff-accept-btn",
                          `type` = "button",
-                         onclick = acceptChangesHandler(vm, callbacks, msgId)):
+                         `data-ct-operation` = AgentAcceptChangesOperation,
+                         `data-message-id` = msgId):
                     text AgentAcceptChangesLabel
                   button(class = "ct-button-md-secondary agent-diff-discard-btn",
                          `type` = "button",
-                         onclick = discardChangesHandler(vm, callbacks, msgId)):
+                         `data-ct-operation` = AgentDiscardChangesOperation,
+                         `data-message-id` = msgId):
                     text AgentDiscardChangesLabel
                 elif diffState == adrAccepted:
                   span(class = "agent-diff-decision-badge agent-diff-decision-accepted"):

@@ -314,8 +314,24 @@ suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
       check collectText(acceptBtns[0]) == AgentAcceptChangesLabel
       check collectText(discardBtns[0]) == AgentDiscardChangesLabel
 
-      # Click Accept Changes on msg-1
+      # The buttons hold no handler of their own: each carries its operation
+      # and its message, and the pointer router runs the host's procedure for
+      # it (`ui/agent_activity`), which performs `acceptChanges` /
+      # `discardChanges` on the pane's ViewModel and callbacks. A click on the
+      # node alone does nothing.
+      check acceptBtns[0].attributes.getOrDefault("data-ct-operation", "") ==
+        AgentAcceptChangesOperation
+      check acceptBtns[0].attributes.getOrDefault("data-message-id", "") == "msg-1"
+      check discardBtns[1].attributes.getOrDefault("data-ct-operation", "") ==
+        AgentDiscardChangesOperation
+      check discardBtns[1].attributes.getOrDefault("data-message-id", "") == "msg-2"
       acceptBtns[0].fireEvent("click")
+      check vm.diffResolution("msg-1") == adrPending
+      check acceptedIds.len == 0
+
+      # Accept Changes on msg-1, as the router's procedure performs it
+      acceptChanges(vm, callbacks,
+                    acceptBtns[0].attributes.getOrDefault("data-message-id", ""))
       check vm.diffResolution("msg-1") == adrAccepted
       check acceptedIds == @["msg-1"]
       check findNodesByClass(root, "agent-diff-section-accepted").len == 1
@@ -326,7 +342,8 @@ suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
       # Remaining pending diff (msg-2) still has its Discard button -> click Discard
       let remainingDiscard = findNodesByClass(root, "agent-diff-discard-btn")
       check remainingDiscard.len == 1
-      remainingDiscard[0].fireEvent("click")
+      discardChanges(vm, callbacks,
+                     remainingDiscard[0].attributes.getOrDefault("data-message-id", ""))
       check vm.diffResolution("msg-2") == adrDiscarded
       check discardedIds == @["msg-2"]
       check findNodesByClass(root, "agent-diff-section-discarded").len == 1
