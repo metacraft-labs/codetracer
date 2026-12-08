@@ -15,10 +15,24 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from codetracer.connection import DaemonConnection
-from codetracer.origin import OriginChain
+from codetracer.origin import OriginChain, OriginHop
+from codetracer.session import (
+    DEFAULT_PAGE_COUNT,
+    VALID_CHRONOLOGY_PRESETS,
+    BranchCoverage,
+    BranchRecord,
+    ChronologyEvent,
+    GeneratedCodeView,
+    MacroExpansion,
+    Page,
+    ValueChange,
+    _parse_location,
+    _raise_if_anchor_drift,
+    _validate_paging,
+)
 from codetracer.types import (
     Call,
     Event,
@@ -34,11 +48,16 @@ from codetracer.types import (
     Variable,
 )
 from codetracer.exceptions import (
+    AnchorDriftError,
     ExpressionError,
     NavigationError,
+    RefusalError,
     TraceError,
     TraceNotFoundError,
 )
+
+if TYPE_CHECKING:
+    from codetracer.session import Session
 
 
 
@@ -149,6 +168,8 @@ class Trace:
         self._source_files = source_files or []
         self._total_events = total_events
         self._backend_id = backend_id
+        self._session: Optional["Session"] = None
+        self._role: Optional[str] = None
 
         # Set initial location from open-trace response.
         if initial_location:
@@ -161,6 +182,11 @@ class Trace:
         else:
             self._location = Location(path="", line=0, column=0)
             self._ticks = 0
+
+    def _bind_session(self, session: "Session", role: str) -> None:
+        """Associate this trace with an owning multi-process :class:`Session`."""
+        self._session = session
+        self._role = role
 
     # --- Properties ---
 
@@ -499,6 +525,21 @@ class Trace:
         body = response.get("body", {})
         return body.get("result", "")
 
+    def _goto_origin_hop(self, hop: OriginHop) -> Location:
+        """Navigate to an :class:`OriginHop`, switching process if cross-process."""
+        target_trace: Trace = self
+        if (
+            self._session is not None
+            and hop.recording_id
+            and hop.recording_id in self._session
+        ):
+            target_trace = self._session.select(hop.recording_id)
+        if hop.ticks is not None and hop.ticks > 0:
+            return target_trace.goto_ticks(hop.ticks)
+        if hop.step_id > 0:
+            return target_trace._navigate("goto_step", stepId=hop.step_id)
+        return target_trace.goto_ticks(hop.ticks or 0)
+
     def value_origin(
         self,
         expression: str,
@@ -508,6 +549,7 @@ class Trace:
         max_hops: int = 16,
         lazy: bool = False,
         continuation_token: Optional[str] = None,
+        cross_process: bool = False,
     ) -> OriginChain:
         """Walk the backward dataflow chain for *expression*.
 
@@ -533,10 +575,13 @@ class Trace:
             continuation_token: Opaque cursor previously returned in
                 ``OriginChain.continuation_token`` — resumes the walk
                 from where the prior request stopped.
+            cross_process: When *True*, follow correlation-marker boundaries
+                across sibling processes in a multi-process session.
 
         Returns:
             An :class:`~codetracer.origin.OriginChain` whose attributes
-            mirror the wire fields documented in the spec §4.1 table.
+            mirror the wire fields documented in the spec §4.1 table, with
+            fluent ``.goto()`` bound on every hop.
 
         Raises:
             TraceError: When the daemon reports an error.
@@ -547,6 +592,10 @@ class Trace:
             "maxHops": max_hops,
             "lazy": bool(lazy),
         }
+        if cross_process:
+            args["crossProcess"] = True
+            if self._session is not None:
+                args["sessionPath"] = self._session.path
         if step is not None:
             args["stepId"] = int(step)
         if frame is not None:
@@ -562,7 +611,36 @@ class Trace:
 
         body = response.get("body", {}) or {}
         # The daemon returns the OriginChain JSON verbatim (camelCase).
-        return OriginChain.from_wire(body)
+        return OriginChain.from_wire(body).bind_navigator(self._goto_origin_hop)
+
+    def origin(
+        self,
+        expr: str,
+        *,
+        cross_process: bool = True,
+        max_hops: int = 20,
+        step: Optional[int] = None,
+        frame: Optional[int] = None,
+        lazy: bool = False,
+        continuation_token: Optional[str] = None,
+    ) -> OriginChain:
+        """Trace the backward dataflow origin of *expr* (cross-process by default).
+
+        Ergonomic wrapper around :meth:`value_origin` with
+        ``cross_process=True`` and ``max_hops=20`` by default, returning an
+        :class:`~codetracer.origin.OriginChain` with fluent ``.goto()`` on
+        every hop (automatically switching processes across
+        ``correlation_transition`` boundaries when bound to a :class:`Session`).
+        """
+        return self.value_origin(
+            expr,
+            step=step,
+            frame=frame,
+            max_hops=max_hops,
+            lazy=lazy,
+            continuation_token=continuation_token,
+            cross_process=cross_process,
+        )
 
     def stack_trace(self) -> list[Frame]:
         """Return the full call stack at the current execution point.
@@ -1009,11 +1087,21 @@ class Trace:
             # watchpoint is not possible over a recording at all" have
             # entirely different fixes.
             body = response.get("body") or {}
+            refusal = body.get("refusal") or ""
+            refusal_code = body.get("refusalCode")
+            hint = body.get("hint") or ""
+            if refusal or refusal_code is not None:
+                raise RefusalError(
+                    response.get("message", "add_watchpoint() failed"),
+                    code=str(refusal_code or refusal),
+                    refusal=str(refusal),
+                    hint=str(hint),
+                )
             error = TraceError(
                 response.get("message", "add_watchpoint() failed")
             )
-            error.refusal = body.get("refusal")
-            error.refusal_code = body.get("refusalCode")
+            error.refusal = body.get("refusal")  # type: ignore[attr-defined]
+            error.refusal_code = body.get("refusalCode")  # type: ignore[attr-defined]
             raise error
         return response.get("body", {}).get("watchpointId", 0)
 
@@ -1037,41 +1125,119 @@ class Trace:
 
     # --- Tracepoints (printf debugging without recompilation) ---
 
-    def add_tracepoint(self, path: str, line: int, expression: str) -> int:
+    def add_tracepoint(
+        self,
+        path: str,
+        expr_or_line: Union[str, int],
+        expression: Optional[str] = None,
+        *,
+        anchor: Optional[str] = None,
+        before: Optional[list[str]] = None,
+        after: Optional[list[str]] = None,
+        function: Optional[str] = None,
+        line: Optional[int] = None,
+    ) -> int:
         """Add a tracepoint that evaluates an expression each time
-        execution passes through the given line.
+        execution passes through a source location.
 
-        Tracepoints provide printf-style debugging without recompilation:
-        evaluate custom expressions at any line across the entire recorded
-        execution.  The expression language supports ``log(expr, ...)``,
-        variables, field access, arithmetic, and conditionals.
+        Supports both calling conventions:
+
+        1. **Legacy line-based form** (100% backward compatible)::
+
+               t.add_tracepoint("src/main.py", 42, "log(x, y)")
+
+        2. **Patch/context-anchored form** (drift-resilient, recommended for agents)::
+
+               t.add_tracepoint(
+                   "src/main.py",
+                   "log(x, y)",
+                   anchor="ship.shield -= damage",
+                   before=["if damage > 0:"],
+                   after=["if ship.shield <= 0:"],
+                   function="applyHit",
+                   line=21,
+               )
+
+        If context anchoring resolves to ``ambiguous`` or ``unmatched``,
+        raises :class:`AnchorDriftError` with candidate lines and an
+        actionable hint instead of silently attaching to a stale line.
 
         No evaluation happens until :meth:`run_tracepoints` is called.
-
-        Parameters:
-            path: Source file path (as stored in the trace).
-            line: Line number to set the tracepoint at.
-            expression: Expression to evaluate at each hit
-                (e.g., ``"log(x, y)"``).
-
-        Returns:
-            A positive integer tracepoint ID that can be passed to
-            :meth:`remove_tracepoint`.
-
-        Raises:
-            TraceError: If the daemon reports an error.
         """
-        response = self._connection.send_request("ct/py-add-tracepoint", {
+        if isinstance(expr_or_line, int) and not isinstance(expr_or_line, bool):
+            # Legacy positional form: add_tracepoint(path, line, expression)
+            if expression is None:
+                raise TypeError(
+                    "add_tracepoint(path, line, expression) requires expression "
+                    "when the second argument is a line number"
+                )
+            resolved_line: Optional[int] = expr_or_line
+            resolved_expr = expression
+        elif isinstance(expr_or_line, str):
+            # New ergonomic form: add_tracepoint(path, expr, *, anchor=, ...)
+            if expression is not None:
+                raise TypeError(
+                    "Pass either add_tracepoint(path, line, expression) or "
+                    "add_tracepoint(path, expr, *, anchor=..., line=...)"
+                )
+            resolved_expr = expr_or_line
+            resolved_line = line
+            if (
+                anchor is None
+                and not before
+                and not after
+                and function is None
+                and resolved_line is None
+            ):
+                raise ValueError(
+                    "add_tracepoint(path, expr, ...) requires at least one "
+                    "locator: anchor=, before=, after=, function=, or line="
+                )
+        else:
+            raise TypeError(
+                f"Second argument must be expr (str) or line (int), got "
+                f"{type(expr_or_line).__name__}"
+            )
+
+        args: dict[str, Any] = {
             "tracePath": self._path,
             "path": path,
-            "line": line,
-            "expression": expression,
-        })
+            "expression": resolved_expr,
+        }
+        if resolved_line is not None:
+            args["line"] = int(resolved_line)
+        anchor_ctx: dict[str, Any] = {}
+        if anchor is not None:
+            anchor_ctx["anchor"] = anchor
+        if before is not None:
+            anchor_ctx["before"] = list(before)
+        if after is not None:
+            anchor_ctx["after"] = list(after)
+        if function is not None:
+            anchor_ctx["functionHint"] = function
+        if resolved_line is not None and anchor_ctx:
+            anchor_ctx["lineHint"] = int(resolved_line)
+        if anchor_ctx:
+            args["anchorContext"] = anchor_ctx
+
+        response = self._connection.send_request("ct/py-add-tracepoint", args)
         if not response.get("success"):
+            _raise_if_anchor_drift(
+                response,
+                default_path=path,
+                default_message=f"add_tracepoint({path!r}) anchor drifted",
+            )
             raise TraceError(
                 response.get("message", "add_tracepoint() failed")
             )
-        return response.get("body", {}).get("tracepointId", 0)
+        body = response.get("body") or {}
+        if str(body.get("anchorStatus", "")).lower() in ("ambiguous", "unmatched"):
+            _raise_if_anchor_drift(
+                response,
+                default_path=path,
+                default_message=f"add_tracepoint({path!r}) anchor drifted",
+            )
+        return int(body.get("tracepointId", 0) or 0)
 
     def remove_tracepoint(self, tp_id: int) -> None:
         """Remove a previously set tracepoint by its ID.
@@ -1610,6 +1776,427 @@ class Trace:
                 body.get("firstDivergenceEventGeid", -1)
             ),
             diffs=diffs,
+        )
+
+    # --- Unified Chronology, Value History, Macro/Sourcemap & Coverage ---
+
+    def _goto_ticks_or_step(
+        self, ticks: Optional[int], step_id: Optional[int]
+    ) -> Location:
+        if ticks is not None and ticks > 0:
+            return self.goto_ticks(ticks)
+        if step_id is not None and step_id > 0:
+            return self._navigate("goto_step", stepId=step_id)
+        return self.goto_ticks(ticks or 0)
+
+    def chronology(
+        self,
+        preset: str = "high_level",
+        *,
+        category: Optional[Union[str, list[str]]] = None,
+        schema_id: Optional[str] = None,
+        search: Optional[str] = None,
+        start: int = 0,
+        count: int = DEFAULT_PAGE_COUNT,
+    ) -> Page[ChronologyEvent]:
+        """Return a lazily paged slice of Unified Chronology events.
+
+        Backed by ``ct/event-load`` with unified chronology presets:
+
+        - ``"high_level"`` (default): high-level milestones (HTTP, tx, P2P, errors, custom)
+        - ``"http"``: HTTP request spans (``category="http"``, ``schema_id="http"``)
+        - ``"transactions"``: on-chain/EVM transaction spans (``category="tx"``, ``schema_id="tx"``)
+        - ``"all"``: both high-level and detail I/O events
+        """
+        start, count = _validate_paging(start, count)
+        if preset not in VALID_CHRONOLOGY_PRESETS:
+            raise ValueError(
+                f"Unknown chronology preset {preset!r}; expected one of "
+                f"{VALID_CHRONOLOGY_PRESETS}"
+            )
+
+        args: dict[str, Any] = {
+            "tracePath": self._path,
+            "start": start,
+            "count": count,
+            "includeSpans": True,
+        }
+        if preset == "high_level":
+            args["importance"] = "high_level"
+        elif preset == "http":
+            args["importance"] = "high_level"
+            args["categories"] = ["http"]
+            args["schemaId"] = "http"
+        elif preset == "transactions":
+            args["importance"] = "high_level"
+            args["categories"] = ["tx"]
+            args["schemaId"] = "tx"
+
+        if category is not None:
+            cats = [category] if isinstance(category, str) else list(category)
+            args["categories"] = cats
+        if schema_id is not None:
+            args["schemaId"] = schema_id
+        if search is not None:
+            args["search"] = search
+
+        response = self._connection.send_request("ct/event-load", args)
+        if not response.get("success"):
+            raise TraceError(
+                response.get("message", "chronology() failed")
+            )
+
+        body = response.get("body") or {}
+        raw_events = body.get("events") or []
+        items: list[ChronologyEvent] = []
+        for idx, ev in enumerate(raw_events):
+            parsed_ev = self._parse_event(ev)
+            ticks = int(
+                ev.get(
+                    "directLocationRRTicks",
+                    ev.get("ticks", parsed_ev.ticks),
+                )
+                or 0
+            )
+            step_raw = ev.get("stepId", ev.get("step_id"))
+            step_id = int(step_raw) if step_raw is not None else None
+            dur_raw = ev.get("durationNs", ev.get("duration_ns"))
+            duration_ns = int(dur_raw) if dur_raw is not None else None
+            fields_raw = ev.get("fields")
+            fields_dict = (
+                dict(fields_raw)
+                if isinstance(fields_raw, dict)
+                else (dict(parsed_ev.data) if isinstance(parsed_ev.data, dict) else {})
+            )
+            loc = _parse_location(ev.get("location")) or parsed_ev.location
+            items.append(
+                ChronologyEvent(
+                    id=int(ev.get("eventIndex", ev.get("id", start + idx)) or 0),
+                    kind=parsed_ev.kind,
+                    importance=str(
+                        ev.get("importance", "high_level" if preset != "all" else "detail")
+                    ),
+                    category=str(ev.get("category", "io")),
+                    schema_id=ev.get("schemaId", ev.get("schema_id")),
+                    process_name=str(
+                        ev.get("processName", ev.get("process_name", self._role or ""))
+                    ),
+                    message=str(ev.get("message", ev.get("content", parsed_ev.message))),
+                    ticks=ticks,
+                    step_id=step_id,
+                    duration_ns=duration_ns,
+                    status=(
+                        str(ev["status"])
+                        if ev.get("status") is not None
+                        else None
+                    ),
+                    location=loc,
+                    fields=fields_dict,
+                    custom_html=ev.get("customHtml", ev.get("custom_html")),
+                    _goto_fn=lambda t=ticks, s=step_id: self._goto_ticks_or_step(t, s),
+                )
+            )
+
+        total_raw = body.get(
+            "totalCount", body.get("total", body.get("totalEvents"))
+        )
+        total = int(total_raw) if total_raw is not None else start + len(items)
+        has_more_raw = body.get("hasMore", body.get("has_more"))
+        has_more = (
+            bool(has_more_raw)
+            if has_more_raw is not None
+            else (start + len(items)) < total
+        )
+
+        return Page(
+            items,
+            start=start,
+            count=count,
+            total=total,
+            has_more=has_more,
+            fetch_next=lambda next_s, next_c: self.chronology(
+                preset=preset,
+                category=category,
+                schema_id=schema_id,
+                search=search,
+                start=next_s,
+                count=next_c,
+            ),
+        )
+
+    def value_history(
+        self,
+        var: str,
+        start: int = 0,
+        count: int = DEFAULT_PAGE_COUNT,
+        *,
+        frame: Optional[int] = None,
+        include_origin: bool = True,
+    ) -> Page[ValueChange]:
+        """Return a lazily paged history of recorded value changes for *var*.
+
+        Backed by ``ct/load-history``.  When the recording backend lacks a
+        per-step value table (DAP refusal ``6206`` /
+        ``backendLacksValueHistory``), raises :class:`RefusalError` with
+        ``code`` and an actionable ``hint``.
+        """
+        start, count = _validate_paging(start, count)
+        if not isinstance(var, str) or not var.strip():
+            raise ValueError("var must be a non-empty variable name")
+
+        args: dict[str, Any] = {
+            "tracePath": self._path,
+            "variableName": var,
+            "start": start,
+            "count": count,
+            "includeOriginSummary": bool(include_origin),
+        }
+        if frame is not None:
+            args["frameId"] = int(frame)
+
+        response = self._connection.send_request("ct/load-history", args)
+        if not response.get("success"):
+            body = response.get("body") or {}
+            refusal = str(body.get("refusal", ""))
+            code = str(body.get("refusalCode", body.get("code", "")))
+            message = response.get("message", f"value_history({var!r}) failed")
+            if (
+                refusal
+                or code
+                or "backendLacksValueHistory" in message
+                or "6206" in message
+            ):
+                resolved_code = code or ("6206" if "6206" in message or "backendLacksValueHistory" in message else refusal)
+                resolved_refusal = refusal or (
+                    "backendLacksValueHistory"
+                    if "6206" in resolved_code or "backendLacksValueHistory" in message
+                    else resolved_code
+                )
+                hint = str(body.get("hint", "")) or (
+                    "This recording backend lacks a per-step value table; use "
+                    "trace.add_tracepoint(path, f'log({var})', anchor=...) + "
+                    "trace.run_tracepoints(limit=60) instead."
+                )
+                raise RefusalError(
+                    message,
+                    code=resolved_code,
+                    refusal=resolved_refusal,
+                    hint=hint,
+                )
+            raise TraceError(message)
+
+        body = response.get("body") or {}
+        raw_entries = body.get("history", body.get("entries", body.get("changes", []))) or []
+        items: list[ValueChange] = []
+        prev_val: Optional[str] = None
+        for idx, entry in enumerate(raw_entries):
+            val_raw = entry.get("value")
+            val_str = (
+                self._render_value(val_raw)
+                if isinstance(val_raw, dict)
+                else str("" if val_raw is None else val_raw)
+            )
+            prev_raw = entry.get("previousValue", entry.get("previous_value"))
+            if prev_raw is not None:
+                prev_str: Optional[str] = (
+                    self._render_value(prev_raw)
+                    if isinstance(prev_raw, dict)
+                    else str(prev_raw)
+                )
+            else:
+                prev_str = prev_val
+
+            ticks = int(
+                entry.get("ticks", entry.get("rrTicks", 0)) or 0
+            )
+            step_raw = entry.get("stepId", entry.get("step_id"))
+            step_id = int(step_raw) if step_raw is not None else None
+            loc = _parse_location(entry.get("location"))
+            origin_raw = entry.get("originSummary", entry.get("origin_summary"))
+            origin_str = (
+                str(origin_raw.get("text", origin_raw))
+                if isinstance(origin_raw, dict)
+                else (str(origin_raw) if origin_raw is not None else None)
+            )
+            items.append(
+                ValueChange(
+                    variable=str(entry.get("variable", var)),
+                    value=val_str,
+                    previous_value=prev_str,
+                    ticks=ticks,
+                    step_id=step_id,
+                    location=loc,
+                    origin_summary=origin_str,
+                    index=int(entry.get("index", start + idx) or 0),
+                    _goto_fn=lambda t=ticks, s=step_id: self._goto_ticks_or_step(t, s),
+                )
+            )
+            prev_val = val_str
+
+        total_raw = body.get("total", body.get("totalCount"))
+        total = int(total_raw) if total_raw is not None else start + len(items)
+        has_more_raw = body.get("hasMore", body.get("has_more"))
+        has_more = (
+            bool(has_more_raw)
+            if has_more_raw is not None
+            else (start + len(items)) < total
+        )
+
+        return Page(
+            items,
+            start=start,
+            count=count,
+            total=total,
+            has_more=has_more,
+            fetch_next=lambda next_s, next_c: self.value_history(
+                var,
+                start=next_s,
+                count=next_c,
+                frame=frame,
+                include_origin=include_origin,
+            ),
+        )
+
+    def macro_expansions(self, path: str, line: int) -> list[MacroExpansion]:
+        """Inspect macro expansions originating at *path*:*line*."""
+        response = self._connection.send_request(
+            "ct/py-macro-expansions",
+            {"tracePath": self._path, "path": path, "line": int(line)},
+        )
+        if not response.get("success"):
+            raise TraceError(
+                response.get(
+                    "message", f"macro_expansions({path!r}, {line}) failed"
+                )
+            )
+        body = response.get("body") or {}
+        out: list[MacroExpansion] = []
+        for item in body.get("expansions") or []:
+            call_site = _parse_location(
+                item.get("callSite", item.get("call_site"))
+            ) or Location(path=path, line=int(line))
+            exp_loc = _parse_location(
+                item.get("expandedLocation", item.get("expanded_location"))
+            )
+            ticks_raw = item.get("ticks")
+            ticks = int(ticks_raw) if isinstance(ticks_raw, int) else None
+            out.append(
+                MacroExpansion(
+                    name=str(item.get("name", "")),
+                    call_site=call_site,
+                    expanded_code=str(
+                        item.get("expandedCode", item.get("expanded_code", ""))
+                    ),
+                    expanded_location=exp_loc,
+                    depth=int(item.get("depth", 0) or 0),
+                    ticks=ticks,
+                    _goto_fn=(
+                        (lambda t=ticks: self.goto_ticks(t))
+                        if ticks is not None
+                        else None
+                    ),
+                )
+            )
+        return out
+
+    def generated_code(self, path: str, line: int) -> GeneratedCodeView:
+        """Inspect generated code / sourcemap mappings for *path*:*line*."""
+        response = self._connection.send_request(
+            "ct/py-generated-code",
+            {"tracePath": self._path, "path": path, "line": int(line)},
+        )
+        if not response.get("success"):
+            raise TraceError(
+                response.get(
+                    "message", f"generated_code({path!r}, {line}) failed"
+                )
+            )
+        body = response.get("body") or {}
+        src_loc = _parse_location(
+            body.get("sourceLocation", body.get("source_location"))
+        ) or Location(path=path, line=int(line))
+        ticks_raw = body.get("ticks")
+        ticks = int(ticks_raw) if isinstance(ticks_raw, int) else None
+        return GeneratedCodeView(
+            source_location=src_loc,
+            generated_path=str(
+                body.get("generatedPath", body.get("generated_path", ""))
+            ),
+            generated_line=int(
+                body.get("generatedLine", body.get("generated_line", 0)) or 0
+            ),
+            generated_text=str(
+                body.get("generatedText", body.get("generated_text", ""))
+            ),
+            language=str(body.get("language", self._language)),
+            mappings=list(body.get("mappings") or []),
+            ticks=ticks,
+            _goto_fn=(
+                (lambda t=ticks: self.goto_ticks(t))
+                if ticks is not None
+                else None
+            ),
+        )
+
+    def branch_coverage(
+        self, path: str, func: Optional[str] = None
+    ) -> BranchCoverage:
+        """Inspect recorded branch coverage for *path* (optionally scoped to *func*)."""
+        args: dict[str, Any] = {"tracePath": self._path, "path": path}
+        if func is not None:
+            args["function"] = func
+        response = self._connection.send_request(
+            "ct/py-branch-coverage", args
+        )
+        if not response.get("success"):
+            raise TraceError(
+                response.get("message", f"branch_coverage({path!r}) failed")
+            )
+        body = response.get("body") or {}
+        branches = [
+            BranchRecord(
+                line=int(b.get("line", 0) or 0),
+                branch_id=str(b.get("branchId", b.get("branch_id", ""))),
+                taken_count=int(
+                    b.get("takenCount", b.get("taken_count", 0)) or 0
+                ),
+                not_taken_count=int(
+                    b.get("notTakenCount", b.get("not_taken_count", 0)) or 0
+                ),
+                condition=str(b.get("condition", "")),
+            )
+            for b in (body.get("branches") or [])
+        ]
+        total_b = int(
+            body.get("totalBranches", body.get("total_branches", len(branches)))
+            or 0
+        )
+        covered_b = int(
+            body.get(
+                "coveredBranches",
+                body.get(
+                    "covered_branches",
+                    sum(1 for b in branches if b.taken_count > 0),
+                ),
+            )
+            or 0
+        )
+        missed = [
+            int(ln)
+            for ln in (
+                body.get("missedLines", body.get("missed_lines"))
+                if body.get("missedLines") is not None
+                or body.get("missed_lines") is not None
+                else [b.line for b in branches if b.taken_count == 0]
+            )
+        ]
+        return BranchCoverage(
+            path=str(body.get("path", path)),
+            function=body.get("function", func),
+            total_branches=total_b,
+            covered_branches=covered_b,
+            missed_lines=missed,
+            branches=branches,
         )
 
     # --- Lifecycle ---

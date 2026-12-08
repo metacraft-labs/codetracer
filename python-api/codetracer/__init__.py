@@ -1,8 +1,35 @@
 """CodeTracer Trace Query API.
 
-Navigate, inspect, and analyze recorded program executions.
+Navigate, inspect, and analyze recorded program executions across single-
+and multi-process sessions.
 """
 from codetracer.trace import Trace, open_trace
+from codetracer.session import (
+    DEFAULT_PAGE_COUNT,
+    MAX_PAGE_COUNT,
+    MIN_TABLE_BUDGET_TOKENS,
+    MAX_TABLE_BUDGET_TOKENS,
+    VALID_DELIVERY_STATES,
+    VALID_CHRONOLOGY_PRESETS,
+    Page,
+    Session,
+    SessionProcess,
+    SequenceJumpTarget,
+    SequenceParticipant,
+    SequenceTopicCount,
+    Communication,
+    SequenceWindow,
+    AnchorDiagnostic,
+    PatchApplyResult,
+    ChronologyEvent,
+    ValueChange,
+    MacroExpansion,
+    GeneratedCodeView,
+    BranchRecord,
+    BranchCoverage,
+    HandoffReceipt,
+    open_session,
+)
 from codetracer.types import (
     DictAccessMixin,
     Location,
@@ -24,8 +51,12 @@ from codetracer.exceptions import (
     TraceNotFoundError,
     NavigationError,
     ExpressionError,
+    TimeoutError,
+    RefusalError,
+    AnchorDriftError,
 )
 from codetracer.origin import (
+    CorrelationTransition,
     OriginChain,
     OriginHop,
     OperandSnapshot,
@@ -37,8 +68,9 @@ from codetracer.origin import (
     FrameTransitionKind,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
+    # Core Trace API
     "Trace",
     "open_trace",
     "DictAccessMixin",
@@ -55,11 +87,16 @@ __all__ = [
     "Process",
     "MemoryDiffResult",
     "MemoryPageDiff",
+    # Exceptions
     "TraceError",
     "TraceNotFoundError",
     "NavigationError",
     "ExpressionError",
-    # Value Origin Tracking (M8)
+    "TimeoutError",
+    "RefusalError",
+    "AnchorDriftError",
+    # Value Origin Tracking
+    "CorrelationTransition",
     "OriginChain",
     "OriginHop",
     "OperandSnapshot",
@@ -69,4 +106,29 @@ __all__ = [
     "OriginKind",
     "TerminatorKind",
     "FrameTransitionKind",
+    # Multi-process Session & Agentic Query API
+    "DEFAULT_PAGE_COUNT",
+    "MAX_PAGE_COUNT",
+    "MIN_TABLE_BUDGET_TOKENS",
+    "MAX_TABLE_BUDGET_TOKENS",
+    "VALID_DELIVERY_STATES",
+    "VALID_CHRONOLOGY_PRESETS",
+    "Page",
+    "Session",
+    "SessionProcess",
+    "SequenceJumpTarget",
+    "SequenceParticipant",
+    "SequenceTopicCount",
+    "Communication",
+    "SequenceWindow",
+    "AnchorDiagnostic",
+    "PatchApplyResult",
+    "ChronologyEvent",
+    "ValueChange",
+    "MacroExpansion",
+    "GeneratedCodeView",
+    "BranchRecord",
+    "BranchCoverage",
+    "HandoffReceipt",
+    "open_session",
 ]
