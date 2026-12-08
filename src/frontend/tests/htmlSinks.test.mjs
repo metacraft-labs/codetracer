@@ -738,9 +738,32 @@ assertEqual(shippedMatchesAcross(htmlApiCall),
   'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:r.setInnerHtml(createIconRef, BranchCreateIcon) | '
   + 'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:r.setInnerHtml(iconRef, icon) | '
   + 'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:r.setInnerHtml(searchIconRef, BranchSearchIcon) | '
+  + 'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim:setInnerHtml(isonim_dom.Node(glyph) | '
+  + 'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim:setInnerHtml(node: isonim_dom.Node; html: cstring) | '
+  + 'src/frontend/viewmodel/views/isonim_calltrace_view.nim:r.setInnerHtml(guideHost, guideSvg(lines, pitch, a) | '
   + 'src/frontend/viewmodel/views/isonim_request_panel_view.nim:r.setInnerHtml(chevronHost, chevronSvg) | '
   + 'src/frontend/viewmodel/views/isonim_vcs_view.nim:r.setInnerHtml(chevronHost, chevronSvg)',
-  'every renderer HTML API call is a triaged chevron or agent icon');
+  'every renderer HTML API call is a triaged chevron, agent icon, gaze glyph or call-trace guide');
+// TRIAGED 2026-12-07 (bb58c47f2, 8092c03b8). The gaze mark's glyph is one of
+// two constant SVGs, chosen by a bool; the call trace's guide layer is an
+// <svg> whose only interpolations are numbers it computes from row depths.
+assertEqual(shippedMatchesAcross(/setInnerHtml\(isonim_dom\.Node\(glyph\),\s*cstring\([^\n]*\)\)/g),
+  'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim:setInnerHtml(isonim_dom.Node(glyph),\n'
+  + '                     cstring(if vm.struck: GazeEyeStruckSvg else: GazeEyeSvg))',
+  'the gaze glyph selects only its two constants');
+{
+  const words = shipped.get('src/frontend/viewmodel/views/agent_harbor_gaze_words.nim') ?? '';
+  for (const name of ['GazeEyeSvg', 'GazeEyeStruckSvg']) {
+    const m = new RegExp(`\\b${name}\\* = ([\\s\\S]*?<\\/svg>""")`).exec(words);
+    const rest = m ? m[1].replace(/"""[^\n]*?"""/g, '').replace(/[\s&]/g, '') : 'missing';
+    assertEqual(rest, '', `${name} is a concatenation of string literals only, an <svg> constant`);
+  }
+  const calltrace = shipped.get('src/frontend/viewmodel/views/isonim_calltrace_view.nim') ?? '';
+  const body = /proc guideSvg\([\s\S]*?result\.add "<\/svg>"/.exec(calltrace)?.[0] ?? '';
+  assertEqual([...new Set(body.match(/\$[\w.]+/g) ?? [])].sort().join(','),
+    '$height,$seg.x1,$seg.x2,$seg.y1,$seg.y2,$width',
+    'guideSvg interpolates only its computed numbers (two floats and four segment coordinates)');
+}
 assertEqual(shippedMatchesAcross(/\brenderAddContextMenuItem\(\s*[^,\n]+,\s*[^,\n]+,/g),
   'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:renderAddContextMenuItem(r, AgentAddContextEditorIcon, | '
   + 'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:renderAddContextMenuItem(r, AgentAddContextFolderIcon, | '
@@ -808,16 +831,24 @@ describe('S3. The whole innerHTML population, pinned');
 /** Every shipped front-end file that writes innerHTML: `[file, clears, live]`. */
 const INNER_HTML_BY_FILE = [
   ['src/frontend/renderer.nim', 1, 0],
-  ['src/frontend/storybook_components.nim', 7, 0],
+  // 2026-12-07: 7 → 21 clears; the stories mount more panes, each cleared
+  // first. A clear cannot carry a payload (`isClear`).
+  ['src/frontend/storybook_components.nim', 21, 0],
   ['src/frontend/subwindow.nim', 1, 0],
   ['src/frontend/ui/auto_hide_overlay.nim', 1, 0],
   ['src/frontend/ui/auto_hide.nim', 3, 0],
+  // TRIAGED 2026-12-07 (435ad6f5b): the dialog's markup is a constant.
+  ['src/frontend/ui/breakpoint_condition_dialog.nim', 0, 1],
   ['src/frontend/ui/datatable.nim', 0, 2],
   ['src/frontend/ui/editor.nim', 0, 1],
   ['src/frontend/ui/file_conflict_dialog.nim', 0, 1],
   ['src/frontend/ui/flow.nim', 1, 0],
   ['src/frontend/ui/hcr_live_edit_panel.nim', 0, 1],
   ['src/frontend/ui/layout.nim', 3, 0],
+  // TRIAGED 2026-12-07 (fb808972e): `setHtml`, whose one caller writes the
+  // find widget's literal markup. The line-number label it also took (a
+  // `lineNumbers` function's result: any string) now goes in as text.
+  ['src/frontend/ui/shared_editor.nim', 0, 1],
   // HSF-X2 removed the VS Code extension's components, and with them
   // `ui/calltrace_extension.nim`'s, `ui/event_log.nim`'s and
   // `ui/request_panel.nim`'s clears and one each of `ui/flow.nim`'s and
@@ -825,6 +856,9 @@ const INNER_HTML_BY_FILE = [
   ['src/frontend/ui/trace.nim', 5, 3],
   ['src/frontend/ui/welcome_screen.nim', 2, 0],
   ['src/frontend/viewmodel/views/context_menu_bridge.nim', 1, 0],
+  // TRIAGED 2026-12-07 (bb58c47f2): the gaze glyph's helper; see the
+  // renderer-call block for its one, constant argument.
+  ['src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim', 0, 1],
   // TRIAGED 2026-09-30, and the fact that it needed triaging is the finding.
   // Both writes reached the shipped renderer while this table did not list
   // them, so neither had ever been looked at — which is the single thing the
@@ -862,15 +896,18 @@ const INNER_HTML_BY_FILE = [
  * literal `&#x2715;`.  Its icon is now drawn by CSS, so the write is gone.)
  */
 const INNER_HTML_LIVE_WRITES = [
+  'src/frontend/ui/breakpoint_condition_dialog.nim: overlay.innerHTML = cstring(BreakpointConditionDialogMarkup)',
   'src/frontend/ui/datatable.nim: endRowField.innerHTML = cstring($(self.endRow))',
   'src/frontend/ui/datatable.nim: rowsCountField.innerHTML = cstring($(self.rowsCount))',
   'src/frontend/ui/editor.nim: el.innerHTML = frames[i]',
   'src/frontend/ui/file_conflict_dialog.nim: overlay.innerHTML = cstring(FileConflictDialogMarkup)',
   'src/frontend/ui/hcr_live_edit_panel.nim: overlay.innerHTML = cstring(HcrLiveEditPanelMarkup)',
+  'src/frontend/ui/shared_editor.nim: proc setHtml(e: JsObject; v: cstring) {.importjs: "(#.innerHTML = #)".}',
   'src/frontend/ui/trace.nim: self.kindSwitchButton.innerHTML =',
   'src/frontend/ui/trace.nim: self.resultsOverlayDom.children[0].innerHTML = "Loading..."',
   'src/frontend/ui/trace.nim: self.resultsOverlayDom.children[0].innerHTML = NO_RESULTS_MESSAGE',
   "src/frontend/viewmodel/views/isonim_agent_activity_view.nim: {.importjs: \"\"\"(function(ta,hl){function e(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}function b(v){var h='',i=0;while(i<v.length){if(v[i]==='`'){if(i+2<v.length&&v[i+1]==='`'&&v[i+2]==='`'){h+=e('```');i+=3;}else{var j=v.indexOf('`',i+1);if(j===i+1){h+=e('``');i+=2;}else if(j>0){h+='<span class=\"agent-inline-code\">`'+e(v.slice(i+1,j))+'`</span>';i=j+1;}else{h+=e(v[i]);i++;}}}else{var n=v.indexOf('`',i);if(n<0)n=v.length;h+=e(v.slice(i,n));i=n;}}return h+'\\n';}function s(){hl.innerHTML=b(ta.value);hl.scrollTop=ta.scrollTop;}ta.addEventListener('input',s);ta.addEventListener('scroll',function(){hl.scrollTop=ta.scrollTop;});s();return s;})(#,#)\"\"\".}",
+  'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim: proc setInnerHtml(node: isonim_dom.Node; html: cstring) {.importjs: "#.innerHTML = #".}',
   'src/frontend/viewmodel/views/isonim_vcs_view.nim: {.importjs: "#.innerHTML = #".}',
 ];
 
@@ -932,6 +969,14 @@ assertEqual(
   // used to build (and escape) is gone with DataTables.
   assert(!/denseHost\.innerHTML/.test(sources.get('src/frontend/storybook_components.nim')),
     'the storybook builds no Event Log table markup');
+  // The 2026-12-07 rows: a constant dialog, and one helper with one literal caller.
+  const dialog = sources.get('src/frontend/ui/breakpoint_condition_dialog.nim') ?? '';
+  const markup = /const BreakpointConditionDialogMarkup\* = """([\s\S]*?)"""/.exec(dialog);
+  assert(markup !== null && !/[&$]|\{\w+\}/.test(markup[1]),
+    'the breakpoint-condition dialog writes one literal, uninterpolated markup constant');
+  assertEqual(shippedMatchesAcross(/\.setHtml\([^\n]*/g),
+    'src/frontend/ui/shared_editor.nim:.setHtml(cstring("""<div class="ct-find-part" style="display:flex;align-items:center;gap:2px">',
+    "shared_editor's setHtml has one caller, the find widget's literal markup");
 }
 
 // The sink deleted rather than fixed: an exported proc whose whole body was
@@ -949,7 +994,6 @@ const FORBIDDEN = [
   ['outerHTML assignment', /\.outerHTML\s*=/, 'el.outerHTML = x'],
   ['insertAdjacentHTML', /insertAdjacentHTML/, "el.insertAdjacentHTML('beforeend', x)"],
   ['document.write', /document\s*\.\s*write(ln)?\s*\(/, 'document.write(x)'],
-  ['an iframe srcdoc', /srcdoc/, 'frame.srcdoc = x'],
   ['an Electron <webview>', /<webview|createElement\((cstring)?"webview"/, '<webview src="x">'],
   ['eval', /(^|[^\w.])eval\s*\(/, 'eval(userInput)'],
   ['new Function', /new Function\s*\(/, 'new Function(src)'],
@@ -964,6 +1008,26 @@ for (const [name, pattern, sample] of FORBIDDEN) {
 }
 assertEqual(forbiddenChecked, FORBIDDEN.length,
   `every one of the ${FORBIDDEN.length} forbidden sinks was scanned`);
+
+// TRIAGED 2026-12-07 (4d1889eb6): one iframe srcdoc, the Agent Harbor results
+// box, which shows an agent's HTML result. It is closed by construction: the
+// frame's `sandbox` is set before its `srcdoc` and never grants
+// `allow-same-origin` (so even a trusted box's script cannot reach the
+// renderer), and the document carries `default-src 'none'`. Any other srcdoc,
+// or this one losing either guard, is red.
+assert(/srcdoc/.test('frame.srcdoc = x'), 'the iframe srcdoc pattern matches a known instance');
+assertEqual(shippedMatching(/srcdoc/),
+  'src/frontend/viewmodel/views/isonim_agent_harbor_results_view.nim',
+  'the only iframe srcdoc is the Agent Harbor results box');
+{
+  const box = shipped.get('src/frontend/viewmodel/views/isonim_agent_harbor_results_view.nim') ?? '';
+  const sandboxAt = box.indexOf("f.setAttribute('sandbox', trusted ? 'allow-scripts' : '');");
+  const srcdocAt = box.indexOf("f.setAttribute('srcdoc',");
+  assert(sandboxAt >= 0 && srcdocAt > sandboxAt,
+    'and its frame is sandboxed (scripts at most) before the srcdoc is set');
+  assert(!/allow-same-origin/.test(box) && /default-src 'none'/.test(box),
+    "and it never grants allow-same-origin, and its document's policy is default-src 'none'");
+}
 
 // The URL-bearing sinks that DO exist, pinned to their exact population.
 assertEqual(shippedMatchesAcross(/setAttribute\((cstring)?"(href|src|srcdoc|action|formaction)"[^)]*\)/g),
@@ -1072,7 +1136,7 @@ assertEqual(shippedMatchesAcross(/"nodeIntegration": true/g),
 // (3) went with it; the scan that its view writes no markup came in (+1).
 // 165 -> 172 on 2026-10-28: three API-scan controls, the icon caller and
 // literal pins, the chevron selection pin, and the Build text-node boundary.
-const EXPECTED_ASSERTIONS = 172;
+const EXPECTED_ASSERTIONS = 180;
 const total = passed + failed;
 console.log(`\n\x1b[1m${total} assertions, ${failed} failed\x1b[0m`);
 // Trap 4b again, at the top level: a silent skip anywhere above moves this.

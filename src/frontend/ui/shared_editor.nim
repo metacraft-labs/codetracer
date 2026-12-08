@@ -81,6 +81,7 @@ proc setAttr(e: JsObject; k, v: cstring) {.importjs: "#.setAttribute(#, #)".}
 proc setStyle(e: JsObject; k, v: cstring) {.importjs: "#.style.setProperty(#, #)".}
 proc setClass(e: JsObject; v: cstring) {.importjs: "(#.className = #)".}
 proc setHtml(e: JsObject; v: cstring) {.importjs: "(#.innerHTML = #)".}
+proc setText(e: JsObject; v: cstring) {.importjs: "(#.textContent = #)".}
 proc addListener(e: JsObject; ev: cstring; f: proc(ev: JsObject);
                  capture = false) {.importjs: "#.addEventListener(#, #, #)".}
 proc removeListener(e: JsObject; ev: cstring; f: proc(ev: JsObject);
@@ -982,7 +983,9 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   num.setStyle("height", cstring($ed.lineHeight & "px"))
   num.setStyle("line-height", cstring($ed.lineHeight & "px"))
   num.setAttr("data-ct-target", "number")
-  num.setHtml(ed.numberLabel(line1))
+  # Text, not markup: a `lineNumbers` function is the host's, and returns any
+  # string (the renderer HTML-sink census, htmlSinks.test.mjs).
+  num.setText(ed.numberLabel(line1))
   row.appendChild(num)
   if foldable and ed.foldPx > 0:
     let fold = createEl("div")
