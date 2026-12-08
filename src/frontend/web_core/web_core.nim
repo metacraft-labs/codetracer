@@ -142,6 +142,20 @@ proc applyEventLogMirror(vm: EventLogVM; m: JsonNode) =
 
 proc applyShellMirror(m: JsonNode) =
   let s = session.session
+  if m{"resetProcess"}.getBool(false):
+    if not s.store.isNil:
+      s.store.locals.locals.val = @[]
+      s.store.locals.watches.val = @[]
+      s.store.locals.loadingState.val = lsLoading
+      s.store.calltrace.lines.val = @[]
+      s.store.calltrace.heldQuery = ""
+      s.store.calltrace.totalCallsCount.val = 0
+      s.store.calltrace.loadingState.val = lsLoading
+      s.store.supersedeCalltraceRequests()
+    if not session.stops.isNil:
+      session.stops.resetForProcessSwitch()
+    if not s.eventLogVM.isNil:
+      s.eventLogVM.resetLog()
   if not s.eventLogVM.isNil:
     applyEventLogMirror(s.eventLogVM, m)
   if m.hasKey("codeStateLine") and not s.store.isNil:
@@ -211,7 +225,7 @@ proc mountPanes() =
     # the page, which rotates the tab's session and its routing at once,
     # before the chip's `ct/goto-ticks` leaves (`ui/panel_host.shellAction`).
     s.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
-      hostActionRaw(cstring($(%*{"switchProcess": recordingId})))
+      hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))
   for m in pendingMirror:
     applyShellMirror(m)
   pendingMirror = @[]

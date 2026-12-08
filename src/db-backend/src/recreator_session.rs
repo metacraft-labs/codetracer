@@ -13,7 +13,7 @@ use std::net::TcpStream;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use codetracer_trace_types::StepId;
+use codetracer_trace_types::{EventLogKind, StepId};
 use log::{debug, error, info, warn};
 use serde::Deserialize;
 
@@ -286,6 +286,18 @@ fn replay_query_timeout() -> Duration {
         .unwrap_or_else(|| Duration::from_secs(10))
 }
 
+/// Initial worker connect handshake (`SupportsMotionInterrupt`) timeout:
+/// `CODETRACER_REPLAY_CONNECT_TIMEOUT_SECS`, 45 s by default (large full-DWARF
+/// binaries such as Rust Ethereum clients can take >10 s to load symbols in LLDB).
+fn replay_connect_timeout() -> Duration {
+    std::env::var("CODETRACER_REPLAY_CONNECT_TIMEOUT_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| replay_query_timeout().max(Duration::from_secs(45)))
+}
+
 /// The longest a query waits for a worker that is still working (see
 /// [`WorkerProgress`]): `CODETRACER_REPLAY_QUERY_MAX_SECS`, 600 s by default.
 fn replay_query_ceiling() -> Duration {
@@ -332,7 +344,9 @@ fn is_read_timeout(e: &std::io::Error) -> bool {
 /// companion rr was still replaying (2026-12-03).
 fn waits_on_a_busy_worker(worker_name: &str, raw_json: &str) -> bool {
     const SIDE_REPLAYS: &[&str] = &["flow", "tracepoint"];
-    (!SIDE_REPLAYS.contains(&worker_name) && is_motion(raw_json)) || replay_query_kind(raw_json) == "SearchCalls"
+    let kind = replay_query_kind(raw_json);
+    (!SIDE_REPLAYS.contains(&worker_name) && (is_motion(raw_json) || kind == "SupportsMotionInterrupt"))
+        || kind == "SearchCalls"
 }
 
 /// Whether a serialized replay query moves the replay (see
@@ -972,7 +986,15 @@ impl ReplayWorker {
         // Whether a `pause` may signal this worker. A worker that predates the
         // query answers it with an error, and one that fails to answer is
         // found dead by the next query: neither is ever signalled.
+        // Give the first handshake a wider timeout (default 45 s) so large
+        // full-DWARF binaries (e.g. Rust clients in LLDB) finish symbol setup.
+        if let Some(stream) = self.stream.as_mut() {
+            let _ = stream.set_read_timeout(Some(replay_connect_timeout()));
+        }
         let supported = self.dispatch_replay_query(ReplayQuery::SupportsMotionInterrupt);
+        if let Some(stream) = self.stream.as_mut() {
+            let _ = stream.set_read_timeout(Some(replay_query_timeout()));
+        }
         if let Err(e) = &supported {
             info!("worker {}[{}] does not interrupt motions: {e}", self.name, self.index);
         }
@@ -1877,6 +1899,97 @@ fn default_materialization_cache_ctfs_path(path: &Path) -> Option<PathBuf> {
     }
 }
 
+fn load_rr_events_from_write_events_file(path: &Path) -> Result<Events, Box<dyn Error>> {
+    let file = std::fs::File::open(path)?;
+    let reader = BufReader::new(file);
+    let mut events = Events {
+        events: Vec::new(),
+        first_events: Vec::new(),
+        contents: String::new(),
+    };
+    let mut max_rr_ticks: i64 = -1;
+
+    for (i, line_result) in reader.lines().enumerate() {
+        let Ok(line) = line_result else { continue };
+        let mut groups = line.splitn(2, ' ');
+        let Some(ct_event_name) = groups.next() else { continue };
+        let data = groups.next().unwrap_or("");
+        if ct_event_name != "write" && ct_event_name != "read" {
+            continue;
+        }
+        let tokens: Vec<&str> = data.splitn(8, ' ').collect();
+        if tokens.len() != 8 {
+            continue;
+        }
+        let Ok(rr_ticks) = tokens[0].parse::<i64>() else { continue };
+        let Ok(rr_event_id) = tokens[1].parse::<usize>() else { continue };
+        let fd = tokens[2];
+        let filename = tokens[3].to_string();
+        let file_target = tokens[4];
+        let Ok(bytes) = tokens[6].parse::<usize>() else { continue };
+        let original_content = tokens[7];
+        let content = if let Some(stripped) = original_content.strip_suffix("\\n") {
+            format!("{stripped}\n")
+        } else {
+            original_content.to_string()
+        };
+        let kind = if ct_event_name == "write" {
+            if file_target == "stdout" && fd == "2" {
+                EventLogKind::WriteStderr
+            } else if file_target == "stdout" {
+                EventLogKind::Write
+            } else if file_target == "stderr" {
+                EventLogKind::WriteStderr
+            } else {
+                EventLogKind::WriteFile
+            }
+        } else if file_target == "stdin" {
+            EventLogKind::Read
+        } else {
+            EventLogKind::ReadFile
+        };
+        if kind == EventLogKind::ReadFile
+            && (filename.contains(".so.")
+                || filename.ends_with(".so")
+                || (filename.starts_with("/proc/") && filename.ends_with("/maps"))
+                || filename.starts_with("/sys/kernel/")
+                || (filename.contains("-tzdata-") && filename.contains("/share/zoneinfo/")))
+        {
+            continue;
+        }
+        max_rr_ticks = rr_ticks;
+        let stdout = kind == EventLogKind::Write;
+        let program_event = ProgramEvent {
+            kind,
+            content: content.clone(),
+            bytes,
+            rr_event_id,
+            direct_location_rr_ticks: rr_ticks,
+            metadata: filename,
+            stdout,
+            event_index: events.events.len(),
+            high_level_line: -1,
+            tracepoint_result_index: -1,
+            max_rr_ticks: -1,
+            ..ProgramEvent::default()
+        };
+        events.events.push(program_event.clone());
+        if i < 20 {
+            events.first_events.push(program_event);
+            events.contents.push_str(&content);
+            events.contents.push('\n');
+        }
+    }
+
+    for ev in &mut events.events {
+        ev.max_rr_ticks = max_rr_ticks;
+    }
+    for ev in &mut events.first_events {
+        ev.max_rr_ticks = max_rr_ticks;
+    }
+    Ok(events)
+}
+
 impl ReplaySession for RecreatorReplaySession {
     fn cpu_watch(&self) -> Option<WorkerCpuWatch> {
         Some(self.stable.cpu_watch())
@@ -1933,14 +2046,24 @@ impl ReplaySession for RecreatorReplaySession {
     }
 
     fn load_events(&mut self) -> Result<Events, Box<dyn Error>> {
+        // Fast path for non-live rr traces: parse `write_events.txt` directly
+        // from disk without spawning an idle LLDB/Delve replay worker. This
+        // makes multi-client `ct/pairIndexLookup` instantaneous across N traces.
+        if self.stable.live_program.is_none() {
+            let write_events_path = self.rr_trace_folder.join("write_events.txt");
+            if write_events_path.is_file() {
+                match load_rr_events_from_write_events_file(&write_events_path) {
+                    Ok(events) => return Ok(events),
+                    Err(e) => warn!(
+                        "direct write_events.txt load failed for {}: {e}; falling back to worker",
+                        write_events_path.display()
+                    ),
+                }
+            }
+        }
         self.ensure_active_stable()?;
         let events = serde_json::from_str::<Events>(&self.stable.dispatch_replay_query(ReplayQuery::LoadAllEvents)?)?;
         Ok(events)
-        // Ok(Events {
-        //     events: vec![],
-        //     first_events: vec![],
-        //     contents: "".to_string(),
-        // })
     }
 
     fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>> {

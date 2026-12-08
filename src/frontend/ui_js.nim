@@ -324,6 +324,7 @@ from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
 from viewmodel/sdk/stop_loader import claimLocalsLoading, paneSettled, spLocals, spFlow
+from viewmodel/viewmodels/event_log_vm import resetLog
 import viewmodel/sync/[mirror_session, socket_transport]
 from viewmodel/platform/deployment_descriptor import SessionPlacement,
   spServer, decodePlacement, DescriptorError
@@ -3045,7 +3046,23 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
         return
       # This session's requests only: each tab routes to its own recording.
       dapRef.setRoutingThreadId(threadId)
-      dapRef.sendCtRequest(CtRunToEntry, JsObject{})
+      # Clear stale per-process locals/calltrace immediately in both the page
+      # store and the WASM pane core, and reload the Event Log for the newly
+      # selected recording.
+      if not sessionVM.store.isNil:
+        sessionVM.store.locals.locals.val = @[]
+        sessionVM.store.locals.watches.val = @[]
+        sessionVM.store.calltrace.lines.val = @[]
+        sessionVM.store.calltrace.heldQuery = ""
+        sessionVM.store.supersedeCalltraceRequests()
+      if not sessionVM.eventLogVM.isNil:
+        sessionVM.eventLogVM.resetLog()
+      panel_host.notifyProcessSwitched(sessionVM)
+      # Process-tree clicks move the newly selected recording to its entry
+      # point; correlation-chip jumps immediately issue `ct/goto-ticks` so
+      # they set `skipRunToEntryOnSwitch` to avoid a redundant `run-to-entry`.
+      if not sessionVM.skipRunToEntryOnSwitch:
+        dapRef.sendCtRequest(CtRunToEntry, JsObject{})
 
   # Spec §14.8 — the State Pane's "Switch process" right-click
   # entry. Offered only while a cross-process correlation is
@@ -3075,7 +3092,7 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
     # that recording in the process tree would.
     if not sessionVM.eventLogVM.isNil:
       sessionVM.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
-        sessionVM.onSwitchProcess(recordingId)
+        sessionVM.onSwitchProcess(recordingId, runToEntry = false)
 
   initPanelVM("installBuildRunner"):
     if not sessionVM.buildVM.isNil:

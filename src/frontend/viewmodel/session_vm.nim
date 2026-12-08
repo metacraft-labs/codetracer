@@ -202,6 +202,10 @@ type
       ## Optional host bridge. The renderer installs this to wire
       ## the `ct/goto-ticks` switch into the existing replay-session
       ## pipeline (mirrors `EventLogVM.jumpToCounterpart`).
+    skipRunToEntryOnSwitch*: bool
+      ## True while `onSwitchProcess(..., runToEntry = false)` is executing
+      ## so a correlation-chip jump can re-route DAP without firing a
+      ## redundant `ct/run-to-entry` ahead of its `ct/goto-ticks`.
 
 proc createProcessTreeVM*(): ProcessTreeVM =
   ## Construct an empty ProcessTreeVM owned by its own reactive root
@@ -502,7 +506,8 @@ proc routingThreadId*(entry: ProcessTreeEntry): int =
     return 0
   entry.threadIds[0]
 
-proc onSwitchProcess*(session: SessionViewModel; recordingId: string) =
+proc onSwitchProcess*(session: SessionViewModel; recordingId: string;
+                      runToEntry: bool = true) =
   ## Switch the active recording to `recordingId`. No-op when the
   ## recording is already active so a redundant click does not fire
   ## the host bridge twice.
@@ -513,8 +518,8 @@ proc onSwitchProcess*(session: SessionViewModel; recordingId: string) =
   ##   2. the `stateVM` alias rotates so legacy call sites that
   ##      read `session.stateVM.*` see the right per-step state,
   ##   3. the optional `onSwitchProcessProc` host bridge fires so
-  ##      the renderer can dispatch `ct/goto-ticks` to actually move
-  ##      the backend cursor into the new recording.
+  ##      the renderer can re-route DAP requests (and optionally
+  ##      dispatch `ct/run-to-entry` when `runToEntry` is true).
   if recordingId.len == 0:
     return
   if session.activeProcessRecordingId.val == recordingId:
@@ -522,8 +527,13 @@ proc onSwitchProcess*(session: SessionViewModel; recordingId: string) =
   let vm = session.ensureStateVM(recordingId)
   session.activeProcessRecordingId.val = recordingId
   session.stateVM = vm
-  if not session.onSwitchProcessProc.isNil:
-    session.onSwitchProcessProc(recordingId)
+  let prevSkip = session.skipRunToEntryOnSwitch
+  session.skipRunToEntryOnSwitch = not runToEntry
+  try:
+    if not session.onSwitchProcessProc.isNil:
+      session.onSwitchProcessProc(recordingId)
+  finally:
+    session.skipRunToEntryOnSwitch = prevSkip
 
 proc activeStateVM*(session: SessionViewModel): StateVM =
   ## Convenience read accessor for the StateVM bound to the

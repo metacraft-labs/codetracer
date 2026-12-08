@@ -562,7 +562,7 @@ when not defined(ctInExtension):
     if dap.pendingResponses.isNil:
       dap.pendingResponses = JsAssoc[cstring, proc(outcome: DapRequestOutcome)]{}
 
-  const DAP_RESPONSE_TIMEOUT_MS* = 30_000
+  const DAP_RESPONSE_TIMEOUT_MS* = 60_000
     ## M49 — how long a request waits for its response before its
     ## continuation is released with an empty body.
     ##

@@ -6779,6 +6779,21 @@ impl Handler {
         sender: Sender<DapMessage>,
     ) -> Result<(), Box<dyn Error>> {
         self.replay.jump_to(StepId(arg.ticks))?;
+        // On multi-threaded rr recordings, a background logger thread's tick
+        // count can be smaller than the main thread's dynamic-linker startup,
+        // landing before user symbols are mapped (empty path / line <= 0).
+        // When that happens, advance to the binary's entry point so the user
+        // always lands on real source with a valid stack frame.
+        if self.trace_kind == TraceKind::Recreator
+            && let Ok(loc) = self.replay.load_location(&mut self.expr_loader)
+            && (loc.path.is_empty() || loc.line <= 0)
+        {
+            info!(
+                "goto_ticks({}) landed at unresolved location ({}:{}); advancing to entry",
+                arg.ticks, loc.path, loc.line
+            );
+            let _ = self.replay.run_to_entry();
+        }
         self.step_id = self.replay.current_step_id();
         self.complete_move(false, sender.clone())?;
         self.respond_dap(req, serde_json::json!({}), sender)?;

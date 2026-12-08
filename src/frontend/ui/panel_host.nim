@@ -194,6 +194,18 @@ when defined(ctWasmPanes):
   proc ctwShellMirror(session: SessionViewModel; json: cstring)
       {.importjs: "globalThis.ctwPanels.shellMirror(#, #)".}
 
+  proc notifyProcessSwitched*(session: SessionViewModel) =
+    ## Tell the WebAssembly pane core that the tab's active process rotated so
+    ## it drops stale Variables / Calltrace rows, resets StopLoader keys, and
+    ## reloads the Event Log for the newly selected process immediately.
+    if not session.isNil:
+      ctwShellMirror(session, cstring($(%*{"resetProcess": true})))
+else:
+  proc notifyProcessSwitched*(session: SessionViewModel) =
+    discard
+
+when defined(ctWasmPanes):
+
   proc mirrorEventLog(session: SessionViewModel) =
     ## The tab's EventLogVM is the one the shell's Event Log integrations act
     ## on (`ui/event_log`: the filter drop-down, the header grips and the
@@ -527,7 +539,8 @@ when defined(ctWasmPanes):
         vm_types.Location(file: o{"file"}.getStr, line: o{"line"}.getInt,
                           column: o{"column"}.getInt))
     if j.hasKey("switchProcess") and not session.isNil:
-      session.onSwitchProcess(j["switchProcess"].getStr)
+      let runToEntry = not j{"skipRunToEntry"}.getBool(false)
+      session.onSwitchProcess(j["switchProcess"].getStr, runToEntry = runToEntry)
     if j.hasKey("scratchpad"):
       let v = j["scratchpad"]
       addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr)
