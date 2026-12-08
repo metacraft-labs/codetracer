@@ -843,6 +843,33 @@ proc beginResize*(layout: Layout; pane: PaneId): Option[Interaction] =
                    divider: none(SplitSide)))
 
 
+proc equalizeContainerCommand*(layout: Layout;
+                               containerPath: string): Option[LayoutCommand] =
+  ## Layout-Gestures §5.5: equalize the row or column at `containerPath`,
+  ## one level — what a double-click on one of its dividers does. The
+  ## container is named to the core as commands name everything, by a pane:
+  ## the first pane under it, and how many rows and columns lie between that
+  ## pane's region and the container (`cmdEqualize`'s level). `none` when the
+  ## path names no row or column, or nothing under it is a pane.
+  let container = nodeAtPath(layout.tree, containerPath)
+  if container.isNil or container.kind notin {lnRow, lnColumn} or
+     container.children.len == 0:
+    return none(LayoutCommand)
+  var node = container.children[0]
+  var level = 0
+  while true:
+    case node.kind
+    of lnRow, lnColumn:
+      if node.children.len == 0: return none(LayoutCommand)
+      inc level
+      node = node.children[0]
+    of lnStack:
+      if node.children.len == 0 or node.children[0].kind != lnPane:
+        return none(LayoutCommand)
+      return some(cmdEqualize(node.children[0].id, level))
+    of lnPane:
+      return some(cmdEqualize(node.id, level))
+
 proc beginResizeDivider*(layout: Layout; containerPath: string;
                          divider: int): Option[Interaction] =
   ## Start dragging ONE DIVIDER: the one between children `divider` and

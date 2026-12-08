@@ -2299,6 +2299,22 @@ func showsDocks*(layout: Layout): bool =
   ## except under `zmWindow`.
   layout.zoom.mode != zmWindow
 
+proc shownLayout*(layout: Layout): Layout =
+  ## The layout a front end DRAWS for `layout`: itself when nothing is
+  ## zoomed; while zoomed, the zoomed region alone as the whole tree (with
+  ## the full share), the docked panes kept except under `zmWindow`, which
+  ## hides them. `layout` is not changed, so leaving the zoom is exact. A
+  ## zoom naming a pane the tree does not hold shows the layout unzoomed.
+  result = layout
+  let region = zoomedRegion(layout)
+  if region.isNil:
+    return
+  result = clone(layout)
+  result.tree = clone(region)
+  result.tree.weight = 1.0
+  if not layout.showsDocks:
+    result.docked = @[]
+
 proc layoutOr*(outcome: LayoutOutcome; fallback: Layout): Layout =
   ## The layout an outcome leaves in effect: the new one for `loApplied`, and
   ## `fallback` for the two outcomes that produced none. A convenience, NOT a
