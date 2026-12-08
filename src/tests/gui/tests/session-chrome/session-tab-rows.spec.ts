@@ -175,7 +175,14 @@ test.describe("CTF-M3 4e: the caption strip's tabs spill onto rows above the bar
     // window is never narrower than 1050px (`MinWindowWidth`); at 1060px a
     // row holds six 10em tabs, so twenty-one tabs overflow three rows.
     await resize(electronApp, ctPage, 1060);
-    await expect.poll(async () => (await stripState(ctPage)).rows.length).toBe(3);
+    // At 1200px the strip already has three rows (of seven), so wait for this
+    // width's own layout: three rows of six, the last ending in the chip.
+    await expect
+      .poll(async () => {
+        const s = await stripState(ctPage);
+        return s.rows.length === 3 && s.rows[2].chip;
+      }, { timeout: 20_000 })
+      .toBe(true);
     const full = await stripState(ctPage);
     checkStrip(full, "1060px");
     expect(full.rows[2].chip, "the last row ends in the chip").toBe(true);
