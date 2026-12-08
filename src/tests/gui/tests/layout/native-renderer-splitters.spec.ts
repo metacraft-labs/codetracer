@@ -19,11 +19,13 @@
  *   4. the last column splitter, to the window's top edge (held at its
  *      limit: a column's minimum height is 0);
  *   5. a press on the first row splitter moved 6 px and let go at once
- *      (under GoldenLayout's 10 px threshold and well inside its 1800 ms
- *      hold: no drag, nothing changes).
+ *      (under GoldenLayout's 10 px threshold and inside its 1800 ms hold:
+ *      no drag, nothing changes). Its pointer events are dispatched in the
+ *      page in one call, so the hold cannot elapse on a loaded host.
  *
  * No mocks: the real `ct`, Electron or `ct host` with Chromium, the real
- * GoldenLayout and a real recording; every step is pointer input.
+ * GoldenLayout and a real recording; every step is pointer input (step 5's
+ * dispatched in the page, the others Playwright's).
  */
 
 import { expect, type Page } from "@playwright/test";
@@ -40,6 +42,12 @@ type Step = {
   to: (from: { x: number; y: number }, win: { w: number; h: number }) => { x: number; y: number };
   /** Pointer steps to the target (12 unless given). */
   moves?: number;
+  /**
+   * Press, move, read and release inside one synchronous page call: for a
+   * step whose outcome depends on GoldenLayout's 1800 ms hold not elapsing,
+   * which a loaded host cannot promise between separate Playwright calls.
+   */
+  synchronous?: boolean;
 };
 
 const steps: Step[] = [
@@ -67,10 +75,11 @@ const steps: Step[] = [
     name: "a 6 px press on the first row splitter",
     splitter: { kind: "horizontal", last: false },
     to: (f) => ({ x: f.x + 6, y: f.y }),
-    // One move and an immediate read: a press held 1800 ms becomes a drag
-    // without moving (GoldenLayout's `DragListener` delay), and twelve moves
-    // on a loaded host can take that long.
-    moves: 1,
+    // A press held 1800 ms becomes a drag without moving (GoldenLayout's
+    // `DragListener` delay), and on a loaded host even one Playwright move and
+    // a read took that long, on GoldenLayout itself: the pointer events are
+    // dispatched in the page, in one call.
+    synchronous: true,
   },
 ];
 
@@ -87,6 +96,29 @@ async function drag(page: Page, step: Step) {
   const from = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   const win = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
   const to = step.to(from, win);
+  if (step.synchronous) {
+    return h.evaluate((el, [fx, fy, tx, ty]) => {
+      const s = el.parentElement as HTMLElement;
+      const ev = (type: string, x: number, y: number) => new PointerEvent(type, {
+        bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, pointerType: "mouse",
+        button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y,
+      });
+      el.dispatchEvent(ev("pointerdown", fx, fy));
+      document.dispatchEvent(ev("pointermove", tx, ty));
+      const at = (v: string) => (v === "" ? null : Math.round(parseFloat(v) * 100) / 100);
+      const held = {
+        left: at(s.style.left), top: at(s.style.top),
+        bodyDragging: document.body.classList.contains("lm_dragging"),
+        splitterDragging: s.classList.contains("lm_dragging"),
+      };
+      document.dispatchEvent(ev("pointerup", tx, ty));
+      const after = {
+        bodyDragging: document.body.classList.contains("lm_dragging"),
+        splitterDragging: s.classList.contains("lm_dragging"),
+      };
+      return { held, after };
+    }, [from.x, from.y, to.x, to.y]);
+  }
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: step.moves ?? 12 });
