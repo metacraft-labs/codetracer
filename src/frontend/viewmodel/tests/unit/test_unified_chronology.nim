@@ -477,3 +477,72 @@ suite "Unified High-Level Chronology & Typed Presets":
     check txCallOf(richRow) == "executeBatch"
     check txGasDisplayOf(richRow) == "148k gas"
     check richRow.customHtml == "<span class=\"ct-bh-mono\">batch</span>"
+
+  test "Event Log live search filters across message, category, process, and structured fields with clear button & live count":
+    let mock = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createChronologyVM(store, preset = cpEventLog, initialImportance = ifAll)
+    vm.eventRows.val = @[
+      EventLogRow(
+        eventId: 1'u64, eventIndex: 0, value: "Published beacon block",
+        rrTicks: 10'u64, importance: eiHighLevel, category: ccP2p,
+        processName: "cl_0_nimbus",
+        fields: @[("p2p.topic", "/eth2/beacon_block"), ("slot", "12")],
+      ),
+      EventLogRow(
+        eventId: 2'u64, eventIndex: 1, value: "POST /engine/newPayloadV3",
+        rrTicks: 20'u64, importance: eiHighLevel, category: ccHttp,
+        processName: "el_0_geth",
+        fields: @[("http.status_code", "200"), ("block_hash", "0xdeadbeef")],
+      ),
+      EventLogRow(
+        eventId: 3'u64, eventIndex: 2, value: "revert insufficient gas",
+        rrTicks: 30'u64, importance: eiHighLevel, category: ccError,
+        processName: "el_1_reth",
+        fields: @[("err.code", "E_OOG")],
+      ),
+    ]
+    vm.totalEventCount.val = 3
+
+    var disposeRoot: proc()
+    var root: MockNode
+    createRoot proc(dispose: proc()) =
+      disposeRoot = dispose
+      root = renderChronologyPanel[MockRenderer, MockNode](MockRenderer(), vm)
+    defer:
+      disposeRoot()
+      vm.dispose()
+      store.dispose()
+
+    let searchInputs = findAllByClass(root, "ct-chronology-search")
+    check searchInputs.len == 1
+    let clearBtns = findAllByClass(root, "ct-chronology-search-clear")
+    check clearBtns.len == 1
+    let countBadges = findAllByClass(root, "ct-chronology-search-count")
+    check countBadges.len == 1
+    check clearBtns[0].styles.getOrDefault("display") == "none"
+
+    # Search by process name (case-insensitive)
+    searchInputs[0].attributes["value"] = "EL_0_GETH"
+    searchInputs[0].fireEvent("input")
+    check vm.searchQuery.val == "EL_0_GETH"
+    check vm.chronologyRows.val.len == 1
+    check vm.chronologyRows.val[0].eventId == 2'u64
+    check clearBtns[0].styles.getOrDefault("display") == "inline-flex"
+    check "1 / 3" in textContent(countBadges[0])
+
+    # Search by structured field key
+    vm.setSearchQuery("p2p.topic")
+    check vm.chronologyRows.val.len == 1
+    check vm.chronologyRows.val[0].eventId == 1'u64
+
+    # Search by category
+    vm.setSearchQuery("error")
+    check vm.chronologyRows.val.len == 1
+    check vm.chronologyRows.val[0].eventId == 3'u64
+
+    # Clicking clear button restores all rows and hides clear button
+    clearBtns[0].fireEvent("click")
+    check vm.searchQuery.val == ""
+    check vm.chronologyRows.val.len == 3
+    check clearBtns[0].styles.getOrDefault("display") == "none"

@@ -39,6 +39,8 @@ when defined(js):
     {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
   proc domScrollTop(el: isonim_dom.Element): int
     {.importjs: "Math.max(0, Math.floor(#.scrollTop || 0))".}
+  proc setDomScrollTop(el: isonim_dom.Element; top: int)
+    {.importjs: "#.scrollTop = #".}
   proc domClientHeight(el: isonim_dom.Element): int
     {.importjs: "Math.max(0, Math.floor(#.clientHeight || 0))".}
   proc seqInputValue(node: isonim_dom.Node): cstring
@@ -130,6 +132,7 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
     of sekMatched: "ct-seq-kind-matched"
     of sekMulticast: "ct-seq-kind-multicast"
     of sekUnmatched: "ct-seq-kind-unmatched"
+    of sekMilestone: "ct-seq-kind-milestone"
 
   if edge.toParticipants.len == 0:
     # Unmatched / Pending / In-flight / External stub arrow
@@ -242,6 +245,9 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
   if isSelected:
     rowClass.add(" is-selected")
 
+  if edge.kind == sekMilestone:
+    rowClass.add(" ct-seq-row-milestone")
+
   let row = r.createElement("div")
   r.setAttribute(row, "class", rowClass)
   r.setAttribute(row, "role", "row")
@@ -250,6 +256,42 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
   r.setAttribute(row, "data-delivery-state", $edge.deliveryState)
   r.setAttribute(row, "style",
     "height:" & $SequenceRowHeightPx & "px;width:" & $width & "px;")
+
+  if edge.kind == sekMilestone:
+    # Project-configured full-width horizontal milestone / divider line spanning all lifelines.
+    let divider = r.createElement("div")
+    r.setAttribute(divider, "class", "ct-seq-milestone-divider")
+    r.setAttribute(divider, "style", "width:" & $width & "px;")
+
+    let leftRule = r.createElement("span")
+    r.setAttribute(leftRule, "class", "ct-seq-milestone-line")
+    r.setAttribute(leftRule, "aria-hidden", "true")
+    r.appendChild(divider, leftRule)
+
+    let pill = r.createElement("button")
+    r.setAttribute(pill, "type", "button")
+    r.setAttribute(pill, "class", "ct-seq-milestone-pill")
+    r.setAttribute(pill, "data-role", "milestone-jump")
+    r.setAttribute(pill, "data-edge-index", $edge.index)
+    r.setAttribute(pill, "title",
+      edge.label &
+      (if edge.detail.len > 0: " — " & edge.detail else: "") &
+      " (@ tick " & $edge.sourceJump.tick & ")")
+    r.addEventListener(pill, "click", makeSenderJumpHandler(vm, edge.index))
+
+    let pillLabel = r.createElement("span")
+    r.setAttribute(pillLabel, "class", "ct-seq-milestone-label")
+    r.appendChild(pillLabel, r.createTextNode(edge.label))
+    r.appendChild(pill, pillLabel)
+    r.appendChild(divider, pill)
+
+    let rightRule = r.createElement("span")
+    r.setAttribute(rightRule, "class", "ct-seq-milestone-line")
+    r.setAttribute(rightRule, "aria-hidden", "true")
+    r.appendChild(divider, rightRule)
+
+    r.appendChild(row, divider)
+    return row
 
   # 1) SVG lifelines + arrow geometry
   r.appendChild(row, buildRowSvg[R, N](r, edge, pCount))
@@ -399,6 +441,22 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
       if on: "Follow Playhead" else: "Follow Playhead"))
   r.appendChild(controls, followBtn)
 
+  let syncScrollBtn = r.createElement("button")
+  r.setAttribute(syncScrollBtn, "type", "button")
+  r.setAttribute(syncScrollBtn, "class", "ct-seq-btn ct-seq-sync-scroll-btn")
+  r.setAttribute(syncScrollBtn, "title",
+    "Synchronize timeline scrolling between Sequence Diagram and Event Log")
+  r.addEventListener(syncScrollBtn, "click", proc() = vm.toggleSyncScroll())
+  createEffect proc() =
+    let avail = vm.syncScrollAvailable.isNil or vm.syncScrollAvailable.val
+    let on = not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val
+    r.setAttribute(syncScrollBtn, "style", if avail: "" else: "display:none;")
+    r.setAttribute(syncScrollBtn, "aria-pressed", if on: "true" else: "false")
+    r.setAttribute(syncScrollBtn, "data-active", if on: "true" else: "false")
+    r.clearChildren(syncScrollBtn)
+    r.appendChild(syncScrollBtn, r.createTextNode("Sync Scroll"))
+  r.appendChild(controls, syncScrollBtn)
+
   let mermaidBtn = r.createElement("button")
   r.setAttribute(mermaidBtn, "type", "button")
   r.setAttribute(mermaidBtn, "class", "ct-seq-btn ct-seq-mermaid-btn")
@@ -477,7 +535,21 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   when defined(js):
     when R is WebRenderer:
       let vpEl = viewport
+      var programmaticScroll = false
+      var lastSyncSerial = 0
+      createEffect proc() =
+        if vm.syncScrollRequest.isNil:
+          return
+        let req = vm.syncScrollRequest.val
+        if req.serial == 0 or req.serial == lastSyncSerial:
+          return
+        lastSyncSerial = req.serial
+        programmaticScroll = true
+        setDomScrollTop(vpEl, req.scrollTopPx)
+        programmaticScroll = false
       attachScrollListener(vpEl, proc() =
+        if programmaticScroll:
+          return
         vm.onViewportScroll(domScrollTop(vpEl), domClientHeight(vpEl)))
 
   # Sticky top header with participant columns
@@ -608,7 +680,7 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
 
     let legend = r.createElement("span")
     r.setAttribute(legend, "class", "ct-seq-footer-legend")
-    r.appendChild(legend, r.createTextNode("● 1:1  ⇢ 1:N  … Pending  ✕ Undelivered"))
+    r.appendChild(legend, r.createTextNode("● 1:1  ⇢ 1:N  ━ Milestone  … Pending  ✕ Undelivered"))
     r.appendChild(footer, legend)
   r.appendChild(root, footer)
 

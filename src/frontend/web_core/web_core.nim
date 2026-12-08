@@ -159,6 +159,27 @@ proc applyShellMirror(m: JsonNode) =
       s.eventLogVM.resetLog()
   if not s.eventLogVM.isNil:
     applyEventLogMirror(s.eventLogVM, m)
+  if m.hasKey("processes") and m["processes"].kind == JArray and not s.calltraceVM.isNil:
+    var entries: seq[CalltraceProcessEntry] = @[]
+    for item in m["processes"]:
+      if item.kind != JObject:
+        continue
+      let recId = item{"recordingId"}.getStr("")
+      if recId.len == 0:
+        continue
+      let role = item{"role"}.getStr("")
+      let disp = item{"displayName"}.getStr("")
+      entries.add(CalltraceProcessEntry(
+        recordingId: recId,
+        role: role,
+        displayName: disp,
+        language: inferProcessLanguage(role, disp),
+        threadCount: item{"threadCount"}.getInt(1),
+      ))
+    let activeId = m{"activeProcessRecordingId"}.getStr("")
+    s.calltraceVM.setProcessList(entries, activeId = activeId)
+  elif m.hasKey("activeProcessRecordingId") and not s.calltraceVM.isNil:
+    s.calltraceVM.setActiveProcess(m["activeProcessRecordingId"].getStr(""))
   if m.hasKey("codeStateLine") and not s.store.isNil:
     let line = m["codeStateLine"].getStr
     if s.store.locals.codeStateLine.val != line:
@@ -227,6 +248,9 @@ proc mountPanes() =
     # before the chip's `ct/goto-ticks` leaves (`ui/panel_host.shellAction`).
     s.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
       hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))
+  if not s.calltraceVM.isNil:
+    s.calltraceVM.onSwitchProcessProc = proc(recordingId: string) =
+      hostActionRaw(cstring($(%*{"switchProcess": recordingId})))
   if not s.sequenceDiagramVM.isNil:
     s.sequenceDiagramVM.onSwitchProcessProc = proc(recordingId: string) =
       hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))

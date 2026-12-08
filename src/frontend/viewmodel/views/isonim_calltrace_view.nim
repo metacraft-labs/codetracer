@@ -924,6 +924,64 @@ proc placeholderTransform(vm: CalltraceVM; span: int): string =
   "translateY(" & $(int(float(vm.loadingRows()[span].first) *
                         vm.rowHeightPx.val)) & "px)"
 
+# ---------------------------------------------------------------------------
+# Call Trace Header Process Picker (multi-process sessions)
+# ---------------------------------------------------------------------------
+
+proc processPickerDisplay(vm: CalltraceVM): string =
+  if not vm.processEntries.isNil and vm.processEntries.val.len > 1: "flex"
+  else: "none"
+
+proc processPickerOpenAttr(vm: CalltraceVM): string =
+  if not vm.processPickerOpen.isNil and vm.processPickerOpen.val and
+     not vm.processEntries.isNil and vm.processEntries.val.len > 1:
+    "true"
+  else:
+    "false"
+
+proc processPickerMenuDisplay(vm: CalltraceVM): string =
+  displayIf(not vm.processEntries.isNil and vm.processEntries.val.len > 1 and
+            not vm.processPickerOpen.isNil and vm.processPickerOpen.val)
+
+proc activeProcessLabel(vm: CalltraceVM): string =
+  let cur = vm.activeProcessEntry()
+  if cur.isSome: processDisplayLabel(cur.get) else: ""
+
+proc activeProcessPill(vm: CalltraceVM): string =
+  let cur = vm.activeProcessEntry()
+  if cur.isSome: processPillLabel(cur.get) else: ""
+
+proc activeProcessPillDisplay(vm: CalltraceVM): string =
+  if activeProcessPill(vm).len > 0: "inline-flex" else: "none"
+
+proc activeProcessPillClass(vm: CalltraceVM): string =
+  let pill = activeProcessPill(vm)
+  "calltrace-process-picker-pill " & processLanguageToneClass(pill)
+
+proc activeProcessCountBadge(vm: CalltraceVM): string =
+  if vm.processEntries.isNil: ""
+  else: "(" & $vm.processEntries.val.len & ")"
+
+proc processOptionIsActive(vm: CalltraceVM; item: proc(): CalltraceProcessEntry): bool =
+  let cur = vm.activeProcessEntry()
+  cur.isSome and cur.get.recordingId == item().recordingId
+
+proc processOptionClass(vm: CalltraceVM; item: proc(): CalltraceProcessEntry): string =
+  if processOptionIsActive(vm, item): "calltrace-process-picker-option active"
+  else: "calltrace-process-picker-option"
+
+proc processOptionPillClass(item: proc(): CalltraceProcessEntry): string =
+  "calltrace-process-picker-pill " & processLanguageToneClass(processPillLabel(item()))
+
+proc processOptionPillDisplay(item: proc(): CalltraceProcessEntry): string =
+  if processPillLabel(item()).len > 0: "inline-flex" else: "none"
+
+proc processOptionSelectHandler(vm: CalltraceVM;
+                                item: proc(): CalltraceProcessEntry): proc() =
+  let capturedItem = item
+  result = proc() =
+    vm.selectProcess(capturedItem().recordingId)
+
 proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
                                  links: RowLinks = nil): N =
   ## The Call Trace panel — the markup of the legacy Karax calltrace, which
@@ -944,7 +1002,7 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
   ## showed an empty pane for as long as the engine took to answer — about
   ## 10 s on a busy single-threaded worker.
   var
-    formEl, inputEl, resultsHost: N
+    formEl, inputEl, resultsHost, processMenuHost: N
     scrollContainer, linesContainer: N
   let panel = ui(r):
     # No id: the host the panel is mounted into carries the pane's id
@@ -952,6 +1010,31 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
     tdiv(class = "calltrace-view isonim-calltrace",
          `data-label` = "calltrace-data-label-0", tabindex = "-1"):
       tdiv:
+        tdiv(class = "calltrace-process-picker",
+             `data-open` = processPickerOpenAttr(vm),
+             display = processPickerDisplay(vm)):
+          button(class = "calltrace-process-picker-trigger",
+                 `type` = "button",
+                 role = "combobox",
+                 `aria-haspopup` = "listbox",
+                 `aria-expanded` = processPickerOpenAttr(vm),
+                 `aria-label` = "Active process",
+                 onclick = proc() = vm.toggleProcessPicker()):
+            span(class = "calltrace-process-picker-name"):
+              text activeProcessLabel(vm)
+            span(class = activeProcessPillClass(vm),
+                 display = activeProcessPillDisplay(vm)):
+              text activeProcessPill(vm)
+            span(class = "calltrace-process-picker-count"):
+              text activeProcessCountBadge(vm)
+            span(class = "calltrace-process-picker-caret", `aria-hidden` = "true"):
+              text "▾"
+          tdiv(ref = processMenuHost,
+               class = "calltrace-process-picker-menu",
+               role = "listbox",
+               `aria-label` = "Session processes",
+               display = processPickerMenuDisplay(vm)):
+            discard
         tdiv(class = "calltrace-search"):
           form(ref = formEl, class = "calltrace-search-form-0"):
             input(ref = inputEl,
@@ -1003,6 +1086,27 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
            id = "calltrace-toggle-loading-0",
            display = displayIf(vm.isLoading.val)):
         discard
+
+  indexEach[CalltraceProcessEntry, R, N](r, processMenuHost,
+    proc(): seq[CalltraceProcessEntry] =
+      if vm.processEntries.isNil: @[] else: vm.processEntries.val,
+    proc(item: proc(): CalltraceProcessEntry; index: int): N =
+      ui(r):
+        button(class = processOptionClass(vm, item),
+               `type` = "button",
+               role = "option",
+               `data-process-role` = item().role,
+               `data-recording-id` = item().recordingId,
+               `aria-selected` = (if processOptionIsActive(vm, item): "true" else: "false"),
+               title = item().displayName & " (" & item().recordingId & ")",
+               onclick = processOptionSelectHandler(vm, item)):
+          span(class = "calltrace-process-picker-option-name"):
+            text processDisplayLabel(item())
+          span(class = processOptionPillClass(item),
+               display = processOptionPillDisplay(item)):
+            text processPillLabel(item())
+          span(class = "calltrace-process-picker-option-meta"):
+            text processThreadCountLabel(item().threadCount))
 
   indexEach[CallLine, R, N](r, linesContainer,
     proc(): seq[CallLine] = vm.store.calltrace.lines.val,

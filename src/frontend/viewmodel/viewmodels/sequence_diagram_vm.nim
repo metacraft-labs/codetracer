@@ -40,6 +40,23 @@ type
     sekMatched = "matched"
     sekMulticast = "multicast"
     sekUnmatched = "unmatched"
+    sekMilestone = "milestone"
+
+  SequenceScrollRequest* = object
+    ## Programmatic scroll command sent to the Sequence Diagram viewport when
+    ## synced scrolling follows another timeline pane (e.g. Event Log).
+    serial*: int
+    targetIndex*: int
+    scrollTopPx*: int
+
+  SequenceVisibleAnchor* = object
+    ## Chronological anchor describing the top/center visible edge in the
+    ## Sequence Diagram, emitted on user scroll for bidirectional sync.
+    edgeIndex*: int
+    timestampNs*: Option[int64]
+    tick*: int64
+    stepId*: int64
+    processId*: string
 
   SequenceDeliveryState* = enum
     sdsPending = "pending"
@@ -125,6 +142,22 @@ type
       ## Optional notification hook invoked when a jump command is dispatched.
     onCopyMermaidProc*: proc(mermaidText: string)
       ## Optional host clipboard callback for "Copy Visible Window as Mermaid".
+
+    # -- Bidirectional Timeline Synced Scrolling (Sequence Diagram <-> Event Log)
+    syncScrollEnabled*: Signal[bool]
+      ## Bound to `SessionViewModel.syncScrollTimeline` when part of a session.
+    syncScrollAvailable*: Signal[bool]
+      ## True when a sibling synced timeline pane (Event Log) is open/available.
+    syncScrollRequest*: Signal[SequenceScrollRequest]
+      ## Programmatic scroll request applied by the view without re-emitting.
+    onToggleSyncScrollProc*: proc()
+      ## Session-level toggle callback for the toolbar "Sync Scroll" button.
+    onVisibleAnchorChangedProc*: proc(anchor: SequenceVisibleAnchor)
+      ## Fired on user scroll so sibling timeline panes follow chronologically.
+    suppressSyncEmit*: bool
+      ## Loop-prevention guard active while applying a programmatic sync scroll.
+    pendingSyncAnchorScroll: bool
+      ## True while awaiting an anchored backend fetch triggered by Event Log scroll.
 
     # -- Internal concurrency / follow-playhead bookkeeping ----------------
     requestGen: int
@@ -243,6 +276,18 @@ func renderVisibleWindowAsMermaid*(participants: openArray[SequenceParticipantIt
   let limit = min(edges.len, max(0, maxEdges))
   for i in 0 ..< limit:
     let e = edges[i]
+    if e.kind == sekMilestone:
+      let text = sanitizeMermaidText(e.label)
+      if participants.len >= 2:
+        let firstAlias = mermaidParticipantAlias(participants[0].index)
+        let lastAlias = mermaidParticipantAlias(participants[^1].index)
+        result.add("    Note over " & firstAlias & "," & lastAlias & ": " & text & "\n")
+      elif participants.len == 1:
+        let onlyAlias = mermaidParticipantAlias(participants[0].index)
+        result.add("    Note over " & onlyAlias & ": " & text & "\n")
+      else:
+        result.add("    Note over P0: " & text & "\n")
+      continue
     let fromId = mermaidParticipantAlias(e.fromParticipant)
     let lat = formatLatencyUs(e.latencyUs)
     let text = sanitizeMermaidText(
@@ -273,6 +318,7 @@ proc parseEdgeKind(raw: string): SequenceEdgeKind =
   case raw.toLowerAscii()
   of "matched": sekMatched
   of "multicast": sekMulticast
+  of "milestone": sekMilestone
   else: sekUnmatched
 
 proc parseDeliveryState(raw: string): SequenceDeliveryState =
@@ -390,6 +436,24 @@ proc applyLoadResponse*(vm: SequenceDiagramVM; body: JsonNode) =
   vm.windowEdges.val = edgeList
   vm.errorMessage.val = ""
 
+  if vm.pendingSyncAnchorScroll:
+    vm.pendingSyncAnchorScroll = false
+    if playheadOpt.isSome:
+      let targetIdx = playheadOpt.get
+      let targetScroll = max(0, targetIdx * SequenceRowHeightPx)
+      let prevSuppress = vm.suppressSyncEmit
+      vm.suppressSyncEmit = true
+      try:
+        vm.scrollTopPx.val = targetScroll
+        let cur = vm.syncScrollRequest.val
+        vm.syncScrollRequest.val = SequenceScrollRequest(
+          serial: cur.serial + 1,
+          targetIndex: targetIdx,
+          scrollTopPx: targetScroll,
+        )
+      finally:
+        vm.suppressSyncEmit = prevSuppress
+
 # ---------------------------------------------------------------------------
 # Backend fetch & viewport scrolling
 # ---------------------------------------------------------------------------
@@ -397,7 +461,10 @@ proc applyLoadResponse*(vm: SequenceDiagramVM; body: JsonNode) =
 proc fetchWindow*(vm: SequenceDiagramVM;
                   startIndex: int = 0;
                   count: int = SequenceDefaultWindowCount;
-                  anchorToCurrentStep: bool = false) =
+                  anchorToCurrentStep: bool = false;
+                  overrideProcessId: string = "";
+                  overrideTick: Option[int64] = none(int64);
+                  overrideTimestampNs: Option[int64] = none(int64)) =
   ## Request one strictly bounded window from `ct/sequence-diagram-load`.
   if vm.isNil or vm.store.isNil or vm.store.directBackend.isNil:
     return
@@ -431,13 +498,21 @@ proc fetchWindow*(vm: SequenceDiagramVM;
   if q.len > 0:
     args["search"] = %q
 
-  let activePid = vm.activeProcessId.val
+  let activePid =
+    if overrideProcessId.len > 0: overrideProcessId
+    else: vm.activeProcessId.val
   if activePid.len > 0:
     args["activeProcessId"] = %activePid
-  let dbg = vm.store.debugger.val
-  if dbg.rrTicks != 0:
-    args["activeTick"] = %dbg.rrTicks
-    args["activeStepId"] = %dbg.rrTicks
+  if overrideTimestampNs.isSome:
+    args["activeTimestampNs"] = %overrideTimestampNs.get
+  if overrideTick.isSome:
+    args["activeTick"] = %overrideTick.get
+    args["activeStepId"] = %overrideTick.get
+  else:
+    let dbg = vm.store.debugger.val
+    if dbg.rrTicks != 0:
+      args["activeTick"] = %dbg.rrTicks
+      args["activeStepId"] = %dbg.rrTicks
 
   inc vm.requestGen
   let gen = vm.requestGen
@@ -460,6 +535,104 @@ proc fetchWindow*(vm: SequenceDiagramVM;
         return
       vmRef.loading.val = false
       vmRef.errorMessage.val = err
+  )
+
+proc visibleEdgeAnchorForScroll*(vm: SequenceDiagramVM;
+                                 scrollTop, viewportHeight: int): Option[SequenceVisibleAnchor] =
+  ## Resolve the loaded edge closest to the center/top of the visible viewport.
+  if vm.isNil:
+    return none(SequenceVisibleAnchor)
+  let edges = vm.windowEdges.val
+  if edges.len == 0:
+    return none(SequenceVisibleAnchor)
+  let firstVis = max(0, scrollTop) div SequenceRowHeightPx
+  let visRows = max(1, (max(SequenceRowHeightPx, viewportHeight) + SequenceRowHeightPx - 1) div SequenceRowHeightPx)
+  let centerIdx = firstVis + (visRows div 2)
+  var best = edges[0]
+  var bestDist = abs(best.index - centerIdx)
+  for e in edges:
+    let d = abs(e.index - centerIdx)
+    if d < bestDist:
+      bestDist = d
+      best = e
+  some(SequenceVisibleAnchor(
+    edgeIndex: best.index,
+    timestampNs: best.sourceJump.timestampNs,
+    tick: if best.sourceJump.tick != 0: best.sourceJump.tick else: best.sourceJump.stepId,
+    stepId: best.sourceJump.stepId,
+    processId: best.sourceJump.processId,
+  ))
+
+proc toggleSyncScroll*(vm: SequenceDiagramVM) =
+  if vm.isNil:
+    return
+  if not vm.onToggleSyncScrollProc.isNil:
+    vm.onToggleSyncScrollProc()
+  elif not vm.syncScrollEnabled.isNil:
+    vm.syncScrollEnabled.val = not vm.syncScrollEnabled.val
+
+proc scrollToChronologicalPoint*(vm: SequenceDiagramVM;
+                                 tick: int64;
+                                 timestampNs: Option[int64] = none(int64);
+                                 processId: string = "") =
+  ## Programmatically align the Sequence Diagram viewport to the chronological
+  ## point `(tick, timestampNs, processId)` without emitting a scroll sync event
+  ## back to the Event Log.
+  if vm.isNil:
+    return
+  let edges = vm.windowEdges.val
+  if edges.len > 0:
+    var bestIdx = -1
+    var bestDiff = high(int64)
+    var exactInWindow = false
+    for e in edges:
+      if timestampNs.isSome and e.sourceJump.timestampNs.isSome:
+        let diff = abs(e.sourceJump.timestampNs.get - timestampNs.get)
+        if diff < bestDiff:
+          bestDiff = diff
+          bestIdx = e.index
+          exactInWindow = true
+      else:
+        let edgeTick = if e.sourceJump.tick != 0: e.sourceJump.tick else: e.sourceJump.stepId
+        let diff = abs(edgeTick - tick)
+        if diff < bestDiff:
+          bestDiff = diff
+          bestIdx = e.index
+          exactInWindow = true
+    # Check whether the requested point falls within the loaded window span.
+    let firstTick =
+      if edges[0].sourceJump.tick != 0: edges[0].sourceJump.tick else: edges[0].sourceJump.stepId
+    let lastTick =
+      if edges[^1].sourceJump.tick != 0: edges[^1].sourceJump.tick else: edges[^1].sourceJump.stepId
+    let insideSpan =
+      (not vm.hasMoreBefore.val and tick <= firstTick) or
+      (not vm.hasMoreAfter.val and tick >= lastTick) or
+      (tick >= min(firstTick, lastTick) and tick <= max(firstTick, lastTick))
+    if exactInWindow and insideSpan and bestIdx >= 0:
+      let targetScroll = max(0, bestIdx * SequenceRowHeightPx)
+      let prevSuppress = vm.suppressSyncEmit
+      vm.suppressSyncEmit = true
+      try:
+        vm.scrollTopPx.val = targetScroll
+        let cur = vm.syncScrollRequest.val
+        vm.syncScrollRequest.val = SequenceScrollRequest(
+          serial: cur.serial + 1,
+          targetIndex: bestIdx,
+          scrollTopPx: targetScroll,
+        )
+      finally:
+        vm.suppressSyncEmit = prevSuppress
+      return
+
+  # Outside the currently loaded slice: request an anchored backend window.
+  vm.pendingSyncAnchorScroll = true
+  vm.fetchWindow(
+    startIndex = 0,
+    count = SequenceDefaultWindowCount,
+    anchorToCurrentStep = true,
+    overrideProcessId = processId,
+    overrideTick = some(tick),
+    overrideTimestampNs = timestampNs,
   )
 
 proc onViewportScroll*(vm: SequenceDiagramVM; scrollTop, viewportHeight: int) =
@@ -489,6 +662,11 @@ proc onViewportScroll*(vm: SequenceDiagramVM; scrollTop, viewportHeight: int) =
     let needed = computeNeededWindow(
       clampedTop, clampedVp, SequenceRowHeightPx, SequenceDefaultOverscan, total)
     vm.fetchWindow(needed.startIdx, needed.count, anchorToCurrentStep = false)
+
+  if not vm.suppressSyncEmit and not vm.onVisibleAnchorChangedProc.isNil:
+    let anchorOpt = vm.visibleEdgeAnchorForScroll(clampedTop, clampedVp)
+    if anchorOpt.isSome:
+      vm.onVisibleAnchorChangedProc(anchorOpt.get)
 
 # ---------------------------------------------------------------------------
 # Filter, search, playhead & streaming delta controls
@@ -736,6 +914,9 @@ proc createSequenceDiagramVM*(store: ReplayDataStore): SequenceDiagramVM =
       loading: createSignal(false),
       errorMessage: createSignal(""),
       fetchCount: createSignal(0),
+      syncScrollEnabled: createSignal(true),
+      syncScrollAvailable: createSignal(true),
+      syncScrollRequest: createSignal(SequenceScrollRequest()),
       requestGen: 0,
       followingDebugger: false,
       hasLoadedOnce: false,

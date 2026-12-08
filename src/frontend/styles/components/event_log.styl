@@ -1031,3 +1031,55 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
+
+// Live search input wrapper, clear button, count badge, and Sync Scroll button
+.event-log-component
+  .ct-chronology-search-wrap
+    display: flex
+    align-items: center
+    flex: 1 1 auto
+    min-width: 0
+    gap: 0.25rem
+
+  .ct-chronology-search-count
+    flex: 0 0 auto
+    align-items: center
+    padding: 0 0.375rem
+    height: 1.25rem
+    border-radius: 999px
+    background: colors-ui-surface-base-card
+    border: 0.0625rem solid colors-ui-border-secondary
+    color: colors-ui-text-primary-label
+    font-family: FONT_CODE
+    font-size: 0.625rem
+    font-variant-numeric: tabular-nums
+    white-space: nowrap
+
+  .ct-chronology-search-clear
+    appearance: none
+    flex: 0 0 auto
+    align-items: center
+    justify-content: center
+    width: 1.25rem
+    height: 1.25rem
+    padding: 0
+    border-radius: 999px
+    border: 0.0625rem solid colors-ui-border-secondary
+    background: colors-ui-surface-base-raised
+    color: colors-ui-text-primary-body-subtle
+    font-size: 0.75rem
+    line-height: 1
+    cursor: pointer
+
+    &:hover
+      background: LIST_HOVER_BG
+      color: colors-ui-text-primary-headings
+
+  .eventLog-sync-scroll-btn
+    white-space: nowrap
+    font-size: 0.6875rem
+
+    &[data-active="true"]
+      background: by-mode(rgba(99, 102, 241, 0.18), rgba(79, 70, 229, 0.12))
+      border-color: by-mode(rgba(129, 140, 248, 0.65), rgba(79, 70, 229, 0.5))
+      color: by-mode(#c7d2fe, #3730a3)

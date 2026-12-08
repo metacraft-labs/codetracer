@@ -494,6 +494,35 @@ proc renderHeaderBar[R, N](r: R; vm: EventLogVM; host: N) =
 
 when defined(js):
   proc chronInputValue(node: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
+  proc chronSetInputValue(node: isonim_dom.Node; v: cstring) {.importjs: "#.value = #".}
+  proc chronSetTimeout(cb: proc(); ms: int): int {.importjs: "setTimeout(#, #)".}
+  proc chronClearTimeout(id: int) {.importjs: "clearTimeout(#)".}
+  proc chronScrollTop(el: isonim_dom.Element): int {.importjs: "Math.max(0, Math.floor(#.scrollTop || 0))".}
+  proc chronSetScrollTop(el: isonim_dom.Element; v: int) {.importjs: "#.scrollTop = #".}
+  proc chronClientHeight(el: isonim_dom.Element): int {.importjs: "Math.max(0, Math.floor(#.clientHeight || 0))".}
+  proc chronAttachScroll(el: isonim_dom.Element; cb: proc()) {.importjs: "#.addEventListener('scroll', #, { passive: true })".}
+
+proc chronSearchClearDisplay(vm: EventLogVM): string =
+  if vm.searchQuery.val.len > 0: "inline-flex" else: "none"
+
+proc chronSearchCountDisplay(vm: EventLogVM): string =
+  if vm.searchQuery.val.len > 0: "inline-flex" else: "none"
+
+proc chronSearchCountText(vm: EventLogVM): string =
+  let shown = vm.chronologyRows.val.len
+  let total = max(vm.eventRows.val.len, vm.totalEventCount.val)
+  if total > 0 and shown != total:
+    $shown & " / " & $total
+  else:
+    $shown & (if shown == 1: " match" else: " matches")
+
+proc chronSyncScrollDisplay(vm: EventLogVM): string =
+  if not vm.syncScrollAvailable.isNil and vm.syncScrollAvailable.val: "inline-flex"
+  else: "none"
+
+proc chronSyncScrollActive(vm: EventLogVM): string =
+  if not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val: "true"
+  else: "false"
 
 proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
   ## Shared Chronology / Event Log / HTTP Requests / Transactions panel view.
@@ -508,13 +537,33 @@ proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
          `data-display-mode` = $vm.chronologyDisplayMode.val,
          tabindex = "-1"):
       tdiv(class = "ct-chron-toolbar"):
-        input(ref = searchInputEl,
-              class = "ct-input-panel ct-input-search-image ct-chron-search",
-              `type` = "text",
-              placeholder = searchPlaceholderFor(vm.presetSignal.val),
-              value = vm.searchQuery.val)
+        tdiv(class = "ct-chronology-search-wrap"):
+          input(ref = searchInputEl,
+                class = "ct-input-panel ct-input-search-image ct-chron-search ct-chronology-search",
+                `type` = "text",
+                placeholder = searchPlaceholderFor(vm.presetSignal.val),
+                `aria-label` = "Search event log",
+                value = vm.searchQuery.val)
+          span(class = "ct-chronology-search-count",
+               display = chronSearchCountDisplay(vm)):
+            text chronSearchCountText(vm)
+          button(class = "ct-chronology-search-clear",
+                 `type` = "button",
+                 title = "Clear search",
+                 `aria-label` = "Clear search",
+                 display = chronSearchClearDisplay(vm),
+                 onclick = proc() = vm.clearSearchQuery()):
+            text "×"
         tdiv(ref = toolbarControlsHost, class = "ct-chron-toolbar-controls"):
           discard
+        button(class = "ct-chron-sync-scroll-btn",
+               `type` = "button",
+               title = "Synchronize timeline scrolling between Event Log and Sequence Diagram",
+               `aria-pressed` = chronSyncScrollActive(vm),
+               `data-active` = chronSyncScrollActive(vm),
+               display = chronSyncScrollDisplay(vm),
+               onclick = proc() = vm.toggleSyncScroll()):
+          text "Sync Scroll"
       tdiv(ref = chipsHost, class = "ct-chron-chips"):
         discard
       tdiv(ref = headerHost, class = "ct-chron-header"):
@@ -532,8 +581,45 @@ proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
   when defined(js):
     when N is isonim_dom.Element:
       let searchNode = isonim_dom.Node(searchInputEl)
+      var debounceTimer = 0
       isonim_dom.addEventListener(searchNode, cstring"input", proc(ev: isonim_dom.Event) =
-        vm.setSearchQuery($searchNode.chronInputValue()))
+        if debounceTimer != 0:
+          chronClearTimeout(debounceTimer)
+          debounceTimer = 0
+        let q = $searchNode.chronInputValue()
+        if q.len == 0:
+          vm.setSearchQuery("")
+        else:
+          debounceTimer = chronSetTimeout(proc() =
+            debounceTimer = 0
+            vm.setSearchQuery(q)
+          , 120))
+      createEffect proc() =
+        let q = vm.searchQuery.val
+        if $searchNode.chronInputValue() != q:
+          chronSetInputValue(searchNode, cstring(q))
+
+      let bodyEl = bodyHost
+      var programmaticScroll = false
+      var lastSyncSerial = 0
+      createEffect proc() =
+        if vm.syncScrollRequest.isNil:
+          return
+        let req = vm.syncScrollRequest.val
+        if req.serial == 0 or req.serial == lastSyncSerial:
+          return
+        lastSyncSerial = req.serial
+        let rowPx = max(1, int(vm.rowHeightPx.val))
+        programmaticScroll = true
+        chronSetScrollTop(bodyEl, max(0, req.targetRow * rowPx))
+        programmaticScroll = false
+      chronAttachScroll(bodyEl, proc() =
+        if programmaticScroll:
+          return
+        let rowPx = max(1, int(vm.rowHeightPx.val))
+        let topRow = chronScrollTop(bodyEl) div rowPx
+        let visRows = max(1, chronClientHeight(bodyEl) div rowPx)
+        vm.emitVisibleAnchorForRow(topRow + (visRows div 2)))
 
   createRenderEffect proc() =
     renderToolbarControls[R, N](r, vm, toolbarControlsHost)

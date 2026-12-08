@@ -532,15 +532,53 @@ pub struct PairIndexCounterpart {
 //   sender.
 
 /// What `ct/event-load`'s `search` matches of a marker row, lower-cased: its
-/// boundary, key and shown value — the fields the Event Log shows for it.
-/// Each is matched on its own, so a query cannot match across two of them.
+/// boundary, correlation key name/value, shown value, and description.
+/// Each is separated by `\n`, so a query cannot accidentally match across fields.
 fn marker_search_text(row: &MarkerEventRow) -> String {
-    let mut text = format!("{}\n{}", row.boundary_id, row.key_value);
+    let mut text = format!("{}\n{}\n{}", row.boundary_id, row.key_text, row.key_value);
+    if let Some(show_text) = &row.show_text {
+        text.push('\n');
+        text.push_str(show_text);
+    }
     if let Some(show) = &row.show_value {
         text.push('\n');
         text.push_str(show);
     }
+    if let Some(desc) = &row.description {
+        text.push('\n');
+        text.push_str(desc);
+    }
     text.to_lowercase()
+}
+
+/// Case-insensitive live-search predicate for `ct/event-load`.
+///
+/// Matches across message (`content`), source path, category, semantic kind,
+/// process name, schema id, status label, correlation marker text (boundary,
+/// key, value, show), structured `fields` (both key and value), and metadata.
+pub(crate) fn event_matches_search(event: &ProgramEvent, marker_text: Option<&str>, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    if event.content.to_lowercase().contains(query_lower)
+        || event.high_level_path.to_lowercase().contains(query_lower)
+        || event.category.as_str().contains(query_lower)
+        || (!event.semantic_kind.is_empty() && event.semantic_kind.to_lowercase().contains(query_lower))
+        || (!event.process_name.is_empty() && event.process_name.to_lowercase().contains(query_lower))
+        || (!event.schema_id.is_empty() && event.schema_id.to_lowercase().contains(query_lower))
+        || (!event.status_label.is_empty() && event.status_label.to_lowercase().contains(query_lower))
+        || (!event.metadata.is_empty() && event.metadata.to_lowercase().contains(query_lower))
+    {
+        return true;
+    }
+    if event
+        .fields
+        .iter()
+        .any(|(k, v)| k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower))
+    {
+        return true;
+    }
+    marker_text.is_some_and(|text| text.contains(query_lower))
 }
 
 fn decode_event_log_marker_payload(
@@ -554,6 +592,7 @@ fn decode_event_log_marker_payload(
     let metadata: serde_json::Value = serde_json::from_str(&event.metadata).ok()?;
     let direction = metadata
         .get("direction")
+        .or_else(|| metadata.get("kind"))
         .and_then(serde_json::Value::as_str)
         .and_then(crate::correlation_markers::MarkerDirection::parse)?;
     let boundary_id = metadata
@@ -563,14 +602,21 @@ fn decode_event_log_marker_payload(
         .to_string();
 
     let content: serde_json::Value = serde_json::from_str(&event.content).ok()?;
-    let key_value = content.get("key").map(|value| match value {
+    let key_value = match content.get("key").map(|value| match value {
         serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
-    })?;
-    let show_value = content.get("payload").map(|value| match value {
-        serde_json::Value::String(text) => text.clone(),
-        other => other.to_string(),
-    });
+    }) {
+        Some(k) => k,
+        None if direction == crate::correlation_markers::MarkerDirection::Milestone => String::new(),
+        None => return None,
+    };
+    let show_value = content
+        .get("payload")
+        .or_else(|| content.get("show"))
+        .map(|value| match value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        });
 
     Some(crate::correlation_markers::MarkerPayload {
         marker_id,
@@ -3497,7 +3543,7 @@ impl Handler {
             .arguments
             .get("search")
             .and_then(serde_json::Value::as_str)
-            .map(str::to_lowercase)
+            .map(|s| s.trim().to_lowercase())
             .filter(|q| !q.is_empty());
         let positions: Vec<usize> = match search {
             Some(query) => {
@@ -3512,11 +3558,11 @@ impl Handler {
                     .into_iter()
                     .filter(|&i| {
                         let event = &all_events[i];
-                        event.content.to_lowercase().contains(&query)
-                            || event.high_level_path.to_lowercase().contains(&query)
-                            || recorded_of(i)
-                                .and_then(|r| marker_text.get(&r))
-                                .is_some_and(|text| text.contains(&query))
+                        let mtext = recorded_of(i)
+                            .and_then(|r| marker_text.get(&r))
+                            .or_else(|| marker_text.get(&event.event_index))
+                            .map(String::as_str);
+                        event_matches_search(event, mtext, &query)
                     })
                     .collect()
             }
@@ -12247,6 +12293,100 @@ mod tests {
             stop_after: 0,
             with_locals: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod event_load_search_tests {
+    use super::*;
+    use crate::chronology::{EventCategory, EventImportance};
+    use crate::correlation_markers::MarkerDirection;
+    use codetracer_trace_types::EventLogKind;
+
+    fn sample_event() -> ProgramEvent {
+        ProgramEvent {
+            kind: EventLogKind::TraceLogEvent,
+            semantic_kind: "gossipsub".to_string(),
+            content: "Published beacon block root 0xdeadbeef".to_string(),
+            rr_event_id: 7,
+            high_level_path: "beacon_chain/gossip.nim".to_string(),
+            high_level_line: 120,
+            metadata: r#"{"direction":"send","boundary":"block-gossip"}"#.to_string(),
+            bytes: 38,
+            stdout: false,
+            direct_location_rr_ticks: 4200,
+            tracepoint_result_index: -1,
+            event_index: 3,
+            base64_encoded: false,
+            max_rr_ticks: 9000,
+            source_generation: 0,
+            source_digest: String::new(),
+            importance: EventImportance::HighLevel,
+            category: EventCategory::P2p,
+            schema_id: "p2p".to_string(),
+            process_name: "cl_0_nimbus".to_string(),
+            span_id: 0,
+            duration_ms: 0,
+            response_size: 0,
+            status_label: "DELIVERED".to_string(),
+            status_tone: "success".to_string(),
+            fields: vec![
+                ("p2p.topic".to_string(), "/eth2/beacon_block".to_string()),
+                ("slot".to_string(), "42".to_string()),
+            ],
+            custom_html: String::new(),
+            start_geid: 0,
+        }
+    }
+
+    #[test]
+    fn event_matches_search_covers_message_category_process_marker_and_fields() {
+        let ev = sample_event();
+        let marker_row = MarkerEventRow {
+            event_index: 3,
+            marker_id: 1,
+            boundary_id: "block-gossip".to_string(),
+            direction: MarkerDirection::Send.as_str().to_string(),
+            key_text: "block_root".to_string(),
+            key_value: "0xCafeBabe".to_string(),
+            show_text: Some("summary".to_string()),
+            show_value: Some("Slot 42 Proposal".to_string()),
+            description: Some("Beacon gossip broadcast".to_string()),
+            format: Some("summary:80".to_string()),
+            source_path: "beacon_chain/gossip.nim".to_string(),
+            source_line: 120,
+            step_id: 4200,
+        };
+        let mtext = marker_search_text(&marker_row);
+
+        // Message (case-insensitive)
+        assert!(event_matches_search(&ev, Some(&mtext), "deadbeef"));
+        // Category
+        assert!(event_matches_search(&ev, Some(&mtext), "p2p"));
+        // Process name
+        assert!(event_matches_search(&ev, Some(&mtext), "cl_0_nimbus"));
+        // Correlation key name & value
+        assert!(event_matches_search(&ev, Some(&mtext), "block_root"));
+        assert!(event_matches_search(&ev, Some(&mtext), "cafebabe"));
+        // Structured field key & value
+        assert!(event_matches_search(&ev, Some(&mtext), "p2p.topic"));
+        assert!(event_matches_search(&ev, Some(&mtext), "beacon_block"));
+        // Status label
+        assert!(event_matches_search(&ev, Some(&mtext), "delivered"));
+        // Non-matching needle
+        assert!(!event_matches_search(&ev, Some(&mtext), "unrelated-token"));
+    }
+
+    #[test]
+    fn decode_event_log_marker_payload_accepts_milestone_kind() {
+        let mut ev = sample_event();
+        ev.metadata = r#"{"kind":"milestone","boundary_id":"eth-slot"}"#.to_string();
+        ev.content = r#"{"key":"12","show":"Slot 12 · Epoch 0"}"#.to_string();
+        let decoded = decode_event_log_marker_payload(&ev, 9).expect("milestone payload decodes");
+        assert_eq!(decoded.direction, MarkerDirection::Milestone);
+        assert_eq!(decoded.boundary_id, "eth-slot");
+        assert_eq!(decoded.key_value, "12");
+        assert_eq!(decoded.show_value.as_deref(), Some("Slot 12 · Epoch 0"));
     }
 }
 

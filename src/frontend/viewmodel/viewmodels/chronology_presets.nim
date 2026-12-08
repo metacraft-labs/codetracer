@@ -484,7 +484,7 @@ proc mergeChronologyRows*(eventRows: seq[EventLogRow];
   for item in tagged:
     result.add(item.row)
 
-proc rowMatchesSearch(row: EventLogRow; queryLower: string): bool =
+proc rowMatchesSearch*(row: EventLogRow; queryLower: string): bool =
   if queryLower.len == 0:
     return true
   if queryLower in row.value.toLowerAscii(): return true
@@ -492,9 +492,12 @@ proc rowMatchesSearch(row: EventLogRow; queryLower: string): bool =
   if queryLower in row.processName.toLowerAscii(): return true
   if queryLower in row.statusLabel.toLowerAscii(): return true
   if queryLower in row.schemaId.toLowerAscii(): return true
+  if queryLower in ($row.category).toLowerAscii(): return true
+  if queryLower in categoryLabel(row.category).toLowerAscii(): return true
   if queryLower in kindBadgeLabel(row).toLowerAscii(): return true
-  for (_, v) in row.fields:
-    if queryLower in v.toLowerAscii():
+  if queryLower in row.kind.toLowerAscii(): return true
+  for (k, v) in row.fields:
+    if queryLower in k.toLowerAscii() or queryLower in v.toLowerAscii():
       return true
   if row.customHtml.len > 0 and queryLower in blessedHtmlToPlainText(row.customHtml).toLowerAscii():
     return true

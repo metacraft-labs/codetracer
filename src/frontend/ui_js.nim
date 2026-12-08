@@ -344,8 +344,7 @@ from viewmodel/viewmodels/product_menu import productMenuTree, MenuItem, mikFold
 from isonim/core/batch as isoBatch import batch
 import hmr_runtime
 from viewmodel/store/types import liveMcr
-from ui/process_tree import
-  consumeListProcessesEvent, mountProcessTree
+from ui/process_tree import consumeListProcessesEvent
 import viewmodel/viewmodels/state_vm
 from viewmodel/viewmodels/low_level_code_vm import instructionStepRequest
 import viewmodel/viewmodels/origin_chain_types
@@ -2934,8 +2933,6 @@ proc bindWindowToSession(session: ReplaySession) =
     return
   initPanelVM("initStateVMFromSession"):
     state.initStateVMFromSession(vm.stateVM, vm.originChainVM)
-  initPanelVM("mountProcessTree"):
-    mountProcessTree(vm)
   # The stepping toolbar only for a session with a replay to step (a dataset
   # review has none until it opens a recording; `configureSessionMiddleware`).
   let vms = viewModelsOf(session)

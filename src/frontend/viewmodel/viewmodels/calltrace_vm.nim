@@ -94,6 +94,15 @@ type
     serial*: int
     firstRow*: int
 
+  CalltraceProcessEntry* = object
+    ## One recorded process shown in the Call Trace panel header's Process Picker
+    ## (replaces the retired standalone `<aside id="ct-process-tree">` sidebar).
+    recordingId*: string
+    role*: string
+    displayName*: string
+    language*: string
+    threadCount*: int
+
   PendingReveal = object
     ## A search result whose row the pane is bringing into view and marking
     ## (`jumpToSearchResult`, Click-Navigation.md §2.1). Kept until the row
@@ -219,6 +228,16 @@ type
       ## has no trace to list shows these instead and says so — the terminal's
       ## and GPUI's calltrace panes; the desktop does not read it. Empty
       ## whenever the recording has a trace.
+
+    # -- Call Trace Header Process Picker (multi-process sessions) --
+    processEntries*: Signal[seq[CalltraceProcessEntry]]
+      ## All recorded processes in the session. Picker renders only when len > 1.
+    activeProcessRecordingId*: Signal[string]
+      ## Recording id of the currently active process.
+    processPickerOpen*: Signal[bool]
+      ## Whether the header process-picker dropdown is currently expanded.
+    onSwitchProcessProc*: proc(recordingId: string)
+      ## Host / SessionViewModel callback invoked when the user selects a process.
 
     # -- Derived state --
     visibleLines*: Memo[seq[CallLine]]
@@ -1159,6 +1178,9 @@ proc createCalltraceVM*(store: ReplayDataStore;
     # em/rem-derived pixel height rather than the compile-time approximation.
     let rowHeightPx = createSignal(24.0)
     let fallbackStack = createSignal(newSeq[string]())
+    let processEntries = createSignal(newSeq[CalltraceProcessEntry]())
+    let activeProcessRecordingId = createSignal("")
+    let processPickerOpen = createSignal(false)
 
     # Derived: the §14 degraded state this pane renders.
     let degradedState = createMemo[PaneDegradation] proc(): PaneDegradation =
@@ -1183,6 +1205,9 @@ proc createCalltraceVM*(store: ReplayDataStore;
       backendSearchTotal: createSignal(0),
       rowHeightPx: rowHeightPx,
       fallbackStack: fallbackStack,
+      processEntries: processEntries,
+      activeProcessRecordingId: activeProcessRecordingId,
+      processPickerOpen: processPickerOpen,
       visibleLines: visibleLines,
       hasMoreAbove: hasMoreAbove,
       hasMoreBelow: hasMoreBelow,
@@ -1298,3 +1323,114 @@ proc createCalltraceVM*(store: ReplayDataStore;
       untrack(proc() = vm.advanceReveal(lines, start, current, ticks))
 
     vm
+
+# ---------------------------------------------------------------------------
+# Call Trace Header Process Picker helpers & actions
+# ---------------------------------------------------------------------------
+
+func inferProcessLanguage*(role, displayName: string): string =
+  ## Best-effort language pill label inferred from process role / trace name.
+  let combined = (role & " " & displayName).toLowerAscii()
+  if "nimbus" in combined or ".nim" in combined: "Nim"
+  elif "prysm" in combined or "geth" in combined or ".go" in combined: "Go"
+  elif "lighthouse" in combined or "reth" in combined or "rust" in combined or ".rs" in combined: "Rust"
+  elif "lodestar" in combined or "typescript" in combined or ".ts" in combined: "TS"
+  elif "frontend-js" in combined or "javascript" in combined or "node" in combined or ".js" in combined: "JS"
+  elif "wasm" in combined: "WASM"
+  elif "evm" in combined or "on-chain" in combined or "solidity" in combined: "EVM"
+  elif "python" in combined or ".py" in combined: "Python"
+  elif "ruby" in combined or ".rb" in combined: "Ruby"
+  elif "noir" in combined: "Noir"
+  else: ""
+
+func processDisplayLabel*(entry: CalltraceProcessEntry): string =
+  ## Primary label for a process in the Call Trace Process Picker.
+  if entry.role.len > 0: entry.role
+  elif entry.displayName.len > 0: entry.displayName
+  else: entry.recordingId
+
+func processPillLabel*(entry: CalltraceProcessEntry): string =
+  ## Secondary role/language pill shown beside the process name.
+  if entry.language.len > 0:
+    return entry.language
+  let inferred = inferProcessLanguage(entry.role, entry.displayName)
+  if inferred.len > 0:
+    return inferred
+  if entry.role.len > 0 and entry.displayName.len > 0 and entry.role != entry.displayName:
+    return entry.displayName
+  ""
+
+func processLanguageToneClass*(pill: string): string =
+  case pill.toLowerAscii()
+  of "nim": "ct-proc-lang-nim"
+  of "go", "golang": "ct-proc-lang-go"
+  of "rust": "ct-proc-lang-rust"
+  of "ts", "typescript", "js", "javascript": "ct-proc-lang-ts"
+  of "python": "ct-proc-lang-py"
+  of "wasm", "evm", "noir": "ct-proc-lang-vm"
+  else: "ct-proc-lang-default"
+
+func processThreadCountLabel*(threadCount: int): string =
+  if threadCount == 1: "1 thread" else: $max(1, threadCount) & " threads"
+
+proc activeProcessEntry*(vm: CalltraceVM): Option[CalltraceProcessEntry] =
+  if vm.isNil or vm.processEntries.isNil:
+    return none(CalltraceProcessEntry)
+  let entries = vm.processEntries.val
+  if entries.len == 0:
+    return none(CalltraceProcessEntry)
+  let activeId =
+    if vm.activeProcessRecordingId.isNil: ""
+    else: vm.activeProcessRecordingId.val
+  for entry in entries:
+    if entry.recordingId == activeId:
+      return some(entry)
+  some(entries[0])
+
+proc setProcessList*(vm: CalltraceVM; entries: openArray[CalltraceProcessEntry];
+                     activeId: string = "") =
+  if vm.isNil or vm.processEntries.isNil:
+    return
+  var normalized = newSeq[CalltraceProcessEntry](entries.len)
+  for i, e in entries:
+    var item = e
+    if item.language.len == 0:
+      item.language = inferProcessLanguage(item.role, item.displayName)
+    normalized[i] = item
+  vm.processEntries.val = normalized
+  if activeId.len > 0:
+    vm.activeProcessRecordingId.val = activeId
+  elif vm.activeProcessRecordingId.val.len == 0 and normalized.len > 0:
+    vm.activeProcessRecordingId.val = normalized[0].recordingId
+  if normalized.len <= 1 and not vm.processPickerOpen.isNil:
+    vm.processPickerOpen.val = false
+
+proc setActiveProcess*(vm: CalltraceVM; recordingId: string) =
+  if vm.isNil or vm.activeProcessRecordingId.isNil or recordingId.len == 0:
+    return
+  vm.activeProcessRecordingId.val = recordingId
+
+proc toggleProcessPicker*(vm: CalltraceVM) =
+  if vm.isNil or vm.processPickerOpen.isNil:
+    return
+  if vm.processEntries.val.len <= 1:
+    vm.processPickerOpen.val = false
+    return
+  vm.processPickerOpen.val = not vm.processPickerOpen.val
+
+proc closeProcessPicker*(vm: CalltraceVM) =
+  if not vm.isNil and not vm.processPickerOpen.isNil and vm.processPickerOpen.val:
+    vm.processPickerOpen.val = false
+
+proc selectProcess*(vm: CalltraceVM; recordingId: string) =
+  ## Select a process from the Call Trace Process Picker dropdown.
+  if vm.isNil or recordingId.len == 0:
+    return
+  vm.closeProcessPicker()
+  if not vm.activeProcessRecordingId.isNil and
+     vm.activeProcessRecordingId.val == recordingId:
+    return
+  if not vm.onSwitchProcessProc.isNil:
+    vm.onSwitchProcessProc(recordingId)
+  elif not vm.activeProcessRecordingId.isNil:
+    vm.activeProcessRecordingId.val = recordingId

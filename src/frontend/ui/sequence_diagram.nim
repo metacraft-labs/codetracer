@@ -16,7 +16,7 @@ import
   ui_imports,
   ../[ types, communication ]
 
-import isonim/core/[signals, computation]
+import isonim/core/[signals, computation, owner]
 
 when defined(js):
   import isonim/web/dom_api as isonim_dom

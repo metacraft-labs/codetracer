@@ -86,12 +86,30 @@ const
 
 type
   MarkerDirection* = enum
-    ## Per spec §2 — only Send and Recv are well-formed.
+    ## Per spec §2 — Send / Recv cross boundaries; Milestone marks a
+    ## project-configured horizontal chronological divider.
     ## `mdUnknown` covers wire-shape regressions (legacy backend, bad
     ## JSON) so the renderer can degrade gracefully without throwing.
     mdSend
     mdRecv
+    mdMilestone
     mdUnknown
+
+  EventLogScrollRequest* = object
+    ## Programmatic scroll command sent to the Event Log view when synced
+    ## scrolling follows another timeline pane (e.g. Sequence Diagram).
+    serial*: int
+    targetRow*: int
+    targetTick*: uint64
+
+  EventLogVisibleAnchor* = object
+    ## Chronological anchor describing the top/center visible Event Log row
+    ## emitted during user scroll so synced timeline panes follow smoothly.
+    rowIndex*: int
+    tick*: uint64
+    eventId*: uint64
+    markerId*: int
+    processName*: string
 
   MarkerEventRow* = object
     ## §5.1 row metadata returned by `ct/event-load`. Mirrors the
@@ -755,6 +773,20 @@ type
     openExternalTrace*: proc(tracePath: string; startGeid: int64)
       ## Optional host hook for opening an external span container.
 
+    # -- Bidirectional Timeline Synced Scrolling (Sequence Diagram <-> Event Log) --
+    syncScrollEnabled*: Signal[bool]
+      ## Bound to `SessionViewModel.syncScrollTimeline` when part of a session.
+    syncScrollAvailable*: Signal[bool]
+      ## True when a sibling synced timeline pane (Sequence Diagram) is available/open.
+    syncScrollRequest*: Signal[EventLogScrollRequest]
+      ## Programmatic scroll request applied by the Event Log view without re-emitting.
+    onToggleSyncScrollProc*: proc()
+      ## Session-level toggle callback for the toolbar "Sync Scroll" button.
+    onVisibleAnchorChangedProc*: proc(anchor: EventLogVisibleAnchor)
+      ## Fired when the user scrolls the Event Log so sibling timeline panes follow.
+    suppressSyncEmit*: bool
+      ## Loop-prevention guard active while applying a programmatic sync scroll.
+
 # ---------------------------------------------------------------------------
 # Row addresses (Shared-DOM-Front-Ends D10)
 # ---------------------------------------------------------------------------
@@ -876,6 +908,8 @@ proc doubleClickRow*(vm: EventLogVM; row: int) =
     }
     vm.store.requestHistoricalNavigation("ct/event-jump", args)
 
+proc emitVisibleAnchorForRow*(vm: EventLogVM; rowIdx: int)
+
 proc setViewport*(vm: EventLogVM; v: Viewport) =
   ## The size and scroll position the view was given — the ONE way a view
   ## tells this ViewModel what it shows (Viewport-Driven-Loading V1). The
@@ -888,6 +922,9 @@ proc setViewport*(vm: EventLogVM; v: Viewport) =
     "firstRow": v.firstRow})
   vm.shownViewport.val = v
   vm.viewportGate.submit(v)
+  if not vm.suppressSyncEmit and not vm.onVisibleAnchorChangedProc.isNil:
+    let centerRow = v.firstRow + max(0, v.rows div 2)
+    vm.emitVisibleAnchorForRow(centerRow)
 
 proc reportMeasure*(vm: EventLogVM; v: Viewport; rowPx: float) =
   ## What the pane's host measured: `v`, at rows `rowPx` apart. Reports at the
@@ -1072,6 +1109,123 @@ proc setSearchQuery*(vm: EventLogVM; query: string) =
     vm.searchQuery.val = query
     vm.setViewport(vm.shownViewport.val.scrolledTo(0)))
 
+proc clearSearchQuery*(vm: EventLogVM) =
+  ## Clear the active live search query.
+  if vm.isNil:
+    return
+  if vm.searchQuery.val.len == 0:
+    return
+  vm.setSearchQuery("")
+
+proc filteredRowCountLabel*(vm: EventLogVM): string =
+  ## Compact live filtered row count label (e.g. `"3 / 42"`) shown while
+  ## searching/filtering the Event Log.
+  if vm.isNil:
+    return ""
+  let shown = vm.listTotal
+  let total = vm.totalEventCount.val
+  if total > 0 and shown != total:
+    $shown & " / " & $total
+  else:
+    $shown & (if shown == 1: " match" else: " matches")
+
+proc toggleSyncScroll*(vm: EventLogVM) =
+  if vm.isNil:
+    return
+  if not vm.onToggleSyncScrollProc.isNil:
+    vm.onToggleSyncScrollProc()
+  elif not vm.syncScrollEnabled.isNil:
+    vm.syncScrollEnabled.val = not vm.syncScrollEnabled.val
+
+proc findNearestRowForTick*(rows: openArray[EventLogRow]; targetTick: uint64;
+                            targetEventId: uint64 = 0'u64): int =
+  ## Return the index in `rows` chronologically closest to `targetTick`
+  ## (breaking exact matches by `targetEventId` when supplied), or -1 if empty.
+  if rows.len == 0:
+    return -1
+  if targetEventId != 0'u64:
+    for i, r in rows:
+      if r.eventId == targetEventId:
+        return i
+  var bestIdx = 0
+  var bestDiff = high(uint64)
+  for i, r in rows:
+    let t = if r.rrTicks != 0'u64: r.rrTicks else: r.eventId
+    let diff = if t >= targetTick: t - targetTick else: targetTick - t
+    if diff < bestDiff:
+      bestDiff = diff
+      bestIdx = i
+      if diff == 0'u64:
+        break
+  bestIdx
+
+proc emitVisibleAnchorForRow*(vm: EventLogVM; rowIdx: int) =
+  ## Notify listeners of the visible Event Log row during user scroll.
+  ## Strictly no-op while `suppressSyncEmit` is active to prevent feedback loops.
+  if vm.isNil or vm.suppressSyncEmit or vm.onVisibleAnchorChangedProc.isNil:
+    return
+  let chronRows = vm.chronologyRows.val
+  let rawRows = vm.eventRows.val
+  var chosen: Option[EventLogRow] = none(EventLogRow)
+  var effectiveIdx = max(0, rowIdx)
+  if chronRows.len > 0:
+    let clamped = clamp(effectiveIdx, 0, chronRows.high)
+    effectiveIdx = clamped
+    chosen = some(chronRows[clamped])
+  elif rawRows.len > 0:
+    let loadedStart = vm.store.eventLog.loadedStart.val
+    let localIdx = clamp(effectiveIdx - loadedStart, 0, rawRows.high)
+    effectiveIdx = loadedStart + localIdx
+    chosen = some(rawRows[localIdx])
+  if chosen.isNone:
+    return
+  let row = chosen.get
+  var markerId = 0
+  for m in vm.markerRows.val:
+    if m.eventIndex == row.eventIndex or (m.stepId > 0 and uint64(m.stepId) == row.rrTicks):
+      markerId = m.markerId
+      break
+  vm.onVisibleAnchorChangedProc(EventLogVisibleAnchor(
+    rowIndex: effectiveIdx,
+    tick: if row.rrTicks != 0'u64: row.rrTicks else: row.eventId,
+    eventId: row.eventId,
+    markerId: markerId,
+    processName: row.processName,
+  ))
+
+proc scrollToChronologicalAnchor*(vm: EventLogVM; targetTick: uint64;
+                                  targetEventId: uint64 = 0'u64): int =
+  ## Programmatically scroll the Event Log to the row nearest `targetTick`
+  ## (or `targetEventId`) without re-emitting a scroll sync event back.
+  if vm.isNil:
+    return -1
+  let chronRows = vm.chronologyRows.val
+  let rawRows = vm.eventRows.val
+  var targetIdx = -1
+  if chronRows.len > 0:
+    targetIdx = findNearestRowForTick(chronRows, targetTick, targetEventId)
+  elif rawRows.len > 0:
+    let local = findNearestRowForTick(rawRows, targetTick, targetEventId)
+    if local >= 0:
+      targetIdx = vm.store.eventLog.loadedStart.val + local
+  if targetIdx < 0:
+    return -1
+  let prevSuppress = vm.suppressSyncEmit
+  vm.suppressSyncEmit = true
+  try:
+    let cur = vm.syncScrollRequest.val
+    vm.syncScrollRequest.val = EventLogScrollRequest(
+      serial: cur.serial + 1,
+      targetRow: targetIdx,
+      targetTick: targetTick,
+    )
+    let vp = vm.shownViewport.val
+    if vp.rows > 0:
+      vm.setViewport(vp.scrolledTo(targetIdx))
+  finally:
+    vm.suppressSyncEmit = prevSuppress
+  targetIdx
+
 proc normalizedKinds(kinds: seq[bool]): seq[bool] =
   ## Every kind selected is no filter at all: kept as the empty selection, so
   ## the unfiltered log has one spelling and asks the engine nothing extra.
@@ -1152,11 +1306,12 @@ func eventLogKindName*(r: EventLogRow): string =
 
 proc parseMarkerDirection*(raw: string): MarkerDirection =
   ## Decode the wire-encoded direction (spec §2 — lowercase `send` /
-  ## `recv`). Returns `mdUnknown` for legacy / malformed values so the
-  ## renderer can degrade gracefully instead of throwing.
+  ## `recv` / `milestone`). Returns `mdUnknown` for legacy / malformed values
+  ## so the renderer can degrade gracefully instead of throwing.
   case raw
   of "send": mdSend
   of "recv": mdRecv
+  of "milestone": mdMilestone
   else: mdUnknown
 
 proc directionWireText*(direction: MarkerDirection): string =
@@ -1167,6 +1322,7 @@ proc directionWireText*(direction: MarkerDirection): string =
   case direction
   of mdSend: "send"
   of mdRecv: "recv"
+  of mdMilestone: "milestone"
   of mdUnknown: ""
 
 proc directionDisplayIcon*(direction: MarkerDirection): string =
@@ -1177,6 +1333,7 @@ proc directionDisplayIcon*(direction: MarkerDirection): string =
   case direction
   of mdSend: "↑"
   of mdRecv: "↓"
+  of mdMilestone: "◆"
   of mdUnknown: "?"
 
 proc rowFromJson*(node: JsonNode): MarkerEventRow =
@@ -1304,6 +1461,7 @@ proc counterpartKey*(row: MarkerEventRow): CounterpartKey =
     case row.direction
     of mdSend: mdRecv
     of mdRecv: mdSend
+    of mdMilestone: mdMilestone
     of mdUnknown: mdUnknown
   (row.boundaryId, opposite, row.keyValue)
 
@@ -1833,6 +1991,10 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     let hasMultipleProcesses = createMemo[bool] proc(): bool =
       hasDistinctProcesses(mergedChronology.val)
 
+    let syncScrollEnabled = createSignal(true)
+    let syncScrollAvailable = createSignal(false)
+    let syncScrollRequest = createSignal(EventLogScrollRequest())
+
     let vm = EventLogVM(
       store: store,
       selectedRow: selectedRow,
@@ -1880,6 +2042,9 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       chronologyDisplayMode: chronologyDisplayMode,
       chronologyCategoryChips: chronologyCategoryChips,
       hasMultipleProcesses: hasMultipleProcesses,
+      syncScrollEnabled: syncScrollEnabled,
+      syncScrollAvailable: syncScrollAvailable,
+      syncScrollRequest: syncScrollRequest,
       disposeProc: dispose,
     )
 

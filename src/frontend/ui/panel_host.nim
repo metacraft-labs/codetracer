@@ -233,6 +233,28 @@ when defined(ctWasmPanes):
         return
       ctwShellMirror(session, cstring($(%*{"reload": true})))
 
+  proc mirrorProcessList(session: SessionViewModel) =
+    ## Mirror `session.processTree.entries` and `session.activeProcessRecordingId`
+    ## into the WebAssembly core so its Call Trace panel header Process Picker
+    ## stays in sync with the page's multi-process session state.
+    if session.isNil or session.processTree.isNil:
+      return
+    createEffect proc() =
+      let entries = session.processTree.entries.val
+      let activeId = session.activeProcessRecordingId.val
+      var arr = newJArray()
+      for e in entries:
+        arr.add(%*{
+          "recordingId": e.recordingId,
+          "role": e.role,
+          "displayName": e.displayName,
+          "threadCount": int(e.threadCount),
+        })
+      ctwShellMirror(session, cstring($(%*{
+        "processes": arr,
+        "activeProcessRecordingId": activeId,
+      })))
+
   proc ctwMount(pane: cstring; host: dom_api.Element; session: SessionViewModel)
       {.importjs: "globalThis.ctwPanels.mount(#, #, #)".}
     ## `-d:ctWasmPanes`: the engine-fed panes this host mounts
@@ -266,6 +288,8 @@ proc render(m: PanelMount; session: SessionViewModel) =
         # the engine; the shell draws the panes it feeds
         # (`ui/wasm_pane_split.nim`).
         ctwMount(cstring(wasmPaneName(mount.kind)), host, session)
+        if mount.kind == Content.Calltrace and not session.isNil:
+          mirrorProcessList(session)
         if mount.kind == Content.EventLog and not session.isNil:
           mirrorEventLog(session)
         if mount.kind == Content.State and not session.isNil and
@@ -390,13 +414,21 @@ proc render(m: PanelMount; session: SessionViewModel) =
 proc reportShown(session: SessionViewModel) =
   ## Tell the session's ViewModels which of the panes that load only while
   ## shown are mounted: the stop loader asks for the low-level code only
-  ## then. Only `session`'s own mounts count — another tab's Low Level Code
-  ## pane does not make this session load its code.
-  if session.isNil or session.lowLevelCodeVM.isNil:
+  ## then, and Sync Scroll enables cleanly when both Event Log and Sequence
+  ## Diagram panes are open. Only `session`'s own mounts count.
+  if session.isNil:
     return
-  session.lowLevelCodeVM.setShown(
-    live.anyIt(it.kind == Content.LowLevelCode and it.session == session and
-               not it.disposeRoot.isNil))
+  if not session.lowLevelCodeVM.isNil:
+    session.lowLevelCodeVM.setShown(
+      live.anyIt(it.kind == Content.LowLevelCode and it.session == session and
+                 not it.disposeRoot.isNil))
+  let bothTimelinePanesOpen =
+    live.anyIt(it.kind == Content.EventLog and it.session == session and not it.disposeRoot.isNil) and
+    live.anyIt(it.kind == Content.SequenceDiagram and it.session == session and not it.disposeRoot.isNil)
+  if not session.eventLogVM.isNil and not session.eventLogVM.syncScrollAvailable.isNil:
+    session.eventLogVM.syncScrollAvailable.val = bothTimelinePanesOpen
+  if not session.sequenceDiagramVM.isNil and not session.sequenceDiagramVM.syncScrollAvailable.isNil:
+    session.sequenceDiagramVM.syncScrollAvailable.val = bothTimelinePanesOpen
 
 proc sessionFor(host: dom_api.Element): SessionViewModel =
   ## The session `host`'s pane shows: the resolver's answer, or the shown

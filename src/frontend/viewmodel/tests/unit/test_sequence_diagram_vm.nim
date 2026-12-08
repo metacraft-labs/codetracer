@@ -23,9 +23,9 @@ import isonim/viewmodel
 import isonim/testing/mock_dom
 
 import ../../backend/mock_backend
-import ../../store/replay_data_store
+import ../../store/[replay_data_store, types]
 import ../../session_vm
-import ../../viewmodels/sequence_diagram_vm
+import ../../viewmodels/[sequence_diagram_vm, event_log_vm]
 import ../../views/isonim_sequence_diagram_view
 
 proc drain() =
@@ -405,3 +405,166 @@ suite "SequenceDiagramVM & Strictly Virtualized View":
     check not session.sequenceDiagramVM.isNil
     check session.sequenceDiagramVM.fetchCount.val == 0
     session.dispose()
+
+  test "Milestone edges render as full-width horizontal dividers, export to Mermaid, and jump on click":
+    let mock = newMockBackendService(autoRespond = true)
+    let resp = %*{
+      "success": true,
+      "body": {
+        "participants": [
+          {"index": 0, "processId": "nimbus-id", "label": "Nimbus", "language": "Nim", "role": "nimbus-cl", "edgeCount": 2},
+          {"index": 1, "processId": "prysm-id", "label": "Prysm", "language": "Go", "role": "prysm-cl", "edgeCount": 1},
+        ],
+        "topics": [
+          {"topic": "eth-slot", "count": 1},
+          {"topic": "block-gossip", "count": 1},
+        ],
+        "totalCount": 2,
+        "startIndex": 0,
+        "hasMoreBefore": false,
+        "hasMoreAfter": false,
+        "currentPlayheadIndex": 0,
+        "isLive": false,
+        "edges": [
+          {
+            "index": 0,
+            "kind": "milestone",
+            "deliveryState": "delivered",
+            "topic": "eth-slot",
+            "label": "Slot 1 · Epoch 0",
+            "key": "1",
+            "detail": "slot=1 · slot_clock.nim:42",
+            "fromParticipant": 0,
+            "toParticipants": [],
+            "sourceJump": {"processId": "nimbus-id", "tick": 100, "stepId": 100, "sourcePath": "slot_clock.nim", "sourceLine": 42},
+            "targetJumps": [],
+            "isFuture": false,
+          },
+          {
+            "index": 1,
+            "kind": "matched",
+            "deliveryState": "delivered",
+            "topic": "block-gossip",
+            "label": "Block #1",
+            "key": "0xblk1",
+            "fromParticipant": 0,
+            "toParticipants": [1],
+            "sourceJump": {"processId": "nimbus-id", "tick": 150, "stepId": 150},
+            "targetJumps": [{"processId": "prysm-id", "tick": 160, "stepId": 160}],
+            "isFuture": true,
+          },
+        ],
+      },
+    }
+    mock.expect("ct/sequence-diagram-load", resp)
+    mock.expect("ct/goto-ticks", %*{"success": true, "body": {}})
+
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createSequenceDiagramVM(store)
+    var jumpedPid = ""
+    var jumpedTick = 0'i64
+    vm.onSwitchProcessProc = proc(pid: string) = jumpedPid = pid
+    vm.onJumpDispatchedProc = proc(t: SequenceJumpTargetItem) = jumpedTick = t.tick
+
+    var disposeRoot: proc()
+    var root: MockNode
+    createRoot proc(dispose: proc()) =
+      disposeRoot = dispose
+      root = renderSequenceDiagramPanel[MockRenderer, MockNode](MockRenderer(), vm)
+    defer:
+      disposeRoot()
+      vm.dispose()
+      store.dispose()
+
+    vm.fetchWindow(0, 20)
+    drain()
+
+    check vm.windowEdges.val.len == 2
+    check vm.windowEdges.val[0].kind == sekMilestone
+
+    let milestoneRows = findAllByClass(root, "ct-seq-row-milestone")
+    check milestoneRows.len == 1
+    let pills = findAllByClass(root, "ct-seq-milestone-pill")
+    check pills.len == 1
+    check "Slot 1 · Epoch 0" in textContent(pills[0])
+    check findAllByClass(root, "ct-seq-milestone-line").len == 2
+
+    # Clicking the milestone divider jumps straight to that tracepoint moment
+    fireEvent(pills[0], "click")
+    check jumpedPid == "nimbus-id"
+    check jumpedTick == 100'i64
+
+    # Mermaid export renders milestone as full-span Note over P0,P1
+    let mmd = vm.copyVisibleWindowAsMermaid()
+    check "Note over P0,P1: Slot 1 · Epoch 0" in mmd
+
+  test "Bidirectional synced scrolling aligns Sequence Diagram <-> Event Log without feedback loops":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = createSessionVM(mock.toBackendService())
+    session.initializePanelViewModels()
+    defer: session.dispose()
+
+    let seqVm = session.sequenceDiagramVM
+    let evVm = session.eventLogVM
+
+    # Seed Event Log rows with ticks 100, 200, 300, 400
+    evVm.eventRows.val = @[
+      EventLogRow(eventId: 1'u64, eventIndex: 0, value: "slot 1", rrTicks: 100'u64, processName: "nimbus-id"),
+      EventLogRow(eventId: 2'u64, eventIndex: 1, value: "gossip send", rrTicks: 200'u64, processName: "nimbus-id"),
+      EventLogRow(eventId: 3'u64, eventIndex: 2, value: "gossip recv", rrTicks: 300'u64, processName: "prysm-id"),
+      EventLogRow(eventId: 4'u64, eventIndex: 3, value: "slot 2", rrTicks: 400'u64, processName: "nimbus-id"),
+    ]
+    evVm.totalEventCount.val = 4
+
+    # Seed Sequence Diagram edges matching those ticks
+    seqVm.applyLoadResponse(%*{
+      "participants": [
+        {"index": 0, "processId": "nimbus-id", "label": "Nimbus", "language": "Nim", "role": "nimbus-cl", "edgeCount": 4},
+      ],
+      "topics": [],
+      "totalCount": 4,
+      "startIndex": 0,
+      "hasMoreBefore": false,
+      "hasMoreAfter": false,
+      "isLive": false,
+      "edges": [
+        {"index": 0, "kind": "milestone", "deliveryState": "delivered", "topic": "slot", "label": "Slot 1", "key": "1",
+         "fromParticipant": 0, "toParticipants": [], "sourceJump": {"processId": "nimbus-id", "tick": 100, "stepId": 100}, "targetJumps": []},
+        {"index": 1, "kind": "matched", "deliveryState": "delivered", "topic": "gossip", "label": "Msg A", "key": "a",
+         "fromParticipant": 0, "toParticipants": [], "sourceJump": {"processId": "nimbus-id", "tick": 200, "stepId": 200}, "targetJumps": []},
+        {"index": 2, "kind": "matched", "deliveryState": "delivered", "topic": "gossip", "label": "Msg B", "key": "b",
+         "fromParticipant": 0, "toParticipants": [], "sourceJump": {"processId": "prysm-id", "tick": 300, "stepId": 300}, "targetJumps": []},
+        {"index": 3, "kind": "milestone", "deliveryState": "delivered", "topic": "slot", "label": "Slot 2", "key": "2",
+         "fromParticipant": 0, "toParticipants": [], "sourceJump": {"processId": "nimbus-id", "tick": 400, "stepId": 400}, "targetJumps": []},
+      ],
+    })
+
+    check session.syncScrollTimeline.val == true
+    let initialSeqSerial = seqVm.syncScrollRequest.val.serial
+    let initialEvSerial = evVm.syncScrollRequest.val.serial
+
+    # Direction A: User scrolls Sequence Diagram around row 2 (tick 300) -> Event Log follows to row 2,
+    # and does NOT bounce back to Sequence Diagram!
+    seqVm.onViewportScroll(2 * SequenceRowHeightPx, SequenceRowHeightPx)
+    check evVm.syncScrollRequest.val.serial == initialEvSerial + 1
+    check evVm.syncScrollRequest.val.targetRow == 2
+    check evVm.syncScrollRequest.val.targetTick == 300'u64
+    check seqVm.syncScrollRequest.val.serial == initialSeqSerial # zero loop feedback!
+
+    # Direction B: User scrolls Event Log to row 3 (tick 400) -> Sequence Diagram aligns to edge 3,
+    # and does NOT bounce back to Event Log!
+    let evSerialBeforeB = evVm.syncScrollRequest.val.serial
+    evVm.emitVisibleAnchorForRow(3)
+    check seqVm.syncScrollRequest.val.serial == initialSeqSerial + 1
+    check seqVm.syncScrollRequest.val.targetIndex == 3
+    check evVm.syncScrollRequest.val.serial == evSerialBeforeB # zero loop feedback!
+
+    # Toggling Sync Scroll off disables cross-pane propagation cleanly
+    seqVm.toggleSyncScroll()
+    check session.syncScrollTimeline.val == false
+    let evSerialOff = evVm.syncScrollRequest.val.serial
+    let seqSerialOff = seqVm.syncScrollRequest.val.serial
+    seqVm.onViewportScroll(0, SequenceRowHeightPx)
+    evVm.emitVisibleAnchorForRow(0)
+    check evVm.syncScrollRequest.val.serial == evSerialOff
+    check seqVm.syncScrollRequest.val.serial == seqSerialOff

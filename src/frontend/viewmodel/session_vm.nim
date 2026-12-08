@@ -210,6 +210,15 @@ type
       ## so a correlation-chip jump can re-route DAP without firing a
       ## redundant `ct/run-to-entry` ahead of its `ct/goto-ticks`.
 
+    # -- Bidirectional timeline synced scrolling (Sequence Diagram <-> Event Log)
+    syncScrollTimeline*: Signal[bool]
+      ## Persisted session toggle for synchronized chronological scrolling
+      ## between Sequence Diagram and Event Log panes.
+    syncScrollGuard: bool
+      ## Re-entrancy guard preventing bidirectional scroll feedback loops.
+    syncScrollWired: bool
+      ## Idempotency latch for `wireTimelineScrollSync`.
+
 proc createProcessTreeVM*(): ProcessTreeVM =
   ## Construct an empty ProcessTreeVM owned by its own reactive root
   ## so the host can dispose it via `vm.dispose()`. Per M29 §5.3 the
@@ -248,6 +257,7 @@ proc createSessionVM*(backend: BackendService;
   # disposal is centralised in `SessionViewModel.dispose`.
   let tree = createProcessTreeVM()
   let activeRecording = createSignal("")
+  let syncScrollTimeline = createSignal(true)
   let session = SessionViewModel(
     store: store,
     backend: backend,
@@ -256,6 +266,7 @@ proc createSessionVM*(backend: BackendService;
     processTree: tree,
     activeProcessRecordingId: activeRecording,
     stateVMs: initTable[string, StateVM](),
+    syncScrollTimeline: syncScrollTimeline,
   )
   # `crossProcessSpans` reads through `session.originChainVM` at
   # compute time. Wiring the OriginChainVM later is a one-line
@@ -269,6 +280,93 @@ proc createSessionVM*(backend: BackendService;
         return newSeq[CrossProcessSpan]()
       chain.get.crossProcessSpans
   session
+
+proc setSyncScrollTimeline*(session: SessionViewModel; enabled: bool) =
+  ## Enable or disable bidirectional chronological scroll synchronization
+  ## between Sequence Diagram and Event Log.
+  if session.isNil or session.syncScrollTimeline.isNil:
+    return
+  session.syncScrollTimeline.val = enabled
+
+proc toggleSyncScrollTimeline*(session: SessionViewModel) =
+  if session.isNil or session.syncScrollTimeline.isNil:
+    return
+  session.syncScrollTimeline.val = not session.syncScrollTimeline.val
+
+proc onSwitchProcess*(session: SessionViewModel; recordingId: string;
+                      runToEntry: bool = true)
+
+proc syncCalltraceProcessPicker*(session: SessionViewModel) =
+  ## Project `session.processTree` and `session.activeProcessRecordingId` into
+  ## `session.calltraceVM` so the Call Trace panel header's Process Picker stays
+  ## in lockstep across all surfaces.
+  if session.isNil or session.calltraceVM.isNil or session.processTree.isNil:
+    return
+  var pickerEntries = newSeq[CalltraceProcessEntry]()
+  for e in session.processTree.entries.val:
+    pickerEntries.add(CalltraceProcessEntry(
+      recordingId: e.recordingId,
+      role: e.role,
+      displayName: e.displayName,
+      language: inferProcessLanguage(e.role, e.displayName),
+      threadCount: int(e.threadCount),
+    ))
+  session.calltraceVM.setProcessList(
+    pickerEntries,
+    activeId = session.activeProcessRecordingId.val,
+  )
+  if session.calltraceVM.onSwitchProcessProc.isNil:
+    let s = session
+    session.calltraceVM.onSwitchProcessProc = proc(recordingId: string) =
+      s.onSwitchProcess(recordingId)
+
+proc wireTimelineScrollSync*(session: SessionViewModel) =
+  ## Connect `session.sequenceDiagramVM` <-> `session.eventLogVM` for
+  ## loop-guarded bidirectional chronological scroll synchronization.
+  if session.isNil or session.syncScrollWired:
+    return
+  if session.sequenceDiagramVM.isNil or session.eventLogVM.isNil:
+    return
+  session.syncScrollWired = true
+  let s = session
+  let seqVm = session.sequenceDiagramVM
+  let evVm = session.eventLogVM
+
+  # Share the session's `syncScrollTimeline` signal across both panes so
+  # toggling in either toolbar updates both immediately.
+  seqVm.syncScrollEnabled = session.syncScrollTimeline
+  evVm.syncScrollEnabled = session.syncScrollTimeline
+  seqVm.syncScrollAvailable.val = true
+  evVm.syncScrollAvailable.val = true
+
+  seqVm.onToggleSyncScrollProc = proc() =
+    s.toggleSyncScrollTimeline()
+  evVm.onToggleSyncScrollProc = proc() =
+    s.toggleSyncScrollTimeline()
+
+  # Sequence Diagram scrolled -> align Event Log without loop feedback.
+  seqVm.onVisibleAnchorChangedProc = proc(anchor: SequenceVisibleAnchor) =
+    if s.syncScrollGuard or not s.syncScrollTimeline.val:
+      return
+    s.syncScrollGuard = true
+    try:
+      if anchor.tick >= 0:
+        discard evVm.scrollToChronologicalAnchor(uint64(anchor.tick))
+    finally:
+      s.syncScrollGuard = false
+
+  # Event Log scrolled -> align Sequence Diagram without loop feedback.
+  evVm.onVisibleAnchorChangedProc = proc(anchor: EventLogVisibleAnchor) =
+    if s.syncScrollGuard or not s.syncScrollTimeline.val:
+      return
+    s.syncScrollGuard = true
+    try:
+      seqVm.scrollToChronologicalPoint(
+        tick = int64(anchor.tick),
+        processId = anchor.processName,
+      )
+    finally:
+      s.syncScrollGuard = false
 
 proc initializePanelViewModels*(session: SessionViewModel) =
   ## Create the standard panel ViewModels for a SessionViewModel.
@@ -345,6 +443,8 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     session.traceLogVM = createTraceLogVM(session.store)
   if session.commandPaletteVM.isNil:
     session.commandPaletteVM = createCommandPaletteVM(session.store)
+  session.syncCalltraceProcessPicker()
+  session.wireTimelineScrollSync()
 
 # ---------------------------------------------------------------------------
 # M29 §5.3 — multi-process session management
@@ -455,6 +555,7 @@ proc setProcessTree*(session: SessionViewModel;
     session.activeProcessRecordingId.val = first
     if session.stateVMs.hasKey(first):
       session.stateVM = session.stateVMs[first]
+  session.syncCalltraceProcessPicker()
 
 proc applyListProcessesResponse*(session: SessionViewModel;
                                  body: JsonNode) =
@@ -532,6 +633,8 @@ proc onSwitchProcess*(session: SessionViewModel; recordingId: string;
   let vm = session.ensureStateVM(recordingId)
   session.activeProcessRecordingId.val = recordingId
   session.stateVM = vm
+  if not session.calltraceVM.isNil:
+    session.calltraceVM.setActiveProcess(recordingId)
   let prevSkip = session.skipRunToEntryOnSwitch
   session.skipRunToEntryOnSwitch = not runToEntry
   try:

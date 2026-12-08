@@ -614,6 +614,10 @@ when defined(js):
     {.importjs: "(#.value || '')".}
   proc setInputValue(el: isonim_dom.Element; v: cstring)
     {.importjs: "#.value = #".}
+  proc eventLogSetTimeout(cb: proc(); ms: int): int
+    {.importjs: "setTimeout(#, #)".}
+  proc eventLogClearTimeout(id: int)
+    {.importjs: "clearTimeout(#)".}
   proc onDomEvent(el: isonim_dom.Element; name: cstring;
                   handler: proc(ev: JsObject); capture: bool)
     {.importjs: "#.addEventListener(#, #, #)".}
@@ -671,8 +675,38 @@ when defined(js):
     attachEventLogFit(cast[JsObject](scrollBody), cast[JsObject](dataTable),
                       proc(cells: int; charPx: float) =
                         vm.setTableMetrics(cells, charPx))
+    var searchDebounceTimer = 0
     onDomEvent(searchInput, cstring"input", proc(ev: JsObject) =
-      vm.setSearchQuery($inputValueOf(searchInput)), false)
+      if searchDebounceTimer != 0:
+        eventLogClearTimeout(searchDebounceTimer)
+        searchDebounceTimer = 0
+      let q = $inputValueOf(searchInput)
+      if q.len == 0:
+        vm.setSearchQuery("")
+      else:
+        searchDebounceTimer = eventLogSetTimeout(proc() =
+          searchDebounceTimer = 0
+          vm.setSearchQuery(q)
+        , 120), false)
+    createEffect proc() =
+      let q = vm.searchQuery.val
+      if not searchInput.isFocused and $inputValueOf(searchInput) != q:
+        searchInput.setInputValue(cstring(q))
+
+    var lastSyncSerial = 0
+    createEffect proc() =
+      if vm.syncScrollRequest.isNil:
+        return
+      let req = vm.syncScrollRequest.val
+      if req.serial == 0 or req.serial == lastSyncSerial:
+        return
+      lastSyncSerial = req.serial
+      let prevSuppress = vm.suppressSyncEmit
+      vm.suppressSyncEmit = true
+      try:
+        scrollBody.setScrollTop(float(max(0, req.targetRow)) * rowPx())
+      finally:
+        vm.suppressSyncEmit = prevSuppress
 
     createEffect proc() =
       let shown = $vm.footerStart
@@ -776,6 +810,27 @@ when defined(js):
         rowEl.clearDropMarks()
         drag.column = none(EventLogColumn))
 
+proc eventLogSearchClearDisplay(vm: EventLogVM): string =
+  if vm.searchQuery.val.len > 0: "inline-flex" else: "none"
+
+proc eventLogSearchCountDisplay(vm: EventLogVM): string =
+  if vm.searchQuery.val.len > 0: "inline-flex" else: "none"
+
+proc eventLogSyncScrollDisplay(vm: EventLogVM): string =
+  if not vm.syncScrollAvailable.isNil and vm.syncScrollAvailable.val: "inline-flex"
+  else: "none"
+
+proc eventLogSyncScrollActive(vm: EventLogVM): string =
+  if not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val: "true"
+  else: "false"
+
+proc eventLogSyncScrollClass(vm: EventLogVM): string =
+  let base = "ct-button-md-secondary eventLog-sync-scroll-btn"
+  if not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val:
+    base & " active"
+  else:
+    base
+
 proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
                                 links: RowLinks = nil;
                                 messagesOpen = true): N =
@@ -820,17 +875,37 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
       # button wherever the toolbar is.
       tdiv(class = "ct-flex " & EventLogToolbarClass):
         renderEventLogMessagesHeader[R, N](r, vm, messagesFold)
-        input(ref = searchInput,
-              class = "ct-input-panel ct-input-search-image eventLog-search-field",
-              `type` = "text",
-              placeholder = "Find event",
-              value = vm.searchQuery.val)
+        tdiv(class = "ct-chronology-search-wrap"):
+          input(ref = searchInput,
+                class = "ct-input-panel ct-input-search-image eventLog-search-field ct-chronology-search",
+                `type` = "text",
+                placeholder = "Find event",
+                `aria-label` = "Search event log",
+                value = vm.searchQuery.val)
+          span(class = "ct-chronology-search-count",
+               display = eventLogSearchCountDisplay(vm)):
+            text vm.filteredRowCountLabel()
+          button(class = "ct-chronology-search-clear",
+                 `type` = "button",
+                 title = "Clear search",
+                 `aria-label` = "Clear search",
+                 display = eventLogSearchClearDisplay(vm),
+                 onclick = proc() = vm.clearSearchQuery()):
+            text "×"
         button(id = "category-image",
                class = "ct-button-md-secondary " & EventLogFilterButtonClass,
                title = "Filter", `aria-label` = "Filter", tabindex = "0"):
           span(class = EventLogToolbarLabelClass):
             text EventLogFilterButtonText
           span(class = EventLogFilterIconClass, `aria-hidden` = "true"): discard
+        button(class = eventLogSyncScrollClass(vm),
+               `type` = "button",
+               title = "Synchronize timeline scrolling between Event Log and Sequence Diagram",
+               `aria-pressed` = eventLogSyncScrollActive(vm),
+               `data-active` = eventLogSyncScrollActive(vm),
+               display = eventLogSyncScrollDisplay(vm),
+               onclick = proc() = vm.toggleSyncScroll()):
+          text "Sync Scroll"
         button(class = columnsButtonClass(vm),
                title = "Show, hide or move the event log's columns",
                `aria-label` = EventLogColumnsButtonText,
@@ -943,6 +1018,11 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
       when defined(js):
         when N is isonim_dom.Element:
           wireColumnDrag(vm, rowEl, item, dragged))
+
+  when N is MockNode:
+    let captureSearch = searchInput
+    r.addEventListener(searchInput, "input", proc() =
+      vm.setSearchQuery(captureSearch.attributes.getOrDefault("value", "")))
 
   when defined(js):
     when N is isonim_dom.Element:

@@ -446,6 +446,51 @@
   background: by-mode(#6366f1, #4f46e5)
   box-shadow: 0 0 6px by-mode(rgba(99, 102, 241, 0.75), rgba(79, 70, 229, 0.45))
 
+// Project-configured full-width horizontal milestone / divider rows
+.ct-seq-row-milestone
+  display: flex
+  align-items: center
+  background: by-mode(rgba(99, 102, 241, 0.04), rgba(79, 70, 229, 0.03))
+  border-bottom-color: transparent
+
+  &:hover
+    background: by-mode(rgba(99, 102, 241, 0.09), rgba(79, 70, 229, 0.07))
+
+.ct-seq-milestone-divider
+  display: flex
+  align-items: center
+  gap: 0.625rem
+  padding: 0 0.75rem
+  box-sizing: border-box
+
+.ct-seq-milestone-line
+  flex: 1 1 auto
+  height: 0.0625rem
+  background: by-mode(rgba(129, 140, 248, 0.45), rgba(79, 70, 229, 0.35))
+
+.ct-seq-milestone-pill
+  appearance: none
+  flex: 0 0 auto
+  display: inline-flex
+  align-items: center
+  gap: 0.3125rem
+  padding: 0.125rem 0.625rem
+  border-radius: 999px
+  border: 0.0625rem solid by-mode(rgba(129, 140, 248, 0.55), rgba(79, 70, 229, 0.45))
+  background: colors-ui-surface-base-card
+  color: by-mode(#c7d2fe, #3730a3)
+  font-family: "SpaceMono", monospace
+  font-size: 0.6875rem
+  font-weight: 600
+  line-height: 1.3
+  white-space: nowrap
+  cursor: pointer
+
+  &:hover
+    border-color: by-mode(#818cf8, #4f46e5)
+    background: by-mode(rgba(99, 102, 241, 0.18), rgba(79, 70, 229, 0.12))
+    color: colors-ui-text-primary-headings
+
 .ct-seq-empty
   padding: 1.5rem PANEL_INSET
   color: colors-ui-text-primary-label

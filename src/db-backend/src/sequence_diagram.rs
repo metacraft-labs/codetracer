@@ -132,6 +132,8 @@ pub enum SequenceEdgeKind {
     Multicast,
     /// Unmatched send (or orphan recv / external / pending).
     Unmatched,
+    /// Project-configured chronological milestone / divider line spanning all lifelines.
+    Milestone,
 }
 
 impl SequenceEdgeKind {
@@ -140,6 +142,7 @@ impl SequenceEdgeKind {
             Self::Matched => "matched",
             Self::Multicast => "multicast",
             Self::Unmatched => "unmatched",
+            Self::Milestone => "milestone",
         }
     }
 }
@@ -814,6 +817,64 @@ impl StreamingSequenceModel {
                     added_participants,
                 }
             }
+            MarkerDirection::Milestone => {
+                // Project-configured horizontal divider line spanning all lifelines.
+                // Never pairs via `by_key`; clicking jumps to `source_jump`.
+                let idx = self.edges.len();
+                let order_seq = self.next_order_seq;
+                self.next_order_seq += 1;
+
+                if let Some(ts) = input.timestamp_ns {
+                    if let Some(prev_ts) = self.last_pushed_ts
+                        && ts < prev_ts
+                    {
+                        self.needs_resort = true;
+                    }
+                    self.last_pushed_ts = Some(self.last_pushed_ts.map_or(ts, |prev| prev.max(ts)));
+                } else {
+                    if input.tick < self.last_pushed_tick {
+                        self.needs_resort = true;
+                    }
+                    if input.tick > self.last_pushed_tick {
+                        self.last_pushed_tick = input.tick;
+                    }
+                }
+
+                let meta = InternalEdgeMeta {
+                    has_send: true,
+                    sort_ts_ns: input.timestamp_ns,
+                    order_seq,
+                    received_roles: Vec::new(),
+                };
+                let edge = SequenceEdge {
+                    index: idx,
+                    kind: SequenceEdgeKind::Milestone,
+                    delivery_state: DeliveryState::Delivered,
+                    topic: topic.clone(),
+                    label,
+                    key: key_value,
+                    detail,
+                    from_participant: p_idx,
+                    to_participants: Vec::new(),
+                    source_jump: jump,
+                    target_jumps: Vec::new(),
+                    latency_us: None,
+                    is_future: false,
+                };
+
+                self.edges.push(edge);
+                self.edge_meta.push(meta);
+                self.participants[p_idx].edge_count += 1;
+                *self.topic_counts.entry(topic.clone()).or_insert(0) += 1;
+                self.edges_by_topic.entry(topic).or_default().push(idx);
+                self.push_participant_edge_index(p_idx, idx, input.tick);
+
+                SequenceDelta {
+                    total_count: self.edges.len(),
+                    mutated_indices: vec![idx],
+                    added_participants,
+                }
+            }
         }
     }
 
@@ -1236,8 +1297,10 @@ impl StreamingSequenceModel {
                 continue;
             };
             edge.index = new_idx;
-            let map_key = (edge.topic.clone(), edge.key.clone());
-            self.by_key.entry(map_key).or_insert(new_idx);
+            if edge.kind != SequenceEdgeKind::Milestone {
+                let map_key = (edge.topic.clone(), edge.key.clone());
+                self.by_key.entry(map_key).or_insert(new_idx);
+            }
             self.edges_by_topic.entry(edge.topic.clone()).or_default().push(new_idx);
 
             let from_p = edge.from_participant;
@@ -2361,5 +2424,87 @@ mod tests {
         assert_eq!(resp.edges[0].label, "POST /api/settle");
         assert_eq!(resp.edges[0].latency_us, Some(3_200));
         assert_eq!(resp.edges[0].delivery_state, DeliveryState::External);
+    }
+
+    #[test]
+    fn milestone_markers_emit_chronological_dividers_with_source_jump() {
+        let mut model = StreamingSequenceModel::new(
+            make_participants(&[
+                ("cl-nimbus", "Nimbus", "Nim", "nimbus-cl"),
+                ("cl-prysm", "Prysm", "Go", "prysm-cl"),
+            ]),
+            HashMap::new(),
+        );
+
+        model.push_marker_event(SequenceMarkerInput::new(
+            "cl-nimbus",
+            10,
+            10,
+            Some(1_000_000),
+            "slot_clock.nim",
+            42,
+            make_payload(
+                100,
+                "eth-slot",
+                MarkerDirection::Milestone,
+                "1",
+                Some("Slot 1 · Epoch 0"),
+            ),
+        ));
+        model.push_marker_event(SequenceMarkerInput::new(
+            "cl-nimbus",
+            20,
+            20,
+            Some(2_000_000),
+            "gossip.nim",
+            88,
+            make_payload(101, "block-gossip", MarkerDirection::Send, "0xblk1", Some("Block #1")),
+        ));
+        model.push_marker_event(SequenceMarkerInput::new(
+            "cl-prysm",
+            25,
+            25,
+            Some(2_100_000),
+            "gossip.go",
+            91,
+            make_payload(102, "block-gossip", MarkerDirection::Recv, "0xblk1", Some("Block #1")),
+        ));
+        // Push an earlier milestone out-of-order to verify finalize_stream resorts cleanly.
+        model.push_marker_event(SequenceMarkerInput::new(
+            "cl-nimbus",
+            5,
+            5,
+            Some(500_000),
+            "slot_clock.nim",
+            42,
+            make_payload(
+                103,
+                "eth-slot",
+                MarkerDirection::Milestone,
+                "0",
+                Some("Slot 0 · Epoch 0"),
+            ),
+        ));
+        model.finalize_stream();
+
+        let resp = model.query(&SequenceDiagramLoadArgs::default(), None);
+        assert_eq!(resp.total_count, 3);
+
+        assert_eq!(resp.edges[0].kind, SequenceEdgeKind::Milestone);
+        assert_eq!(resp.edges[0].label, "Slot 0 · Epoch 0");
+        assert_eq!(resp.edges[0].source_jump.process_id, "cl-nimbus");
+        assert_eq!(resp.edges[0].source_jump.tick, 5);
+        assert!(resp.edges[0].to_participants.is_empty());
+
+        assert_eq!(resp.edges[1].kind, SequenceEdgeKind::Milestone);
+        assert_eq!(resp.edges[1].label, "Slot 1 · Epoch 0");
+        assert_eq!(resp.edges[1].source_jump.tick, 10);
+
+        assert_eq!(resp.edges[2].kind, SequenceEdgeKind::Matched);
+        assert_eq!(resp.edges[2].label, "Block #1");
+        assert_eq!(resp.edges[2].to_participants, vec![1]);
+
+        let json = serde_json::to_value(&resp.edges[0]).expect("serialize milestone edge");
+        assert_eq!(json["kind"], "milestone");
     }
 }

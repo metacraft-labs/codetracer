@@ -51,24 +51,29 @@ use crate::patch_anchor::{AnchorResolution, ContextAnchor, parse_unified_diff, r
 /// Direction of a correlation marker. Spec §2: send-side fires before
 /// a value crosses a boundary; recv-side fires when it lands on the
 /// other side. Two markers pair when they share `(boundary_id, key)`
-/// with opposite directions.
+/// with opposite directions. `Milestone` marks a project-configured
+/// point-in-time divider (e.g. epoch/slot/phase boundary) rendered as a
+/// full-width horizontal divider line across all lifelines in the
+/// Sequence Diagram.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MarkerDirection {
     Send,
     Recv,
+    Milestone,
 }
 
 impl MarkerDirection {
     /// Parse the `<direction>` token from a comment line or TOML
-    /// entry. Spec §2.1 mandates lower-case `send` / `recv`; the
-    /// parser is strict so a misspelled `Send` (capitalised) hits the
+    /// entry. Spec §2.1 mandates lower-case `send` / `recv` / `milestone`;
+    /// the parser is strict so a misspelled `Send` (capitalised) hits the
     /// skip-and-diagnose path rather than silently turning into a
     /// `Send` marker.
     pub fn parse(token: &str) -> Option<Self> {
         match token {
             "send" => Some(Self::Send),
             "recv" => Some(Self::Recv),
+            "milestone" => Some(Self::Milestone),
             _ => None,
         }
     }
@@ -77,15 +82,18 @@ impl MarkerDirection {
         match self {
             Self::Send => "send",
             Self::Recv => "recv",
+            Self::Milestone => "milestone",
         }
     }
 
     /// Opposite-direction counterpart used by the pairing index when
     /// looking up the other side of a (boundary_id, key) match.
+    /// Milestones are unpaired chronological dividers and map to themselves.
     pub fn opposite(self) -> Self {
         match self {
             Self::Send => Self::Recv,
             Self::Recv => Self::Send,
+            Self::Milestone => Self::Milestone,
         }
     }
 }
@@ -476,7 +484,11 @@ pub(crate) fn parse_marker_body(body: &str, location: MarkerLocation) -> Result<
         }
     }
 
-    let key_text = key_text.ok_or(MarkerParseError::MissingKeyField)?;
+    let key_text = match key_text {
+        Some(k) => k,
+        None if direction == MarkerDirection::Milestone => String::new(),
+        None => return Err(MarkerParseError::MissingKeyField),
+    };
 
     Ok(MarkerDecl {
         boundary_id,
@@ -713,9 +725,16 @@ struct TomlMarker {
     /// Optional function-relative placement (`"entry"` | `"return"`).
     #[serde(default)]
     at: Option<String>,
-    direction: String,
+    /// Direction (`"send"` | `"recv"` | `"milestone"`). May be omitted when
+    /// `kind = "milestone"` is specified.
+    #[serde(default)]
+    direction: Option<String>,
+    /// Optional marker kind alias (e.g. `kind = "milestone"`).
+    #[serde(default)]
+    kind: Option<String>,
     boundary_id: String,
-    key: String,
+    #[serde(default)]
+    key: Option<String>,
     #[serde(default)]
     show: Option<String>,
     #[serde(default)]
@@ -869,8 +888,40 @@ where
 }
 
 fn toml_marker_into_decl(m: TomlMarker) -> Result<MarkerDecl, TomlMarkerError> {
+    let raw_direction = match (m.direction.as_deref(), m.kind.as_deref()) {
+        (Some(dir), None) => dir.to_string(),
+        (None, Some(kind)) => kind.to_string(),
+        (Some(dir), Some(kind)) => {
+            if kind == "milestone" && dir != "milestone" {
+                return Err(TomlMarkerError::Parse(format!(
+                    "marker `{}` has conflicting `direction = \"{dir}\"` and `kind = \"{kind}\"`",
+                    m.boundary_id
+                )));
+            }
+            if kind != "milestone" && kind != "correlation" && kind != dir {
+                return Err(TomlMarkerError::UnknownDirection(kind.to_string()));
+            }
+            dir.to_string()
+        }
+        (None, None) => {
+            return Err(TomlMarkerError::Parse(format!(
+                "marker `{}` is missing `direction` (or `kind = \"milestone\"`)",
+                m.boundary_id
+            )));
+        }
+    };
     let direction =
-        MarkerDirection::parse(&m.direction).ok_or(TomlMarkerError::UnknownDirection(m.direction.clone()))?;
+        MarkerDirection::parse(&raw_direction).ok_or(TomlMarkerError::UnknownDirection(raw_direction))?;
+    let key_text = match m.key {
+        Some(k) => k,
+        None if direction == MarkerDirection::Milestone => String::new(),
+        None => {
+            return Err(TomlMarkerError::Parse(format!(
+                "marker `{}` is missing required `key` field",
+                m.boundary_id
+            )));
+        }
+    };
     let path = m
         .path
         .clone()
@@ -922,7 +973,7 @@ fn toml_marker_into_decl(m: TomlMarker) -> Result<MarkerDecl, TomlMarkerError> {
     Ok(MarkerDecl {
         boundary_id: m.boundary_id,
         direction,
-        key_text: m.key,
+        key_text,
         show_text: m.show,
         description: m.desc,
         format: m.format,
@@ -1960,5 +2011,62 @@ fn two(id: u64) {
             diags_amb[0].error,
             MarkerParseError::AnchorAmbiguous { candidates: vec![3, 9] }
         );
+    }
+
+    #[test]
+    fn toml_and_patch_milestone_markers_parse_cleanly() {
+        let toml_text = r#"
+[[marker]]
+boundary_id = "eth-slot"
+direction = "milestone"
+path = "beacon_chain/slot_clock.nim"
+line = 42
+key = "slot"
+show = "Slot {slot} · Epoch {epoch}"
+desc = "New beacon slot boundary"
+
+[[marker]]
+boundary_id = "phase-transition"
+kind = "milestone"
+path = "src/pipeline.rs"
+line = 18
+show = "Phase 2"
+"#;
+        let decls = parse_toml_markers(toml_text).expect("milestone TOML parses");
+        assert_eq!(decls.len(), 2);
+        assert_eq!(decls[0].direction, MarkerDirection::Milestone);
+        assert_eq!(decls[0].boundary_id, "eth-slot");
+        assert_eq!(decls[0].key_text, "slot");
+        assert_eq!(decls[0].show_text.as_deref(), Some("Slot {slot} · Epoch {epoch}"));
+        assert_eq!(decls[1].direction, MarkerDirection::Milestone);
+        assert_eq!(decls[1].boundary_id, "phase-transition");
+        assert_eq!(decls[1].key_text, "");
+        assert_eq!(decls[1].show_text.as_deref(), Some("Phase 2"));
+
+        let src = "\
+proc onSlotStart(slot: uint64, epoch: uint64) =
+  updateHead(slot)
+  broadcastClock(slot)
+";
+        let patch = "\
+--- a/beacon_chain/slot_clock.nim
++++ b/beacon_chain/slot_clock.nim
+@@ -1,3 +1,4 @@ proc onSlotStart(slot: uint64, epoch: uint64) =
+ proc onSlotStart(slot: uint64, epoch: uint64) =
++  # codetracer: milestone \"eth-slot\" key=slot show=\"Slot {slot} · Epoch {epoch}\"
+   updateHead(slot)
+   broadcastClock(slot)
+";
+        let (patch_markers, diags) = load_patch_markers(patch, |_| Some(src.to_string()));
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+        assert_eq!(patch_markers.len(), 1);
+        assert_eq!(patch_markers[0].direction, MarkerDirection::Milestone);
+        assert_eq!(patch_markers[0].boundary_id, "eth-slot");
+        assert_eq!(patch_markers[0].key_text, "slot");
+        assert_eq!(
+            patch_markers[0].show_text.as_deref(),
+            Some("Slot {slot} · Epoch {epoch}")
+        );
+        assert_eq!(patch_markers[0].location.line, 2);
     }
 }
