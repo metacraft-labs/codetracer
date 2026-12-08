@@ -21,6 +21,10 @@ import ../viewmodel/session_vm
 import ../viewmodel/viewmodels/[low_level_code_vm, nim_c_producer]
 import ../viewmodel/views/isonim_low_level_code_view
 import ../ui/low_level_code_host
+import ../viewmodel/input/[dom_pointer, element_press]
+import ../viewmodel/keymap/[context_keys, editing_keymap, keymap_router]
+import ../viewmodel/viewmodels/product_mode
+from ../../common/key_names import kpNative
 
 const Markup = "<img src=x onerror=\"globalThis.ctLowLevelMarkupRan = true\">"
 
@@ -114,10 +118,23 @@ suite "the Low Level Code pane sets source lines as text":
       ck syncBtns.len == 1
       ck $syncBtns[0].textOf == "sync on"
       var btnJs = cast[JsObject](syncBtns[0])
+      # CONTROL: the button holds no click handler of its own. Its press is
+      # the pointer router's (`data-ct-operation`), so before the router's
+      # listener is installed a click toggles nothing.
       {.emit: "`btnJs`.click();".}
+      ck vm.syncSettings.val.enabled
+      ck $syncBtns[0].textOf == "sync on"
+      # The desktop's router (`ui/key_router` installs it), over the shipped
+      # CUA base keymap.
+      installDomPointerRouting(routerResolver(
+        initKeymapRouter(bkCua, KeyDelivery(frontEnd: feDesktop,
+                                            platform: pkLinux,
+                                            keyProtocol: kpNative)),
+        SessionFacts(product: pmDebug, replayLoaded: true)))
+      {.emit: "`btnJs`.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));".}
       ck not vm.syncSettings.val.enabled
       ck $syncBtns[0].textOf == "sync off"
-      {.emit: "`btnJs`.click();".}
+      {.emit: "`btnJs`.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));".}
       ck vm.syncSettings.val.enabled
       ck $syncBtns[0].textOf == "sync on"
 

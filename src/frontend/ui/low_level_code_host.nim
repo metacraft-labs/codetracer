@@ -26,6 +26,18 @@ when defined(js):
   import ../viewmodel/viewmodels/low_level_code_vm
   import ../view_vocabulary/[editor_dom_frame, editor_replay_classes]
   import ./[panel_host, shared_editor, editor_chrome]
+  import ../viewmodel/input/dom_pointer
+
+  const LowLevelSyncOperation* = "low-level-code.toggle-sync"
+    ## The operation the tab's sync toggle carries (`data-ct-operation`).
+
+  proc runTabSyncToggle(press: ElementPress): bool =
+    ## Its procedure: the toggle `ensureTabSyncButton` installed on the button.
+    var ran = false
+    {.emit: [ran, " = (function(b) { if (b && typeof b.__ctToggleSync === 'function') { b.__ctToggleSync(); return true; } return false; })(", press.element, ");"].}
+    ran
+
+  registerElementOperation(LowLevelSyncOperation, runTabSyncToggle)
 
   type
     LowLevelEditorStyle* = object
@@ -155,16 +167,13 @@ when defined(js):
         btn.className = 'low-level-code-sync lm-tab-sync-toggle sync-on';
         btn.setAttribute('data-ct-low-level-sync', 'true');
         btn.setAttribute('title', 'Toggle source synchronization');
-        btn.addEventListener('mousedown', function(e) {
+        btn.addEventListener('mousedown', function(e) {  // ir1-gate: propagation
           e.stopPropagation();
         });
-        btn.addEventListener('click', function(e) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (typeof btn.__ctToggleSync === 'function') {
-            btn.__ctToggleSync();
-          }
-        });
+        // Its press is the pointer router's (`dom_pointer`): the button
+        // carries the operation, and `LowLevelSyncOperation`'s procedure
+        // runs the toggle installed below.
+        btn.setAttribute('data-ct-operation', 'low-level-code.toggle-sync');
         var pin = t.querySelector('.lm_pin_tab');
         var closeBtn = t.querySelector('.lm_close_tab');
         var anchor = pin || closeBtn || null;

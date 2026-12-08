@@ -633,7 +633,7 @@ when defined(js):
     # the Event Log (Chromium otherwise scrolls partially-clipped `tabindex=0`
     # rows on mousedown focus). Prevent default focus-scroll and focus cleanly
     # with `preventScroll: true`.
-    onDomEvent(scrollBody, cstring"mousedown", proc(ev: JsObject) =
+    onDomEvent(scrollBody, cstring"mousedown", proc(ev: JsObject) =  # ir1-gate: focus
       if not isonim_dom.isNodeNil(isonim_dom.Node(closestOf(ev.targetOf, cstring".row-expander"))):
         return
       let row = closestOf(ev.targetOf, cstring"tr.eventLog-row")
