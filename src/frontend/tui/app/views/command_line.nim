@@ -67,6 +67,9 @@ type
     pkCommand = ":"
     pkSearchForward = "/"
     pkSearchBackward = "?"
+    pkReplace = "Replace: "
+      ## The find session's replace field (CUA's `Ctrl+H`): the same line,
+      ## switched between the query and the replacement.
 
   CommandLineAction* = enum
     ## What one token did. Reported rather than inferred from a buffer diff,

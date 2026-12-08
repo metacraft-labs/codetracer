@@ -1356,11 +1356,13 @@ func wrapText*(f: FindVM): string =
 
 func togglesText*(f: FindVM; d: EditingDocument): string =
   ## The OQ-F5 toggles that are on, as VS Code's widget marks them: `.*` for
-  ## a regular expression, `in selection` for Find in Selection — bracketed,
-  ## "" when neither is on.
+  ## a regular expression, `in selection` for Find in Selection, `AB` for
+  ## Preserve Case while the replace field is shown — bracketed, "" when none
+  ## is on.
   var on: seq[string] = @[]
   if d.state.search.options.regex: on.add ".*"
   if f.hasScope: on.add "in selection"
+  if f.replaceShown and f.memory.preserveCase: on.add "AB"
   if on.len == 0: "" else: "[" & on.join(" ") & "]"
 
 func statusText*(f: FindVM; d: EditingDocument): string =

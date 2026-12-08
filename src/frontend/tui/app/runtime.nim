@@ -909,7 +909,7 @@ proc debugBuffer*(rt: TuiRuntime): EditBuffer
 proc editorBuffer(rt: TuiRuntime): EditBuffer
   ## Forward-declared for PLAT-70's horizontal views; defined below.
 proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
-                     outcome: var RuntimeOutcome)
+                     outcome: var RuntimeOutcome; replace = false)
   ## Forward-declared for `applyLocalAction`'s `/` / `?` (PLAT-70 Part C);
   ## defined with the find session's section.
 proc cancelFind(rt: TuiRuntime; outcome: var RuntimeOutcome)
@@ -9222,7 +9222,8 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
   if rt.prompt.open and (owner.len == 0 or owner == "window" or
                          owner == focusOwner):
     inner.add element(ekOverlay, "find")
-    inner.add element(ekInput, "find-query")
+    inner.add element(ekInput, (if rt.app.find.open: rt.app.find.focusedInputId
+                                else: "find-query"))
   rt.focus.scopePathOf(inner)
 
 proc focusOwnerId(rt: TuiRuntime): string =
@@ -9761,17 +9762,54 @@ proc fillFindField(rt: TuiRuntime) =
   ## The prompt's text set to the session's field (a seed, a pulled word).
   rt.fillFieldWith(rt.app.find.field)
 
-proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
+proc showFocusedField(rt: TuiRuntime) =
+  ## The status line's one field shows the session's field that has the
+  ## keyboard: `Replace: ` and the replacement, or the query behind the `/` /
+  ## `?` it was opened with.
+  if rt.app.find.focus == ffReplace:
+    rt.prompt.kind = pkReplace
+    rt.fillFieldWith(rt.app.find.memory.replaceText)
+  else:
+    rt.prompt.kind = (if rt.app.find.direction == sdBackward: pkSearchBackward
+                      else: pkSearchForward)
+    rt.fillFindField()
+
+proc switchFindField(rt: TuiRuntime; field: FindField;
                      outcome: var RuntimeOutcome) =
-  ## `find.open` / `find.open-backward` / `find.open-symbol-at-caret`: the
-  ## field opened in the status line and the session over the editor's
-  ## document (§3.6: Vim's and Kakoune's `/` in a list pane searches the
-  ## editor too). CUA seeds from the selection or the word (§4.1); Vim's,
-  ## Kakoune's and Emacs's prompts open empty.
+  ## `Ctrl+H` / `Ctrl+F` on an open session: the keyboard moved between the
+  ## query and the replacement, as VS Code's widget moves it between its
+  ## two inputs.
+  outcome.repaint = true
+  rt.app.find.focusField(field)
+  rt.showFocusedField()
+  let buf = rt.editorBuffer()
+  if not buf.isNil:
+    rt.showFindStatus(buf)
+
+proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
+                     outcome: var RuntimeOutcome; replace = false) =
+  ## `find.open` / `find.open-backward` / `find.open-symbol-at-caret` /
+  ## `find.open-replace`: the field opened in the status line and the session
+  ## over the editor's document (§3.6: Vim's and Kakoune's `/` in a list pane
+  ## searches the editor too). CUA seeds from the selection or the word
+  ## (§4.1); Vim's, Kakoune's and Emacs's prompts open empty. On an open
+  ## session, `find.open-replace` gives the replacement the keyboard and
+  ## `find.open` gives it back to the query.
+  if rt.app.find.open and rt.findPromptOpen and not symbol:
+    if replace:
+      rt.app.find.replaceShown = true
+      rt.switchFindField(ffReplace, outcome)
+      return
+    if rt.app.find.focus == ffReplace and not backward:
+      rt.switchFindField(ffFind, outcome)
+      return
   outcome.repaint = true
   let buf = rt.editorBuffer()
   if buf.isNil:
     rt.note("find: there is no document in the editor to search")
+    return
+  if replace and buf.doc.isReadOnly:
+    rt.note("find: the editor is read-only; there is nothing to replace")
     return
   discard rt.prompt.open(if backward: pkSearchBackward else: pkSearchForward)
   rt.app.findOwner = rt.focusOwnerId()
@@ -9784,7 +9822,7 @@ proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
     else:
       rt.app.find.openFind(buf.doc, base, rt.app.findOwner, backward,
                            (if base == bkCua: fsSelectionOrWord else: fsNone),
-                           top, leftCol)
+                           top, leftCol, replace = replace)
   rt.fillFindField()
   rt.revealFind(buf, reveal, outcome)
   rt.showFindStatus(buf)
@@ -9861,6 +9899,33 @@ proc findSelectionMatch(rt: TuiRuntime; backward: bool; nowMs: int64;
           else: "find: `" & buf.doc.state.search.pattern & "` at line " &
                 $buf.caretLine)
 
+proc replaceFind(rt: TuiRuntime; op: string; nowMs: int64;
+                 outcome: var RuntimeOutcome) =
+  ## The replace field's operations: `Enter` replaces the current match and
+  ## moves to the next, `Ctrl+Alt+Enter` replaces every match, `Alt+P`
+  ## toggles Preserve Case (`AB` in the status line while it is on).
+  outcome.repaint = true
+  let buf = rt.editorBuffer()
+  if buf.isNil or not rt.app.find.open:
+    rt.note("find: open the replace field first")
+    return
+  case op
+  of "find.replace-one":
+    let reveal = rt.app.find.replaceOne(buf.doc, nowMs)
+    rt.revealFind(buf, reveal, outcome)
+    rt.showFindStatus(buf)
+  of "find.replace-all":
+    let n = rt.app.find.replaceAll(buf.doc, nowMs)
+    rt.syncCaretFrom(buf)
+    rt.showFindStatus(buf)
+    if rt.findPromptOpen:
+      rt.prompt.message = "replaced " & $n &
+                          (if rt.prompt.message.len > 0: "  " & rt.prompt.message
+                           else: "")
+  else:
+    rt.app.find.togglePreserveCase()
+    rt.showFindStatus(buf)
+
 proc changeFind(rt: TuiRuntime; op: string; outcome: var RuntimeOutcome) =
   ## The open session's toggles and Emacs's `C-w`.
   outcome.repaint = true
@@ -9910,6 +9975,10 @@ proc findFieldEdited(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   ## selected and revealed.
   let buf = rt.editorBuffer()
   if buf.isNil or not rt.app.find.open:
+    return
+  if rt.app.find.focus == ffReplace:
+    # The replacement is read when a match is replaced; nothing is searched.
+    rt.app.find.setReplace(rt.prompt.buffer, rt.prompt.cursor)
     return
   let reveal = rt.app.find.setQuery(buf.doc, rt.prompt.buffer,
                                     rt.prompt.cursor)
@@ -10822,6 +10891,12 @@ proc buildOperationTables(rt: TuiRuntime) =
   session.onEach(["find.next-selection-match", "find.previous-selection-match"],
                  act(rt.findSelectionMatch(c.name == "find.previous-selection-match",
                                            c.nowMs, outcome)))
+  session.bindOp("find.open-replace",
+             act(rt.openFindSession(backward = false, symbol = false, outcome,
+                                    replace = true)))
+  session.onEach(["find.replace-one", "find.replace-all",
+                  "find.toggle-preserve-case"],
+                 act(rt.replaceFind(c.name, c.nowMs, outcome)))
   session.onEach(["find.toggle-case", "find.toggle-whole-word",
                   "find.toggle-regex", "find.toggle-in-selection",
                   "find.yank-word"],
