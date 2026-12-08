@@ -7,6 +7,8 @@ when not defined(windows):
   import ./repro_support/shell_tools
 when defined(linux):
   import ./repro_support/linux_shell_tools
+when defined(macosx):
+  import ./repro_support/darwin_shell_tools
 
 when defined(windows):
   import "../reprobuild-packages/packages/contributions/tree-sitter-generation/repro"
@@ -707,6 +709,10 @@ package codeTracer:
       # binaries and `dsymutil` is not among them. It comes from
       # `nixpkgs#llvm` (reprobuild `repro_dsl_stdlib/packages/dsymutil.nim`).
       "dsymutil >=0"
+      # cctools' `lipo`: clang runs it by bare name to merge the arm64 and
+      # arm64e slices of io-mon's shim in `ct-io-mon` (see
+      # repro_support/darwin_shell_tools.nim).
+      "lipo"
 
     # POSIX-only / Nix-only tools — guarded off the Windows branch.
     when not defined(windows):
@@ -1971,6 +1977,10 @@ package codeTracer:
       when defined(linux):
         appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
           ["mv", "rmdir", "sed", "readelf"])
+      when defined(macosx):
+        # The shim is built for arm64 and arm64e; clang merges the two
+        # slices with `lipo` (repro_support/darwin_shell_tools.nim).
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id, ["lipo"])
       target("ct-io-mon", ioMonBuild)
       codetracerActions.add(ioMonBuild)
 
