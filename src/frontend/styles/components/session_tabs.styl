@@ -631,6 +631,10 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
   height 1.75rem
   .session-tab
     flex 0 0 10em
+    // The gap is between tabs: a row's last tab ends at the row's inset, as
+    // the fit places it (GPUI's and the terminal's rows end there too).
+    &:last-child
+      margin-right 0
   // The overflow button ends the last row when the rows are full.
   .session-tab-overflow
     display flex
