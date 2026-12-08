@@ -4,13 +4,14 @@
 ## A strict, zero-JS, bounded Blessed-HTML DOM parser, sanitizer, inline-CSS
 ## filter, serializer, and plain-text extractor.
 ##
-## Serves:
-## - Agent Harbor structured HTML output
-## - CodeTracer custom debug visualizers (tables, metric cards, inline SVG charts)
-## - Rich Event Log / chronology entries (100% compatible with `ct-bh-*` classes
-##   and `data-tone` from `viewmodel/views/blessed_html.nim`)
-## - Future Vivafolio interactive-free view blocks
-## - Graphical Document Preview (Markdown, Org-mode, AsciiDoc, reStructuredText)
+## Spec compliance on the supported subset:
+## - WHATWG HTML5 §13.2.5.73 character reference decoding (exact Unicode UTF-8
+##   named entities + full decimal/hex numeric references with U+FFFD surrogate/
+##   out-of-range mapping and Windows-1252 C1 replacement table).
+## - WHATWG HTML5 §13.2.6 implicit end-tag auto-closing (`<p>`, `<li>`,
+##   `<dt>`/`<dd>`, `<td>`/`<th>`, `<tr>`, `<thead>`/`<tbody>`/`<tfoot>`,
+##   implicit `<tbody>` around bare `<tr>` inside `<table>`).
+## - SVG camelCase attribute preservation (`viewBox`, `preserveAspectRatio`).
 ##
 ## Security invariants (enforced unconditionally):
 ## - Strips `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>`, `<noscript>`,
@@ -22,6 +23,7 @@
 ## - Enforces hard bounds on input size, node count, and tree depth.
 
 import std/[strutils, tables]
+from std/unicode import Rune, toUTF8
 
 const
   MaxRichInputBytes* = 512_000
@@ -46,6 +48,11 @@ const
     "path", "text",
   ]
 
+  RichSvgTags* = [
+    "svg", "g", "rect", "line", "polyline", "polygon", "circle", "ellipse",
+    "path", "text",
+  ]
+
   RichVoidTags* = ["br", "hr", "img"]
 
   RichDropContentTags* = [
@@ -63,7 +70,7 @@ const
     "href", "src", "alt", "title", "open",
     "colspan", "rowspan", "align",
     # SVG geometry & paint attributes
-    "width", "height", "viewbox",
+    "width", "height", "viewbox", "preserveaspectratio",
     "x", "y", "x1", "y1", "x2", "y2",
     "cx", "cy", "r", "rx", "ry",
     "points", "d", "fill", "fill-opacity", "stroke", "stroke-width",
@@ -73,14 +80,34 @@ const
 
   RichAllowedCssProps* = [
     "color", "background", "background-color",
-    "border", "border-color", "border-left", "border-top", "border-bottom",
-    "border-right", "border-radius",
+    "border", "border-width", "border-style", "border-color",
+    "border-left", "border-top", "border-bottom", "border-right",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+    "border-radius",
     "padding", "padding-left", "padding-right", "padding-top", "padding-bottom",
     "margin", "margin-left", "margin-right", "margin-top", "margin-bottom",
     "font-size", "font-weight", "font-style", "font-family",
     "text-align", "text-decoration", "line-height",
     "width", "height", "min-width", "max-width",
-    "display", "gap", "opacity",
+    "box-sizing", "display", "gap", "opacity",
+    "flex", "flex-direction", "flex-grow", "flex-shrink", "flex-basis",
+    "align-items", "justify-content",
+  ]
+
+  # WHATWG HTML5 §13.2.6 tags that implicitly close an open `<p>` element
+  PAutoCloseTriggers = [
+    "article", "aside", "blockquote", "details", "div", "dl", "footer",
+    "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "nav", "ol",
+    "p", "pre", "section", "summary", "table", "ul",
+  ]
+
+  # WHATWG HTML5 §13.2.5.73 Windows-1252 C1 replacement table (0x80..0x9F)
+  Win1252C1Table: array[0x80 .. 0x9F, int] = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+    0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
   ]
 
 type
@@ -91,6 +118,7 @@ type
   RichStyleProp* = object
     prop*: string
     val*: string
+    important*: bool
 
   RichNode* = ref object
     kind*: RichNodeKind
@@ -113,7 +141,171 @@ func escapeHtml*(s: string): string =
     of '\'': result.add "&#39;"
     else: result.add ch
 
+func lookupNamedEntity(ent: string): string =
+  ## WHATWG HTML5 named character references -> exact UTF-8 Unicode strings.
+  case ent
+  # Core XML/HTML entities
+  of "amp", "AMP": "&"
+  of "lt", "LT": "<"
+  of "gt", "GT": ">"
+  of "quot", "QUOT": "\""
+  of "apos": "'"
+  # Spaces & punctuation
+  of "nbsp", "NonBreakingSpace": "\u00A0"
+  of "ensp": "\u2002"
+  of "emsp": "\u2003"
+  of "thinsp": "\u2009"
+  of "mdash": "\u2014"
+  of "ndash": "\u2013"
+  of "hellip", "mldr": "\u2026"
+  of "bull", "bullet": "\u2022"
+  of "middot", "centerdot": "\u00B7"
+  of "laquo": "\u00AB"
+  of "raquo": "\u00BB"
+  of "lsaquo": "\u2039"
+  of "rsaquo": "\u203A"
+  of "lsquo": "\u2018"
+  of "rsquo": "\u2019"
+  of "ldquo": "\u201C"
+  of "rdquo": "\u201D"
+  of "sbquo": "\u201A"
+  of "bdquo": "\u201E"
+  of "sect": "\u00A7"
+  of "para": "\u00B6"
+  of "dagger": "\u2020"
+  of "Dagger": "\u2021"
+  of "iexcl": "\u00A1"
+  of "iquest": "\u00BF"
+  of "shy": "\u00AD"
+  # Arrows
+  of "rarr", "rightarrow": "\u2192"
+  of "larr", "leftarrow": "\u2190"
+  of "uarr", "uparrow": "\u2191"
+  of "darr", "downarrow": "\u2193"
+  of "harr", "leftrightarrow": "\u2194"
+  of "rArr", "Rightarrow": "\u21D2"
+  of "lArr", "Leftarrow": "\u21D0"
+  of "uArr", "Uparrow": "\u21D1"
+  of "dArr", "Downarrow": "\u21D3"
+  of "hArr", "Leftrightarrow": "\u21D4"
+  # Symbols, currency, copyright
+  of "copy", "COPY": "\u00A9"
+  of "reg", "REG": "\u00AE"
+  of "trade", "TRADE": "\u2122"
+  of "deg": "\u00B0"
+  of "euro": "\u20AC"
+  of "pound": "\u00A3"
+  of "yen": "\u00A5"
+  of "cent": "\u00A2"
+  of "curren": "\u00A4"
+  # Math & logic
+  of "times": "\u00D7"
+  of "divide": "\u00F7"
+  of "minus": "\u2212"
+  of "plusmn": "\u00B1"
+  of "le", "leq": "\u2264"
+  of "ge", "geq": "\u2265"
+  of "ne", "neq": "\u2260"
+  of "equiv": "\u2261"
+  of "asymp", "approx": "\u2248"
+  of "infin": "\u221E"
+  of "sum": "\u2211"
+  of "prod": "\u220F"
+  of "radic": "\u221A"
+  of "micro": "\u00B5"
+  of "not": "\u00AC"
+  of "and": "\u2227"
+  of "or": "\u2228"
+  of "empty": "\u2205"
+  of "isin": "\u2208"
+  of "notin": "\u2209"
+  of "sub": "\u2282"
+  of "sup": "\u2283"
+  of "sube": "\u2286"
+  of "supe": "\u2287"
+  of "forall": "\u2200"
+  of "exist": "\u2203"
+  of "part": "\u2202"
+  of "nabla": "\u2207"
+  # Fractions & superscripts
+  of "frac14": "\u00BC"
+  of "frac12": "\u00BD"
+  of "frac34": "\u00BE"
+  of "sup1": "\u00B9"
+  of "sup2": "\u00B2"
+  of "sup3": "\u00B3"
+  # Checkmarks & marks
+  of "check", "checkmark": "\u2713"
+  of "cross": "\u2717"
+  of "starf": "\u2605"
+  of "star": "\u2606"
+  # Greek letters
+  of "alpha": "\u03B1"
+  of "beta": "\u03B2"
+  of "gamma": "\u03B3"
+  of "delta": "\u03B4"
+  of "epsilon": "\u03B5"
+  of "theta": "\u03B8"
+  of "lambda": "\u03BB"
+  of "mu": "\u03BC"
+  of "pi": "\u03C0"
+  of "sigma": "\u03C3"
+  of "tau": "\u03C4"
+  of "phi": "\u03C6"
+  of "omega": "\u03C9"
+  of "Alpha": "\u0391"
+  of "Beta": "\u0392"
+  of "Gamma": "\u0393"
+  of "Delta": "\u0394"
+  of "Lambda": "\u039B"
+  of "Pi": "\u03A0"
+  of "Sigma": "\u03A3"
+  of "Omega": "\u03A9"
+  else: ""
+
+func decodeNumericCharRef(ent: string): tuple[ok: bool, utf8: string] =
+  ## Decode `#digits` or `#xhex` / `#Xhex` per WHATWG HTML5 §13.2.5.73.
+  if ent.len < 2 or ent[0] != '#':
+    return (false, "")
+  var isHex = false
+  var startIdx = 1
+  if ent.len >= 3 and ent[1] in {'x', 'X'}:
+    isHex = true
+    startIdx = 2
+  if startIdx >= ent.len:
+    return (false, "")
+
+  var cp: int64 = 0
+  var overflowed = false
+  for k in startIdx ..< ent.len:
+    let ch = ent[k]
+    var digit = -1
+    if ch in {'0' .. '9'}:
+      digit = ord(ch) - ord('0')
+    elif isHex and ch in {'a' .. 'f'}:
+      digit = ord(ch) - ord('a') + 10
+    elif isHex and ch in {'A' .. 'F'}:
+      digit = ord(ch) - ord('A') + 10
+    else:
+      return (false, "")
+    if not overflowed:
+      let base = if isHex: 16'i64 else: 10'i64
+      cp = cp * base + int64(digit)
+      if cp > 0x10FFFF'i64:
+        overflowed = true
+
+  var resolved: int
+  if overflowed or cp == 0 or cp > 0x10FFFF'i64 or
+     (cp >= 0xD800'i64 and cp <= 0xDFFF'i64):
+    resolved = 0xFFFD
+  elif cp >= 0x80'i64 and cp <= 0x9F'i64:
+    resolved = Win1252C1Table[int(cp)]
+  else:
+    resolved = int(cp)
+  (true, toUTF8(Rune(resolved)))
+
 func decodeHtmlEntities*(s: string): string =
+  ## WHATWG HTML5 character reference decoder for both named and numeric refs.
   if '&' notin s:
     return s
   result = newStringOfCap(s.len)
@@ -121,34 +313,20 @@ func decodeHtmlEntities*(s: string): string =
   while i < s.len:
     if s[i] == '&':
       let semi = s.find(';', i + 1)
-      if semi > i and semi - i <= 12:
+      if semi > i and semi - i <= 24:
         let ent = s[i + 1 ..< semi]
-        case ent
-        of "amp": result.add '&'; i = semi + 1; continue
-        of "lt": result.add '<'; i = semi + 1; continue
-        of "gt": result.add '>'; i = semi + 1; continue
-        of "quot": result.add '"'; i = semi + 1; continue
-        of "#39", "apos": result.add '\''; i = semi + 1; continue
-        of "nbsp": result.add ' '; i = semi + 1; continue
-        of "mdash": result.add "--"; i = semi + 1; continue
-        of "ndash": result.add "-"; i = semi + 1; continue
-        of "rarr": result.add "->"; i = semi + 1; continue
-        of "larr": result.add "<-"; i = semi + 1; continue
-        of "hellip": result.add "..."; i = semi + 1; continue
+        if ent.len >= 2 and ent[0] == '#':
+          let num = decodeNumericCharRef(ent)
+          if num.ok:
+            result.add num.utf8
+            i = semi + 1
+            continue
         else:
-          if ent.len >= 2 and ent[0] == '#':
-            try:
-              let cp =
-                if ent.len >= 3 and ent[1] in {'x', 'X'}:
-                  parseHexInt(ent[2 .. ^1])
-                else:
-                  parseInt(ent[1 .. ^1])
-              if cp >= 32 and cp <= 126:
-                result.add chr(cp)
-                i = semi + 1
-                continue
-            except ValueError:
-              discard
+          let mapped = lookupNamedEntity(ent)
+          if mapped.len > 0:
+            result.add mapped
+            i = semi + 1
+            continue
     result.add s[i]
     inc i
 
@@ -197,23 +375,38 @@ func filterTone*(rawTone: string): string =
   if lower in RichAllowedTones: lower else: ""
 
 func parseSafeInlineStyle*(rawStyle: string): seq[RichStyleProp] =
-  ## Parse `style="..."` keeping ONLY safe visual properties with zero JS/URL vectors.
+  ## Parse CSS declarations keeping ONLY safe visual properties with zero JS/URL vectors.
+  ## Preserves `!important` priority flag for W3C CSS Cascade compliance.
   for decl in rawStyle.split(';'):
     let d = decl.strip()
     if d.len == 0: continue
     let colon = d.find(':')
     if colon <= 0: continue
     let prop = d[0 ..< colon].strip().toLowerAscii()
-    let val = d[colon + 1 .. ^1].strip()
+    var val = d[colon + 1 .. ^1].strip()
     if prop notin RichAllowedCssProps or val.len == 0 or val.len > 128:
       continue
     let valLow = val.toLowerAscii()
     if "url(" in valLow or "expression(" in valLow or "javascript:" in valLow or
        "@import" in valLow or "behavior" in valLow or "/*" in valLow:
       continue
-    result.add RichStyleProp(prop: prop, val: val)
+    var isImportant = false
+    let bang = valLow.rfind("!important")
+    if bang >= 0 and valLow[bang .. ^1].strip() == "!important":
+      isImportant = true
+      val = val[0 ..< bang].strip()
+      if val.len == 0: continue
+    result.add RichStyleProp(prop: prop, val: val, important: isImportant)
 
-proc parseTagAttributes(attrSlice: string): tuple[
+func canonicalAttrName(lowerName: string; isSvg: bool): string =
+  if isSvg:
+    case lowerName
+    of "viewbox": return "viewBox"
+    of "preserveaspectratio": return "preserveAspectRatio"
+    else: discard
+  lowerName
+
+proc parseTagAttributes(attrSlice: string; isSvg = false): tuple[
     classes: seq[string],
     tone: string,
     attrs: Table[string, string],
@@ -272,10 +465,31 @@ proc parseTagAttributes(attrSlice: string): tuple[
     of "open":
       result.attrs["open"] = if hasVal: val else: "true"
     else:
-      result.attrs[name] = val
+      result.attrs[canonicalAttrName(name, isSvg)] = val
+
+proc closeElementInScope(stack: var seq[RichNode]; targetTag: string;
+                         scopeBarriers: openArray[string]) =
+  ## Pop `stack` down to `targetTag` if present before hitting any `scopeBarriers`.
+  for k in countdown(stack.len - 1, 1):
+    let t = stack[k].tag
+    if t == targetTag:
+      stack.setLen(k)
+      return
+    if t in scopeBarriers:
+      return
+
+proc closeAnyInScope(stack: var seq[RichNode]; targetTags: openArray[string];
+                     scopeBarriers: openArray[string]) =
+  for k in countdown(stack.len - 1, 1):
+    let t = stack[k].tag
+    if t in targetTags:
+      stack.setLen(k)
+      return
+    if t in scopeBarriers:
+      return
 
 proc parseRichHtml*(raw: string; maxNodes = MaxRichNodes): seq[RichNode] =
-  ## Parse `raw` HTML into a sanitized, bounded `RichNode` tree.
+  ## Parse `raw` HTML into a sanitized, bounded, WHATWG HTML5-compliant `RichNode` tree.
   if raw.len == 0:
     return @[]
   let input =
@@ -293,6 +507,12 @@ proc parseRichHtml*(raw: string; maxNodes = MaxRichNodes): seq[RichNode] =
       return
     inc nodeCount
     stack[^1].children.add n
+
+  proc inSvgContext(): bool =
+    for k in countdown(stack.len - 1, 1):
+      if stack[k].tag == "svg":
+        return true
+    false
 
   var i = 0
   let n = input.len
@@ -388,7 +608,41 @@ proc parseRichHtml*(raw: string; maxNodes = MaxRichNodes): seq[RichNode] =
       if matchIdx > 0:
         stack.setLen(matchIdx)
     else:
-      let parsed = parseTagAttributes(attrSlice)
+      # WHATWG HTML5 §13.2.6 implicit end-tag auto-closing
+      if tagName in PAutoCloseTriggers:
+        closeElementInScope(stack, "p", ["table", "td", "th", "svg", "root"])
+      case tagName
+      of "li":
+        closeElementInScope(stack, "li", ["ul", "ol", "table", "td", "th", "root"])
+      of "dt", "dd":
+        closeAnyInScope(stack, ["dt", "dd"], ["dl", "table", "td", "th", "root"])
+      of "h1", "h2", "h3", "h4", "h5", "h6":
+        if stack.len > 1 and stack[^1].tag in ["h1", "h2", "h3", "h4", "h5", "h6"]:
+          stack.setLen(stack.len - 1)
+      of "thead", "tbody", "tfoot":
+        closeAnyInScope(stack, ["thead", "tbody", "tfoot"], ["table", "root"])
+      of "tr":
+        closeElementInScope(stack, "tr", ["thead", "tbody", "tfoot", "table", "root"])
+        # WHATWG HTML5 §13.2.6.4.9: bare `<tr>` directly inside `<table>` implies `<tbody>`
+        if stack[^1].tag == "table" and stack.len <= MaxRichDepth:
+          let implicitTbody = RichNode(kind: rnkElement, tag: "tbody")
+          appendNode(implicitTbody)
+          stack.add implicitTbody
+      of "td", "th":
+        closeAnyInScope(stack, ["td", "th"], ["tr", "thead", "tbody", "tfoot", "table", "root"])
+        if stack[^1].tag == "table" and stack.len <= MaxRichDepth:
+          let implicitTbody = RichNode(kind: rnkElement, tag: "tbody")
+          appendNode(implicitTbody)
+          stack.add implicitTbody
+        if stack[^1].tag in ["thead", "tbody", "tfoot"] and stack.len <= MaxRichDepth:
+          let implicitTr = RichNode(kind: rnkElement, tag: "tr")
+          appendNode(implicitTr)
+          stack.add implicitTr
+      else:
+        discard
+
+      let isSvgEl = tagName in RichSvgTags or inSvgContext()
+      let parsed = parseTagAttributes(attrSlice, isSvg = isSvgEl)
       let el = RichNode(
         kind: rnkElement,
         tag: tagName,
@@ -398,7 +652,9 @@ proc parseRichHtml*(raw: string; maxNodes = MaxRichNodes): seq[RichNode] =
         inlineStyle: parsed.styles,
       )
       appendNode(el)
-      if not isSelfClosing and tagName notin RichVoidTags and stack.len <= MaxRichDepth:
+      # In HTML5, only void elements and foreign SVG elements honour `/>` self-closing.
+      let actuallySelfClosing = (tagName in RichVoidTags) or (isSelfClosing and isSvgEl)
+      if not actuallySelfClosing and stack.len <= MaxRichDepth:
         stack.add el
 
   root.children
@@ -431,6 +687,8 @@ proc serializeRichNode(n: RichNode; buf: var string) =
         buf.add sp.prop
         buf.add ": "
         buf.add escapeHtml(sp.val)
+        if sp.important:
+          buf.add " !important"
       buf.add '"'
     buf.add '>'
     if n.tag in RichVoidTags:
@@ -502,10 +760,10 @@ func textContent*(node: RichNode): string =
 
 func getStyle*(node: RichNode; prop: string): string =
   let p = prop.toLowerAscii()
+  result = ""
   for sp in node.inlineStyle:
     if sp.prop == p:
-      return sp.val
-  ""
+      result = sp.val
 
 func hasClass*(node: RichNode; cls: string): bool =
   cls in node.classes
