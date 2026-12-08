@@ -305,11 +305,19 @@ template checkSourceFollowsFrame(h: NavHarness; frame: StackFrame;
 
   # …and the text on the inspected row is the text the recorded program really
   # has at that line, read independently off disk.
-  let ground = recordedProgramLine(frame.path, frame.line).strip()
+  #
+  # The code column draws the line WITH its indentation, so of a code width of
+  # `codeWidth` an indented line shows `indent` fewer of its characters: the
+  # prefix compared is the one that fits after the indentation (a line nested
+  # eight columns deep, `shield.nr:6`, failed a comparison that ignored it).
+  let raw = recordedProgramLine(frame.path, frame.line)
+  let ground = raw.strip()
   ck ground.len > 0
+  let indent = raw.len - raw.strip(trailing = false).len
+  let fits = max(1, min(ground.len, screen.codeWidth - 6 - indent))
   let shown = rowText(screen.rows[wantRow])
   ck shown.contains($frame.line)
-  ck shown.contains(ground[0 ..< min(ground.len, screen.codeWidth - 6)])
+  ck shown.contains(ground[0 ..< fits])
 
 template checkDebuggerDidNotMove(h: NavHarness;
                                  before: tuple[file: string; line: int];
