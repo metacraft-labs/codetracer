@@ -33,8 +33,14 @@
 # THE RATCHET IS ENGAGED, AND FOR TWO YEARS OF READERS' SAKE: IT WAS NOT.
 # --------------------------------------------------------------------------
 # `ci/lint/nim.sh` now invokes this script as
-# `env CT_REACHABILITY_MAX=1206 bash ci/test/frontend-reachability.sh`, so 1207
-# findings fail `lint-nim` and 1206 do not.
+# `env CT_REACHABILITY_MAX=1043 bash ci/test/frontend-reachability.sh`, so 1044
+# findings fail `lint-nim` and 1043 do not.
+#
+# THE CEILING MOVED 1206 -> 1043 ON 2026-12-09, DOWN, after `agents` had drifted
+# to 1348: a classification fix in the guard, which could not see a reader
+# that is not an identifier — 150 operators, 18 setters and 137 IPC handlers
+# built from a message string. 305 removed, none added, measured as a diff of
+# two runs at `7a4c75982`. Account in `ci/lint/nim.sh`.
 #
 # THE CEILING MOVED 1207 -> 1206 ON 2026-11-03, DOWN: one deletion, two
 # un-exports and one allow-listed setter against five new findings. Account

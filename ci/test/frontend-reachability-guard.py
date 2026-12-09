@@ -405,6 +405,89 @@ IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 IMPORT_OPEN_RE = re.compile(r"^\s*(?:import|export|from)\b")
 
+# ---------------------------------------------------------------------------
+# Readers that are not identifiers (added 2026-12-09)
+# ---------------------------------------------------------------------------
+#
+# THREE KINDS OF EXPORT COULD NEVER BE REACHED, WHATEVER THE TREE DID, because
+# their readers never spell them as an identifier and `IDENT_RE` is the only
+# thing `mentions_in` counted. Measured at `7a4c75982` (1348 findings): 150
+# operators and 19 setters, every one of them in bucket "nothing" by
+# construction, and 24 IPC handlers allow-listed one at a time for the same
+# reason. Earlier ceiling moves recorded the operator half as "a name scan
+# cannot judge" and left them (`ci/lint/nim.sh`); the setter half and the IPC
+# half were allow-listed entry by entry. Each is a reader the guard did not
+# look for, not a reader that is absent, so each is now read the way the
+# compiler reads it, at the same NAME resolution as every other mention (the
+# guard's caveat 1: a use anywhere reaches every declaration of that name).
+#
+# 1. OPERATORS. `a == b`, `$x`, `a < b`, `xs[i]` call `==`, `$`, `<`, `[]`
+#    without naming them. An operator token in code (string and character
+#    literals blanked first) is a mention of that operator; a backticked name
+#    (`mixin \`==\``, ``\`$\`(x)``) is a mention of what it quotes. Nim's own
+#    desugarings are followed one step, because `system` defines them as
+#    templates over the operator a module overloads: `!=` calls `==`, `>`
+#    calls `<`, `>=` calls `<=`. `x[...]` after an identifier, `)` or `]` is a
+#    mention of `[]` — which a generic instantiation `seq[int]` also is, the
+#    same conservative bias as caveat 1.
+#
+#    What this still cannot see, stated: an operator reached only through a
+#    GENERIC instantiation (`writeSignal` comparing `Signal[T]` values with
+#    `==` — the reason `viewmodel/store/types.nim` declares its 22) is reached
+#    through the operator's name being used by `writeSignal`'s module, which is
+#    a different module, so it counts; but the guard cannot tell that use from
+#    an `==` on integers.
+#
+# 2. SETTERS. `km.bindings = kept` calls `bindings=`; the identifier scan saw
+#    `bindings`. A `.<name> =` assignment (not `==`) is now a mention of
+#    `<name>=`. This is what `bindings=`'s allow-list entry recorded by hand.
+#
+# 3. IPC HANDLERS BUILT FROM A STRING. `indexIpcHandlers` (index/
+#    base_handlers.nim) and `uiIpcHandlers` (ui_js.nim) turn each message
+#    string in their block into the identifier `("on-" & message).toCamelCase`
+#    at compile time, so `"keybindings-import"` reaches `onKeybindingsImport`
+#    and no source line spells it. A string literal inside either macro's
+#    block is now a mention of the handler it builds. A handler whose string
+#    is not in a block is still unreached, and is still reported — the rule
+#    reads the registration, it does not assume one.
+
+OPERATOR_TOKEN_RE = re.compile(r"[=+\-*/<>@$~&%|!?^.:\\]+")
+BACKTICK_RE = re.compile(r"`([^`]+)`")
+SETTER_USE_RE = re.compile(r"\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?![=>])")
+INDEX_USE_RE = re.compile(r"[A-Za-z0-9_)\]]\[")
+STRING_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"' + r"|'(?:\\.|[^'\\])'")
+OPERATOR_DESUGARS = {"!=": "==", ">": "<", ">=": "<="}
+IPC_BLOCK_OPEN_RE = re.compile(r"^(?P<indent>\s*)(?:index|ui)IpcHandlers\s*\(.*\)\s*:\s*$")
+IPC_MESSAGE_RE = re.compile(r'"([A-Za-z0-9_-]+)"')
+
+
+def ipc_handler_key(message: str) -> str:
+    """The ``nim_key`` of ``("on-" & message).toCamelCase``.
+
+    ``types.toCamelCase`` splits on ``-`` and capitalises every token after the
+    first. Under Nim identifier equality only the first character's case
+    matters, and it is always ``o``, so the key is ``on`` plus the message
+    with its dashes dropped.
+    """
+    return nim_key("on" + "".join(tok.capitalize() for tok in message.split("-")))
+
+
+def non_identifier_mentions(line: str) -> set[str]:
+    """The operator, backtick and setter mentions on one code line (rules 1-2)."""
+    found: set[str] = set()
+    for quoted in BACKTICK_RE.findall(line):
+        found.add(nim_key(quoted.strip()))
+    code = STRING_LIT_RE.sub('""', BACKTICK_RE.sub(" ", line))
+    for token in OPERATOR_TOKEN_RE.findall(code):
+        found.add(token)
+        if token in OPERATOR_DESUGARS:
+            found.add(OPERATOR_DESUGARS[token])
+    if INDEX_USE_RE.search(code):
+        found.add("[]")
+    for name in SETTER_USE_RE.findall(code):
+        found.add(nim_key(name) + "=")
+    return found
+
 
 def mentions_in(text: str, skip_lines: dict[int, set[str]]) -> set[str]:
     """Every identifier mentioned in ``text``, minus the mentions that are not uses.
@@ -502,9 +585,25 @@ def mentions_in(text: str, skip_lines: dict[int, set[str]]) -> set[str]:
             return True
         return bool(re.search(r"\b(?:import|export|from|except)\s*$", tail))
 
+    # Rule 3 above: the indentation of the `*IpcHandlers(...):` line whose
+    # block we are in, or None.
+    ipc_indent: int | None = None
+
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = strip_comment(raw)
         stripped_raw = raw.strip()
+
+        if ipc_indent is not None:
+            if not line.strip():
+                continue
+            if len(line) - len(line.lstrip()) > ipc_indent:
+                for message in IPC_MESSAGE_RE.findall(line):
+                    found.add(ipc_handler_key(message))
+                continue
+            ipc_indent = None
+        ipc_open = IPC_BLOCK_OPEN_RE.match(line)
+        if ipc_open:
+            ipc_indent = len(ipc_open.group("indent"))
 
         if in_import:
             import_depth += line.count("[") - line.count("]")
@@ -526,6 +625,9 @@ def mentions_in(text: str, skip_lines: dict[int, set[str]]) -> set[str]:
         line = re.split(r"##", line, maxsplit=1)[0]
         for ident in IDENT_RE.findall(line):
             key = nim_key(ident)
+            if key not in own:
+                found.add(key)
+        for key in non_identifier_mentions(line):
             if key not in own:
                 found.add(key)
     return found

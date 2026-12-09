@@ -770,6 +770,38 @@ lint_step "frontend reachability: the ratchet's prose agrees with its threshold"
 #       (`viewmodel/platform`'s session helpers, `viewmodel/sync`, `gpui/app`
 #       and others), left for their features, inside the ceiling.
 #   1209 - 3 - 10 = 1196, measured, 7 under the corrected base.
+# THE CEILING MOVED 1206 -> 1043 ON 2026-12-09, DOWN, after `agents` had drifted
+#   to 1348 at `7a4c75982` (red on the branch). ALL OF IT IS A CLASSIFICATION
+#   FIX IN THE GUARD, not a better tree, measured as a DIFF OF TWO RUNS at
+#   `7a4c75982`, by path, line and name: 1348 under the old rule, 1043 under
+#   the new, 305 removed and 0 added. `mentions_in` counted identifiers and
+#   nothing else, so three kinds of export could not be reached whatever the
+#   tree did (the guard's "Readers that are not identifiers" block):
+#   -150, OPERATORS (89 `==`, 50 `$`, 3 `<`, 3 `<=`, 2 `[]`, 2 `%`, 1 `/`),
+#       every one in bucket "nothing" by construction. An operator token in
+#       code now mentions that operator, a backticked name mentions what it
+#       quotes, and `!=`, `>`, `>=` mention the `==`, `<`, `<=` that `system`
+#       defines them over. The ceiling moves of 2026-10-22 and 2026-10-30
+#       below LEFT four of these as "a name scan cannot judge"; it now judges
+#       them at the same name resolution as every identifier.
+#   -18, SETTERS (`types.nim`'s per-session forwarders `trace=`, `status=`,
+#       `services=` and ten more, `folded=` x2, `doc=` x2, `kdom.disabled=`):
+#       `.name = v` now mentions `name=`. `types.minRRTicks=` stays a finding:
+#       nothing assigns it.
+#   -137, IPC HANDLERS (114 "nothing", 23 tested-only): a message string in an
+#       `indexIpcHandlers` or `uiIpcHandlers` block now mentions the
+#       `("on-" & message).toCamelCase` handler the macro builds from it —
+#       `index/traces.nim` 13, `index/files.nim` 11, `index/window.nim` 11,
+#       `renderer.nim` 21, `ui/agent_activity.nim` 11 and 70 more. A handler
+#       whose string is in no block is still reported.
+#   ALLOW-LIST, 24 -> 5 ENTRIES: the eighteen `on<Name>` handlers and
+#       `bindings=` were allow-listed because of exactly these blind spots, and
+#       the guard now reads their readers itself; they were deleted rather than
+#       left to outlive the string each was justified by. The count does not
+#       move with them (each now has a reader). `reachability-ratchet-test.sh`
+#       arm 6 pins all three rules, with positive controls, and fails against
+#       the old guard.
+#   1348 - 305 = 1043, measured.
 # THE CEILING MOVED 1207 -> 1206 ON 2026-11-03, DOWN. The tree had reached
 #   1210 through five new findings (the keymap's compile-once cache and the
 #   Constraints model): `editing_keymap.addBinding` is deleted (no product
@@ -814,8 +846,8 @@ lint_step "frontend reachability: the ratchet's prose agrees with its threshold"
 #       (`CodeTracerUiComponentsModule`), and one `==` (`find_match`) a name
 #       scan cannot judge, for the reason given above for `$`.
 #   1242 - 35 = 1207, measured.
-lint_step "frontend reachability: exported symbols nothing reaches (ratchet at 1206 + allow-list hygiene)" \
-	env CT_REACHABILITY_MAX=1206 bash ci/test/frontend-reachability.sh
+lint_step "frontend reachability: exported symbols nothing reaches (ratchet at 1043 + allow-list hygiene)" \
+	env CT_REACHABILITY_MAX=1043 bash ci/test/frontend-reachability.sh
 
 # ONE CHAIN, ENFORCED, BECAUSE THE RATCHET ABOVE CANNOT ENFORCE IT.
 #
