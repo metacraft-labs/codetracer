@@ -29,6 +29,18 @@
 ## suite sets it.
 
 import ./legacy_loop_dom_bootstrap
+import std/jsffi
+import ../viewmodel/host/desktop_electron
+
+# The strip's first render starts the window's Agent Harbor feed
+# (`session_tabs` -> `agent_harbor_sessions.startAgentHarborSessions`), which
+# listens on the main process's IPC. jsdom has no Electron, so the suite
+# installs the renderer's IPC the way the other DOM suites do: a main process
+# that names no server. The strip then holds only the recordings' tabs, which
+# is what this suite measures.
+desktop_electron.rendererIpc = RendererIpc(
+  send: proc(channel: cstring; payload: JsObject) = discard,
+  listen: proc(channel: cstring; handler: proc(payload: JsObject)) = discard)
 import std/[dom]
 
 import ../types
