@@ -264,6 +264,14 @@ type
     tokenTimerQueued: bool
     linesRetokenized*: int
     farLinesTokenized*: int
+    taDrawn: tuple[value, label, top, left: string; selFrom, selTo, lineHeight: int;
+                   readOnly: bool]
+      ## What `updateTextarea` last wrote to the hidden text area, so a frame
+      ## that changes none of it writes nothing (each write is work for the
+      ## browser: a value or selection write re-lays the text area, an
+      ## aria-label write updates the accessibility tree).
+    textareaWrites*: int
+      ## The text area writes made, for a suite to count.
       ## Drawn lines tokenized from the nearest state (`lineTokenRuns`), for
       ## a suite to count.
       ## How many lines the last document change re-tokenized
@@ -1725,21 +1733,44 @@ proc updateTextarea(ed: SharedEditor; measuredX = NaN) =
     if la == l0 and lb == l0:
       selFrom = monacoColumnOf(lt, main.rangeFrom - ed.index.lineStart(l0)) - 1
       selTo = monacoColumnOf(lt, main.rangeTo - ed.index.lineStart(l0)) - 1
-  ed.textarea.value = cstring(lt)
-  try:
-    discard ed.textarea.setSelectionRange(selFrom, selTo)
-  except CatchableError:
-    discard
-  ed.textarea.setAttr("aria-label", cstring("Editor content, line " & $(l0 + 1) &
-    " of " & $ed.index.lineCount & ", column " & $(col16 + 1)))
-  ed.textarea.setAttr("aria-readonly", cstring(if ed.readOnly: "true" else: "false"))
+  # The value and selection are written when either changed, or when the
+  # text area's own no longer match (typing into it changes them).
+  if ed.taDrawn.value != lt or $ed.textarea.value.to(cstring) != lt or
+     ed.taDrawn.selFrom != selFrom or ed.taDrawn.selTo != selTo or
+     ed.textarea.selectionStart.to(int) != selFrom or
+     ed.textarea.selectionEnd.to(int) != selTo:
+    inc ed.textareaWrites
+    ed.textarea.value = cstring(lt)
+    try:
+      discard ed.textarea.setSelectionRange(selFrom, selTo)
+    except CatchableError:
+      discard
+    ed.taDrawn.value = lt
+    ed.taDrawn.selFrom = selFrom
+    ed.taDrawn.selTo = selTo
+  let label = "Editor content, line " & $(l0 + 1) & " of " & $ed.index.lineCount &
+    ", column " & $(col16 + 1)
+  if ed.taDrawn.label != label:
+    inc ed.textareaWrites
+    ed.textarea.setAttr("aria-label", cstring(label))
+    ed.taDrawn.label = label
+  if ed.taDrawn.readOnly != ed.readOnly or ed.taDrawn.lineHeight == 0:
+    ed.textarea.setAttr("aria-readonly", cstring(if ed.readOnly: "true" else: "false"))
+    ed.taDrawn.readOnly = ed.readOnly
   if (l0 + 1) in ed.visible:
     let x = if measuredX.isNaN: ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
             else: measuredX
-    let top = ed.topForByteCol(l0 + 1, head - ed.index.lineStart(l0)) - ed.scrollTop
-    ed.textarea.setStyle("top", cstring($top & "px"))
-    ed.textarea.setStyle("left", cstring($(ed.contentLeftPx.float + x - ed.scrollLeft.float) & "px"))
-  ed.textarea.setStyle("height", cstring($ed.lineHeight & "px"))
+    let top = $(ed.topForByteCol(l0 + 1, head - ed.index.lineStart(l0)) - ed.scrollTop) & "px"
+    let left = $(ed.contentLeftPx.float + x - ed.scrollLeft.float) & "px"
+    if ed.taDrawn.top != top or ed.taDrawn.left != left:
+      inc ed.textareaWrites
+      ed.textarea.setStyle("top", cstring(top))
+      ed.textarea.setStyle("left", cstring(left))
+      ed.taDrawn.top = top
+      ed.taDrawn.left = left
+  if ed.taDrawn.lineHeight != ed.lineHeight:
+    ed.textarea.setStyle("height", cstring($ed.lineHeight & "px"))
+    ed.taDrawn.lineHeight = ed.lineHeight
 
 # ---------------------------------------------------------------------------
 # Changes

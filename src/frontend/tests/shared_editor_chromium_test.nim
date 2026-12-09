@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 299
+  ExpectedChecks = 302
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1590,6 +1590,27 @@ proc caseRevealsAsMonaco() {.async.} =
     "without sticky scroll, line 50's middle at the view's middle"
   endCase("the API's reveals scroll as Monaco's do")
 
+proc caseTextareaWritesOnlyChanges() {.async.} =
+  beginCase()
+  # The hidden text area (the caret's line, for screen readers and the IME)
+  # is written only when what it shows changed: a frame that moves nothing
+  # writes nothing, and a keystroke writes the new line.
+  let ed = fresh("alpha\nbeta\ngamma")
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 3})
+  ed.render()
+  let before = ed.textareaWrites
+  ed.render()
+  ed.render()
+  ck ed.textareaWrites == before, "two unchanged frames wrote the text area " &
+    $(ed.textareaWrites - before) & " times"
+  discard ed.applyKeyName("x")
+  ed.render()
+  ck ed.textareaWrites > before, "a keystroke wrote the text area"
+  ck $ed.textarea.value.to(cstring) == "bexta", "the text area holds the typed line: " &
+    $ed.textarea.value.to(cstring)
+  endCase("the text area is written only when what it shows changed")
+
 proc caseKeystrokeKeepsOtherLines() {.async.} =
   beginCase()
   # A keystroke re-draws the line it changed and keeps every other line's
@@ -2155,6 +2176,7 @@ proc main() {.async.} =
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
+  await guarded(caseTextareaWritesOnlyChanges, "caseTextareaWritesOnlyChanges")
   await guarded(caseFarLinesTokenizeOnce, "caseFarLinesTokenizeOnce")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
