@@ -60,8 +60,8 @@ pins.
 Close this issue in the commit that moves codetracer's runquota together
 with a reprobuild to a revision whose `runquota-src` is
 `50fba2d9` or later: the organisation-pin relock tracked as codetracer
-PR #932. No known-mismatch entry is needed then, because both runquotas are on
-the same catalog.
+PR #932. No known-mismatch entry is needed then, because both runquota revisions
+are on the same catalog.
 
 ## Follow-up: the catalog-agreement script and the root's own package
 
