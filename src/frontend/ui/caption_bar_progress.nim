@@ -20,7 +20,7 @@ import
   ui_imports, ../utils, ../communication,
   std/options
 import nim_agents_isonim_viewmodels/agent_harbor/progress_pie
-import ../viewmodel/views/agent_harbor_palette
+import ../styles/agent_harbor_palette
 import ./caption_pie
 
 export caption_pie

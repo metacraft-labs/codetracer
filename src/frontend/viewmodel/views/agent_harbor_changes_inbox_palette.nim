@@ -20,7 +20,7 @@
 ## shared palette's.
 
 import ../../styles/generated/design_tokens
-import ./agent_harbor_palette
+import ../../styles/agent_harbor_palette
 
 export agent_harbor_palette
 

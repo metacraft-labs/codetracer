@@ -68,7 +68,7 @@ import ../app/views/top_bar
 import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
-from ../../viewmodel/views/agent_harbor_palette import inkContrast
+from ../../styles/agent_harbor_palette import inkContrast
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.

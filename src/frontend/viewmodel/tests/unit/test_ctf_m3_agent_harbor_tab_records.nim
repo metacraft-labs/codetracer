@@ -2,7 +2,7 @@
 ## caption bar: the recordings' tabs and the opened Agent Harbor sessions'
 ## tabs as one strip (manager decision D88), from the Electron renderer's
 ## replay sessions and the session strip
-## (`headless_app/agent_harbor_tab_records`).
+## (`viewmodels/agent_harbor_tab_records`).
 ##
 ## The rules: the Agent Harbor tabs come after the recordings' tabs, in the
 ## order the sessions were opened, each marked as a session's tab with its
@@ -17,7 +17,7 @@ import std/[sequtils, unittest]
 import isonim/core/owner
 import nim_agents_isonim_viewmodels
 import ../../views/isonim_session_tabs_view
-import ../../../headless_app/agent_harbor_tab_records
+import ../../viewmodels/agent_harbor_tab_records
 
 const Now = 1_800_000_000_000'i64
 

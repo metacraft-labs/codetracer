@@ -31,7 +31,7 @@
 
 import std/[algorithm, math, options, sequtils, strutils, tables, unittest]
 import isonim/testing/mock_dom
-import ../../views/agent_harbor_palette
+import ../../../styles/agent_harbor_palette
 import ../../views/isonim_agent_harbor_pie_view
 from ../../views/agent_harbor_words import HiddenSummary, HiddenSeverity,
   hiddenSummary, hiddenSessions, chipTitle, chipPie, initiativeTooltip

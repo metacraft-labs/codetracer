@@ -9,7 +9,7 @@
 ## (`viewmodel/views/isonim_agent_harbor_session_activity_view`).
 ##
 ## What the bar holds, what a press names and what everything says are pure
-## (`headless_app/agent_harbor_tab_records`, `agent_harbor_strip_views`);
+## (`viewmodels/agent_harbor_tab_records`, `agent_harbor_strip_views`);
 ## this module owns the window's half: the feed over Electron's IPC
 ## (`viewmodel/host/agent_harbor_window_feed`), redrawing the bar when the
 ## strip changes, the menu, and the session view's DOM. `ui/session_tabs`
@@ -17,7 +17,7 @@
 ## follow a server for it.
 ##
 ## The activity takes the keys and presses by the terminal's rule
-## (`headless_app/agent_harbor_activity_input`): its element is the
+## (`input/agent_harbor_activity_input`): its element is the
 ## `sessionActivity` scope, so a key pressed with the focus in it resolves
 ## in the window's one key listener (`ui/key_router`) through the activity's
 ## own table first and the window's after it, and the activity's operations
@@ -53,12 +53,13 @@ import ../context_menu_item
 from ../viewmodel/views/context_menu_bridge import showContextMenu
 import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
 import ../viewmodel/views/isonim_agent_harbor_inbox_view
-import ../headless_app/[agent_harbor_strip_views, agent_harbor_tab_records,
-                        agent_harbor_timelines, agent_harbor_words]
+import ../headless_app/[agent_harbor_strip_views, agent_harbor_timelines,
+                        agent_harbor_words]
+import ../viewmodel/viewmodels/agent_harbor_tab_records
 import ../viewmodel/views/isonim_agent_harbor_session_activity_view
 import ../viewmodel/keymap/editing_keymap
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
-import ../headless_app/agent_harbor_activity_input
+import ../viewmodel/input/agent_harbor_activity_input
 import isonim/web/web_renderer
 from ./key_router import registerHostOperation
 from ./agent_harbor_session_composer import drawSessionComposer

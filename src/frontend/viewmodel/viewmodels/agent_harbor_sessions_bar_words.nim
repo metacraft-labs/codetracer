@@ -1,4 +1,4 @@
-## views/agent_harbor_sessions_bar_words.nim
+## viewmodels/agent_harbor_sessions_bar_words.nim
 ##
 ## The sessions bar's inbox group, as every front-end draws it: a bell with
 ## the inbox's count, Previous and Next, and a small mark while auto-switch

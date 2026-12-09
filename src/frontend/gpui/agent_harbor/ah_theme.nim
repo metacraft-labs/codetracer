@@ -7,7 +7,7 @@
 ## design-system role; GPUI has no stylesheet, so each role the stylesheet
 ## names is resolved from the same generated tokens
 ## (`styles/generated/design_tokens.nim`), in either colour mode the design
-## system publishes, by `viewmodel/views/agent_harbor_palette.nim` (shared
+## system publishes, by `styles/agent_harbor_palette.nim` (shared
 ## with the terminal's views, so the two front-ends resolve each role alike;
 ## re-exported here). The window's own panes are Dark only today
 ## (`gpui/chrome.nim`); these views take the mode as a parameter so both of
@@ -31,7 +31,7 @@ import isonim/viewmodel
 import nim_agents_isonim_viewmodels/agent_harbor/[data_source, session_items]
 
 import ../../styles/generated/design_tokens
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 from ../../viewmodel/views/agent_harbor_words import CutSeparators, PathSeparator
 from ../../viewmodel/views/agent_harbor_control_center_words import breakableWords
 import ../chrome

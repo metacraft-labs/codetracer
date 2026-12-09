@@ -11,7 +11,7 @@
 ## in that state would carry. Plain data: no renderer, no viewmodel.
 
 import nim_agents_isonim_viewmodels/agent_harbor/progress_pie
-import ../viewmodel/views/agent_harbor_palette
+import ../styles/agent_harbor_palette
 
 export progress_pie, agent_harbor_palette
 

@@ -19,7 +19,7 @@ import std/unittest
 import ../../keymap/[base_keymaps, context_keys, editing_keymap,
                      keymap_router, operation_catalogue, scope_path]
 import ../../views/agent_harbor_changes_inbox_words
-import ../../views/agent_harbor_sessions_bar_words
+import ../../viewmodels/agent_harbor_sessions_bar_words
 
 proc webRouter(): KeymapRouter =
   ## The router `stepperKey` asks: the CUA base on the web front-end.

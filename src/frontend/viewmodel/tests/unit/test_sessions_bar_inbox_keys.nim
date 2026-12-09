@@ -32,7 +32,7 @@ import ../../keymap/[base_keymaps, base_rows, context_keys, editing_keymap,
                      keymap_router, overlay_rows, scope_path]
 import ../../editor/editor_state
 import ../../viewmodels/product_mode
-import ../../views/agent_harbor_sessions_bar_words
+import ../../viewmodels/agent_harbor_sessions_bar_words
 import ../../../gpui/app/gpui_keys
 import ../../../../common/key_names
 import ../../../../common/key_event_names

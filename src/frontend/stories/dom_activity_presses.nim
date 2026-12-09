@@ -36,7 +36,7 @@ when not defined(js):
 import std/jsffi
 
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
-import ../viewmodel/views/agent_harbor_activity_words
+import ../viewmodel/viewmodels/agent_harbor_activity_words
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 import ../viewmodel/keymap/[context_keys, editing_keymap, keymap_router, scope_path]
 import ../../common/key_names

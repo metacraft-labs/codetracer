@@ -335,7 +335,7 @@ INK_BY_ROLE_HITS = set()
 # conic-gradient background on an element of icon size, so ``ink_shaped``
 # cannot see it as ink.  Its inks are not this check's to grade: they are
 # generated per ground and per role by `pieStylesheet` in
-# `viewmodel/views/agent_harbor_palette.nim` into PIE_INKS_SHEET, and the
+# `styles/agent_harbor_palette.nim` into PIE_INKS_SHEET, and the
 # viewmodel unit test `test_agent_harbor_pie.nim` holds the committed sheet
 # equal to the generator's output and every role's ink at 3.3:1 or more
 # against every ground the generator knows, in both modes.  So the role is
@@ -349,7 +349,7 @@ INK_BY_ROLE_HITS = set()
 # appear in the light sheet (or this parser has drifted from Stylus's
 # output), and at least one must still paint dark there.
 PIE_INKS_SHEET = "src/frontend/styles/components/agent_harbor_pie_inks.styl"
-PIE_INKS_GENERATED = ("// GENERATED from `viewmodel/views/agent_harbor_palette.nim` "
+PIE_INKS_GENERATED = ("// GENERATED from `styles/agent_harbor_palette.nim` "
                       "`pieStylesheet`")
 PIE_WEDGE_PROP = "--ah-pie-wedge"
 PIE_IDLE_CLASS = ".ah-pie-idle"

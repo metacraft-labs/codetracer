@@ -17,10 +17,11 @@ import std/times
 import ../app/views/[agent_session_view, styled_row, top_bar]
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity, ah_tui_changes_inbox_parts,
                         ah_tui_inbox_popover]
-import ../../viewmodel/views/[agent_harbor_activity_words, agent_harbor_palette,
-                              agent_harbor_changes_inbox_words]
+import ../../viewmodel/viewmodels/agent_harbor_activity_words
+import ../../viewmodel/views/agent_harbor_changes_inbox_words
+import ../../styles/agent_harbor_palette
 import ../app/theme/capabilities
-import ../../viewmodel/views/agent_harbor_sessions_bar_words
+import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import ./agent_harbor_session_composers
 import isonim/core/signals
 import nim_agents_isonim_viewmodels

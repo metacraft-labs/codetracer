@@ -56,7 +56,8 @@ import ../../keymap/[base_keymaps, context_keys, keymap_router, scope_path,
                      editing_keymap]
 import ../../input/element_press
 import ../../../../common/key_names
-import ../../../headless_app/[agent_harbor_timelines, agent_harbor_activity_input]
+import ../../../headless_app/agent_harbor_timelines
+import ../../input/agent_harbor_activity_input
 
 const
   Session = "5e551011-0000-4000-8000-0000000000d1"

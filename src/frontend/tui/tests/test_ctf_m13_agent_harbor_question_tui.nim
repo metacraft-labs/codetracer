@@ -71,7 +71,7 @@ import ../app/views/shell
 import ../app/views/styled_row
 import ../app/theme/capabilities
 import ../../viewmodel/keymap/[editing_keymap, keymap_router]
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 import ../host/agent_harbor_source
 import headless_app/welcome_tabs
 

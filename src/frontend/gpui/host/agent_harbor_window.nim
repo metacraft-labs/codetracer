@@ -16,7 +16,7 @@
 ## these answer and routes its presses to them.
 ##
 ## The shown session's activity takes the keys and the wheel by the
-## terminal's rule (`headless_app/agent_harbor_activity_input`): while its
+## terminal's rule (`viewmodel/input/agent_harbor_activity_input`): while its
 ## tab is shown, a key resolves in the `sessionActivity` scope
 ## (`activityScopePath`), the activity's own table first and the window's
 ## after it, and an operation of the timeline runs on it (`runActivityKey`);
@@ -34,13 +34,13 @@
 ## `2 AH`; `Agent Harbor unavailable`, short `AH off`, when the server
 ## refused or could not be read; nothing while no session waits in the list.
 
-import ../../headless_app/[agent_harbor_activity_input, agent_harbor_host,
-                           pane_clicks, welcome_tabs]
+import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
+import ../../viewmodel/input/agent_harbor_activity_input
 import ../../viewmodel/keymap/editing_keymap
 import ../../viewmodel/input/element_press
 import ../agent_harbor/[ah_agent_session_tab, ah_session_activity]
 import ../window_top_bar
-import ../../viewmodel/views/agent_harbor_sessions_bar_words
+import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import nim_agents_isonim_viewmodels
 
 export agent_harbor_host

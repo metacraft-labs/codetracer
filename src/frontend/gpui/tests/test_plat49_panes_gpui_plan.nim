@@ -38,7 +38,7 @@ import headless_app/session_tabs
 import gpui/chrome
 import gpui/window_geometry
 import gpui/window_top_bar
-from viewmodel/views/agent_harbor_palette import PieTabPx
+from styles/agent_harbor_palette import PieTabPx
 import gpui/app/dock_projection
 import gpui/app/leaves      # the call trace's row geometry and colours
 import styles/generated/design_tokens

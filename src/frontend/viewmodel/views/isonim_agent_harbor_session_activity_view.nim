@@ -67,7 +67,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
-import ./agent_harbor_activity_words
+import ../viewmodels/agent_harbor_activity_words
 import ./isonim_agent_harbor_suggested_actions_view
 
 export signals, computation, components, session_timeline_vm,

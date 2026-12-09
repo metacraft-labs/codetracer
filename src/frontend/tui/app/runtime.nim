@@ -39,7 +39,6 @@
 import std/[math, monotimes, options, os, strutils, tables]
 
 import codetracer_embed   # PLAT-43: `BaseKeymap`, `selectKeymap`
-from ../../viewmodel/keymap/scope_path import SessionActivityScope  # CTF-M3
 import ct_docking_layout/auto_hide_hover
 import headless_app/codetracer_panes
 import headless_app/file_tree_menu   # K19: the Files pane's menu

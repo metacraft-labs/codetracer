@@ -15,7 +15,7 @@ import std/[strutils, unittest]
 import codetracer_embed
 import headless_app/session_tabs
 import ../app/views/top_bar
-import ../../viewmodel/views/agent_harbor_sessions_bar_words
+import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 
 const Bell = "\xE2\x8D\xBE"
 

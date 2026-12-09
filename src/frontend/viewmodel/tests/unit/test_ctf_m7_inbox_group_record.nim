@@ -1,5 +1,5 @@
 ## The desktop caption bar's inbox group record
-## (`headless_app/agent_harbor_tab_records.inboxGroupRecord`, CTF-M7 4b): the
+## (`viewmodels/agent_harbor_tab_records.inboxGroupRecord`, CTF-M7 4b): the
 ## record the Electron renderer draws is the shared group state and words
 ## (`agent_harbor_sessions_bar_words`), read from the window's `InboxVM`, as
 ## the GPUI window's `inboxGroup` reads them:
@@ -21,8 +21,8 @@ import std/[strutils, unittest]
 import isonim/core/owner
 import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/synthetic_inbox
-import ../../views/[isonim_session_tabs_view, agent_harbor_sessions_bar_words]
-import ../../../headless_app/agent_harbor_tab_records
+import ../../views/isonim_session_tabs_view
+import ../../viewmodels/[agent_harbor_sessions_bar_words, agent_harbor_tab_records]
 
 proc recordOf(fixture: string; autoOn = false; load = true): InboxGroupRecord =
   var got: InboxGroupRecord

@@ -1,4 +1,4 @@
-## headless_app/agent_harbor_tab_records.nim — the desktop app's caption bar
+## viewmodels/agent_harbor_tab_records.nim — the desktop app's caption bar
 ## as one strip: the recordings' tabs and the opened Agent Harbor sessions'
 ## tabs (manager decision D88), from the Electron renderer's replay sessions
 ## and the session strip its main process feeds (D92).
@@ -7,14 +7,15 @@
 ## when to redraw; what the bar holds, which tab a press names, which tab is
 ## active and what the item says are here, pure, so they are tested without
 ## a window (`viewmodel/tests/unit/test_ctf_m3_agent_harbor_tab_records.nim`).
-## The view is `viewmodel/views/isonim_session_tabs_view`'s; the words are
+## The records are `session_tab_records`', drawn by
+## `viewmodel/views/isonim_session_tabs_view`; the words are
 ## `agent_harbor_strip_views`'. The inbox group after the item (CTF-M7 4b)
 ## is built here from the window's `InboxVM`, with every front-end's state
 ## and words (`agent_harbor_sessions_bar_words`). Native and JavaScript.
 
 import nim_agents_isonim_viewmodels
-import ../viewmodel/views/[isonim_session_tabs_view, agent_harbor_sessions_bar_words]
-import ./agent_harbor_strip_views
+import ./[session_tab_records, agent_harbor_sessions_bar_words]
+import ../../headless_app/agent_harbor_strip_views
 
 type
   StripTargetKind* = enum

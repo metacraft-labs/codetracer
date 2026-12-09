@@ -69,7 +69,7 @@ import headless_app/welcome_tabs
 import headless_app/agent_harbor_host
 import ../host/agent_harbor_window
 import ../agent_harbor/ah_agent_session_tab
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 
 const
   apiKey = "codetracer-gpui-question-key"

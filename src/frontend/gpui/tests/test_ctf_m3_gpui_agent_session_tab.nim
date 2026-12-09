@@ -20,7 +20,7 @@
 ## * **A press on the activity is routed, as in the terminal and the desktop
 ##   app**: drawn with the window's press route, a press on a line that opens
 ##   is resolved in the activity's scope through the window's pointer rows
-##   (`headless_app/agent_harbor_activity_input.pressActivityElement`: the
+##   (`input/agent_harbor_activity_input.pressActivityElement`: the
 ##   CUA base, GPUI's delivery) and opens the line and selects it; a second
 ##   press closes it; a user's row for the press runs the user's operation
 ##   instead. The events are invented (the real server's probe sessions
@@ -42,11 +42,11 @@ from isonim_gpui/bindings import gpui_reset_tree
 import ../../headless_app/agent_session_model
 import ../agent_harbor/ah_agent_session_tab
 import ../app/edit_arm   # `GpuiDelivery`
-import ../../headless_app/agent_harbor_activity_input
+import ../../viewmodel/input/agent_harbor_activity_input
 import ../../viewmodel/input/element_press
 import ../../viewmodel/keymap/[base_keymaps, context_keys, editing_keymap, keymap_router,
                                user_keymap]
-import ../../viewmodel/views/agent_harbor_activity_words
+import ../../viewmodel/viewmodels/agent_harbor_activity_words
 from ../../viewmodel/views/agent_harbor_words import CutSeparators
 
 let r = GpuiRenderer()

@@ -69,7 +69,7 @@
 ##      (red only on a row with no failure line) and filter counts — are
 ##      derived here from the
 ##      viewmodel and the design-system palette
-##      (`viewmodel/views/agent_harbor_palette.nim`, the roles GPUI resolves)
+##      (`styles/agent_harbor_palette.nim`, the roles GPUI resolves)
 ##      and compared with the cells.
 ##   3. A REAL TERMINAL. `tests/apps/app_agent_harbor_story.nim` (the
 ##      terminal story host) is spawned in a pty by TermAssert and its frame

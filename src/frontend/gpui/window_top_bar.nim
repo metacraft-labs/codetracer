@@ -33,7 +33,7 @@ import headless_app/session_tabs
 import ./window_geometry
 from ../styles/generated/design_tokens import DesignMode
 from ./chrome import chromeOf, crTabActiveBackground, crTabStripBackground
-from ../viewmodel/views/agent_harbor_palette import AhPalette, ahPalette,
+from ../styles/agent_harbor_palette import AhPalette, ahPalette,
   PieInks, pieInks, PieTabPx
 
 export session_tabs, tables

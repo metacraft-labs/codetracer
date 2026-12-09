@@ -10,7 +10,9 @@ import isonim/dsl/ui
 import isonim/core/[signals, computation]
 import isonim/dsl/components
 import isonim/testing/mock_dom
-from ./agent_harbor_sessions_bar_words import AutoSwitchIndicatorText,
+import ../viewmodels/session_tab_records
+export session_tab_records
+from ../viewmodels/agent_harbor_sessions_bar_words import AutoSwitchIndicatorText,
   AutoSwitchIndicatorTitle
 
 # The generic procs expand the DSL at their caller.
@@ -21,11 +23,6 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 type
-  SessionSubTabState* = enum
-    sstReady = "ready"
-    sstLoading = "loading"
-    sstFailed = "failed"
-
   SessionSubTabDisplayMode* = enum
     ## Adaptive presentation of same-workspace sub-tab pills
     ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs"):
@@ -35,55 +32,6 @@ type
     ##   numeric pills (`1`, `2`, `3`, …) while preserving full tooltips.
     sstdExpanded = "expanded"
     sstdCompact = "compact"
-
-  SessionSubTabRecord* = object
-    ## One numbered trace sub-tab inside a same-workspace session tab
-    ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and
-    ## calm in-place loading").
-    id*: string
-    sessionIndex*: int
-    number*: int
-    label*: string
-    tooltip*: string
-    kind*: string
-    state*: SessionSubTabState
-    active*: bool
-
-  SessionTabRecord* = object
-    label*: string
-    agentSession*: bool
-      ## An opened Agent Harbor session's tab (CTF-M3, manager decision D88):
-      ## a tab of the one strip with no recording behind it. It is drawn even
-      ## when it is the strip's only tab, and is always closable (closing it
-      ## sends the session back to the session list).
-    tooltip*: string
-      ## The tab's tooltip ("" for none): an Agent Harbor tab's is the
-      ## session's state.
-    sessionIndex*: int = -1
-    subTabs*: seq[SessionSubTabRecord]
-
-  AgentHarborItemRecord* = object
-    ## The bar's Agent Harbor item: how many sessions wait in the session
-    ## list, which it opens. "" draws no item. The caller picks the full or
-    ## short words for the room the bar has ("2 Agent Harbor sessions",
-    ## "2 AH"; `spec/GUI/Agent-Harbor-Front-End.md`, "The item's words").
-    text*: string
-    tooltip*: string
-
-  InboxGroupRecord* = object
-    ## The bar's inbox group (CTF-M7 4b; CTF-P1d step 8, D32): the bell with
-    ## the inbox's count, Previous and Next, and the auto-switch mark,
-    ## right-aligned after the Agent Harbor item. Not drawn unless `shown`.
-    ## Every front-end reads the same state and words
-    ## (`agent_harbor_sessions_bar_words`); `headless_app/agent_harbor_tab_records`
-    ## builds this from the window's `InboxVM`.
-    shown*: bool
-    muted*: bool          ## nothing waits: the bell in the quiet ink, no count
-    badge*: string        ## the count beside the bell; "" for none
-    badgeRole*: string    ## the count's ink: `warning`, `info` or `quiet`
-    prevEnabled*, nextEnabled*: bool
-    autoOn*: bool         ## auto-switch is on: the mark beside the bell
-    bellTitle*, prevTitle*, nextTitle*: string
 
   SessionTabsCallbacks* = object
     onSelect*: proc(index: int)

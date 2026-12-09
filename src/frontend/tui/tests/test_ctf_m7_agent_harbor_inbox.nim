@@ -46,7 +46,7 @@ import ../app/views/[shell, top_bar]
 import ../app/theme/capabilities
 import ../../viewmodel/keymap/[editing_keymap, keymap_router]
 import ../host/agent_harbor_source
-import ../../viewmodel/views/agent_harbor_sessions_bar_words
+import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import headless_app/welcome_tabs
 
 const

@@ -1,4 +1,4 @@
-## headless_app/agent_harbor_activity_input.nim -- how the keys and presses
+## input/agent_harbor_activity_input.nim -- how the keys and presses
 ## reach an opened Agent Harbor session's activity, for every host.
 ##
 ## The rule is the terminal's (`tui/app/runtime`, CTF-M3): while a session's
@@ -22,9 +22,9 @@
 ## Pure: native and JavaScript.
 
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
-import ../viewmodel/keymap/[editing_keymap, scope_path]
-import ../viewmodel/input/element_press
-import ../viewmodel/views/agent_harbor_activity_words
+import ../keymap/[editing_keymap, scope_path]
+import ./element_press
+import ../viewmodels/agent_harbor_activity_words
 
 export scope_path
 

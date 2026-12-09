@@ -23,7 +23,7 @@ import isonim/core/owner
 import nim_agents_isonim_viewmodels
 import ../agent_harbor/[ah_tui_canvas, ah_tui_changes_inbox_parts, ah_tui_session_composer]
 import ../host/agent_harbor_session_composers
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 
 const
   Session = "5ca1ab1e-0b09-4b00-8000-00000000b009"

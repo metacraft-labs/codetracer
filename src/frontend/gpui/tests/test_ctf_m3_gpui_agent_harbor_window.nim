@@ -39,7 +39,7 @@ import ../window_top_bar
 import ../app/edit_arm   # `GpuiDelivery`: the window's router's delivery
 import viewmodel/keymap/[base_keymaps, context_keys, keymap_router,
                          editing_keymap]
-import headless_app/agent_harbor_activity_input
+import viewmodel/input/agent_harbor_activity_input
 import test_support/agent_harbor_thin_fleet
 import isonim/core/owner
 

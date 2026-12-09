@@ -1,4 +1,4 @@
-## viewmodel/views/agent_harbor_palette.nim — CTF-P1b. The design-system
+## styles/agent_harbor_palette.nim — CTF-P1b. The design-system
 ## roles the Agent Harbor views of every native front-end paint with, resolved
 ## for one colour mode.
 ##
@@ -17,7 +17,7 @@
 ## over the panel itself.
 
 import std/[algorithm, math, strutils]
-import ../../styles/generated/design_tokens
+import ./generated/design_tokens
 import nim_agents_isonim_viewmodels/agent_harbor/[data_source, session_items,
                                                   progress_pie]
 
@@ -1271,7 +1271,7 @@ proc pieStylesheet*(): string =
   ## terminal do.
   let dark = ahPalette(dmDark)
   let light = ahPalette(dmLight)
-  result = "// GENERATED from `viewmodel/views/agent_harbor_palette.nim` " &
+  result = "// GENERATED from `styles/agent_harbor_palette.nim` " &
     "`pieStylesheet`; do not edit.\n" &
     "// The progress pie's inks per ground and role (`pieInks`): the wedge and\n" &
     "// the edge, each `by-mode(<Dark>, <Light>)`; the rest is the ground.\n"
@@ -1456,7 +1456,7 @@ proc linkStylesheet*(): string =
   ## the terminal do.
   let dark = ahPalette(dmDark)
   let light = ahPalette(dmLight)
-  result = "// GENERATED from `viewmodel/views/agent_harbor_palette.nim` " &
+  result = "// GENERATED from `styles/agent_harbor_palette.nim` " &
     "`linkStylesheet`; do not edit.\n" &
     "// The `link` role's ink per ground (`linkInk`), each `by-mode(<Dark>, <Light>)`.\n" &
     "\n:root\n"

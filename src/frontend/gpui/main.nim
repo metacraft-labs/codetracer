@@ -110,7 +110,7 @@ import ./window_top_bar
 import ./abs_box
 import ./agent_harbor/ah_inbox_group
 from ./agent_harbor/ah_pie import drawPie   # a session tab's progress pie
-from ../viewmodel/views/agent_harbor_palette import ahPalette, PieTabPx
+from ../styles/agent_harbor_palette import ahPalette, PieTabPx
 import ./hover_label                     # the hover label: a control's tooltip, a menu item's reason
 import ./window_chrome                   # PLAT-69: the top bar as the title bar
 import ../../common/window_policy        # PLAT-69: how the window opens
@@ -193,7 +193,7 @@ from ../viewmodel/views/agent_harbor_session_composer_words import
   SessionComposerFocusOperation
 from ./agent_harbor/ah_changes_inbox_parts import panelPresses
 from ../viewmodel/keymap/scope_path import SessionComposerScope
-from ../viewmodel/views/agent_harbor_palette import ahPalette
+from ../styles/agent_harbor_palette import ahPalette
 import ct_docking_layout/auto_hide_hover
 from ct_docking_layout/layout_interaction import equalizeContainerCommand
 import headless_app/codetracer_panes

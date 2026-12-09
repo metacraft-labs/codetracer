@@ -59,7 +59,7 @@ import ../../../common/view_vocabulary/layout_questions
 import ../../../frontend/stories/codetracer_stories
 import ../../../../tools/stories/emit_storybook_stories
 from ../../../frontend/viewmodel/views/agent_harbor_words import danglesBeforeEllipsis
-from ../../../frontend/viewmodel/views/agent_harbor_palette import AhPalette, ahPalette,
+from ../../../frontend/styles/agent_harbor_palette import AhPalette, ahPalette,
   DesignMode, PieGround, PieRole, pieGroundColour, pieInks, inkContrast, PieInkFloor,
   PieRingFloor, PieTabPx, PieLinePx
 # A dropdown item's padding, where its pie starts, a session list row's

@@ -14,7 +14,7 @@
 import std/[strutils, unittest]
 import isonim/core/[owner, signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/synthetic_inbox
-import ../../views/agent_harbor_sessions_bar_words
+import ../../viewmodels/agent_harbor_sessions_bar_words
 
 proc loaded(fixture: string): InboxVM =
   result = newInboxVM(inboxFixture(fixture), cursorName = "default", showPages = false)

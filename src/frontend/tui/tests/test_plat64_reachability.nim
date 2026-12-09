@@ -19,7 +19,7 @@ import ../../viewmodel/keymap/[base_keymaps, client_actions, editing_keymap,
                                operation_catalogue]
 import ../../viewmodel/viewmodels/product_menu
 import ../../viewmodel/viewmodels/transport_icons
-from ../../viewmodel/views/agent_harbor_activity_words import ActivityPressOperations
+from ../../viewmodel/viewmodels/agent_harbor_activity_words import ActivityPressOperations
 
 const
   OnlyByName = [

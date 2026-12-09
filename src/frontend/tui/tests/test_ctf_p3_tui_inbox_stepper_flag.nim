@@ -14,7 +14,7 @@ import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/synthetic_inbox
 
 import ../agent_harbor/[ah_tui_canvas, ah_tui_inbox_panel]
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 
 proc drawn(stepper: bool): AhCanvas =
   var c = newAhCanvas(45, 40, ahPalette(dmDark))

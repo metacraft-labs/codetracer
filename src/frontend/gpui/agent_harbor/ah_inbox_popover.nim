@@ -13,7 +13,8 @@
 import isonim_gpui/renderer
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/inbox_vm
-import ../../viewmodel/views/[agent_harbor_changes_inbox_words, agent_harbor_palette]
+import ../../viewmodel/views/agent_harbor_changes_inbox_words
+import ../../styles/agent_harbor_palette
 import ../../../common/pointer_shape
 
 import ./ah_theme

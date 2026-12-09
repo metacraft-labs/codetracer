@@ -63,9 +63,9 @@ import ./ctf_p3_gpui_cover
 from ../agent_harbor/ah_theme import textWidth, CaptionPx, InsetPx
 from ../chrome import contrastRatio
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
-from ../../viewmodel/views/agent_harbor_activity_words import runningLineId,
+from ../../viewmodel/viewmodels/agent_harbor_activity_words import runningLineId,
   runningStripText, showsUnseenChip
-from ../../viewmodel/views/agent_harbor_palette import timelineInk
+from ../../styles/agent_harbor_palette import timelineInk
 import ../../viewmodel/agent_harbor_activity_cards
 import ../../viewmodel/viewmodels/agent_activity_feed
 import nim_agents/agent_harbor/fleet_records

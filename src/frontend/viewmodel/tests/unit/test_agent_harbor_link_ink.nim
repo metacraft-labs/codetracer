@@ -17,7 +17,7 @@
 ## No mocks: the palette and the stylesheet are the production ones.
 
 import std/[math, strutils, unittest]
-import ../../views/agent_harbor_palette
+import ../../../styles/agent_harbor_palette
 
 const LinkInksSheet = staticRead("../../../styles/components/agent_harbor_link_inks.styl")
 

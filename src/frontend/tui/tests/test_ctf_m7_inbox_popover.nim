@@ -13,7 +13,7 @@ import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/synthetic_inbox
 
 import ../agent_harbor/[ah_tui_canvas, ah_tui_inbox_popover]
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 
 const Cols = 45
 const Rows = 24

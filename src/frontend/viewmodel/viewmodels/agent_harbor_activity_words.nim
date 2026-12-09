@@ -1,4 +1,4 @@
-## views/agent_harbor_activity_words.nim
+## viewmodels/agent_harbor_activity_words.nim
 ##
 ## What every host's session activity timeline draws besides the lines the
 ## viewmodel publishes (`SessionTimelineVM.lines`): the words of its chrome

@@ -15,7 +15,7 @@
 ## ## Colours
 ##
 ## Every colour is a design-system role resolved by
-## `viewmodel/views/agent_harbor_palette.nim` — the resolution GPUI uses — and
+## `styles/agent_harbor_palette.nim` — the resolution GPUI uses — and
 ## painted as a LITERAL 24-bit colour (`CellStyle.fg` / `.bg`). The Agent
 ## Harbor views paint the web's design-system roles in both modes, which
 ## the debugger's `SemanticRole` table does not carry. The story host (`ah_tui_story_host.nim`) writes them as they
@@ -64,7 +64,7 @@ import isonim/viewmodel
 import nim_agents_isonim_viewmodels/agent_harbor/data_source
 from ../../viewmodel/views/agent_harbor_words import trimBeforeEllipsis,
   trimAfterEllipsis, cutPath, cutInputValue
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 import ../app/views/pie_glyph
 
 export styled_row, agent_harbor_palette, data_source, viewmodel, pie_glyph
