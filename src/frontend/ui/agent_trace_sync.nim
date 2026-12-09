@@ -787,7 +787,11 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     result = @[]
     if data.isNil or data.services.isNil or data.services.debugger.isNil:
       return
-    for v in data.services.debugger.locals:
+    # A copy of each element, not the iterator's `lent` one: on the JS
+    # backend the loop body captures it, and a `lent` cannot be captured
+    # (without `-d:nimNoLentIterators` this was a compile error).
+    for element in data.services.debugger.locals:
+      let v = element
       if v.isNil:
         continue
       var presentedText = ""
