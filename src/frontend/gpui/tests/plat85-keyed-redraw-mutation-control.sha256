@@ -3,8 +3,8 @@
 # Refreshed with --record-control-hashes, gated by the needle
 # scan (§39a).
 7fa81ecf588e474558cd017b123f09d7851a389d1ad44795259425d680782b91  src/frontend/gpui/element_reuse.nim
-16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d  src/frontend/gpui/app/leaves.nim
+01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d  src/frontend/gpui/app/leaves.nim
 19c2d85caa04005aaa3039ad15b0b9589df709ef4ffecc15e6410ffd7cf30629  src/frontend/gpui/window_clicks.nim
-5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a  src/frontend/gpui/main.nim
-7450443c3285e4c4f835f9ceff9f063c08b1fdaa51533d7a7620701d603f89f7  src/frontend/gpui/tests/test_gpui_element_reuse.nim
-12b21747c8e40209030b12d4dbafd960f724524a82c14f58f1a96c6488793a09  src/frontend/gpui/tests/test_gpui_keyed_redraw.nim
+a3b3b04110209339f0b045e6312f8f08d429a1a3c507481fcf63398480001c1d  src/frontend/gpui/main.nim
+af61edf80a90b336be44874eab7ce5a7ae7e36ec322b5dad70a32c25f92d230b  src/frontend/gpui/tests/test_gpui_element_reuse.nim
+a456fddf346840fcfe9e3b850fefc0f378a4ea1ddd4c2891d9d6ff49901bdd4b  src/frontend/gpui/tests/test_gpui_keyed_redraw.nim
