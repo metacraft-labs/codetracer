@@ -147,6 +147,32 @@ async function stripState(page: Page): Promise<StripState> {
   }, [row, bar, rowsHost] as const);
 }
 
+/**
+ * Whether the rows drawn are the fit's for the window's present width: each
+ * row's fit start (`data-row-start`) plus what the fit puts on it (its tabs,
+ * the gaps between them, and on the chip's row the gap, the chip and the
+ * room after it) spans this width's row. After a resize the strip redraws
+ * on the next frame, so a check that reads the DOM first would read the rows
+ * of the width before. With no rows there is nothing to wait for.
+ */
+function drawnForWidth(s: StripState): boolean {
+  const rowWidth = s.width - 2 * RowInsetPx;
+  return s.rows.every((r) => {
+    if (r.start === null) return false;
+    const n = r.tabs.length;
+    const used = n * RowTabPx + Math.max(0, n - 1) * TabGapPx + (r.chip ? TabGapPx + ChipPx + ChipGapPx : 0);
+    return Math.abs(r.start + used - rowWidth) <= 2;
+  });
+}
+
+/** Waits for the strip to be drawn for the window's present width. */
+async function settled(page: Page, label: string): Promise<StripState> {
+  await expect
+    .poll(async () => drawnForWidth(await stripState(page)), { message: `${label}: the rows drawn for this width`, timeout: 20_000 })
+    .toBe(true);
+  return await stripState(page);
+}
+
 /** Every rule the strip keeps at any width. */
 function checkStrip(s: StripState, label: string) {
   const onRows = s.rows.reduce((n, r) => n + r.tabs.length, 0);
@@ -210,13 +236,13 @@ test.describe("CTF-M3 4e: the caption strip's tabs spill onto rows above the bar
 
     // Wide: whatever the fit chose, the strip keeps its rules.
     await resize(electronApp, ctPage, 2400);
-    checkStrip(await stripState(ctPage), "2400px");
+    checkStrip(await settled(ctPage, "2400px"), "2400px");
     await ctPage.screenshot({ path: testInfo.outputPath("1-wide.png") });
 
     // Narrower: the tabs leave the line for rows, under three of them.
     await resize(electronApp, ctPage, 1200);
     await expect.poll(async () => (await stripState(ctPage)).rows.length).toBeGreaterThan(0);
-    const rows = await stripState(ctPage);
+    const rows = await settled(ctPage, "1200px");
     checkStrip(rows, "1200px");
     expect(rows.lineTabs).toBe(0);
     await ctPage.screenshot({ path: testInfo.outputPath("2-rows.png") });
@@ -233,7 +259,7 @@ test.describe("CTF-M3 4e: the caption strip's tabs spill onto rows above the bar
         return s.rows.length === 3 && s.rows[2].chip;
       }, { timeout: 20_000 })
       .toBe(true);
-    const full = await stripState(ctPage);
+    const full = await settled(ctPage, "1060px");
     checkStrip(full, "1060px");
     expect(full.rows[2].chip, "the last row ends in the chip").toBe(true);
     await ctPage.screenshot({ path: testInfo.outputPath("3-chip.png") });
