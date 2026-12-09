@@ -89,16 +89,13 @@ proc tabMinCellsOf(vm: InitiativeTabStripVM; tab: StripTab): int =
 proc buttonStateInk*(p: AhPalette; state: RecordingState): string =
   ## A recording button's number (and `+N`'s, and its mark) in its state's
   ## role, on the buttons' ground (the panel's), held to a status word's
-  ## 4.5:1 there (WCAG 2.2 SC 1.4.3). Dark keeps the
-  ## roles themselves (7:1 or more there). Light's roles fall under the text
-  ## floor on its warm panel (#e6e2db; terminal review of the process
-  ## switcher, 2026-11-25: the warning role 2.76:1, the error role 3.74:1,
-  ## the caption role 3.55:1), so Light takes readable steps: a failed one
-  ## the error role's 700 step (its hover step, red/700, 5.0:1, by the
-  ## rule); a missing one the design system's orange/800 (#9a3412, 5.66:1;
-  ## `recordingMissingInk`, which also keeps Dark's role); a loading one the
-  ## label role, as the web's `.ah-rec-loading` (9.7:1), its `…` saying it
-  ## loads.
+  ## 4.5:1 there (WCAG 2.2 SC 1.4.3): a failed one by the rule for status
+  ## text (`statusTextInk`), a missing one `recordingMissingInk`, a loading
+  ## one the label role in Light, as the web's `.ah-rec-loading`, its `…`
+  ## saying it loads. Both modes' roles hold the floor on the panel (Light's
+  ## #efeeec since the Light theme of 2026-11-19: error 5.58:1, warning
+  ## 6.30:1); on the warm panel before it (#e6e2db) Light's fell under it and
+  ## the rule took darker steps.
   case state
   of rsReady: p.textLabel
   of rsLoading: (if p.mode == dmDark: p.textCaption else: p.textLabel)
