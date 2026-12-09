@@ -117,6 +117,10 @@ type
       ## source, or closed. Offered only by a front-end that draws the Macro
       ## Expansion pane (`editorTextContextMenu`'s `macroExpansion`).
     caPixelShowValueOrigin = "pixel-show-value-origin"
+      ## A Pixel History entry's "Show value origin" (K76): the origin chain
+      ## of the recorded value the colour that draw wrote came from, or the
+      ## refusal by name (`pixel_history_vm.valueOriginOf`); the entry is
+      ## `ContextTarget.index`.
     caOpenAgentHarborSession = "open-agent-harbor-session"
       ## CTF-M3: an entry of the Agent Harbor session list (the top bar's
       ## `[N Agent Harbor sessions]` menu): opens that session as a tab; the
@@ -124,10 +128,6 @@ type
     caActivateSessionTab = "activate-session-tab"
       ## CTF-M3 4e: an entry of the caption strip's `+N` menu: shows that
       ## session tab; the entry carries the tab's index as its value.
-      ## A Pixel History entry's "Show value origin" (K76): the origin chain
-      ## of the recorded value the colour that draw wrote came from, or the
-      ## refusal by name (`pixel_history_vm.valueOriginOf`); the entry is
-      ## `ContextTarget.index`.
     caTestSmartOpenOrRecord = "test-smart-open-or-record"
       ## CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ1..3): per-row Test Results
       ## context menu operations, backed by `TestResultsVM.rowContextMenu`.

@@ -1854,9 +1854,11 @@ const
 
 proc drawTopBar(r: GpuiRenderer)
 proc currentTopBandPx(): int
-proc containerHeightPx(): int
   ## CTF-M3 4e: what the top bar takes above the arrangement now, its rows
   ## band included (`window_top_bar.topBandPxOf`).
+proc containerHeightPx(): int
+  ## CTF-M3 4e: the arrangement's container height, the top band taken out
+  ## (defined with the viewport's sizing below).
 proc toolAvailable(tool: GToolButton): bool
   ## PLAT-48: the top bar over the window (defined with its handlers below).
 proc handleTopPress(r: GpuiRenderer; x, y: int): bool
@@ -3472,8 +3474,10 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
   ## PLAT-50: a right-click menu's chosen entry (the keys choose too).
 
 proc openContextMenuAt(r: GpuiRenderer; menu: ContextMenuModel; x, y: int)
-proc toggleOverflowMenu(r: GpuiRenderer)
   ## PLAT-50: forward-declared for the dock labels' right-click menu.
+proc toggleOverflowMenu(r: GpuiRenderer)
+  ## CTF-M3 4e: the caption strip's `+N` menu, opened or closed (defined with
+  ## the context menu's handlers below).
 
 
 # ---------------------------------------------------------------------------
