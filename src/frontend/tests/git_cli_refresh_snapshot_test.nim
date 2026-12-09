@@ -208,25 +208,40 @@ proc runCases() {.async.} =
         cstring"/bin/sh", @[cstring"-c", cstring"command -v git"],
         js{encoding: cstring"utf8"}).to(cstring)
       ($which).strip()
-    let slowBin = workspace & "/slow-bin"
-    makeDir(slowBin)
-    # The three short questions before `status` are not slowed down: the ticks
-    # below count the two reads.
-    writeText(slowBin & "/git", "#!/bin/sh\n" &
-      "case \" $* \" in *\" --show-object-format \"*|*\" --get-regexp \"*|*\" for-each-ref \"*) ;; *) sleep 0.2 ;; esac\nexec '" & gitPath & "' \"$@\"\n")
-    discard nodeFs.chmodSync(cstring(slowBin & "/git"), 0o755)
+    # Whether the two reads run side by side, observed in the order git
+    # started and finished, not in timer ticks, which a busy host thins out.
+    # Each wrapped git logs "s" when it starts, waits until both reads have
+    # started (at most 5 s), then logs "e" and runs. Reads issued side by
+    # side log "ss" before any "e", however slow the host; reads made one
+    # after the other log "se" first, after a 5 s wait. The three short
+    # questions before `status` are not the two reads: they run straight
+    # through and log nothing.
+    let gate = workspace & "/order-gate"
+    makeDir(gate)
+    let orderBin = workspace & "/order-bin"
+    makeDir(orderBin)
+    writeText(orderBin & "/git", "#!/bin/sh\n" &
+      "case \" $* \" in *\" --show-object-format \"*|*\" --get-regexp \"*|*\" for-each-ref \"*) exec '" & gitPath & "' \"$@\" ;; esac\n" &
+      "log='" & gate & "/log'\n" &
+      "echo s >> \"$log\"\n" &
+      "i=0\n" &
+      "while [ \"$(grep -c s \"$log\")\" -lt 2 ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done\n" &
+      "echo e >> \"$log\"\n" &
+      "exec '" & gitPath & "' \"$@\"\n")
+    discard nodeFs.chmodSync(cstring(orderBin & "/git"), 0o755)
+    writeText(gate & "/log", "")
     let savedPath = $getEnv(cstring"PATH")
-    setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
+    setEnv(cstring"PATH", cstring(orderBin & ":" & savedPath))
     let slow = await read(repo)
     setEnv(cstring"PATH", cstring(savedPath))
-    ck not slow.answeredInline and slow.ticks >= 10,
-       "a slow git: the event loop ticked while the snapshot was read (" &
+    var order = ""
+    for c in $nodeFs.readFileSync(cstring(gate & "/log"), cstring"utf8").to(cstring):
+      if c in {'s', 'e'}: order.add c
+    ck not slow.answeredInline and slow.ticks >= 1,
+       "a slow git: the event loop ran while the snapshot was read (" &
        $slow.ticks & " ticks)"
-    # Two 0.2 s reads one after the other would leave ~80 ticks; side by
-    # side they leave ~40. 70 is the line between, with slack for a busy
-    # host on either side.
-    ck slow.ticks < 70,
-       "a slow git: the two reads ran side by side (" & $slow.ticks & " ticks)"
+    ck order.startsWith("ss"),
+       "a slow git: the two reads ran side by side (" & order & ")"
     ck slow.snapshot == clean.snapshot, "a slow git: the same snapshot"
 
   # -- claim 2 ----------------------------------------------------------
