@@ -398,9 +398,11 @@ proc findScanFrame(name: string; d: ref EditingDocument): Scenario =
 
 proc viewportAfterKey(name: string; d: ref EditingDocument;
                       reps = 10): Scenario =
-  ## The desktop shared editor's per-keystroke viewport work, after the
-  ## key itself: move the line index through the key's change set and read
-  ## the visible lines. Only that work is timed.
+  ## A front end's per-keystroke viewport work, after the key itself: move
+  ## the view's line index through the key's change set and read the
+  ## visible lines, through the core's document handle (a native front end
+  ## reads a rope-only document's lines without building its flat text;
+  ## on JavaScript the handle is the flat text). Only that work is timed.
   var ix = buildLineIndex(d[].state.doc, d[].timeline.version)
   Scenario(name: name, run: proc (sw: var Stopwatch): int =
     d.middle()
@@ -409,10 +411,10 @@ proc viewportAfterKey(name: string; d: ref EditingDocument;
       d.key("z")
       sw.start()
       let cs = d[].timeline.delta(before)
-      ix = updatedLineIndex(ix, cs, d[].state.doc, d[].timeline.version)
+      ix = updatedLineIndex(ix, cs, d[].state.docText, d[].timeline.version)
       let top = max(0, d[].caretLine - 25)
       var bytes = 0
-      for l in top ..< top + 50: bytes += ix.lineText(d[].state.doc, l).len
+      for l in top ..< top + 50: bytes += ix.lineText(d[].state.docText, l).len
       sw.stop()
       doAssert bytes > 0
     reps)

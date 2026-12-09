@@ -38,7 +38,7 @@ import std/[algorithm, strutils, tables]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[change_set, decoration, range_set,
-                            document_version, brackets, folding]
+                            document_version, brackets, folding, text_store]
 from ../viewmodel/editor/selection import ColumnPolicy, DefaultColumnPolicy
 import ../tui/app/syntax/lexical
 import ../tui/app/syntax/token_class
@@ -68,8 +68,18 @@ proc buildLineIndex*(text: string; version: DocumentVersion): LineIndex =
   result.version = version
   result.built = true
 
-proc updatedLineIndex*(old: LineIndex; cs: ChangeSet; text: string;
-                       version: DocumentVersion): LineIndex =
+# The document a view reads: its flat text, or (PLAT-94) the core's handle,
+# which reads a span or a byte from whichever form it holds — a native
+# front end's frame must not build a rope-only document's flat text.
+template viewLen(s: string): int = s.len
+template viewByte(s: string; i: int): char = s[i]
+template viewSlice(s: string; a, b: int): string = s[a ..< b]
+template viewLen(s: SharedText): int = s.textLen
+template viewByte(s: SharedText; i: int): char = s.byteOf(i)
+template viewSlice(s: SharedText; a, b: int): string = s.sliceText(a, b)
+
+proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
+                          version: DocumentVersion): LineIndex =
   ## `old` moved through `cs` onto `text`: the line starts before the first
   ## change are kept, those after the last one shift by the length change, and
   ## only the changed span of the new text is scanned for newlines — so a
@@ -80,7 +90,7 @@ proc updatedLineIndex*(old: LineIndex; cs: ChangeSet; text: string;
   if rs.len == 0:
     result = old
     result.version = version
-    result.textLen = text.len
+    result.textLen = viewLen(text)
     return
   var loA = rs[0].fromA
   var hiA = rs[0].toA
@@ -91,21 +101,21 @@ proc updatedLineIndex*(old: LineIndex; cs: ChangeSet; text: string;
     hiA = max(hiA, r.toA)
     loB = min(loB, r.fromB)
     hiB = max(hiB, r.toB)
-  let delta = text.len - old.textLen
+  let delta = viewLen(text) - old.textLen
   result.starts = newSeqOfCap[int](old.starts.len + 8)
   var i = 0
   while i < old.starts.len and old.starts[i] <= loA:
     result.starts.add old.starts[i]
     inc i
-  for p in loB ..< min(hiB, text.len):
-    if text[p] == '\n':
+  for p in loB ..< min(hiB, viewLen(text)):
+    if viewByte(text, p) == '\n':
       result.starts.add p + 1
   while i < old.starts.len and old.starts[i] <= hiA:
     inc i
   while i < old.starts.len:
     result.starts.add old.starts[i] + delta
     inc i
-  result.textLen = text.len
+  result.textLen = viewLen(text)
   result.version = version
   result.built = true
 
@@ -136,11 +146,11 @@ func lineOfOffset*(ix: LineIndex; offset: int): int =
     else: hi = mid - 1
   lo
 
-proc lineText*(ix: LineIndex; text: string; line0: int): string =
+proc lineText*[T](ix: LineIndex; text: T; line0: int): string =
   if line0 < 0 or line0 >= ix.starts.len: return ""
   let a = ix.lineStart(line0)
   let b = ix.lineEnd(line0)
-  if b <= a: "" else: text[a ..< b]
+  if b <= a: "" else: viewSlice(text, a, b)
 
 # ---------------------------------------------------------------------------
 # Columns: the core's bytes and Monaco's UTF-16 units
@@ -457,6 +467,50 @@ proc hiddenRanges*(ix: LineIndex; text: string; folded: openArray[int];
   ## The 0-based line ranges hidden by `folded` heads, merged and sorted.
   if folded.len == 0: return @[]
   hiddenRanges(indentsOf(ix, text, policy), folded)
+
+type
+  SharedIndents = object
+    ## The same source of indents over the core's document handle (a ref:
+    ## nothing to copy), reading a line from whichever form it holds.
+    when defined(js):
+      ix: LineIndex
+    else:
+      ix: ptr LineIndex
+    text: SharedText
+    policy: ColumnPolicy
+
+template sharedIndexOf(s: SharedIndents): untyped =
+  when defined(js): s.ix else: s.ix[]
+
+func lineCount(s: SharedIndents): int = s.sharedIndexOf.lineCount
+
+proc indentOf(s: SharedIndents; line: int): int =
+  if line < 0 or line >= s.sharedIndexOf.lineCount: -1
+  else: indentColumns(s.sharedIndexOf.lineText(s.text, line), s.policy)
+
+when defined(js):
+  # As `indentsOf`: an object literal, so the index's arrays are shared,
+  # not copied into the value.
+  proc sharedIndentsOf(ix: LineIndex; text: SharedText;
+                       policy: ColumnPolicy): SharedIndents {.
+    importjs: "({ix: #, text: #, policy: #})".}
+else:
+  template sharedIndentsOf(ix: LineIndex; text: SharedText;
+                           policy: ColumnPolicy): SharedIndents =
+    SharedIndents(ix: unsafeAddr ix, text: text, policy: policy)
+
+proc foldEnd*(ix: LineIndex; text: SharedText; head0: int;
+              policy = DefaultColumnPolicy): int =
+  sharedIndentsOf(ix, text, policy).scopeEnd(head0)
+
+proc isFoldable*(ix: LineIndex; text: SharedText; line0: int;
+                 policy = DefaultColumnPolicy): bool =
+  sharedIndentsOf(ix, text, policy).opensScope(line0)
+
+proc hiddenRanges*(ix: LineIndex; text: SharedText; folded: openArray[int];
+                   policy = DefaultColumnPolicy): seq[tuple[first, last: int]] =
+  if folded.len == 0: return @[]
+  hiddenRanges(sharedIndentsOf(ix, text, policy), folded)
 
 func isHidden*(hidden: openArray[tuple[first, last: int]]; line0: int): bool =
   for r in hidden:

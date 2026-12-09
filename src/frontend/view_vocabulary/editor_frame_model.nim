@@ -119,7 +119,7 @@ proc newEditorFrameModel*(doc: EditingDocument; lexer: LexerId;
 
 proc ensureIndex*(m: EditorFrameModel) =
   let v = m.doc.timeline.version
-  if not m.index.built or m.index.version != v or m.index.textLen != m.doc.state.doc.len:
+  if not m.index.built or m.index.version != v or m.index.textLen != m.doc.state.docText.textLen:
     m.index = buildLineIndex(m.doc.state.doc, v)
 
 # ---------------------------------------------------------------------------
@@ -146,7 +146,7 @@ proc contextAt*(m: EditorFrameModel; line0: int;
   while m.contextsValid < line0:
     if budget.spent: return (m.contexts[m.contextsValid], false)
     var ctx = m.contexts[m.contextsValid]
-    let runs = tokenRuns(m.lexer, m.index.lineText(m.doc.state.doc, m.contextsValid), ctx)
+    let runs = tokenRuns(m.lexer, m.index.lineText(m.doc.state.docText, m.contextsValid), ctx)
     if m.lineRuns.len <= m.contextsValid: m.lineRuns.add runs
     else: m.lineRuns[m.contextsValid] = runs
     if m.contexts.len <= m.contextsValid + 1: m.contexts.add ctx
@@ -191,7 +191,7 @@ proc retokenizeChange(m: EditorFrameModel; first0, oldLast0, lineDelta: int;
   var states: seq[string] = @[]
   var l0 = first0
   while l0 <= newLast0:
-    runs.add tokenRuns(m.lexer, m.index.lineText(m.doc.state.doc, l0), ctx)
+    runs.add tokenRuns(m.lexer, m.index.lineText(m.doc.state.docText, l0), ctx)
     states.add ctx
     inc l0
     if budget.spent and l0 <= newLast0: break
@@ -233,7 +233,7 @@ proc followChange*(m: EditorFrameModel; before: DocumentVersion; beforeText: str
   for r in cs.changedRangeSeq(individual = true):
     firstLine0 = min(firstLine0, oldIx.lineOfOffset(r.fromA))
     lastLine0 = max(lastLine0, oldIx.lineOfOffset(r.toA))
-  m.index = if known: updatedLineIndex(oldIx, cs, m.doc.state.doc, now)
+  m.index = if known: updatedLineIndex(oldIx, cs, m.doc.state.docText, now)
             else: buildLineIndex(m.doc.state.doc, now)
   if firstLine0 != high(int):
     m.retokenizeChange(firstLine0, lastLine0, m.index.lineCount - oldIx.lineCount, budget)
@@ -246,7 +246,7 @@ proc followChange*(m: EditorFrameModel; before: DocumentVersion; beforeText: str
 proc allHidden*(m: EditorFrameModel): seq[tuple[first, last: int]] =
   ## The lines not drawn: the folds' and the hidden areas'.
   m.ensureIndex()
-  let folded = hiddenRanges(m.index, m.doc.state.doc, m.doc.state.folded)
+  let folded = hiddenRanges(m.index, m.doc.state.docText, m.doc.state.folded)
   if m.hiddenAreas.len == 0: return folded
   var areas: seq[tuple[first, last: int]] = @[]
   for a in m.hiddenAreas:
@@ -258,7 +258,7 @@ proc allHidden*(m: EditorFrameModel): seq[tuple[first, last: int]] =
 proc lineRows*(m: EditorFrameModel; line0: int): seq[DisplayRow] =
   ## Line `line0`'s display rows (one, unwrapped).
   m.ensureIndex()
-  let lt = m.index.lineText(m.doc.state.doc, clamp(line0, 0, m.index.lineCount - 1))
+  let lt = m.index.lineText(m.doc.state.docText, clamp(line0, 0, m.index.lineCount - 1))
   if m.wrapCols <= 0: @[DisplayRow(line: line0, startByte: 0, endByte: lt.len)]
   else: wrapRowsOf(lt, m.wrapCols, m.doc.settings.policy, line0)
 
@@ -348,7 +348,7 @@ proc frameOf*(m: EditorFrameModel; budget = unbounded();
   var behind = false
   for line1 in lines:
     let line0 = line1 - 1
-    let lt = m.index.lineText(m.doc.state.doc, line0)
+    let lt = m.index.lineText(m.doc.state.docText, line0)
     result.widestColumns = max(result.widestColumns, visualColumns(lt))
     var deco = byLine.getOrDefault(line0)
     if m.semanticVersion == m.doc.timeline.version and m.semanticSpans.hasKey(line0):
@@ -366,7 +366,7 @@ proc frameOf*(m: EditorFrameModel; budget = unbounded();
       rowStarts: rowStarts,
       active: line0 == caretLine0, highlighted: line0 in caretLines0,
       currentLine: line0 in caretLines0 and not hasSelection and o.highlightCurrentLine,
-      foldable: isFoldable(m.index, m.doc.state.doc, line0),
+      foldable: isFoldable(m.index, m.doc.state.docText, line0),
       folded: line0 in m.doc.state.folded,
       numberLabel: label[0], numberMarkup: label[1])
   result.tokensBehind = behind

@@ -142,6 +142,7 @@ func sharedText*(text: sink string): SharedText =
 when defined(js):
   func textLen*(s: SharedText): int = s.text.len
   proc sliceText*(s: SharedText; a, b: int): string = s.text[a ..< b]
+  proc byteOf*(s: SharedText; i: int): char = s.text[i]
 
 when not defined(js):
   func text*(s: SharedText): lent string =
@@ -181,6 +182,10 @@ when not defined(js):
     ## a caret's line read from a rope-only handle without building the flat
     ## text (PLAT-94).
     if s.hasFlat: s.flat[a ..< b] else: rope.sliceBytes(s.tree, a, b)
+
+  proc byteOf*(s: SharedText; i: int): char =
+    ## The byte at `i`, from whichever form the handle holds.
+    if s.hasFlat: s.flat[i] else: char(rope.byteAt(s.tree, i))
 
   func hasRopeText*(s: SharedText): bool = s.hasTree
     ## Whether the rope exists (an edit can then be applied to it).
