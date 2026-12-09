@@ -45,9 +45,8 @@ import headless_app/file_tree_menu   # K19: the Files pane's menu
 import headless_app/layout_arrange_mode   # Layout-Gestures §5.3
 import headless_app/layout_focus_history  # `layout.focus-last`, MRU ties
 import headless_app/layout_gesture_ops    # Layout-Gestures §5.2
-import ../../viewmodel/host/nested_tiling_socket   # Nested-Tiling-Protocol §6 (PLAT-98)
+import headless_app/nested_tiling   # Nested-Tiling-Protocol §6 (PLAT-98): the decisions; the socket is the host's
 import ct_docking_layout/layout_gestures   # `Direction`, `NestedOp`, `edgeQuery`
-import ../../viewmodel/input/click_counter # the divider's double-click
 
 import ./commands/interpreter
 import ./edit_binding
@@ -9437,22 +9436,25 @@ proc performGesture*(rt: TuiRuntime; operation: string;
     return false
   true
 
-proc answerNestedGesture*(rt: TuiRuntime; client: NestedTilingClient;
-                          ev: NestedEvent; nowMs: int64): bool =
+proc nestedDecisionOf*(rt: TuiRuntime; ev: NestedEvent): GestureDecision =
   ## Nested-Tiling-Protocol §6.2: the window manager's `gesture` for this
-  ## terminal, decided on the bound layout with the focused pane, answered,
-  ## and acted on only when the answer is `handled` in time. True when the
-  ## layout or the focus changed.
+  ## terminal, decided on the bound layout with the focused pane — `at-edge`
+  ## when there is no bound layout or no focused pane. The host answers it
+  ## (`tui/host/nested_tiling_host`) and, when the answer went out in time,
+  ## hands it back to `actOnNestedDecision`.
   let (had, focused) = rt.focus.focusedPane()
   if not had or not rt.layoutBindingEnabled():
-    let d = GestureDecision(result: ntrAtEdge)
-    discard client.answer(ev, d, nowMs)
+    return GestureDecision(result: ntrAtEdge)
+  decideGesture(rt.app.layoutBinding.layout, toPaneId(focused), ev.message,
+                rt.nestedSettings)
+
+proc actOnNestedDecision*(rt: TuiRuntime; decision: GestureDecision): bool =
+  ## Acts on a `handled` decision answered in time: the focus moves to its
+  ## target, or its command is dispatched on the bound layout. True when the
+  ## layout or the focus changed.
+  if not rt.layoutBindingEnabled():
     return false
   let b = rt.app.layoutBinding
-  let decision = decideGesture(b.layout, toPaneId(focused), ev.message,
-                               rt.nestedSettings)
-  if not client.answer(ev, decision, nowMs):
-    return false
   if decision.edge.target.isSome:
     let kind = paneKind(decision.edge.target.get)
     if kind.isSome and rt.focus.focusPaneKind(kind.get):
@@ -9483,47 +9485,6 @@ proc enterFromNested*(rt: TuiRuntime; ev: NestedEvent): bool =
     rt.noteFocus(kind.get)
     return true
   false
-
-# ---------------------------------------------------------------------------
-# Nested-Tiling-Protocol §6 (PLAT-98): a window manager's gestures
-# ---------------------------------------------------------------------------
-
-proc startNestedTiling*(rt: TuiRuntime; path = advertisedSocket();
-                        windows = terminalWindowsFromEnv()): NestedTilingClient =
-  ## Connect to the socket a window manager or multiplexer advertised
-  ## (`NESTED_TILING_SOCKET`), registering this terminal's window by the
-  ## handle its host knows it by. Nil — and the terminal as before — when
-  ## nothing is advertised, no handle is known, or the socket is not there.
-  if path.len == 0 or windows.len == 0:
-    return nil
-  let connected = connectNestedTiling("codetracer", windows, path = path)
-  if connected.isNone:
-    return nil
-  let client = connected.get
-  rt.nestedPass = proc(op: NestedOp; dir: Direction): bool =
-    client.pass(client.endpoint.windows[0].handle, op, some(dir))
-  client
-
-proc pumpNestedTiling*(rt: TuiRuntime; client: NestedTilingClient;
-                      nowMs: int64): bool =
-  ## What the window manager sent since the last turn: its gestures answered
-  ## (and acted on when handled in time), focus entering, the connection
-  ## ending. True when the screen changed.
-  if client.isNil:
-    return false
-  for ev in client.poll(nowMs):
-    case ev.kind
-    of neGesture:
-      if rt.answerNestedGesture(client, ev, nowMs): result = true
-    of neEnter:
-      if rt.enterFromNested(ev): result = true
-    of neBye, neClosed:
-      rt.nestedPass = nil
-    of neWelcome:
-      discard
-
-proc nestedWakeFds*(client: NestedTilingClient): seq[cint] =
-  if client.isNil or not client.isOpen: @[] else: @[cint(client.fd)]
 
 proc routeKey*(rt: TuiRuntime; name: string; nowMs: int64): EditingResolution =
   ## One canonical key through the shared router, for THIS terminal's scope
