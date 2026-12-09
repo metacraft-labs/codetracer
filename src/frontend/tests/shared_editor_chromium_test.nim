@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 304
+  ExpectedChecks = 308
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1416,9 +1416,11 @@ proc caseJumpLaysOutOnce() {.async.} =
   # area's x, read in `updateTextarea`, did this) makes the browser lay the
   # whole new viewport out again inside the frame: ~200 ms of a jump's
   # mount on a loaded host. Counted, not timed: every layout read in the
-  # frame is logged with the render phase it happened in.
+  # frame is logged with the render phase it happened in. The lines start
+  # with a tab, so their columns are measured (an ASCII line in a monospace
+  # font is placed by cells, with no layout read to count).
   var lines: seq[string] = @[]
-  for i in 1 .. 400: lines.add "  value_" & $i & " = compute(" & $i & ")"
+  for i in 1 .. 400: lines.add "\tvalue_" & $i & " = compute(" & $i & ")"
   let ed = fresh(lines.join("\n"))
   let f = facadeOf(ed)
   await settle()
@@ -1610,6 +1612,28 @@ proc caseTextareaWritesOnlyChanges() {.async.} =
   ck $ed.textarea.value.to(cstring) == "bexta", "the text area holds the typed line: " &
     $ed.textarea.value.to(cstring)
   endCase("the text area is written only when what it shows changed")
+
+proc caseAsciiColumnsWithoutLayout() {.async.} =
+  beginCase()
+  # In a monospace font a printable-ASCII line's columns are cells, so a
+  # keystroke's frame places the caret without measuring the line in the
+  # browser; a line with a tab or a wide glyph is still measured.
+  let ed = fresh("alpha beta\ngamma delta\n\tx = 1")
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 7})
+  ed.render()
+  ck ed.monospace, "the suite's editor font is monospace"
+  let before = ed.domMeasures
+  discard ed.applyKeyName("z")
+  ed.render()
+  ck ed.domMeasures == before, "a keystroke on an ASCII line measured " &
+    $(ed.domMeasures - before) & " columns in the browser"
+  let cells = ed.xOfByteCol(1, 7)
+  ck abs(cells - 7.0 * ed.charWidth) < 0.01, "column 7 is 7 cells: " & $cells
+  let measured = before + 0
+  discard ed.xOfByteCol(3, 2)
+  ck ed.domMeasures > measured, "a line with a tab is measured"
+  endCase("an ASCII line's columns are placed without measuring it")
 
 proc caseKeystrokeKeepsOtherLines() {.async.} =
   beginCase()
@@ -2202,6 +2226,7 @@ proc main() {.async.} =
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
+  await guarded(caseAsciiColumnsWithoutLayout, "caseAsciiColumnsWithoutLayout")
   await guarded(caseTextareaWritesOnlyChanges, "caseTextareaWritesOnlyChanges")
   await guarded(caseFarLinesTokenizeOnce, "caseFarLinesTokenizeOnce")
   await guarded(caseFarViewFrameDoesNotTokenizeAhead, "caseFarViewFrameDoesNotTokenizeAhead")

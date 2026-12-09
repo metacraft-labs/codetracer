@@ -227,6 +227,13 @@ type
       ## both the gutter VCS stripe and the scrollbar overview ruler.
     lineHeight*: int
     charWidth*: float
+    monospace*: bool
+      ## Whether the editor font gives every printable ASCII character the
+      ## same advance (`measureFont`): then a column of an ASCII line is at
+      ## column × `charWidth`, read without a layout (Monaco's fast
+      ## rendered view line does the same).
+    domMeasures*: int
+      ## Columns `xOfByteCol` measured in the browser, for a suite to count.
     fontSize*: int
     gutterPx*: int
     numberChars: int
@@ -807,6 +814,13 @@ proc measureFont(ed: SharedEditor) =
   ed.measureSpan.textContent = cstring(repeat('x', 100))
   let w = jsNum(rectOf(ed.measureSpan).width)
   if w > 0: ed.charWidth = w / 100.0
+  # Monaco's isMonospace: the narrow, wide and blank glyphs advance alike.
+  var same = w > 0
+  for c in ['i', 'W', 'm', ' ', '@', '.']:
+    if not same: break
+    ed.measureSpan.textContent = cstring(repeat(c, 100))
+    same = abs(jsNum(rectOf(ed.measureSpan).width) - w) < 0.5
+  ed.monospace = same
   ed.measureSpan.textContent = cstring""
 
 proc numberLabel(ed: SharedEditor; line1: int): cstring =
@@ -874,6 +888,17 @@ proc xOfByteCol*(ed: SharedEditor; line1, byteCol: int; row = -1): float =
   ## soft wrap it is measured on the row that draws the column, or on `row`
   ## (a row's end is the next row's start: a selection ends on the row it
   ## covers).
+  if ed.monospace and ed.wrapCols <= 0:
+    # A printable-ASCII line in a monospace font: its columns are cells.
+    let t = ed.lineText(line1)
+    var ascii = true
+    for ch in t:
+      if ch < ' ' or ch > '~':
+        ascii = false
+        break
+    if ascii:
+      return float(clamp(byteCol, 0, t.len)) * ed.charWidth
+  inc ed.domMeasures
   let el = ed.lineElement(line1,
                           if row >= 0: row else: ed.rowOfByteCol(line1, byteCol))
   let base = jsNum(rectOf(ed.linesContent).left)
