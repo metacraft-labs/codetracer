@@ -628,9 +628,17 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
     // the fit places it (GPUI's and the terminal's rows end there too).
     &:last-child
       margin-right 0
-  // The overflow button ends the last row when the rows are full.
+  // The overflow button ends the last row when the rows are full. On a row
+  // it is the chip the fit counts and GPUI draws (`SessionsBarChipPx`,
+  // `SessionsBarChipGapPx`): 3rem wide with 0.75rem after it, as the sessions
+  // bar's `.ah-sb-chip`, so the row's tabs start where the fit starts them.
+  // A pill, the line's circle drawn wider.
   .session-tab-overflow
     display flex
+    flex 0 0 3rem
+    width 3rem
+    margin-right 0.75rem
+    border-radius (CONTROL_HEIGHT_MD / 2)
 
 // CTF-M3 4e (ACI-AREQ10): the CAPTION STRIP is right-aligned: its tabs, the
 // "+", the Agent Harbor item and the inbox group sit together at the bar's
