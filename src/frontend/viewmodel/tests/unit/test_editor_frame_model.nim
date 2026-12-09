@@ -86,7 +86,7 @@ suite "an edit through the core":
     discard m.doc.applyNamed("insert-text", OpArgs(text: "y"), 0)
     ck m.doc.timeline.version != before
     m.followChange(before, beforeText)
-    ck m.index.starts == buildLineIndex(m.doc.state.doc, m.doc.timeline.version).starts
+    ck m.index.allStarts == buildLineIndex(m.doc.state.doc, m.doc.timeline.version).starts
     ck m.linesRetokenized == 1
     ck m.tokenizedLines == cached
     let f = m.frameOf()

@@ -115,12 +115,12 @@ proc newEditorFrameModel*(doc: EditingDocument; lexer: LexerId;
                           options: FrameOptions; charWidth: float): EditorFrameModel =
   EditorFrameModel(doc: doc, lexer: lexer, options: options, charWidth: charWidth,
     decos: initDecorationTable(doc.timeline.version),
-    index: buildLineIndex(doc.state.doc, doc.timeline.version))
+    index: buildLineIndex(doc.state.docText, doc.timeline.version))
 
 proc ensureIndex*(m: EditorFrameModel) =
   let v = m.doc.timeline.version
   if not m.index.built or m.index.version != v or m.index.textLen != m.doc.state.docText.textLen:
-    m.index = buildLineIndex(m.doc.state.doc, v)
+    m.index = buildLineIndex(m.doc.state.docText, v)
 
 # ---------------------------------------------------------------------------
 # Tokens
@@ -234,7 +234,7 @@ proc followChange*(m: EditorFrameModel; before: DocumentVersion; beforeText: str
     firstLine0 = min(firstLine0, oldIx.lineOfOffset(r.fromA))
     lastLine0 = max(lastLine0, oldIx.lineOfOffset(r.toA))
   m.index = if known: updatedLineIndex(oldIx, cs, m.doc.state.docText, now)
-            else: buildLineIndex(m.doc.state.doc, now)
+            else: buildLineIndex(m.doc.state.docText, now)
   if firstLine0 != high(int):
     m.retokenizeChange(firstLine0, lastLine0, m.index.lineCount - oldIx.lineCount, budget)
   m.decos.followDocument(m.doc)

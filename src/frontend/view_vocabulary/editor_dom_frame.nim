@@ -54,9 +54,17 @@ type
     ## Where each line of one version of the text starts. `starts[i]` is the
     ## byte offset of 0-based line `i`; there is always at least one line.
     starts*: seq[int]
+      ## Empty when `hasStore`.
     textLen*: int
     version*: DocumentVersion
     built*: bool
+    when not defined(js):
+      store: TextStore
+        ## PLAT-94 deliverable 4: on the native backends a view's index over
+        ## the core's document handle IS the handle's rope (`storeOf`), so a
+        ## keystroke moves it in O(1) and every question is O(log n),
+        ## instead of shifting every later line start by the edit.
+      hasStore: bool
 
 proc buildLineIndex*(text: string; version: DocumentVersion): LineIndex =
   result.starts = newSeqOfCap[int](max(16, text.len div 32))
@@ -78,8 +86,21 @@ template viewLen(s: SharedText): int = s.textLen
 template viewByte(s: SharedText; i: int): char = s.byteOf(i)
 template viewSlice(s: SharedText; a, b: int): string = s.sliceText(a, b)
 
+proc buildLineIndex*(text: SharedText; version: DocumentVersion): LineIndex =
+  ## A view's index over the core's document handle: natively the handle's
+  ## rope, shared (PLAT-94 deliverable 4); on JavaScript the flat index.
+  when defined(js):
+    buildLineIndex(text.text, version)
+  else:
+    LineIndex(textLen: text.textLen, version: version, built: true,
+              store: storeOf(text), hasStore: true)
+
 proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
                           version: DocumentVersion): LineIndex =
+  when T is SharedText and not defined(js):
+    # The handle's rope already holds the edit: the new index is that rope,
+    # O(1), whatever the edit did to the lines below it.
+    return buildLineIndex(text, version)
   ## `old` moved through `cs` onto `text`: the line starts before the first
   ## change are kept, those after the last one shift by the length change, and
   ## only the changed span of the new text is scanned for newlines — so a
@@ -119,23 +140,48 @@ proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
   result.version = version
   result.built = true
 
-func lineCount*(ix: LineIndex): int = ix.starts.len
+template storeBacked(ix: LineIndex): bool =
+  when defined(js): false else: ix.hasStore
+
+func lineCount*(ix: LineIndex): int =
+  when not defined(js):
+    if ix.hasStore: return ix.store.lineCount
+  ix.starts.len
+
+func storeLineStart(ix: LineIndex; line0: int): int =
+  when not defined(js):
+    {.cast(noSideEffect).}:
+      result = ix.store.offsetOf(textPos(line0, 0))
+  else:
+    result = 0
 
 func lineStart*(ix: LineIndex; line0: int): int =
   ## The offset of 0-based `line0`, clamped to the document.
   if line0 <= 0: 0
-  elif line0 >= ix.starts.len: ix.textLen
+  elif line0 >= ix.lineCount: ix.textLen
+  elif ix.storeBacked: ix.storeLineStart(line0)
   else: ix.starts[line0]
 
 func lineEnd*(ix: LineIndex; line0: int): int =
   ## The offset just past 0-based `line0`'s last character (its newline
   ## excluded).
   if line0 < 0: return 0
-  if line0 + 1 < ix.starts.len: ix.starts[line0 + 1] - 1
+  if line0 + 1 < ix.lineCount:
+    (if ix.storeBacked: ix.storeLineStart(line0 + 1) else: ix.starts[line0 + 1]) - 1
   else: ix.textLen
 
+proc allStarts*(ix: LineIndex): seq[int] =
+  ## Every line's start: the list a flat index holds, built from the store
+  ## for one that has none (for a suite comparing two indexes).
+  if not ix.storeBacked: return ix.starts
+  for l in 0 ..< ix.lineCount: result.add ix.lineStart(l)
+
 func lineOfOffset*(ix: LineIndex; offset: int): int =
-  ## The 0-based line holding `offset` (binary search).
+  ## The 0-based line holding `offset` (binary search, or the store's).
+  when not defined(js):
+    if ix.hasStore:
+      {.cast(noSideEffect).}:
+        return ix.store.posOf(clamp(offset, 0, ix.textLen)).line
   if ix.starts.len == 0: return 0
   let off = clamp(offset, 0, ix.textLen)
   var lo = 0
@@ -147,7 +193,7 @@ func lineOfOffset*(ix: LineIndex; offset: int): int =
   lo
 
 proc lineText*[T](ix: LineIndex; text: T; line0: int): string =
-  if line0 < 0 or line0 >= ix.starts.len: return ""
+  if line0 < 0 or line0 >= ix.lineCount: return ""
   let a = ix.lineStart(line0)
   let b = ix.lineEnd(line0)
   if b <= a: "" else: viewSlice(text, a, b)

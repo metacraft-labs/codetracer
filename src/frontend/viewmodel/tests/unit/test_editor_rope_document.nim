@@ -16,6 +16,7 @@ import std/[strutils, unittest]
 import ../../editing_core
 import ../../editor/[editor_state, text_store]
 import ../../keymap/context_keys
+import ../../../view_vocabulary/editor_dom_frame
 
 const DesktopDelivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
                                     keyProtocol: kpKitty)
@@ -55,6 +56,37 @@ when not defined(js):
       # The document is still the right one when it IS read whole.
       check d.state.doc.len == d.timeline.text.len
       check d.state.doc == d.timeline.text
+  suite "a view's line index is the document's rope":
+    test "a keystroke moves the index without shifting every line after it":
+      # PLAT-94 deliverable 4: a front end's line index over the core's
+      # document handle is the handle's rope, moved by a keystroke in O(1)
+      # and asked in O(log n); a flat index shifts every later line start.
+      var lines = newSeqOfCap[string](200_000)
+      for i in 1 .. 200_000:
+        lines.add "    let value_" & $i & " = compute(" & $i & ", other)"
+      var d = initEditingDocument("view.nim", lines.join("\n"), bkCua,
+                                  terminalWrapSettings(), 50, DesktopDelivery)
+      d.moveCaretTo(100_000, 4)
+      discard d.applyKey(editScopeOf(d), "x", tick(1_000))
+      when compiles(buildLineIndex(d.state.docText, d.timeline.version)):
+        var ix = buildLineIndex(d.state.docText, d.timeline.version)
+        for k in 0 ..< 20:
+          let before = d.timeline.version
+          discard d.applyKey(editScopeOf(d),
+                             (if k mod 2 == 0: "Enter" else: "y"), tick(40))
+          ix = updatedLineIndex(ix, d.timeline.delta(before),
+                                d.state.docText, d.timeline.version)
+          check ix.starts.len == 0          # no per-line list to shift
+        let flat = buildLineIndex(d.state.doc, d.timeline.version)
+        check ix.lineCount == flat.lineCount
+        for l in [0, 99_999, 100_005, 100_010, flat.lineCount - 1]:
+          check ix.lineStart(l) == flat.lineStart(l)
+          check ix.lineEnd(l) == flat.lineEnd(l)
+          check ix.lineText(d.state.docText, l) == flat.lineText(d.state.doc, l)
+        check ix.lineOfOffset(flat.lineStart(100_007) + 3) == 100_007
+      else:
+        check false                         # no index over the handle
+
 else:
   suite "a keystroke builds no flat document":
     test "on JavaScript the flat string stays the document's only form":

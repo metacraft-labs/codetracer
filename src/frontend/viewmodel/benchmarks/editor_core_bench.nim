@@ -403,7 +403,7 @@ proc viewportAfterKey(name: string; d: ref EditingDocument;
   ## visible lines, through the core's document handle (a native front end
   ## reads a rope-only document's lines without building its flat text;
   ## on JavaScript the handle is the flat text). Only that work is timed.
-  var ix = buildLineIndex(d[].state.doc, d[].timeline.version)
+  var ix = buildLineIndex(d[].state.docText, d[].timeline.version)
   Scenario(name: name, run: proc (sw: var Stopwatch): int =
     d.middle()
     for i in 0 ..< reps:
@@ -587,7 +587,7 @@ const Budgets* = [
   b("extend-doc-end/1M", Key),                             # 0.03 ms
   b("select-all/1M", Key),                                 # 0.05 ms
   b("caret-reads/1M", Read),                               # 0.68 ms
-  b("viewport-after-key/1M", Read, 20_000, KnownLinear),   # 5.6 ms: the view reads the whole text (deliverable 4)
+  b("viewport-after-key/1M", Read),                       # 0.35 ms: the view reads the rope (deliverable 4)
   b("find-next/100k", Key),                                # 0.3 ms
   # The incremental find's keystroke and one frame of its bounded scan
   # (find_vm, Find-And-Incremental-Search.md §3.11): a keystroke's share

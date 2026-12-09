@@ -203,6 +203,13 @@ proc toTextStore*(text: string): TextStore =
   ## Construction. Not one of the seven.
   TextStore(doc: rope.initRope(text))
 
+when not defined(js):
+  proc storeOf*(s: SharedText): TextStore =
+    ## Construction over a document handle's rope (PLAT-94): the store shares
+    ## the rope's nodes, so it costs nothing once the rope exists, and a
+    ## view's line index answers in O(log n) from it. Not one of the seven.
+    TextStore(doc: s.ropeOf)
+
 # ===========================================================================
 # PRIMITIVES — the seven. Nothing else exported above the DERIVED marker.
 # ===========================================================================
