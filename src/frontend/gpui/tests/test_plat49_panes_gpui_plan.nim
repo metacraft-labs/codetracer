@@ -570,12 +570,15 @@ suite "PLAT-49 part B: the GPUI band's session tabs":
     ck c1.x + c1.w == t1.x + t1.w and c1.w == SessionTabClosePx
     ck lay.topBarHitAt(c1.x + 2, c1.y + 2).part == gtTabClose
     ck lay.topBarHitAt(t1.x + 4, t1.y + 4).part == gtTab
-    # The agent's tab draws its pie before its words, its title alone, and
-    # the pie widens the tab by its size and gap; a tab with no agent none.
+    # The agent's tab draws its pie before its words and its title alone; a
+    # tab with no agent no pie. CTF-M3 4e: every caption tab is the caption
+    # strip's width, the shared fit's (`CaptionStripPx`, 6em to 10em on the
+    # line, alike for every tab), so the pie sits inside that width rather
+    # than widening the tab.
     ck sessionTabText(tabs[1]) == "agent" and
        sessionTabPiePx(tabs[1]) == PieTabPx + SessionTabPieGapPx and
-       t1.w == 2 * TabPadPx + textPx("agent") + sessionTabPiePx(tabs[1]) +
-               SessionTabClosePx
+       t1.w == t0.w and
+       t1.w in CaptionStripPx.tabMin .. CaptionStripPx.tabMax
     ck sessionTabText(tabs[0]) == "calc" and sessionTabPiePx(tabs[0]) == 0 and
        sessionTabPieInks(tabs[1]).get.ground == sessionTabGround(false)
 
