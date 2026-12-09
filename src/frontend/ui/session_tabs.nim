@@ -657,7 +657,8 @@ when defined(js):
       if fit.rows.len > 0:
         discard isonim_dom.appendChild(rowsNode, isonim_dom.Node(
           renderSessionTabRows[WebRenderer, isonim_dom.Element](r, records,
-            active, fit.rows, fit.chipRow, callbacks, subTabMode)))
+            active, fit.rows, fit.chipRow, callbacks, subTabMode,
+            fit.rowStarts)))
     setRootStyleProperty(cstring SessionTabRowsHeightVar,
                          cstring($rowsBandPx(fit.rows.len) & "px"))
     if ctPlatform().can(capMultiWindow):

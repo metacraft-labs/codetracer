@@ -639,12 +639,16 @@ proc renderSessionTabRows*[R, N](
     rows: seq[seq[int]];
     chipRow: int;
     callbacks: SessionTabsCallbacks = SessionTabsCallbacks();
-    subTabMode: SessionSubTabDisplayMode = sstdExpanded): N =
+    subTabMode: SessionSubTabDisplayMode = sstdExpanded;
+    rowStarts: seq[int] = @[]): N =
   ## CTF-M3 4e: the rows band above the caption bar's line (ACI-AREQ6,
   ## ACI-AREQ9), for every renderer: one `.session-tab-row` per row of the
   ## fit (`captionStripWebFitOf`), each right-aligned by the stylesheet, and
   ## on `chipRow` the overflow button after its tabs, which opens the bar's
-  ## overflow menu. Empty with no rows.
+  ## overflow menu. Empty with no rows. Each row carries where the fit starts
+  ## it (`rowStarts`, px from the row's left edge) as `data-row-start`, so a
+  ## check can hold the stylesheet's placement to the fit's, which GPUI
+  ## draws.
   mixin createElement, createTextNode, setAttribute, appendChild
   let multiSession = tabs.len > 1
   result = ui(r):
@@ -654,6 +658,8 @@ proc renderSessionTabRows*[R, N](
     let line = ui(r):
       tdiv(class = SessionTabRowClass, `data-row` = $k):
         discard
+    if k < rowStarts.len:
+      r.setAttribute(line, "data-row-start", $rowStarts[k])
     for i in row:
       if i notin 0 ..< tabs.len: continue
       r.appendChild(line,

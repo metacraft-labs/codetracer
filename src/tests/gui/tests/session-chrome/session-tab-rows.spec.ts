@@ -12,6 +12,9 @@
  *   - the tabs are on the line or on the rows, never both;
  *   - on the rows every tab is 10em, every row is the sessions bar's 28px,
  *     and every full row ends 4px from the window's right edge;
+ *   - each tab on a row, and the chip, starts where the shared fit puts it
+ *     (the row's `data-row-start`, then 10em and the 6px gap per tab), as
+ *     GPUI draws it: the chip is the fit's 48px, with its 12px after it;
  *   - the rows band is `rowsBandPx(rows)` tall (the `--session-tab-rows-height`
  *     the caption bar's height takes in), and the bar sits under it;
  *   - at most three rows, the last ending in the `+N` chip; a press on the
@@ -51,6 +54,13 @@ const bar = "#session-tab-bar";
 const RowPx = 28;
 const RowsPadPx = 4;
 const RowInsetPx = 4;
+// The caption strip's tab on a row and the gap after it, and the chip and the
+// room after it, as the fit counts them (`CaptionStripPx`, `SessionsBarChipPx`,
+// `SessionsBarChipGapPx`).
+const RowTabPx = 160;
+const TabGapPx = 6;
+const ChipPx = 48;
+const ChipGapPx = 12;
 const rowsBandPx = (rows: number) => (rows <= 0 ? 0 : rows * RowPx + 2 * RowsPadPx);
 
 /** Sets the window's content width through the main process. */
@@ -80,7 +90,16 @@ async function resize(app: ElectronApplication | null, page: Page, width: number
 type StripState = {
   width: number;
   lineTabs: number;
-  rows: { right: number; height: number; tabs: number[]; chip: boolean }[];
+  rows: {
+    right: number;
+    height: number;
+    tabs: number[];
+    chip: boolean;
+    left: number;
+    start: number | null;
+    tabLefts: number[];
+    chipBox: { left: number; width: number } | null;
+  }[];
   bandVar: string;
   hostHeight: number;
   barTop: number;
@@ -92,15 +111,21 @@ async function stripState(page: Page): Promise<StripState> {
   return await page.evaluate(([rowSel, barSel, hostSel]) => {
     const rows = [...document.querySelectorAll(rowSel)].map((r) => {
       const box = r.getBoundingClientRect();
-      const tabs = [...r.querySelectorAll(".session-tab")].map((t) => t.getBoundingClientRect().width);
+      const tabBoxes = [...r.querySelectorAll(".session-tab")].map((t) => t.getBoundingClientRect());
       const kids = [...r.children];
       const last = kids[kids.length - 1];
+      const chip = last !== undefined && last.classList.contains("session-tab-overflow");
+      const startAttr = r.getAttribute("data-row-start");
       // The row's box spans the window; its last child is where it ends.
       return {
         right: last !== undefined ? last.getBoundingClientRect().right : box.left,
         height: box.height,
-        tabs,
-        chip: last !== undefined && last.classList.contains("session-tab-overflow"),
+        tabs: tabBoxes.map((t) => t.width),
+        chip,
+        left: box.left,
+        start: startAttr === null ? null : Number(startAttr),
+        tabLefts: tabBoxes.map((t) => t.left),
+        chipBox: chip ? { left: last.getBoundingClientRect().left, width: last.getBoundingClientRect().width } : null,
       };
     });
     const host = document.querySelector(hostSel) as HTMLElement | null;
@@ -141,6 +166,19 @@ function checkStrip(s: StripState, label: string) {
   s.rows.forEach((r, k) => {
     expect(Math.round(r.height), `${label}: row ${k} is the sessions bar's row`).toBe(RowPx);
     for (const w of r.tabs) expect(Math.round(w), `${label}: a tab on row ${k} is 10em`).toBe(10 * em);
+    // Where the fit starts the row (GPUI draws its tabs there): each tab
+    // within 2px of it, 10em and the gap apart, and the chip after the last.
+    expect(r.start, `${label}: row ${k} carries the fit's start`).not.toBeNull();
+    const at = (j: number) => r.left + r.start! + j * (RowTabPx + TabGapPx);
+    r.tabLefts.forEach((x, j) =>
+      expect(Math.abs(x - at(j)), `${label}: row ${k} tab ${j} at the fit's x (${x} vs ${at(j)})`).toBeLessThanOrEqual(2));
+    if (r.chipBox) {
+      expect(Math.abs(r.chipBox.left - at(r.tabs.length)),
+        `${label}: row ${k}'s chip at the fit's x (${r.chipBox.left} vs ${at(r.tabs.length)})`).toBeLessThanOrEqual(2);
+      expect(Math.round(r.chipBox.width), `${label}: row ${k}'s chip is the fit's ${ChipPx}px`).toBe(ChipPx);
+      expect(Math.round(r.right), `${label}: row ${k}'s chip keeps the fit's ${ChipGapPx}px after it`)
+        .toBe(s.width - RowInsetPx - ChipGapPx);
+    }
     // Every row is right-aligned within the window's insets: its last tab
     // ends at the inset; the chip keeps its own margin before it.
     if (r.chip) expect(Math.round(r.right), `${label}: row ${k}'s chip within the inset`).toBeLessThanOrEqual(s.width - RowInsetPx);

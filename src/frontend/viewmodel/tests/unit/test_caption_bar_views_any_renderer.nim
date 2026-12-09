@@ -34,7 +34,7 @@ import views/[debug_control_marks, isonim_command_palette_view,
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 36
+const ExpectedAssertions = 38
 
 var countedAssertions = 0
 
@@ -170,7 +170,7 @@ suite "the caption bar's views under any renderer":
     ck onLine == 0
     ck "has-overflow" notin host.classOf
     let rows = renderSessionTabRows[MockRenderer, MockNode](r, records, 3,
-      @[@[0, 1, 2], @[3, 4]], chipRow = 1)
+      @[@[0, 1, 2], @[3, 4]], chipRow = 1, rowStarts = @[402, 516])
     ck rows.classOf == SessionTabRowsClass
     ck rows.elements.len == 2
     ck rows.elements[0].classOf == SessionTabRowClass
@@ -178,6 +178,10 @@ suite "the caption bar's views under any renderer":
     ck rows.elements[1].elements.len == 3      # two tabs, then the chip
     ck rows.elements[1].elements[0].classOf == SessionTabActiveClass
     ck rows.elements[1].elements[2].classOf == SessionTabOverflowClass
+    # Where the fit starts each row, for the stylesheet's placement to be
+    # checked against.
+    ck rows.elements[0].attributes.getOrDefault("data-row-start") == "402"
+    ck rows.elements[1].attributes.getOrDefault("data-row-start") == "516"
 
   test "CTF-M3 4e: the web's fit counts the stylesheet's 6em, 10em and 6px":
     check SessionTabMinWidthPx == 96 and SessionTabGapPx == 6
