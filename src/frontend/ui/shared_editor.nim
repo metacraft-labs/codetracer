@@ -244,6 +244,12 @@ type
     nextListenerId: int
     # tokens
     contexts: seq[string]
+    farRuns: Table[int, tuple[lexer: LexerId; text, ctx: string; runs: seq[TokenRun]]]
+      ## The tokens of a drawn line the tokenizer has not reached yet, from
+      ## the nearest state (`lineTokenRuns`), kept with the text and state
+      ## they were made from: tokens depend on nothing else, so an unchanged
+      ## line is not tokenized again on every frame while the background
+      ## tokenizer catches up.
     lineRuns: seq[seq[TokenRun]]
       ## lineRuns[i]: line i's tokens, valid for i < contextsValid.
     contextsValid: int
@@ -257,6 +263,9 @@ type
       ## reached; `tokenizeInBackground` catches up and redraws.
     tokenTimerQueued: bool
     linesRetokenized*: int
+    farLinesTokenized*: int
+      ## Drawn lines tokenized from the nearest state (`lineTokenRuns`), for
+      ## a suite to count.
       ## How many lines the last document change re-tokenized
       ## (`retokenizeChange`) — what the huge-file case holds a keystroke to.
     # input
@@ -538,7 +547,16 @@ proc lineTokenRuns*(ed: SharedEditor; line0: int; lt: string): seq[TokenRun] =
       ed.tokensBehind = true
       var (ctx, _) = ed.contextAt(line0)
       discard ctx0
+      let kept = ed.farRuns.getOrDefault(line0)
+      if kept.lexer == ed.lexer and kept.text == lt and kept.ctx == ctx and
+         kept.runs.len > 0:
+        return kept.runs
+      var ctxIn = newStringOfCap(ctx.len)
+      ctxIn.add ctx  # a copy: `tokenRuns` updates `ctx` in place
+      inc ed.farLinesTokenized
       result = tokenRuns(ed.lexer, lt, ctx)
+      if ed.farRuns.len > 4096: ed.farRuns.clear()
+      ed.farRuns[line0] = (ed.lexer, lt, ctxIn, result)
   else:
     result = @[TokenRun(text: lt, class: tcPlain)]
 

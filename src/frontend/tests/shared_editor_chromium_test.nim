@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 283
+  ExpectedChecks = 285
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1532,6 +1532,24 @@ proc caseKeystrokeKeepsOtherLines() {.async.} =
   ck ($textOf(viewLine(5))).contains("x"), "the typed line shows the key"
   endCase("a keystroke re-draws the line it changed and keeps the others")
 
+proc caseFarLinesTokenizeOnce() {.async.} =
+  beginCase()
+  # Lines the background tokenizer has not reached are drawn from the
+  # nearest state; their tokens are kept with the text and state they were
+  # made from, so drawing the same view again tokenizes nothing.
+  var src: seq[string]
+  for i in 1 .. 20_000: src.add "    let value_" & $i & " = compute(" & $i & ", other) # sum"
+  let ed = fresh(src.join("\n"))
+  discard facadeOf(ed).revealLineInCenter(19_000)
+  ed.render()
+  let first = ed.farLinesTokenized
+  ed.render()
+  ed.render()
+  let again = ed.farLinesTokenized - first
+  ck first > 0, "the first frame tokenized the far lines it drew (" & $first & ")"
+  ck again == 0, "drawing the same view twice more tokenized " & $again & " lines"
+  endCase("lines past the tokenizer are tokenized once, not on every frame")
+
 proc caseHugeFile() {.async.} =
   beginCase()
   # 200,000 lines (PLAT-24's corpus size): the editor opens it, draws only
@@ -2036,6 +2054,7 @@ proc main() {.async.} =
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
+  await guarded(caseFarLinesTokenizeOnce, "caseFarLinesTokenizeOnce")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
