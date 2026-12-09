@@ -138,6 +138,11 @@ const
     BaseRow(chords: "Enter", operation: "layout.arrange-resize-keep", table: ArrangeResizeTable),
     BaseRow(chords: "Escape", operation: "layout.arrange-resize-cancel", table: ArrangeResizeTable),
 
+    # --- A debugger move in flight in the terminal: `Ctrl+C` stops it where it
+    # has got to (and, pressed again with nothing left to drop, quits), under
+    # every base. A row, so a user's keybindings can move it.
+    BaseRow(chords: "Ctrl+C", operation: "debugger.cancel-move", table: MoveInFlightTable),
+
     # --- The Terminal Output pane (Terminal-Output-Pane.md §3): `v` toggles the
     # lines and screen views. `Left` / `Right` are the view's, under every base,
     # and in the screen view that operation steps a write.

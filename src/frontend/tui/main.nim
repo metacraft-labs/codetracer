@@ -70,6 +70,7 @@ import ./host/edit_toolbar_host   # Edit mode's toolbar (the desktop's model)
 # every build of the product.
 import ./app/edit_binding   # PLAT-43: `EditSession.selectModel`
 import ./app/runtime
+import ./app/input/move_keys   # the key that stops a move in flight
 import ./app/clipboard_read
 import ./app/tui_app
 import ./app/capability_note
@@ -2021,7 +2022,10 @@ proc interactive(command: TuiCommand): int =
       if session.moving:
         # A KEY TYPED WHILE A MOVE IS IN FLIGHT (see `heldKeys` above).
         let name = keyName(ev.token, driver.eraseByte)
-        if name == "Ctrl+c":
+        # The key that stops a move is a keymap row (`debugger.cancel-move`,
+        # `Ctrl+C` under every base), resolved with the move's table pushed
+        # over the rest (`input/move_keys`), so a user's keybindings move it.
+        if moveKeyOperation(rt, name) == CancelMoveOperation:
           if heldKeys.len == 0 and cancelArmed:
             # The second, with nothing left to drop: the user wants out, and
             # the move is not waited for (the session's teardown ends the
@@ -2036,7 +2040,7 @@ proc interactive(command: TuiCommand): int =
                " key(s) typed during the move; " else: "") &
             (if stopping: "stopping the move where it has got to"
              else: "the move in flight still lands") &
-            " — Ctrl+c again to quit"
+            " — " & name & " again to quit"
           heldKeys.setLen(0)
           cancelArmed = true
           paint(driver, rt)

@@ -97,6 +97,11 @@ const
     ## Pushed above `ArrangeTable` in the mode's `r` sub-mode.
     ## Pushed while a layout gesture (a drag, a held divider, a revealed dock) is
     ## live: its `Escape` beats every base's, as the terminal's always did.
+  MoveInFlightTable* = "move-in-flight"
+    ## Asked while a debugger move (a step, a continue) is still running in
+    ## the terminal, whose keys are held until it lands: the one key it acts
+    ## on then, `debugger.cancel-move` (`Ctrl+C` under every base, as the
+    ## terminal's interrupt key always was), beats every base's.
   VideoPlayerTable* = PaneTablePrefix & "videoPlayer"
     ## The Video Player's own keys while it has the focus.
   VideoPickerTable* = "video-picker"
@@ -322,6 +327,7 @@ const
     op("layout.toggle-bottom-panel", GlobalTable, "Toggle Bottom Panel"),
     op("layout.toggle-shell-pane", GlobalTable, "Toggle Shell"),
     op("layout.cancel-drag", GlobalTable, "Cancel Drag"),
+    op("debugger.cancel-move", GlobalTable, "Cancel the Move in Flight"),
     op("layout.reveal-next-docked", GlobalTable, "Reveal Next Docked Pane"),
     # The tiling gestures over the docking-layout core (Layout-Gestures
     # §5.2): named here so the palette and a user's row reach them; each
