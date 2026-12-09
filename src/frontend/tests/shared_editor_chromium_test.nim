@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 311
+  ExpectedChecks = 317
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
