@@ -389,28 +389,55 @@ proc runCases() {.async.} =
     ck stdinKind == pkNotSupported, "process.runLater: stdin text is refused, not dropped"
 
   block:
-    let slowBin = wrapperBin("slow-bin",
-      # The three short questions before `status` are not slowed down: the ticks
-      # below count the reads.
+    # Whether the reads run side by side, observed in the order git started
+    # and finished, not in timer ticks, which a busy host thins out. Each
+    # wrapped git logs "s" when it starts, waits until every read of its
+    # round has started (the round sizes are in `rounds`; at most 5 s),
+    # then logs "e" and runs. Reads issued side by side therefore log all
+    # of a round's starts before any of its ends, however slow the host;
+    # reads made one after the other log "se" pairs, each after a 5 s wait.
+    # The three short questions before `status` are not reads of a round:
+    # they run straight through and log nothing.
+    let gate = workspace & "/slow-gate"
+    makeDir(gate)
+    # Its own directory: the slow-bin a later block puts on PATH is the
+    # plain 0.2 s wrapper, which this gate must not replace.
+    discard wrapperBin("slow-bin",
+      # The three short questions before `status` are not slowed down.
       "case \" $* \" in *\" --show-object-format \"*|*\" --get-regexp \"*|*\" for-each-ref \"*) ;; *) sleep 0.2 ;; esac\nexec '" & gitPath & "' \"$@\"\n")
+    let orderBin = wrapperBin("order-bin",
+      "case \" $* \" in *\" --show-object-format \"*|*\" --get-regexp \"*|*\" for-each-ref \"*) exec '" & gitPath & "' \"$@\" ;; esac\n" &
+      "log='" & gate & "/log'\n" &
+      "echo s >> \"$log\"\n" &
+      "n=$(grep -c s \"$log\")\n" &
+      "for b in $(cat '" & gate & "/rounds'); do [ \"$n\" -le \"$b\" ] && break; done\n" &
+      "i=0\n" &
+      "while [ \"$(grep -c s \"$log\")\" -lt \"$b\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done\n" &
+      "echo e >> \"$log\"\n" &
+      "exec '" & gitPath & "' \"$@\"\n")
+    proc order(): string =
+      for c in $nodeFs.readFileSync(cstring(gate & "/log"), cstring"utf8").to(cstring):
+        if c in {'s', 'e'}: result.add c
     let savedPath = $getEnv(cstring"PATH")
-    setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
+    setEnv(cstring"PATH", cstring(orderBin & ":" & savedPath))
+    writeText(gate & "/rounds", "6\n")
+    writeText(gate & "/log", "")
     let slow = await gather(targetFor(repo))
+    let slowOrder = order()
+    writeText(gate & "/rounds", "6 8\n")
+    writeText(gate & "/log", "")
     let slowExpanded = await gather(targetFor(repo, @[0]))
+    let expandedOrder = order()
     setEnv(cstring"PATH", cstring(savedPath))
-    ck not slow.answeredInline and slow.ticks >= 10,
-       "a slow git: the event loop ticked while the reload read (" & $slow.ticks & " ticks)"
-    # Six 0.2 s reads one after the other would leave ~240 ticks; side by
-    # side they leave ~40, and the questions before `status` a few more. 100 is
-    # the line, with slack for a busy host.
-    ck slow.ticks < 100,
+    ck not slow.answeredInline and slow.ticks >= 1,
+       "a slow git: the event loop ran while the reload read (" & $slow.ticks & " ticks)"
+    ck slowOrder == "ssssss" & "eeeeee",
        "a slow git: the six reads of the first round ran side by side (" &
-       $slow.ticks & " ticks)"
-    # An expanded commit adds one round: ~80 ticks, where eight reads in
-    # turn would leave ~320.
-    ck slowExpanded.ticks >= 20 and slowExpanded.ticks < 140,
+       slowOrder & ")"
+    # An expanded commit adds one round, issued once the first has answered.
+    ck expandedOrder == "ssssss" & "eeeeee" & "ss" & "ee",
        "a slow git, one commit expanded: two rounds, not eight reads in turn (" &
-       $slowExpanded.ticks & " ticks)"
+       expandedOrder & ")"
     ck slow.reads == clean.reads, "a slow git: the same answers"
 
   # -- claim 2 ----------------------------------------------------------
