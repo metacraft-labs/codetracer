@@ -52,6 +52,8 @@ template ck(condition: untyped) =
   check condition
 
 const
+  # `start` and 51 more cells (see the case's setup).
+  StartTitle = "start-of-a-recording-named-long-enough-to-overflow-strip"
   Cols = 200
   Rows = 50
   TraceBudgetMs = 120_000
@@ -214,7 +216,15 @@ suite "PLAT-65: Nim's compile-time tracing on a real terminal":
       echo "  MISSING-PREREQ SKIP: ", missingAtStart
       skip()
     else:
-      let p = writeNimProject("pty")
+      # The first tab's title is the starting recording's folder. Since
+      # 6b75d835f dropped the session header from row 0, the five tabs below
+      # fit in `Cols` with the short `start`, and the strip never overflows.
+      # A title 51 cells longer restores the overflow the
+      # checks below are about: measured at 200 columns, the strip has 41
+      # cells to spare with four tabs and 62 with three, so the first tab
+      # still fits beside the second and third, and is the one scrolled
+      # behind the `‹` once the fourth opens.
+      let p = writeNimProject("pty", start = StartTitle)
       defer: p.removeProject()
       var sess = launch(p)
       discard sess.waitFor("build.nims:")
