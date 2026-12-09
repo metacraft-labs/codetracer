@@ -1478,3 +1478,5 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/te
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/syntax/js_regex.nim	0f0f85bcd21e915d541a21727d53374d07964d4f47bbdc8ec578fba945179d83	e6a8f3b4107d8aa91754269b680da6189b2d0d1c955de46a40c01f16b114b308
 
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-parity.sh	f0b86d6b5f3a47d1a62200e464b2f012e097420412305b8653c4a738b48061b7	755c73f37c2ec18dea4c4b7ef085542c7d81df91641b4f90d1d1b30920b5df2a
+
+src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4

@@ -463,14 +463,46 @@ def locals_of(path):
     return _LOCALS[path]
 
 
+_ALIASES = {}
+
+
+def aliases_of(path):
+    """{`Class.Member`: identifier} for a static that names another constant
+    rather than spelling a string: `SplitEditorAction`'s
+    `static readonly ID = SPLIT_EDITOR`, whose string is in an import."""
+    if path in _ALIASES:
+        return _ALIASES[path]
+    out = {}
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        text = ""
+    cls = None
+    for line in text.splitlines():
+        mc = re.search(r"\bclass\s+(\w+)", line)
+        if mc:
+            cls = mc.group(1)
+        ma = re.search(r"\bstatic\s+(?:readonly\s+)?(\w+)\s*=\s*([A-Za-z_][\w.]*)\s*;", line)
+        if ma and cls:
+            out.setdefault(cls + "." + ma.group(1), ma.group(2))
+    _ALIASES[path] = out
+    return out
+
+
 def resolve_name(name, path, depth=0):
     """A dotted name used in `path` -> the string constant it denotes, by the
-    file's own declarations, then its imports (named and namespace)."""
+    file's own declarations (a static naming another constant followed), then
+    its imports (named and namespace)."""
     if path is None or depth > 4:
         return None
     local = locals_of(path)
     if name in local:
         return local[name]
+    alias = aliases_of(path).get(name)
+    if alias and alias != name:
+        v = resolve_name(alias, path, depth + 1)
+        if v:
+            return v
     head, _, rest = name.partition(".")
     imp = imports_of(path).get(head)
     if imp:
