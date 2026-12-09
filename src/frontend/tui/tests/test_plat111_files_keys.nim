@@ -18,7 +18,7 @@
 import std/[options, strutils, unittest]
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
 
 import ../app/runtime
 import ../app/theme/capabilities
