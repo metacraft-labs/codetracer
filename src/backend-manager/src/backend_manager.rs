@@ -44,6 +44,7 @@ use crate::{
     python_bridge::{
         self, PendingPyNavState, PendingPyRequest, PendingPyRequestKind, PyBridgeState,
     },
+    replay_supervision::{self, Decision, ExitDescription, ReplaySlot},
     script_executor,
     session::{HostSourceReads, SessionKey, SessionManager},
     trace_metadata,
@@ -301,6 +302,12 @@ pub struct BackendManager {
     manager_sender: Option<UnboundedSender<Value>>,
     /// Present only in daemon mode.  `None` for legacy single-client mode.
     daemon_state: Option<DaemonState>,
+    /// Per replay slot: how it was started and the requests that set its
+    /// session up, for restarting it alone when it fails
+    /// (`replay_supervision`).
+    replay_slots: Vec<ReplaySlot>,
+    /// The next `seq` for the manager's own requests to a restarted replay.
+    next_internal_seq: i64,
 }
 
 /// Check whether `path` is a file whose first 5 bytes match the CTFS magic
@@ -428,6 +435,8 @@ impl BackendManager {
         let res = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
             parent_senders: vec![],
             selected: 0,
             manager_receiver: None,
@@ -469,6 +478,11 @@ impl BackendManager {
             locked.manager_sender = Some(manager_tx);
         }
 
+        // The replays this manager starts are supervised: one that stops
+        // without being asked to is restarted alone (Desktop-Self-Diagnostics
+        // §3).
+        tokio::spawn(Self::crash_detection_loop(res.clone()));
+
         tokio::spawn(async move {
             loop {
                 sleep(Duration::from_millis(10)).await;
@@ -479,6 +493,9 @@ impl BackendManager {
                     if !rx.is_empty()
                         && let Some(message) = rx.recv().await
                     {
+                        if replay_supervision::is_internal_reply(&message) {
+                            continue;
+                        }
                         let message = tag_with_replay_id(message, replay_id);
                         let write_res =
                             socket_write.write_all(&DapParser::to_bytes(&message)).await;
@@ -564,6 +581,8 @@ impl BackendManager {
         let res = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
             parent_senders: vec![],
             selected: 0,
             manager_receiver: None,
@@ -615,6 +634,11 @@ impl BackendManager {
             locked.manager_sender = Some(manager_tx);
         }
 
+        // The replays this manager starts are supervised: one that stops
+        // without being asked to is restarted alone (Desktop-Self-Diagnostics
+        // §3).
+        tokio::spawn(Self::crash_detection_loop(res.clone()));
+
         tokio::spawn(async move {
             loop {
                 sleep(Duration::from_millis(10)).await;
@@ -625,6 +649,9 @@ impl BackendManager {
                     if !rx.is_empty()
                         && let Some(message) = rx.recv().await
                     {
+                        if replay_supervision::is_internal_reply(&message) {
+                            continue;
+                        }
                         let message = tag_with_replay_id(message, replay_id);
                         let write_res =
                             socket_write.write_all(&DapParser::to_bytes(&message)).await;
@@ -735,6 +762,8 @@ impl BackendManager {
         let mgr = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
             parent_senders: vec![],
             selected: 0,
             manager_receiver: None,
@@ -859,7 +888,9 @@ impl BackendManager {
                 for (idx, rx_opt) in locked.children_receivers.iter_mut().enumerate() {
                     if let Some(rx) = rx_opt {
                         while !rx.is_empty() {
-                            if let Some(msg) = rx.recv().await {
+                            if let Some(msg) = rx.recv().await
+                                && !replay_supervision::is_internal_reply(&msg)
+                            {
                                 outbound.push((Some(idx), msg));
                             }
                         }
@@ -917,6 +948,8 @@ impl BackendManager {
         let mgr = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
             parent_senders: vec![],
             selected: 0,
             manager_receiver: None,
@@ -1035,7 +1068,9 @@ impl BackendManager {
                 for (idx, rx_opt) in locked.children_receivers.iter_mut().enumerate() {
                     if let Some(rx) = rx_opt {
                         while !rx.is_empty() {
-                            if let Some(msg) = rx.recv().await {
+                            if let Some(msg) = rx.recv().await
+                                && !replay_supervision::is_internal_reply(&msg)
+                            {
                                 outbound.push((Some(idx), msg));
                             }
                         }
@@ -2251,81 +2286,200 @@ impl BackendManager {
         }
     }
 
-    /// Background loop that periodically checks if any child backend
-    /// processes have died unexpectedly (e.g. crashed or were killed).
-    ///
-    /// When a dead child is detected, the corresponding session is removed
-    /// from the session manager and the backend slot is cleaned up.  An
-    /// error event is broadcast to all connected clients so they know the
-    /// session is no longer available.
+    /// Background loop that supervises the replay processes (Desktop-Self-
+    /// Diagnostics §3): every 500 ms it looks for a replay that exited while
+    /// its slot is still registered, records how it ended, and restarts it
+    /// alone within the retry policy (`replay_supervision`), telling the
+    /// front end either way. Runs in both modes.
     async fn crash_detection_loop(mgr: Arc<Mutex<Self>>) {
-        // Check every 2 seconds.  This is a balance between responsiveness
-        // and lock contention.
-        let interval = Duration::from_secs(2);
-
+        let interval = Duration::from_millis(500);
         loop {
             sleep(interval).await;
-
             let mut locked = mgr.lock().await;
+            locked.supervise_replays().await;
+        }
+    }
 
-            // First pass: collect (path, backend_id) pairs for all sessions.
-            let sessions: Vec<(SessionKey, usize)> = {
-                let ds = match locked.daemon_state.as_ref() {
-                    Some(ds) => ds,
-                    None => continue,
-                };
-                ds.session_manager
-                    .list_sessions()
-                    .iter()
-                    .map(|s| (s.key.clone(), s.backend_id))
-                    .collect()
-            };
-
-            // Second pass: check which backends are dead (only borrows
-            // locked.children, not daemon_state).
-            let mut dead_sessions: Vec<(SessionKey, usize)> = Vec::new();
-            for (path, backend_id) in &sessions {
-                if let Some(true) = locked.is_child_dead(*backend_id) {
-                    dead_sessions.push((path.clone(), *backend_id));
-                }
-            }
-
-            // Third pass: clean up dead sessions.
-            for (path, backend_id) in dead_sessions {
-                warn!("Crash detected for backend {backend_id} (session: {path})");
-
-                if let Some(ds) = locked.daemon_state.as_mut() {
-                    ds.session_manager.remove_session(&path);
-
-                    // Broadcast an error event to all clients.
-                    let event = json!({
-                        "type": "event",
-                        "event": "ct/session-crashed",
-                        "body": {
-                            "tracePath": path.trace_path.to_string_lossy(),
-                            "hostSourceReads": path.host_source_reads.is_allowed(),
-                            "backendId": backend_id,
-                            "message": "backend process exited unexpectedly",
-                        }
-                    });
-                    Self::broadcast_to_clients(ds, &event);
-                }
-
-                // Clean up the child slot (don't call stop_replay, it's
-                // already dead).
-                if let Some(child_opt) = locked.children.get_mut(backend_id) {
-                    *child_opt = None;
-                }
-                if let Some(rx_opt) = locked.children_receivers.get_mut(backend_id) {
-                    if let Some(rx) = rx_opt {
-                        rx.close();
+    /// One pass of [`Self::crash_detection_loop`].
+    async fn supervise_replays(&mut self) {
+        let now = std::time::Instant::now();
+        for id in 0..self.children.len() {
+            let exit = match self.children.get_mut(id).and_then(Option::as_mut) {
+                Some(child) => match child.try_wait() {
+                    Ok(Some(status)) => ExitDescription::of(&status),
+                    Ok(None) => continue,
+                    Err(err) => {
+                        ExitDescription::Unknown(format!("its status could not be read: {err}"))
                     }
-                    *rx_opt = None;
+                },
+                None => continue,
+            };
+            let Some(slot) = self.replay_slots.get(id) else {
+                continue;
+            };
+            warn!(
+                "replay {id} ({}) exited abnormally: {}",
+                slot.command,
+                exit.describe()
+            );
+            // The dead process and its channels go; the slot stays reserved
+            // for the restart, under the same id the front end knows.
+            self.drop_replay_process(id);
+            let decision = self.replay_slots[id].decide(now);
+            match decision {
+                Decision::Restart { attempt, delay } => {
+                    self.replay_slots[id].pending = Some((now + delay, attempt, exit));
                 }
-                if let Some(tx_opt) = locked.parent_senders.get_mut(backend_id) {
-                    *tx_opt = None;
+                Decision::GiveUp { attempts } => self.give_up_replay(id, &exit, attempts).await,
+            }
+        }
+        for id in 0..self.replay_slots.len() {
+            let due = matches!(self.replay_slots[id].pending, Some((at, _, _)) if at <= now);
+            if due && let Some((_, attempt, exit)) = self.replay_slots[id].pending.take() {
+                self.restart_replay_slot(id, attempt, exit).await;
+            }
+        }
+    }
+
+    /// Forgets the process of slot `id` (already exited) and closes its
+    /// channels, keeping the slot.
+    fn drop_replay_process(&mut self, id: usize) {
+        if let Some(child_opt) = self.children.get_mut(id) {
+            *child_opt = None;
+        }
+        if let Some(rx_opt) = self.children_receivers.get_mut(id) {
+            if let Some(rx) = rx_opt {
+                rx.close();
+            }
+            *rx_opt = None;
+        }
+        if let Some(tx_opt) = self.parent_senders.get_mut(id) {
+            *tx_opt = None;
+        }
+    }
+
+    /// Starts slot `id`'s command again and sets its session up with the
+    /// requests that set it up before; their answers are the manager's and
+    /// are dropped by the relays.
+    async fn restart_replay_slot(&mut self, id: usize, attempt: usize, exit: ExitDescription) {
+        let (command, args) = {
+            let slot = &self.replay_slots[id];
+            (slot.command.clone(), slot.args.clone())
+        };
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.replay_slots[id].restarted(std::time::Instant::now());
+        // The error as text: a boxed error is not `Send`, and this future is
+        // spawned.
+        let spawned = self
+            .spawn_replay_in_slot(id, &command, &arg_refs)
+            .await
+            .map_err(|err| err.to_string());
+        match spawned {
+            Ok((parent_tx, child_rx)) => {
+                self.install_replay_channels(id, parent_tx, child_rx);
+                let requests = self.replay_slots[id].replay_requests(self.next_internal_seq);
+                self.next_internal_seq += requests.len() as i64;
+                for request in requests {
+                    if let Err(err) = self.message(id, request).await {
+                        warn!("replay {id}: could not set its session up again: {err}");
+                    }
+                }
+                info!("replay {id} restarted (attempt {attempt})");
+                self.tell_replay_failure(id, &exit, true, attempt);
+            }
+            Err(err) => {
+                warn!("replay {id} could not be restarted (attempt {attempt}): {err}");
+                self.drop_replay_process(id);
+                let now = std::time::Instant::now();
+                let decision = self.replay_slots[id].decide(now);
+                match decision {
+                    Decision::Restart { attempt, delay } => {
+                        self.replay_slots[id].pending = Some((now + delay, attempt, exit));
+                    }
+                    Decision::GiveUp { attempts } => {
+                        self.give_up_replay(id, &exit, attempts).await;
+                    }
                 }
             }
+        }
+    }
+
+    /// The retry policy is spent: slot `id` is closed as `ct/close-trace`
+    /// closes it, and the front end is told it was not restarted.
+    async fn give_up_replay(&mut self, id: usize, exit: &ExitDescription, attempts: usize) {
+        warn!("replay {id} is not restarted again: {attempts} restarts in the last ten minutes");
+        self.tell_replay_failure(id, exit, false, attempts);
+        if let Some(ds) = self.daemon_state.as_mut() {
+            let key = ds
+                .session_manager
+                .list_sessions()
+                .iter()
+                .find(|s| s.backend_id == id)
+                .map(|s| s.key.clone());
+            if let Some(key) = key {
+                ds.session_manager.remove_session(&key);
+            }
+        }
+        if let Err(err) = self.cleanup_replay_slot(id).await {
+            warn!("replay {id}: {err}");
+        }
+    }
+
+    /// Tells the front end about one abnormal exit of slot `id`: the
+    /// `ct/replay-failed` event on the single-client connection, tagged with
+    /// the slot; `ct/session-crashed` with the same fields to every daemon
+    /// client.
+    fn tell_replay_failure(
+        &self,
+        id: usize,
+        exit: &ExitDescription,
+        restarted: bool,
+        attempt: usize,
+    ) {
+        let session = self.daemon_state.as_ref().and_then(|ds| {
+            ds.session_manager
+                .list_sessions()
+                .iter()
+                .find(|s| s.backend_id == id)
+                .map(|s| s.key.clone())
+        });
+        let what = match &session {
+            Some(key) => key.trace_path.to_string_lossy().into_owned(),
+            None => self
+                .replay_slots
+                .get(id)
+                .map(|slot| format!("{} {}", slot.command, slot.args.join(" ")))
+                .unwrap_or_default(),
+        };
+        let event = replay_supervision::failure_event(id, &what, exit, restarted, attempt);
+        match self.daemon_state.as_ref() {
+            Some(ds) => {
+                let body = &event["body"];
+                let crashed = json!({
+                    "type": "event",
+                    "event": "ct/session-crashed",
+                    "body": {
+                        "tracePath": what,
+                        "hostSourceReads": session.as_ref().map(|k| k.host_source_reads.is_allowed()),
+                        "backendId": id,
+                        "message": body["message"],
+                        "exit": body["exit"],
+                        "restarted": restarted,
+                        "attempt": attempt,
+                        "maxAttempts": replay_supervision::MAX_RESTARTS,
+                    }
+                });
+                Self::broadcast_to_clients(ds, &crashed);
+            }
+            None => self.send_manager_message(tag_with_replay_id(event, id)),
+        }
+    }
+
+    /// Notes a request a client sent replay `id`, when it is one that sets
+    /// the session up, for setting it up again after a restart.
+    fn remember_setup(&mut self, id: usize, message: &Value) {
+        if let Some(slot) = self.replay_slots.get_mut(id) {
+            slot.remember(message);
         }
     }
 
@@ -2587,12 +2741,33 @@ impl BackendManager {
         result.map_err(Into::into)
     }
 
-    #[cfg(unix)]
     async fn start_replay_raw_inner(
         &mut self,
         cmd: &str,
         args: &[&str],
     ) -> Result<(usize, UnboundedSender<Value>, UnboundedReceiver<Value>), Box<dyn Error>> {
+        // Reserve a slot for the child process, and placeholder slots in the
+        // channel vectors so that `install_replay_channels` can use indexed
+        // assignment later.
+        self.children.push(None);
+        let id = self.children.len() - 1;
+        self.children_receivers.push(None);
+        self.parent_senders.push(None);
+        self.replay_slots.push(ReplaySlot::new(cmd, args));
+        let (parent_tx, child_rx) = self.spawn_replay_in_slot(id, cmd, args).await?;
+        Ok((id, parent_tx, child_rx))
+    }
+
+    /// Starts `cmd args <endpoint>` as the replay of slot `id`, which is
+    /// already reserved: a new slot, or the slot of a replay that failed and
+    /// is being restarted ([`Self::restart_replay_slot`]).
+    #[cfg(unix)]
+    async fn spawn_replay_in_slot(
+        &mut self,
+        id: usize,
+        cmd: &str,
+        args: &[&str],
+    ) -> Result<(UnboundedSender<Value>, UnboundedReceiver<Value>), Box<dyn Error>> {
         let socket_dir: std::path::PathBuf;
         {
             let path = &CODETRACER_PATHS.lock()?.tmp_path;
@@ -2602,15 +2777,6 @@ impl BackendManager {
         }
 
         create_dir_all(&socket_dir).await?;
-
-        // Reserve a slot for the child process.
-        self.children.push(None);
-        let id = self.children.len() - 1;
-
-        // Also reserve placeholder slots in the channel vectors so that
-        // `install_replay_channels` can use indexed assignment later.
-        self.children_receivers.push(None);
-        self.parent_senders.push(None);
 
         let socket_path = socket_dir.join(id.to_string() + ".sock");
         _ = remove_file(&socket_path).await;
@@ -2734,7 +2900,7 @@ impl BackendManager {
             }
         });
 
-        Ok((id, parent_tx, child_rx))
+        Ok((parent_tx, child_rx))
     }
 
     /// Windows implementation of `start_replay_raw` using TCP on localhost.
@@ -2744,19 +2910,12 @@ impl BackendManager {
     /// Unix where the socket path is the last argument), then waits for the
     /// child to connect back.
     #[cfg(windows)]
-    async fn start_replay_raw_inner(
+    async fn spawn_replay_in_slot(
         &mut self,
+        id: usize,
         cmd: &str,
         args: &[&str],
-    ) -> Result<(usize, UnboundedSender<Value>, UnboundedReceiver<Value>), Box<dyn Error>> {
-        // Reserve a slot for the child process.
-        self.children.push(None);
-        let id = self.children.len() - 1;
-
-        // Also reserve placeholder slots in the channel vectors.
-        self.children_receivers.push(None);
-        self.parent_senders.push(None);
-
+    ) -> Result<(UnboundedSender<Value>, UnboundedReceiver<Value>), Box<dyn Error>> {
         // Bind a TCP listener on a random port.
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let local_addr = listener.local_addr()?;
@@ -2871,7 +3030,7 @@ impl BackendManager {
             }
         });
 
-        Ok((id, parent_tx, child_rx))
+        Ok((parent_tx, child_rx))
     }
 
     /// Installs the DAP channels for a previously-started replay, making it
@@ -2922,6 +3081,10 @@ impl BackendManager {
     /// socket and channels still belong to the failed request.
     async fn cleanup_replay_slot(&mut self, id: usize) -> Result<(), Box<dyn Error>> {
         let mut failures = Vec::new();
+        // A slot the manager closes is never restarted.
+        if let Some(slot) = self.replay_slots.get_mut(id) {
+            slot.pending = None;
+        }
         if let Some(child_opt) = self.children.get_mut(id) {
             if let Some(subprocess) = child_opt.as_mut()
                 && let Err(err) = subprocess.kill().await
@@ -3320,10 +3483,12 @@ impl BackendManager {
                             }
                             // Reset TTL for the session that owns this replay.
                             self.reset_ttl_for_backend_id(backend_id);
+                            self.remember_setup(backend_id, &forwarded);
                             return self.message(backend_id, forwarded).await;
                         }
                         // Reset TTL for the currently selected replay.
                         self.reset_ttl_for_backend_id(self.selected);
+                        self.remember_setup(self.selected, &message);
                         self.message_selected(message).await
                     }
                 }
@@ -7227,11 +7392,15 @@ impl BackendManager {
         )
         .await
         {
-            Ok(_init_result) => {
+            Ok(init_result) => {
                 info!(
                     "DAP init completed for trace {} (backend_id={backend_id})",
                     trace_path.display()
                 );
+                // Kept so a replay that fails is set up again the same way.
+                for request in &init_result.setup_requests {
+                    self.remember_setup(backend_id, request);
+                }
             }
             Err(e) => {
                 warn!("DAP init failed for trace {}: {e}", trace_path.display());
@@ -7876,25 +8045,6 @@ impl BackendManager {
         Ok(())
     }
 
-    /// Returns `true` if the child process for the given backend ID has exited.
-    ///
-    /// Used by the crash detection loop to identify crashed backends.
-    pub fn is_child_dead(&mut self, backend_id: usize) -> Option<bool> {
-        if let Some(child_opt) = self.children.get_mut(backend_id) {
-            if let Some(child) = child_opt.as_mut() {
-                match child.try_wait() {
-                    Ok(Some(_status)) => Some(true), // exited
-                    Ok(None) => Some(false),         // still running
-                    Err(_) => Some(true),            // error checking = treat as dead
-                }
-            } else {
-                None // slot is empty (already cleaned up)
-            }
-        } else {
-            None // invalid ID
-        }
-    }
-
     pub async fn message(&self, id: usize, message: Value) -> Result<(), Box<dyn Error>> {
         self.check_id(id)?;
         match self.parent_senders.get(id).and_then(|tx| tx.as_ref()) {
@@ -8044,6 +8194,8 @@ mod py_run_tracepoints_answer_tests {
         let manager = BackendManager {
             children: vec![],
             children_receivers: vec![],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
             parent_senders: vec![],
             selected: 0,
             manager_receiver: None,
@@ -8190,7 +8342,7 @@ mod dispatch_step_tests {
 
     // Managers in one process derive their socket names from PID and slot.
     #[cfg(unix)]
-    static REPLAY_TEST_LOCK: Mutex<()> = Mutex::const_new(());
+    pub(super) static REPLAY_TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
     fn daemon(
         clients: Vec<(u64, Option<ScriptGrant>)>,
@@ -8213,6 +8365,8 @@ mod dispatch_step_tests {
         let manager = BackendManager {
             children: vec![],
             children_receivers: vec![],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
             parent_senders: vec![],
             selected: 0,
             manager_receiver: None,
@@ -8727,5 +8881,141 @@ mod dispatch_step_tests {
         );
         assert!(drain(&mut rx[0]).is_empty());
         assert_eq!(drain(&mut rx[1]).len(), 1);
+    }
+}
+
+/// Desktop-Self-Diagnostics §3 on real processes: a replay killed with
+/// SIGKILL is restarted alone, in its slot, with its session set up again,
+/// while its sibling keeps running; a replay the manager stops is not.
+#[cfg(all(test, unix))]
+mod replay_restart_tests {
+    use super::*;
+
+    /// A replay stand-in: connects to the socket it is given last, and
+    /// appends everything it receives to `<dir>/<pid>`.
+    const STAND_IN: &str = r#"import os, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[-1])
+log = open(os.path.join(sys.argv[1], str(os.getpid())), 'ab', 0)
+while True:
+    d = s.recv(65536)
+    if not d: break
+    log.write(d)
+"#;
+
+    fn single_client() -> (BackendManager, UnboundedReceiver<Value>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let manager = BackendManager {
+            children: vec![],
+            children_receivers: vec![],
+            replay_slots: vec![],
+            next_internal_seq: crate::replay_supervision::INTERNAL_SEQ_BASE,
+            parent_senders: vec![],
+            selected: 0,
+            manager_receiver: None,
+            manager_sender: Some(tx),
+            daemon_state: None,
+        };
+        (manager, rx)
+    }
+
+    fn pid_of(manager: &mut BackendManager, id: usize) -> Option<u32> {
+        manager
+            .children
+            .get(id)
+            .and_then(Option::as_ref)
+            .and_then(|c| c.id())
+    }
+
+    async fn received(dir: &std::path::Path, pid: u32, needle: &str) -> bool {
+        for _ in 0..100 {
+            if std::fs::read_to_string(dir.join(pid.to_string()))
+                .is_ok_and(|text| text.contains(needle))
+            {
+                return true;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_killed_replay_is_restarted_alone_and_a_stopped_one_is_not() {
+        let _serial = super::dispatch_step_tests::REPLAY_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().expect("log dir");
+        let log_dir = dir.path().to_string_lossy().into_owned();
+        let (mut manager, mut events) = single_client();
+        let a = manager
+            .start_replay("python3", &["-c", STAND_IN, &log_dir])
+            .await
+            .expect("replay a");
+        let b = manager
+            .start_replay("python3", &["-c", STAND_IN, &log_dir])
+            .await
+            .expect("replay b");
+        // The client sets session `a` up through the manager.
+        for (seq, command) in [(1, "initialize"), (2, "launch")] {
+            manager
+                .dispatch_message(json!({"type": "request", "command": command, "seq": seq,
+                                         "arguments": {"replay-id": a, "traceFolder": "/t"}}))
+                .await
+                .expect("forwarded");
+        }
+        let (pid_a, pid_b) = (
+            pid_of(&mut manager, a).unwrap(),
+            pid_of(&mut manager, b).unwrap(),
+        );
+        assert!(
+            received(dir.path(), pid_a, "\"launch\"").await,
+            "a got its setup"
+        );
+
+        unsafe { libc::kill(pid_a as libc::pid_t, libc::SIGKILL) };
+        let mut restarted = None;
+        for _ in 0..100 {
+            manager.supervise_replays().await;
+            restarted = pid_of(&mut manager, a).filter(|pid| *pid != pid_a);
+            if restarted.is_some() {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        let new_pid = restarted.expect("replay a was restarted in its slot");
+        assert!(
+            received(dir.path(), new_pid, "\"launch\"").await,
+            "the restarted replay is set up again"
+        );
+        assert_eq!(
+            pid_of(&mut manager, b),
+            Some(pid_b),
+            "replay b was not touched"
+        );
+
+        let told: Vec<Value> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        let failed = told
+            .iter()
+            .find(|m| m["event"] == "ct/replay-failed")
+            .expect("the front end is told");
+        assert_eq!(failed[REPLAY_ID_TAG], json!(a));
+        assert_eq!(failed["body"]["exit"]["signalName"], "SIGKILL");
+        assert_eq!(failed["body"]["restarted"], true);
+        assert_eq!(failed["body"]["attempt"], 1);
+
+        // Negative control: a replay the manager stops is not restarted.
+        manager.stop_replay(b).await.expect("stop b");
+        for _ in 0..10 {
+            manager.supervise_replays().await;
+            sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            pid_of(&mut manager, b),
+            None,
+            "a stopped replay stays stopped"
+        );
+        let later: Vec<Value> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(
+            later.iter().all(|m| m["event"] != "ct/replay-failed"),
+            "no failure is reported for a stopped replay: {later:?}"
+        );
+        manager.stop_replay(a).await.expect("stop a");
     }
 }
