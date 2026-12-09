@@ -386,7 +386,13 @@ suite "CTF-P2c: the GPUI control center":
           let bar = bars[0]{"styles"}{"bg"}.getStr.toLowerAscii
           check bar == p.actionRingInk
           check contrastRatio(bar, p.activeRow) >= 3.0
-          check contrastRatio(p.borderAction, p.activeRow) < 3.0   # the control
+          # The control: the action border (brand/500) is what the ring step
+          # replaces. It falls under 3:1 on Dark's selected row (2.47:1); on
+          # Light's, since the Light theme of 2026-11-19, it holds 3.08:1,
+          # and the ring step still reads stronger than it.
+          if mode == dmDark:
+            check contrastRatio(p.borderAction, p.activeRow) < 3.0
+          check contrastRatio(bar, p.activeRow) > contrastRatio(p.borderAction, p.activeRow)
       s.dispose()
 
   test "the Initiatives panel's status marks hold 3:1 on the plain panel, by markOnPanel":
@@ -485,7 +491,7 @@ suite "CTF-P2c: the GPUI control center":
     check ahPalette(dmLight).plannedMark == DesignPrimitiveHex[dpColorsGrey400][dmLight]
     check ahPalette(dmLight).plannedMark == "#727272"
     check ahPalette(dmLight).trackPlanned == DesignTokenHex[dtColorsUiBorderPrimary][dmLight]
-    check ahPalette(dmLight).trackPlanned == "#aca494"
+    check ahPalette(dmLight).trackPlanned == "#a8a49c"
 
   test "the initiative popup's header word is its session lines' ink, 4.5:1 on the popup":
     # The header drew the raw roles (`stateWordColour`): Light's needs input
@@ -546,9 +552,12 @@ suite "CTF-P2c: the GPUI control center":
     # `needs input` everywhere GPUI draws it (the popup, the panel's rows,
     # its band, the selected row): amber/800 where it holds 4.5:1, amber/900
     # where it does not. Orange/800 (#9a3412) was 7.8 CIEDE2000 from failed.
+    # Every Light ground holds amber/800 since the Light theme of 2026-11-19
+    # (the selected row, #d9d6d1, at 4.89:1); amber/900 is the step for a
+    # ground that does not, as the rule above checks.
     let l = ahPalette(dmLight)
     for (ground, ink) in [(l.ground, "#92400e"), (l.panel, "#92400e"), (l.menu, "#92400e"),
-                          (l.activeRow, "#78350f")]:
+                          (l.activeRow, "#92400e")]:
       check l.initiativeSessionWordColour(saNeedsInput, ground) == ink
       check contrastRatio(ink, ground) >= StatusTextFloor
 
