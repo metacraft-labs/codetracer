@@ -21,7 +21,8 @@
 ##   -k <keysym>     one named key (xkb keysym: Down, Return, Escape, F12, …),
 ##                   with the modifiers held
 ##   -s <ms>         wait
-##   -d <ms>         the gap between keys from here on
+##   -d <ms>         the gap between keys from here on (at least
+##                   `MinKeyGapMs`, also between a key's press and release)
 ##   --              the next argument is text even if it starts with `-`
 ##
 ## The target is `GPUI_KEYS_TARGET_PID`, or else the newest process named
@@ -85,10 +86,18 @@ proc keysymEvent(name: string; mods: set[KeyModifier]): KeyEvent =
     return charEvent(name[0], mods)
   quit("macos_keys: no macOS key for keysym '" & name & "'", 2)
 
+const MinKeyGapMs = 30
+  ## The least time between two posted events, a key's press and its
+  ## release included. With none, a GPUI window on macOS drops keys at
+  ## random: measured on an M3, four keys each posted by its own helper
+  ## launch arrived 1, 2, 3, 4 and 3 times of 4 over five runs with no gap,
+  ## and 4 of 4 in all five with 30 ms (activating the window first did not
+  ## help). wtype's default gap of 0 is kept on Linux, where it is reliable.
+
 proc plan(args: seq[string]): seq[Step] =
   ## The batches to post and the waits between them, in order.
   var mods: set[KeyModifier] = {}
-  var gap = 0
+  var gap = MinKeyGapMs
   var batch: seq[KeyEvent] = @[]
   var steps: seq[Step] = @[]
   template flush() =
@@ -121,7 +130,7 @@ proc plan(args: seq[string]): seq[Step] =
       of "-d":
         let ms = parseInt(need())
         flush()
-        gap = ms
+        gap = max(ms, MinKeyGapMs)
       else: quit("macos_keys: unsupported wtype option '" & a & "'", 2)
     inc i
   flush()
