@@ -577,7 +577,12 @@ src/frontend/tui/tests/plat70g-multiclick-mutation-control.sha256	src/frontend/u
 # the package loader, the protocol and the supervisor; the terminal's runtime keeps an
 # Alt chord a plugin binds whole (claimsKey) and routes the canonical name. plat81 is
 # re-graded over the final bytes of this series; the other harnesses named here are not.
-src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/common/key_names.nim	1acf4821d23f7cf4529431a99b64ccde8d30f63f9df9547869f22af730c837c9	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/common/key_names.nim	1acf4821d23f7cf4529431a99b64ccde8d30f63f9df9547869f22af730c837c9	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/common/key_names.nim	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/common/key_names.nim	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
+src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/common/key_names.nim	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
+src/frontend/viewmodel/tests/unit/plat31-keymap-mutation-control.sha256	src/common/key_names.nim	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
+src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/common/key_names.nim	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
 
 # 2026-11-21, computed plugin visualisers: the supervisor asks a plugin's computed rows
 # about the values on screen and keeps their answers by epoch; flow steps carry their
@@ -1282,5 +1287,5 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/context_keys.nim	51648758dae95ead2a64af5f3dc13fe6fce90abb90f833997dc319a3326258b0	b05e3a8891994641464e3e212ebbcffdb2efb651d5b87f1ff1b0fd48558e05d2
 src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/keymap/scope_path.nim	a312474c4a82e0e68b068a138e2b03e9f70d10ee62285edbd1b4e3ae7008987a	dc05ac113da55f75516ee18bdbf087be1f80a1d9995a0f12aa0783b343ae4b44
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/keymap/pointer_rows.nim	e4ac6289529dc6c6aab8c3e2ce5eb4454aec538fad69fb2686e7ba6a8f0ead10	35d947c1cd88bbc897de4fd80f98e166fc4b1ee1134f0d904af521eb909accae
-src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/input/dom_pointer.nim	5fd180d7afcf2a125fd6f1dd070f2f7dba52278794f822b4bb471debe6f27130	5be157fd4c400180b2c52337c565975dfa1b18621b273fd561a3dab9f04350f2
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/input/dom_pointer.nim	5fd180d7afcf2a125fd6f1dd070f2f7dba52278794f822b4bb471debe6f27130	c836c34ef316926b727676ac525303530df239cf1a8e7ad697fff6abd2ea3377
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat64_pointer_keymap.nim	8829cfb0e093d65bcd8e166468b99094299d7030c1aa3efa82342ae2bef60817	2466c193590d8c8659551da43bf2e35a2b9dbc518706c7b28f582d74fbad6238

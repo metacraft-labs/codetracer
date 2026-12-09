@@ -521,7 +521,7 @@ proc routeWindowGesture(ev: JsObject; gestureKey: string) =
     return
   let path = scopeChainOf(ev.target)
   let mods = modifiersOf(ev)
-  var res = resolver(path, chordName(mods, gestureKey))
+  var res = resolver(path, pointerChord(mods, gestureKey))
   if res.kind != erOperation and mods != {}:
     res = resolver(path, gestureKey)
   if res.kind != erOperation:
