@@ -6230,11 +6230,11 @@
     },
     "metacraft-github-actions_2": {
       "locked": {
-        "lastModified": 1796324692,
-        "narHash": "sha256-CNNqCQ6gXmWpRszOcA2c3LWNoZz6rq0RreDVz/r8PZw=",
+        "lastModified": 1796717966,
+        "narHash": "sha256-sPR1kXJedqz/kKLctvsXdFeBkP7EFJqsAPb9ZegY9TI=",
         "owner": "metacraft-labs",
         "repo": "metacraft-github-actions",
-        "rev": "b10addf052769496028bf5b8e16927f59e96eba5",
+        "rev": "4f091011567a2c87ae95978bff2ff8d663a5b211",
         "type": "github"
       },
       "original": {
@@ -6800,11 +6800,11 @@
     "nim-shm-lease_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1796465141,
-        "narHash": "sha256-PsxQFLMwuuxEQMrPq3nq88iQPtgpMmqjxwvm42BdDj0=",
+        "lastModified": 1796638973,
+        "narHash": "sha256-X+ix1hY3iwu11sqjngUC8EEc0lfYbCyt5CNrY2j9TLU=",
         "owner": "metacraft-labs",
         "repo": "nim-shm-lease",
-        "rev": "9e1cd2b45860806a149e04e21d7036314ce486c7",
+        "rev": "41089ceb88875a2fec2a090b9c7c27cf7515fe0a",
         "type": "github"
       },
       "original": {
@@ -11141,11 +11141,11 @@
         "runquota-package-catalog": "runquota-package-catalog_2"
       },
       "locked": {
-        "lastModified": 1796604632,
-        "narHash": "sha256-5VnZW5Pao3Jy0Qgfqdmzsv91Bq7JQY7ah2HZYNxz5Z0=",
+        "lastModified": 1796798658,
+        "narHash": "sha256-itXJ+gS/agF9FEuleX5Dr0rYP0bAZ98DXHy2tJR3tAE=",
         "owner": "metacraft-labs",
         "repo": "runquota",
-        "rev": "db54aaff872118a0829fb140f23a76d23c950e05",
+        "rev": "50fba2d915909966ae274adad7bdd5bb2318686c",
         "type": "github"
       },
       "original": {
@@ -11175,17 +11175,17 @@
     "runquota-package-catalog_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1796051192,
-        "narHash": "sha256-jI+zFujAH+rYa12lJIyDvclmCuHPTxKMhTz+Eo+nU0s=",
+        "lastModified": 1796571976,
+        "narHash": "sha256-UPLFYeXb3szA77wi+9HCh8bGe4hkacapNhGyVRS7IF0=",
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "28243245d7c7cfe7f52d3bfc3d8e5a586f144b8e",
+        "rev": "2b0f2d99b2ec4b17f232cadf2df88bf86596c63a",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "28243245d7c7cfe7f52d3bfc3d8e5a586f144b8e",
+        "rev": "2b0f2d99b2ec4b17f232cadf2df88bf86596c63a",
         "type": "github"
       }
     },

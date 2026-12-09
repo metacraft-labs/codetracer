@@ -6,3 +6,4 @@
 # At most the current pair. The check fails on an entry naming any other pair,
 # or on a listed pair whose catalogs agree: delete the line then.
 #
+50fba2d915909966ae274adad7bdd5bb2318686c db54aaff872118a0829fb140f23a76d23c950e05 issues/2026-12-09-runquota-and-reprobuilds-runquota-src-pin-different-catalogs.md
