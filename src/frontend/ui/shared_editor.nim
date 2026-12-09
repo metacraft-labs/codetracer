@@ -228,6 +228,10 @@ type
     lineHeight*: int
     charWidth*: float
     monospace*: bool
+    fontMeasured: bool
+      ## Whether `measureFont` has read the font in a laid-out editor: one
+      ## made in a hidden pane measures nothing, and is measured again when
+      ## it is first drawn.
       ## Whether the editor font gives every printable ASCII character the
       ## same advance (`measureFont`): then a column of an ASCII line is at
       ## column × `charWidth`, read without a layout (Monaco's fast
@@ -813,6 +817,7 @@ proc measureFont(ed: SharedEditor) =
   if ed.measureSpan.isNil: return
   ed.measureSpan.textContent = cstring(repeat('x', 100))
   let w = jsNum(rectOf(ed.measureSpan).width)
+  ed.fontMeasured = w > 0
   if w > 0: ed.charWidth = w / 100.0
   # Monaco's isMonospace: the narrow, wide and blank glyphs advance alike.
   var same = w > 0
@@ -1258,6 +1263,7 @@ proc render*(ed: SharedEditor) =
   ## written, so the browser lays out once per frame rather than once per
   ## measurement.
   if ed.disposed or ed.root.isNil: return
+  if not ed.fontMeasured: ed.measureFont()
   inc ed.renders
   ed.renderPhase = cstring"write"
   ed.tokenDeadline =

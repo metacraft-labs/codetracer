@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 308
+  ExpectedChecks = 311
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1635,6 +1635,26 @@ proc caseAsciiColumnsWithoutLayout() {.async.} =
   ck ed.domMeasures > measured, "a line with a tab is measured"
   endCase("an ASCII line's columns are placed without measuring it")
 
+proc showHost() {.importjs: "(document.getElementById('host').style.display = 'block')@".}
+
+proc caseHiddenPaneMeasuresWhenShown() {.async.} =
+  beginCase()
+  # An editor made in a hidden pane (the desktop opens a file's editor
+  # before its pane is shown) reads no font: its cell is measured when it
+  # is first drawn shown, so its columns are cells there too.
+  setHtml("""<div id="host" style="display: none; width: 800px; height: 400px; position: relative"></div>""")
+  let live = sharedEditors
+  for ed in live: ed.dispose()
+  installMonacoGlobals()
+  let ed = newSharedEditor(qs("#host"), "alpha beta\ngamma", "/src/main.py", "python",
+                           false, 14, "monospace", true, jsNew(), bkCua)
+  ck not ed.monospace, "a hidden editor has not measured its font"
+  showHost()
+  ed.render()
+  ck ed.monospace, "drawn shown, the editor measured a monospace font"
+  ck ed.charWidth > 5.0, "and its cell (" & $ed.charWidth & " px)"
+  endCase("an editor made hidden measures its font when first drawn shown")
+
 proc caseKeystrokeKeepsOtherLines() {.async.} =
   beginCase()
   # A keystroke re-draws the line it changed and keeps every other line's
@@ -2226,6 +2246,7 @@ proc main() {.async.} =
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
+  await guarded(caseHiddenPaneMeasuresWhenShown, "caseHiddenPaneMeasuresWhenShown")
   await guarded(caseAsciiColumnsWithoutLayout, "caseAsciiColumnsWithoutLayout")
   await guarded(caseTextareaWritesOnlyChanges, "caseTextareaWritesOnlyChanges")
   await guarded(caseFarLinesTokenizeOnce, "caseFarLinesTokenizeOnce")
