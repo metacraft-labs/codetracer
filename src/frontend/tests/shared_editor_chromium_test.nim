@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 302
+  ExpectedChecks = 304
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1670,6 +1670,32 @@ proc caseFarLinesTokenizeOnce() {.async.} =
   ck again == 0, "drawing the same view twice more tokenized " & $again & " lines"
   endCase("lines past the tokenizer are tokenized once, not on every frame")
 
+proc caseFarViewFrameDoesNotTokenizeAhead() {.async.} =
+  beginCase()
+  # A frame whose view is far past the tokenizer's cache does not tokenize
+  # ahead in the frame (it cannot reach the view in one frame's budget);
+  # the background tokenizer catches up between frames. The budget is set
+  # long, so the case does not depend on how much of it the frame's other
+  # work leaves on this host.
+  var src: seq[string]
+  for i in 1 .. 40_000: src.add "    let value_" & $i & " = compute(" & $i & ", other) # sum"
+  let ed = fresh(src.join("\n"))
+  discard facadeOf(ed).revealLineInCenter(39_000)
+  ed.render()
+  ed.tokenBudgetMs = 2_000.0
+  let frontier = ed.tokenizerFrontier
+  ed.render()
+  ed.render()
+  ck ed.tokenizerFrontier == frontier, "two frames of a far view moved the tokenizer from " &
+    $frontier & " to " & $ed.tokenizerFrontier & " lines"
+  # The background tokenizer still runs.
+  for _ in 1 .. 50:
+    if ed.tokenizerFrontier > frontier: break
+    await settle()
+  ck ed.tokenizerFrontier > frontier, "the background tokenizer moved on (" &
+    $ed.tokenizerFrontier & " lines)"
+  endCase("a frame of a far view leaves tokenizing ahead to the background")
+
 proc caseHugeFile() {.async.} =
   beginCase()
   # 200,000 lines (PLAT-24's corpus size): the editor opens it, draws only
@@ -2178,6 +2204,7 @@ proc main() {.async.} =
   await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
   await guarded(caseTextareaWritesOnlyChanges, "caseTextareaWritesOnlyChanges")
   await guarded(caseFarLinesTokenizeOnce, "caseFarLinesTokenizeOnce")
+  await guarded(caseFarViewFrameDoesNotTokenizeAhead, "caseFarViewFrameDoesNotTokenizeAhead")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")

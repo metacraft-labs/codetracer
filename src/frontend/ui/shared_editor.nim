@@ -256,6 +256,10 @@ type
       ## contexts[0 .. contextsValid] are the tokenizer states at the start of
       ## those lines.
     tokenDeadline: float
+    tokenBudgetMs*: float
+      ## How long a frame, or a background slice, tokenizes ahead
+      ## (`TokenBudgetMs`; a suite sets it to make the budget independent of
+      ## the host's speed).
       ## When the current frame stops tokenizing ahead (`contextAt`): one
       ## budget per frame, not per line.
     tokensBehind: bool
@@ -444,6 +448,12 @@ proc invalidateTokensFrom(ed: SharedEditor; line0: int) =
     ed.lineRuns.setLen(ed.contextsValid)
 
 const TokenBudgetMs = 10.0
+const FarBehindLines = 2_000
+  ## A frame whose view starts this far past the tokenizer's cache does not
+  ## tokenize ahead: one frame's budget cannot reach the view, so the work
+  ## would only delay the frame (a keystroke's, when the frame follows one).
+  ## The background tokenizer (`tokenizeInBackground`) catches up between
+  ## frames, as Monaco's does in idle time.
   ## How long one frame tokenizes ahead of the tokenizer's cache.
 
 proc contextAt(ed: SharedEditor; line0: int): tuple[ctx: string; exact: bool] =
@@ -528,6 +538,13 @@ func tokenizedLines*(ed: SharedEditor): int =
 
 proc requestRender*(ed: SharedEditor)
 
+proc tokenBudget(ed: SharedEditor): float =
+  if ed.tokenBudgetMs > 0: ed.tokenBudgetMs else: TokenBudgetMs
+
+proc tokenizerFrontier*(ed: SharedEditor): int =
+  ## The lines the tokenizer's cache holds, for a suite to read.
+  ed.contextsValid
+
 proc tokenizeInBackground(ed: SharedEditor) =
   ## A frame drew lines past the tokenizer's cache: tokenize on in slices of
   ## the frame budget between frames, and redraw once the drawn lines are
@@ -537,7 +554,7 @@ proc tokenizeInBackground(ed: SharedEditor) =
   discard setTimeoutJs(proc() =
     ed.tokenTimerQueued = false
     if ed.disposed or ed.visible.len == 0: return
-    ed.tokenDeadline = nowMs() + TokenBudgetMs
+    ed.tokenDeadline = nowMs() + ed.tokenBudget
     let (_, exact) = ed.contextAt(ed.visible[^1])
     if exact: ed.requestRender()
     else: ed.tokenizeInBackground(), 0)
@@ -1218,7 +1235,9 @@ proc render*(ed: SharedEditor) =
   if ed.disposed or ed.root.isNil: return
   inc ed.renders
   ed.renderPhase = cstring"write"
-  ed.tokenDeadline = nowMs() + TokenBudgetMs
+  ed.tokenDeadline =
+    if ed.visible.len > 0 and ed.visible[0] - 1 - ed.contextsValid > FarBehindLines: nowMs()
+    else: nowMs() + ed.tokenBudget
   ed.tokensBehind = false
   ed.ensureIndex()
   ed.decos.followDocument(ed.doc)
