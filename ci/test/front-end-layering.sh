@@ -105,7 +105,7 @@ LAYOUT_CORE_ROOT="libs/ct-docking-layout/src"
 # classify PATH — sets REPLY to the layer. A variable rather than output, so
 # the per-edge calls below cost no subshell (the gate makes thousands).
 classify() {
-	local p="$1" base
+	local p="$1"
 	case "${p}" in
 	*/tests/* | */benchmarks/* | */test_support/* | */property_test/*) REPLY="test" ;;
 	src/frontend/viewmodel/editor/*.nim) REPLY=core-editor ;;
