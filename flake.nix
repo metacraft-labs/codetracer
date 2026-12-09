@@ -73,19 +73,30 @@
 
     # The wasm recorder (`wazero`), including the Stylus replay host
     # (`wazero run -stylus`). Its package links the CTFS trace writer, so the
-    # binary in the dev shells records.
+    # binary in the dev shells records. The trace writer follows this repo's
+    # `codetracer-trace-format-nim`, as the python, ruby, js and shell recorders
+    # do. Its own lock pinned a trace-format whose flake overrides an input
+    # three deep, and the dev-env's Nix 2.28.5 cannot read that once develop
+    # mode substitutes the wasm-recorder checkout
+    # (ci/test/dev-env-sibling-overrides-lock-test.sh).
     wazero = {
       url = "github:metacraft-labs/codetracer-wasm-recorder/agents";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.codetracer-trace-format-nim.follows = "codetracer-trace-format-nim";
       flake = true;
     };
 
     nix-blockchain-development = {
       url = "github:metacraft-labs/nix-blockchain-development";
       inputs.nixpkgs.follows = "nixpkgs";
-      # Its nixos-modules carries a reprobuild input of its own; follow the
-      # root `reprobuild` so this lock holds one reprobuild node.
-      inputs.nixos-modules.inputs.reprobuild.follows = "reprobuild";
+      # Its nixos-modules (devops-modules before e03e550) carries a reprobuild
+      # input of its own, so this lock holds a second reprobuild node for it.
+      # Nothing here builds that one. Do not follow the root `reprobuild` into
+      # it: `inputs.nixos-modules.inputs.reprobuild.follows` is two inputs
+      # deep, and the dev-env's Nix 2.28.5 cannot read it once develop mode
+      # substitutes this checkout. A nested `repro exec` then fails with
+      # "cannot find flake 'flake:nixos-modules'"
+      # (ci/test/dev-env-sibling-overrides-lock-test.sh).
       flake = true;
     };
 
