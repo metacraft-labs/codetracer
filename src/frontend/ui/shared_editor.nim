@@ -1261,7 +1261,7 @@ proc render*(ed: SharedEditor) =
   inc ed.renders
   ed.renderPhase = cstring"write"
   ed.tokenDeadline =
-    if ed.visible.len > 0 and ed.visible[0] - 1 - ed.contextsValid > FarBehindLines: nowMs()
+    if ed.visible.len > 0 and ed.visible[0] - 1 - ed.contextsValid > FarBehindLines: 0.0  # already passed
     else: nowMs() + ed.tokenBudget
   ed.tokensBehind = false
   ed.ensureIndex()
