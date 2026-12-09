@@ -488,6 +488,20 @@ suite "the caption strip's inputs, the same in every host":
   # with `min-width 6em` on the line, 10em on a row, the gap `CONTROL_GAP`.
   const M = CaptionStripPx
 
+  test "the row cap is the caller's to give: a window's three, a terminal's two":
+    # No default: a default of one row silently capped a window's strip
+    # below the three rows `rowCapOf(terminal = false)` allows.
+    check not compiles(M.captionStripFitInput(4, 2, area = 600, rowWidth = 900))
+    check not compiles(M.captionStripFitOf(4, 2, area = 600, rowWidth = 900))
+    let window = M.captionStripFitOf(30, 0, area = 200, rowWidth = 900,
+                                     chipWidth = 60,
+                                     rowCap = rowCapOf(terminal = false))
+    check window.rows.len == 3
+    let terminal = M.captionStripFitOf(30, 0, area = 200, rowWidth = 900,
+                                       chipWidth = 60,
+                                       rowCap = rowCapOf(terminal = true))
+    check terminal.rows.len == 2
+
   test "the line's tab width: 10em while they fit, shrinking evenly, never below 6em":
     check M.captionStripLineTabWidth(3, 1000) == 160
     check M.captionStripLineTabWidth(3, 3 * 160 + 2 * 6) == 160
@@ -498,7 +512,8 @@ suite "the caption strip's inputs, the same in every host":
 
   test "the inputs: every tab alike, no extra for the active one, the floor the minimum":
     let input = M.captionStripFitInput(4, 2, area = 600, rowWidth = 900,
-                                       addWidth = 26, margin = 8)
+                                       addWidth = 26, margin = 8,
+                                       rowCap = rowCapOf(terminal = false))
     # The tabs' room: 600 - 8 - (26 + 6) = 560; 4 tabs and 3 gaps at 135.
     check input.tabMins == @[135, 135, 135, 135]
     check input.tabWraps == @[160, 160, 160, 160]
@@ -507,17 +522,20 @@ suite "the caption strip's inputs, the same in every host":
 
   test "the tabs stay on the line until 6em each no longer fits":
     let fits = M.captionStripFitOf(5, 0, area = 5 * 96 + 4 * 6 + 32 + 8,
-                                   rowWidth = 900, addWidth = 26, margin = 8)
+                                   rowWidth = 900, addWidth = 26, margin = 8,
+                                   rowCap = rowCapOf(terminal = false))
     check fits.mode == sfInline and fits.inline.len == 5
     let over = M.captionStripFitOf(5, 0, area = 5 * 96 + 4 * 6 + 32 + 7,
-                                   rowWidth = 900, addWidth = 26, margin = 8)
+                                   rowWidth = 900, addWidth = 26, margin = 8,
+                                   rowCap = rowCapOf(terminal = false))
     check over.mode == sfRows
     check over.rows == @[@[0, 1, 2, 3, 4]]
 
   test "under popup the line keeps what fits at 6em, the rest behind the chip":
     let fit = M.captionStripFitOf(8, 7, area = 500, rowWidth = 900,
                                   addWidth = 26, chipWidth = 48, margin = 8,
-                                  overflow = sboPopup)
+                                  overflow = sboPopup,
+                                  rowCap = rowCapOf(terminal = false))
     check fit.mode != sfRows
     check fit.chip
     check 7 notin fit.popup

@@ -478,15 +478,17 @@ proc captionStripLineTabWidth*(m: CaptionStripMetrics; tabCount,
   clamp((room - (tabCount - 1) * m.gap) div tabCount, m.tabMin, m.tabMax)
 
 proc captionStripFitInput*(m: CaptionStripMetrics; tabCount, activeIndex,
-                           area, rowWidth: int; addWidth = 0;
+                           area, rowWidth, rowCap: int; addWidth = 0;
                            groupWidth = 0; chipWidth = 0; margin = 0;
-                           overflow = sboRows; rowCap = 1;
+                           overflow = sboRows;
                            rowsAllowed = true): SessionsBarFitInput =
   ## The shared fit's input for a caption strip of `tabCount` tabs: every tab
   ## alike (the active one has no extra width), at the line width
   ## `captionStripLineTabWidth` gives for the room the fit leaves the tabs,
   ## and at `tabMax` on a row; a cut active tab is never narrower than
   ## `tabMin` (rule 6's floor), and below it the line draws no tab (rule 7).
+  ## `rowCap` has no default: a window and a terminal allow different numbers
+  ## of rows (`rowCapOf`), and each host names its own.
   let room = area - max(0, margin) -
              (if groupWidth > 0: groupWidth + m.gap else: 0) -
              (if addWidth > 0: addWidth + m.gap else: 0)
@@ -501,11 +503,12 @@ proc captionStripFitInput*(m: CaptionStripMetrics; tabCount, activeIndex,
     result.tabWraps.add m.tabMax
 
 proc captionStripFitOf*(m: CaptionStripMetrics; tabCount, activeIndex,
-                        area, rowWidth: int; addWidth = 0; groupWidth = 0;
-                        chipWidth = 0; margin = 0; overflow = sboRows;
-                        rowCap = 1; rowsAllowed = true): SessionsBarFit =
+                        area, rowWidth, rowCap: int; addWidth = 0;
+                        groupWidth = 0; chipWidth = 0; margin = 0;
+                        overflow = sboRows;
+                        rowsAllowed = true): SessionsBarFit =
   ## Where a caption strip's tabs go: the shared fit over
   ## `captionStripFitInput`.
   fitSessionsBar(captionStripFitInput(m, tabCount, activeIndex, area,
-    rowWidth, addWidth, groupWidth, chipWidth, margin, overflow, rowCap,
+    rowWidth, rowCap, addWidth, groupWidth, chipWidth, margin, overflow,
     rowsAllowed))
