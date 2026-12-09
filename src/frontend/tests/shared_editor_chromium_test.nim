@@ -1632,9 +1632,19 @@ proc caseFarLinesTokenizeOnce() {.async.} =
   discard facadeOf(ed).revealLineInCenter(19_000)
   ed.render()
   let first = ed.farLinesTokenized
+  # The state a far line starts from is the tokenizer's frontier; on a host
+  # too loaded to tokenize a single line in a frame's budget it is still
+  # the empty start state, and it becomes the lexer's root state once the
+  # first line is done, which tokenizes the view once more. Draw until the
+  # frontier has moved, then count.
+  for _ in 1 .. 20:
+    let was = ed.farLinesTokenized
+    ed.render()
+    if ed.farLinesTokenized == was: break
+  let settled = ed.farLinesTokenized
   ed.render()
   ed.render()
-  let again = ed.farLinesTokenized - first
+  let again = ed.farLinesTokenized - settled
   ck first > 0, "the first frame tokenized the far lines it drew (" & $first & ")"
   ck again == 0, "drawing the same view twice more tokenized " & $again & " lines"
   endCase("lines past the tokenizer are tokenized once, not on every frame")
