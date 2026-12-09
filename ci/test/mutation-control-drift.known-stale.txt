@@ -1143,7 +1143,6 @@ src/frontend/tui/tests/plat71a-glyphs-mutation-control.sha256	src/frontend/tui/a
 # 2026-12-07, the calltrace row's hover text names its call and its path
 # (9cd8bdeaa): isonim_calltrace_view.nim moved under the plat18 marshalling
 # harness, which owes a re-grade for those bytes.
-src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	1f8b6e6e211ace2d3fff2a4ef7089d7b79c546ed2610f6e40097c85eff1779a2	8660cd52b7ebee6dc11784ef0f98049fe59a1051ab6551656983a3f9dbc95278
 
 # 2026-12-07, every unittest case stands alone under per-test runs (1e9b6497b32):
 # it changed these harness subjects without ledger lines, so each owes its re-grade.
