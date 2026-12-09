@@ -183,6 +183,18 @@ proc findById*(node: MockNode; id: string): MockNode =
   ## matches.
   requireFound(findByIdOrNil(node, id), "element with id '" & id & "'")
 
+
+proc pressTab(node: MockNode; callbacks: SessionTabsCallbacks;
+           tabs: seq[SessionTabRecord] = @[]): bool =
+  ## A press on `node` as the desktop's one pointer listener performs it: the
+  ## operation the element carries (`runCarriedOperation`), with the bar's
+  ## `callbacks` and `tabs`. The element holds no handler of its own: a press
+  ## is routed (Input-Routing-And-Keymaps.md section 5.1).
+  doAssert node.eventListeners.len == 0 and node.eventHandlers.len == 0,
+    "an element of the bar handles its own press"
+  runCarriedOperation(callbacks, tabs, proc(name: string): string =
+    node.attributes.getOrDefault(name))
+
 suite "IsoNim Editor Panel - structure":
 
   test "top-level editor keeps legacy editorComponent host id":
@@ -1131,6 +1143,7 @@ suite "IsoNim Session Tabs — structure":
       @[SessionTabRecord(label: "main.py")],
       activeIndex = 0,
       callbacks = SessionTabsCallbacks(onAdd: proc() = addCount += 1))
+    let addCallbacks = SessionTabsCallbacks(onAdd: proc() = addCount += 1)
 
     check panel.attributes["id"] == SessionTabBarId
     check panel.attributes["class"] == SessionTabBarSingleClass
@@ -1142,7 +1155,7 @@ suite "IsoNim Session Tabs — structure":
     if addButton != nil:
       check addButton.tag == "button"
       check addButton.attributes["title"] == SessionTabAddTitle
-      addButton.fireEvent("click")
+      check addButton.pressTab(addCallbacks)
       check addCount == 1
     check panel.textContent.contains("main.py")
 
@@ -1186,9 +1199,9 @@ suite "IsoNim Session Tabs — structure":
     let closeButtons = findAllByClass(panel, SessionTabCloseClass)
     let addButton = findByClass(panel, SessionTabAddClass)
 
-    tabs[1].fireEvent("click")
-    closeButtons[0].fireEvent("click")
-    addButton.fireEvent("click")
+    check tabs[1].pressTab(callbacks)
+    check closeButtons[0].pressTab(callbacks)
+    check addButton.pressTab(callbacks)
 
     check selected == @[1]
     check closed == @[0]
@@ -1254,7 +1267,7 @@ suite "IsoNim Session Tabs — structure":
     let visibleTabs = findAllByClass(panel, SessionTabClass)
     check visibleTabs.len == 2
     let overflowItems = findAllByClass(panel, SessionTabOverflowItemClass)
-    overflowItems[3].fireEvent("click")
+    check overflowItems[3].pressTab(callbacks)
     check selected == @[3]
 
 proc findAllByTag*(node: MockNode; tag: string): seq[MockNode] =

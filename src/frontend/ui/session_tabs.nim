@@ -36,8 +36,8 @@ when defined(js):
   from ../platform_host import ctPlatform, can, capMultiWindow
   import ../viewmodel/input/dom_pointer
   from ../viewmodel/keymap/scope_path import TopBarScope
-  when not defined(ctWeb):
-    import ./agent_harbor_sessions
+  import nim_agents_isonim_viewmodels
+  import ../viewmodel/viewmodels/agent_harbor_tab_records
 
   proc requestSessionTabsRender*(data: Data)
 
@@ -359,6 +359,71 @@ when defined(js):
   proc closestSessionTab(el: JsObject): JsObject {.importjs:
     "((e) => (e && e.closest) ? e.closest('.session-tab') : null)(#)".}
 
+  proc closestCarrier(el: JsObject): JsObject {.importjs:
+    "((e) => (e && e.closest) ? e.closest('[data-ct-operation]') : null)(#)".}
+
+  type
+    CaptionBarAgentHarbor* = object
+      ## The Agent Harbor half of the caption bar (CTF-M3, CTF-M7): the
+      ## opened sessions' tabs, the item and the inbox group. A window that
+      ## runs Agent Harbor installs it (`installCaptionBarAgentHarbor`; the
+      ## desktop's `ui/agent_harbor_sessions`); a window without it draws
+      ## the recordings' tabs alone. So the bar asks whether this window has
+      ## Agent Harbor rather than which deployment it is in.
+      start*: proc(onChange: proc())
+        ## Starts following the window's sessions (once); `onChange` asks
+        ## for the strip again.
+      strip*: proc(): SessionTabStripVM
+      inbox*: proc(): InboxVM
+      shownSession*: proc(): string
+        ## The id of the session whose tab is shown, "" for none.
+      inboxOpen*: proc(): bool
+      showRecordings*: proc()
+      showSession*: proc(id: string)
+      closeSessionTab*: proc(id: string)
+      openSessionList*: proc(x, y: int)
+      openInbox*: proc(right, top: int)
+      stepInbox*: proc(next: bool): string
+
+  var captionBarAgentHarbor: CaptionBarAgentHarbor
+
+  proc installed(bar: CaptionBarAgentHarbor): bool =
+    not bar.start.isNil and not bar.strip.isNil and not bar.inbox.isNil and
+      not bar.shownSession.isNil and not bar.inboxOpen.isNil and
+      not bar.showRecordings.isNil and not bar.showSession.isNil and
+      not bar.closeSessionTab.isNil and not bar.openSessionList.isNil and
+      not bar.openInbox.isNil and not bar.stepInbox.isNil
+
+  proc installCaptionBarAgentHarbor*(bar: CaptionBarAgentHarbor) =
+    ## Gives the caption bar its Agent Harbor half. Every hook must be set:
+    ## a partial installation is refused, so the bar never draws a session's
+    ## tab it cannot open or close.
+    doAssert bar.installed, "a caption bar's Agent Harbor needs every hook"
+    captionBarAgentHarbor = bar
+
+  # The callbacks and records of the bar as last drawn: what a routed press
+  # on one of its elements performs (`runSessionTabOperation`).
+  var shownCallbacks: SessionTabsCallbacks
+  var shownRecords: seq[SessionTabRecord]
+  var sessionTabPressesInstalled = false
+
+  proc installSessionTabPresses() =
+    ## The procedure for each operation the bar's elements carry
+    ## (Input-Routing-And-Keymaps.md section 5.1): the window's one pointer
+    ## listener resolves a press on the bar through the pointer keymap and
+    ## runs it on the element pressed. Once per window.
+    if sessionTabPressesInstalled:
+      return
+    sessionTabPressesInstalled = true
+    for operation in SessionTabBarOperations:
+      let op = operation
+      registerElementOperation(op, proc(press: ElementPress): bool =
+        # The operation the router resolved is `op`; the element names it
+        # too, unless the press was a row's (a tab's `Click`).
+        runCarriedOperation(shownCallbacks, shownRecords, proc(name: string): string =
+          if name == OperationAttribute: op
+          else: attributeOf(press.element, name)))
+
   var openInNewWindowInstalled = false
 
   proc installOpenInNewWindowMenu(data: Data) =
@@ -378,7 +443,14 @@ when defined(js):
     openInNewWindowInstalled = true
     registerHitTest(TopBarScope, proc(target, event: JsObject): ElementHit =
       let tab = closestSessionTab(target)
-      if tab.isNil or tab.isUndefined: ElementHit()
+      let carrier = closestCarrier(target)
+      # A primary press on a control inside a tab (its close button, a
+      # trace sub-tab) is that control's, with the operation it carries; a
+      # right press (button 2) anywhere on a tab is the tab's, for its menu.
+      if not carrier.isNil and not carrier.isUndefined and carrier != tab and
+         event["button"].to(int) != 2:
+        ElementHit(element: carrier, kind: "button")
+      elif tab.isNil or tab.isUndefined: ElementHit()
       else: ElementHit(element: tab, kind: "tab"))
     registerPaneMenu(TopBarScope, proc(press: ElementPress): bool =
       let tabIndex = sessionTabIndexOf(press.element)
@@ -426,28 +498,33 @@ when defined(js):
     if isonim_dom.isNodeNil(isonim_dom.Node(container)):
       return
 
-    # The strip's records: the recordings' workspace tabs (each with its
-    # trace sub-tabs) and, on the desktop, then the opened Agent Harbor
-    # sessions' (D88), whose feed the main process serves (D92,
-    # `ui/agent_harbor_sessions`).
     let model = buildWorkspaceTabModel(data)
     let stripWidth = measuredTabBarWidth(container, data)
-    when defined(ctWeb):
-      let records = model.records
-      let active = model.activeTabIndex
-    else:
-      startAgentHarborSessions(proc() = requestSessionTabsRender(data))
-      let replays = model.records
-      let strip = agentHarborStrip()
-      let records = stripRecords(replays, strip)
-      let replayCount = replays.len
-      let active = activeStripIndex(model.activeTabIndex, replayCount, strip,
-                                    shownAgentSession())
+    # The strip's records: the recordings' workspace tabs (each with its
+    # trace sub-tabs) and, in a window that runs Agent Harbor (the desktop's,
+    # `installCaptionBarAgentHarbor`), then the opened Agent Harbor
+    # sessions' (D88), whose feed the main process serves (D92).
+    let ah = captionBarAgentHarbor
+    let withAgentHarbor = ah.installed
+    if withAgentHarbor:
+      ah.start(proc() = requestSessionTabsRender(data))
+    let replays = model.records
+    let replayCount = replays.len
+    let strip = if withAgentHarbor: ah.strip() else: nil
+    let records = if withAgentHarbor: stripRecords(replays, strip) else: replays
+    let active =
+      if withAgentHarbor:
+        activeStripIndex(model.activeTabIndex, replayCount, strip,
+                         ah.shownSession())
+      else: model.activeTabIndex
     let visibleCount = visibleTabCapacity(stripWidth, records.len)
     let subTabMode = resolveSubTabDisplayMode(records, stripWidth)
-    when not defined(ctWeb):
-      let item = itemRecord(strip, roomy = visibleCount >= records.len)
-      let group = inboxGroupRecord(agentHarborInbox())
+    let item =
+      if withAgentHarbor: itemRecord(strip, roomy = visibleCount >= records.len)
+      else: AgentHarborItemRecord()
+    let group =
+      if withAgentHarbor: inboxGroupRecord(ah.inbox())
+      else: InboxGroupRecord()
     # The strip as drawn: its tabs, sub-tabs, display mode, the active one
     # and how many fit.
     #
@@ -456,8 +533,8 @@ when defined(js):
     # after such a redraw went down on one node and up on another, so the
     # browser sent no click and the press did nothing: on a busy window the
     # first click on "+" often opened no tab. The strip is only drawn again
-    # when what it shows has changed (on the desktop, the Agent Harbor item's
-    # words, the inbox group's state and whether its popover is open, too).
+    # when what it shows has changed (with Agent Harbor, the item's words,
+    # the inbox group's state and whether its popover is open, too).
     var signature = $active & "/" & $visibleCount & "/" & $subTabMode
     for record in records:
       signature.add "/" & record.label
@@ -468,11 +545,11 @@ when defined(js):
                         (if sub.active: "1" else: "0") & ":" & sub.label & ":" &
                         sub.tooltip & ","
         signature.add "]"
-    when not defined(ctWeb):
+    if withAgentHarbor:
       signature.add "/" & item.text & "/" & item.tooltip
       signature.add "/" & $group.shown & "/" & group.badge & "/" & group.badgeRole &
         "/" & $group.muted & "/" & $group.prevEnabled & "/" & $group.nextEnabled &
-        "/" & $group.autoOn & "/" & group.bellTitle & "/" & $agentHarborInboxOpen()
+        "/" & $group.autoOn & "/" & group.bellTitle & "/" & $ah.inboxOpen()
     if container == lastDrawnBar and signature == lastDrawnSignature and
         not isonim_dom.isNodeNil(isonim_dom.Node(container).firstChild):
       return
@@ -481,62 +558,56 @@ when defined(js):
 
     let r = WebRenderer()
     let overflowWasOpen = container.hasClass(cstring"overflow-open")
-    when defined(ctWeb):
-      renderSessionTabsInto(
-        r,
-        container,
-        records,
-        active,
-        visibleCount,
-        sessionTabCallbacks(data, records),
-        subTabMode)
-    else:
-      # The recordings' tabs keep their own handlers (a tab's index among
-      # `replays` is the one `sessionTabCallbacks` maps to its session);
-      # the Agent Harbor tabs after them get the session's.
-      var callbacks = sessionTabCallbacks(data, replays)
+    # The recordings' tabs keep their own callbacks (a tab's index among
+    # `replays` is the one `sessionTabCallbacks` maps to its session); the
+    # Agent Harbor tabs after them get the session's.
+    var callbacks = sessionTabCallbacks(data, replays)
+    if withAgentHarbor:
       let base = callbacks
       callbacks.onSelect = proc(index: int) =
-        let target = targetOf(index, replayCount, agentHarborStrip())
+        let target = targetOf(index, replayCount, ah.strip())
         case target.kind
         of stReplay:
-          showRecordings()
+          ah.showRecordings()
           base.onSelect(target.replay)
-        of stAgentSession: showAgentSession(target.sessionId)
+        of stAgentSession: ah.showSession(target.sessionId)
         of stNone: discard
       callbacks.onClose = proc(index: int) =
-        let target = targetOf(index, replayCount, agentHarborStrip())
+        let target = targetOf(index, replayCount, ah.strip())
         case target.kind
         of stReplay: base.onClose(target.replay)
-        of stAgentSession: closeAgentSessionTab(target.sessionId)
+        of stAgentSession: ah.closeSessionTab(target.sessionId)
         of stNone: discard
       callbacks.onSelectSubTab = proc(tabIndex: int; subTab: SessionSubTabRecord) =
         # A ready trace replaces the shown Agent Harbor session, as its
         # tab's own press does; a loading one only says so.
         if subTab.state == sstReady:
-          showRecordings()
+          ah.showRecordings()
         base.onSelectSubTab(tabIndex, subTab)
       callbacks.onAgentHarbor = proc() =
         let rect = itemRect(cstring("." & SessionTabAgentHarborClass))
-        openAgentHarborSessionList(rect.left, rect.bottom)
+        ah.openSessionList(rect.left, rect.bottom)
       # The inbox group (CTF-M7 4b): the bell opens the inbox's popover
       # under the group; Previous and Next are the window's Alt+[ / Alt+].
       callbacks.onInboxBell = proc() =
         let rect = itemRect(cstring("." & SessionTabInboxBellClass))
-        openAgentHarborInbox(itemRight(cstring("." & SessionTabInboxGroupClass)),
-                             rect.bottom + 2)
-      callbacks.onInboxPrevious = proc() = discard stepAgentHarborInbox(false)
-      callbacks.onInboxNext = proc() = discard stepAgentHarborInbox(true)
-      renderSessionTabsInto(
-        r,
-        container,
-        records,
-        active,
-        visibleCount,
-        callbacks,
-        subTabMode,
-        agentHarbor = item,
-        inboxGroup = group)
+        ah.openInbox(itemRight(cstring("." & SessionTabInboxGroupClass)),
+                     rect.bottom + 2)
+      callbacks.onInboxPrevious = proc() = discard ah.stepInbox(false)
+      callbacks.onInboxNext = proc() = discard ah.stepInbox(true)
+    shownCallbacks = callbacks
+    shownRecords = records
+    installSessionTabPresses()
+    renderSessionTabsInto(
+      r,
+      container,
+      records,
+      active,
+      visibleCount,
+      callbacks,
+      subTabMode,
+      agentHarbor = item,
+      inboxGroup = group)
     if overflowWasOpen:
       container.addClass(cstring"overflow-open")
     if ctPlatform().can(capMultiWindow):

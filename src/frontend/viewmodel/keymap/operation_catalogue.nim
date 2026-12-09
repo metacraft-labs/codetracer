@@ -582,6 +582,10 @@ const
     op("session-tabs.activate", GlobalTable, "Activate Session Tab", oaTarget),
     op("session-tabs.close-tab", GlobalTable, "Close This Session Tab",
        oaTarget),
+    # A same-workspace session tab's trace sub-tab (the desktop's caption
+    # bar): show that trace, or dismiss a failed one.
+    op("session-tabs.activate-sub-tab", GlobalTable, "Activate Trace Sub-Tab",
+       oaTarget),
     op("layout.toggle-docked-pane", GlobalTable,
        "Show or Hide This Docked Pane", oaTarget),
     op("editor.add-column-breakpoint", EditorTable, "Add Column Breakpoint",

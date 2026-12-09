@@ -41,7 +41,12 @@
 ## window's does, and the activity its lines' facts (`data-ah-line`, ...),
 ## so a test reads what it shows.
 
-when not defined(js) or defined(ctWeb):
+# The desktop renderer's: it follows the window's sessions over the Electron
+# main process's IPC (`host/agent_harbor_window_feed`). The web build never
+# imports it; `ui_js` installs it in the desktop's arm only
+# (`installCaptionBarSessions`), and the caption bar asks whether a window has
+# Agent Harbor rather than which deployment it is in.
+when not defined(js):
   {.error: "ui/agent_harbor_sessions is the desktop renderer's".}
 
 import std/[jsffi, jsconsole]
@@ -58,10 +63,12 @@ import ../headless_app/[agent_harbor_strip_views, agent_harbor_timelines,
 import ../viewmodel/viewmodels/agent_harbor_tab_records
 import ../viewmodel/views/isonim_agent_harbor_session_activity_view
 import ../viewmodel/keymap/editing_keymap
+from ../viewmodel/views/dismissals import registerDismissal
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 import ../viewmodel/input/agent_harbor_activity_input
 import isonim/web/web_renderer
 from ./key_router import registerHostOperation
+from ./session_tabs import CaptionBarAgentHarbor, installCaptionBarAgentHarbor
 from ./agent_harbor_session_composer import drawSessionComposer
 from ../stories/dom_activity_presses import copyToClipboard
 
@@ -353,20 +360,21 @@ proc insidePopoverOrBell(target: kdom.Node): bool {.importjs:
 
 proc installPopoverDismissal() =
   ## Escape, or a press outside the popover and the bell, closes it. Once
-  ## for the window; the listeners do nothing while it is closed.
+  ## for the window; nothing happens while it is closed. Escape is the
+  ## window's: the popover is a transient surface on the dismissals stack
+  ## (`views/dismissals`), which the key router asks before it routes
+  ## Escape, so it installs no key listener (Input-Routing-And-Keymaps.md
+  ## section 6).
   var installed {.global.} = false
   if installed: return
   installed = true
-  let onKey = proc(ev: kdom.Event) =
-    if agentHarborInboxOpen() and $ev.KeyboardEvent.key == "Escape":
-      closeAgentHarborInbox()
-      ev.stopPropagation()
-      ev.preventDefault()
+  registerDismissal(proc(): bool =
+    result = agentHarborInboxOpen()
+    if result: closeAgentHarborInbox())
   let onDown = proc(ev: kdom.Event) =
     if not agentHarborInboxOpen(): return
     if not insidePopoverOrBell(ev.target): closeAgentHarborInbox()
-  {.emit: ["window.addEventListener('keydown', ", onKey, ", true);",
-           "window.addEventListener('mousedown', ", onDown, ", true);"].}
+  {.emit: ["window.addEventListener('mousedown', ", onDown, ", true);"].}  # ir1-gate: outside press
 
 proc openAgentHarborInbox*(right, top: int) =
   ## The inbox's popover, its right edge at `right` and its top at `top`
@@ -442,3 +450,26 @@ proc openAgentHarborSessionList*(x, y: int) =
     items.add ContextMenuItem(name: cstring entry.label, hint: cstring entry.hint,
       disabled: not entry.enabled, handler: sessionChosenHandler(entry.value))
   afterThisEvent(proc() = showContextMenu(items, x, y))
+
+proc installCaptionBarSessions*() =
+  ## Gives this window's caption bar its Agent Harbor half (the opened
+  ## sessions' tabs, the item and the inbox group:
+  ## `session_tabs.installCaptionBarAgentHarbor`), and performs the inbox's
+  ## keys: `Alt+]` / `Alt+[` step the window's inbox from anywhere, as the
+  ## group's Next and Previous do (CTF-M7 4b).
+  installCaptionBarAgentHarbor(CaptionBarAgentHarbor(
+    start: startAgentHarborSessions,
+    strip: agentHarborStrip,
+    inbox: agentHarborInbox,
+    shownSession: shownAgentSession,
+    inboxOpen: agentHarborInboxOpen,
+    showRecordings: showRecordings,
+    showSession: proc(id: string) = showAgentSession(id),
+    closeSessionTab: closeAgentSessionTab,
+    openSessionList: openAgentHarborSessionList,
+    openInbox: openAgentHarborInbox,
+    stepInbox: stepAgentHarborInbox))
+  registerHostOperation("inbox.next", proc() =
+    discard stepAgentHarborInbox(true))
+  registerHostOperation("inbox.previous", proc() =
+    discard stepAgentHarborInbox(false))

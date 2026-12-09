@@ -12,6 +12,9 @@ import isonim/dsl/components
 import isonim/testing/mock_dom
 import ../viewmodels/session_tab_records
 export session_tab_records
+from ./agent_harbor_changes_inbox_words import InboxNextOperation,
+  InboxPreviousOperation
+from ../input/element_press import OperationAttribute
 from ../viewmodels/agent_harbor_sessions_bar_words import AutoSwitchIndicatorText,
   AutoSwitchIndicatorTitle
 
@@ -48,6 +51,32 @@ type
       ## Next (`inbox.next`, the window's `Alt+]`).
     onSelectSubTab*: proc(tabIndex: int; subTab: SessionSubTabRecord)
     onDismissSubTab*: proc(tabIndex: int; subTab: SessionSubTabRecord)
+
+const
+  # A press on the bar is routed (Input-Routing-And-Keymaps.md section 5.1):
+  # each element carries the operation it performs (`data-ct-operation`) and
+  # the tab it is about (`data-ct-session-tab`), and holds no handler. The
+  # front-end's one pointer listener resolves the press through the pointer
+  # keymap, so a user's row can take it, and performs the operation with
+  # `runSessionTabOperation`.
+  SessionTabIndexAttribute* = "data-ct-session-tab"
+    ## The index of the tab an element is about, among the bar's tabs.
+  SessionSubTabIdAttribute* = "data-subtab-id"
+    ## The id of the trace sub-tab a pill is (`SessionSubTabRecord.id`).
+  SessionTabActivateOperation* = "session-tabs.activate"
+  SessionTabCloseOperation* = "session-tabs.close-tab"
+  SessionTabNewOperation* = "session-tabs.new"
+  SessionSubTabActivateOperation* = "session-tabs.activate-sub-tab"
+  AgentHarborSessionsOperation* = "agent-harbor.sessions"
+  AgentHarborInboxOperation* = "agent-harbor.inbox"
+  SessionTabBarOperations* = [SessionTabActivateOperation,
+    SessionTabCloseOperation, SessionTabNewOperation,
+    SessionSubTabActivateOperation, AgentHarborSessionsOperation,
+    AgentHarborInboxOperation, InboxPreviousOperation, InboxNextOperation]
+    ## Every operation an element of the bar carries.
+
+static:
+  doAssert OperationAttribute == "data-ct-operation"
 
 const
   SessionTabBarId* = "session-tab-bar"
@@ -341,28 +370,64 @@ proc invokeSelectSubTab(callbacks: SessionTabsCallbacks; tabIndex: int;
   elif not callbacks.onSelectSubTab.isNil:
     callbacks.onSelectSubTab(tabIndex, sub)
 
-proc tabSelectHandler(
-    callbacks: SessionTabsCallbacks;
-    index: int): proc() =
-  let capturedIndex = index
-  result = proc() = callbacks.invokeSelect(capturedIndex)
+proc invoke(callback: proc()) =
+  if not callback.isNil:
+    callback()
 
-proc tabCloseHandler(
-    callbacks: SessionTabsCallbacks;
-    index: int): proc() =
-  let capturedIndex = index
-  result = proc() = callbacks.invokeClose(capturedIndex)
+proc subTabAt*(tabs: seq[SessionTabRecord]; tabIndex: int;
+               id: string): SessionSubTabRecord =
+  ## The sub-tab `id` of the tab at `tabIndex`; an empty record (no `id`)
+  ## when there is none.
+  if tabIndex >= 0 and tabIndex < tabs.len and id.len > 0:
+    for sub in tabs[tabIndex].subTabs:
+      if sub.id == id:
+        return sub
 
-proc subTabSelectHandler(
-    callbacks: SessionTabsCallbacks;
-    tabIndex: int;
-    sub: SessionSubTabRecord): proc() =
-  let capturedTabIndex = tabIndex
-  let capturedSub = sub
-  result = proc() = callbacks.invokeSelectSubTab(capturedTabIndex, capturedSub)
+proc runSessionTabOperation*(callbacks: SessionTabsCallbacks; operation: string;
+                             tabIndex = -1;
+                             subTab = SessionSubTabRecord()): bool =
+  ## Performs `operation`, which an element of the bar carries, through
+  ## `callbacks`: on the tab at `tabIndex` (the element's
+  ## `SessionTabIndexAttribute`), or on its trace sub-tab `subTab`. This is
+  ## the front-end's procedure for a press the pointer keymap resolved. False
+  ## for an operation the bar does not carry, or one that names no tab.
+  case operation
+  of SessionTabActivateOperation:
+    if tabIndex < 0: return false
+    callbacks.invokeSelect(tabIndex)
+  of SessionTabCloseOperation:
+    if tabIndex < 0: return false
+    callbacks.invokeClose(tabIndex)
+  of SessionSubTabActivateOperation:
+    if tabIndex < 0 or subTab.id.len == 0: return false
+    callbacks.invokeSelectSubTab(tabIndex, subTab)
+  of SessionTabNewOperation: callbacks.invokeAdd()
+  of AgentHarborSessionsOperation: callbacks.invokeAgentHarbor()
+  of AgentHarborInboxOperation: invoke(callbacks.onInboxBell)
+  of InboxPreviousOperation: invoke(callbacks.onInboxPrevious)
+  of InboxNextOperation: invoke(callbacks.onInboxNext)
+  else: return false
+  true
 
-when defined(js):
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+proc runCarriedOperation*(callbacks: SessionTabsCallbacks;
+                          tabs: seq[SessionTabRecord];
+                          attribute: proc(name: string): string): bool =
+  ## Performs the operation a pressed element of the bar carries, reading the
+  ## element through `attribute` (its value, "" when it has none): the
+  ## operation (`data-ct-operation`), the tab (`SessionTabIndexAttribute`)
+  ## and the sub-tab (`SessionSubTabIdAttribute`) among `tabs`, the bar as
+  ## drawn. A disabled element's press does nothing, and is still taken.
+  ## Every renderer's press runs here, so they cannot differ.
+  if attribute("disabled").len > 0:
+    return true
+  let operation = attribute(OperationAttribute)
+  var tabIndex = -1
+  try:
+    tabIndex = parseInt(attribute(SessionTabIndexAttribute))
+  except ValueError:
+    discard
+  runSessionTabOperation(callbacks, operation, tabIndex,
+    subTabAt(tabs, tabIndex, attribute(SessionSubTabIdAttribute)))
 
 proc renderSubTabButton[R, N](
     r: R;
@@ -390,7 +455,8 @@ proc renderSubTabButton[R, N](
            `data-subtab-mode` = $subTabMode,
            `data-state` = $sub.state,
            `data-active` = activeAttr,
-           onclick = subTabSelectHandler(callbacks, tabIndex, sub)):
+           `data-ct-operation` = SessionSubTabActivateOperation,
+           `data-ct-session-tab` = $tabIndex):
       if subTabMode == sstdExpanded and expandedLabel.len > 0:
         span(class = SessionSubTabLabelClass):
           text expandedLabel
@@ -403,12 +469,6 @@ proc renderSubTabButton[R, N](
       elif sub.state == sstFailed:
         span(class = SessionSubTabMarkClass, `aria-hidden` = "true"):
           text "\xC3\x97"
-  when defined(js):
-    when N is isonim_dom.Element:
-      # Inside a workspace tab: selecting a sub-tab does not also trigger
-      # the parent tab's click handler.
-      isonim_dom.addEventListener(isonim_dom.Node(pill), cstring"click",
-        proc(ev: isonim_dom.Event) = ev.stopPropagation())
 
 proc renderSessionTab[R, N](
     r: R;
@@ -426,7 +486,8 @@ proc renderSessionTab[R, N](
     tdiv(class = tabClass(tab, active),
          id = SessionTabIdPrefix & $index,
          title = tab.tooltip,
-         onclick = tabSelectHandler(callbacks, index)):
+         `data-ct-operation` = SessionTabActivateOperation,
+         `data-ct-session-tab` = $index):
       span(class = SessionTabLabelClass):
         text tab.label
       if showSubTabs:
@@ -437,18 +498,13 @@ proc renderSessionTab[R, N](
           discard
       if multiSession:
         span(ref = closeBtn, class = SessionTabCloseClass, title = "Close tab",
-             onclick = tabCloseHandler(callbacks, index)):
+             role = "button", `data-ct-operation` = SessionTabCloseOperation,
+             `data-ct-session-tab` = $index):
           discard
   if showSubTabs:
     for sub in tab.subTabs:
       r.appendChild(subTabsHost,
         renderSubTabButton[R, N](r, index, sub, subTabMode, callbacks))
-  when defined(js):
-    when N is isonim_dom.Element:
-      if multiSession:
-        # Stopped here: the tab's own click would select the tab being closed.
-        isonim_dom.addEventListener(isonim_dom.Node(closeBtn), cstring"click",
-          proc(ev: isonim_dom.Event) = ev.stopPropagation())
 
 proc renderAddButton[R, N](
     r: R;
@@ -457,7 +513,7 @@ proc renderAddButton[R, N](
   ui(r):
     button(class = "ct-button-image-sm-secondary ct-button-no-border session-tab-add",
            title = SessionTabAddTitle,
-           onclick = proc() = callbacks.invokeAdd()):
+           `data-ct-operation` = SessionTabNewOperation):
       discard
 
 proc renderAgentHarborItem[R, N](
@@ -466,13 +522,8 @@ proc renderAgentHarborItem[R, N](
     callbacks: SessionTabsCallbacks): N =
   ui(r):
     tdiv(class = SessionTabAgentHarborClass, title = item.tooltip,
-         onclick = proc() = callbacks.invokeAgentHarbor()):
+         role = "button", `data-ct-operation` = AgentHarborSessionsOperation):
       text item.text
-
-proc pressHandler(enabled: bool; callback: proc()): proc() =
-  ## A press that runs `callback` when `enabled` (and it is set).
-  result = proc() =
-    if enabled and not callback.isNil: callback()
 
 proc renderInboxGroup*[R, N](
     r: R;
@@ -492,15 +543,15 @@ proc renderInboxGroup*[R, N](
       button(ref = bell,
              class = SessionTabInboxBellClass & (if group.muted: " muted" else: ""),
              title = group.bellTitle, `aria-label` = group.bellTitle,
-             onclick = pressHandler(true, callbacks.onInboxBell)):
+             `data-ct-operation` = AgentHarborInboxOperation):
         discard
       button(ref = prev, class = SessionTabInboxPrevClass, title = group.prevTitle,
              `aria-label` = group.prevTitle,
-             onclick = pressHandler(group.prevEnabled, callbacks.onInboxPrevious)):
+             `data-ct-operation` = InboxPreviousOperation):
         text InboxPreviousGlyph
       button(ref = next, class = SessionTabInboxNextClass, title = group.nextTitle,
              `aria-label` = group.nextTitle,
-             onclick = pressHandler(group.nextEnabled, callbacks.onInboxNext)):
+             `data-ct-operation` = InboxNextOperation):
         text InboxNextGlyph
   if group.badge.len > 0:
     let badge = ui(r):
@@ -529,7 +580,8 @@ proc renderOverflowMenu[R, N](
       (if i == activeIndex: " active" else: "")
     let item = ui(r):
       tdiv(class = itemClass,
-           onclick = tabSelectHandler(callbacks, i)):
+           `data-ct-operation` = SessionTabActivateOperation,
+           `data-ct-session-tab` = $i):
         text tab.label
     r.appendChild(result, item)
 
@@ -554,8 +606,9 @@ proc renderSessionTabsPanel*[R, N](
     agentHarbor: AgentHarborItemRecord = AgentHarborItemRecord();
     inboxGroup: InboxGroupRecord = InboxGroupRecord()): N =
   ## The session tab bar, for every renderer. `tabs` is a value the caller
-  ## re-derives and redraws (`renderSessionTabsInto`). Each handler is built
-  ## by a factory (`tabSelectHandler`), so every row's closure owns its index.
+  ## re-derives and redraws (`renderSessionTabsInto`). Each element carries
+  ## its operation and its tab's index (`SessionTabIndexAttribute`), and a
+  ## press on it is routed (`runSessionTabOperation`).
   ## `agentHarbor` is the Agent Harbor item after the "+" (none when its
   ## text is empty); `inboxGroup` the inbox group after it (none unless
   ## shown).

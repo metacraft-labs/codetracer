@@ -36,7 +36,16 @@ proc childIndex(parent, child: MockNode): int =
     if c == child: return i
   -1
 
-proc click(node: MockNode) = node.fireEvent("click")
+proc press(node: MockNode; callbacks: SessionTabsCallbacks;
+           tabs: seq[SessionTabRecord] = @[]): bool =
+  ## A press on `node` as the desktop's one pointer listener performs it: the
+  ## operation the element carries (`runCarriedOperation`), with the bar's
+  ## `callbacks` and `tabs`. The element holds no handler of its own: a press
+  ## is routed (Input-Routing-And-Keymaps.md section 5.1).
+  doAssert node.eventListeners.len == 0 and node.eventHandlers.len == 0,
+    "an element of the bar handles its own press"
+  runCarriedOperation(callbacks, tabs, proc(name: string): string =
+    node.attributes.getOrDefault(name))
 
 proc only(bar: MockNode; cls: string): MockNode =
   let found = bar.findAllByClass(cls)
@@ -88,18 +97,19 @@ suite "CTF-M7 Electron: the caption bar's inbox group":
     proc onBell() = inc bells
     proc onPrevious() = inc prevs
     proc onNext() = inc nexts
-    let bar = panel(Waiting, SessionTabsCallbacks(onInboxBell: onBell,
-      onInboxPrevious: onPrevious, onInboxNext: onNext))
+    let callbacks = SessionTabsCallbacks(onInboxBell: onBell,
+      onInboxPrevious: onPrevious, onInboxNext: onNext)
+    let bar = panel(Waiting, callbacks)
     let prev = bar.only(SessionTabInboxPrevClass)
     let next = bar.only(SessionTabInboxNextClass)
     check prev.attributes.getOrDefault("title") == Waiting.prevTitle
     check next.attributes.getOrDefault("title") == Waiting.nextTitle
     check prev.textOf == InboxPreviousGlyph
     check next.textOf == InboxNextGlyph
-    bar.only(SessionTabInboxBellClass).click()
-    prev.click()
-    next.click()
-    next.click()
+    check bar.only(SessionTabInboxBellClass).press(callbacks)
+    check prev.press(callbacks)
+    check next.press(callbacks)
+    check next.press(callbacks)
     check (bells, prevs, nexts) == (1, 1, 2)
 
   test "a disabled step is drawn disabled and its press does nothing":
@@ -107,11 +117,12 @@ suite "CTF-M7 Electron: the caption bar's inbox group":
     var idle = Waiting
     idle.nextEnabled = false
     proc onNext() = inc nexts
-    let bar = panel(idle, SessionTabsCallbacks(onInboxNext: onNext))
+    let callbacks = SessionTabsCallbacks(onInboxNext: onNext)
+    let bar = panel(idle, callbacks)
     let next = bar.only(SessionTabInboxNextClass)
     check next.attributes.hasKey("disabled")
     check not bar.only(SessionTabInboxPrevClass).attributes.hasKey("disabled")
-    next.click()
+    check next.press(callbacks)
     check nexts == 0
 
   test "auto-switch on: the mark is drawn after Next":

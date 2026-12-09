@@ -28,7 +28,9 @@
 ## their elements (`element_operations.bindElementOperation`), which the
 ## page's one pointer listener runs. Desktop only.
 
-when not defined(js) or defined(ctWeb):
+# The desktop renderer's: only `ui/agent_harbor_sessions`, which the web build
+# never imports, draws it.
+when not defined(js):
   {.error: "ui/agent_harbor_session_composer is the desktop renderer's".}
 
 import std/tables

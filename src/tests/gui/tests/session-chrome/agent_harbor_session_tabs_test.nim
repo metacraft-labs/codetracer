@@ -38,7 +38,16 @@ proc childIndex(parent, child: MockNode): int =
     if c == child: return i
   -1
 
-proc click(node: MockNode) = node.fireEvent("click")
+proc press(node: MockNode; callbacks: SessionTabsCallbacks;
+           tabs: seq[SessionTabRecord] = @[]): bool =
+  ## A press on `node` as the desktop's one pointer listener performs it: the
+  ## operation the element carries (`runCarriedOperation`), with the bar's
+  ## `callbacks` and `tabs`. The element holds no handler of its own: a press
+  ## is routed (Input-Routing-And-Keymaps.md section 5.1).
+  doAssert node.eventListeners.len == 0 and node.eventHandlers.len == 0,
+    "an element of the bar handles its own press"
+  runCarriedOperation(callbacks, tabs, proc(name: string): string =
+    node.attributes.getOrDefault(name))
 
 proc panel(tabs: seq[SessionTabRecord]; item = AgentHarborItemRecord();
            callbacks = SessionTabsCallbacks()): MockNode =
@@ -48,10 +57,11 @@ proc panel(tabs: seq[SessionTabRecord]; item = AgentHarborItemRecord();
 suite "CTF-M3 Electron: the caption bar's Agent Harbor item":
   test "the item comes after the \"+\", with its words, and a press opens the session list":
     var opened = 0
+    let callbacks = SessionTabsCallbacks(onAgentHarbor: proc() = inc opened)
     let bar = panel(@[SessionTabRecord(label: "calc")],
       AgentHarborItemRecord(text: "2 Agent Harbor sessions",
                             tooltip: "Sessions waiting in the session list"),
-      SessionTabsCallbacks(onAgentHarbor: proc() = inc opened))
+      callbacks)
     let items = bar.findAllByClass(SessionTabAgentHarborClass)
     check items.len == 1
     check items[0].textOf == "2 Agent Harbor sessions"
@@ -59,7 +69,7 @@ suite "CTF-M3 Electron: the caption bar's Agent Harbor item":
       "Sessions waiting in the session list"
     let add = bar.findAllByClass("session-tab-add")[0]
     check bar.childIndex(items[0]) > bar.childIndex(add)
-    items[0].click()
+    check items[0].press(callbacks)
     check opened == 1
 
   test "with no words the item is not drawn, and the bar is as before":
@@ -73,15 +83,15 @@ suite "CTF-M3 Electron: Agent Harbor session tabs in the caption bar (D88)":
     var closed: seq[int]
     let tabs = @[SessionTabRecord(label: "Fix the uploader", agentSession: true,
                                   tooltip: "running")]
-    let bar = panel(tabs, callbacks = SessionTabsCallbacks(
-      onClose: proc(i: int) = closed.add i))
+    let callbacks = SessionTabsCallbacks(onClose: proc(i: int) = closed.add i)
+    let bar = panel(tabs, callbacks = callbacks)
     check tabBarClass(tabs) != SessionTabBarSingleClass
     let tab = bar.findAllByClass(SessionTabAgentSessionClass)
     check tab.len == 1
     check tab[0].attributes.getOrDefault("title") == "running"
     let close = bar.findAllByClass("session-tab-close")
     check close.len == 1
-    close[0].click()
+    check close[0].press(callbacks, tabs)
     check closed == @[0]
 
   test "a recording's lone tab stays hidden, as before":

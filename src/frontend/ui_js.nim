@@ -128,9 +128,10 @@ from viewmodel/viewmodels/build_output_model import BuildSnapshot
 # wasm modules and nothing else, so there is no web arm to write.
 when not defined(ctWeb):
   import ui/agentic_worktree_test_hooks
-  # The caption bar's Agent Harbor sessions and inbox (CTF-M3, CTF-M7):
-  # the inbox's keys are performed here (`registerHostOperation`).
+  # The caption bar's Agent Harbor sessions and inbox (CTF-M3, CTF-M7): its
+  # half of the caption bar, and the inbox's keys (`Alt+]` / `Alt+[`).
   import ui/agent_harbor_sessions
+  installCaptionBarSessions()
 
 # The Electron desktop's edit-mode topbar (#812). The web studio composes its
 # own in `ui/web_noir_build`.
@@ -1872,13 +1873,6 @@ proc configure(data: Data) =
       markWordWrapChecked(data.ui.menuNode, activeWraps(data))
       registerMenu(data.ui.menuNode)
     if not data.redraw.isNil: data.redraw()
-  when not defined(ctWeb):
-    # The sessions bar's inbox group (CTF-M7 4b): `Alt+]` / `Alt+[` step
-    # the window's inbox from anywhere, as its Next and Previous do.
-    registerHostOperation("inbox.next", proc() =
-      discard agent_harbor_sessions.stepAgentHarborInbox(true))
-    registerHostOperation("inbox.previous", proc() =
-      discard agent_harbor_sessions.stepAgentHarborInbox(false))
   toggleMacroExpansionHook = proc(editor: EditorViewComponent) =
     # The line under the pointer is in `pointerEditor`; `editor` (the active
     # one) only when the pointer has not been over an editor yet.

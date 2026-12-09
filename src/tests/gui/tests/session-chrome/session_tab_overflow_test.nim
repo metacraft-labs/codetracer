@@ -32,6 +32,17 @@ proc findAllByClass(node: MockNode; cls: string): seq[MockNode] =
   for child in node.children:
     result.add(findAllByClass(child, cls))
 
+proc press(node: MockNode; callbacks: SessionTabsCallbacks;
+           tabs: seq[SessionTabRecord] = @[]): bool =
+  ## A press on `node` as the desktop's one pointer listener performs it: the
+  ## operation the element carries (`runCarriedOperation`), with the bar's
+  ## `callbacks` and `tabs`. The element holds no handler of its own: a press
+  ## is routed (Input-Routing-And-Keymaps.md section 5.1).
+  doAssert node.eventListeners.len == 0 and node.eventHandlers.len == 0,
+    "an element of the bar handles its own press"
+  runCarriedOperation(callbacks, tabs, proc(name: string): string =
+    node.attributes.getOrDefault(name))
+
 suite "Caption session tabs overflow":
   test "menu shell owns the flex-row session-tab host":
     let r = MockRenderer()
@@ -100,6 +111,8 @@ suite "Caption session tabs overflow":
   test "overflow menu items can select tabs hidden from the bar":
     var selected: seq[int] = @[]
     let r = MockRenderer()
+    let callbacks = SessionTabsCallbacks(
+      onSelect: proc(index: int) = selected.add(index))
     let panel = renderSessionTabsPanel[MockRenderer, MockNode](
       r,
       @[
@@ -110,19 +123,16 @@ suite "Caption session tabs overflow":
       ],
       activeIndex = 0,
       visibleTabCount = 1,
-      callbacks = SessionTabsCallbacks(
-        onSelect: proc(index: int) = selected.add(index)))
+      callbacks = callbacks)
 
-    findAllByClass(panel, SessionTabOverflowItemClass)[3].fireEvent("click")
+    check findAllByClass(panel, SessionTabOverflowItemClass)[3].press(callbacks)
     check selected == @[3]
 
   test "same-workspace sub-tabs render numbered pills and loading/failed states even on a lone workspace tab":
     var selectedSub: seq[int] = @[]
     var dismissedSub: seq[int] = @[]
     let r = MockRenderer()
-    let panel = renderSessionTabsPanel[MockRenderer, MockNode](
-      r,
-      @[
+    let workspaceTabs = @[
         SessionTabRecord(
           label: "nimdemo",
           sessionIndex: 0,
@@ -139,14 +149,18 @@ suite "Caption session tabs overflow":
               tooltip: "Static block — failed: boom (click to dismiss)",
               kind: "static-block", state: sstFailed, active: false)
           ])
-      ],
-      activeIndex = 0,
-      visibleTabCount = 1,
-      callbacks = SessionTabsCallbacks(
+      ]
+    let callbacks = SessionTabsCallbacks(
         onSelectSubTab: proc(tabIndex: int; sub: SessionSubTabRecord) =
           selectedSub.add(sub.sessionIndex),
         onDismissSubTab: proc(tabIndex: int; sub: SessionSubTabRecord) =
-          dismissedSub.add(sub.sessionIndex)))
+          dismissedSub.add(sub.sessionIndex))
+    let panel = renderSessionTabsPanel[MockRenderer, MockNode](
+      r,
+      workspaceTabs,
+      activeIndex = 0,
+      visibleTabCount = 1,
+      callbacks = callbacks)
 
     # Lone workspace tab with sub-tabs must NOT collapse under single-session.
     check panel.attributes["class"] == SessionTabBarSubTabsClass
@@ -166,8 +180,8 @@ suite "Caption session tabs overflow":
     check pills[2].attributes["data-state"] == "failed"
     check findByClass(pills[2], SessionSubTabMarkClass) != nil
 
-    pills[0].fireEvent("click")
-    pills[2].fireEvent("click")
+    check pills[0].press(callbacks, workspaceTabs)
+    check pills[2].press(callbacks, workspaceTabs)
     check selectedSub == @[0]
     check dismissedSub == @[2]
 

@@ -963,6 +963,7 @@ const
     ("K1", "menu.toggle"), ("K2", "debugger.step-over"),
     ("K3", "palette.open-commands"), ("K4", "session-tabs.activate"),
     ("K4", "session-tabs.close-tab"), ("K4", "session-tabs.new"),
+    ("K4", "session-tabs.activate-sub-tab"),
     ("K5", "layout.activate-tab"), ("K6", GestureMachine),
     ("K7", "context-menu.open"), ("K8", "layout.reveal-next-docked"),
     ("K8", "layout.toggle-docked-pane"),
