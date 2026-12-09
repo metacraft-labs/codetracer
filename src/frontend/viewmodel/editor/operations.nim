@@ -625,13 +625,21 @@ proc fullDerivation(text: SharedText; settings: WrapSettings):
   ## both contexts — `initOpCtx` and `initDisplayCtx` each computed it,
   ## identically.
   derivationSpanBytes = text.text.len
-  let store = toTextStore(text.text)
+  when defined(js):
+    let store = toTextStore(text.text)
+    let cache = initWrapCache(text.text, settings)
+  else:
+    # PLAT-94 deliverable 3: the line index is the handle's own rope (built
+    # once, and the rope every later edit of this document moves), and an
+    # unwrapped view's line metrics are measured as its lines are shown.
+    let store = storeOf(text)
+    let cache = initWrapCacheLazy(text, settings)
   (ref DerivedDocument)(
     text: text, settings: settings,
     ctx: OpCtx(text: text, store: shared(store),
                policy: settings.policy, inserted: "X"),
     display: DisplayCtx(text: text, store: shared(store),
-                        cache: initWrapCache(text.text, settings),
+                        cache: shared(cache),
                         settings: settings))
 
 func isContinuationByte(c: char): bool {.inline.} =
@@ -742,6 +750,12 @@ proc incrementalDerivation(prev: ref DerivedDocument; text: SharedText;
   var (p, q) = (0, 0)
   if hint.isNil:
     (p, q) = editBetween(old, doc)
+    when not defined(js):
+      # PLAT-94 deliverable 3: a document that shares little with the memo's
+      # (another file of the same settings) is derived whole, which measures
+      # its lines lazily; splicing it in measured every line of the span.
+      if doc.len - q - p > doc.len div 2:
+        return fullDerivation(text, prev.settings)
   else:
     p = old.len
     var hi = 0

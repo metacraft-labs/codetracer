@@ -140,7 +140,7 @@
 ## and the first of those is independent of the wrap column, which is `LAW-C4`'s
 ## partition claim in a second form.
 
-import std/[algorithm, options]
+import std/[algorithm, options, strutils]
 
 import isonim_tui/text/width as widthMod
 
@@ -249,7 +249,18 @@ type
     ## Up to `ChunkLines` consecutive lines and their local prefix sums. A
     ## chunk is never written after the cache holding it is built, so a
     ## splice shares every chunk the edit did not touch.
+    ##
+    ## PLAT-94 deliverable 3: an UNWRAPPED document's chunk may be built
+    ## `pending` — its lines' lengths and one row each, but not their cluster
+    ## metrics, which are measured from `src` the first time any line of the
+    ## chunk is asked about (`fillChunk`). Opening a large file then measures
+    ## the lines a frame shows, not every line. Filling is a memo: it
+    ## computes exactly what an eager build would have stored.
     lines: seq[EntryRef]
+    pending: bool
+    src: SharedText
+    srcByte: int
+    settings: WrapSettings
     rowOff: seq[int]    ## len == lines.len + 1: rows before line j
     byteOff: seq[int]   ## len == lines.len + 1: bytes (with '\n') before line j
 
@@ -577,9 +588,41 @@ proc installChunks(c: var WrapCache; chunks: sink seq[Chunk]) =
 func chunkOfLine(c: WrapCache; line: int): int {.inline.} =
   c.chunkLine.upperBound(line) - 1
 
+var linesMeasured* = 0
+  ## Every line whose cluster metrics the wrap cache has computed, ever
+  ## (PLAT-94 deliverable 3): opening a file and showing a screen of it
+  ## should measure that screen's lines, not the file's.
+
+proc fillChunk(ch: Chunk) =
+  ## Measure a pending chunk's lines from its document (see `Chunk`).
+  if not ch.pending: return
+  for j in 0 ..< ch.lines.len:
+    let a = ch.srcByte + ch.byteOff[j]
+    let b = a + ch.lines[j].metrics.byteLen
+    let m = lineMetrics(ch.src.sliceText(a, b), ch.settings.policy)
+    let rows = wrapLineWith(m, 0, ch.settings)
+    if rows.len != 1 or m.byteLen != ch.lines[j].metrics.byteLen:
+      raise newException(WrapError,
+        "wrap cache: a pending chunk's line measured " & $rows.len &
+        " row(s) and " & $m.byteLen & " bytes; it was built as one row of " &
+        $ch.lines[j].metrics.byteLen & ". Only an unwrapped cache is lazy.")
+    ch.lines[j].metrics = m
+    ch.lines[j].rows = rows
+  {.cast(noSideEffect).}:
+    linesMeasured += ch.lines.len
+  ch.pending = false
+  ch.src = nil
+
+func entryRefAt(c: WrapCache; line: int): EntryRef =
+  let k = c.chunkOfLine(line)
+  {.cast(noSideEffect).}:
+    fillChunk(c.chunks[k])
+  c.chunks[k].lines[line - c.chunkLine[k]]
+
 template entryAt(c: WrapCache; line: int): untyped =
-  ## The line's entry, in place (a location, not a copy).
-  c.chunks[c.chunkOfLine(line)].lines[line - c.chunkLine[c.chunkOfLine(line)]][]
+  ## The line's entry, in place (a location, not a copy); a pending chunk
+  ## is measured first.
+  entryRefAt(c, line)[]
 
 func rowBaseAt(c: WrapCache; line: int): int =
   ## The first global row of `line`; `rowBaseAt(lineCount)` is the row count.
@@ -669,6 +712,7 @@ proc wrapCacheOfMetrics*(doc: string; settings: WrapSettings;
   result.installChunks(chunked(lines))
 
 var linesRewrapped* = 0
+
   ## How many logical lines the last wrap cache built or moved recomputed:
   ## every line for `initWrapCache`, the lines the change touched for
   ## `updateWrapCache`.
@@ -685,7 +729,49 @@ proc initWrapCache*(doc: string; settings: WrapSettings): WrapCache =
   for line in documentLines(doc):
     ms.add lineMetrics(line, settings.policy)
   linesRewrapped = ms.len
+  linesMeasured += ms.len
   wrapCacheOfMetrics(doc, settings, ms)
+
+when not defined(js):
+  proc initWrapCacheLazy*(text: SharedText; settings: WrapSettings): WrapCache =
+    ## `initWrapCache` for an UNWRAPPED view, measuring no line: each line is
+    ## one row, so the row and byte prefix sums need only the lines' lengths,
+    ## and a chunk's cluster metrics wait until a line of it is asked about
+    ## (`fillChunk`). Opening a 1,000,000-line file measured every line.
+    if settings.wrapColumn > 0:
+      return initWrapCache(text.text, settings)
+    let doc = text.text
+    result.settings = settings
+    result.docLen = doc.len
+    var chunks: seq[Chunk] = @[]
+    var start = 0
+    var lens: seq[int] = @[]
+    var chunkStart = 0
+    proc flush(chunks: var seq[Chunk]; lens: var seq[int]; chunkStart: int) =
+      var ch = Chunk(pending: true, src: text, srcByte: chunkStart,
+                     settings: settings)
+      ch.lines = newSeq[EntryRef](lens.len)
+      ch.rowOff = newSeq[int](lens.len + 1)
+      ch.byteOff = newSeq[int](lens.len + 1)
+      for j, n in lens:
+        ch.lines[j] = EntryRef(metrics: LineMetrics(byteLen: n))
+        ch.rowOff[j + 1] = j + 1
+        ch.byteOff[j + 1] = ch.byteOff[j] + n + 1
+      chunks.add ch
+      lens.setLen(0)
+    while true:
+      let i = doc.find('\n', start)
+      let stop = if i < 0: doc.len else: i
+      lens.add stop - start
+      if lens.len == ChunkLines:
+        flush(chunks, lens, chunkStart)
+        chunkStart = stop + 1
+      if i < 0: break
+      start = i + 1
+    if lens.len > 0 or chunks.len == 0:
+      flush(chunks, lens, chunkStart)
+    linesRewrapped = 0
+    result.installChunks(chunks)
 
 proc rewrap*(c: WrapCache; wrapColumn: int): WrapCache =
   ## The same document at a DIFFERENT wrap column, reusing the cluster metrics.
@@ -891,6 +977,7 @@ proc updateWrapCacheOver[T](c: WrapCache; oldLen: int; cs: ChangeSet;
   let cb = c.chunkOfLine(lastOldLine)
   var lines: seq[EntryRef] = @[]
   let chA = c.chunks[ca]
+  fillChunk(chA)
   for j in 0 ..< firstLine - c.chunkLine[ca]:
     lines.add chA.lines[j]
   for k in 0 ..< touched.len:
@@ -898,9 +985,11 @@ proc updateWrapCacheOver[T](c: WrapCache; oldLen: int; cs: ChangeSet;
     e.rows = wrapLineWith(e.metrics, firstLine + k, c.settings)
     lines.add e
   let chB = c.chunks[cb]
+  fillChunk(chB)
   for j in lastOldLine - c.chunkLine[cb] + 1 ..< chB.lines.len:
     lines.add chB.lines[j]
   linesRewrapped = touched.len
+  linesMeasured += touched.len
   var chunks = newSeqOfCap[Chunk](c.chunks.len + 2)
   for k in 0 ..< ca: chunks.add c.chunks[k]
   for ch in chunked(lines): chunks.add ch

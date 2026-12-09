@@ -17,6 +17,7 @@ import ../../editing_core
 import ../../editor/[editor_state, text_store]
 import ../../keymap/context_keys
 import ../../../view_vocabulary/editor_dom_frame
+import ../../editor/wrap
 
 const DesktopDelivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
                                     keyProtocol: kpKitty)
@@ -96,3 +97,27 @@ else:
       discard d.applyKey(editScopeOf(d), "x", tick(40))
       check d.state.doc == "let a = 1\nlet xb = 2"
       check d.state.doc == d.timeline.text
+
+when not defined(js):
+  suite "opening a file measures the lines it shows":
+    test "a 200,000-line file and a screen of motions measure a few chunks":
+      # PLAT-94 deliverable 3: an unwrapped view's line metrics are measured
+      # chunk by chunk as lines are asked about, not all at open.
+      # Its own content: nothing the earlier cases left in the core's memo
+      # can be spliced into it.
+      var lines = newSeqOfCap[string](200_000)
+      for i in 1 .. 200_000:
+        lines.add "proc opened_" & $i & "(x: int): int = x * " & $i
+      when declared(linesMeasured):
+        let before = linesMeasured
+        var d = initEditingDocument("open.nim", lines.join("\n"), bkCua,
+                                    terminalWrapSettings(), 50, DesktopDelivery)
+        d.moveCaretTo(100_000, 4)
+        for k in ["Down", "Down", "x", "Right", "PageDown", "Up", "End"]:
+          discard d.applyKey(editScopeOf(d), k, tick(40))
+        let measured = linesMeasured - before
+        echo "    lines measured: ", measured
+        check measured < 5_000            # a few chunks of 256, not 200,000
+        check d.caretLine > 100_000
+      else:
+        check false                         # every line measured at open
