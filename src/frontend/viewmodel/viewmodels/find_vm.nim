@@ -150,12 +150,6 @@ type
     selectOnResolve: bool
       ## Whether deciding a pending match selects it (typing) or only marks
       ## it current (opening, which does not move the caret, §3.2).
-    lineStarts: seq[int]
-      ## The byte offset of every line's start, for the document at
-      ## `lineVersion` (`lineLen` bytes): a match's line is a binary search,
-      ## not a scan from the top of a million-line document.
-    lineVersion: DocumentVersion
-    lineLen: int
 
   FindDefaults* = object
     ## The session's defaults, built from the base (`findDefaultsFor`) at
@@ -325,30 +319,12 @@ proc mapScope(f: var FindVM; d: EditingDocument) =
 # The line index (a match's line without a scan from the top)
 # ---------------------------------------------------------------------------
 
-proc ensureLines(f: var FindVM; d: EditingDocument) =
-  template doc: untyped = d.state.doc
-  if f.lineStarts.len > 0 and f.lineVersion == d.version and
-      f.lineLen == doc.len:
-    return
-  var starts = newSeqOfCap[int](max(16, doc.len div 32))
-  starts.add 0
-  var i = doc.find('\n')
-  while i >= 0:
-    starts.add i + 1
-    i = doc.find('\n', i + 1)
-  f.lineStarts = starts
-  f.lineVersion = d.version
-  f.lineLen = doc.len
-
 proc lineIndexOf(f: var FindVM; d: EditingDocument; offset: int): int =
-  ## The 0-based line `offset` is on.
-  f.ensureLines(d)
-  var lo = 0
-  var hi = f.lineStarts.high
-  while lo < hi:
-    let mid = (lo + hi + 1) div 2
-    if f.lineStarts[mid] <= offset: lo = mid else: hi = mid - 1
-  lo
+  ## The 0-based line `offset` is on, from the core's derived line index
+  ## (O(log n)). The session used to keep its own index of every line start,
+  ## rebuilt by a scan of the whole document on the first keystroke after any
+  ## edit: ~10 ms a key at 1,000,000 lines (PLAT-94, `find-type/1M`).
+  d.posOfOffset(offset).line
 
 func revealOf(d: EditingDocument; span: MatchSpan): FindReveal =
   if span.a < 0: FindReveal() else:
@@ -707,10 +683,6 @@ proc openFind*(f: var FindVM; d: var EditingDocument; model: BaseKeymap;
     f.scope = scopeOfSelection(d)
     f.scopeVersion = d.version
   f.applyCase(d)
-  # The line index is built here, once per document version, so the
-  # keystrokes in the field that follow find a match's line by a binary
-  # search (on a million lines the build is the opening's one cost).
-  f.ensureLines(d)
   f.research(d, select = false)
 
 proc openSymbolAtCaret*(f: var FindVM; d: var EditingDocument;
@@ -1435,14 +1407,17 @@ proc marksInWindow*(f: var FindVM; d: EditingDocument;
   if f.windowCache.key == key:
     return f.windowCache.marks
   template doc: untyped = d.state.doc
-  f.ensureLines(d)
   let first = max(1, firstLine - HighlightMarginLines)
-  if first > f.lineStarts.len: return @[]
-  let starts = f.lineStarts[first - 1 ..
-                 min(f.lineStarts.high, lastLine + HighlightMarginLines)]
+  let lines = d.lineCount
+  if first > lines: return @[]
+  # The window's line starts, from the core's line index (O(log n) each):
+  # its lines, and the line after its last when there is one.
+  var starts: seq[int] = @[]
+  for l in first - 1 .. min(lines - 1, lastLine + HighlightMarginLines):
+    starts.add d.lineStartOffset(l)
   let winA = starts[0]
-  let winB = if starts.len > lastLine + HighlightMarginLines - first + 1:
-               starts[^1] else: doc.len
+  let winB = if lastLine + HighlightMarginLines < lines: starts[^1]
+             else: doc.len
   let spans = f.spansIn(d, winA, winB)
   var current = f.current
   if not f.open:

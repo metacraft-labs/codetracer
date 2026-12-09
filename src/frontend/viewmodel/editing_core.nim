@@ -449,7 +449,7 @@ proc drainJournal*(d: var EditingDocument) =
   d.timeline.keepRecent(TimelineDepth)
   if d.widths.valid:
     d.widths.version = d.timeline.version
-    d.widths.docLen = d.state.doc.len
+    d.widths.docLen = d.state.docText.textLen
 
 func version*(d: EditingDocument): DocumentVersion =
   ## The version an asynchronous producer names when it is handed this
@@ -790,9 +790,13 @@ func lines*(d: EditingDocument): seq[string] =
   ## moved instead is which ENTRY POINT asks which question.
   wrap.documentLines(d.state.doc)
 
-func lineCount*(d: EditingDocument): int =
-  ## Buffer rows — the same number `lines.len` is, taken without building them.
-  toTextStore(d.state.doc).lineCount
+proc lineCount*(d: EditingDocument): int =
+  ## Buffer rows — the same number `lines.len` is, taken without building
+  ## them: from the core's derived line index when it is of this document
+  ## (O(1)), and otherwise by counting the newlines (PLAT-94: it built a
+  ## rope of the whole document on every call).
+  if derivedLineCount(d.state.docText, result): return
+  d.state.doc.count('\n') + 1
 
 # **THE "NUMBER A USER COUNTS" RULE IS NOT A FUNCTION HERE, AND THAT IS A
 # DECISION RATHER THAN AN OMISSION.** `editorSurfaceForProject` carried a
@@ -825,12 +829,32 @@ func caretPosOf*(doc: string; head: int): TextPos =
       lineStart = i + 1
   TextPos(line: line, column: off - lineStart)
 
+proc posOfOffset*(d: EditingDocument; offset: int): TextPos =
+  ## The line and byte column of a byte offset: O(log n) from the core's
+  ## derived line index when it is of this document, a scan otherwise.
+  let o = clamp(offset, 0, d.state.docText.textLen)
+  if derivedPosOf(d.state.docText, o, result): return
+  caretPosOf(d.state.doc, o)
+
+proc lineStartOffset*(d: EditingDocument; line: int): int =
+  ## The byte offset where 0-based `line` starts (clamped to the document):
+  ## O(log n) from the derived line index when it is of this document.
+  if derivedLineStart(d.state.docText, max(0, line), result): return
+  var l = 0
+  result = 0
+  let doc = d.state.doc
+  while l < line:
+    let i = doc.find('\n', result)
+    if i < 0: return doc.len
+    result = i + 1
+    inc l
+
 proc caretPos(d: EditingDocument): TextPos =
   ## Every front end reads the caret's line and column several times a
   ## frame. Scanning the document from its start for each read cost 20 ms a
   ## frame at 100,000 lines; the core's derived line index answers in
   ## O(log n) whenever it is of this document.
-  let head = clamp(d.state.primaryHead, 0, d.state.doc.len)
+  let head = clamp(d.state.primaryHead, 0, d.state.docText.textLen)
   if derivedPosOf(d.state.docText, head, result): return
   caretPosOf(d.state.doc, head)
 
@@ -845,11 +869,16 @@ proc caretLineText(d: EditingDocument): tuple[text: string; byteCol: int] =
   ## its end the next newline — rather than every line of the document; and
   ## the caret's byte offset in it.
   let pos = d.caretPos
-  let head = clamp(d.state.primaryHead, 0, d.state.doc.len)
+  let n = d.state.docText.textLen
+  let head = clamp(d.state.primaryHead, 0, n)
   let lineStart = head - pos.column
-  var lineEnd = d.state.doc.find('\n', lineStart)
-  if lineEnd < 0: lineEnd = d.state.doc.len
-  (d.state.doc[lineStart ..< lineEnd], pos.column)
+  # The line's end from the line index (the next line's start, less its
+  # newline), and its bytes from whichever form the document is held in:
+  # reading the caret's line must not build the flat text (PLAT-94).
+  let lineEnd = if pos.line + 1 < d.lineCount:
+                  d.lineStartOffset(pos.line + 1) - 1
+                else: n
+  (d.state.docText.sliceText(lineStart, lineEnd), pos.column)
 
 proc caretColumn*(d: EditingDocument): int =
   ## **0-based GRAPHEME-CLUSTER column within the caret's line.**
@@ -884,7 +913,7 @@ proc contentCols*(d: var EditingDocument): int =
   ## line in view columns, exact, from the per-line widths `drainJournal`
   ## maintains (measured once, the first time it is asked).
   if not d.widths.valid or d.widths.version != d.timeline.version or
-     d.widths.docLen != d.state.doc.len:
+     d.widths.docLen != d.state.docText.textLen:
     d.measureAll()
   d.widths.widest
 
@@ -978,7 +1007,7 @@ proc selectSpan*(d: var EditingDocument; anchor, head: int) =
   ## non-key writer, for a find match and a pointer drag. Through
   ## `selection.singleSelection`, so the selection is normalised by
   ## construction, as `moveCaretTo`'s is.
-  let n = d.state.doc.len
+  let n = d.state.docText.textLen
   d.state.selection = singleSelection(clamp(anchor, 0, n), clamp(head, 0, n))
 
 type

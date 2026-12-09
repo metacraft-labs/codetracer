@@ -814,29 +814,48 @@ proc derivedFor(text: SharedText; settings: WrapSettings): ref DerivedDocument =
     memoFront(incrementalDerivation(lastDerived, text), replacing = lastDerived)
   lastDerived
 
+proc memoEntryOf(text: SharedText): ref DerivedDocument =
+  ## The memo's derivation of `text`, or nil. Right after an edit the memo
+  ## holds the previous handle and the commit hint names this one: that
+  ## entry is moved across the one edit (O(edit)) rather than leaving the
+  ## caller to scan the whole text — a front end reads the caret after every
+  ## keystroke, and the scan cost 6 ms a read at 100,000 lines.
+  for e in derivedMemo:
+    if e.text == text: return e
+  if not lastCommit.isNil and text == lastCommit.after:
+    for e in derivedMemo:
+      if e.text == lastCommit.before:
+        let moved = incrementalDerivation(e, text, hint = lastCommit)
+        memoFront(moved, replacing = e)
+        return moved
+  nil
+
 proc derivedPosOf*(text: SharedText; offset: int; pos: var TextPos): bool =
   ## The line and byte column of `offset` from the derived line index, when
   ## the core's memo holds `text`'s derivation (it does right after any
   ## operation on that document): O(log n) instead of a scan from the
   ## document's start. False when the memo is of another document; the
   ## caller then answers from the text.
-  for e in derivedMemo:
-    if e.text == text:
-      pos = e.ctx.store.posOf(offset)
-      return true
-  # An edit derives from the document it READ, so right after an edit the
-  # memo is of the previous handle and the commit hint names this one. Move
-  # that entry across the one edit (O(edit)) rather than answering from a
-  # scan of the whole text: a front end reads the caret after every
-  # keystroke, and the scan cost 6 ms a read at 100,000 lines.
-  if not lastCommit.isNil and text == lastCommit.after:
-    for e in derivedMemo:
-      if e.text == lastCommit.before:
-        let moved = incrementalDerivation(e, text, hint = lastCommit)
-        memoFront(moved, replacing = e)
-        pos = moved.ctx.store.posOf(offset)
-        return true
-  false
+  let e = memoEntryOf(text)
+  if e.isNil: return false
+  pos = e.ctx.store.posOf(offset)
+  true
+
+proc derivedLineStart*(text: SharedText; line: int; offset: var int): bool =
+  ## The byte offset where 0-based `line` starts, from the derived line
+  ## index (O(log n)); false when the memo holds no derivation of `text`.
+  let e = memoEntryOf(text)
+  if e.isNil: return false
+  offset = e.ctx.store.offsetOf(textPos(line, 0))
+  true
+
+proc derivedLineCount*(text: SharedText; n: var int): bool =
+  ## The document's line count from the derived line index; false when the
+  ## memo holds no derivation of `text`.
+  let e = memoEntryOf(text)
+  if e.isNil: return false
+  n = e.ctx.store.lineCount
+  true
 
 proc initOpEnv*(text: SharedText; settings: WrapSettings; viewportRows = 20;
                 nowMs: int64 = 0): OpEnv =
