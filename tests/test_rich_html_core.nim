@@ -353,3 +353,60 @@ suite "Layer 4 — Ultra-Fast TUI Editor & Live Preview":
     check sawNimCmt
     check sawPyDoc
     check sawRustCmt
+
+  test "production Sixel strips, Retina ÷2 scaling, DEC ?2026 sync, SIGWINCH debounce, scrollbar, mouse wheel, and --preview-only":
+    # 1. Retina HiDPI cell scaling: 14x34 -> Sixel 7x17, Kitty/iTerm2 preserve 14x34
+    let (sW, sH, sDpi) = resolvePreviewCellPx(120, 40, 120 * 14, 40 * 34, rgmSixel)
+    check sDpi == 2
+    check sW == 7
+    check sH == 17
+    let (kW, kH, kDpi) = resolvePreviewCellPx(120, 40, 120 * 14, 40 * 34, rgmKittyPng)
+    check kDpi == 2
+    check kW == 14
+    check kH == 34
+    let (iW, iH, _) = resolvePreviewCellPx(120, 40, 120 * 14, 40 * 34, rgmITerm2)
+    check iW == 14
+    check iH == 34
+
+    # 2. 60ms SIGWINCH debounce helper
+    check not shouldFlushResize(false, 100.0)
+    check not shouldFlushResize(true, 45.0)
+    check shouldFlushResize(true, 60.0)
+
+    # 3. SGR 1006 mouse wheel decoding
+    check parseSgrMouseKey("64;20;10").kind == tkWheelUp
+    check parseSgrMouseKey("65;20;10").kind == tkWheelDown
+    check parseSgrMouseKey("0;20;10").kind == tkNone
+
+    # 4. Full-pane --preview-only Sixel frame: DEC ?2026 sync, strip-chunked P9;0q,
+    #    no tmux passthrough wrapper, scrollbar glyphs, and wheel scrolling
+    var st = initMarkdownTui(initialContent = SampleMarkdownDoc,
+                             graphicsMode = rgmSixel,
+                             previewOnly = true,
+                             syncOutput = true)
+    st.termCols = 100
+    st.termRows = 30
+    st.termPixelW = 100 * 14
+    st.termPixelH = 30 * 34
+    let frame = st.renderEditorAndPreview()
+    check frame.startsWith(SyncOutputBegin)
+    check frame.endsWith(SyncOutputEnd)
+    check "\x1bP9;0q\"1;1;" in frame
+    check "\x1bPtmux;" notin frame
+    check ("┃" in frame or "│" in frame)
+    # Verify multiple horizontal strips emitted (28 body rows / 12 strip rows -> 3 strips)
+    check frame.count("\x1bP9;0q\"1;1;") == 3
+    for part in frame.split("\x1bP9;0q"):
+      check part.len < 512 * 1024
+
+    # Wheel down scrolls preview smoothly in preview-only mode
+    let beforeScroll = st.previewScrollPx
+    discard st.applyKey(TuiKey(kind: tkWheelDown))
+    check st.previewScrollPx >= beforeScroll
+    # Ctrl+F toggles split <-> preview-only
+    discard st.applyKey(TuiKey(kind: tkCtrlF))
+    check not st.previewOnly
+    # Ctrl+G cycles graphics tier
+    let oldMode = st.graphicsMode
+    discard st.applyKey(TuiKey(kind: tkCtrlG))
+    check st.graphicsMode != oldMode

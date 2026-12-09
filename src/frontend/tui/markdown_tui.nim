@@ -7,10 +7,22 @@
 ## Layer 1-3 pipeline (`src/common/rich_html`), completely bypassing replay-server,
 ## DAP, and trace initialization so cold startup stays well under 30 ms!
 ##
+## Production terminal graphics features:
+##   * Zero-dither 6x6x6 RLE horizontal strip-chunked square-pixel Sixel
+##     (`\x1bP9;0q"1;1;W;H`) that never overflows tmux's 1 MiB DCS buffer
+##   * Dynamic Retina HiDPI ÷2 logical-point cell scaling for Sixel (preserving
+##     full resolution for Kitty & iTerm2 PNG)
+##   * DEC Synchronized Output (`\x1b[?2026h` ... `\x1b[?2026l`) atomic frames
+##   * 60 ms debounced `SIGWINCH` resize clear-and-repaint
+##   * Proportional right-edge scrollbar (`┃`/`│`) + SGR 1006 mouse-wheel scroll
+##   * `--preview-only` full-pane graphical preview mode (`Ctrl+F`)
+##
 ## Keybindings:
 ##   * Typing / Enter / Backspace / Delete / Tab — live editing with instant re-highlight
-##   * Arrow keys / Home / End / PageUp / PageDown — smooth cursor & viewport navigation
-##   * Ctrl+P — toggle split-pane Live Graphical Preview (Kitty / Sixel / Octant)
+##   * Arrow keys / Home / End / PageUp / PageDown / Mouse Wheel — smooth navigation
+##   * Ctrl+P — toggle split-pane Live Graphical Preview (Kitty / Sixel / iTerm2 / Octant)
+##   * Ctrl+F — toggle full-pane Graphical Preview (`--preview-only`)
+##   * Ctrl+G — cycle graphics tier live (Sixel -> Octant -> iTerm2 -> Kitty -> HalfBlock)
 ##   * Ctrl+V — cycle preview content: Document -> Custom HTML Visualizer -> Rich Event Log
 ##   * Ctrl+T — toggle CodeTracer Dark / Light theme
 ##   * Ctrl+S — save file
@@ -18,9 +30,136 @@
 
 import std/[math, monotimes, os, posix, strformat, strutils, termios, times]
 import ../../common/rich_html
+import ../../common/terminal_graphics/raster
 import ../viewmodel/syntax/rich_html_bridge
 when defined(ctRichHtmlTreeSitter):
   import ../viewmodel/syntax/ts_incremental
+
+const
+  SyncOutputBegin* = "\x1b[?2026h"
+  SyncOutputEnd* = "\x1b[?2026l"
+  ResizeDebounceMs* = 60.0
+  DefaultSixelStripRows* = 12
+  HiDpiCellWThreshold* = 12
+  HiDpiCellHThreshold* = 26
+
+proc encodeFastSixelStrips*(img: RgbaImage; originRow, originCol, cols, rows,
+                            cellPxW, cellPxH: int;
+                            stripRows = DefaultSixelStripRows): string =
+  ## Blazing-fast, zero-dither 6x6x6 RLE Sixel encoder emitted as horizontal
+  ## strips (default 12 rows per DCS sequence, each strictly << 64 KiB) with
+  ## square-pixel `\x1bP9;0q"1;1;W;H` raster headers so it is physically
+  ## impossible to overflow tmux's 1 MiB per-DCS cap, even on 14x34 Retina.
+  let c = max(1, cols)
+  let r = max(1, rows)
+  let cw = max(1, cellPxW)
+  let ch = max(1, cellPxH)
+  let targetW = max(1, c * cw)
+  let targetH = max(1, r * ch)
+  let srcW = max(1, img.width)
+  let srcH = max(1, img.height)
+  let perStrip = max(1, stripRows)
+  result = newStringOfCap(65536)
+
+  var palIdx: array[216, int16]
+  var bandUsed: array[216, bool]
+  var usedCols = newSeqOfCap[int](64)
+  var rowRowBuf = newSeq[int16](targetW * 6)
+
+  var r0 = 0
+  while r0 < r:
+    let stripR = min(perStrip, r - r0)
+    let yStart = r0 * ch
+    let stripH = stripR * ch
+
+    # Build palette only for colors appearing in this strip (6x6x6 cube)
+    for k in 0 ..< 216: palIdx[k] = -1
+    var palDefs = newStringOfCap(1024)
+    var nextCid = 0
+
+    var stripBuf = newStringOfCap(16384)
+    stripBuf.add "\x1bP9;0q\"1;1;" & $targetW & ";" & $stripH
+
+    # First pass over strip to assign compact palette IDs
+    var bandY = 0
+    while bandY < stripH:
+      let maxDy = min(5, stripH - 1 - bandY)
+      for dy in 0 .. maxDy:
+        let sy = min(srcH - 1, ((yStart + bandY + dy) * srcH) div targetH)
+        let srcRowOff = sy * srcW * 4
+        var x = 0
+        while x < targetW:
+          let sx = min(srcW - 1, (x * srcW) div targetW)
+          let p = srcRowOff + sx * 4
+          let qr = (int(img.pixels[p]) * 5 + 127) div 255
+          let qg = (int(img.pixels[p + 1]) * 5 + 127) div 255
+          let qb = (int(img.pixels[p + 2]) * 5 + 127) div 255
+          let key = qr * 36 + qg * 6 + qb
+          if palIdx[key] < 0:
+            palIdx[key] = int16(nextCid)
+            palDefs.add "#" & $nextCid & ";2;" & $(qr * 20) & ";" & $(qg * 20) & ";" & $(qb * 20)
+            inc nextCid
+          inc x
+      bandY += 6
+
+    stripBuf.add palDefs
+
+    # Second pass: emit 6-pixel bands with RLE
+    bandY = 0
+    while bandY < stripH:
+      let maxDy = min(5, stripH - 1 - bandY)
+      usedCols.setLen(0)
+      for dy in 0 .. maxDy:
+        let sy = min(srcH - 1, ((yStart + bandY + dy) * srcH) div targetH)
+        let srcRowOff = sy * srcW * 4
+        let dstRowOff = dy * targetW
+        for x in 0 ..< targetW:
+          let sx = min(srcW - 1, (x * srcW) div targetW)
+          let p = srcRowOff + sx * 4
+          let qr = (int(img.pixels[p]) * 5 + 127) div 255
+          let qg = (int(img.pixels[p + 1]) * 5 + 127) div 255
+          let qb = (int(img.pixels[p + 2]) * 5 + 127) div 255
+          let cid = palIdx[qr * 36 + qg * 6 + qb]
+          rowRowBuf[dstRowOff + x] = cid
+          if not bandUsed[cid]:
+            bandUsed[cid] = true
+            usedCols.add int(cid)
+
+      for ci, cid in usedCols:
+        if ci > 0: stripBuf.add '$'
+        stripBuf.add "#" & $cid
+        var runCh = '\0'
+        var runLen = 0
+        for x in 0 ..< targetW:
+          var mask = 0
+          for dy in 0 .. maxDy:
+            if rowRowBuf[dy * targetW + x] == int16(cid):
+              mask = mask or (1 shl dy)
+          let ch = chr(63 + mask)
+          if ch == runCh:
+            inc runLen
+          else:
+            if runLen >= 4:
+              stripBuf.add "!" & $runLen & $runCh
+            elif runLen > 0:
+              for _ in 0 ..< runLen: stripBuf.add runCh
+            runCh = ch
+            runLen = 1
+        if runLen >= 4:
+          stripBuf.add "!" & $runLen & $runCh
+        elif runLen > 0:
+          for _ in 0 ..< runLen: stripBuf.add runCh
+        bandUsed[cid] = false
+
+      if bandY + 6 < stripH:
+        stripBuf.add '-'
+      bandY += 6
+
+    stripBuf.add "\x1b\\"
+    # Position this strip at its exact pane row/col (raw unwrapped Sixel for tmux 3.8!)
+    result.add "\x1b[" & $(originRow + r0) & ";" & $originCol & "H"
+    result.add stripBuf
+    r0 += stripR
 
 type
   PreviewSource* = enum
@@ -41,10 +180,14 @@ type
     termPixelW*: int
     termPixelH*: int
     previewOpen*: bool
+    previewOnly*: bool
+    previewScrollPx*: int
+    previewViewH*: int
     previewSource*: PreviewSource
     themeKind*: RichThemeKind
     graphicsMode*: RichGraphicsMode
     wrapTmux*: bool
+    syncOutput*: bool
     startupMs*: float64
     statusMsg*: string
     fontPack*: FontPack
@@ -58,14 +201,15 @@ type
   TuiKeyKind* = enum
     tkNone, tkChar, tkEnter, tkBackspace, tkDelete, tkTab,
     tkUp, tkDown, tkLeft, tkRight, tkHome, tkEnd, tkPageUp, tkPageDown,
-    tkCtrlP, tkCtrlV, tkCtrlT, tkCtrlS, tkCtrlQ, tkEsc
+    tkWheelUp, tkWheelDown,
+    tkCtrlP, tkCtrlF, tkCtrlG, tkCtrlV, tkCtrlT, tkCtrlS, tkCtrlQ, tkEsc
 
   TuiKey* = object
     kind*: TuiKeyKind
     ch*: char
 
 # ---------------------------------------------------------------------------
-# POSIX Terminal Size (including native pixel dimensions for 1:1 Kitty render)
+# POSIX Terminal Size, Retina HiDPI Scaling & SIGWINCH Debounce
 # ---------------------------------------------------------------------------
 
 type
@@ -77,6 +221,13 @@ type
 
 const TIOCGWINSZ = 0x5413'u
 proc cIoctl(fd: cint; req: culong; arg: pointer): cint {.importc: "ioctl", header: "<sys/ioctl.h>".}
+var SIGWINCH {.importc: "SIGWINCH", header: "<signal.h>".}: cint
+
+var gWinchFlag {.volatile.}: cint = 0
+
+proc handleSigWinch(sig: cint) {.noconv.} =
+  discard sig
+  gWinchFlag = 1
 
 proc queryTermSize*(): tuple[cols, rows, pxW, pxH: int] =
   var ws: WinSize
@@ -85,6 +236,44 @@ proc queryTermSize*(): tuple[cols, rows, pxW, pxH: int] =
   let envCols = try: parseInt(getEnv("COLUMNS", "120")) except ValueError: 120
   let envRows = try: parseInt(getEnv("LINES", "36")) except ValueError: 36
   (max(40, envCols), max(12, envRows), 0, 0)
+
+func resolvePreviewCellPx*(termCols, termRows, termPixelW, termPixelH: int;
+                           mode: RichGraphicsMode): tuple[cellW, cellH, hidpi: int] =
+  ## Compute terminal cell pixel size with Retina HiDPI ÷2 logical-point scaling
+  ## for Sixel (`cellH >= 26` or `cellW >= 12`) while preserving full physical
+  ## resolution for Kitty and iTerm2 PNG.
+  let rawCellW =
+    if termPixelW > 0 and termCols > 0: clamp(termPixelW div termCols, 6, 24)
+    else: 9
+  var rawCellH =
+    if termPixelH > 0 and termRows > 0: max(12, termPixelH div termRows)
+    else: 18
+  # Guard against stale SSH TIOCGWINSZ ypixel after window height shrink (e.g. 14x99!)
+  if rawCellH > rawCellW * 3:
+    rawCellH = (rawCellW * 24) div 10
+  rawCellH = clamp(rawCellH, 12, 40)
+  let hidpi = if rawCellW >= HiDpiCellWThreshold or rawCellH >= HiDpiCellHThreshold: 2 else: 1
+  if mode == rgmSixel and hidpi == 2:
+    (max(6, (rawCellW + 1) div 2), max(12, (rawCellH + 1) div 2), hidpi)
+  else:
+    (rawCellW, rawCellH, hidpi)
+
+func shouldFlushResize*(resizePending: bool; elapsedMs: float64;
+                        debounceMs = ResizeDebounceMs): bool {.inline.} =
+  ## Return true once a pending SIGWINCH resize has been quiescent for `debounceMs`.
+  resizePending and elapsedMs >= debounceMs
+
+func parseSgrMouseKey*(sgrBody: string): TuiKey =
+  ## Parse the parameter payload of an SGR 1006 mouse sequence (`btn;x;y`).
+  let parts = sgrBody.split(';')
+  if parts.len >= 1:
+    try:
+      let btn = parseInt(parts[0])
+      if btn == 64: return TuiKey(kind: tkWheelUp)
+      if btn == 65: return TuiKey(kind: tkWheelDown)
+    except ValueError:
+      discard
+  TuiKey(kind: tkNone)
 
 # ---------------------------------------------------------------------------
 # State Init & Editing Operations
@@ -107,7 +296,9 @@ proc initMarkdownTui*(filePath = ""; initialContent = "";
                       themeKind = rtkDark;
                       graphicsMode = rgmAuto;
                       previewOpen = false;
+                      previewOnly = false;
                       previewSource = psDocument;
+                      syncOutput = true;
                       startupMs = 0.0): MarkdownTuiState =
   ensureUnifiedSyntaxHighlighter()
   var content = initialContent
@@ -129,11 +320,15 @@ proc initMarkdownTui*(filePath = ""; initialContent = "";
     termRows: r,
     termPixelW: pw,
     termPixelH: ph,
-    previewOpen: previewOpen,
+    previewOpen: previewOpen or previewOnly,
+    previewOnly: previewOnly,
+    previewScrollPx: 0,
+    previewViewH: 600,
     previewSource: previewSource,
     themeKind: themeKind,
     graphicsMode: detectGraphicsMode(graphicsMode),
     wrapTmux: getEnv("TMUX").len > 0,
+    syncOutput: syncOutput,
     startupMs: startupMs,
     previewDirty: true,
   )
@@ -155,16 +350,47 @@ proc clampCursor*(s: var MarkdownTuiState) =
 proc fullText*(s: MarkdownTuiState): string =
   s.lines.join("\n")
 
+proc clampPreviewScroll*(s: var MarkdownTuiState) =
+  let maxScroll = max(0, s.cachedDl.height - max(1, s.previewViewH))
+  s.previewScrollPx = clamp(s.previewScrollPx, 0, maxScroll)
+
+proc syncPreviewToCursor*(s: var MarkdownTuiState) =
+  if s.previewSource == psDocument and not s.previewOnly and s.lines.len > 1:
+    let maxScroll = max(0, s.cachedDl.height - max(1, s.previewViewH))
+    let ratio = float64(s.cursorRow) / float64(s.lines.len - 1)
+    s.previewScrollPx = clamp(int(round(ratio * float64(maxScroll))), 0, maxScroll)
+
+proc nextGraphicsMode*(m: RichGraphicsMode): RichGraphicsMode =
+  case m
+  of rgmSixel: rgmOctant
+  of rgmOctant: rgmITerm2
+  of rgmITerm2: rgmKittyPng
+  of rgmKittyPng: rgmHalfBlock
+  else: rgmSixel
+
 proc applyKey*(s: var MarkdownTuiState; key: TuiKey): bool =
   ## Apply one key event to editor state. Returns `true` to quit.
   s.statusMsg = ""
+  let previewNav = s.previewOnly or (s.previewOpen and s.previewSource != psDocument)
+  let stepPx = 64
+  let pagePx = max(160, (s.previewViewH * 85) div 100)
   case key.kind
   of tkCtrlQ, tkEsc:
     return true
   of tkCtrlP:
     s.previewOpen = not s.previewOpen
+    if not s.previewOpen: s.previewOnly = false
     s.previewDirty = true
     s.statusMsg = if s.previewOpen: "Graphical Preview ON" else: "Graphical Preview OFF"
+  of tkCtrlF:
+    s.previewOnly = not s.previewOnly
+    if s.previewOnly: s.previewOpen = true
+    s.previewDirty = true
+    s.statusMsg = if s.previewOnly: "Full Graphical Preview" else: "Split Editor + Preview"
+  of tkCtrlG:
+    s.graphicsMode = nextGraphicsMode(s.graphicsMode)
+    s.previewDirty = true
+    s.statusMsg = "Graphics tier: " & modeLabel(s.graphicsMode)
   of tkCtrlV:
     s.previewSource =
       case s.previewSource
@@ -172,6 +398,7 @@ proc applyKey*(s: var MarkdownTuiState; key: TuiKey): bool =
       of psCustomVisualizer: psEventLog
       of psEventLog: psDocument
     s.previewOpen = true
+    s.previewScrollPx = 0
     s.previewDirty = true
     s.statusMsg =
       case s.previewSource
@@ -192,34 +419,92 @@ proc applyKey*(s: var MarkdownTuiState; key: TuiKey): bool =
         s.statusMsg = "Save failed: " & e.msg
     else:
       s.statusMsg = "No file path set"
+  of tkWheelUp:
+    if previewNav:
+      s.previewScrollPx -= stepPx * 2
+      s.clampPreviewScroll()
+    else:
+      s.cursorRow = max(0, s.cursorRow - 4)
+      s.syncPreviewToCursor()
+  of tkWheelDown:
+    if previewNav:
+      s.previewScrollPx += stepPx * 2
+      s.clampPreviewScroll()
+    else:
+      s.cursorRow = min(s.lines.len - 1, s.cursorRow + 4)
+      s.syncPreviewToCursor()
   of tkUp:
-    if s.cursorRow > 0: dec s.cursorRow
+    if previewNav:
+      s.previewScrollPx -= stepPx
+      s.clampPreviewScroll()
+    else:
+      if s.cursorRow > 0: dec s.cursorRow
+      s.syncPreviewToCursor()
   of tkDown:
-    if s.cursorRow + 1 < s.lines.len: inc s.cursorRow
+    if previewNav:
+      s.previewScrollPx += stepPx
+      s.clampPreviewScroll()
+    else:
+      if s.cursorRow + 1 < s.lines.len: inc s.cursorRow
+      s.syncPreviewToCursor()
   of tkLeft:
-    if s.cursorCol > 0: dec s.cursorCol
-    elif s.cursorRow > 0:
-      dec s.cursorRow
-      s.cursorCol = s.lines[s.cursorRow].len
+    if not previewNav:
+      if s.cursorCol > 0: dec s.cursorCol
+      elif s.cursorRow > 0:
+        dec s.cursorRow
+        s.cursorCol = s.lines[s.cursorRow].len
   of tkRight:
-    if s.cursorCol < s.lines[s.cursorRow].len: inc s.cursorCol
-    elif s.cursorRow + 1 < s.lines.len:
-      inc s.cursorRow
-      s.cursorCol = 0
+    if not previewNav:
+      if s.cursorCol < s.lines[s.cursorRow].len: inc s.cursorCol
+      elif s.cursorRow + 1 < s.lines.len:
+        inc s.cursorRow
+        s.cursorCol = 0
   of tkHome:
-    s.cursorCol = 0
+    if previewNav:
+      s.previewScrollPx = 0
+    else:
+      s.cursorCol = 0
   of tkEnd:
-    s.cursorCol = s.lines[s.cursorRow].len
+    if previewNav:
+      s.previewScrollPx = max(0, s.cachedDl.height - max(1, s.previewViewH))
+    else:
+      s.cursorCol = s.lines[s.cursorRow].len
   of tkPageUp:
-    s.cursorRow = max(0, s.cursorRow - max(1, s.termRows - 4))
+    if previewNav:
+      s.previewScrollPx -= pagePx
+      s.clampPreviewScroll()
+    else:
+      s.cursorRow = max(0, s.cursorRow - max(1, s.termRows - 4))
+      s.syncPreviewToCursor()
   of tkPageDown:
-    s.cursorRow = min(s.lines.len - 1, s.cursorRow + max(1, s.termRows - 4))
+    if previewNav:
+      s.previewScrollPx += pagePx
+      s.clampPreviewScroll()
+    else:
+      s.cursorRow = min(s.lines.len - 1, s.cursorRow + max(1, s.termRows - 4))
+      s.syncPreviewToCursor()
   of tkChar:
-    let ln = s.lines[s.cursorRow]
-    s.lines[s.cursorRow] = ln[0 ..< s.cursorCol] & $key.ch & ln[s.cursorCol .. ^1]
-    inc s.cursorCol
-    s.dirty = true
-    s.previewDirty = true
+    if previewNav:
+      case key.ch
+      of 'j', ' ':
+        s.previewScrollPx += (if key.ch == ' ': pagePx else: stepPx)
+        s.clampPreviewScroll()
+      of 'k', 'b':
+        s.previewScrollPx -= (if key.ch == 'b': pagePx else: stepPx)
+        s.clampPreviewScroll()
+      of 'g':
+        s.previewScrollPx = 0
+      of 'G':
+        s.previewScrollPx = max(0, s.cachedDl.height - max(1, s.previewViewH))
+      of 'q':
+        return true
+      else: discard
+    else:
+      let ln = s.lines[s.cursorRow]
+      s.lines[s.cursorRow] = ln[0 ..< s.cursorCol] & $key.ch & ln[s.cursorCol .. ^1]
+      inc s.cursorCol
+      s.dirty = true
+      s.previewDirty = true
   of tkTab:
     let ln = s.lines[s.cursorRow]
     s.lines[s.cursorRow] = ln[0 ..< s.cursorCol] & "  " & ln[s.cursorCol .. ^1]
@@ -329,18 +614,52 @@ proc activePreviewHtml*(s: MarkdownTuiState): string =
   of psCustomVisualizer: SampleCustomVisualizerHtml
   of psEventLog: SampleEventLogHtml
 
+proc drawScrollbarCol*(buf: var string; screenCol, topRow, bodyRows: int;
+                       offset, viewSpan, totalSpan: int; th: RichTheme) =
+  ## Draw a crisp 1-column proportional vertical scrollbar (`┃` thumb over `│` track).
+  if bodyRows <= 0: return
+  let thumbLen =
+    if totalSpan <= viewSpan or totalSpan <= 0: bodyRows
+    else: clamp(int(round(float64(bodyRows) * float64(viewSpan) / float64(totalSpan))), 2, bodyRows)
+  let maxOff = max(1, totalSpan - viewSpan)
+  let maxTop = max(0, bodyRows - thumbLen)
+  let thumbTop =
+    if totalSpan <= viewSpan: 0
+    else: clamp(int(round(float64(maxTop) * float64(offset) / float64(maxOff))), 0, maxTop)
+  for r in 0 ..< bodyRows:
+    let screenRow = topRow + r
+    buf.add "\x1b[" & $screenRow & ";" & $screenCol & "H" & ansiBg(th.panelBg)
+    if r >= thumbTop and r < thumbTop + thumbLen:
+      buf.add ansiFg(th.accent) & "┃"
+    else:
+      buf.add ansiFg(th.borderSubtle) & "│"
+  buf.add "\x1b[0m"
+
 proc renderEditorAndPreview*(s: var MarkdownTuiState): string =
   ## Render complete TUI frame (top bar + syntax-highlighted editor + optional
-  ## split-pane Live Graphical Preview + status bar) as one atomic byte string.
+  ## split-pane or full-pane Live Graphical Preview + proportional vertical scrollbars
+  ## + status bar) as one atomic byte string wrapped in DEC `?2026` sync markers.
   let th = themeFor(s.themeKind)
   let cols = max(40, s.termCols)
   let rows = max(10, s.termRows)
   let bodyRows = rows - 2
-  let editorCols = if s.previewOpen: max(24, (cols - 1) div 2) else: cols
-  let previewStartCol = editorCols + 2
-  let previewCols = if s.previewOpen: max(10, cols - editorCols - 1) else: 0
+  let editorCols =
+    if s.previewOnly: 0
+    elif s.previewOpen: max(22, (cols - 2) div 2)
+    else: cols - 1
+  let previewStartCol =
+    if s.previewOnly: 1
+    elif s.previewOpen: editorCols + 2
+    else: cols + 1
+  # Reserve 1 rightmost column for the graphical preview vertical scrollbar
+  let previewCols =
+    if s.previewOnly: max(10, cols - 1)
+    elif s.previewOpen: max(10, cols - editorCols - 2)
+    else: 0
 
   var buf = newStringOfCap(cols * rows * 12)
+  if s.syncOutput:
+    buf.add SyncOutputBegin
   buf.add "\x1b[?25l"
 
   # 1. Top title bar
@@ -350,77 +669,90 @@ proc renderEditorAndPreview*(s: var MarkdownTuiState): string =
   let previewTag =
     if not s.previewOpen: "Editor Only"
     else:
+      let layoutLbl = if s.previewOnly: "Full" else: "Split"
       case s.previewSource
-      of psDocument: "Live Graphical Preview (" & modeLabel(s.graphicsMode) & ")"
+      of psDocument: layoutLbl & " Preview (" & modeLabel(s.graphicsMode) & ")"
       of psCustomVisualizer: "Custom HTML Visualizer (" & modeLabel(s.graphicsMode) & ")"
       of psEventLog: "Rich Event Log (" & modeLabel(s.graphicsMode) & ")"
-  buf.add "\x1b[1;1H" & ansiBg(th.panelBg) & ansiFg(th.textHeading)
   let leftHdr = " CodeTracer TUI " & modePill & " " & fname & dirtyMark
   let rightHdr = previewTag & " "
-  let padHdr = max(1, cols - leftHdr.len - rightHdr.len)
-  buf.add "\x1b[1m" & leftHdr & "\x1b[22m" & repeat(' ', padHdr) & ansiFg(th.accent) & rightHdr & "\x1b[0m"
+  var hdrLine = leftHdr
+  if leftHdr.len + rightHdr.len + 1 <= cols:
+    hdrLine = leftHdr & repeat(' ', cols - leftHdr.len - rightHdr.len) & rightHdr
+  else:
+    let maxL = max(8, cols - rightHdr.len - 1)
+    let truncL = if leftHdr.len > maxL: leftHdr[0 ..< maxL] else: leftHdr
+    hdrLine = truncL & repeat(' ', max(1, cols - truncL.len - rightHdr.len)) & rightHdr
+  if hdrLine.len > cols: hdrLine = hdrLine[0 ..< cols]
+  buf.add "\x1b[1;1H" & ansiBg(th.panelBg) & ansiFg(th.textHeading)
+  let splitAt = max(0, hdrLine.len - rightHdr.len)
+  buf.add "\x1b[1m" & hdrLine[0 ..< splitAt] & "\x1b[22m" & ansiFg(th.accent) & hdrLine[splitAt .. ^1] & "\x1b[0m"
 
-  # 2. Highlight visible viewport slice (+ lookback for code-block fence state)
-  let visEnd = min(s.lines.len, s.scrollRow + bodyRows + 4)
-  let visText = if visEnd > 0: s.lines[0 ..< visEnd].join("\n") else: ""
-  let hl = highlightDocLines(s.format, visText)
-  let gutterW = max(4, ($s.lines.len).len + 2)
-  let textW = max(8, editorCols - gutterW)
+  # 2. Editor pane (when not previewOnly) + clear preview canvas
+  var gutterW = 4
+  if not s.previewOnly:
+    let visEnd = min(s.lines.len, s.scrollRow + bodyRows + 4)
+    let visText = if visEnd > 0: s.lines[0 ..< visEnd].join("\n") else: ""
+    let hl = highlightDocLines(s.format, visText)
+    gutterW = max(4, ($s.lines.len).len + 2)
+    let textW = max(8, editorCols - gutterW)
 
-  for r in 0 ..< bodyRows:
-    let screenRow = r + 2
-    let docRow = s.scrollRow + r
-    buf.add "\x1b[" & $screenRow & ";1H"
-    let isCur = docRow == s.cursorRow
-    let lineBg =
-      if isCur: th.panelBg
-      elif docRow < hl.len and hl[docRow].inCodeBlock: th.codeBg
-      else: th.canvasBg
-    buf.add ansiBg(lineBg)
+    for r in 0 ..< bodyRows:
+      let screenRow = r + 2
+      let docRow = s.scrollRow + r
+      buf.add "\x1b[" & $screenRow & ";1H"
+      let isCur = docRow == s.cursorRow
+      let lineBg =
+        if isCur: th.panelBg
+        elif docRow < hl.len and hl[docRow].inCodeBlock: th.codeBg
+        else: th.canvasBg
+      buf.add ansiBg(lineBg)
 
-    if docRow < s.lines.len:
-      let numStr = align($(docRow + 1), gutterW - 1) & " "
-      buf.add (if isCur: ansiFg(th.accent) else: ansiFg(th.textMuted)) & numStr
-      var colUsed = 0
-      if docRow < hl.len:
-        for sp in hl[docRow].spans:
-          if colUsed >= textW: break
-          var chunk = sp.text
-          if colUsed + chunk.len > textW:
-            chunk = chunk[0 ..< (textW - colUsed)]
-          buf.add "\x1b[22;23;24;29m" & ansiBg(lineBg) & spanStyleAnsi(sp.kind, th) & chunk
-          colUsed += chunk.len
-      if colUsed < textW:
-        buf.add "\x1b[22;23;24;29m" & ansiBg(lineBg) & repeat(' ', textW - colUsed)
-    else:
-      buf.add ansiFg(th.textMuted) & align("~", gutterW - 1) & " " & repeat(' ', textW)
+      if docRow < s.lines.len:
+        let numStr = align($(docRow + 1), gutterW - 1) & " "
+        buf.add (if isCur: ansiFg(th.accent) else: ansiFg(th.textMuted)) & numStr
+        var colUsed = 0
+        if docRow < hl.len:
+          for sp in hl[docRow].spans:
+            if colUsed >= textW: break
+            var chunk = sp.text
+            if colUsed + chunk.len > textW:
+              chunk = chunk[0 ..< (textW - colUsed)]
+            buf.add "\x1b[22;23;24;29m" & ansiBg(lineBg) & spanStyleAnsi(sp.kind, th) & chunk
+            colUsed += chunk.len
+        if colUsed < textW:
+          buf.add "\x1b[22;23;24;29m" & ansiBg(lineBg) & repeat(' ', textW - colUsed)
+      else:
+        buf.add ansiFg(th.textMuted) & align("~", gutterW - 1) & " " & repeat(' ', textW)
 
-    if s.previewOpen:
-      buf.add "\x1b[0m" & ansiBg(th.canvasBg) & ansiFg(th.borderSubtle) & "│"
-      buf.add ansiBg(th.canvasBg) & repeat(' ', previewCols)
-    buf.add "\x1b[0m"
+      if s.previewOpen:
+        buf.add "\x1b[0m" & ansiBg(th.canvasBg) & ansiFg(th.borderSubtle) & "│"
+        buf.add ansiBg(th.canvasBg) & repeat(' ', previewCols)
+      buf.add "\x1b[0m"
 
-  # 3. Bottom status bar
-  let startupStr = fmt"startup {s.startupMs:.1f}ms"
-  let leftStatus = fmt" Ln {s.cursorRow + 1}, Col {s.cursorCol + 1} | {formatDisplayName(s.format)} | {startupStr}"
-  let hintStatus =
-    if s.statusMsg.len > 0: " " & s.statusMsg & " "
-    else: " ^P Preview  ^V Visualizer  ^T Theme  ^S Save  ^Q Quit "
-  let padSt = max(1, cols - leftStatus.len - hintStatus.len)
-  buf.add "\x1b[" & $rows & ";1H" & ansiBg(th.panelBg) & ansiFg(th.textSubtle)
-  buf.add leftStatus & repeat(' ', padSt) & ansiFg(th.textMuted) & hintStatus & "\x1b[0m"
+    if not s.previewOpen:
+      drawScrollbarCol(buf, cols, 2, bodyRows, s.scrollRow, bodyRows, s.lines.len, th)
+  else:
+    for r in 0 ..< bodyRows:
+      let screenRow = r + 2
+      buf.add "\x1b[" & $screenRow & ";1H" & ansiBg(th.canvasBg) & repeat(' ', previewCols) & "\x1b[0m"
 
-  # 4. Graphical Preview Pane (Layer 1 -> Layer 2 -> Layer 3 -> terminal_graphics)
+  # 3. Graphical Preview Pane (Layer 1 -> Layer 2 -> Layer 3 -> terminal_graphics)
+  var scrollInfo = ""
   if s.previewOpen and previewCols >= 10 and bodyRows >= 4:
     s.ensureFontPack()
-    let cellPxW =
-      if s.termPixelW > 0 and s.termCols > 0: max(7, s.termPixelW div s.termCols)
-      else: 9
-    let cellPxH =
-      if s.termPixelH > 0 and s.termRows > 0: max(14, s.termPixelH div s.termRows)
-      else: 18
-    let previewPxW = clamp(previewCols * cellPxW, 280, 1400)
-    let previewPxH = clamp(bodyRows * cellPxH, 160, 1400)
+    let (cellW, cellH, _) = resolvePreviewCellPx(
+      s.termCols, s.termRows, s.termPixelW, s.termPixelH, s.graphicsMode
+    )
+    var previewPxW = max(120, previewCols * cellW)
+    var previewPxH = max(80, bodyRows * cellH)
+    const MaxLogicalDim = 1800
+    if previewPxW > MaxLogicalDim or previewPxH > MaxLogicalDim:
+      let scale = min(float64(MaxLogicalDim) / float64(previewPxW),
+                      float64(MaxLogicalDim) / float64(previewPxH))
+      previewPxW = max(120, int(round(float64(previewPxW) * scale)))
+      previewPxH = max(80, int(round(float64(previewPxH) * scale)))
+    s.previewViewH = previewPxH
 
     if s.previewDirty or s.cachedDlWidth != previewPxW or
        s.cachedDlTheme != s.themeKind or s.cachedDlSource != s.previewSource:
@@ -432,26 +764,57 @@ proc renderEditorAndPreview*(s: var MarkdownTuiState): string =
       s.cachedDlSource = s.previewSource
       s.previewDirty = false
 
+    s.clampPreviewScroll()
     let maxScrollPx = max(0, s.cachedDl.height - previewPxH)
-    let ratio =
-      if s.previewSource == psDocument and s.lines.len > 1:
-        float64(s.cursorRow) / float64(s.lines.len - 1)
-      else:
-        0.0
-    let scrollPx = int(round(ratio * float64(maxScrollPx)))
-    let img = rasterizeDisplayList(s.cachedDl, s.fontPack, scrollY = scrollPx,
+    let pct =
+      if maxScrollPx <= 0: 100
+      else: clamp(int(round(float64(s.previewScrollPx) * 100.0 / float64(maxScrollPx))), 0, 100)
+    scrollInfo = fmt" | {s.previewScrollPx}/{s.cachedDl.height}px ({pct}%)"
+
+    let img = rasterizeDisplayList(s.cachedDl, s.fontPack, scrollY = s.previewScrollPx,
                                    viewHeight = previewPxH)
-    let em = emitRichImageToTui(img, s.graphicsMode,
-                                originRow = 2, originCol = previewStartCol,
-                                cols = previewCols, rows = bodyRows,
-                                wrapTmux = s.wrapTmux)
-    buf.add em.bytes
+    if s.graphicsMode == rgmSixel:
+      # Emit RAW unwrapped strip-chunked Sixel at exact 1x logical cell pixels
+      # so Retina iTerm2 + tmux 3.8 render 1:1 strictly inside pane bounds!
+      buf.add "\x1b[s"
+      buf.add encodeFastSixelStrips(img, 2, previewStartCol, previewCols, bodyRows,
+                                    cellW, cellH)
+      buf.add "\x1b[u"
+    else:
+      let em = emitRichImageToTui(img, s.graphicsMode,
+                                  originRow = 2, originCol = previewStartCol,
+                                  cols = previewCols, rows = bodyRows,
+                                  wrapTmux = s.wrapTmux)
+      buf.add em.bytes
+    # Draw crisp vertical scrollbar in column `cols` (strictly outside image cells)
+    drawScrollbarCol(buf, cols, 2, bodyRows, s.previewScrollPx, previewPxH, s.cachedDl.height, th)
   else:
     buf.add clearPreviewGraphics(s.graphicsMode, wrapTmux = s.wrapTmux)
 
-  let curScreenRow = clamp(s.cursorRow - s.scrollRow + 2, 2, rows - 1)
-  let curScreenCol = clamp(gutterW + s.cursorCol + 1, gutterW + 1, editorCols)
-  buf.add "\x1b[" & $curScreenRow & ";" & $curScreenCol & "H\x1b[?25h"
+  # 4. Bottom status bar (strictly <= cols visual cells so row `rows` NEVER wraps!)
+  let leftStatus =
+    if s.previewOnly:
+      fmt" {formatShortTag(s.format)}{scrollInfo} | {modeLabel(s.graphicsMode)}"
+    else:
+      fmt" Ln {s.cursorRow + 1}/{s.lines.len}{scrollInfo} | {modeLabel(s.graphicsMode)}"
+  let hintStatus =
+    if s.statusMsg.len > 0: " " & s.statusMsg & " "
+    else: " j/k/Wheel ^F Split ^G Tier ^V Viz ^T Theme ^Q "
+  var lSt = leftStatus
+  var rSt = hintStatus
+  if lSt.len + rSt.len + 1 > cols:
+    let maxR = max(0, cols - lSt.len - 1)
+    rSt = if rSt.len > maxR: rSt[0 ..< maxR] else: rSt
+  let padSt = max(0, cols - lSt.len - rSt.len)
+  buf.add "\x1b[" & $rows & ";1H" & ansiBg(th.panelBg) & ansiFg(th.textSubtle)
+  buf.add lSt & repeat(' ', padSt) & ansiFg(th.textMuted) & rSt & "\x1b[0m"
+
+  if not s.previewOnly:
+    let curScreenRow = clamp(s.cursorRow - s.scrollRow + 2, 2, rows - 1)
+    let curScreenCol = clamp(gutterW + s.cursorCol + 1, gutterW + 1, editorCols)
+    buf.add "\x1b[" & $curScreenRow & ";" & $curScreenCol & "H\x1b[?25h"
+  if s.syncOutput:
+    buf.add SyncOutputEnd
   buf
 
 # ---------------------------------------------------------------------------
@@ -464,6 +827,8 @@ proc readKeyRaw(): TuiKey =
   if n <= 0: return TuiKey(kind: tkNone)
   case ord(b)
   of 16: TuiKey(kind: tkCtrlP)
+  of 6: TuiKey(kind: tkCtrlF)
+  of 7: TuiKey(kind: tkCtrlG)
   of 22: TuiKey(kind: tkCtrlV)
   of 20: TuiKey(kind: tkCtrlT)
   of 19: TuiKey(kind: tkCtrlS)
@@ -472,7 +837,7 @@ proc readKeyRaw(): TuiKey =
   of 127, 8: TuiKey(kind: tkBackspace)
   of 9: TuiKey(kind: tkTab)
   of 27:
-    var seqBuf: array[4, char]
+    var seqBuf: array[32, char]
     let m = posix.read(STDIN_FILENO, addr seqBuf[0], 1)
     if m <= 0: return TuiKey(kind: tkEsc)
     if seqBuf[0] == '[':
@@ -485,6 +850,15 @@ proc readKeyRaw(): TuiKey =
       of 'D': return TuiKey(kind: tkLeft)
       of 'H': return TuiKey(kind: tkHome)
       of 'F': return TuiKey(kind: tkEnd)
+      of '<':
+        # SGR 1006 mouse sequence: ESC [ < btn ; x ; y (M|m)
+        var sgr = ""
+        for _ in 0 ..< 24:
+          var ch: char
+          if posix.read(STDIN_FILENO, addr ch, 1) <= 0: break
+          if ch == 'M' or ch == 'm': break
+          sgr.add ch
+        return parseSgrMouseKey(sgr)
       of '3', '5', '6':
         discard posix.read(STDIN_FILENO, addr seqBuf[2], 1)
         case seqBuf[1]
@@ -519,21 +893,50 @@ proc runInteractive*(s: var MarkdownTuiState) =
   raw.c_cc[VMIN] = 0.char
   raw.c_cc[VTIME] = 1.char
   discard tcSetAttr(STDIN_FILENO, TCSAFLUSH, addr raw)
-  writeStdoutAll("\x1b[?1049h\x1b[2J")
+
+  gWinchFlag = 0
+  posix.signal(SIGWINCH, handleSigWinch)
+  writeStdoutAll("\x1b[?1049h\x1b[2J\x1b[?1000h\x1b[?1006h")
 
   defer:
-    let cleanup = clearPreviewGraphics(s.graphicsMode, wrapTmux = s.wrapTmux) &
+    posix.signal(SIGWINCH, SIG_DFL)
+    let cleanup = "\x1b[?1006l\x1b[?1000l" &
+                  clearPreviewGraphics(s.graphicsMode, wrapTmux = s.wrapTmux) &
                   "\x1b[?25h\x1b[?1049l"
     writeStdoutAll(cleanup)
     discard tcSetAttr(STDIN_FILENO, TCSAFLUSH, addr orig)
 
   writeStdoutAll(s.renderEditorAndPreview())
+  var resizePending = false
+  var lastResizeEvent = getMonoTime()
+  var pendingCols = s.termCols
+  var pendingRows = s.termRows
+  var pendingPxW = s.termPixelW
+  var pendingPxH = s.termPixelH
+
   while true:
     let (c, r, pw, ph) = queryTermSize()
-    if c != s.termCols or r != s.termRows or pw != s.termPixelW or ph != s.termPixelH:
-      s.termCols = c; s.termRows = r; s.termPixelW = pw; s.termPixelH = ph
-      s.previewDirty = true
-      writeStdoutAll(s.renderEditorAndPreview())
+    if gWinchFlag != 0 or c != pendingCols or r != pendingRows or
+       pw != pendingPxW or ph != pendingPxH:
+      gWinchFlag = 0
+      pendingCols = c
+      pendingRows = r
+      pendingPxW = pw
+      pendingPxH = ph
+      resizePending = true
+      lastResizeEvent = getMonoTime()
+
+    if resizePending:
+      let elapsedMs = float64(inMicroseconds(getMonoTime() - lastResizeEvent)) / 1000.0
+      if shouldFlushResize(resizePending, elapsedMs, ResizeDebounceMs):
+        resizePending = false
+        s.termCols = pendingCols
+        s.termRows = pendingRows
+        s.termPixelW = pendingPxW
+        s.termPixelH = pendingPxH
+        s.previewDirty = true
+        writeStdoutAll("\x1b[2J" & s.renderEditorAndPreview())
+
     let key = readKeyRaw()
     if key.kind != tkNone:
       if s.applyKey(key):
@@ -544,7 +947,7 @@ proc runInteractive*(s: var MarkdownTuiState) =
 # Fast CLI Entrypoint (< 30 ms cold startup!)
 # ---------------------------------------------------------------------------
 
-func parseGraphicsModeFlag(val: string): RichGraphicsMode =
+func parseGraphicsModeFlag*(val: string): RichGraphicsMode =
   case val.toLowerAscii()
   of "kitty", "kitty-png": rgmKittyPng
   of "kitty-rgba": rgmKittyRgba
@@ -561,9 +964,11 @@ proc runMarkdownTuiCli*(args: seq[string]): int =
   var filePath = ""
   var onceMode = false
   var previewOpen = false
+  var previewOnly = false
   var previewSrc = psDocument
   var themeKind = rtkDark
   var gfxMode = rgmAuto
+  var syncOutput = true
   var exportPngPath = ""
   var exportWidth = 820
 
@@ -575,10 +980,12 @@ proc runMarkdownTuiCli*(args: seq[string]): int =
 Usage: ct-md-tui [file.md|.org|.adoc|.rst|.html] [options]
 Options:
   --preview              Start with Live Graphical Preview split open (Ctrl+P)
+  --preview-only         Start in Full-Pane Graphical Preview mode (toggle Ctrl+F)
   --html-demo            Open built-in Custom HTML Debug Visualizer (SVG + table)
   --event-log-demo       Open built-in Rich Event Log HTML Stream
   --theme=dark|light     Choose CodeTracer Dark or Light theme
-  --tier=auto|kitty|kitty-rgba|sixel|octant|halfblock|ascii
+  --tier=auto|iterm2|kitty|kitty-rgba|sixel|octant|halfblock|ascii
+  --no-sync              Disable DEC ?2026 Synchronized Output framing
   --export-png <path>    Render Graphical Preview directly to a PNG file and exit
   --width <px>           Viewport width in pixels for --export-png (default 820)
   --once, --bench-startup Render Frame 0 headlessly, report startup ms, and exit"""
@@ -587,12 +994,17 @@ Options:
       onceMode = true
     elif a == "--preview":
       previewOpen = true
+    elif a == "--preview-only":
+      previewOpen = true
+      previewOnly = true
     elif a == "--html-demo":
       previewOpen = true
       previewSrc = psCustomVisualizer
     elif a == "--event-log-demo":
       previewOpen = true
       previewSrc = psEventLog
+    elif a == "--no-sync":
+      syncOutput = false
     elif a.startsWith("--theme="):
       themeKind = if a[8 .. ^1].toLowerAscii() == "light": rtkLight else: rtkDark
     elif a.startsWith("--tier="):
@@ -613,7 +1025,9 @@ Options:
     themeKind = themeKind,
     graphicsMode = gfxMode,
     previewOpen = previewOpen,
+    previewOnly = previewOnly,
     previewSource = previewSrc,
+    syncOutput = syncOutput,
   )
 
   if exportPngPath.len > 0:
