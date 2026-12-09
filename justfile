@@ -250,6 +250,13 @@ test-reprobuild-catalog-coverage:
 test-dev-env-flake-metadata:
   bash ci/test/dev-env-flake-metadata-test.sh
 
+# Run inside the dev-env: its Nix (2.28) locks this flake with every sibling
+# checkout substituted, as a nested `repro exec` does, and no input override is
+# two or more inputs deep. Skips the sibling case LOUDLY without siblings;
+# CT_SIBLING_OVERRIDES_LOCK_STRICT=1 makes that a failure.
+test-dev-env-sibling-overrides-lock:
+  bash ci/test/dev-env-sibling-overrides-lock-test.sh
+
 # Assert that every `flake.lock` node whose repository is checked out beside
 # this one records the `lastModified` that its own `rev` actually carries. A
 # node whose timestamp names one commit and whose `rev` names another is
@@ -1546,6 +1553,7 @@ test:
     test-pinned-repro-sibling-recipes \
     test-reprobuild-catalog-coverage \
     test-dev-env-flake-metadata \
+    test-dev-env-sibling-overrides-lock \
     test-flake-lock-node-dates \
     test-npm-install-yarn-lock \
     test-python-version-alignment \
