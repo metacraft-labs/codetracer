@@ -934,7 +934,7 @@ jobs:
         # medians over interleaved rounds, each held to its ceiling. The
         # budgets and why each is what it is are in
         # src/frontend/viewmodel/benchmarks/editor_core_bench.nim.
-        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core --check --rounds=5 --json=test-logs/editor-core-bench/native.json
+        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core --check --sizes=100k,1M --rounds=5 --json=test-logs/editor-core-bench/native.json
 
       - name: The editing core's speed on the desktop's JavaScript build (reported)
         if: ${{ !cancelled() }}

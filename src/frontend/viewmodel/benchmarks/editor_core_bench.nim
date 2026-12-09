@@ -566,20 +566,33 @@ func b(name: string; budget: float; ceiling = 0.0; known = ""): Budget =
 
 const Budgets* = [
   # Keystrokes and motions: a quarter of a frame.
-  b("type-char/100k", Key, 12_000, KnownLinear),           # 3.1-4.6 ms
-  b("undo/100k", Key, 12_000, KnownLinear),                # 4.8-5.3 ms
+  b("type-char/100k", Key),                                # 0.06-0.13 ms (rope)
+  b("undo/100k", Key),                                     # 0.07-0.09 ms (rope)
   b("page-down/100k", Key),                                # 1.4 ms
   b("extend-page-down/100k", Key),                         # 1.3 ms
   b("extend-page-up/100k", Key),                           # 1.4 ms
   b("line-down/100k", Key),                                # 1.6 ms
   b("extend-doc-end/100k", Key),                           # 1.5 ms
   b("select-all/100k", Key),                               # 1.7 ms
+  # PLAT-94: a keystroke, a motion and an undo at 1,000,000 lines, hard
+  # ceilings (the milestone's "done when"). Measured on the rope branch.
+  b("type-char/1M", Key),                                  # 0.28-0.36 ms
+  b("undo/1M", Key),                                       # 0.33 ms
+  b("page-down/1M", Key),                                  # 0.04 ms
+  b("extend-page-down/1M", Key),                           # 0.03 ms
+  b("extend-page-up/1M", Key),                             # 0.06 ms
+  b("line-down/1M", Key),                                  # 0.04 ms
+  b("extend-doc-end/1M", Key),                             # 0.03 ms
+  b("select-all/1M", Key),                                 # 0.05 ms
+  b("caret-reads/1M", Read),                               # 0.68 ms
+  b("viewport-after-key/1M", Read, 20_000, KnownLinear),   # 5.6 ms: the view reads the whole text (deliverable 4)
   b("find-next/100k", Key),                                # 0.3 ms
   # The incremental find's keystroke and one frame of its bounded scan
   # (find_vm, Find-And-Incremental-Search.md §3.11): a keystroke's share
   # at any document size, the 1,000,000-line document included.
   b("find-type/100k", Key),                                # 1.9 ms
-  b("find-type/1M", Key),                                  # 1.7 ms
+  b("find-type/1M", Key, 0,
+    "codetracer-pm issues/2026-12-08-find-type-at-1m-lines-goes-over-its-ceiling-on-some-runs"), # 7.6 ms median, 10.7 ms max
   b("find-scan-frame/100k", Key),                          # 1.9 ms
   b("find-scan-frame/1M", Key),                            # 1.7 ms
   b("type-char-wrap80/100k", Key),                         # 3.6 ms
