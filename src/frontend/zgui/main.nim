@@ -68,6 +68,8 @@ import ../../common/view_vocabulary
 import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions,
              zgui_editor_keys, zgui_find, zgui_about]
 import viewmodels/about_vm
+import ./zgui_view_support   # `nativePressRoute`: the views' presses, routed
+from ../viewmodel/input/element_press import resolveElementPress, routerResolver
 from ../viewmodel/editing_core import applyResolved, caretLine, caretColumn
 from ../view_vocabulary/editor_frame_view import editorFrameStylesheet
 import viewmodels/[low_level_code_vm, generated_code_presenter]
@@ -680,6 +682,20 @@ proc canonicalKeyOfZgui*(key: string; modifiers: uint32): string =
 
 proc windowFacts(): SessionFacts =
   SessionFacts(product: pmDebug, replayLoaded: not gSession.isNil)
+
+proc routeNativePress(paneId, kind, carried: string; modifiers: uint32): string =
+  ## A press a native view reports (`zgui_view_support.onNativePress`),
+  ## resolved as the desktop's router resolves a press (§5.1): the pointer
+  ## rows for the gesture in the pane's scope, else the operation the
+  ## element carries.
+  var mods: KeyModifiers
+  if (modifiers and ModCtrl) != 0: mods.incl kmodCtrl
+  if (modifiers and ModAlt) != 0: mods.incl kmodAlt
+  if (modifiers and ModMeta) != 0: mods.incl kmodMeta
+  if (modifiers and ModShift) != 0: mods.incl kmodShift
+  let path = @[element(ekWindow, "window"), pane(paneId)]
+  resolveElementPress(routerResolver(gRouter, windowFacts()), path, kind,
+                      carried, mods, "Click").operation
 
 proc focusPane(kind: PaneKind) =
   ## Bring a pane to the front and give its view the keyboard.
@@ -1569,6 +1585,9 @@ proc run(cmd: Command): int =
                              of "flag": ksFlag
                              of "stored": ksStored
                              else: ksDefault)
+  # A press a native view reports is the window's router's (§5.3).
+  nativePressRoute = routeNativePress
+  nativePressFallback = proc(operation: string) = runOperation(operation, "")
   let loadStart = try: readFile("/proc/loadavg").splitWhitespace()[0 .. 2].join(" ")
                   except CatchableError: ""
 

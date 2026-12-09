@@ -20,10 +20,15 @@
 ##     Box` (the box a cell's text is cut in), `charPxOf(r, n)`,
 ##     `textOfNode(r, n)`;
 ##   * the pointer: `onNativePointer(r, node, event, handler)` — a
-##     capturing listener (the browser module listens in the capture phase,
-##     so a press on a `…` is the pane's before it is a row's); the handler
-##     gets the event's position in CSS px and its target, and answers
-##     whether it consumed the event (stopped and prevented);
+##     capturing listener for the hover (the handler gets the event's
+##     position in CSS px and its target, and answers whether it consumed
+##     the event); and `onNativePress(r, node, hitTest)` — the window's press
+##     routing (§5.3): the view's hit test names the element pressed (a cut
+##     cell's `…`, carrying `list.show-detail`) and the procedure for it, and
+##     the host resolves the press through its pointer keymap, runs the
+##     procedure when the press resolves to that operation, and keeps the
+##     click that ends the press from going further, as the browser's router
+##     does for `views/table_overflow_dom`;
 ##   * a timer, `afterMs(r, ms, f)`, and the layer a tooltip is drawn in,
 ##   `tooltipLayerOf(r, n)` (the browser draws it on `body`, `position:
 ##     fixed`).
@@ -36,6 +41,7 @@ import ../viewmodels/table_overflow
 import ./table_fit_plan
 import ./table_fit_native
 import ./list_scrubber_native
+from ../input/element_press import NativeElementHit
 
 export table_overflow
 
@@ -72,7 +78,6 @@ type
       ## `data-ct-full`, asked once the cell is found cut.
     pressedKey*: string
       ## The row last pressed: `list.show-detail`'s row with no selection.
-    swallowClick: bool
     detail: N
       ## The detail this pane drew, nil for none.
     detailSignature: string
@@ -366,13 +371,22 @@ proc onMove[R, N](r: R; t: NativeTablePane[N]; target: N) =
       if serial == nativeHoverSerial and nativeHover.tick(nativeHover.dueMs):
         r.showTooltip(cell))
 
+func paneKindOfTable*(tablePane: string): string =
+  ## The pane kind a table pane's press is routed in (`scope_path.PaneKinds`):
+  ## the table panes' own names (`table_overflow`) are another spelling.
+  case tablePane
+  of VariablesTablePane: "state"
+  of EventLogTablePane: "eventLog"
+  of CallTraceTablePane: "calltrace"
+  else: tablePane
+
 proc attachNativeTableOverflow*[R, N](r: R; root: N; pane: string;
                                       rowClass = ""; tableRows = false;
                                       fullValueOf: proc(key: string): string = nil):
                                       NativeTablePane[N] =
   ## Opt `root` (a pane's element) in: its marked cells are fitted after
   ## every layout, hovered, and pressed on their `…`.
-  mixin attachNativeLayoutPass, onNativePointer, getAttribute
+  mixin attachNativeLayoutPass, onNativePointer, onNativePress, getAttribute
   let t = NativeTablePane[N](root: root, pane: pane, rowClass: rowClass,
                              tableRows: tableRows, fullValueOf: fullValueOf)
   attachNativeLayoutPass(r, root, proc() =
@@ -386,22 +400,20 @@ proc attachNativeTableOverflow*[R, N](r: R; root: N; pane: string;
       inc nativeHoverSerial
       r.hideTooltip(r.tooltipLayerOf(t.root))
     false)
-  onNativePointer(r, root, "pointerdown", proc(x, y: float; target: N): bool =
-    # A press dismisses the hover; on a cut cell's `…` it opens (or closes)
-    # its row's detail, and the click it ends goes no further.
+  onNativePress(r, root, proc(x, y: float; target: N): NativeElementHit =
+    # The hit test (§5.3): a press dismisses the hover; on a cut cell's `…`
+    # it names the element, the operation it carries (the browser's
+    # `list.show-detail`) and the procedure that opens (or closes) its row's
+    # detail. The host's router decides whether the press runs it.
     r.dismissNativeHover(t.root)
     let cell = r.cellAt(t, target)
-    if cell.isNil: return false
+    if cell.isNil: return
     let p = cellParts(r.getAttribute(cell, TableCellAttribute))
     t.pressedKey = p.key
     if r.onEllipsis(cell, x):
-      discard r.toggleNativeDetail(t, p.key, p.column)
-      t.swallowClick = true
-      return true
-    false)
-  onNativePointer(r, root, "click", proc(x, y: float; target: N): bool =
-    if t.swallowClick:
-      t.swallowClick = false
-      return true
-    false)
+      let (key, column) = (p.key, p.column)
+      result = NativeElementHit(pane: paneKindOfTable(t.pane), kind: "value",
+                                operation: ShowDetailOperation,
+                                run: proc(): bool =
+                                  r.toggleNativeDetail(t, key, column)))
   t

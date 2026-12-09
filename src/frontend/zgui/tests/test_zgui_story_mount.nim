@@ -57,9 +57,24 @@ import ../../viewmodel/views/debug_control_marks
 import ../zgui_view_support
 import ../../viewmodel/views/table_fit_native
 import ../../viewmodel/views/table_overflow_native
+import ../../viewmodel/input/element_press
+import ../../viewmodel/keymap/[context_keys, editing_keymap, keymap_router,
+                               scope_path, user_keymap]
+import ../../viewmodel/viewmodels/product_mode
+from ../../../common/key_names import KeyModifiers, kpNative
+
+proc routeWith(router: KeymapRouter) =
+  ## The window's press routing as `zgui/main` installs it: the pointer rows
+  ## of `router`, else the operation the pressed element carries.
+  nativePressRoute = proc(paneId, kind, carried: string;
+                          modifiers: uint32): string =
+    let path = @[element(ekWindow, "window"), pane(paneId)]
+    resolveElementPress(routerResolver(router,
+                          SessionFacts(product: pmDebug, replayLoaded: true)),
+                        path, kind, carried, KeyModifiers({}), "Click").operation
 
 var countedAssertions = 0
-const ExpectedAssertions = 98
+const ExpectedAssertions = 101
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -427,6 +442,29 @@ suite "a panel story mounted through ZguiRenderer":
           break
       let b = borderBox(box)
       let key = box.getAttribute("data-ct-cell").split('|')[1]
+      # CONTROL: the view holds no press handler of its own. With no press
+      # routing installed, the `…` press opens nothing.
+      nativePressRoute = nil
+      discard zg_headless_pointer(3, b.x + b.w - 2, b.y + b.h / 2)
+      discard settle()
+      ck firstWithClass(host, "ct-table-detail").isNil
+      # A user's row that takes the press over (a Click on a value in the
+      # Calltrace runs another operation): the detail stays shut.
+      var ranInstead: seq[string]
+      nativePressFallback = proc(operation: string) = ranInstead.add operation
+      routeWith(initKeymapRouter(bkCua, KeyDelivery(frontEnd: feGpui,
+          platform: pkLinux, keyProtocol: kpNative),
+        user = parseUserKeymap("""[{ "key": "click",
+          "command": "debugger.step-over",
+          "when": "paneKind == calltrace && elementKind == value" }]""")))
+      discard zg_headless_pointer(3, b.x + b.w - 2, b.y + b.h / 2)
+      discard settle()
+      ck firstWithClass(host, "ct-table-detail").isNil
+      ck ranInstead == @["debugger.step-over"]
+      # The window's router, over the shipped CUA base keymap: the press runs
+      # the operation the `…` carries.
+      routeWith(initKeymapRouter(bkCua, KeyDelivery(frontEnd: feGpui,
+          platform: pkLinux, keyProtocol: kpNative)))
       discard zg_headless_pointer(3, b.x + b.w - 2, b.y + b.h / 2)
       discard settle()
       let detail = firstWithClass(host, "ct-table-detail")

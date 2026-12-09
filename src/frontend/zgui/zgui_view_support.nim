@@ -31,6 +31,7 @@ from std/strutils import split
 import isonim_zgui/renderer
 
 import ../viewmodel/views/list_scrubber_native
+from ../viewmodel/input/element_press import NativeElementHit
 
 template BadgeEvent*(r: ZguiRenderer): typedesc = ZguiDomEvent
 
@@ -255,6 +256,46 @@ proc onNativePointer*(r: ZguiRenderer; node: ZguiNode; event: string;
   discard addListener(node, event, proc(ev: ZguiEvent): uint32 =
     if handler(ev.x / layoutScale, ev.y / layoutScale, ev.target): 3'u32
     else: 0'u32, capture = true)
+
+var nativePressRoute*: proc(pane, kind, carried: string;
+                            modifiers: uint32): string
+  ## The window's press routing (`zgui/main` installs it): the operation a
+  ## primary press on an element of `kind` in `pane`, carrying `carried`,
+  ## runs under the window's pointer keymap and the user's rows ("" for
+  ## none). Unset, a press a view reports runs nothing.
+var nativePressFallback*: proc(operation: string)
+  ## Runs an operation a press resolved to that is not the one the pressed
+  ## element carries (a user's row naming another operation).
+
+proc onNativePress*(r: ZguiRenderer; node: ZguiNode;
+                    hitTest: proc(x, y: float; target: ZguiNode): NativeElementHit) =
+  ## A view's press, routed (§5.3; `views/table_overflow_native`): the view's
+  ## hit test names the element and its procedure; the press is resolved
+  ## through `nativePressRoute`, the procedure runs when it resolves to the
+  ## element's operation, and then neither the press nor the click it ends
+  ## goes further (as the browser's router does for `table_overflow_dom`).
+  var swallowClick = false
+  discard addListener(node, "pointerdown", proc(ev: ZguiEvent): uint32 =
+    let hit = hitTest(ev.x / layoutScale, ev.y / layoutScale, ev.target)
+    if hit.kind.len == 0 or nativePressRoute.isNil: return 0'u32
+    let operation = nativePressRoute(hit.pane, hit.kind, hit.operation,
+                                     ev.modifiers)
+    if operation.len == 0: return 0'u32
+    var ran = false
+    if operation == hit.operation:
+      ran = not hit.run.isNil and hit.run()
+    elif not nativePressFallback.isNil:
+      nativePressFallback(operation)
+      ran = true
+    if ran:
+      swallowClick = true
+      return 3'u32
+    0'u32, capture = true)
+  discard addListener(node, "click", proc(ev: ZguiEvent): uint32 =
+    if swallowClick:
+      swallowClick = false
+      return 3'u32
+    0'u32, capture = true)
 
 proc afterMs*(r: ZguiRenderer; ms: int; f: proc()) =
   ## `f` once after `ms` milliseconds on the window's clock.

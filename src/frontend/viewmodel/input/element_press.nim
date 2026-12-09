@@ -42,6 +42,18 @@ const
     ## inline value is `value`), for the pointer rows' `elementKind`.
 
 type
+  NativeElementHit* = object
+    ## What a native view's hit test found under a press (§5.3): the pane it
+    ## is in, the element's kind and the operation it carries, and the
+    ## procedure that performs that operation on it. `kind` is "" when the
+    ## press is on nothing the view reports. The host resolves the press
+    ## through its router (`resolveElementPress`) and runs `run` when the
+    ## press resolves to `operation`; the view holds no handler of its own.
+    pane*: string
+    kind*: string
+    operation*: string
+    run*: proc(): bool {.closure.}
+
   PressResolver* = proc(path: ScopePath; gesture: string): EditingResolution
     ## The host's router over the pointer keymap (`KeymapRouter.routePointer`
     ## with the host's facts): the user's rows, then the base's.
