@@ -353,7 +353,7 @@ func defaultComments*(): LanguageComments =
   ## matches nothing would make `toggle-comment` a no-op everywhere.
   LanguageComments(lineToken: "#", blockOpen: "#[", blockClose: "]#")
 
-let emptyDocumentText = DocumentText(text: "")
+let emptyDocumentText = text_store.sharedText("")
 
 when defined(js):
   func sharedText(s: string): string {.importjs: "#".}
@@ -382,7 +382,12 @@ else:
 
   proc `doc=`*(st: var EditorState; text: sink string) =
     ## Install `text` as the document.
-    st.docText = DocumentText(text: text)
+    st.docText = text_store.sharedText(text)
+
+proc `docText=`*(st: var EditorState; text: SharedText) =
+  ## Install a handle as the document (PLAT-94: an edit's rope-backed
+  ## handle, built without the flat bytes; see `operations.editedText`).
+  st.docText = text
 
 func docText*(st: EditorState): SharedText =
   ## The document's handle: what `operations.initOpEnv` derives from, so the
@@ -404,7 +409,7 @@ proc initEditorState*(doc: string; selection = default(EditorSelection);
   if sel.rangeCount == 0:
     sel = caretSelection(0)
   EditorState(
-    docText: DocumentText(text: doc), selection: sel, mode: emNormal,
+    docText: text_store.sharedText(doc), selection: sel, mode: emNormal,
     registers: initTable[string, Register](),
     activeRegister: "", count: 0, pendingOperator: "",
     pending: PendingChords(chords: @[], startedMs: 0),
@@ -444,7 +449,11 @@ func sameDocument*(a, b: EditorState): bool =
   ## comparison `settle` makes without reading the bytes; a byte comparison
   ## per key cost a motion ~4 ms at 1,000,000 lines. Two handles over equal
   ## bytes are still equal.
-  a.docText == b.docText or a.doc == b.doc
+  # Lengths first, from whichever form each handle holds: an edit's handle
+  # may hold only a rope (PLAT-94), and comparing its bytes would build the
+  # whole flat document just to find the lengths differ.
+  a.docText == b.docText or
+    (a.docText.textLen == b.docText.textLen and a.doc == b.doc)
 
 func `==`*(a, b: EditorState): bool =
   ## **FIELD BY FIELD, AND EVERY FIELD.** The display-dependence sweep (§2.3)
@@ -481,8 +490,8 @@ func primaryHead*(st: EditorState): int =
 proc lineOfOffset*(st: EditorState; offset: int): int =
   toTextStore(st.doc).posOf(offset).line
 
-proc recordTransaction*(st: var EditorState; t: Transaction;
-                        docBefore: string; selectionBefore: EditorSelection) =
+proc recordTransaction*[T](st: var EditorState; t: Transaction;
+                           docBefore: T; selectionBefore: EditorSelection) =
   ## Offer a transaction to the history. Called by `commitChange`, in one
   ## place, so "an edit is undoable" stays a property of the dispatcher rather
   ## than of each of the fifty operations that edit.

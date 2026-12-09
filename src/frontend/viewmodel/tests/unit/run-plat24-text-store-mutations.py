@@ -224,8 +224,8 @@ ARMS = [
     ),
     Arm(
         "R6", ROPE,
-        "    dest.add n.text[max(a, 0) ..< min(b, n.text.len)]\n",
-        "    dest.add n.text[max(a, 0) ..< n.text.len]\n",
+        "    let hi = min(b, n.text.len)\n",
+        "    let hi = n.text.len\n",
         C_MULTIBYTE,
         "a slice that stops inside a chunk returns the rest of the chunk too. "
         "Rebuilding a real file line by line is what notices",

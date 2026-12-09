@@ -359,7 +359,7 @@ func withSelectionsAfter(ev: HistEvent; sels: seq[EditorSelection]): HistEvent =
 func selectionEvent*(sels: seq[EditorSelection]): HistEvent =
   HistEvent(kind: hekSelection, mapped: none(ChangeSet), selections: sels)
 
-proc eventFromTransaction*(t: Transaction; docBefore: string;
+proc eventFromTransaction*[T](t: Transaction; docBefore: T;
                            selectionBefore: EditorSelection;
                            startOverride = none(EditorSelection)):
                           Option[HistEvent] =
@@ -630,7 +630,7 @@ proc recordSelectionChange*(h: HistoryState; sel: EditorSelection;
 # RECORDING
 # ===========================================================================
 
-proc record*(h: HistoryState; t: Transaction; docBefore: string;
+proc record*[T](h: HistoryState; t: Transaction; docBefore: T;
              selectionBefore: EditorSelection): HistoryState =
   ## Offer a transaction to the history. The time is `anTime` on the
   ## transaction; nothing here reads a clock.
@@ -669,7 +669,7 @@ proc record*(h: HistoryState; t: Transaction; docBefore: string;
     st = recordSelectionChange(st, selectionBefore, timeOf(t), ue)
   st
 
-proc recordStep*(step: HistoryStep; docBefore: string): HistoryState =
+proc recordStep*[T](step: HistoryStep; docBefore: T): HistoryState =
   ## The opposite-branch half of an undo or a redo.
   ##
   ## `step.rest` already holds the branch the event came from, with the event
@@ -701,7 +701,7 @@ proc recordStep*(step: HistoryStep; docBefore: string): HistoryState =
 func historyUserEvent(side: BranchSide): UserEvent =
   if side == bsDone: ueUndo else: ueRedo
 
-proc pop(h: HistoryState; side: BranchSide; doc: string;
+proc pop(h: HistoryState; side: BranchSide; docLen: int;
          selection: EditorSelection;
          onlySelection: bool): Option[HistoryStep] =
   let branch = if side == bsDone: h.done else: h.undone
@@ -726,7 +726,7 @@ proc pop(h: HistoryState; side: BranchSide; doc: string;
     else: rest.undone = popSelectionFrom(branch)
     return some HistoryStep(
       kind: hskSelection, side: side,
-      tr: transaction(identityChangeSet(doc.len), some(after[^1]), @[],
+      tr: transaction(identityChangeSet(docLen), some(after[^1]), @[],
                       @[Annotation(kind: anUserEvent,
                                    userEvent: historyUserEvent(side))]),
       rest: rest, revisedSelection: revised, selectionBefore: selection)
@@ -737,10 +737,10 @@ proc pop(h: HistoryState; side: BranchSide; doc: string;
     # user did not ask about.
     return none(HistoryStep)
 
-  if ev.changes.length != doc.len:
+  if ev.changes.length != docLen:
     raise newException(HistoryError,
       "pop: the top event inverts a document of " & $ev.changes.length &
-      " bytes and the document is " & $doc.len &
+      " bytes and the document is " & $docLen &
       " — a remote change reached the document and not the history")
 
   # ======================================================================
@@ -763,19 +763,43 @@ proc pop(h: HistoryState; side: BranchSide; doc: string;
 
 proc popUndo*(h: HistoryState; doc: string;
               selection: EditorSelection): Option[HistoryStep] =
-  pop(h, bsDone, doc, selection, onlySelection = false)
+  pop(h, bsDone, doc.len, selection, onlySelection = false)
+
+proc popUndo*(h: HistoryState; docLen: int;
+              selection: EditorSelection): Option[HistoryStep] =
+  ## The same, for a caller that holds the document as a rope (PLAT-94):
+  ## only its length is read.
+  pop(h, bsDone, docLen, selection, onlySelection = false)
 
 proc popRedo*(h: HistoryState; doc: string;
               selection: EditorSelection): Option[HistoryStep] =
-  pop(h, bsUndone, doc, selection, onlySelection = false)
+  pop(h, bsUndone, doc.len, selection, onlySelection = false)
+
+proc popRedo*(h: HistoryState; docLen: int;
+              selection: EditorSelection): Option[HistoryStep] =
+  ## The same, for a caller that holds the document as a rope (PLAT-94):
+  ## only its length is read.
+  pop(h, bsUndone, docLen, selection, onlySelection = false)
 
 proc popUndoSelection*(h: HistoryState; doc: string;
                        selection: EditorSelection): Option[HistoryStep] =
-  pop(h, bsDone, doc, selection, onlySelection = true)
+  pop(h, bsDone, doc.len, selection, onlySelection = true)
+
+proc popUndoSelection*(h: HistoryState; docLen: int;
+                       selection: EditorSelection): Option[HistoryStep] =
+  ## The same, for a caller that holds the document as a rope (PLAT-94):
+  ## only its length is read.
+  pop(h, bsDone, docLen, selection, onlySelection = true)
 
 proc popRedoSelection*(h: HistoryState; doc: string;
                        selection: EditorSelection): Option[HistoryStep] =
-  pop(h, bsUndone, doc, selection, onlySelection = true)
+  pop(h, bsUndone, doc.len, selection, onlySelection = true)
+
+proc popRedoSelection*(h: HistoryState; docLen: int;
+                       selection: EditorSelection): Option[HistoryStep] =
+  ## The same, for a caller that holds the document as a rope (PLAT-94):
+  ## only its length is read.
+  pop(h, bsUndone, docLen, selection, onlySelection = true)
 
 # ===========================================================================
 # THE SESSION — the real-stack surface

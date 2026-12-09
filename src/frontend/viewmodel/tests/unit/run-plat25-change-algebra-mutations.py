@@ -255,8 +255,8 @@ ARMS = [
     ),
     Arm(
         "M5", CHANGESET,
-        "      b.addReplace(s.insert.len, doc[pos ..< pos + s.delete])\n",
-        "      b.addReplace(s.delete, doc[pos ..< pos + s.delete])\n",
+        "      b.addReplace(s.insert.len, docSliceOf(doc, pos, pos + s.delete))\n",
+        "      b.addReplace(s.delete, docSliceOf(doc, pos, pos + s.delete))\n",
         L_A4_REPLACE,
         "the inverse records the DELETED length where the INSERTED one "
         "belongs, so an inversion undoes the wrong number of bytes",

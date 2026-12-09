@@ -181,10 +181,10 @@ proc applyChanges*(vd: var VersionedDocument; cs: ChangeSet): DocumentVersion =
   ## and there is nothing in this module's import closure that could offer one
   ## (`ci/test/editor-import-closure.sh` is what says so, rather than this
   ## sentence).
-  if cs.length != vd.docText.text.len:
+  if cs.length != vd.docText.textLen:
     raise newException(ChangeSetError,
       "applyChanges: a change set over " & $cs.length &
-      " bytes does not meet a document of " & $vd.docText.text.len)
+      " bytes does not meet a document of " & $vd.docText.textLen)
   vd.docText = sharedText(cs.apply(vd.docText.text))
   vd.log.add cs
   vd.mint()
@@ -197,14 +197,14 @@ proc applyChanges*(vd: var VersionedDocument; cs: ChangeSet;
   ## be `cs.apply(text)`; its length is checked, and the caller's own
   ## invariant (`editing_core.drainJournal`: the timeline's text is the
   ## model's `doc`) is what makes the bytes the same.
-  if cs.length != vd.docText.text.len:
+  if cs.length != vd.docText.textLen:
     raise newException(ChangeSetError,
       "applyChanges: a change set over " & $cs.length &
-      " bytes does not meet a document of " & $vd.docText.text.len)
-  if cs.newLength != after.text.len:
+      " bytes does not meet a document of " & $vd.docText.textLen)
+  if cs.newLength != after.textLen:
     raise newException(ChangeSetError,
       "applyChanges: a change set producing " & $cs.newLength &
-      " bytes was handed a document of " & $after.text.len)
+      " bytes was handed a document of " & $after.textLen)
   vd.docText = after
   vd.log.add cs
   vd.mint()
@@ -241,7 +241,7 @@ proc delta*(vd: VersionedDocument; since: DocumentVersion): ChangeSet =
       "through change sets it was never computed against.")
   let first = int(since) - int(vd.oldest)
   var acc = identityChangeSet(
-    if first < vd.log.len: vd.log[first].length else: vd.docText.text.len)
+    if first < vd.log.len: vd.log[first].length else: vd.docText.textLen)
   for i in first ..< vd.log.len:
     acc = compose(acc, vd.log[i])
   acc

@@ -444,15 +444,21 @@ else:
         at += s.insert.len
         pos += s.delete
 
-proc invert*(cs: ChangeSet; doc: string): ChangeSet =
+template docLenOf*(s: string): int = s.len
+  ## The byte length of a document `invert` reads (PLAT-94: a rope too).
+template docSliceOf*(s: string; a, b: int): string = s[a ..< b]
+  ## Bytes `a ..< b` of a document `invert` reads.
+
+proc invert*[T](cs: ChangeSet; doc: T): ChangeSet =
   ## The change set that undoes `cs`, against the document it applied to.
   ## `invert(A, d).apply(A.apply(d)) == d` is `LAW-A4`, and the killer named
   ## for it is recording the INSERTED text's length where the DELETED text
   ## belongs — which is why this reads `doc` at all.
-  if doc.len != cs.oldLen:
+  mixin docLenOf, docSliceOf
+  if docLenOf(doc) != cs.oldLen:
     raise newException(ChangeSetError,
       "invert: change set over " & $cs.oldLen &
-      " bytes inverted against a document of " & $doc.len)
+      " bytes inverted against a document of " & $docLenOf(doc))
   var b = ChangeBuilder()
   var pos = 0
   for s in cs.sections:
@@ -461,7 +467,7 @@ proc invert*(cs: ChangeSet; doc: string): ChangeSet =
       b.addKeep(s.keep)
       pos += s.keep
     of skReplace:
-      b.addReplace(s.insert.len, doc[pos ..< pos + s.delete])
+      b.addReplace(s.insert.len, docSliceOf(doc, pos, pos + s.delete))
       pos += s.delete
   b.finish()
 

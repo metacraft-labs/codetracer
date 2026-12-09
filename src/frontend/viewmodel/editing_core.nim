@@ -545,7 +545,7 @@ func docChangedFrom(st: EditorState; before: SharedText): bool =
   ## 1,000,000 lines, motions included.
   let now = st.docText
   if now == before: false
-  else: now.text.len != before.text.len or now.text != before.text
+  else: now.textLen != before.textLen or now.text != before.text
 
 proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
                nowMs: int64): KeyApplication =

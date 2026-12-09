@@ -91,7 +91,28 @@ type
     ## all hold the same one, so a keystroke copies the document once (the
     ## edit's `apply`) instead of once per holder, and "is this the document
     ## the last edit produced?" is a pointer comparison instead of a scan.
-    text*: string
+    ##
+    ## PLAT-94: on the native backends a handle holds its document in either
+    ## form or both — a flat string and a rope (`editor/rope.nim`) — and
+    ## builds the missing one on first use (`text`, `ropeOf`). A handle made
+    ## from an edit of a rope-backed handle (`editedText`) has only the rope,
+    ## so the edit costs O(log n), and the flat bytes are built only if
+    ## something reads the whole text; `flatMaterialisations` counts that.
+    ## On JavaScript the flat string is the only form (the desktop's core
+    ## moves to wasm, PLAT-95), so the field keeps its name there: the
+    ## importjs patterns that read `#.text.text` depend on it.
+    when defined(js):
+      text*: string
+    else:
+      flat: string
+      hasFlat: bool
+      tree: rope.Rope
+      hasTree: bool
+      flatFromBase: proc (): string {.closure.}
+        ## Set on an edit's handle whose base had flat bytes: builds this
+        ## handle's flat bytes as the edit applied to the base's (one block
+        ## copy, as fast as the edit used to be), instead of from the rope.
+        ## Cleared once used, so a handle keeps at most one base alive.
 
   TextStore* = object
     ## The editor ViewModel's document storage. A value: assignment copies,
@@ -107,9 +128,64 @@ func `<`*(a, b: TextPos): bool =
 func `<=`*(a, b: TextPos): bool =
   not (b < a)
 
+var flatMaterialisations* = 0
+  ## How many times a handle built its flat string from its rope: a whole-
+  ## document copy. PLAT-94's keystroke budget is zero of them per key.
+
 func sharedText*(text: sink string): SharedText =
   ## A new handle over `text`, which is taken, not copied.
-  SharedText(text: text)
+  when defined(js):
+    SharedText(text: text)
+  else:
+    SharedText(flat: text, hasFlat: true)
+
+when defined(js):
+  func textLen*(s: SharedText): int = s.text.len
+
+when not defined(js):
+  func text*(s: SharedText): lent string =
+    ## The whole document as one string. Built from the rope the first time
+    ## a rope-only handle is asked (a whole-document copy, counted); every
+    ## later read is the same bytes.
+    if not s.hasFlat:
+      {.cast(noSideEffect).}:
+        if s.flatFromBase != nil:
+          s.flat = s.flatFromBase()
+          s.flatFromBase = nil
+        else:
+          s.flat = rope.text(s.tree)
+        s.hasFlat = true
+        inc flatMaterialisations
+        when defined(probeMat): writeStackTrace()
+    s.flat
+
+  func ropeOf*(s: SharedText): lent rope.Rope =
+    ## The document as a rope, built from the flat string on first use (once
+    ## per document opened; an edit hands its rope on, see `editedText`).
+    if not s.hasTree:
+      {.cast(noSideEffect).}:
+        s.tree = rope.initRope(s.flat)
+        s.hasTree = true
+    s.tree
+
+  func hasFlatText*(s: SharedText): bool = s.hasFlat
+    ## Whether `text` is free: the flat bytes exist.
+
+  func textLen*(s: SharedText): int =
+    ## The document's byte length, from whichever form the handle holds.
+    if s.hasFlat: s.flat.len else: rope.len(s.tree)
+
+  func hasRopeText*(s: SharedText): bool = s.hasTree
+    ## Whether the rope exists (an edit can then be applied to it).
+
+  func sharedRope*(r: sink rope.Rope): SharedText =
+    ## A new handle over a rope, without the flat bytes.
+    SharedText(tree: r, hasTree: true)
+
+  func sharedRope*(r: sink rope.Rope;
+                   flatFromBase: proc (): string {.closure.}): SharedText =
+    ## The same, with a cheaper way to build the flat bytes if they are read.
+    SharedText(tree: r, hasTree: true, flatFromBase: flatFromBase)
 
 proc toTextStore*(text: string): TextStore =
   ## Construction. Not one of the seven.

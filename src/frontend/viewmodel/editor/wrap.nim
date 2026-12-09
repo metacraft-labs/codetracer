@@ -148,6 +148,7 @@ import ./change_set
 import ./selection
 import ./selection_ops
 import ./text_store
+import ./rope
 
 export selection, selection_ops, text_store
 export widthMod.AmbiguousWidth   ## the enum, and with it `awNarrow`/`awWide`
@@ -797,25 +798,24 @@ when defined(js):
 else:
   template shared[T](x: T): T = x
 
-proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
-                      newDoc: string): WrapCache =
-  ## The cache, moved onto `newDoc`, recomputing **only the logical lines the
-  ## change touched**.
-  ##
-  ## Lines above the first touched line keep their rows unchanged; lines below
-  ## the last touched line keep their rows unchanged and move by whatever the
-  ## line count changed by. Rows carry LINE-RELATIVE byte offsets precisely so
-  ## that "unchanged" is literal rather than "unchanged after renumbering".
-  ##
-  ## `LAW-C6`'s published killer is *"skip invalidation for a region above the
-  ## edit"*, and the region above an edit that is nonetheless invalidated by
-  ## this function is **the part of the edit's own first line that precedes
-  ## it**: an insert in the middle of a line re-wraps that line from its start,
-  ## because a cluster added at column 40 moves every row boundary after it and
-  ## a tab added anywhere moves the columns of everything after it on the line.
-  ## The arm starts the recomputed span one line lower and that line keeps its
-  ## stale rows.
-  c.refuseStaleCache(oldDoc)
+template lenOf(s: string): int = s.len
+template byteOf(s: string; i: int): char = s[i]
+template sliceOf(s: string; a, b: int): string = s[a ..< b]
+template lenOf(r: Rope): int = rope.len(r)
+template byteOf(r: Rope; i: int): char = char(rope.byteAt(r, i))
+template sliceOf(r: Rope; a, b: int): string = rope.sliceBytes(r, a, b)
+
+proc updateWrapCacheOver[T](c: WrapCache; oldLen: int; cs: ChangeSet;
+                            newDoc: T): WrapCache =
+  ## `updateWrapCache`'s splice over any byte source: a string, or the new
+  ## document's rope (PLAT-94), from which it reads only the edit's lines.
+  let newLen = lenOf(newDoc)
+  if oldLen != c.docLen:
+    raise newException(WrapError,
+      "wrap cache: built from a document of " & $c.docLen &
+      " bytes, asked about one of " & $oldLen &
+      ". A projection is per renderer AND per document version; invalidate it " &
+      "with the change set (`updateWrapCache`) rather than reusing it.")
   if c.hasWidgets:
     # §36a AGAIN, AND THIS ONE IS A DROP RATHER THAN A CLAMP. A touched line's
     # metrics are recomputed FROM ITS TEXT below, and a widget is not in the
@@ -827,14 +827,14 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
       "recomputes a touched line's metrics from its text, which has no " &
       "widgets in it. Use `inlay.updateInlayCache`, which maps the decoration " &
       "set through the change set first and then re-projects.")
-  if cs.length != oldDoc.len:
+  if cs.length != oldLen:
     raise newException(WrapError,
       "wrap cache: the change set is over a document of " & $cs.length &
-      " bytes and the cache over one of " & $oldDoc.len)
-  if cs.newLength != newDoc.len:
+      " bytes and the cache over one of " & $oldLen)
+  if cs.newLength != newLen:
     raise newException(WrapError,
       "wrap cache: the change set produces " & $cs.newLength &
-      " bytes and the new document has " & $newDoc.len)
+      " bytes and the new document has " & $newLen)
 
   var loA = -1
   var hiA = -1
@@ -849,7 +849,7 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
     # The identity. Nothing moved, and re-wrapping would be the cost this
     # function exists to avoid.
     result = c
-    result.docLen = newDoc.len
+    result.docLen = newLen
     return
 
   # The touched lines, found through the cache's own line starts rather than
@@ -863,9 +863,9 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
   var lineBegin = firstStart
   var i = firstStart
   while true:
-    if i == newDoc.len or newDoc[i] == '\n':
-      touched.add newDoc[lineBegin ..< i]
-      if i >= hiB or i == newDoc.len: break
+    if i == newLen or byteOf(newDoc, i) == '\n':
+      touched.add sliceOf(newDoc, lineBegin, i)
+      if i >= hiB or i == newLen: break
       lineBegin = i + 1
     inc i
   let lastNewLine = firstLine + touched.len - 1
@@ -873,7 +873,7 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
   # moved by the length change; a splice that disagreed would leave the cache
   # describing other lines than the document's, so it RAISES rather than
   # carrying on (the same rule as the line count below).
-  let delta = newDoc.len - oldDoc.len
+  let delta = newLen - oldLen
   if lastOldLine + 1 < c.lineCount and
      c.lineStartAt(lastOldLine + 1) + delta != i + 1:
     raise newException(WrapError,
@@ -881,7 +881,7 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
       " and the carried line at " & $(c.lineStartAt(lastOldLine + 1) + delta))
 
   result.settings = c.settings
-  result.docLen = newDoc.len
+  result.docLen = newLen
   # Above and below the edit: carried over, the rows unchanged — a row's
   # line is the index it is stored at (`rowAt` stamps it), so lines that
   # move need no re-stamping. The chunks the edit touched are rebuilt from
@@ -906,13 +906,40 @@ proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
   for ch in chunked(lines): chunks.add ch
   for k in cb + 1 ..< c.chunks.len: chunks.add c.chunks[k]
   result.installChunks(chunks)
-  if lastOldLine + 1 >= c.lineCount and i != newDoc.len:
+  if lastOldLine + 1 >= c.lineCount and i != newLen:
     # Unreachable by construction, and it RAISES rather than truncating: a
     # cache that quietly held a different number of lines from its document
     # would answer every question plausibly and every one of them wrongly.
     raise newException(WrapError,
       "wrap cache: the splice produced " & $result.lineCount &
-      " lines and ended at byte " & $i & " of a document of " & $newDoc.len)
+      " lines and ended at byte " & $i & " of a document of " & $newLen)
+
+
+proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
+                      newDoc: string): WrapCache =
+  ## The cache, moved onto `newDoc`, recomputing **only the logical lines the
+  ## change touched**.
+  ##
+  ## Lines above the first touched line keep their rows unchanged; lines below
+  ## the last touched line keep their rows unchanged and move by whatever the
+  ## line count changed by. Rows carry LINE-RELATIVE byte offsets precisely so
+  ## that "unchanged" is literal rather than "unchanged after renumbering".
+  ##
+  ## `LAW-C6`'s published killer is *"skip invalidation for a region above the
+  ## edit"*, and the region above an edit that is nonetheless invalidated by
+  ## this function is **the part of the edit's own first line that precedes
+  ## it**: an insert in the middle of a line re-wraps that line from its start,
+  ## because a cluster added at column 40 moves every row boundary after it and
+  ## a tab added anywhere moves the columns of everything after it on the line.
+  ## The arm starts the recomputed span one line lower and that line keeps its
+  ## stale rows.
+  c.refuseStaleCache(oldDoc)
+  updateWrapCacheOver(c, oldDoc.len, cs, newDoc)
+
+proc updateWrapCache*(c: WrapCache; oldLen: int; cs: ChangeSet;
+                      newDoc: Rope): WrapCache =
+  ## The same splice, reading the new document's touched lines from its rope.
+  updateWrapCacheOver(c, oldLen, cs, newDoc)
 
 # ===========================================================================
 # THE TWO MAPPINGS

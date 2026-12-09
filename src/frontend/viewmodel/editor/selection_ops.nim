@@ -208,6 +208,35 @@ proc prevBoundaryIn*(doc: string; pos: int): int =
   ## The largest cluster boundary of `doc` strictly below `pos`, or 0.
   if pos <= 0: 0 else: boundaryAtOrBeforeIn(doc, min(pos, doc.len + 1) - 1)
 
+when not defined(js):
+  proc lineBytesAround(ctx: OpCtx; pos: int): tuple[first: int; bytes: string] =
+    ## The line holding `pos` (`0 <= pos < len`) and its terminator, read from
+    ## the line index (a rope) instead of the flat document: PLAT-94, a handle
+    ## made by an edit has no flat bytes, and a motion must not build them.
+    let line = ctx.store.posOf(pos).line
+    let first = ctx.store.offsetOf(textPos(line, 0))
+    var bytes = ctx.store.lineText(line)
+    if line < ctx.store.lineCount - 1: bytes.add '\n'
+    (first, bytes)
+
+  proc localBoundary(ctx: OpCtx; pos: int; forward: bool): int =
+    ## `boundaryAtOrBeforeIn` (or `nextBoundaryIn`) over the one line around
+    ## `pos`. Every line segments on its own (GB4), so the answer is the
+    ## whole document's.
+    let n = ctx.store.len
+    if forward:
+      if pos < 0: return 0
+      if pos >= n: return n
+    else:
+      if pos <= 0: return 0
+      if pos >= n: return n
+    let (a, bytes) = lineBytesAround(ctx, pos)
+    if forward: a + nextBoundaryIn(bytes, pos - a)
+    else: a + boundaryAtOrBeforeIn(bytes, pos - a)
+
+  template flatOrLocal(ctx: OpCtx; flatCall, localCall: untyped): untyped =
+    if ctx.text.hasFlatText: flatCall else: localCall
+
 proc boundaries*(ctx: OpCtx): seq[int] =
   ## Every cluster boundary of the document — the whole table, built on each
   ## call; for a law that quantifies over it, not for an operation.
@@ -215,15 +244,23 @@ proc boundaries*(ctx: OpCtx): seq[int] =
 
 proc prevBoundary*(ctx: OpCtx; pos: int): int =
   ## The largest cluster boundary strictly below `pos`, or 0.
-  prevBoundaryIn(ctx.doc, pos)
+  when defined(js): prevBoundaryIn(ctx.doc, pos)
+  else:
+    flatOrLocal(ctx, prevBoundaryIn(ctx.doc, pos),
+                (if pos <= 0: 0
+                 else: localBoundary(ctx, min(pos, ctx.store.len + 1) - 1, false)))
 
 proc nextBoundary*(ctx: OpCtx; pos: int): int =
   ## The smallest cluster boundary strictly above `pos`, or the document end.
-  nextBoundaryIn(ctx.doc, pos)
+  when defined(js): nextBoundaryIn(ctx.doc, pos)
+  else: flatOrLocal(ctx, nextBoundaryIn(ctx.doc, pos), localBoundary(ctx, pos, true))
 
 proc boundaryAtOrBefore*(ctx: OpCtx; pos: int): int =
   ## The largest cluster boundary not above `pos`. `pos` itself when it is one.
-  boundaryAtOrBeforeIn(ctx.doc, pos)
+  when defined(js): boundaryAtOrBeforeIn(ctx.doc, pos)
+  else:
+    flatOrLocal(ctx, boundaryAtOrBeforeIn(ctx.doc, pos),
+                localBoundary(ctx, pos, false))
 
 proc lineOf(ctx: OpCtx; offset: int): int =
   ctx.store.posOf(offset).line
@@ -343,7 +380,7 @@ proc applyRangeOp*(ctx: OpCtx; op: SelectionOp; r: SelectionRange): RangeOutcome
 # THE APPLY-ACROSS-RANGES HELPER — §7's fifth deliverable
 # ===========================================================================
 
-proc changeByRange*(doc: string; sel: EditorSelection;
+proc changeByRange*(docLen: int; sel: EditorSelection;
                     f: proc (r: SelectionRange): RangeOutcome): Transaction =
   ## Run `f` over every range of `sel` and reconcile the results into ONE
   ## transaction: one change set, one normalised selection, one effect list.
@@ -361,12 +398,12 @@ proc changeByRange*(doc: string; sel: EditorSelection;
   if sel.rangeCount == 0:
     raise newException(SelectionError, "changeByRange: an empty selection")
   let first = f(sel[0])
-  var changes = changeSet(doc.len, first.edits)
+  var changes = changeSet(docLen, first.edits)
   var ranges = @[first.range]
   var effects = first.effects
   for i in 1 ..< sel.rangeCount:
     let res = f(sel[i])
-    let newChanges = changeSet(doc.len, res.edits)
+    let newChanges = changeSet(docLen, res.edits)
     let rb = rebase(changes, newChanges)
     # `bOverA` is the new change re-expressed to apply after everything
     # accumulated so far; `aOverB` is everything accumulated re-expressed to
@@ -381,10 +418,16 @@ proc changeByRange*(doc: string; sel: EditorSelection;
     changes = compose(changes, newMapped)
   transaction(changes, some(editorSelection(ranges, sel.primaryIndex)), effects)
 
+proc changeByRange*(doc: string; sel: EditorSelection;
+                    f: proc (r: SelectionRange): RangeOutcome): Transaction =
+  ## `changeByRange` over a document of `doc.len` bytes; it reads nothing
+  ## else of the document.
+  changeByRange(doc.len, sel, f)
+
 proc runOp*(ctx: OpCtx; op: SelectionOp; sel: EditorSelection): Transaction =
   ## One named operation over a whole selection set. The closure is the only
   ## thing that knows which operation it is; `changeByRange` does not.
-  changeByRange(ctx.doc, sel, proc (r: SelectionRange): RangeOutcome =
+  changeByRange(ctx.text.textLen, sel, proc (r: SelectionRange): RangeOutcome =
     applyRangeOp(ctx, op, r))
 
 proc applyOp*(ctx: OpCtx; op: SelectionOp;

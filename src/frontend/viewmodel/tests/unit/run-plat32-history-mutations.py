@@ -337,14 +337,14 @@ ARMS = [
     ),
     Arm(
         "M10", HISTORY,
-        "  if ev.changes.length != doc.len:\n"
+        "  if ev.changes.length != docLen:\n"
         "    raise newException(HistoryError,\n"
         '      "pop: the top event inverts a document of " & $ev.changes.length &\n'
-        '      " bytes and the document is " & $doc.len &\n'
+        '      " bytes and the document is " & $docLen &\n'
         '      " — a remote change reached the document and not the history")\n'
         "\n"
         "  # ======================================================================\n",
-        "  if ev.changes.length != doc.len:\n"
+        "  if ev.changes.length != docLen:\n"
         "    return none(HistoryStep)\n"
         "\n"
         "  # ======================================================================\n",
@@ -399,8 +399,8 @@ ARMS = [
     ),
     Arm(
         "M14", OPS,
-        "  let step = popUndoSelection(st.history, st.doc, st.selection)\n",
-        "  let step = popUndo(st.history, st.doc, st.selection)\n",
+        "  let step = popUndoSelection(st.history, st.docText.textLen, st.selection)\n",
+        "  let step = popUndo(st.history, st.docText.textLen, st.selection)\n",
         VOCAB_SEL,
         "THE VOCABULARY'S `undo-selection` BECOMES `undo`. PLAT-30 kept "
         "`selUndo` as a SECOND STACK on the stated grounds that *'folding "
