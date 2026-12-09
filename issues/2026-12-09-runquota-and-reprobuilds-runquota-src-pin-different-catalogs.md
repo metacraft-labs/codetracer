@@ -2,10 +2,10 @@
 
 | field       | value |
 | ----------- | ----- |
-| Status      | open |
+| Status      | open. The pin move was reverted the same day (see "Reverted"); runquota stays at `db54aaff872118a0829fb140f23a76d23c950e05` until reprobuild's own `runquota-src` reaches `50fba2d9` or later |
 | Recorded    | 2026-12-09 |
-| Kind        | KNOWN MISMATCH, Low (tracked by an entry in `ci/runquota-catalog-known-mismatch.txt`; no build or test outcome depends on it) |
-| Observed in | codetracer `agents` @ `1cf74fb2d`, after the commit that moves its runquota pin to runquota `50fba2d915909966ae274adad7bdd5bb2318686c` |
+| Kind        | DEFECT, High while the move was in (every `repro exec` at codetracer's pins failed); after the revert, the catalog-agreement finding for runquota remains |
+| Observed in | codetracer `agents` @ `4a3961438d`, the commit that moved its runquota pin to runquota `50fba2d915909966ae274adad7bdd5bb2318686c` (base `1cf74fb2d`) |
 | Area        | `repro.lock`, `locks/arm64-macosx.lock` and `flake.lock` (the root `runquota` input); `ci/runquota-catalog-known-mismatch.txt`; `scripts/test-flake-pin-alignment.sh`; `ci/repro-lock-catalog-agreement.sh` |
 
 ## Why the pin moved
@@ -37,13 +37,31 @@ The two catalogs differ by four commits on reprobuild-packages `agents`
 reprobuild and codetracer catalog interfaces). None of them changes a package
 runquota builds.
 
+## Reverted
+
+The move broke codetracer's development environment, so it was reverted
+with a new commit. The `ci/runquota-catalog-known-mismatch.txt` entry went
+with it. The pinned reprobuild (`a642e06105…`) compiles
+`repro_runquota.nim` against codetracer's runquota sibling, not against its
+own `runquota-src`. At runquota `50fba2d9`, `declareExtension(…, migrations)`
+takes `steps: openArray[LadderStep]`, while the pinned reprobuild's
+`repro_runquota.nim` still calls the older form, so that compile fails. Every
+`repro exec` at codetracer's pins then failed: the TUI build, the renderer,
+the test lanes and the pre-push hook. The lock checks above all passed, and
+none of them compiles anything, so none of them caught it.
+
+The runquota move therefore belongs in the same change as a reprobuild relock
+whose `runquota-src` is `50fba2d9` or later (codetracer PR #932), never on its
+own. Before any pin move lands, run `repro exec` of one real build at the new
+pins.
+
 ## Exit condition
 
-Remove the known-mismatch entry, and close this issue, in the commit that
-relocks codetracer's reprobuild to a revision whose `runquota-src` is
+Close this issue in the commit that moves codetracer's runquota together
+with a reprobuild to a revision whose `runquota-src` is
 `50fba2d9` or later: the organisation-pin relock tracked as codetracer
-PR #932. `scripts/test-flake-pin-alignment.sh` then fails on the stale entry,
-so it cannot outlive its reason.
+PR #932. No known-mismatch entry is needed then, because both runquotas are on
+the same catalog.
 
 ## Follow-up: the catalog-agreement script and the root's own package
 
