@@ -1472,3 +1472,5 @@ src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/fronten
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/ct/plugins_cli_test.nim	1523d4e41dfee05b3a15d285164dc91b59b1928a1107be1fce4a41a6ab53cc97	7126c6d4764ba701fde3dbaeb432d0c593ccda780957c6fe3ce4160cb2aae0a2
 
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat47_editor_theme.nim	895c8cfa7a45a6ad45668b014a9e744af5ea1fb76cf442d364d265fae194b961	014852c47cea1e6a2cb01a7ad5f966c2108e4d029cd42db23efe458461ea5ed4
+
+src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/syntax/js_regex.nim	0f0f85bcd21e915d541a21727d53374d07964d4f47bbdc8ec578fba945179d83	e6a8f3b4107d8aa91754269b680da6189b2d0d1c955de46a40c01f16b114b308
