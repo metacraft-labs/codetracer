@@ -6768,11 +6768,11 @@
     "nim-results_5": {
       "flake": false,
       "locked": {
-        "lastModified": 1795643330,
-        "narHash": "sha256-e4YB9yp4Od4BX/yiHS7p0yELitgExVnZcBwjWw0EZSo=",
+        "lastModified": 1792307661,
+        "narHash": "sha256-gD+5DVe1C6L0gc1geVbXZKeI/Zo4HlwFO/l1DUY31OA=",
         "owner": "arnetheduck",
         "repo": "nim-results",
-        "rev": "84b23a838da9edb158c54e80590841f6b6fd3201",
+        "rev": "6f4e4b08901645f41eae7730b29b8c1137365eb0",
         "type": "github"
       },
       "original": {
