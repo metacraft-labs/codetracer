@@ -281,6 +281,18 @@ jobs:
         # dependencies as the step above: the dev shell's `stylus`.
         run: nix develop .#devShells.x86_64-linux.default --command just test-css-light-theme-grounds
 
+      - name: No stylesheet sizes anything in px
+        if: ${{ !cancelled() }}
+        # The units rule (rem or em, never px) is checked by
+        # ci/test/ui-design-decisions.py, which stops at its first failing
+        # check. While a recorded decision was missing, its px check never
+        # ran, and three px sizes reached `agents` unreported. This runs the
+        # same check on its own, with the guard's own predicate, so a missing
+        # decision cannot hide a px size. It reads the .styl source and needs
+        # no build; in the dev shell only for its python3, like the style
+        # guard's self-test above.
+        run: nix develop .#devShells.x86_64-linux.default --command python3 ci/test/stylesheet-units.py
+
       - name: Plugins' TLS connections against a real TLS server
         if: ${{ !cancelled() }}
         # PLAT-8's TLS row with evidence (`test_plugin_tls.nim`): a plugin's
