@@ -1,5 +1,6 @@
 import
   ui_imports, session_viewmodels, colors, typetraits, strutils, base64,
+  cell_history, shell,
   ../[ types, communication ],
   ../../common/ct_event
 
@@ -20,10 +21,10 @@ from ../viewmodel/store/types as vmtypes import
 from ../viewmodel/viewmodels/terminal_output_vm import
   TerminalOutputVM, createTerminalOutputVM, setEvents, clearLines,
   setCurrentRRTicks, setRecordingKey, recordingKeyOf, viewMemoryFromJson,
-  viewMemoryToJson, windowed, heldLine, jumpToEvent,
-  TerminalView
+  viewMemoryToJson, windowed, heldLine, jumpToEvent, feedLiveOutput,
+  newTerminalOutputModel, TerminalView, TerminalPaneMode
 import std/tables
-import isonim/core/signals
+import isonim/core/[signals, computation]
 from isonim/web/dom_api import nil
 
 # PLAT-52: no `ansi_up` here any more. A program's output reaches the DOM as
@@ -38,6 +39,76 @@ var terminalOutputVMInstance: TerminalOutputVM
   ## The SHOWN tab's TerminalOutputVM; a component's handlers act on their
   ## own tab's (`paneVM`).
 var terminalOutputVMStore: ReplayDataStore
+var livePtySessions: seq[(TerminalOutputVM, cstring)]
+var livePtyCounter = 0
+
+proc livePtyIdFor(vm: TerminalOutputVM): cstring =
+  for (v, id) in livePtySessions:
+    if v == vm:
+      return id
+  inc livePtyCounter
+  result = cstring("term-live-" & $livePtyCounter)
+  livePtySessions.add((vm, result))
+
+proc handleLivePtyMessage(id: cstring; msg: JsonNode): bool =
+  for (vm, vid) in livePtySessions:
+    if vid == id:
+      if not msg.isNil and msg.kind == JObject:
+        if msg.hasKey("output"):
+          vm.feedLiveOutput(decode(msg["output"].getStr("")))
+        elif msg.hasKey("exit"):
+          vm.hasLiveProcess.val = false
+          if not vm.liveModel.isNil:
+            vm.liveModel.hasLiveProcess = false
+          if vm.paneMode.val == tmdLive:
+            vm.paneMode.val = tmdRecorded
+      return true
+  false
+
+proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
+  if vm.isNil:
+    return
+  let capturedVm = vm
+  # Click-any-cell in Screen view -> populate CellHistoryVM & bring Cell History
+  # tab forward in GoldenLayout's state stack beside Variables / Watch.
+  if capturedVm.onCellClick.isNil:
+    capturedVm.onCellClick = proc(col, row: int) =
+      let w = capturedVm.shownWrite.val
+      let evs = capturedVm.events.val
+      let evIdx =
+        if w >= 0 and w < evs.len: evs[w].eventIndex
+        else: -1
+      cell_history.selectCellFromTerminalOutput(
+        col, row, capturedVm.screen,
+        atEventIndex = evIdx,
+        upToWrite = w)
+
+  # Live <-> Recorded toggle wired to real PTY session via Electron's
+  # `CODETRACER::shell-session-*` IPC (`ct shell-session`).
+  if capturedVm.onLiveStartRequest.isNil:
+    shell.externalShellSessionHandler = handleLivePtyMessage
+    capturedVm.onLiveStartRequest = proc(): bool =
+      when defined(ctRenderer):
+        if data.isNil or data.ipc.isNil:
+          return false
+        let id = livePtyIdFor(capturedVm)
+        if capturedVm.liveModel.isNil:
+          capturedVm.liveModel = newTerminalOutputModel(
+            capturedVm.events.val, hasLiveProcess = true)
+        capturedVm.liveModel.hasLiveProcess = true
+        capturedVm.liveModel.liveInputSink = proc(bytes: string) =
+          let text = cstring(bytes)
+          data.ipc.send "CODETRACER::shell-session-input",
+            js{id: id, data: text}
+        capturedVm.liveModel.liveResizeSink = proc(cols, rows: int) =
+          data.ipc.send "CODETRACER::shell-session-resize",
+            js{id: id, cols: cols, rows: rows}
+        data.ipc.send "CODETRACER::shell-session-start",
+          js{id: id, cols: capturedVm.liveModel.liveCols,
+             rows: capturedVm.liveModel.liveRows, cwd: cstring""}
+        return true
+      else:
+        return false
 
 proc paneVM(self: TerminalOutputComponent): TerminalOutputVM =
   ## The TerminalOutputVM of the tab that holds `self` (`ownPaneVM`).
@@ -58,6 +129,7 @@ proc initTerminalOutputVMFromSession*(vm: TerminalOutputVM) =
   ## was available), it is replaced so the panel uses the real backend.
   terminalOutputVMStore = vm.store
   terminalOutputVMInstance = vm
+  wireTerminalOutputScrubberHooks(vm)
   rememberTerminalViews(vm, data)
 
 

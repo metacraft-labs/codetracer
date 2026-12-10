@@ -147,7 +147,16 @@ type
     cellPickerActive*: Signal[bool]
     rawFilter*: Signal[RawStreamFilter]
     rawHexMode*: Signal[bool]
+    liveVersion*: Signal[int]
+    selectedCellCol*: Signal[int]
+    selectedCellRow*: Signal[int]
+    liveStatusMessage*: Signal[string]
     liveModel*: TerminalOutputModel
+    onCellClick*: proc(col, row: int) {.closure.}
+      ## Fired when a cell (or terminal graphic overlay) is clicked in Screen view.
+    onLiveStartRequest*: proc(): bool {.closure.}
+      ## Optional host callback invoked when the user switches to `Live` mode
+      ## and wants to attach/start the real PTY session (`CODETRACER::shell-session-*`).
 
 # ---------------------------------------------------------------------------
 # Actions
@@ -350,8 +359,12 @@ proc switchToRecorded*(vm: TerminalOutputVM; snapshotEventIndex = -1): bool =
     vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = vm.hasLiveProcess.val)
   result = vm.liveModel.switchToRecorded(snapshotEventIndex)
   vm.paneMode.val = vm.liveModel.mode
+  vm.liveStatusMessage.val = ""
 
 proc switchToLive*(vm: TerminalOutputVM): tuple[ok: bool; reason: string] =
+  if not vm.hasLiveProcess.val and not vm.onLiveStartRequest.isNil:
+    if vm.onLiveStartRequest():
+      vm.hasLiveProcess.val = true
   if vm.liveModel.isNil:
     vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = vm.hasLiveProcess.val)
   vm.liveModel.hasLiveProcess = vm.hasLiveProcess.val
@@ -359,6 +372,45 @@ proc switchToLive*(vm: TerminalOutputVM): tuple[ok: bool; reason: string] =
   vm.paneMode.val = vm.liveModel.mode
   if result.ok:
     vm.cellPickerActive.val = false
+    vm.liveStatusMessage.val = ""
+    vm.liveVersion.val = vm.liveVersion.val + 1
+  else:
+    vm.liveStatusMessage.val = result.reason
+
+proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
+  ## Feed bytes from a live PTY child into `liveModel` and refresh live screen.
+  if vm.isNil:
+    return
+  if vm.liveModel.isNil:
+    vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = true)
+  vm.liveModel.hasLiveProcess = true
+  vm.hasLiveProcess.val = true
+  vm.liveModel.feedLiveOutput(data)
+  vm.liveVersion.val = vm.liveVersion.val + 1
+
+proc sendLiveInput*(vm: TerminalOutputVM; data: string): bool =
+  if vm.isNil or vm.liveModel.isNil:
+    return false
+  vm.liveModel.sendLiveKey(data)
+
+proc sendLiveMouse*(vm: TerminalOutputVM; button, col, row: int;
+                    pressed: bool): bool =
+  if vm.isNil or vm.liveModel.isNil:
+    return false
+  vm.liveModel.sendLiveMouse(button, col, row, pressed)
+
+proc selectScreenCell*(vm: TerminalOutputVM; col, row: int) =
+  ## Pick cell `(col, row)` in Recorded Screen view: highlights the cell,
+  ## turns off picker mode if active, and invokes `onCellClick`.
+  if vm.isNil or vm.paneMode.val != tmdRecorded:
+    return
+  let c = max(0, col)
+  let r = max(0, row)
+  vm.selectedCellCol.val = c
+  vm.selectedCellRow.val = r
+  vm.cellPickerActive.val = false
+  if not vm.onCellClick.isNil:
+    vm.onCellClick(c, r)
 
 proc eventOf*(vm: TerminalOutputVM; eventIndex: int): TerminalOutputEvent =
   ## The write with this index (an empty one when there is none).
@@ -593,6 +645,10 @@ proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
       cellPickerActive: createSignal(false),
       rawFilter: createSignal(rsfAll),
       rawHexMode: createSignal(false),
+      liveVersion: createSignal(0),
+      selectedCellCol: createSignal(-1),
+      selectedCellRow: createSignal(-1),
+      liveStatusMessage: createSignal(""),
       disposeProc: dispose,
     )
 

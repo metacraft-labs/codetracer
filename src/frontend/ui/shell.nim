@@ -27,6 +27,9 @@ import ../viewmodel/views/isonim_shell_view
 
 var shellPaneIds: seq[(ShellVM, cstring)]
 var shellPaneCounter = 0
+var externalShellSessionHandler*: proc(id: cstring; msg: JsonNode): bool
+  ## Optional hook for `ui/terminal_output` live PTY sessions sharing the main
+  ## process's `CODETRACER::shell-session-*` IPC channel.
 
 proc shellPaneId(vm: ShellVM): cstring =
   for (v, id) in shellPaneIds:
@@ -71,6 +74,12 @@ proc onShellSessionMessage*(sender: js; response: JsObject) =
       except CatchableError:
         cwarn "shell: unreadable session message: " & getCurrentExceptionMsg()
       return
+  if not externalShellSessionHandler.isNil:
+    try:
+      discard externalShellSessionHandler(
+        id, parseJson($response["message"].to(cstring)))
+    except CatchableError:
+      cwarn "shell: external session message error: " & getCurrentExceptionMsg()
 
 proc cellMetrics(panel: dom_api.Element): JsObject {.importjs: """
   (function (panel) {

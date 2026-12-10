@@ -1129,6 +1129,11 @@ proc makePixelHistoryComponent*(data: Data, id: int): PixelHistoryComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.PixelHistory)
 
+proc makeCellHistoryComponent*(data: Data, id: int): CellHistoryComponent =
+  result = CellHistoryComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CellHistory)
+
 proc makeShaderDebugComponent*(data: Data, id: int): ShaderDebugComponent =
   result = ShaderDebugComponent(id: id)
   when defined(ctRenderer):
@@ -1208,6 +1213,7 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   # ``raise`` branch below; the additive walker ensures fresh sessions never
   # emit one.
   of Content.PixelHistory:    data.makePixelHistoryComponent(id)
+  of Content.CellHistory:     data.makeCellHistoryComponent(id)
   of Content.ShaderDebug:     data.makeShaderDebugComponent(id)
   of Content.VideoPlayer:     data.makeVideoPlayerComponent(id)
   of Content.AgentActivityDeepReview: data.makeAgentActivityDeepReviewComponent(id)
@@ -1633,6 +1639,20 @@ proc openLayoutTab*(
           parent = data.openNewLayoutContainer(cstring"stack", isEditor)
           if content == Content.EditorView:
             data.ui.editorPanels[EditorView.ViewSource] = parent
+      elif content == Content.CellHistory:
+        # Terminal-Output-Pane.md §5.1: additive Cell History tab opens in
+        # GoldenLayout's state stack beside Variables / Watch.
+        var stateParent: GoldenContentItem = nil
+        if data.ui.componentMapping[Content.State].len() > 0:
+          for _, stateComp in data.ui.componentMapping[Content.State]:
+            if not stateComp.isNil and not stateComp.layoutItem.isNil and
+               isAttachedToLayout(stateComp.layoutItem, data.ui.layout):
+              stateParent = cast[GoldenContentItem](stateComp.layoutItem.parent)
+              break
+        if not stateParent.isNil:
+          parent = stateParent
+        else:
+          parent = data.openNewLayoutContainer(cstring"stack", isEditor)
       else:
         parent = data.openNewLayoutContainer(cstring"stack", isEditor)
         if content == Content.EditorView:

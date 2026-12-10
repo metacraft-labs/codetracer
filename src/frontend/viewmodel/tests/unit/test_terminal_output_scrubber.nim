@@ -11,6 +11,7 @@ import std/[json, options, strutils, tables, unittest]
 import ../../../../common/assertion_tally
 
 import isonim/core/[async_compat, signals]
+import isonim/testing/mock_dom
 
 import ../../backend/[backend_service, mock_backend]
 import ../../store/[replay_data_store, types]
@@ -21,9 +22,10 @@ import ../../viewmodels/[
   origin_chain_types,
   origin_chain_vm,
 ]
+import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 180
+const ExpectedAssertions = 200
 
 var countedAssertions = 0
 
@@ -526,6 +528,102 @@ suite "Terminal Output Scrubber §5.4: Kitty APC & Sixel DCS graphics attributio
     ck "KITTY a=T,f=32" in cellVm.entries.val[0].graphicsLabel
     ck cellVm.entries.val[0].attribution.hasOrigin
     ck cellVm.entries.val[0].attribution.originLocation.procName == "ImageWidget.render"
+
+suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
+
+  proc findAllByAttr(n: MockNode; attr, val: string): seq[MockNode] =
+    if n.isNil: return
+    if n.attributes.getOrDefault(attr, "") == val:
+      result.add n
+    for ch in n.children:
+      result.add findAllByAttr(ch, attr, val)
+
+  proc findAllByClass(n: MockNode; cls: string): seq[MockNode] =
+    if n.isNil: return
+    if cls in n.attributes.getOrDefault("class", "").splitWhitespace():
+      result.add n
+    for ch in n.children:
+      result.add findAllByClass(ch, cls)
+
+  proc collectText(n: MockNode): string =
+    if n.isNil: return ""
+    if n.kind == mnkText: return n.text
+    for ch in n.children:
+      result.add collectText(ch)
+
+  test "renders 3-way Screen/Line/Raw switcher, Raw pills/Hex, Kitty overlay, and CellHistory panel":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    let cellVm = createCellHistoryVM(store)
+    let originVm = createOriginChainVM(store)
+
+    let kittyPlace = "\e[3;5H\e_Ga=T,f=32,i=4900,s=320,v=160,c=10,r=4;QUFBQQ==\e\\"
+    let oscOrigin = "\e]7770;ct-cell-origin;1;0;ct_drop_overlay_split_rect;src/frontend/tui/app/layout/drop_overlay_leaf.nim;46;0;100\e\\"
+    let events = @[
+      mkEv(oscOrigin & "\e[2;1H\e[38;2;255;120;64mX\e[0m", 100'u64, 0,
+           path = "src/frontend/tui/host/terminal_driver.nim", line = 88, stdout = true),
+      mkEv(kittyPlace, 200'u64, 1, path = "frame_image.nim", line = 119, stdout = true),
+      mkEv("err-line\n", 300'u64, 2, path = "err.nim", line = 12, stdout = false),
+    ]
+    termVm.setEvents(events, 40, 12)
+    termVm.onCellClick = proc(col, row: int) =
+      cellVm.selectCell(col, row, termVm.screen, upToWrite = termVm.shownWrite.val)
+
+    let r = MockRenderer()
+    let termPanel = renderTerminalOutputPanel[MockRenderer, MockNode](r, termVm)
+    var originClicks = 0
+    let cellPanel = renderCellHistoryPanel[MockRenderer, MockNode](
+      r, cellVm,
+      onShowValueOrigin = proc(idx: int) =
+        inc originClicks
+        discard cellVm.showValueOriginForEntry(idx, originVm))
+
+    # 3-way view buttons + Live/Recorded + Cell Picker present
+    ck findAllByAttr(termPanel, "data-view", "screen").len == 1
+    ck findAllByAttr(termPanel, "data-view", "lines").len == 1
+    ck findAllByAttr(termPanel, "data-view", "raw").len == 1
+    ck findAllByAttr(termPanel, "data-cell-picker", "toggle").len == 1
+    ck findAllByAttr(termPanel, "data-pane-mode", "live").len == 1
+    ck findAllByAttr(termPanel, "data-pane-mode", "recorded").len == 2
+
+    # Screen view renders Kitty graphics overlay at write 1
+    termVm.setCurrentRRTicks(200'u64)
+    let overlays = findAllByClass(termPanel, "terminal-graphics-overlay")
+    ck overlays.len == 1
+    ck overlays[0].attributes.getOrDefault("data-graphics-protocol", "") == "kitty"
+
+    # Clicking cell (0, 1) populates CellHistory panel with OSC 7770 drop_overlay_leaf.nim origin
+    termVm.selectScreenCell(0, 1)
+    ck "Event 0 · Cell (0, 1)" in collectText(cellPanel)
+    let histRows = findAllByClass(cellPanel, "cell-history-entry")
+    ck histRows.len >= 1
+    ck "ct_drop_overlay_split_rect:46" in collectText(cellPanel)
+    ck "drop_overlay_leaf.nim" in collectText(cellPanel)
+
+    # Clicking Show value origin button fires origin chain refusal cleanly
+    let originBtns = findAllByClass(cellPanel, "cell-history-origin-btn")
+    ck originBtns.len >= 1
+    originBtns[0].fireEvent("click")
+    ck originClicks == 1
+
+    # Switch to Raw mode: renders clickable CSI/SGR/OSC/KITTY pills & Hex/ASCII
+    termVm.setView(tvRaw)
+    let pills = findAllByClass(termPanel, "terminal-raw-pill")
+    ck pills.len >= 4
+    ck findAllByAttr(termPanel, "data-raw-kind", "kitty").len == 1
+    ck findAllByAttr(termPanel, "data-raw-kind", "sgr").len >= 1
+
+    # Filter stderr only + Hex/ASCII toggle
+    termVm.setRawFilter(rsfStderr)
+    termVm.setRawHexMode(true)
+    let hexRows = findAllByClass(termPanel, "terminal-raw-hex-row")
+    ck hexRows.len == 1
+    ck "err-line" in collectText(hexRows[0])
+
+    # Clicking Live with no live process attached shows honest status message
+    discard termVm.switchToLive()
+    ck NoLiveProcessMessage in collectText(termPanel)
 
   whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions

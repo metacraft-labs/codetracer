@@ -36,7 +36,7 @@ import
       trace_log, terminal_output, shell,
       no_source, ui_imports, shortcuts, chord_display, step_list,
       request_panel, session_switch, tab_answer_routing, session_tabs, command, frame_viewer,
-      pixel_history, shader_debug, video_player, agentic_session_launcher],
+      pixel_history, cell_history, shader_debug, video_player, agentic_session_launcher],
   # `layout_config_repair` is dependency-free by design (its own header says
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
@@ -2823,6 +2823,8 @@ proc bindWindowToSession(session: ReplaySession) =
     frame_viewer.initFrameViewerVMWithStore(vm.store)
   initPanelVM("initPixelHistoryVMWithStore"):
     pixel_history.initPixelHistoryVMWithStore(vm.store)
+  initPanelVM("initCellHistoryVMWithStore"):
+    cell_history.initCellHistoryVMWithStore(vm.store)
   initPanelVM("initShaderDebugVMWithStore"):
     shader_debug.initShaderDebugVMWithStore(vm.store)
   initPanelVM("initVideoPlayerVMWithStore"):

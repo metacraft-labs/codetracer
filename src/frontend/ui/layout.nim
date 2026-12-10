@@ -7,7 +7,7 @@ import
   trace, event_log, terminal_output,
   repl, request_panel, trace_log, scratchpad, filesystem,
   test_results, constraints,
-  frame_viewer, pixel_history, shader_debug, video_player,
+  frame_viewer, pixel_history, cell_history, shader_debug, video_player,
   vcs, unified_diff, verification,
   agent_activity, agent_workspace,
   session_switch, auto_hide, auto_hide_overlay,
@@ -1943,6 +1943,7 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       # supersedes it.  ``FrameViewerVM`` remains as the data source the
       # Video Player wraps; see ``viewmodel/viewmodels/frame_viewer_vm.nim``.
       Content.PixelHistory,
+      Content.CellHistory,
       Content.ShaderDebug,
       Content.VideoPlayer,
     }
@@ -3349,6 +3350,117 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
 
   if not layout.isNil:
     wireGoldenLayoutEvents(layout)
+
+# Layout-Gestures §5.5 (Hyprland / i3 nearest-quadrant pane resize):
+# Ctrl+Alt + right-drag inside any GoldenLayout pane grabs the nearest
+# vertical or horizontal `.lm_splitter` for the pointer's quadrant and drags
+# it smoothly until release, suppressing the context menu for that gesture.
+proc installModifierPaneResize() {.importjs: """
+(function() {
+  if (typeof document === 'undefined' || window.__ctModifierPaneResizeInstalled) return;
+  window.__ctModifierPaneResizeInstalled = true;
+  var activeDrag = null;
+  var suppressContextUntil = 0;
+  var dispatching = false;
+
+  function findNearestSplitter(paneRect, clientX, clientY) {
+    var splitters = document.querySelectorAll('.lm_splitter');
+    if (!splitters || splitters.length === 0) return null;
+    var rightHalf = clientX >= (paneRect.left + paneRect.width * 0.5);
+    var bottomHalf = clientY >= (paneRect.top + paneRect.height * 0.5);
+    var targetX = rightHalf ? paneRect.right : paneRect.left;
+    var targetY = bottomHalf ? paneRect.bottom : paneRect.top;
+    var bestV = null, bestVDist = 1e9;
+    var bestH = null, bestHDist = 1e9;
+    for (var i = 0; i < splitters.length; i++) {
+      var s = splitters[i];
+      var r = s.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      var isVert = r.height >= r.width;
+      if (isVert) {
+        if (clientY >= r.top - 24 && clientY <= r.bottom + 24) {
+          var d = Math.abs((r.left + r.right) * 0.5 - targetX);
+          if (d < bestVDist) { bestVDist = d; bestV = {el: s, rect: r}; }
+        }
+      } else {
+        if (clientX >= r.left - 24 && clientX <= r.right + 24) {
+          var dh = Math.abs((r.top + r.bottom) * 0.5 - targetY);
+          if (dh < bestHDist) { bestHDist = dh; bestH = {el: s, rect: r}; }
+        }
+      }
+    }
+    if (bestV && bestVDist <= 64) return bestV;
+    if (bestH && bestHDist <= 64) return bestH;
+    return bestV || bestH;
+  }
+
+  function firePointerAndMouse(target, pType, mType, clientX, clientY, buttons) {
+    dispatching = true;
+    try {
+      if (typeof PointerEvent === 'function') {
+        target.dispatchEvent(new PointerEvent(pType, {
+          bubbles: true, cancelable: true, isPrimary: true, pointerId: 1,
+          pointerType: 'mouse', button: 0, buttons: buttons,
+          clientX: clientX, clientY: clientY
+        }));
+      }
+      target.dispatchEvent(new MouseEvent(mType, {
+        bubbles: true, cancelable: true, button: 0, buttons: buttons,
+        clientX: clientX, clientY: clientY
+      }));
+    } finally {
+      dispatching = false;
+    }
+  }
+
+  document.addEventListener('mousedown', function(ev) {
+    if (dispatching) return;
+    if (ev.button !== 2 || !ev.ctrlKey || !ev.altKey || ev.shiftKey) return;
+    var target = ev.target;
+    var stack = target && target.closest ? target.closest('.lm_stack') : null;
+    if (!stack) return;
+    var hit = findNearestSplitter(stack.getBoundingClientRect(), ev.clientX, ev.clientY);
+    if (!hit) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    suppressContextUntil = Date.now() + 800;
+    var sx = (hit.rect.left + hit.rect.right) * 0.5;
+    var sy = (hit.rect.top + hit.rect.bottom) * 0.5;
+    activeDrag = {
+      splitter: hit.el,
+      offsetX: sx - ev.clientX,
+      offsetY: sy - ev.clientY
+    };
+    firePointerAndMouse(hit.el, 'pointerdown', 'mousedown', sx, sy, 1);
+  }, true);
+
+  document.addEventListener('mousemove', function(ev) {
+    if (dispatching || !activeDrag) return;
+    ev.preventDefault();
+    var nx = ev.clientX + activeDrag.offsetX;
+    var ny = ev.clientY + activeDrag.offsetY;
+    firePointerAndMouse(document, 'pointermove', 'mousemove', nx, ny, 1);
+  }, true);
+
+  document.addEventListener('mouseup', function(ev) {
+    if (dispatching || !activeDrag) return;
+    var d = activeDrag;
+    activeDrag = null;
+    suppressContextUntil = Date.now() + 300;
+    var nx = ev.clientX + d.offsetX;
+    var ny = ev.clientY + d.offsetY;
+    firePointerAndMouse(document, 'pointerup', 'mouseup', nx, ny, 0);
+  }, true);
+
+  document.addEventListener('contextmenu', function(ev) {
+    if (activeDrag || Date.now() < suppressContextUntil) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+})()""".}
+
+installModifierPaneResize()
 
 # Wire the initLayout proc into session_switch to break the circular
 # import dependency (layout -> session_tabs -> session_switch -> layout).

@@ -1183,6 +1183,8 @@ type
 
   PixelHistoryComponent* = ref object of Component
 
+  CellHistoryComponent* = ref object of Component
+
   ShaderDebugComponent* = ref object of Component
 
   VideoPlayerComponent* = ref object of Component

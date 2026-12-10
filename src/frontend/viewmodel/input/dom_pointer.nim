@@ -133,6 +133,7 @@ const
     # History entry.
     ("videoPlayer", ".video-player-stage", "value"),
     ("pixelHistory", "[data-pixel-history-index]", "row"),
+    ("cellHistory", "[data-cell-history-index]", "row"),
     # An inline value a view marks as one (`data-ct-element-kind`).
     ("*", "[data-ct-element-kind=\"value\"]", "value"),
     # An element that carries its own menu (`setPressMenu`): an inline value

@@ -10,47 +10,17 @@
 ## Web for the product), so the tree a suite asserts is the tree the desktop
 ## mounts.
 ##
-## ## No markup from the program reaches the DOM
-##
-## PLAT-52: a fragment carries its TEXT and its decoded SGR ATTRIBUTES
-## (`types.TermAttrs`), not `ansi_up`'s HTML. Each fragment is a `<span>`
-## whose `style` is built from the attributes (`terminal_output_model.cssOf`,
-## the declarations `ansi_up` wrote) and whose text is a TEXT NODE — so a
-## recorded program's `<img onerror=...>` is text, by construction, and this
-## view has no `innerHTML` write left (`src/frontend/tests/htmlSinks.test.mjs`
-## counts them).
-##
-## Structure (the Playwright contract in
-## ``src/tests/gui/page-objects/panes/terminal/terminal-output-pane.ts``)::
-##
-##   div#terminalComponent-0.component-container.terminal[.isonim-terminal-output]
-##     div.terminal-view-toggle               ← shown when the screen is offered
-##       button.terminal-view-button[data-view=lines|screen][.active]
-##     pre                                    ← the LINE view: the held
-##                                               window, padded to every line
-##       div.terminal-line#terminal-line-{lineIndex}
-##         div.{past|active|future}[data-event-index]  ← click → jumpToEvent
-##           div
-##             span[style=<sgr css>] text
-##     div.terminal-screen                    ← the SCREEN view (§3)
-##       div.terminal-screen-viewport
-##         div.terminal-screen-grid[data-cols][data-rows]
-##           div.terminal-screen-row → span[style] text
-##       div.terminal-scrubber
-##         input.terminal-scrubber-range[type=range][min=0][max=n-1]
-##         div.terminal-scrubber-marks → span.terminal-scrubber-mark[data-kind]
-##         span.terminal-scrubber-label   "write i / n · tick t"
-##     div.empty-overlay
-##
-## The scrubber is REAL-TIME: dragging it (`input` → `scrubTo`) moves the
-## recording position to each write it crosses (`ct/event-jump`), the release
-## (`change` → `releaseScrub`) ends the drag; ArrowLeft / ArrowRight on the
-## screen step a write back / forward.
+## Supports:
+##   * 3-way header switcher: Screen | Line | Raw
+##   * Live <-> Recorded mode toggle wired to TerminalOutputModel / live PTY
+##   * Cell Picker (`🎯`) & click-any-cell in Screen view -> CellHistoryVM
+##   * Kitty APC / Sixel DCS image placement overlays in Screen view
+##   * Raw stream tokenized clickable CSI/SGR/OSC/KITTY/SIXEL pills +
+##     stdout/stderr filter + synchronized Hex/ASCII view
+##   * Zero `innerHTML` sinks (PLAT-52).
 
-import std/[math, strutils, tables]
+import std/[math, strutils, tables, unicode]
 when defined(ctWasmCore):
-  # The command-frame renderer the WebAssembly core draws through
-  # (`src/frontend/web_core`), imported before the generic procs below.
   import isonim/web/frame_renderer
   import ./frame_mock_events
 import ./field_keys
@@ -67,7 +37,6 @@ when defined(js):
 import ../store/types
 import ../viewmodels/terminal_output_vm
 
-# The generic procs expand reactive effects at their instantiation site.
 export signals, computation
 
 # ---------------------------------------------------------------------------
@@ -78,19 +47,15 @@ proc displayIf(cond: bool): string =
   if cond: "block" else: "none"
 
 proc emptyOverlayText(vm: TerminalOutputVM): string =
-  ## "Loading record output..." while ``initialLoad`` is true; the
-  ## post-load fallback otherwise (the legacy view's strings).
   if vm.initialLoad.val:
     "Loading record output..."
   else:
     "The current record does not print anything to the terminal."
 
 proc fragmentClass*(focusRRTicks, fragRRTicks: uint64): string =
-  ## past / active / future, the class every desktop style keys on.
   $fragmentTense(focusRRTicks, fragRRTicks)
 
 proc scrubberLabel*(vm: TerminalOutputVM): string =
-  ## "write i / n · tick t" under the screen's scrubber.
   let n = vm.events.val.len
   let w = vm.shownWrite.val
   if n == 0:
@@ -101,11 +66,57 @@ proc scrubberLabel*(vm: TerminalOutputVM): string =
     $vm.events.val[w].rrTicks &
     (if vm.scrubPreview.val >= 0: " · scrubbing" else: "")
 
+proc rawKindSlug(k: RawTokenKind): string =
+  case k
+  of rtText: "text"
+  of rtCsi: "csi"
+  of rtSgr: "sgr"
+  of rtOsc: "osc"
+  of rtControl: "control"
+  of rtKittyGraphics: "kitty"
+  of rtSixelGraphics: "sixel"
+  of rtEsc: "esc"
+  of rtInvalidUtf8: "invalid"
+
+proc rawPillColors(k: RawTokenKind): tuple[bg, fg, border: string] =
+  case k
+  of rtCsi: ("rgba(88,166,255,0.16)", "#79c0ff", "rgba(88,166,255,0.45)")
+  of rtSgr: ("rgba(210,168,255,0.16)", "#d2a8ff", "rgba(210,168,255,0.45)")
+  of rtOsc: ("rgba(63,185,80,0.16)", "#7ee787", "rgba(63,185,80,0.45)")
+  of rtControl: ("rgba(210,153,34,0.16)", "#e3b341", "rgba(210,153,34,0.45)")
+  of rtKittyGraphics: ("rgba(56,189,248,0.22)", "#38bdf8", "rgba(56,189,248,0.55)")
+  of rtSixelGraphics: ("rgba(244,114,182,0.20)", "#f472b6", "rgba(244,114,182,0.55)")
+  of rtEsc: ("rgba(139,148,158,0.18)", "#c9d1d9", "rgba(139,148,158,0.45)")
+  of rtInvalidUtf8: ("rgba(248,81,73,0.22)", "#ff7b72", "rgba(248,81,73,0.6)")
+  of rtText: ("transparent", "inherit", "transparent")
+
 when defined(js):
   proc evKey(ev: isonim_dom.Event): cstring {.importjs: "(#.key || '')".}
+  proc evCtrl(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.ctrlKey)".}
+  proc evAlt(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.altKey)".}
+  proc evMeta(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.metaKey)".}
   proc inputValue(n: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
   proc setInputValue(n: isonim_dom.Node; v: cstring) {.importjs: "#.value = #".}
   proc stopEvent(ev: isonim_dom.Event) {.importjs: "#.preventDefault()".}
+  proc stopEventProp(ev: isonim_dom.Event) {.importjs: "#.stopPropagation()".}
+  proc clickColInRow(ev: isonim_dom.Event; rowEl: isonim_dom.Node;
+                     totalCols: int): int {.importjs: """
+    (function(ev, rowEl, totalCols) {
+      if (!rowEl || totalCols <= 0) return 0;
+      var target = ev.target;
+      if (target && target.getAttribute) {
+        var exact = target.getAttribute('data-col');
+        if (exact !== null && exact !== '') {
+          var parsed = parseInt(exact, 10);
+          if (!isNaN(parsed)) return Math.max(0, Math.min(totalCols - 1, parsed));
+        }
+      }
+      var rect = rowEl.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return 0;
+      var rel = (ev.clientX - rect.left) / rect.width;
+      var col = Math.floor(rel * totalCols);
+      return Math.max(0, Math.min(totalCols - 1, col));
+    })(#, #, #)""".}
   proc fitScreenGrid(box, grid: isonim_dom.Node) {.importjs: """
     (function(box, grid) {
       var fit = function() {
@@ -113,7 +124,7 @@ when defined(js):
         var gw = grid.scrollWidth, gh = grid.scrollHeight;
         var bw = box.clientWidth, bh = box.clientHeight;
         if (!gw || !gh || !bw || !bh) return;
-        var s = Math.min(bw / gw, bh / gh);
+        var s = Math.min(1.0, Math.min(bw / gw, bh / gh));
         grid.style.transformOrigin = 'top left';
         grid.style.transform = 'scale(' + s + ')';
         grid.setAttribute('data-scale', String(Math.round(s * 1000) / 1000));
@@ -122,8 +133,34 @@ when defined(js):
       else fit();
     })(#, #)""".}
 
+proc keyToLiveBytes(key: string; ctrl, alt: bool): string =
+  if ctrl and key.len == 1:
+    let ch = key[0].toLowerAscii
+    if ch >= 'a' and ch <= 'z':
+      return $chr(ord(ch) - ord('a') + 1)
+  case key
+  of "Enter": "\r"
+  of "Backspace": "\x7f"
+  of "Tab": "\t"
+  of "Escape": "\x1b"
+  of "ArrowUp": "\x1b[A"
+  of "ArrowDown": "\x1b[B"
+  of "ArrowRight": "\x1b[C"
+  of "ArrowLeft": "\x1b[D"
+  of "Home": "\x1b[H"
+  of "End": "\x1b[F"
+  else:
+    if key.len == 1 and not ctrl:
+      (if alt: "\x1b" & key else: key)
+    else:
+      ""
+
 proc stepKey*(vm: TerminalOutputVM; key: string): bool =
-  ## ArrowLeft / ArrowRight on the screen: the previous / next write.
+  if key == "Escape":
+    if vm.cellPickerActive.val:
+      vm.cancelCellPicker()
+      return true
+    return false
   case fieldKeyOf(key)
   of fkLeft:
     discard vm.stepWrite(-1)
@@ -133,16 +170,9 @@ proc stepKey*(vm: TerminalOutputVM; key: string): bool =
     true
   else: false
 
-# The renderer-specific parts of the builder, one generic proc each: the
-# event's key, a range input's value, the screen grid's fit. `N` names the
-# renderer's node type; the browser's DOM element is the only one with a
-# layout to fit and an `Event` to read.
-
 proc valueOf[R, N](r: R; n: N): string =
   mixin fieldValueOf
   template headless(): string =
-    # `MockRenderer` keeps the value as an attribute; another native renderer
-    # answers it through its host (`fieldValueOf`, e.g. `zgui_view_support`).
     when compiles(n.attributes): n.attributes.getOrDefault("value", "")
     else: fieldValueOf(r, n)
   template domOrHeadless(): string =
@@ -153,7 +183,6 @@ proc valueOf[R, N](r: R; n: N): string =
       headless()
   when defined(ctWasmCore):
     when N is FrameNode:
-      # The value the host sent with the control's last input or change.
       r.inputValue(n)
     else:
       domOrHeadless()
@@ -171,37 +200,70 @@ proc setValue[R, N](r: R; n: N; v: string) =
     r.setAttribute(n, "value", v)
 
 proc fitGrid[R, N](r: R; box, grid: N) =
-  ## Scale the screen's grid into its box — a layout only the browser has.
   when defined(js):
     when N is isonim_dom.Element:
       fitScreenGrid(isonim_dom.Node(box), isonim_dom.Node(grid))
 
-proc wireStepKeys[R, N](r: R; node: N; vm: TerminalOutputVM) =
-  ## ArrowLeft / ArrowRight on the screen step by write (`stepKey`).
+proc wireScreenKeys[R, N](r: R; node: N; vm: TerminalOutputVM) =
   mixin addEventListener
   when defined(js):
     when N is isonim_dom.Element:
       r.addEventListener(node, KeyDownEvent, proc(ev: isonim_dom.Event) =
-        if stepKey(vm, $evKey(ev)): stopEvent(ev))
+        let k = $evKey(ev)
+        if vm.paneMode.val == tmdLive:
+          if not evMeta(ev):
+            let bytes = keyToLiveBytes(k, evCtrl(ev), evAlt(ev))
+            if bytes.len > 0 and vm.sendLiveInput(bytes):
+              stopEvent(ev)
+              stopEventProp(ev)
+          return
+        if stepKey(vm, k): stopEvent(ev))
     else:
       r.addEventListener(node, KeyDownEvent, proc(ev: MockEvent) =
         if stepKey(vm, ev.key): ev.preventDefault())
   elif N is MockNode or defined(ctWasmCore):
-    # MockRenderer, and the WebAssembly core's frame renderer, whose host
-    # event reaches a `MockEvent` handler through `frame_mock_events`.
     r.addEventListener(node, KeyDownEvent, proc(ev: MockEvent) =
       if stepKey(vm, ev.key): ev.preventDefault())
   else:
-    # Another native renderer: its host names the event type its listeners
-    # take (`KeyEvent`) and how to read a key off one (`eventKey`).
     mixin KeyEvent, eventKey, preventDefault
     r.addEventListener(node, KeyDownEvent, proc(ev: KeyEvent(r)) =
       if stepKey(vm, eventKey(ev)): ev.preventDefault())
 
-# A fragment's press, and a press on a line past its text, are the pointer
-# row `terminal-output.jump-to-write`, performed by the front-end on the
-# fragment's `data-event-index` (a line's is its last fragment's) — on the
-# desktop `input/pane_presses`'s procedure.
+proc wireRowCellClick[R, N](r: R; rowNode: N; vm: TerminalOutputVM;
+                            rowIdx, totalCols: int) =
+  mixin addEventListener
+  when defined(js):
+    when N is isonim_dom.Element:
+      r.addEventListener(rowNode, "click", proc(ev: isonim_dom.Event) =
+        let col = clickColInRow(ev, isonim_dom.Node(rowNode), totalCols)
+        if vm.paneMode.val == tmdLive:
+          discard vm.sendLiveMouse(0, col, rowIdx, true)
+          discard vm.sendLiveMouse(0, col, rowIdx, false)
+        else:
+          vm.selectScreenCell(col, rowIdx))
+    else:
+      r.addEventListener(rowNode, "click", proc() =
+        if vm.paneMode.val == tmdRecorded:
+          vm.selectScreenCell(0, rowIdx))
+  else:
+    r.addEventListener(rowNode, "click", proc() =
+      if vm.paneMode.val == tmdRecorded:
+        vm.selectScreenCell(0, rowIdx))
+
+proc wireOverlayClick[R, N](r: R; overlayNode: N; vm: TerminalOutputVM;
+                            col, row: int) =
+  mixin addEventListener
+  when defined(js):
+    when N is isonim_dom.Element:
+      r.addEventListener(overlayNode, "click", proc(ev: isonim_dom.Event) =
+        stopEventProp(ev)
+        vm.selectScreenCell(col, row))
+    else:
+      r.addEventListener(overlayNode, "click", proc() =
+        vm.selectScreenCell(col, row))
+  else:
+    r.addEventListener(overlayNode, "click", proc() =
+      vm.selectScreenCell(col, row))
 
 # ---------------------------------------------------------------------------
 # The builder, generic over the renderer
@@ -221,51 +283,187 @@ proc styledSpan[R](r: R; text: string; style: TermAttrs): auto =
     r.setAttribute(result, "style", css)
   r.appendChild(result, r.createTextNode(text))
 
+proc styleToolbarBtn[R, N](r: R; btn: N; active: bool) =
+  mixin setStyle
+  r.setStyle(btn, "font-size", "11px")
+  r.setStyle(btn, "padding", "2px 8px")
+  r.setStyle(btn, "border-radius", "4px")
+  r.setStyle(btn, "cursor", "pointer")
+  r.setStyle(btn, "border",
+    if active: "1px solid rgba(88,166,255,0.85)"
+    else: "1px solid rgba(255,255,255,0.16)")
+  r.setStyle(btn, "background",
+    if active: "rgba(88,166,255,0.22)"
+    else: "rgba(255,255,255,0.04)")
+  r.setStyle(btn, "color", if active: "#ffffff" else: "inherit")
+
+proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
+                            vm: TerminalOutputVM;
+                            selectedCol, selectedRow: int) =
+  mixin setAttribute, setStyle, appendChild, createTextNode, addEventListener
+  r.setAttribute(grid, "data-cols", $screen.cols)
+  r.setAttribute(grid, "data-rows", $screen.rows)
+  for row in 0 ..< screen.rows:
+    let rowNode = el(r, "div", "terminal-screen-row")
+    r.setAttribute(rowNode, "data-row", $row)
+    r.setStyle(rowNode, "white-space", "pre")
+    r.setStyle(rowNode, "height", "1.25em")
+    r.setStyle(rowNode, "position", "relative")
+    var colCursor = 0
+    for run in screen.screenRowRuns(row):
+      let runes = toRunes(run.text)
+      let runStart = colCursor
+      let runEnd = colCursor + runes.len
+      if row == selectedRow and selectedCol >= runStart and selectedCol < runEnd:
+        let offset = selectedCol - runStart
+        if offset > 0:
+          let beforeSpan = styledSpan(r, $runes[0 ..< offset], run.attrs)
+          r.setAttribute(beforeSpan, "data-col-start", $runStart)
+          r.appendChild(rowNode, beforeSpan)
+        let selSpan = styledSpan(r, $runes[offset .. offset], run.attrs)
+        r.setAttribute(selSpan, "class", "terminal-cell-selected")
+        r.setAttribute(selSpan, "data-col", $selectedCol)
+        r.setStyle(selSpan, "outline", "1.5px solid #58a6ff")
+        r.setStyle(selSpan, "background-color", "rgba(88,166,255,0.28)")
+        r.setStyle(selSpan, "border-radius", "2px")
+        r.appendChild(rowNode, selSpan)
+        if offset + 1 < runes.len:
+          let afterSpan = styledSpan(r, $runes[offset + 1 .. ^1], run.attrs)
+          r.setAttribute(afterSpan, "data-col-start", $(selectedCol + 1))
+          r.appendChild(rowNode, afterSpan)
+      else:
+        let span = styledSpan(r, run.text, run.attrs)
+        r.setAttribute(span, "data-col-start", $runStart)
+        r.setAttribute(span, "data-col-end", $runEnd)
+        r.appendChild(rowNode, span)
+      colCursor = runEnd
+    wireRowCellClick[R, N](r, rowNode, vm, row, screen.cols)
+    r.appendChild(grid, rowNode)
+
 proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
-  ## The Terminal Output panel. It takes no id: the host it is mounted into
-  ## carries the pane's (`terminalComponent-<n>`), and an id names one
-  ## element.
   mixin createElement, setAttribute, clearChildren, appendChild, createTextNode, setStyle, addEventListener
   let panel = r.createElement("div")
   r.setAttribute(panel, "class",
                  "component-container terminal isonim-terminal-output")
 
-  let toggle = el(r, "div", "terminal-view-toggle")
-  let linesButton = el(r, "button", "terminal-view-button")
-  r.setAttribute(linesButton, "data-view", $tvLines)
-  r.appendChild(linesButton, r.createTextNode("Lines"))
+  # -- Header toolbar: Screen | Line | Raw + Cell Picker + Live <-> Recorded --
+  let toggle = el(r, "div", "terminal-view-toggle terminal-output-toolbar")
+  r.setStyle(toggle, "display", "flex")
+  r.setStyle(toggle, "align-items", "center")
+  r.setStyle(toggle, "gap", "6px")
+  r.setStyle(toggle, "padding", "4px 8px")
+  r.setStyle(toggle, "border-bottom", "1px solid rgba(255,255,255,0.12)")
+  r.setStyle(toggle, "flex", "0 0 auto")
+  r.setStyle(toggle, "flex-wrap", "wrap")
+
   let screenButton = el(r, "button", "terminal-view-button")
+  r.setAttribute(screenButton, "type", "button")
   r.setAttribute(screenButton, "data-view", $tvScreen)
   r.appendChild(screenButton, r.createTextNode("Screen"))
-  r.addEventListener(linesButton, "click", proc() = vm.setView(tvLines))
+
+  let linesButton = el(r, "button", "terminal-view-button")
+  r.setAttribute(linesButton, "type", "button")
+  r.setAttribute(linesButton, "data-view", $tvLines)
+  r.appendChild(linesButton, r.createTextNode("Line"))
+
+  let rawButton = el(r, "button", "terminal-view-button")
+  r.setAttribute(rawButton, "type", "button")
+  r.setAttribute(rawButton, "data-view", $tvRaw)
+  r.appendChild(rawButton, r.createTextNode("Raw"))
+
   r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
-  r.appendChild(toggle, linesButton)
+  r.addEventListener(linesButton, "click", proc() = vm.setView(tvLines))
+  r.addEventListener(rawButton, "click", proc() = vm.setView(tvRaw))
+
+  let pickerButton = el(r, "button", "terminal-cell-picker-button")
+  r.setAttribute(pickerButton, "type", "button")
+  r.setAttribute(pickerButton, "data-cell-picker", "toggle")
+  r.setAttribute(pickerButton, "title", "Cell Picker: click any terminal cell to inspect Cell History")
+  r.appendChild(pickerButton, r.createTextNode("🎯 Cell Picker"))
+  r.addEventListener(pickerButton, "click", proc() = vm.toggleCellPicker())
+
+  let modeSpacer = el(r, "span", "terminal-toolbar-spacer")
+  r.setStyle(modeSpacer, "flex", "1 1 auto")
+
+  let liveStatus = el(r, "span", "terminal-live-status")
+  r.setStyle(liveStatus, "font-size", "11px")
+  r.setStyle(liveStatus, "opacity", "0.8")
+  r.setStyle(liveStatus, "color", "#e3b341")
+
+  let modeGroup = el(r, "div", "terminal-mode-toggle")
+  r.setStyle(modeGroup, "display", "inline-flex")
+  r.setStyle(modeGroup, "gap", "4px")
+
+  let liveButton = el(r, "button", "terminal-mode-button")
+  r.setAttribute(liveButton, "type", "button")
+  r.setAttribute(liveButton, "data-pane-mode", $tmdLive)
+  r.appendChild(liveButton, r.createTextNode("Live"))
+  r.addEventListener(liveButton, "click", proc() =
+    discard vm.switchToLive())
+
+  let recordedButton = el(r, "button", "terminal-mode-button")
+  r.setAttribute(recordedButton, "type", "button")
+  r.setAttribute(recordedButton, "data-pane-mode", $tmdRecorded)
+  r.appendChild(recordedButton, r.createTextNode("Recorded"))
+  r.addEventListener(recordedButton, "click", proc() =
+    discard vm.switchToRecorded())
+
+  r.appendChild(modeGroup, liveButton)
+  r.appendChild(modeGroup, recordedButton)
+
   r.appendChild(toggle, screenButton)
+  r.appendChild(toggle, linesButton)
+  r.appendChild(toggle, rawButton)
+  r.appendChild(toggle, pickerButton)
+  r.appendChild(toggle, modeSpacer)
+  r.appendChild(toggle, liveStatus)
+  r.appendChild(toggle, modeGroup)
   r.appendChild(panel, toggle)
 
+  # -- Line view --
   let pre = r.createElement("pre")
   r.appendChild(panel, pre)
 
-  # The screen's layout is inline (no stylesheet rule has to be built for
-  # it): a column — the viewport the grid is scaled into, then the scrubber —
-  # and a grid of monospaced rows that keep every space (`pre`), so a row of
-  # blanks is a row and a column is a column.
+  # -- Screen view (Recorded & Live) --
   let screenNode = el(r, "div", "terminal-screen")
   r.setAttribute(screenNode, "tabindex", "0")
   r.setStyle(screenNode, "flex-direction", "column")
+  r.setStyle(screenNode, "flex", "1 1 auto")
+  r.setStyle(screenNode, "min-height", "0")
   r.setStyle(screenNode, "height", "100%")
   r.setStyle(screenNode, "outline", "none")
+
   let viewport = el(r, "div", "terminal-screen-viewport")
   r.setStyle(viewport, "flex", "1 1 auto")
-  r.setStyle(viewport, "overflow", "hidden")
+  r.setStyle(viewport, "overflow", "auto")
   r.setStyle(viewport, "min-height", "0")
+  r.setStyle(viewport, "position", "relative")
+  r.setStyle(viewport, "padding", "4px 6px")
+
+  let gridWrap = el(r, "div", "terminal-screen-grid-wrap")
+  r.setStyle(gridWrap, "position", "relative")
+  r.setStyle(gridWrap, "display", "inline-block")
+
   let grid = el(r, "div", "terminal-screen-grid")
   r.setStyle(grid, "display", "inline-block")
   r.setStyle(grid, "white-space", "pre")
   r.setStyle(grid, "font-family", "\"SpaceMono\", monospace")
   r.setStyle(grid, "line-height", "1.25")
-  r.appendChild(viewport, grid)
+  r.setStyle(grid, "cursor", "pointer")
+
+  let graphicsLayer = el(r, "div", "terminal-graphics-layer")
+  r.setStyle(graphicsLayer, "position", "absolute")
+  r.setStyle(graphicsLayer, "top", "0")
+  r.setStyle(graphicsLayer, "left", "0")
+  r.setStyle(graphicsLayer, "right", "0")
+  r.setStyle(graphicsLayer, "bottom", "0")
+  r.setStyle(graphicsLayer, "pointer-events", "none")
+
+  r.appendChild(gridWrap, grid)
+  r.appendChild(gridWrap, graphicsLayer)
+  r.appendChild(viewport, gridWrap)
   r.appendChild(screenNode, viewport)
+
   let scrubber = el(r, "div", "terminal-scrubber")
   r.setStyle(scrubber, "flex", "0 0 auto")
   r.setStyle(scrubber, "padding", "4px 8px")
@@ -278,14 +476,14 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setStyle(marks, "position", "relative")
   r.setStyle(marks, "height", "8px")
   let label = el(r, "span", "terminal-scrubber-label")
-  r.setStyle(label, "opacity", "0.7")
+  r.setStyle(label, "opacity", "0.75")
+  r.setStyle(label, "font-size", "11px")
   r.appendChild(scrubber, range)
   r.appendChild(scrubber, marks)
   r.appendChild(scrubber, label)
   r.appendChild(screenNode, scrubber)
   r.appendChild(panel, screenNode)
 
-  # The scrubber: `input` while dragged previews, `change` on release jumps.
   r.addEventListener(range, "input", proc() =
     let v = valueOf[R, N](r, range)
     if v.len > 0:
@@ -295,36 +493,131 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     if v.len > 0:
       try: vm.scrubTo(parseInt(v)) except ValueError: discard
     discard vm.releaseScrub())
-  # The step-by-write keys, scoped to the screen.
-  wireStepKeys[R, N](r, screenNode, vm)
+  wireScreenKeys[R, N](r, screenNode, vm)
+
+  # -- Raw view (§7): filter + Hex/ASCII toggle + tokenized pills / hex rows --
+  let rawNode = el(r, "div", "terminal-raw")
+  r.setStyle(rawNode, "flex-direction", "column")
+  r.setStyle(rawNode, "flex", "1 1 auto")
+  r.setStyle(rawNode, "min-height", "0")
+  r.setStyle(rawNode, "overflow", "hidden")
+
+  let rawToolbar = el(r, "div", "terminal-raw-toolbar")
+  r.setStyle(rawToolbar, "display", "flex")
+  r.setStyle(rawToolbar, "align-items", "center")
+  r.setStyle(rawToolbar, "gap", "6px")
+  r.setStyle(rawToolbar, "padding", "4px 8px")
+  r.setStyle(rawToolbar, "border-bottom", "1px solid rgba(255,255,255,0.08)")
+  r.setStyle(rawToolbar, "flex", "0 0 auto")
+
+  let filterAllBtn = el(r, "button", "terminal-raw-filter-btn")
+  r.setAttribute(filterAllBtn, "type", "button")
+  r.setAttribute(filterAllBtn, "data-raw-filter", $rsfAll)
+  r.appendChild(filterAllBtn, r.createTextNode("All"))
+  r.addEventListener(filterAllBtn, "click", proc() = vm.setRawFilter(rsfAll))
+
+  let filterOutBtn = el(r, "button", "terminal-raw-filter-btn")
+  r.setAttribute(filterOutBtn, "type", "button")
+  r.setAttribute(filterOutBtn, "data-raw-filter", $rsfStdout)
+  r.appendChild(filterOutBtn, r.createTextNode("stdout"))
+  r.addEventListener(filterOutBtn, "click", proc() = vm.setRawFilter(rsfStdout))
+
+  let filterErrBtn = el(r, "button", "terminal-raw-filter-btn")
+  r.setAttribute(filterErrBtn, "type", "button")
+  r.setAttribute(filterErrBtn, "data-raw-filter", $rsfStderr)
+  r.appendChild(filterErrBtn, r.createTextNode("stderr"))
+  r.addEventListener(filterErrBtn, "click", proc() = vm.setRawFilter(rsfStderr))
+
+  let hexToggleBtn = el(r, "button", "terminal-raw-hex-btn")
+  r.setAttribute(hexToggleBtn, "type", "button")
+  r.setAttribute(hexToggleBtn, "data-raw-hex", "toggle")
+  r.appendChild(hexToggleBtn, r.createTextNode("Hex / ASCII"))
+  r.addEventListener(hexToggleBtn, "click", proc() =
+    vm.setRawHexMode(not vm.rawHexMode.val))
+
+  r.appendChild(rawToolbar, filterAllBtn)
+  r.appendChild(rawToolbar, filterOutBtn)
+  r.appendChild(rawToolbar, filterErrBtn)
+  r.appendChild(rawToolbar, hexToggleBtn)
+  r.appendChild(rawNode, rawToolbar)
+
+  let rawBody = el(r, "div", "terminal-raw-body")
+  r.setStyle(rawBody, "flex", "1 1 auto")
+  r.setStyle(rawBody, "min-height", "0")
+  r.setStyle(rawBody, "overflow", "auto")
+  r.setStyle(rawBody, "padding", "8px")
+  r.setStyle(rawBody, "font-family", "\"SpaceMono\", monospace")
+  r.setStyle(rawBody, "font-size", "12px")
+  r.setStyle(rawBody, "line-height", "1.6")
+  r.appendChild(rawNode, rawBody)
+  r.appendChild(panel, rawNode)
 
   let overlay = el(r, "div", "empty-overlay")
   let overlayText = r.createTextNode("")
   r.appendChild(overlay, overlayText)
   r.appendChild(panel, overlay)
 
-  # Toggle and visibility.
+  # -- Toolbar & view visibility effect --
   createRenderEffect proc() =
     let offered = vm.screenOffered.val
     let view = vm.view.val
-    let screenShown = offered and view == tvScreen
-    r.setStyle(toggle, "display", displayIf(offered))
-    r.setAttribute(linesButton, "class", "terminal-view-button" &
-                   (if not screenShown: " active" else: ""))
+    let paneMode = vm.paneMode.val
+    let pickerOn = vm.cellPickerActive.val
+    let isLive = paneMode == tmdLive
+    let screenShown = isLive or (offered and view == tvScreen)
+    let rawShown = (not isLive) and view == tvRaw
+    let lineShown = (not isLive) and (not screenShown) and (not rawShown)
+
+    r.setStyle(toggle, "display", "flex")
+    r.setStyle(screenButton, "display", displayIf(offered or isLive))
     r.setAttribute(screenButton, "class", "terminal-view-button" &
-                   (if screenShown: " active" else: ""))
-    r.setStyle(pre, "display", displayIf(not screenShown))
+                   (if screenShown and not isLive: " active" else: ""))
+    r.setAttribute(linesButton, "class", "terminal-view-button" &
+                   (if lineShown: " active" else: ""))
+    r.setAttribute(rawButton, "class", "terminal-view-button" &
+                   (if rawShown: " active" else: ""))
+    styleToolbarBtn[R, N](r, screenButton, screenShown and not isLive)
+    styleToolbarBtn[R, N](r, linesButton, lineShown)
+    styleToolbarBtn[R, N](r, rawButton, rawShown)
+
+    r.setStyle(pickerButton, "display", displayIf(screenShown and not isLive))
+    r.setAttribute(pickerButton, "class", "terminal-cell-picker-button" &
+                   (if pickerOn: " active" else: ""))
+    styleToolbarBtn[R, N](r, pickerButton, pickerOn)
+    r.setAttribute(grid, "data-cell-picker", if pickerOn: "on" else: "off")
+    r.setStyle(grid, "cursor", if pickerOn: "crosshair" else: "pointer")
+
+    r.setAttribute(liveButton, "class", "terminal-mode-button" &
+                   (if isLive: " active" else: ""))
+    r.setAttribute(recordedButton, "class", "terminal-mode-button" &
+                   (if not isLive: " active" else: ""))
+    styleToolbarBtn[R, N](r, liveButton, isLive)
+    styleToolbarBtn[R, N](r, recordedButton, not isLive)
+
+    r.clearChildren(liveStatus)
+    let msg = vm.liveStatusMessage.val
+    if msg.len > 0:
+      r.appendChild(liveStatus, r.createTextNode(msg))
+
+    r.setStyle(pre, "display", displayIf(lineShown))
     r.setStyle(screenNode, "display", if screenShown: "flex" else: "none")
+    r.setStyle(rawNode, "display", if rawShown: "flex" else: "none")
+    r.setStyle(scrubber, "display", displayIf(not isLive))
     r.setAttribute(panel, "data-terminal-view",
-                   (if screenShown: $tvScreen else: $tvLines))
+                   (if isLive: "live"
+                    elif screenShown: $tvScreen
+                    elif rawShown: $tvRaw
+                    else: $tvLines))
+    r.setAttribute(panel, "data-pane-mode", $paneMode)
 
   createRenderEffect proc() =
-    let empty = vm.lineCount() == 0
+    let isLive = vm.paneMode.val == tmdLive
+    let empty = (not isLive) and vm.lineCount() == 0 and vm.events.val.len == 0
     r.setStyle(overlay, "display", displayIf(empty))
     r.clearChildren(overlay)
     r.appendChild(overlay, r.createTextNode(emptyOverlayText(vm)))
 
-  # The line view.
+  # -- Line view render effect --
   createRenderEffect proc() =
     let lines = vm.lines.val
     let focus = vm.currentRRTicks.val
@@ -344,29 +637,74 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.appendChild(lineNode, fragNode)
       r.appendChild(pre, lineNode)
 
-  # The screen view and its scrubber.
+  # -- Screen view & scrubber & graphics overlays render effect --
   createRenderEffect proc() =
     let offered = vm.screenOffered.val
-    let shown = vm.view.val == tvScreen
+    let paneMode = vm.paneMode.val
+    let isLive = paneMode == tmdLive
+    let shown = isLive or (offered and vm.view.val == tvScreen)
     let n = vm.events.val.len
     let write = vm.shownWrite.val
+    let selCol = vm.selectedCellCol.val
+    let selRow = vm.selectedCellRow.val
     discard vm.scrubPreview.val
+    discard vm.liveVersion.val
     r.clearChildren(grid)
+    r.clearChildren(graphicsLayer)
     r.clearChildren(marks)
     r.clearChildren(label)
-    if not offered or not shown or vm.screen.isNil:
+    if not shown:
+      return
+    if isLive:
+      let liveScr =
+        if not vm.liveModel.isNil: vm.liveModel.liveScreen
+        else: newTermScreen()
+      r.setAttribute(grid, "data-write", "live")
+      renderScreenRows[R, N](r, grid, liveScr, vm, -1, -1)
+      fitGrid[R, N](r, viewport, gridWrap)
+      return
+    if vm.screen.isNil:
       return
     let screen = vm.shownScreen()
-    r.setAttribute(grid, "data-cols", $screen.cols)
-    r.setAttribute(grid, "data-rows", $screen.rows)
     r.setAttribute(grid, "data-write", $write)
-    for row in 0 ..< screen.rows:
-      let rowNode = el(r, "div", "terminal-screen-row")
-      r.setStyle(rowNode, "white-space", "pre")
-      r.setStyle(rowNode, "height", "1.25em")
-      for run in screen.screenRowRuns(row):
-        r.appendChild(rowNode, styledSpan(r, run.text, run.attrs))
-      r.appendChild(grid, rowNode)
+    renderScreenRows[R, N](r, grid, screen, vm, selCol, selRow)
+
+    # Kitty APC / Sixel DCS graphics overlays (§5.4)
+    if screen.graphics.len > 0:
+      for g in screen.graphics:
+        let gx = g.col
+        let gy = g.row
+        let card = el(r, "div", "terminal-graphics-overlay")
+        r.setAttribute(card, "data-graphics-protocol", $g.protocol)
+        r.setAttribute(card, "data-col", $gx)
+        r.setAttribute(card, "data-row", $gy)
+        r.setAttribute(card, "data-cols", $g.cols)
+        r.setAttribute(card, "data-rows", $g.rows)
+        r.setAttribute(card, "title", g.summary & " — click to inspect Cell History")
+        let leftPct = 100.0 * float(gx) / float(max(1, screen.cols))
+        let topPct = 100.0 * float(gy) / float(max(1, screen.rows))
+        let widthPct = 100.0 * float(max(1, g.cols)) / float(max(1, screen.cols))
+        let heightPct = 100.0 * float(max(1, g.rows)) / float(max(1, screen.rows))
+        r.setStyle(card, "position", "absolute")
+        r.setStyle(card, "pointer-events", "auto")
+        r.setStyle(card, "cursor", "pointer")
+        r.setStyle(card, "left", formatFloat(leftPct, ffDecimal, 2) & "%")
+        r.setStyle(card, "top", formatFloat(topPct, ffDecimal, 2) & "%")
+        r.setStyle(card, "width", formatFloat(widthPct, ffDecimal, 2) & "%")
+        r.setStyle(card, "height", formatFloat(heightPct, ffDecimal, 2) & "%")
+        r.setStyle(card, "border", "1.5px solid rgba(56,189,248,0.85)")
+        r.setStyle(card, "background", "rgba(14,165,233,0.18)")
+        r.setStyle(card, "border-radius", "4px")
+        r.setStyle(card, "display", "flex")
+        r.setStyle(card, "align-items", "center")
+        r.setStyle(card, "justify-content", "center")
+        r.setStyle(card, "font-size", "11px")
+        r.setStyle(card, "color", "#e0f2fe")
+        r.setStyle(card, "box-sizing", "border-box")
+        r.appendChild(card, r.createTextNode(g.summary))
+        wireOverlayClick[R, N](r, card, vm, gx, gy)
+        r.appendChild(graphicsLayer, card)
+
     r.setAttribute(range, "max", $max(0, n - 1))
     setValue[R, N](r, range, $max(0, write))
     r.setAttribute(range, "value", $max(0, write))
@@ -386,10 +724,107 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
                  case m.kind
                  of smClear: "rgb(187,187,0)"
                  of smAltEnter: "rgb(0,187,187)"
-                 of smAltLeave: "rgb(0,187,0)")
+                 of smAltLeave: "rgb(0,187,0)"
+                 of smResize: "rgb(187,120,255)")
       r.appendChild(marks, mark)
     r.appendChild(label, r.createTextNode(scrubberLabel(vm)))
-    fitGrid[R, N](r, viewport, grid)
+    fitGrid[R, N](r, viewport, gridWrap)
+
+  # -- Raw view render effect (§7) --
+  createRenderEffect proc() =
+    let rawShown = vm.paneMode.val == tmdRecorded and vm.view.val == tvRaw
+    let filt = vm.rawFilter.val
+    let hexMode = vm.rawHexMode.val
+    let focus = vm.currentRRTicks.val
+    discard vm.events.val
+    styleToolbarBtn[R, N](r, filterAllBtn, filt == rsfAll)
+    styleToolbarBtn[R, N](r, filterOutBtn, filt == rsfStdout)
+    styleToolbarBtn[R, N](r, filterErrBtn, filt == rsfStderr)
+    styleToolbarBtn[R, N](r, hexToggleBtn, hexMode)
+    r.clearChildren(rawBody)
+    if not rawShown:
+      return
+    if hexMode:
+      let rows = vm.rawHexRows()
+      for hrow in rows:
+        let evIdx = hrow.eventIndex
+        let rowEl = el(r, "div", "terminal-raw-hex-row " &
+                       fragmentClass(focus, hrow.rrTicks))
+        r.setAttribute(rowEl, "data-event-index", $evIdx)
+        r.setAttribute(rowEl, "data-stream", if hrow.stdout: "stdout" else: "stderr")
+        r.setStyle(rowEl, "display", "flex")
+        r.setStyle(rowEl, "gap", "10px")
+        r.setStyle(rowEl, "cursor", "pointer")
+        r.setStyle(rowEl, "white-space", "pre")
+        r.addEventListener(rowEl, "click", proc() = vm.jumpToEvent(evIdx))
+        let offEl = el(r, "span", "terminal-raw-hex-offset")
+        r.setStyle(offEl, "opacity", "0.6")
+        r.appendChild(offEl, r.createTextNode(
+          (if hrow.stdout: "out " else: "err ") &
+          "0x" & toHex(hrow.byteOffset, 4).toLowerAscii))
+        let hexEl = el(r, "span", "terminal-raw-hex-bytes")
+        r.setStyle(hexEl, "color", if hrow.hasEscape: "#79c0ff" else: "inherit")
+        r.appendChild(hexEl, r.createTextNode(hrow.hexText))
+        let ascEl = el(r, "span", "terminal-raw-hex-ascii")
+        r.setStyle(ascEl, "opacity", "0.85")
+        r.appendChild(ascEl, r.createTextNode("|" & hrow.asciiText & "|"))
+        r.appendChild(rowEl, offEl)
+        r.appendChild(rowEl, hexEl)
+        r.appendChild(rowEl, ascEl)
+        r.appendChild(rawBody, rowEl)
+    else:
+      let tokens = vm.rawTokens()
+      let streamWrap = el(r, "div", "terminal-raw-stream")
+      r.setStyle(streamWrap, "display", "flex")
+      r.setStyle(streamWrap, "flex-wrap", "wrap")
+      r.setStyle(streamWrap, "align-items", "center")
+      r.setStyle(streamWrap, "gap", "3px")
+      for i, tok in tokens:
+        let tokIdx = i
+        let tense = $rawTokenTense(focus, tok)
+        if tok.kind == rtText:
+          let sp = el(r, "span", "terminal-raw-text " & tense)
+          r.setAttribute(sp, "data-raw-token-index", $tokIdx)
+          r.setAttribute(sp, "data-event-index", $tok.eventIndex)
+          r.setStyle(sp, "white-space", "pre-wrap")
+          r.setStyle(sp, "cursor", "pointer")
+          r.addEventListener(sp, "click", proc() = discard vm.clickRawToken(tokIdx))
+          r.appendChild(sp, r.createTextNode(tok.pill))
+          r.appendChild(streamWrap, sp)
+        else:
+          let colors = rawPillColors(tok.kind)
+          let pill = el(r, "button", "terminal-raw-pill " & tense)
+          r.setAttribute(pill, "type", "button")
+          r.setAttribute(pill, "data-raw-kind", rawKindSlug(tok.kind))
+          r.setAttribute(pill, "data-raw-token-index", $tokIdx)
+          r.setAttribute(pill, "data-event-index", $tok.eventIndex)
+          r.setAttribute(pill, "title",
+            "Event " & $tok.eventIndex & " · offset " & $tok.byteOffset &
+            " (" & $tok.byteLen & "B) — click to jump")
+          r.setStyle(pill, "display", "inline-flex")
+          r.setStyle(pill, "align-items", "center")
+          r.setStyle(pill, "gap", "4px")
+          r.setStyle(pill, "padding", "1px 5px")
+          r.setStyle(pill, "border-radius", "3px")
+          r.setStyle(pill, "font-family", "\"SpaceMono\", monospace")
+          r.setStyle(pill, "font-size", "11px")
+          r.setStyle(pill, "cursor", "pointer")
+          r.setStyle(pill, "background", colors.bg)
+          r.setStyle(pill, "color", colors.fg)
+          r.setStyle(pill, "border", "1px solid " & colors.border)
+          if tok.sgrSwatchHex.len > 0:
+            let dot = el(r, "span", "terminal-raw-sgr-swatch")
+            r.setStyle(dot, "display", "inline-block")
+            r.setStyle(dot, "width", "8px")
+            r.setStyle(dot, "height", "8px")
+            r.setStyle(dot, "border-radius", "50%")
+            r.setStyle(dot, "background", tok.sgrSwatchHex)
+            r.setStyle(dot, "border", "1px solid rgba(255,255,255,0.4)")
+            r.appendChild(pill, dot)
+          r.appendChild(pill, r.createTextNode(tok.pill))
+          r.addEventListener(pill, "click", proc() = discard vm.clickRawToken(tokIdx))
+          r.appendChild(streamWrap, pill)
+      r.appendChild(rawBody, streamWrap)
 
   panel
 
@@ -414,22 +849,12 @@ when defined(js):
     })(#, #)""".}
 
   const FallbackLineHeightPx = 18.0
-    ## A line's height before one is drawn to measure.
   const
     LinesAboveProperty = cstring"--ct-terminal-lines-above"
-      ## The height of the lines above the held window (`terminal.styl`
-      ## draws it as the line view's `::before`).
     LinesBelowProperty = cstring"--ct-terminal-lines-below"
-      ## The height of the lines below it (the `::after`).
 
   proc decorateTerminalOutput*(panel: isonim_dom.Element;
                                vm: TerminalOutputVM) =
-    ## The line view's layout and its scrubbers. PLAT-51 (left by PLAT-52 to
-    ## here): THE LINE VIEW'S SCROLLBAR IS A SCRUBBER over every line of the
-    ## output (Scrollbar-Scrubbers.md §2), as it is on the terminal and GPUI.
-    ## The lines' `pre` is the scroll container; the panel is a column so it
-    ## fills what the toggle leaves. The lines it shows are reported by its
-    ## host (`ui/panel_host`), or by `mountIsoNimTerminalOutput`.
     let p = cast[JsObject](panel)
     let pre = terminalPreOf(p)
     if pre.isNil:
@@ -447,16 +872,6 @@ when defined(js):
       current = proc(): int = vm.currentLine(),
       rowHeight = lineHeight,
       paneId = "terminalOutput")
-    # The held window sits at its own place in the output: the `pre` holds
-    # SPACERS as tall as the lines above and below it, so its scroll range
-    # is every line's. They are its `::before` / `::after` (`terminal.styl`),
-    # sized by two custom properties — not padding: a box is never shorter
-    # than its padding, so a padded `pre` grew past the panel whenever the
-    # lines it did not hold were taller than the pane, the panel's flex
-    # could not shrink it, and the press at the scrubber's end landed below
-    # the window (measured: the `pre` alternating between 613 and 1992 px in
-    # a 629 px panel as the window refilled). Content is what a scroll range
-    # is made of; a spacer is content, and the flex shrinks the box around it.
     createEffect proc() =
       let held = vm.lines.val.len
       let start = vm.linesStart.val
@@ -469,17 +884,11 @@ when defined(js):
       else:
         setStyles(pre, LinesAboveProperty, "0px")
         setStyles(pre, LinesBelowProperty, "0px")
-    # PLAT-70 (Horizontal-Overflow.md §4): the line view's overflow-only
-    # horizontal bar, under the lines, the corner left to neither track.
     discard attachHorizontalScrubber(pre, p, paneId = "terminalOutput",
                                      verticalTrack = true)
 
   proc mountIsoNimTerminalOutput*(container: isonim_dom.Element;
                                   vm: TerminalOutputVM) =
-    ## Mount the panel as a child of ``container`` — for the VS Code
-    ## extension's webview, which is not the panel host, so this also
-    ## reports the lines it shows (Viewport-Driven-Loading Q3): the visible
-    ## lines and the first of them, from the `pre`'s size and scroll.
     let r = WebRenderer()
     let panel = renderTerminalOutputPanel[WebRenderer, isonim_dom.Element](r, vm)
     isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(panel))
