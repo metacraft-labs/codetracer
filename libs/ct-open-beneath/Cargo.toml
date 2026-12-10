@@ -2,14 +2,15 @@
 name = "ct-open-beneath"
 version = "0.1.0"
 edition = "2021"
-description = "Open a file beneath a directory without following a symlink in any component below it."
+description = "Open a file beneath a directory without following a symlink in any component below it, and map a recorded source path to its copy beneath a trace's files/."
 license = "MIT OR Apache-2.0"
 
 # A LEAF crate, deliberately.  Both `src/backend-manager` (the MCP server's
 # `read_source_file`) and `src/db-backend` (the replay server's reads of a
 # recording's own source copies) open files a recording carries through it,
-# so the two read sides apply one rule and cannot drift.  It must therefore
-# never depend on either of them.
+# and look up where beneath `files/` a recorded path's copy sits with its
+# `files_relative_path`, so the two read sides apply one rule and cannot
+# drift.  It must therefore never depend on either of them.
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

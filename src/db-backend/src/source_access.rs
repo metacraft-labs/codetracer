@@ -40,7 +40,9 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use crate::expr_loader::{bundle_path_components, resolve_dot_segments, strip_godot_scheme, vfs_source_text};
+use crate::expr_loader::{
+    bundle_path_components, bundled_source_path, resolve_dot_segments, strip_godot_scheme, vfs_source_text,
+};
 
 /// Whether a recorded source path may be read at its location on this host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,13 +164,22 @@ impl SourceAccessHandle {
 /// The paths, relative to a copy root, under which a recording may hold its
 /// copy of `recorded`, most specific first.
 ///
-/// The writer's exact mapping comes first: the path with its root (and a
-/// Godot `res://` / `user://` scheme) stripped, as `ct` writes `files/` and
-/// the bundle extraction writes the bundle
-/// ([`crate::expr_loader::bundled_source_path`], generation 0). Then every
-/// suffix of the path, longest first, because some recorders write
-/// project-relative copies (`files/src/main.nr`) for paths they report as
-/// absolute; [`crate::expr_loader::resolve_bundled_source`] walks the same
+/// The writers' exact places come first. The first is where the recorders
+/// and `ct` write the copy in `files/`: the path (its Godot `res://` /
+/// `user://` scheme stripped) with its root and drive dropped and a UNC
+/// path's server and share kept, the same place on every host
+/// ([`ct_open_beneath::files_relative_path`]). Not `std::path` components:
+/// on Windows the prefix of a UNC path is the whole `\\server\share`, so the
+/// UNC copy would be looked up at the place of `C:\x\a.sh`'s, and on Unix a
+/// backslash does not separate components. The second is where this
+/// process's bundle extraction wrote it
+/// ([`crate::expr_loader::bundled_source_path`], generation 0), when that
+/// differs: for a backslash Windows path on Unix, where `std::path` keeps the
+/// whole path as one name.
+///
+/// Then every suffix of the path, longest first, because some recorders
+/// write project-relative copies (`files/src/main.nr`) for paths they report
+/// as absolute; [`crate::expr_loader::resolve_bundled_source`] walks the same
 /// suffixes. `.` and `..` are resolved first ([`resolve_dot_segments`]), and
 /// a candidate that still holds `..` (a path climbing out of its root) is
 /// skipped.
@@ -177,12 +188,23 @@ pub fn copy_candidates(recorded: &Path) -> Vec<PathBuf> {
     let relative: &str = strip_godot_scheme(&resolved).unwrap_or(&resolved);
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    let exact: PathBuf = Path::new(relative)
-        .components()
-        .filter(|c| !matches!(c, Component::Prefix(_) | Component::RootDir | Component::CurDir))
-        .collect();
-    if !exact.as_os_str().is_empty() && exact.components().all(|c| matches!(c, Component::Normal(_))) {
+    if let Some(exact) = ct_open_beneath::files_relative_path(relative) {
         candidates.push(exact);
+    }
+
+    // `bundled_source_path` is the raw mapping and does not keep the answer
+    // beneath its root, so the place is rebuilt one component at a time and
+    // kept only when every component is a plain name: on Windows a drive or
+    // UNC path stays absolute, and a name that is a drive designator
+    // re-anchors the rebuilt path, so neither is opened beneath the root.
+    let bundled: PathBuf = bundled_source_path(Path::new(""), Path::new(&resolved), 0)
+        .components()
+        .collect();
+    if !bundled.as_os_str().is_empty()
+        && bundled.components().all(|c| matches!(c, Component::Normal(_)))
+        && !candidates.contains(&bundled)
+    {
+        candidates.push(bundled);
     }
 
     let components = bundle_path_components(relative);
@@ -228,6 +250,51 @@ fn read_relative_beneath(root: &Path, relative: &Path) -> Option<String> {
         // pushed in at the same place. The VFS is this process's memory, so
         // there is nothing to follow.
         Err(_) => vfs_source_text(&root.join(relative)),
+    }
+}
+
+/// The place of a recording's copy follows from the recorded path alone, so
+/// these hold on every host.
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    /// A recording made on Windows keeps its copies in `files/` with the
+    /// drive and the root dropped and a UNC path's server and share kept
+    /// (`C:\x\a.sh` at `files/x/a.sh`, `\\server\share\x\a.sh` at
+    /// `files/server/share/x/a.sh`). That place is the first candidate on
+    /// every host, so a UNC path's copy is not looked up at `x/a.sh`, the
+    /// place of `C:\x\a.sh`'s copy, before its own.
+    #[test]
+    fn a_windows_path_is_looked_up_first_where_its_copy_is_written() {
+        let first: Vec<(&str, Option<PathBuf>)> = [
+            r"\\server\share\x\a.sh",
+            "//server/share/x/a.sh",
+            r"C:\x\a.sh",
+            "C:/x/a.sh",
+        ]
+        .into_iter()
+        .map(|recorded| (recorded, copy_candidates(Path::new(recorded)).into_iter().next()))
+        .collect();
+        assert_eq!(
+            first,
+            vec![
+                (r"\\server\share\x\a.sh", Some(PathBuf::from("server/share/x/a.sh"))),
+                ("//server/share/x/a.sh", Some(PathBuf::from("server/share/x/a.sh"))),
+                (r"C:\x\a.sh", Some(PathBuf::from("x/a.sh"))),
+                ("C:/x/a.sh", Some(PathBuf::from("x/a.sh"))),
+            ]
+        );
+        // The suffix walk follows the writer's place, longest first.
+        assert_eq!(
+            copy_candidates(Path::new("//server/share/x/a.sh")),
+            vec![
+                PathBuf::from("server/share/x/a.sh"),
+                PathBuf::from("share/x/a.sh"),
+                PathBuf::from("x/a.sh"),
+                PathBuf::from("a.sh"),
+            ]
+        );
     }
 }
 
@@ -303,6 +370,31 @@ mod tests {
         symlink(&host, &planted).unwrap();
         assert_eq!(fs::read_to_string(&planted).unwrap(), "host only\n");
         assert_eq!(access.read_recording_copy(&host), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// On Unix the bundle extraction keeps a backslash Windows path as one
+    /// name (`bundled_source_path`); the copy it wrote there is still read,
+    /// although the `files/` place comes first.
+    #[test]
+    fn a_bundled_backslash_windows_path_is_read_where_the_extraction_wrote_it() {
+        let dir = scratch("bundled-windows");
+        let recorded = Path::new(r"C:\x\a.sh");
+        let bundle = dir.join("bundle");
+        fs::create_dir_all(&bundle).unwrap();
+        let written = crate::expr_loader::contained_bundled_source_path(&bundle, recorded, 0).unwrap();
+        assert_eq!(written, bundle.join(r"C:\x\a.sh"));
+        fs::write(&written, "bundled\n").unwrap();
+        let access = SourceAccess {
+            host_reads: HostSourceReads::Refused,
+            files_root: None,
+            bundled_root: Some(bundle),
+        };
+        assert_eq!(access.read_recording_copy(recorded).as_deref(), Some("bundled\n"));
+        assert_eq!(
+            copy_candidates(recorded)[..2],
+            [PathBuf::from("x/a.sh"), PathBuf::from(r"C:\x\a.sh")]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

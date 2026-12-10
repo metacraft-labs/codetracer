@@ -3540,31 +3540,6 @@ fn variable_step_from_chain(chain: &Value, variable: &str) -> Option<Value> {
 // Filesystem fallback for source file reading
 // ---------------------------------------------------------------------------
 
-/// Strip the root of an absolute path so it can be re-rooted under another
-/// directory (e.g. a trace's `files/` embed dir).
-///
-/// A bare `.strip_prefix('/')` only handles Unix absolute paths; a Windows
-/// absolute path (`C:\dir\file`) has no leading `/`, and joining it onto
-/// another directory would discard that directory entirely. Walk the
-/// `Path` components instead and drop the leading `Prefix`/`RootDir`
-/// components (`C:` and `\` on Windows, `/` on Unix), keeping the rest as
-/// a relative path. The result is always a relative path.
-fn strip_path_root(file_path: &str) -> std::path::PathBuf {
-    use std::path::Component;
-    let mut relative = std::path::PathBuf::new();
-    for component in std::path::Path::new(file_path).components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => {}
-            other => relative.push(other.as_os_str()),
-        }
-    }
-    if relative.as_os_str().is_empty() {
-        std::path::PathBuf::from(file_path)
-    } else {
-        relative
-    }
-}
-
 /// The error prefix every refusal of [`resolve_recorded_source`] carries, so
 /// a client (and a test) can tell "not part of this recording" from an I/O
 /// failure on a file that is.
@@ -3583,10 +3558,13 @@ const NOT_EMBEDDED: &str = "source file not embedded in the recording";
 /// reach files the recording does not carry. Only two kinds of file qualify:
 ///
 /// 1. **An embedded copy** under `<trace_dir>/files/<path>`, the layout in
-///    which a recording stores copies of its sources. It must be a regular
-///    file reached beneath `files/` without following a symlink anywhere
-///    below `files/` ([`ct_open_beneath::open_beneath`]); a symlink there is refused, wherever
-///    it points.
+///    which a recording stores copies of its sources: the path with its
+///    root and drive dropped and a UNC path's server and share kept
+///    ([`ct_open_beneath::files_relative_path`], the same place on every
+///    host). It must be a regular file reached beneath `files/` without
+///    following a symlink anywhere below `files/`
+///    ([`ct_open_beneath::open_beneath`]); a symlink there is refused,
+///    wherever it points.
 /// 2. **A path in the recording's source list** (`paths.dat`, the list
 ///    `list_source_files` returns), read at its recorded location on this
 ///    host, and only when `host_reads` is [`HostSourceReads::Allowed`]. A
@@ -3635,20 +3613,20 @@ fn resolve_recorded_source(
 
     let trace_dir = Path::new(trace_path);
 
-    // 1. An embedded copy under `files/`, opened beneath it without
+    // 1. An embedded copy under `files/`, at the place its writer put it
+    //    (`files_relative_path`, not `std::path`: on Windows the prefix of a
+    //    UNC path is the whole `\\server\share`, and on Unix a backslash
+    //    does not separate components), opened beneath `files/` without
     //    following any symlink below it (`open_beneath`).
     let files_dir = trace_dir.join("files");
-    if let Ok(files_root) = files_dir.canonicalize() {
-        let relative: std::path::PathBuf = strip_path_root(file_path)
-            .components()
-            .filter(|c| !matches!(c, Component::CurDir))
-            .collect();
-        if ct_open_beneath::open_beneath(&files_root, &relative).is_ok() {
-            return Ok(ResolvedSource::Embedded {
-                files_root,
-                relative,
-            });
-        }
+    if let Ok(files_root) = files_dir.canonicalize()
+        && let Some(relative) = ct_open_beneath::files_relative_path(file_path)
+        && ct_open_beneath::open_beneath(&files_root, &relative).is_ok()
+    {
+        return Ok(ResolvedSource::Embedded {
+            files_root,
+            relative,
+        });
     }
 
     // 2. A path the recording's source list names.
@@ -4725,7 +4703,7 @@ mod tests {
         let trace_dir = trace_dir_listing(&tmp, "", &[source.to_str().unwrap()]);
         let embedded = trace_dir
             .join("files")
-            .join(strip_path_root(source.to_str().unwrap()));
+            .join(ct_open_beneath::files_relative_path(source.to_str().unwrap()).unwrap());
         std::fs::create_dir_all(embedded.parent().unwrap()).unwrap();
         std::fs::write(&embedded, "# embedded").unwrap();
         let trace = trace_dir.to_str().unwrap();
@@ -4739,6 +4717,52 @@ mod tests {
                 .unwrap(),
             "# embedded"
         );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A recording made on Windows names its sources by drive or UNC paths,
+    /// and keeps their copies in `files/` with the drive and the root dropped
+    /// and a UNC path's server and share kept: `C:\x\a.sh` at
+    /// `files/x/a.sh`, `\\server\share\x\a.sh` at
+    /// `files/server/share/x/a.sh`.  Each spelling of each path is served its
+    /// own copy on every host: on Linux a backslash does not separate
+    /// `std::path` components, and on Windows the prefix of a UNC path is the
+    /// whole `\\server\share`, so `std::path` decides neither place.
+    #[test]
+    fn test_windows_recorded_paths_are_served_their_own_copies() {
+        let tmp = std::env::temp_dir().join("ct-test-read-source-windows-paths");
+        let unc = r"\\server\share\x\a.sh";
+        let drive = r"C:\x\a.sh";
+        let trace_dir = trace_dir_listing(&tmp, "", &[unc, drive]);
+        for (relative, text) in [
+            ("server/share/x/a.sh", "# the UNC copy"),
+            ("x/a.sh", "# the drive copy"),
+        ] {
+            let copy = trace_dir.join("files").join(relative);
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::write(&copy, text).unwrap();
+        }
+        let trace = trace_dir.to_str().unwrap();
+
+        let expected = [
+            (unc, "# the UNC copy"),
+            ("//server/share/x/a.sh", "# the UNC copy"),
+            (drive, "# the drive copy"),
+            ("C:/x/a.sh", "# the drive copy"),
+        ];
+        let served: Vec<(&str, Result<String, String>)> = expected
+            .iter()
+            .map(|(recorded, _)| {
+                let text = read_source_from_trace_dir(trace, recorded, HostSourceReads::Refused);
+                (*recorded, text)
+            })
+            .collect();
+        let expected: Vec<(&str, Result<String, String>)> = expected
+            .iter()
+            .map(|(recorded, text)| (*recorded, Ok(text.to_string())))
+            .collect();
+        assert_eq!(served, expected);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -4977,9 +5001,9 @@ mod tests {
         std::fs::write(&abs_source, "# disk version").unwrap();
 
         // Also embed it under files/, at the same `files/`-relative
-        // location `read_source_from_trace_dir` derives — strip the
-        // absolute-path root cross-platform (Unix `/` or Windows `C:\`).
-        let relative = strip_path_root(abs_source.to_str().unwrap());
+        // location `read_source_from_trace_dir` derives — the absolute-path
+        // root dropped cross-platform (Unix `/` or Windows `C:\`).
+        let relative = ct_open_beneath::files_relative_path(abs_source.to_str().unwrap()).unwrap();
         let embedded = trace_dir.join("files").join(&relative);
         std::fs::create_dir_all(embedded.parent().unwrap()).unwrap();
         std::fs::write(&embedded, "# embedded version").unwrap();
