@@ -882,6 +882,14 @@ lint_step "contract suite: the dev shell's nargo is not shadowed by a sibling bu
 lint_step "contract suite: the dev shell's nim is not shadowed by a sibling build" \
 	bash ci/test/detect-siblings-nim-test.sh
 
+# The dev-shell codex-acp test runs in the `dev-shell-hygiene` job, against the
+# real binary, which answers as it should, so that job alone never shows the
+# test can fail. Here the same script runs against a stub `nix` and stub
+# `codex-acp`s, and must fail one that answers `initialize` only once its stdin
+# closes, or with an id the request did not carry. Pure bash and python3.
+lint_step "contract suite: the dev-shell codex-acp test fails a late answer and a wrong id" \
+	bash ci/test/dev-shell-codex-acp-probe-test.sh
+
 # A lane that runs with graceful skipping off excludes, by name, the tests it
 # does not provide the tools for. A misspelled or stale entry excludes nothing
 # and says nothing, so every entry must name a test binary that exists, and
