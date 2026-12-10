@@ -1,4 +1,5 @@
 import std/[json, nativesockets, os, strutils, tables]
+from ../common/ct_home import exportAbsoluteCodetracerHome
 
 import contracts
 import discovery
@@ -664,4 +665,9 @@ proc runCtTestCli*(args: seq[string]): int =
   runCtTest(args, registry, cache)
 
 when isMainModule:
+  # `ct-test` is an entry point: a relative `CODETRACER_HOME` is made absolute
+  # against this directory and exported before the runners and recorders it
+  # starts run in their projects' directories
+  # (`common/ct_home.exportAbsoluteCodetracerHome`).
+  discard exportAbsoluteCodetracerHome()
   quit(runCtTestCli(commandLineParams()))

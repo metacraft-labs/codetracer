@@ -57,7 +57,7 @@ import ../viewmodel/viewmodels/[menu_vm, product_menu]
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/word_wrap_preference
 from ../../common/window_policy import findUserConfigFile
-from ../../common/ct_home import ctConfigDir
+from ../../common/ct_home import ctConfigDir, exportAbsoluteCodetracerHome
 import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
                             scope_path]
 from ../viewmodel/keymap/operation_catalogue import ArrangeTable,
@@ -1660,4 +1660,9 @@ proc main() =
     quit(1)
 
 when isMainModule:
+  # An entry point: a relative `CODETRACER_HOME` is made absolute against this
+  # directory and exported before the replay server and the other children
+  # start (`common/ct_home.exportAbsoluteCodetracerHome`). Handed off from
+  # `ct`, it is absolute already and stays as it is.
+  discard exportAbsoluteCodetracerHome()
   main()

@@ -55,6 +55,7 @@
 ## the driver.
 
 import std/[options, os, strutils, tables, times]
+from ../../common/ct_home import exportAbsoluteCodetracerHome
 
 from isonim_tui import caretSupportFor, caretBytes, TextCaret, CaretSupport,
   caretShapes, caretDrawn, ckBar, ckBlock
@@ -2599,6 +2600,11 @@ when isMainModule:
   # failure. stdout is left clean because `--version` is machine-readable.
   var status = ExitOk
   try:
+    # An entry point: a relative `CODETRACER_HOME` is made absolute against
+    # this directory and exported before the replay server and the other
+    # children start (`common/ct_home.exportAbsoluteCodetracerHome`).
+    # Handed off from `ct`, it is absolute already and stays as it is.
+    discard exportAbsoluteCodetracerHome()
     status = run(commandLineParams())
   except CatchableError as e:
     stderr.writeLine(TuiProgramName & ": " & $e.name & ": " & e.msg)

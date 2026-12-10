@@ -27,6 +27,13 @@
 //! 2026-09-23 exactly that wrote test recordings into a developer's real trace
 //! index. Children inherit `CODETRACER_HOME` through the ordinary environment,
 //! so a spawned replay worker resolves the same directories as its parent.
+//!
+//! That holds for a RELATIVE value only because the program the user started
+//! made it absolute, against its own working directory, and exported the
+//! result before starting any child ([`export_absolute_codetracer_home`]; the
+//! Nim entry points call `ct_home.exportAbsoluteCodetracerHome`). Otherwise
+//! each process would resolve it against its own working directory, and a
+//! child started elsewhere would use another profile.
 
 use std::env;
 use std::ffi::OsString;
@@ -82,6 +89,33 @@ pub fn codetracer_home() -> Option<PathBuf> {
     } else {
         Some(env::current_dir().map(|cwd| cwd.join(&raw)).unwrap_or(raw))
     }
+}
+
+/// The start-up duty of a program the user starts directly: make a relative
+/// `CODETRACER_HOME` absolute against THIS process's working directory, once,
+/// and write the absolute value back to the environment, so every child
+/// started afterwards inherits it and resolves the same directories whatever
+/// its own working directory is. Returns the value the environment now holds
+/// ([`codetracer_home`]): `None` when it is unset or empty, which is left as
+/// it is.
+///
+/// Idempotent: an absolute value is left untouched, so a child that calls it
+/// as well changes nothing. When the working directory cannot be read, the
+/// relative value is left as it is and returned unresolved, as
+/// [`codetracer_home`] does.
+///
+/// Call it first thing in `main`, before any other thread exists and before
+/// anything starts a child or changes the working directory: it writes the
+/// process environment, which is only sound while no other thread reads it.
+/// The Nim twin is `ct_home.exportAbsoluteCodetracerHome`.
+pub fn export_absolute_codetracer_home() -> Option<PathBuf> {
+    let home = codetracer_home()?;
+    if env::var_os(CODETRACER_HOME_ENV).as_deref() != Some(home.as_os_str()) {
+        // Edition 2021: `set_var` is safe to call; the race it can cause with
+        // a concurrent reader is the caller's to avoid (see above).
+        env::set_var(CODETRACER_HOME_ENV, &home);
+    }
+    Some(home)
 }
 
 /// `$CODETRACER_HOME/<area>`, or `None` when `CODETRACER_HOME` is unset.
@@ -316,6 +350,110 @@ mod tests {
         // An empty value is "unset", not "the current directory".
         env::set_var(CODETRACER_HOME_ENV, "");
         assert_eq!(codetracer_home(), None);
+    }
+
+    #[test]
+    fn a_relative_home_is_exported_absolute_against_the_working_directory() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _r = saving(&[CODETRACER_HOME_ENV]);
+        let expected = env::current_dir().unwrap().join("rel-profile");
+        env::set_var(CODETRACER_HOME_ENV, "rel-profile");
+        assert_eq!(export_absolute_codetracer_home(), Some(expected.clone()));
+        assert_eq!(
+            env::var_os(CODETRACER_HOME_ENV),
+            Some(expected.clone().into_os_string()),
+            "the absolute value must be written back for the children"
+        );
+        // Idempotent: the value is absolute now, and stays exactly that.
+        assert_eq!(export_absolute_codetracer_home(), Some(expected.clone()));
+        assert_eq!(
+            env::var_os(CODETRACER_HOME_ENV),
+            Some(expected.into_os_string())
+        );
+    }
+
+    #[test]
+    fn an_absolute_home_is_kept_and_an_unset_one_stays_unset() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _r = saving(&[CODETRACER_HOME_ENV]);
+        let absolute = env::temp_dir().join("ct-home-crate-export-absolute");
+        env::set_var(CODETRACER_HOME_ENV, &absolute);
+        assert_eq!(export_absolute_codetracer_home(), Some(absolute.clone()));
+        assert_eq!(
+            env::var_os(CODETRACER_HOME_ENV),
+            Some(absolute.into_os_string())
+        );
+        env::remove_var(CODETRACER_HOME_ENV);
+        assert_eq!(export_absolute_codetracer_home(), None);
+        assert_eq!(env::var_os(CODETRACER_HOME_ENV), None, "nothing invented");
+        // Empty is "unset", and is left as it is rather than made the cwd.
+        env::set_var(CODETRACER_HOME_ENV, "");
+        assert_eq!(export_absolute_codetracer_home(), None);
+        assert_eq!(env::var_os(CODETRACER_HOME_ENV), Some(OsString::new()));
+    }
+
+    // AN EXPORTED HOME REACHES A CHILD IN ANOTHER DIRECTORY AS THE PARENT'S.
+    // The case runs this test binary again, in another working directory, as
+    // a child that runs only `home_probe_child`, which prints what it
+    // inherited and what `codetracer_home` resolves for it.
+    const HOME_PROBE_ENV: &str = "CT_HOME_RESOLVE_PROBE";
+
+    #[test]
+    fn home_probe_child() {
+        if env::var_os(HOME_PROBE_ENV).is_none() {
+            return; // only as the child of the case below
+        }
+        let resolved = codetracer_home()
+            .map(|h| h.display().to_string())
+            .unwrap_or_default();
+        let inherited = env::var_os(CODETRACER_HOME_ENV)
+            .map(|v| PathBuf::from(v).display().to_string())
+            .unwrap_or_default();
+        println!("CT-HOME-RESOLVED {resolved}");
+        println!("CT-HOME-INHERITED {inherited}");
+    }
+
+    #[test]
+    fn an_exported_home_reaches_a_child_in_another_directory_as_the_parents() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _r = saving(&[CODETRACER_HOME_ENV]);
+        let tmp_guard = probe_tmp("exported");
+        let elsewhere = tmp_guard.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let parents = env::current_dir().unwrap().join("rel-profile");
+        env::set_var(CODETRACER_HOME_ENV, "rel-profile");
+        assert_eq!(export_absolute_codetracer_home(), Some(parents.clone()));
+        let out = std::process::Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::home_probe_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(HOME_PROBE_ENV, "1")
+            .current_dir(&elsewhere)
+            .output()
+            .expect("run the probe child");
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success(),
+            "probe child failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // libtest prints `test <name> ... ` before the test's own output, on
+        // the same line.
+        let field = |name: &str| {
+            stdout
+                .lines()
+                .find_map(|l| l.split_once(name).map(|(_, v)| PathBuf::from(v.trim_end())))
+                .unwrap_or_default()
+        };
+        assert_eq!(field("CT-HOME-INHERITED "), parents, "{stdout}");
+        assert_eq!(
+            field("CT-HOME-RESOLVED "),
+            parents,
+            "the child resolved its own directory, not its parent's: {stdout}"
+        );
     }
 
     #[test]

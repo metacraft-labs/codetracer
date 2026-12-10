@@ -55,6 +55,22 @@
 ## nothing has to forward it: a spawned `db-backend`, `replay-server` or
 ## `ct-native-replay` resolves the same directories. A child whose env is
 ## built from scratch must copy it — `CodetracerHomeEnvVar` is the name.
+##
+## ## A relative value is made absolute ONCE, by the entry point
+##
+## A relative `CODETRACER_HOME` names a directory only together with a working
+## directory, and every process has its own. So the program the user started —
+## `ct`, `ct-test`, a front-end binary (the terminal, the GPUI and zgui
+## windows, the Electron main process), a recorder run directly — calls
+## `exportAbsoluteCodetracerHome` first thing: it resolves the value against
+## ITS working directory and writes the absolute value back to the
+## environment, before it starts any child or changes directory. Every process
+## below it then inherits the one absolute directory, whatever directory it
+## runs in. Until 2026-12 nothing wrote it back, so after
+## `cd A && CODETRACER_HOME=rel ct …` a child that `ct` started in `B` used
+## `B/rel` as its profile while `ct` used `A/rel`
+## (`src/ct/launch/ct_home_entry_point_test.nim`). The Rust twin is
+## `ct_home::export_absolute_codetracer_home`.
 
 import std / [os, strutils]
 import env
@@ -63,6 +79,11 @@ when defined(js) and not defined(ctRenderer):
   import std / jsffi
   let ctHomeNodeOs = require("os")
   let ctHomeNodePath = require("path")
+
+  # Node's `process.env` is the process environment: what is written here is
+  # what a `child_process` started afterwards inherits.
+  proc ctHomeSetNodeEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
+  proc ctHomeDelNodeEnv(name: cstring) {.importjs: "delete process.env[#]".}
 
 const
   CodetracerHomeEnvVar* = "CODETRACER_HOME"
@@ -82,9 +103,17 @@ type
 proc codetracerHome*(): string =
   ## The absolute value of `$CODETRACER_HOME`, or "" when it is unset or
   ## empty. A relative value is resolved against this process's current
-  ## directory, so a child started elsewhere still agrees with its parent only
-  ## if the value was absolute — every harness in this repository sets an
-  ## absolute one.
+  ## directory. In every process below an entry point the value is already
+  ## absolute — the entry point resolved it once and exported the result
+  ## (`exportAbsoluteCodetracerHome`) — so a child agrees with its parent
+  ## whatever directory it runs in.
+  ##
+  ## A renderer (`ctRenderer`) resolves nothing against its own working
+  ## directory. `env.get` reads no environment there, so this answers "", and
+  ## the renderer code that needs the home (`desktop_electron`) reads
+  ## `process.env.CODETRACER_HOME` itself and uses it as it is: the process
+  ## that started the renderer (`ct`, then the Electron main process) has
+  ## already exported the absolute value.
   let raw = env.get(CodetracerHomeEnvVar, "").strip()
   if raw.len == 0:
     return ""
@@ -95,6 +124,51 @@ proc codetracerHome*(): string =
       $ctHomeNodePath.resolve(raw.cstring).to(cstring)
   else:
     absolutePath(raw)
+
+proc exportAbsoluteCodetracerHome*(): string =
+  ## The start-up duty of every program a user starts directly (`ct`,
+  ## `ct-test`, the terminal, GPUI and zgui front-ends, the Electron main
+  ## process, `db-backend-record`): make a relative `CODETRACER_HOME` absolute
+  ## against THIS process's working directory, once, and write the absolute
+  ## value back to the environment. Every child started afterwards inherits
+  ## it, so the replay server, the recorders and the components it starts all
+  ## resolve the same directories as the program the user started, whichever
+  ## directory each of them runs in.
+  ##
+  ## Call it before the program starts any child or changes its working
+  ## directory. It is idempotent: an absolute value is left as it is, so a
+  ## child that is an entry point too (a front-end `ct` hands off to) changes
+  ## nothing by calling it again.
+  ##
+  ## Returns the value the environment now holds: the absolute home, or ""
+  ## when it is unset. A value that is set but blank (whitespace only) counts
+  ## as unset here, and is REMOVED from the environment, so that a child's
+  ## Rust resolver (`libs/ct-home`), which does not trim, reads it as unset
+  ## too rather than as a directory named by the blanks. A surrounding blank
+  ## on a real value is dropped the same way: what is exported is exactly
+  ## what `codetracerHome` resolved.
+  ##
+  ## Raises `OSError` when the working directory cannot be read and the value
+  ## is relative, as `codetracerHome` does.
+  ##
+  ## In a renderer (`ctRenderer`) it only answers `codetracerHome`: a renderer
+  ## starts no process, and its environment is the one its entry point
+  ## already exported.
+  result = codetracerHome()
+  when not (defined(js) and defined(ctRenderer)):
+    let raw = env.get(CodetracerHomeEnvVar, "")
+    if result.len == 0:
+      if raw.len > 0:
+        # Set, but blank: unset to every Nim resolver, so unset for children.
+        when defined(js):
+          ctHomeDelNodeEnv(CodetracerHomeEnvVar.cstring)
+        else:
+          delEnv(CodetracerHomeEnvVar)
+    elif raw != result:
+      when defined(js):
+        ctHomeSetNodeEnv(CodetracerHomeEnvVar.cstring, result.cstring)
+      else:
+        putEnv(CodetracerHomeEnvVar, result)
 
 proc codetracerHomeIsSet*(): bool =
   codetracerHome().len > 0

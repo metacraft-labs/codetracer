@@ -162,6 +162,13 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
   if conf.cwd.isSome:
     setCurrentDir(conf.cwd.get)
 
+  # The env files above may set a relative `CODETRACER_HOME` that the export
+  # at `ct`'s start (src/ct/codetracer.nim) never saw. Resolve it now, against
+  # the directory `--cwd` named (the user's directory when macOS `open` started
+  # `ct` in `/`), and export it before any command below starts a child. A
+  # value `ct` inherited is absolute by now and is left as it is.
+  discard exportAbsoluteCodetracerHome()
+
   case conf.cmd:
     of StartupCommand.install:
       let rootDir = when defined(ctDevTree):
