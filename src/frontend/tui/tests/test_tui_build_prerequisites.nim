@@ -57,8 +57,9 @@
 ## run when it fails, naming `just tui-prereqs`
 ## (`test_lane_prerequisites_gate` in `ci/lib/test-lane-files.sh`). As one
 ## file of the `tui` lane it reached one shard only, and no `--file` run: the
-## other shards reported a stale grammar archive as link errors in every
-## suite. The import rule above is what makes running it first possible.
+## other shards reported a stale grammar archive only as link errors, one per
+## suite that reaches the syntax highlighter. The import rule above is what
+## makes running it first possible.
 
 # `std/times` is here for the `<` on `Time` that the freshness comparison
 # needs; `std/os` returns `Time` values but does not export the comparison.

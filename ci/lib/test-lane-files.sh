@@ -787,8 +787,8 @@ test_lane_run_library_path() {
 	esac
 }
 
-# test_lane_prerequisites_gate ID — the one file that checks what EVERY other
-# file of the lane needs in order to compile and link, or empty.
+# test_lane_prerequisites_gate ID — the one file that checks what the lane's
+# other files need in order to compile and link, or empty.
 #
 # ci/lib/run-nim-test-lane.sh compiles and runs it FIRST in every run of the
 # lane — the whole lane, a NIM_TEST_LANE_SHARD=i/n shard, a --file run — and
@@ -797,15 +797,15 @@ test_lane_run_library_path() {
 # run's own files it runs once, first, and is counted; otherwise it is run and
 # reported but not counted, so the shards still count each file once.
 #
-# WHY. A prerequisite that every file needs fails every file, each on its own
-# and far from its cause. The three lanes below link `isonim_tui`, so a grammar
-# archive built before a grammar was added
+# WHY. A missing or stale prerequisite fails each file that needs it, on its
+# own and far from its cause. The three lanes below link `isonim_tui`, so a
+# grammar archive built before a grammar was added
 # (build/grammars/libcodetracer_tui_grammars.a without tree-sitter-toml) fails
-# every one of their suites at the link step — "undefined reference to
-# `tree_sitter_toml'" — while the suite that names the cause and
-# `just tui-prereqs` was just one file of the `tui` lane: in one shard of a
-# sharded run, in no --file run, and in `tui-native` and `tui-real-terminal`
-# not at all.
+# every one of their suites whose code reaches the syntax highlighter's grammar
+# table at the link step — "undefined reference to `tree_sitter_toml'" — while
+# the suite that names the cause and `just tui-prereqs` was just one file of
+# the `tui` lane: in one shard of a sharded run, in no --file run, and in
+# `tui-native` and `tui-real-terminal` not at all.
 #
 # A gate must import nothing that needs the prerequisites it checks — it is the
 # one file that still links when they are missing — and it is RUN even in a

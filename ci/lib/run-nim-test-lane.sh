@@ -1091,10 +1091,10 @@ printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 
 # THE PREREQUISITES GATE RUNS FIRST, AND A FAILED GATE ENDS THE RUN.
 #
-# A prerequisite that every file of a lane needs fails every file, each on its
-# own and far from the cause. A TUI grammar archive built before
-# tree-sitter-toml was vendored fails every suite that links `isonim_tui`
-# with
+# A missing or stale prerequisite fails each file that needs it, on its own
+# and far from the cause. A TUI grammar archive built before tree-sitter-toml
+# was vendored fails every suite whose code reaches the syntax highlighter's
+# grammar table, at the link step, with
 #
 #     undefined reference to `tree_sitter_toml'
 #
@@ -1102,8 +1102,8 @@ printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 # (src/frontend/tui/tests/test_tui_build_prerequisites.nim) used to be one of
 # the lane's files like any other, 152nd of 203 at 67e14451a: in one shard of
 # NIM_TEST_LANE_SHARD=i/n, in no --file run, and in a whole-lane run only after
-# the 151 files before it had failed to link. Every other shard reported a
-# row of unrelated-looking link failures and no diagnosis.
+# the 151 files before it. Every other shard reported its share of
+# unrelated-looking link failures and no diagnosis.
 #
 # So the gate runs HERE, before the loop, in every run, and alone (before any
 # pooled file starts). It is the same per-file run as every other file's —
@@ -1112,7 +1112,10 @@ printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 # that is compiled and not run establishes nothing, and what it checks is
 # what the compiles are about to need. When it fails, its whole report is
 # printed and the run ends, naming the recipe that provides the
-# prerequisites; no other file is compiled.
+# prerequisites; no other file is compiled. That gives up the results of the
+# suites that would not have needed the missing piece: the run fails either
+# way, and this way it fails once, up front, with the cause and the remedy
+# instead of a row of link errors.
 #
 # EXACTLY ONCE, AND COUNTED ONLY WHERE IT BELONGS. When the gate is one of this
 # run's own files (its shard, the whole `tui` lane, `--file` of the gate), this
@@ -1158,9 +1161,10 @@ if [ -n "${_ct_gate}" ]; then
 			else
 				echo "       gate: ${_ct_gate} (it left no report: was its run killed?)"
 			fi
-			echo "       Every file of this lane needs what the gate checks in order to"
-			echo "       compile and link. Run without it, each would fail on its own,"
-			echo "       typically at the link step, with an error that does not name the cause."
+			echo "       This lane's suites need what the gate checks in order to compile"
+			echo "       and link. Run anyway, each suite that needs a missing or stale"
+			echo "       piece fails on its own, typically at the link step, with an error"
+			echo "       that does not name the cause."
 			if [ -n "${_ct_gate_recipe}" ]; then
 				echo "       For a missing or stale prerequisite, run"
 				echo "         just ${_ct_gate_recipe}"
