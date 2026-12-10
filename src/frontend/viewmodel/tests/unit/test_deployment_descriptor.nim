@@ -22,13 +22,25 @@
 ## why both: on JS, `parseJson` defers to V8, whose `SyntaxError` matches no Nim
 ## exception type, so a narrow `except CatchableError` would catch nothing and
 ## the throw would escape into the renderer.
+##
+## ## And what the per-build half tells a HOST about a snapshot address
+##
+## The last suite reads the per-build half's own output — the `_headers` and
+## `_redirects` files the deployment hands its host — at a snapshot address
+## and at the bundle beneath it. It is here because what a deployment says
+## about itself includes how long a browser may keep each answer, and it reads
+## the rendered files rather than `cacheClassFor`, because the files are what a
+## host obeys.
 
 import std/[json, strutils, unittest]
 import ../../../../common/assertion_tally
 
 import ../../platform/deployment_descriptor
+from ../../platform/web_deployment import DeploymentDescriptor,
+  deploymentContract, renderCacheConfig, renderRewriteConfig,
+  entryDocumentHeader, immutableHeader, pointerHeader, entryDocumentAddress
 
-const ExpectedAssertions = 30
+const ExpectedAssertions = 41
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -147,6 +159,123 @@ suite "malformed input raises on BOTH backends":
     let fromString = decodeDescriptor("""{"session": "nonsense"}""")
     ck fromString.session.runtime.kind == prkStatic
     ck fromString.session.traceId == ""
+
+# ---------------------------------------------------------------------------
+# The rendered host files, at a snapshot address
+#
+# A snapshot link is `/s/<id>`, and what it serves is the APPLICATION SHELL —
+# the same entry document every other address of the product serves, which
+# changes with every deploy. The snapshot's own bytes are a separate file
+# beneath it, `/s/<id>/bundle`, named by their digest and therefore safe to
+# cache forever. When the table keyed `immutable` on the whole `/s/*` prefix,
+# the shell at every snapshot address was served
+# `public, max-age=31536000, immutable`, and a browser that had once opened a
+# snapshot link kept that shell for a year, through every deploy.
+# ---------------------------------------------------------------------------
+
+proc globMatches(pattern, path: string): bool =
+  ## A host's `_headers` / `_redirects` pattern: `*` matches any run of
+  ## characters, `/` included; every other character matches itself.
+  if pattern.len == 0: return path.len == 0
+  if pattern[0] == '*':
+    for split in 0 .. path.len:
+      if globMatches(pattern[1 .. ^1], path[split .. ^1]): return true
+    return false
+  path.len > 0 and path[0] == pattern[0] and
+    globMatches(pattern[1 .. ^1], path[1 .. ^1])
+
+proc splatOf(pattern, path: string): string =
+  ## What the pattern's one `*` matched in `path`, for a target's `:splat`.
+  ## Only called for a pattern `globMatches` accepted.
+  let star = pattern.find('*')
+  if star < 0: return ""
+  let tail = pattern.len - star - 1
+  path[star ..< path.len - tail]
+
+proc headerRows(rendered: string): seq[tuple[pattern, cacheControl: string]] =
+  ## The rendered `_headers`, row by row: an unindented pattern line, then
+  ## its indented `Cache-Control:` line.
+  const field = "Cache-Control:"
+  var pattern = ""
+  for line in rendered.splitLines():
+    if line.len == 0 or line.startsWith("#"): continue
+    if not line.startsWith(" "):
+      pattern = line.strip()
+    elif line.strip().startsWith(field):
+      result.add (pattern, line.strip()[field.len .. ^1].strip())
+
+proc firstMatch(rows: seq[tuple[pattern, cacheControl: string]];
+                path: string): string =
+  ## The header a host that applies the FIRST matching row gives `path`,
+  ## which is what the generated file says of itself.
+  for row in rows:
+    if globMatches(row.pattern, path): return row.cacheControl
+  ""
+
+proc everyMatchWithoutCatchAll(rows: seq[tuple[pattern, cacheControl: string]];
+                               path: string): seq[string] =
+  ## The headers Cloudflare Pages gives `path`: it applies EVERY matching row,
+  ## and the deploy drops the `/*` catch-all before upload for that reason
+  ## (`.github/workflows/deploy-web-codetracer.yml`).
+  for row in rows:
+    if row.pattern != "/*" and globMatches(row.pattern, path):
+      result.add row.cacheControl
+
+proc rewriteRows(rendered: string): seq[tuple[pattern, target, status: string]] =
+  ## The rendered `_redirects`: `<pattern>  <target>  <status>` per line.
+  for line in rendered.splitLines():
+    let fields = line.splitWhitespace()
+    if fields.len == 3 and not fields[0].startsWith("#"):
+      result.add (fields[0], fields[1], fields[2])
+
+proc rewriteFor(rows: seq[tuple[pattern, target, status: string]];
+                path: string): tuple[target, status: string] =
+  ## Where the FIRST matching row sends `path`, with its `:splat` filled in,
+  ## and that row's status — or ("", "") when no row matches and the host
+  ## serves the file at `path` as it is. Cloudflare Pages applies a matching
+  ## row even where a file exists, so the first match is the whole answer.
+  for row in rows:
+    if globMatches(row.pattern, path):
+      return (row.target.replace(":splat", splatOf(row.pattern, path)),
+              row.status)
+  ("", "")
+
+suite "a snapshot's page revalidates; only the bundle beneath it is immutable":
+  let contract = deploymentContract("https://ide.example.test",
+                                    DeploymentDescriptor())
+  let headers = headerRows(renderCacheConfig(contract))
+  let rewrites = rewriteRows(renderRewriteConfig(contract))
+
+  test "a host that applies the first matching row":
+    # NON-VACUITY: a table the parser read nothing from would leave every
+    # lookup below at "", and the inequalities would hold for that reason.
+    ck headers.len > 0
+    ck firstMatch(headers, "/s/abc") == entryDocumentHeader
+    ck firstMatch(headers, "/s/abc/bundle") == immutableHeader
+    # CONTROL: the project pointer keeps its short TTL. Its row is the other
+    # pattern with a file beneath an address, and it must not move.
+    ck firstMatch(headers, "/p/x/current.json") == pointerHeader
+
+  test "Cloudflare Pages, which applies every matching row":
+    # The page matches no row once the catch-all is gone, so Pages serves it
+    # under its own default for HTML, which revalidates. What it must never
+    # do is pick up a row that says `immutable`.
+    ck "immutable" notin everyMatchWithoutCatchAll(headers, "/s/abc").join(", ")
+    # Exactly ONE row at the bundle, and at the pointer: a second matching
+    # row would be concatenated into the same header, two `max-age`s in one.
+    ck everyMatchWithoutCatchAll(headers, "/s/abc/bundle") == @[immutableHeader]
+    ck everyMatchWithoutCatchAll(headers, "/p/x/current.json") == @[pointerHeader]
+
+  test "the page reaches the application; the bundle is served as itself":
+    ck rewrites.len > 0
+    ck rewriteFor(rewrites, "/s/abc") == (entryDocumentAddress, "200")
+    # The bundle is a FILE. Answering it with the entry document would hand
+    # the application its own shell where it asked for the snapshot's bytes.
+    # Either no row matches, or the row that does serves the same path.
+    ck rewriteFor(rewrites, "/s/abc/bundle") in
+       [("", ""), ("/s/abc/bundle", "200")]
+    # CONTROL: a project's page is rewritten exactly as before.
+    ck rewriteFor(rewrites, "/p/x") == (entryDocumentAddress, "200")
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: " & $counted

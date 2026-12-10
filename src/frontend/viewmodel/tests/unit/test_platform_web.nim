@@ -844,7 +844,10 @@ suite "test_every_entry_form_reaches_the_application — §1b.0, §1b.4":
     check headerFor(ccImmutable) != headerFor(ccEntryDocument)
     check headerFor(ccPointer) != headerFor(ccEntryDocument)
     let rendered = renderCacheConfig(contract)
-    check "/s/*" in rendered
+    # Whole pattern lines, so `/s/*` cannot be satisfied by the inside of
+    # `/s/*/bundle` — the two are the defect and its fix.
+    check ("\n" & snapshotBundlePattern & "\n") in rendered
+    check "\n/s/*\n" notin rendered
     check "/p/*" in rendered
 
   test "every bundled asset carries a cache rule, and it is not the CDN's":
@@ -973,7 +976,10 @@ suite "test_every_entry_form_reaches_the_application — §1b.0, §1b.4":
     ## is never applied.
     check cacheClassFor(pointerPath("hello-world", "3f9a2c")) == ccPointer
     check cacheClassFor("/p/hello-world-3f9a2c") == ccEntryDocument
-    check cacheClassFor("/s/9f2b1c") == ccImmutable
+    # The snapshot's PAGE is the shell, as the project's is; its bytes, the
+    # file beneath it, are what earn `immutable`.
+    check cacheClassFor("/s/9f2b1c") == ccEntryDocument
+    check cacheClassFor(snapshotBundlePath("9f2b1c")) == ccImmutable
     check cacheClassFor("/noir") == ccEntryDocument
 
     # THE TWO `/assets/` ADDRESSES ARE BOTH REAL, and neither is illustrative.
@@ -998,6 +1004,7 @@ suite "test_every_entry_form_reaches_the_application — §1b.0, §1b.4":
 
     var seen: set[CacheClass] = {}
     for address in ["/", "/noir", "/noir/new", "/s/9f2b1c",
+                    snapshotBundlePath("9f2b1c"),
                     "/p/hello-world-3f9a2c",
                     "/p/hello-world-3f9a2c/current.json",
                     hashedWorker, "/" & wasmWorkerScriptPath,
@@ -1033,11 +1040,14 @@ suite "test_every_entry_form_reaches_the_application — §1b.0, §1b.4":
     let mixedContract = deploymentContract("https://ide.example.test", mixed)
     for rule in mixedContract.caches:
       if "immutable" in rule.headerValue:
-        # Whatever the glob covers must be content-addressed. `/s/*` is, by
-        # construction — a snapshot id IS the digest. `/assets/*` is not, on a
-        # deployment with one stable name in it, however many hashed files sit
-        # beside it: a `_headers` glob has to be right for its weakest member.
-        check rule.pattern == snapshotPrefix & "*"
+        # Whatever the glob covers must be content-addressed. `/s/*/bundle`
+        # is, by construction — a snapshot id IS the digest of the bundle's
+        # bytes. `/s/*` is not: the page there is the application shell, and
+        # that is the defect this row used to carry. `/assets/*` is not either,
+        # on a deployment with one stable name in it, however many hashed
+        # files sit beside it: a `_headers` glob has to be right for its
+        # weakest member.
+        check rule.pattern == snapshotBundlePattern
 
   test "the `/assets/*` glob follows the digests, not the directory":
     ## The self-upgrading half, and it has now upgraded. Nobody had to remember
@@ -1192,6 +1202,7 @@ suite "test_every_entry_form_reaches_the_application — §1b.0, §1b.4":
     # defect, not a fix for it: the hashed example is exactly what let
     # `immutable` sit on three stable-named files for a year.
     var addresses = @["/", "/noir", "/noir/new", "/s/9f2b1c",
+                      snapshotBundlePath("9f2b1c"),
                       "/p/hello-world-3f9a2c",
                       "/p/hello-world-3f9a2c/current.json",
                       "/projects"]
@@ -2373,6 +2384,117 @@ suite "the demo entry serves the demo and not the starter":
     check templateFor("noir", efDemo).constraintProvenance.len > 0
     check templateFor("noir", efBare).constraintProvenance.len > 0
 
+# ---------------------------------------------------------------------------
+# A snapshot link is a page AND a file, at two addresses
+# ---------------------------------------------------------------------------
+#
+# `/s/<id>` is the page: the application shell, served there as at every
+# other address and replaced by every deploy. `/s/<id>/bundle` is the file the
+# page reads: the snapshot's bytes, named by their digest, never replaced. When
+# the deployment keyed `immutable` on all of `/s/*`, the shell at every
+# snapshot address was cached for a year, and nothing named the file at all.
+
+suite "a snapshot's bytes have an address of their own":
+  test "the bundle sits beneath the page, and is not the page":
+    check snapshotBundlePath("abc") == "/s/abc/bundle"
+    check snapshotBundlePath("abc").startsWith(snapshotPath("abc") & "/")
+    # The host pattern every deployment statement about bundles is built from.
+    check snapshotBundlePattern == "/s/*/bundle"
+    check snapshotBundlePattern == snapshotBundlePath("*")
+
+  test "snapshotBundleId is the exact inverse of snapshotBundlePath":
+    check snapshotBundleId(snapshotBundlePath("abc")) == "abc"
+    # A snapshot whose id happens to be `bundle`: its page is a page, and its
+    # bundle is still a bundle.
+    check snapshotBundleId(snapshotPath("bundle")) == ""
+    check snapshotBundleId(snapshotBundlePath("bundle")) == "bundle"
+    # Not bundles: the page, and every near miss.
+    for path in ["/s/abc", "/s/abc/", "/s/abc/bundle/", "/s/abc/bundles",
+                 "/s//bundle", "/s/a/b/bundle", "/p/abc/bundle",
+                 "s/abc/bundle", "/x/s/abc/bundle", "", "/", "/s/"]:
+      check snapshotBundleId(path) == ""
+
+  test "a snapshot link reads its bundle, and only a snapshot link does":
+    let snapshot = resolveEntry(EntryRequest(path: "/s/abc"), LocalState())
+    check snapshot.verdict == evSnapshot
+    check snapshot.bundlePath == snapshotBundlePath("abc")
+    # Fetching the address itself would hand the application its own shell.
+    check snapshot.bundlePath != "/s/abc"
+    # A fragment positions the project; it does not change the file.
+    check resolveEntry(EntryRequest(path: "/s/abc", fragment: "f=main.nr:3"),
+                       LocalState()).bundlePath == snapshotBundlePath("abc")
+
+    check resolveEntry(EntryRequest(path: "/p/hello-3f9a"),
+                       LocalState()).bundlePath == ""
+    # Opened from what this browser already holds: nothing is fetched, and the
+    # locator names a project rather than a bundle.
+    let stale = resolveEntry(EntryRequest(path: "/p/hello-3f9a"),
+                             LocalState(cachedSnapshotIds: @["3f9a"]),
+                             pointerReachable = false)
+    check stale.verdict == evSnapshot
+    check stale.bundlePath == ""
+    check resolveEntry(EntryRequest(path: "/noir"), LocalState()).bundlePath == ""
+
+  test "the page is the entry document; the bundle is immutable":
+    check cacheClassFor("/s/abc") == ccEntryDocument
+    check cacheClassFor("/s/abc/") == ccEntryDocument
+    check cacheClassFor(snapshotBundlePath("abc")) == ccImmutable
+    check headerFor(cacheClassFor(snapshotBundlePath("abc"))) ==
+      "public, max-age=31536000, immutable"
+    check "immutable" notin headerFor(cacheClassFor("/s/abc"))
+
+  test "the deployment says the same thing about the bundle in every file":
+    let contract = deploymentContract("https://ide.example.test",
+                                      publishedDeployment(digestOfBuildOne))
+    # The cache table: ONE row names the bundle, it is the immutable one, and
+    # no row names `/s/*` — on a host that applies every matching row, a
+    # `/s/*` row of any class would be concatenated onto the bundle's.
+    var bundleRows = 0
+    for rule in contract.caches:
+      check rule.pattern != snapshotPrefix & "*"
+      if rule.pattern == snapshotBundlePattern:
+        bundleRows += 1
+        check rule.class == ccImmutable
+        check rule.headerValue == immutableHeader
+    check bundleRows == 1
+
+    # The rewrite table: the `/s` rule, and only it, excludes the bundle.
+    var snapshotRules = 0
+    for rule in contract.rewrites:
+      if rule.prefix == "/s":
+        snapshotRules += 1
+        check rule.excludes == @[snapshotBundlePattern]
+      else:
+        check rule.excludes.len == 0
+    check snapshotRules == 1
+
+    # The write side: publishing a snapshot writes the bundle's path, which is
+    # the path the cache row covers and the page is not.
+    var publishes = 0
+    for surface in contract.writeSurfaces:
+      if surface.path == "/api/snapshot":
+        publishes += 1
+        check surface.writes == snapshotBundlePattern
+      else:
+        check surface.writes == pointerObjectPattern
+    check publishes == 1
+
+  test "the exclusion row comes before the rewrite it carves out of":
+    ## The host takes the FIRST matching row, so below `/s/*` the exclusion
+    ## would never be reached and the bundle would be answered with the shell.
+    let rendered = renderRewriteConfig(
+      deploymentContract("https://ide.example.test",
+                         publishedDeployment(digestOfBuildOne)))
+    let excluded = snapshotBundlePattern & "  " &
+                   excludedRowTarget(snapshotBundlePattern) & "  200\n"
+    let rewrite = "/s/*  " & entryDocumentAddress & "  200\n"
+    check excludedRowTarget(snapshotBundlePattern) == "/s/:splat/bundle"
+    check excluded in rendered
+    check rewrite in rendered
+    check rendered.find(excluded) < rendered.find(rewrite)
+    # A pattern with no splat is served as itself.
+    check excludedRowTarget("/robots.txt") == "/robots.txt"
+
 suite "the rewrite target a static host is actually given":
   test "no rewrite targets a path the host normalises into a redirect":
     ## THE CDN HALF OF THE DEFECT, as a value.
@@ -2416,16 +2538,27 @@ suite "the rewrite target a static host is actually given":
     # is a 200. That is the "green/red for the wrong reason" shape in
     # miniature, caught by the test going red rather than by review, and the
     # honest instrument is the column a host actually reads.
+    #
+    # ONE ROW IS NOT A REWRITE TO THE ENTRY DOCUMENT, and it is named rather
+    # than tolerated: the snapshot's bundle, served at its own path so that
+    # `/s/*` cannot answer it with the shell. Any other row with another
+    # target still fails here.
     var ruleRows = 0
+    var excludedRows = 0
     for line in rendered.splitLines():
       let row = line.strip()
       if row.len == 0 or row[0] == '#': continue
       let columns = row.splitWhitespace()
       check columns.len == 3
-      check columns[1] == entryDocumentAddress
       check columns[2] == "200"
-      ruleRows += 1
+      if columns[0] == snapshotBundlePattern:
+        check columns[1] == excludedRowTarget(snapshotBundlePattern)
+        excludedRows += 1
+      else:
+        check columns[1] == entryDocumentAddress
+        ruleRows += 1
     check ruleRows == rewritePrefixes().len * 2
+    check excludedRows == 1
 
 # ---------------------------------------------------------------------------
 # A HOST can be a language entry point — rule 0 on the other axis

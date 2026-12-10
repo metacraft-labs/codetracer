@@ -1435,6 +1435,7 @@ if [ ! -s "${redirects_file}" ]; then
 	ck fail "and there is therefore nothing to check its targets against"
 else
 	rw_total="$(awk '$3 == "200" { n++ } END { print n + 0 }' "${redirects_file}")"
+	rw_entry="$(awk '$3 == "200" && $2 == "/" { n++ } END { print n + 0 }' "${redirects_file}")"
 	rw_bad="$(awk '$3 == "200" && $2 ~ /index\.html$/ { n++ } END { print n + 0 }' "${redirects_file}")"
 	# NON-VACUITY: a file with no 200 rows would make the "none are bad" check
 	# below true for the emptiest possible reason. `rewritePrefixes()` yields
@@ -1443,10 +1444,17 @@ else
 	# `/collab/join`. `/new` is the clean-start address on a host whose root is
 	# already the language (`noirstudio.dev/new`), and it is in the same file
 	# because one tree serves every domain the project has.
-	if [ "${rw_total}" = "12" ]; then
-		ck ok "the shipped _redirects carries ${rw_total} 200-rewrites, so the target check has a subject"
+	#
+	# Plus ONE row that is not a rewrite to the entry document:
+	# `/s/*/bundle  /s/:splat/bundle  200`, above `/s/*`. A snapshot's bundle
+	# is a file beneath its page, and Cloudflare Pages applies a matching row
+	# even where a file exists, so without that row `/s/*` answers the bundle
+	# with the application shell. Both counts are held, so neither a lost
+	# prefix nor a lost or extra exclusion passes.
+	if [ "${rw_total}" = "13" ] && [ "${rw_entry}" = "12" ]; then
+		ck ok "the shipped _redirects carries ${rw_entry} entry-document rewrites and $((rw_total - rw_entry)) file exclusion, so the target check has a subject"
 	else
-		ck fail "the shipped _redirects carries ${rw_total} 200-rewrites, not the 12 rewritePrefixes() implies"
+		ck fail "the shipped _redirects carries ${rw_entry} entry-document rewrites of ${rw_total} 200 rows, not the 12 rewritePrefixes() implies plus the one /s/*/bundle exclusion"
 	fi
 	if [ "${rw_bad}" = "0" ]; then
 		ck ok "none of them targets /index.html, so the host has nothing left to normalise into a 308"
