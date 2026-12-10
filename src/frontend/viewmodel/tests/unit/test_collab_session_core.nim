@@ -176,7 +176,9 @@ suite "collaborative ViewModel M2 session core":
     op.actorId = "peer-actor"
     op.replicaId = "peer-replica"
     op.opId = "peer-actor:1"
-    check core.applyRemoteViewOp(op).status != asRejected
+    let sameUser = PeerIdentity(
+      peerId: "peer-replica", principalId: core.localPrincipalId)
+    check core.applyRemoteViewOp(sameUser, op).status != asRejected
     check vm.selectedEntry.val == some(2'i64)
     check vm.selectedCallKey.val == ""
 

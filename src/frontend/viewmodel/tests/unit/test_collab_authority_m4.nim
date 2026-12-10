@@ -118,6 +118,10 @@ proc debugOp(principalId, actorId, opId, leaseId: string;
       "args": {"threadId": 1},
     })
 
+proc connectionOf(principalId: PrincipalId): PeerIdentity =
+  ## The connection a principal's own commands arrive on.
+  PeerIdentity(peerId: "peer-" & principalId, principalId: principalId)
+
 type
   SerializedBackend = ref object
     inFlight*: bool
@@ -187,9 +191,11 @@ suite "collaborative ViewModel M4 backend authority":
     check doc.applyViewOp(driverGrantOp(driver, "lease-driver", "driver-op", 3)).status == asApplied
 
     let first = authority.submitDebugCommand(
-      doc, debugOp(driver, "actor-driver", "debug-driver", "lease-driver", 4))
+      doc, connectionOf(driver),
+      debugOp(driver, "actor-driver", "debug-driver", "lease-driver", 4))
     let second = authority.submitDebugCommand(
-      doc, debugOp(nonDriver, "actor-other", "debug-other", "lease-driver", 5,
+      doc, connectionOf(nonDriver),
+      debugOp(nonDriver, "actor-other", "debug-other", "lease-driver", 5,
         grantIds = @["grant-debug-other"]))
 
     check first.status != asRejected
@@ -213,10 +219,12 @@ suite "collaborative ViewModel M4 backend authority":
     check doc.applyViewOp(driverGrantOp(driver, "lease-driver", "driver-op", 2)).status == asApplied
 
     let first = authority.submitDebugCommand(
-      doc, debugOp(driver, "actor-driver", "debug-next", "lease-driver", 3,
+      doc, connectionOf(driver),
+      debugOp(driver, "actor-driver", "debug-next", "lease-driver", 3,
         command = "next"))
     let second = authority.submitDebugCommand(
-      doc, debugOp(driver, "actor-driver", "debug-step-in", "lease-driver", 4,
+      doc, connectionOf(driver),
+      debugOp(driver, "actor-driver", "debug-step-in", "lease-driver", 4,
         command = "stepIn"))
 
     check first.status != asRejected
@@ -251,7 +259,8 @@ suite "collaborative ViewModel M4 backend authority":
     check doc.applyViewOp(driverGrantOp(driver, "lease-driver", "driver-op", 2)).status == asApplied
 
     let result = authority.submitDebugCommand(
-      doc, debugOp(other, "actor-other", "debug-other", "lease-driver", 3))
+      doc, connectionOf(other),
+      debugOp(other, "actor-other", "debug-other", "lease-driver", 3))
 
     check result.status == asRejected
     check mock.receivedCommands.len == 0

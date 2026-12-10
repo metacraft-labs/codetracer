@@ -3,6 +3,13 @@
 ## M5 uses a deliberately small, line-delimited JSON protocol over loopback TCP.
 ## The transport keeps deterministic test controls from the in-memory room:
 ## explicit delivery, duplicate, drop, delay, and reverse-order delivery.
+##
+## The room is the connection layer for its peers. It admits each socket as a
+## principal (`acceptPeer`, `bindPeerIdentity`) and stamps that identity on
+## every frame as the frame's `sender`: on frames it delivers, from the entry
+## for `fromPeerId`; on frames it reads from a peer's socket, from that
+## socket's entry. A peer's own claim about who it is never reaches a
+## receiver as the sender.
 
 import std/[json, net, options, os, strutils]
 
@@ -23,6 +30,10 @@ type
     kind*: LocalSocketMessageKind
     fromPeerId*: string
     toPeerId*: string
+    sender*: PeerIdentity
+      ## **STAMPED BY THE ROOM**, never taken from the peer that wrote the
+      ## frame: `deliverPending` and `readPeerFrame` overwrite it from the
+      ## room's admitted peers.
     requestId*: string
     command*: string
     reason*: string
@@ -39,6 +50,8 @@ type
 
   LocalSocketPeer* = ref object
     id*: string
+    principalId*: PrincipalId
+      ## The principal the room admitted this socket as.
     socket*: Socket
     connected*: bool
 
@@ -99,6 +112,10 @@ proc toJson*(message: LocalSocketRoomMessage): JsonNode =
     "kind": $message.kind,
     "fromPeerId": message.fromPeerId,
     "toPeerId": message.toPeerId,
+    "sender": {
+      "peerId": message.sender.peerId,
+      "principalId": message.sender.principalId,
+    },
     "requestId": message.requestId,
     "command": message.command,
     "reason": message.reason,
@@ -122,6 +139,9 @@ proc parseLocalSocketRoomMessage*(node: JsonNode): LocalSocketRoomMessage =
   result.kind = parseEnumValue(node{"kind"}.getStr(""), lsmError)
   result.fromPeerId = node{"fromPeerId"}.getStr("")
   result.toPeerId = node{"toPeerId"}.getStr("")
+  result.sender = PeerIdentity(
+    peerId: node{"sender", "peerId"}.getStr(""),
+    principalId: node{"sender", "principalId"}.getStr(""))
   result.requestId = node{"requestId"}.getStr("")
   result.command = node{"command"}.getStr("")
   result.reason = node{"reason"}.getStr("")
@@ -215,9 +235,48 @@ proc findPeerIndex(room: LocalSocketRoomTransport; peerId: string): int =
       return i
   -1
 
+proc admitAs(peer: LocalSocketPeer; principalId: PrincipalId) =
+  ## Bind `peer` to `principalId`. A peer id keeps the principal it was first
+  ## admitted with: binding it to another one raises, because rebinding it
+  ## would re-attribute everything sent under that id from then on.
+  if peer.principalId.len > 0 and peer.principalId != principalId:
+    raise newException(ValueError,
+      "room endpoint " & peer.id & " is already bound to principal " &
+      peer.principalId)
+  peer.principalId = principalId
+
+proc bindPeerIdentity*(room: LocalSocketRoomTransport;
+                       peerId: string;
+                       principalId: PrincipalId) =
+  ## Admit a SEND-ONLY endpoint — the authority or the backend that the
+  ## controlling process speaks for — as `principalId`, so the frames it
+  ## enqueues are delivered with that sender.
+  if room.isNil:
+    return
+  let existing = room.findPeerIndex(peerId)
+  if existing >= 0:
+    room.peers[existing].admitAs(principalId)
+  else:
+    room.peers.add LocalSocketPeer(
+      id: peerId, principalId: principalId, connected: false)
+
+proc boundIdentity*(room: LocalSocketRoomTransport;
+                    peerId: string): PeerIdentity =
+  ## The identity the room admitted `peerId` as; an unbound identity (empty
+  ## principal) for an id it never admitted.
+  let index = room.findPeerIndex(peerId)
+  if index < 0:
+    return PeerIdentity(peerId: peerId)
+  PeerIdentity(peerId: peerId, principalId: room.peers[index].principalId)
+
 proc acceptPeer*(room: LocalSocketRoomTransport;
-                 expectedPeerId = "";
+                 expectedPeerId: string;
+                 principalId: PrincipalId;
                  timeoutMs = DefaultFrameTimeoutMs): string =
+  ## Accept the next connection, whose hello must name `expectedPeerId` (any
+  ## id, when empty), and admit it as `principalId`. The principal is the
+  ## room's decision, made by whoever set the session up; the hello only
+  ## says which of the expected peers is calling.
   var client = newSocket()
   room.server.accept(client)
   let hello = client.recvFrame(timeoutMs)
@@ -231,12 +290,18 @@ proc acceptPeer*(room: LocalSocketRoomTransport;
       "expected peer " & expectedPeerId & " but got " & result)
   let existing = room.findPeerIndex(result)
   if existing >= 0:
+    try:
+      room.peers[existing].admitAs(principalId)
+    except ValueError:
+      client.close()
+      raise
     if not room.peers[existing].socket.isNil:
       room.peers[existing].socket.close()
     room.peers[existing].socket = client
     room.peers[existing].connected = true
   else:
-    room.peers.add LocalSocketPeer(id: result, socket: client, connected: true)
+    room.peers.add LocalSocketPeer(
+      id: result, principalId: principalId, socket: client, connected: true)
 
 proc connectPeerSocket*(host: string;
                         port: Port;
@@ -354,8 +419,10 @@ proc deliverPending*(room: LocalSocketRoomTransport;
   if room.isNil or index < 0 or index >= room.pending.len:
     return none(LocalSocketDelivery)
 
-  let message = room.pending[index]
+  var message = room.pending[index]
   room.pending.delete(index)
+  # The receiver learns who sent this from the room, not from the frame.
+  message.sender = room.boundIdentity(message.fromPeerId)
   var delivery = LocalSocketDelivery(message: message)
   let peerIndex = room.findPeerIndex(message.toPeerId)
   if peerIndex < 0:
@@ -387,7 +454,15 @@ proc deliverReverse*(room: LocalSocketRoomTransport) =
 proc readPeerFrame*(room: LocalSocketRoomTransport;
                     peerId: string;
                     timeoutMs = DefaultFrameTimeoutMs): Option[LocalSocketRoomMessage] =
+  ## Read the next frame from the socket admitted as `peerId`. The frame's
+  ## `fromPeerId` and `sender` are set from that admission, whatever the peer
+  ## wrote in them: the room knows which socket the bytes came from.
   let index = room.findPeerIndex(peerId)
   if index < 0 or room.peers[index].socket.isNil:
     return none(LocalSocketRoomMessage)
-  room.peers[index].socket.recvFrame(timeoutMs)
+  result = room.peers[index].socket.recvFrame(timeoutMs)
+  if result.isSome:
+    var message = result.get
+    message.fromPeerId = peerId
+    message.sender = room.boundIdentity(peerId)
+    result = some(message)

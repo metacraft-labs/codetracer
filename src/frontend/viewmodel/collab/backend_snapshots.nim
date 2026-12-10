@@ -4,7 +4,7 @@ import std/[json, strutils]
 
 import isonim/core/signals
 
-import ./[capabilities, reducer, types]
+import ./[capabilities, peer_binding, reducer, session_core, types]
 import ../store/replay_data_store
 import ../store/types as store_types
 import ../sync/signal_serializer
@@ -27,6 +27,13 @@ proc backendSnapshot*(sessionId: string;
 proc applyAuthoritativeBackendSnapshot*(
     document: var SharedSessionDocument;
     snapshot: BackendDataSnapshotEnvelope): ApplyResult =
+  ## The backend-fact rule: owner lock, emitter capability, epoch order.
+  ##
+  ## `emittedByPrincipalId` is taken as given here, which is right for the
+  ## backend owner applying the snapshot its own backend just produced. A
+  ## snapshot that arrived on a peer connection goes through
+  ## `applyRemoteBackendSnapshot`, which first holds that field to the
+  ## connection's bound identity.
   if document.state.sessionId.len > 0 and snapshot.sessionId != document.state.sessionId:
     return rejected("sessionId mismatch")
   if snapshot.backendOwnerId.len == 0 or
@@ -46,6 +53,38 @@ proc applyAuthoritativeBackendSnapshot*(
     document.state.revision.inc
     return applied("backend snapshot accepted")
   rejected("stale or cross-owner backend snapshot")
+
+proc applyRemoteBackendSnapshot*(
+    document: var SharedSessionDocument;
+    sender: PeerIdentity;
+    snapshot: BackendDataSnapshotEnvelope): ApplyResult =
+  ## Apply a backend snapshot received on the connection bound to `sender`.
+  ##
+  ## The emitter the snapshot names must be the connection's principal, or
+  ## the session authority must be forwarding it
+  ## (`peer_binding.checkSenderBinding`); only then is the owner and epoch
+  ## rule applied. A snapshot is credited to the peer that sent it, so one
+  ## that names the backend owner as its emitter is not taken as the owner's.
+  let binding = document.state.checkSenderBinding(
+    sender, snapshot.emittedByPrincipalId)
+  if binding.status == asRejected:
+    return binding
+  document.applyAuthoritativeBackendSnapshot(snapshot)
+
+proc acceptBackendSnapshot*(core: CollaborativeSessionCore;
+                            sender: PeerIdentity;
+                            snapshot: BackendDataSnapshotEnvelope): ApplyResult =
+  ## Apply a backend snapshot received on the connection bound to `sender` to
+  ## the core's document (`applyRemoteBackendSnapshot`), log a refusal
+  ## against `sender` beside the core's other remote rejections, and project
+  ## the document.
+  if core.isNil:
+    return rejected("missing collaborative session core")
+  result = core.document.applyRemoteBackendSnapshot(sender, snapshot)
+  if result.status == asRejected:
+    core.recordRemoteRejection(rmkBackendSnapshot, sender,
+      snapshot.emittedByPrincipalId, "", result.reason)
+  core.projectCurrentState()
 
 proc readUint64(payload: JsonNode; key: string; fallback = 0'u64): uint64 =
   let value = payload{key}
@@ -108,7 +147,11 @@ proc projectBackendSnapshotToStore*(store: ReplayDataStore;
 proc applyAndProjectBackendSnapshot*(
     document: var SharedSessionDocument;
     store: ReplayDataStore;
+    sender: PeerIdentity;
     snapshot: BackendDataSnapshotEnvelope): ApplyResult =
-  result = document.applyAuthoritativeBackendSnapshot(snapshot)
+  ## Apply a backend snapshot received on the connection bound to `sender`
+  ## (`applyRemoteBackendSnapshot`) and, when it is accepted, project it into
+  ## `store`.
+  result = document.applyRemoteBackendSnapshot(sender, snapshot)
   if result.status == asApplied:
     store.projectBackendSnapshotToStore(snapshot)

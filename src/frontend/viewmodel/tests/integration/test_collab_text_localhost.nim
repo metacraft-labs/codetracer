@@ -149,7 +149,8 @@ suite "PLAT-33 — three peers over the real local-network transport":
           backendOwnerId = Authority),
         session: initPeerSession(peerId(i)),
         editor: initEditorState(baseDoc))
-      counted room.acceptPeer(peerId(i)) == peerId(i)
+      # Each peer's principal is its peer id, as the envelopes below name it.
+      counted room.acceptPeer(peerId(i), peerId(i)) == peerId(i)
       peers.add p
     counted peers.len == PeerCount
 

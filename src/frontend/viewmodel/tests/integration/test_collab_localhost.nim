@@ -12,7 +12,7 @@ import std/[
   unittest,
 ]
 
-import ../../collab/[backend_snapshots, codec, reducer, types]
+import ../../collab/[backend_snapshots, codec, peer_binding, reducer, types]
 import ../../collab/transport/[in_memory, local_socket]
 
 type
@@ -50,6 +50,7 @@ type
     opId: ViewOpId
     joinTailLen: int
     backendEpoch: uint64
+    sender: PeerIdentity
 
   TransportConformanceHarness = ref object
     enqueueViewOp: proc(seq: uint64; entryId: int) {.closure.}
@@ -116,6 +117,9 @@ proc protocolDump(harness: LocalhostHarness): string =
 
 proc newLocalhostHarness(name: string): LocalhostHarness =
   let transport = newLocalSocketRoomTransportForNamespace(name)
+  # This process speaks for the session authority; the room delivers what it
+  # enqueues as "authority" with the authority's principal.
+  transport.bindPeerIdentity("authority", "principal-owner")
   result = LocalhostHarness(
     sessionId: "localhost-" & name,
     traceIdentity: "localhost-trace",
@@ -167,7 +171,12 @@ proc broadcastAccepted(harness: LocalhostHarness;
 proc submitToAuthority(harness: LocalhostHarness;
                        fromPeerId: string;
                        op: ViewOpEnvelope): ApplyResult =
-  result = harness.authorityDocument.applyViewOp(op)
+  # Attributed to the identity the room admitted `fromPeerId` as, like every
+  # other receiver of remote input.
+  result = harness.authorityDocument.state.checkSenderBinding(
+    harness.transport.boundIdentity(fromPeerId), op.principalId)
+  if result.status != asRejected:
+    result = harness.authorityDocument.applyViewOp(op)
   harness.protocolLog.add "authority " & $result.status & " " & op.opId &
     " from " & fromPeerId & " " & result.reason
   if result.status != asRejected and not harness.acceptedLog.containsOp(op.opId):
@@ -232,7 +241,7 @@ proc addPeer(harness: LocalhostHarness;
     harness.backendOwnerId,
   ]
   result.process = startProcess(harness.peerBinary, args = args)
-  let acceptedId = harness.transport.acceptPeer(peerId)
+  let acceptedId = harness.transport.acceptPeer(peerId, principal)
   doAssert acceptedId == peerId
   harness.peers.add result
   harness.protocolLog.add "peer process joined " & peerId
@@ -374,41 +383,44 @@ proc sampleBackendSnapshot(): BackendDataSnapshotEnvelope =
 proc toConformanceMessage(message: InMemoryRoomMessage): ConformanceReceived =
   case message.kind
   of imkViewOp:
-    ConformanceReceived(kind: cmkViewOp, opId: message.op.opId)
+    result = ConformanceReceived(kind: cmkViewOp, opId: message.op.opId)
   of imkJoinSnapshot:
-    ConformanceReceived(
+    result = ConformanceReceived(
       kind: cmkJoinSnapshot,
       joinTailLen: message.tail.len,
     )
   of imkBackendSnapshot:
-    ConformanceReceived(
+    result = ConformanceReceived(
       kind: cmkBackendSnapshot,
       backendEpoch: message.backendSnapshot.backendEpoch,
     )
+  result.sender = message.sender
 
 proc toConformanceMessage(message: LocalSocketRoomMessage): ConformanceReceived =
   case message.kind
   of lsmViewOp:
-    ConformanceReceived(kind: cmkViewOp, opId: message.op.opId)
+    result = ConformanceReceived(kind: cmkViewOp, opId: message.op.opId)
   of lsmJoinSnapshot:
-    ConformanceReceived(
+    result = ConformanceReceived(
       kind: cmkJoinSnapshot,
       joinTailLen: message.tail.len,
     )
   of lsmBackendSnapshot:
-    ConformanceReceived(
+    result = ConformanceReceived(
       kind: cmkBackendSnapshot,
       backendEpoch: message.backendSnapshot.backendEpoch,
     )
   else:
-    ConformanceReceived(kind: cmkNone)
+    return ConformanceReceived(kind: cmkNone)
+  result.sender = message.sender
 
 proc newInMemoryConformanceHarness(): TransportConformanceHarness =
   let room = newInMemoryRoomTransport()
   var received: seq[InMemoryRoomMessage] = @[]
   var readIndex = 0
-  room.registerPeer("a", proc(message: InMemoryRoomMessage) = discard)
-  room.registerPeer("b", proc(message: InMemoryRoomMessage) =
+  room.registerPeer("a", "principal-a",
+    proc(message: InMemoryRoomMessage) = discard)
+  room.registerPeer("b", "principal-b", proc(message: InMemoryRoomMessage) =
     received.add message)
 
   proc enqueueViewOp(seq: uint64; entryId: int) =
@@ -451,9 +463,9 @@ proc newInMemoryConformanceHarness(): TransportConformanceHarness =
 proc newLocalSocketConformanceHarness(): TransportConformanceHarness =
   let room = newLocalSocketRoomTransportForNamespace("transport-conformance")
   let clientA = connectPeerSocket("127.0.0.1", room.port, "a")
-  discard room.acceptPeer("a")
+  discard room.acceptPeer("a", "principal-a")
   let clientB = connectPeerSocket("127.0.0.1", room.port, "b")
-  discard room.acceptPeer("b")
+  discard room.acceptPeer("b", "principal-b")
   room.setFaultDelay(1)
 
   proc enqueueViewOp(seq: uint64; entryId: int) =
@@ -510,6 +522,10 @@ proc runTransportConformance(label: string;
     check first.opId == "actor-a:2"
     check second.kind == cmkViewOp
     check second.opId == "actor-a:1"
+    # The receiver is told who sent each message by the room, as the
+    # identity the room admitted the sending endpoint with.
+    check first.sender == PeerIdentity(peerId: "a", principalId: "principal-a")
+    check second.sender == first.sender
 
     harness.enqueueJoinSnapshot(3, 3)
     harness.enqueueBackendSnapshot()

@@ -161,25 +161,29 @@ proc acceptsWebRtcP2P*(transportHints: openArray[string]): bool =
   hasWebRtc and hasP2P and ciRelayDisabled
 
 proc applyWebRtcFrame*(core: CollaborativeSessionCore;
+                       sender: PeerIdentity;
                        frame: WebRtcFrame): ApplyResult =
+  ## Apply one frame received on the DataChannel whose remote end the
+  ## rendezvous service recorded as `sender`.
+  ##
+  ## `frame.fromPeerId` and every principal inside the frame were written by
+  ## the sender and attribute nothing; each frame kind goes through the core
+  ## entry point that holds its claim to `sender`.
   if core.isNil:
     return rejected("missing collaborative session core")
   case frame.kind
   of wrfkViewOp:
-    result = core.applyRemoteViewOp(frame.op)
+    result = core.applyRemoteViewOp(sender, frame.op)
   of wrfkJoinSnapshot:
-    core.loadJoinSnapshot(frame.snapshot)
-    result = applied("snapshot loaded")
-    for op in frame.tail:
-      result = core.applyRemoteViewOp(op)
+    result = core.acceptJoinSnapshot(sender, frame.snapshot, frame.tail)
   of wrfkBackendSnapshot:
-    result = core.document.applyAuthoritativeBackendSnapshot(frame.backendSnapshot)
-    core.projectCurrentState()
+    result = core.acceptBackendSnapshot(sender, frame.backendSnapshot)
 
 when defined(js):
   proc jsStartWebRtc(roomId, rendezvousUrl, inviteToken, peerId, principalId,
                      actorId, replicaId: cstring; host: bool;
-                     onData: proc(raw: cstring) {.closure.}): bool {.importjs: """
+                     onData: proc(raw, remotePeerId,
+                                  remotePrincipalId: cstring) {.closure.}): bool {.importjs: """
     (function(roomId, rendezvousUrl, inviteToken, peerId, principalId, actorId,
               replicaId, host, onData) {
       if (typeof RTCPeerConnection === "undefined") return false;
@@ -235,6 +239,10 @@ when defined(js):
         rendezvousUrl: rendezvous,
         roomToken: "",
         remotePeerId: "",
+        // peerId -> principalId, ONLY as the rendezvous service lists its
+        // admitted peers. Never filled from DataChannel bytes: this is the
+        // identity every received frame is attributed to.
+        peerPrincipals: {},
         lastSignalSequence: 0,
         pc: new RTCPeerConnection({
           iceServers: window.CODETRACER_COLLAB_WEBRTC_ICE_SERVERS || []
@@ -247,6 +255,15 @@ when defined(js):
         ready: false,
         failed: false
       };
+
+      function notePeers(peers) {
+        for (const peer of peers || []) {
+          if (peer && peer.peerId) {
+            record.peerPrincipals[String(peer.peerId)] =
+              String(peer.principalId || "");
+          }
+        }
+      }
 
       function attach(channel) {
         record.channel = channel;
@@ -264,7 +281,11 @@ when defined(js):
             event: "datachannel-message",
             direction: "receive"
           });
-          onData(raw);
+          // The remote end as the rendezvous service admitted it. A peer the
+          // service has not listed has no principal here, and the core then
+          // refuses everything it sends.
+          const remote = String(record.remotePeerId || "");
+          onData(raw, remote, record.peerPrincipals[remote] || "");
         };
       }
 
@@ -317,6 +338,7 @@ when defined(js):
           if (!response.ok) throw new Error(await response.text());
           const payload = await response.json();
           if (payload.acceptsViewOps === true) throw new Error("rendezvous accepted ViewOps");
+          notePeers(payload.peers);
           for (const signal of payload.signals || []) {
             record.lastSignalSequence = Math.max(record.lastSignalSequence, signal.sequence || 0);
             await onSignal(signal);
@@ -337,6 +359,7 @@ when defined(js):
         if (room.acceptsViewOps === true) throw new Error("rendezvous accepted ViewOps");
         record.roomToken = room.roomToken || "";
         record.lastSignalSequence = 0;
+        notePeers(room.peers);
         log({event: "rendezvous-room-created"});
         await flushPendingCandidates();
         await record.pc.setLocalDescription(await record.pc.createOffer());
@@ -361,6 +384,7 @@ when defined(js):
         if (room.acceptsViewOps === true) throw new Error("rendezvous accepted ViewOps");
         record.roomToken = room.roomToken || "";
         record.lastSignalSequence = 0;
+        notePeers(room.peers);
         for (const peer of room.peers || []) {
           if (peer.peerId !== id) {
             record.remotePeerId = peer.peerId;
@@ -444,9 +468,12 @@ proc startWebRtcRoomTransport*(core: CollaborativeSessionCore;
       cstring(core.localActorId),
       cstring(core.localReplicaId),
       host,
-      proc(raw: cstring) {.closure.} =
+      proc(raw, remotePeerId, remotePrincipalId: cstring) {.closure.} =
         try:
-          discard core.applyWebRtcFrame(parseWebRtcFrame($raw))
+          discard core.applyWebRtcFrame(
+            PeerIdentity(peerId: $remotePeerId,
+              principalId: $remotePrincipalId),
+            parseWebRtcFrame($raw))
         except CatchableError:
           discard)
   else:

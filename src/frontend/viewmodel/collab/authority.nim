@@ -5,7 +5,7 @@ import std/json
 import isonim/core/async_compat
 
 import ../backend/[backend_service, dap_commands]
-import ./[reducer, types]
+import ./[peer_binding, reducer, types]
 
 type
   AuditEventKind* = enum
@@ -23,6 +23,19 @@ type
     sequence*: uint64
     kind*: AuditEventKind
     principalId*: PrincipalId
+      ## **WHO THE DECISION IS ATTRIBUTED TO, AS THE CONNECTION ESTABLISHED
+      ## IT** — the principal bound to the connection the operation arrived
+      ## on. The one exception is an operation the session authority
+      ## forwarded and that was accepted as forwarded: it is attributed to
+      ## the principal the authority vouched for, and `senderPrincipalId`
+      ## names the authority. A refused operation is always attributed to its
+      ## sender, whatever principal it named.
+    senderPeerId*: string
+    senderPrincipalId*: PrincipalId
+      ## The connection the operation arrived on.
+    claimedPrincipalId*: PrincipalId
+      ## The principal the operation itself named. Recorded so a refused
+      ## operation shows both names; never used for attribution.
     actorId*: ActorId
     opId*: ViewOpId
     grantId*: CapabilityGrantId
@@ -115,8 +128,23 @@ proc debugCommandArgs(op: ViewOpEnvelope): JsonNode =
   let args = op.payload{"args"}
   if args.isNil: newJObject() else: args
 
+proc attributedPrincipal(sender: PeerIdentity;
+                         op: ViewOpEnvelope;
+                         status: ApplyStatus): PrincipalId =
+  ## The principal an audit entry or a queued command is recorded under.
+  ##
+  ## The sender's own, unless the operation was accepted although it named
+  ## somebody else — which `peer_binding.checkSenderBinding` allows only for
+  ## an operation the session authority forwarded. A refused operation is
+  ## never recorded under the name it used.
+  if status == asRejected or op.principalId == sender.principalId:
+    sender.principalId
+  else:
+    op.principalId
+
 proc appendAudit(authority: BackendCommandAuthority;
                  kind: AuditEventKind;
+                 sender: PeerIdentity;
                  op: ViewOpEnvelope;
                  status: ApplyStatus;
                  reason = "") =
@@ -126,7 +154,10 @@ proc appendAudit(authority: BackendCommandAuthority;
   authority.auditLog.add AuditLogEntry(
     sequence: authority.nextSequence,
     kind: kind,
-    principalId: op.principalId,
+    principalId: attributedPrincipal(sender, op, status),
+    senderPeerId: sender.peerId,
+    senderPrincipalId: sender.principalId,
+    claimedPrincipalId: op.principalId,
     actorId: op.actorId,
     opId: op.opId,
     grantId: op.grantId,
@@ -137,8 +168,12 @@ proc appendAudit(authority: BackendCommandAuthority;
   )
 
 proc auditViewOp*(authority: BackendCommandAuthority;
+                  sender: PeerIdentity;
                   op: ViewOpEnvelope;
                   result: ApplyResult) =
+  ## Record the decision on `op`, received on the connection bound to
+  ## `sender`, for the kinds the audit trail covers (capability, driver and
+  ## debug-command decisions).
   let kind =
     case op.kind
     of vokGrantCapabilities:
@@ -157,7 +192,7 @@ proc auditViewOp*(authority: BackendCommandAuthority;
       if result.status == asRejected: aekDebugCommandRejected else: aekDebugCommandAccepted
     else:
       return
-  authority.appendAudit(kind, op, result.status, result.reason)
+  authority.appendAudit(kind, sender, op, result.status, result.reason)
 
 proc processQueue(authority: BackendCommandAuthority) =
   if authority.isNil or authority.backend.isNil or authority.inFlight:
@@ -181,12 +216,13 @@ proc processQueue(authority: BackendCommandAuthority) =
   )
 
 proc enqueueBackendCommand(authority: BackendCommandAuthority;
+                           sender: PeerIdentity;
                            op: ViewOpEnvelope) =
   authority.nextSequence.inc
   authority.pending.add QueuedBackendCommand(
     sequence: authority.nextSequence,
     opId: op.opId,
-    principalId: op.principalId,
+    principalId: attributedPrincipal(sender, op, asApplied),
     actorId: op.actorId,
     leaseId: op.driverLeaseId,
     command: op.debugCommandName,
@@ -196,25 +232,59 @@ proc enqueueBackendCommand(authority: BackendCommandAuthority;
 
 proc submitDebugCommand*(authority: BackendCommandAuthority;
                          document: var SharedSessionDocument;
+                         sender: PeerIdentity;
                          op: ViewOpEnvelope): ApplyResult =
+  ## Decide a debug command received on the connection bound to `sender`
+  ## (the backend owner's own commands pass its local identity), audit the
+  ## decision and queue an accepted command for the backend.
+  ##
+  ## The command is checked against the connection before anything else
+  ## (`peer_binding.checkSenderBinding`): `vokDebugCommand` is authorized by
+  ## the principal it names and by that principal's driver lease, so a
+  ## command naming the driver from another peer's connection is refused, and
+  ## audited as that peer's.
   if op.kind != vokDebugCommand:
     return rejected("not a debug command")
+
+  let binding = document.state.checkSenderBinding(sender, op.principalId)
+  if binding.status == asRejected:
+    result = binding
+    authority.auditViewOp(sender, op, result)
+    return
 
   let command = op.debugCommandName
   if command.len == 0:
     result = rejected("missing debug command")
-    authority.auditViewOp(op, result)
+    authority.auditViewOp(sender, op, result)
     return
   if not command.isValidDapCommand:
     result = rejected("invalid debug command")
-    authority.auditViewOp(op, result)
+    authority.auditViewOp(sender, op, result)
     return
   if not command.isDriverOnlyDebugCommand:
     result = rejected("debug command is not driver-authorized in M4")
-    authority.auditViewOp(op, result)
+    authority.auditViewOp(sender, op, result)
     return
 
   result = document.applyViewOp(op)
-  authority.auditViewOp(op, result)
+  authority.auditViewOp(sender, op, result)
   if result.status notin {asRejected, asDuplicate}:
-    authority.enqueueBackendCommand(op)
+    authority.enqueueBackendCommand(sender, op)
+
+proc submitViewOp*(authority: BackendCommandAuthority;
+                   document: var SharedSessionDocument;
+                   sender: PeerIdentity;
+                   op: ViewOpEnvelope): ApplyResult =
+  ## The session authority's entry point for an operation received on the
+  ## connection bound to `sender`.
+  ##
+  ## A debug command goes through `submitDebugCommand`. Any other operation
+  ## is held to the connection first (`peer_binding.checkSenderBinding`),
+  ## then reduced into `document`, and the decision is audited against
+  ## `sender`. `authority` may be nil, in which case nothing is audited.
+  if op.kind == vokDebugCommand:
+    return authority.submitDebugCommand(document, sender, op)
+  result = document.state.checkSenderBinding(sender, op.principalId)
+  if result.status != asRejected:
+    result = document.applyViewOp(op)
+  authority.auditViewOp(sender, op, result)

@@ -249,26 +249,41 @@ proc newPeerOp(h: M8Harness; peer: M8Peer; kind: ViewOpKind; targetPath: string;
     unknownFields: newJObject(),
   )
 
-proc applyAcceptedOp(peer: M8Peer; op: ViewOpEnvelope): ApplyResult =
-  result = peer.session.collabCore.applyRemoteViewOp(op)
+proc authorityIdentity(h: M8Harness): PeerIdentity =
+  PeerIdentity(peerId: "authority", principalId: h.authorityPrincipalId)
+
+proc backendIdentity(h: M8Harness): PeerIdentity =
+  PeerIdentity(peerId: "backend", principalId: h.backendOwnerId)
+
+proc boundIdentity(h: M8Harness; fromPeerId: string): PeerIdentity =
+  ## The identity of the connection `fromPeerId` names, as this harness's
+  ## stand-in for a connection layer admitted it; unbound for an unknown id.
+  if fromPeerId == "authority":
+    return h.authorityIdentity
+  for peer in [h.web, h.tui, h.gpui]:
+    if not peer.isNil and peer.id == fromPeerId:
+      return PeerIdentity(peerId: peer.id, principalId: peer.principalId)
+  PeerIdentity(peerId: fromPeerId)
+
+proc applyAcceptedOp(h: M8Harness; peer: M8Peer;
+                     op: ViewOpEnvelope): ApplyResult =
+  ## Deliver an operation the authority accepted, forwarded on its connection.
+  result = peer.session.collabCore.applyRemoteViewOp(h.authorityIdentity, op)
   peer.session.collabCore.projectCurrentState()
   drain()
 
 proc submitToAuthority(h: M8Harness; fromPeerId: string;
                        op: ViewOpEnvelope): ApplyResult =
-  if op.kind == vokDebugCommand:
-    result = h.backendAuthority.submitDebugCommand(h.authorityDocument, op)
-  else:
-    result = h.authorityDocument.applyViewOp(op)
-    h.backendAuthority.auditViewOp(op, result)
+  result = h.backendAuthority.submitViewOp(
+    h.authorityDocument, h.boundIdentity(fromPeerId), op)
 
   h.protocolLog.add "authority " & $result.status & " " & op.opId &
     " from " & fromPeerId & " " & result.reason
   if result.status notin {asRejected, asDuplicate}:
     h.acceptedLog.add op
-    let webResult = h.web.applyAcceptedOp(op)
-    let tuiResult = h.tui.applyAcceptedOp(op)
-    let gpuiResult = h.gpui.applyAcceptedOp(op)
+    let webResult = h.applyAcceptedOp(h.web, op)
+    let tuiResult = h.applyAcceptedOp(h.tui, op)
+    let gpuiResult = h.applyAcceptedOp(h.gpui, op)
     h.protocolLog.add "deliver op " & op.opId & " to web => " & $webResult.status
     h.protocolLog.add "deliver op " & op.opId & " to tui => " & $tuiResult.status
     h.protocolLog.add "deliver op " & op.opId & " to gpui => " & $gpuiResult.status
@@ -512,6 +527,7 @@ proc emitBackendSnapshot(h: M8Harness; family: string; payload: JsonNode) =
   for peer in [h.web, h.tui, h.gpui]:
     let result = peer.session.collabCore.document.applyAndProjectBackendSnapshot(
       peer.session.store,
+      h.backendIdentity,
       snapshot)
     peer.session.collabCore.projectCurrentState()
     h.protocolLog.add "deliver backend snapshot " & family & "@" &

@@ -242,8 +242,16 @@ proc startCollabJoinSession*(core: CollaborativeSessionCore;
   core.installInitialGrants(grants)
 
   if not bootstrap{"tail"}.isNil and bootstrap{"tail"}.kind == JArray:
+    # The bootstrap is the control plane's answer to this client's own invite
+    # exchange, so its tail is the session authority's accepted log, handed
+    # on: it arrives as forwarded by the authority the bootstrap names, and
+    # the reducer still authorizes each operation as the principal it names.
+    let fromBootstrap = PeerIdentity(
+      peerId: "invite-bootstrap",
+      principalId: core.document.state.authority.principalId)
     for opNode in bootstrap{"tail"}:
-      let applyResult = core.applyRemoteViewOp(parseViewOpEnvelope(opNode))
+      let applyResult = core.applyRemoteViewOp(
+        fromBootstrap, parseViewOpEnvelope(opNode))
       if applyResult.status == asRejected:
         inc result.tailRejected
       else:

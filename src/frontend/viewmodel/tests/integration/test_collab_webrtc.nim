@@ -107,15 +107,22 @@ proc peerOp(h: M9Harness; peer: var Peer; kind: ViewOpKind; targetPath: string;
     unknownFields: newJObject(),
   )
 
-proc applyAuthority(h: M9Harness; op: ViewOpEnvelope): ApplyResult =
-  if op.kind == vokDebugCommand:
-    result = h.backendAuthority.submitDebugCommand(h.authorityDocument, op)
-  else:
-    result = h.authorityDocument.applyViewOp(op)
-    h.backendAuthority.auditViewOp(op, result)
+proc identity(peer: Peer): PeerIdentity =
+  ## What the DataChannel glue reports for this peer's end of a channel: the
+  ## principal the rendezvous service admitted it as.
+  PeerIdentity(peerId: peer.peerId, principalId: peer.principalId)
+
+proc authorityIdentity(h: M9Harness): PeerIdentity =
+  PeerIdentity(peerId: "authority", principalId: h.authorityPrincipalId)
+
+proc applyAuthority(h: M9Harness; sender: PeerIdentity;
+                    op: ViewOpEnvelope): ApplyResult =
+  ## The authority decides `op` as received from `sender`, then forwards what
+  ## it accepted to both peers on its own connection.
+  result = h.backendAuthority.submitViewOp(h.authorityDocument, sender, op)
   if result.status notin {asRejected, asDuplicate}:
-    discard h.web.core.applyRemoteViewOp(op)
-    discard h.tui.core.applyRemoteViewOp(op)
+    discard h.web.core.applyRemoteViewOp(h.authorityIdentity, op)
+    discard h.tui.core.applyRemoteViewOp(h.authorityIdentity, op)
 
 proc grantAll(h: M9Harness; principalId, grantId: string) =
   let op = h.authorityOp(
@@ -133,14 +140,14 @@ proc grantAll(h: M9Harness; principalId, grantId: string) =
       ],
       "targetPaths": @["*"],
     })
-  check h.applyAuthority(op).status != asRejected
+  check h.applyAuthority(h.authorityIdentity, op).status != asRejected
 
 proc grantDriver(h: M9Harness; principalId, leaseId: string) =
   let op = h.authorityOp(
     vokGrantDriver,
     "activeDriver",
     %*{"principalId": principalId, "leaseId": leaseId})
-  check h.applyAuthority(op).status != asRejected
+  check h.applyAuthority(h.authorityIdentity, op).status != asRejected
 
 proc newM9Harness(): M9Harness =
   result = M9Harness(
@@ -800,11 +807,14 @@ suite "M9 WebRTC collaboration transport":
       localReplicaId = "replica-b",
       backendOwnerId = "principal-a")
     receiver.loadJoinSnapshot(snapshot)
-    check receiver.applyWebRtcFrame(parseWebRtcFrame(received[0])).status != asRejected
-    check receiver.applyWebRtcFrame(parseWebRtcFrame(received[1])).status != asRejected
-    check receiver.applyWebRtcFrame(parseWebRtcFrame(received[2])).status == asDuplicate
+    # The frames came over the channel whose remote end the rendezvous
+    # service admitted as peer "a", principal "principal-a".
+    let fromA = PeerIdentity(peerId: "a", principalId: "principal-a")
+    check receiver.applyWebRtcFrame(fromA, parseWebRtcFrame(received[0])).status != asRejected
+    check receiver.applyWebRtcFrame(fromA, parseWebRtcFrame(received[1])).status != asRejected
+    check receiver.applyWebRtcFrame(fromA, parseWebRtcFrame(received[2])).status == asDuplicate
     check receiver.document.state.calltrace.selectedEntry.value == "12"
-    check receiver.applyWebRtcFrame(backendFrame).status == asApplied
+    check receiver.applyWebRtcFrame(fromA, backendFrame).status == asApplied
     check receiver.document.state.backendSnapshots.len == 1
 
     var converged = createCollaborativeSessionCore(
@@ -815,8 +825,8 @@ suite "M9 WebRTC collaboration transport":
       localReplicaId = "replica-c",
       backendOwnerId = "principal-a")
     converged.loadJoinSnapshot(snapshot)
-    discard converged.applyWebRtcFrame(parseWebRtcFrame(received[1]))
-    discard converged.applyWebRtcFrame(parseWebRtcFrame(received[0]))
+    discard converged.applyWebRtcFrame(fromA, parseWebRtcFrame(received[1]))
+    discard converged.applyWebRtcFrame(fromA, parseWebRtcFrame(received[0]))
     check converged.document.state.calltrace.selectedEntry.value ==
       receiver.document.state.calltrace.selectedEntry.value
     expect ValueError:
@@ -851,7 +861,8 @@ suite "M9 WebRTC collaboration transport":
       frames.add item.getStr
     check frames.len == 1
     h.audit.recordDataChannel()
-    let applyResult = tui.core.applyWebRtcFrame(parseWebRtcFrame(frames[0]))
+    let applyResult = tui.core.applyWebRtcFrame(
+      web.identity, parseWebRtcFrame(frames[0]))
     check applyResult.status != asRejected
     check tui.core.document.state.calltrace.selectedEntry.value == "42"
     check tuiAdapter.projection.calltraceSelectionId == "42"
@@ -871,14 +882,14 @@ suite "M9 WebRTC collaboration transport":
     let unauthorizedDebug = h.peerOp(tui, vokDebugCommand,
       "debugger.commands",
       %*{"command": "next", "leaseId": "lease-web", "args": {"threadId": 1}})
-    let rejectedBeforeHandoff = h.applyAuthority(unauthorizedDebug)
+    let rejectedBeforeHandoff = h.applyAuthority(tui.identity, unauthorizedDebug)
     check rejectedBeforeHandoff.status == asRejected
 
     h.grantDriver(tui.principalId, "lease-tui")
     let authorizedDebug = h.peerOp(tui, vokDebugCommand,
       "debugger.commands",
       %*{"command": "next", "leaseId": "lease-tui", "args": {"threadId": 1}})
-    let acceptedAfterHandoff = h.applyAuthority(authorizedDebug)
+    let acceptedAfterHandoff = h.applyAuthority(tui.identity, authorizedDebug)
     check acceptedAfterHandoff.status != asRejected
 
   test "security_collab_non_driver_webrtc_command_rejected":
@@ -888,7 +899,7 @@ suite "M9 WebRTC collaboration transport":
       "debugger.commands",
       %*{"command": "next", "leaseId": "lease-web", "args": {"threadId": 1}})
     let frame = parseWebRtcFrame(encodeViewOpFrame(tui.peerId, "authority", forged))
-    let result = h.applyAuthority(frame.op)
+    let result = h.applyAuthority(tui.identity, frame.op)
     check result.status == asRejected
     check "active driver" in result.reason or "driver lease" in result.reason
 

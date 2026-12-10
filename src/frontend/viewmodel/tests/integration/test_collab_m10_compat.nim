@@ -51,7 +51,11 @@ suite "collaborative ViewModel M10 compatibility":
       check compatibilityDecision(newerWire).kind == cdkApplyLocally
 
       let op = parseViewOpEnvelope(forwardedWire)
-      let result = harness.submitToAuthority("older-peer", op)
+      # The operation names the owner's principal, so it arrives on the
+      # owner's connection: the room attributes what it carries to the
+      # principal it admitted that connection as. The older peer's part is
+      # `forwardCompatibleViewOpJson` above.
+      let result = harness.submitToAuthority("owner", op)
       harness.deliverAll()
 
       check result.status == asApplied

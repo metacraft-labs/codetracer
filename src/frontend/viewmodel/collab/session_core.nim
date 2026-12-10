@@ -6,7 +6,9 @@
 
 import std/[json, options]
 
-import ./[reducer, types]
+import ./[peer_binding, reducer, types]
+
+export peer_binding
 
 type
   ProjectionCallback* = proc(state: SharedSessionViewState)
@@ -18,6 +20,25 @@ type
     localOnly*: bool
     publishedToPeer*: bool
 
+  RemoteMessageKind* = enum
+    rmkViewOp,
+    rmkJoinSnapshot,
+    rmkBackendSnapshot
+
+  RemoteRejection* = object
+    ## One message refused at the connection boundary or by the reducer.
+    ##
+    ## **ATTRIBUTED TO THE CONNECTION'S BOUND IDENTITY**, `sender` — the peer
+    ## that actually sent it. What the message itself claimed is kept beside
+    ## it in `claimedPrincipalId` for diagnosis, and never takes its place:
+    ## a log that recorded the claim would let a peer write entries under
+    ## another participant's name.
+    kind*: RemoteMessageKind
+    sender*: PeerIdentity
+    claimedPrincipalId*: PrincipalId
+    opId*: ViewOpId
+    reason*: string
+
   CollaborativeSessionCore* = ref object
     document*: SharedSessionDocument
     localActorId*: ActorId
@@ -27,6 +48,9 @@ type
     lamport*: uint64
     localOperationLog*: seq[ViewOpEnvelope]
     dispatchLog*: seq[LocalViewOpDispatch]
+    remoteRejections*: seq[RemoteRejection]
+      ## The local rejection log for remote input, each entry attributed to
+      ## the connection it arrived on.
     projectionCallbacks*: seq[ProjectionCallback]
     collaborationEnabled*: bool
     peerTransportStarted*: bool
@@ -86,11 +110,47 @@ proc projectCurrentState*(core: CollaborativeSessionCore) =
     if not callback.isNil:
       callback(core.document.state)
 
+proc localIdentity*(core: CollaborativeSessionCore;
+                    peerId = ""): PeerIdentity =
+  ## This replica's own principal, for input that does not cross a connection
+  ## to another participant: the session host submitting its own debug
+  ## command, an attached mirror of this user's own session. `peerId` names
+  ## the local endpoint in logs and defaults to this replica.
+  if core.isNil:
+    return PeerIdentity()
+  PeerIdentity(
+    peerId: if peerId.len > 0: peerId else: core.localReplicaId,
+    principalId: core.localPrincipalId)
+
+proc recordRemoteRejection*(core: CollaborativeSessionCore;
+                            kind: RemoteMessageKind;
+                            sender: PeerIdentity;
+                            claimedPrincipalId: PrincipalId;
+                            opId: ViewOpId;
+                            reason: string) =
+  ## Append to the local rejection log, attributed to `sender`.
+  if core.isNil:
+    return
+  core.remoteRejections.add RemoteRejection(
+    kind: kind,
+    sender: sender,
+    claimedPrincipalId: claimedPrincipalId,
+    opId: opId,
+    reason: reason)
+
 proc loadJoinSnapshot*(core: CollaborativeSessionCore;
                        snapshot: SharedSessionSnapshot) =
-  ## Replace the local document with a join snapshot and project it into the
-  ## installed panel ViewModels. Transport and room policy live above the core;
-  ## this helper keeps snapshot installation consistent for headless peers.
+  ## Replace the local document with `snapshot` and project it into the
+  ## installed panel ViewModels.
+  ##
+  ## **FOR A SNAPSHOT WHOSE ORIGIN IS ALREADY ESTABLISHED, NEVER FOR ONE
+  ## RECEIVED FROM ANOTHER USER.** It checks nothing: callers are the invite
+  ## bootstrap (fetched from the control plane), a mirror following its own
+  ## primary, a guest on the same-profile BroadcastChannel transport
+  ## (`transport/browser_channel`, whose peers are all this local user), and
+  ## test set-up. A snapshot that arrived on a connection to another
+  ## participant goes through `acceptJoinSnapshot`, which checks the
+  ## connection first.
   if core.isNil:
     return
   core.document = SharedSessionDocument(
@@ -101,15 +161,65 @@ proc loadJoinSnapshot*(core: CollaborativeSessionCore;
   core.projectCurrentState()
 
 proc applyRemoteViewOp*(core: CollaborativeSessionCore;
+                        sender: PeerIdentity;
                         op: ViewOpEnvelope): ApplyResult =
-  ## Apply an operation received from another peer and project the reducer
-  ## result. Local operation logs remain local-only; accepted room logs are
-  ## captured by the M3 headless harness.
+  ## Apply an operation received from another peer on the connection bound to
+  ## `sender`, and project the reducer result.
+  ##
+  ## **THE OPERATION IS AUTHORIZED AS THE CONNECTION'S PRINCIPAL.** The
+  ## reducer reads `op.principalId`, which the sender wrote, so it is held to
+  ## `sender` first (`peer_binding.checkSenderBinding`): an operation naming
+  ## another principal is refused unless the session authority forwarded it,
+  ## and the refusal is logged against `sender`, not against the name the
+  ## operation used. There is deliberately no overload without `sender`: an
+  ## entry point for remote input that does not say who is on the other end
+  ## of the connection is the defect this signature exists to prevent.
   if core.isNil:
     return rejected("missing collaborative session core")
+  let binding = core.document.state.checkSenderBinding(sender, op.principalId)
+  if binding.status == asRejected:
+    # Refused before the reducer saw it, so it does not advance this
+    # replica's clock either.
+    core.recordRemoteRejection(rmkViewOp, sender, op.principalId, op.opId,
+      binding.reason)
+    return binding
   core.lamport = max(core.lamport, op.lamport)
   result = applyViewOp(core.document, op)
+  if result.status == asRejected:
+    core.recordRemoteRejection(rmkViewOp, sender, op.principalId, op.opId,
+      result.reason)
   core.projectCurrentState()
+
+proc acceptJoinSnapshot*(core: CollaborativeSessionCore;
+                         sender: PeerIdentity;
+                         snapshot: SharedSessionSnapshot;
+                         tail: openArray[ViewOpEnvelope] = []): ApplyResult =
+  ## Install a join snapshot and its operation tail received on the
+  ## connection bound to `sender`.
+  ##
+  ## The snapshot replaces the whole document, so it is accepted only from
+  ## the session authority this replica recognises
+  ## (`peer_binding.checkJoinSnapshotSender`). The tail is the authority's
+  ## accepted log after the snapshot; each operation in it is applied through
+  ## `applyRemoteViewOp` as forwarded by that authority, and the reducer
+  ## still authorizes each one as the principal it names.
+  if core.isNil:
+    return rejected("missing collaborative session core")
+  let decision = core.document.state.checkJoinSnapshotSender(sender, snapshot)
+  if decision.status == asRejected:
+    core.recordRemoteRejection(rmkJoinSnapshot, sender,
+      snapshot.state.authority.principalId, "", decision.reason)
+    return decision
+  core.loadJoinSnapshot(snapshot)
+  var tailApplied = 0
+  var tailRejected = 0
+  for op in tail:
+    if core.applyRemoteViewOp(sender, op).status == asRejected:
+      inc tailRejected
+    else:
+      inc tailApplied
+  applied("snapshot loaded; tail applied=" & $tailApplied &
+    " rejected=" & $tailRejected)
 
 proc nextLocalViewOp*(core: CollaborativeSessionCore;
                       kind: ViewOpKind;

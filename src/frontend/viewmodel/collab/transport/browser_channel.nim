@@ -3,6 +3,16 @@
 ## This is intentionally a browser-local transport for WebUI invite E2E
 ## coverage. CI remains the control plane; normal ViewOps and join
 ## snapshot/tail messages move through BroadcastChannel.
+##
+## **IT BINDS NO PEER IDENTITY, AND CANNOT.** BroadcastChannel delivers only
+## between browsing contexts of one origin in one browser profile, so every
+## peer on it is the same local user, and the channel cannot tell those
+## contexts apart: any of them can post any `fromPeerId`. A message here is
+## therefore attributed to the principal it declares (`sameProfileIdentity`),
+## which is the base the reducer's capability checks then work from. A
+## session between different users runs on a transport whose connection
+## layer binds who is at the other end (`webrtc`, through the rendezvous
+## service).
 
 import std/json
 
@@ -105,6 +115,12 @@ when defined(js):
     })(#, #)
   """.}
 
+proc sameProfileIdentity(fromPeerId: string;
+                         declaredPrincipalId: PrincipalId): PeerIdentity =
+  ## The identity of a BroadcastChannel message: the one it declares, because
+  ## the channel has no other (see the module comment).
+  PeerIdentity(peerId: fromPeerId, principalId: declaredPrincipalId)
+
 proc viewOpArray(ops: openArray[ViewOpEnvelope]): JsonNode =
   result = newJArray()
   for op in ops:
@@ -158,6 +174,13 @@ proc startBrowserRoomTransport*(core: CollaborativeSessionCore;
             if host:
               discard core.publishSnapshotTail(roomId, peerId)
           of "snapshotTail":
+            if host:
+              # The host's document is the session's own; a snapshot on the
+              # channel never replaces it.
+              recordTransportApply(cstring"snapshotTail",
+                cstring"ignored=host")
+              return
+            let fromPeerId = message{"fromPeerId"}.getStr("")
             var localGrants: seq[CapabilityGrant] = @[]
             for grant in core.document.state.capabilityGrants:
               if grant.subject == core.localPrincipalId and
@@ -175,7 +198,9 @@ proc startBrowserRoomTransport*(core: CollaborativeSessionCore;
             var applied = 0
             var rejected = 0
             for opNode in message{"tail"}.getElems(@[]):
-              let applyResult = core.applyRemoteViewOp(parseViewOpEnvelope(opNode))
+              let op = parseViewOpEnvelope(opNode)
+              let applyResult = core.applyRemoteViewOp(
+                sameProfileIdentity(fromPeerId, op.principalId), op)
               if applyResult.status == asRejected:
                 inc rejected
               else:
@@ -183,8 +208,10 @@ proc startBrowserRoomTransport*(core: CollaborativeSessionCore;
             recordTransportApply(cstring"snapshotTail",
               cstring("applied=" & $applied & ";rejected=" & $rejected))
           of "viewop":
+            let op = parseViewOpEnvelope(message{"op"})
             let applyResult = core.applyRemoteViewOp(
-              parseViewOpEnvelope(message{"op"}))
+              sameProfileIdentity(message{"fromPeerId"}.getStr(""),
+                op.principalId), op)
             recordTransportApply(cstring"viewop", cstring($applyResult.status))
           else:
             discard

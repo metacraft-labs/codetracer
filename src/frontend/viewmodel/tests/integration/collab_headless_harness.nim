@@ -164,9 +164,12 @@ proc receiveMessage(harness: CollabHeadlessHarness;
     harness.protocolLog.add "drop message for unknown peer " & peerId
     return
 
+  # `message.sender` is the identity the room stamped for the endpoint the
+  # message came from; every message is attributed to it.
   case message.kind
   of imkViewOp:
-    let result = peer.session.collabCore.applyRemoteViewOp(message.op)
+    let result = peer.session.collabCore.applyRemoteViewOp(
+      message.sender, message.op)
     peer.receivedOps.add HeadlessPeerApplyEvent(
       peerId: peerId,
       opId: message.op.opId,
@@ -175,12 +178,18 @@ proc receiveMessage(harness: CollabHeadlessHarness;
     harness.protocolLog.add "deliver op " & message.op.opId & " to " &
       peerId & " => " & $result.status
   of imkJoinSnapshot:
-    peer.session.collabCore.loadJoinSnapshot(message.snapshot)
+    let accepted = peer.session.collabCore.acceptJoinSnapshot(
+      message.sender, message.snapshot)
     harness.protocolLog.add "deliver snapshot rev " &
       $message.snapshot.documentRevision & " to " & peerId &
-      " tail=" & $message.tail.len
+      " tail=" & $message.tail.len & " => " & $accepted.status
+    if accepted.status == asRejected:
+      return
+    # The tail is applied op by op, rather than through `acceptJoinSnapshot`'s
+    # own `tail`, so each result is recorded; the rule is the same one.
     for op in message.tail:
-      let result = peer.session.collabCore.applyRemoteViewOp(op)
+      let result = peer.session.collabCore.applyRemoteViewOp(
+        message.sender, op)
       peer.receivedOps.add HeadlessPeerApplyEvent(
         peerId: peerId,
         opId: op.opId,
@@ -191,6 +200,7 @@ proc receiveMessage(harness: CollabHeadlessHarness;
   of imkBackendSnapshot:
     let result = peer.session.collabCore.document.applyAndProjectBackendSnapshot(
       peer.session.store,
+      message.sender,
       message.backendSnapshot)
     peer.receivedBackendSnapshots.add HeadlessPeerSnapshotEvent(
       peerId: peerId,
@@ -231,6 +241,10 @@ proc newCollabHeadlessHarness*(
     telemetryEvents: @[],
     protocolLog: @[],
   )
+  # The endpoints this process speaks for: the session authority, and the
+  # backend owner's backend publishing its snapshots.
+  result.transport.bindPeerIdentity("authority", authorityPrincipalId)
+  result.transport.bindPeerIdentity("backend", backendOwnerId)
 
 proc recordTelemetry*(harness: CollabHeadlessHarness;
                       event: CollabTelemetryEvent) =
@@ -288,8 +302,9 @@ proc addPeer*(harness: CollabHeadlessHarness;
   harness.peers.add result
   if principal == harness.backendOwnerId:
     harness.backendCommandAuthority.backend = mock.toBackendService()
-  harness.transport.registerPeer(peerId, proc(message: InMemoryRoomMessage) =
-    harness.receiveMessage(peerId, message))
+  harness.transport.registerPeer(peerId, principal,
+    proc(message: InMemoryRoomMessage) =
+      harness.receiveMessage(peerId, message))
   harness.protocolLog.add "peer joined transport " & peerId
 
 proc authorityOp(harness: CollabHeadlessHarness;
@@ -329,13 +344,14 @@ proc emitDebuggerSnapshot*(harness: CollabHeadlessHarness;
 proc submitToAuthority*(harness: CollabHeadlessHarness;
                         fromPeerId: string;
                         op: ViewOpEnvelope): ApplyResult =
-  if op.kind == vokDebugCommand:
-    result = harness.backendCommandAuthority.submitDebugCommand(
-      harness.authorityDocument,
-      op)
-  else:
-    result = harness.authorityDocument.applyViewOp(op)
-    harness.backendCommandAuthority.auditViewOp(op, result)
+  ## Submit `op` to the authority as sent from room endpoint `fromPeerId`. It
+  ## is attributed to the identity the room admitted that endpoint as; an
+  ## endpoint the room never admitted has none, and nothing it sends is
+  ## accepted.
+  result = harness.backendCommandAuthority.submitViewOp(
+    harness.authorityDocument,
+    harness.transport.boundIdentity(fromPeerId),
+    op)
   let event = HeadlessAuthorityEvent(
     fromPeerId: fromPeerId,
     op: op,

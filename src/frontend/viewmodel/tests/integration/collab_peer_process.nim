@@ -97,18 +97,21 @@ proc publishLocalOps(peer: PeerRuntime) =
     ))
 
 proc handleRoomMessage(peer: PeerRuntime; message: LocalSocketRoomMessage) =
+  # `message.sender` is the identity the room stamped for the endpoint the
+  # frame came from; it is what each message is attributed to here.
   case message.kind
   of lsmJoinSnapshot:
-    peer.session.collabCore.loadJoinSnapshot(message.snapshot)
-    for op in message.tail:
-      discard peer.session.collabCore.applyRemoteViewOp(op)
+    discard peer.session.collabCore.acceptJoinSnapshot(
+      message.sender, message.snapshot, message.tail)
     drain()
   of lsmViewOp:
-    discard peer.session.collabCore.applyRemoteViewOp(message.op)
+    discard peer.session.collabCore.applyRemoteViewOp(
+      message.sender, message.op)
     drain()
   of lsmBackendSnapshot:
     discard peer.session.collabCore.document.applyAndProjectBackendSnapshot(
       peer.session.store,
+      message.sender,
       message.backendSnapshot)
     drain()
   else:

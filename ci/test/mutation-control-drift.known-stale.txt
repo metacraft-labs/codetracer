@@ -1483,3 +1483,9 @@ src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4
 
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/rope.nim	1ec42d993801844fa009a642ae953658c5e151bce3f9641e5ffa49aeb4818b46	a9f1cd26e9433cf1912cea620c6b97d3a07178dd5cb3cfd27655c8dee428c1e1
+
+# 2026-12-10: fix(collab): remote input is attributed to the connection it
+# arrived on. test_collab_authority_m4.nim passes each debug command its
+# connection (submitDebugCommand takes the sender), so plat33-collab owes a
+# re-grade for those bytes.
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_collab_authority_m4.nim	90e806948ca5c8d48000f53b2791a523d3855c8860060a4de41ab52d00b3c04f	6f8b3b79c8d7f7d3fc64733611114a8d92df39fc76495e505c855e912afd4e1c

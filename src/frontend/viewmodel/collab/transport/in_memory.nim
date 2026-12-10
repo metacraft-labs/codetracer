@@ -19,7 +19,14 @@ type
   InMemoryRoomMessage* = object
     kind*: InMemoryMessageKind
     fromPeerId*: InMemoryPeerId
+      ## The room endpoint the message was sent from — the in-process stand-in
+      ## for "which socket did these bytes arrive on".
     toPeerId*: InMemoryPeerId
+    sender*: PeerIdentity
+      ## **STAMPED BY THE ROOM AT DELIVERY** from its registry entry for
+      ## `fromPeerId` (`registerPeer`, `bindPeerIdentity`). Whatever an
+      ## enqueuer put here is overwritten, so a receiver can attribute the
+      ## message to it; nothing inside `op` or `snapshot` can.
     op*: ViewOpEnvelope
     snapshot*: SharedSessionSnapshot
     backendSnapshot*: BackendDataSnapshotEnvelope
@@ -32,6 +39,10 @@ type
 
   InMemoryPeer* = ref object
     id*: InMemoryPeerId
+    principalId*: PrincipalId
+      ## The principal the room admitted this endpoint as. Empty for an
+      ## endpoint registered without one: the room then binds nobody to it
+      ## and receivers refuse what it sends.
     connected*: bool
     onMessage*: proc(message: InMemoryRoomMessage)
 
@@ -51,21 +62,71 @@ proc findPeerIndex(room: InMemoryRoomTransport; peerId: InMemoryPeerId): int =
       return i
   -1
 
+proc admitAs(peer: InMemoryPeer; principalId: PrincipalId) =
+  ## Bind `peer` to `principalId`. An endpoint keeps the principal it was
+  ## first admitted with: binding it to another one raises, because silently
+  ## rebinding a live endpoint would re-attribute everything it sends from
+  ## then on.
+  if peer.principalId.len > 0 and peer.principalId != principalId:
+    raise newException(ValueError,
+      "room endpoint " & peer.id & " is already bound to principal " &
+      peer.principalId)
+  peer.principalId = principalId
+
 proc registerPeer*(room: InMemoryRoomTransport;
                    peerId: InMemoryPeerId;
+                   principalId: PrincipalId;
                    onMessage: proc(message: InMemoryRoomMessage)) =
+  ## Admit endpoint `peerId` as `principalId` and deliver its inbound
+  ## messages to `onMessage`.
+  ##
+  ## Re-registering an endpoint replaces its callback but never its
+  ## principal (see `admitAs`).
   if room.isNil:
     return
   let existing = room.findPeerIndex(peerId)
   if existing >= 0:
+    room.peers[existing].admitAs(principalId)
     room.peers[existing].connected = true
     room.peers[existing].onMessage = onMessage
   else:
     room.peers.add InMemoryPeer(
       id: peerId,
+      principalId: principalId,
       connected: true,
       onMessage: onMessage,
     )
+
+proc bindPeerIdentity*(room: InMemoryRoomTransport;
+                       peerId: InMemoryPeerId;
+                       principalId: PrincipalId) =
+  ## Admit a SEND-ONLY endpoint — an authority or backend that sends into the
+  ## room without receiving from it — as `principalId`.
+  ##
+  ## For an endpoint already registered this only checks (or sets, if it was
+  ## admitted as nobody) its principal; its callback and connection state are
+  ## left alone.
+  if room.isNil:
+    return
+  let existing = room.findPeerIndex(peerId)
+  if existing >= 0:
+    room.peers[existing].admitAs(principalId)
+  else:
+    room.peers.add InMemoryPeer(
+      id: peerId,
+      principalId: principalId,
+      connected: false,
+      onMessage: nil,
+    )
+
+proc boundIdentity*(room: InMemoryRoomTransport;
+                    peerId: InMemoryPeerId): PeerIdentity =
+  ## The identity the room admitted endpoint `peerId` as; an unbound
+  ## identity (empty principal) for an endpoint it never admitted.
+  let index = room.findPeerIndex(peerId)
+  if index < 0:
+    return PeerIdentity(peerId: peerId)
+  PeerIdentity(peerId: peerId, principalId: room.peers[index].principalId)
 
 proc disconnectPeer*(room: InMemoryRoomTransport; peerId: InMemoryPeerId) =
   let index = room.findPeerIndex(peerId)
@@ -142,8 +203,10 @@ proc deliverPending*(room: InMemoryRoomTransport; index = 0): Option[InMemoryDel
   if room.isNil or index < 0 or index >= room.pending.len:
     return none(InMemoryDelivery)
 
-  let message = room.pending[index]
+  var message = room.pending[index]
   room.pending.delete(index)
+  # The receiver learns who sent this from the room, not from the message.
+  message.sender = room.boundIdentity(message.fromPeerId)
   let peerIndex = room.findPeerIndex(message.toPeerId)
   var delivery = InMemoryDelivery(message: message)
   if peerIndex < 0:

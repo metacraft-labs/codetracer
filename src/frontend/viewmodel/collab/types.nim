@@ -137,6 +137,22 @@ type
     id*: SessionReplicaId
     actorId*: ActorId
 
+  PeerIdentity* = object
+    ## **WHO IS AT THE FAR END OF ONE CONNECTION, AS THE CONNECTION LAYER
+    ## ESTABLISHED IT** — the room's registry of the peers it admitted, the
+    ## rendezvous service's record of a DataChannel's remote end — and never
+    ## as a message received on that connection describes itself.
+    ##
+    ## Every message that arrives on a connection is attributed to this
+    ## identity. A `ViewOpEnvelope.principalId`, a snapshot's authority and a
+    ## backend snapshot's `emittedByPrincipalId` are what the SENDER wrote;
+    ## they are compared against this, never trusted in its place
+    ## (`peer_binding.checkSenderBinding`). An empty `principalId` means the
+    ## connection layer bound nobody, and nothing on such a connection is
+    ## accepted.
+    peerId*: string
+    principalId*: PrincipalId
+
   CapabilityGrant* = object
     id*: CapabilityGrantId
     subject*: PrincipalId

@@ -172,7 +172,12 @@ proc applyAction*(session: SessionViewModel; msg: JsonNode): bool =
     # session id; the operation was sent to THIS session (the relay names
     # it), so it is applied as one of this document's.
     op.sessionId = session.collabCore.document.state.sessionId
-    return session.collabCore.applyRemoteViewOp(op).status != asRejected
+    # A mirror is a view of this user's own session, so what it relays is
+    # this user's: the operation is attributed to this session's own
+    # principal, whatever principal the mirror's core wrote into it.
+    op.principalId = session.collabCore.localPrincipalId
+    return session.collabCore.applyRemoteViewOp(
+      session.collabCore.localIdentity("mirror"), op).status != asRejected
 
   of "calltrace":
     let v = session.calltraceVM
