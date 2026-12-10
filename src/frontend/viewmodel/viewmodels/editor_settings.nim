@@ -132,7 +132,8 @@ func indentColumnsOf(s: EditorSettings): int =
     max(1, s.tabSize)
 
 func withVimOptions*(s: EditorSettings;
-                     options: array[VimOptionId, VimOptionValue]): EditorSettings =
+                     options: array[VimOptionId, VimOptionValue]):
+                       EditorSettings =
   ## `s` with the options of a Vim configuration (`vim_import.VimImport.
   ## options`, carried by `editing_core.SourcedConfig.options`) that have a
   ## setting here (`VimOptionsWithSetting`). An option the configuration does
