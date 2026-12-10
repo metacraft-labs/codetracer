@@ -3107,7 +3107,7 @@ impl Handler {
         let mut out: Vec<MarkerEventView> = Vec::new();
 
         // Replay-evaluated markers (hidden tracepoint firings).
-        for (_, firings) in self.event_db.firings_by_source_location.iter() {
+        for firings in self.event_db.firings_by_source_location.values() {
             for firing in firings {
                 let Some(event) = self.event_db.program_event_at(firing) else {
                     continue;
@@ -3603,7 +3603,7 @@ impl Handler {
         use crate::correlation_markers::MarkerPayload;
 
         let mut events: Vec<MarkerEventView> = Vec::new();
-        for (_, firings) in self.event_db.firings_by_source_location.iter() {
+        for firings in self.event_db.firings_by_source_location.values() {
             for firing in firings {
                 let Some(event) = self.event_db.program_event_at(firing) else {
                     continue;
@@ -5413,13 +5413,13 @@ impl Handler {
                 } else {
                     "backward"
                 };
-                let msg = format!("no {direction} step on {}", &source_location);
+                let msg = format!("no {direction} step on {}", source_location);
                 warn!("  source line jump: {msg}");
                 self.send_notification(NotificationKind::Warning, &msg, false, sender.clone())?;
                 self.respond_dap(req, 0, sender)?;
                 Ok(())
             } else {
-                let err: String = format!("unknown location: {}", &source_location);
+                let err: String = format!("unknown location: {}", source_location);
                 Err(err.into())
             }
         } else {
@@ -5587,7 +5587,7 @@ impl Handler {
             self.respond_dap(req, 0, sender)?;
             Ok(())
         } else {
-            let err: String = format!("unknown call location: {}", &call_target);
+            let err: String = format!("unknown call location: {}", call_target);
             self.complete_move(false, sender.clone())?;
             self.send_notification(
                 NotificationKind::Error,
