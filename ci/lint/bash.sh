@@ -969,6 +969,15 @@ lint_step "shellcheck: Rust test-assertion lint (vendored from codetracer-pm)" \
 lint_step "Spec-reading scripts use codetracer-pm and require their inputs" \
 	python3 ci/test/spec-checkout-paths-test.py
 
+# `just editor-model-case-floors` runs in viewmodel-tests, behind every Nim
+# suite of the case floors, so a recipe that cannot find its milestone file
+# fails there last and slowly. This runs the recipe's own body against the
+# real gate in a scratch workspace: it must read the file the gate reads
+# (`CT_SPECS_DIR` included), and a planted PLAT-99 floor must fail it by
+# name. Pure bash; no Nim, no `just`, no specification checkout.
+lint_step "contract suite: the case-floors recipe reads the milestone file its gate reads" \
+	bash ci/test/editor-model-case-floors-recipe-test.sh
+
 # THE RUST TEST-CRATE COVERAGE GATE. The assertion baseline in lint-nim asks
 # whether a Rust test ASSERTS anything; this one asks whether the test
 # RUNS at all. `ci/test/test-lane-coverage.sh` answers that for Nim and
