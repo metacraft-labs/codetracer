@@ -158,8 +158,9 @@ proc initVersionedDocument*(text: string;
   VersionedDocument(docText: sharedText(text), cur: at, oldest: at, log: @[])
 
 when defined(js):
-  func text*(vd: VersionedDocument): string {.importjs: "ctSharedFlat(#.docText)".}
-    ## The text at `cur`; the timeline's own array, not a copy.
+  template text*(vd: VersionedDocument): string = text(vd.docText)
+    ## The text at `cur` (`text_store.text`): read in place, copied when
+    ## bound to a name.
 else:
   func text*(vd: VersionedDocument): lent string =
     ## The text at `cur`; the timeline's own bytes, not a copy.

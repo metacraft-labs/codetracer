@@ -219,3 +219,34 @@ when true:
       let more = leafedBytes
       check d.prepareDerivationStep(Slice)
       check leafedBytes == more
+
+when true:
+  suite "a caller's copy of the text is its own":
+    test "writing to the text a caller read leaves the document as it was":
+      # On JavaScript the document's text is one array every reader is
+      # handed; a caller's `var` of it must not be a way to edit the
+      # document. Each write is tried on its own: on a read-only array one
+      # may throw where another does nothing, and either is fine as long as
+      # the document is unchanged.
+      var d = initEditingDocument("own.nim", "abc\ndef", bkCua,
+                                  terminalWrapSettings(), 50, DesktopDelivery)
+      proc scribble(t: var string) =
+        try: t.add "Z"
+        except: discard
+        try: t[0] = 'X'
+        except: discard
+        try: t.setLen(1)
+        except: discard
+        try: t.insert("Q", 0)
+        except: discard
+      var t = d.state.doc
+      scribble(t)
+      check d.state.doc == "abc\ndef"
+      check d.text == "abc\ndef"
+      # A text built after an edit (from the edit's base) is guarded too.
+      discard d.applyKey(editScopeOf(d), "x", tick(40))
+      let edited = d.state.doc[0 .. ^1]
+      var u = d.state.doc
+      scribble(u)
+      check d.state.doc == edited
+      check d.timeline.text == edited

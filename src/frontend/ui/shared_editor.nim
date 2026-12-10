@@ -664,7 +664,7 @@ proc wrapRowCounts(ed: SharedEditor): seq[int] =
   ## line.
   if ed.wrapCols <= 0: return @[]
   ed.ensureIndex()
-  let text = ed.doc.state.doc
+  let text = sameString(ed.doc.state.doc)
   if ed.wrapRows.len == ed.index.lineCount and
      ed.wrapRowsVersion == ed.doc.timeline.version and
      ed.wrapRowsCols == ed.wrapCols and ed.wrapRowsLen == text.len:
@@ -2560,7 +2560,7 @@ proc replaceCurrent*(ed: SharedEditor): bool =
   ed.syncReplaceField()
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    let before = d.state.doc
+    let before = sameString(d.state.doc)
     r = ed.find.replaceOne(d, int64(nowMs()))
     if d.state.doc != before: eoChanged else: eoMoved)
   ed.afterFindMove(r)

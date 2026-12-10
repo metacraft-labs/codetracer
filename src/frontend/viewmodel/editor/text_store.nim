@@ -158,11 +158,24 @@ function ctSharedFlat(s) {
   if (!s.hasFlat) ctMaterialiseShared(s);
   return s.flat;
 }
+function ctEnsureShared(s) {
+  if (s === null || s === undefined) return {flat: [], hasFlat: true};
+  if (!s.hasFlat) ctMaterialiseShared(s);
+  return s;
+}
 """.}
 
-  func text*(s: SharedText): string {.importjs: "ctSharedFlat(#)".}
+  func ensuredFlat*(s: SharedText): SharedText {.importjs: "ctEnsureShared(#)".}
+    ## `s` with its flat bytes built. For `text` only.
+
+  template text*(s: SharedText): string =
     ## The whole document as one string: the handle's own array, built from
-    ## the rope the first time a rope-only handle is asked.
+    ## the rope the first time a rope-only handle is asked. A FIELD, not a
+    ## call's result: reading it (`len`, an index, an argument) shares the
+    ## array, and binding it (`var t = st.doc`, `let`, a `result`) copies it,
+    ## as a string's value semantics say. A call's result would be bound
+    ## as is, and a caller's `t.add` would then edit the document.
+    ensuredFlat(s).flat
 else:
   func sharedText*(text: sink string): SharedText =
     ## A new handle over `text`, which is taken, not copied.

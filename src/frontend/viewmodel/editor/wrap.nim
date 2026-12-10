@@ -774,10 +774,7 @@ when true:
     ## Read the next `budget` bytes of the text's lines (rounded up to a
     ## line's end) into chunks. True once the whole text is read.
     if b.done: return true
-    when defined(js):
-      let doc = b.text.text
-    else:
-      template doc: untyped = b.text.text
+    template doc: untyped = b.text.text   # read in place, never bound
     let goal = b.start + max(1, budget)
     while b.start < goal:
       let i = doc.find('\n', b.start)
@@ -1287,7 +1284,7 @@ func displayGoalOf(ctx: DisplayCtx; r: SelectionRange; at: DisplayPos): int =
   if r.goalColumn.isSome: r.goalColumn.get else: at.column
 
 when defined(js):
-  func doc*(c: DisplayCtx): string {.importjs: "ctSharedFlat(#.text)".}
+  template doc*(c: DisplayCtx): string = text(c.text)
 else:
   func doc*(c: DisplayCtx): lent string = c.text.text
 

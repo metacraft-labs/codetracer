@@ -776,8 +776,12 @@ proc applyNamed*(d: var EditingDocument; name: string; args: OpArgs;
 # against.
 # ---------------------------------------------------------------------------
 
-func text*(d: EditingDocument): string =
-  d.state.doc
+when defined(js):
+  template text*(d: EditingDocument): string = d.state.doc
+    ## The document (`EditorState.doc`): read in place, copied when bound.
+else:
+  func text*(d: EditingDocument): string =
+    d.state.doc
 
 func lines*(d: EditingDocument): seq[string] =
   ## **THE BUFFER'S LINES — every position the caret can be on, including the
