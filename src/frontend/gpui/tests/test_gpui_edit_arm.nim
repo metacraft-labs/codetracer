@@ -14,7 +14,11 @@
 ##     FILE, on a real directory;
 ##   * a read-only buffer STILL REFUSES a keystroke from this arm (PLAT-34 once
 ##     took a route around the filters);
-##   * the surface is writable and agrees with the edit-mode contract.
+##   * the surface is writable and agrees with the edit-mode contract;
+##   * a PRODUCT key the document hands back is neither an error nor nothing:
+##     `F9` toggles the breakpoint on the caret's line, in the set the glyph
+##     column toggles, and the notice says so; no row of the CUA editor table
+##     raises through the arm.
 ##
 ## The SHIPPED BINARY's half — `--edit-keys` through the shim's focus
 ## dispatch, the file on disk, the plan, the notice's absence with its
@@ -30,6 +34,8 @@ import codetracer_embed
 import ../app/edit_arm
 import ../../view_vocabulary/editor_surface
 import ../../viewmodel/tests/generators/keymap_task_set
+import ../../viewmodel/keymap/cua_keymap
+import ../../../common/key_names
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -175,6 +181,147 @@ suite "PLAT-44: the arm writes the core, and saves through the project writer":
       # refusal above is the filter's and not a key that does nothing.
       let open = newGpuiEditArm(dir, ProjectFile, ProjectText)
       ck open.applyGpuiKey("z", [], 1).outcome == eoChanged
+    finally:
+      removeDir(dir)
+
+suite "F9 in an Edit window toggles the caret's breakpoint, and says so":
+  # The CUA base binds `F9` to `editor.toggle-breakpoint` with no product
+  # mode in its `when` (`cua_keymap`), because breakpoints belong to the
+  # project: an Edit window's glyph column toggles them (`togglePoint`), and
+  # the terminal's Edit mode answers `F9` at the caret (`edit_binding.
+  # togglePointAt`). The key reaches this arm's document, whose own keymap
+  # hands that PRODUCT operation back rather than running it
+  # (`KeyApplication.productOperation`). Before the document handed it back,
+  # the operation raised out of the arm ("no operation named
+  # 'editor.toggle-breakpoint'"), which `--window-ops` reported as a malformed
+  # event; after, the arm dropped it, and the key did nothing at all and said
+  # nothing. Both are a key the user cannot tell from a broken one.
+
+  test "F9 puts a breakpoint on the caret's line, and F9 again takes it away":
+    let arm = newGpuiEditArm("", ProjectFile, ProjectText)
+    discard arm.applyGpuiKey("down", [], 1)
+    ck caretLine(arm.doc) == 2
+    let placed = arm.applyGpuiKey("f9", [], 2)
+    ck placed.name == "F9"
+    # The document handed the operation back (spelled here independently of
+    # the arm's constant), and did not count it as its own key.
+    ck placed.productOperation == "editor.toggle-breakpoint"
+    ck placed.outcome == eoIgnored
+    # The key changes the project's breakpoints, never the document...
+    ck arm.text == ProjectText
+    ck not arm.isDirty
+    ck arm.points.len == 1
+    if arm.points.len == 1:
+      ck arm.points[0].line == 2
+      ck arm.points[0].kind == epkBreakpoint
+      ck arm.points[0].enabled
+      ck arm.points[0].path == ProjectFile
+    # ...and the Edit window says what the key did on the editor's notice
+    # (it has no status bar), in the terminal's words, with the mark drawn
+    # in the glyph column of that line and no other.
+    ck arm.status == "breakpoint at " & ProjectFile & ":2"
+    let shown = arm.surfaceOf(20)
+    ck shown.notice == arm.status
+    ck shown.rows.len >= 2
+    if shown.rows.len >= 2:
+      ck shown.rows[0].mark == emNone
+      ck shown.rows[1].line == 2
+      ck shown.rows[1].mark == emBreakpoint
+    # The same key takes it away, and says so.
+    let removed = arm.applyGpuiKey("f9", [], 3)
+    ck removed.name == "F9"
+    ck arm.points.len == 0
+    ck arm.status == "removed the breakpoint at " & ProjectFile & ":2"
+    let cleared = arm.surfaceOf(20)
+    ck cleared.notice == arm.status
+    ck cleared.rows.len >= 2
+    if cleared.rows.len >= 2:
+      ck cleared.rows[1].mark == emNone
+    ck arm.text == ProjectText
+
+  test "F9 and the glyph column's press toggle ONE set of breakpoints":
+    # A press in the glyph column places the breakpoint; F9 on that line
+    # removes it, and F9 on another line adds a second one there, so the
+    # key and the gutter beside it can never disagree about what is set.
+    let arm = newGpuiEditArm("", ProjectFile, ProjectText)
+    arm.togglePoint(1)
+    ck arm.points.len == 1
+    discard arm.applyGpuiKey("f9", [], 1)
+    ck arm.points.len == 0
+    ck arm.status == "removed the breakpoint at " & ProjectFile & ":1"
+    arm.togglePoint(1)
+    discard arm.applyGpuiKey("down", [], 2)
+    discard arm.applyGpuiKey("f9", [], 3)
+    ck arm.points.len == 2
+    if arm.points.len == 2:
+      ck arm.points[0].line == 1
+      ck arm.points[1].line == 2
+    ck arm.status == "breakpoint at " & ProjectFile & ":2"
+
+  test "THE CONTROL: a key the document runs leaves the breakpoints alone":
+    # Without it, a test that F9 changed the breakpoints could be passed by
+    # an arm that toggled one on every key.
+    let arm = newGpuiEditArm("", ProjectFile, ProjectText)
+    discard arm.applyGpuiKey("f9", [], 1)
+    ck arm.points.len == 1
+    let typed = arm.applyGpuiKey("z", [], 2)
+    ck typed.outcome == eoChanged
+    ck typed.productOperation == ""
+    ck arm.text == "z" & ProjectText
+    ck arm.points.len == 1
+    discard arm.applyGpuiKey("down", [], 3)
+    ck arm.points.len == 1
+    if arm.points.len == 1:
+      ck arm.points[0].line == 1
+
+  test "a READ-ONLY document still takes F9: a breakpoint is not an edit":
+    let arm = newGpuiEditArm("", ProjectFile, ProjectText)
+    arm.doc.state.filters.add TransactionFilter(kind: tfReadOnly)
+    # The filter is on: a typed key is refused...
+    ck arm.applyGpuiKey("z", [], 1).outcome != eoChanged
+    ck arm.text == ProjectText
+    # ...and F9 still places the breakpoint and says so.
+    discard arm.applyGpuiKey("f9", [], 2)
+    ck arm.points.len == 1
+    ck arm.status == "breakpoint at " & ProjectFile & ":1"
+    ck arm.text == ProjectText
+
+  test "no row of the CUA editor table raises through the arm":
+    # The editor table's PRODUCT rows are the class F9 belongs to: each is
+    # handed back by the document. Through the arm, every row of the shipped
+    # table, as its canonical chords: none raises, a handed-back one leaves
+    # the document as it was, and only the breakpoint toggle changes the
+    # breakpoints. A row whose key a host performs (`Ctrl+S`) really writes,
+    # so the project is a real directory.
+    let dir = createTempDir("plat44-", "-cua-rows")
+    try:
+      writeFile(dir / ProjectFile, ProjectText)
+      var handedBack, toggled = 0
+      for row in CuaRows:
+        if row.table.len != 0: continue
+        if row.platforms.len > 0 and pkLinux notin row.platforms: continue
+        let chords = normalizeChordSequence(row.chords).splitWhitespace()
+        if chords.len == 0: continue
+        let arm = newGpuiEditArm(dir, ProjectFile, ProjectText)
+        var last: GpuiKeyResult
+        for i, chord in chords:
+          last = arm.applyCanonicalKey(chord, int64(1_000 + i))
+        checkpoint row.chords & " -> " & row.operation & " handed back '" &
+                   last.productOperation & "'"
+        if last.productOperation.len == 0:
+          continue
+        inc handedBack
+        ck last.outcome == eoIgnored
+        ck arm.text == ProjectText
+        if last.productOperation == "editor.toggle-breakpoint":
+          inc toggled
+          ck arm.points.len == 1
+          ck arm.status.startsWith("breakpoint at ")
+        else:
+          ck arm.points.len == 0
+      # F9, and the scrolls, word wrap and find rows the document hands back.
+      ck toggled >= 1
+      ck handedBack >= 12
     finally:
       removeDir(dir)
 

@@ -1483,3 +1483,12 @@ src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4
 
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/rope.nim	1ec42d993801844fa009a642ae953658c5e151bce3f9641e5ffa49aeb4818b46	a9f1cd26e9433cf1912cea620c6b97d3a07178dd5cb3cfd27655c8dee428c1e1
+
+# 2026-12-10: fix(gpui): F9 in an Edit window toggles the caret's breakpoint. The edit
+# arm runs the editor.toggle-breakpoint its document hands back, and
+# test_gpui_edit_arm.nim holds it: plat44-editing, plat70-find-decisions and
+# plat34-front-end owe a re-grade for those bytes.
+ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/gpui/app/edit_arm.nim	e2b0e14dd3141e2a234b45cc4efbe385d9eb6a48814066a984307cea739dd3fc	02732ac7f4abcf403d412b83c6815586a375cb89bc43b0b0f5548df5ea0b1238
+src/frontend/gpui/tests/plat44-editing-mutation-control.sha256	src/frontend/gpui/app/edit_arm.nim	e2b0e14dd3141e2a234b45cc4efbe385d9eb6a48814066a984307cea739dd3fc	02732ac7f4abcf403d412b83c6815586a375cb89bc43b0b0f5548df5ea0b1238
+src/frontend/gpui/tests/plat44-editing-mutation-control.sha256	src/frontend/gpui/tests/test_gpui_edit_arm.nim	4f477ccf1fa89d26dca7f40ce827f60dce71aed8c5d3632e25bc03342946161d	f3450ae491ab56e8b9943d49dc5001d01ef535bb2d99018aef4f1cd17c72ba6c
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/gpui/app/edit_arm.nim	e2b0e14dd3141e2a234b45cc4efbe385d9eb6a48814066a984307cea739dd3fc	02732ac7f4abcf403d412b83c6815586a375cb89bc43b0b0f5548df5ea0b1238
