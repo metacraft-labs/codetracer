@@ -959,7 +959,6 @@ src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/tui/a
 # (ci/lib/test-lane-files.sh) moved; lines for already-stale entries above were
 # updated in place. These re-grades are owed.
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/layout_memory.nim	05c496653e1d4d88e2fceae9378ced06983d6989cf3a0851cb37c3c9eccb1d78	4c2a63ce74792cf16708c4f037d1bd50a1afd776ccff5aa6b73705d83093e57f
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	55da3ba892dfd799160d4b9f9aad136d8df574fbd79a9a3c8c7d796e36a8fd12	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
 src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
 
 # 2026-12-01, find and replace in the shared find session: FindVM's replace,
@@ -1249,7 +1248,6 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/tests/test_plat68c_gpui_plan.nim	8bdc9c19bd3c0acd394eb9d7a740746958ed6ce8b45fe994b810bbbd375dbd72	5affcea0f68f747af7a85d88c2c2b51e34b3a86cb231cd10f5eb2f1046f0b3fa
 # 2026-12-09, the justfile gained the test-no-nim-shm-queue recipe and runs it in
 # test-ct-test-certificates: plat17-wasm's justfile digest owes a re-grade for those bytes.
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	f2d4826e1c6ac0c15dbf3506fdf1255a33dc6a61ae7df5ec3f340f6b2a18aa41	f9c43f2efcb23a0a59a73d519ec39775dcfccf76cea49288082417b7b698a5dc
 
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/editor/document_version.nim	366223893ff746d30951593b4fc8a79c773a4fadcb2a638c18ae057e2991005a	a3813cc68992bc31c753d380085c08cc3d4edb9efd2f4ff2753bc57aefadd29a
 
@@ -1317,7 +1315,6 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/te
 
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/syntax/js_regex.nim	0f0f85bcd21e915d541a21727d53374d07964d4f47bbdc8ec578fba945179d83	e6a8f3b4107d8aa91754269b680da6189b2d0d1c955de46a40c01f16b114b308
 
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-parity.sh	f0b86d6b5f3a47d1a62200e464b2f012e097420412305b8653c4a738b48061b7	755c73f37c2ec18dea4c4b7ef085542c7d81df91641b4f90d1d1b30920b5df2a
 
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4
 
