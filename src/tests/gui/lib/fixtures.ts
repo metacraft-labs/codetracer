@@ -995,6 +995,16 @@ function launchCt(): string {
 }
 
 /**
+ * The `ct` the running test launches, exactly as `launchCt` resolves it. A
+ * capture lane fingerprints it (with the bundles beside its `bin/`) to name
+ * the build that drew its pictures; resolving it a second way could name a
+ * build the test never ran.
+ */
+export function launchedCtPath(): string {
+  return launchCt();
+}
+
+/**
  * Creates a clean environment for launching CodeTracer,
  * free of leftover trace-related vars.
  */

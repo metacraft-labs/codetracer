@@ -226,7 +226,7 @@
     "declaredUnnamed": 6,
     "expiresOn": "2027-03-31",
     "owner": "PLAT-35's tier-4 gate, through whoever next re-takes a reading. No milestone re-takes these six readings today, so the first change that recaptures a listed scenario inherits its entry, and `expiresOn` is what stops that from meaning nobody does.",
-    "remedy": "Recapture both arms of each listed scenario with capture lanes that name their pictures (the fields `againstCaptures` copies), re-take the reading against that pair, copy the pair's identities and the scenario into the verdict's `againstCaptures`, and delete the scenario from this list. One scenario at a time is fine: the list is graded per verdict.",
+    "remedy": "Recapture both arms of each listed scenario with `just plat35-capture-electron` and `just plat35-capture-gpui-window`, which name each picture in `<id>.electron.capture.json` and `<id>.gpui.capture.json` (the fields `againstCaptures` copies), re-take the reading against that pair, copy the pair's identities and the scenario into the verdict's `againstCaptures`, and delete the scenario from this list. One scenario at a time is fine: the list is graded per verdict.",
     "scenarios": [
       "entry-shell",
       "stepped-editor",

@@ -1063,8 +1063,8 @@ lint_step "DAP command sync: the allow-list names everything the engine dispatch
 
 # The PLAT-37 Electron capture lane records, per scenario, the phase each
 # failure occurred in (launch fixture, viewport, drive, capture,
-# verify-capture), its cause and whether the capture was reached — in
-# manifest.json `scenarioOutcomes`, parsed from Playwright's JSON report by
+# verify-capture), its cause and whether the capture was reached and completed,
+# in manifest.json `scenarioOutcomes`, parsed from Playwright's JSON report by
 # `ci/test/plat37_electron_outcomes.py`. The lane itself needs a macOS GUI
 # session and cannot run here; its parser, its wiring and the spec's step names
 # can, against a synthetic report of the 2026-10-17 run whose four failures
@@ -1074,6 +1074,16 @@ lint_step "DAP command sync: the allow-list names everything the engine dispatch
 # python3, about a second.
 lint_step "PLAT-37 Electron lane: per-scenario outcomes name each failure's phase and cause" \
 	bash ci/test/plat37-electron-outcomes-test.sh
+
+# The PLAT-35 GPUI window capture names each picture it took (capture id, PNG
+# digest, the fingerprint of the binary and shim that drew it, the shim's
+# input stamp) in `src/tests/visual/answers/<scenario>.gpui.capture.json`, so a
+# tier-4 verdict can say which picture it judged and a recapture or rebuilt
+# binary or shim unbinds it. The lane needs a compositor and a windowed shim
+# and cannot run here; its record writer can, over synthetic frames. Pure
+# bash + python3, about a second.
+lint_step "PLAT-35 GPUI window capture: each frame this run took is named, and only those" \
+	bash ci/test/plat35-gpui-capture-record-test.sh
 
 # The macOS capture lane must let the app's exit cleanup run and must never
 # sweep up other sessions by executable name. Real child processes, no GUI.

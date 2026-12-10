@@ -72,7 +72,11 @@ import { glyphMarksOn, pressGlyph } from "../../lib/glyph-column";
 import * as fs from "fs";
 import * as path from "path";
 
-import { test, expect } from "../../lib/fixtures";
+import { test, expect, launchedCtPath } from "../../lib/fixtures";
+import {
+  captureIdentity,
+  electronRendererFiles,
+} from "../../lib/capture-identity";
 import { LayoutPage } from "../../page-objects/layout-page";
 import {
   debugToolbarSelector,
@@ -98,6 +102,15 @@ const repoRoot = path.resolve(__dirname, "..", "..", "..", "..", "..");
 const visualRoot = path.join(repoRoot, "src", "tests", "visual");
 const capturesDir = path.join(visualRoot, "captures", "electron");
 const answersDir = path.join(visualRoot, "answers");
+
+/** A path as a committed record may spell it: relative to the repository, or
+ *  by file name alone, never as an absolute path of the capturing machine. */
+function shownInRecord(file: string): string {
+  const relative = path.relative(repoRoot, file);
+  return relative.startsWith("..") || path.isAbsolute(relative)
+    ? path.basename(file)
+    : relative;
+}
 
 interface ScenarioOp {
   kind: string;
@@ -1222,6 +1235,17 @@ for (const scenario of definition.scenarios) {
         }
       }
 
+      // **THE PICTURE'S NAMES**, taken once the PNG is final (the canary
+      // above writes beside it, never over it). A tier-4 verdict copies them
+      // to say which picture it judged, and the PLAT-35 gate compares them
+      // with this record: a recapture mints a new id, another PNG has another
+      // digest, and a rebuilt `ct` or bundle another fingerprint, all with
+      // the same bundle mtime. See `lib/capture-identity.ts`.
+      const identity = captureIdentity(
+        shot,
+        electronRendererFiles(launchedCtPath()),
+        shownInRecord,
+      );
       fs.writeFileSync(
         path.join(answersDir, `${scenario.id}.electron.capture.json`),
         `${JSON.stringify(
@@ -1250,6 +1274,7 @@ for (const scenario of definition.scenarios) {
             viewportCss: `${size.width}x${size.height}`,
             capturePixels: `${actual.width}x${actual.height}`,
             capture: path.relative(repoRoot, shot),
+            ...identity,
             settleAttempts: settled,
             tier1: canary,
           },
