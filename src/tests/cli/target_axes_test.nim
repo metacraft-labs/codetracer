@@ -37,6 +37,7 @@ import ../../common/target_assessment
 import ../../common/lang
 import ../../common/types   # tokenTextsFor / TOKEN_TEXTS (common_types)
 import ../../ct/trace/recorder_dispatch
+import ../../ct/trace/record_assessment  # assessmentForKind: the local refusal
 import ../../ct/utilities/language_detection  # assessFolderKind / assessCargoProject (LRS-2P)
 import ../../common/trace_index        # loadCalltraceMode, langForStorageAxes
 import ../../ct/trace/storage_and_import  # detectTraceAxes (LRS-5, (d))
@@ -396,31 +397,115 @@ suite "the kind set obeys K1..K4":
     check isaVerdict.status == krAmbiguous
     check(not isaVerdict.ok)
     # And the exhaustive parity: for EVERY pair of kinds this build
-    # understands, the wire verdict proceeds exactly when the local
-    # assessment's two clash tests are both empty.
-    var pairs, compatible = 0
+    # understands, the wire verdict proceeds exactly when `ct record`'s LOCAL
+    # assessment of the same kind set proceeds -- the real refusal
+    # (`assessmentForKind`), not a restatement of it -- and that is exactly
+    # when the three clash tests (family, toolchain, ISA) are all empty.
+    #
+    # The family rule over the same pairs: two kinds of different families
+    # are refused on both paths, whatever the other two tests say.  Before
+    # it, `wasm-module` beside each of the ten manifest kinds passed both
+    # clash tests (a project kind names a toolchain and no ISA, `wasm-module`
+    # an ISA and no toolchain) and dispatched as one target; the wasm crate
+    # (`cargo-project` + `wasm-cargo-project`, one family) is the compatible
+    # control, asserted above and counted below.
+    var pairs, compatible, crossFamily = 0
+    var wasmCrateCompatible = false
     for i in 0 ..< UnderstoodSpecificKinds.len:
       for j in i + 1 ..< UnderstoodSpecificKinds.len:
         inc pairs
-        let k = TargetKind(
-          specific: @[UnderstoodSpecificKinds[i], UnderstoodSpecificKinds[j]],
-          family: tfProjectDirectory)
-        let localProceeds = toolchainAmbiguity(k).len == 0 and
-                            targetIsaAmbiguity(k).len == 0
+        let a = UnderstoodSpecificKinds[i]
+        let b = UnderstoodSpecificKinds[j]
+        let k = TargetKind(specific: @[a, b], family: tfProjectDirectory)
+        checkpoint(a & " + " & b)
+        let local = assessmentForKind(k, a & "+" & b, LangUnknown)
+        let localProceeds = not local.isAmbiguous
+        check localProceeds == (familyAmbiguity(k).len == 0 and
+                                toolchainAmbiguity(k).len == 0 and
+                                targetIsaAmbiguity(k).len == 0)
         let v = k.understand(UnderstoodSpecificKinds, "p/1")
-        checkpoint(UnderstoodSpecificKinds[i] & " + " &
-                   UnderstoodSpecificKinds[j])
         check v.ok == localProceeds
         check v.status == (if localProceeds: krCompatible else: krAmbiguous)
-        if localProceeds: inc compatible
+        check v.ok == kindsDispatchAlike([a, b], k.family)
+        var familyA, familyB: TargetFamily
+        check familyForSpecificKind(a, familyA)
+        check familyForSpecificKind(b, familyB)
+        if familyA != familyB:
+          inc crossFamily
+          check(not v.ok)
+          check local.isAmbiguous
+          check familyAmbiguity(k) == @[a, b]
+        if localProceeds:
+          inc compatible
+          if [a, b] == [KindCargoProject, KindWasmCargoProject]:
+            wasmCrateCompatible = true
     check pairs == UnderstoodSpecificKinds.len *
                    (UnderstoodSpecificKinds.len - 1) div 2
     # Anti-vacuity in both directions: the loop saw compatible pairs (the
-    # wasm crate at least) and refused ones.
+    # wasm crate at least) and refused ones, and the family arm was reached.
     check compatible >= 1
     check compatible < pairs
+    check wasmCrateCompatible
+    check crossFamily >= 1
     echo "    [pairs] ", pairs, " understood-kind pairs, ", compatible,
-      " dispatch alike"
+      " dispatch alike, ", crossFamily, " span two families"
+
+  test "every understood kind describes one family, and two families are a clash":
+    # `familyForSpecificKind` must be total over the vocabulary this build
+    # acts on: a kind added to `UnderstoodSpecificKinds` without a family
+    # would silently escape the family rule in `kindsDispatchAlike`.  Each
+    # row is the family the kind's local producer declares beside it
+    # (`assessFolderKind` / `assessCargoProject` for the project kinds, the
+    # file arm of `record_assessment` for the other three).
+    var families: seq[TargetFamily] = @[]
+    for specific in UnderstoodSpecificKinds:
+      checkpoint specific
+      var family: TargetFamily
+      check familyForSpecificKind(specific, family)
+      let expected =
+        if specific in [KindNimScript, KindNimSource]: tfSingleFile
+        elif specific == KindWasmModule: tfPrebuiltArtefact
+        else: tfProjectDirectory
+      check family == expected
+      if family notin families: families.add(family)
+    check families.len == 3
+    for row in ProjectMarkerKinds:
+      var family: TargetFamily
+      check familyForSpecificKind(row.kind, family)
+      check family == tfProjectDirectory
+    # The local producers agree with the table on the kinds they build here.
+    let wasmCrate = getTempDir() / "ct-axes-test-family-wasm-crate"
+    removeDir(wasmCrate)
+    createDir(wasmCrate / ".cargo")
+    writeFile(wasmCrate / "Cargo.toml", "[package]\nname = \"x\"\n")
+    writeFile(wasmCrate / ".cargo" / "config.toml",
+              "[build]\ntarget = \"wasm32-wasip1\"\n")
+    let crateKind = assessFolderKind(wasmCrate)
+    check crateKind.specificKinds == @[KindCargoProject, KindWasmCargoProject]
+    for specific in crateKind.specific:
+      var family: TargetFamily
+      check familyForSpecificKind(specific, family)
+      check family == crateKind.family
+    removeDir(wasmCrate)
+    # A token this build does not know claims no family, as it names no
+    # toolchain: the open half of the vocabulary is not an error.
+    var untouched = tfCommand
+    check(not familyForSpecificKind("cmake-project", untouched))
+    check untouched == tfCommand
+    check familyAmbiguity(TargetKind(
+      specific: @[KindNoirProject, "cmake-project"],
+      family: tfProjectDirectory)).len == 0
+    # One family: no clash, however many kinds.
+    check familyAmbiguity(TargetKind(
+      specific: @[KindCargoProject, KindWasmCargoProject, KindNoirProject],
+      family: tfProjectDirectory)).len == 0
+    # Two families: every kind that has one is named, in the producer's
+    # order, whichever family the producer declared.
+    for declared in [tfProjectDirectory, tfSingleFile, tfPrebuiltArtefact]:
+      check familyAmbiguity(TargetKind(
+        specific: @[KindWasmModule, KindCargoProject, KindWasmCargoProject],
+        family: declared)) ==
+        @[KindWasmModule, KindCargoProject, KindWasmCargoProject]
 
   test "K2: the answer does not depend on the producer's spelling order":
     let ab = TargetKind(specific: @[KindCargoProject, "cmake-project"],

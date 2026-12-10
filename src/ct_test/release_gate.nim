@@ -1042,6 +1042,14 @@ const
     "src/tests/cli/lang_enum_contract_test.nim",
     "src/tests/cli/trace_index_migration_test.nim",
     "src/tests/cli/target_axes_test.nim",
+    # The family rule of `kindsDispatchAlike` (`target_assessment.nim`): kinds
+    # that describe targets of different families -- a project directory and
+    # a prebuilt `wasm-module` -- never dispatch alike, and the wire verdict
+    # refuses them before dispatch.  The ten pairs only this rule refuses
+    # (`wasm-module` beside each manifest kind) pass the toolchain and ISA
+    # tests, and today's producers never emit them, so a suite that quietly
+    # stopped running would leave nothing to say the rule had gone.
+    "src/tests/cli/target_kind_family_test.nim",
   ]
 
   CliReplayGateTests* = [

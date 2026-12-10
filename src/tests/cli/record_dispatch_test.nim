@@ -846,6 +846,38 @@ suite "the assessment is loud about two facts it may not choose between":
     check a.recordingApproach == raVmEmulation
     check recorderToolFor(recorderSelectorFor(a, LangRust)).recorderLabel == "wazero"
 
+  test "kinds of two families are refused locally, as on the wire, and nothing is dispatched":
+    # A project kind names a toolchain and no ISA, and `wasm-module` an ISA
+    # and no toolchain, so neither of the other two clash tests sees this
+    # pair; it used to proceed as one target, to the Noir toolchain and the
+    # wasm ISA.  `assessKind` never builds it (a directory's kinds come from
+    # its manifests, a file has at most one), but a recognizer can send it,
+    # so it is driven through the decision half directly and held to the
+    # rule the wire verdict applies.
+    let pair = TargetKind(specific: @[KindNoirProject, KindWasmModule],
+                          family: tfProjectDirectory)
+    let a = assessmentForKind(pair, "/tmp/noir-and-wasm", LangNoir)
+    check a.isAmbiguous
+    check a.toolchain == tcUnknown
+    check a.targetIsa == tiUnknown
+    check a.recordingApproach == raUnknown
+    let text = a.diagnostics.join("\n")
+    check "noir-project (project-directory)" in text
+    check "wasm-module (prebuilt-artefact)" in text
+    check "nothing may pick one silently" in text
+    check(not pair.understand(UnderstoodSpecificKinds, a.producer).ok)
+    check(not recorderToolFor(recorderSelectorFor(a, LangNoir)).supported)
+
+  test "an explicit --lang resolves a family clash from the language, not from either kind":
+    let pair = TargetKind(specific: @[KindNoirProject, KindWasmModule],
+                          family: tfProjectDirectory)
+    let a = assessmentForKind(pair, "/tmp/noir-and-wasm", LangNoir,
+                              languageWasExplicit = true)
+    check(not a.isAmbiguous)
+    check a.toolchain == tcUnknown    # not the project kind's `tcNargo`
+    check a.targetIsa == tiAcir       # Noir's, not the module's `tiWasm`
+    check "--lang" in a.diagnostics.join("\n")
+
 # ---------------------------------------------------------------------------
 # LRS-5, second deletion round: a `--lang` spelling that names a TARGET ISA
 # ---------------------------------------------------------------------------

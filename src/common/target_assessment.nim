@@ -277,7 +277,7 @@ type
                   ## the consumer must refuse or resolve the pair itself — the
                   ## protocol never picks one for it (rule K2)
     krCompatible  ## it understood TWO OR MORE and they DISPATCH ALIKE: one
-                  ## toolchain and one target ISA between them
+                  ## family, one toolchain and one target ISA between them
                   ## (`kindsDispatchAlike`), so they are one target described
                   ## twice — `cargo-project` beside `wasm-cargo-project` is a
                   ## wasm crate — and not a collision.  Produced only by
@@ -533,52 +533,71 @@ type
       ## degradation or the refusal, and it always names the producer.
       ## (`krCompatible` prints nothing, exactly as the LOCAL assessment
       ## prints nothing for the same kind set -- `record_assessment.nim`
-      ## raises a diagnostic only for a toolchain or ISA clash.)
+      ## raises a diagnostic only for a family, toolchain or ISA clash.)
 
+func familyAmbiguity*(kind: TargetKind): seq[string]
 func targetIsaAmbiguity*(kind: TargetKind): seq[string]
 func toolchainAmbiguity*(kind: TargetKind): seq[string]
-  # Forward declarations: both are defined below, beside the derivations
-  # whose disagreement they report, and `kindsDispatchAlike` is built on them.
+  # Forward declarations: all three are defined below, beside the
+  # derivations whose disagreement they report, and `kindsDispatchAlike` is
+  # built on them.
 
 func kindsDispatchAlike*(kinds: openArray[string], family: TargetFamily): bool =
-  ## Do the specific kinds `kinds` DISPATCH ALIKE in this build -- is every
-  ## decision this build derives from a kind the same whichever of them it
-  ## is derived from?  Those decisions are the toolchain (`toolchainForKind`)
-  ## and the target ISA (`targetIsaForAssessment`); a set that names two of
-  ## either is a collision, and anything else is one target described more
-  ## than once.
+  ## Do the specific kinds `kinds` DISPATCH ALIKE in this build -- are they
+  ## one target described more than once, so that every decision this build
+  ## derives from a kind is the same whichever of them it is derived from?
+  ## Three tests, and a set that fails any of them is a collision:
+  ##
+  ## * **One family** (`familyAmbiguity`): the kinds describe targets of one
+  ##   family (`familyForSpecificKind`).  The families are disjoint by the
+  ##   response they require (`TargetFamily`), so kinds of two families are
+  ##   two targets whatever else they agree on: a project kind describes a
+  ##   DIRECTORY to build, `wasm-module` a FILE that is already built.
+  ## * **One toolchain** (`toolchainAmbiguity`): the kinds that name a
+  ##   toolchain (`toolchainForKind`) all name the same one.
+  ## * **One ISA-deciding kind** (`targetIsaAmbiguity`): at most one of the
+  ##   kinds decides the target ISA (`targetIsaForAssessment`).
+  ##
+  ## The family test is not implied by the other two, which is why it is a
+  ## test of its own.  A project kind names a toolchain and no ISA, and
+  ## `wasm-module` names an ISA and no toolchain, so `noir-project` beside
+  ## `wasm-module` passes both clash tests: without the family test it
+  ## dispatched as ONE target, to `tcNargo` / `tiWasm`, a build no part of
+  ## the input described.  Of the 91 pairs of understood kinds, 11 pass the
+  ## two clash tests -- the wasm crate, and `wasm-module` beside each of the
+  ## ten project kinds -- and the family test leaves only the wasm crate
+  ## (`cargo-project` + `wasm-cargo-project`, one directory described twice).
+  ## Today's producers never emit the ten (`wasm-module` is assessed only for
+  ## a FILE and every project kind only for a DIRECTORY, and the
+  ## native-backend producer emits no project kind), but the producer is
+  ## PATH-discovered, so a version-skewed or faulty one can, and the set is
+  ## refused before anything is dispatched, whichever producer sent it.
+  ##
+  ## `family`, the family the producer DECLARED for the set, is not one of
+  ## the families compared.  The rule is about the kinds: they either
+  ## describe one target or they do not, and a set whose kinds describe two
+  ## is refused whichever family it was declared with.
   ##
   ## **This is the same test the LOCAL assessment applies**
   ## (`src/ct/trace/record_assessment.nim` refuses exactly when
-  ## `targetIsaAmbiguity` or `toolchainAmbiguity` is non-empty), which is the
-  ## point: until LRS-6 `understand` refused ANY two known kinds, so a
-  ## producer that reported a wasm crate as `cargo-project` +
-  ## `wasm-cargo-project` -- the kind set `assessFolderKind` itself builds for
-  ## one -- would have been refused by `ct record` while the identical set
-  ## built locally proceeded.  One rule, reached from both places, is what
-  ## keeps the two paths from disagreeing again.
+  ## `familyAmbiguity`, `targetIsaAmbiguity` or `toolchainAmbiguity` is
+  ## non-empty), which is the point: until LRS-6 `understand` refused ANY two
+  ## known kinds, so a producer that reported a wasm crate as
+  ## `cargo-project` + `wasm-cargo-project` -- the kind set
+  ## `assessFolderKind` itself builds for one -- would have been refused by
+  ## `ct record` while the identical set built locally proceeded.  One rule,
+  ## reached from both places, is what keeps the two paths from disagreeing
+  ## again.
   ##
-  ## The language a kind implies is not a third test because no two kinds
+  ## The language a kind implies is not a fourth test because no two kinds
   ## this build understands share a toolchain and differ in language
   ## (`langForProjectKind` in `src/ct/utilities/language_detection.nim` maps
   ## `cargo-project` and `wasm-cargo-project` -- the only toolchain-sharing
   ## pair -- both to Rust), and that function lives above this module's floor
   ## (`src/ct`), where the JS front end cannot reach it.
-  ##
-  ## **A gap in the shared rule, recorded rather than closed (LRS-6).**  Of
-  ## the 91 pairs of understood kinds, 11 pass this test: the wasm crate, and
-  ## `wasm-module` beside each of the ten project kinds (`noir-project` +
-  ## `wasm-module` -> `tcNargo` / `tiWasm`).  The ten are not one target
-  ## described twice -- a project kind names a toolchain and no ISA, and
-  ## `wasm-module` names an ISA and no toolchain, so neither clash test can
-  ## see that they disagree.  They are unreachable on BOTH paths today:
-  ## `wasm-module` is assessed only for a FILE and every project kind only for
-  ## a DIRECTORY (`record_assessment.assessKind`; the native-backend producer
-  ## emits no project kind at all).  Closing it means teaching the rule which
-  ## family each kind belongs to, which changes the local assessment too; it
-  ## is recorded in the LRS-6 tracker entry instead of being changed here.
   let together = TargetKind(specific: @kinds, family: family)
-  toolchainAmbiguity(together).len == 0 and
+  familyAmbiguity(together).len == 0 and
+    toolchainAmbiguity(together).len == 0 and
     targetIsaAmbiguity(together).len == 0
 
 func understand*(k: TargetKind, understood: openArray[string],
@@ -592,10 +611,10 @@ func understand*(k: TargetKind, understood: openArray[string],
   ## case that has to work.
   ##
   ## Two or more understood kinds are refused only when they would DISPATCH
-  ## DIFFERENTLY (`kindsDispatchAlike`); a set that agrees on toolchain and
-  ## ISA is `krCompatible` and proceeds, silently, as the local assessment
-  ## does.  This is the consumer resolving the pair itself, which §9.3 allows
-  ## and `resolveKind` deliberately does not do.
+  ## DIFFERENTLY (`kindsDispatchAlike`); a set that agrees on family,
+  ## toolchain and ISA is `krCompatible` and proceeds, silently, as the local
+  ## assessment does.  This is the consumer resolving the pair itself, which
+  ## §9.3 allows and `resolveKind` deliberately does not do.
   let r = k.resolveKind(understood)
   case r.status
   of krExact:
@@ -915,6 +934,68 @@ func toolchainAmbiguity*(kind: TargetKind): seq[string] =
   for entry in byToolchain:
     for k in entry.kinds:
       result.add(k)
+
+func familyForSpecificKind*(specific: string, family: var TargetFamily): bool =
+  ## The family of target the specific kind `specific` DESCRIBES: what a
+  ## producer has to be looking at to assert it.  Total over the kinds this
+  ## build has code for (`UnderstoodSpecificKinds`); `false` for any other
+  ## token, which makes no claim here, exactly as such a kind names no
+  ## toolchain (`toolchainForKind`) and decides no ISA
+  ## (`targetIsaForAssessment`).  Specific kinds are the open half of the
+  ## vocabulary, so an unknown one is not an error.
+  ##
+  ## | kinds | family | the target |
+  ## | --- | --- | --- |
+  ## | the ten project kinds, `wasm-cargo-project` | `project-directory` | a directory holding the manifest |
+  ## | `nimscript`, `nim-source` | `single-file` | one source file |
+  ## | `wasm-module` | `prebuilt-artefact` | one already-built module |
+  ##
+  ## Each row is the family the kind's local producer declares beside it
+  ## (`assessFolderKind` and `assessCargoProject` in
+  ## `src/ct/utilities/language_detection.nim` for the project kinds,
+  ## `assessKind` in `src/ct/trace/record_assessment.nim` for the three file
+  ## kinds).  `target_axes_test.nim` pins every understood kind to its row, so
+  ## a kind added to the vocabulary without one fails there rather than
+  ## silently escaping `familyAmbiguity`.
+  case specific
+  of KindCargoProject, KindNoirProject, KindCairoProject, KindAikenProject,
+     KindMoveProject, KindSwayProject, KindFoundryProject, KindLeanProject,
+     KindCrystalProject, KindLeoProject, KindWasmCargoProject:
+    family = tfProjectDirectory
+    true
+  of KindNimScript, KindNimSource:
+    family = tfSingleFile
+    true
+  of KindWasmModule:
+    family = tfPrebuiltArtefact
+    true
+  else:
+    false
+
+func familyAmbiguity*(kind: TargetKind): seq[string] =
+  ## The kinds in `kind` that describe a family of target
+  ## (`familyForSpecificKind`), when they describe two or more DIFFERENT
+  ## ones -- the names a refusal must print, in the producer's order.  Empty
+  ## otherwise.  A kind this build does not know claims no family, so it is
+  ## neither compared nor named.
+  ##
+  ## No target is a directory and a file at once, so such a set is two
+  ## descriptions that contradict each other, not one target described twice:
+  ## `noir-project` beside `wasm-module` is a Noir project AND a prebuilt wasm
+  ## module, and nothing may pick which.  `kind.family`, the family the
+  ## producer declared, is deliberately not compared (`kindsDispatchAlike`
+  ## says why).
+  var families: seq[TargetFamily] = @[]
+  var described: seq[string] = @[]
+  for specific in kind.specific:
+    var family: TargetFamily
+    if not familyForSpecificKind(specific, family):
+      continue
+    if family notin families:
+      families.add(family)
+    if specific notin described:
+      described.add(specific)
+  if families.len >= 2: described else: @[]
 
 func recordingApproachForAssessment*(kind: TargetKind,
                                      lang: SourceLanguage): RecordingApproach =
