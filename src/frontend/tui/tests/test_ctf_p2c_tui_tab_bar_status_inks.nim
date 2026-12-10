@@ -138,9 +138,15 @@ suite "CTF-P2c: the tab bars' status inks on their grounds":
     check seen == 8
     # Each popup draws running and waiting sessions (three of them).
     check words >= 8 * 3
-    # Light's popup draws its words on the card (the 800 steps hold) and,
-    # over a panel, on #c8c2b5 (orange and green/800 do not).
-    check on800 > 0
+    # Light's popup drops on surface/primary/tertiary-hover (#cfccc7) over
+    # the window and over a panel alike (`AhTone.menu`, `dropGround`): the
+    # only Light step 1.3:1 off the window that is not the #d9d6d1 of the
+    # active tab it drops from, which its first row meets. Amber and
+    # green/800 are 4.43 and 4.45:1 there, under the floor, so each of its
+    # Light words takes the darker ink. Over the window it was on that
+    # #d9d6d1 before, where the 800 steps hold; the 800 steps on the grounds
+    # where they hold are the palette suite's below.
+    check on800 == 0
     check darker > 0
     if problems.len > 0: echo problems.join("\n")
     check problems.len == 0

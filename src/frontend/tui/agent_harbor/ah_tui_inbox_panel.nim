@@ -637,9 +637,9 @@ proc drawInboxItemPage*(c: var AhCanvas; page: InboxItemVM; row, col, width, hei
 
 proc drawStepper(c: var AhCanvas; vm: InboxVM; parent: AhNode; row, col, width: int;
                  g: P3Grounds) =
-  ## `←  3 of 5  →  Auto-switch: off` (`.ah-inbox-stepper`), a band on the
-  ## raised ground; compact at 50rem and narrower.
-  c.area("stepper", row, col, width, 1, g.tabBand)
+  ## `←  3 of 5  →  Auto-switch: off` (`.ah-inbox-stepper`), a band on its
+  ## own ground (`P3Grounds.stepBand`); compact at 50rem and narrower.
+  c.area("stepper", row, col, width, 1, g.stepBand)
   let compact = width * CellPx <= CompactStepperMaxPx
   let position = vm.positionText
   let on = vm.autoSwitch.val
@@ -648,7 +648,7 @@ proc drawStepper(c: var AhCanvas; vm: InboxVM; parent: AhNode; row, col, width: 
   var x = col + 1
   proc step(c: var AhCanvas; arrow, title: string; enabled: bool; act: proc()) =
     let ink = if enabled: c.p.textBody else: c.p.textDisabled
-    discard c.put(row, x, " " & arrow & " ", ink, bg = g.control)
+    discard c.put(row, x, " " & arrow & " ", ink, bg = g.stepControl)
     discard c.node(n, row, x, 3, 1, [("inbox-step", title), ("enabled", $enabled),
                                      ("ink", ink), ("tooltip", title)])
     if enabled: c.target(row, x, 3, 1, act)

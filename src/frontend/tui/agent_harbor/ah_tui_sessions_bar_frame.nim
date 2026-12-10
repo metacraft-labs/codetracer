@@ -9,16 +9,16 @@
 ## - **the top rows band**: under `top`, when the tabs wrap, the extra rows,
 ##   one screen row each, above the top bar (the top bar moves down by the
 ##   band);
-## - **the top bar**, one row on the window's ground: the menu button, the
-##   debugger's controls (their `unicode` marks, as the terminal's own top
-##   bar draws them, `app/views/top_bar`), and the omnibox's field at the
-##   width that top bar gives it. Under `top` the bar's line is the rest of
-##   the row after the omnibox. A terminal has no window buttons, so the line
-##   runs to a cell before the screen's edge;
-## - **the body**, empty, on the canvas's ground; under `panel`, the docked
+## - **the top bar**, one row on the bars' ground (`barGroundOf`): the menu
+##   button, the debugger's controls (their `unicode` marks, as the
+##   terminal's own top bar draws them, `app/views/top_bar`), and the
+##   omnibox's field at the width that top bar gives it. Under `top` the
+##   bar's line is the rest of the row after the omnibox. A terminal has no
+##   window buttons, so the line runs to a cell before the screen's edge;
+## - **the body**, empty, on the window's ground; under `panel`, the docked
 ##   session list on its left (`drawSessionList`, `tsmDocked`), and no tabs
 ##   in either bar;
-## - **the status line**, one row on the window's ground: its own words
+## - **the status line**, one row on the bars' ground: its own words
 ##   first (the language and the encoding, a cell in). Under `bottom` the
 ##   bar's line takes what the words leave (`sessions_bar_fit.statusBarBarArea`);
 ## - **the bottom rows band**: under `bottom`, when the tabs wrap, the extra
@@ -197,13 +197,16 @@ proc sessionsBarFrameGeometry*(setting: SessionsBarSetting; rows, width,
 # ---------------------------------------------------------------------------
 
 proc barGroundOf(c: AhCanvas): string =
-  ## The ground of both bars and the rows beyond them: the window's (the
-  ## caption bar's), unless that is the empty body's canvas ground, as in
-  ## Dark; then the status line's ground of a story's window
-  ## (`statusLineInks`), so the bars are told apart from the body by their
-  ## ground, as the terminal tells every two areas apart.
-  let canvas = tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)
-  if c.tone.frame != canvas: c.tone.frame else: statusLineInks(c).ground
+  ## The ground of both bars and the rows beyond them: the status line's
+  ## ground of a story's window (`statusLineInks`), so the bars are told
+  ## apart from the body, on the window's ground, by their ground, as the
+  ## terminal tells every two areas apart; unless that is the section head
+  ## band's, which the docked list's head meets under the top bar (Light's
+  ## canvas): then surface/primary/tertiary-hover, Light's next step off the
+  ## window, the head band and the list.
+  let line = statusLineInks(c).ground
+  if line != c.tone.head: line
+  else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, c.p.mode)
 
 proc fieldGroundOf(c: AhCanvas; bar: string; below: seq[string]): string =
   ## The omnibox field's ground: the section head's, as the composer's
@@ -352,17 +355,16 @@ proc drawSessionsBarFrame*(c: var AhCanvas; story: SessionsBarStory;
                      ("sb-popup", $fit.popup.len), ("sb-active", $vm.activeIndex),
                      ("sb-active-width", $fit.activeWidth),
                      ("sb-active-regime", $fit.activeRegime)])
-  # The body, empty, on the canvas's ground (the gaze story's empty window).
-  c.area("window", g.body.row, 0, width, g.body.height,
-         tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode))
+  # The body, empty, on the window's ground (the gaze story's empty window;
+  # in Dark the same #1b1b1b as the canvas role the web's frame draws).
+  c.area("window", g.body.row, 0, width, g.body.height, c.tone.frame)
   let body = c.node(host, g.body.row, 0, width, g.body.height, [("sb-band", "body")])
   # Each bar with the rows beyond it is one area on the bars' ground.
   let bar = c.barGroundOf
   c.area("top-bar", g.topRows.row, 0, width, g.topRows.height + 1, bar)
   c.area("status-line", g.statusLine.row, 0, width, g.bottomRows.height + 1, bar)
-  let canvasGround = tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)
-  let below = if setting.placement == sbpPanel: @[canvasGround, c.tone.head]
-              else: @[canvasGround]
+  let below = if setting.placement == sbpPanel: @[c.tone.frame, c.tone.head]
+              else: @[c.tone.frame]
   let topBar = c.drawTopBar(host, g, bar, below)
   let status = c.drawStatusLine(host, g, bar)
   if setting.placement == sbpPanel:

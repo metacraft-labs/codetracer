@@ -529,11 +529,11 @@ proc draw*(m: AhTuiMount) =
       # Activity cards on the right -- the rows the production pane draws
       # (`agent_activity_feed`, laid out by `app/views/agent_activity_pane`'s
       # `layoutAgent`), each span in the palette's ink for its style -- and
-      # a column on the raised ground between them (a step off the window,
-      # the head band and the panel).
+      # a column between them on a ground a step off the window, the head
+      # band and the panel (`AhTone.gutter`).
       let half = m.cols div 2
       c.drawSessionActivity(m.timeline, top, 0, half - 1, h, press)
-      c.area("against-gap", top, half - 1, 1, h, c.tone.filters)
+      c.area("against-gap", top, half - 1, 1, h, c.tone.gutter)
       c.area("card-feed", top, half, m.cols - half, h, c.tone.body)
       let cards = m.cards.cards
       # The caption over the cards half (`AgainstCardsCaption`): today's

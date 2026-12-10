@@ -44,11 +44,13 @@ import ../../../common/assertion_tally
 from std/unicode import runes, Rune, `$`
 
 import ../agent_harbor/ah_tui_stories
+from ../agent_harbor/ah_tui_session_views import noticeGround
 import ../../stories/agent_harbor_pending_views
 import ../../styles/generated/design_tokens
 
-const ExpectedAssertions = 18
-  ## 17, then 1 for the pending views (CTF-P4 step 3c).
+const ExpectedAssertions = 19
+  ## 17, then 1 for the pending views (CTF-P4 step 3c), then 1 for the
+  ## grounds of neighbouring parts, resolved pair by pair.
 
 const Modes = [dmDark, dmLight]
 
@@ -284,6 +286,91 @@ suite "CTF-P1b: the checks can fail":
       discard m.canvas.put(r, open.col + open.width - 1, " ", m.canvas.p.textBody,
                            bg = m.canvas.p.menu)
     ck cardlessRowProblems(m.canvas).len > 0
+
+suite "CTF-P1b: the grounds the views put side by side resolve apart in both modes":
+  # Light's surface roles resolve to five greys: surface/primary/default,
+  # base/card and base/raised are one (#f7f6f4), and primary/secondary-hover
+  # and primary/tertiary another (#d9d6d1). A part that took the card or the
+  # raised role beside the window's primary/default (a section head under a
+  # frame header, the status line, the playback bar, a tab bar's notice, a
+  # group header at a sidebar's edge) was drawn on the window's own ground in
+  # Light, and a menu dropped on secondary-hover from a tab or a chip of that
+  # grey: the areas ran together where the web draws a hairline. The story
+  # renderings above find every such pair; this case holds the resolution
+  # itself, pair by pair, so a palette change that merges two of these
+  # grounds is named by the parts it merges.
+  test "each pair of neighbouring parts is on two grounds, a notice and a menu a visible step off":
+    var problems: seq[string]
+    for mode in Modes:
+      let p = ahPalette(mode)
+      var c = newAhCanvas(10, 3, p)
+      let t = c.tone
+      let g = p3Grounds(c)
+      let ink = inksFor(c)
+      let line = statusLineInks(c).ground
+      let notice = noticeGround(p)
+      let dropOnWindow = dropGround(p, [t.frame])
+      let dropOnPanel = dropGround(p, [t.body])
+      let pairs = [
+        # The story host and its bars.
+        ("the frame header", t.frame, "a section head under it", t.head),
+        ("the frame header", t.frame, "an inbox item's head under it", g.groupHead),
+        ("the window", t.frame, "the status line", line),
+        ("a panel", t.body, "the status line", line),
+        ("the window", t.frame, "the playback bar", t.playbackBar),
+        ("a panel", t.body, "the playback bar", t.playbackBar),
+        ("a tab bar", t.frame, "its notice", notice),
+        ("the active tab", p.activeTab, "a notice", notice),
+        ("the window", t.frame, "a menu dropped on it", dropOnWindow),
+        ("a chip", t.chip, "the menu it drops", dropOnWindow),
+        ("the active tab", p.activeTab, "the popup it drops", dropOnWindow),
+        ("a panel", t.body, "a menu dropped on it", dropOnPanel),
+        # A section head and the lists under it.
+        ("a section head", t.head, "a panel", t.body),
+        ("a section head", t.head, "the fleet's filters", t.filters),
+        ("a section head", t.head, "the selected row", p.activeRow),
+        ("a section head", t.head, "the selection", selectedGround(p)),
+        ("a section head", t.head, "the first group header", t.group[0]),
+        ("a group header", t.group[0], "the next one", t.group[1]),
+        ("the window at a sidebar's edge", t.frame, "a group header", t.group[0]),
+        ("the window at a sidebar's edge", t.frame, "a group header", t.group[1]),
+        ("the selected row", p.activeRow, "a group header", t.group[0]),
+        ("the selected row", p.activeRow, "a group header", t.group[1]),
+        ("a milestone on the band", t.milestoneBand, "a progress group", t.group[0]),
+        # CTF-P3's views.
+        ("a row on the stripe", g.stripe, "a group's head", g.groupHead),
+        ("a panel", g.panel, "a group's head", g.groupHead),
+        ("a section head", t.head, "the tab bar under it", g.tabBand),
+        ("the tab bar", g.tabBand, "a group's head under it", g.groupHead),
+        ("the active tab", g.tabActive, "the tab bar", g.tabBand),
+        ("the active tab", g.tabActive, "a control under it", g.control),
+        ("the tab bar", g.tabBand, "a control under it", g.control),
+        ("a group's head", g.groupHead, "a control beside it", g.control),
+        ("a text field", g.field, "a control beside it", g.control),
+        ("a panel", g.panel, "a text field", g.field),
+        ("the page gap", g.gap, "a group's head", g.groupHead),
+        ("the page gap", g.gap, "a row on the stripe", g.stripe),
+        ("the explanation strip", g.strip, "a row on the stripe", g.stripe),
+        ("the explanation strip", g.strip, "the selection", g.selection),
+        ("the explanation strip", g.strip, "the page gap", g.gap),
+        # The composer's sheet.
+        ("the composer's sheet", ink.sheet, "a field on its band's last row", ink.field),
+        ("the composer's band", ink.band, "a field on it", ink.field)]
+      for (what, a, other, b) in pairs:
+        if a == b:
+          problems.add $mode & ": " & what & " and " & other & " are both on " & a
+      # Where no outline tells a surface from what lies under it, a visible
+      # step (the terminal cover suite's `NoticeGroundMinContrast` and this
+      # module's `DropGroundMinContrast`).
+      for (what, a, b) in [("a notice off its bar", notice, t.frame),
+                           ("a menu off the window", dropOnWindow, t.frame),
+                           ("a menu off a panel", dropOnPanel, t.body)]:
+        let ratio = contrastOf(a, b)
+        if ratio < DropGroundMinContrast:
+          problems.add $mode & ": " & what & " is " & formatFloat(ratio, ffDecimal, 2) &
+            ":1 (" & a & " on " & b & ")"
+    for problem in problems: echo "  ", problem
+    ck problems.len == 0
 
 suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
   # The ended role is grey, and grey has no hue to fall back on: on Light's

@@ -35,15 +35,16 @@ proc drawGazeStory*(c: var AhCanvas; vm: GazeStatusVM; row, col, width, height: 
   ## the line's end. `above` draws the working area (the control center as
   ## L7 shows it, manager note 167), after the story's node, so the story's
   ## node stays the view's root, and before the line, so nothing it draws
-  ## past its foot covers the line; nil: an empty working area on the web
-  ## story's canvas role. The line is on `statusLineInks`' ground, one no
-  ## area of the control center above it takes, in its ink.
+  ## past its foot covers the line; nil: an empty working area on the
+  ## window's ground (in Dark the same #1b1b1b as the canvas role the web
+  ## story draws; Light's canvas is the status line's own). The line is on
+  ## `statusLineInks`' ground, one no area of the control center above it
+  ## takes, in its ink.
   var facts = @[("surface", GazeSurface)]
   facts.add vm.markFacts
   let host = c.node(nil, row, col, width, height, facts)
   if above.isNil:
-    c.area("window", row, col, width, height - 1,
-           tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode))
+    c.area("window", row, col, width, height - 1, c.tone.frame)
   else:
     above(c)
   let line = row + height - 1

@@ -114,14 +114,22 @@ type
     panel*: string       ## a list, a page: surface/base/panel
     stripe*: string      ## every other row: the fleet rows' stripe (`AhTone.band`)
     groupHead*: string
-      ## A group's head (a spec tier, a milestone, a server): Dark
-      ## surface/base/raised (#161616), Light surface/base/card (#dbd6cc),
-      ## each off the panel and the stripe.
+      ## A group's head (a spec tier, a milestone, a server, an inbox item):
+      ## the first group header's ground (`AhTone.group[0]`), Dark
+      ## surface/base/raised (#161616), Light surface/primary/tertiary-hover
+      ## (#cfccc7), each off the panel, the stripe, the page gap and the
+      ## window's frame header over an inbox item (Light's raised and card
+      ## are the stripe's and the window's own #f7f6f4).
     tabBand*: string
-      ## The tab bar and the Previous / Next bar: Dark surface/base/canvas
-      ## (#1b1b1b), Light surface/base/raised (#f3f3f3): off the head band
-      ## above and off a group's head below (Dark's raised is the group
-      ## head's own).
+      ## The changes view's tab bar: Dark surface/base/canvas (#1b1b1b),
+      ## Light surface/base/raised (#f7f6f4): off the head band above (Dark's
+      ## secondary-hover, Light's canvas) and off a group's head below
+      ## (Dark's raised is the group head's own).
+    stepBand*: string
+      ## The inbox's Previous / Next bar: Dark the tab bar's canvas; Light
+      ## surface/primary/tertiary-hover (#cfccc7), off the head band above,
+      ## the panel and the stripe of the rows beside it and the page gap
+      ## (Light's raised is the stripe's own #f7f6f4).
     activeTab*: string
       ## The explanation strip and a shown side's toggle: the session strip's
       ## active-tab grey.
@@ -129,36 +137,55 @@ type
       ## The active tab: the selection's ground, off the band and off the
       ## controls' grey of a select under it.
     selection*: string   ## the item on screen: the palette's selection tint over the panel
-    control*: string     ## a button, a closed select: `AhTone.chip`
+    control*: string
+      ## A button, a closed select: Dark `AhTone.chip`; Light
+      ## surface/base/canvas (#e4e2df), off the active tab's #d9d6d1 and the
+      ## tab bar's #f7f6f4 a toolbar sits under, a group's head (#cfccc7)
+      ## beside it, a text field's well and the panel and the stripe (Light's
+      ## chip is the active tab's own grey).
+    stepControl*: string
+      ## The Previous / Next arrows, controls on the stepper's band: Dark
+      ## `control`; Light the band's own ground, the arrows told by their ink
+      ## alone (`textBody`, `textDisabled`), as the stepper's position is:
+      ## every other Light step is the ground of the head band above the
+      ## arrows (canvas) or of a row that can start under them (the
+      ## stripe's #f7f6f4, the panel's #efeeec, the selection's #d9d6d1).
     strip*: string
       ## The explanation strip over a page reached by Previous / Next: Dark
-      ## the active tab's grey (#3c3c3c), Light surface/base/card (#dbd6cc),
-      ## off the rows above it and the page under it.
+      ## the active tab's grey (#3c3c3c), Light
+      ## surface/primary/tertiary-hover (#cfccc7), off the rows above it
+      ## (the stripe's #f7f6f4, the selection's #d9d6d1), the page under it
+      ## and the page gap beside it.
     field*: string
       ## A text field: Dark surface/base/raised (#161616, a well 1.29:1 off
-      ## the panel), Light surface/base/canvas (#d2ccc1, 1.25:1); the
-      ## input roles are the panel's own grey in Dark and 1.12:1 off it in
-      ## Light, where the web draws the field's border.
+      ## the panel), Light surface/primary/tertiary-hover (#cfccc7, 1.38:1);
+      ## the input roles are the panel's own grey in Dark and the stripe's in
+      ## Light, where the web draws the field's border, and Light's canvas is
+      ## the controls' ground a field meets in a form.
     banner*: string      ## a question's banner: `AhTone.head`
     gap*: string
       ## The column between the inbox's rows and the page beside them: Dark
       ## surface/primary/tertiary-hover (#414141), Light surface/base/canvas
-      ## (#d2ccc1), off every ground the column touches.
+      ## (#e4e2df), off every ground the column touches.
 
 proc p3Grounds*(c: AhCanvas): P3Grounds =
   let dark = c.p.mode == dmDark
+  let tertiaryHover = tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, c.p.mode)
+  let canvas = tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)
   P3Grounds(panel: c.tone.body, stripe: c.tone.band,
-            groupHead: (if dark: c.tone.group[0] else: c.tone.group[1]),
-            tabBand: (if dark: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)
-                      else: c.tone.filters),
+            groupHead: c.tone.group[0],
+            tabBand: (if dark: canvas
+                      else: tokenHexOf(dtColorsUiSurfaceBaseRaised, c.p.mode)),
+            stepBand: (if dark: canvas else: tertiaryHover),
             activeTab: c.p.activeTab, tabActive: selectedGround(c.p),
-            selection: selectedGround(c.p), control: c.tone.chip,
-            strip: (if dark: c.p.activeTab else: c.p.menu),
+            selection: selectedGround(c.p),
+            control: (if dark: c.tone.chip else: canvas),
+            stepControl: (if dark: c.tone.chip else: tertiaryHover),
+            strip: (if dark: c.p.activeTab else: tertiaryHover),
             field: (if dark: tokenHexOf(dtColorsUiSurfaceBaseRaised, c.p.mode)
-                    else: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)),
+                    else: tertiaryHover),
             banner: c.tone.head,
-            gap: (if dark: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, c.p.mode)
-                  else: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)))
+            gap: (if dark: tertiaryHover else: canvas))
 
 proc stripeOf*(g: P3Grounds; index: int): string =
   ## Row `index`'s ground in a striped list: the panel, then the stripe.

@@ -277,11 +277,13 @@ proc noticeGround*(p: AhPalette): string =
   ## A notice in a tab bar: tab-shaped by a ground of its own (the web
   ## draws a dashed outline there), a visible step off the bar's — Dark
   ## `surface/primary/secondary-hover` (1.36:1 on the bar), Light
-  ## `surface/base/card` (1.34:1) — and never the active tab's grey, so it
-  ## cannot read as the active tab. The steps nearer the active tab's own
-  ## (1.56:1, 2.04:1) are the active grey itself in Dark and, in Light, a
-  ## ground the notice's caption and error text read on at about 2.6:1.
-  if p.mode == dmDark: p.hover else: p.menu
+  ## `surface/primary/tertiary-hover` (1.48:1; Light's card is the bar's own
+  ## #f7f6f4) — and never the active tab's grey, so it cannot read as the
+  ## active tab: Light's secondary-hover and tertiary are that grey
+  ## (#d9d6d1), and in Dark the steps nearer the active tab's own (1.56:1,
+  ## 2.04:1) are the active grey itself.
+  if p.mode == dmDark: p.hover
+  else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode)
 
 proc noticeGround*(c: AhCanvas): string = noticeGround(c.p)
 

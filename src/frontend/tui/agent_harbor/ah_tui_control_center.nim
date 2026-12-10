@@ -368,9 +368,15 @@ proc drawControlCenter*(c: var AhCanvas; vm: ControlCenterVM; row, col, width, h
   var facts = vm.centerFacts(width)
   facts.add ("columns", $layout)
   let host = c.node(nil, row, col, width, height, facts)
-  # The window's ground between and under the columns: the web's canvas
-  # role, a step off the panels in both themes.
-  c.area("cc-window", row, col, width, height, tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode))
+  # The window's ground between and under the columns, a step off the
+  # panels in both themes: Dark the web's canvas role; Light
+  # surface/primary/tertiary-hover, since its canvas is the panels' head
+  # band (Light's section head) and the status line, and its lighter steps
+  # the striped initiative rows' and the panels' grounds, all of which meet
+  # this window.
+  let windowGround = if c.p.mode == dmDark: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)
+                     else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, c.p.mode)
+  c.area("cc-window", row, col, width, height, windowGround)
   if layout == clTwoColumns:
     let launchW = launchCellsOf(width)
     # The form folds to its summary line when the column cannot hold it

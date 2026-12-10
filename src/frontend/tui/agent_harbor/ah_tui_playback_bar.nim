@@ -98,7 +98,7 @@ proc drawPlaybackBar*(c: var AhCanvas; pb: AhPlayback; row: int;
     let shown = if wide: " " & label & " " else: label
     let w = widthOf(shown)
     if col + w > c.cols: break
-    discard c.put(row, col, shown, c.p.textLabel, bg = c.tone.chip)
+    discard c.put(row, col, shown, c.p.textLabel, bg = c.tone.playbackControl)
     # Its name and what it does, whichever it draws (`accessible-name`: its word;
     # `tooltip`: the control's tooltip, as the web's `title`), and its key.
     let key = (if keyOf.isNil: baseKeyOf else: keyOf)(operationOf(control))
