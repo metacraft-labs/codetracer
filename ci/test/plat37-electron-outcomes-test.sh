@@ -299,6 +299,14 @@ timeout_closed = report(scenario(
     result("timedOut", [timeout_err, closed],
            [step("viewport"), step("drive", closed)])))
 
+# The capture step itself failed: the run REACHED the capture and did not
+# complete it, so the run has no fresh frame of this view.
+nopng = err("Error: the window capture wrote no PNG", SPEC, 1190)
+capture_failed = report(scenario(
+    "advanced-state", "state",
+    result("failed", [nopng],
+           [step("viewport"), step("drive"), step("capture", nopng)])))
+
 green = report(*[passing(s, v) for s, v in [
     ("entry-shell", "shell"), ("stepped-editor", "editor"),
     ("advanced-state", "state"), ("returned-calltrace", "calltrace"),
@@ -311,7 +319,8 @@ empty["suites"] = []
 
 for name, doc in [("oct17", oct17), ("nested", nested),
                   ("timedout", timedout),
-                  ("timeout_closed", timeout_closed), ("green", green),
+                  ("timeout_closed", timeout_closed),
+                  ("capture_failed", capture_failed), ("green", green),
                   ("partial", partial), ("empty", empty)]:
     with open(os.path.join(work, f"{name}.json"), "w") as f:
         json.dump(doc, f, indent=2)
@@ -376,6 +385,8 @@ check_eq "views are carried beside scenario ids" "${out}" \
 	"[('entry-shell', 'shell'), ('stepped-editor', 'editor'), ('advanced-state', 'state'), ('returned-calltrace', 'calltrace'), ('continued-event-log', 'eventLog'), ('breakpoint-editor', 'editorWithMark')]"
 check_eq "nothing declared is missing from the report" "${out}" \
 	's["missingScenarios"]' "[]"
+check_eq "the record's rule says what captureReached and captureCompleted each mean" "${out}" \
+	'all(w in s["rule"] for w in ("captureReached", "captureCompleted", "completed"))' "True"
 
 # ---------------------------------------------------------------------------
 # 2. One line per failed scenario — and no common cause.
@@ -401,6 +412,11 @@ else
 	echo "  [FAILED] expected 4 distinct FAILED lines, got ${n_lines} (${n_distinct} distinct)"
 	printf '%s\n' "${out}" | sed 's/^/      | /'
 fi
+expect "each line says whether the capture completed, beside whether it was reached" \
+	0 "${status}" "${out}" \
+	"entry-shell (shell): phase verify-capture, capture reached, capture completed, failed:" \
+	"stepped-editor (editor): phase drive, capture NOT reached, capture not completed, failed:" \
+	"advanced-state (state): phase launch, capture NOT reached, capture not completed, failed:"
 refute "passing scenarios are not listed as failures" "${out}" \
 	"continued-event-log" "breakpoint-editor"
 
@@ -430,7 +446,21 @@ out="$(run_lines "${work}/timeout_closed.json")"
 status=$?
 expect "the line names the timeout as the cause and the step's error beside it" \
 	0 "${status}" "${out}" \
-	"phase drive, capture NOT reached, timedOut: Test timeout of 600000ms exceeded. (the step itself recorded: Error: locator.click: Target page"
+	"phase drive, capture NOT reached, capture not completed, timedOut: Test timeout of 600000ms exceeded. (the step itself recorded: Error: locator.click: Target page"
+
+# ---------------------------------------------------------------------------
+# 4b. Reaching the capture is not completing it.
+# ---------------------------------------------------------------------------
+echo "--- 4b. a failure inside the capture step: reached, not completed ---"
+out="$(run_summary "${work}/capture_failed.json")"
+check_eq "a failure in the capture step reached the capture and did not complete it" "${out}" \
+	'(by["advanced-state"]["phase"], by["advanced-state"]["captureReached"], by["advanced-state"]["captureCompleted"])' \
+	"('capture', True, False)"
+out="$(run_lines "${work}/capture_failed.json")"
+status=$?
+expect "its line says the capture was reached and not completed" \
+	0 "${status}" "${out}" \
+	"advanced-state (state): phase capture, capture reached, capture not completed, failed: Error: the window capture wrote no PNG"
 
 # ---------------------------------------------------------------------------
 # 5. Vacuity controls.
@@ -514,7 +544,7 @@ expect "the spec declares every lane phase the parser knows as a test.step (${ph
 echo ""
 # The count itself is asserted: a suite that returned early must not be able to
 # report success.
-expected_checks=37
+expected_checks=41
 if [ "${checks}" -ne "${expected_checks}" ]; then
 	echo "plat37-electron-outcomes contract: ran ${checks} check(s), expected ${expected_checks}" >&2
 	exit 1

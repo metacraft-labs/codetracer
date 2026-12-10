@@ -18,7 +18,10 @@ phase of each failure was inferred from an assertion's line number. This
 module replaces the inference with a record, and is deliberately unable to do
 the thing that went wrong: it ENUMERATES. It never groups failures under a
 common cause, and it says "capture reached" only when the run entered the
-capture step.
+capture step and "capture completed" only when that step finished without an
+error. Reaching the capture shows only that it started: a failure that came
+AFTER the capture, and a fresh frame from the run, need the capture to have
+completed, so every failure line says both.
 
 HOW A PHASE IS DECIDED
   * The spec wraps its body in `test.step`s named in `LANE_PHASES`. The JSON
@@ -256,8 +259,12 @@ def summarise(path: str,
         "reportStartTime": None,
         "phases": [LAUNCH_PHASE] + list(LANE_PHASES),
         "rule": "enumerated per scenario from the run's own record; failures "
-                "are never grouped under a common cause, and captureReached "
-                "is true only when the run entered the capture step",
+                "are never grouped under a common cause; captureReached is "
+                "true only when the run entered the capture step, and "
+                "captureCompleted only when that step finished without an "
+                "error. A failure is after the capture only when the capture "
+                "completed, and a scenario whose capture did not complete has "
+                "no fresh frame from this run",
         "passedCount": None,
         "failedCount": None,
         "scenarios": [],
@@ -311,14 +318,19 @@ def failure_lines(summary: Dict[str, Any]) -> List[str]:
             continue
         reached = "capture reached" if o["captureReached"] else \
             "capture NOT reached"
+        # BESIDE `reached`, never instead of it: a capture step that threw
+        # was reached and did not complete, and only a completed capture
+        # backs a claim that the failure came after it.
+        completed = "capture completed" if o["captureCompleted"] else \
+            "capture not completed"
         where = f" at {o['errorLocation']}" if o["errorLocation"] else ""
         after = f" (last step entered: {o['lastStepEntered']})" \
             if o["phase"] == UNATTRIBUTED_PHASE else ""
         step = f" (the step itself recorded: {o['stepError']})" \
             if o.get("stepError") else ""
         lines.append(f"FAILED {o['scenario']} ({o['view']}): phase "
-                     f"{o['phase']}{after}, {reached}, {o['status']}: "
-                     f"{o['error']}{where}{step}")
+                     f"{o['phase']}{after}, {reached}, {completed}, "
+                     f"{o['status']}: {o['error']}{where}{step}")
     for v in summary.get("missingScenarios") or []:
         lines.append(f"NOT IN REPORT: {v} — the report holds no test for this "
                      "declared view")

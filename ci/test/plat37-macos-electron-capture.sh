@@ -885,10 +885,12 @@ manifest = {
     "playwrightExitCode": int(drive_rc),
     # PER SCENARIO, FROM THE RUN'S OWN JSON REPORT: status, the phase it
     # failed in, the first error line, its location and whether the capture
-    # phase was reached. A readings file summarising this run enumerates from
-    # HERE, and never states a common cause or an "after the capture" that
-    # `captureReached` does not back. `reportStatus` other than "parsed" means
-    # the outcomes are UNKNOWN, not that nothing failed.
+    # phase was reached and whether it completed. A readings file summarising
+    # this run enumerates from HERE, and never states a common cause or an
+    # "after the capture" that `captureCompleted` does not back:
+    # `captureReached` shows only that the capture started. `reportStatus`
+    # other than "parsed" means the outcomes are UNKNOWN, not that nothing
+    # failed.
     "scenarioOutcomes": plat37_electron_outcomes.summarise(
         pw_json, [v for v in expected_views.split(",") if v]),
     "expectedScenarios": doc["expectedScenarios"],
