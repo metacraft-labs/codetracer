@@ -241,7 +241,8 @@ proc hostedPageRelays*(vm, action: string): bool =
   ## The actions a `ct host` page relays to the server's session
   ## (`createHostedPageMirror`): the panes' viewports, the call trace's
   ## actions, the state pane's value-history toggle and "load more", the
-  ## breakpoints, and the request panel's selection, filters and detail tab.
+  ## breakpoints, and the request panel's poll, selection, filters and detail
+  ## tab.
   ## The call trace's ViewModel takes no callback from the page, so all its
   ## actions run the same on either side. The request panel's window is
   ## loaded by the server's session, from the viewport the page relays, so
@@ -274,7 +275,17 @@ proc hostedPageRelays*(vm, action: string): bool =
   ## batches and outlive a reload of the page, as the replay's breakpoints
   ## do. Sent through the mirror's inert backend, the request never left
   ## the page and Continue ran past the breakpoint the gutter showed.
+  ##
+  ## THE REQUEST PANEL'S POLL IS THE SERVER'S. The page's poll timer
+  ## (`ui/request_panel.pollRequestSpans`) makes the store's
+  ## `requestSpans` / `poll`: the server's session asks its replay how many
+  ## requests a completed recording served (`recordedTotal`, the panel's
+  ## count and what reveals the panel) and holds the answer, which reaches
+  ## the page with its batches, as the window of rows it loads does. Sent
+  ## through the mirror's inert backend, the count was never asked for, and
+  ## the server's session does not poll by itself.
   vm == "viewport" or vm == "calltrace" or vm == "breakpoints" or
+    vm == "requestSpans" or
     (vm == "state" and action in ["toggleHistory", "loadMore"]) or
     (vm == "requestPanel" and action != "jumpToHandler")
 
@@ -327,6 +338,9 @@ proc createHostedPageMirror*(
   ##   its connection to the replay.
   ## * the breakpoints (the store's `breakpoints` / `set`): the server's
   ##   session sends them to the replay and holds the rows it verified.
+  ## * the request panel's poll (the store's `requestSpans` / `poll`): the
+  ##   server's session asks its replay for the recording's request count
+  ##   and holds it.
   ##
   ## The other panels' actions stay on the page, as before: several reach
   ## callbacks only the page installs — the file tree opens a file in the

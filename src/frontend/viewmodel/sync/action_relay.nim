@@ -32,7 +32,7 @@ import isonim/core/signals   # `Signal.val`: a pane's held viewport
 
 import ../session_vm
 import ../store/types as store_types
-import ../store/replay_data_store   # `BreakpointSpec`
+import ../store/replay_data_store   # `BreakpointSpec`, `requestRequestSpansSince`
 import ../sdk/breakpoints            # `requestBreakpoints`
 import ../collab/[codec, reducer, session_core, types as collab_types]
 import ../viewmodels/[
@@ -392,6 +392,20 @@ proc applyAction*(session: SessionViewModel; msg: JsonNode): bool =
     except CatchableError, AssertionDefect:
       return false
     session.store.requestBreakpoints(path, specs)
+
+  of "requestSpans":
+    # The request panel's poll, made on a mirror (`requestRequestSpansSince`:
+    # a `ct host` page's poll timer). This session's store makes it over this
+    # session's backend, by its own rules: a completed recording's count is
+    # asked once (again after a failed answer, and on every poll while the
+    # replay follows an open container), a live session's tail on every
+    # poll. The answer stays in this store (`recordedTotal`, the rows) and
+    # reaches the mirror with the next batch. A store action, like
+    # `breakpoints`: the request spans are the store's, not a panel's. It
+    # carries nothing: the cursor and the mode are this session's own.
+    if action != "poll" or session.store.isNil:
+      return false
+    session.store.requestRequestSpansSince()
 
   of "originChain":
     # A hop clicked in a mirror's side panel: the chain is the primary's

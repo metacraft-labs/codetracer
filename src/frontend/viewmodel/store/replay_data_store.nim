@@ -445,8 +445,10 @@ type
     actionSink*: ActionSink
       ## Where a MIRROR's store hands the changes it does not make itself:
       ## a breakpoint change (`sdk/breakpoints.requestBreakpoints`, as
-      ## `breakpoints` / `set`). Set by `mirror_session` with the panels'
-      ## sinks; nil on a primary, which sends them over `backend`.
+      ## `breakpoints` / `set`) and the request panel's poll
+      ## (`requestRequestSpansSince`, as `requestSpans` / `poll`). Set by
+      ## `mirror_session` with the panels' sinks; nil on a primary, which
+      ## sends them over `backend`.
     requestTracker*: RequestTracker
     stops*: StopTimeline
       ## PLAT-29. The stops the debugger has been at, as versions — so a
@@ -969,6 +971,20 @@ proc requestRequestSpansSince*(store: ReplayDataStore) =
   ## Every transport resolves the future with either the DAP response or
   ## its body (`responseBody` normalizes the envelope). Live deltas may also
   ## arrive through `installBackendEventHandlers`; merging both is idempotent.
+  ##
+  ## A MIRROR'S POLL IS MADE BY ITS PRIMARY. On a `ct host` page the store
+  ## is the mirror's, over a backend that never answers, and the server's
+  ## session does not poll by itself: polled from here, a completed
+  ## recording's count was never asked for, so `recordedTotal` (the panel's
+  ## count, and what reveals the panel) stayed unknown. The poll is handed
+  ## to the session the mirror follows (`actionSink`, `action_relay`'s
+  ## `requestSpans` / `poll`), whose store asks over its own connection by
+  ## the rules below and holds the answer; it reaches this store with that
+  ## session's next batch. The page's poll timer keeps driving it, so a
+  ## failed count is asked again and an explicitly followed replay's count
+  ## stays current, as they do on a primary.
+  if store.actionSink.forwards("requestSpans", "poll"):
+    return
   let key = "load-request-spans-since"
   let cursor = store.requestSpans.cursor.val
   if store.requestTracker.isDuplicate(key, $cursor):

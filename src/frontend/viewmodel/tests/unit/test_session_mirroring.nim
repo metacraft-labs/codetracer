@@ -1117,6 +1117,75 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       host.dispose()
       done()
 
+  test "a completed recording's request count is asked by the server's session and reaches the page":
+    # The request panel's count (`requestSpans.recordedTotal`) is the number
+    # of requests the panel shows for the recording, and a positive one is
+    # what reveals the panel. On a completed recording it is the answer to
+    # the panel's first poll (`ui/request_panel.pollRequestSpans` →
+    # `requestRequestSpansSince`: `ct/load-request-spans` with `limit: 1`).
+    # A `ct host` page polled through its mirror's inert backend, where the
+    # request waited forever, and the server's session never polled, so the
+    # count stayed unknown (-1) and the panel never revealed itself. The
+    # poll is relayed: the server's session asks its replay, by its own
+    # rules, and holds the count, which reaches the page with its next batch.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      primary.moveTo(100, "src/server.py", 12)
+      link.settle()
+      let page = mirror.session.store
+      # The page's own connection, as `ui_js` sets it: the count is the
+      # server's session's, so the page does not ask over that one either.
+      let pageConnection = newMockBackendService(autoRespond = true)
+      page.navigationBackend = pageConnection.toBackendService()
+      ck page.requestSpans.recordedTotal.val == -1
+
+      proc countQueries(m: MockBackendService): int =
+        ## The count queries `m` received: `ct/load-request-spans` with
+        ## `limit: 1` and no window start (a window query names its start).
+        for rc in m.receivedCommands:
+          if rc.command == "ct/load-request-spans" and
+             not rc.args.isNil and rc.args{"limit"}.getInt(0) == 1 and
+             not rc.args.hasKey("start"):
+            inc result
+
+      mock.expect("ct/load-request-spans", %*{
+        "type": "response", "command": "ct/load-request-spans",
+        "success": true,
+        "body": {"requests": [], "total": 3, "open": false,
+                 "source": "span-stream"}})
+      mock.clearReceivedCommands()
+      page.requestRequestSpansSince()
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck countQueries(mock) == 1
+      ck pageConnection.receivedCommands.len == 0
+      ck primary.store.requestSpans.recordedTotal.val == 3
+      ck page.requestSpans.recordedTotal.val ==
+        primary.store.requestSpans.recordedTotal.val
+      # The count the native panes reveal on, as the page's reveal effect
+      # (`ui/request_panel`) does.
+      ck mirror.session.requestPanelVM.takeReveal()
+
+      # A completed recording's count is read once: the page goes on
+      # polling, and the server's session asks nothing more.
+      mock.clearReceivedCommands()
+      page.requestRequestSpansSince()
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck countQueries(mock) == 0
+      ck page.requestSpans.recordedTotal.val == 3
+      mirror.dispose()
+      host.dispose()
+      done()
+
   test "a jump from a pane on the page goes through the page's connection":
     # A `ct host` page drives the replay it launched: its toolbar steps over
     # the page's own connection and the server's session follows. A pane
