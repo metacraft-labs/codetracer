@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import std/[json, os, sets, strutils, sequtils]
 
 import recording_paths
@@ -555,7 +556,7 @@ proc materializeCtfsSources*(ctFilePath, outputFolder: string): bool =
         writeListFile(outputFolder / "paths.json", $(%paths))
         result = true
     except CatchableError as e:
-      echo "ct host: warning: failed to decode CTFS paths.dat: ", e.msg
+      outputLine "ct host: warning: failed to decode CTFS paths.dat: ", e.msg
 
   # A ``trace_paths.json`` sidecar already in ``outputFolder`` (written by
   # the local manifest importer to surface request-details JSON files
@@ -583,7 +584,7 @@ proc materializeCtfsSources*(ctFilePath, outputFolder: string): bool =
           writeListFile(outputFolder / "paths.json", $(%paths))
           result = true
       except CatchableError as e:
-        echo "ct host: warning: failed to merge trace_paths.json: ", e.msg
+        outputLine "ct host: warning: failed to merge trace_paths.json: ", e.msg
 
   try:
     let filemapPaths = extractFilemapSources(reader, outputFolder)
@@ -592,7 +593,7 @@ proc materializeCtfsSources*(ctFilePath, outputFolder: string): bool =
       writeListFile(outputFolder / "paths.json", $(%paths))
       result = true
   except CatchableError as e:
-    echo "ct host: warning: failed to extract CTFS portable sources: ", e.msg
+    outputLine "ct host: warning: failed to extract CTFS portable sources: ", e.msg
 
 proc decodeVarintFromString(data: string, pos: var int): uint64 =
   ## Decode a single LEB128 unsigned varint at ``pos`` in ``data``.

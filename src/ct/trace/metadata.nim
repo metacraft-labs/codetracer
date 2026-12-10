@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import std/[strutils, options],
   ../../common/[trace_index],
   json_serialization,
@@ -26,34 +27,34 @@ proc traceMetadata*(
     try:
       let trace = importNimTraceFile(importCt.get,
         importSource.get(""))
-      echo Json.encode(trace)
+      outputLine Json.encode(trace)
     except CatchableError as e:
       stderr.writeLine "ct trace-metadata: could not import " &
         importCt.get & ": " & e.msg
       quit(1)
   elif idArg.isSome:
     let trace = trace_index.find(idArg.get, test)
-    echo Json.encode(trace)
+    outputLine Json.encode(trace)
   elif pathArg.isSome:
     var path = pathArg.get
     if path.len > 2 and path.startsWith('"') and path.endsWith('"'):
       path = path[1..^2]
     let trace = trace_index.findByPath(path, test)
-    echo Json.encode(trace)
+    outputLine Json.encode(trace)
   elif programArg.isSome:
     let trace = trace_index.findByProgramPattern(programArg.get, test)
-    echo Json.encode(trace)
+    outputLine Json.encode(trace)
   elif recordPidArg.isSome:
     let trace = trace_index.findByRecordProcessId(recordPidArg.get, test)
-    echo Json.encode(trace)
+    outputLine Json.encode(trace)
   elif recent:
     let traces = trace_index.findRecentTraces(limit=recentLimit, test)
-    echo Json.encode(traces)
+    outputLine Json.encode(traces)
   elif recentFolders:
     let folders = trace_index.findRecentFolders(limit=recentLimit, test)
-    echo Json.encode(folders)
+    outputLine Json.encode(folders)
   elif addRecentFolder.isSome:
     trace_index.addRecentFolder(addRecentFolder.get, test)
-    echo "null"
+    outputLine "null"
   else:
-    echo "null"
+    outputLine "null"

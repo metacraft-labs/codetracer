@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import
   std / [ os, strutils ],
   ../utilities/zip,
@@ -13,7 +14,7 @@ proc importTraceInPreparedFolder(traceZipPath: string, outputFolderFullPath: str
   except ArchiveRefused as e:
     # The folder was made empty for this import; leave nothing behind.
     try: removeDir(outputFolderFullPath) except CatchableError: discard
-    echo "error: ", e.msg
+    outputLine "error: ", e.msg
     quit(1)
   # M-REC-1.5: bundles must carry a CTFS `.ct` container; metadata comes
   # from its `meta.dat`.  Materialized DB traces and RR/TTD replay
@@ -36,9 +37,9 @@ proc importTraceInPreparedFolder(traceZipPath: string, outputFolderFullPath: str
     DB_SELF_CONTAINED_DEFAULT,
     traceKind = traceKind)
   if importedTrace.isNil:
-    echo "error: failed to import trace metadata from ", outputFolderFullPath
+    outputLine "error: failed to import trace metadata from ", outputFolderFullPath
     quit(1)
-  echo "recorded with id ", importedTrace.recordingId
+  outputLine "recorded with id ", importedTrace.recordingId
 
 
 proc importCommand*(traceZipPath: string, importedTraceFolder: string) =

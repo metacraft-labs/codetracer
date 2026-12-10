@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import
   std/[strformat, strutils, os, options],
   ../../common/[trace_index, types, paths, recording_id]
@@ -80,7 +81,7 @@ proc resolveRecordingId*(arg: string): Trace =
   ## the bare 36-char UUIDv7); auto-import requires the full id.
   let trimmed = arg.strip
   if trimmed.len == 0:
-    echo "error: empty recording id"
+    outputLine "error: empty recording id"
     quit(1)
   if recording_id.isCanonicalUuidV7(trimmed):
     return trace_index.find(trimmed, test = false)
@@ -90,17 +91,17 @@ proc resolveRecordingId*(arg: string): Trace =
     return res.trace
   case res.error
   of trace_index.rieTooShort:
-    echo fmt"error: recording-id prefix '{trimmed}' is too short; need at least " &
+    outputLine fmt"error: recording-id prefix '{trimmed}' is too short; need at least " &
       $trace_index.MIN_RECORDING_ID_PREFIX_LEN & " hex chars"
     quit(1)
   of trace_index.rieNotFound:
-    echo fmt"error: no recording matches prefix '{trimmed}'"
+    outputLine fmt"error: no recording matches prefix '{trimmed}'"
     quit(1)
   of trace_index.rieAmbiguous:
-    echo fmt"error: ambiguous prefix '{trimmed}' matches " &
+    outputLine fmt"error: ambiguous prefix '{trimmed}' matches " &
       $res.matches.len & " recordings:"
     for m in res.matches:
-      echo "  " & m
+      outputLine "  " & m
     quit(1)
 
 proc findTraceForArgs*(
@@ -150,15 +151,15 @@ proc findTraceForArgs*(
     let trace = if '#' in programPattern:
         let localTrace = trace_index.findByProgramPattern(programPattern, test=false)
         if localTrace.isNil:
-          echo "trace not found locally: do you want to download it from registry and replay? y/n"
-          echo "  WARNING: might include sensitive data/foreign code"
+          outputLine "trace not found locally: do you want to download it from registry and replay? y/n"
+          outputLine "  WARNING: might include sensitive data/foreign code"
           let userInput = readLine(stdin)
           if userInput.toLowerAscii() != "y":
-            echo "no download and replay!"
+            outputLine "no download and replay!"
             quit(1)
           else:
             # downloadTrace(programPattern)
-            echo "error: unsupported currently!"
+            outputLine "error: unsupported currently!"
             quit(1)
         else:
           localTrace

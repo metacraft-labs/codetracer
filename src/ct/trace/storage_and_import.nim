@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import
   std/[ options, os, strutils, sets, algorithm, json ],
   ../../common/[ trace_index, lang, types, paths, recording_id ],
@@ -349,7 +350,7 @@ proc copyRecordingPayload*(c: RecordingCopy) =
       storeOwnRecordingSources(c.paths, output, c.workdir,
         projectFolderToo = c.projectFolderToo)
   elif c.paths.len > 0 and not dirExists(output / RecordingFilesFolder):
-    echo "ct: this recording carries no copy of its sources; record the " &
+    outputLine "ct: this recording carries no copy of its sources; record the " &
       "program again, or import the recording together with its files/ " &
       "folder"
   if hadList:

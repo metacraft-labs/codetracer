@@ -19,6 +19,7 @@
 ## paths it copied, so the caller can list them with the recording's other
 ## sources.
 
+import ../utilities/ct_output
 import std/[json, os, strutils]
 
 import recording_paths
@@ -77,7 +78,7 @@ proc bundleNimSources*(traceFolder: string): seq[string] =
       try:
         copyFile(source, target)
       except CatchableError:
-        echo "warning: could not copy " & source & " into the recording: " &
+        outputLine "warning: could not copy " & source & " into the recording: " &
           getCurrentExceptionMsg()
         continue
     result.add source
