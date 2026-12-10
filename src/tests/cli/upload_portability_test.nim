@@ -32,7 +32,8 @@
 ## | MCR, `CODETRACER_CT_MCR_CMD` naming a missing binary  | no (2)         |
 ## | MCR, `--no-portable`                                  | no             |
 ## | MCR, a verified portable export (the control)         | yes            |
-## | MCR, pre-split slices (3)                             | no             |
+## | MCR, pre-split slices, zipped by the fallback (3)     | no             |
+## | MCR, pre-split slices, through an upload session (3)  | no             |
 ## | rr (every rr recording is packed when it is recorded) | yes            |
 ## | TTD                                                   | no             |
 ##
@@ -84,15 +85,28 @@ const
     ## The recording kind's `…/upload-url` body, frozen by the artifact store's
     ## compatibility guarantee.  Whatever the declaration adds, it must not
     ## add a key here: a deployed service reads exactly these.
+  FrozenUploadSessionKeys = ["platform", "recordingMode"]
+    ## The recording kind's `…/upload-session` body, frozen the same way
+    ## (`artifact.buildRecordingUploadSessionBody`).
+  FrozenFinalizeKeys = ["platform", "totalEvents", "totalSlices"]
+    ## The recording kind's `…/finalize` body for a default-mode client,
+    ## frozen the same way (`artifact.buildRecordingFinalizeBody`).
+  SessionId = "0194a000-3333-7abc-8def-000000000003"
+    ## The upload session the stand-in opens, when it speaks that protocol.
+  SessionArtifactId = "0194a000-4444-7abc-8def-000000000004"
+    ## The id the stand-in names a session's result by at `…/finalize`.
 
 # ---------------------------------------------------------------------------
-# A stand-in for the sharing service: the single-file conversation only
+# A stand-in for the sharing service
 # ---------------------------------------------------------------------------
 #
-# `…/upload-url`, the presigned PUT and `…/confirm-upload`.  Everything else is
-# a 404 -- including `…/upload-session`, which sends a pre-split upload down
-# the client's documented fallback (the slices zipped into one file), so the
-# slice row is exercised without modelling the session protocol.
+# The single-file conversation always: `…/upload-url`, the presigned PUT and
+# `…/confirm-upload`.  The upload-session conversation (`…/upload-session`,
+# `…/slice-upload-url`, `…/finalize`) only once a case sets
+# `serviceSpeaksSessions`; until then `…/upload-session` is a 404, which sends
+# a pre-split upload down the client's documented fallback (the slices zipped
+# into one file).  A split recording reaches a deployed service by either
+# road, so the slice row is uploaded both ways.  Everything else is a 404.
 
 type
   RecordedRequest = object
@@ -107,6 +121,12 @@ var
   serviceReady: bool
   serviceStop: bool
   serviceBucketDir: string
+  serviceSpeaksSessions: bool
+    ## Whether `…/upload-session` is answered; set by a case, before its
+    ## upload, and cleared by `startService`.
+  servicePartsIssued: int
+    ## Slice URLs issued so far, so every part lands at its own object key.
+    ## Touched only by the service thread.
 
 initLock(serviceLock)
 
@@ -151,6 +171,31 @@ proc handleRequest(httpMethod, path, body: string):
     if segments.len == 3 and segments[2] == "confirm-upload" and
         httpMethod == "POST":
       return (200, "{}", "")
+
+    if serviceSpeaksSessions and httpMethod == "POST":
+      if segments.len == 4 and segments[0] == "tenants" and
+          segments[3] == "upload-session":
+        # No `artifactId` in the reply: the recording kind's frozen session
+        # body names none, so the service names the result itself, at
+        # `…/finalize` -- as the deployed one does.
+        return (200, $ %*{
+          "sessionId": SessionId,
+          "s3KeyPrefix": segments[2] & "/" & SessionId & "/",
+        }, "")
+      if segments.len == 3 and segments[1] == SessionId:
+        case segments[2]
+        of "slice-upload-url":
+          inc servicePartsIssued
+          let key = segments[0] & "-" & SessionId & "-part" &
+            $servicePartsIssued
+          return (200, $ %*{
+            "uploadUrl": "http://127.0.0.1:" & $servicePort & "/object/" & key,
+            "sliceIndex": parsedBody{"sliceIndex"}.getInt(),
+          }, "")
+        of "finalize":
+          return (200, $ %*{"artifactId": SessionArtifactId}, "")
+        else:
+          discard
 
     (404, "{}", "")
 
@@ -211,6 +256,8 @@ proc startService(bucketDir: string) =
     serviceRequests = @[]
   serviceReady = false
   serviceStop = false
+  serviceSpeaksSessions = false
+  servicePartsIssued = 0
   createThread(serviceWorker, serviceThread, 0)
   var waited = 0
   while not serviceReady and waited < 5000:
@@ -231,15 +278,25 @@ proc stopService() =
 
 proc serviceBaseUrl(): string = "http://127.0.0.1:" & $servicePort
 
-proc uploadUrlBodies(): seq[JsonNode] =
-  ## Every `…/upload-url` body the stand-in received, parsed.
+proc bodiesSentTo(suffix: string): seq[JsonNode] =
+  ## Every POST body the stand-in received at a path ending in `suffix`
+  ## (`"/upload-url"`, `"/upload-session"`, `"/finalize"`), parsed; `JNull`
+  ## for one that was not JSON.
   result = @[]
   withLock serviceLock:
     for request in serviceRequests:
       if request.httpMethod == "POST" and
-          request.path.endsWith("/upload-url"):
+          request.path.split('?')[0].endsWith(suffix):
         result.add(
           try: parseJson(request.body) except CatchableError: newJNull())
+
+proc sortedKeys(node: JsonNode): seq[string] =
+  ## The keys of a JSON object, sorted; none for anything else.
+  result = @[]
+  if node.kind == JObject:
+    for key, _ in node.pairs:
+      result.add key
+  result.sort()
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -275,6 +332,18 @@ proc writeContainer(path: string, members: openArray[(string, string)]) =
 proc writeMcrTraceFolder(folder: string) =
   createDir(folder)
   writeContainer(folder / "trace.ct", McrMembers)
+
+proc writeSlicedMcrTraceFolder(folder: string) =
+  ## An MCR recording as `ct-mcr record --split` leaves it: the full container,
+  ## and beside it the slices and their manifest in `<name>.ct_slices/`, which
+  ## is what the upload sends.
+  writeMcrTraceFolder(folder)
+  let slices = folder / "trace.ct_slices"
+  createDir(slices)
+  for index in 0 ..< 2:
+    writeFile(slices / ("slice_" & align($index, 4, '0') & ".ct"),
+      "slice-" & $index & "-bytes")
+  writeFile(slices / "manifest.smnf", "smnf")
 
 proc writeSourceLevelTraceFolder(folder: string) =
   createDir(folder)
@@ -472,19 +541,45 @@ suite "ct upload declares whether the uploaded trace is self-contained":
     # `ct-mcr export --portable` rewrites the full container, while a split
     # recording is uploaded as its slices, which the export never touches.
     let folder = scratch / "mcr-sliced"
-    writeMcrTraceFolder(folder)
-    let slices = folder / "trace.ct_slices"
-    createDir(slices)
-    for index in 0 ..< 2:
-      writeFile(slices / ("slice_" & align($index, 4, '0') & ".ct"),
-        "slice-" & $index & "-bytes")
-    writeFile(slices / "manifest.smnf", "smnf")
+    writeSlicedMcrTraceFolder(folder)
     putEnv("CODETRACER_CT_MCR_CMD",
       writeStubExporter(scratch, "cp \"$IN\" \"$OUT\"\nexit 0"))
     let uploaded = upload(traceFor(folder,
       "01949fcc-7d92-7e9c-aaaa-000000000006", LangC, raMcr))
     checkDeclared(uploaded, expected = false)
     check "slice" in uploaded.line.reason
+    # By the zip fallback: this stand-in does not speak sessions, so the
+    # slices went up zipped, as one file.
+    check uploaded.info.uploadSessionId.len == 0
+    check bodiesSentTo("/upload-url").len == 1
+
+  test "slices uploaded through a session are declared not self-contained":
+    # The other road a split recording takes: a service that speaks the
+    # upload-session protocol receives the slices one by one, and the
+    # declaration has to arrive on the artifact that path returns.
+    serviceSpeaksSessions = true
+    let folder = scratch / "mcr-sliced-session"
+    writeSlicedMcrTraceFolder(folder)
+    putEnv("CODETRACER_CT_MCR_CMD",
+      writeStubExporter(scratch, "cp \"$IN\" \"$OUT\"\nexit 0"))
+    let uploaded = upload(traceFor(folder,
+      "01949fcc-7d92-7e9c-aaaa-00000000000a", LangC, raMcr))
+    checkDeclared(uploaded, expected = false)
+    check "slice" in uploaded.line.reason
+    # Through the session, not the fallback...
+    check uploaded.info.uploadSessionId == SessionId
+    check bodiesSentTo("/upload-url").len == 0
+    # ...whose frozen bodies the declaration left as they were.
+    let opened = bodiesSentTo("/upload-session")
+    check opened.len == 1
+    for body in opened:
+      checkpoint($body)
+      check sortedKeys(body) == @FrozenUploadSessionKeys
+    let finalized = bodiesSentTo("/finalize")
+    check finalized.len == 1
+    for body in finalized:
+      checkpoint($body)
+      check sortedKeys(body) == @FrozenFinalizeKeys
 
   test "an rr trace is declared self-contained, as rr packs every recording":
     let folder = scratch / "rr"
@@ -511,14 +606,9 @@ suite "ct upload declares whether the uploaded trace is self-contained":
     let uploaded = upload(traceFor(folder,
       "01949fcc-7d92-7e9c-aaaa-000000000009", LangC, raMcr))
     check uploaded.info.exitCode == 0
-    let bodies = uploadUrlBodies()
+    let bodies = bodiesSentTo("/upload-url")
     check bodies.len == 1
     for body in bodies:
       checkpoint($body)
       check body.kind == JObject
-      var keys: seq[string] = @[]
-      if body.kind == JObject:
-        for key, _ in body.pairs:
-          keys.add key
-      keys.sort()
-      check keys == @FrozenUploadUrlKeys
+      check sortedKeys(body) == @FrozenUploadUrlKeys
